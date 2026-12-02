@@ -8,6 +8,7 @@ use Mojo::File;
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Sentry::Hub;
+use Sentry::Hub::Scope;
 use Test::Exception;
 use Test::Spec;
 
@@ -35,6 +36,32 @@ describe 'Sentry::Hub' => sub {
     it 'returns the result of the callback' => sub {
       is $hub->with_scope(sub ($scope) {42}), 42;
     };
+  };
+
+  describe 'run_in_scope()' => sub {
+    it 'makes the scope current, returns the result and pops it' => sub {
+      my $scope = Sentry::Hub::Scope->new;
+      my $current;
+      my $result = $hub->run_in_scope($scope,
+        sub ($given) { $current = $hub->get_current_scope; 42 });
+
+      is_deeply [$current == $scope, $result, scalar $hub->scopes->@*],
+        [1, 42, 1];
+    };
+
+    it 'pops the scope on exceptions' => sub {
+      throws_ok {
+        $hub->run_in_scope(Sentry::Hub::Scope->new, sub { die "boom\n" })
+      }
+      qr/^boom$/;
+      is scalar $hub->scopes->@*, 1;
+    };
+  };
+
+  it 'get_current_scope() uses the scopes of the hub instance' => sub {
+    my $other = Sentry::Hub->new;
+
+    ok $other->get_current_scope != $hub->get_current_scope;
   };
 
   describe 'start_transaction()' => sub {

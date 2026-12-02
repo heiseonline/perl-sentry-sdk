@@ -32,8 +32,10 @@ sub bind_client ($self, $client) {
   $client->setup_integrations() if $client;
 }
 
-sub get_current_scope ($package) {
-  return @{ $package->get_current_hub()->scopes }[-1];
+# Callable on the class (the current hub) and on a hub instance
+sub get_current_scope ($self) {
+  my $hub = ref $self ? $self : $self->get_current_hub;
+  return $hub->scopes->[-1];
 }
 
 sub get_current_hub {
@@ -229,3 +231,44 @@ sub start_transaction ($self, $context, $custom_sampling_context = {}) {
 }
 
 1;
+
+__END__
+
+=encoding utf-8
+
+=head1 NAME
+
+Sentry::Hub - Holds the client and the stack of scopes
+
+=head1 METHODS
+
+=head2 get_current_hub
+
+  my $hub = Sentry::Hub->get_current_hub;
+
+Returns the process-wide hub.
+
+=head2 get_current_scope
+
+  my $scope = Sentry::Hub->get_current_scope;
+  my $scope = $hub->get_current_scope;
+
+Returns the scope on top of the stack.
+
+=head2 with_scope
+
+  $hub->with_scope(sub ($scope) { ... });
+
+Runs the callback with a copy of the current scope as current scope.
+Exceptions of the callback are rethrown after the scope has been removed
+again; the callback's result is returned.
+
+=head2 run_in_scope
+
+  $hub->run_in_scope($scope, sub ($scope) { ... });
+
+Like L</with_scope>, but with the given scope. Use it in callbacks of
+non-blocking operations, which run after the scope they belong to has been
+left.
+
+=cut
