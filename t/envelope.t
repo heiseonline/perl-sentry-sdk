@@ -1,12 +1,7 @@
-# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
-# off those about signatures (experimental before perl 5.36)
-use Test::Spec;
-use Mojo::Base -strict, -signatures;
-
-use Mojo::File;
-# curfile missing in Mojolicious@^8. The dependency shall not be updated for
-# the time being. For this reason `curfile` is duplicated for now.
+use Mojo::File ();
+# curfile is missing in Mojolicious 8
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use Local::Spec;
 
 use Mock::Mojo::UserAgent;
 use Mojo::JSON 'encode_json';

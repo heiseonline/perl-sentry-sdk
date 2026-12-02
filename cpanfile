@@ -24,6 +24,7 @@ on 'test' => sub {
   requires 'Devel::Cycle';
   requires 'Devel::StackTrace';
   requires 'Exception::Class';
+  requires 'Import::Into';
   requires 'PadWalker';
   requires 'LWP::UserAgent';
   requires 'Test::Exception';

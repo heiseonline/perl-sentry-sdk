@@ -81,6 +81,7 @@
             "Devel::Cycle" : "0",
             "Devel::StackTrace" : "0",
             "Exception::Class" : "0",
+            "Import::Into" : "0",
             "LWP::UserAgent" : "0",
             "PadWalker" : "0",
             "Test::Exception" : "0",

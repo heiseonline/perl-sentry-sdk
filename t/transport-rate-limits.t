@@ -1,7 +1,7 @@
-# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
-# off those about signatures (experimental before perl 5.36)
-use Test::Spec;
-use Mojo::Base -strict, -signatures;
+use Mojo::File ();
+# curfile is missing in Mojolicious 8
+use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use Local::Spec;
 
 use Mojo::Date;
 use Mojo::Headers;
