@@ -24,11 +24,10 @@ has tags                   => sub { {} };
 has transaction_name       => undef;
 has user                   => undef;
 
-# Not copied by clone(): every scope, e.g. the one of a request, starts its
-# own trace
-has propagation_context => sub {
-  +{ span_id => random_hex(16), trace_id => random_hex(32) };
-};
+# Links the errors of a unit of work (e.g. a request) that has no span.
+# Copies of the scope stay in the trace; integrations call
+# set_new_propagation_context where a new unit of work begins.
+has propagation_context => sub { _new_propagation_context() };
 
 my $DEFAULT_MAX_BREADCRUMBS = 100;
 
@@ -132,6 +131,15 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   return $self;
 }
 
+sub set_new_propagation_context ($self) {
+  $self->propagation_context(_new_propagation_context());
+  return $self;
+}
+
+sub _new_propagation_context () {
+  return { span_id => random_hex(16), trace_id => random_hex(32) };
+}
+
 sub _client_options () {
   my $client = Sentry::Hub->get_current_hub->client;
   return $client ? $client->get_options : {};
@@ -226,6 +234,7 @@ sub clone ($self) {
     extra                  => { $self->extra->%* },
     fingerprint            => [$self->fingerprint->@*],
     level                  => $self->level,
+    propagation_context    => { $self->propagation_context->%* },
     span                   => $self->span,
     tags                   => { $self->tags->%* },
     transaction_name       => $self->transaction_name,

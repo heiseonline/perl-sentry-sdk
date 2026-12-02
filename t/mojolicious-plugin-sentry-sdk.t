@@ -295,6 +295,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       [1, 'GET'];
   };
 
+  it 'links errors outside of transactions per request' => sub {
+    $t->get_ok('/hook-dies') for 1 .. 2;
+
+    my @trace_ids = map { $_->{body}{contexts}{trace}{trace_id} // 'none' }
+      grep { ref $_->{body} eq 'HASH' } $http->requests->@*;
+    is_deeply [scalar @trace_ids, $trace_ids[0] ne $trace_ids[1]], [2, 1];
+  };
+
   it 'finishes the transaction of a delayed response' => sub {
     $t->get_ok('/delayed')->status_is(HTTP_CREATED)->content_is('later');
 

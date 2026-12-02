@@ -106,9 +106,19 @@ describe 'Sentry::Hub::Scope' => sub {
         [$context, 32, 16];
     };
 
-    it 'is a new trace in every copy of the scope' => sub {
-      isnt $scope->clone->propagation_context->{trace_id},
-        $scope->propagation_context->{trace_id};
+    it 'stays the same in copies of the scope' => sub {
+      $scope->set_span(undef);
+      my $clone = $scope->clone;
+
+      is_deeply $clone->apply_to_event({})->{contexts}{trace},
+        $scope->propagation_context;
+    };
+
+    it 'is replaced by set_new_propagation_context()' => sub {
+      my $before = $scope->propagation_context;
+
+      isnt $scope->set_new_propagation_context->propagation_context
+        ->{trace_id}, $before->{trace_id};
     };
 
     it 'keeps the trace context of the event' => sub {

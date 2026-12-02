@@ -27,7 +27,7 @@ sub register ($self, $app, $conf) {
       my $hub = Sentry::Hub->get_current_hub;
       $base_scope //= _snapshot($hub->get_current_scope);
 
-      my $scope = $base_scope->clone;
+      my $scope = $base_scope->clone->set_new_propagation_context;
       $c->stash->{'sentry.scope'} = $scope;
       _guarded(sub {
         my $request_data = _lazy_request_data($c->req);
