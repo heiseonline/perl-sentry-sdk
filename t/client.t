@@ -104,6 +104,34 @@ describe 'Sentry::Client' => sub {
     };
   };
 
+  describe 'capture_exception()' => sub {
+    it 'captures an unblessed reference' => sub {
+      $client->capture_exception(
+        { code => 42, deep => { a => { b => { c => 1 } } } });
+
+      $transport->expect_to_have_sent_once;
+      my %exception = $transport->events_sent->[0]{exception}{values}[0]->%*;
+      $exception{value} =~ s/0x[0-9a-f]+/ADDR/g;
+      is_deeply [@exception{qw(type module value)}],
+        [
+          'HASH', 'HASH',
+          qq[{\n  "code" => 42,\n  "deep" => {\n    "a" => {\n]
+          . qq[      "b" => 'HASH(ADDR)'\n    }\n  }\n}\n]
+        ];
+    };
+
+    it 'captures a blessed object without to_string()' => sub {
+      my $exception = bless { message => 'oops' }, 'My::Exception';
+      $client->capture_exception($exception);
+
+      $transport->expect_to_have_sent_once;
+      my $event_exception
+        = $transport->events_sent->[0]{exception}{values}[0];
+      is_deeply [$event_exception->@{qw(type value)}],
+        ['My::Exception', "$exception"];
+    };
+  };
+
   describe 'before_send' => sub {
     it 'before_send alters the event object' => sub {
       $client->_options->{before_send} = sub ($event, $hint) {

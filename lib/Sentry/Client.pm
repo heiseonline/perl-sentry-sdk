@@ -1,9 +1,11 @@
 package Sentry::Client;
 use Mojo::Base -base, -signatures;
 
+use Data::Dumper;
 use Mojo::Exception;
 use Mojo::Home;
 use Mojo::Util 'dumper';
+use Scalar::Util 'blessed';
 use Sentry::DSN;
 use Sentry::Hub::Scope;
 use Sentry::Integration;
@@ -61,8 +63,13 @@ sub capture_event ($self, $event, $hint = undef, $scope = undef) {
 }
 
 sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
-  if (!ref($exception)) {
-    $exception = Mojo::Exception->new($exception)->trace;
+  # Plain strings and unblessed refs (`die { code => 42 }`) have neither a
+  # stack trace nor methods to call
+  my $type = ref $exception;
+  if (!blessed $exception) {
+    my $message = $type ? _dump_reference($exception) : $exception;
+    $exception = Mojo::Exception->new($message)->trace;
+    $type ||= ref $exception;
   }
 
   my $stacktrace = Sentry::Stacktrace->new({
@@ -77,15 +84,26 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
     level     => ($hint && $hint->{level}) || Sentry::Severity->Error,
     exception => {
       values => [{
-        type  => ref($exception),
+        type  => $type,
         value => $exception->can('to_string')
         ? $exception->to_string
-        : $exception,
-        module     => ref($exception),
+        : "$exception",
+        module     => $type,
         stacktrace => $stacktrace,
       }]
     }
   };
+}
+
+# Deeply nested structures (e.g. a whole request object) would bloat the event
+sub _dump_reference ($reference) {
+  return Data::Dumper->new([$reference])
+    ->Indent(1)
+    ->Sortkeys(1)
+    ->Terse(1)
+    ->Useqq(1)
+    ->Maxdepth(3)
+    ->Dump;
 }
 
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
