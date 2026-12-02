@@ -14,6 +14,7 @@ use Sentry::Hub;
 use Sentry::Logger 'logger';
 use Sentry::SDK;
 use Sentry::Severity;
+use Sentry::Tracing::Span;
 use Sys::Hostname 'hostname';
 use Test::Exception;
 use Test::Spec;
@@ -190,6 +191,44 @@ describe 'Sentry::SDK' => sub {
     my $scope = $hub->get_current_scope();
     is_deeply $scope->tags => { foo => 'bar' };
     is_deeply $scope->user => \%user;
+  };
+
+  it 'sets scope data' => sub {
+    Sentry::SDK->set_tag(a => 1);
+    Sentry::SDK->set_tags({ b => 2 });
+    Sentry::SDK->set_extra(c => 3);
+    Sentry::SDK->set_extras({ d => 4 });
+    Sentry::SDK->set_context(e => { f => 5 });
+    Sentry::SDK->set_user({ id => 6 });
+    Sentry::SDK->set_level(Sentry::Severity->Warning);
+
+    my $scope = $hub->get_current_scope;
+    is_deeply [
+      $scope->tags, $scope->extra, $scope->contexts, $scope->user,
+      $scope->level
+      ],
+      [
+      { a => 1, b => 2 },
+      { c => 3, d => 4 },
+      { e => { f => 5 } },
+      { id => 6 }, 'warning'
+      ];
+  };
+
+  it 'with_scope() isolates changes and returns the result' => sub {
+    my $result = Sentry::SDK->with_scope(sub ($scope) {
+      Sentry::SDK->set_tag(inner => 1);
+      return $hub->get_current_scope == $scope ? 'current' : 'other';
+    });
+
+    is_deeply [$result, $hub->get_current_scope->tags], ['current', {}];
+  };
+
+  it 'get_current_span()' => sub {
+    my $span = Sentry::Tracing::Span->new;
+    $hub->get_current_scope->set_span($span);
+
+    is(Sentry::SDK->get_current_span, $span);
   };
 
   it 'add_breadcrumb()' => sub {

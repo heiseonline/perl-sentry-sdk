@@ -73,6 +73,47 @@ sub add_breadcrumb ($package, $crumb, $hint = undef) {
   Sentry::Hub->get_current_hub()->add_breadcrumb($crumb, $hint);
 }
 
+sub with_scope ($package, $cb) {
+  return Sentry::Hub->get_current_hub()->with_scope($cb);
+}
+
+sub _configure_current_scope ($method, @args) {
+  Sentry::Hub->get_current_hub()->get_current_scope->$method(@args);
+  return;
+}
+
+sub set_tag ($package, $key, $value) {
+  _configure_current_scope(set_tag => $key, $value);
+}
+
+sub set_tags ($package, $tags) {
+  _configure_current_scope(set_tags => $tags);
+}
+
+sub set_extra ($package, $name, $value) {
+  _configure_current_scope(set_extra => $name, $value);
+}
+
+sub set_extras ($package, $extras) {
+  _configure_current_scope(set_extras => $extras);
+}
+
+sub set_context ($package, $name, $context) {
+  _configure_current_scope(set_context => $name, $context);
+}
+
+sub set_user ($package, $user) {
+  _configure_current_scope(set_user => $user);
+}
+
+sub set_level ($package, $level) {
+  _configure_current_scope(set_level => $level);
+}
+
+sub get_current_span ($package) {
+  return Sentry::Hub->get_current_hub()->get_current_scope->get_span;
+}
+
 sub start_transaction ($package, $context, $custom_sampling_context = undef) {
   return _call_on_hub('start_transaction', $context, $custom_sampling_context);
 }
@@ -99,6 +140,9 @@ Sentry::SDK - sentry.io integration
   });
 
 =head1 DESCRIPTION
+
+Captures errors and messages and records performance data (transactions)
+and sends them to L<Sentry|https://sentry.io>.
 
 =head1 FUNCTIONS
 
@@ -254,9 +298,7 @@ Further spans work, but are not sent.
 Messages and exception values are cut after this many characters, default
 250.
 
-=head3 normalize_depth
-
-=head3 normalize_max_breadth
+=head3 normalize_depth and normalize_max_breadth
 
 Limits for the data of contexts, extra, user, request and breadcrumbs:
 structures deeper than C<normalize_depth> levels (default 10) are replaced by
@@ -358,6 +400,58 @@ Captures a manually created event and sends it to Sentry.
   });
 
 When an event is captured and sent to Sentry, event data with extra information will be merged from the current scope. The C<configure_scope> function can be used to reconfigure the current scope. This for instance can be used to add custom tags or to inform sentry about the currently authenticated user. See L<Sentry::Hub::Scope> for further information.
+
+=head2 set_tag, set_tags
+
+  Sentry::SDK->set_tag(page_locale => 'de-at');
+  Sentry::SDK->set_tags({ page_locale => 'de-at', tenant => 'acme' });
+
+Sets tags on the current scope. Tags are indexed by Sentry and can be
+searched and filtered by.
+
+=head2 set_extra, set_extras
+
+  Sentry::SDK->set_extra(order => { id => 42, items => 3 });
+  Sentry::SDK->set_extras({ order => { id => 42 }, cart => [...] });
+
+Sets additional data on the current scope. It is not indexed.
+
+=head2 set_context
+
+  Sentry::SDK->set_context(character => { name => 'Mighty Fighter', level => 19 });
+  Sentry::SDK->set_context(character => undef);    # removes it
+
+Sets (or, with C<undef>, removes) a named context on the current scope.
+
+=head2 set_user
+
+  Sentry::SDK->set_user({ id => 42, username => 'jane' });
+
+Sets the user on the current scope. Mind your privacy obligations.
+
+=head2 set_level
+
+  Sentry::SDK->set_level(Sentry::Severity->Warning);
+
+Sets the level of all events captured in the current scope.
+
+=head2 with_scope
+
+  Sentry::SDK->with_scope(sub ($scope) {
+    $scope->set_tag(batch => $batch_id);
+    Sentry::SDK->capture_message('batch failed');
+  });
+
+Runs the callback with a copy of the current scope as current scope, so
+that changes don't outlive the callback. Returns the callback's result and
+rethrows its exceptions.
+
+=head2 get_current_span
+
+  my $span = Sentry::SDK->get_current_span;
+  my $child = $span && $span->start_child({ op => 'task' });
+
+The span (or transaction) of the current scope, if any.
 
 =head2 start_transaction
 
