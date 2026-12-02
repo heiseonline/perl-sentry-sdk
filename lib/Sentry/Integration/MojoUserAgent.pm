@@ -1,7 +1,6 @@
 package Sentry::Integration::MojoUserAgent;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
-use Mojo::Util qw(dumper);
 use Sentry::Util 'around';
 
 has breadcrumbs => 1;
@@ -13,17 +12,18 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
   around(
     'Mojo::UserAgent',
     start => sub ($orig, $ua, $tx, $cb = undef) {
-      my $url = $tx->req->url;
 
       # Exclude Requests to the Sentry server
       return $orig->($ua, $tx, $cb)
         if $tx->req->headers->header('x-sentry-auth');
 
-      my $hub = $get_current_hub->();
+      # Callbacks of non-blocking requests run after the caller's scope has
+      # been popped, so hold on to it instead of asking the hub again later
+      my $scope = $get_current_hub->()->get_current_scope;
 
       my $span;
 
-      if ($self->tracing && (my $parent_span = $hub->get_scope()->get_span)) {
+      if ($self->tracing && (my $parent_span = $scope->get_span)) {
         $span = $parent_span->start_child({
           op          => 'http.client',
           description => $tx->req->method . ' ' . $tx->req->url->to_string,
@@ -34,26 +34,38 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
         $tx->req->headers->add('sentry-trace' => $span->to_trace_parent);
       }
 
-      my $result = $orig->($ua, $tx, $cb);
+      my $on_response = sub ($tx) {
+        $scope->add_breadcrumb({
+          type     => 'http',
+          category => 'Mojo::UserAgent',
+          data     => {
+            url         => $tx->req->url->to_string,
+            method      => $tx->req->method,
+            status_code => $tx->res->code,
+          },
+        })
+          if $self->breadcrumbs;
 
-      $hub->add_breadcrumb({
-        type     => 'http',
-        category => 'Mojo::UserAgent',
-        data     => {
-          url         => $tx->req->url->to_string,
-          method      => $tx->req->method,
-          status_code => $tx->res->code,
-        },
-      })
-        if $self->breadcrumbs;
-
-      if ($span) {
-        if (my $http_status = $tx->res->code) {
-          $span->set_http_status($http_status);
+        if ($span) {
+          if (my $http_status = $tx->res->code) {
+            $span->set_http_status($http_status);
+          }
+          $span->finish();
         }
-        $span->finish();
+      };
+
+      if ($cb) {
+        return $orig->(
+          $ua, $tx,
+          sub ($ua, $tx) {
+            $on_response->($tx);
+            $cb->($ua, $tx);
+          }
+        );
       }
 
+      my $result = $orig->($ua, $tx);
+      $on_response->($result);
       return $result;
     }
   );

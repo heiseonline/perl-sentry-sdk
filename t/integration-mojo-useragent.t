@@ -1,0 +1,105 @@
+use Mojo::Base -strict, -signatures;
+
+use Mojo::File;
+# curfile missing in Mojolicious@^8. The dependency shall not be updated for
+# the time being. For this reason `curfile` is duplicated for now.
+# use lib curfile->sibling('lib')->to_string;
+# See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
+use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+
+use HTTP::Status qw(:constants);
+use Mojo::IOLoop;
+use Mojo::UserAgent;
+use Mojolicious;
+use Sentry::Hub;
+use Sentry::Integration::MojoUserAgent;
+use Sentry::Tracing::Span;
+use Sentry::Util qw(restore_original);
+use Test::Spec;
+
+# The URL contains the random port of the test server
+sub http_data ($breadcrumb) {
+  return { $breadcrumb->{data}->%*, url => 'URL' };
+}
+
+describe 'Sentry::Integration::MojoUserAgent' => sub {
+  my $hub;
+  my $ua;
+  my $span;
+
+  before each => sub {
+    $hub = Sentry::Hub->get_current_hub;
+    $hub->reset;
+
+    Sentry::Integration::MojoUserAgent->new->setup_once(sub { }, sub {$hub});
+
+    my $app = Mojolicious->new;
+    $app->log->level('fatal');
+    $app->routes->get(
+      '/created' => sub ($c) {
+        $c->render(text => 'ok', status => HTTP_CREATED);
+      }
+    );
+    $ua = Mojo::UserAgent->new;
+    $ua->server->app($app);
+
+    $span = Sentry::Tracing::Span->new;
+  };
+
+  after each => sub {
+    restore_original 'Mojo::UserAgent', 'start';
+  };
+
+  it 'records blocking requests' => sub {
+    $hub->get_current_scope->set_span($span);
+
+    $ua->get('/created');
+
+    my ($child) = $span->spans->@*;
+    is_deeply [
+      http_data($hub->get_current_scope->breadcrumbs->[0]), $child->status,
+      defined $child->timestamp
+      ],
+      [{ url => 'URL', method => 'GET', status_code => HTTP_CREATED }, 'ok', 1];
+  };
+
+  describe 'non-blocking requests' => sub {
+    my $request_scope;
+    my $span_finished_before_response;
+
+    before each => sub {
+      $hub->with_scope(sub ($scope) {
+        $request_scope = $scope;
+        $scope->set_span($span);
+
+        $ua->get(
+          '/created' => sub ($ua, $tx) {
+            Mojo::IOLoop->stop;
+          }
+        );
+        $span_finished_before_response = defined $span->spans->[0]->timestamp;
+      });
+
+      Mojo::IOLoop->start;
+    };
+
+    it 'finishes the span when the response arrives' => sub {
+      my ($child) = $span->spans->@*;
+      is_deeply [
+        $span_finished_before_response, $child->status,
+        defined $child->timestamp
+        ],
+        [!!0, 'ok', 1];
+    };
+
+    it 'adds the breadcrumb to the scope of the caller' => sub {
+      is_deeply [
+        (map { http_data($_) } $request_scope->breadcrumbs->@*),
+        scalar $hub->get_current_scope->breadcrumbs->@*,
+        ],
+        [{ url => 'URL', method => 'GET', status_code => HTTP_CREATED }, 0];
+    };
+  };
+};
+
+runtests;
