@@ -19,33 +19,77 @@ describe 'Sentry::DataScrubber' => sub {
     $pii_scrubber = Sentry::DataScrubber->new(send_default_pii => 1);
   };
 
+  describe 'is_sensitive()' => sub {
+    it 'matches credentials on word boundaries in any notation' => sub {
+      my @names = qw(
+        password Password new_password passwordConfirmation passwd mysql_pwd
+        client_secret auth_token accessToken authenticity_token
+        HTTP_AUTHORIZATION Proxy-Authorization X-Amz-Credential
+        api_key apiKey X-Api-Key x_api_key private_key privateKey
+        csrftoken HTTP_X_CSRF_TOKEN X-XSRF-TOKEN _csrf csrfmiddlewaretoken
+        session sessionid sessionId X-Session-Id laravel_session PHPSESSID
+        JSESSIONID connect.sid bearer jwt X-Amz-Signature sig key
+      );
+      my @not_sensitive = qw(
+        author authority session_count signature_version X-Amz-SignedHeaders
+        sort_key primary_key keyword page passenger
+      );
+
+      is_deeply [grep { !$scrubber->is_sensitive($_) } @names], [],
+        'sensitive';
+      is_deeply [grep { $scrubber->is_sensitive($_) } @not_sensitive], [],
+        'not sensitive';
+    };
+  };
+
   describe 'headers()' => sub {
     my %headers = (
       'Content-Type'        => 'text/html',
       'authorization'       => 'Bearer abc',
-      'COOKIE'              => 'session=abc',
+      'COOKIE'              => 'lang=de; session=abc',
       'X-Api-Key'           => 'abc',
       'X-Forwarded-For'     => '192.0.2.1',
       'HTTP_AUTHORIZATION'  => 'Basic abc',
-      'HTTP_COOKIE'         => 'session=abc',
+      'HTTP_COOKIE'         => 'lang=de;sessionid=abc',
       'HTTP_X_CSRF_TOKEN'   => 'abc',
       'HTTP_ACCEPT'         => 'text/html',
       'Proxy-Authorization' => 'Basic abc',
+      'HTTP_TRUE_CLIENT_IP' => '192.0.2.1',
+      'CF-Connecting-IP'    => '192.0.2.1',
+      'X-Client-IP'         => '192.0.2.1',
+      'X-Cluster-Client-IP' => '192.0.2.1',
+      'Fastly-Client-IP'    => '192.0.2.1',
+      'X-Forwarded'         => 'for=192.0.2.1',
+      'Forwarded-For'       => '192.0.2.1',
+      'X-Real-IP'           => '192.0.2.1',
+      'Forwarded'           => 'for=192.0.2.1',
+    );
+    my %credentials = (
+      'authorization'       => '[Filtered]',
+      'X-Api-Key'           => '[Filtered]',
+      'HTTP_AUTHORIZATION'  => '[Filtered]',
+      'HTTP_X_CSRF_TOKEN'   => '[Filtered]',
+      'Proxy-Authorization' => '[Filtered]',
     );
 
     it 'filters credentials and personal data case-insensitively' => sub {
       is_deeply $scrubber->headers(\%headers),
         {
+          %credentials,
           'Content-Type'        => 'text/html',
-          'authorization'       => '[Filtered]',
-          'COOKIE'              => '[Filtered]',
-          'X-Api-Key'           => '[Filtered]',
-          'X-Forwarded-For'     => '[Filtered]',
-          'HTTP_AUTHORIZATION'  => '[Filtered]',
-          'HTTP_COOKIE'         => '[Filtered]',
-          'HTTP_X_CSRF_TOKEN'   => '[Filtered]',
           'HTTP_ACCEPT'         => 'text/html',
-          'Proxy-Authorization' => '[Filtered]',
+          'COOKIE'              => '[Filtered]',
+          'HTTP_COOKIE'         => '[Filtered]',
+          'X-Forwarded-For'     => '[Filtered]',
+          'HTTP_TRUE_CLIENT_IP' => '[Filtered]',
+          'CF-Connecting-IP'    => '[Filtered]',
+          'X-Client-IP'         => '[Filtered]',
+          'X-Cluster-Client-IP' => '[Filtered]',
+          'Fastly-Client-IP'    => '[Filtered]',
+          'X-Forwarded'         => '[Filtered]',
+          'Forwarded-For'       => '[Filtered]',
+          'X-Real-IP'           => '[Filtered]',
+          'Forwarded'           => '[Filtered]',
         };
     };
 
@@ -53,14 +97,17 @@ describe 'Sentry::DataScrubber' => sub {
       sub {
         is_deeply $pii_scrubber->headers(\%headers),
         {
-          %headers,
-          'authorization'       => '[Filtered]',
-          'X-Api-Key'           => '[Filtered]',
-          'HTTP_AUTHORIZATION'  => '[Filtered]',
-          'HTTP_X_CSRF_TOKEN'   => '[Filtered]',
-          'Proxy-Authorization' => '[Filtered]',
+          %headers, %credentials,
+          'COOKIE'      => 'lang=de; session=[Filtered]',
+          'HTTP_COOKIE' => 'lang=de; sessionid=[Filtered]',
         };
       };
+
+    it 'filters sensitive cookies of Set-Cookie' => sub {
+      is_deeply $pii_scrubber->headers({
+        'Set-Cookie' => 'sessionid=abc; Path=/; HttpOnly', }),
+        { 'Set-Cookie' => 'sessionid=[Filtered]; Path=/; HttpOnly' };
+    };
   };
 
   it 'cookies() only with send_default_pii' => sub {
@@ -94,11 +141,13 @@ describe 'Sentry::DataScrubber' => sub {
   it 'params() filters sensitive keys recursively' => sub {
     is_deeply $scrubber->params({
       user     => 'jane',
+      author   => 'joe',
       Password => 'secret',
       nested   => [{ api_key => 'abc', page => 2 }],
       }),
       {
         user     => 'jane',
+        author   => 'joe',
         Password => '[Filtered]',
         nested   => [{ api_key => '[Filtered]', page => 2 }],
       };
@@ -122,11 +171,43 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
-  it 'url() removes credentials and filters sensitive query parameters' =>
-    sub {
-      is $scrubber->url('https://user:pass@example.com/p?token=abc&page=2'),
-      'https://example.com/p?token=%5BFiltered%5D&page=2';
+  describe 'json_body()' => sub {
+    it 'decodes and scrubs JSON' => sub {
+      is_deeply $scrubber->json_body(
+        '{"user":{"name":"jane","password":"secret"},"items":[1,2]}'),
+        {
+          user  => { name => 'jane', password => '[Filtered]' },
+          items => [1, 2]
+        };
     };
+
+    it 'leaves out empty, invalid and too big bodies' => sub {
+      my $big = '{"text":"' . ('x' x 2_000) . '"}';
+
+      is_deeply [
+        $scrubber->json_body(undef),
+        $scrubber->json_body(''),
+        $scrubber->json_body('password=secret'),
+        Sentry::DataScrubber->new(max_request_body_size => 'small')
+          ->json_body($big),
+        Sentry::DataScrubber->new(max_request_body_size => 'always')
+          ->json_body($big),
+        ],
+        [undef, undef, undef, undef, { text => 'x' x 2_000 }];
+    };
+  };
+
+  describe 'url()' => sub {
+    it 'removes credentials and filters sensitive query parameters' => sub {
+      is $scrubber->url('https://user:pass@example.com/p?token=abc&page=2'),
+        'https://example.com/p?token=%5BFiltered%5D&page=2';
+    };
+
+    it 'removes the fragment' => sub {
+      is $scrubber->url('https://example.com/cb#access_token=abc&state=1'),
+        'https://example.com/cb';
+    };
+  };
 };
 
 runtests;
