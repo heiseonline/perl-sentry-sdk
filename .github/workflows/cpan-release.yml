@@ -1,0 +1,154 @@
+# Releases master to CPAN with `milla release`, after the full CI and the
+# approval of a reviewer of the environment `cpan`, which alone holds the PAUSE
+# credentials and the deploy key that may push the release commit and tag.
+# The tag push starts github-release.yml, as after a local `milla release`.
+name: CPAN release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release (X.Y.Z)
+        required: true
+        type: string
+      trial:
+        description: TRIAL release (a developer release CPAN does not index as the latest)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Only master is released
+        if: github.ref != 'refs/heads/master'
+        run: |
+          echo "::error::Releases are made from master, not $GITHUB_REF"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: .github/ci/check-release-version "$VERSION"
+
+  ci:
+    name: CI
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Release to CPAN
+    needs: [check, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: cpan
+    # Pushes use the deploy key, not the GITHUB_TOKEN
+    permissions:
+      contents: read
+    env:
+      PERL5LIB: ${{ github.workspace }}/local/lib/perl5
+      VERSION: ${{ inputs.version }}
+    steps:
+      # Without credentials: the dependency installation below runs code from
+      # CPAN, which must not find the deploy key
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Git::Contributors reads the whole history
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+        with:
+          perl-version: '5.40'
+
+      # No cache: a cache written by any branch's CI would supply the code
+      # that runs next to the credentials
+      - run: .github/ci/install-deps develop
+
+      # The approval may have waited for hours
+      - name: Check the version and that master is still the tested commit
+        run: |
+          .github/ci/check-release-version "$VERSION"
+          git fetch --quiet origin master
+          if [[ $(git rev-parse HEAD) != $(git rev-parse origin/master) ]]; then
+            echo "::error::master has moved since the tested commit $GITHUB_SHA"
+            exit 1
+          fi
+
+      # The release commit is the maintainer's, not a bot's: Git::Contributors
+      # would list a bot as contributor of the next release
+      - name: git identity
+        env:
+          NAME: ${{ vars.RELEASE_GIT_NAME }}
+          EMAIL: ${{ vars.RELEASE_GIT_EMAIL }}
+        run: |
+          if [[ -z $NAME || -z $EMAIL ]]; then
+            echo '::error::Set RELEASE_GIT_NAME and RELEASE_GIT_EMAIL in the environment cpan'
+            exit 1
+          fi
+          git config user.name "$NAME"
+          git config user.email "$EMAIL"
+
+      # The host keys come from the API over HTTPS instead of ssh-keyscan,
+      # which would trust whatever answers. The dry run fails before the
+      # upload if the key cannot push at all (rulesets are not checked).
+      - name: Deploy key
+        env:
+          DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/release_key)
+          curl -fsS --retry 3 https://api.github.com/meta \
+            | perl -MJSON::PP -0777 -ne 'print "github.com $_\n" for @{decode_json($_)->{ssh_keys}}' \
+            > ~/.ssh/known_hosts
+          git config core.sshCommand 'ssh -i ~/.ssh/release_key -o IdentitiesOnly=yes'
+          git remote set-url origin "git@github.com:$GITHUB_REPOSITORY.git"
+          git push --dry-run origin HEAD:refs/heads/master
+
+      - name: Write ~/.pause
+        env:
+          PAUSE_USERNAME: ${{ secrets.PAUSE_USERNAME }}
+          PAUSE_PASSWORD: ${{ secrets.PAUSE_PASSWORD }}
+        run: |
+          umask 077
+          printf 'user %s\npassword %s\n' "$PAUSE_USERNAME" "$PAUSE_PASSWORD" > ~/.pause
+
+      # Tests, uploads, then commits the Changes, tags and pushes both. The
+      # tests and every module milla loads can read ~/.pause and the key, as
+      # in a local release.
+      - name: milla release
+        env:
+          DZIL_CONFIRMRELEASE_DEFAULT: 1
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          trial=()
+          if [[ $TRIAL == true ]]; then
+            trial=(--trial)
+          fi
+          V=$VERSION local/bin/milla release "${trial[@]}"
+
+      # After the upload a failed push loses the release commit with the
+      # runner, and a re-run refuses the version as already on CPAN
+      - name: Show the unpushed release commit
+        if: failure()
+        run: |
+          if git log --oneline origin/master..HEAD | grep -q .; then
+            echo "::error::Not pushed. Apply this patch to master, then tag and push: git tag -a -m $VERSION $VERSION"
+            git format-patch --stdout origin/master..HEAD
+          fi
+
+      - name: Remove the credentials
+        if: always()
+        run: rm -f ~/.pause ~/.ssh/release_key

@@ -12,6 +12,8 @@ on:
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch:
+  # The gate of the CPAN release
+  workflow_call:
 
 permissions:
   contents: read

@@ -1,0 +1,31 @@
+#!/usr/bin/env perl
+# Prints the Changes section of a version, without its header line, and exits
+# 1 if there is none or it is empty. With --trial, exits 0 only for a TRIAL
+# release.
+use v5.30;
+use warnings;
+use Getopt::Long qw(GetOptions);
+
+GetOptions('trial' => \my $trial_check) or exit 2;
+my $version = shift // die "usage: $0 [--trial] VERSION [Changes]\n";
+my $file    = shift // 'Changes';
+
+open my $changes, '<', $file or die "$file: $!\n";
+my ($header, @section);
+while (my $line = <$changes>) {
+  if ($line =~ /\A(\S+)/) {
+    last if defined $header;
+    $header = $line if $1 eq $version;
+  }
+  elsif (defined $header) {
+    push @section, $line;
+  }
+}
+exit 1 unless defined $header;
+exit($header =~ /\(TRIAL RELEASE\)/ ? 0 : 1) if $trial_check;
+
+my $notes = join '', @section;
+$notes =~ s/\A\s*\n//;
+$notes =~ s/\s+\z/\n/;
+exit 1 unless $notes =~ /\S/;
+print $notes;

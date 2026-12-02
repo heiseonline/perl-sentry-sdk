@@ -1,6 +1,7 @@
 # One issue for failed scheduled CI runs: opened on the first failure,
-# commented on further ones, closed by the next success. A workflow of its own,
-# so that ci.yml needs no more than read permissions.
+# commented on further ones, closed by the next success. A workflow of its own
+# because ci.yml is also called by the release, which must not grant it
+# issues: write.
 name: Scheduled CI report
 
 on:
