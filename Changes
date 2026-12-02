@@ -46,18 +46,18 @@ Revision history for Sentry-SDK
     - Both ways of sending take the same path to Sentry. Certificates are
       always verified, also with MOJO_INSECURE, against the new option
       ca_certs or IO::Socket::SSL's default CAs (SSL_CERT_FILE,
-      SSL_CERT_DIR, OpenSSL's, Mozilla::CA; where that is only a
-      directory, HTTP::Tiny also trusts a bundle file); MOJO_CA_FILE is no
-      longer read. Redirects are never followed, also with MOJO_MAX_REDIRECTS, so
-      that credentials and events cannot end up elsewhere. Proxies are
-      taken from the new options http_proxy and https_proxy (as in
-      sentry-python; an empty string means none), else from the
-      environment of the DSN's scheme (https_proxy, http_proxy, all_proxy,
-      no_proxy; HTTP_PROXY not in CGI requests, where clients can set it).
-      Before, Mojo::UserAgent ignored proxy variables. Only http:// proxies
-      work; others are ignored with a warning. Migration: set ca_certs
-      instead of MOJO_CA_FILE; set https_proxy => '' if a proxy of the
-      environment must not be used for Sentry.
+      SSL_CERT_DIR, OpenSSL's, Mozilla::CA; where that is only a directory,
+      HTTP::Tiny also trusts a bundle file); MOJO_CA_FILE is no longer read.
+      Redirects are never followed, also with MOJO_MAX_REDIRECTS, so that
+      credentials and events cannot end up elsewhere. Proxies are taken from
+      the new options http_proxy and https_proxy (as in sentry-python; an
+      empty string means none), else from the environment of the DSN's
+      scheme (https_proxy, http_proxy, all_proxy, no_proxy; HTTP_PROXY not
+      in CGI requests, where clients can set it). Before, Mojo::UserAgent
+      ignored proxy variables. Only http:// proxies work; others are ignored
+      with a warning. Migration: set ca_certs instead of MOJO_CA_FILE; set
+      https_proxy => '' if a proxy of the environment must not be used for
+      Sentry.
     - Sentry::Transport::Http sends envelopes (send_envelope) instead of
       events (send); Sentry::Client->transport replaces the internal
       _transport. Migration: code that called the transport directly
@@ -222,21 +222,21 @@ Revision history for Sentry-SDK
       request and again only when sentry_options or the SENTRY_* variables
       change, instead of in every cgiapp_init, and no longer resets the
       scopes. Without sentry_options it keeps a client the application
-      initialized itself. Callbacks such as before_send are still taken
-      from every request, so closures created per request keep working.
-      Every request runs in clones of the isolation and the current scope:
-      the plugin wraps CGI::Application::run in with_isolation_scope, which restores
-      the scopes of the process however the request ends. Breadcrumbs
-      recorded before the request are not attached to its events; what an
-      application overriding run does around the inherited run happens in
-      the scopes of the process. Exceptions ending run outside of run modes
-      (e.g. in cgiapp_prerun) are captured as unhandled too and end the
-      transaction with internal_error at once, not when the application
-      object is destroyed. Its
-      callbacks are added to every application object, so they run ahead
-      of cgiapp_prerun. The tags runtime and server_name and the breadcrumbs
-      prerun and postrun are gone; server_name is sent as event attribute.
-      Migration: adapt searches and alerts that use the tags.
+      initialized itself. Callbacks such as before_send are still taken from
+      every request, so closures created per request keep working. Every
+      request runs in clones of the isolation and the current scope: the
+      plugin wraps CGI::Application::run in with_isolation_scope, which
+      restores the scopes of the process however the request ends.
+      Breadcrumbs recorded before the request are not attached to its
+      events; what an application overriding run does around the inherited
+      run happens in the scopes of the process. Exceptions ending run
+      outside of run modes (e.g. in cgiapp_prerun) are captured as unhandled
+      too and end the transaction with internal_error at once, not when the
+      application object is destroyed. The plugin's callbacks are added to
+      every application object, so they run ahead of cgiapp_prerun. The tags
+      runtime and server_name and the breadcrumbs prerun and postrun are
+      gone; server_name is sent as event attribute. Migration: adapt
+      searches and alerts that use the tags.
 
     Integrations and tracing
 
@@ -347,10 +347,10 @@ Revision history for Sentry-SDK
     - HTTP::Tiny 0.076 or newer (the release of Perl 5.30) is required.
       Releases before 0.083 do not verify certificates by default
       (CVE-2023-31486), but the SDK always enables verification, so the
-      HTTP::Tiny of Perl 5.30 to 5.36 needs no upgrade. IO::Socket::SSL
-      and Net::SSLeay are required for https DSNs. JSON is encoded with Cpanel::JSON::XS 3.0201 or newer if
-      installed, otherwise with the core module JSON::PP.
-      Migration: none; cpanm installs them.
+      HTTP::Tiny of Perl 5.30 to 5.36 needs no upgrade. IO::Socket::SSL and
+      Net::SSLeay are required for https DSNs. JSON is encoded with
+      Cpanel::JSON::XS 3.0201 or newer if installed, otherwise with the core
+      module JSON::PP. Migration: none; cpanm installs them.
     - The suggestions IO::Socket::Socks, Net::DNS::Native (only used by
       Mojo::UserAgent) and Role::Tiny (unused) are gone.
     - HTTP::Status is no longer required, and with it HTTP-Message, URI,
@@ -446,10 +446,9 @@ Revision history for Sentry-SDK
 
     Integrations
 
-    - Integrations are configured by passing an instance to
-      `integrations`, which replaces the default instance of the same
-      class, e.g. `integrations => [Sentry::Integration::DBI->new(breadcrumbs
-      => 0)]`.
+    - Integrations are configured by passing an instance to `integrations`,
+      which replaces the default instance of the same class, e.g.
+      `integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)]`.
     - Integrations instrument modules loaded after init as well, and never
       load modules or die when a module is not installed. An integration
       whose module lacks what it relies on (e.g. internals of
