@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Hub;
 use Sentry::Hub::Scope;
@@ -63,6 +64,44 @@ describe 'Sentry::Hub' => sub {
     my $other = Sentry::Hub->new;
 
     ok $other->get_current_scope != $hub->get_current_scope;
+  };
+
+  describe 'last_event_id()' => sub {
+    my $transport;
+
+    before each => sub {
+      $transport = Mock::Sentry::Transport::HTTP->new;
+      $hub->client(Sentry::Client->new(
+        _transport => $transport,
+        _options   => { before_send => sub ($event, $hint) {
+          $event->{message} eq 'drop' ? undef : $event } },
+      ));
+    };
+
+    it 'is the id of the last sent event' => sub {
+      my $event_id = $hub->capture_message('keep');
+      $hub->capture_message('drop');
+
+      is_deeply [$event_id, $hub->last_event_id],
+        [$transport->events_sent->[0]{event_id}, $event_id];
+    };
+
+    it 'is not changed by transactions' => sub {
+      my $event_id = $hub->capture_message('keep');
+      my $transaction_id
+        = $hub->capture_event({ type => 'transaction', transaction => 'tx' });
+
+      is_deeply [$hub->last_event_id, defined $transaction_id ? 1 : 0],
+        [$event_id, 1];
+    };
+
+    it 'is undef without client' => sub {
+      $hub->client(undef);
+      $hub->_last_event_id(undef);
+
+      is_deeply [$hub->capture_message('foo'), $hub->last_event_id],
+        [undef, undef];
+    };
   };
 
   describe 'start_transaction()' => sub {

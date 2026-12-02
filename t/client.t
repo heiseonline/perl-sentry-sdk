@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Capture::Tiny 'capture_stderr';
 use Mock::Sentry::Transport::HTTP;
 use Mojo::Util 'dumper';
 use Scalar::Util 'looks_like_number';
@@ -14,6 +15,15 @@ use Sentry::Client;
 use Sentry::Hub::Scope;
 use Sentry::Severity;
 use Test::Spec;
+
+{
+
+  package My::Error;
+  use Mojo::Base -base;
+
+  package My::Error::Sub;
+  use Mojo::Base 'My::Error';
+}
 
 describe 'Sentry::Client' => sub {
   my $client;
@@ -144,14 +154,155 @@ describe 'Sentry::Client' => sub {
       $transport->expect_to_have_sent_data(dist => 'abc');
     };
 
-    it 'discarded the event' => sub {
+    it 'discards the event without error and returns undef' => sub {
       $client->_options->{before_send} = sub ($event, $hint) {
         return undef;
       };
 
-      $client->capture_message('katze');
-      $transport->expect_not_to_have_sent;
+      my $event_id;
+      my $stderr = capture_stderr { $event_id = $client->capture_message('katze') };
+      is_deeply [$event_id, $transport->events_sent, $stderr], [undef, [], ''];
     };
+
+    it 'gets the original exception in the hint' => sub {
+      my $hint;
+      $client->_options->{before_send} = sub ($event, $given_hint) {
+        $hint = $given_hint;
+        return $event;
+      };
+      my $exception = My::Error->new;
+
+      $client->capture_exception($exception, { capture_context => undef });
+
+      is_deeply $hint,
+        { original_exception => $exception, capture_context => undef };
+    };
+
+    it 'is not called for transactions' => sub {
+      $client->_options->{before_send} = sub { die 'must not be called' };
+
+      $client->capture_event({ type => 'transaction', transaction => 'tx' });
+
+      $transport->expect_to_have_sent_once;
+    };
+  };
+
+  describe 'before_send_transaction' => sub {
+    before each => sub {
+      $client->_options->{before_send_transaction} = sub ($event, $hint) {
+        return undef if $event->{transaction} eq 'drop';
+        $event->{tags}{seen} = 1;
+        return $event;
+      };
+    };
+
+    it 'alters and drops transactions' => sub {
+      my @event_ids = map {
+        $client->capture_event({ type => 'transaction', transaction => $_ })
+      } qw(keep drop);
+
+      is_deeply [
+        defined $event_ids[0] ? 1 : 0,
+        $event_ids[1], $transport->events_sent->[0]{tags},
+        scalar $transport->events_sent->@*
+        ],
+        [1, undef, { seen => 1 }, 1];
+    };
+
+    it 'is not called for errors' => sub {
+      $client->capture_message('drop');
+
+      is_deeply [scalar $transport->events_sent->@*,
+        $transport->events_sent->[0]{tags}],
+        [1, undef];
+    };
+  };
+
+  describe 'ignore_errors' => sub {
+    before each => sub {
+      $client->_options->{ignore_errors}
+        = ['My::Error', 'HASH', qr/^ignore me/];
+    };
+
+    it 'drops exceptions of the given classes and their subclasses' => sub {
+      is_deeply [
+        $client->capture_exception(My::Error->new),
+        $client->capture_exception(My::Error::Sub->new),
+        $client->capture_exception({ code => 42 }),
+        $transport->events_sent
+        ],
+        [undef, undef, undef, []];
+    };
+
+    it 'drops exceptions whose message matches a regex' => sub {
+      is_deeply [$client->capture_exception("ignore me\n"),
+        $transport->events_sent],
+        [undef, []];
+    };
+
+    it 'sends other exceptions and messages' => sub {
+      $client->capture_exception("keep me\n");
+      $client->capture_message('ignore me');
+
+      is scalar $transport->events_sent->@*, 2;
+    };
+  };
+
+  describe 'ignore_transactions' => sub {
+    it 'drops transactions with a matching name' => sub {
+      $client->_options->{ignore_transactions} = [qr{/health\z}];
+
+      $client->capture_event({ type => 'transaction', transaction => $_ })
+        for 'GET /health', 'GET /users';
+
+      is_deeply [map { $_->{transaction} } $transport->events_sent->@*],
+        ['GET /users'];
+    };
+  };
+
+  describe 'sample_rate' => sub {
+    it 'drops errors but not transactions' => sub {
+      $client->_options->{sample_rate} = 0;
+
+      is_deeply [
+        $client->capture_message('dropped'),
+        $client->capture_exception('dropped'),
+        $client->capture_event({ type => 'transaction', transaction => 'tx' })
+          ? 1
+          : 0,
+        ],
+        [undef, undef, 1];
+    };
+  };
+
+  describe 'event processors' => sub {
+    it 'drops the event if a processor returns undef' => sub {
+      my $scope = Sentry::Hub::Scope->new;
+      $scope->add_event_processor(sub { undef });
+      $scope->add_event_processor(sub { die 'must not be called' });
+
+      is_deeply [$client->capture_message('foo', undef, undef, $scope),
+        $transport->events_sent],
+        [undef, []];
+    };
+  };
+
+  describe 'failures' => sub {
+    it 'are logged and return undef' => sub {
+      $client->_options->{before_send} = sub { die "broken\n" };
+
+      my $event_id;
+      my $stderr = capture_stderr { $event_id = $client->capture_message('x') };
+
+      is_deeply [$event_id, $stderr],
+        [undef, "[Sentry] ERROR: Capturing the event failed: broken\n"];
+    };
+  };
+
+  it 'returns the event id of sent events' => sub {
+    my $event_id = $client->capture_message('hello');
+
+    is $event_id, $transport->events_sent->[0]{event_id};
   };
 };
 

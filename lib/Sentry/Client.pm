@@ -5,6 +5,7 @@ use Data::Dumper;
 use Mojo::Exception;
 use Mojo::Home;
 use Mojo::Util 'dumper';
+use List::Util 'any';
 use Scalar::Util 'blessed';
 use Sentry::DSN;
 use Sentry::Hub::Scope;
@@ -135,21 +136,20 @@ sub _dump_reference ($reference) {
 }
 
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
+  $hint = { original_exception => $exception, ($hint // {})->%* };
   my $event = $self->event_from_exception($exception, $hint);
 
   return $self->_capture_event($event, $hint, $scope);
 }
 
+# Returns the event id, or undef if the event was not sent
 sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
-  my $event_id;
-
-  try {
-    $event_id = $self->_process_event($event, $hint, $scope)->{event_id};
+  return try {
+    $self->_process_event($event, $hint // {}, $scope);
   } catch {
-    logger->error($_);
+    logger->error("Capturing the event failed: $_");
+    undef;
   };
-
-  return $event_id;
 }
 
 # Captures the event by merging it with other data with defaults from the
@@ -179,7 +179,7 @@ sub _normalize_event ($self, $event) {
 
 sub _apply_client_options ($self, $event) {
   my $options          = $self->_options;
-  my $max_value_length = $options->{max_value_length} // 250;
+  my $max_value_length = $options->{max_value_length};
 
   $event->{environment} //= $options->{environment} // 'production';
   $event->{dist}        //= $options->{dist};
@@ -232,36 +232,69 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   # is not provided.
   my $final_scope = $scope;
   if (($hint // {})->{capture_context}) {
-    $final_scope = $scope->clone()->update($hint->{capture_context});
+    $final_scope = ($scope // Sentry::Hub::Scope->new)->clone()
+      ->update($hint->{capture_context});
   }
 
-  # We prepare the result here with a resolved Event.
+  # Event processors of the scope get the finished event, so this comes last
   my $result = \%prepared;
-  # This should be the last thing called, since we want that
-  # {@link Hub.addEventProcessor} gets the finished prepared event.
-  if ($final_scope) {
+  $result = $final_scope->apply_to_event(\%prepared, $hint) if $final_scope;
 
-    # In case we have a hub we reassign it.
-    $result = $final_scope->apply_to_event(\%prepared, $hint);
-  }
-
-  return $self->_normalize_event($result);
+  return $result && $self->_normalize_event($result);
 }
 
 sub _process_event ($self, $event, $hint, $scope) {
-  my $prepared = $self->_prepare_event($event, $scope, $hint);
+  my $options        = $self->_options;
+  my $is_transaction = ($event->{type} // '') eq 'transaction';
 
-  my $before_send = $self->_options->{before_send}
-    // sub ($event, $hint) {$event};
+  if ($is_transaction) {
+    return _discard('ignore_transactions')
+      if $self->_is_ignored_transaction($event);
+  } else {
+    return _discard('sample_rate') if rand() >= $options->{sample_rate};
+    return _discard('ignore_errors') if $self->_is_ignored_error($event, $hint);
+  }
 
-  my $processed_event = $before_send->($prepared, $hint // {});
+  my $prepared = $self->_prepare_event($event, $scope, $hint)
+    // return _discard('an event processor');
 
-  die 'An event processor returned undef, will not send event.'
-    unless $processed_event;
+  my $callback_name
+    = $is_transaction ? 'before_send_transaction' : 'before_send';
+  if (my $callback = $options->{$callback_name}) {
+    $prepared = $callback->($prepared, $hint) // return _discard($callback_name);
+  }
 
-  $self->_send_event($processed_event);
+  $self->_send_event($prepared);
 
-  return $processed_event;
+  return $prepared->{event_id};
+}
+
+# Dropping events on purpose is no error
+sub _discard ($reason) {
+  logger->log("Event discarded by $reason");
+  return undef;
+}
+
+sub _is_ignored_error ($self, $event, $hint) {
+  my $exception = _first_exception($event) or return 0;
+  my $original  = $hint->{original_exception};
+
+  return any {
+    ref $_ eq 'Regexp' ? ($exception->{value} // '') =~ $_
+      : blessed $original ? $original->isa($_)
+      :                     ($exception->{type} // '') eq $_;
+  }
+  $self->_options->{ignore_errors}->@*;
+}
+
+sub _first_exception ($event) {
+  my $exception = $event->{exception};
+  return ref $exception eq 'HASH' && ($exception->{values} // [])->[0];
+}
+
+sub _is_ignored_transaction ($self, $event) {
+  my $name = $event->{transaction} // return 0;
+  return any { $name =~ $_ } $self->_options->{ignore_transactions}->@*;
 }
 
 sub _send_event ($self, $event) {

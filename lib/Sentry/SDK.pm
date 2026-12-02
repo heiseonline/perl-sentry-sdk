@@ -61,6 +61,10 @@ sub capture_exception ($package, $exception, $capture_context = undef) {
     { capture_context => ref($capture_context) ? $capture_context : undef, });
 }
 
+sub last_event_id ($package) {
+  return Sentry::Hub->get_current_hub()->last_event_id;
+}
+
 sub configure_scope ($package, $cb) {
   Sentry::Hub->get_current_hub()->configure_scope($cb);
 }
@@ -157,6 +161,12 @@ This option limits that header to URLs containing one of the given strings
 or matching one of the given regexes. By default, the header is added to all
 requests.
 
+=head3 sample_rate
+
+A number between 0 and 1: the share of error and message events that is
+sent. Defaults to 1 (all). Transactions are sampled with
+L</traces_sample_rate>.
+
 =head3 before_send
 
   Sentry::SDK->init({
@@ -168,13 +178,58 @@ requests.
       }
 
       # add a custom tag otherwise
-      $event->tags->{foo} = 'bar';
+      $event->{tags}{foo} = 'bar';
 
       return $event;
-    };
+    },
   });
 
-C<beforeSend> is called immediately before the event is sent to the server, so it’s the final place where you can edit its data. It receives the event object as a parameter, so you can use that to modify the event’s data or drop it completely (by returning C<undef>) based on custom logic and the data available on the event.
+Called for error and message events immediately before they are sent, so
+it's the final place where you can edit their data. Return the (modified)
+event, or C<undef> to drop it. For exceptions,
+C<< $hint->{original_exception} >> holds the captured exception.
+
+=head3 before_send_transaction
+
+  Sentry::SDK->init({
+    before_send_transaction => sub ($transaction, $hint) {
+      return undef if $transaction->{transaction} eq '/metrics';
+      return $transaction;
+    },
+  });
+
+Like L</before_send>, but for transactions.
+
+=head3 ignore_errors
+
+  Sentry::SDK->init({
+    ignore_errors => ['My::NotFound', qr/^Client closed connection/],
+  });
+
+Exceptions to drop: a string is a class name, matching exceptions of that
+class and its subclasses (or, for exceptions that are no objects, the
+reference type, e.g. C<HASH>); a regex is matched against the exception
+message.
+
+=head3 ignore_transactions
+
+  Sentry::SDK->init({
+    ignore_transactions => ['/health', qr{^GET /static/}],
+  });
+
+Transactions to drop by name. As in other Sentry SDKs, strings are regexes
+matching the end of the name (C</health> drops C<GET /health>); pass
+C<qr//> objects for other matches.
+
+=head3 max_spans
+
+The maximum number of child spans recorded per transaction, default 1000.
+Further spans work, but are not sent.
+
+=head3 max_value_length
+
+Messages and exception values are cut after this many characters, default
+250.
 
 =head3 integrations
 
@@ -234,6 +289,17 @@ You can manually add breadcrumbs whenever something interesting happens. For exa
   }
 
 You can pass an error object to capture_exception() to get it captured as event. It's possible to throw strings as errors.
+
+All C<capture_*> functions return the id of the event, or C<undef> if it
+was not sent (no DSN, dropped by sampling, L</ignore_errors>,
+L</before_send> or an event processor, or an error inside the SDK).
+
+=head2 last_event_id
+
+  my $event_id = Sentry::SDK->last_event_id;
+
+The id of the last error or message event sent (transactions don't count),
+e.g. to show it to the user. C<undef> if none was sent.
 
 =head2 capture_message
 

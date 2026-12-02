@@ -156,8 +156,9 @@ sub apply_to_event ($self, $event, $hint = undef) {
   my @event_processors
     = (get_global_event_processors()->@*, $self->event_processors->@*);
 
+  # A processor returning undef drops the event
   foreach my $processor (@event_processors) {
-    $event = $processor->($event, $hint);
+    $event = $processor->($event, $hint) // return undef;
   }
 
   return $event;

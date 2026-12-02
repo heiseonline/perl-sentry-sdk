@@ -17,7 +17,6 @@ use Sentry::Severity;
 use Sys::Hostname 'hostname';
 use Test::Exception;
 use Test::Spec;
-use UUID::Tiny 'is_UUID_string';
 use version;
 
 sub default_options () {
@@ -133,38 +132,50 @@ describe 'Sentry::SDK' => sub {
     };
 
     it 'capture_message()' => sub {
-      Sentry::SDK->capture_message('foo', Sentry::Severity->Warning);
+      my $event_id
+        = Sentry::SDK->capture_message('foo', Sentry::Severity->Warning);
 
       my $captured = $client->_captured_message;
-      is $captured->{level}   => 'warning';
-      is $captured->{message} => 'foo';
       isa_ok $captured->{scope}, 'Sentry::Hub::Scope';
-      is_UUID_string $captured->{hint}{event_id};
+      is_deeply [
+        $event_id, Sentry::SDK->last_event_id,
+        $captured->@{qw(message level hint)}
+        ],
+        [
+        'mock-event-id', 'mock-event-id', 'foo', 'warning',
+        { capture_context => undef }
+        ];
     };
 
     it 'capture_event()' => sub {
       my $event   = { foo   => 'bar' };
       my $context = { level => Sentry::Severity->Error };
-      Sentry::SDK->capture_event($event, $context);
+      my $event_id = Sentry::SDK->capture_event($event, $context);
 
       my $captured = $client->_captured_message;
       isa_ok $captured->{scope}, 'Sentry::Hub::Scope';
-      is_deeply $captured->{event},                 $event;
-      is_deeply $captured->{hint}{capture_context}, $context;
-      is_UUID_string $captured->{hint}{event_id};
+      is_deeply [$event_id, $captured->@{qw(event hint)}],
+        ['mock-event-id', $event, { capture_context => $context }];
     };
 
     it 'capture_exception()' => sub {
       my $exception = Mojo::Exception->new('ohoh');
       my $context   = { level => Sentry::Severity->Warning };
-      Sentry::SDK->capture_exception($exception, $context);
+      my $event_id  = Sentry::SDK->capture_exception($exception, $context);
 
       my $captured = $client->_captured_message;
       isa_ok $captured->{scope}, 'Sentry::Hub::Scope';
-      is_deeply $captured->{exception}, $exception;
-      is_deeply $captured->{hint}{original_exception} => $exception;
-      is_deeply $captured->{hint}{capture_context}, $context;
-      is_UUID_string $captured->{hint}{event_id};
+      is_deeply [$event_id, $captured->@{qw(exception hint)}],
+        ['mock-event-id', $exception, { capture_context => $context }];
+    };
+
+    it 'returns undef and keeps last_event_id for dropped events' => sub {
+      Sentry::SDK->capture_message('sent');
+      $client->event_id(undef);
+
+      is_deeply [Sentry::SDK->capture_message('dropped'),
+        Sentry::SDK->last_event_id],
+        [undef, 'mock-event-id'];
     };
   };
 

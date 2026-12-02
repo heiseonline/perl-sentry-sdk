@@ -9,7 +9,6 @@ use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::SamplingMethod;
 use Sentry::Tracing::Transaction;
-use Sentry::Util qw(uuid4);
 use Time::HiRes  qw(time);
 use Try::Tiny;
 
@@ -78,53 +77,47 @@ sub get_scope ($self) {
   return $self->get_current_scope;
 }
 
+# Returns what the client returns, i.e. the event id unless the event was
+# dropped
 sub _invoke_client ($self, $method, @args) {
-  my $client = $self->client or return;
+  my $client = $self->client or return undef;
   my $scope  = $self->get_current_scope;
 
   # Capturing must never break the application
-  try {
+  return try {
     $client->$method(@args, $scope);
   } catch {
     logger->error("Calling $method on the client failed: $_");
+    undef;
   };
-  return;
 }
 
-sub _new_event_id ($self) {
-  $self->_last_event_id(uuid4());
+sub last_event_id ($self) {
   return $self->_last_event_id;
 }
 
-sub capture_message ($self, $message, $level = undef, $hint = undef,) {
-  $level //= Sentry::Severity->Info;
-  my $event_id = $self->_new_event_id();
-
-  $self->_invoke_client('capture_message', $message, $level,
-    { ($hint // {})->%*, event_id => $event_id });
-
+# Transactions are no events the user could refer to, e.g. in a feedback form
+sub _remember_event_id ($self, $event_id) {
+  $self->_last_event_id($event_id) if defined $event_id;
   return $event_id;
+}
+
+sub capture_message ($self, $message, $level = undef, $hint = undef) {
+  return $self->_remember_event_id($self->_invoke_client(
+    'capture_message', $message, $level // Sentry::Severity->Info, $hint
+  ));
 }
 
 sub capture_exception ($self, $exception, $hint = undef) {
-  $hint //= {};
-  my $event_id = $self->_new_event_id();
-
-  $hint->{original_exception} = $exception;
-
-  $self->_invoke_client('capture_exception', $exception,
-    { $hint->%*, event_id => $event_id });
-
-  return $event_id;
+  return $self->_remember_event_id(
+    $self->_invoke_client('capture_exception', $exception, $hint));
 }
 
 sub capture_event ($self, $event, $hint = undef) {
-  my $event_id = $self->_new_event_id();
-
-  $self->_invoke_client('capture_event', $event,
-    { ($hint // {})->%*, event_id => $event_id });
-
-  return $event_id;
+  my $event_id = $self->_invoke_client('capture_event', $event, $hint);
+  return ($event->{type} // '') eq 'transaction'
+    ? $event_id
+    : $self->_remember_event_id($event_id);
 }
 
 sub add_breadcrumb ($self, $crumb, $hint = undef) {
