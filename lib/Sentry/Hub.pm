@@ -15,13 +15,8 @@ use Try::Tiny;
 my $Instance;
 
 has _last_event_id => undef;
-has _stack         => sub { [{}] };
 has client         => undef;
 has scopes         => sub { [Sentry::Hub::Scope->new] };
-
-sub init ($package, $options) {
-  $Instance = Sentry::Hub->new($options);
-}
 
 sub reset ($self) {
   $self->scopes([Sentry::Hub::Scope->new]);
@@ -73,10 +68,6 @@ sub run_in_scope ($self, $scope, $cb) {
   };
 }
 
-sub get_scope ($self) {
-  return $self->get_current_scope;
-}
-
 # Returns what the client returns, i.e. the event id unless the event was
 # dropped
 sub _invoke_client ($self, $method, @args) {
@@ -122,10 +113,6 @@ sub capture_event ($self, $event, $hint = undef) {
 
 sub add_breadcrumb ($self, $crumb, $hint = undef) {
   $self->get_current_scope->add_breadcrumb($crumb, $hint);
-}
-
-sub run ($self, $cb) {
-  $cb->($self);
 }
 
 sub sample ($self, $transaction, $sampling_context) {

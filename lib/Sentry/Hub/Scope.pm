@@ -94,10 +94,14 @@ sub add_error_processor ($self, $error_event_processor) {
   push $self->error_event_processors->@*, $error_event_processor;
 }
 
+# Keeps the event processors, like other Sentry SDKs: they are set up by
+# integrations, not by the application
 sub clear ($self) {
-
-  # Resets a scope to default values while keeping all registered event
-  # processors. This does not affect either child or parent scopes
+  delete $self->@{
+    qw(breadcrumbs contexts extra fingerprint level propagation_context span
+      tags transaction_name user)
+  };
+  return $self;
 }
 
 # Breadcrumbs added directly to a scope (e.g. in configure_scope) get the
@@ -189,8 +193,12 @@ sub apply_to_event ($self, $event, $hint = undef) {
     = [($event->{breadcrumbs} // [])->@*, map { +{ $_->%* } } $self->breadcrumbs->@*]
     unless ($event->{type} // '') eq 'transaction';
 
-  my @event_processors
-    = (get_global_event_processors()->@*, $self->event_processors->@*);
+  # Error processors first, like in sentry-python
+  my @event_processors = (
+    (ref $event->{exception} eq 'HASH' ? $self->error_event_processors->@* : ()),
+    get_global_event_processors()->@*,
+    $self->event_processors->@*,
+  );
 
   # A processor returning undef drops the event
   foreach my $processor (@event_processors) {

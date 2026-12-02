@@ -26,7 +26,6 @@ has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options => sub { {} };
 has _transport =>
   sub ($self) { Sentry::Transport::Http->new(dsn => $self->_dsn) };
-has scope        => sub { Sentry::Hub::Scope->new };
 has integrations => sub ($self) {
   Sentry::Integration->resolve(
     $self->_options->{integrations} // [],
@@ -52,9 +51,6 @@ has _integrations_by_class =>
 sub get_integration ($self, $class) {
   return $self->_integrations_by_class->{$class};
 }
-
-#  (alternatively normal constructor) This takes typically an object with options + dsn.
-sub from_config ($package, $config) { }
 
 sub event_from_message (
   $self, $message,
@@ -153,11 +149,6 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
     undef;
   };
 }
-
-# Captures the event by merging it with other data with defaults from the
-# client. In addition, if a scope is passed to this system, the data from the
-# scope passes it to the internal transport.
-# sub capture_event ($self, $event, $scope) { }
 
 # Flushes out the queue for up to timeout seconds. If the client can guarantee
 # delivery of events only up to the current point in time this is preferred.

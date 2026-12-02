@@ -176,6 +176,66 @@ describe 'Sentry::Hub::Scope' => sub {
     };
   };
 
+  describe 'clear()' => sub {
+    it 'resets the data and keeps the event processors' => sub {
+      my $processor       = sub { $_[0] };
+      my $error_processor = sub { $_[0] };
+      my $trace_id        = $scope->propagation_context->{trace_id};
+      $scope->add_event_processor($processor);
+      $scope->add_error_processor($error_processor);
+      $scope->set_tag(foo => 'bar');
+      $scope->set_extra(foo => 'bar');
+      $scope->set_context(foo => {});
+      $scope->set_user({ id => 1 });
+      $scope->set_level('fatal');
+      $scope->set_fingerprint(['fp']);
+      $scope->set_transaction_name('tx');
+      $scope->add_breadcrumb({ message => 'crumb' });
+
+      $scope->clear;
+
+      is_deeply [
+        scope_state($scope),
+        $scope->propagation_context->{trace_id} ne $trace_id
+        ],
+        [
+        {
+          breadcrumbs            => [],
+          contexts               => {},
+          error_event_processors => [$error_processor],
+          event_processors       => [$processor],
+          extra                  => {},
+          fingerprint            => [],
+          level                  => undef,
+          span                   => undef,
+          tags                   => {},
+          transaction_name       => undef,
+          user                   => undef,
+        },
+        1
+        ];
+    };
+  };
+
+  describe 'error processors' => sub {
+    before each => sub {
+      $scope->add_error_processor(sub ($event, $hint) {
+        $event->{processed} = 1;
+        return $event;
+      });
+    };
+
+    it 'process events with an exception' => sub {
+      my $event = $scope->apply_to_event({ exception => { values => [] } });
+
+      is $event->{processed}, 1;
+    };
+
+    it 'ignore other events' => sub {
+      ok !exists $scope->apply_to_event({ message => 'foo' })->{processed};
+    };
+  };
+
   describe 'set_extras' => sub {
     it 'merges the given extras' => sub {
       $scope->set_extra(existing => 1);
