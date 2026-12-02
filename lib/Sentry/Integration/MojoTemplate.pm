@@ -1,6 +1,11 @@
 package Sentry::Integration::MojoTemplate;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
+use Readonly qw(Readonly);
+
+# Index in caller() layout: [package, filename, line, subroutine]
+Readonly my $CALLER_SUBROUTINE => 3;
+
 has fix_stacktrace => 1;
 
 sub install ($self) {
@@ -50,8 +55,9 @@ sub _fix_template_stack_frames($namespace, $exc) {
   for my $frame ($exc->frames->@*) {
     $frame->[0] = '' if $frame->[0] && $frame->[0] eq $namespace && $frame->[1];
 
-    next             if !$frame->[3] || $frame->[3] !~ s/^\Q$namespace\E:://;
-    $frame->[3] = '' if $frame->[3] eq '__ANON__';
+    my $subroutine = \$frame->[$CALLER_SUBROUTINE];
+    next              if !$$subroutine || $$subroutine !~ s/^\Q$namespace\E:://;
+    $$subroutine = '' if $$subroutine eq '__ANON__';
   }
 }
 

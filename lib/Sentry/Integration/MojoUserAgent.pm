@@ -43,10 +43,11 @@ sub _start ($self, $hub, $tx) {
   # Callbacks of non-blocking requests run after the caller's scope has
   # been popped, so hold on to it instead of asking the hub again later
   my $scope  = $hub->get_current_scope;
-  my $method = $tx->req->method;
+  my $req    = $tx->req;
+  my $method = $req->method;
 
   # Query strings and userinfo may carry credentials
-  my $url = Sentry::DataScrubber->new->url($tx->req->url->to_string);
+  my $url = Sentry::DataScrubber->new->url($req->url->to_string);
 
   my $parent = $self->tracing && $scope->get_span;
   my $span   = $parent        && $parent->start_child({
@@ -57,8 +58,8 @@ sub _start ($self, $hub, $tx) {
 
   $self->propagate_trace(
     $hub, $span,
-    $tx->req->url->to_abs->to_string,
-    sub (%headers) { $tx->req->headers->header(%headers) }
+    $req->url->to_abs->to_string,
+    sub (%headers) { $req->headers->header(%headers) }
   );
 
   return sub ($tx) {

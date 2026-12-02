@@ -3,8 +3,11 @@ use Mojo::Base -base, -signatures;
 
 use Mojo::JSON qw(encode_json);
 use POSIX      qw(strftime);
+use Readonly   qw(Readonly);
 use Sentry::Envelope::Item;
 use Time::HiRes;
+
+Readonly my $MILLISECONDS_PER_SECOND => 1000;
 
 # https://develop.sentry.dev/sdk/data-model/envelopes/
 
@@ -70,7 +73,7 @@ sub serialize ($self) {
 }
 
 sub _rfc3339 ($epoch) {
-  my $milliseconds = int(($epoch - int $epoch) * 1000);
+  my $milliseconds = int(($epoch - int $epoch) * $MILLISECONDS_PER_SECOND);
   return strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch)
     . sprintf('.%03dZ', $milliseconds);
 }

@@ -6,6 +6,8 @@ use UUID::Tiny qw(create_uuid_as_string UUID_V4);
 
 our @EXPORT_OK = qw(uuid4 truncate merge random random_hex);
 
+my @HEX_DIGITS = ('0' .. '9', 'a' .. 'f');
+
 sub uuid4 {
   my $uuid = create_uuid_as_string(UUID_V4);
   $uuid =~ s/-//g;
@@ -30,7 +32,7 @@ sub random () {
 # Trace and span ids must be fully random; uuid4 substrings contain fixed
 # version bits
 sub random_hex ($length) {
-  return join '', map { sprintf '%x', int(random() * 16) } 1 .. $length;
+  return join '', map { $HEX_DIGITS[random() * @HEX_DIGITS] } 1 .. $length;
 }
 
 sub truncate ($string, $max = 0) {

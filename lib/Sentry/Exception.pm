@@ -130,9 +130,9 @@ sub _message ($object) {
 # message. It is sent as frames anyway, and its arguments would make the
 # message differ on every call.
 sub _strip_stack_trace ($message) {
-  $message =~ s/^\t.* called at .* line \d+\.?\n?//mg;
-  $message
-    =~ s/^Trace begun at .* line \d+\n(?:.* called at .* line \d+\n?)*//m;
+  my $call = qr/.* called at .* line \d+/;
+  $message =~ s/^\t$call\.?\n?//mg;
+  $message =~ s/^Trace begun at .* line \d+\n(?:$call\n?)*//m;
   $message =~ s/\s+\z//;
   return $message;
 }

@@ -63,7 +63,8 @@ sub _detect_library_dirs () {
 
   my %unique = map { (_path(Mojo::File->new($_)->to_abs) => 1) } @config,
     @local;
-  return sort { length $b <=> length $a } keys %unique;
+  my @longest_first = sort { length $b <=> length $a } keys %unique;
+  return @longest_first;
 }
 
 sub _has_module_prefix ($module, $prefixes) {

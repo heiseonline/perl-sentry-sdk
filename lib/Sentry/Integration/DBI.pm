@@ -21,8 +21,9 @@ my @DB_METHODS = qw(
 );
 
 # Set while a statement is recorded, so that e.g. selectall_arrayref
-# calling execute internally results in one span
-our $In_statement;
+# calling execute internally results in one span. Dynamically scoped, so that
+# it is reset however the statement ends.
+our $In_statement;    ## no critic (Variables::ProhibitPackageVars)
 
 sub install ($self) {
   for my $method (@DB_METHODS) {
@@ -57,7 +58,7 @@ sub install ($self) {
 }
 
 sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
-  local $In_statement = 1;
+  local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   # Bind values may be credentials or personal data and, unlike request
   # parameters, have no names a scrubber could judge them by

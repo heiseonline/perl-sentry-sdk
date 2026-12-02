@@ -80,7 +80,7 @@ describe 'Sentry::Transport::Http' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Transport::Http->_reset_state;
+    Sentry::Transport::Http->reset_process_state;
     $http      = Mock::Mojo::UserAgent->new;
     $transport = transport_with($http);
   };

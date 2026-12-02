@@ -1,6 +1,7 @@
 package Sentry::Options;
 use Mojo::Base -strict, -signatures;
 
+use Readonly       qw(Readonly);
 use Scalar::Util   qw(looks_like_number);
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
@@ -26,14 +27,20 @@ my %VALIDATORS = (
   traces_sample_rate        => \&_rate,
 );
 
+Readonly my $DEFAULT_MAX_BREADCRUMBS       => 100;
+Readonly my $DEFAULT_MAX_SPANS             => 1000;
+Readonly my $DEFAULT_MAX_VALUE_LENGTH      => 250;
+Readonly my $DEFAULT_NORMALIZE_DEPTH       => 10;
+Readonly my $DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
+
 my %DEFAULTS = (
   ignore_errors         => sub { [] },
   ignore_transactions   => sub { [] },
-  max_breadcrumbs       => sub {100},
-  max_spans             => sub {1000},
-  max_value_length      => sub {250},
-  normalize_depth       => sub {10},
-  normalize_max_breadth => sub {1000},
+  max_breadcrumbs       => sub {$DEFAULT_MAX_BREADCRUMBS},
+  max_spans             => sub {$DEFAULT_MAX_SPANS},
+  max_value_length      => sub {$DEFAULT_MAX_VALUE_LENGTH},
+  normalize_depth       => sub {$DEFAULT_NORMALIZE_DEPTH},
+  normalize_max_breadth => sub {$DEFAULT_NORMALIZE_MAX_BREADTH},
   sample_rate           => sub {1},
   server_name           => \&_hostname,
 );
@@ -61,6 +68,12 @@ sub normalize ($package, $options) {
   return \%normalized;
 }
 
+# For code that runs without an initialized client
+sub default ($package, $name) {
+  my $default = $DEFAULTS{$name} or die "No default for option $name";
+  return $default->();
+}
+
 # hostname() dies if it finds no name, which must not break init
 sub _hostname () {
   return eval { Sys::Hostname::hostname() };
@@ -73,7 +86,7 @@ sub _code ($value) {
 
 sub _rate ($value) {
   die "not a number between 0 and 1\n"
-    unless looks_like_number($value) && $value >= 0 && $value <= 1;
+    if !(looks_like_number($value) && $value >= 0 && $value <= 1);    # NaN
   return 0+ $value;
 }
 
@@ -99,13 +112,12 @@ sub _patterns ($value) {
 
 # Like sentry-python: strings are regexes matching the end of the name
 sub _transaction_patterns ($value) {
-  return [
-    map {
-      my $pattern = $_;
-      ref $pattern ? $pattern : eval {qr/$pattern\z/}
-        // die "invalid regex '$pattern'\n";
-    } _patterns($value)->@*
-  ];
+  return [map { _suffix_regex($_) } _patterns($value)->@*];
+}
+
+sub _suffix_regex ($pattern) {
+  return $pattern if ref $pattern;
+  return eval {qr/$pattern\z/} // die "invalid regex '$pattern'\n";
 }
 
 1;

@@ -1,6 +1,7 @@
 package Sentry::DataScrubber;
 use Mojo::Base -base, -signatures;
 
+use List::Util qw(pairmap);
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::URL;
 use Readonly qw(Readonly);
@@ -139,10 +140,11 @@ sub url ($self, $url) {
   my $parsed = Mojo::URL->new("$url");
   $parsed->userinfo(undef)->fragment(undef);
 
-  my $pairs = $parsed->query->pairs;
-  for (my $i = 0; $i < $pairs->@*; $i += 2) {
-    $pairs->[$i + 1] = $FILTERED if $self->is_sensitive($pairs->[$i]);
-  }
+  my $query = $parsed->query;
+  $query->pairs([
+    pairmap { ($a => $self->is_sensitive($a) ? $FILTERED : $b) }
+    $query->pairs->@*
+  ]);
 
   return $parsed->to_string;
 }

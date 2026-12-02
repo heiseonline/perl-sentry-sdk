@@ -1,20 +1,16 @@
 package Sentry::Tracing::Span;
 use Mojo::Base -base, -signatures;
 
-use Readonly     qw(Readonly);
-use Scalar::Util qw(weaken);
+use Scalar::Util            qw(weaken);
+use Sentry::Tracing::SpanId ();
 use Sentry::Tracing::Status;
+use Sentry::Tracing::TraceId ();
 use Sentry::Tracing::Transaction;
-use Sentry::Util qw(random_hex);
-use Time::HiRes  qw(time);
-
-Readonly my $SPAN_ID_LENGTH  => 16;
-Readonly my $TRACE_ID_LENGTH => 32;
+use Time::HiRes qw(time);
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-# 8 random bytes as lowercase hex string
-has span_id => sub { random_hex($SPAN_ID_LENGTH) };
+has span_id => sub { Sentry::Tracing::SpanId->generate };
 
 # Optional. A map or list of tags for this event. Each tag must be less than 200
 # characters.
@@ -22,7 +18,7 @@ has tags => sub { {} };
 
 # Required. Determines which trace the Span belongs to. The value should be 16
 # random bytes encoded as a hex string (32 characters long).
-has trace_id => sub { random_hex($TRACE_ID_LENGTH) };
+has trace_id => sub { Sentry::Tracing::TraceId->generate };
 
 # Recommended. Short code identifying the type of operation the span is
 # measuring.
@@ -80,16 +76,15 @@ sub start_child ($self, $span_context = {}) {
   return $child_span;
 }
 
+# Ids as plain strings: events are data for before_send and JSON encoders
 sub get_trace_context ($self) {
   return {
-    data           => $self->data,
-    description    => $self->description,
-    op             => $self->op,
-    parent_span_id => $self->parent_span_id,
-    span_id        => $self->span_id,
-    status         => $self->status,
-    tags           => $self->tags,
-    trace_id       => $self->trace_id,
+    data        => $self->data,
+    description => $self->description,
+    op          => $self->op,
+    status      => $self->status,
+    tags        => $self->tags,
+    $self->_ids,
   };
 }
 
@@ -98,14 +93,24 @@ sub TO_JSON ($self) {
     data            => $self->data,
     description     => $self->description,
     op              => $self->op,
-    parent_span_id  => $self->parent_span_id,
-    span_id         => $self->span_id,
     start_timestamp => $self->start_timestamp,
     status          => $self->status,
     tags            => $self->tags,
     timestamp       => $self->timestamp,
-    trace_id        => $self->trace_id,
+    $self->_ids,
   };
+}
+
+sub _ids ($self) {
+  return (
+    parent_span_id => _string($self->parent_span_id),
+    span_id        => _string($self->span_id),
+    trace_id       => _string($self->trace_id),
+  );
+}
+
+sub _string ($id) {
+  return defined $id ? "$id" : undef;
 }
 
 sub to_trace_parent ($self) {
@@ -131,11 +136,6 @@ sub set_http_status ($self, $status) {
 
 sub finish ($self) {
   $self->timestamp(time);
-}
-
-sub _collect_spans ($self) {
-  my @spans = map { ($_, $_->_collect_spans()->@*) } $self->spans->@*;
-  return \@spans;
 }
 
 1;

@@ -1,12 +1,16 @@
 package Sentry::Hub::Scope;
 use Mojo::Base -base, -signatures;
 
-use Sentry::Logger qw(logger);
+use Scalar::Util    qw(blessed);
+use Sentry::Logger  qw(logger);
+use Sentry::Options ();
 use Sentry::Severity;
 use Sentry::Tracing::Span;
-use Sentry::Util qw(merge random_hex);
-use Time::HiRes  qw(time);
-use Try::Tiny    qw(catch try);
+use Sentry::Tracing::SpanId  ();
+use Sentry::Tracing::TraceId ();
+use Sentry::Util             qw(merge);
+use Time::HiRes              qw(time);
+use Try::Tiny                qw(catch try);
 
 # Circular: the hub holds scopes
 require Sentry::Hub;
@@ -27,8 +31,6 @@ has user                   => undef;
 # Copies of the scope stay in the trace; integrations call
 # set_new_propagation_context where a new unit of work begins.
 has propagation_context => sub { _new_propagation_context() };
-
-my $DEFAULT_MAX_BREADCRUMBS = 100;
 
 sub set_span ($self, $span) {
   $self->span($span);
@@ -123,7 +125,8 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   push $breadcrumbs->@*, $breadcrumb;
 
   my $max_breadcrumbs = $options->{max_breadcrumbs}
-    // ($ENV{SENTRY_MAX_BREADCRUMBS} || $DEFAULT_MAX_BREADCRUMBS);
+    // ($ENV{SENTRY_MAX_BREADCRUMBS}
+      || Sentry::Options->default('max_breadcrumbs'));
   splice $breadcrumbs->@*, 0, $breadcrumbs->@* - $max_breadcrumbs
     if $breadcrumbs->@* > $max_breadcrumbs;
 
@@ -136,7 +139,18 @@ sub set_new_propagation_context ($self) {
 }
 
 sub _new_propagation_context () {
-  return { span_id => random_hex(16), trace_id => random_hex(32) };
+  return {
+    span_id  => Sentry::Tracing::SpanId->generate,
+    trace_id => Sentry::Tracing::TraceId->generate,
+  };
+}
+
+# Ids as plain strings: events are data for before_send and JSON encoders
+sub _plain ($context) {
+  return {
+    map { ($_ => blessed $context->{$_} ? "$context->{$_}" : $context->{$_}) }
+      keys $context->%*
+  };
 }
 
 sub _client_options () {
@@ -188,7 +202,7 @@ sub apply_to_event ($self, $event, $hint = undef) {
   my $trace_context
     = $self->span
     ? $self->span->get_trace_context()
-    : { $self->propagation_context->%* };
+    : _plain($self->propagation_context);
   $event->{contexts}
     = { trace => $trace_context, ($event->{contexts} // {})->%* };
 

@@ -1,11 +1,12 @@
 package Sentry::Normalizer;
 use Mojo::Base -base, -signatures;
 
-use Scalar::Util qw(blessed refaddr);
-use Try::Tiny    qw(catch try);
+use Scalar::Util    qw(blessed refaddr);
+use Sentry::Options ();
+use Try::Tiny       qw(catch try);
 
-has depth       => 10;
-has max_breadth => 1000;
+has depth       => sub { Sentry::Options->default('normalize_depth') };
+has max_breadth => sub { Sentry::Options->default('normalize_max_breadth') };
 
 # Returns a copy of $data that every JSON encoder can serialize and that
 # can't bloat the event: cycles are broken, depth and breadth are limited,
@@ -20,7 +21,9 @@ sub _normalize ($self, $value, $depth, $ancestors) {
 
   my $address = refaddr $value;
   return '[Circular ~]' if $ancestors->{$address};
-  local $ancestors->{$address} = 1;
+
+  # Only ancestors make a cycle: siblings may share a reference
+  local $ancestors->{$address} = 1;                ## no critic (Variables::ProhibitLocalVars)
 
   if (blessed $value) {
     return $value if $value->isa('JSON::PP::Boolean');

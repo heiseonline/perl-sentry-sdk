@@ -2,14 +2,15 @@ package CGI::Application::Plugin::Sentry;
 use Mojo::Base -strict, -signatures;
 
 use CGI::Application;
+use CGI::Application::Plugin::Sentry::Request;
 use Data::Dumper ();
 use HTTP::Status qw(HTTP_FOUND HTTP_OK);
-use Readonly;
+use Readonly     qw(Readonly);
 use Sentry::DataScrubber;
 use Sentry::Hub;
-use Sentry::Logger 'logger';
+use Sentry::Logger qw(logger);
 use Sentry::SDK;
-use Try::Tiny;
+use Try::Tiny qw(catch try);
 
 Readonly my $FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
@@ -93,9 +94,10 @@ sub _http_status ($c) {
   # The application prints its headers itself
   return undef if $type eq 'none';
 
-  my %props = $c->header_props;
+  my %props    = $c->header_props;
   my ($status) = map { $props{$_} } grep {/\A-?status\z/i} keys %props;
-  return $1 if defined $status && $status =~ /\A\s*(\d{3})/;
+  my ($code)   = ($status // '') =~ /\A\s*(\d{3})/;
+  return $code if defined $code;
 
   return $type eq 'redirect' ? HTTP_FOUND : HTTP_OK;
 }
@@ -141,13 +143,14 @@ sub _body ($query, $scrubber) {
 
   return undef unless $content_type =~ $FORM_CONTENT_TYPE;
 
-  # Uploads are file handles; their content is never sent
-  my %form = map {
-    my @values = grep { !ref } _multi_param($query, $_);
-    @values ? ($_ => _single_or_list(\@values)) : ()
-  } $query->param;
-
+  my %form = map { _form_field($query, $_) } $query->param;
   return $scrubber->body(\%form);
+}
+
+# Uploads are file handles; their content is never sent
+sub _form_field ($query, $name) {
+  my @values = grep { !ref } _multi_param($query, $name);
+  return @values ? ($name => _single_or_list(\@values)) : ();
 }
 
 # CGI warns about param() in list context since 4.08, multi_param() is newer
@@ -159,69 +162,6 @@ sub _multi_param ($query, $name) {
 
 sub _single_or_list ($values) {
   return $values->@* == 1 ? $values->[0] : $values;
-}
-
-package CGI::Application::Plugin::Sentry::Request;
-use Mojo::Base -base, -signatures;
-
-use Sentry::Hub;
-use Sentry::SDK;
-use Sentry::Tracing::Status;
-use Try::Tiny;
-
-has 'depth';
-has failed   => 0;
-has finished => 0;
-has 'transaction';
-
-# The scope stays current until finish(), as CGI::Application offers hooks
-# only, no way to wrap the request
-sub start ($class, %args) {
-  my $hub  = Sentry::Hub->get_current_hub;
-  my $self = $class->new(depth => scalar $hub->scopes->@*);
-
-  # Persistent processes serve many requests, each is a trace of its own
-  $hub->push_scope->set_new_propagation_context;
-  my $transaction = Sentry::SDK->start_transaction({
-    name => $args{name}, op => 'http.server', request => $args{request}, });
-  $self->transaction($transaction);
-
-  Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->set_tags({ runmode => $args{runmode} });
-    $scope->set_transaction_name($args{name});
-    $scope->set_span($transaction);
-  });
-
-  return $self;
-}
-
-sub finish ($self, $http_status = undef) {
-  return if $self->finished;
-  $self->finished(1);
-
-  # A scope left on the stack would leak into all later requests of a
-  # persistent process
-  try {
-    my $transaction = $self->transaction or return;
-    $transaction->set_http_status($http_status) if $http_status;
-    $transaction->status(Sentry::Tracing::Status->InternalError)
-      if $self->failed;
-    $transaction->finish;
-  } finally {
-    # Also drops scopes the application pushed and did not pop
-    my $hub = Sentry::Hub->get_current_hub;
-    $hub->pop_scope while $hub->scopes->@* > $self->depth;
-  };
-}
-
-# Requests that died outside of the run mode (e.g. in cgiapp_prerun or
-# error_mode) reach neither the error nor the teardown callback
-sub DESTROY ($self) {
-  return if ${^GLOBAL_PHASE} eq 'DESTRUCT' || $self->finished;
-
-  local ($@, $!, $?);
-  $self->failed(1);
-  CGI::Application::Plugin::Sentry::_guarded(sub { $self->finish });
 }
 
 1;

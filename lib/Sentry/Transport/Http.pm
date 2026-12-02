@@ -74,8 +74,8 @@ sub _detect_fork () {
   return;
 }
 
-# For tests
-sub _reset_state ($package) {
+# For tests: forgets everything this process learned about Sentry and its loop
+sub reset_process_state ($package) {
   _start_afresh();
   undef $Loop_pid;
   undef $Probe_pid;

@@ -70,26 +70,24 @@ sub OutOfRange {'out_of_range'}
 # Unrecoverable data loss or corruption
 sub DataLoss {'data_loss'}
 
+# Codes with a status of their own; others map to their class
+Readonly my %STATUS_OF_HTTP_CODE => (
+  HTTP_UNAUTHORIZED()         => Unauthenticated(),
+  HTTP_FORBIDDEN()            => PermissionDenied(),
+  HTTP_NOT_FOUND()            => NotFound(),
+  HTTP_CONFLICT()             => AlreadyExists(),
+  HTTP_PRECONDITION_FAILED()  => FailedPrecondition(),
+  HTTP_TOO_MANY_REQUESTS()    => ResourceExhausted(),
+  $HTTP_CLIENT_CLOSED_REQUEST => Cancelled(),
+  HTTP_NOT_IMPLEMENTED()      => Unimplemented(),
+  HTTP_SERVICE_UNAVAILABLE()  => Unavailable(),
+  HTTP_GATEWAY_TIMEOUT()      => DeadlineExceeded(),
+);
+
 sub from_http_code ($package, $code) {
-  return Sentry::Tracing::Status->Ok if $code < HTTP_BAD_REQUEST;
-
-  if ($code >= HTTP_BAD_REQUEST && $code < HTTP_INTERNAL_SERVER_ERROR) {
-    if    ($code == HTTP_UNAUTHORIZED)           { return Unauthenticated() }
-    elsif ($code == HTTP_FORBIDDEN)              { return PermissionDenied() }
-    elsif ($code == HTTP_NOT_FOUND)              { return NotFound() }
-    elsif ($code == HTTP_CONFLICT)               { return AlreadyExists() }
-    elsif ($code == HTTP_PRECONDITION_FAILED)    { return FailedPrecondition() }
-    elsif ($code == HTTP_TOO_MANY_REQUESTS)      { return ResourceExhausted() }
-    elsif ($code == $HTTP_CLIENT_CLOSED_REQUEST) { return Cancelled() }
-    else                                         { return InvalidArgument() }
-  }
-
-  if ($code >= HTTP_INTERNAL_SERVER_ERROR) {
-    if    ($code == HTTP_NOT_IMPLEMENTED)     { return Unimplemented() }
-    elsif ($code == HTTP_SERVICE_UNAVAILABLE) { return Unavailable() }
-    elsif ($code == HTTP_GATEWAY_TIMEOUT)     { return DeadlineExceeded() }
-    else                                      { return InternalError() }
-  }
+  return Ok() if $code < HTTP_BAD_REQUEST;
+  return $STATUS_OF_HTTP_CODE{$code} // (
+    $code < HTTP_INTERNAL_SERVER_ERROR ? InvalidArgument() : InternalError());
 }
 
 1;

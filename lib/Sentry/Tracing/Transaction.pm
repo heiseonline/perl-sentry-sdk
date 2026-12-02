@@ -3,7 +3,8 @@ use Mojo::Base 'Sentry::Tracing::Span', -signatures;
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-use Sentry::Logger qw(logger);
+use Sentry::Logger  qw(logger);
+use Sentry::Options ();
 
 has _hub        => undef;
 has _span_count => 0;
@@ -14,7 +15,7 @@ has spans       => sub { [] };
 
 # Bounds the memory of long running transactions, e.g. a batch job running
 # thousands of queries
-has max_spans => 1000;
+has max_spans => sub { Sentry::Options->default('max_spans') };
 
 # How the sampling decision was made (see Sentry::Tracing::SamplingMethod)
 # and with which rate, for the dynamic sampling context
@@ -26,7 +27,7 @@ sub finish ($self) {
 
   return unless $self->sampled;
 
-  my @spans      = $self->_collect_spans->@*;
+  my @spans      = $self->_descendants($self);
   my @finished   = grep { defined $_->timestamp } @spans;
   my $unfinished = @spans - @finished;
 
@@ -48,7 +49,12 @@ sub finish ($self) {
   $self->_hub->capture_event(\%transaction);
 }
 
-sub _record_span ($self) {
+sub _descendants ($self, $span) {
+  return map { ($_, $self->_descendants($_)) } $span->spans->@*;
+}
+
+# Called by Sentry::Tracing::Span when it starts a child
+sub _record_span ($self) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   if ($self->_span_count >= $self->max_spans) {
     logger->log('Not recording span, max_spans reached', 'Tracing');
     return 0;

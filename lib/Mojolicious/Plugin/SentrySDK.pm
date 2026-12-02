@@ -174,7 +174,7 @@ sub _lazy_request_data ($req) {
 sub _request_data ($req) {
   my $scrubber = Sentry::DataScrubber->from_current_client;
   my %cookies  = map { ($_->name, $_->value) } $req->cookies->@*;
-  my $url      = $req->url->to_abs->clone->query(Mojo::Parameters->new);
+  my $url      = $req->url->to_abs->query(Mojo::Parameters->new);
 
   return {
     url          => $scrubber->url($url),

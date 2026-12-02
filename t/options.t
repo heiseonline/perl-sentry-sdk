@@ -120,6 +120,12 @@ describe 'Sentry::Options' => sub {
         ]
       ];
   };
+
+  # After the test above: the logger suppresses repeated warnings
+  it 'rejects NaN rates, which compare false with everything' => sub {
+    is_deeply [map { normalized_with_warnings({ $_ => 'nan' })->[0]{$_} }
+        qw(sample_rate traces_sample_rate)], [1, undef];
+  };
 };
 
 runtests;

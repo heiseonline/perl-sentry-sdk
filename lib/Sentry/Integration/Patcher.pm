@@ -73,7 +73,7 @@ sub _inc_hook ($hook, $file) {
 
   # Load the module through the rest of @INC, then patch it. Errors of the
   # module itself propagate to the application's require.
-  local $Loading{$file} = 1;
+  local $Loading{$file} = 1;    ## no critic (Variables::ProhibitLocalVars)
   require $file;
   _run_callbacks($file);
 
