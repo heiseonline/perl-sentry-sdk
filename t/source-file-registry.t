@@ -1,14 +1,12 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::Cache;
-use Mojo::File qw(tempdir);
+use File::Temp qw(tempdir);
 use Sentry::SourceFileRegistry;
 use Test::Exception;
 
-# Mojo::File->spurt is deprecated in recent Mojolicious, spew missing in old
 sub write_file ($path, $bytes) {
   open my $fh, '>:raw', $path or die "$path: $!";
   print {$fh} $bytes;
@@ -42,7 +40,7 @@ describe 'Sentry::SourceFileRegistry' => sub {
     describe 'files' => sub {
       my $dir;
 
-      before each => sub { $dir = tempdir };
+      before each => sub { $dir = tempdir(CLEANUP => 1) };
 
       my $context_line = sub ($name, $content) {
         my $file = write_file("$dir/$name", $content);
@@ -93,7 +91,7 @@ describe 'Sentry::SourceFileRegistry' => sub {
     describe 'decoding' => sub {
       my $dir;
 
-      before each => sub { $dir = tempdir };
+      before each => sub { $dir = tempdir(CLEANUP => 1) };
 
       it 'decodes UTF-8 sources' => sub {
         my $file = write_file("$dir/utf8.pl",

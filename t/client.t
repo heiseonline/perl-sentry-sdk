@@ -1,13 +1,11 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
 use Mock::Sentry::Transport::HTTP;
-use Mojo::JSON qw(decode_json encode_json false true);
-use Mojo::URL;
-use Mojo::Util 'dumper';
+use Sentry::JSON qw(decode_json encode_json false true);
+use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
@@ -18,13 +16,13 @@ use Sentry::Tracing::Span;
 {
 
   package My::Error;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
 
   package My::Error::Sub;
-  use Mojo::Base 'My::Error', -signatures;
+  use Sentry::Base 'My::Error';
 
   package My::Chained;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   has [qw(message cause)];
 }
 
@@ -623,7 +621,7 @@ describe 'Sentry::Client' => sub {
           count   => 3,
           flag    => \$flag,
           bool    => false,
-          url     => Mojo::URL->new('https://example.com'),
+          url     => URI->new('https://example.com'),
           long    => 'x' x 201,
           missing => undef,
           name    => 'jane',

@@ -1,14 +1,14 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use CGI;
 use Capture::Tiny qw(capture);
 use Devel::Cycle  qw(find_cycle);
 use Mock::Sentry::Transport::HTTP;
+use File::Temp   ();
 use POSIX        ();
-use Mojo::JSON   qw(false);
+use Sentry::JSON qw(false);
 use Scalar::Util qw(refaddr);
 use Sentry::Client;
 use Sentry::SDK;
@@ -34,7 +34,7 @@ sub in_process_scopes () {
 {
 
   package My::Application;
-  use Mojo::Base 'CGI::Application', -signatures;
+  use Sentry::Base 'CGI::Application';
 
   use CGI::Application::Plugin::Sentry;
 
@@ -109,7 +109,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithErrorMode;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   sub setup ($self) {
     $self->SUPER::setup;
@@ -126,7 +126,7 @@ sub in_process_scopes () {
 
   # Turns exceptions into error pages: exceptions may be answers
   package My::ApplicationWithNotFoundErrors;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   sub setup ($self) {
     $self->SUPER::setup;
@@ -142,7 +142,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationDyingInPrerun;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   sub cgiapp_prerun ($self, $rm) {
     die "prerun failed\n";
@@ -153,13 +153,13 @@ sub in_process_scopes () {
 
   # Ends the process in teardown, as some CGI scripts do
   package My::ApplicationExiting;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   our $Sent_before_exit;
 
   sub teardown ($self) {
     open my $fh, '>', $Sent_before_exit or die "$Sent_before_exit: $!";
-    print {$fh} Mojo::JSON::encode_json(main::summaries());
+    print {$fh} Sentry::JSON::encode_json(main::summaries());
     close $fh or die "$Sent_before_exit: $!";
     exit 0;
   }
@@ -169,7 +169,7 @@ sub in_process_scopes () {
 
   # Serves several requests with one object, as FastCGI loops may do
   package My::ApplicationReused;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   sub cgiapp_prerun ($self, $rm) {
     die "prerun failed\n" if $self->query->param('die_in_prerun');
@@ -180,7 +180,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithClosure;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   our $OPTIONS;
   our @SENT_BY;
@@ -203,7 +203,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithoutOptions;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   sub cgiapp_init ($self) { }
 }
@@ -211,7 +211,7 @@ sub in_process_scopes () {
 {
 
   package My::ApplicationWithoutDsn;
-  use Mojo::Base 'My::Application', -signatures;
+  use Sentry::Base 'My::Application';
 
   sub cgiapp_init ($self) {
     $self->param(sentry_options => {});
@@ -430,7 +430,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
   describe 'request scopes' => sub {
     it 'send the transaction of a request exiting in teardown' => sub {
-      local $My::ApplicationExiting::Sent_before_exit = Mojo::File::tempfile;
+      my $sent = File::Temp->new;
+      local $My::ApplicationExiting::Sent_before_exit = $sent->filename;
       my $pid = fork // die "fork: $!";
       if (!$pid) {
         eval { run_app('My::ApplicationExiting') };
@@ -440,9 +441,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
       is_deeply [
         $? >> 8,
-        Mojo::JSON::decode_json(
-          Mojo::File->new($My::ApplicationExiting::Sent_before_exit)->slurp
-        )
+        Sentry::JSON::decode_json(do { local $/ = undef; readline $sent })
         ],
         [
           0,

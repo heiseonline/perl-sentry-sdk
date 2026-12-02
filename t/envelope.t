@@ -1,10 +1,9 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::Sender;
-use Mojo::JSON 'encode_json';
+use Sentry::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
@@ -102,7 +101,7 @@ describe 'Sentry::Envelope' => sub {
       my $json       = encode_json({ message => "\x{263a}\nline" });
 
       is_deeply [
-        Mojo::JSON::decode_json($header)->{sent_at}
+        Sentry::JSON::decode_json($header)->{sent_at}
           =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/ ? 1 : 0,
         substr($serialized, length $header),
         ],

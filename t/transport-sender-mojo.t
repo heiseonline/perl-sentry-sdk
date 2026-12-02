@@ -1,11 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
-
-BEGIN {
-  plan skip_all => 'Mojolicious required'
-    unless eval { require Mojolicious; 1 };
-}
+use Local::NeedsMojolicious;
 
 use Capture::Tiny qw(capture_stderr);
 use Mock::Mojo::Response;

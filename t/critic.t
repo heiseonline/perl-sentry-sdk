@@ -1,4 +1,4 @@
-use Mojo::Base -strict;
+use Sentry::Base;
 
 use Test::More;
 

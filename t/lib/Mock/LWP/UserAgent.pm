@@ -1,5 +1,5 @@
 package Mock::LWP::UserAgent;
-use Mojo::Base 'LWP::UserAgent', -signatures;
+use Sentry::Base 'LWP::UserAgent';
 
 use HTTP::Response;
 use HTTP::Status ':constants';
@@ -10,7 +10,7 @@ has responses        => sub { [] };
 has die_with         => undef;
 
 sub new ($class, @args) {
-  return Mojo::Base::new(
+  return Sentry::Base::new(
     $class,
     max_redirect          => 7,
     requests_redirectable => ['GET', 'HEAD'],

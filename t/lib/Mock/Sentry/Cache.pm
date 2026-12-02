@@ -1,5 +1,5 @@
 package Mock::Sentry::Cache;
-use Mojo::Base 'Sentry::Cache', -signatures;
+use Sentry::Base 'Sentry::Cache';
 
 has set_calls => sub { [] };
 

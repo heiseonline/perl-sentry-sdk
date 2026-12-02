@@ -1,10 +1,9 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::SourceFileRegistry;
-use Mojo::JSON qw(decode_json encode_json false true);
+use Sentry::JSON qw(decode_json encode_json false true);
 use Sentry::Stacktrace::Frame;
 
 describe 'Sentry::Stacktrace::Frame' => sub {

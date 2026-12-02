@@ -1,6 +1,5 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Integration::Patcher qw(restore_all when_loaded);
@@ -13,7 +12,7 @@ use Test::Exception;
 {
 
   package My::Counter;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
 
   has count => 0;
 

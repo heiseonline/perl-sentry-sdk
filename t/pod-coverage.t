@@ -1,4 +1,4 @@
-use Mojo::Base -strict;
+use Sentry::Base;
 
 use Test::More;
 
@@ -11,7 +11,9 @@ plan skip_all => 'Test::Pod::Coverage 1.04+ required for this test!'
 
 pod_coverage_ok('Sentry::SDK');
 pod_coverage_ok('CGI::Application::Plugin::Sentry');
-pod_coverage_ok('Mojolicious::Plugin::SentrySDK');
+# Mojolicious is optional
+pod_coverage_ok('Mojolicious::Plugin::SentrySDK')
+  if eval { require Mojolicious; 1 };
 pod_coverage_ok('Sentry::Scope');
 pod_coverage_ok($_)
   for qw(Sentry::Transport Sentry::Transport::Http Sentry::Transport::Memory);

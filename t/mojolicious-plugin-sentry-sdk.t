@@ -1,13 +1,12 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
+use Local::NeedsMojolicious;
 
 use Capture::Tiny 'capture_stderr';
 use HTTP::Status qw(:constants);
 use Mock::Sentry::Sender;
 use Mojo::JSON qw(false);
-use Mojo::Util 'dumper';
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::SDK;
 use Mojo::IOLoop;

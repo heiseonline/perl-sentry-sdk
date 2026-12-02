@@ -1,12 +1,10 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
-use Mojo::Exception;
-use Mojo::Util 'dumper';
+use Exception::Class ('My::SDK::Exception');
 use Capture::Tiny 'capture_stderr';
 use Sentry::Logger 'logger';
 use Sentry::Scope;
@@ -196,7 +194,7 @@ describe 'Sentry::SDK' => sub {
     };
 
     it 'capture_exception()' => sub {
-      my $exception = Mojo::Exception->new('ohoh');
+      my $exception = My::SDK::Exception->new('ohoh');
       my $context   = { level => Sentry::Severity->Warning };
       my $event_id  = Sentry::SDK->capture_exception($exception, $context);
 
@@ -301,7 +299,7 @@ describe 'Sentry::SDK' => sub {
 
     it 'restores the scope and rethrows exceptions' => sub {
       my $outer = Sentry::SDK->get_current_scope;
-      my $error = Mojo::Exception->new('inner');
+      my $error = My::SDK::Exception->new('inner');
 
       eval {
         Sentry::SDK->with_scope(sub ($) { die $error });

@@ -1,22 +1,21 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Mojo::JSON qw(encode_json true);
+use Sentry::JSON qw(encode_json true);
 use Sentry::Normalizer;
 
 {
 
   package My::Plain;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
 
   package My::Serializable;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   sub TO_JSON { { id => 7, nested => $_[0]{nested} } }
 
   package My::Broken;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   sub TO_JSON { die 'broken' }
 }
 

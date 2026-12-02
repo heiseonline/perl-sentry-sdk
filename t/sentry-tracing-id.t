@@ -1,6 +1,6 @@
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
-use Mojo::JSON qw(encode_json);
+use Sentry::JSON qw(encode_json);
 use Sentry::Tracing::SpanId;
 use Sentry::Tracing::TraceId;
 use Test::More;

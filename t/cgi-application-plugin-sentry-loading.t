@@ -1,6 +1,5 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture);
@@ -18,7 +17,7 @@ my $process_isolation_scope = Sentry::SDK->get_isolation_scope;
 {
 
   package My::Base;
-  use Mojo::Base 'CGI::Application', -signatures;
+  use Sentry::Base 'CGI::Application';
 
   # Common in applications; does not call import()
   use CGI::Application::Plugin::Sentry qw();
@@ -58,14 +57,14 @@ my $process_isolation_scope = Sentry::SDK->get_isolation_scope;
 {
 
   package My::App;
-  use Mojo::Base 'My::Base', -signatures;
+  use Sentry::Base 'My::Base';
 }
 
 {
 
   # Loads the plugin again, as applications sharing a process do
   package My::OtherApp;
-  use Mojo::Base 'My::Base', -signatures;
+  use Sentry::Base 'My::Base';
 
   use CGI::Application::Plugin::Sentry;
 }

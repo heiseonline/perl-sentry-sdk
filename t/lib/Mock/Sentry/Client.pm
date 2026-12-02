@@ -1,5 +1,5 @@
 package Mock::Sentry::Client;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 has [qw(_captured_message)];
 

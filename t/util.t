@@ -1,7 +1,6 @@
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
-use Mojo::JSON qw(encode_json);
-use Mojo::Util 'dumper';
+use Sentry::JSON qw(encode_json);
 use Test::More;
 use Sentry::Util qw(
   uuid4 truncate merge random random_hex

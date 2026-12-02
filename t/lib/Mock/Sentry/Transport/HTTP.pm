@@ -1,5 +1,5 @@
 package Mock::Sentry::Transport::HTTP;
-use Mojo::Base 'Sentry::Transport::Memory', -signatures;
+use Sentry::Base 'Sentry::Transport::Memory';
 
 use Test::More;
 

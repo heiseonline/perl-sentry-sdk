@@ -1,21 +1,22 @@
-use Mojo::File ();
-# curfile is missing in Mojolicious 8
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Carp qw(confess longmess);
 use Devel::StackTrace;
-use Mojo::Exception;
 use Sentry::Exception;
 use Sentry::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
 
+# Mojolicious is optional
+my $Has_mojolicious = eval { require Mojo::Exception; 1 };
+
 {
 
   # Throwable with StackTrace::Auto
   package My::Throwable;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   has [qw(message stack_trace)];
 
   sub throw ($class, $message) {
@@ -32,15 +33,15 @@ use Exception::Class ('My::Exception::Class');
   sub new { bless {}, shift }
 
   package My::Chained;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   has [qw(message cause)];
 
   package My::Previous;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   has [qw(message previous)];
 
   package My::Framed;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   has 'frames';
 
   package My::Broken::Trace;
@@ -48,7 +49,7 @@ use Exception::Class ('My::Exception::Class');
   sub frames { die "broken frames\n" }
 
   package My::Traced;
-  use Mojo::Base -base, -signatures;
+  use Sentry::Base -base;
   has 'trace';
 
   package My::Broken;
@@ -103,6 +104,7 @@ describe 'Sentry::Exception' => sub {
     };
 
     it 'of a Mojo::Exception, without its source context' => sub {
+      return pass 'needs Mojolicious' unless $Has_mojolicious;
       my $exception = Sentry::Exception->new(
         thrown => Mojo::Exception->new("mojo at x line 1.\n")->inspect);
       is $exception->value, 'mojo at x line 1.';
@@ -199,6 +201,7 @@ DUMP
 
   describe 'caller_frames()' => sub {
     it 'of a Mojo::Exception' => sub {
+      return pass 'needs Mojolicious' unless $Has_mojolicious;
       my $exception = thrown(sub { outer_throw('Mojo::Exception') });
       my @frames    = $exception->caller_frames->@*;
 
@@ -238,9 +241,9 @@ DUMP
           "unknown\n",
         { code => 1 },
         My::Plain->new,
-        Mojo::Exception->new('not traced'),
+        $Has_mojolicious ? Mojo::Exception->new('not traced') : (),
         ],
-        [undef, undef, undef, undef];
+        [undef, undef, undef, $Has_mojolicious ? undef : ()];
     };
 
     it 'leaves out incomplete foreign frames' => sub {
@@ -256,6 +259,7 @@ DUMP
     };
 
     it 'does not trace an untraced Mojo::Exception' => sub {
+      return pass 'needs Mojolicious' unless $Has_mojolicious;
       my $mojo = Mojo::Exception->new('not traced');
       Sentry::Exception->new(thrown => $mojo)->caller_frames;
       is_deeply $mojo->frames, [];

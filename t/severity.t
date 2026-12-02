@@ -1,4 +1,4 @@
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use Sentry::Severity;
 use Test::More;

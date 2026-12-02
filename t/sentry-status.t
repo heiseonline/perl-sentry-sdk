@@ -1,4 +1,4 @@
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use HTTP::Status qw(:constants);
 use Sentry::Tracing::Status;
