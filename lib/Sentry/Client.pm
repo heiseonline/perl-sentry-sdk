@@ -1,25 +1,24 @@
 package Sentry::Client;
 use Mojo::Base -base, -signatures;
 
-use Mojo::JSON qw(false true);
-use Mojo::Util 'dumper';
-use List::Util 'any';
-use POSIX ();
-use Scalar::Util 'blessed';
+use Mojo::JSON   qw(false true);
+use List::Util   qw(any);
+use POSIX        ();
+use Scalar::Util qw(blessed);
 use Sentry::DSN;
 use Sentry::Exception;
 use Sentry::Hub::Scope;
-use Sentry::Integration;
-use Sentry::Logger 'logger';
+use Sentry::Integration ();
+use Sentry::Logger      qw(logger);
 use Sentry::Normalizer;
-use Sentry::Options;
+use Sentry::Options ();
 use Sentry::SourceFileRegistry;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Origin;
 use Sentry::Transport::Http;
 use Sentry::Util qw(random truncate uuid4);
 use Time::HiRes  qw(time);
-use Try::Tiny;
+use Try::Tiny    qw(catch try);
 
 has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options => sub { {} };

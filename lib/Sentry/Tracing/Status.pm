@@ -1,8 +1,20 @@
 package Sentry::Tracing::Status;
 use Mojo::Base -base, -signatures;
 
-use HTTP::Status qw(:constants);
-use Readonly;
+use HTTP::Status qw(
+  HTTP_BAD_REQUEST
+  HTTP_CONFLICT
+  HTTP_FORBIDDEN
+  HTTP_GATEWAY_TIMEOUT
+  HTTP_INTERNAL_SERVER_ERROR
+  HTTP_NOT_FOUND
+  HTTP_NOT_IMPLEMENTED
+  HTTP_PRECONDITION_FAILED
+  HTTP_SERVICE_UNAVAILABLE
+  HTTP_TOO_MANY_REQUESTS
+  HTTP_UNAUTHORIZED
+);
+use Readonly qw(Readonly);
 
 # nginx: the client closed the connection before the response was sent
 Readonly my $HTTP_CLIENT_CLOSED_REQUEST => 499;

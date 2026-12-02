@@ -1,13 +1,12 @@
 package Sentry::Hub::Scope;
 use Mojo::Base -base, -signatures;
 
-use Mojo::Util 'dumper';
-use Sentry::Logger 'logger';
+use Sentry::Logger qw(logger);
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sentry::Util qw(merge random_hex);
 use Time::HiRes  qw(time);
-use Try::Tiny;
+use Try::Tiny    qw(catch try);
 
 # Circular: the hub holds scopes
 require Sentry::Hub;

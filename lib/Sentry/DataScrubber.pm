@@ -3,9 +3,9 @@ use Mojo::Base -base, -signatures;
 
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::URL;
-use Readonly;
+use Readonly qw(Readonly);
 use Sentry::Hub;
-use Try::Tiny;
+use Try::Tiny qw(catch try);
 
 Readonly my $FILTERED => '[Filtered]';
 

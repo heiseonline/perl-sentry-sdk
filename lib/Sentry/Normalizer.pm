@@ -2,7 +2,7 @@ package Sentry::Normalizer;
 use Mojo::Base -base, -signatures;
 
 use Scalar::Util qw(blessed refaddr);
-use Try::Tiny;
+use Try::Tiny    qw(catch try);
 
 has depth       => 10;
 has max_breadth => 1000;

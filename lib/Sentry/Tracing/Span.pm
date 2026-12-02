@@ -1,8 +1,7 @@
 package Sentry::Tracing::Span;
 use Mojo::Base -base, -signatures;
 
-use HTTP::Status qw(status_message);
-use Readonly;
+use Readonly     qw(Readonly);
 use Scalar::Util qw(weaken);
 use Sentry::Tracing::Status;
 use Sentry::Tracing::Transaction;

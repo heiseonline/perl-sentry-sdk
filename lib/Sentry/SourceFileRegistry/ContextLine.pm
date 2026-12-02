@@ -1,7 +1,7 @@
 package Sentry::SourceFileRegistry::ContextLine;
 use Mojo::Base -base, -signatures;
 
-use List::Util qw(min max uniq);
+use List::Util qw(max min uniq);
 
 has content    => undef;
 has line_count => 5;

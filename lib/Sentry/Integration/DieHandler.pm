@@ -2,7 +2,7 @@ package Sentry::Integration::DieHandler;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
 use Sentry::Stacktrace;
-use Sentry::Stacktrace::Registry;
+use Sentry::Stacktrace::Registry ();
 
 # Perl's string exceptions carry no stack trace. Record it when they are
 # thrown, so that capturing them later reports where they were raised.

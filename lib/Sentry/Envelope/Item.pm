@@ -1,8 +1,8 @@
 package Sentry::Envelope::Item;
 use Mojo::Base -base, -signatures;
 
-use Mojo::JSON 'encode_json';
-use Readonly;
+use Mojo::JSON qw(encode_json);
+use Readonly   qw(Readonly);
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
 Readonly my %CATEGORY_OF_TYPE => (

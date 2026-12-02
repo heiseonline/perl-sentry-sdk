@@ -1,9 +1,9 @@
 package Sentry::Logger;
 use Mojo::Base -base, -signatures;
 
-use Exporter qw(import);
-use List::Util 'any';
-use Readonly;
+use Exporter    qw(import);
+use List::Util  qw(any);
+use Readonly    qw(Readonly);
 use Time::HiRes ();
 
 our @EXPORT_OK = qw(logger);

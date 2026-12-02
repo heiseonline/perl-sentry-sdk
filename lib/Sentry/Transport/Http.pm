@@ -1,13 +1,13 @@
 package Sentry::Transport::Http;
 use Mojo::Base -base, -signatures;
 
-use HTTP::Status qw(:constants);
+use HTTP::Status qw(HTTP_INTERNAL_SERVER_ERROR HTTP_TOO_MANY_REQUESTS);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
-use Readonly;
+use Readonly qw(Readonly);
 use Sentry::Envelope;
-use Sentry::Logger 'logger';
-use Sentry::SDK ();
+use Sentry::Logger qw(logger);
+use Sentry::SDK    ();
 use Sentry::Transport::Backoff;
 use Sentry::Transport::RateLimits;
 use Time::HiRes;

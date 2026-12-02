@@ -3,7 +3,7 @@ use Mojo::Base 'Sentry::Tracing::Span', -signatures;
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-use Sentry::Logger 'logger';
+use Sentry::Logger qw(logger);
 
 has _hub        => undef;
 has _span_count => 0;

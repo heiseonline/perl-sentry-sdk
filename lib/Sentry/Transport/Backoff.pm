@@ -1,8 +1,8 @@
 package Sentry::Transport::Backoff;
 use Mojo::Base -base, -signatures;
 
-use List::Util 'min';
-use Readonly;
+use List::Util qw(min);
+use Readonly   qw(Readonly);
 use Time::HiRes;
 
 Readonly my $MAX_DELAY => 300;

@@ -1,10 +1,10 @@
 package Sentry::Integration::Patcher;
 use Mojo::Base -strict, -signatures;
 
-use Exporter qw(import);
-use Mojo::Util 'monkey_patch';
-use Sentry::Logger 'logger';
-use Try::Tiny;
+use Exporter       qw(import);
+use Mojo::Util     qw(monkey_patch);
+use Sentry::Logger qw(logger);
+use Try::Tiny      qw(catch try);
 
 our @EXPORT_OK = qw(around restore_all when_loaded);
 

@@ -2,10 +2,9 @@ package Sentry::SDK;
 use Mojo::Base -base, -signatures;
 
 use version 0.77;
-use Mojo::Util 'dumper';
 use Sentry::Client;
 use Sentry::Hub;
-use Sentry::Logger 'logger';
+use Sentry::Logger qw(logger);
 
 our $VERSION = version->declare('1.3.9');
 

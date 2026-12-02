@@ -1,17 +1,16 @@
 package Sentry::Hub;
 use Mojo::Base -base, -signatures;
 
-use List::Util 'any';
-use Mojo::Util 'dumper';
+use List::Util qw(any);
 use Sentry::Hub::Scope;
 use Sentry::Integration::Patcher ();
-use Sentry::Logger 'logger';
+use Sentry::Logger               qw(logger);
 use Sentry::Severity;
 use Sentry::Tracing::SamplingMethod;
 use Sentry::Tracing::Transaction;
 use Sentry::Util qw(random);
 use Time::HiRes  qw(time);
-use Try::Tiny;
+use Try::Tiny    qw(catch finally try);
 
 my $Instance;
 

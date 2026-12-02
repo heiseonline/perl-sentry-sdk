@@ -1,8 +1,8 @@
 package Sentry::Envelope;
 use Mojo::Base -base, -signatures;
 
-use Mojo::JSON 'encode_json';
-use POSIX 'strftime';
+use Mojo::JSON qw(encode_json);
+use POSIX      qw(strftime);
 use Sentry::Envelope::Item;
 use Time::HiRes;
 

@@ -4,9 +4,9 @@ use Mojo::Base 'Mojolicious::Plugin', -signatures;
 use Mojolicious;
 use Mojo::Parameters;
 use Sentry::DataScrubber;
-use Sentry::Logger 'logger';
+use Sentry::Logger qw(logger);
 use Sentry::SDK;
-use Try::Tiny;
+use Try::Tiny qw(catch try);
 
 sub register ($self, $app, $conf) {
   $app->hook(

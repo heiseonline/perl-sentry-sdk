@@ -1,0 +1,13 @@
+# Configuration of perlimports (t/imports.t)
+
+libs                = ["lib", "t/lib"]
+padding             = false
+preserve_duplicates = false
+preserve_require    = true
+preserve_unused     = false
+tidy_whitespace     = false
+
+# False positives:
+# - CGI::Application: only used as class name in a string
+# - Time::HiRes: only used in signature defaults, which PPI can't see into
+ignore_modules = ["CGI::Application", "Time::HiRes"]

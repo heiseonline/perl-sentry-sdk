@@ -3,7 +3,7 @@ use Mojo::Base -base, -signatures;
 
 use Config     qw(%Config);
 use List::Util qw(any first);
-use Mojo::File;
+use Mojo::File ();
 use Mojo::Home;
 
 # Tells whether the code of a frame belongs to the application or to a

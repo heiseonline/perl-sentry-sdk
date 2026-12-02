@@ -1,11 +1,11 @@
 package Sentry::SourceFileRegistry;
 use Mojo::Base -base, -signatures;
 
-use Encode qw(decode);
-use Mojo::File;
+use Encode     qw(decode);
+use Mojo::File ();
 use Sentry::Cache;
 use Sentry::SourceFileRegistry::ContextLine;
-use Try::Tiny;
+use Try::Tiny qw(catch try);
 
 has _cache => sub { Sentry::Cache->get_instance };
 

@@ -2,8 +2,8 @@ package Sentry::Integration::Base;
 use Mojo::Base -base, -signatures;
 
 use Sentry::Integration::Patcher ();
-use Sentry::Logger 'logger';
-use Try::Tiny;
+use Sentry::Logger               qw(logger);
+use Try::Tiny                    qw(catch try);
 
 has breadcrumbs => 1;
 has tracing     => 1;

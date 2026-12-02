@@ -1,13 +1,13 @@
 package Sentry::Exception;
 use Mojo::Base -base, -signatures;
 
-use Data::Dumper;
-use Readonly;
+use Data::Dumper ();
+use Readonly     qw(Readonly);
 use Scalar::Util qw(blessed refaddr);
 use Sentry::DataScrubber;
-use Sentry::Stacktrace::Registry;
-use Try::Tiny;
-use overload ();
+use Sentry::Stacktrace::Registry ();
+use Try::Tiny                    qw(catch try);
+use overload                     ();
 
 # What Sentry needs to know about a thrown value. Perl lets anything be
 # thrown, so everything is found out by duck typing.

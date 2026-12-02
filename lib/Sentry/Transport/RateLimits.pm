@@ -3,10 +3,10 @@ use Mojo::Base -base, -signatures;
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/
 
-use HTTP::Status qw(:constants);
-use List::Util 'max';
+use HTTP::Status qw(HTTP_TOO_MANY_REQUESTS);
+use List::Util   qw(max);
 use Mojo::Date;
-use Readonly;
+use Readonly qw(Readonly);
 use Time::HiRes;
 
 Readonly my $ALL_CATEGORIES      => '';

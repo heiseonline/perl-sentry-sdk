@@ -1,10 +1,10 @@
 package Sentry::Options;
 use Mojo::Base -strict, -signatures;
 
-use Scalar::Util qw(looks_like_number);
-use Sentry::Logger 'logger';
-use Sys::Hostname ();
-use Try::Tiny;
+use Scalar::Util   qw(looks_like_number);
+use Sentry::Logger qw(logger);
+use Sys::Hostname  ();
+use Try::Tiny      qw(catch try);
 
 # Options are validated once at init: the code reading them runs inside
 # instrumented calls of the application and must not die on bad values.
