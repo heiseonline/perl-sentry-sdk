@@ -12,10 +12,14 @@ use Mojo::Template;
 use Sentry::Client;
 use Sentry::Hub;
 use Sentry::Integration::MojoTemplate;
+use Sentry::Stacktrace;
 use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
 use Test::Exception;
 use Test::Spec;
+
+my $HELPER_DIE_LINE;
+sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
 
 describe 'Sentry::Integration::MojoTemplate' => sub {
   my $integration;
@@ -73,13 +77,18 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       name      => 'tmpl foo',
       namespace => 'Mojo::Template::Sandbox::deadbeef'
     );
-    my $output = $mt->render('<% die "boom"; %>');
+    my $output = $mt->render("line 1\n<% main::fails_in_helper(); %>\n");
+    my @frames = Sentry::Stacktrace->new(caller_frames => $output->frames)
+      ->frames->@[-2, -1];
 
-    is ref $output, 'Mojo::Exception';
-    my ($module, $filename, undef, $subroutine) = $output->frames->[0]->@*;
-    is $module,     '';
-    is $filename,   'tmpl foo';
-    is $subroutine, '';
+    # The template frame has neither module nor function, the helper's
+    # function is kept
+    is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
+        @frames],
+      [
+        ['',     'tmpl foo', 2,                undef],
+        ['main', __FILE__,   $HELPER_DIE_LINE, 'main::fails_in_helper'],
+      ];
   };
 
   it 'strips a namespace with regex metacharacters literally' => sub {
@@ -87,13 +96,14 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     $exception->frames([
       ['Other', 'file', 1, 'Foo.Bar::render'],
       ['Other', 'file', 2, 'FooXBar::render'],
+      ['Other', 'file', 3, 'Foo.Bar::__ANON__'],
     ]);
 
     Sentry::Integration::MojoTemplate::_fix_template_stack_frames('Foo.Bar',
       $exception);
 
     is_deeply [map { $_->[3] } $exception->frames->@*],
-      ['render', 'FooXBar::render'];
+      ['render', 'FooXBar::render', ''];
   };
 
   it 'does not fix stacktrace when fix_stacktrace is false' => sub {

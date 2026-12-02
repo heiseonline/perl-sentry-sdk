@@ -21,7 +21,7 @@ has frame_filter => sub {
 };
 
 # Sentry's order: outermost first
-has frames => sub ($self) { [reverse $self->_build_frames] };
+has frames => sub ($self) { [$self->_build_frames] };
 
 # The current stack as seen by the calling subroutine: the innermost frame is
 # the place where it was called
@@ -37,16 +37,16 @@ sub from_caller ($package, @attributes) {
 
 # caller() reports the subroutine that was called at a location, Sentry wants
 # the one containing it: that is the subroutine of the next outer frame.
-# Eval blocks are skipped, their code belongs to the enclosing subroutine.
+# Eval blocks are skipped, their code belongs to the enclosing subroutine. An
+# empty name hides the function (see Sentry::Integration::MojoTemplate).
 sub _build_frames ($self) {
-  my @caller_frames = $self->caller_frames->@*;
-  my $origin        = $self->origin;
+  my $origin = $self->origin;
 
   my (@frames, $enclosing);
-  for my $caller_frame (reverse @caller_frames) {
+  for my $caller_frame (reverse $self->caller_frames->@*) {
     my ($module, $filename, $line, $subroutine) = $caller_frame->@*;
 
-    unshift @frames,
+    push @frames,
       Sentry::Stacktrace::Frame->new(
         module   => $module,
         abs_path => $filename,
@@ -56,7 +56,9 @@ sub _build_frames ($self) {
         in_app   => $origin->is_in_app($module, $filename),
       );
 
-    $enclosing = $subroutine if $subroutine ne '(eval)';
+    $subroutine //= '';
+    $enclosing = $subroutine eq '' ? undef : $subroutine
+      if $subroutine ne '(eval)';
   }
 
   return grep { $self->frame_filter->($_) } @frames;

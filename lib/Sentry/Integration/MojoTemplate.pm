@@ -40,22 +40,17 @@ sub install ($self) {
   return;
 }
 
+# The namespace of template code is the same for all templates, and the one
+# of Mojolicious::Plugin::EPRenderer contains a hash value, which would mess up
+# issue grouping. Without module and function, Sentry falls back to the
+# template's filename. In caller() layout a frame names the subroutine called
+# there, so the one compiled from a template shows up in its calling frame.
 sub _fix_template_stack_frames($namespace, $exc) {
   for my $frame ($exc->frames->@*) {
-    # Frames coming from Mojo templates will have their module set to
-    # $namespace which is not very useful since it will be the same for all
-    # templates. Additionally, if using Mojolicious::Plugin::EPRenderer, the
-    # namespace will contain a hash value, which means it will mess up issue
-    # grouping.
-    # Remove module and subroutine from the frame so that Sentry falls back
-    # to using the filename in the UI and for grouping.
-    if ($frame->[0] && $frame->[0] eq $namespace && $frame->[1]) {
-      $frame->[0] = '';    # module
-      $frame->[3] = '';    # subroutine
-    } elsif ($frame->[3]) {
-      # Remove namespace from subroutine name
-      $frame->[3] =~ s/^\Q$namespace\E:://;
-    }
+    $frame->[0] = '' if $frame->[0] && $frame->[0] eq $namespace && $frame->[1];
+
+    next             if !$frame->[3] || $frame->[3] !~ s/^\Q$namespace\E:://;
+    $frame->[3] = '' if $frame->[3] eq '__ANON__';
   }
 }
 
