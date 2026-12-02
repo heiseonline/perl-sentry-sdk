@@ -3,6 +3,7 @@
 #
 #   minimum  Mojolicious at the minimum version the cpanfile recommends, no
 #            suggested modules: proves that the declared minimum is true
+#            (MOJOLICIOUS_VERSION overrides the version)
 #   core     no Mojolicious and no suggested modules: proves that the SDK
 #            needs neither
 #   latest   the newest of everything, optional features, recommended and
@@ -47,7 +48,7 @@ install Module::CPANfile
 
 case $set_name in
   minimum)
-    mojolicious=$(minimum_version Mojolicious)
+    mojolicious=${MOJOLICIOUS_VERSION:-$(minimum_version Mojolicious)}
     install "Mojolicious@$mojolicious"
     install --installdeps .
     # A dependency that needs a newer Mojolicious would silently upgrade it

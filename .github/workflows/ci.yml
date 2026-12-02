@@ -29,7 +29,7 @@ env:
 
 jobs:
   test:
-    name: Perl ${{ matrix.perl == '5' && 'latest' || matrix.perl }}, ${{ matrix.deps }} deps${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }}
+    name: Perl ${{ matrix.perl == '5' && 'latest' || matrix.perl }}, ${{ matrix.deps }} deps${{ matrix.mojolicious && format(', Mojolicious {0}', matrix.mojolicious) || '' }}${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -53,6 +53,11 @@ jobs:
           - os: ubuntu-latest
             perl: '5'
             deps: core
+          # The Mojolicious that production applications pin, on their Perl
+          - os: ubuntu-latest
+            perl: '5.40'
+            deps: minimum
+            mojolicious: '8.17'
           # Developers run the suite on macOS
           - os: macos-latest
             perl: '5'
@@ -79,11 +84,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: local
-          key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-${{ matrix.deps }}-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
+          key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-${{ matrix.deps }}${{ matrix.mojolicious }}-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
 
       - run: .github/ci/install-deps "$DEPS"
         env:
           DEPS: ${{ matrix.deps }}
+          MOJOLICIOUS_VERSION: ${{ matrix.mojolicious }}
 
       # Lint and POD tests skip themselves here, the lint job runs them
       - name: prove
