@@ -73,7 +73,6 @@
             "List::Util" : "1.44",
             "Net::SSLeay" : "1.49",
             "Time::HiRes" : "0",
-            "Try::Tiny" : "0",
             "perl" : "5.030"
          },
          "suggests" : {
@@ -98,6 +97,7 @@
             "PadWalker" : "0",
             "Test::Exception" : "0",
             "Test::Spec" : "0",
+            "Try::Tiny" : "0",
             "URI" : "0"
          }
       }

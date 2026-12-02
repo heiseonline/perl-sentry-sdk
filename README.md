@@ -138,6 +138,36 @@ Unlike in some other Sentry SDKs, strings are no substrings: as substring,
 `https://elsewhere.example/?api.example.com` and send trace ids to a third
 party. Use a regex for other matches.
 
+### project\_root
+
+    Sentry::SDK->init({ project_root => '/srv/my-app' });
+
+The application's directory: stack trace frames of files below it are
+application code, and their file names are sent relative to it. Defaults
+to the working directory at `init`; the Mojolicious plugin defaults it to
+the application's home.
+
+### http\_proxy, https\_proxy
+
+    Sentry::SDK->init({ https_proxy => 'http://proxy.example.com:3128' });
+
+The HTTP proxy to send through, as with sentry-python: an https DSN uses
+`https_proxy`, else `http_proxy`; a plain http DSN uses `http_proxy`.
+An empty string means no proxy. Unset, the proxy comes from the environment
+of the DSN's scheme: `https_proxy` or `HTTPS_PROXY`, `http_proxy` (in
+CGI requests not `HTTP_PROXY`, which clients can set), then `all_proxy`
+or `ALL_PROXY`, unless `no_proxy` or `NO_PROXY` lists the Sentry host.
+Only `http://` proxies are supported; others are ignored with a warning.
+
+### ca\_certs
+
+    Sentry::SDK->init({ ca_certs => '/etc/ssl/my-ca.pem' });
+
+A file of the certificates to trust for an https DSN, e.g. of the
+certificate authority of a self-hosted Sentry. Defaults to the certificates
+[IO::Socket::SSL](https://metacpan.org/pod/IO%3A%3ASocket%3A%3ASSL) uses: `SSL_CERT_FILE` or `SSL_CERT_DIR`, else those of
+OpenSSL, else [Mozilla::CA](https://metacpan.org/pod/Mozilla%3A%3ACA). Certificates are always verified.
+
 ### server\_name
 
 The name of the host, sent with every event. Defaults to the host name.
@@ -156,8 +186,7 @@ sent. Defaults to 1 (all). Transactions are sampled with
     });
 
 Stack trace frames are marked as application code (`in_app`) if their file
-lies below the application's home directory (`MOJO_HOME`, otherwise the
-current working directory) and not in a library directory (perl's own, CPAN,
+lies below ["project\_root"](#project_root) and not in a library directory (perl's own, CPAN,
 local::lib or Carton's `local/lib/perl5`). These options override that for
 the given module name prefixes: `My::Shared` matches `My::Shared` and
 `My::Shared::Util`, but not `My::SharedUtil`. `in_app_include` takes
