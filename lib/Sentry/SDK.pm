@@ -28,7 +28,7 @@ sub _init_and_bind ($options) {
 }
 
 sub init ($package, $options = {}) {
-  $options->{default_integrations} //= [];
+  $options->{default_integrations} //= 1;
   $options->{dsn}                  //= $ENV{SENTRY_DSN};
   $options->{traces_sample_rate}   //= $ENV{SENTRY_TRACES_SAMPLE_RATE};
   $options->{release}              //= $ENV{SENTRY_RELEASE};
@@ -149,7 +149,12 @@ Enables your custom integration. Optional.
 
 =head3 default_integrations
 
-This can be used to disable integrations that are added by default. When set to a falsy value, no default integrations are added.
+  Sentry::SDK->init({ default_integrations => 0 });
+
+Set to a false value to skip the integrations that are installed by default
+(die handler, DBI, Mojo::UserAgent, Mojo::Template, LWP::UserAgent). Custom
+C<integrations> are installed nevertheless. Integrations patch code
+process-wide; an integration installed by an earlier C<init> stays installed.
 
 =head3 debug
 

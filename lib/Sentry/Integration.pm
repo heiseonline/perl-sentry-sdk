@@ -17,8 +17,9 @@ my @Global_integrations = (
   Sentry::Integration::LwpUserAgent->new,
 );
 
-sub setup ($package, $custom_integrations = []) {
-  my @all_integrations = (@Global_integrations, $custom_integrations->@*);
+sub setup ($package, $custom_integrations = [], $with_defaults = 1) {
+  my @all_integrations
+    = (($with_defaults ? @Global_integrations : ()), $custom_integrations->@*);
   foreach my $integration (grep { !$_->initialized } @all_integrations) {
     $integration->setup_once(
       Sentry::Hub::Scope->can('add_global_event_processor'),
