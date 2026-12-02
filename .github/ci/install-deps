@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Installs a dependency set into local/ (use it with PERL5LIB=local/lib/perl5):
+#
+#   minimum  Mojolicious at the minimum version the cpanfile declares, no
+#            suggested modules: proves that the declared minimum is true
+#   latest   the newest of everything, optional features and suggested modules
+#            included: what a fresh installation gets today
+#   develop  latest plus the developer tools of the cpanfile: the style tools
+#            at their pinned versions and Dist::Milla
+#
+# Dependencies are installed without their tests: CPAN Testers tests them, and
+# their test suites would multiply the run time and the ways to fail.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+set_name=${1:?usage: $0 minimum|latest|develop}
+
+# Without --skip-satisfied, cpanm would upgrade named modules in a cached local/
+# on every run. --notest skips the tests, not the test dependencies.
+install() {
+  .github/ci/cpanm-retry --notest --quiet --skip-satisfied \
+    --local-lib-contained local "$@"
+}
+
+# The modules of a cpanfile phase and type, e.g. `prereqs runtime suggests`
+prereqs() {
+  perl -Ilocal/lib/perl5 -MModule::CPANfile -E '
+    my $req = Module::CPANfile->load->prereqs->requirements_for(@ARGV);
+    say for sort $req->required_modules' "$@"
+}
+
+# The version of `requires "Mojolicious", ">= 8"`; cpanm resolves
+# Mojolicious@8 to the oldest release 8.0
+minimum_version() {
+  perl -Ilocal/lib/perl5 -MModule::CPANfile -E '
+    my $req = Module::CPANfile->load->prereqs->requirements_for(qw(runtime requires));
+    my $spec = $req->requirements_for_module($ARGV[0])
+      // die "$ARGV[0] is no runtime requirement\n";
+    $spec =~ /\A(?:>=\s*)?(v?[0-9._]+)\z/ or die "$ARGV[0]: no plain minimum: $spec\n";
+    say $1' "$1"
+}
+
+install Module::CPANfile
+
+case $set_name in
+  minimum)
+    mojolicious=$(minimum_version Mojolicious)
+    install "Mojolicious@$mojolicious"
+    install --installdeps .
+    # A dependency that needs a newer Mojolicious would silently upgrade it
+    perl -Ilocal/lib/perl5 -MMojolicious -e '
+      Mojolicious->VERSION == $ARGV[0]
+        or die "Mojolicious @{[Mojolicious->VERSION]} installed, $ARGV[0] expected\n"' \
+      "$mojolicious"
+    ;;
+  latest | develop)
+    develop=()
+    if [[ $set_name == develop ]]; then
+      develop=(--with-develop)
+    fi
+    install --installdeps --with-all-features "${develop[@]}" .
+    # cpanm --with-suggests would install the suggestions of every dependency
+    suggests=$(prereqs runtime suggests)
+    # shellcheck disable=SC2086 # module names contain no whitespace
+    install $suggests
+    if [[ $set_name == develop ]]; then
+      # Restores a pinned tool that a suggested module has upgraded
+      install --installdeps --with-develop .
+    fi
+    ;;
+  *)
+    echo "unknown dependency set: $set_name" >&2
+    exit 2
+    ;;
+esac
+
+perl -Ilocal/lib/perl5 -MMojolicious -e 'print "Mojolicious ", Mojolicious->VERSION, "\n"'

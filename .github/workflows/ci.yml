@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - 'release/**'
+  pull_request:
+  # Weekly against the newest CPAN releases, without cache: upstream breakage
+  # shows up here and not in the next contribution, months later. Failures
+  # are reported by scheduled-report.yml.
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PERL5LIB: ${{ github.workspace }}/local/lib/perl5
+  # Bump to discard all dependency caches
+  CACHE_VERSION: 1
+
+jobs:
+  test:
+    name: Perl ${{ matrix.perl == '5' && 'latest' || matrix.perl }}, ${{ matrix.deps }} deps${{ matrix.os != 'ubuntu-latest' && format(', {0}', matrix.os) || '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        # The minimum Perl, two recent ones and the newest: '5' is the newest
+        # Perl 5 that actions-setup-perl knows (5.44 as of 2026-12), so a new
+        # release is tested once Dependabot updates the action.
+        perl: ['5.30', '5.40', '5.42', '5']
+        # minimum: Mojolicious at the version the cpanfile requires, no
+        #          suggested modules
+        # latest:  everything new, all optional features and suggested modules
+        deps: [minimum, latest]
+        include:
+          # Developers run the suite on macOS
+          - os: macos-latest
+            perl: '5'
+            deps: latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: perl
+        uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+        with:
+          perl-version: ${{ matrix.perl }}
+
+      # Net::SSLeay (for the suggested IO::Socket::SSL) does not build against
+      # OpenSSL 4, Homebrew's default
+      - if: runner.os == 'macOS'
+        run: echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      - if: github.event_name != 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: local
+          key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-${{ matrix.deps }}-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
+
+      - run: .github/ci/install-deps "$DEPS"
+        env:
+          DEPS: ${{ matrix.deps }}
+
+      # Lint and POD tests skip themselves here, the lint job runs them
+      - name: prove
+        run: .github/ci/prove-quietly -lr t
+
+  # Lint and distribution share the developer tools of the cpanfile
+  develop:
+    name: Lint and dist
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Git::Contributors reads the whole history
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: perl
+        uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+        with:
+          perl-version: '5.40'
+
+      - if: github.event_name != 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: local
+          key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-develop-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
+
+      - run: .github/ci/install-deps develop
+
+      # The tests skip themselves without their tools, which must not pass
+      # for success here
+      - name: Check that the lint tools load
+        run: >-
+          perl -e1 -MApp::perlimports::CLI -MTest::Perl::Critic -MTest::PerlTidy
+          -MTest::Pod -MTest::Pod::Coverage
+
+      - name: Lint and POD tests
+        env:
+          TEST_POD: 1
+        run: >-
+          .github/ci/prove-quietly -l
+          t/critic.t t/tidy.t t/imports.t t/pod.t t/pod-coverage.t
+
+      - name: milla build
+        run: local/bin/milla build
+
+      # Loading validates the metadata against the CPAN::Meta::Spec
+      - name: Validate META.json
+        run: perl -MCPAN::Meta -e 'CPAN::Meta->load_file($_) for @ARGV' Sentry-SDK-*/META.json
+
+      # What cpanm does with the tarball: catches files missing from it. No
+      # retries: they would hide flaky tests
+      - name: Test the tarball
+        run: >-
+          cpanm --test-only --verbose --local-lib-contained local
+          ./Sentry-SDK-*.tar.gz
