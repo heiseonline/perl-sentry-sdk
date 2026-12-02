@@ -1,6 +1,7 @@
 package Sentry::Normalizer;
 use Sentry::Base -base;
 
+use overload        ();
 use Scalar::Util    qw(blessed refaddr);
 use Sentry::Options ();
 use Sentry::Util    qw(truncate);
@@ -30,11 +31,13 @@ sub _normalize ($self, $value, $depth, $ancestors) {
 
   if (blessed $value) {
     return $value if $value->isa('JSON::PP::Boolean');
-    return "$value" unless $value->can('TO_JSON');
+    return _string($value) unless $value->can('TO_JSON');
 
     my ($data, $failed)
       = try_catch(sub { (scalar $value->TO_JSON, 0) }, sub ($) { (undef, 1) });
-    return $failed ? "$value" : $self->_normalize($data, $depth, $ancestors);
+    return $failed
+      ? _string($value)
+      : $self->_normalize($data, $depth, $ancestors);
   }
 
   if ($type eq 'HASH') {
@@ -61,6 +64,11 @@ sub _normalize ($self, $value, $depth, $ancestors) {
 
   # Code, glob and other references
   return "$value";
+}
+
+# An overloaded stringification may die
+sub _string ($object) {
+  return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
 }
 
 1;

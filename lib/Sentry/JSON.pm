@@ -2,6 +2,7 @@ package Sentry::JSON;
 use Sentry::Base;
 
 use Exporter     qw(import);
+use overload     ();
 use JSON::PP     ();
 use POSIX        ();
 use Scalar::Util qw(blessed looks_like_number refaddr);
@@ -25,35 +26,47 @@ my $Codec = do {
   $codec;
 };
 
+# Both codecs die beyond 512 levels
+use constant _MAX_DEPTH => 500;
+
 sub encode_json ($data) {
-  return $Codec->encode(_jsonable($data, {}));
+  return $Codec->encode(_jsonable($data, _MAX_DEPTH, {}));
 }
 
 # What the codecs would die on, encode as null or, JSON::PP, as invalid JSON
 # becomes what Mojo::JSON made of it: data that cannot be encoded must
-# never cost the whole event.
-sub _jsonable ($value, $ancestors) {
+# never cost the whole event. Cycles and what is too deep become null.
+sub _jsonable ($value, $depth, $ancestors) {
+  no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   my $type = ref $value;
   return _finite($value) if !$type;
+  return undef           if $depth <= 0;
 
   my $address = refaddr $value;
   return undef if $ancestors->{$address};
   local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   if (blessed $value) {
-    return $value   if $value->isa('JSON::PP::Boolean');
-    return "$value" if !$value->can('TO_JSON');
+    return $value          if $value->isa('JSON::PP::Boolean');
+    return _string($value) if !$value->can('TO_JSON');
 
     my ($data, $failed)
       = try_catch(sub { (scalar $value->TO_JSON, 0) }, sub ($) { (undef, 1) });
-    return $failed ? "$value" : _jsonable($data, $ancestors);
+    return $failed ? _string($value) : _jsonable($data, $depth, $ancestors);
   }
 
-  return { map { ($_ => _jsonable($value->{$_}, $ancestors)) } keys $value->%* }
+  return { map { ($_ => _jsonable($value->{$_}, $depth - 1, $ancestors)) }
+      keys $value->%* }
     if $type eq 'HASH';
-  return [map { _jsonable($_, $ancestors) } $value->@*] if $type eq 'ARRAY';
-  return $$value ? true : false                         if $type eq 'SCALAR';
+  return [map { _jsonable($_, $depth - 1, $ancestors) } $value->@*]
+    if $type eq 'ARRAY';
+  return $$value ? true : false if $type eq 'SCALAR';
   return "$value";
+}
+
+# An overloaded stringification may die
+sub _string ($object) {
+  return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
 }
 
 # JSON knows no infinity or NaN
@@ -89,7 +102,8 @@ Internal. Encodes to and decodes from UTF-8 bytes with L<Cpanel::JSON::XS>
 3.0201 or newer if it is installed, else with the core module L<JSON::PP>.
 Keys are sorted. Like L<Mojo::JSON>, encoding never fails on data: objects
 become their C<TO_JSON> data or their string, references to scalars
-booleans, other references, infinity and NaN strings, and cycles C<null>.
+booleans, other references, infinity and NaN strings, and cycles and data
+nested deeper than 500 levels C<null>.
 Both codecs give the same JSON, apart from the formatting of floating point
 numbers. C<true> and C<false> are L<JSON::PP::Boolean>
 values, which both decode JSON booleans to.

@@ -70,6 +70,24 @@ subtest 'other references become strings' => sub {
     qr/\A\["CODE\(0x\w+\)","GLOB\(0x\w+\)","REF\(0x\w+\)"\]\z/;
 };
 
+subtest 'objects whose stringification dies' => sub {
+  {
+
+    package My::Unprintable;
+    use overload '""' => sub { die "no string\n" }, fallback => 1;
+  }
+  like encode_json([bless {}, 'My::Unprintable']),
+    qr/\A\["My::Unprintable=HASH\(0x\w+\)"\]\z/;
+};
+
+subtest 'data nested too deep becomes null' => sub {
+  my $deep = my $inner = [];
+  $inner = $inner->[0] = [] for 1 .. 600;
+
+  my $json = encode_json($deep);
+  is_deeply [scalar(() = $json =~ /\[/g), $json =~ /null/ ? 1 : 0], [500, 1];
+};
+
 subtest 'NaN becomes a string' => sub {
   my $nan = 9**9**9 - 9**9**9;
   is encode_json([$nan]), qq{["$nan"]};
