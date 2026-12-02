@@ -59,10 +59,9 @@ case $set_name in
   core)
     install --installdeps .
     # Nothing may bring it in through the back door
-    if perl -Ilocal/lib/perl5 -MMojolicious -e1 2>/dev/null; then
-      echo "Mojolicious is installed, but must not be" >&2
-      exit 1
-    fi
+    perl -Ilocal/lib/perl5 -e '
+      eval { require Mojolicious } or exit;
+      die "Mojolicious $Mojolicious::VERSION is installed in $INC{q(Mojolicious.pm)}, but must not be\n"'
     ;;
   latest | develop)
     # No array for the optional flag: bash 3.2 (macOS) treats an empty one
