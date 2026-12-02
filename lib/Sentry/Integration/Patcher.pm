@@ -102,3 +102,40 @@ sub _module_file ($module) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::Patcher - Internal: install method wrappers once modules are loaded
+
+=head1 DESCRIPTION
+
+Internal API of L<Sentry::Integration::Base/"patch">. Not meant to be used
+directly.
+
+=head1 FUNCTIONS
+
+=head2 when_loaded
+
+  when_loaded('Some::Module' => sub { ... });
+
+Runs the callback right away if the module is loaded, otherwise after the
+application loaded it (via an C<@INC> hook). Never loads the module.
+
+=head2 run_pending
+
+Runs callbacks of modules that were loaded without passing the C<@INC> hook,
+e.g. from a directory put in front of it after C<init>.
+
+=head2 around
+
+  around($package, $method, sub ($orig, @args) { ... });
+
+Wraps a method once.
+
+=head2 restore_all
+
+Removes all wrappers. For tests.
+
+=cut

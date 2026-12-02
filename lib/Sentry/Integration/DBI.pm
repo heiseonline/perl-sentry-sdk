@@ -86,3 +86,32 @@ sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::DBI - Spans and breadcrumbs for DBI statements
+
+=head1 DESCRIPTION
+
+Enabled by default. Records statements run via C<do>, the C<select*>
+methods and C<execute> as spans (op C<db>, with C<db.system> and C<db.name>)
+and breadcrumbs (category C<query>). Bind values are only recorded with
+L<Sentry::SDK/"record_sql_params">.
+
+  Sentry::SDK->init({
+    integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)],
+  });
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=cut

@@ -79,3 +79,30 @@ sub _start ($self, $hub, $tx) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::MojoUserAgent - Spans and breadcrumbs for Mojo::UserAgent
+
+=head1 DESCRIPTION
+
+Enabled by default. Records blocking and non-blocking requests of
+L<Mojo::UserAgent> as span (op C<http.client>) and breadcrumb (category
+C<http>). Non-blocking requests are recorded when the response arrives,
+their breadcrumb goes to the scope that was current when the request was
+started. Credentials in URLs are filtered. Adds the C<sentry-trace> header,
+see L<Sentry::SDK/"trace_propagation_targets">.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=cut

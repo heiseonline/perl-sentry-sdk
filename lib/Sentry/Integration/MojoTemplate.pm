@@ -60,3 +60,33 @@ sub _fix_template_stack_frames($namespace, $exc) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::MojoTemplate - Spans for Mojo::Template
+
+=head1 DESCRIPTION
+
+Enabled by default. Records rendering of L<Mojo::Template> templates as span
+(op C<template.render>). Errors raised while rendering are captured with the
+template's span.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
+
+=head2 fix_stacktrace
+
+Removes the generated sandbox namespace from frames of template exceptions,
+so that issues are grouped by template file and not by the random namespace.
+Default: 1.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=cut

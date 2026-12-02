@@ -53,3 +53,29 @@ sub install ($self) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::LwpUserAgent - Spans and breadcrumbs for LWP::UserAgent
+
+=head1 DESCRIPTION
+
+Enabled by default. Records every HTTP request sent by L<LWP::UserAgent>
+(and modules built on it, like L<LWP::Simple> and L<WWW::Mechanize>) as span
+(op C<http.client>) and breadcrumb (category C<http>), each request of a
+redirect chain separately. Credentials in URLs are filtered. Adds the
+C<sentry-trace> header, see L<Sentry::SDK/"trace_propagation_targets">.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=cut
