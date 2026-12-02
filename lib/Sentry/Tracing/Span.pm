@@ -3,6 +3,7 @@ use Mojo::Base -base, -signatures;
 
 use HTTP::Status qw(status_message);
 use Readonly;
+use Scalar::Util qw(weaken);
 use Sentry::Tracing::Status;
 use Sentry::Tracing::Transaction;
 use Sentry::Util qw(uuid4);
@@ -70,7 +71,9 @@ sub start_child ($self, $span_context = {}) {
 
   push $self->spans->@*, $child_span;
 
+  # The transaction holds its spans; a strong reference back would be a cycle
   $child_span->transaction($self->transaction);
+  weaken $child_span->{transaction};
 
   return $child_span;
 }

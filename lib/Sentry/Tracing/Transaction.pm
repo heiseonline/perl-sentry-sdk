@@ -5,12 +5,11 @@ use Mojo::Base 'Sentry::Tracing::Span', -signatures;
 
 use Mojo::Util 'dumper';
 
-has _hub        => undef;
-has sampled     => undef;
-has context     => undef;
-has name        => '<unlabeled transaction>';
-has spans       => sub { [] };
-has transaction => sub ($self) {$self};
+has _hub    => undef;
+has sampled => undef;
+has context => undef;
+has name    => '<unlabeled transaction>';
+has spans   => sub { [] };
 
 sub finish ($self) {
   $self->SUPER::finish();
@@ -29,6 +28,11 @@ sub finish ($self) {
   );
 
   $self->_hub->capture_event(\%transaction);
+}
+
+# Storing $self in an attribute would make every transaction leak
+sub transaction ($self, @) {
+  return $self;
 }
 
 sub set_name ($self, $name) {

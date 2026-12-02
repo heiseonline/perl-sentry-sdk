@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Devel::Cycle qw(find_cycle);
 use Mock::Sentry::Hub;
 use Mojo::Util 'dumper';
 use Sentry::Tracing::Transaction;
@@ -19,6 +20,17 @@ describe 'Sentry::Tracing::Transaction' => sub {
   before each => sub {
     $hub = Mock::Sentry::Hub->new;
     $tx  = Sentry::Tracing::Transaction->new(_hub => $hub);
+  };
+
+  it 'has no reference cycles with child spans' => sub {
+    my $child = $tx->start_child({ op => 'child' });
+    $child->start_child({ op => 'grandchild' });
+    $child->transaction;
+    $tx->transaction;
+
+    my $cycles = 0;
+    find_cycle($tx, sub { $cycles++ });
+    is_deeply [$cycles, $child->transaction == $tx], [0, 1];
   };
 
   describe 'finish()' => sub {
