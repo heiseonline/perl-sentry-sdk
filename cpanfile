@@ -24,6 +24,8 @@ on 'test' => sub {
   requires 'CGI';
   requires 'CGI::Application';
   requires 'Devel::Cycle';
+  requires 'Devel::StackTrace';
+  requires 'Exception::Class';
   requires 'PadWalker';
   requires 'LWP::UserAgent';
   requires 'Perl::Critic';

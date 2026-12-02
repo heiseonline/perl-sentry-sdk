@@ -1,0 +1,255 @@
+use Mojo::Base -strict, -signatures;
+
+use Mojo::File;
+# curfile missing in Mojolicious@^8. The dependency shall not be updated for
+# the time being. For this reason `curfile` is duplicated for now.
+# use lib curfile->sibling('lib')->to_string;
+# See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
+use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+
+use Carp qw(confess longmess);
+use Devel::StackTrace;
+use Mojo::Exception;
+use Sentry::Exception;
+use Sentry::Stacktrace::Registry;
+use Test::Spec;
+
+use Exception::Class ('My::Exception::Class');
+
+{
+
+  # Throwable with StackTrace::Auto
+  package My::Throwable;
+  use Mojo::Base -base;
+  has [qw(message stack_trace)];
+
+  sub throw ($class, $message) {
+    die $class->new(message => $message, stack_trace => Devel::StackTrace->new);
+  }
+
+  package My::Stringified;
+  use overload
+    '""'     => sub {"stringified\n\nTrace begun at x line 1\n"},
+    fallback => 1;
+  sub new { bless {}, shift }
+
+  package My::Plain;
+  sub new { bless {}, shift }
+
+  package My::Chained;
+  use Mojo::Base -base;
+  has [qw(message cause)];
+
+  package My::Previous;
+  use Mojo::Base -base;
+  has [qw(message previous)];
+
+  package My::Broken;
+  sub new     { bless {}, shift }
+  sub message { die "broken message\n" }
+  sub cause   { die "broken cause\n" }
+}
+
+my ($THROW_LINE, $CALL_LINE);
+
+sub inner_throw ($class) { $THROW_LINE = __LINE__; $class->throw('thrown') }
+sub outer_throw ($class) { $CALL_LINE  = __LINE__; inner_throw($class) }
+
+sub thrown ($code) {
+  eval { $code->(); 1 } and die 'did not throw';
+  return Sentry::Exception->new(thrown => $@);
+}
+
+# [line, called subroutine] of the two innermost frames
+sub innermost_frames ($exception) {
+  return [map { [$_->[2], $_->[3]] } $exception->caller_frames->@[0, 1]];
+}
+
+sub summary (@chain) {
+  return [map { [$_->value, $_->source] } @chain];
+}
+
+describe 'Sentry::Exception' => sub {
+  describe 'type, module and value' => sub {
+    it 'of a string' => sub {
+      my $exception = Sentry::Exception->new(thrown => "boom at x line 1.\n");
+      is_deeply [$exception->type, $exception->module, $exception->value],
+        ['Error', undef, 'boom at x line 1.'];
+    };
+
+    it 'of a Carp::confess string' => sub {
+      my $exception = thrown(sub { confess('confessed') });
+      like $exception->value, qr/\Aconfessed at \S+ line \d+\.\z/;
+    };
+
+    it 'of a message containing a Carp::longmess' => sub {
+      my $message = 'outer' . longmess('inner') . "after\n";
+      my $value   = Sentry::Exception->new(thrown => $message)->value;
+      is $value =~ s/ at \S+ line \d+\./ at FILE line N./r,
+        "outerinner at FILE line N.\nafter";
+    };
+
+    it 'of an exception with a message method' => sub {
+      my $exception = thrown(sub { My::Exception::Class->throw('ec') });
+      is_deeply [$exception->type, $exception->module, $exception->value],
+        ['My::Exception::Class', 'My::Exception::Class', 'ec'];
+    };
+
+    it 'of a Mojo::Exception, without its source context' => sub {
+      my $exception = Sentry::Exception->new(
+        thrown => Mojo::Exception->new("mojo at x line 1.\n")->inspect);
+      is $exception->value, 'mojo at x line 1.';
+    };
+
+    it 'of an object stringifying with a stack trace' => sub {
+      my $exception = Sentry::Exception->new(thrown => My::Stringified->new);
+      is $exception->value, 'stringified';
+    };
+
+    it 'of an object without message' => sub {
+      my $object = My::Plain->new;
+      is_deeply [Sentry::Exception->new(thrown => $object)->value],
+        ["$object"];
+    };
+
+    it 'of an object whose message method dies' => sub {
+      my $object = My::Broken->new;
+      is_deeply [Sentry::Exception->new(thrown => $object)->value],
+        ["$object"];
+    };
+
+    it 'of an unblessed reference, scrubbed and limited in depth' => sub {
+      my $exception = Sentry::Exception->new(
+        thrown => {
+          code     => 42,
+          password => 'secret',
+          object   => My::Plain->new,
+          deep     => { a => { token => 'x', b => { c => 1 } } },
+        }
+      );
+
+      is_deeply [$exception->type, $exception->module, $exception->value],
+        ['HASH', undef, <<'DUMP'];
+{
+  "code" => 42,
+  "deep" => {
+    "a" => {
+      "b" => "HASH(...)",
+      "token" => "[Filtered]"
+    }
+  },
+  "object" => "My::Plain(...)",
+  "password" => "[Filtered]"
+}
+DUMP
+    };
+
+    it 'of a cyclic unblessed reference' => sub {
+      my $cyclic = { name => 'cyclic' };
+      $cyclic->{self} = $cyclic;
+
+      like(Sentry::Exception->new(thrown => $cyclic)->value,
+        qr/"self" => "HASH\(...\)"/);
+    };
+  };
+
+  describe 'caller_frames()' => sub {
+    it 'of a Mojo::Exception' => sub {
+      my $exception = thrown(sub { outer_throw('Mojo::Exception') });
+      my @frames    = $exception->caller_frames->@*;
+
+      ok scalar
+        grep { $_->[2] == $CALL_LINE && $_->[3] eq 'main::inner_throw' }
+        @frames;
+    };
+
+    it 'of an Exception::Class exception' => sub {
+      my $exception = thrown(sub { outer_throw('My::Exception::Class') });
+      is_deeply innermost_frames($exception),
+        [
+          [$THROW_LINE, 'Exception::Class::Base::throw'],
+          [$CALL_LINE,  'main::inner_throw'],
+        ];
+    };
+
+    it 'of a Throwable exception' => sub {
+      my $exception = thrown(sub { outer_throw('My::Throwable') });
+      is_deeply innermost_frames($exception)->[1],
+        [$THROW_LINE, 'My::Throwable::throw'];
+    };
+
+    it 'of a string recorded by the DieHandler integration' => sub {
+      Sentry::Stacktrace::Registry->clear;
+      Sentry::Stacktrace::Registry->record("recorded\n",
+        [['main', 'x', 1, 'f']]);
+
+      is_deeply(Sentry::Exception->new(thrown => "recorded\n")->caller_frames,
+        [['main', 'x', 1, 'f']]);
+    };
+
+    it 'is undef if unknown' => sub {
+      Sentry::Stacktrace::Registry->clear;
+      is_deeply [
+        map { Sentry::Exception->new(thrown => $_)->caller_frames }
+          "unknown\n",
+        { code => 1 },
+        My::Plain->new,
+        Mojo::Exception->new('not traced'),
+        ],
+        [undef, undef, undef, undef];
+    };
+
+    it 'does not trace an untraced Mojo::Exception' => sub {
+      my $mojo = Mojo::Exception->new('not traced');
+      Sentry::Exception->new(thrown => $mojo)->caller_frames;
+      is_deeply $mojo->frames, [];
+    };
+  };
+
+  describe 'chain()' => sub {
+
+    it 'follows cause and previous, most recent first' => sub {
+      my $root = My::Chained->new(message => 'root');
+      my $middle
+        = My::Previous->new(message => 'middle', previous => "string cause\n");
+      my $top = My::Chained->new(
+        message => 'top',
+        cause   => My::Previous->new(message => 'middle', previous => $root)
+      );
+
+      is_deeply summary(Sentry::Exception->new(thrown => $top)->chain),
+        [['top', undef], ['middle', 'cause'], ['root', 'previous']];
+      is_deeply summary(Sentry::Exception->new(thrown => $middle)->chain),
+        [['middle', undef], ['string cause', 'previous']];
+    };
+
+    it 'stops at cycles' => sub {
+      my $first  = My::Chained->new(message => 'first');
+      my $second = My::Chained->new(message => 'second', cause => $first);
+      $first->cause($second);
+
+      is_deeply summary(Sentry::Exception->new(thrown => $first)->chain),
+        [['first', undef], ['second', 'cause']];
+    };
+
+    it 'is limited in length' => sub {
+      my $exception = My::Chained->new(message => 0);
+      $exception = My::Chained->new(message => $_, cause => $exception)
+        for 1 .. 9;
+
+      is_deeply [map { $_->value }
+          Sentry::Exception->new(thrown => $exception)->chain],
+        [9, 8, 7, 6, 5];
+    };
+
+    it 'ignores failing accessors' => sub {
+      is_deeply [
+        map { $_->thrown } Sentry::Exception->new(thrown => "boom\n")->chain,
+        Sentry::Exception->new(thrown => My::Broken->new)->chain
+        ],
+        ["boom\n", My::Broken->new];
+    };
+  };
+};
+
+runtests;
