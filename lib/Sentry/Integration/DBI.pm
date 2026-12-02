@@ -57,13 +57,18 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
 
       my $hub = $get_current_hub->();
 
+      # Bind values may be credentials or personal data and, unlike request
+      # parameters, have no names a scrubber could judge them by
+      my $record_params
+        = $hub->client && $hub->client->get_options->{record_sql_params};
+
       my $span;
 
       if ($self->tracing && (my $parent_span = $hub->get_scope()->get_span)) {
         $span = $parent_span->start_child({
           op          => 'sql.query',
           description => $statement,
-          data        => { args => [@args], },
+          ($record_params ? (data => { args => [@args] }) : ()),
         });
       }
 
@@ -72,7 +77,8 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
       $hub->add_breadcrumb({
         type     => 'query',
         category => 'execute',
-        data     => { sql => $statement, args => [@args], },
+        data     =>
+          { sql => $statement, ($record_params ? (args => [@args]) : ()) },
       })
         if $self->breadcrumbs;
 

@@ -20,6 +20,7 @@ suggests 'Role::Tiny';
 
 on 'test' => sub {
   requires 'Capture::Tiny';
+  requires 'DBD::SQLite';
   requires 'CGI';
   requires 'CGI::Application';
   requires 'Devel::Cycle';
