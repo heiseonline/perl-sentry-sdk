@@ -115,8 +115,11 @@ sub _teardown ($c) {
 
   sub _init_once ($options) {
     # Every application of the process gets the plugin. One without options
-    # must not replace the client of another one, but may use SENTRY_DSN.
-    return if !defined $options && defined $initialized_with;
+    # must not replace the client of another one, nor one the application
+    # initialized itself, but may use SENTRY_DSN.
+    return
+      if !defined $options
+      && (defined $initialized_with || Sentry::Scope->get_client->is_active);
     $options //= {};
 
     my $dump = _dump(Sentry::Options->with_env($options));

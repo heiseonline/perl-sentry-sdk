@@ -412,6 +412,29 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [$client, 4];
     };
 
+    # In a new process: the plugin remembers its own initialization
+    it 'keeps a client the application initialized itself' => sub {
+      my $code = <<~'PERL';
+        package My::App;
+        use parent 'CGI::Application';
+        use CGI::Application::Plugin::Sentry;
+        sub setup ($self) { $self->run_modes(start => sub {''}) }
+
+        package main;
+        $ENV{CGI_APP_RETURN_ONLY} = 1;
+        Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own' });
+        My::App->new->run;
+        print Sentry::SDK->get_client->get_options->{release} // 'none';
+        PERL
+      open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
+        '-MSentry::Base', '-MSentry::SDK', '-e', $code
+        or die "Cannot run perl: $!";
+      my $release = do { local $/; <$child> };
+      close $child;
+
+      is_deeply [$release, $?], ['own', 0];
+    };
+
     it 'keeps a given server_name' => sub {
       local $My::Application::OPTIONS{server_name} = 'web-1';
       run_app('My::Application');

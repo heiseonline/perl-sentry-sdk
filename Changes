@@ -221,10 +221,11 @@ Revision history for Sentry-SDK
     - CGI::Application::Plugin::Sentry initializes the SDK at the first
       request and again only when sentry_options or the SENTRY_* variables
       change, instead of in every cgiapp_init, and no longer resets the
-      scopes. Callbacks such as before_send are still taken from every
-      request, so closures created per request keep working. Every request
-      runs in clones of the isolation and the current scope: the plugin
-      wraps CGI::Application::run in with_isolation_scope, which restores
+      scopes. Without sentry_options it keeps a client the application
+      initialized itself. Callbacks such as before_send are still taken
+      from every request, so closures created per request keep working.
+      Every request runs in clones of the isolation and the current scope:
+      the plugin wraps CGI::Application::run in with_isolation_scope, which restores
       the scopes of the process however the request ends. Breadcrumbs
       recorded before the request are not attached to its events; what an
       application overriding run does around the inherited run happens in
