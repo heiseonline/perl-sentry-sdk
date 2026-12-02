@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Installs a dependency set into local/ (use it with PERL5LIB=local/lib/perl5):
 #
-#   minimum  Mojolicious at the minimum version the cpanfile declares, no
+#   minimum  Mojolicious at the minimum version the cpanfile recommends, no
 #            suggested modules: proves that the declared minimum is true
-#   latest   the newest of everything, optional features and suggested modules
-#            included: what a fresh installation gets today
+#   core     no Mojolicious and no suggested modules: proves that the SDK
+#            needs neither
+#   latest   the newest of everything, optional features, recommended and
+#            suggested modules included: what a fresh installation of a
+#            Mojolicious application gets today
 #   develop  latest plus the developer tools of the cpanfile: the style tools
 #            at their pinned versions and Minilla
 #
@@ -13,7 +16,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
-set_name=${1:?usage: $0 minimum|latest|develop}
+set_name=${1:?usage: $0 minimum|core|latest|develop}
 
 # Without --skip-satisfied, cpanm would upgrade named modules in a cached local/
 # on every run. --notest skips the tests, not the test dependencies.
@@ -29,13 +32,13 @@ prereqs() {
     say for sort $req->required_modules' "$@"
 }
 
-# The version of `requires "Mojolicious", ">= 8"`; cpanm resolves
+# The version of `recommends "Mojolicious", "8"`; cpanm resolves
 # Mojolicious@8 to the oldest release 8.0
 minimum_version() {
   perl -Ilocal/lib/perl5 -MModule::CPANfile -E '
-    my $req = Module::CPANfile->load->prereqs->requirements_for(qw(runtime requires));
+    my $req = Module::CPANfile->load->prereqs->requirements_for(qw(runtime recommends));
     my $spec = $req->requirements_for_module($ARGV[0])
-      // die "$ARGV[0] is no runtime requirement\n";
+      // die "$ARGV[0] is not recommended\n";
     $spec =~ /\A(?:>=\s*)?(v?[0-9._]+)\z/ or die "$ARGV[0]: no plain minimum: $spec\n";
     say $1' "$1"
 }
@@ -53,6 +56,14 @@ case $set_name in
         or die "Mojolicious @{[Mojolicious->VERSION]} installed, $ARGV[0] expected\n"' \
       "$mojolicious"
     ;;
+  core)
+    install --installdeps .
+    # Nothing may bring it in through the back door
+    if perl -Ilocal/lib/perl5 -MMojolicious -e1 2>/dev/null; then
+      echo "Mojolicious is installed, but must not be" >&2
+      exit 1
+    fi
+    ;;
   latest | develop)
     # No array for the optional flag: bash 3.2 (macOS) treats an empty one
     # as unbound under set -u
@@ -61,10 +72,11 @@ case $set_name in
     else
       install --installdeps --with-all-features .
     fi
-    # cpanm --with-suggests would install the suggestions of every dependency
-    suggests=$(prereqs runtime suggests)
+    # cpanm --with-recommends/--with-suggests would install those of every
+    # dependency
+    optional="$(prereqs runtime recommends) $(prereqs runtime suggests)"
     # shellcheck disable=SC2086 # module names contain no whitespace
-    install $suggests
+    install $optional
     if [[ $set_name == develop ]]; then
       # Restores a pinned tool that a suggested module has upgraded
       install --installdeps --with-develop .
@@ -76,4 +88,5 @@ case $set_name in
     ;;
 esac
 
-perl -Ilocal/lib/perl5 -MMojolicious -e 'print "Mojolicious ", Mojolicious->VERSION, "\n"'
+perl -Ilocal/lib/perl5 -e '
+  print "Mojolicious ", (eval { require Mojolicious; Mojolicious->VERSION } // "none"), "\n"'

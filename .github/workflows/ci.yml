@@ -40,11 +40,19 @@ jobs:
         # Perl 5 that actions-setup-perl knows (5.44 as of 2026-12), so a new
         # release is tested once Dependabot updates the action.
         perl: ['5.30', '5.40', '5.42', '5']
-        # minimum: Mojolicious at the version the cpanfile requires, no
+        # minimum: Mojolicious at the version the cpanfile recommends, no
         #          suggested modules
-        # latest:  everything new, all optional features and suggested modules
+        # latest:  everything new, all optional features, recommended and
+        #          suggested modules
         deps: [minimum, latest]
         include:
+          # core: without Mojolicious, which the SDK must not need
+          - os: ubuntu-latest
+            perl: '5.30'
+            deps: core
+          - os: ubuntu-latest
+            perl: '5'
+            deps: core
           # Developers run the suite on macOS
           - os: macos-latest
             perl: '5'
@@ -59,8 +67,8 @@ jobs:
         with:
           perl-version: ${{ matrix.perl }}
 
-      # Net::SSLeay (for the suggested IO::Socket::SSL) does not build against
-      # OpenSSL 4, Homebrew's default
+      # Net::SSLeay (for IO::Socket::SSL) does not build against OpenSSL 4,
+      # Homebrew's default
       - if: runner.os == 'macOS'
         run: echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
