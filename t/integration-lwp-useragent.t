@@ -75,15 +75,28 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
 
     it 'adds the header only for matching URLs' => sub {
-      $hub->client->_options->{trace_propagation_targets}
-        = ['api.example.com', qr{^https://internal\.}];
+      $hub->client->_options->{trace_propagation_targets} = [
+        'api.example.com',     'https://example.com/api',
+        'https://example.org', qr{^https://internal\.}
+      ];
 
       is_deeply [
         map { $sentry_trace_header_for->($_) } 'http://api.example.com/x',
+        'https://API.Example.com:8443/',
+        'https://example.com/api',
+        'https://example.com/api/v1',
+        'https://EXAMPLE.org:443/any?query',
         'https://internal.example.org/',
-        'http://third-party.example.net/'
+        'http://third-party.example.net/?api.example.com',
+        'http://api.example.com.example.net/',
+        'https://example.com/apis',
+        'http://example.com/api/',
+        'https://example.com:8443/api/',
+        'https://example.org.example.net/',
+        'https://example.org@example.net/',
+        'https://user@example.org.example.net/'
         ],
-        [1, 1, 0];
+        [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
     };
 
     it 'adds no header without a client' => sub {

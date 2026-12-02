@@ -204,8 +204,10 @@ Revision history for Sentry-SDK
       errors and messages).
     - max_breadcrumbs (default 100, SENTRY_MAX_BREADCRUMBS; #22),
       max_spans, server_name, normalize_depth and normalize_max_breadth.
-    - trace_propagation_targets: strings or regexes the URL of an outgoing
-      request must match to get a sentry-trace header (default: all).
+    - trace_propagation_targets: hosts, URL prefixes or regexes the URL of
+      an outgoing request must match to get a sentry-trace header (default:
+      all). Unlike in sentry-python and sentry-javascript, strings are no
+      substrings, which would match foreign URLs containing them.
     - in_app_include and in_app_exclude (module name prefixes).
     - The documented option default_integrations is honored. (#34, #31)
 

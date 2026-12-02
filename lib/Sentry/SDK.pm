@@ -225,9 +225,17 @@ issue.
 
 The outgoing HTTP integrations add a C<sentry-trace> header to requests made
 inside a transaction, so that the receiving service can continue the trace.
-This option limits that header to URLs containing one of the given strings
-or matching one of the given regexes. By default, the header is added to all
-requests.
+This option limits that header to URLs matching one of the given targets. A
+string is either a host (C<api.example.com>, case-insensitive) or a URL
+prefix (C<https://example.com/api>). A prefix matches URLs with the same
+scheme, host and port whose path is the prefix's path or below it
+(C</api/v1>, not C</apis>). A regex is matched against the whole URL. By
+default, the header is added to all requests.
+
+Unlike in some other Sentry SDKs, strings are no substrings: as substring,
+C<api.example.com> would also match
+C<https://elsewhere.example/?api.example.com> and send trace ids to a third
+party. Use a regex for other matches.
 
 =head3 server_name
 
