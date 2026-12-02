@@ -65,11 +65,12 @@ sub to_string ($self) {
 # Query pairs as [raw pair, unescaped name]
 sub query_pairs ($self) {
   return () if !defined $self->query;
-  return map { [$_, unescape(s/=.*//sr)] } split /&/, $self->query, -1;
+  return map { [$_, unescape(s/=.*//sr =~ tr/+/ /r)] } split /&/, $self->query,
+    -1;
 }
 
 sub unescape ($string) {
-  return $string =~ tr/+/ /r =~ s/%([0-9a-fA-F]{2})/chr hex $1/ger;
+  return $string =~ s/%([0-9a-fA-F]{2})/chr hex $1/ger;
 }
 
 1;
@@ -120,8 +121,9 @@ and its unescaped name.
 
 =head2 unescape
 
-  Sentry::URL::unescape('a+b%21');    # "a b!"
+  Sentry::URL::unescape('a+b%21');    # "a+b!"
 
-Decodes C<+> and percent escapes to bytes.
+Decodes percent escapes to bytes. Only L</query_pairs> also decodes C<+>
+to a space.
 
 =cut

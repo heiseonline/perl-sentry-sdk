@@ -86,4 +86,8 @@ subtest 'query_pairs' => sub {
   is_deeply [Sentry::URL->parse('/p')->query_pairs], [];
 };
 
+subtest 'unescape' => sub {
+  is Sentry::URL::unescape('a+b%21%zz'), 'a+b!%zz';
+};
+
 done_testing;

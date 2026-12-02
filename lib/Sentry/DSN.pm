@@ -20,17 +20,20 @@ sub parse ($package, $url) {
 
 # The secret key is deprecated and must not be sent along with events
 sub to_public_string ($self) {
-  return $self->_url->clone(userinfo => $self->user)->to_string;
+  my $userinfo = $self->_url->userinfo;
+  return $self->_url->clone(
+    userinfo => defined $userinfo ? $userinfo =~ s/:.*//sr : undef)
+    ->to_string;
 }
 
 sub _parse_user ($self, $auth) {
-  my @info = split /:/, $auth;
-  return $info[0];
+  my ($user) = split /:/, $auth, 2;
+  return defined $user ? Sentry::URL::unescape($user) : undef;
 }
 
 sub _parse_pass ($self, $auth) {
-  my @info = split /:/, $auth;
-  return $info[1];
+  my (undef, $pass) = split /:/, $auth, 2;
+  return defined $pass ? Sentry::URL::unescape($pass) : undef;
 }
 
 sub _parse_path ($self, $path) {

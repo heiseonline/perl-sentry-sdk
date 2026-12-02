@@ -24,6 +24,12 @@ describe 'Sentry::DSN' => sub {
     is($dsn->pass, undef);
   };
 
+  it 'decodes user and pass' => sub {
+    my $escaped = Sentry::DSN->parse('https://k%2By:s%3Ac+t@example.com/42');
+
+    is_deeply [$escaped->user, $escaped->pass], ['k+y', 's:c+t'];
+  };
+
   it 'host' => sub {
     is($dsn->host, 'localhost');
   };
@@ -36,9 +42,14 @@ describe 'Sentry::DSN' => sub {
     is_deeply [
       map { Sentry::DSN->parse($_)->to_public_string }
         'https://key:secret@example.com:9000/sentry/42',
-      'https://key@example.com/42'
+      'https://key@example.com/42',
+      'https://example.com/42'
       ],
-      ['https://key@example.com:9000/sentry/42', 'https://key@example.com/42'];
+      [
+        'https://key@example.com:9000/sentry/42',
+        'https://key@example.com/42',
+        'https://example.com/42'
+      ];
   };
 
   it 'path' => sub {
