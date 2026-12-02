@@ -1,8 +1,11 @@
 package Sentry::Tracing::Status;
 use Mojo::Base -base, -signatures;
 
-use experimental qw(switch);
 use HTTP::Status qw(:constants);
+use Readonly;
+
+# nginx: the client closed the connection before the response was sent
+Readonly my $HTTP_CLIENT_CLOSED_REQUEST => 499;
 
 # The operation completed successfully.
 sub Ok {'ok'}
@@ -65,6 +68,7 @@ sub from_http_code ($package, $code) {
     elsif ($code == HTTP_CONFLICT)            { return AlreadyExists() }
     elsif ($code == HTTP_PRECONDITION_FAILED) { return FailedPrecondition() }
     elsif ($code == HTTP_TOO_MANY_REQUESTS)   { return ResourceExhausted() }
+    elsif ($code == $HTTP_CLIENT_CLOSED_REQUEST) { return Cancelled() }
     else                                      { return InvalidArgument() }
   }
 

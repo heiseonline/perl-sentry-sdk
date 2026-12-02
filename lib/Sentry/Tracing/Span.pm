@@ -6,16 +6,16 @@ use Readonly;
 use Scalar::Util qw(weaken);
 use Sentry::Tracing::Status;
 use Sentry::Tracing::Transaction;
-use Sentry::Util qw(uuid4);
+use Sentry::Util qw(random_hex);
 use Time::HiRes  qw(time);
 
-Readonly my $SPAN_ID_LENGTH => 16;
+Readonly my $SPAN_ID_LENGTH  => 16;
+Readonly my $TRACE_ID_LENGTH => 32;
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-# Hexadecimal string representing a uuid4 value. The length is exactly 32
-# characters. Dashes are not allowed. Has to be lowercase
-has span_id => sub { substr(uuid4(), 0, $SPAN_ID_LENGTH) };
+# 8 random bytes as lowercase hex string
+has span_id => sub { random_hex($SPAN_ID_LENGTH) };
 
 # Optional. A map or list of tags for this event. Each tag must be less than 200
 # characters.
@@ -23,7 +23,7 @@ has tags => sub { {} };
 
 # Required. Determines which trace the Span belongs to. The value should be 16
 # random bytes encoded as a hex string (32 characters long).
-has trace_id => sub { uuid4() };
+has trace_id => sub { random_hex($TRACE_ID_LENGTH) };
 
 # Recommended. Short code identifying the type of operation the span is
 # measuring.
@@ -69,11 +69,14 @@ sub start_child ($self, $span_context = {}) {
     start_timestamp => time,
   });
 
-  push $self->spans->@*, $child_span;
-
   # The transaction holds its spans; a strong reference back would be a cycle
-  $child_span->transaction($self->transaction);
+  my $transaction = $self->transaction;
+  $child_span->transaction($transaction);
   weaken $child_span->{transaction};
+
+  # Beyond the limit the span is still usable, but not recorded
+  push $self->spans->@*, $child_span
+    if !$transaction || $transaction->_record_span;
 
   return $child_span;
 }
@@ -132,7 +135,7 @@ sub finish ($self) {
 
 sub _collect_spans ($self) {
   my @spans = map { ($_, $_->_collect_spans()->@*) } $self->spans->@*;
-  return \@spans || [];
+  return \@spans;
 }
 
 1;

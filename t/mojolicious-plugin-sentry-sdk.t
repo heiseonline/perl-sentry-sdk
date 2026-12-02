@@ -304,11 +304,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     is_deeply [$transaction->@{qw(transaction tags)}],
       [
         '/delayed',
-        {
-          'http.status_code'      => 201,
-          __sentry_sampleRate     => 1,
-          __sentry_samplingMethod => 'client_rate'
-        }
+        { 'http.status_code' => 201 }
       ];
   };
 

@@ -159,11 +159,8 @@ describe 'Sentry::SDK' => sub {
     is $tx->name => 'my transaction name';
     is $tx->op   => 'my.op';
     ok defined $tx->start_timestamp;
-    is_deeply $tx->tags => {
-      "__sentry_sampleRate"     => 1,
-      "__sentry_samplingMethod" => "client_rate"
-    };
-    ok $tx->sampled;
+    is_deeply [$tx->tags, $tx->sample_rate, $tx->sampling_method, $tx->sampled],
+      [{}, 1, 'client_rate', 1];
   };
 };
 

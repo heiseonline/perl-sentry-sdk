@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Sentry::Client;
 use Sentry::Hub;
 use Sentry::Hub::Scope;
 use Test::Exception;
@@ -65,7 +66,42 @@ describe 'Sentry::Hub' => sub {
   };
 
   describe 'start_transaction()' => sub {
+    sub sampling ($transaction) {
+      return [
+        $transaction->sampled,     $transaction->sample_rate,
+        $transaction->sampling_method, $transaction->tags
+      ];
+    }
+
+    before each => sub {
+      $hub->client(
+        Sentry::Client->new(_options => { traces_sample_rate => 1 }));
+    };
+
+    it 'samples with traces_sample_rate' => sub {
+      is_deeply sampling($hub->start_transaction({ name => 'foo' })),
+        [1, 1, 'client_rate', {}];
+    };
+
+    it 'keeps an explicit sampling decision' => sub {
+      is_deeply sampling($hub->start_transaction({ sampled => 0 })),
+        [0, 0, 'explicitly_set', {}];
+    };
+
+    it 'inherits the sampling decision of the parent' => sub {
+      is_deeply sampling($hub->start_transaction({ parent_sampled => 1 })),
+        [1, 1, 'inheritance', {}];
+    };
+
+    it 'passes max_spans to the transaction' => sub {
+      $hub->client->get_options->{max_spans} = 5;
+
+      is $hub->start_transaction({})->max_spans, 5;
+    };
+
     it 'returns an unsampled transaction without a client' => sub {
+      $hub->client(undef);
+
       my $transaction = $hub->start_transaction({ name => 'foo' });
 
       isa_ok $transaction, 'Sentry::Tracing::Transaction';

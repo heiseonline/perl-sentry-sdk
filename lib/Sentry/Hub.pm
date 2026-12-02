@@ -148,30 +148,22 @@ sub sample ($self, $transaction, $sampling_context) {
   # if the user has forced a sampling decision by passing a `sampled` value in
   # their transaction context, go with that
   if (defined $transaction->sampled) {
-    $transaction->tags({
-      $transaction->tags->%*,
-      __sentry_samplingMethod => Sentry::Tracing::SamplingMethod->Explicit,
-    });
-
+    $transaction->sampling_method(Sentry::Tracing::SamplingMethod->Explicit);
+    $transaction->sample_rate($transaction->sampled ? 1 : 0);
     return $transaction;
   }
 
   my $sample_rate;
 
   if (defined $sampling_context->{parent_sampled}) {
-    $sample_rate = $sampling_context->{parent_sampled};
-    $transaction->tags({
-      $transaction->tags->%*,
-      __sentry_samplingMethod => Sentry::Tracing::SamplingMethod->Inheritance,
-    });
+    $sample_rate = $sampling_context->{parent_sampled} ? 1 : 0;
+    $transaction->sampling_method(
+      Sentry::Tracing::SamplingMethod->Inheritance);
   } else {
     $sample_rate = $options->{traces_sample_rate};
-    $transaction->tags({
-      $transaction->tags->%*,
-      __sentry_samplingMethod => Sentry::Tracing::SamplingMethod->Rate,
-      __sentry_sampleRate     => $sample_rate,
-    });
+    $transaction->sampling_method(Sentry::Tracing::SamplingMethod->Rate);
   }
+  $transaction->sample_rate($sample_rate);
 
   if (!$sample_rate) {
     logger->log(
@@ -221,8 +213,13 @@ sub should_propagate_trace ($self, $url) {
 sub start_transaction ($self, $context, $custom_sampling_context = {}) {
   Sentry::Integration::Patcher::run_pending();
 
-  my $transaction = Sentry::Tracing::Transaction->new(
-    { $context->%*, _hub => $self, start_timestamp => time });
+  my $client      = $self->client;
+  my $transaction = Sentry::Tracing::Transaction->new({
+    $context->%*,
+    _hub            => $self,
+    start_timestamp => time,
+    ($client ? (max_spans => $client->get_options->{max_spans} // 1000) : ()),
+  });
 
   return $self->sample(
     $transaction,

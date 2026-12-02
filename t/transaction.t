@@ -41,6 +41,30 @@ describe 'Sentry::Tracing::Transaction' => sub {
       is $hub->captured_events->@*, 0;
     };
 
+    it 'sends only finished spans' => sub {
+      $tx->sampled(1);
+      my $finished = $tx->start_child({ op => 'finished' });
+      $finished->finish;
+      $tx->start_child({ op => 'unfinished' });
+
+      $tx->finish();
+
+      is_deeply $hub->captured_events->[0]{spans}, [$finished];
+    };
+
+    it 'records at most max_spans spans' => sub {
+      $tx->sampled(1)->max_spans(2);
+      my $child      = $tx->start_child({ op => 'child' });
+      my $grandchild = $child->start_child({ op => 'grandchild' });
+      my $dropped    = $child->start_child({ op => 'dropped' });
+      $_->finish for $child, $grandchild, $dropped;
+
+      $tx->finish();
+
+      is_deeply [$hub->captured_events->[0]{spans}, $dropped->trace_id],
+        [[$child, $grandchild], $tx->trace_id];
+    };
+
     it 'captures the event' => sub {
       $tx->sampled(1);
       $tx->set_name('foo');
