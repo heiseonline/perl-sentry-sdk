@@ -1,7 +1,7 @@
 package Sentry::DSN;
 use Sentry::Base -base;
 
-use Sentry::URL;
+use Sentry::URL ();
 
 has _url     => undef;
 has protocol => sub ($self) { $self->_url->protocol };

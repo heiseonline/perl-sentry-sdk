@@ -5,8 +5,8 @@ use Hash::Util    qw(lock_hashref_recurse);
 use List::Util    qw(any);
 use Sentry::JSON  qw(decode_json encode_json);
 use Sentry::Scope ();
-use Sentry::URL;
-use Try::Tiny qw(catch try);
+use Sentry::URL   ();
+use Try::Tiny     qw(catch try);
 
 use constant _FILTERED        => '[Filtered]';
 use constant _FILTERED_IN_URL => '%5BFiltered%5D';

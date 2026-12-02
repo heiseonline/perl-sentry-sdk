@@ -1,7 +1,7 @@
 package Sentry::Integration::LwpUserAgent;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::DataScrubber;
+use Sentry::DataScrubber ();
 
 # simple_request sends exactly one HTTP request; request() calls it for
 # every redirect and authentication round trip

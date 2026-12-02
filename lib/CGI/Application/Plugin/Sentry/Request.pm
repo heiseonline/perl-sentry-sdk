@@ -1,10 +1,10 @@
 package CGI::Application::Plugin::Sentry::Request;
 use Sentry::Base -base;
 
-use HTTP::Status  qw(HTTP_INTERNAL_SERVER_ERROR);
-use Scalar::Util  qw(weaken);
-use Sentry::Scope ();
-use Sentry::Tracing::Status;
+use HTTP::Status            qw(HTTP_INTERNAL_SERVER_ERROR);
+use Scalar::Util            qw(weaken);
+use Sentry::Scope           ();
+use Sentry::Tracing::Status ();
 
 has failed   => 0;
 has finished => 0;

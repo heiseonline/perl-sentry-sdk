@@ -1,7 +1,7 @@
 package Sentry::Integration::DieHandler;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::Stacktrace;
+use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
 
 # Perl's string exceptions carry no stack trace. Record it when they are

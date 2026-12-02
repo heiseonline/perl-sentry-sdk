@@ -13,6 +13,10 @@ use Sub::Util qw(set_subname);
 # only changes the declarations.
 
 sub import ($class, $base = undef) {
+
+  # Not for `use` of the classes inheriting it
+  return if $class ne __PACKAGE__;
+
   my $caller = caller;
 
   if (defined $base) {

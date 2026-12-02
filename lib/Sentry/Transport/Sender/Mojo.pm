@@ -1,8 +1,8 @@
 package Sentry::Transport::Sender::Mojo;
 use Sentry::Base -base;
 
-use Sentry::Logger qw(logger);
-use Sentry::Transport::Response;
+use Sentry::Logger              qw(logger);
+use Sentry::Transport::Response ();
 use Time::HiRes;
 
 # Posts requests (Sentry::Transport::Request) in the background of a running

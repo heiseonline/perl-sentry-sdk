@@ -1,9 +1,9 @@
 package Sentry::Exception;
 use Sentry::Base -base;
 
-use Data::Dumper ();
-use Scalar::Util qw(blessed refaddr);
-use Sentry::DataScrubber;
+use Data::Dumper                 ();
+use Scalar::Util                 qw(blessed refaddr);
+use Sentry::DataScrubber         ();
 use Sentry::Stacktrace::Registry ();
 use Try::Tiny                    qw(catch try);
 use overload                     ();

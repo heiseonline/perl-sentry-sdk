@@ -1,9 +1,9 @@
 package Sentry::Transport::State;
 use Sentry::Base -base;
 
-use Sentry::Transport::Backoff;
+use Sentry::Transport::Backoff       ();
 use Sentry::Transport::ClientReports ();
-use Sentry::Transport::RateLimits;
+use Sentry::Transport::RateLimits    ();
 use Time::HiRes;
 
 # What the process knows about a Sentry server, shared by all transports

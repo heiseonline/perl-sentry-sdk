@@ -4,7 +4,7 @@ use Sentry::Base -base;
 # 0.083 fixed CVE-2023-31486: before, certificates were not verified by
 # default, and perl 5.30 to 5.36 ship older releases
 use HTTP::Tiny 0.083 ();
-use Sentry::Transport::Response;
+use Sentry::Transport::Response ();
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
 # response: works in every process, forked children and event loops included

@@ -1,26 +1,26 @@
 package Sentry::Client;
 use Sentry::Base -base;
 
-use Sentry::JSON qw(false true);
-use List::Util   qw(any);
-use POSIX        ();
-use Scalar::Util qw(blessed reftype);
-use Socket       qw(AF_INET AF_INET6 inet_pton);
-use Sentry::DSN;
-use Sentry::Exception;
+use Sentry::JSON                        qw(false true);
+use List::Util                          qw(any);
+use POSIX                               ();
+use Scalar::Util                        qw(blessed reftype);
+use Socket                              qw(AF_INET AF_INET6 inet_pton);
+use Sentry::DSN                         ();
+use Sentry::Exception                   ();
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
 use Sentry::Logger                      qw(logger);
-use Sentry::Normalizer;
-use Sentry::Options ();
-use Sentry::Stacktrace;
-use Sentry::Stacktrace::Origin;
-use Sentry::Envelope;
-use Sentry::Transport::Http;
-use Sentry::Util qw(random truncate uuid4);
-use Time::HiRes  qw(time);
-use Try::Tiny    qw(catch try);
+use Sentry::Normalizer                  ();
+use Sentry::Options                     ();
+use Sentry::Stacktrace                  ();
+use Sentry::Stacktrace::Origin          ();
+use Sentry::Envelope                    ();
+use Sentry::Transport::Http             ();
+use Sentry::Util                        qw(random truncate uuid4);
+use Time::HiRes                         qw(time);
+use Try::Tiny                           qw(catch try);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
@@ -39,7 +39,7 @@ use constant _PRIVATE_NETWORKS => (
 has _dsn      => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options  => sub { {} };
 has transport => sub ($self) {
-  my $transport = $self->_options->{transport} // 'Sentry::Transport::Http';
+  my $transport = $self->_options->{transport} // Sentry::Transport::Http::;
   return
     ref $transport ? $transport : $transport->from_options($self->_options);
 };

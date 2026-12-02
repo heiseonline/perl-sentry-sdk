@@ -1,8 +1,8 @@
 package Sentry::Tracing::PropagationTargets;
 use Sentry::Base;
 
-use List::Util qw(any);
-use Sentry::URL;
+use List::Util  qw(any);
+use Sentry::URL ();
 
 use constant _HTTP_PORT  => 80;
 use constant _HTTPS_PORT => 443;

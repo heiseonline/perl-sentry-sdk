@@ -2,10 +2,10 @@ package Sentry::SDK;
 use Sentry::Base -base;
 
 use version 0.77;
-use Sentry::Client;
+use Sentry::Client  ();
 use Sentry::Logger  qw(logger);
 use Sentry::Options ();
-use Sentry::Scope;
+use Sentry::Scope   ();
 
 our $VERSION = version->declare('1.3.9');
 

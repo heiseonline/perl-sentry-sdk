@@ -1,12 +1,11 @@
 package Sentry::Tracing::Span;
 use Sentry::Base -base;
 
-use Scalar::Util            qw(weaken);
-use Sentry::Tracing::SpanId ();
-use Sentry::Tracing::Status;
+use Scalar::Util             qw(weaken);
+use Sentry::Tracing::SpanId  ();
+use Sentry::Tracing::Status  ();
 use Sentry::Tracing::TraceId ();
-use Sentry::Tracing::Transaction;
-use Time::HiRes qw(time);
+use Time::HiRes              qw(time);
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 

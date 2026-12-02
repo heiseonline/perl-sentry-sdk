@@ -1,9 +1,9 @@
 package Sentry::SourceFileRegistry;
 use Sentry::Base -base;
 
-use Encode qw(decode);
-use Sentry::Cache;
-use Sentry::SourceFileRegistry::ContextLine;
+use Encode                                  qw(decode);
+use Sentry::Cache                           ();
+use Sentry::SourceFileRegistry::ContextLine ();
 
 # Source context is read from files named in stack traces, and those names
 # come from the code: `#line 1 "/etc/shadow"` or a die message of a

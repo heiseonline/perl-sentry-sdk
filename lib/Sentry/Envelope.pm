@@ -1,9 +1,9 @@
 package Sentry::Envelope;
 use Sentry::Base -base;
 
-use Sentry::JSON qw(encode_json);
-use POSIX        qw(strftime);
-use Sentry::Envelope::Item;
+use Sentry::JSON           qw(encode_json);
+use POSIX                  qw(strftime);
+use Sentry::Envelope::Item ();
 use Time::HiRes;
 
 use constant _MILLISECONDS_PER_SECOND => 1000;

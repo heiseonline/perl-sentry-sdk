@@ -3,8 +3,8 @@ use Sentry::Base -base;
 
 # https://develop.sentry.dev/sdk/telemetry/client-reports/
 
-use Exporter qw(import);
-use Sentry::Envelope::Item;
+use Exporter               qw(import);
+use Sentry::Envelope::Item ();
 
 # The discard reasons of the protocol the SDK uses
 use constant {

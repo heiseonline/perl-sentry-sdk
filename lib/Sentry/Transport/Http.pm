@@ -1,17 +1,16 @@
 package Sentry::Transport::Http;
 use Sentry::Base 'Sentry::Transport';
 
-use Sentry::DSN;
-use Sentry::Envelope;
+use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sentry::SDK    ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
-use Sentry::Transport::Request;
-use Sentry::Transport::Sender::HttpTiny;
-use Sentry::Transport::Sender::Mojo;
-use Sentry::Transport::State;
-use Sentry::Util qw(reject_unknown_attributes);
+use Sentry::Transport::Request          ();
+use Sentry::Transport::Sender::HttpTiny ();
+use Sentry::Transport::Sender::Mojo     ();
+use Sentry::Transport::State            ();
+use Sentry::Util                        qw(reject_unknown_attributes);
 
 # The protocol: which envelopes may be sent, what responses mean, what was
 # lost. Posting them is up to the senders, the only parts tied to an HTTP

@@ -1,9 +1,9 @@
 package Sentry::Stacktrace;
 use Sentry::Base -base;
 
-use Hash::Util qw(lock_hashref_recurse);
-use Sentry::Stacktrace::Frame;
-use Sentry::Stacktrace::Origin;
+use Hash::Util                 qw(lock_hashref_recurse);
+use Sentry::Stacktrace::Frame  ();
+use Sentry::Stacktrace::Origin ();
 
 # Index in caller() layout: [package, filename, line, subroutine]. Also used
 # by other modules handling caller frames.

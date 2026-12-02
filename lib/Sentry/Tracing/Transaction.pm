@@ -3,11 +3,11 @@ use Sentry::Base 'Sentry::Tracing::Span';
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-use Sentry::Logger  qw(logger);
-use Sentry::Options ();
-use Sentry::Scope   ();
-use Sentry::Tracing::SamplingMethod;
-use Sentry::Util qw(random);
+use Sentry::Logger                  qw(logger);
+use Sentry::Options                 ();
+use Sentry::Scope                   ();
+use Sentry::Tracing::SamplingMethod ();
+use Sentry::Util                    qw(random);
 
 has _span_count => 0;
 has sampled     => undef;

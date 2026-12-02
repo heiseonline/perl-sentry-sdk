@@ -1,8 +1,8 @@
 package Sentry::Integration::MojoUserAgent;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::DataScrubber;
-use Sentry::Scope ();
+use Sentry::DataScrubber ();
+use Sentry::Scope        ();
 
 sub install ($self) {
   $self->patch(

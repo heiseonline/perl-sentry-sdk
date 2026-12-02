@@ -1,9 +1,9 @@
 package Sentry::Options;
 use Sentry::Base;
 
-use List::Util   qw(any);
-use Scalar::Util qw(blessed looks_like_number);
-use Sentry::DSN;
+use List::Util     qw(any);
+use Scalar::Util   qw(blessed looks_like_number);
+use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Try::Tiny      qw(catch try);

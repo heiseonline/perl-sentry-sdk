@@ -76,4 +76,21 @@ CODE
     'strict';
 };
 
+subtest 'classes do not pass the pragmas on' => sub {
+  my @warnings;
+  local $SIG{__WARN__} = sub { push @warnings, @_ };
+
+  my $code = <<'CODE';
+no strict;
+no feature 'signatures';
+package My::Lax;
+BEGIN { My::Thing->import }
+$undeclared = 1;
+sub max($$) { $_[0] > $_[1] ? $_[0] : $_[1] }
+max(1, 2);
+CODE
+  is eval $code, 2, 'no strict, prototypes';    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  is_deeply [\@warnings, \@My::Lax::ISA], [[], []];
+};
+
 done_testing;

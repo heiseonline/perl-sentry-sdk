@@ -1,17 +1,17 @@
 package CGI::Application::Plugin::Sentry;
 use Sentry::Base;
 
-use CGI::Application ();
-use CGI::Application::Plugin::Sentry::Request;
-use Data::Dumper ();
-use HTTP::Status qw(HTTP_FOUND HTTP_OK);
-use Sentry::DataScrubber;
-use Sentry::Integration::Patcher ();
-use Sentry::Logger               qw(logger);
-use Sentry::Options              ();
-use Sentry::Scope                ();
-use Sentry::SDK;
-use Try::Tiny qw(catch try);
+use CGI::Application                          ();
+use CGI::Application::Plugin::Sentry::Request ();
+use Data::Dumper                              ();
+use HTTP::Status                              qw(HTTP_FOUND HTTP_OK);
+use Sentry::DataScrubber                      ();
+use Sentry::Integration::Patcher              ();
+use Sentry::Logger                            qw(logger);
+use Sentry::Options                           ();
+use Sentry::Scope                             ();
+use Sentry::SDK                               ();
+use Try::Tiny                                 qw(catch try);
 
 use constant _FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;

@@ -1,18 +1,18 @@
 package Sentry::Scope;
 use Sentry::Base -base;
 
-use List::Util   qw(first);
-use Scalar::Util qw(blessed looks_like_number refaddr);
-use Sentry::Client::NoOp;
+use List::Util                   qw(first);
+use Scalar::Util                 qw(blessed looks_like_number refaddr);
+use Sentry::Client::NoOp         ();
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
-use Sentry::Severity;
-use Sentry::Tracing::SpanId  ();
-use Sentry::Tracing::TraceId ();
-use Sentry::Tracing::Transaction;
-use Sentry::Util qw(merge);
-use Time::HiRes  qw(time);
-use Try::Tiny    qw(catch try);
+use Sentry::Severity             ();
+use Sentry::Tracing::SpanId      ();
+use Sentry::Tracing::TraceId     ();
+use Sentry::Tracing::Transaction ();
+use Sentry::Util                 qw(merge);
+use Time::HiRes                  qw(time);
+use Try::Tiny                    qw(catch try);
 use sort 'stable';
 
 # https://develop.sentry.dev/sdk/telemetry/scopes/
