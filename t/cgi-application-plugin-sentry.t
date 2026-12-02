@@ -66,9 +66,8 @@ sub in_process_scopes () {
   sub setup ($self) {
     $self->start_mode('mode1');
     $self->run_modes(
-      [
-        qw(mode1 remembers not_found redirect_away prints_headers leaks_scope dies)
-      ]
+      [qw(mode1 remembers last_event not_found redirect_away prints_headers
+        leaks_scope dies)]
     );
   }
 
@@ -84,6 +83,10 @@ sub in_process_scopes () {
     Sentry::SDK->add_breadcrumb({ message => 'remembered' });
     Sentry::SDK->capture_message('remembers');
     return '';
+  }
+
+  sub last_event ($self) {
+    return Sentry::SDK->last_event_id // 'none';
   }
 
   sub not_found ($self) {
@@ -431,6 +434,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           },
           undef,
         ];
+    };
+
+    it 'do not carry the last event id of the process' => sub {
+      Sentry::SDK->get_isolation_scope->last_event_id('of the process');
+      my $out = run_app('My::Application', QUERY_STRING => 'rm=last_event');
+      Sentry::SDK->get_isolation_scope->last_event_id(undef);
+
+      like $out, qr/\nnone\z/;
     };
 
     it 'are left even if finishing the transaction fails' => sub {

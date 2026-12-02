@@ -1,8 +1,9 @@
 package Sentry::Scope;
 use Mojo::Base -base, -signatures;
 
+use Carp         qw(croak);
 use List::Util   qw(first);
-use Scalar::Util qw(blessed refaddr);
+use Scalar::Util qw(blessed looks_like_number refaddr);
 use Sentry::Client::NoOp;
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
@@ -112,6 +113,10 @@ sub bind_scopes ($class, $cb) {
 # For frameworks offering hooks only, no way to wrap a unit of work. The
 # returned guard leaves the scopes again, at the latest when it is destroyed.
 sub enter_isolation_scope ($class) {
+  # A guard not kept leaves at once
+  croak 'enter_isolation_scope: keep the guard, it leaves the scopes'
+    if !defined wantarray;
+
   my @previous = ($Isolation_scope, $Current_scope);
   $Isolation_scope = $Isolation_scope->fork;
   $Current_scope   = $Current_scope->fork;
@@ -330,13 +335,29 @@ sub _remember_event_id ($self, $event_id) {
   return $event_id;
 }
 
+# Pairs of sort key and breadcrumb. Sentry also accepts RFC 3339 strings as
+# timestamp; such breadcrumbs stay behind their predecessor in the scope.
+sub _timed ($breadcrumbs) {
+  my $time = 0;
+  my @timed;
+  for my $breadcrumb ($breadcrumbs->@*) {
+    $time = $breadcrumb->{timestamp}
+      if looks_like_number($breadcrumb->{timestamp});
+    push @timed, [$time, $breadcrumb];
+  }
+  return @timed;
+}
+
 # The data of the global, the isolation and this scope, in this order of
 # precedence. Breadcrumbs are combined in the order they were added.
 sub _merged ($self, $client) {
-  my @scopes      = _uniq_by_address($Global_scope, $Isolation_scope, $self);
-  my %hidden      = map  { $_->_hidden_breadcrumbs->%* } @scopes;
-  my @breadcrumbs = sort { ($a->{timestamp} // 0) <=> ($b->{timestamp} // 0) }
-    grep { !$hidden{ refaddr $_ } } map { $_->breadcrumbs->@* } @scopes;
+  my @scopes = _uniq_by_address($Global_scope, $Isolation_scope, $self);
+  my %hidden = map { $_->_hidden_breadcrumbs->%* } @scopes;
+  my @breadcrumbs
+    = map { $_->[1] }
+    sort  { $a->[0] <=> $b->[0] }
+    grep  { !$hidden{ refaddr $_->[1] } }
+    map   { _timed($_->breadcrumbs) } @scopes;
   my $max_breadcrumbs = $client->get_options->{max_breadcrumbs};
   splice @breadcrumbs, 0, @breadcrumbs - $max_breadcrumbs
     if @breadcrumbs > $max_breadcrumbs;
@@ -391,7 +412,7 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
       ($custom_sampling_context // {})->%*,
     }
   );
-  return $transaction;
+  return $transaction->isolation_scope($Isolation_scope)->scope($self);
 }
 
 sub _apply_fingerprint ($self, $event) {

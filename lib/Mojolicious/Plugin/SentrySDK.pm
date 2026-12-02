@@ -93,6 +93,7 @@ sub _start_request ($c, $isolation) {
   $c->stash->{'sentry.request_data'} = $request_data;
   $isolation->set_new_propagation_context->clear_breadcrumbs
     ->add_event_processor(_request_processor($request_data));
+  $isolation->last_event_id(undef);
   return;
 }
 

@@ -489,6 +489,21 @@ describe 'Sentry::Scope' => sub {
         [map { crumb($_, $_) } 3 .. 5];
     };
 
+    it 'keep breadcrumbs with timestamps as text after their predecessor' =>
+      sub {
+        my @warnings;
+        local $SIG{__WARN__} = sub { push @warnings, @_ };
+        my $text = '2024-01-01T00:00:00Z';
+        Sentry::Scope->get_isolation_scope->add_breadcrumb($_)
+        for crumb('first', 1), crumb('text', $text);
+        Sentry::Scope->get_current_scope->add_breadcrumb(crumb('second', 2));
+
+        Sentry::Scope->get_current_scope->capture_message('mixed');
+
+        is_deeply [sent_event($transport)->{breadcrumbs}, \@warnings],
+        [[crumb('first', 1), crumb('text', $text), crumb('second', 2),], []];
+      };
+
     it 'link errors by the propagation context of the isolation scope' =>
       sub {
         my $context = Sentry::Scope->get_isolation_scope->propagation_context;
@@ -629,6 +644,36 @@ describe 'Sentry::Scope' => sub {
     after each => sub {
       Sentry::Scope->_reset;
     };
+
+    it 'sends the transaction in the scopes it was started in' => sub {
+      my $transaction = Sentry::Scope->with_isolation_scope(sub ($isolation) {
+        $isolation->set_tag(unit => 'isolation');
+        Sentry::Scope->get_current_scope->set_user({ id => 'current' });
+        return start({ name => 'started' });
+      });
+      Sentry::Scope->get_current_scope->set_tag(unit => 'finishing');
+      $transaction->finish;
+
+      my $event = $transport->events_sent->[0];
+      is_deeply [$event->@{qw(transaction tags user)}],
+        ['started', { unit => 'isolation' }, { id => 'current' }];
+    };
+
+    for my $sampled (1, 0) {
+      it "releases its scopes when it ends (sampled: $sampled)" => sub {
+        my ($transaction, @scopes);
+        Sentry::Scope->with_isolation_scope(sub ($isolation) {
+          @scopes      = ($isolation, Sentry::Scope->get_current_scope);
+          $transaction = start({ name => 'started', sampled => $sampled });
+          $scopes[1]->set_span($transaction);
+        });
+        Scalar::Util::weaken($_) for @scopes;
+        my $alive = grep {defined} @scopes;
+        $transaction->finish;
+
+        is_deeply [$alive, grep {defined} @scopes], [2];
+      };
+    }
 
     it 'samples with traces_sample_rate' => sub {
       is_deeply sampling(start({ name => 'foo' })), [1, 1, 'client_rate', {}];

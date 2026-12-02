@@ -26,6 +26,7 @@ sub start ($class, %args) {
   # What the process did before belongs to no request.
   my $isolation = Sentry::Scope->get_isolation_scope;
   $isolation->set_new_propagation_context->clear_breadcrumbs;
+  $isolation->last_event_id(undef);
   $isolation->add_event_processor(_app_hint_processor($args{app}));
   $isolation->add_event_processor(_request_processor($args{request_data}));
   $isolation->set_tags({ runmode => $args{runmode} });

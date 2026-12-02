@@ -143,9 +143,19 @@ Revision history for Sentry-SDK
       breadcrumbs the global and isolation scope hold at that moment from
       events of the scope, so inside with_scope it removes everything the
       event would get. Migration: rename.
-    - last_event_id is kept per isolation scope, i.e. per request.
-      Migration: none, unless code read it outside of the request that
-      sent the event.
+    - Spans and transaction names set with configure_scope land on the
+      isolation scope, but the framework plugins set the request's
+      transaction on the current scope, which takes precedence. Migration:
+      set them with Sentry::SDK->get_current_scope->set_span or
+      ->set_transaction_name.
+    - Transactions are sent in the scopes they were started in, not in
+      those in effect when they finish.
+    - Breadcrumbs of all scopes are merged in timestamp order. Breadcrumbs
+      with a timestamp that is not a number (an RFC 3339 string) stay
+      behind their predecessor of the same scope.
+    - last_event_id is kept per isolation scope, i.e. per request; the
+      framework plugins start each request without one. Migration: none,
+      unless code read it outside of the request that sent the event.
     - init flushes and closes the previous client when called again.
 
     Framework plugins

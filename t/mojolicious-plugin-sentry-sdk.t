@@ -59,6 +59,11 @@ use Test::Spec;
     Scalar::Util::weaken($self->ua->server->app($self)->{app});
     $self->routes->get('/ping')
       ->to(cb => sub ($c) { $c->render(text => 'pong') });
+    $self->routes->get('/last-event-id')->to(
+      cb => sub ($c) {
+        $c->render(text => Sentry::SDK->last_event_id // 'none');
+      }
+    );
     $self->routes->under(
       '/bridged' => sub ($c) {
         Sentry::SDK->add_breadcrumb({ category => 'bridge', message => 'x' });
@@ -514,6 +519,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my $event = $http->requests->[0]{body};
     isnt + ($event->{contexts}{trace} // {})->{trace_id}, 'stale';
+  };
+
+  it 'does not carry the last event id of the process into requests' => sub {
+    Sentry::SDK->get_isolation_scope->last_event_id('of the process');
+    $t->get_ok('/last-event-id');
+    Sentry::SDK->get_isolation_scope->last_event_id(undef);
+
+    $t->content_is('none');
   };
 
   it 'works without a DSN' => sub {

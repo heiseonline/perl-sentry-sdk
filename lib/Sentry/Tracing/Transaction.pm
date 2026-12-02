@@ -15,6 +15,11 @@ has context     => undef;
 has name        => '<unlabeled transaction>';
 has spans       => sub { [] };
 
+# The scopes it was started in, to be sent in them: it may end in a callback
+# running in other scopes. Released when it ends, as the scope usually holds
+# the transaction as span.
+has [qw(isolation_scope scope)];
+
 # Bounds the memory of long running transactions, e.g. a batch job running
 # thousands of queries
 has max_spans => sub { Sentry::Options->default('max_spans') };
@@ -28,6 +33,8 @@ sub finish ($self) {
   return if defined $self->timestamp;
   $self->SUPER::finish();
 
+  my ($isolation, $scope) = ($self->isolation_scope, $self->scope);
+  $self->isolation_scope(undef)->scope(undef);
   return unless $self->sampled;
 
   my @spans      = $self->_descendants($self);
@@ -49,9 +56,10 @@ sub finish ($self) {
     type            => 'transaction',
   );
 
-  # The scopes in effect when it ends: integrations finish transactions in
-  # the scopes of their unit of work
-  Sentry::Scope->get_current_scope->capture_event(\%transaction);
+  return Sentry::Scope->get_current_scope->capture_event(\%transaction)
+    if !$isolation || !$scope;
+  return Sentry::Scope->use_scopes($isolation, $scope,
+    sub { $scope->capture_event(\%transaction) });
 }
 
 # Sets sampled, sample_rate and sampling_method from the options of the

@@ -627,9 +627,14 @@ Returns the callback's result and rethrows its exceptions.
 
 Like L</with_isolation_scope>, for frameworks that offer hooks, not a way
 to wrap a unit of work: the forked scopes stay in effect until
-C<< $guard->leave >> is called or the guard is destroyed. Leaving also
-leaves scopes entered later and not left yet; a scope switched meanwhile by
-a block such as L</with_scope> is left to that block.
+C<< $guard->leave >> is called or the guard is destroyed, so the guard must
+be kept (it croaks in void context). Leaving also leaves scopes entered
+later and not left yet.
+
+Leave at the level the scopes were entered at. A block such as
+L</with_scope> restores the scopes in effect when it started, at its end:
+entered within the block and left after it is fine, but entered before the
+block and left within it brings the entered current scope back at its end.
 
 =head2 get_global_scope, get_isolation_scope, get_current_scope
 

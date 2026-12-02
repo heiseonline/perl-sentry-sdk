@@ -434,7 +434,14 @@ describe 'Sentry::SDK' => sub {
       });
       $guard->leave;
 
-      is_deeply in_effect, \@outer;
+      is_deeply [(map { $entered->[$_] != $outer[$_] } 0, 1), in_effect],
+        [1, 1, \@outer];
+    };
+
+    it 'croaks without a guard to keep' => sub {
+      eval { Sentry::SDK->enter_isolation_scope; 1 };
+
+      is_deeply [$@ =~ /keep the guard/ ? 1 : 0, in_effect], [1, \@outer];
     };
   };
 
