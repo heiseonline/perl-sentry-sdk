@@ -3,13 +3,12 @@ use Mojo::Base -base, -signatures;
 
 use Exporter    qw(import);
 use List::Util  qw(any);
-use Readonly    qw(Readonly);
 use Time::HiRes ();
 
 our @EXPORT_OK = qw(logger);
 
-Readonly my $REPEAT_INTERVAL => 60;
-Readonly my $PRUNE_THRESHOLD => 100;
+use constant REPEAT_INTERVAL => 60;
+use constant PRUNE_THRESHOLD => 100;
 
 has context         => 'Sentry';
 has active_contexts => sub { _contexts_from_env($ENV{SENTRY_DEBUG}) };
@@ -68,13 +67,13 @@ sub _is_repeated ($self, $line) {
   my $now           = Time::HiRes::time;
   my $last_reported = $self->_last_reported;
 
-  return 1 if ($last_reported->{$line} // 0) > $now - $REPEAT_INTERVAL;
+  return 1 if ($last_reported->{$line} // 0) > $now - REPEAT_INTERVAL;
 
   # Messages contain variable data (e.g. exception texts), so forget expired
   # ones to keep memory bounded
-  if (keys $last_reported->%* >= $PRUNE_THRESHOLD) {
+  if (keys $last_reported->%* >= PRUNE_THRESHOLD) {
     delete $last_reported->@{
-      grep { $last_reported->{$_} <= $now - $REPEAT_INTERVAL }
+      grep { $last_reported->{$_} <= $now - REPEAT_INTERVAL }
         keys $last_reported->%* };
   }
 

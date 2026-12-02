@@ -2,7 +2,6 @@ package Sentry::Exception;
 use Mojo::Base -base, -signatures;
 
 use Data::Dumper ();
-use Readonly     qw(Readonly);
 use Scalar::Util qw(blessed refaddr);
 use Sentry::DataScrubber;
 use Sentry::Stacktrace::Registry ();
@@ -12,15 +11,15 @@ use overload                     ();
 # What Sentry needs to know about a thrown value. Perl lets anything be
 # thrown, so everything is found out by duck typing.
 
-Readonly my $MAX_CHAIN_LENGTH => 5;
-Readonly my $MAX_DUMP_DEPTH   => 3;
+use constant MAX_CHAIN_LENGTH => 5;
+use constant MAX_DUMP_DEPTH   => 3;
 
 # Accessors of the exception that caused this one
-Readonly my @CAUSE_ACCESSORS => qw(cause previous previous_exception);
+use constant CAUSE_ACCESSORS => qw(cause previous previous_exception);
 
 # Accessors of a Devel::StackTrace: StackTrace::Auto (Throwable),
 # Exception::Class
-Readonly my @STACK_TRACE_ACCESSORS => qw(stack_trace trace);
+use constant STACK_TRACE_ACCESSORS => qw(stack_trace trace);
 
 has 'thrown';
 
@@ -57,7 +56,7 @@ sub caller_frames ($self) {
     return _complete_frames($frames->@*) if ref $frames eq 'ARRAY';
   }
 
-  for my $accessor (@STACK_TRACE_ACCESSORS) {
+  for my $accessor (STACK_TRACE_ACCESSORS) {
     my $trace = $thrown->can($accessor) && _call($thrown, $accessor);
     next if !blessed $trace || !$trace->can('frames');
 
@@ -82,7 +81,7 @@ sub cause ($self) {
   my $thrown = $self->thrown;
   return undef if !blessed $thrown;
 
-  for my $accessor (@CAUSE_ACCESSORS) {
+  for my $accessor (CAUSE_ACCESSORS) {
     next if !$thrown->can($accessor);
 
     my $cause = _call($thrown, $accessor);
@@ -99,7 +98,7 @@ sub chain ($self) {
   my @chain = ($self);
   my %seen  = (_identity($self->thrown) => 1);
 
-  while (@chain < $MAX_CHAIN_LENGTH) {
+  while (@chain < MAX_CHAIN_LENGTH) {
     my $cause = $chain[-1]->cause or last;
     last if $seen{ _identity($cause->thrown) }++;
     push @chain, $cause;
@@ -141,7 +140,7 @@ sub _strip_stack_trace ($message) {
 # to tell, but it may contain credentials
 sub _dump_reference ($reference) {
   my $scrubbed = Sentry::DataScrubber->new->params(
-    _limit_depth($reference, $MAX_DUMP_DEPTH));
+    _limit_depth($reference, MAX_DUMP_DEPTH));
 
   return Data::Dumper->new([$scrubbed])
     ->Indent(1)

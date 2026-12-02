@@ -6,11 +6,10 @@ use Mojo::Base -base, -signatures;
 use HTTP::Status qw(HTTP_TOO_MANY_REQUESTS);
 use List::Util   qw(max);
 use Mojo::Date;
-use Readonly qw(Readonly);
 use Time::HiRes;
 
-Readonly my $ALL_CATEGORIES      => '';
-Readonly my $DEFAULT_RETRY_AFTER => 60;
+use constant ALL_CATEGORIES      => '';
+use constant DEFAULT_RETRY_AFTER => 60;
 
 has _until => sub { {} };    # category => epoch
 
@@ -19,7 +18,7 @@ sub is_limited ($self, $category, $now = Time::HiRes::time) {
 }
 
 sub limited_until ($self, $category) {
-  return max map { $self->_until->{$_} // 0 } $ALL_CATEGORIES, $category;
+  return max map { $self->_until->{$_} // 0 } ALL_CATEGORIES, $category;
 }
 
 # Every response may carry rate limits, not only 429
@@ -31,7 +30,7 @@ sub update ($self, $code, $headers, $now = Time::HiRes::time) {
 
   return unless ($code // 0) == HTTP_TOO_MANY_REQUESTS;
 
-  $self->_limit($ALL_CATEGORIES,
+  $self->_limit(ALL_CATEGORIES,
     $now + _retry_after($headers->header('Retry-After'), $now));
   return;
 }
@@ -43,7 +42,7 @@ sub _apply_limit ($self, $now, $limit) {
 
   my @categories = grep {length} split /;/, $categories // '';
   $self->_limit($_, $now + $retry_after)
-    for @categories ? @categories : $ALL_CATEGORIES;
+    for @categories ? @categories : ALL_CATEGORIES;
   return;
 }
 
@@ -55,11 +54,11 @@ sub _limit ($self, $category, $until) {
 
 # Seconds or an HTTP-date
 sub _retry_after ($value, $now) {
-  return $DEFAULT_RETRY_AFTER unless defined $value;
+  return DEFAULT_RETRY_AFTER unless defined $value;
   return $value if $value =~ /^\d+$/;
 
   my $epoch = Mojo::Date->new($value)->epoch;
-  return $DEFAULT_RETRY_AFTER unless defined $epoch;
+  return DEFAULT_RETRY_AFTER unless defined $epoch;
   return max 0, $epoch - $now;
 }
 

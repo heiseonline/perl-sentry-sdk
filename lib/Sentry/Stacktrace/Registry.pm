@@ -2,7 +2,6 @@ package Sentry::Stacktrace::Registry;
 use Mojo::Base -strict, -signatures;
 
 use List::Util qw(all);
-use Readonly   qw(Readonly);
 
 # Remembers the call stacks of recently thrown string exceptions. Strings
 # have no identity, so a later capture_exception($@) finds its stack by
@@ -13,10 +12,10 @@ use Readonly   qw(Readonly);
 # throw (`die "failed\n"` at two places, or the same place reached on another
 # path), which must replace it.
 
-Readonly my $MAX_ENTRIES => 20;
+use constant MAX_ENTRIES => 20;
 
 # Index in caller() layout; the frames before it locate the call
-Readonly my $CALLER_SUBROUTINE => 3;
+use constant CALLER_SUBROUTINE => 3;
 
 my @Entries;
 
@@ -29,7 +28,7 @@ sub record ($package, $message, $frames) {
     $existing && _is_rethrow($existing->{frames}, $frames)
     ? $existing
     : { message => $message, frames => $frames };
-  shift @Entries while @Entries > $MAX_ENTRIES;
+  shift @Entries while @Entries > MAX_ENTRIES;
 
   return;
 }
@@ -60,7 +59,7 @@ sub _is_rethrow ($original, $rethrown) {
 sub _call_path ($frames) {
   my (undef, @callers) = $frames->@*;
   return
-    map { join "\0", $_->@[0 .. $CALLER_SUBROUTINE] }
+    map { join "\0", $_->@[0 .. CALLER_SUBROUTINE] }
     grep { $_->[0] ne 'Try::Tiny' } @callers;
 }
 

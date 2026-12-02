@@ -4,16 +4,15 @@ use Mojo::Base -base, -signatures;
 use List::Util qw(pairmap);
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::URL;
-use Readonly qw(Readonly);
 use Sentry::Hub;
 use Try::Tiny qw(catch try);
 
-Readonly my $FILTERED => '[Filtered]';
+use constant FILTERED => '[Filtered]';
 
 # Matched against the words of a name, joined and enclosed by "_" (see
 # _words), so that e.g. "author" or "session_count" are not mistaken for
 # credentials. Credentials are always filtered, whatever send_default_pii says.
-Readonly my $SENSITIVE_WORDS => qr/
+use constant SENSITIVE_WORDS => qr/
   # Filtered inside words too ("accesstoken", "password2"): leaking a
   # credential is worse than filtering "secretary"
     password|passwd|passphrase|secret|token|credential|bearer
@@ -28,17 +27,19 @@ Readonly my $SENSITIVE_WORDS => qr/
 /x;
 
 # Personal data (who is the user), only sent with send_default_pii
-Readonly my %CLIENT_IP_HEADERS => map { $_ => 1 } qw(
-  cf-connecting-ip fastly-client-ip forwarded forwarded-for true-client-ip
-  x-client-ip x-cluster-client-ip x-forwarded x-forwarded-for x-real-ip
-);
-Readonly my %COOKIE_HEADERS => map { $_ => 1 } qw(cookie set-cookie);
+use constant CLIENT_IP_HEADERS => {
+  map { ($_ => 1) }
+    qw(cf-connecting-ip fastly-client-ip forwarded
+    forwarded-for true-client-ip x-client-ip x-cluster-client-ip x-forwarded
+    x-forwarded-for x-real-ip)
+};
+use constant COOKIE_HEADERS => { map { $_ => 1 } qw(cookie set-cookie) };
 
 # Sentry's convention for request.env; REMOTE_ADDR identifies the user
-Readonly my @ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
-Readonly my @PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
+use constant ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
+use constant PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
 
-Readonly my %MAX_BODY_SIZE => (never => 0, small => 1_000, medium => 10_000);
+use constant MAX_BODY_SIZE => { never => 0, small => 1_000, medium => 10_000 };
 
 has send_default_pii      => 0;
 has max_request_body_size => 'medium';
@@ -54,7 +55,7 @@ sub from_current_client ($package) {
 }
 
 sub is_sensitive ($self, $name) {
-  return _words($name) =~ $SENSITIVE_WORDS;
+  return _words($name) =~ SENSITIVE_WORDS;
 }
 
 # "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_"
@@ -74,13 +75,13 @@ sub headers ($self, $headers) {
 }
 
 sub _header_value ($self, $name, $value) {
-  return $FILTERED if $self->is_sensitive($name);
+  return FILTERED if $self->is_sensitive($name);
 
-  if ($COOKIE_HEADERS{$name}) {
-    return $self->send_default_pii ? $self->_cookie_header($value) : $FILTERED;
+  if (COOKIE_HEADERS->{$name}) {
+    return $self->send_default_pii ? $self->_cookie_header($value) : FILTERED;
   }
 
-  return $FILTERED if $CLIENT_IP_HEADERS{$name} && !$self->send_default_pii;
+  return FILTERED if CLIENT_IP_HEADERS->{$name} && !$self->send_default_pii;
   return $value;
 }
 
@@ -91,7 +92,7 @@ sub _cookie_header ($self, $value) {
   return $value unless defined $value;
   return $value =~ s{((?:\A|[;,])\s*([^=;,]+?)\s*=\s*)([^;,]*)}{
     my ($prefix, $name, $cookie) = ($1, $2, $3);
-    $prefix . ($self->is_sensitive($name) ? $FILTERED : $cookie)
+    $prefix . ($self->is_sensitive($name) ? FILTERED : $cookie)
   }ger;
 }
 
@@ -101,8 +102,7 @@ sub cookies ($self, $cookies) {
 }
 
 sub env ($self, $env) {
-  my @names
-    = (@ENV_ALLOWLIST, $self->send_default_pii ? @PII_ENV_ALLOWLIST : ());
+  my @names = (ENV_ALLOWLIST, $self->send_default_pii ? PII_ENV_ALLOWLIST : ());
   return { map { ($_ => $env->{$_}) } grep { defined $env->{$_} } @names };
 }
 
@@ -130,7 +130,7 @@ sub json_body ($self, $json) {
 
 sub _fits ($self, $length) {
   my $size = $self->max_request_body_size;
-  return $size eq 'always' || $length <= ($MAX_BODY_SIZE{$size} // 0);
+  return $size eq 'always' || $length <= (MAX_BODY_SIZE->{$size} // 0);
 }
 
 # Removes credentials (user:password@) and the fragment and filters sensitive
@@ -142,7 +142,7 @@ sub url ($self, $url) {
 
   my $query = $parsed->query;
   $query->pairs([
-    pairmap { ($a => $self->is_sensitive($a) ? $FILTERED : $b) }
+    pairmap { ($a => $self->is_sensitive($a) ? FILTERED : $b) }
     $query->pairs->@*
   ]);
 
@@ -153,7 +153,7 @@ sub _scrub ($self, $data) {
   if (ref $data eq 'HASH') {
     return {
       map { ($_ => $self->is_sensitive($_)
-        ? $FILTERED
+        ? FILTERED
         : $self->_scrub($data->{$_})) } keys $data->%*
     };
   }

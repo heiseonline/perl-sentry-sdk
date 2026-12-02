@@ -1,7 +1,6 @@
 requires 'HTTP::Status';
 requires 'List::Util',  '1.44';
 requires 'Mojolicious', '>= 8';
-requires 'Readonly';
 requires 'Time::HiRes';
 requires 'Try::Tiny';
 requires 'UUID::Tiny';

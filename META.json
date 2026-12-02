@@ -54,7 +54,6 @@
             "HTTP::Status" : "0",
             "List::Util" : "1.44",
             "Mojolicious" : "8",
-            "Readonly" : "0",
             "Time::HiRes" : "0",
             "Try::Tiny" : "0",
             "UUID::Tiny" : "0",

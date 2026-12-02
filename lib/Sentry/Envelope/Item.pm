@@ -2,10 +2,9 @@ package Sentry::Envelope::Item;
 use Mojo::Base -base, -signatures;
 
 use Mojo::JSON qw(encode_json);
-use Readonly   qw(Readonly);
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
-Readonly my %CATEGORY_OF_TYPE => (
+use constant CATEGORY_OF_TYPE => {
   attachment       => 'attachment',
   check_in         => 'monitor',
   client_report    => 'internal',
@@ -22,7 +21,7 @@ Readonly my %CATEGORY_OF_TYPE => (
   span             => 'span',
   statsd           => 'metric_bucket',
   transaction      => 'transaction',
-);
+};
 
 has type => sub { die 'type is required' };
 
@@ -33,7 +32,7 @@ has payload => sub { {} };
 has headers => sub { {} };
 
 sub category ($self) {
-  return $CATEGORY_OF_TYPE{ $self->type } // 'default';
+  return CATEGORY_OF_TYPE->{ $self->type } // 'default';
 }
 
 sub serialize ($self) {

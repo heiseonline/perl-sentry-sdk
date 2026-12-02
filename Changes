@@ -348,6 +348,7 @@ Revision history for Sentry-SDK
     - A before_send returning undef is no longer logged as error.
     - before_send can no longer change the breadcrumbs of the scope.
     - Logger->enable works.
+    - Readonly is no longer a dependency.
 
 1.3.9  2024-11-21 08:47:30 CET
 

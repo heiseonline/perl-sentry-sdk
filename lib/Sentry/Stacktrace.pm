@@ -1,18 +1,18 @@
 package Sentry::Stacktrace;
 use Mojo::Base -base, -signatures;
 
-use Readonly qw(Readonly);
 use Sentry::Stacktrace::Frame;
 use Sentry::Stacktrace::Origin;
 
 # Index in caller() layout: [package, filename, line, subroutine]
-Readonly my $CALLER_SUBROUTINE => 3;
+use constant CALLER_SUBROUTINE => 3;
 
 # The SDK's own frames (and those of helpers wrapping every call) are noise
-Readonly my %NOISE_MODULES => map { $_ => 1 } qw(
-  Mojolicious::Plugin::SentrySDK CGI::Application::Plugin::Sentry
-  Class::MOP CGI::Carp Try::Tiny
-);
+use constant NOISE_MODULES => {
+  map { ($_ => 1) }
+    qw(Mojolicious::Plugin::SentrySDK
+    CGI::Application::Plugin::Sentry Class::MOP CGI::Carp Try::Tiny)
+};
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
 has caller_frames => sub { [] };
@@ -21,7 +21,7 @@ has origin        => sub { Sentry::Stacktrace::Origin->new };
 has frame_filter => sub {
   sub ($frame) {
     my $module = $frame->module // '';
-    return !($NOISE_MODULES{$module} || $module =~ /\ASentry::/);
+    return !(NOISE_MODULES->{$module} || $module =~ /\ASentry::/);
   }
 };
 
@@ -34,7 +34,7 @@ sub from_caller ($package, @attributes) {
   my @frames;
   my $level = 1;
   while (my @caller = caller($level++)) {
-    push @frames, [@caller[0 .. $CALLER_SUBROUTINE]];
+    push @frames, [@caller[0 .. CALLER_SUBROUTINE]];
   }
 
   return $package->new(caller_frames => \@frames, @attributes);

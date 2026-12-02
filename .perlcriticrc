@@ -41,5 +41,8 @@ allowed_values = -1 0 1 2
 [-BuiltinFunctions::ProhibitUselessTopic]
 # Flags multi-line signatures (PPI sees prototypes); multi-line strings are rare
 [-ValuesAndExpressions::ProhibitImplicitNewlines]
-# Class constants (`$class->HEX_LENGTH`) need subs, which Readonly can't give
+# Constants are `use constant`: inlined at compile time, a typo in a name is a
+# compile error under strict, and they work as class methods
+# (`$class->HEX_LENGTH`). Mind that `=>` and hash subscripts quote barewords:
+# write `NAME() => ...`. Readonly gives none of this and is a dependency.
 [-ValuesAndExpressions::ProhibitConstantPragma]

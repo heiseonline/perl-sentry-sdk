@@ -5,16 +5,15 @@ use CGI::Application;
 use CGI::Application::Plugin::Sentry::Request;
 use Data::Dumper ();
 use HTTP::Status qw(HTTP_FOUND HTTP_OK);
-use Readonly     qw(Readonly);
 use Sentry::DataScrubber;
 use Sentry::Hub;
 use Sentry::Logger qw(logger);
 use Sentry::SDK;
 use Try::Tiny qw(catch try);
 
-Readonly my $FORM_CONTENT_TYPE =>
+use constant FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
-Readonly my $JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
+use constant JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 
 # Registered at load time, as applications often load plugins without
 # calling import (`use ... qw()`). Callbacks of the object run before those of
@@ -145,9 +144,9 @@ sub _body ($query, $scrubber) {
 
   # CGI keeps other bodies as a whole in POSTDATA, PUTDATA or PATCHDATA
   return $scrubber->json_body(scalar $query->param("${method}DATA"))
-    if $content_type =~ $JSON_CONTENT_TYPE;
+    if $content_type =~ JSON_CONTENT_TYPE;
 
-  return undef unless $content_type =~ $FORM_CONTENT_TYPE;
+  return undef unless $content_type =~ FORM_CONTENT_TYPE;
 
   my %form = map { _form_field($query, $_) } $query->param;
   return $scrubber->body(\%form);

@@ -1,7 +1,6 @@
 package Sentry::Options;
 use Mojo::Base -strict, -signatures;
 
-use Readonly       qw(Readonly);
 use Scalar::Util   qw(looks_like_number);
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
@@ -28,20 +27,20 @@ my %VALIDATORS = (
   traces_sample_rate        => \&_rate,
 );
 
-Readonly my $DEFAULT_MAX_BREADCRUMBS       => 100;
-Readonly my $DEFAULT_MAX_SPANS             => 1000;
-Readonly my $DEFAULT_MAX_VALUE_LENGTH      => 250;
-Readonly my $DEFAULT_NORMALIZE_DEPTH       => 10;
-Readonly my $DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
+use constant DEFAULT_MAX_BREADCRUMBS       => 100;
+use constant DEFAULT_MAX_SPANS             => 1000;
+use constant DEFAULT_MAX_VALUE_LENGTH      => 250;
+use constant DEFAULT_NORMALIZE_DEPTH       => 10;
+use constant DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
 
 my %DEFAULTS = (
   ignore_errors         => sub { [] },
   ignore_transactions   => sub { [] },
-  max_breadcrumbs       => sub {$DEFAULT_MAX_BREADCRUMBS},
-  max_spans             => sub {$DEFAULT_MAX_SPANS},
-  max_value_length      => sub {$DEFAULT_MAX_VALUE_LENGTH},
-  normalize_depth       => sub {$DEFAULT_NORMALIZE_DEPTH},
-  normalize_max_breadth => sub {$DEFAULT_NORMALIZE_MAX_BREADTH},
+  max_breadcrumbs       => \&DEFAULT_MAX_BREADCRUMBS,
+  max_spans             => \&DEFAULT_MAX_SPANS,
+  max_value_length      => \&DEFAULT_MAX_VALUE_LENGTH,
+  normalize_depth       => \&DEFAULT_NORMALIZE_DEPTH,
+  normalize_max_breadth => \&DEFAULT_NORMALIZE_MAX_BREADTH,
   sample_rate           => sub {1},
   server_name           => \&_hostname,
 );
