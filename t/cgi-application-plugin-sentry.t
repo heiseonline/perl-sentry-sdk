@@ -1,4 +1,4 @@
-use Mojo::Base -strict;
+use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
 # curfile missing in Mojolicious@^8. The dependency shall not be updated for
@@ -10,12 +10,19 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use CGI;
 use Capture::Tiny qw(capture);
 use Devel::Cycle  qw(find_cycle);
-use Mock::Mojo::UserAgent;
-use Mojo::Util 'dumper';
+use Mock::Sentry::Transport::HTTP;
+use Scalar::Util qw(refaddr);
+use Sentry::Client;
 use Sentry::Hub;
+use Sys::Hostname 'hostname';
 use Test::Spec;
 
 $CGI::USE_PARAM_SEMICOLONS = 0;
+
+my @hints;
+my $transport;
+
+sub events () { $transport->events_sent }
 
 {
 
@@ -24,14 +31,17 @@ $CGI::USE_PARAM_SEMICOLONS = 0;
 
   use CGI::Application::Plugin::Sentry;
 
+  our %OPTIONS = (
+    dsn => 'http://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
+    traces_sample_rate => 1,
+    before_send        => sub ($event, $hint) {
+      push @hints, $hint;
+      return $event;
+    },
+  );
+
   sub cgiapp_init ($self) {
-    $self->param(
-      sentry_options => {
-        dsn =>
-          'http://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
-        traces_sample_rate => 1
-      }
-    );
+    $self->param(sentry_options => {%OPTIONS});
   }
 
   sub cgiapp_prerun ($self, $rm) {
@@ -42,13 +52,53 @@ $CGI::USE_PARAM_SEMICOLONS = 0;
 
   sub setup ($self) {
     $self->start_mode('mode1');
-    $self->run_modes('mode1' => \&mode1);
+    $self->run_modes([qw(mode1 not_found redirect_away dies)]);
   }
 
-  sub mode1 {
+  sub mode1 ($self) {
     Sentry::SDK->capture_message('hello');
-
     return 'abc';
+  }
+
+  sub not_found ($self) {
+    $self->header_props(-status => '404 Not Found');
+    return 'nope';
+  }
+
+  sub redirect_away ($self) {
+    $self->header_type('redirect');
+    $self->header_props(-url => 'https://example.com/');
+    return '';
+  }
+
+  sub dies ($self) {
+    die "oops\n";
+  }
+}
+
+{
+
+  package My::ApplicationWithErrorMode;
+  use Mojo::Base 'My::Application', -signatures;
+
+  sub setup ($self) {
+    $self->SUPER::setup;
+    $self->error_mode('error_page');
+  }
+
+  sub error_page ($self, $error) {
+    $self->header_props(-status => 500);
+    return "error: $error";
+  }
+}
+
+{
+
+  package My::ApplicationDyingInPrerun;
+  use Mojo::Base 'My::Application', -signatures;
+
+  sub cgiapp_prerun ($self, $rm) {
+    die "prerun failed\n";
   }
 }
 
@@ -62,58 +112,64 @@ $CGI::USE_PARAM_SEMICOLONS = 0;
   }
 }
 
+sub post_request (%env) {
+  run_app('My::Application', REQUEST_METHOD => 'POST', %env);
+  return events()->[0]{request};
+}
+
+# Returns the output; the application object is gone afterwards
+sub run_app ($class, %env) {
+  my $body = delete $env{body} // '';
+  local %ENV = (
+    %ENV,
+    CGI_APP_RETURN_ONLY => 1,
+    HTTP_HOST           => 'example.com',
+    REQUEST_METHOD      => 'GET',
+    CONTENT_LENGTH      => length $body,
+    %env,
+  );
+  delete local $ENV{SENTRY_DSN};
+  open my $stdin, '<', \$body or die $!;
+  local *STDIN = $stdin;
+
+  # CGI reuses the parameters of the previous request otherwise
+  CGI::initialize_globals();
+
+  my ($out, $err, $result) = capture { $class->new->run };
+  die $err if $err;
+  return $result;
+}
+
 describe 'CGI::Application::Plugin::Sentry' => sub {
-  my $app;
-  my $http;
-
   before each => sub {
-    $http = Mock::Mojo::UserAgent->new;
-
-    $app = My::Application->new;
-
-    my $client = Sentry::Hub->get_current_hub->client;
-    $client->_transport->_http($http);
+    $transport = Mock::Sentry::Transport::HTTP->new;
+    Sentry::Client->stubs(_transport => $transport);
+    @hints = ();
   };
 
   describe 'GET mode1' => sub {
     my $out;
-    my $err;
 
     before each => sub {
-      local $ENV{HTTP_HOST}      = 'example.com';
-      local $ENV{HTTPS}          = 'ON';
-      local $ENV{QUERY_STRING}   = 'a=b&d=e';
-      local $ENV{REQUEST_METHOD} = 'GET';
-      local $ENV{REQUEST_URI}    = '/abc/def';
-
-      ($out, $err) = capture {
-        $app->run;
-      };
-
-      die $err if $err;
+      $out = run_app(
+        'My::Application',
+        HTTPS        => 'ON',
+        QUERY_STRING => 'a=b&d=e',
+        REQUEST_URI  => '/abc/def',
+      );
     };
 
-    it 'cleans itself up' => sub {
-      my ($cycle_out, $cycle_err) = capture { find_cycle($app) };
-      warn $cycle_out if $cycle_out;
-      die $cycle_err  if $cycle_err;
-
-      is $cycle_out => '';
-    };
-
-    it 'it returns the unaltered http response' => sub {
+    it 'returns the unaltered http response' => sub {
       is $out, "Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc";
     };
 
-    it 'send an event to the sentry server' => sub {
-      # First: info notification; second: Transaction request
-      is scalar $http->requests->@*, 2;
+    it 'sends the message and the transaction' => sub {
+      is_deeply [map { $_->{type} // $_->{message} } events->@*],
+        ['hello', 'transaction'];
     };
 
-    it 'provided request details' => sub {
-      my $event = $http->requests->[0]{body};
-
-      is_deeply $event->{request},
+    it 'provides request details' => sub {
+      is_deeply events->[0]{request},
         {
           url          => 'https://example.com/abc/def',
           method       => 'GET',
@@ -125,41 +181,134 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         };
     };
 
-    it 'set tags' => sub {
-      my $event = $http->requests->[0]{body};
-
-      is $event->{tags}{bla}, 'blubb';
+    it 'sets tags in the request scope only' => sub {
+      is_deeply [
+        events->[0]{tags},
+        Sentry::Hub->get_current_hub->scopes->@* +0,
+        Sentry::Hub->get_current_scope->tags,
+        ],
+        [{ bla => 'blubb', runmode => 'mode1' }, 1, {}];
     };
 
-    it 'send a message to sentry' => sub {
-      my $event = $http->requests->[0]{body};
+    it 'sets server_name instead of tags' => sub {
+      is_deeply [map { $_->{server_name} } events->@*], [hostname, hostname];
+    };
 
-      is $event->{message}, 'hello';
+    it 'finishes the transaction with the http status' => sub {
+      my $transaction = events->[1];
+      is_deeply [
+        $transaction->{transaction},
+        $transaction->{contexts}{trace}{status},
+        $transaction->{tags}{'http.status_code'},
+        ],
+        ['GET mode1', 'ok', 200];
     };
   };
 
-  describe 'POST mode1' => sub {
+  it 'cleans itself up' => sub {
+    my $app = My::Application->new;
+    {
+      local $ENV{REQUEST_METHOD}      = 'GET';
+      local $ENV{CGI_APP_RETURN_ONLY} = 1;
+      $app->run;
+    }
+
+    my ($cycle_out, $cycle_err) = capture { find_cycle($app) };
+    is_deeply [$cycle_out, $cycle_err], ['', ''];
+  };
+
+  describe 'initialization' => sub {
+    it 'happens once as long as the options do not change' => sub {
+      my $hub = Sentry::Hub->get_current_hub;
+
+      run_app('My::Application');
+      my $first = refaddr $hub->client;
+      run_app('My::Application');
+      my $second = refaddr $hub->client;
+
+      local $My::Application::OPTIONS{release} = '1.2.3';
+      run_app('My::Application');
+      my $third = refaddr $hub->client;
+
+      is_deeply [$first == $second, $second == $third], [1, ''];
+    };
+
+    it 'keeps a given server_name' => sub {
+      local $My::Application::OPTIONS{server_name} = 'web-1';
+      run_app('My::Application');
+
+      is events->[0]{server_name}, 'web-1';
+    };
+  };
+
+  describe 'http status' => sub {
+    it 'is taken from the headers' => sub {
+      run_app('My::Application', QUERY_STRING => 'rm=not_found');
+      run_app('My::Application', QUERY_STRING => 'rm=redirect_away');
+
+      is_deeply [
+        map { [$_->{tags}{'http.status_code'}, $_->{contexts}{trace}{status}
+        ] } events->@*
+        ],
+        [[404, 'not_found'], [302, 'ok']];
+    };
+  };
+
+  describe 'exceptions' => sub {
+    my $mechanism = { type => 'cgi_application', handled => 0 };
+
+    it 'are captured as unhandled with error_mode' => sub {
+      my $out
+        = run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        $out =~ /(error: oops)/,
+        $hints[0]{mechanism},
+        events->[1]{contexts}{trace}{status},
+        events->[1]{tags}{'http.status_code'},
+        Sentry::Hub->get_current_hub->scopes->@* +0,
+        ],
+        ['error: oops', $mechanism, 'internal_error', 500, 1];
+    };
+
+    it 'are captured as unhandled without error_mode' => sub {
+      eval { run_app('My::Application', QUERY_STRING => 'rm=dies'); 1 }
+        and fail 'run must die';
+
+      is_deeply [
+        scalar events->@*,
+        $hints[0]{mechanism},
+        events->[1]{contexts}{trace}{status},
+        Sentry::Hub->get_current_hub->scopes->@* +0,
+        ],
+        [2, $mechanism, 'internal_error', 1];
+    };
+
+    it 'outside of run modes end the request' => sub {
+      eval { run_app('My::ApplicationDyingInPrerun'); 1 }
+        and fail 'run must die';
+
+      is_deeply [
+        [map { $_->{type} } events->@*],
+        events->[0]{contexts}{trace}{status},
+        Sentry::Hub->get_current_hub->scopes->@* +0,
+        ],
+        [['transaction'], 'internal_error', 1];
+    };
+  };
+
+  describe 'request data' => sub {
     it 'filters credentials and personal data' => sub {
-      my $body = 'user=jane&password=secret';
-      local $ENV{HTTP_HOST}          = 'example.com';
-      local $ENV{HTTP_AUTHORIZATION} = 'Basic abc';
-      local $ENV{HTTP_COOKIE}        = 'session=abc';
-      local $ENV{QUERY_STRING}       = 'token=abc&page=2';
-      local $ENV{REQUEST_METHOD}     = 'POST';
-      local $ENV{CONTENT_TYPE}       = 'application/x-www-form-urlencoded';
-      local $ENV{CONTENT_LENGTH}     = length $body;
-      local $ENV{SERVER_NAME}        = 'example.com';
-      local $ENV{DB_PASSWORD}        = 'secret';
-      open my $stdin, '<', \$body or die $!;
-      local *STDIN = $stdin;
+      my $request = post_request(
+        HTTP_AUTHORIZATION => 'Basic abc',
+        HTTP_COOKIE        => 'session=abc',
+        QUERY_STRING       => 'token=abc&page=2',
+        CONTENT_TYPE       => 'application/x-www-form-urlencoded',
+        body               => 'user=jane&password=secret',
+        SERVER_NAME        => 'example.com',
+        DB_PASSWORD        => 'secret',
+      );
 
-      # CGI reuses the parameters of the first request otherwise
-      CGI::initialize_globals();
-
-      my (undef, $err) = capture { $app->run };
-      die $err if $err;
-
-      my $request = $http->requests->[0]{body}{request};
       is_deeply [$request->@{qw(query_string data cookies headers env)}],
         [
           { token => '[Filtered]', page     => 2 },
@@ -173,18 +322,42 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           { SERVER_NAME => 'example.com' },
         ];
     };
+
+    it 'contains scrubbed JSON bodies' => sub {
+      my $request = post_request(
+        CONTENT_TYPE => 'application/json; charset=utf-8',
+        body         => '{"user":"jane","password":"secret"}',
+      );
+
+      is_deeply $request->{data},
+        { user => 'jane', password => '[Filtered]' };
+    };
+
+    it 'leaves out other bodies' => sub {
+      my $request
+        = post_request(CONTENT_TYPE => 'text/plain', body => 'password=secret');
+
+      is_deeply $request->{data}, undef;
+    };
+
+    it 'leaves out uploads' => sub {
+      my $body = join "\r\n", '--XX',
+        'Content-Disposition: form-data; name="file"; filename="a.txt"',
+        'Content-Type: text/plain', '', 'content', '--XX',
+        'Content-Disposition: form-data; name="name"', '', 'jane', '--XX--', '';
+      my $request = post_request(
+        CONTENT_TYPE => 'multipart/form-data; boundary=XX',
+        body         => $body,
+      );
+
+      is_deeply $request->{data}, { name => 'jane' };
+    };
   };
 
   describe 'without a DSN' => sub {
     it 'serves the request' => sub {
-      local $ENV{SENTRY_DSN};
-      local $ENV{HTTP_HOST}      = 'example.com';
-      local $ENV{REQUEST_METHOD} = 'GET';
-
-      my ($out, $err) = capture { My::ApplicationWithoutDsn->new->run };
-
-      is_deeply [$out, $err],
-        ["Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc", ''];
+      is run_app('My::ApplicationWithoutDsn'),
+        "Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc";
     };
   };
 };
