@@ -4,6 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use List::Util                   qw(none);
 use Scalar::Util                 qw(blessed);
 use Sentry::Integration::Patcher ();
+use Sentry::Logger               ();
 use Sentry::Scope                ();
 
 has async_context  => 1;
@@ -30,6 +31,34 @@ use constant _LOOP_METHODS => (
 # died, as a string; the original keeps objects and the request's scopes.
 # If a handler subscribed before ours dies, it stays until the next failure.
 my $Failed_callback;
+
+# The process forking a Mojo::IOLoop::Subprocess, while it does so, and
+# whether the child's callback runs. Set with local: the child never returns
+# from the fork, so it keeps them.
+## no critic (Variables::ProhibitPackageVars)
+our $Forking_pid;
+our $In_child_callback = 0;
+## use critic
+
+sub setup_once ($self, $add_global_event_processor) {
+  $add_global_event_processor->(\&_drop_phantom);
+  $self->install;
+  return;
+}
+
+# The child resets its loop before its callback starts. With Mojolicious
+# before 9.0, that closes the connections it inherited, and callbacks of
+# the parent's pending requests run in the child ("Premature connection
+# close"): whatever they capture never happened in the parent and is
+# dropped.
+sub _drop_phantom ($event, $hint) {
+  return $event
+    if !defined $Forking_pid || $Forking_pid == $$ || $In_child_callback;
+
+  Sentry::Logger::logger->log(
+    'Dropping an event of a subprocess captured before its callback started');
+  return undef;
+}
 
 sub install ($self) {
   $self->_patch_all('Mojo::Promise', \&_with_bound_callbacks, _PROMISE_METHODS);
@@ -72,6 +101,7 @@ sub incompatibility ($self, $module) {
 }
 
 sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
+  local $Forking_pid = $$;    ## no critic (Variables::ProhibitLocalVars)
   return $orig->(
     $subprocess,
     _in_child($child),
@@ -185,6 +215,7 @@ sub _reports ($message, $error) {
 # END blocks and with them the flush at exit.
 sub _in_child ($child) {
   return sub (@args) {
+    local $In_child_callback = 1;    ## no critic (Variables::ProhibitLocalVars)
     return Sentry::Scope->with_isolation_scope(sub ($) {
       my @result;
       my $ok    = eval { @result = $child->(@args); 1 };
@@ -252,7 +283,11 @@ Runs of L<Mojo::IOLoop::Subprocess> are recorded as span (op C<subprocess>)
 of the active span. The span ends when the parent callback gets the
 results. The child runs in clones of the scopes the subprocess was started
 in, and sends its events before it exits. Spans it starts are lost: their
-transaction lives in the parent.
+transaction lives in the parent. The child never sends events its parent
+held back or had pending. Events captured in the child before its callback
+starts are dropped: with Mojolicious before 9, resetting the loop in the
+child runs callbacks of the parent's pending requests there (with
+C<Premature connection close>), errors that did not happen in the parent.
 
 It relies on internals of Mojolicious (the private
 C<Mojo::IOLoop::Subprocess::_start>, the error event of the reactor and,
@@ -272,6 +307,12 @@ Carry the scopes into callbacks. Default: 1.
 Capture exceptions of event loop callbacks. Default: 1.
 
 =head1 METHODS
+
+=head2 setup_once
+
+Registers the event processor dropping events of subprocess children
+captured before their callback starts, and calls C<install>. See
+L<Sentry::Integration::Base/"setup_once">.
 
 =head2 install
 

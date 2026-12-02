@@ -465,6 +465,9 @@ Revision history for Sentry-SDK
       unhandled in the scopes of the callback (option capture_errors), and
       traces Mojo::IOLoop::Subprocess runs as spans with op "subprocess".
       Their child sends its events before it exits, which skips END blocks.
+      Events captured in the child before its callback starts are dropped:
+      with Mojolicious 8, the child's loop reset runs callbacks of the
+      parent's pending requests ("Premature connection close").
       As default integration it wraps Mojo::Promise, Mojo::IOLoop and
       Mojo::UserAgent methods and sends events for errors that were only
       warned about before. To turn it off, pass

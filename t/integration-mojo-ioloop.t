@@ -4,6 +4,8 @@ use Local::Spec;
 use Local::NeedsMojolicious;
 
 use Capture::Tiny qw(capture_stderr);
+use Local::HttpServer;
+use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
 use Mojo::IOLoop;
@@ -14,11 +16,14 @@ use Time::HiRes qw(time);
 use Mojo::UserAgent;
 use Mojolicious::Lite ();
 use Sentry::Client;
+use Sentry::DSN;
 use Sentry::Integration::MojoIOLoop;
 use Sentry::Scope;
+use Sentry::Transport::Http;
+use Sentry::Transport::Queue;
 
 my $integration = Sentry::Integration::MojoIOLoop->new;
-$integration->setup_once(sub { });
+$integration->setup_once(\&Sentry::Scope::add_global_event_processor);
 
 # The tag "unit" of the isolation scope in effect, e.g. in a callback
 sub unit () { Sentry::Scope->get_isolation_scope->tags->{unit} // 'process' }
@@ -458,6 +463,72 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
           {}, 'child', ['from the child']
         ];
       };
+  };
+
+  describe 'subprocess children' => sub {
+    it 'drop events captured before their callback starts' => sub {
+      my $server = Local::HttpServer->start(undef);
+      my $ua     = Mojo::UserAgent->new;
+      my $connected;
+      $ua->on(
+        start => sub ($ua, $tx) {
+          $tx->on(connection => sub { $connected = 1 });
+        }
+      );
+      $ua->get(
+        $server->url => sub ($ua, $tx) {
+          Sentry::Scope->get_current_scope->capture_message(
+            'request: ' . ($tx->error // {})->{message});
+        }
+      );
+      run_loop_until(sub {$connected});
+
+      my @child;
+      Mojo::IOLoop::Subprocess->new->run(
+        sub ($) {
+          return [map { $_->{message} } $transport->events_sent->@*],
+            $transport->discarded_events;
+        },
+        sub ($subprocess, $error, @results) { @child = ($error, @results) }
+      );
+      run_loop_until(sub {@child});
+      $server->stop;
+
+      # Mojolicious 9 freezes the parent's connections in the child
+      my ($error, $sent, $discarded) = @child;
+      is_deeply [$error, $sent, $discarded],
+        [
+          '', [],
+          $discarded->@*
+          ? [{
+            reason => 'event_processor', category => 'error', quantity => 1 }]
+          : []
+        ];
+    };
+
+    it 'do not send what the parent holds back' => sub {
+      my $sender = Mock::Sentry::Sender->new;
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        transport => Sentry::Transport::Http->new(
+          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+          _sender      => $sender,
+          _loop_sender => $sender,
+        ),
+        _options => { integrations => [$integration] }
+      ));
+      my $hold = Sentry::Transport::Queue->hold;
+      Sentry::Scope->get_current_scope->capture_message('held by the parent');
+
+      my @child;
+      Mojo::IOLoop::Subprocess->new->run(
+        sub ($) { return scalar $sender->requests->@* },
+        sub ($subprocess, $error, @results) { @child = ($error, @results) });
+      run_loop_until(sub {@child});
+      my $held = Sentry::Transport::Queue->size;
+      $hold->release;
+
+      is_deeply [@child, $held, scalar $sender->requests->@*], ['', 0, 1, 1];
+    };
   };
 
   it 'resumes async subs in their scopes' => sub {
