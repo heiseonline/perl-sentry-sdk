@@ -1,0 +1,74 @@
+package Mock::Sentry::Sender;
+use Sentry::Base -base;
+
+use Sentry::JSON qw(decode_json);
+use Sentry::Transport::Response;
+
+# Stands in for both senders of Sentry::Transport::Http and records the
+# requests. As loop sender, it is usable if `in_loop` is set.
+
+has requests      => sub { [] };
+has next_response => sub { response() };
+has in_loop       => 0;
+
+# Holds back the responses until respond() is called
+has defer     => 0;
+has _deferred => sub { [] };
+
+sub response (%attributes) {
+  return Sentry::Transport::Response->new(status => 200, %attributes);
+}
+
+sub is_usable ($self) { $self->in_loop }
+
+sub disable ($self, $reason) {
+  $self->in_loop(0);
+  return;
+}
+
+sub send ($self, @requests) {
+  for my $request (@requests) {
+    my $envelope = parse_envelope($request->body);
+    push $self->requests->@*,
+      {
+        url        => $request->url,
+        headers    => $request->headers,
+        envelope   => $envelope,
+        body       => $envelope->{items}[0]{payload},
+        background => $self->in_loop ? 1 : 0,
+      };
+
+    my $response = $self->next_response;
+    my $respond  = sub { $request->on_response->($response) };
+    $self->defer ? push $self->_deferred->@*, $respond : $respond->();
+  }
+  return;
+}
+
+sub respond ($self) {
+  my @callbacks = $self->_deferred->@*;
+  $self->_deferred([]);
+  $_->() for @callbacks;
+  return;
+}
+
+sub flush ($self, $timeout = undef) {
+  return $self->_deferred->@* ? 0 : 1;
+}
+
+sub parse_envelope ($body) {
+  my ($header, $rest) = split /\n/, $body, 2;
+  my @items;
+  while (defined $rest && length $rest) {
+    (my $item_header, $rest) = split /\n/, $rest, 2;
+    my $item    = decode_json($item_header);
+    my $payload = substr $rest, 0, $item->{length};
+    $rest = substr $rest, $item->{length};
+    $rest =~ s/^\n//;
+    push @items, { header => $item, payload => decode_json($payload) };
+  }
+
+  return { header => decode_json($header), items => \@items };
+}
+
+1;

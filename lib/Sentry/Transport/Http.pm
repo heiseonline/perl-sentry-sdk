@@ -8,18 +8,21 @@ use Sentry::SDK    ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
 use Sentry::Transport::Request;
+use Sentry::Transport::Sender::HttpTiny;
 use Sentry::Transport::Sender::Mojo;
 use Sentry::Transport::State;
 use Sentry::Util qw(reject_unknown_attributes);
 
 # The protocol: which envelopes may be sent, what responses mean, what was
-# lost. Posting them is up to the sender, the only part tied to an HTTP
-# client.
+# lost. Posting them is up to the senders, the only parts tied to an HTTP
+# client: HTTP::Tiny, or Mojo::UserAgent in the background of a running
+# Mojo::IOLoop.
 
 use constant _SENTRY_API_VERSION => '7';
 
-has dsn    => undef;
-has sender => sub { Sentry::Transport::Sender::Mojo->new };
+has dsn         => undef;
+has sender      => sub { Sentry::Transport::Sender::HttpTiny->new };
+has loop_sender => sub { Sentry::Transport::Sender::Mojo->new };
 
 has _sentry_client => sub { 'sentry.perl/' . Sentry::SDK->VERSION };
 has _headers       => sub ($self) {
@@ -72,13 +75,29 @@ sub send_envelopes ($self, @envelopes) {
   return unless $self->dsn;
 
   my @requests = map { $self->_request_for($_) } @envelopes;
-  for my $request ($self->sender->send(@requests)) {
+  for my $request ($self->_send(@requests)) {
     logger->warn(
       'Too many envelopes pending, dropping ' . $request->description,
       __PACKAGE__);
     $self->record_lost_envelope(QUEUE_OVERFLOW, $request->envelope);
   }
   return;
+}
+
+# Returns the requests that were rejected
+sub _send ($self, @requests) {
+  my @rejected;
+  while (@requests && $self->loop_sender->is_usable) {
+    my $request = $requests[0];
+    my $ok = eval { push @rejected, $self->loop_sender->send($request); 1 };
+    if (!$ok) {
+      $self->loop_sender->disable("$@");
+      last;
+    }
+    shift @requests;
+  }
+
+  return @rejected, $self->sender->send(@requests);
 }
 
 # The request for what may be sent of the envelope, if anything
@@ -176,7 +195,8 @@ sub _handle_response ($self, $state, $envelope, $description, $response) {
 }
 
 sub flush ($self, $timeout = undef) {
-  return $self->sender->flush($timeout);
+  my $flushed = $self->loop_sender->flush($timeout);
+  return $self->sender->flush($timeout) && $flushed;
 }
 
 1;
@@ -191,8 +211,10 @@ Sentry::Transport::Http - Sends envelopes to Sentry via HTTP
 
 The default L<Sentry::Transport>. It posts envelopes to the envelope
 endpoint of the DSN's Sentry, honors rate limits and suspends sending while
-Sentry fails. Inside a running L<Mojo::IOLoop> it sends in the background
-(see L<Sentry::SDK/"flush">), otherwise right away.
+Sentry fails. It sends with L<HTTP::Tiny> and waits for the response,
+except inside a running L<Mojo::IOLoop> of an application using
+Mojolicious: there it sends in the background with L<Mojo::UserAgent> (see
+L<Sentry::SDK/"flush">). Certificates are always verified.
 
 =head1 METHODS
 

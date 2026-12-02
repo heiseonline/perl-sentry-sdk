@@ -1,4 +1,7 @@
 requires 'HTTP::Status';
+
+# 0.083 verifies TLS certificates by default (CVE-2023-31486)
+requires 'HTTP::Tiny', '0.083';
 requires 'List::Util',  '1.44';
 requires 'Mojolicious', '>= 8';
 requires 'Time::HiRes';

@@ -3,7 +3,7 @@ use Mojo::File ();
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Local::Spec;
 
-use Mock::Mojo::UserAgent;
+use Mock::Sentry::Sender;
 use Mojo::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
@@ -122,8 +122,7 @@ describe 'Sentry::Envelope' => sub {
       my $event    = { event_id => 'abc', message => 'hi' };
       my $envelope = Sentry::Envelope->for_event($event, $dsn);
 
-      my $parsed
-        = Mock::Mojo::UserAgent::parse_envelope($envelope->serialize);
+      my $parsed = Mock::Sentry::Sender::parse_envelope($envelope->serialize);
       delete $parsed->{header}{sent_at};
 
       is_deeply $parsed,

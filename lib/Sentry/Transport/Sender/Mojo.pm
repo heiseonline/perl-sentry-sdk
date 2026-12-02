@@ -1,19 +1,37 @@
 package Sentry::Transport::Sender::Mojo;
 use Sentry::Base -base;
 
-use Mojo::IOLoop;
-use Mojo::UserAgent;
+use Sentry::Logger qw(logger);
 use Sentry::Transport::Response;
 use Time::HiRes;
 
-# Posts requests (Sentry::Transport::Request) with Mojo::UserAgent: in the
-# background inside a running Mojo::IOLoop, otherwise right away
+# Posts requests (Sentry::Transport::Request) in the background of a running
+# Mojo::IOLoop, so that a worker serving many requests on one loop does not
+# wait for Sentry. Only for applications that run Mojolicious anyway: never
+# loads it, and uses only API that Mojolicious 8.0 already had. Everything
+# else is sent by the blocking sender.
 
 use constant _MAX_PENDING     => 30;
 use constant _DEFAULT_TIMEOUT => 2;
 
+# Generous: they only bound the pending requests. A handler blocking the
+# loop must not make a healthy Sentry look unreachable.
+use constant _CONNECT_TIMEOUT => 10;
+use constant _REQUEST_TIMEOUT => 30;
+
+use constant _REQUIRED_API => (
+  ['Mojo::IOLoop',            qw(is_running next_tick one_tick timer remove)],
+  ['Mojo::UserAgent',         qw(new post connect_timeout request_timeout)],
+  ['Mojo::Transaction::HTTP', qw(res)],
+  ['Mojo::Message::Response', qw(code error headers)],
+  ['Mojo::Headers',           qw(header)],
+);
+
 has _http => sub {
-  Mojo::UserAgent->new(request_timeout => 5, connect_timeout => 1);
+  Mojo::UserAgent->new(
+    connect_timeout => _CONNECT_TIMEOUT,
+    request_timeout => _REQUEST_TIMEOUT
+  );
 };
 
 # Process-wide: requests of all senders count. Belongs to the process $Pid:
@@ -29,6 +47,9 @@ my $Pending    = 0;    # requests sent in the background
 my $Loop_pid;
 my $Probe_pid;         # the process that waits for its loop to iterate
 
+my $Api_checked;
+my $Unusable;          # why the blocking sender sends everything
+
 sub _start_afresh () {
   $Pid     = $$;
   $Pending = 0;
@@ -41,24 +62,54 @@ sub _detect_fork () {
   return;
 }
 
-# For tests: forgets everything this process learned about its loop
+# For tests: forgets everything this process learned
 sub reset_process_state ($package) {
   _start_afresh();
   undef $Loop_pid;
   undef $Probe_pid;
+  undef $Unusable;
+  undef $Api_checked;
   return;
 }
 
-sub _send_in_background () {
-  return 0 unless Mojo::IOLoop->is_running;
+# Whether requests sent now go out in the background
+sub is_usable ($package) {
+  return 0 if !$INC{'Mojo/IOLoop.pm'} || !$package->_check_api;
+  return 0 if !Mojo::IOLoop->is_running;
   return 1 if ($Loop_pid // 0) == $$;
 
-  # Until then, requests are sent synchronously
+  # Until then, the blocking sender sends
   if (($Probe_pid // 0) != $$) {
     $Probe_pid = $$;
     Mojo::IOLoop->next_tick(sub { $Loop_pid = $$ });
   }
   return 0;
+}
+
+sub _check_api ($package) {
+  return !defined $Unusable if $Api_checked++;
+
+  my $fits = eval {
+    require Mojo::UserAgent;
+    for my $api (_REQUIRED_API) {
+      my ($class, @methods) = $api->@*;
+      my @missing = grep { !$class->can($_) } @methods;
+      die "$class lacks @missing\n" if @missing;
+    }
+    1;
+  };
+  $package->disable($@) if !$fits;
+  return $fits ? 1 : 0;
+}
+
+# After a failure the blocking sender takes over for good
+sub disable ($package, $reason) {
+  chomp $reason;
+  logger->warn("Not sending in the background of Mojo::IOLoop: $reason",
+    __PACKAGE__)
+    if !defined $Unusable;
+  $Unusable = $reason;
+  return;
 }
 
 # Returns the requests that were rejected
@@ -67,35 +118,34 @@ sub send ($self, @requests) {
   my @rejected;
 
   for my $request (@requests) {
-    if (!_send_in_background()) {
-      $request->on_response->(_response($self->_http->post(
-        $request->url => $request->headers,
-        $request->body
-      )));
-      next;
-    }
-
-    # In an event loop (e.g. Mojolicious), don't make the request wait
     if ($Pending >= _MAX_PENDING) {
       push @rejected, $request;
       next;
     }
 
-    $Pending++;
     my $generation = $Generation;
-    $self->_http->post(
-      $request->url => $request->headers,
-      $request->body,
-      sub ($ua, $tx) {
+    $Pending++;
+    my $posted = eval {
+      $self->_http->post(
+        $request->url => $request->headers,
+        $request->body,
+        sub ($ua, $tx) {
 
-        # A request of the parent process, forgotten by _detect_fork
-        _detect_fork();
-        return unless $generation == $Generation;
+          # A request of the parent process, forgotten by _detect_fork
+          _detect_fork();
+          return unless $generation == $Generation;
 
-        $Pending--;
-        $request->on_response->(_response($tx));
-      }
-    );
+          $Pending--;
+          $request->on_response->(_response($tx));
+        }
+      );
+      1;
+    };
+    next if $posted;
+
+    my $error = $@;
+    $Pending--;
+    die $error;
   }
 
   return @rejected;
@@ -113,8 +163,9 @@ sub _response ($tx) {
 
 sub flush ($package, $timeout = undef) {
   _detect_fork();
-  $timeout //= _DEFAULT_TIMEOUT;
+  return 1 if $Pending == 0;
 
+  $timeout //= _DEFAULT_TIMEOUT;
   my $deadline = Time::HiRes::time + $timeout;
   while ($Pending > 0 && !Mojo::IOLoop->is_running) {
     my $remaining = $deadline - Time::HiRes::time;
@@ -134,3 +185,19 @@ sub flush ($package, $timeout = undef) {
 END { __PACKAGE__->flush }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::Sender::Mojo - Internal: posts envelopes in the background of Mojo::IOLoop
+
+=head1 DESCRIPTION
+
+Internal sender of L<Sentry::Transport::Http>. Inside a running
+L<Mojo::IOLoop> of an application that loaded Mojolicious, envelopes are
+posted with L<Mojo::UserAgent> without waiting for the response, at most
+30 at a time. If the API it relies on is missing or fails, it warns once
+and the blocking sender sends everything.
+
+=cut

@@ -5,7 +5,7 @@ use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
 use HTTP::Status qw(:constants);
-use Mock::Mojo::UserAgent;
+use Mock::Sentry::Sender;
 use Mojo::JSON qw(false);
 use Mojo::Util 'dumper';
 use Mojolicious::Plugin::SentrySDK;
@@ -190,14 +190,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $http;
 
   before each => sub {
-    $http = Mock::Mojo::UserAgent->new;
+    $http = Mock::Sentry::Sender->new;
 
     $t = Test::Mojo->new('MyApp');
 
     $t->app->hook(
       before_server_start => sub {
         my $client = Sentry::SDK->get_client;
-        $client->transport->sender->_http($http);
+        $client->transport->sender($http)->loop_sender($http);
       }
     );
   };
