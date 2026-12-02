@@ -15,6 +15,14 @@ use Sentry::Tracing::Transaction;
 use Test::Exception;
 use Test::Spec;
 
+sub scope_state ($scope) {
+  return {
+    map { ($_ => scalar $scope->$_) }
+      qw(breadcrumbs contexts error_event_processors event_processors extra
+      fingerprint level span tags transaction_name user)
+  };
+}
+
 describe 'Sentry::Hub::Scope' => sub {
   my $scope;
   my $span;
@@ -106,6 +114,35 @@ describe 'Sentry::Hub::Scope' => sub {
     };
   };
 
+  describe 'clone()' => sub {
+    it 'copies all fields and shares the span' => sub {
+      $scope->set_user({ id => 1 });
+      $scope->set_tag(foo => 'bar');
+      $scope->add_breadcrumb({ message => 'crumb' });
+
+      my $clone = $scope->clone;
+
+      is_deeply [scope_state($clone), $clone->span == $scope->span],
+        [scope_state($scope), 1];
+    };
+
+    it 'does not write through to the original' => sub {
+      my $clone = $scope->clone;
+      $clone->set_tag(foo => 'bar');
+      $clone->set_extra(foo => 'bar');
+      $clone->set_context(foo => {});
+      $clone->add_breadcrumb({ message => 'crumb' });
+      $clone->add_event_processor(sub { });
+
+      is_deeply [
+        $scope->tags,     $scope->extra,
+        $scope->contexts, $scope->breadcrumbs,
+        $scope->event_processors
+        ],
+        [{}, {}, {}, [], []];
+    };
+  };
+
   describe 'set_extras' => sub {
     it 'merges the given extras' => sub {
       $scope->set_extra(existing => 1);
@@ -164,8 +201,8 @@ describe 'Sentry::Hub::Scope' => sub {
       my $before = $scope->clone;
       $scope->update({ unknown => 1, tags => { foo => 'bar' } });
 
-      is_deeply [$scope->tags, { %$scope, tags => {} }],
-        [{ foo => 'bar' }, { %$before, tags => {} }];
+      is_deeply [$scope->tags, { scope_state($scope)->%*, tags => {} }],
+        [{ foo => 'bar' }, { scope_state($before)->%*, tags => {} }];
     };
   };
 

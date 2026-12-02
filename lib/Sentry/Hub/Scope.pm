@@ -1,7 +1,6 @@
 package Sentry::Hub::Scope;
 use Mojo::Base -base, -signatures;
 
-use Clone qw();
 use Mojo::Util 'dumper';
 use Sentry::Logger 'logger';
 use Sentry::Severity;
@@ -163,8 +162,23 @@ sub apply_to_event ($self, $event, $hint = undef) {
   return $event;
 }
 
+# Copies the containers, not their content. A deep copy would also copy the
+# span and, through its hub, the client, transport and user agent, on every
+# push_scope.
 sub clone ($self) {
-  Clone::clone($self);
+  return Sentry::Hub::Scope->new(
+    breadcrumbs            => [$self->breadcrumbs->@*],
+    contexts               => { $self->contexts->%* },
+    error_event_processors => [$self->error_event_processors->@*],
+    event_processors       => [$self->event_processors->@*],
+    extra                  => { $self->extra->%* },
+    fingerprint            => [$self->fingerprint->@*],
+    level                  => $self->level,
+    span                   => $self->span,
+    tags                   => { $self->tags->%* },
+    transaction_name       => $self->transaction_name,
+    user                   => $self->user && { $self->user->%* },
+  );
 }
 
 my %CAPTURE_CONTEXT_SETTERS = (
