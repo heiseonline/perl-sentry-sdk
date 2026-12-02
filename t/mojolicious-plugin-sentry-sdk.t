@@ -390,6 +390,37 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ['in callback', 'callback', 'GET'];
   };
 
+  it 'collects the request data once per request' => sub {
+    my $collected = 0;
+    my $original  = \&Mojolicious::Plugin::SentrySDK::_request_data;
+    no warnings 'redefine';
+    local *Mojolicious::Plugin::SentrySDK::_request_data
+      = sub { $collected++; $original->(@_) };
+
+    $t->get_ok('/')->status_is(HTTP_OK);
+    Mojo::IOLoop->one_tick while $http->requests->@* < 2;
+
+    my ($transaction) = grep { !ref $_->{body} } $http->requests->@*;
+    is_deeply [$collected, decode_envelope($transaction->{body})->{request}{method}],
+      [1, 'GET'];
+  };
+
+  it 'does not carry a span of the root scope into requests' => sub {
+    # After init, which starts with a fresh hub
+    $t->app->hook(
+      before_server_start => sub {
+        Sentry::Hub->get_current_hub->get_current_scope->set_span(
+          Sentry::Tracing::Span->new(trace_id => 'stale'));
+      }
+    );
+
+    $t->get_ok('/hook-dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+    Sentry::Hub->get_current_hub->get_current_scope->set_span(undef);
+
+    my $event = $http->requests->[0]{body};
+    isnt +($event->{contexts}{trace} // {})->{trace_id}, 'stale';
+  };
+
   it 'works without a DSN' => sub {
     local $ENV{SENTRY_DSN};
     my @warnings;

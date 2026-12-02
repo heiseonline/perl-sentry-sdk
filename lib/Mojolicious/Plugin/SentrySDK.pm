@@ -25,13 +25,14 @@ sub register ($self, $app, $conf) {
   $app->hook(
     around_dispatch => sub ($next, $c) {
       my $hub = Sentry::Hub->get_current_hub;
-      $base_scope //= $hub->get_current_scope->clone->clear_breadcrumbs;
+      $base_scope //= _snapshot($hub->get_current_scope);
 
       my $scope = $base_scope->clone;
       $c->stash->{'sentry.scope'} = $scope;
       _guarded(sub {
-        $scope->add_event_processor(_request_processor(
-          _request_data($c->req)));
+        my $request_data = _lazy_request_data($c->req);
+        $c->stash->{'sentry.request_data'} = $request_data;
+        $scope->add_event_processor(_request_processor($request_data));
       });
 
       $hub->run_in_scope($scope, sub ($scope) { $next->() });
@@ -51,7 +52,8 @@ sub register ($self, $app, $conf) {
     after_dispatch => sub ($c) {
       my $transaction = $c->stash->{'sentry.transaction'} or return;
       _guarded(sub {
-        _finish_transaction($transaction, $c->stash->{'sentry.scope'},
+        _finish_transaction($transaction,
+          $c->stash->@{qw(sentry.scope sentry.request_data)},
           $c->res->code);
       });
     }
@@ -84,9 +86,8 @@ sub register ($self, $app, $conf) {
 sub _start_transaction ($c) {
   my $transaction_name = $c->match->endpoint->to_string || '/';
   my $transaction      = Sentry::SDK->start_transaction({
-    name    => $transaction_name,
-    op      => 'http.server',
-    request => _request_data($c->req),
+    name => $transaction_name,
+    op   => 'http.server',
   });
   $c->stash->{'sentry.transaction'} = $transaction;
 
@@ -97,28 +98,41 @@ sub _start_transaction ($c) {
 
   # Requests that are never rendered (client went away, missing render after
   # render_later) don't reach after_dispatch. The closure must not hold the
-  # controller: the controller holds the transaction, which holds the
-  # closure, and the cycle would leak every request.
-  my $scope = $c->stash->{'sentry.scope'};
+  # controller: the controller holds the transaction via its stash and the
+  # closure via its tx, so every request would leak.
+  my ($scope, $request_data) = $c->stash->@{qw(sentry.scope sentry.request_data)};
   $c->tx->on(
     finish => sub ($tx) {
       _guarded(sub {
-        _finish_transaction($transaction, $scope, $tx->res->code);
+        _finish_transaction($transaction, $scope, $request_data,
+          $tx->res->code);
       });
     }
   );
 }
 
-sub _finish_transaction ($transaction, $scope, $status) {
+sub _finish_transaction ($transaction, $scope, $request_data, $status) {
   return if defined $transaction->timestamp;
 
   Sentry::Hub->get_current_hub->run_in_scope(
     $scope,
     sub ($scope) {
+      # Only sampled transactions are sent, only they need the request data
+      $transaction->request($request_data->())
+        if $transaction->sampled && $request_data;
       $transaction->set_http_status($status) if $status;
       $transaction->finish();
     }
   );
+}
+
+# The root scope as it is at the first request, without what belongs to
+# whatever ran outside of requests until then
+sub _snapshot ($root_scope) {
+  my $snapshot = $root_scope->clone->clear_breadcrumbs;
+  $snapshot->set_span(undef);
+  $snapshot->set_transaction_name(undef);
+  return $snapshot;
 }
 
 sub _in_request_scope ($c, $cb) {
@@ -139,12 +153,21 @@ sub _guarded ($cb) {
 # A named factory on purpose: an anonymous sub created inside the dispatch
 # hook would keep the hook's lexicals, including the controller, alive via
 # the scope in the stash
-sub _request_processor ($request) {
+sub _request_processor ($request_data) {
   return sub ($event, $hint) {
-    $event->{request} //= $request;
+    $event->{request} //= { $request_data->()->%* };
     $event->{modules}{Mojolicious} = $Mojolicious::VERSION;
     return $event;
   };
+}
+
+# Collecting the request data parses and scrubs the body. Most requests send
+# neither an error nor a sampled transaction, so do it on demand, once.
+# Holding the request is fine: unlike the controller, it holds nothing that
+# holds the scope.
+sub _lazy_request_data ($req) {
+  my $data;
+  return sub { $data //= _request_data($req) };
 }
 
 sub _request_data ($req) {
@@ -188,15 +211,37 @@ requests, promises) run after the request scope has been left, in the
 process-wide root scope. Anything they set via
 L<Sentry::SDK/"configure_scope"> stays there and applies to everything
 captured later by this process. To work on the request scope in such a
-callback, make it current explicitly:
+callback, make it current again:
 
-  my $scope = $c->stash('sentry.scope');
   Mojo::IOLoop->timer(1 => sub {
-    Sentry::Hub->get_current_hub->run_in_scope($scope, sub ($scope) {
+    $c->sentry->run_in_scope(sub ($scope) {
       $scope->set_user({ id => $user_id });
       Sentry::SDK->capture_message('done');
     });
   });
+
+The request data (URL, headers, form parameters) is collected and scrubbed
+only when an event or a sampled transaction needs it.
+
+=head2 Plugin order
+
+Load this plugin before other plugins: hooks registered earlier run outside
+of the request scope, and a C<reply.exception> helper defined later replaces
+the one this plugin uses to capture exceptions.
+
+=head2 Tests
+
+The SDK is initialized in L<Mojolicious/"before_server_start">, which
+L<Test::Mojo> triggers as well. Pass no C<dsn> in the test configuration, or
+your tests send events and transactions to Sentry.
+
+=head1 HELPERS
+
+=head2 sentry->run_in_scope
+
+  $c->sentry->run_in_scope(sub ($scope) { ... });
+
+Runs the callback with the scope of the request as current scope.
 
 =head1 OPTIONS
 
