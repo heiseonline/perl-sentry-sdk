@@ -403,9 +403,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $t->get_ok('/')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 2;
 
-    my ($transaction) = grep { !ref $_->{body} } $http->requests->@*;
-    is_deeply [$collected, decode_envelope($transaction->{body})->{request}{method}],
-      [1, 'GET'];
+    my ($transaction)
+      = grep { $_->{envelope}{items}[0]{header}{type} eq 'transaction' }
+      $http->requests->@*;
+    is_deeply [$collected, $transaction->{body}{request}{method}], [1, 'GET'];
   };
 
   it 'does not carry a span of the root scope into requests' => sub {

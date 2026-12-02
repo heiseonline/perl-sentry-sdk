@@ -139,20 +139,27 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'suspends sending after a failure' => sub {
       $http->next_response(response(code => 503));
-      $transport->send({});
-      $transport->send({});
+      my $stderr = capture_stderr {
+        $transport->send({});
+        $transport->send({});
+      };
 
-      is scalar $http->requests->@*, 1;
+      is_deeply [scalar $http->requests->@*,
+        $stderr =~ /503, suspending/ ? 1 : 0],
+        [1, 1];
     };
 
     it 'suspends sending as long as the rate limit says' => sub {
       $http->next_response(
         response(code => 429, headers => { 'Retry-After' => 3600 }));
 
-      $transport->send({});
-      $transport->send(transaction());
+      my $stderr = capture_stderr {
+        $transport->send({});
+        $transport->send(transaction());
+      };
 
-      is_deeply sent_types($http), ['event'];
+      is_deeply [sent_types($http), $stderr =~ /Rate limited/ ? 1 : 0],
+        [['event'], 1];
     };
 
     it 'reads Retry-After as HTTP-date' => sub {
@@ -193,7 +200,8 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'shares the suspension between transports' => sub {
       $http->next_response(response(code => undef));
-      $transport->send({});
+      my $stderr = capture_stderr { $transport->send({}) };
+      like $stderr, qr/no response, suspending/;
 
       my $other_http = Mock::Mojo::UserAgent->new;
       transport_with($other_http)->send({});
@@ -225,17 +233,24 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'counts parallel failures once' => sub {
       $http->next_response(response(code => 503));
-      in_loop(sub { $transport->send({}) for 1 .. 10 });
-      $http->respond;
+      my $stderr = capture_stderr {
+        in_loop(sub { $transport->send({}) for 1 .. 10 });
+        $http->respond;
+      };
+      like $stderr, qr/Error: 503/;
 
       # A second failure doubles the delay of the first
       is $transport->_backoff->failure(Time::HiRes::time + 2), 4;
     };
 
     it 'drops events beyond 30 pending requests' => sub {
-      in_loop(sub { $transport->send({}) for 1 .. 31 });
+      my $stderr = capture_stderr {
+        in_loop(sub { $transport->send({}) for 1 .. 31 });
+      };
 
-      is scalar $http->requests->@*, 30;
+      is_deeply [scalar $http->requests->@*,
+        $stderr =~ /30 requests pending/ ? 1 : 0],
+        [30, 1];
     };
 
     describe 'after a fork' => sub {
