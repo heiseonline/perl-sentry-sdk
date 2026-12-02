@@ -68,7 +68,10 @@ sub register ($self, $app, $conf) {
       _in_request_scope(
         $c,
         sub {
-          _guarded(sub { Sentry::SDK->capture_exception($exception) })
+          _guarded(sub {
+            Sentry::Hub->get_current_hub->capture_exception($exception,
+              { mechanism => { type => 'mojolicious', handled => 0 } });
+          })
             if defined $exception;
           $reply_exception->($c, $exception, @args);
         }

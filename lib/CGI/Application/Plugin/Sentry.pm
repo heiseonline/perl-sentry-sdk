@@ -9,7 +9,6 @@ use Sentry::DataScrubber;
 use Sentry::Hub;
 use Sentry::Logger 'logger';
 use Sentry::SDK;
-use Sys::Hostname 'hostname';
 use Try::Tiny;
 
 Readonly my $FORM_CONTENT_TYPE =>
@@ -71,9 +70,7 @@ sub _teardown ($c) {
     return if defined $initialized_with && $dump eq $initialized_with;
 
     # SDK->init changes the hash it gets
-    my %options = $options->%*;
-    $options{server_name} //= hostname;
-    Sentry::SDK->init(\%options);
+    Sentry::SDK->init({ $options->%* });
 
     $initialized_with = $dump;
   }
@@ -183,7 +180,8 @@ sub start ($class, %args) {
   my $hub  = Sentry::Hub->get_current_hub;
   my $self = $class->new(depth => scalar $hub->scopes->@*);
 
-  $hub->push_scope;
+  # Persistent processes serve many requests, each is a trace of its own
+  $hub->push_scope->set_new_propagation_context;
   my $transaction = Sentry::SDK->start_transaction({
     name => $args{name}, op => 'http.server', request => $args{request}, });
   $self->transaction($transaction);
@@ -265,7 +263,7 @@ L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
 mod_perl) initialize it again only when the options change. Options are
 compared by value; code references (e.g. C<before_send>) are considered
 equal, so recreating closures per request does no harm, but a changed
-callback alone is not picked up. C<server_name> defaults to the host name.
+callback alone is not picked up.
 
 =head2 Requests
 
