@@ -23,6 +23,7 @@ has sample_rate     => undef;
 has sampling_method => undef;
 
 sub finish ($self) {
+  return if defined $self->timestamp;
   $self->SUPER::finish();
 
   return unless $self->sampled;

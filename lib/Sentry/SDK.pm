@@ -32,7 +32,11 @@ sub init ($package, $given_options = {}) {
   $options{default_integrations} //= 1;
   $options{_metadata} = {
     ($options{_metadata} // {})->%*,
-    sdk => { name => 'sentry.perl', packages => [], version => $VERSION },
+    sdk => {
+      name     => 'sentry.perl',
+      packages => [{ name => 'cpan:Sentry-SDK', version => "$VERSION" }],
+      version  => $VERSION,
+    },
   };
 
   logger->enable if $options{debug};
@@ -168,9 +172,9 @@ Sets the release. Defaults to the C<SENTRY_RELEASE> environment variable.
 
 =head3 environment
 
-Sets the environment. This string is freeform and not set by default. A release can be associated with more than one environment to separate them in the UI (think staging vs prod or similar).
+Sets the environment, a freeform string. A release can be associated with more than one environment to separate them in the UI (think staging vs prod or similar).
 
-By default the SDK will try to read this value from the C<SENTRY_ENVIRONMENT> environment variable.
+Defaults to the C<SENTRY_ENVIRONMENT> environment variable, or C<production> if it is not set.
 
 =head3 traces_sample_rate
 
@@ -275,6 +279,10 @@ Called for error and message events immediately before they are sent, so
 it's the final place where you can edit their data. Return the (modified)
 event, or C<undef> to drop it. For exceptions,
 C<< $hint->{original_exception} >> holds the captured exception.
+
+C<< $event->{contexts}{trace}{dynamic_sampling_context} >> is internal: the
+SDK moves it into the envelope header after the callback. A callback that
+replaces C<< $event->{contexts}{trace} >> should keep it.
 
 =head3 before_send_transaction
 

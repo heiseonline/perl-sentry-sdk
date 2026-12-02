@@ -142,6 +142,30 @@ describe 'Sentry::Hub' => sub {
       is $hub->start_transaction({})->max_spans, 5;
     };
 
+    it 'sends the sample rate of the trace with its events' => sub {
+      my $transport = Mock::Sentry::Transport::HTTP->new;
+      $hub->client(Sentry::Client->new(
+        _options   => { traces_sample_rate => 0.75 },
+        _transport => $transport,
+      ));
+      my $transaction = $hub->start_transaction({});
+      $transaction->sampled(1)->sample_rate(0.75);
+      $hub->get_current_scope->set_span($transaction);
+
+      $hub->capture_message('in the transaction');
+      $transaction->finish;
+
+      my $sampling = { sample_rate => '0.75', sampled => 'true' };
+      is_deeply [
+        $transport->sampling_contexts,
+        [
+          map { exists $_->{contexts}{trace}{dynamic_sampling_context} }
+            $transport->events_sent->@*
+        ]
+        ],
+        [[$sampling, $sampling], ['', '']];
+    };
+
     it 'returns an unsampled transaction without a client' => sub {
       $hub->client(undef);
 

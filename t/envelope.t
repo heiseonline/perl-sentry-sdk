@@ -48,9 +48,9 @@ describe 'Sentry::Envelope' => sub {
           release     => '1.0',
           environment => 'staging',
           contexts    => { trace => { trace_id => 'trace', span_id => 's' } },
-          tags        => { __sentry_sampleRate => 0.5 },
         },
-        $dsn
+        $dsn,
+        { sample_rate => '0.5', sampled => 'true' }
       );
 
       is_deeply [$envelope->headers, $envelope->items->[0]->type],

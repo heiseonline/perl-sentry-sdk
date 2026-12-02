@@ -27,8 +27,9 @@ sub default_options () {
     _metadata => {
       sdk => {
         name     => 'sentry.perl',
-        packages => [],
-        version  => $Sentry::SDK::VERSION
+        packages =>
+          [{ name => 'cpan:Sentry-SDK', version => "$Sentry::SDK::VERSION" }],
+        version => $Sentry::SDK::VERSION
       }
     },
     default_integrations   => 1,
@@ -64,7 +65,7 @@ describe 'Sentry::SDK' => sub {
 
       Sentry::SDK->init({
         release            => 'my release',
-        dsn                => 'abc',
+        dsn                => 'https://key@example.com/1',
         traces_sample_rate => 0.5,
         environment        => 'my env',
         debug              => 1,
@@ -80,7 +81,7 @@ describe 'Sentry::SDK' => sub {
         {
           default_options(),
           debug              => 1,
-          dsn                => 'abc',
+          dsn                => 'https://key@example.com/1',
           environment        => 'my env',
           release            => 'my release',
           traces_sample_rate => 0.5,
@@ -89,7 +90,7 @@ describe 'Sentry::SDK' => sub {
 
     it 'does not modify the given options' => sub {
       my %options = (
-        dsn                       => 'abc',
+        dsn                       => 'https://key@example.com/1',
         trace_propagation_targets => 'example',
         _metadata                 => { custom => 1 },
       );
@@ -101,7 +102,7 @@ describe 'Sentry::SDK' => sub {
         ],
         [
           {
-            dsn                       => 'abc',
+            dsn                       => 'https://key@example.com/1',
             trace_propagation_targets => 'example',
             _metadata                 => { custom => 1 }
           },
@@ -115,7 +116,7 @@ describe 'Sentry::SDK' => sub {
     };
 
     it 'reads options from ENV' => sub {
-      local $ENV{SENTRY_DSN}                = 'DSN from env';
+      local $ENV{SENTRY_DSN}                = 'https://env@example.com/1';
       local $ENV{SENTRY_RELEASE}            = 'release from env';
       local $ENV{SENTRY_TRACES_SAMPLE_RATE} = '0.123';
       local $ENV{SENTRY_ENVIRONMENT}        = 'environment from env';
@@ -126,7 +127,7 @@ describe 'Sentry::SDK' => sub {
       is_deeply $hub->client->get_options,
         {
           default_options(),
-          dsn                => 'DSN from env',
+          dsn                => 'https://env@example.com/1',
           environment        => 'environment from env',
           max_breadcrumbs    => 5,
           release            => 'release from env',
@@ -138,18 +139,12 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_TRACES_SAMPLE_RATE} = '';
       local $ENV{SENTRY_MAX_BREADCRUMBS}    = '';
 
-      my $stderr = capture_stderr { Sentry::SDK->init({ dsn => 'abc' }) };
+      my $stderr = capture_stderr {
+        Sentry::SDK->init({ dsn => 'https://key@example.com/1' })
+      };
 
       is_deeply [$stderr, $hub->client->get_options],
-        [
-          '',
-          {
-            default_options(),
-            dsn         => 'abc',
-            environment => undef,
-            release     => undef
-          }
-        ];
+        ['', { default_options(), dsn => 'https://key@example.com/1' }];
     };
 
     it 'disables SDK if DSN is empty' => sub {
@@ -301,7 +296,8 @@ describe 'Sentry::SDK' => sub {
   };
 
   it 'start_transaction()' => sub {
-    Sentry::SDK->init({ dsn => 'abc', traces_sample_rate => 1, });
+    Sentry::SDK->init({
+      dsn => 'https://key@example.com/1', traces_sample_rate => 1, });
 
     my $tx
       = Sentry::SDK->start_transaction(

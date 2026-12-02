@@ -28,8 +28,9 @@ my %DEFAULTS = (
 
 describe 'Sentry::Options' => sub {
   it 'fills in defaults and keeps unknown options' => sub {
-    is_deeply normalized_with_warnings({ dsn => 'abc', custom => [1] }),
-      [{ %DEFAULTS, dsn => 'abc', custom => [1] }, []];
+    is_deeply normalized_with_warnings({
+      dsn => 'https://key@example.com/1', custom => [1] }),
+      [{ %DEFAULTS, dsn => 'https://key@example.com/1', custom => [1] }, []];
   };
 
   it 'leaves server_name empty if the host name is unknown' => sub {
@@ -124,6 +125,36 @@ describe 'Sentry::Options' => sub {
           . 'trace_propagation_targets: not a string or regex',
           '[Sentry] WARNING: Ignoring invalid option traces_sample_rate: '
           . 'not a number between 0 and 1',
+        ]
+      ];
+  };
+
+  it 'validates every documented option' => sub {
+    my $result = normalized_with_warnings({
+      debug                 => {},
+      dsn                   => 'sentry.example.com',
+      environment           => [],
+      in_app_include        => [undef],
+      integrations          => ['My::Integration'],
+      max_request_body_size => 'huge',
+      send_default_pii      => 'yes',
+    });
+
+    is_deeply $result,
+      [
+        { %DEFAULTS, send_default_pii => 1 },
+        [
+          '[Sentry] WARNING: Ignoring invalid option debug: not a boolean',
+          '[Sentry] WARNING: Ignoring invalid option dsn: '
+          . 'not a DSN (https://<key>@<host>/<project id>)',
+          '[Sentry] WARNING: Ignoring invalid option environment: '
+          . 'not a string',
+          '[Sentry] WARNING: Ignoring invalid option in_app_include: '
+          . 'not a string or a list of strings',
+          '[Sentry] WARNING: Ignoring invalid option integrations: '
+          . 'not a list of integration objects',
+          '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
+          . 'not one of never, small, medium, always',
         ]
       ];
   };

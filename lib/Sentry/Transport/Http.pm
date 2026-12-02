@@ -104,7 +104,8 @@ sub _send_in_background () {
   return 0;
 }
 
-sub send ($self, $event) {
+# $sampling_context: the dynamic sampling context known of the event's trace
+sub send ($self, $event, $sampling_context = undef) {
   return unless $self->dsn;
 
   my $event_id = $event->{event_id} // '';
@@ -116,7 +117,8 @@ sub send ($self, $event) {
     return;
   }
 
-  my $envelope    = Sentry::Envelope->for_event($event, $self->dsn);
+  my $envelope
+    = Sentry::Envelope->for_event($event, $self->dsn, $sampling_context);
   my $rate_limits = $self->_rate_limits;
   for my $item ($envelope->remove_items(sub ($item) {
     $rate_limits->is_limited($item->category);

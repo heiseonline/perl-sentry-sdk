@@ -3,11 +3,13 @@ use Mojo::Base -base, -signatures;
 
 use Test::More;
 
-has events_sent => sub { [] };
-has flushes     => sub { [] };    # timeouts
+has events_sent       => sub { [] };
+has sampling_contexts => sub { [] };    # of each event
+has flushes           => sub { [] };    # timeouts
 
-sub send ($self, $event) {
-  push $self->events_sent->@*, $event;
+sub send ($self, $event, $sampling_context = undef) {
+  push $self->events_sent->@*,       $event;
+  push $self->sampling_contexts->@*, $sampling_context;
 }
 
 sub flush ($self, $timeout = undef) {

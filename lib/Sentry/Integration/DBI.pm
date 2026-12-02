@@ -69,10 +69,9 @@ sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
     && $bind->@* ? ('db.params' => [$bind->@*]) : ();
 
   my $driver = _attribute($dbh, 'Driver', 'Name') // '';
-  my $name   = _attribute($dbh, 'Name');
   my %data   = (
     'db.system' => $DB_SYSTEM{$driver} // lc $driver,
-    ($name ? ('db.name' => $name) : ()), @params,
+    _connection_data(_attribute($dbh, 'Name')), @params,
   );
 
   return $self->in_span(
@@ -89,6 +88,38 @@ sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
       });
     }
   );
+}
+
+# The data source after "dbi:<driver>:" is either just the database (a file
+# for SQLite) or key=value pairs, separated by ";" or (DBD::Pg) by whitespace before a key,
+# which may include a password. A value that looks like a URL or another
+# pair may carry credentials as well and is left out.
+sub _connection_data ($source) {
+  return ()                           if !defined $source;
+  return _plain('db.name' => $source) if $source !~ /=/;
+
+  my %pairs = map { /\A\s*([^=]+?)\s*=\s*(.*?)\s*\z/ ? (lc $1 => $2) : () }
+    split /;|\s+(?=\w+\s*=)/, $source;
+  return (
+    _plain('db.name'        => _first(\%pairs, qw(dbname database db))),
+    _plain('server.address' => _first(\%pairs, qw(host hostname server))),
+    _port(_first(\%pairs, qw(port))),
+  );
+}
+
+sub _port ($port) {
+  return () if !defined $port || $port !~ /\A[0-9]+\z/;
+  return ('server.port' => 0+ $port);
+}
+
+sub _plain ($key, $value) {
+  return () if !defined $value || $value eq '' || $value =~ m{=|@|://};
+  return ($key => $value);
+}
+
+sub _first ($pairs, @keys) {
+  my ($key) = grep { defined $pairs->{$_} && length $pairs->{$_} } @keys;
+  return defined $key ? $pairs->{$key} : undef;
 }
 
 # Handles of foreign drivers may die on attribute access. The application
@@ -113,8 +144,10 @@ Sentry::Integration::DBI - Spans and breadcrumbs for DBI statements
 =head1 DESCRIPTION
 
 Enabled by default. Records statements run via C<do>, the C<select*>
-methods and C<execute> as spans (op C<db>, with C<db.system> and C<db.name>)
-and breadcrumbs (category C<query>). Bind values are only recorded with
+methods and C<execute> as spans (op C<db>) and breadcrumbs (category
+C<query>). Spans carry C<db.system> and, as far as the data source names
+them, C<db.name>, C<server.address> and C<server.port>; never its
+credentials. Bind values are only recorded with
 L<Sentry::SDK/"record_sql_params">.
 
   Sentry::SDK->init({

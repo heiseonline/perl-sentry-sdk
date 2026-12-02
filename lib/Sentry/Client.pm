@@ -4,7 +4,7 @@ use Mojo::Base -base, -signatures;
 use Mojo::JSON   qw(false true);
 use List::Util   qw(any);
 use POSIX        ();
-use Scalar::Util qw(blessed);
+use Scalar::Util qw(blessed reftype);
 use Sentry::DSN;
 use Sentry::Exception;
 use Sentry::Hub::Scope;
@@ -367,7 +367,7 @@ sub _process_event ($self, $event, $hint, $scope) {
   my $callback_name
     = $is_transaction ? 'before_send_transaction' : 'before_send';
   if (my $callback = $options->{$callback_name}) {
-    $prepared = $callback->($prepared, $hint)
+    $prepared = _call_hook($callback_name, $callback, $prepared, $hint)
       // return _discard($callback_name);
   }
 
@@ -375,9 +375,19 @@ sub _process_event ($self, $event, $hint, $scope) {
   $prepared->{tags} = _normalize_tags($prepared->{tags})
     if ref $prepared->{tags} eq 'HASH';
 
-  $self->_send_event($prepared);
+  $self->_send_event(_extract_sampling_context($prepared));
 
   return $prepared->{event_id};
+}
+
+# Errors of the application's code must name it, or they look like SDK bugs
+sub _call_hook ($name, $hook, $event, $hint) {
+  return try {
+    $hook->($event, $hint);
+  } catch {
+    logger->error("$name failed, dropping the event: $_");
+    undef;
+  };
 }
 
 # Dropping events on purpose is no error
@@ -386,14 +396,19 @@ sub _discard ($reason) {
   return undef;
 }
 
+# The captured exception is the last value; those before it are its causes
 sub _is_ignored_error ($self, $event, $hint) {
-  my $exception = _first_exception($event) or return 0;
+  _first_exception($event) or return 0;
+  my $exception = $event->{exception}{values}[-1];
   my $original  = $hint->{original_exception};
 
+  # isa() is also true for the reference type: "HASH" is meant for die {...}
   return any {
-        ref $_ eq 'Regexp' ? ($exception->{value} // '') =~ $_
-      : blessed $original  ? $original->isa($_)
-      :                      ($exception->{type} // '') eq $_;
+    ref $_ eq 'Regexp'
+      ? ($exception->{value} // '') =~ $_
+      : blessed $original ? $original->isa($_)
+      && $_ ne reftype $original
+      : ($exception->{type} // '') eq $_;
   } $self->_options->{ignore_errors}->@*;
 }
 
@@ -407,9 +422,24 @@ sub _is_ignored_transaction ($self, $event) {
   return any { $name =~ $_ } $self->_options->{ignore_transactions}->@*;
 }
 
-sub _send_event ($self, $event) {
-  $self->_transport->send($event);
+sub _send_event ($self, $event, $sampling_context) {
+  $self->_transport->send($event, $sampling_context);
   return;
+}
+
+# Returns the event without the dynamic sampling context of its trace
+# context (see Sentry::Tracing::Span), and that context
+sub _extract_sampling_context ($event) {
+  my $trace = ($event->{contexts} // {})->{trace};
+  return ($event, undef)
+    if ref $trace ne 'HASH' || !exists $trace->{dynamic_sampling_context};
+
+  my %trace   = $trace->%*;
+  my $context = delete $trace{dynamic_sampling_context};
+  return (
+    { $event->%*, contexts => { $event->{contexts}->%*, trace => \%trace } },
+    $context
+  );
 }
 
 1;

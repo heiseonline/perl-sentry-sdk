@@ -388,7 +388,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   };
 
   describe 'exceptions' => sub {
-    my $mechanism = { type => 'cgi_application', handled => 0 };
+    my $mechanism = { type => 'auto.http.cgi_application', handled => 0 };
 
     it 'are captured as unhandled with error_mode' => sub {
       my $out

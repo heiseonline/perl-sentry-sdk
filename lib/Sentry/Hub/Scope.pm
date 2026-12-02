@@ -227,9 +227,15 @@ sub apply_to_event ($self, $event, $hint = undef) {
     $self->event_processors->@*,
   );
 
-  # A processor returning undef drops the event
+  # A processor returning undef drops the event, so does a failing one
   foreach my $processor (@event_processors) {
-    $event = $processor->($event, $hint) // return undef;
+    $event = try {
+      $processor->($event, $hint);
+    } catch {
+      logger->error("An event processor failed, dropping the event: $_");
+      undef;
+    };
+    return undef if !defined $event;
   }
 
   return $event;

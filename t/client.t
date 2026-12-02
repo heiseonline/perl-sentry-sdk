@@ -420,6 +420,27 @@ describe 'Sentry::Client' => sub {
 
       is scalar $transport->events_sent->@*, 2;
     };
+
+    it 'tests the captured exception, not its cause' => sub {
+      $client->capture_exception(
+        My::Chained->new(message => 'keep me', cause => "ignore me\n"));
+      $client->capture_event({
+        exception => {
+          values => [
+            { type => 'My::Error', value => 'cause' },
+            { type => 'Other',     value => 'keep me' }
+          ]
+        }
+      });
+
+      is scalar $transport->events_sent->@*, 2;
+    };
+
+    it 'does not take objects for their reference type' => sub {
+      $client->capture_exception(My::Chained->new(message => 'hash based'));
+
+      is scalar $transport->events_sent->@*, 1;
+    };
   };
 
   describe 'ignore_transactions' => sub {
@@ -464,15 +485,37 @@ describe 'Sentry::Client' => sub {
   };
 
   describe 'failures' => sub {
-    it 'are logged and return undef' => sub {
+    it 'of callbacks are logged with their name and drop the event' => sub {
       $client->_options->{before_send} = sub { die "broken\n" };
+      my $scope = Sentry::Hub::Scope->new;
+      $scope->add_event_processor(sub { die "processor broken\n" });
+
+      my @event_ids;
+      my $stderr = capture_stderr {
+        push @event_ids, $client->capture_message('x');
+        push @event_ids, $client->capture_message('y', undef, undef, $scope);
+      };
+
+      is_deeply [\@event_ids, $stderr, $transport->events_sent],
+        [
+          [undef, undef],
+          "[Sentry] ERROR: before_send failed, dropping the event: broken\n"
+          . '[Sentry] ERROR: An event processor failed, dropping the event: '
+          . "processor broken\n",
+          []
+        ];
+    };
+
+    it 'of the SDK are logged and return undef' => sub {
+      no warnings 'redefine';
+      local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
 
       my $event_id;
       my $stderr
         = capture_stderr { $event_id = $client->capture_message('x') };
 
       is_deeply [$event_id, $stderr],
-        [undef, "[Sentry] ERROR: Capturing the event failed: broken\n"];
+        [undef, "[Sentry] ERROR: Capturing the event failed: sdk broken\n"];
     };
   };
 

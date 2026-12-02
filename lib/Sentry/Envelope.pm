@@ -13,14 +13,14 @@ use constant MILLISECONDS_PER_SECOND => 1000;
 has headers => sub { {} };
 has items   => sub { [] };
 
-sub for_event ($package, $event, $dsn) {
+sub for_event ($package, $event, $dsn, $sampling_context = undef) {
   my $type = ($event->{type} // '') eq 'transaction' ? 'transaction' : 'event';
   my $sdk  = $event->{sdk} // {};
 
   my %headers = (event_id => $event->{event_id}, dsn => $dsn->to_public_string);
   $headers{sdk} = { name => $sdk->{name}, version => "$sdk->{version}" }
     if $sdk->{name} && defined $sdk->{version};
-  if (my $trace = _dynamic_sampling_context($event, $dsn)) {
+  if (my $trace = _dynamic_sampling_context($event, $dsn, $sampling_context)) {
     $headers{trace} = $trace;
   }
 
@@ -29,11 +29,10 @@ sub for_event ($package, $event, $dsn) {
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
-sub _dynamic_sampling_context ($event, $dsn) {
+sub _dynamic_sampling_context ($event, $dsn, $sampling_context) {
   my $trace_id = (($event->{contexts} // {})->{trace} // {})->{trace_id}
     or return undef;
   my $is_transaction = ($event->{type} // '') eq 'transaction';
-  my $sample_rate    = ($event->{tags} // {})->{__sentry_sampleRate};
 
   my %context = (
     trace_id    => $trace_id,
@@ -43,8 +42,7 @@ sub _dynamic_sampling_context ($event, $dsn) {
     transaction => $event->{transaction},
 
     # Unsampled transactions are never sent
-    $is_transaction      ? (sampled     => 'true')         : (),
-    defined $sample_rate ? (sample_rate => "$sample_rate") : (),
+    $is_transaction ? (sampled => 'true') : (), ($sampling_context // {})->%*,
   );
 
   return { map { defined $context{$_} ? ($_ => $context{$_}) : () }

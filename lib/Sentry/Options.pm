@@ -1,7 +1,9 @@
 package Sentry::Options;
 use Mojo::Base -strict, -signatures;
 
-use Scalar::Util   qw(blessed looks_like_number);
+use List::Util   qw(any);
+use Scalar::Util qw(blessed looks_like_number);
+use Sentry::DSN;
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Try::Tiny      qw(catch try);
@@ -14,21 +16,30 @@ use constant CALLBACKS =>
 
 my %VALIDATORS = (
   (map { ($_ => \&_code) } CALLBACKS),
-  attach_stacktrace         => \&_flag,
-  include_source_context    => \&_flag,
+  (
+    map { ($_ => \&_flag) }
+      qw(attach_stacktrace debug default_integrations include_source_context
+      record_sql_params send_default_pii)
+  ),
+  (map { ($_ => \&_string) } qw(dist environment release server_name)),
+  (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
   denylist                  => \&_patterns,
+  dsn                       => \&_dsn,
   ignore_errors             => \&_patterns,
   ignore_transactions       => \&_transaction_patterns,
+  integrations              => \&_integrations,
   max_breadcrumbs           => \&_count,
+  max_request_body_size     => \&_body_size,
   max_spans                 => \&_count,
   max_value_length          => \&_count,
   normalize_depth           => \&_count,
   normalize_max_breadth     => \&_count,
   sample_rate               => \&_rate,
-  server_name               => \&_string,
   trace_propagation_targets => \&_patterns,
   traces_sample_rate        => \&_rate,
 );
+
+use constant _BODY_SIZES => qw(never small medium always);
 
 use constant DEFAULT_MAX_BREADCRUMBS       => 100;
 use constant DEFAULT_MAX_SPANS             => 1000;
@@ -141,6 +152,38 @@ sub _count ($value) {
 sub _string ($value) {
   die "not a string\n" if ref $value;
   return $value;
+}
+
+# A single string or a list of them
+sub _strings ($value) {
+  my $strings = ref $value eq 'ARRAY' ? $value : [$value];
+  die "not a string or a list of strings\n"
+    if any { !defined || ref } $strings->@*;
+  return [$strings->@*];
+}
+
+sub _dsn ($value) {
+  my $dsn = Sentry::DSN->parse(_string($value));
+  die "not a DSN (https://<key>\@<host>/<project id>)\n"
+    if !$dsn
+    || ($dsn->protocol // '') !~ /\Ahttps?\z/
+    || !$dsn->host
+    || !$dsn->user
+    || !defined $dsn->project_id;
+  return $value;
+}
+
+sub _body_size ($value) {
+  die 'not one of ' . join(', ', _BODY_SIZES) . "\n"
+    if ref $value || !any { $_ eq $value } _BODY_SIZES;
+  return $value;
+}
+
+sub _integrations ($value) {
+  die "not a list of integration objects\n"
+    if ref $value ne 'ARRAY'
+    || any { !blessed $_ || !$_->can('setup_once') } $value->@*;
+  return [$value->@*];
 }
 
 # A single string or regex, or a list of them

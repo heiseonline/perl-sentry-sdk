@@ -84,8 +84,22 @@ sub get_trace_context ($self) {
     op          => $self->op,
     status      => $self->status,
     tags        => $self->tags,
-    $self->_ids,
+    $self->_ids, $self->_sampling_context,
   };
+}
+
+# The sampling decision of the trace, which belongs into the dynamic
+# sampling context of the envelope. Carried in the trace context like in
+# sentry-python; the client takes it out before sending.
+sub _sampling_context ($self) {
+  my $transaction = $self->transaction or return ();
+  my $sample_rate = $transaction->sample_rate // return ();
+  return (
+    dynamic_sampling_context => {
+      sample_rate => "$sample_rate",
+      sampled     => $transaction->sampled ? 'true' : 'false',
+    }
+  );
 }
 
 sub TO_JSON ($self) {
@@ -134,8 +148,11 @@ sub set_http_status ($self, $status) {
   $self->status(Sentry::Tracing::Status->from_http_code($status));
 }
 
+# Finishing again would move the end and, for transactions, send them twice
 sub finish ($self) {
+  return if defined $self->timestamp;
   $self->timestamp(time);
+  return;
 }
 
 1;

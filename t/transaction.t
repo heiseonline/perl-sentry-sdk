@@ -65,6 +65,16 @@ describe 'Sentry::Tracing::Transaction' => sub {
         [[$child, $grandchild], $tx->trace_id];
     };
 
+    it 'sends the transaction once' => sub {
+      $tx->sampled(1);
+      $tx->finish();
+      my $timestamp = $tx->timestamp;
+      $tx->finish();
+
+      is_deeply [scalar $hub->captured_events->@*, $tx->timestamp],
+        [1, $timestamp];
+    };
+
     it 'captures the event' => sub {
       $tx->sampled(1);
       $tx->set_name('foo');

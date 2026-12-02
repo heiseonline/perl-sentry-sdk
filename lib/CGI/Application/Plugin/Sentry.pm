@@ -48,7 +48,7 @@ sub _prerun ($c, $rm) {
 sub _error ($c, $error) {
   _guarded(sub {
     Sentry::Hub->get_current_hub->capture_exception($error,
-      { mechanism => { type => 'cgi_application', handled => 0 } });
+      { mechanism => { type => 'auto.http.cgi_application', handled => 0 } });
 
     my $request = $c->{ +__PACKAGE__ } or return;
     $request->failed(1);
@@ -273,7 +273,7 @@ an event or a sampled transaction needs it.
 =head2 Errors
 
 Exceptions of run modes are captured as unhandled (mechanism
-C<cgi_application>), whether C<error_mode> handles them or not: they are
+C<auto.http.cgi_application>), whether C<error_mode> handles them or not: they are
 captured before C<error_mode> runs. The transaction gets the status
 C<internal_error>, unless C<error_mode> sets an HTTP status below 500 via
 C<header_props>, as applications do that turn exceptions into error pages

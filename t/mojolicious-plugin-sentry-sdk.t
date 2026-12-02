@@ -177,7 +177,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       $http->requests->[0]{body}{exception}{values}[-1]{mechanism},
       $http->requests->[0]{body}{level}
       ],
-      [{ type => 'mojolicious', handled => 0 }, Sentry::Severity->Error];
+      [
+        { type => 'auto.http.mojolicious', handled => 0 },
+        Sentry::Severity->Error
+      ];
   };
 
   it 'registers breadcrumbs' => sub {

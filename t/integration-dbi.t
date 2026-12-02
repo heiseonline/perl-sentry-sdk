@@ -111,6 +111,42 @@ describe 'Sentry::Integration::DBI' => sub {
     is_deeply [$errsv, scalar $span->spans->@*], ["earlier\n", 2];
   };
 
+  it 'records the database and server, never credentials' => sub {
+    my $data_of = \&Sentry::Integration::DBI::_connection_data;
+
+    is_deeply [
+      {
+        $data_of->(
+          'dbname=app;host=db.example.com;port=5432;password=secret;user=app')
+      },
+      { $data_of->('database=app;Server=db.example.com;pwd=secret') },
+      { $data_of->('/var/lib/app.db') },
+      { $data_of->('dbname=/var/lib/my app.db') },
+      { $data_of->('dbname=app host=db.example.com password=secret') },
+      { $data_of->('postgresql://app:secret@db.example.com/app') },
+      { $data_of->('dbname=postgresql://app:secret@db.example.com/app') },
+      { $data_of->('dbname=app;port=x5432') },
+      { $data_of->('PASSWORD=secret') },
+      { $data_of->('') },
+      ],
+      [
+        {
+          'db.name'        => 'app',
+          'server.address' => 'db.example.com',
+          'server.port'    => 5432
+        },
+        { 'db.name' => 'app', 'server.address' => 'db.example.com' },
+        { 'db.name' => '/var/lib/app.db' },
+        { 'db.name' => '/var/lib/my app.db' },
+        { 'db.name' => 'app', 'server.address' => 'db.example.com' },
+        {},
+        {},
+        { 'db.name' => 'app' },
+        {},
+        {},
+      ];
+  };
+
   it 'keeps the calling context' => sub {
     $dbh->do($INSERT, undef, 'jane', 'secret');
 

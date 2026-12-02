@@ -70,8 +70,12 @@ sub register ($self, $app, $conf) {
         $c,
         sub {
           _guarded(sub {
-            Sentry::Hub->get_current_hub->capture_exception($exception,
-              { mechanism => { type => 'mojolicious', handled => 0 } });
+            Sentry::Hub->get_current_hub->capture_exception(
+              $exception,
+              {
+                mechanism => { type => 'auto.http.mojolicious', handled => 0 }
+              }
+            );
           }) if defined $exception;
           $reply_exception->($c, $exception, @args);
         }
