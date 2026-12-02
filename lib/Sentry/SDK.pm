@@ -69,8 +69,8 @@ sub configure_scope ($package, $cb) {
   Sentry::Hub->get_current_hub()->configure_scope($cb);
 }
 
-sub add_breadcrumb ($package, $crumb) {
-  Sentry::Hub->get_current_hub()->add_breadcrumb($crumb);
+sub add_breadcrumb ($package, $crumb, $hint = undef) {
+  Sentry::Hub->get_current_hub()->add_breadcrumb($crumb, $hint);
 }
 
 sub start_transaction ($package, $context, $custom_sampling_context = undef) {
@@ -221,6 +221,25 @@ Transactions to drop by name. As in other Sentry SDKs, strings are regexes
 matching the end of the name (C</health> drops C<GET /health>); pass
 C<qr//> objects for other matches.
 
+=head3 before_breadcrumb
+
+  Sentry::SDK->init({
+    before_breadcrumb => sub ($breadcrumb, $hint) {
+      return undef if ($breadcrumb->{category} // '') eq 'query';
+      return $breadcrumb;
+    },
+  });
+
+Called for every breadcrumb before it is added to the scope, with the hint
+given to L</add_breadcrumb>. Return the (modified) breadcrumb, or C<undef>
+to drop it.
+
+=head3 max_breadcrumbs
+
+The number of breadcrumbs kept per scope, default 100 or the value of the
+C<SENTRY_MAX_BREADCRUMBS> environment variable. Breadcrumbs are attached to
+errors and messages, not to transactions.
+
 =head3 max_spans
 
 The maximum number of child spans recorded per transaction, default 1000.
@@ -276,6 +295,10 @@ takes precedence and enables all contexts.
     message => "Authenticated user " . user->{email},
     level => Sentry::Severity->Info,
   });
+
+  Sentry::SDK->add_breadcrumb(\%breadcrumb, \%hint);
+
+The optional hint is passed to L</before_breadcrumb>.
 
 You can manually add breadcrumbs whenever something interesting happens. For example, you might manually record a breadcrumb if the user authenticates or another state change happens.
 

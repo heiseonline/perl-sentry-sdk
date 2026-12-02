@@ -9,6 +9,8 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Capture::Tiny 'capture_stderr';
 use Mojo::Util 'dumper';
+use Sentry::Client;
+use Sentry::Hub;
 use Sentry::Hub::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
@@ -210,6 +212,14 @@ describe 'Sentry::Hub::Scope' => sub {
   };
 
   describe 'add_breadcrumb' => sub {
+    sub with_client_options (%options) {
+      Sentry::Hub->get_current_hub->client(Sentry::Client->new(_options => \%options));
+    }
+
+    after each => sub {
+      Sentry::Hub->get_current_hub->client(undef);
+    };
+
     it 'limits breadcrumb items' => sub {
       local $ENV{SENTRY_MAX_BREADCRUMBS} = 2;
 
@@ -217,9 +227,71 @@ describe 'Sentry::Hub::Scope' => sub {
       $scope->add_breadcrumb({ message => 'bar' });
       $scope->add_breadcrumb({ message => 'baz' });
 
-      is scalar $scope->breadcrumbs->@*,      2;
-      is $scope->breadcrumbs->[0]->{message}, 'bar';
-      is $scope->breadcrumbs->[1]->{message}, 'baz';
+      is_deeply [map { $_->{message} } $scope->breadcrumbs->@*], [qw(bar baz)];
+    };
+
+    it 'limits breadcrumb items with the max_breadcrumbs option' => sub {
+      local $ENV{SENTRY_MAX_BREADCRUMBS} = 2;
+      with_client_options(max_breadcrumbs => 0);
+
+      $scope->add_breadcrumb({ message => 'foo' });
+
+      is_deeply $scope->breadcrumbs, [];
+    };
+
+    it 'adds a timestamp without changing the given breadcrumb' => sub {
+      my %breadcrumb = (message => 'foo');
+      $scope->add_breadcrumb(\%breadcrumb);
+
+      is_deeply [\%breadcrumb, [sort keys $scope->breadcrumbs->[0]->%*]],
+        [{ message => 'foo' }, [qw(message timestamp)]];
+    };
+
+    it 'passes breadcrumbs and hints through before_breadcrumb' => sub {
+      with_client_options(
+        before_breadcrumb => sub ($crumb, $hint) {
+          return undef if $crumb->{message} eq 'drop';
+          return { message => "$crumb->{message} $hint->{extra}" };
+        }
+      );
+
+      $scope->add_breadcrumb({ message => 'drop' });
+      $scope->add_breadcrumb({ message => 'keep' }, { extra => 'hinted' });
+
+      is_deeply $scope->breadcrumbs, [{ message => 'keep hinted' }];
+    };
+
+    it 'drops the breadcrumb if before_breadcrumb dies' => sub {
+      with_client_options(before_breadcrumb => sub { die "broken\n" });
+
+      my $stderr
+        = capture_stderr { $scope->add_breadcrumb({ message => 'foo' }) };
+
+      is_deeply [$scope->breadcrumbs, $stderr],
+        [
+        [],
+        "[Sentry] ERROR: before_breadcrumb failed, dropping the breadcrumb: "
+          . "broken\n"
+        ];
+    };
+  };
+
+  describe 'breadcrumbs of events' => sub {
+    before each => sub {
+      $scope->add_breadcrumb({ message => 'crumb', timestamp => 1 });
+    };
+
+    it 'are copies of the breadcrumbs of the scope' => sub {
+      my $event = $scope->apply_to_event({});
+      $event->{breadcrumbs}[0]{message} = 'changed';
+
+      is_deeply $scope->breadcrumbs, [{ message => 'crumb', timestamp => 1 }];
+    };
+
+    it 'are not attached to transactions' => sub {
+      my $event = $scope->apply_to_event({ type => 'transaction' });
+
+      ok !exists $event->{breadcrumbs};
     };
   };
 };

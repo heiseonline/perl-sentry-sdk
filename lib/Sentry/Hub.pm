@@ -121,7 +121,7 @@ sub capture_event ($self, $event, $hint = undef) {
 }
 
 sub add_breadcrumb ($self, $crumb, $hint = undef) {
-  $self->get_current_scope->add_breadcrumb($crumb);
+  $self->get_current_scope->add_breadcrumb($crumb, $hint);
 }
 
 sub run ($self, $cb) {

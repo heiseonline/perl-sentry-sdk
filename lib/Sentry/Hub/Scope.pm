@@ -6,7 +6,11 @@ use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sentry::Util 'merge';
-use Time::HiRes;
+use Time::HiRes qw(time);
+use Try::Tiny;
+
+# Circular: the hub holds scopes
+require Sentry::Hub;
 
 has breadcrumbs            => sub { [] };
 has contexts               => sub { {} };
@@ -90,17 +94,37 @@ sub clear ($self) {
   # processors. This does not affect either child or parent scopes
 }
 
-sub add_breadcrumb ($self, $breadcrumb) {
-  $breadcrumb->{timestamp} //= time;
+# Breadcrumbs added directly to a scope (e.g. in configure_scope) get the
+# same treatment as those of Sentry::SDK->add_breadcrumb: before_breadcrumb
+# may have to scrub personal data
+sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
+  my $options = _client_options();
+  $breadcrumb = { timestamp => time, $breadcrumb->%* };
 
-  my $breadcrumbs = $self->breadcrumbs;
-
-  my $max_crumbs = $ENV{SENTRY_MAX_BREADCRUMBS} || $DEFAULT_MAX_BREADCRUMBS;
-  if (scalar $breadcrumbs->@* >= $max_crumbs) {
-    shift $breadcrumbs->@*;
+  if (my $before_breadcrumb = $options->{before_breadcrumb}) {
+    $breadcrumb = try {
+      $before_breadcrumb->($breadcrumb, $hint // {});
+    } catch {
+      logger->error("before_breadcrumb failed, dropping the breadcrumb: $_");
+      undef;
+    };
+    return $self unless $breadcrumb;
   }
 
+  my $breadcrumbs = $self->breadcrumbs;
   push $breadcrumbs->@*, $breadcrumb;
+
+  my $max_breadcrumbs = $options->{max_breadcrumbs}
+    // ($ENV{SENTRY_MAX_BREADCRUMBS} || $DEFAULT_MAX_BREADCRUMBS);
+  splice $breadcrumbs->@*, 0, $breadcrumbs->@* - $max_breadcrumbs
+    if $breadcrumbs->@* > $max_breadcrumbs;
+
+  return $self;
+}
+
+sub _client_options () {
+  my $client = Sentry::Hub->get_current_hub->client;
+  return $client ? $client->get_options : {};
 }
 
 sub clear_breadcrumbs ($self) {
@@ -150,8 +174,11 @@ sub apply_to_event ($self, $event, $hint = undef) {
 
   $self->_apply_fingerprint($event);
 
+  # Like sentry-python: transactions show spans, not breadcrumbs. Copies, so
+  # that before_send can't change the breadcrumbs of the scope.
   $event->{breadcrumbs}
-    = [($event->{breadcrumbs} // [])->@*, $self->breadcrumbs->@*];
+    = [($event->{breadcrumbs} // [])->@*, map { +{ $_->%* } } $self->breadcrumbs->@*]
+    unless ($event->{type} // '') eq 'transaction';
 
   my @event_processors
     = (get_global_event_processors()->@*, $self->event_processors->@*);
