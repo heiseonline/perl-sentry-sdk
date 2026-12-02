@@ -384,6 +384,27 @@ describe 'Sentry::Client' => sub {
     };
   };
 
+  it 'adds the integrations to a copy of the sdk metadata' => sub {
+    my $client = Sentry::Client->new(
+      _transport => $transport,
+      _options   => { _metadata => { sdk => { name => 'sentry.perl' } } },
+    );
+
+    $client->capture_message('hello');
+
+    is_deeply [
+      $transport->events_sent->[0]{sdk},
+      $client->get_options->{_metadata}{sdk}
+      ],
+      [
+        {
+          name         => 'sentry.perl',
+          integrations => [map { ref $_ } $client->integrations->@*]
+        },
+        { name => 'sentry.perl' }
+      ];
+  };
+
   it 'returns the event id of sent events' => sub {
     my $event_id = $client->capture_message('hello');
 

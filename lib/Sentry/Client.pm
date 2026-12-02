@@ -19,7 +19,7 @@ use Sentry::Stacktrace;
 use Sentry::Stacktrace::Registry;
 use Sentry::Transport::Http;
 use Sentry::Util qw(random truncate uuid4);
-use Time::HiRes;
+use Time::HiRes qw(time);
 use Try::Tiny;
 
 has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
@@ -78,8 +78,6 @@ sub capture_message (
 }
 
 sub capture_event ($self, $event, $hint = undef, $scope = undef) {
-  my $event_id = ($hint // {})->{event_id};
-
   return $self->_capture_event($event, $hint, $scope);
 }
 
@@ -233,12 +231,13 @@ sub get_options ($self) {
   return $self->_options;
 }
 
+# A copy: the sdk data of the event comes from the options
 sub _apply_integrations_metadata ($self, $event) {
-  $event->{sdk} //= {};
-
   my @integrations = $self->integrations->@*;
-  $event->{sdk}->{integrations} = [map { ref($_) } @integrations]
-    if @integrations;
+  $event->{sdk} = {
+    ($event->{sdk} // {})->%*,
+    (@integrations ? (integrations => [map { ref $_ } @integrations]) : ()),
+  };
 }
 
 # Adds common information to events.
