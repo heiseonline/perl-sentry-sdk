@@ -1,6 +1,7 @@
 package Sentry::Integration::MojoUserAgent;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
+use Sentry::DataScrubber;
 use Sentry::Util 'around';
 
 has breadcrumbs => 1;
@@ -21,14 +22,15 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
       # been popped, so hold on to it instead of asking the hub again later
       my $scope = $get_current_hub->()->get_current_scope;
 
+      # Query strings and userinfo may carry credentials
+      my $url = Sentry::DataScrubber->new->url($tx->req->url->to_string);
       my $span;
 
       if ($self->tracing && (my $parent_span = $scope->get_span)) {
         $span = $parent_span->start_child({
           op          => 'http.client',
-          description => $tx->req->method . ' ' . $tx->req->url->to_string,
-          data        =>
-            { url => $tx->req->url->to_string, method => $tx->req->method, },
+          description => $tx->req->method . ' ' . $url,
+          data        => { url => $url, method => $tx->req->method },
         });
 
         $tx->req->headers->add('sentry-trace' => $span->to_trace_parent)
@@ -41,7 +43,7 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
           type     => 'http',
           category => 'Mojo::UserAgent',
           data     => {
-            url         => $tx->req->url->to_string,
+            url         => $url,
             method      => $tx->req->method,
             status_code => $tx->res->code,
           },

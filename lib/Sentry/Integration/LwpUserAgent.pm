@@ -2,6 +2,7 @@ package Sentry::Integration::LwpUserAgent;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
 use Mojo::Util qw(dumper);
+use Sentry::DataScrubber;
 use Sentry::Util 'around';
 
 has _package_name => 'LWP::UserAgent';
@@ -15,7 +16,8 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
     $self->_package_name,
     request => sub ($orig, $lwp, $request, @args) {
 
-      my $url = $request->uri;
+      # Query strings and userinfo may carry credentials
+      my $url = Sentry::DataScrubber->new->url($request->uri->as_string);
 
       # Exclude Requests to the Sentry server
       return $orig->($lwp, $request, @args)
@@ -27,9 +29,8 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
       if ($self->tracing && (my $parent_span = $hub->get_scope()->get_span)) {
         $span = $parent_span->start_child({
           op          => 'http',
-          description => $request->method . ' ' . $request->uri,
-          data        =>
-            { url => $request->uri->as_string, method => $request->method },
+          description => $request->method . ' ' . $url,
+          data        => { url => $url, method => $request->method },
         });
 
         $request->header('sentry-trace' => $span->to_trace_parent)
@@ -42,7 +43,7 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
         type     => 'http',
         category => 'LWP::UserAgent',
         data     => {
-          url         => $request->uri->as_string,
+          url         => $url,
           method      => $request->method,
           status_code => $result->code,
         }

@@ -89,6 +89,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
   };
 
+  it 'filters credentials in recorded URLs' => sub {
+    $http->get('https://user:pass@example.com/?token=abc&page=2');
+
+    is $hub->get_current_scope->breadcrumbs->[-1]{data}{url},
+      'https://example.com/?token=%5BFiltered%5D&page=2';
+  };
+
   it 'records serializable span data' => sub {
     my $span = Sentry::Tracing::Span->new();
     $hub->get_current_scope->set_span($span);
