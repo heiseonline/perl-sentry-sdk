@@ -10,7 +10,7 @@ sub startup ($self) {
   $self->plugin(
     'SentrySDK',
     {
-      dsn     => 'http://b61a335479ff48529d773343287bcdad@localhost:9000/2',
+      dsn     => $ENV{SENTRY_DSN},
       release => '1.0.0',
       dist    => '12345',
       traces_sample_rate => 0.1,

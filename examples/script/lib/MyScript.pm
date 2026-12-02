@@ -14,7 +14,7 @@ Sentry::SDK->init({
   release      => '1.0.0',
   dist         => '12345',
   integrations => [MyIntegration->new],
-  debug        => 1,
+  dsn          => $ENV{SENTRY_DSN},
 });
 
 sub main {
@@ -28,21 +28,6 @@ sub main {
     message => 'my breadcrumb (warning)',
     level   => Sentry::Severity->Warning,
   });
-
-  # # Integration SDK
-  # my $hub = Sentry::Hub->get_current_hub();
-  # $hub->with_scope(sub {
-  #   my $scope = shift;
-  #   $scope->set_extra(arguments => [1, 2, 3]);
-  #   $scope->add_breadcrumb({
-  #     type     => 'navigation',
-  #     category => 'navigation',
-  #     data     => {from => '/a', to => '/b'}
-  #   });
-  #   $hub->capture_message('ich bin eine SDK integration message');
-  # });
-
-  # Sentry::SDK->capture_message('ich bin eine separate message');
 
   my $transaction = Sentry::SDK->start_transaction(
     {

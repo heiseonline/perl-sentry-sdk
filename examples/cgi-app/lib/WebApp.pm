@@ -7,7 +7,7 @@ use Sentry::SDK;
 sub cgiapp_init ($c, @params) {
   $c->param(
     sentry_options => {
-      dsn         => 'http://60b58c9d1a604056b75bb15e1775fc40@localhost:9000/3',
+      dsn         => $ENV{SENTRY_DSN},
       environment => 'my environment',
       release     => '1.0.0',
       dist        => '12345',
