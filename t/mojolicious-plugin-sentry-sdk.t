@@ -115,7 +115,11 @@ use Test::Spec;
 
         $self->ua->get_p('/ping')->then(sub (@) {
           Sentry::SDK->add_breadcrumb({ message => "promise $id" });
-          return Mojo::Promise->timer($delay{$id}[1]);
+
+          # Mojo::Promise->timer is missing in Mojolicious 8.0
+          my $timer = Mojo::Promise->new;
+          Mojo::IOLoop->timer($delay{$id}[1] => sub { $timer->resolve });
+          return $timer;
         })->then(sub (@) {
           $self->ua->get(
             '/ping' => sub (@) {
@@ -124,6 +128,8 @@ use Test::Spec;
               $self->render(text => $id);
             }
           );
+        })->catch(sub ($error) {
+          $self->reply->exception($error);
         });
       }
     );
@@ -443,10 +449,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'keeps the data of concurrent requests apart' => sub {
-    my @ids
-      = Mojo::Promise->all(map { $t->ua->get_p("/interleaved/$_") } qw(a b))
+    my @bodies;
+    Mojo::Promise->all(map { $t->ua->get_p("/interleaved/$_") } qw(a b))
       ->then(sub (@txs) {
-        map { $_->[0]->res->body } @txs;
+        @bodies = map { $_->[0]->res->body } @txs;
       })->wait;
     $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
 
@@ -464,8 +470,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       };
     };
 
-    is_deeply [map { $summary->($events{$_}) } 'done a', 'done b', 'hello'],
+    is_deeply [
+      \@bodies, map { $summary->($events{$_}) } 'done a',
+      'done b', 'hello'
+      ],
       [
+        [qw(a b)],
         map({ {
             breadcrumbs =>
             ["/interleaved/$_", "timer $_", 'http', "promise $_", 'http'],
