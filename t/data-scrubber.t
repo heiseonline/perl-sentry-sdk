@@ -7,7 +7,9 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Sentry::Client;
 use Sentry::DataScrubber;
+use Sentry::Hub;
 use Test::Spec;
 
 describe 'Sentry::DataScrubber' => sub {
@@ -30,10 +32,17 @@ describe 'Sentry::DataScrubber' => sub {
         session sessionid sessionId X-Session-Id laravel_session PHPSESSID
         JSESSIONID connect.sid bearer jwt X-Amz-Signature sig key
         accesstoken authtoken clientsecret password1 password2 userPassword
+        pass pw PassWord userPassWord pass_word passcode pass_phrase Passwort
+        kennwort access_key accessKey AWSAccessKeyId subscription_key
+        Ocp-Apim-Subscription-Key signing_key encryption_key client_key
+        license_key session_key oauth_verifier SAMLResponse otp pin user_pin
+        dsn SENTRY_DSN database_url DATABASE_URL webhook_url
+        X-Hub-Signature-256
       );
       my @not_sensitive = qw(
         author authority session_count signature_version X-Amz-SignedHeaders
-        sort_key primary_key keyword page passenger
+        sort_key primary_key keyword page passenger compass pinned
+        signature_256_count
       );
 
       is_deeply [grep { !$scrubber->is_sensitive($_) } @names], [],
@@ -43,27 +52,55 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  describe 'denylist' => sub {
+    my $denylisting = Sentry::DataScrubber->new(
+      denylist => ['customer_id', qr/\Ainternal-/i]);
+
+    it 'adds names in any notation and regexes' => sub {
+      is_deeply [map { $denylisting->is_sensitive($_) ? 1 : 0 }
+          qw(customer_id CustomerId CUSTOMER-ID X-Customer-Id Internal-Note note)
+      ], [1, 1, 1, 0, 1, 0];
+    };
+
+    it 'is taken from the client options' => sub {
+      my $hub = Sentry::Hub->get_current_hub;
+      $hub->client(
+        Sentry::Client->new(_options => { denylist => 'customer_id' }));
+
+      my $scrubber = Sentry::DataScrubber->from_current_client('my_cookie');
+      $hub->client(undef);
+
+      is_deeply $scrubber->params(
+        { customerId => 1, my_cookie => 2, other => 3 }),
+        { customerId => '[Filtered]', my_cookie => '[Filtered]', other => 3 };
+    };
+  };
+
   describe 'headers()' => sub {
     my %headers = (
-      'Content-Type'        => 'text/html',
-      'authorization'       => 'Bearer abc',
-      'COOKIE'              => 'lang=de; session=abc',
-      'X-Api-Key'           => 'abc',
-      'X-Forwarded-For'     => '192.0.2.1',
-      'HTTP_AUTHORIZATION'  => 'Basic abc',
-      'HTTP_COOKIE'         => 'lang=de;sessionid=abc',
-      'HTTP_X_CSRF_TOKEN'   => 'abc',
-      'HTTP_ACCEPT'         => 'text/html',
-      'Proxy-Authorization' => 'Basic abc',
-      'HTTP_TRUE_CLIENT_IP' => '192.0.2.1',
-      'CF-Connecting-IP'    => '192.0.2.1',
-      'X-Client-IP'         => '192.0.2.1',
-      'X-Cluster-Client-IP' => '192.0.2.1',
-      'Fastly-Client-IP'    => '192.0.2.1',
-      'X-Forwarded'         => 'for=192.0.2.1',
-      'Forwarded-For'       => '192.0.2.1',
-      'X-Real-IP'           => '192.0.2.1',
-      'Forwarded'           => 'for=192.0.2.1',
+      'Content-Type'             => 'text/html',
+      'authorization'            => 'Bearer abc',
+      'COOKIE'                   => 'lang=de; session=abc',
+      'X-Api-Key'                => 'abc',
+      'X-Forwarded-For'          => '192.0.2.1',
+      'HTTP_AUTHORIZATION'       => 'Basic abc',
+      'HTTP_COOKIE'              => 'lang=de;sessionid=abc',
+      'HTTP_X_CSRF_TOKEN'        => 'abc',
+      'HTTP_ACCEPT'              => 'text/html',
+      'Proxy-Authorization'      => 'Basic abc',
+      'HTTP_TRUE_CLIENT_IP'      => '192.0.2.1',
+      'CF-Connecting-IP'         => '192.0.2.1',
+      'X-Client-IP'              => '192.0.2.1',
+      'X-Cluster-Client-IP'      => '192.0.2.1',
+      'Fastly-Client-IP'         => '192.0.2.1',
+      'X-Forwarded'              => 'for=192.0.2.1',
+      'Forwarded-For'            => '192.0.2.1',
+      'X-Real-IP'                => '192.0.2.1',
+      'Forwarded'                => 'for=192.0.2.1',
+      'Client-IP'                => '192.0.2.1',
+      'X-Original-Forwarded-For' => '192.0.2.1',
+      'X-Envoy-External-Address' => '192.0.2.1',
+      'X-ProxyUser-Ip'           => '192.0.2.1',
     );
     my %credentials = (
       'authorization'       => '[Filtered]',
@@ -77,20 +114,24 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply $scrubber->headers(\%headers),
         {
           %credentials,
-          'Content-Type'        => 'text/html',
-          'HTTP_ACCEPT'         => 'text/html',
-          'COOKIE'              => '[Filtered]',
-          'HTTP_COOKIE'         => '[Filtered]',
-          'X-Forwarded-For'     => '[Filtered]',
-          'HTTP_TRUE_CLIENT_IP' => '[Filtered]',
-          'CF-Connecting-IP'    => '[Filtered]',
-          'X-Client-IP'         => '[Filtered]',
-          'X-Cluster-Client-IP' => '[Filtered]',
-          'Fastly-Client-IP'    => '[Filtered]',
-          'X-Forwarded'         => '[Filtered]',
-          'Forwarded-For'       => '[Filtered]',
-          'X-Real-IP'           => '[Filtered]',
-          'Forwarded'           => '[Filtered]',
+          'Content-Type'             => 'text/html',
+          'HTTP_ACCEPT'              => 'text/html',
+          'COOKIE'                   => '[Filtered]',
+          'HTTP_COOKIE'              => '[Filtered]',
+          'X-Forwarded-For'          => '[Filtered]',
+          'HTTP_TRUE_CLIENT_IP'      => '[Filtered]',
+          'CF-Connecting-IP'         => '[Filtered]',
+          'X-Client-IP'              => '[Filtered]',
+          'X-Cluster-Client-IP'      => '[Filtered]',
+          'Fastly-Client-IP'         => '[Filtered]',
+          'X-Forwarded'              => '[Filtered]',
+          'Forwarded-For'            => '[Filtered]',
+          'X-Real-IP'                => '[Filtered]',
+          'Forwarded'                => '[Filtered]',
+          'Client-IP'                => '[Filtered]',
+          'X-Original-Forwarded-For' => '[Filtered]',
+          'X-Envoy-External-Address' => '[Filtered]',
+          'X-ProxyUser-Ip'           => '[Filtered]',
         };
     };
 
@@ -108,6 +149,32 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply $pii_scrubber->headers({
         'Set-Cookie' => 'sessionid=abc; Path=/; HttpOnly', }),
         { 'Set-Cookie' => 'sessionid=[Filtered]; Path=/; HttpOnly' };
+    };
+
+    it 'scrubs URLs in headers' => sub {
+      is_deeply $scrubber->headers({
+        Referer            => 'https://u:p@example.com/reset?token=abc&a=1',
+        Origin             => 'https://example.com',
+        'X-Original-URL'   => '/login?password=abc',
+        HTTP_X_REWRITE_URL => '/login?password=abc#x',
+        'X-Forwarded-Uri'  => '/login?password=abc',
+        }),
+        {
+          Referer => 'https://example.com/reset?token=%5BFiltered%5D&a=1',
+          Origin  => 'https://example.com',
+          'X-Original-URL'   => '/login?password=%5BFiltered%5D',
+          HTTP_X_REWRITE_URL => '/login?password=%5BFiltered%5D',
+          'X-Forwarded-Uri'  => '/login?password=%5BFiltered%5D',
+        };
+    };
+
+    it 'scrubs repeated headers' => sub {
+      is_deeply $pii_scrubber->headers(
+        { Cookie => ['lang=de', 'token=abc'], 'X-Api-Key' => ['a', 'b'] }),
+        {
+          Cookie      => ['lang=de',    'token=[Filtered]'],
+          'X-Api-Key' => ['[Filtered]', '[Filtered]']
+        };
     };
 
     it 'filters sensitive cookies of joined Cookie headers' => sub {

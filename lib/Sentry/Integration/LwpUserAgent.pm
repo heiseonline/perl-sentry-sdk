@@ -17,7 +17,8 @@ sub install ($self) {
         if $request->header('x-sentry-auth');
 
       # Query strings and userinfo may carry credentials
-      my $url    = Sentry::DataScrubber->new->url($request->uri->as_string);
+      my $url = Sentry::DataScrubber->from_current_client->url(
+        $request->uri->as_string);
       my $method = $request->method;
 
       return $integration->in_span(

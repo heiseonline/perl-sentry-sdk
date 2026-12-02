@@ -47,7 +47,8 @@ sub _start ($self, $hub, $tx) {
   my $method = $req->method;
 
   # Query strings and userinfo may carry credentials
-  my $url = Sentry::DataScrubber->new->url($req->url->to_string);
+  my $url
+    = Sentry::DataScrubber->from_current_client->url($req->url->to_string);
 
   my $parent = $self->tracing && $scope->get_span;
   my $span   = $parent        && $parent->start_child({

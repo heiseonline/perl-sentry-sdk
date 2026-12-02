@@ -333,6 +333,23 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ];
   };
 
+  it 'filters the session cookie, whatever its name' => sub {
+    $t->app->sessions->cookie_name('my_app');
+    $t->app->hook(
+      before_server_start => sub {
+        Sentry::Hub->get_current_hub->client->_options->{send_default_pii}
+          = 1;
+      }
+    );
+
+    $t->get_ok('/' => { Cookie => 'my_app=abc; lang=de' })
+      ->status_is(HTTP_OK);
+
+    my $request = $http->requests->[0]{body}{request};
+    is_deeply [$request->{cookies}, $request->{headers}{Cookie}],
+      [{ my_app => '[Filtered]', lang => 'de' }, 'my_app=[Filtered]; lang=de'];
+  };
+
   it 'does not leak controllers' => sub {
     my $controller;
     $t->app->hook(after_dispatch => sub ($c) { weaken($controller = $c) });

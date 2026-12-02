@@ -166,7 +166,7 @@ sub _is_call ($line) {
 # Unblessed references (`die { code => 42 }`): the structure is all there is
 # to tell, but it may contain credentials
 sub _dump_reference ($reference) {
-  my $scrubbed = Sentry::DataScrubber->new->params(
+  my $scrubbed = Sentry::DataScrubber->from_current_client->params(
     _limit_depth($reference, MAX_DUMP_DEPTH));
 
   return Data::Dumper->new([$scrubbed])

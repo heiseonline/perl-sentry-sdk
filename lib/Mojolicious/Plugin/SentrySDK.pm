@@ -30,7 +30,8 @@ sub register ($self, $app, $conf) {
       my $scope = $base_scope->clone->set_new_propagation_context;
       $c->stash->{'sentry.scope'} = $scope;
       _guarded(sub {
-        my $request_data = _lazy_request_data($c->req);
+        my $request_data
+          = _lazy_request_data($c->req, $c->app->sessions->cookie_name);
         $c->stash->{'sentry.request_data'} = $request_data;
         $scope->add_event_processor(_request_processor($request_data));
       });
@@ -166,13 +167,14 @@ sub _request_processor ($request_data) {
 # neither an error nor a sampled transaction, so do it on demand, once.
 # Holding the request is fine: unlike the controller, it holds nothing that
 # holds the scope.
-sub _lazy_request_data ($req) {
+sub _lazy_request_data ($req, $session_cookie) {
   my $data;
-  return sub { $data //= _request_data($req) };
+  return sub { $data //= _request_data($req, $session_cookie) };
 }
 
-sub _request_data ($req) {
-  my $scrubber = Sentry::DataScrubber->from_current_client;
+# The session cookie holds the session, whatever the application calls it
+sub _request_data ($req, $session_cookie) {
+  my $scrubber = Sentry::DataScrubber->from_current_client($session_cookie);
   my %cookies  = map { ($_->name, $_->value) } $req->cookies->@*;
   my $url      = $req->url->to_abs->query(Mojo::Parameters->new);
 

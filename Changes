@@ -31,13 +31,17 @@ Revision history for Sentry-SDK
       SERVER_PORT. Cookies, the Cookie header and client IP headers (and
       REMOTE_ADDR) are only sent with the new option send_default_pii.
       Authorization headers and any header, cookie, query or body parameter
-      whose name looks like a password, secret, token, API key, session,
-      CSRF token or signature are always replaced by [Filtered], also inside
-      the Cookie header. Ambiguous names are matched word by word, so e.g.
-      `author` or `session_count` are kept (see Sentry::DataScrubber for the
-      list). URLs are sent without fragment. Migration: set send_default_pii
-      => 1 if you need cookies or client IPs; read environment values you
-      need into tags or contexts yourself.
+      whose name looks like a password, secret, token, key, session, CSRF
+      token, one-time code, signature or connection URL are always replaced
+      by [Filtered], also inside the Cookie header, as is the session cookie
+      of Mojolicious applications. Ambiguous names are matched word by word,
+      so e.g. `author` or `session_count` are kept (see Sentry::DataScrubber
+      for the list; the new option denylist adds names). URLs are sent
+      without fragment, also those in the Referer, Origin, X-Original-URL,
+      X-Rewrite-URL, X-Original-URI, X-Forwarded-Uri and X-Forwarded-Url
+      headers. Migration: set send_default_pii => 1 if you need cookies or
+      client IPs; read environment values you need into tags or contexts
+      yourself.
     - Request data of both framework plugins: the URL is sent without query
       string, the query parameters as query_string and the form parameters
       as data (limited by the new option max_request_body_size, default
@@ -190,8 +194,8 @@ Revision history for Sentry-SDK
 
     Options
 
-    - send_default_pii, max_request_body_size and record_sql_params (see
-      above).
+    - send_default_pii, denylist, max_request_body_size and
+      record_sql_params (see above).
     - before_send_transaction, before_breadcrumb, ignore_errors (class
       names or message regexes), ignore_transactions and sample_rate (for
       errors and messages).

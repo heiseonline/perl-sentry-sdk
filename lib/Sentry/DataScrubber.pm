@@ -1,7 +1,7 @@
 package Sentry::DataScrubber;
 use Mojo::Base -base, -signatures;
 
-use List::Util qw(pairmap);
+use List::Util qw(any pairmap);
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::URL;
 use Sentry::Hub;
@@ -9,31 +9,46 @@ use Try::Tiny qw(catch try);
 
 use constant FILTERED => '[Filtered]';
 
+# Matched against the name in lower case without separators, so that
+# "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
+# words ("accesstoken", "password2"): leaking a credential is worse than
+# filtering "secretary". Credentials are always filtered, whatever
+# send_default_pii says.
+use constant _SENSITIVE_SUBSTRINGS => qr/
+    password|passwd|passphrase|passcode|passwort|kennwort
+  | secret|token|credential|bearer|csrf|xsrf|sessid|sessionid|sessionkey
+  | (?:access|api|client|encryption|license|private|signing|subscription)key
+  | oauthverifier|samlresponse|databaseurl|webhookurl
+/x;
+
 # Matched against the words of a name, joined and enclosed by "_" (see
 # _words), so that e.g. "author" or "session_count" are not mistaken for
-# credentials. Credentials are always filtered, whatever send_default_pii says.
-use constant SENSITIVE_WORDS => qr/
-  # Filtered inside words too ("accesstoken", "password2"): leaking a
-  # credential is worse than filtering "secretary"
-    password|passwd|passphrase|secret|token|credential|bearer
-  | apikey|privatekey|csrf|xsrf|sessid|sessionid
-  | _(?:pwd|auth|authorization|authentication|jwt)_
-  | _(?:api|private)_key_
-  | _session_(?:id|key)_
-  # Too generic in other positions: "session_count", "signature_version"
-  | _(?:session|sid|signature|sig)_\z
+# credentials
+use constant _SENSITIVE_WORDS => qr/
+    _(?:auth|authentication|authorization|dsn|jwt|otp|pass|pin|pw|pwd)_
+  # Too generic in other positions: "session_count", "signature_version".
+  # A number may follow: "X-Hub-Signature-256".
+  | _(?:session|sid|signature|sig)_(?:[0-9]+_)?\z
   # Only on its own, e.g. API keys in URLs; "sort_key" is no credential
   | \A_key_\z
 /x;
 
 # Personal data (who is the user), only sent with send_default_pii
-use constant CLIENT_IP_HEADERS => {
+use constant _CLIENT_IP_HEADERS => {
   map { ($_ => 1) }
-    qw(cf-connecting-ip fastly-client-ip forwarded
-    forwarded-for true-client-ip x-client-ip x-cluster-client-ip x-forwarded
-    x-forwarded-for x-real-ip)
+    qw(cf-connecting-ip client-ip fastly-client-ip forwarded forwarded-for
+    true-client-ip x-client-ip x-cluster-client-ip x-envoy-external-address
+    x-forwarded x-forwarded-for x-original-forwarded-for x-proxyuser-ip
+    x-real-ip)
 };
-use constant COOKIE_HEADERS => { map { $_ => 1 } qw(cookie set-cookie) };
+use constant _COOKIE_HEADERS => { map { $_ => 1 } qw(cookie set-cookie) };
+
+# Their query strings may carry credentials, like the request URL itself
+use constant _URL_HEADERS => {
+  map { $_ => 1 }
+    qw(origin referer x-original-url x-rewrite-url x-original-uri
+    x-forwarded-uri x-forwarded-url)
+};
 
 # Sentry's convention for request.env; REMOTE_ADDR identifies the user
 use constant ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
@@ -41,21 +56,34 @@ use constant PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
 
 use constant MAX_BODY_SIZE => { never => 0, small => 1_000, medium => 10_000 };
 
+has denylist              => sub { [] };
 has send_default_pii      => 0;
 has max_request_body_size => 'medium';
 
-sub from_current_client ($package) {
+sub from_current_client ($package, @sensitive_names) {
   my $client  = Sentry::Hub->get_current_hub->client;
   my $options = $client ? $client->get_options : {};
 
   return $package->new(
+    denylist => [($options->{denylist} // [])->@*, @sensitive_names],
     send_default_pii      => $options->{send_default_pii}      // 0,
     max_request_body_size => $options->{max_request_body_size} // 'medium',
   );
 }
 
+# Strings in the notation is_sensitive compares them in
+has _denylist => sub ($self)
+  { [
+    map { ref $_ eq 'Regexp' ? $_ : _words($_) =~ tr/_//dr }
+    $self->denylist->@*
+  ] };
+
 sub is_sensitive ($self, $name) {
-  return _words($name) =~ SENSITIVE_WORDS;
+  my $words    = _words($name);
+  my $squashed = $words =~ tr/_//dr;
+
+  return 1 if $squashed =~ _SENSITIVE_SUBSTRINGS || $words =~ _SENSITIVE_WORDS;
+  return any { ref $_ ? $name =~ $_ : $_ eq $squashed } $self->_denylist->@*;
 }
 
 # "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_"
@@ -74,14 +102,19 @@ sub headers ($self, $headers) {
   };
 }
 
+# Repeated headers may come as list
 sub _header_value ($self, $name, $value) {
+  return [map { $self->_header_value($name, $_) } $value->@*]
+    if ref $value eq 'ARRAY';
+  return $value   if !defined $value;
   return FILTERED if $self->is_sensitive($name);
 
-  if (COOKIE_HEADERS->{$name}) {
+  if (_COOKIE_HEADERS->{$name}) {
     return $self->send_default_pii ? $self->_cookie_header($value) : FILTERED;
   }
 
-  return FILTERED if CLIENT_IP_HEADERS->{$name} && !$self->send_default_pii;
+  return FILTERED if _CLIENT_IP_HEADERS->{$name} && !$self->send_default_pii;
+  return $self->url($value) if _URL_HEADERS->{$name};
   return $value;
 }
 
@@ -89,7 +122,6 @@ sub _header_value ($self, $name, $value) {
 # separate cookies too: Mojo::Headers->to_hash joins repeated headers with
 # them.
 sub _cookie_header ($self, $value) {
-  return $value unless defined $value;
   return $value =~ s{((?:\A|[;,])\s*([^=;,]+?)\s*=\s*)([^;,]*)}{
     my ($prefix, $name, $cookie) = ($1, $2, $3);
     $prefix . ($self->is_sensitive($name) ? FILTERED : $cookie)
@@ -189,28 +221,32 @@ Used by the framework plugins and HTTP client integrations before request
 data leaves the process.
 
 Values of sensitive names (keys, parameters, headers, cookies) are replaced
-by C<[Filtered]>, regardless of C<send_default_pii>. Names are split into words
-at C<->, C<_>, C<.>, spaces and camel case (C<xApiKey> becomes C<x api key>),
-so that unrelated names like C<author> or C<session_count> are kept. A name is
-sensitive if
+by C<[Filtered]>, regardless of C<send_default_pii>. Names are compared in
+lower case, split into words at C<->, C<_>, C<.>, spaces and camel case
+(C<xApiKey> becomes C<x api key>), so that unrelated names like C<author> or
+C<session_count> are kept. A name is sensitive if
 
 =over 4
 
-=item * it contains C<password>, C<passwd>, C<passphrase>, C<secret>,
-C<token>, C<credential>, C<bearer>, C<apikey>, C<privatekey>, C<csrf>,
-C<xsrf>, C<sessid> or C<sessionid>, also inside a word (C<accesstoken>,
-C<password2>, C<PHPSESSID>; but also C<secretary> or C<token_count>),
+=item * without separators, it contains C<password>, C<passwd>,
+C<passphrase>, C<passcode>, C<passwort>, C<kennwort>, C<secret>, C<token>,
+C<credential>, C<bearer>, C<csrf>, C<xsrf>, C<sessid>, C<sessionid>,
+C<sessionkey>, C<oauthverifier>, C<samlresponse>, C<databaseurl>,
+C<webhookurl>, or C<key> preceded by C<access>, C<api>, C<client>,
+C<encryption>, C<license>, C<private>, C<signing> or C<subscription>; also
+inside a word (C<accesstoken>, C<PassWord>, C<AWSAccessKeyId>, C<PHPSESSID>;
+but also C<secretary> or C<token_count>),
 
-=item * one of its words is C<pwd>, C<auth>, C<authorization>,
-C<authentication> or C<jwt>,
+=item * one of its words is C<pass>, C<pw>, C<pwd>, C<pin>, C<otp>, C<dsn>,
+C<auth>, C<authorization>, C<authentication> or C<jwt>,
 
-=item * it contains the words C<api key>, C<private key>, C<session id> or
-C<session key>,
+=item * its last word is C<session>, C<sid>, C<signature> or C<sig>,
+possibly followed by a number (e.g. C<laravel_session>, C<connect.sid>,
+C<X-Amz-Signature>, C<X-Hub-Signature-256>),
 
-=item * its last word is C<session>, C<sid>, C<signature> or C<sig> (e.g.
-C<laravel_session>, C<connect.sid>, C<X-Amz-Signature>),
+=item * it is just C<key> (API keys in URLs),
 
-=item * or it is just C<key> (API keys in URLs).
+=item * or it is on the L</"denylist">.
 
 =back
 
@@ -219,12 +255,27 @@ PII rules, with word boundaries for the ambiguous names.
 
 Without C<send_default_pii> the C<Cookie> and C<Set-Cookie> headers, cookies,
 client IP headers (C<X-Forwarded-For>, C<X-Real-IP>, C<Forwarded>,
-C<Forwarded-For>, C<X-Forwarded>, C<True-Client-IP>, C<CF-Connecting-IP>,
-C<X-Client-IP>, C<X-Cluster-Client-IP>, C<Fastly-Client-IP>) and
-C<REMOTE_ADDR> are left out or filtered as well. With it, sensitive cookies
-are still filtered, also inside the C<Cookie> header.
+C<Forwarded-For>, C<X-Forwarded>, C<X-Original-Forwarded-For>,
+C<True-Client-IP>, C<CF-Connecting-IP>, C<Client-IP>, C<X-Client-IP>,
+C<X-Cluster-Client-IP>, C<Fastly-Client-IP>, C<X-Envoy-External-Address>,
+C<X-ProxyUser-Ip>) and C<REMOTE_ADDR> are left out or filtered as well. With
+it, sensitive cookies are still filtered, also inside the C<Cookie> header.
+
+Headers holding URLs (C<Referer>, C<Origin>, C<X-Original-URL>,
+C<X-Rewrite-URL>, C<X-Original-URI>, C<X-Forwarded-Uri>, C<X-Forwarded-Url>)
+are scrubbed like the request URL, see L</"url">.
 
 =head1 ATTRIBUTES
+
+=head2 denylist
+
+  my $scrubber = Sentry::DataScrubber->new(
+    denylist => ['customer_id', qr/\Ainternal-/i]);
+
+Further sensitive names. A string matches names that are equal to it apart
+from case and separators (C<customer_id> matches C<CustomerId> and
+C<CUSTOMER-ID>, but not C<X-Customer-Id>); a regex is matched against the
+name as it is. See L<Sentry::SDK/"denylist">.
 
 =head2 send_default_pii
 
@@ -238,8 +289,11 @@ L<Sentry::SDK/"max_request_body_size">.
 =head2 from_current_client
 
   my $scrubber = Sentry::DataScrubber->from_current_client;
+  my $scrubber = Sentry::DataScrubber->from_current_client(@names);
 
-A scrubber configured with the options of the current client.
+A scrubber configured with the options of the current client. Further
+sensitive names, e.g. the session cookie of a framework, are added to its
+L</"denylist">.
 
 =head2 is_sensitive
 

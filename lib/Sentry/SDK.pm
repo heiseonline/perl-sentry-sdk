@@ -194,6 +194,16 @@ C<session>) are always replaced by C<[Filtered]>. Of the process environment
 only C<SERVER_NAME> and C<SERVER_PORT> (and C<REMOTE_ADDR> with this option)
 are sent.
 
+=head3 denylist
+
+  Sentry::SDK->init({ denylist => ['customer_id', qr/\Ainternal-/i] });
+
+Further names of parameters, headers, cookies and keys whose values are
+always replaced by C<[Filtered]>, in addition to the built-in list (see
+L<Sentry::DataScrubber>). Strings match names equal to them apart from case
+and separators, regexes are matched against the name. The session cookie of
+L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
+
 =head3 max_request_body_size
 
 How much of a request body (form parameters) to send: C<never>, C<small>

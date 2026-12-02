@@ -14,6 +14,7 @@ use constant CALLBACKS =>
 
 my %VALIDATORS = (
   (map { ($_ => \&_code) } CALLBACKS),
+  denylist                  => \&_patterns,
   ignore_errors             => \&_patterns,
   ignore_transactions       => \&_transaction_patterns,
   max_breadcrumbs           => \&_count,
