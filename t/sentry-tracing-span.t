@@ -4,6 +4,7 @@ use Mojo::Util 'dumper';
 use Sentry::Tracing::Span;
 use Sentry::Tracing::Transaction;
 use Test::More;
+use Time::HiRes;
 use Test::Spec;
 
 describe 'Sentry::Tracing::Span' => sub {
@@ -54,6 +55,11 @@ describe 'Sentry::Tracing::Span' => sub {
   it 'set_http_status()' => sub {
     $span->set_http_status(200);
     is $span->status => 'ok';
+  };
+
+  it 'start_timestamp defaults to the creation time' => sub {
+    my $before = Time::HiRes::time;
+    ok(Sentry::Tracing::Span->new->start_timestamp >= $before);
   };
 
   it 'finish()' => sub {

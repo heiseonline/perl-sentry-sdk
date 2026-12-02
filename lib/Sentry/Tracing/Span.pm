@@ -37,7 +37,7 @@ has description => undef;
 # representing the number of seconds that have elapsed since the Unix epoch. The
 # start_timestamp value must be greater or equal the timestamp value, otherwise
 # the Span is discarded as invalid.
-has start_timestamp => time;
+has start_timestamp => sub {time};
 
 # Required. A timestamp representing when the measuring finished. The format is
 # either a string as defined in RFC 3339 or a numeric (integer or float) value
