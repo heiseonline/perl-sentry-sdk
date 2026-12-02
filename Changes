@@ -3,6 +3,43 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Incompatible changes:
+
+  - Debug output is controlled by SENTRY_DEBUG only. The generic DEBUG
+    variable is ignored. SENTRY_DEBUG=1 enables all contexts, otherwise it
+    is a comma separated list of context names with `*` as wildcard
+    (previously regexes). Migration: replace DEBUG=<regex> with
+    SENTRY_DEBUG=<contexts>.
+  - Debug output goes to STDERR instead of STDOUT.
+  - Sentry::Hub->with_scope rethrows exceptions of the callback instead of
+    swallowing them, and returns the callback's result. Migration: callers
+    relying on the silent behavior must catch exceptions themselves.
+  - The capture context (second argument of capture_message,
+    capture_exception and capture_event) supports exactly the keys
+    contexts, extra, fingerprint, level, tags and user. Other keys are
+    ignored with a debug warning instead of being mapped to set_<key>.
+  - Without a DSN, start_transaction returns an unsampled transaction
+    instead of undef. The LWP and Mojo::UserAgent integrations therefore
+    add an unsampled sentry-trace header to outgoing requests made inside
+    such a transaction.
+  - Exceptions that are unblessed references are reported with their
+    reference type (e.g. HASH) and a dump limited to three levels.
+
+  Fixes:
+
+  - Fixed the sentry-trace header for unsampled spans.
+  - Fixed span start timestamps defaulting to the module load time.
+  - Fixed set_extras, scalar fingerprints and the capture context keys
+    `extra` and `contexts`, which silently dropped events.
+  - Fixed capturing unblessed references (`die { ... }`).
+  - Fixed both framework plugins crashing without a DSN.
+  - Fixed exceptions being swallowed while rendering Mojo templates.
+  - The DSN path prefix is now respected.
+  - SENTRY_DEBUG values can no longer make logging die.
+  - Logger->enable works.
+  - Errors captured while a child span is active keep the request data.
+  - LWP::UserAgent spans no longer contain stringified objects.
+
 1.3.9  2024-11-21 08:47:30 CET
 
   - Improved test stability (#29)
