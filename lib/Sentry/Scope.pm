@@ -278,12 +278,13 @@ sub capture_event ($self, $event, $hint = undef) {
 }
 
 # Returns what the client returns, i.e. the event id unless the event was
-# dropped. Capturing must never break the application.
+# dropped. Capturing must never break the application. Scalar context: a
+# client returning an empty list (e.g. a mock) means no event id.
 sub _capture ($self, $method, @args) {
   my $client = Sentry::Scope->get_client;
   return undef if !$client->is_active;
 
-  return try_catch(
+  return scalar try_catch(
     sub { $client->$method(@args, $self->_merged($client)) },
     sub ($error) {
       logger->error("Calling $method on the client failed: $error");

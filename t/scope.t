@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
+use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Scope;
@@ -588,6 +589,24 @@ describe 'Sentry::Scope' => sub {
 
       is(Sentry::Scope->get_isolation_scope->last_event_id, undef);
     };
+
+    it 'tolerate a client returning nothing (e.g. a mock in app tests)' =>
+      sub {
+        my $silent = Mock::Sentry::Client->new;
+        no warnings 'redefine';
+        local *Mock::Sentry::Client::capture_message   = sub {return};
+        local *Mock::Sentry::Client::capture_exception = sub {return};
+        local *Mock::Sentry::Client::capture_event     = sub {return};
+        my $scope = Sentry::Scope->get_current_scope->set_client($silent);
+
+        is_deeply [
+          [$scope->capture_message('nothing')],
+          [$scope->capture_exception('nothing')],
+          [$scope->capture_event({})],
+          Sentry::Scope->get_isolation_scope->last_event_id,
+        ],
+        [[undef], [undef], [undef], undef];
+      };
 
     it 'capture nothing with the client of an SDK not initialized' => sub {
       Sentry::Scope->_reset;
