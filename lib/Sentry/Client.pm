@@ -1,14 +1,13 @@
 package Sentry::Client;
 use Mojo::Base -base, -signatures;
 
-use Data::Dumper;
-use Mojo::Exception;
-use Mojo::Home;
+use Mojo::JSON qw(false true);
 use Mojo::Util 'dumper';
 use List::Util 'any';
 use POSIX ();
 use Scalar::Util 'blessed';
 use Sentry::DSN;
+use Sentry::Exception;
 use Sentry::Hub::Scope;
 use Sentry::Integration;
 use Sentry::Logger 'logger';
@@ -16,7 +15,7 @@ use Sentry::Normalizer;
 use Sentry::Options;
 use Sentry::SourceFileRegistry;
 use Sentry::Stacktrace;
-use Sentry::Stacktrace::Registry;
+use Sentry::Stacktrace::Origin;
 use Sentry::Transport::Http;
 use Sentry::Util qw(random truncate uuid4);
 use Time::HiRes qw(time);
@@ -82,54 +81,53 @@ sub capture_event ($self, $event, $hint = undef, $scope = undef) {
   return $self->_capture_event($event, $hint, $scope);
 }
 
+# The exception and its causes become exception values, oldest first. A
+# chain is linked by exception_id/parent_id, the most recent one has id 0.
 sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
-  # Plain strings and unblessed refs (`die { code => 42 }`) have neither a
-  # stack trace nor methods to call
-  my $type = ref $exception;
-  if (!blessed $exception) {
-    my $message = $type ? _dump_reference($exception) : $exception;
-    my $frames  = Sentry::Stacktrace::Registry->frames_for($message);
+  my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
+  $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
 
-    # Without a recorded stack the best we have is the capturing call site
-    $exception
-      = $frames
-      ? Mojo::Exception->new($message)->frames($frames)
-      : Mojo::Exception->new($message)->trace;
-    $type ||= ref $exception;
+  my @chain = Sentry::Exception->new(thrown => $exception)->chain;
+  my @values;
+  for my $id (0 .. $#chain) {
+    my $value = $self->_exception_value($chain[$id], $id == 0);
+
+    $value->{mechanism}
+      = { %mechanism, @chain > 1 ? (exception_id => $id) : () };
+    $value->{mechanism}->@{qw(type source parent_id)}
+      = ('chained', $chain[$id]->source, $id - 1)
+      if $id > 0;
+
+    unshift @values, $value;
   }
-
-  my $stacktrace = Sentry::Stacktrace->new({
-    exception    => $exception,
-    frame_filter => sub ($frame) {
-      $frame->module !~ m{^(Sentry::.*|Class::MOP|CGI::Carp|Try::Tiny)$};
-    },
-  });
 
   return {
     event_id  => $hint && $hint->{event_id},
     level     => ($hint && $hint->{level}) || Sentry::Severity->Error,
-    exception => {
-      values => [{
-        type  => $type,
-        value => $exception->can('to_string')
-        ? $exception->to_string
-        : "$exception",
-        module     => $type,
-        stacktrace => $stacktrace,
-      }]
-    }
+    exception => { values => \@values },
   };
 }
 
-# Deeply nested structures (e.g. a whole request object) would bloat the event
-sub _dump_reference ($reference) {
-  return Data::Dumper->new([$reference])
-    ->Indent(1)
-    ->Sortkeys(1)
-    ->Terse(1)
-    ->Useqq(1)
-    ->Maxdepth(3)
-    ->Dump;
+sub _exception_value ($self, $exception, $is_captured) {
+  my $origin = Sentry::Stacktrace::Origin->new(
+    map  { ($_ => $self->_options->{$_}) }
+    grep { $self->_options->{$_} } qw(in_app_include in_app_exclude)
+  );
+
+  # Without a known stack the best we have is the capturing call site
+  my $frames = $exception->caller_frames;
+  my $stacktrace
+    = $frames ? Sentry::Stacktrace->new(caller_frames => $frames, origin => $origin)
+    : $is_captured ? Sentry::Stacktrace->from_caller(origin => $origin)
+    :                undef;
+
+  my $module = $exception->module;
+  return {
+    type  => $exception->type,
+    value => $exception->value,
+    defined $module ? (module => $module) : (),
+    $stacktrace && $stacktrace->frames->@* ? (stacktrace => $stacktrace) : (),
+  };
 }
 
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {

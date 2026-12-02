@@ -64,7 +64,22 @@ Revision history for Sentry-SDK
   - Scope->clone copies the scope shallowly: containers are copied, the
     span is shared. The Clone dependency is gone.
   - Exceptions that are unblessed references are reported with their
-    reference type (e.g. HASH) and a dump limited to three levels.
+    reference type (e.g. HASH) and a dump limited to three levels, scrubbed
+    like request data. Nested objects are dumped as their class name only.
+  - Stack trace frames follow Sentry's protocol: `filename` instead of
+    `file_name`, relative to the home directory or, for library modules, to
+    their library directory. `function` is the subroutine containing the
+    line, not the one called there; code outside of subroutines has none.
+    Frames of perl's library directories, local::lib and Carton
+    (local/lib/perl5) are never in_app, also inside the home directory.
+    Sentry groups by these fields, so existing issues may get new groups.
+    Migration: adapt before_send hooks and fingerprint rules reading frames.
+  - String exceptions are reported with type `Error` instead of
+    `Mojo::Exception`. Exception values no longer contain the trailing
+    newline, the stack trace appended by Carp::confess or Devel::StackTrace,
+    or the source context of a Mojo::Exception; objects are described by
+    their message method if they have one. Migration: adapt alerts and
+    fingerprint rules matching type or value.
   - Inside a running Mojo::IOLoop events are sent in the background, at
     most 30 at a time; further events are dropped. Pending events are
     flushed at exit; exits that skip END blocks (POSIX::_exit) lose them.
@@ -178,6 +193,15 @@ Revision history for Sentry-SDK
     add_error_processor are applied to events with an exception.
   - Sentry::DataScrubber is documented, with is_sensitive and json_body.
   - Documentation of CGI::Application::Plugin::Sentry.
+  - Stack traces of exceptions carrying a Devel::StackTrace are reported:
+    Exception::Class (trace), Throwable with StackTrace::Auto (stack_trace)
+    and others.
+  - Causes of an exception (cause, previous or previous_exception) are
+    reported as chained exceptions, up to five.
+  - Exceptions carry a mechanism, by default `generic` and handled. The hint
+    of Sentry::Hub->capture_exception accepts `mechanism => { type => ...,
+    handled => 0 }`.
+  - Options in_app_include and in_app_exclude (module name prefixes).
 
   Fixes:
 
@@ -203,6 +227,11 @@ Revision history for Sentry-SDK
     credentials in the URL.
   - Separate hub instances no longer share one scope stack.
   - The source file cache is bounded.
+  - Stack traces no longer contain frames of the SDK (e.g. of the die
+    handler integration).
+  - Exception objects without stack trace of their own get the stack of the
+    capture_exception call, like strings, instead of none. Sentry could not
+    group them.
   - A string exception thrown again with the same message from another place
     (e.g. `die "failed\n"` in two subroutines) is reported with its own stack
     trace instead of the one of the first throw. Rethrows keep the original

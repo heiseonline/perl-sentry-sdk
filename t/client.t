@@ -9,6 +9,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Capture::Tiny 'capture_stderr';
 use Mock::Sentry::Transport::HTTP;
+use Mojo::JSON qw(decode_json encode_json false true);
 use Mojo::Util 'dumper';
 use POSIX ();
 use Scalar::Util 'looks_like_number';
@@ -24,6 +25,21 @@ use Test::Spec;
 
   package My::Error::Sub;
   use Mojo::Base 'My::Error';
+
+  package My::Chained;
+  use Mojo::Base -base;
+  has [qw(message cause)];
+}
+
+sub sent_exceptions ($transport) {
+  $transport->expect_to_have_sent_once;
+  return decode_json(encode_json($transport->events_sent->[0]{exception}))
+    ->{values};
+}
+
+# Exception values without their stack trace
+sub sent_values ($transport) {
+  return [map { delete $_->{stacktrace}; $_ } sent_exceptions($transport)->@*];
 }
 
 describe 'Sentry::Client' => sub {
@@ -116,29 +132,115 @@ describe 'Sentry::Client' => sub {
   };
 
   describe 'capture_exception()' => sub {
+    it 'captures a string' => sub {
+      $client->capture_exception("boom\n");
+
+      is_deeply sent_values($transport),
+        [{
+          type      => 'Error',
+          value     => 'boom',
+          mechanism => { type => 'generic', handled => true },
+        }];
+    };
+
+    it 'captures an exception object' => sub {
+      $client->capture_exception(My::Chained->new(message => 'oops'));
+
+      is_deeply sent_values($transport),
+        [{
+          type      => 'My::Chained',
+          module    => 'My::Chained',
+          value     => 'oops',
+          mechanism => { type => 'generic', handled => true },
+        }];
+    };
+
+    it 'takes the mechanism from the hint' => sub {
+      $client->capture_exception("boom\n",
+        { mechanism => { type => 'mojolicious', handled => 0 } });
+
+      is_deeply sent_values($transport)->[0]{mechanism},
+        { type => 'mojolicious', handled => false };
+    };
+
+    it 'captures causes as linked exceptions, oldest first' => sub {
+      my $exception = My::Chained->new(
+        message => 'top',
+        cause   => My::Chained->new(message => 'root')
+      );
+      $client->capture_exception($exception,
+        { mechanism => { type => 'cgi', handled => 0 } });
+
+      is_deeply sent_values($transport),
+        [
+          {
+            type      => 'My::Chained',
+            module    => 'My::Chained',
+            value     => 'root',
+            mechanism => {
+              type         => 'chained',
+              handled      => false,
+              source       => 'cause',
+              exception_id => 1,
+              parent_id    => 0,
+            },
+          },
+          {
+            type      => 'My::Chained',
+            module    => 'My::Chained',
+            value     => 'top',
+            mechanism => { type => 'cgi', handled => false, exception_id => 0 },
+          },
+        ];
+    };
+
+    it 'reports the capture location of exceptions without stack trace' =>
+      sub {
+        my $capture_line = __LINE__ + 1;
+        $client->capture_exception(My::Chained->new(message => 'oops'));
+        my $innermost
+        = sent_exceptions($transport)->[0]{stacktrace}{frames}[-1];
+
+        is_deeply [$innermost->@{qw(abs_path lineno)}],
+        [__FILE__, $capture_line];
+      };
+
+    it 'sends no stack trace for causes without one' => sub {
+      $client->capture_exception(My::Chained->new(
+        message => 'top',
+        cause   => My::Chained->new(message => 'root')
+      ));
+
+      is_deeply [map { exists $_->{stacktrace} ? 1 : 0 }
+          sent_exceptions($transport)->@*], [0, 1];
+    };
+
+    it 'applies in_app_include and in_app_exclude' => sub {
+      $client->_options->{in_app_exclude} = ['main'];
+      $client->capture_exception("boom\n");
+      my @frames = sent_exceptions($transport)->[0]{stacktrace}{frames}->@*;
+
+      is_deeply [grep { $_->{in_app} } @frames], [];
+    };
+
     it 'captures an unblessed reference' => sub {
       $client->capture_exception(
         { code => 42, deep => { a => { b => { c => 1 } } } });
 
-      $transport->expect_to_have_sent_once;
-      my %exception = $transport->events_sent->[0]{exception}{values}[0]->%*;
-      $exception{value} =~ s/0x[0-9a-f]+/ADDR/g;
-      is_deeply [@exception{qw(type module value)}],
-        [
-          'HASH', 'HASH',
-          qq[{\n  "code" => 42,\n  "deep" => {\n    "a" => {\n]
-          . qq[      "b" => 'HASH(ADDR)'\n    }\n  }\n}\n]
-        ];
+      is_deeply sent_values($transport),
+        [{
+          type  => 'HASH',
+          value => qq[{\n  "code" => 42,\n  "deep" => {\n    "a" => {\n]
+          . qq[      "b" => "HASH(...)"\n    }\n  }\n}\n],
+          mechanism => { type => 'generic', handled => true },
+        }];
     };
 
-    it 'captures a blessed object without to_string()' => sub {
-      my $exception = bless { message => 'oops' }, 'My::Exception';
+    it 'captures a blessed object without message' => sub {
+      my $exception = bless {}, 'My::Exception';
       $client->capture_exception($exception);
 
-      $transport->expect_to_have_sent_once;
-      my $event_exception
-        = $transport->events_sent->[0]{exception}{values}[0];
-      is_deeply [$event_exception->@{qw(type value)}],
+      is_deeply [sent_values($transport)->[0]->@{qw(type value)}],
         ['My::Exception', "$exception"];
     };
   };

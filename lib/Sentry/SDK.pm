@@ -230,6 +230,20 @@ A number between 0 and 1: the share of error and message events that is
 sent. Defaults to 1 (all). Transactions are sampled with
 L</traces_sample_rate>.
 
+=head3 in_app_include, in_app_exclude
+
+  Sentry::SDK->init({
+    in_app_include => ['My::Shared'],
+    in_app_exclude => ['My::App::Vendored'],
+  });
+
+Stack trace frames are marked as application code (C<in_app>) if their file
+lies below the application's home directory (see L<Mojo::Home>) and not in a
+library directory (perl's own, CPAN, local::lib or Carton's
+C<local/lib/perl5>). These options override that for the given module name
+prefixes: C<My::Shared> matches C<My::Shared> and C<My::Shared::Util>, but not
+C<My::SharedUtil>. C<in_app_include> takes precedence.
+
 =head3 before_send
 
   Sentry::SDK->init({
@@ -394,6 +408,12 @@ L</before_send> or an event processor, or an error inside the SDK).
 
 The id of the last error or message event sent (transactions don't count),
 e.g. to show it to the user. C<undef> if none was sent.
+Stack traces are taken from the exception if it carries one: Mojo::Exception,
+Exception::Class, Throwable with StackTrace::Auto and others providing a
+L<Devel::StackTrace> via C<trace> or C<stack_trace>. String exceptions get the
+stack trace recorded by the die handler integration. Exceptions found via
+C<cause>, C<previous> or C<previous_exception> are reported as chained
+exceptions.
 
 =head2 capture_message
 

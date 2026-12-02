@@ -1,6 +1,7 @@
 package Sentry::Integration::DieHandler;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
+use Sentry::Stacktrace;
 use Sentry::Stacktrace::Registry;
 
 # Perl's string exceptions carry no stack trace. Record it when they are
@@ -16,23 +17,15 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
   $SIG{__DIE__} = sub {
     my ($exception) = @_;
 
-    Sentry::Stacktrace::Registry->record($exception, _frames())
+    # The innermost frame is the die itself
+    Sentry::Stacktrace::Registry->record($exception,
+      Sentry::Stacktrace->from_caller->caller_frames)
       if defined $exception && !ref $exception;
 
     return _call_handler($previous, @_);
   };
 
   return;
-}
-
-# Same layout as Mojo::Exception frames; the first frame is the die itself
-sub _frames () {
-  my @frames;
-  my $level = 1;
-  while (my @caller = caller($level++)) {
-    push @frames, [@caller[0 .. 3]];
-  }
-  return \@frames;
 }
 
 sub _call_handler ($handler, @args) {

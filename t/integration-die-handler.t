@@ -15,13 +15,17 @@ use Sentry::Client;
 use Sentry::Integration::DieHandler;
 use Sentry::Stacktrace::Registry;
 use Test::Spec;
+use Try::Tiny;
 
-my $DIE_LINE;
+my ($DIE_LINE, $NEWLINE_DIE_LINE, $CALL_LINE, $CAPTURE_LINE);
 
-sub throws_string { $DIE_LINE = __LINE__; die 'boom' }
+sub throws_string       { $DIE_LINE         = __LINE__; die 'boom' }
+sub throws_newline      { $NEWLINE_DIE_LINE = __LINE__; die "boom\n" }
+sub calls_throws_string { $CALL_LINE        = __LINE__; throws_string() }
 
 sub captured_frames ($exception) {
   my $transport = Mock::Sentry::Transport::HTTP->new;
+  $CAPTURE_LINE = __LINE__ + 1;
   Sentry::Client->new(_transport => $transport)->capture_exception($exception);
   my $stacktrace
     = $transport->events_sent->[0]{exception}{values}[0]{stacktrace};
@@ -119,10 +123,23 @@ describe 'Sentry::Integration::DieHandler' => sub {
     before each => sub { install_handler() };
 
     it 'reports where a string exception was thrown' => sub {
-      eval { throws_string() };
-      my $innermost = captured_frames($@)->[-1];
+      eval { calls_throws_string() };
+      my @frames = captured_frames($@)->@*;
 
-      is_deeply [$innermost->@{qw(lineno abs_path)}], [$DIE_LINE, __FILE__];
+      is_deeply [map { [$_->@{qw(abs_path lineno function)}] }
+          @frames[-2, -1]],
+        [
+          [__FILE__, $CALL_LINE, 'main::calls_throws_string'],
+          [__FILE__, $DIE_LINE,  'main::throws_string'],
+        ];
+    };
+
+    it 'contains no frames of the SDK' => sub {
+      eval { throws_string() };
+      is_deeply [
+        grep { "$_->{module} @{[ $_->{function} // '' ]}" =~ /Sentry::/ }
+          captured_frames($@)->@*
+      ], [];
     };
 
     it 'keeps the original location on rethrow' => sub {
@@ -135,9 +152,32 @@ describe 'Sentry::Integration::DieHandler' => sub {
       is $innermost->{lineno}, $DIE_LINE;
     };
 
+    it
+      'keeps the original location on rethrow from a Try::Tiny catch block' =>
+      sub {
+        eval {
+          try { throws_newline() } catch { die $_ };
+        };
+        my $innermost = captured_frames($@)->[-1];
+
+        is $innermost->{lineno}, $NEWLINE_DIE_LINE;
+      };
+
+    it 'reports the latest of two places throwing the same message' => sub {
+      eval { throws_newline() };
+      eval { die "boom\n" };
+      my $other_line = __LINE__ - 1;
+      my $innermost  = captured_frames($@)->[-1];
+
+      is $innermost->{lineno}, $other_line;
+    };
+
     it 'falls back to the capture location without a recorded stack' => sub {
       Sentry::Stacktrace::Registry->clear;
-      ok scalar captured_frames("unknown\n")->@*;
+      my $innermost = captured_frames("unknown\n")->[-1];
+
+      is_deeply [$innermost->@{qw(abs_path lineno function)}],
+        [__FILE__, $CAPTURE_LINE, 'main::captured_frames'];
     };
   };
 };

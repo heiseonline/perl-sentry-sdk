@@ -7,68 +7,55 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
-use Config qw(%Config);
 use Mock::Sentry::SourceFileRegistry;
-use Mojo::Exception;
-use Mojo::Home;
-use Mojo::JSON qw(decode_json encode_json);
+use Mojo::JSON qw(decode_json encode_json false true);
 use Sentry::Stacktrace::Frame;
-use Test::Exception;
 use Test::Spec;
 
 describe 'Sentry::Stacktrace::Frame' => sub {
-  my $home;
+  my $registry;
   my $frame;
-  my $frame_json;
 
   before each => sub {
-    $home  = Mojo::Home->new->detect;
-    $frame = Sentry::Stacktrace::Frame->new(
-      _source_file_registry => Mock::Sentry::SourceFileRegistry->new,
+    $registry = Mock::Sentry::SourceFileRegistry->new;
+    $frame    = Sentry::Stacktrace::Frame->new(
+      _source_file_registry => $registry,
       module                => 'My::Module',
-      filename              => $home->child('My', 'Module.pm')->to_string,
-      line                  => 1,
-      subroutine            => 'my_method',
+      abs_path              => '/app/lib/My/Module.pm',
+      filename              => 'lib/My/Module.pm',
+      line                  => 12,
+      function              => 'My::Module::run',
+      in_app                => 1,
     );
-    $frame_json = decode_json encode_json $frame;
   };
 
-  describe 'External frames' => sub {
-    it 'absolute external path' => sub {
-      ok $frame_json->{in_app};
-
-      $frame->filename('/external/External/Module.pm');
-      $frame_json = decode_json encode_json $frame;
-      ok !$frame_json->{in_app};
-    };
-
-    it 'CPAN modules' => sub {
-      ok $frame_json->{in_app};
-
-      $frame->filename(
-        $home->child($Config{siteprefix}, 'Module.pm')->to_string);
-
-      $frame_json = decode_json encode_json $frame;
-      ok !$frame_json->{in_app};
-    };
+  it 'serializes to a Sentry frame with source context' => sub {
+    is_deeply decode_json(encode_json($frame)),
+      {
+        in_app       => true,
+        abs_path     => '/app/lib/My/Module.pm',
+        filename     => 'lib/My/Module.pm',
+        lineno       => 12,
+        module       => 'My::Module',
+        function     => 'My::Module::run',
+        pre_context  => 'pre context',
+        context_line => 'context line',
+        post_context => 'post context',
+      };
   };
 
-  it 'correctly identifies local frames as in-app' => sub {
-    $frame->filename('lib/My/Module.pm');
-    $frame_json = decode_json encode_json $frame;
-    ok $frame_json->{in_app};
+  it 'reads the source context of the absolute path' => sub {
+    encode_json($frame);
+    is_deeply $registry->requests,
+      [{ file => '/app/lib/My/Module.pm', line => 12 }];
   };
 
-  it 'has file context' => sub {
-    is $frame_json->{pre_context},  'pre context';
-    is $frame_json->{context_line}, 'context line';
-    is $frame_json->{post_context}, 'post context';
-  };
+  it 'omits the function of code outside of subroutines' => sub {
+    $frame->function(undef)->in_app(0);
+    my $json = decode_json(encode_json($frame));
 
-  it 'has relative filename' => sub {
-    is $frame_json->{file_name}, 'My/Module.pm';
+    is_deeply [exists $json->{function}, $json->{in_app}], ['', false];
   };
 };
 
 runtests;
-
