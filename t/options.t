@@ -17,6 +17,7 @@ sub normalized_with_warnings ($options) {
 
 my %DEFAULTS = (
   attach_stacktrace      => 1,
+  http_timeout           => 2,
   ignore_errors          => [],
   ignore_transactions    => [],
   include_source_context => 1,
@@ -63,6 +64,7 @@ describe 'Sentry::Options' => sub {
       ca_certs                  => __FILE__,
       http_proxy                => '',
       https_proxy               => 'http://proxy.example.com:3128',
+      http_timeout              => 0.5,
       sample_rate               => 0.5,
       server_name               => 'web1',
       trace_propagation_targets => ['example.com', qr/^https:/],
@@ -148,6 +150,7 @@ describe 'Sentry::Options' => sub {
       debug                 => {},
       dsn                   => 'sentry.example.com',
       environment           => [],
+      http_timeout          => 0,
       in_app_include        => [undef],
       integrations          => ['My::Integration'],
       max_request_body_size => 'huge',
@@ -163,6 +166,8 @@ describe 'Sentry::Options' => sub {
           . 'not a DSN (https://<key>@<host>/<project id>)',
           '[Sentry] WARNING: Ignoring invalid option environment: '
           . 'not a string',
+          '[Sentry] WARNING: Ignoring invalid option http_timeout: '
+          . 'not a positive number',
           '[Sentry] WARNING: Ignoring invalid option in_app_include: '
           . 'not a string or a list of strings',
           '[Sentry] WARNING: Ignoring invalid option integrations: '

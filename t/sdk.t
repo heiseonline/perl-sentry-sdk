@@ -28,6 +28,7 @@ sub default_options () {
     },
     default_integrations   => 1,
     attach_stacktrace      => 1,
+    http_timeout           => 2,
     ignore_errors          => [],
     ignore_transactions    => [],
     include_source_context => 1,

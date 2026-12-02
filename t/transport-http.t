@@ -78,6 +78,15 @@ describe 'Sentry::Transport::Http' => sub {
       ];
   };
 
+  it 'limits blocking requests to http_timeout' => sub {
+    is_deeply [
+      map { Sentry::Transport::Http->from_options($_)->_sender->timeout }
+        { dsn => 'https://key@sentry.example.com/1' },
+      { dsn => 'https://key@sentry.example.com/1', http_timeout => 0.5 }
+      ],
+      [2, 0.5];
+  };
+
   describe '_sentry_url' => sub {
     it 'builds the API URL' => sub {
       is sentry_url('https://key@sentry.example.com/42'),

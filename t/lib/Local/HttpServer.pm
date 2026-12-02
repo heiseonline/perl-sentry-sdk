@@ -10,7 +10,10 @@ use Time::HiRes;
 
 # A minimal HTTP(S) server in a child process, without Mojolicious: answers
 # each connection with the next of the given responses (undef: never
-# answers) and reports the raw requests it got.
+# answers; a list: its parts with a pause in between) and reports the raw
+# requests it got.
+
+use constant _PAUSE => 0.5;
 
 has [qw(port _reader _pid)];
 has scheme => 'http';
@@ -103,7 +106,11 @@ sub _serve ($server, $writer, @responses) {
       Time::HiRes::sleep(5);
       next;
     }
-    print {$client} $response;
+    my @parts = ref $response ? $response->@* : $response;
+    while (@parts) {
+      print {$client} shift @parts;
+      Time::HiRes::sleep(_PAUSE) if @parts;
+    }
     close $client;
   }
   return;

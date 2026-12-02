@@ -24,6 +24,7 @@ has dsn => undef;
 
 # The options of the same name (see Sentry::SDK)
 has [qw(http_proxy https_proxy ca_certs)];
+has http_timeout => 2;
 
 has _connection => sub ($self) {
   return Sentry::Transport::Connection->new(
@@ -32,7 +33,10 @@ has _connection => sub ($self) {
   );
 };
 has _sender => sub ($self) {
-  Sentry::Transport::Sender::HttpTiny->new(connection => $self->_connection);
+  Sentry::Transport::Sender::HttpTiny->new(
+    connection => $self->_connection,
+    timeout    => $self->http_timeout
+  );
 };
 has _loop_sender => sub ($self) {
   Sentry::Transport::Sender::Mojo->new(connection => $self->_connection);
@@ -71,7 +75,8 @@ sub from_options ($class, $options) {
   return $class->new(
     dsn => Sentry::DSN->parse($options->{dsn}),
     map { ($_ => $options->{$_}) }
-      grep { defined $options->{$_} } qw(http_proxy https_proxy ca_certs)
+      grep { defined $options->{$_} }
+      qw(http_proxy https_proxy ca_certs http_timeout)
   );
 }
 
@@ -264,8 +269,9 @@ not followed.
 
   my $transport = Sentry::Transport::Http->new(dsn => $dsn);
 
-C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy> and C<ca_certs>
-are optional, see L<Sentry::SDK/"init">. Dies on unknown attributes.
+C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>
+and C<http_timeout> are optional, see L<Sentry::SDK/"init">. Dies on
+unknown attributes.
 
 =head2 from_options
 

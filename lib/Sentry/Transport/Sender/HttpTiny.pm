@@ -3,15 +3,17 @@ use Sentry::Base -base;
 
 # 0.083 fixed CVE-2023-31486: before, certificates were not verified by
 # default, and perl 5.30 to 5.36 ship older releases
-use HTTP::Tiny 0.083 ();
+use HTTP::Tiny 0.083            ();
+use Sentry::Transport::Deadline ();
 use Sentry::Transport::Response ();
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
 # response: works in every process, forked children and event loops included
 
-use constant _TIMEOUT => 2;
-
 has connection => undef;    # Sentry::Transport::Connection
+
+# Seconds a request may take as a whole (option http_timeout)
+has timeout => 2;
 
 # Per process: closing the connection a forked child inherited would shut
 # down the TLS session of the parent. Dropping the client leaves that to
@@ -22,7 +24,6 @@ has _http => sub ($self) {
   my $connection = $self->connection;
   my $proxy      = $connection->proxy;
   return HTTP::Tiny->new(
-    timeout    => _TIMEOUT,
     keep_alive => 1,
 
     # A redirect would take the credentials and the event elsewhere
@@ -49,7 +50,9 @@ sub _client ($self) {
 # Returns the requests that were rejected: none, all are sent
 sub send ($self, @requests) {
   for my $request (@requests) {
-    my $response = $self->_client->post($request->url,
+    my $client = $self->_client;
+    $client->timeout(Sentry::Transport::Deadline->in($self->timeout));
+    my $response = $client->post($request->url,
       { headers => $request->headers, content => $request->body });
     $request->respond(_response($response));
   }
@@ -97,8 +100,9 @@ Sentry::Transport::Sender::HttpTiny - Internal: posts envelopes with HTTP::Tiny
 =head1 DESCRIPTION
 
 Internal sender of L<Sentry::Transport::Http>. Sends each request right
-away and waits for the response, at most two seconds of inactivity, through
-the proxy and with the certificates of its L<Sentry::Transport::Connection>.
+away and waits for the response, at most C<timeout> seconds for the request
+as a whole (connect, TLS handshake, sending, response), through the proxy
+and with the certificates of its L<Sentry::Transport::Connection>.
 Certificates are always verified; redirects are not followed.
 
 =cut

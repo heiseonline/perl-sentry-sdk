@@ -20,7 +20,8 @@ Revision history for Sentry-SDK
       name and User-Agent). Migration: proxies or firewalls that only let
       /api/<project>/store/ pass must allow the envelope endpoint.
     - Envelopes are sent with HTTP::Tiny instead of Mojo::UserAgent, which
-      waits for Sentry's response (at most 2 seconds of inactivity). Only
+      waits for Sentry's response: at most 2 seconds for the request as a
+      whole (new option http_timeout; name resolution is not limited). Only
       inside a running Mojo::IOLoop they are sent in the background with
       Mojo::UserAgent, at most 30 at a time; further events are dropped.
       Pending events are flushed at exit; exits that skip END blocks
@@ -369,7 +370,8 @@ Revision history for Sentry-SDK
       errors and messages).
     - max_breadcrumbs (default 100, SENTRY_MAX_BREADCRUMBS; #22),
       max_spans, server_name, normalize_depth and normalize_max_breadth.
-    - project_root, ca_certs, http_proxy and https_proxy (see above).
+    - project_root, ca_certs, http_proxy, https_proxy and http_timeout
+      (see above).
     - attach_stacktrace (see above) and include_source_context (default
       on; 0 sends no source code).
     - trace_propagation_targets: hosts, URL prefixes or regexes the URL of

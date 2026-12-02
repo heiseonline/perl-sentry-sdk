@@ -17,8 +17,12 @@ delete @ENV{
 };
 
 sub sender ($url, %connection) {
-  return Sentry::Transport::Sender::HttpTiny->new(connection =>
-      Sentry::Transport::Connection->new(url => $url, %connection));
+  my $timeout = delete $connection{timeout};
+  return Sentry::Transport::Sender::HttpTiny->new(
+    connection =>
+      Sentry::Transport::Connection->new(url => $url, %connection),
+    defined $timeout ? (timeout => $timeout) : (),
+  );
 }
 
 sub post ($url, %connection) {
@@ -96,7 +100,7 @@ subtest 'reports failures without response' => sub {
     [1, 1];
 };
 
-subtest 'gives up on a server that never answers' => sub {
+subtest 'gives up on a server that never answers after 2 seconds' => sub {
   my $server = Local::HttpServer->start(undef);
 
   my $started    = Time::HiRes::time;
@@ -104,7 +108,34 @@ subtest 'gives up on a server that never answers' => sub {
   my $waited     = Time::HiRes::time - $started;
   $server->stop;
 
-  is_deeply [$response->is_network_error, $waited < 4], [1, 1];
+  is_deeply [$response->is_network_error, $waited >= 2 && $waited < 2.5],
+    [1, 1];
+};
+
+subtest 'limits the request as a whole, not each read' => sub {
+  my $server = Local::HttpServer->start(
+    ["HTTP/1.1 200 OK\r\n", map {"X-Slow: $_\r\n"} 1 .. 10]);
+
+  my $started    = Time::HiRes::time;
+  my ($response) = post($server->url, timeout => 1);
+  my $waited     = Time::HiRes::time - $started;
+  $server->stop;
+
+  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 1.5],
+    [1, 1];
+};
+
+subtest 'limits the TLS handshake' => sub {
+  my $server = Local::HttpServer->start(undef);
+
+  my $started = Time::HiRes::time;
+  my ($response)
+    = post('https://127.0.0.1:' . $server->port . '/', timeout => 1);
+  my $waited = Time::HiRes::time - $started;
+  $server->stop;
+
+  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 1.5],
+    [1, 1];
 };
 
 subtest 'does not follow redirects' => sub {

@@ -216,6 +216,20 @@ non-blocking L<Mojo::UserAgent> requests take the scopes along (see
 L<Sentry::Integration::MojoIOLoop>); for others use
 L<Sentry::Scope/"bind_scopes">.
 
+=head1 SENDING
+
+Events are sent with L<HTTP::Tiny>, and the application waits for the
+response, at most L</http_timeout> seconds. Inside a running
+L<Mojo::IOLoop> of an application using Mojolicious, they are sent in the
+background with L<Mojo::UserAgent> instead, at most 30 at a time.
+
+Failed requests are not retried. While Sentry rate-limits the project
+(C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
+limited categories are dropped. After repeated network errors of requests
+the application waited for, events are dropped for a while (2 seconds,
+doubling up to 5 minutes). Requests in the background never suspend
+sending.
+
 =head1 FUNCTIONS
 
 =head2 init
@@ -329,6 +343,21 @@ L<IO::Socket::SSL> uses: C<SSL_CERT_FILE> or C<SSL_CERT_DIR>, else those of
 OpenSSL, else L<Mozilla::CA>. If that is only a directory, sending without
 a running L<Mojo::IOLoop> (with L<HTTP::Tiny>) also trusts a bundle file:
 Mozilla::CA or the system's. Certificates are always verified.
+
+=head3 http_timeout
+
+  Sentry::SDK->init({ http_timeout => 1 });
+
+The seconds an event may take to be sent where the application waits for
+it (with L<HTTP::Tiny>, see L</flush>), from connecting through the TLS
+handshake to the response: default 2. Name resolution is not limited. A
+request taking longer counts as failed, and after repeated failures the SDK
+drops events for a while (see L</SENDING>) instead of letting an
+unreachable Sentry slow down every request. A slow but successful response
+is no failure, as in the official SDKs. Requests in the background of
+L<Mojo::IOLoop> get generous timeouts instead (10 seconds to connect, 30
+for the response), since a handler blocking the loop for a while must not
+make them fail.
 
 =head3 server_name
 

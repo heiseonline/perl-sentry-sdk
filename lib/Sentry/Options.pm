@@ -29,6 +29,7 @@ my %VALIDATORS = (
   (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
   ca_certs                  => \&_readable_file,
+  http_timeout              => \&_positive_number,
   denylist                  => \&_patterns,
   dsn                       => \&_dsn,
   ignore_errors             => \&_patterns,
@@ -48,6 +49,7 @@ my %VALIDATORS = (
 
 use constant _BODY_SIZES => qw(never small medium always);
 
+use constant _DEFAULT_HTTP_TIMEOUT          => 2;
 use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
 use constant _DEFAULT_MAX_SPANS             => 1000;
 use constant _DEFAULT_MAX_VALUE_LENGTH      => 8192;
@@ -56,6 +58,7 @@ use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
 
 my %DEFAULTS = (
   attach_stacktrace      => sub {1},
+  http_timeout           => \&_DEFAULT_HTTP_TIMEOUT,
   include_source_context => sub {1},
   ignore_errors          => sub { [] },
   ignore_transactions    => sub { [] },
@@ -150,6 +153,16 @@ sub _is_boolean ($value) {
 sub _rate ($value) {
   die "not a number between 0 and 1\n"
     if !(looks_like_number($value) && $value >= 0 && $value <= 1);    # NaN
+  return 0+ $value;
+}
+
+# NaN and infinity look like numbers, too; only finite ones equal
+# themselves after subtracting themselves
+sub _positive_number ($value) {
+  die "not a positive number\n"
+    if ref $value
+    || !looks_like_number($value)
+    || !($value > 0 && $value - $value == 0);
   return 0+ $value;
 }
 
