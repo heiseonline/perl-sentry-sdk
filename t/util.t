@@ -1,5 +1,6 @@
 use Mojo::Base -strict, -signatures;
 
+use Mojo::JSON qw(encode_json);
 use Mojo::Util 'dumper';
 use Test::More;
 use Sentry::Util qw(
@@ -91,7 +92,20 @@ subtest 'random() keeps an srand() of the application' => sub {
 };
 
 subtest 'truncate()' => sub {
-  is(truncate('abcdef', 2), 'ab...');
+  is_deeply [
+    map { truncate(@$_) } ['abcdef', 5],
+    ['abcdef', 6],
+    ['abcdef', 2],
+    ['abcdef', 0],
+    [undef,    2]
+    ],
+    ['ab...', 'abcdef', 'ab', 'abcdef', undef];
+};
+
+subtest 'truncate() keeps numbers' => sub {
+  my @numbers = (1234567890, 0.123456789);
+  is encode_json([map { truncate($_, 5) } @numbers]),
+    '[1234567890,0.123456789]';
 };
 
 subtest 'merge()' => sub {

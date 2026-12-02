@@ -3,27 +3,30 @@ use Mojo::Base -base, -signatures;
 
 use Scalar::Util    qw(blessed refaddr);
 use Sentry::Options ();
+use Sentry::Util    qw(truncate);
 use Try::Tiny       qw(catch try);
 
 has depth       => sub { Sentry::Options->default('normalize_depth') };
 has max_breadth => sub { Sentry::Options->default('normalize_max_breadth') };
+has max_value_length => sub { Sentry::Options->default('max_value_length') };
 
 # Returns a copy of $data that every JSON encoder can serialize and that
-# can't bloat the event: cycles are broken, depth and breadth are limited,
-# objects become their TO_JSON data or their string.
+# can't bloat the event: cycles are broken, depth, breadth and the length of
+# strings are limited, objects become their TO_JSON data or their string.
 sub normalize ($self, $data) {
   return $self->_normalize($data, $self->depth, {});
 }
 
 sub _normalize ($self, $value, $depth, $ancestors) {
   my $type = ref $value;
-  return $value if !$type || $type eq 'SCALAR';    # SCALAR refs are booleans
+  return truncate($value, $self->max_value_length) if !$type;
+  return $value if $type eq 'SCALAR';    # SCALAR refs are booleans
 
   my $address = refaddr $value;
   return '[Circular ~]' if $ancestors->{$address};
 
   # Only ancestors make a cycle: siblings may share a reference
-  local $ancestors->{$address} = 1;                ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = 1;      ## no critic (Variables::ProhibitLocalVars)
 
   if (blessed $value) {
     return $value if $value->isa('JSON::PP::Boolean');

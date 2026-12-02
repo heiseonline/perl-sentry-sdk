@@ -17,6 +17,7 @@ use Scalar::Util 'looks_like_number';
 use Sentry::Client;
 use Sentry::Hub::Scope;
 use Sentry::Severity;
+use Sentry::Tracing::Span;
 use Test::Spec;
 
 {
@@ -488,6 +489,33 @@ describe 'Sentry::Client' => sub {
         ];
     };
 
+    it 'cuts strings of breadcrumbs, spans and request data' => sub {
+      $client->_options->{max_value_length} = 5;
+      my $span  = Sentry::Tracing::Span->new(description => 'SELECT 1, 2');
+      my $scope = Sentry::Hub::Scope->new;
+      $scope->add_breadcrumb({
+        message => 'SELECT 1', data => { x => 'yyyyyy' } });
+
+      $client->capture_event(
+        {
+          request => { headers => { Referer => 'https://example.com' } },
+          spans   => [$span],
+        },
+        undef, $scope
+      );
+
+      my $event = $transport->events_sent->[0];
+      is_deeply [
+        $event->{request},
+        $event->{breadcrumbs}[0]->@{qw(message data)},
+        $event->{spans}[0]{description}
+        ],
+        [
+          { headers => { Referer => 'ht...' } }, 'SE...',
+          { x       => 'yy...' },                'SE...'
+        ];
+    };
+
     it 'turns tags into strings of at most 200 characters' => sub {
       my $flag  = 1;
       my $scope = Sentry::Hub::Scope->new(
@@ -511,7 +539,7 @@ describe 'Sentry::Client' => sub {
           flag  => 'true',
           bool  => 'false',
           url   => 'https://example.com',
-          long  => 'x' x 199 . "\N{HORIZONTAL ELLIPSIS}",
+          long  => 'x' x 197 . '...',
           name  => 'jane',
         });
     };
@@ -538,7 +566,7 @@ describe 'Sentry::Client' => sub {
       is_deeply [$transport->events_sent->[0]{exception},
         $event->{exception}],
         [
-          { values => [{ type => 'X', value => 'too l...' }] },
+          { values => [{ type => 'X', value => 'to...' }] },
           { values => [{ type => 'X', value => 'too long' }] }
         ];
     };

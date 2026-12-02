@@ -30,7 +30,7 @@ my %VALIDATORS = (
 
 use constant DEFAULT_MAX_BREADCRUMBS       => 100;
 use constant DEFAULT_MAX_SPANS             => 1000;
-use constant DEFAULT_MAX_VALUE_LENGTH      => 250;
+use constant DEFAULT_MAX_VALUE_LENGTH      => 8192;
 use constant DEFAULT_NORMALIZE_DEPTH       => 10;
 use constant DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
 

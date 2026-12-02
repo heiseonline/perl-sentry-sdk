@@ -36,7 +36,7 @@ sub default_options () {
     ignore_transactions   => [],
     max_breadcrumbs       => 100,
     max_spans             => 1000,
-    max_value_length      => 250,
+    max_value_length      => 8192,
     normalize_depth       => 10,
     normalize_max_breadth => 1000,
     sample_rate           => 1,

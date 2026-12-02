@@ -184,12 +184,14 @@ sub close ($self, $timeout = undef) {
 }
 
 # The parts of the event filled with arbitrary data by the application or
-# integrations must not break serialization or bloat the event
+# integrations must not break serialization or bloat the event, e.g. SQL
+# statements of breadcrumbs and spans or header values
 sub _normalize_event ($self, $event) {
   my $options    = $self->_options;
   my $normalizer = Sentry::Normalizer->new(
-    depth       => $options->{normalize_depth},
-    max_breadth => $options->{normalize_max_breadth},
+    depth            => $options->{normalize_depth},
+    max_breadth      => $options->{normalize_max_breadth},
+    max_value_length => $options->{max_value_length},
   );
   my %normalized = $event->%*;
 
@@ -198,14 +200,11 @@ sub _normalize_event ($self, $event) {
       if defined $normalized{$key};
   }
 
-  $normalized{breadcrumbs} = [
-    map {
-      ref $_ eq 'HASH' && defined $_->{data}
-        ? { $_->%*, data => $normalizer->normalize($_->{data}) }
-        : $_
-    } $normalized{breadcrumbs}->@*
-    ]
-    if ref $normalized{breadcrumbs} eq 'ARRAY';
+  # Each item on its own: the depth limit is meant for the data inside
+  for my $key (qw(breadcrumbs spans)) {
+    $normalized{$key} = [map { $normalizer->normalize($_) } $event->{$key}->@*]
+      if ref $event->{$key} eq 'ARRAY';
+  }
 
   return \%normalized;
 }
@@ -223,11 +222,7 @@ sub _tag_value ($value) {
     if ref $value eq 'SCALAR'
     || (blessed $value && $value->isa('JSON::PP::Boolean'));
 
-  my $string = "$value";
-  return
-    length $string > MAX_TAG_VALUE_LENGTH
-    ? substr($string, 0, MAX_TAG_VALUE_LENGTH - 1) . "\N{HORIZONTAL ELLIPSIS}"
-    : $string;
+  return truncate("$value", MAX_TAG_VALUE_LENGTH);
 }
 
 sub _apply_client_options ($self, $event) {

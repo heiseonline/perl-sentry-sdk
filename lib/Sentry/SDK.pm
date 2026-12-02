@@ -342,8 +342,12 @@ Further spans work, but are not sent.
 
 =head3 max_value_length
 
-Messages and exception values are cut after this many characters, default
-250.
+Strings in events are cut after this many characters, default 8192:
+messages, exception values, breadcrumbs (e.g. SQL statements), span
+descriptions and data, request data (e.g. header values), contexts, extra
+data and the user. 0 disables the limit, except for exception values,
+which are always cut at 65,536 characters. Tag values are always limited
+to 200 characters.
 
 =head3 normalize_depth and normalize_max_breadth
 

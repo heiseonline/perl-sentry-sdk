@@ -63,6 +63,16 @@ describe 'Sentry::Normalizer' => sub {
     is_deeply $normalizer->normalize([1, 2, 3]), [1, 2, '[MaxProperties ~]'];
   };
 
+  it 'limits the length of strings, keeping numbers' => sub {
+    $normalizer->max_value_length(5);
+    my $number = 1234567;
+
+    is encode_json($normalizer->normalize(
+      { text => 'abcdefgh', short => 'abcde', number => $number }
+      )),
+      encode_json({ number => 1234567, short => 'abcde', text => 'ab...' });
+  };
+
   it 'serializes objects with TO_JSON, stringifies others' => sub {
     my $plain  = My::Plain->new;
     my $broken = My::Broken->new;

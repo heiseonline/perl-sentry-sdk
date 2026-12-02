@@ -1,6 +1,7 @@
 package Sentry::Util;
 use Mojo::Base -strict, -signatures;
 
+use B              ();
 use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 
@@ -10,6 +11,7 @@ use constant _URANDOM     => '/dev/urandom';
 use constant _BYTE_VALUES => 256;
 use constant _UUID_BYTES  => 16;
 use constant _STAT_RDEV   => 6;
+use constant _ELLIPSIS    => '...';
 
 # [index, mask, bits] of the bytes holding the version (4) and the variant
 # (RFC 4122) of a UUID
@@ -88,10 +90,21 @@ sub _is_device ($handle, $device) {
   return @stat && -c _ && $stat[_STAT_RDEV] == $device;
 }
 
+# At most $max characters, the last ones replaced by an ellipsis; no limit
+# for 0. Numbers are left alone, as JSON encoders tell them apart from
+# strings by the same flags.
 sub truncate ($string, $max = 0) {
-  return $string if (ref($string) || $max == 0);
+  return $string
+    if !defined $string || ref $string || !$max || _is_number($string);
 
-  return length($string) <= $max ? $string : substr($string, 0, $max) . '...';
+  return $string if length $string <= $max;
+  return substr($string, 0, $max) if $max <= length _ELLIPSIS;
+  return substr($string, 0, $max - length _ELLIPSIS) . _ELLIPSIS;
+}
+
+sub _is_number ($value) {
+  my $flags = B::svref_2object(\$value)->FLAGS;
+  return $flags & (B::SVp_IOK | B::SVp_NOK) && !($flags & B::SVp_POK);
 }
 
 sub merge ($target, $source, $key) {
