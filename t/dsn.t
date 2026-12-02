@@ -31,6 +31,15 @@ describe 'Sentry::DSN' => sub {
     is($dsn->port, '9000');
   };
 
+  it 'to_public_string() leaves out the secret' => sub {
+    is_deeply [
+      map { Sentry::DSN->parse($_)->to_public_string }
+        'https://key:secret@example.com:9000/sentry/42',
+      'https://key@example.com/42'
+      ],
+      ['https://key@example.com:9000/sentry/42', 'https://key@example.com/42'];
+  };
+
   it 'path' => sub {
     is($dsn->path, '/foo/bar');
 

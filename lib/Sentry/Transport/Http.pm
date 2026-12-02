@@ -4,31 +4,38 @@ use Mojo::Base -base, -signatures;
 use HTTP::Status qw(:constants);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
-use Mojo::Util 'dumper';
 use Readonly;
 use Sentry::Envelope;
-use Sentry::Hub;
 use Sentry::Logger 'logger';
+use Sentry::SDK ();
+use Sentry::Transport::Backoff;
+use Sentry::Transport::RateLimits;
+use Time::HiRes;
 
 Readonly my $SENTRY_API_VERSION => '7';
+Readonly my $MAX_PENDING        => 30;
+Readonly my $DEFAULT_TIMEOUT    => 2;
+
+has dsn => undef;
 
 has _http => sub {
   Mojo::UserAgent->new(request_timeout => 5, connect_timeout => 1);
 };
-has _sentry_client => 'perl-sentry/1.0';
+has _sentry_client => sub { 'sentry.perl/' . Sentry::SDK->VERSION };
 has _headers       => sub ($self) {
-  my @header = (
+  my @auth = (
     "Sentry sentry_version=$SENTRY_API_VERSION",
-    "sentry_client=" . $self->_sentry_client,
+    'sentry_client=' . $self->_sentry_client,
     'sentry_key=' . $self->dsn->user,
   );
 
   my $pass = $self->dsn->pass;
-  push @header, "sentry_secret=$pass" if $pass;
+  push @auth, "sentry_secret=$pass" if $pass;
 
   return {
-    'Content-Type'  => 'application/json',
-    'X-Sentry-Auth' => join(', ', @header),
+    'Content-Type'  => 'application/x-sentry-envelope',
+    'User-Agent'    => $self->_sentry_client,
+    'X-Sentry-Auth' => join(', ', @auth),
   };
 };
 has _sentry_url => sub ($self) {
@@ -38,114 +45,181 @@ has _sentry_url => sub ($self) {
   return sprintf('%s://%s%s/api/%d',
     $dsn->protocol, $dsn->host_port, $dsn->path, $dsn->project_id);
 };
-has dsn => undef;
 
-# Process-wide, so that clients created per request (CGI) share the state
-my %Suspended_until;    # sentry URL => epoch
-my %Failures;           # sentry URL => consecutive failures
-my $Pending = 0;
+# Process-wide, so that clients created per request (CGI) share the state.
+# Belongs to the process $Pid: a forked child starts afresh.
+my $Pid        = $$;
+my $Generation = 0;    # of the state, to recognize requests sent before a reset
+my %Rate_limits;       # sentry URL => Sentry::Transport::RateLimits
+my %Backoffs;          # sentry URL => Sentry::Transport::Backoff
+my $Pending = 0;       # requests sent in the background
 
-Readonly my $MAX_BACKOFF         => 300;
-Readonly my $DEFAULT_RETRY_AFTER => 60;
+# The process whose event loop we last saw running. A child forked inside a
+# running loop inherits its "running" state, but must not rely on it: it
+# usually exits without returning to the loop, and an EV loop does not even
+# work in a child without EV::loop_fork.
+my $Loop_pid;
 
-sub send ($self, $payload) {
+sub _start_afresh () {
+  $Pid     = $$;
+  $Pending = 0;
+  $Generation++;
+  %Rate_limits = %Backoffs = ();
+  return;
+}
+
+sub _detect_fork () {
+  _start_afresh() unless $Pid == $$;
+  return;
+}
+
+# For tests
+sub _reset_state ($package) {
+  _start_afresh();
+  undef $Loop_pid;
+  return;
+}
+
+sub _rate_limits ($self) {
+  _detect_fork();
+  return $Rate_limits{ $self->_sentry_url }
+    //= Sentry::Transport::RateLimits->new;
+}
+
+sub _backoff ($self) {
+  _detect_fork();
+  return $Backoffs{ $self->_sentry_url } //= Sentry::Transport::Backoff->new;
+}
+
+sub _send_in_background () {
+  if (!Mojo::IOLoop->is_running) {
+    undef $Loop_pid if defined $Loop_pid && $Loop_pid == $$;
+    return 0;
+  }
+
+  return 0 if defined $Loop_pid && $Loop_pid != $$;
+
+  $Loop_pid = $$;
+  return 1;
+}
+
+sub send ($self, $event) {
   return unless $self->dsn;
-  my $is_transaction = ($payload->{type} // '') eq 'transaction';
-  my $endpoint       = $is_transaction ? 'envelope' : 'store';
-  my $url            = $self->_sentry_url . "/$endpoint/";
+
+  my $event_id = $event->{event_id} // '';
 
   # A Sentry that is down or rate limits us must not slow down the
   # application with requests that are going to fail anyway
-  my $suspended_until = $Suspended_until{ $self->_sentry_url } // 0;
-  if ($suspended_until > time) {
-    logger->log('Sentry unavailable, dropping event', __PACKAGE__);
+  if ($self->_backoff->is_suspended) {
+    logger->log("Sentry unavailable, dropping event $event_id", __PACKAGE__);
     return;
   }
 
-  my @body
-    = $is_transaction
-    ? (Sentry::Envelope->new(event_id => $payload->{event_id}, body => $payload)
-      ->serialize)
-    : (json => $payload);
+  my $envelope    = Sentry::Envelope->for_event($event, $self->dsn);
+  my $rate_limits = $self->_rate_limits;
+  for my $item ($envelope->remove_items(sub ($item) {
+    $rate_limits->is_limited($item->category);
+  })) {
+    logger->log(
+      sprintf(
+        'Rate limited, dropping %s of event %s', $item->type, $event_id
+      ),
+      __PACKAGE__
+    );
+  }
+  return unless $envelope->items->@*;
+
+  my $url  = $self->_sentry_url . '/envelope/';
+  my $body = $envelope->serialize;
+  logger->log(sprintf('Sending event %s (%d bytes)', $event_id, length $body),
+    __PACKAGE__);
 
   # In an event loop (e.g. Mojolicious), don't make the request wait
-  if (Mojo::IOLoop->is_running) {
+  if (_send_in_background()) {
+    if ($Pending >= $MAX_PENDING) {
+      logger->warn("$MAX_PENDING requests pending, dropping event $event_id",
+        __PACKAGE__);
+      return;
+    }
+
     $Pending++;
+    my $generation = $Generation;
     $self->_http->post(
       $url => $self->_headers,
-      @body,
+      $body,
       sub ($ua, $tx) {
+
+        # A request of the parent process, forgotten by _detect_fork
+        _detect_fork();
+        return unless $generation == $Generation;
+
         $Pending--;
-        $self->_handle_response($tx);
+        $self->_handle_response($tx, $event_id);
       }
     );
     return;
   }
 
   return $self->_handle_response(
-    $self->_http->post($url => $self->_headers, @body));
+    $self->_http->post($url => $self->_headers, $body), $event_id);
 }
 
-sub _handle_response ($self, $tx) {
-  my $code = $tx->res->code;
+sub _handle_response ($self, $tx, $event_id) {
+  my $res  = $tx->res;
+  my $code = $res->code;
 
   logger->log(
     sprintf(
-      qq{Sentry request done. Payload: \n<<<<<<<<<<<<<<\n%s\n<<<<<<<<<<<<<<\nCode: %s},
-      $tx->req->body, $code // 'ERROR'
+      'Sentry request for event %s done: %s',
+      $event_id, $code // 'no response'
     ),
     __PACKAGE__
   );
 
-  my $sentry_url = $self->_sentry_url;
+  $self->_rate_limits->update($code, $res->headers);
+
   if (!defined $code || $code >= HTTP_INTERNAL_SERVER_ERROR) {
-    my $failures = ++$Failures{$sentry_url};
-    my $backoff  = 2**$failures;
-    $backoff = $MAX_BACKOFF if $backoff > $MAX_BACKOFF;
-    $Suspended_until{$sentry_url} = time + $backoff;
-    logger->warn('Error: '
-        . (($tx->res->error // {})->{message} // $code // 'no response')
-        . ", suspending for ${backoff}s");
+    my $error = ($res->error // {})->{message} // $code // 'no response';
+    my $delay = $self->_backoff->failure;
+    logger->warn(
+      defined $delay
+      ? "Error: $error, suspending for ${delay}s"
+      : "Error: $error",
+      __PACKAGE__
+    );
     return;
   }
 
-  delete $Failures{$sentry_url};
+  $self->_backoff->success;
 
   if ($code == HTTP_TOO_MANY_REQUESTS) {
-    my $retry_after = _retry_after($tx->res->headers);
-    $Suspended_until{$sentry_url} = time + $retry_after;
-    logger->warn("Rate limited, suspending for ${retry_after}s");
+    logger->warn("Rate limited (event $event_id)", __PACKAGE__);
     return;
   }
 
-  if ($tx->res->is_error) {
-    logger->error($tx->res->body);
+  if ($res->is_error) {
+    logger->error("Sentry rejected event $event_id: $code", __PACKAGE__);
     return;
   }
 
-  return $tx->res->json;
+  return $res->json;
 }
 
-sub _retry_after ($headers) {
-  my $retry_after = $headers->header('Retry-After') // '';
-  return $retry_after if $retry_after =~ /^\d+$/;
+sub flush ($package, $timeout = undef) {
+  _detect_fork();
+  $timeout //= $DEFAULT_TIMEOUT;
 
-  # e.g. "60:error;transaction:org, 2700:default:organization"
-  my ($seconds) = ($headers->header('X-Sentry-Rate-Limits') // '') =~ /^(\d+)/;
-  return $seconds // $DEFAULT_RETRY_AFTER;
-}
+  my $deadline = Time::HiRes::time + $timeout;
+  while ($Pending > 0 && !Mojo::IOLoop->is_running) {
+    my $remaining = $deadline - Time::HiRes::time;
+    last if $remaining <= 0;
 
-sub _reset_state ($package) {
-  %Suspended_until = %Failures = ();
-  return;
-}
+    # one_tick may otherwise wait for an event long past the deadline
+    my $timer = Mojo::IOLoop->timer($remaining => sub { });
+    Mojo::IOLoop->one_tick;
+    Mojo::IOLoop->remove($timer);
+  }
 
-# Waits up to $timeout seconds for events still being sent in the background.
-# Only possible while the event loop is not running, e.g. at exit.
-sub flush ($package, $timeout = 2) {
-  my $deadline = time + $timeout;
-  Mojo::IOLoop->one_tick
-    while $Pending > 0 && time < $deadline && !Mojo::IOLoop->is_running;
   return $Pending == 0;
 }
 

@@ -7,15 +7,18 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
-use Capture::Tiny 'capture_stderr';
+use Capture::Tiny qw(capture_stderr);
 use Mock::Mojo::Response;
 use Mock::Mojo::UserAgent;
+use Mojo::Date;
 use Mojo::IOLoop;
 use Mojo::Server::Daemon;
 use Mojolicious;
 use Sentry::DSN;
+use Sentry::SDK;
 use Sentry::Transport::Http;
 use Test::Spec;
+use Time::HiRes;
 
 sub sentry_url ($dsn) {
   return Sentry::Transport::Http->new(dsn => Sentry::DSN->parse($dsn))
@@ -29,9 +32,42 @@ sub transport_with ($http) {
   return $transport;
 }
 
+sub response (%attributes) {
+  my $headers  = delete $attributes{headers} // {};
+  my $response = Mock::Mojo::Response->new(
+    is_error => ($attributes{code} // 200) >= 400,
+    %attributes
+  );
+  $response->headers->from_hash($headers);
+  return $response;
+}
+
+sub transaction () {
+  return { type => 'transaction', transaction => '/' };
+}
+
+sub sent_types ($http) {
+  return [map { $_->{envelope}{items}[0]{header}{type} } $http->requests->@*];
+}
+
+sub in_loop ($cb) {
+  my @result;
+  Mojo::IOLoop->next_tick(sub {
+    @result = $cb->();
+    Mojo::IOLoop->stop;
+  });
+  Mojo::IOLoop->start;
+  return @result;
+}
+
 describe 'Sentry::Transport::Http' => sub {
+  my $http;
+  my $transport;
+
   before each => sub {
     Sentry::Transport::Http->_reset_state;
+    $http      = Mock::Mojo::UserAgent->new;
+    $transport = transport_with($http);
   };
 
   describe '_sentry_url' => sub {
@@ -47,57 +83,102 @@ describe 'Sentry::Transport::Http' => sub {
   };
 
   describe 'send()' => sub {
-    my $http;
-    my $transport;
+    it 'sends events as envelopes' => sub {
+      $http->next_response(response(json => { id => 'x' }));
 
-    before each => sub {
-      $http      = Mock::Mojo::UserAgent->new;
-      $transport = transport_with($http);
+      my $result  = $transport->send({ event_id => 'abc', message => 'hi' });
+      my $request = $http->requests->[0];
+      delete $request->{envelope}{header}{sent_at};
+
+      my $client = 'sentry.perl/' . Sentry::SDK->VERSION;
+      is_deeply [$result, $request],
+        [
+          { id => 'x' },
+          {
+            url     => 'http://sentry.example.com/api/1/envelope/',
+            headers => {
+              'Content-Type'  => 'application/x-sentry-envelope',
+              'User-Agent'    => $client,
+              'X-Sentry-Auth' =>
+              "Sentry sentry_version=7, sentry_client=$client, sentry_key=key",
+            },
+            envelope => {
+              header =>
+              { event_id => 'abc', dsn => 'http://key@sentry.example.com/1', },
+              items => [{
+                header  => { type     => 'event', length  => 33 },
+                payload => { event_id => 'abc',   message => 'hi' },
+              }],
+            },
+            body       => { event_id => 'abc', message => 'hi' },
+            background => !!0,
+          }
+        ];
     };
 
-    it 'sends events' => sub {
-      $http->next_response(Mock::Mojo::Response->new(json => { id => 'x' }));
+    it 'sends transactions as envelopes' => sub {
+      $transport->send(transaction());
 
-      is_deeply [$transport->send({ message => 'hi' }),
-        $http->requests->[0]{url}],
-        [{ id => 'x' }, 'http://sentry.example.com/api/1/store/'];
+      is_deeply sent_types($http), ['transaction'];
     };
 
     it 'suspends sending with growing delays after failures' => sub {
-      $http->next_response(Mock::Mojo::Response->new(code => 503));
-      my $stderr = capture_stderr {
-        $transport->send({});
-        $transport->send({});
-      };
+      $http->next_response(response(code => 503));
+      $transport->send({});
+      $transport->send({});
 
       is scalar $http->requests->@*, 1;
-      like $stderr, qr/503, suspending/;
     };
 
     it 'suspends sending as long as the rate limit says' => sub {
-      my $response = Mock::Mojo::Response->new(code => 429, is_error => 1);
-      $response->headers->header('Retry-After' => 3600);
-      $http->next_response($response);
+      $http->next_response(
+        response(code => 429, headers => { 'Retry-After' => 3600 }));
 
-      my $stderr = capture_stderr {
-        $transport->send({});
-        $transport->send({});
-      };
+      $transport->send({});
+      $transport->send(transaction());
 
-      is scalar $http->requests->@*, 1;
-      like $stderr, qr/Rate limited/;
+      is_deeply sent_types($http), ['event'];
     };
 
-    it 'reads X-Sentry-Rate-Limits' => sub {
-      my $headers = Mojo::Headers->new;
-      $headers->header('X-Sentry-Rate-Limits' => '120:error:org, 60::key');
+    it 'reads Retry-After as HTTP-date' => sub {
+      $http->next_response(response(
+        code    => 429,
+        headers => { 'Retry-After' => Mojo::Date->new(time + 3600) }
+      ));
 
-      is Sentry::Transport::Http::_retry_after($headers), 120;
+      $transport->send({});
+      $transport->send({});
+
+      is_deeply sent_types($http), ['event'];
+    };
+
+    it 'does not let a limit on transactions block errors' => sub {
+      $http->next_response(response(
+        code    => 429,
+        headers => { 'X-Sentry-Rate-Limits' => '3600:transaction:org' }
+      ));
+      $transport->send(transaction());
+      $http->next_response(response());
+
+      $transport->send(transaction());
+      $transport->send({});
+
+      is_deeply sent_types($http), ['transaction', 'event'];
+    };
+
+    it 'applies rate limits of successful responses' => sub {
+      $http->next_response(
+        response(headers => { 'X-Sentry-Rate-Limits' => '3600:error:key' }));
+      $transport->send({});
+      $transport->send({});
+      $transport->send(transaction());
+
+      is_deeply sent_types($http), ['event', 'transaction'];
     };
 
     it 'shares the suspension between transports' => sub {
-      $http->next_response(Mock::Mojo::Response->new(code => undef));
-      capture_stderr { $transport->send({}) };
+      $http->next_response(response(code => undef));
+      $transport->send({});
 
       my $other_http = Mock::Mojo::UserAgent->new;
       transport_with($other_http)->send({});
@@ -107,13 +188,90 @@ describe 'Sentry::Transport::Http' => sub {
   };
 
   describe 'in a running event loop' => sub {
-    it 'sends in the background and flushes pending events' => sub {
+    before each => sub {
+      $http->defer(1);
+    };
+
+    after each => sub {
+      $http->respond;
+    };
+
+    it 'sends in the background' => sub {
+      in_loop(sub { $transport->send({}) });
+
+      is_deeply [map { $_->{background} } $http->requests->@*], [!!1];
+    };
+
+    it 'counts parallel failures once' => sub {
+      $http->next_response(response(code => 503));
+      in_loop(sub { $transport->send({}) for 1 .. 10 });
+      $http->respond;
+
+      # A second failure doubles the delay of the first
+      is $transport->_backoff->failure(Time::HiRes::time + 2), 4;
+    };
+
+    it 'drops events beyond 30 pending requests' => sub {
+      in_loop(sub { $transport->send({}) for 1 .. 31 });
+
+      is scalar $http->requests->@*, 30;
+    };
+
+    describe 'after a fork' => sub {
+      it 'starts with fresh pending requests and suspensions' => sub {
+        in_loop(sub { $transport->send({}) for 1 .. 30 });
+        $http->next_response(response(code => 503));
+        $transport->send({});
+        my $requests_in_parent = $http->requests->@*;
+
+        local $$ = $$ + 1;
+        my $started = Time::HiRes::time;
+        my $flushed = Sentry::Transport::Http->flush(5);
+        my $waited  = Time::HiRes::time - $started;
+        $http->next_response(response());
+        $transport->send({});
+        in_loop(sub { $transport->send({}) });
+
+        is_deeply [
+          $requests_in_parent, $flushed,
+          $waited < 1,
+          [map { $_->{background} } $http->requests->@[31 .. 32]]
+          ],
+          [31, 1, 1, [!!0, !!1]];
+      };
+
+      it 'sends synchronously inside the event loop of the parent' => sub {
+        in_loop(sub {
+          $transport->send({});
+          local $$ = $$ + 1;
+          $transport->send({});
+        });
+
+        is_deeply [map { $_->{background} } $http->requests->@*], [!!1, !!0];
+      };
+
+      it 'ignores responses to requests of the parent' => sub {
+        in_loop(sub { $transport->send({}) });
+        local $$ = $$ + 1;
+        $http->next_response(response(code => 503));
+        $http->respond;
+        $transport->send({});
+
+        is scalar $http->requests->@*, 2;
+      };
+    };
+  };
+
+  describe 'flush()' => sub {
+    it 'waits for pending events' => sub {
       my @received;
       my $app = Mojolicious->new;
       $app->log->level('fatal');
       $app->routes->post(
-        '/api/1/store' => sub ($c) {
-          push @received, $c->req->json;
+        '/api/1/envelope' => sub ($c) {
+          push @received,
+            Mock::Mojo::UserAgent::parse_envelope($c->req->body)
+            ->{items}[0]{payload};
           $c->render(json => { id => 'x' });
         }
       );
@@ -126,18 +284,26 @@ describe 'Sentry::Transport::Http' => sub {
       my $transport = Sentry::Transport::Http->new(
         dsn => Sentry::DSN->parse("http://key\@127.0.0.1:$port/1"));
 
-      my $result;
-      Mojo::IOLoop->next_tick(sub {
-        $result = $transport->send({ message => 'in loop' });
-        Mojo::IOLoop->stop;
-      });
-      Mojo::IOLoop->start;
+      my ($result)
+        = in_loop(sub { $transport->send({ message => 'in loop' }) });
       my $received_before_flush = scalar @received;
 
       my $flushed = Sentry::Transport::Http->flush(5);
 
       is_deeply [$result, $received_before_flush, $flushed, \@received],
         [undef, 0, 1, [{ message => 'in loop' }]];
+    };
+
+    it 'gives up after the timeout' => sub {
+      $http->defer(1);
+      in_loop(sub { $transport->send({}) });
+
+      my $started = Time::HiRes::time;
+      my $flushed = Sentry::Transport::Http->flush(0.2);
+      my $waited  = Time::HiRes::time - $started;
+      $http->respond;
+
+      is_deeply [$flushed, $waited >= 0.2 && $waited < 1], [!!0, 1];
     };
   };
 };

@@ -10,7 +10,6 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Capture::Tiny 'capture_stderr';
 use HTTP::Status qw(:constants);
 use Mock::Mojo::UserAgent;
-use Mojo::JSON 'decode_json';
 use Mojo::Util 'dumper';
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::SDK;
@@ -145,12 +144,6 @@ use Test::Spec;
   }
 }
 
-# Never dump a raw request body in a failing test: it contains %ENV
-sub decode_envelope ($envelope) {
-  my (undef, undef, $item) = map { decode_json($_) } split /\n/, $envelope;
-  return $item;
-}
-
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $t;
   my $http;
@@ -177,8 +170,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     # Notification; Transaction
     is $http->requests->@*, 2;
-    isa_ok($http->requests->[0]{body}, 'HASH');
-    is ref($http->requests->[1]{body}), '';
+    is_deeply [map { $_->{envelope}{items}[0]{header}{type} }
+        $http->requests->@*], ['event', 'transaction'];
 
     ok exists $http->requests->[0]{body}{exception};
 
@@ -219,7 +212,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'sets the status of the transaction of a failed request' => sub {
     $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
 
-    my $transaction = decode_envelope($http->requests->[1]{body});
+    my $transaction = $http->requests->[1]{body};
     is_deeply [
       $transaction->{contexts}{trace}{status},
       $transaction->{tags}{'http.status_code'}
@@ -308,7 +301,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     is scalar $http->requests->@*, 1;
 
-    my $transaction = decode_envelope($http->requests->[0]{body});
+    my $transaction = $http->requests->[0]{body};
     is_deeply [$transaction->@{qw(transaction tags)}],
       [
         '/delayed',
@@ -376,8 +369,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $t->get_ok('/never-renders')->status_is(204);
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-    is decode_envelope($http->requests->[0]{body})->{transaction},
-      '/never-renders';
+    is $http->requests->[0]{body}->{transaction}, '/never-renders';
   };
 
   it 'does not leak data set in the root scope into later requests' => sub {

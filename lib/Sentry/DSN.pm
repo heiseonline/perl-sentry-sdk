@@ -17,6 +17,11 @@ sub parse ($package, $url) {
   return $url && Sentry::DSN->new(_url => Mojo::URL->new($url));
 }
 
+# The secret key is deprecated and must not be sent along with events
+sub to_public_string ($self) {
+  return $self->_url->clone->userinfo($self->user)->to_unsafe_string;
+}
+
 sub _parse_user ($self, $auth) {
   my @info = split /:/, $auth;
   return $info[0];
