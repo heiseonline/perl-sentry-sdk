@@ -45,6 +45,22 @@ sub transaction () {
   return { type => 'transaction', transaction => '/' };
 }
 
+sub sent_as ($message, %options) {
+  my $sender = Mock::Sentry::Sender->new;
+  send_event(
+    Sentry::Transport::Http->new(
+      dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+      _sender      => $sender,
+      _loop_sender => $sender,
+      %options,
+    ),
+    { message => $message }
+  );
+  my $request = $sender->requests->[0];
+  return [$request->{headers}{'Content-Encoding'},
+    substr($request->{raw}, 0, 2)];
+}
+
 sub sent_types ($http) {
   return [map { $_->{envelope}{items}[0]{header}{type} } $http->requests->@*];
 }
@@ -119,10 +135,9 @@ describe 'Sentry::Transport::Http' => sub {
           {
             url     => 'https://sentry.example.com/api/1/envelope/',
             headers => {
-              'Content-Encoding' => 'gzip',
-              'Content-Type'     => 'application/x-sentry-envelope',
-              'User-Agent'       => $client,
-              'X-Sentry-Auth'    =>
+              'Content-Type'  => 'application/x-sentry-envelope',
+              'User-Agent'    => $client,
+              'X-Sentry-Auth' =>
               "Sentry sentry_version=7, sentry_client=$client, sentry_key=key",
             },
             envelope => {
@@ -139,29 +154,14 @@ describe 'Sentry::Transport::Http' => sub {
         ];
     };
 
-    it 'compresses envelopes unless transport_compression_level is 0' => sub {
-      my $uncompressed = Mock::Sentry::Sender->new;
-      Sentry::Transport::Http->new(
-        dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-        _sender      => $uncompressed,
-        _loop_sender => $uncompressed,
-        transport_compression_level => 0,
-        )
-        ->send_envelope(
-          Sentry::Envelope->for_event({ message => 'hi' }, undef));
-      send_event($transport, { message => 'hi' });
+    it 'compresses only envelopes of 30 KB or more' => sub {
+      my $large = 'x' x (30 * 1024);
 
       is_deeply [
-        map {
-          my $request = $_->requests->[0];
-          [
-            $request->{headers}{'Content-Encoding'},
-            substr($request->{raw}, 0, 2)
-          ]
-        } $http,
-        $uncompressed
+        sent_as($large), sent_as('hi'),
+        sent_as($large, transport_compression_level => 0),
         ],
-        [["gzip", "\x1f\x8b"], [undef, '{"']];
+        [["gzip", "\x1f\x8b"], [undef, '{"'], [undef, '{"']];
     };
 
     it 'sends transactions as envelopes' => sub {

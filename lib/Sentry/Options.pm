@@ -52,7 +52,7 @@ my %VALIDATORS = (
 
 use constant _BODY_SIZES => qw(never small medium always);
 
-use constant _DEFAULT_COMPRESSION_LEVEL     => 9;
+use constant _DEFAULT_COMPRESSION_LEVEL     => 6;
 use constant _DEFAULT_HTTP_TIMEOUT          => 2;
 use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
 use constant _DEFAULT_MAX_SPANS             => 1000;

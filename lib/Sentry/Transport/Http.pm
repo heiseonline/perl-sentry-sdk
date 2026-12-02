@@ -32,6 +32,11 @@ use constant _CLIENT_REPORT_INTERVAL => 30;
 
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
 
+# Like sentry-ruby: Sentry usually runs close to the applications, so small
+# envelopes are not worth the CPU time, which in the Mojo sender is spent
+# inside the event loop
+use constant _COMPRESSION_THRESHOLD => 30 * 1024;
+
 has dsn => undef;
 
 # The options of the same name (see Sentry::SDK)
@@ -39,7 +44,7 @@ has [qw(http_proxy https_proxy ca_certs)];
 has http_timeout => 2;
 
 # 0 sends envelopes uncompressed
-has transport_compression_level => 9;
+has transport_compression_level => 6;
 has send_client_reports         => 1;
 
 # Envelopes held back while a request runs, at most
@@ -253,10 +258,9 @@ sub _attach_client_report ($self, $state, $envelope, $now_or_never = 0) {
   return;
 }
 
-# Like sentry-python, every envelope is compressed: events with stack
-# traces, source context and request data shrink to a fraction
 sub _encode ($self, $body) {
-  my $level = $self->transport_compression_level or return $body;
+  my $level = $self->transport_compression_level;
+  return $body if !$level || length $body < _COMPRESSION_THRESHOLD;
 
   my $compressed;
   return ($compressed, 'Content-Encoding' => 'gzip')

@@ -42,7 +42,7 @@ sub default_options () {
     send_client_reports         => 1,
     shutdown_timeout            => 2,
     server_name                 => hostname(),
-    transport_compression_level => 9,
+    transport_compression_level => 6,
     transport_queue_size        => 100,
   );
 }

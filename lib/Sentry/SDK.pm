@@ -410,9 +410,12 @@ make them fail.
 
   Sentry::SDK->init({ transport_compression_level => 0 });
 
-Envelopes are sent gzip-compressed (C<Content-Encoding: gzip>) with this
-level, from 1 (fastest) to 9 (smallest, default), as with sentry-python. 0
-sends them uncompressed.
+Envelopes of 30 KB or more are sent gzip-compressed
+(C<Content-Encoding: gzip>) with this level, from 1 (fastest) to 9
+(smallest); the default is zlib's 6. Smaller ones, the usual events, are
+sent as they are, like sentry-ruby does: Sentry mostly runs close to the
+applications, where compressing them would cost CPU time for nothing. 0
+sends every envelope uncompressed.
 
 =head3 send_client_reports
 

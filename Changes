@@ -496,9 +496,9 @@ Revision history for Sentry-SDK
       max_spans, internal_sdk_error). They travel with the next envelope
       at most every 30 seconds and on their own on flush and close, as in
       sentry-python. New option send_client_reports (default on).
-    - Envelopes are sent gzip-compressed (new option
-      transport_compression_level, default 9 as in sentry-python; 0 sends
-      them uncompressed).
+    - Envelopes of 30 KB or more are sent gzip-compressed, as in
+      sentry-ruby (new option transport_compression_level, default 6; 0
+      sends them uncompressed).
 
     Documentation
 
