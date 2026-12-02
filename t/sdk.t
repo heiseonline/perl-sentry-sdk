@@ -84,12 +84,26 @@ describe 'Sentry::SDK' => sub {
     };
 
     it 'does not modify the given options' => sub {
-      my %options = (dsn => 'abc', trace_propagation_targets => 'example');
+      my %options = (
+        dsn                       => 'abc',
+        trace_propagation_targets => 'example',
+        _metadata                 => { custom => 1 },
+      );
       Sentry::SDK->init(\%options);
 
-      is_deeply [\%options,
-        $hub->client->get_options->{trace_propagation_targets}],
-        [{ dsn => 'abc', trace_propagation_targets => 'example' }, ['example']];
+      is_deeply [
+        \%options,
+        $hub->client->get_options->@{qw(trace_propagation_targets _metadata)}
+        ],
+        [
+          {
+            dsn                       => 'abc',
+            trace_propagation_targets => 'example',
+            _metadata                 => { custom => 1 }
+          },
+          ['example'],
+          { custom => 1, +{ default_options() }->{_metadata}->%* },
+        ];
     };
 
     it 'sets the logger context' => sub {

@@ -30,6 +30,14 @@ describe 'Sentry::Options' => sub {
       [{ %DEFAULTS, dsn => 'abc', custom => [1] }, []];
   };
 
+  it 'leaves server_name empty if the host name is unknown' => sub {
+    no warnings 'redefine';
+    local *Sys::Hostname::hostname = sub { die "Cannot get host name\n" };
+
+    is_deeply normalized_with_warnings({}),
+      [{ %DEFAULTS, server_name => undef }, []];
+  };
+
   it 'keeps valid values' => sub {
     my $callback = sub { };
     my %options  = (

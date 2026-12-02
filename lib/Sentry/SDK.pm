@@ -35,9 +35,10 @@ sub init ($package, $given_options = {}) {
   $options{release}              //= $ENV{SENTRY_RELEASE};
   $options{environment}          //= $ENV{SENTRY_ENVIRONMENT};
   $options{max_breadcrumbs}      //= $ENV{SENTRY_MAX_BREADCRUMBS};
-  $options{_metadata}            //= {};
-  $options{_metadata}{sdk}
-    = { name => 'sentry.perl', packages => [], version => $VERSION };
+  $options{_metadata}             = {
+    ($options{_metadata} // {})->%*,
+    sdk => { name => 'sentry.perl', packages => [], version => $VERSION },
+  };
 
   logger->enable if $options{debug};
 

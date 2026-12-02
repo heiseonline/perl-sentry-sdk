@@ -35,7 +35,7 @@ my %DEFAULTS = (
   normalize_depth       => sub {10},
   normalize_max_breadth => sub {1000},
   sample_rate           => sub {1},
-  server_name           => sub { Sys::Hostname::hostname() },
+  server_name           => \&_hostname,
 );
 
 # Returns a normalized copy; options it doesn't know are passed through
@@ -59,6 +59,11 @@ sub normalize ($package, $options) {
   }
 
   return \%normalized;
+}
+
+# hostname() dies if it finds no name, which must not break init
+sub _hostname () {
+  return eval { Sys::Hostname::hostname() };
 }
 
 sub _code ($value) {
