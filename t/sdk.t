@@ -54,7 +54,7 @@ describe 'Sentry::SDK' => sub {
     };
 
     it 'sets the logger context' => sub {
-      is_deeply(logger->active_contexts, ['.*']);
+      is_deeply(logger->active_contexts, ['*']);
     };
 
     it 'reads options from ENV' => sub {

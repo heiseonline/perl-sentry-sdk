@@ -37,7 +37,7 @@ sub init ($package, $options = {}) {
   $options->{_metadata}{sdk}
     = { name => 'sentry.perl', packages => [], version => $VERSION };
 
-  logger->active_contexts(['.*']) if $options->{debug} // $ENV{SENTRY_DEBUG};
+  logger->enable if $options->{debug};
 
   _init_and_bind($options);
 }
@@ -153,7 +153,13 @@ This can be used to disable integrations that are added by default. When set to 
 
 =head3 debug
 
-Enables debug printing.
+Enables debug printing of all contexts to STDERR.
+
+Debug printing can also be enabled with the C<SENTRY_DEBUG> environment
+variable: C<SENTRY_DEBUG=1> enables all contexts, a comma separated list of
+context names only the matching ones, C<*> works as wildcard
+(e.g. C<SENTRY_DEBUG=Tracing,Sentry::Transport::*>). The C<debug> option
+takes precedence and enables all contexts.
 
 =head2 add_breadcrumb
 

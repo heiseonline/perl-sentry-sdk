@@ -7,15 +7,30 @@ use List::Util 'any';
 our @EXPORT_OK = qw(logger);
 
 has context         => 'Sentry';
-has active_contexts => sub { [split(/,/, $ENV{DEBUG} // '')] };
+has active_contexts => sub { _contexts_from_env($ENV{SENTRY_DEBUG}) };
 
-sub _should_print ($self, $context) {
-  return any { $context =~ $_ } $self->active_contexts->@*;
+# SENTRY_DEBUG=1 enables all contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::*
+# only matching ones. Contexts are matched as substrings with `*` as wildcard,
+# deliberately no regexes, so no value can make logging die.
+sub _contexts_from_env ($value) {
+  return [] unless $value;
+  return ['*'] if $value eq '1';
+  return [grep {length} split /,/, $value];
 }
 
-sub _print ($self, $message, $context, $error = 0) {
+sub _should_print ($self, $context) {
+  return any { $context =~ _glob_to_regex($_) } $self->active_contexts->@*;
+}
+
+sub _glob_to_regex ($glob) {
+  my $regex = join '.*', map {quotemeta} split /\*/, $glob, -1;
+  return qr/$regex/;
+}
+
+# Never STDOUT: under CGI that is the HTTP response body
+sub _print ($self, $message, $context) {
   return unless $self->_should_print($context);
-  print { $error ? *STDERR : *STDOUT } qq{[$context] $message\n};
+  print STDERR qq{[$context] $message\n};
 }
 
 sub log ($self, $message, $context = $self->context) {
@@ -23,15 +38,15 @@ sub log ($self, $message, $context = $self->context) {
 }
 
 sub warn ($self, $message, $context = $self->context) {
-  $self->_print($message, $context, 1);
+  $self->_print($message, $context);
 }
 
 sub error ($self, $message, $context = $self->context) {
-  $self->_print($message, $context, 1);
+  $self->_print($message, $context);
 }
 
 sub enable ($self) {
-  $self->enabled(1);
+  $self->active_contexts(['*']);
 }
 
 my $Instance;
