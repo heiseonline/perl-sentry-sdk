@@ -67,7 +67,7 @@
             "Mojolicious" : "8"
          },
          "requires" : {
-            "HTTP::Tiny" : "0.083",
+            "HTTP::Tiny" : "0.076",
             "IO::Socket::SSL" : "1.968",
             "JSON::PP" : "0",
             "List::Util" : "1.44",

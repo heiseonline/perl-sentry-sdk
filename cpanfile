@@ -1,5 +1,6 @@
-# 0.083 verifies TLS certificates by default (CVE-2023-31486)
-requires 'HTTP::Tiny', '0.083';
+# Core since perl 5.30. Older releases than 0.083 do not verify TLS
+# certificates by default (CVE-2023-31486); the SDK always asks them to.
+requires 'HTTP::Tiny', '0.076';
 
 # What HTTP::Tiny needs for https DSNs
 requires 'IO::Socket::SSL', '1.968';

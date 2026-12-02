@@ -1,9 +1,10 @@
 package Sentry::Transport::Sender::HttpTiny;
 use Sentry::Base -base;
 
-# 0.083 fixed CVE-2023-31486: before, certificates were not verified by
-# default, and perl 5.30 to 5.36 ship older releases
-use HTTP::Tiny 0.083            ();
+# The release of perl 5.30 has every option used here. Releases before
+# 0.083 do not verify certificates by default (CVE-2023-31486), which does
+# not matter: verify_SSL is always passed.
+use HTTP::Tiny 0.076            ();
 use List::Util                  qw(min);
 use Sentry::Transport::Deadline ();
 use Sentry::Transport::Response ();
