@@ -110,21 +110,23 @@ Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
 
 ## Integrations
 
-| Area | Supported | |
-|---|---|---|
-| Web | Mojolicious, CGI::Application, Plack/PSGI, FastCGI | automatic |
-| Databases | DBI, DBIx::Class, MongoDB, Redis, Memcached, Elasticsearch | automatic |
-| HTTP clients | LWP::UserAgent, HTTP::Tiny, Mojo::UserAgent | automatic |
-| Templates | Mojo::Template, Template Toolkit, HTML::Template, XML::LibXSLT | automatic |
-| Logging | Log::Log4perl, Mojo::Log | opt-in |
-| Other | subprocesses, mail, SOAP::Lite, Net::LDAP, Net::FTP | automatic / opt-in |
+| Area | Supported |
+|---|---|
+| Web | Mojolicious, CGI::Application, Plack/PSGI, FastCGI |
+| Databases | DBI, DBIx::Class, MongoDB, Redis, Memcached, Elasticsearch |
+| HTTP clients | LWP::UserAgent, HTTP::Tiny, Mojo::UserAgent |
+| Templates | Mojo::Template, Template Toolkit, HTML::Template, XML::LibXSLT |
+| Logging | Log::Log4perl, Mojo::Log *(opt-in)* |
+| Other | subprocesses, mail, SOAP::Lite, Net::LDAP, Net::FTP |
+
+Integrations switch on automatically when the module is loaded.
 
 <!-- TODO: final list, per-row status, link each to its POD -->
 
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
   app["your code"] --> scopes["scopes<br/>global · isolation · current"]
   scopes --> pipeline["before_send · sampling<br/>scrubbing"]
   pipeline --> transport["transport<br/>after the response"]
