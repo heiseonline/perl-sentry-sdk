@@ -1,15 +1,17 @@
 package Sentry::Transport::Sender::Mojo;
 use Sentry::Base -base;
 
+use List::Util                  qw(none);
 use Sentry::Logger              qw(logger);
 use Sentry::Transport::Response ();
 use Time::HiRes;
 
 # Posts requests (Sentry::Transport::Request) in the background of a running
 # Mojo::IOLoop, so that a worker serving many requests on one loop does not
-# wait for Sentry. Only for applications that run Mojolicious anyway: never
-# loads it, and uses only API that Mojolicious 8.0 already had. Everything
-# else is sent by the blocking sender.
+# wait for Sentry. Only for applications that run Mojo::IOLoop anyway: never
+# loads Mojolicious unless the loop runs, and uses only API that
+# Mojolicious 8.0 already had. Everything else is sent by the blocking
+# sender.
 
 use constant _MAX_PENDING     => 30;
 use constant _DEFAULT_TIMEOUT => 2;
@@ -19,8 +21,15 @@ use constant _DEFAULT_TIMEOUT => 2;
 use constant _CONNECT_TIMEOUT => 10;
 use constant _REQUEST_TIMEOUT => 30;
 
-use constant _REQUIRED_API => (
-  ['Mojo::IOLoop', qw(is_running next_tick one_tick timer remove)],
+# A request still pending after this has been dropped without callback
+use constant _GIVE_UP_AFTER => _CONNECT_TIMEOUT + _REQUEST_TIMEOUT + 5;
+
+use constant _LOOP_API => (
+  ['Mojo::IOLoop', qw(singleton is_running next_tick one_tick timer remove)],
+  ['Mojo::IOLoop', qw(on has_subscribers subscribers)],
+);
+use constant _CLIENT_API => (
+  ['Mojo::IOLoop::TLS', qw(can_tls)],
   [
     'Mojo::UserAgent',
     qw(new post connect_timeout request_timeout insecure),
@@ -61,7 +70,8 @@ has _http => sub ($self) {
 # a forked child starts afresh.
 my $Pid        = $$;
 my $Generation = 0;    # to recognize requests sent before a reset
-my $Pending    = 0;    # requests sent in the background
+my %Pending;           # requests sent in the background: id => deadline
+my $Last_id = 0;
 
 # A child forked inside a running loop inherits its "running" state, but must
 # not rely on it: it usually exits without returning to the loop, and an EV
@@ -70,12 +80,13 @@ my $Pending    = 0;    # requests sent in the background
 my $Loop_pid;
 my $Probe_pid;         # the process that waits for its loop to iterate
 
-my $Api_checked;
+my ($Loop_api_checked, $Client_api_checked);
 my $Unusable;          # why the blocking sender sends everything
 
+# Requests sent before are forgotten: their callbacks are ignored
 sub _start_afresh () {
   $Pid     = $$;
-  $Pending = 0;
+  %Pending = ();
   $Generation++;
   return;
 }
@@ -85,13 +96,36 @@ sub _detect_fork () {
   return;
 }
 
+# Mojo::IOLoop->reset drops the requests without calling back. Mojolicious
+# 8.0 does not tell (no reset event); there they are counted until their
+# timeouts must have expired.
+sub _pending () {
+  my $now = Time::HiRes::time;
+  delete @Pending{ grep { $Pending{$_} < $now } keys %Pending };
+  return scalar keys %Pending;
+}
+
+sub _watch_reset () {
+  my $loop = Mojo::IOLoop->singleton;
+  $loop->on(reset => \&_on_reset)
+    if !$loop->has_subscribers('reset')
+    || none { $_ == \&_on_reset } $loop->subscribers('reset')->@*;
+  return;
+}
+
+sub _on_reset ($loop) {
+  _start_afresh();
+  return;
+}
+
 # For tests: forgets everything this process learned
 sub reset_process_state ($package) {
   _start_afresh();
   undef $Loop_pid;
   undef $Probe_pid;
   undef $Unusable;
-  undef $Api_checked;
+  undef $Loop_api_checked;
+  undef $Client_api_checked;
   return;
 }
 
@@ -100,9 +134,17 @@ sub is_usable ($package) {
   return 0 if defined $Unusable;
 
   # Loaded by the application, e.g. by Mojolicious; never by the SDK
-  return 0 if !$INC{'Mojo/IOLoop.pm'} || !$INC{'Mojo/UserAgent.pm'};
-  return 0 if !$package->_check_api;
+  return 0 if !$INC{'Mojo/IOLoop.pm'};
+  return 0 if !_check_api(\$Loop_api_checked, _LOOP_API);
   return 0 if !Mojo::IOLoop->is_running;
+
+  # Part of Mojolicious, so installed with the running loop; an application
+  # that did not load it would otherwise wait for every event
+  if (!$INC{'Mojo/UserAgent.pm'} && !eval { require Mojo::UserAgent; 1 }) {
+    $package->disable("Loading Mojo::UserAgent failed: $@");
+    return 0;
+  }
+  return 0 if !_check_api(\$Client_api_checked, _CLIENT_API);
   return 1 if ($Loop_pid // 0) == $$;
 
   # Until then, the blocking sender sends
@@ -113,18 +155,18 @@ sub is_usable ($package) {
   return 0;
 }
 
-sub _check_api ($package) {
-  return 1 if $Api_checked++;
+sub _check_api ($checked, @api) {
+  return 1 if $$checked++;
 
   my $fits = eval {
-    for my $api (_REQUIRED_API) {
+    for my $api (@api) {
       my ($class, @methods) = $api->@*;
       my @missing = grep { !$class->can($_) } @methods;
       die "$class lacks @missing\n" if @missing;
     }
     1;
   };
-  $package->disable($@) if !$fits;
+  __PACKAGE__->disable($@) if !$fits;
   return $fits ? 1 : 0;
 }
 
@@ -138,30 +180,34 @@ sub disable ($package, $reason) {
   return;
 }
 
-# Returns the requests that were rejected
+# Returns the requests that were rejected. Dies if it cannot send at all.
 sub send ($self, @requests) {
   _detect_fork();
-  my @rejected;
+  die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
+    if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
+  _watch_reset();
 
+  my @rejected;
   for my $request (@requests) {
-    if ($Pending >= _MAX_PENDING) {
+    if (_pending() >= _MAX_PENDING) {
       push @rejected, $request;
       next;
     }
 
     my $generation = $Generation;
-    $Pending++;
+    my $id         = ++$Last_id;
+    $Pending{$id} = Time::HiRes::time + _GIVE_UP_AFTER;
     my $posted = eval {
       $self->_http->post(
         $request->url => $request->headers,
         $request->body,
         sub ($ua, $tx) {
 
-          # A request of the parent process, forgotten by _detect_fork
+          # A request of the parent process or of a loop since reset
           _detect_fork();
           return unless $generation == $Generation;
 
-          $Pending--;
+          delete $Pending{$id};
           $request->on_response->(_response($tx));
         }
       );
@@ -170,7 +216,7 @@ sub send ($self, @requests) {
     next if $posted;
 
     my $error = $@;
-    $Pending--;
+    delete $Pending{$id};
     die $error;
   }
 
@@ -198,11 +244,11 @@ sub _read_response ($tx) {
 
 sub flush ($package, $timeout = undef) {
   _detect_fork();
-  return 1 if $Pending == 0;
+  return 1 if _pending() == 0;
 
   $timeout //= _DEFAULT_TIMEOUT;
   my $deadline = Time::HiRes::time + $timeout;
-  while ($Pending > 0 && !Mojo::IOLoop->is_running) {
+  while (_pending() > 0 && !Mojo::IOLoop->is_running) {
     my $remaining = $deadline - Time::HiRes::time;
     last if $remaining <= 0;
 
@@ -212,7 +258,7 @@ sub flush ($package, $timeout = undef) {
     Mojo::IOLoop->remove($timer);
   }
 
-  return $Pending == 0;
+  return _pending() == 0;
 }
 
 # Workers that are stopped gracefully exit normally; give pending requests a

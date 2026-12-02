@@ -178,11 +178,48 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       };
   };
 
-  it 'leaves sending to the blocking sender without Mojo::UserAgent' => sub {
-    delete local $INC{'Mojo/UserAgent.pm'};
-    in_loop(sub { send_event($transport) });
+  describe 'if the application did not load Mojo::UserAgent' => sub {
+    my $load = sub ($source) {
 
-    is_deeply $sent->(), [0, 1];
+      # Not with delete local: a failed require leaves a read-only entry
+      my $loaded = delete $INC{'Mojo/UserAgent.pm'};
+      local @INC = (
+        sub ($hook, $file) {
+          return if $file ne 'Mojo/UserAgent.pm';
+          open my $fh, '<', \$source or die $!;
+          return $fh;
+        },
+        @INC
+      );
+      my $stderr = capture_stderr {
+        in_loop(sub { send_event($transport) })
+      };
+      my $loaded_again = delete $INC{'Mojo/UserAgent.pm'} ? 1 : 0;
+      $INC{'Mojo/UserAgent.pm'} = $loaded;
+      return [$sent->(), $loaded_again, $stderr];
+    };
+
+    it 'loads it, as part of Mojolicious' => sub {
+      is_deeply $load->('1;'), [[1, 0], 1, ''];
+    };
+
+    it 'leaves sending to the blocking sender if loading fails' => sub {
+      my ($sent, undef, $stderr) = $load->('die "broken\n";')->@*;
+
+      is_deeply [$sent, $stderr =~ /Loading Mojo::UserAgent failed: broken/],
+        [[0, 1], 1];
+    };
+  };
+
+  it 'leaves https to the blocking sender if Mojo cannot do TLS' => sub {
+    no warnings 'redefine';
+    local *Mojo::IOLoop::TLS::can_tls = sub {0};
+    my $stderr = capture_stderr {
+      in_loop(sub { send_event($transport) for 1 .. 2 })
+    };
+
+    is_deeply [$sent->(), [$stderr =~ /IO::Socket::SSL 2.009\+ required/g]],
+      [[0, 2], ['IO::Socket::SSL 2.009+ required']];
   };
 
   it 'counts a response it cannot read as failure and gives up' => sub {
@@ -247,6 +284,31 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
             %verify
           },
         ];
+    };
+  };
+
+  describe 'counting pending requests' => sub {
+    it 'forgets those a reset of the loop dropped' => sub {
+      my $emits_reset;
+      Mojo::IOLoop->singleton->once(reset => sub { $emits_reset = 1 });
+      Mojo::IOLoop->reset;
+      return pass 'Mojolicious emits no reset event' if !$emits_reset;
+
+      in_loop(sub { send_event($transport) for 1 .. 30 });
+      Mojo::IOLoop->reset;
+      in_loop(sub { send_event($transport) });
+
+      is_deeply $sent->(), [31, 0];
+    };
+
+    it 'forgets those that outlived their timeouts' => sub {
+      in_loop(sub { send_event($transport) for 1 .. 30 });
+      my $later = Time::HiRes::time + 60;
+      no warnings 'redefine';
+      local *Time::HiRes::time = sub {$later};
+      in_loop(sub { send_event($transport) });
+
+      is_deeply $sent->(), [31, 0];
     };
   };
 
