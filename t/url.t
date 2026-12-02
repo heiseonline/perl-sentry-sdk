@@ -1,0 +1,83 @@
+use Sentry::Base;
+
+use Test::More;
+use Sentry::URL;
+
+sub parts ($string) {
+  my $url = Sentry::URL->parse($string);
+  return { map { ($_ => $url->$_) }
+      qw(scheme userinfo host port path query fragment) };
+}
+
+subtest 'parse' => sub {
+  is_deeply parts('HTTPS://key:secret@Example.com:9000/a/b?x=1&y#top'),
+    {
+      scheme   => 'HTTPS',
+      userinfo => 'key:secret',
+      host     => 'Example.com',
+      port     => 9000,
+      path     => '/a/b',
+      query    => 'x=1&y',
+      fragment => 'top',
+    };
+
+  is_deeply parts('/login?password=x'),
+    {
+      scheme   => undef,
+      userinfo => undef,
+      host     => undef,
+      port     => undef,
+      path     => '/login',
+      query    => 'password=x',
+      fragment => undef,
+    };
+
+  is_deeply [map { parts($_)->{host} } 'http://[::1]:80/',
+    'http://[fe80::1]/'],
+    ['[::1]', '[fe80::1]'], 'IPv6';
+  is_deeply [map { parts($_)->{port} } 'http://[::1]:80/', 'http://a:/'],
+    [80, undef], 'empty port';
+  is_deeply [map { @{ parts($_) }{qw(userinfo host)} }
+      'https://api.example.com@evil.example/'],
+    ['api.example.com', 'evil.example'], 'user info is no host';
+  is_deeply [map { @{ parts($_) }{qw(userinfo host)} }
+      'https://a@b@c.example/'], ['a@b', 'c.example'],
+    'the last @ ends the user info';
+};
+
+subtest 'to_string' => sub {
+  my @urls = (
+    'https://key:secret@example.com:9000/a%20b/?x=%2F&y=+#f',
+    '/relative?q', 'http://[::1]:8080', 'mailto:a@example.com',
+  );
+  is_deeply [map { Sentry::URL->parse($_)->to_string } @urls], \@urls,
+    'unchanged';
+
+  is(
+    Sentry::URL->parse('https://k:s@example.com/p?q#f')
+      ->clone(userinfo => undef, fragment => undef)
+      ->to_string,
+    'https://example.com/p?q'
+  );
+};
+
+subtest 'protocol and host_port' => sub {
+  my $url = Sentry::URL->parse('HTTPS://example.com:9000/');
+  is_deeply [$url->protocol, $url->host_port], ['https', 'example.com:9000'];
+  is_deeply [map { Sentry::URL->parse($_)->host_port } '//a.example/', '/p'],
+    ['a.example', undef];
+};
+
+subtest 'query_pairs' => sub {
+  is_deeply [Sentry::URL->parse('/?a=1&pass%77ord=x&b+c&&d=1=2')->query_pairs
+    ],
+    [
+      ['a=1',          'a'],
+      ['pass%77ord=x', 'password'],
+      ['b+c',          'b c'],
+      ['',             ''], ['d=1=2', 'd'],
+    ];
+  is_deeply [Sentry::URL->parse('/p')->query_pairs], [];
+};
+
+done_testing;

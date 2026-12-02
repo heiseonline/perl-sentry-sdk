@@ -1,25 +1,26 @@
 package Sentry::DSN;
 use Sentry::Base -base;
 
-use Mojo::URL;
+use Sentry::URL;
 
-has _url       => undef;
-has protocol   => sub ($self) { $self->_url->protocol };
-has user       => sub ($self) { $self->_parse_user($self->_url->userinfo) };
-has pass       => sub ($self) { $self->_parse_pass($self->_url->userinfo) };
-has host       => sub ($self) { $self->_url->host };
-has port       => sub ($self) { $self->_url->port };
-has path       => sub ($self) { $self->_parse_path($self->_url->path) };
-has project_id => sub ($self) { $self->_parse_project_id($self->_url->path) };
-has host_port  => sub ($self) { $self->_url->host_port };
+has _url     => undef;
+has protocol => sub ($self) { $self->_url->protocol };
+has user     => sub ($self) { $self->_parse_user($self->_url->userinfo // '') };
+has pass     => sub ($self) { $self->_parse_pass($self->_url->userinfo // '') };
+has host     => sub ($self) { $self->_url->host };
+has port     => sub ($self) { $self->_url->port };
+has path     => sub ($self) { $self->_parse_path($self->_url->path // '') };
+has project_id =>
+  sub ($self) { $self->_parse_project_id($self->_url->path // '') };
+has host_port => sub ($self) { $self->_url->host_port };
 
 sub parse ($package, $url) {
-  return $url && Sentry::DSN->new(_url => Mojo::URL->new($url));
+  return $url && Sentry::DSN->new(_url => Sentry::URL->parse($url));
 }
 
 # The secret key is deprecated and must not be sent along with events
 sub to_public_string ($self) {
-  return $self->_url->clone->userinfo($self->user)->to_unsafe_string;
+  return $self->_url->clone(userinfo => $self->user)->to_string;
 }
 
 sub _parse_user ($self, $auth) {

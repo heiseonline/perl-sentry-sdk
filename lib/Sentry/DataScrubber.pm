@@ -1,14 +1,15 @@
 package Sentry::DataScrubber;
 use Sentry::Base -base;
 
-use Hash::Util   qw(lock_hashref_recurse);
-use List::Util   qw(any pairmap);
-use Sentry::JSON qw(decode_json encode_json);
-use Mojo::URL;
+use Hash::Util    qw(lock_hashref_recurse);
+use List::Util    qw(any);
+use Sentry::JSON  qw(decode_json encode_json);
 use Sentry::Scope ();
-use Try::Tiny     qw(catch try);
+use Sentry::URL;
+use Try::Tiny qw(catch try);
 
-use constant _FILTERED => '[Filtered]';
+use constant _FILTERED        => '[Filtered]';
+use constant _FILTERED_IN_URL => '%5BFiltered%5D';
 
 # Matched against the name in lower case without separators, so that
 # "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
@@ -174,17 +175,20 @@ sub _fits ($self, $length) {
 # Removes credentials (user:password@) and the fragment and filters sensitive
 # query parameters. Servers never receive fragments, but they may hold tokens
 # (OAuth implicit flow).
+# Unchanged pairs keep their escaping.
 sub url ($self, $url) {
-  my $parsed = Mojo::URL->new("$url");
-  $parsed->userinfo(undef)->fragment(undef);
+  my $parsed = Sentry::URL->parse($url);
+  my $query  = $parsed->query;
+  $query = join '&', map { $self->_query_pair($_->@*) } $parsed->query_pairs
+    if defined $query;
 
-  my $query = $parsed->query;
-  $query->pairs([
-    pairmap { ($a => $self->is_sensitive($a) ? _FILTERED : $b) }
-    $query->pairs->@*
-  ]);
+  return $parsed->clone(userinfo => undef, query => $query, fragment => undef)
+    ->to_string;
+}
 
-  return $parsed->to_string;
+sub _query_pair ($self, $pair, $name) {
+  return $pair if !$self->is_sensitive($name);
+  return ($pair =~ s/=.*//sr) . '=' . _FILTERED_IN_URL;
 }
 
 sub _scrub ($self, $data) {

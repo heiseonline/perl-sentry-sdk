@@ -1,11 +1,9 @@
 package Sentry::SourceFileRegistry;
 use Sentry::Base -base;
 
-use Encode     qw(decode);
-use Mojo::File ();
+use Encode qw(decode);
 use Sentry::Cache;
 use Sentry::SourceFileRegistry::ContextLine;
-use Try::Tiny qw(catch try);
 
 # Source context is read from files named in stack traces, and those names
 # come from the code: `#line 1 "/etc/shadow"` or a die message of a
@@ -37,18 +35,17 @@ sub _get_cached_context_line ($self, $file) {
 sub _read_source ($file) {
   return undef if !_is_source($file);
 
-  return try {
-    decode('UTF-8', Mojo::File->new($file)->slurp, Encode::FB_DEFAULT);
-  } catch {
-    undef
-  };
+  open my $handle, '<:raw', $file or return undef;
+  my $content = do { local $/ = undef; readline $handle };
+  close $handle or return undef;
+  return decode('UTF-8', $content // '', Encode::FB_DEFAULT);
 }
 
 # Scripts often have no extension, but a shebang line
 sub _is_source ($file) {
   return 0 if !-f $file || !-r _ || -s _ > _MAX_FILE_SIZE;
-  return 1 if $file                            =~ _SOURCE_FILE;
-  return 0 if Mojo::File->new($file)->basename =~ /\./;
+  return 1 if $file =~ _SOURCE_FILE;
+  return 0 if $file =~ m{\.[^/]*\z};
 
   open my $handle, '<:raw', $file or return 0;
   my $start;

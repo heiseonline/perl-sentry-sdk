@@ -2,7 +2,7 @@ package Sentry::Tracing::PropagationTargets;
 use Sentry::Base;
 
 use List::Util qw(any);
-use Mojo::URL;
+use Sentry::URL;
 
 use constant _HTTP_PORT  => 80;
 use constant _HTTPS_PORT => 443;
@@ -14,7 +14,7 @@ use constant _HTTPS_PORT => 443;
 sub matches ($package, $targets, $url) {
   return 1 unless $targets;
 
-  my $parsed = Mojo::URL->new($url);
+  my $parsed = Sentry::URL->parse($url);
   return
     any { ref $_ eq 'Regexp' ? $url =~ $_ : _matches_target($parsed, $_) }
     $targets->@*;
@@ -27,16 +27,16 @@ sub _matches_target ($url, $target) {
   my $host = lc($url->host // '');
   return lc $target eq $host if $target !~ m{://};
 
-  my $prefix = Mojo::URL->new($target);
+  my $prefix = Sentry::URL->parse($target);
   return 0
     if $url->protocol ne $prefix->protocol
     || $host ne lc($prefix->host // '')
     || _port($url) ne _port($prefix);
 
-  my $path = $prefix->path->to_string;
+  my $path = $prefix->path;
   return 1 if $path eq '' || $path eq '/';
 
-  my $url_path = $url->path->to_string;
+  my $url_path = $url->path;
   return 0 if index($url_path, $path) != 0;
   return
        $path =~ m{/\z}

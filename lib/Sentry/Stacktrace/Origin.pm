@@ -2,9 +2,9 @@ package Sentry::Stacktrace::Origin;
 use Sentry::Base -base;
 
 use Config     qw(%Config);
+use Cwd        ();
+use File::Spec ();
 use List::Util qw(any first);
-use Mojo::File ();
-use Mojo::Home;
 
 # Tells whether the code of a frame belongs to the application or to a
 # library, and how to name its file.
@@ -13,7 +13,8 @@ use Mojo::Home;
 # process
 my ($Home, $Library_dirs);
 
-has home           => sub { $Home //= _path(Mojo::Home->new->detect->to_abs) };
+# Like the home of a Mojolicious application, which MOJO_HOME overrides
+has home => sub { $Home //= _path(_abs($ENV{MOJO_HOME} // Cwd::getcwd())) };
 has library_dirs   => sub { $Library_dirs //= [_detect_library_dirs()] };
 has in_app_include => sub { [] };
 has in_app_exclude => sub { [] };
@@ -26,7 +27,7 @@ sub is_in_app ($self, $module, $filename) {
 
   # Relative names are either relative to an application lib directory or no
   # file at all (string eval, templates)
-  return 1 if !Mojo::File->new($filename)->is_abs;
+  return 1 if !File::Spec->file_name_is_absolute($filename);
 
   return _is_below(_path($filename), $self->home);
 }
@@ -34,17 +35,18 @@ sub is_in_app ($self, $module, $filename) {
 # Library files are named like their module (Mojo/Exception.pm), application
 # files relative to the home directory
 sub filename ($self, $filename) {
-  my $path        = Mojo::File->new($filename);
   my $library_dir = $self->_library_dir_of($filename);
 
-  return $path->to_abs->to_rel($library_dir)->to_string if defined $library_dir;
-  return $path->to_rel($self->home)->to_string
-    if $path->is_abs && _is_below(_path($path), $self->home);
+  return File::Spec->abs2rel(_abs($filename), $library_dir)
+    if defined $library_dir;
+  return File::Spec->abs2rel($filename, $self->home)
+    if File::Spec->file_name_is_absolute($filename)
+    && _is_below(_path($filename), $self->home);
   return $filename;
 }
 
 sub _library_dir_of ($self, $filename) {
-  my $path = _path(Mojo::File->new($filename)->to_abs);
+  my $path = _path(_abs($filename));
   return first { _is_below($path, $_) } $self->library_dirs->@*;
 }
 
@@ -61,8 +63,7 @@ sub _detect_library_dirs () {
     = grep { !ref && m{(?:^|/)lib/perl5(?:/|$)|/(?:site|vendor)_perl(?:/|$)} }
     @INC;
 
-  my %unique = map { (_path(Mojo::File->new($_)->to_abs) => 1) } @config,
-    @local;
+  my %unique        = map  { (_path(_abs($_)) => 1) } @config, @local;
   my @longest_first = sort { length $b <=> length $a } keys %unique;
   return @longest_first;
 }
@@ -74,6 +75,10 @@ sub _has_module_prefix ($module, $prefixes) {
 
 sub _is_below ($path, $dir) {
   return $path eq $dir || index($path, $dir eq '/' ? '/' : "$dir/") == 0;
+}
+
+sub _abs ($file) {
+  return File::Spec->rel2abs($file);
 }
 
 sub _path ($file) {

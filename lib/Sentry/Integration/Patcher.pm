@@ -2,8 +2,8 @@ package Sentry::Integration::Patcher;
 use Sentry::Base;
 
 use Exporter       qw(import);
-use Mojo::Util     qw(monkey_patch);
 use Sentry::Logger qw(logger);
+use Sub::Util      qw(set_subname);
 use Try::Tiny      qw(catch try);
 
 our @EXPORT_OK = qw(around restore_all when_loaded);
@@ -51,7 +51,7 @@ sub around ($package, $method, $wrapper, $owner = '') {
   $Original{$name} //= $orig;
   $Wrapped{"$name $owner"} = 1;
 
-  monkey_patch $package, $method => sub { $wrapper->($orig, @_) };
+  _install($package, $method, sub { $wrapper->($orig, @_) });
   return;
 }
 
@@ -59,10 +59,18 @@ sub around ($package, $method, $wrapper, $owner = '') {
 sub restore_all () {
   for my $name (keys %Original) {
     my ($package, $method) = $name =~ /^(.+)::(\w+)$/;
-    monkey_patch $package, $method => delete $Original{$name};
+    _install($package, $method, delete $Original{$name});
   }
   %Pending = ();
   %Wrapped = ();
+  return;
+}
+
+sub _install ($package, $method, $code) {
+  my $name = "${package}::$method";
+  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  *{$name} = set_subname($name, $code);
   return;
 }
 

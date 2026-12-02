@@ -1,0 +1,122 @@
+package Sentry::URL;
+use Sentry::Base -base;
+
+# The parts of a URL, unchanged (still escaped). Parsing never fails: every
+# string is a (maybe relative) URL reference.
+has [qw(scheme userinfo host port path query fragment)];
+
+# RFC 3986, appendix B
+use constant _URL_REFERENCE =>
+  qr{\A(?:([^:/?#]+):)?(?://([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:\#(.*))?\z}s;
+
+# The last @ ends the user info, as in browsers; a bracketed host is an IPv6
+# address, whose colons are no port separators
+use constant _AUTHORITY => qr{\A(?:(.*)@)?(\[[^\]]*\]|[^:]*)(?::(\d*))?\z}s;
+
+sub parse ($class, $string) {
+  my ($scheme, $authority, $path, $query, $fragment)
+    = "$string" =~ _URL_REFERENCE;
+
+  my ($userinfo, $host, $port)
+    = defined $authority ? $authority =~ _AUTHORITY : ();
+
+  return $class->new(
+    scheme   => $scheme,
+    userinfo => $userinfo,
+    host     => $host,
+    port     => (defined $port && length $port ? $port : undef),
+    path     => $path,
+    query    => $query,
+    fragment => $fragment,
+  );
+}
+
+sub clone ($self, %changes) {
+  return ref($self)->new($self->%*, %changes);
+}
+
+sub protocol ($self) {
+  return lc($self->scheme // '');
+}
+
+sub host_port ($self) {
+  my $host = $self->host // return undef;
+  return defined $self->port ? "$host:" . $self->port : $host;
+}
+
+sub to_string ($self) {
+  my $string = defined $self->scheme ? $self->scheme . ':' : '';
+  if (defined $self->host) {
+    my $userinfo = $self->userinfo;
+    $string
+      .= '//' . (defined $userinfo ? "$userinfo@" : '') . $self->host_port;
+  }
+  $string .= $self->path // '';
+  $string .= '?' . $self->query    if defined $self->query;
+  $string .= '#' . $self->fragment if defined $self->fragment;
+  return $string;
+}
+
+# Query pairs as [raw pair, unescaped name]
+sub query_pairs ($self) {
+  return () if !defined $self->query;
+  return map { [$_, unescape(s/=.*//sr)] } split /&/, $self->query, -1;
+}
+
+sub unescape ($string) {
+  return $string =~ tr/+/ /r =~ s/%([0-9a-fA-F]{2})/chr hex $1/ger;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::URL - Internal: the parts of a URL
+
+=head1 SYNOPSIS
+
+  my $url = Sentry::URL->parse('https://key@example.com:9000/api/1?a=1#top');
+  $url->host_port;                                # example.com:9000
+  $url->clone(userinfo => undef)->to_string;      # https://example.com:9000/...
+
+=head1 DESCRIPTION
+
+Internal. Splits a URL into its parts as RFC 3986 does, without changing
+them: all parts stay escaped, and C<to_string> joins them unchanged.
+
+=head1 METHODS
+
+=head2 parse
+
+Returns the parts of a URL or relative reference.
+
+=head2 clone
+
+A copy with the given parts replaced.
+
+=head2 protocol
+
+The scheme in lower case, or an empty string.
+
+=head2 host_port
+
+The host and, if there is one, the port.
+
+=head2 to_string
+
+The URL.
+
+=head2 query_pairs
+
+The C<&>-separated pairs of the query as array refs of the pair as it is
+and its unescaped name.
+
+=head2 unescape
+
+  Sentry::URL::unescape('a+b%21');    # "a b!"
+
+Decodes C<+> and percent escapes to bytes.
+
+=cut
