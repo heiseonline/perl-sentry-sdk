@@ -22,6 +22,16 @@ describe 'Sentry::Cache' => sub {
     is $cache->get('foo') => 'bar';
   };
 
+  it 'evicts the oldest entries beyond max_entries' => sub {
+    $cache->max_entries(2);
+    $cache->set(a => 1);
+    $cache->set(b => 2);
+    $cache->set(a => 3);
+    $cache->set(c => 4);
+
+    is_deeply $cache->_cache => { b => 2, c => 4 };
+  };
+
   it 'get_instance()' => sub {
     Sentry::Cache->get_instance()->set(foo => 'bar');
 
