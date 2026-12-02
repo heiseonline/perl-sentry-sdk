@@ -487,6 +487,9 @@ Revision history for Sentry-SDK
       that an unreachable Sentry does not slow down every request.
       Requests in the background of Mojo::IOLoop never suspend sending: a
       timeout there may only mean that the application blocked the loop.
+      Neither do requests cut short by the timeout of flush. A forked
+      child keeps the rate limits and suspension of its parent instead of
+      sending into them again.
 
     - Client reports: Sentry learns how many events, transactions and
       spans the SDK dropped and why (sample_rate, before_send,

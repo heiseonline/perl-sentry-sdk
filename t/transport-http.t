@@ -105,6 +105,23 @@ describe 'Sentry::Transport::Http' => sub {
       [2, 0.5];
   };
 
+  it 'takes the transport options' => sub {
+    my $transport = Sentry::Transport::Http->from_options({
+      dsn                         => 'https://key@sentry.example.com/1',
+      http_timeout                => 0.5,
+      transport_compression_level => 1,
+      send_client_reports         => 0,
+      transport_queue_size        => 3,
+    });
+
+    is_deeply [
+      map { $transport->$_ }
+        qw(http_timeout transport_compression_level send_client_reports
+        transport_queue_size)
+      ],
+      [0.5, 1, 0, 3];
+  };
+
   describe '_sentry_url' => sub {
     it 'builds the API URL' => sub {
       is sentry_url('https://key@sentry.example.com/42'),
@@ -224,6 +241,19 @@ describe 'Sentry::Transport::Http' => sub {
             },
           ]
         ];
+    };
+
+    it 'does not suspend sending for requests cut short by flush' => sub {
+      $http->next_response(network_error());
+      capture_stderr {
+        $transport->send_now(Sentry::Envelope->for_event({}, $transport->dsn),
+          Time::HiRes::time - 1)
+          for 1 .. 2;
+      };
+      $http->next_response(response());
+      send_event($transport, {});
+
+      is scalar $http->requests->@*, 3;
     };
 
     it 'suspends sending as long as the rate limit says' => sub {
@@ -353,6 +383,17 @@ describe 'Sentry::Transport::Http' => sub {
         ];
     };
 
+    it 'are kept if Sentry rejects the envelope' => sub {
+      $http->next_response(response(status => 413));
+      capture_stderr { $transport->flush };
+
+      is_deeply [$items->(), $transport->client_reports->discarded_events],
+        [
+          [['client_report']],
+          [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+        ];
+    };
+
     it 'are not sent with send_client_reports off' => sub {
       $transport->send_client_reports(0);
       $transport->_state->reported_at(0);
@@ -468,14 +509,39 @@ describe 'Sentry::Transport::Http' => sub {
   };
 
   describe 'after a fork' => sub {
-    it 'starts with fresh suspensions' => sub {
+    it 'keeps the rate limits of the parent' => sub {
+      $http->next_response(response(status => 429, retry_after => 3600));
+      capture_stderr { send_event($transport, {}) };
+      local $$ = $$ + 1;
+      send_event($transport, {});
+
+      is_deeply [
+        scalar $http->requests->@*,
+        $transport->client_reports->discarded_events
+        ],
+        [
+          1,
+          [{
+            reason   => 'ratelimit_backoff',
+            category => 'error',
+            quantity => 1
+          }]
+        ];
+    };
+
+    it 'keeps the network backoff of the parent' => sub {
       $http->next_response(network_error());
       capture_stderr { send_event($transport, {}) for 1 .. 2 };
       local $$ = $$ + 1;
       $http->next_response(response());
-      send_event($transport, {});
+      capture_stderr { send_event($transport, {}) };
 
-      is scalar $http->requests->@*, 3;
+      is_deeply [
+        scalar $http->requests->@*,
+        $transport->client_reports->discarded_events
+        ],
+        [2,
+          [{ reason => 'network_error', category => 'error', quantity => 1 }]];
     };
 
     it 'ignores responses to requests of the parent' => sub {

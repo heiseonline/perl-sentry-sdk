@@ -101,7 +101,7 @@ sub from_options ($class, $options) {
     map { ($_ => $options->{$_}) }
       grep { defined $options->{$_} }
       qw(http_proxy https_proxy ca_certs http_timeout),
-    qw(transport_compression_level)
+    qw(transport_compression_level send_client_reports transport_queue_size)
   );
 }
 
@@ -282,6 +282,11 @@ sub _describe ($envelope) {
   return defined $event_id ? "event $event_id" : 'envelope';
 }
 
+sub _cut_short ($request) {
+  my $deadline = $request->deadline;
+  return defined $deadline && Time::HiRes::time >= $deadline;
+}
+
 sub _handle_response ($self, $state, $response, $request) {
 
   # A request of the parent process, whose state the child must not change
@@ -301,8 +306,12 @@ sub _handle_response ($self, $state, $response, $request) {
     _record_lost($state, NETWORK_ERROR, $envelope);
 
     # In the background, a timeout may only mean that the application
-    # blocked the event loop for a while: no reason to drop further events
-    my $delay = $request->background ? undef : $state->backoff->failure;
+    # blocked the event loop for a while; a request cut short by a flush
+    # timeout says nothing about Sentry either
+    my $delay
+      = ($request->background || _cut_short($request))
+      ? undef
+      : $state->backoff->failure;
     logger->warn(
       sprintf(
         'Sending %s failed: %s%s',
@@ -329,7 +338,7 @@ sub _handle_response ($self, $state, $response, $request) {
     logger->error(
       sprintf('Sentry rejected %s: %s', $description, $response->status),
       __PACKAGE__);
-    $state->client_reports->record_envelope(SEND_ERROR, $envelope);
+    _record_lost($state, SEND_ERROR, $envelope);
   }
 
   # The response body is of no use; parsing it would only expose the

@@ -8,8 +8,8 @@ use Time::HiRes;
 
 # What the process knows about a Sentry server, shared by all transports
 # sending there: clients created per request (CGI) must not forget rate
-# limits or discards. A forked child starts afresh: the limits apply to it
-# as well, but its parent reports its own discards.
+# limits or discards. A forked child keeps the rate limits and backoff of
+# its parent, but collects discards of its own: the parent reports its own.
 
 has backoff        => sub { Sentry::Transport::Backoff->new };
 has client_reports => sub { Sentry::Transport::ClientReports->new };
@@ -32,7 +32,8 @@ my %States;    # sentry URL => state of the process
 sub for_url ($class, $url) {
   my $state = $States{$url};
   return $state if $state && $state->is_current;
-  return $States{$url} = $class->new;
+  return $States{$url} = $class->new(
+    $state ? (map { ($_ => $state->$_) } qw(backoff rate_limits)) : ());
 }
 
 # False for the state of a parent process in a forked child
