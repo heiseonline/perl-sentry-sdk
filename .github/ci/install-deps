@@ -54,11 +54,13 @@ case $set_name in
       "$mojolicious"
     ;;
   latest | develop)
-    develop=()
+    # No array for the optional flag: bash 3.2 (macOS) treats an empty one
+    # as unbound under set -u
     if [[ $set_name == develop ]]; then
-      develop=(--with-develop)
+      install --installdeps --with-all-features --with-develop .
+    else
+      install --installdeps --with-all-features .
     fi
-    install --installdeps --with-all-features "${develop[@]}" .
     # cpanm --with-suggests would install the suggestions of every dependency
     suggests=$(prereqs runtime suggests)
     # shellcheck disable=SC2086 # module names contain no whitespace
