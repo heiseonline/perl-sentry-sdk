@@ -8,6 +8,7 @@ use Mojo::File;
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Mock::Sentry::Client;
+use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
 use Mojo::Util 'dumper';
 use Capture::Tiny 'capture_stderr';
@@ -212,6 +213,23 @@ describe 'Sentry::SDK' => sub {
       is_deeply [Sentry::SDK->capture_message('dropped'),
         Sentry::SDK->last_event_id],
         [undef, 'mock-event-id'];
+    };
+  };
+
+  describe 'flush() and close()' => sub {
+    it 'delegate to the client' => sub {
+      my $transport = Mock::Sentry::Transport::HTTP->new;
+      $hub->client(Sentry::Client->new(_transport => $transport));
+
+      my @results = (Sentry::SDK->flush(1), Sentry::SDK->close(2));
+      Sentry::SDK->capture_message('too late');
+
+      is_deeply [\@results, $transport->flushes, $transport->events_sent],
+        [[1, 1], [1, 2], []];
+    };
+
+    it 'succeed without a client' => sub {
+      is_deeply [Sentry::SDK->flush, Sentry::SDK->close], [1, 1];
     };
   };
 

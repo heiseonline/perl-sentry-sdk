@@ -51,9 +51,15 @@ Revision history for Sentry-SDK
     span is shared. The Clone dependency is gone.
   - Exceptions that are unblessed references are reported with their
     reference type (e.g. HASH) and a dump limited to three levels.
-  - Inside a running Mojo::IOLoop events are sent in the background.
-    Pending events are flushed at exit; exits that skip END blocks
-    (POSIX::_exit) lose them.
+  - Inside a running Mojo::IOLoop events are sent in the background, at
+    most 30 at a time; further events are dropped. Pending events are
+    flushed at exit; exits that skip END blocks (POSIX::_exit) lose them.
+    A process forked inside a running loop sends synchronously.
+  - All events, errors included, are sent as envelopes to the envelope
+    endpoint (/api/<project>/envelope/) instead of the deprecated store
+    endpoint. The SDK identifies itself as sentry.perl/<version> (client
+    name and User-Agent). Migration: proxies or firewalls that only let
+    /api/<project>/store/ pass must allow the envelope endpoint.
   - Mojolicious::Plugin::SentrySDK isolates each request in its own scope
     for the whole dispatch cycle (hooks, bridges, rendering), starting
     from a snapshot of the root scope taken at the first request, without
@@ -129,9 +135,16 @@ Revision history for Sentry-SDK
     the duration of $cb, e.g. for callbacks of non-blocking operations.
   - Mojolicious helper sentry->run_in_scope($cb).
   - Sending is suspended after failures (exponential backoff up to 5
-    minutes) and while Sentry rate-limits the project (429).
-  - Sentry::Transport::Http->flush($timeout) waits for pending background
-    requests.
+    minutes; failures of requests sent in parallel count once) and while
+    Sentry rate-limits the project. Rate limits are honored per category
+    as X-Sentry-Rate-Limits says, also on successful responses, e.g. a
+    limit on transactions does not stop errors. Retry-After is read as
+    seconds or HTTP-date.
+  - Sentry::SDK->flush($timeout) waits for events sent in the background,
+    Sentry::SDK->close($timeout) additionally disables the client. Both
+    are available on Sentry::Client as well.
+  - Envelopes carry the dynamic sampling context (trace header) of the
+    trace an event belongs to.
   - Options before_send_transaction, before_breadcrumb, ignore_errors
     (class names or message regexes), ignore_transactions, sample_rate
     (for errors and messages), max_breadcrumbs (default 100,
@@ -192,6 +205,9 @@ Revision history for Sentry-SDK
   - Event timestamps have sub-second precision.
   - Capturing an event no longer adds the integrations to the options.
   - HTTP status 499 maps to the span status cancelled.
+  - Debug output of the transport no longer contains the sent events
+    (personal data), only their ids and sizes.
+  - Envelopes no longer contain the made-up sample_rates item header.
 
 1.3.9  2024-11-21 08:47:30 CET
 

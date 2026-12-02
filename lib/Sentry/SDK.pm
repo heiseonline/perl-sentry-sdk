@@ -123,6 +123,16 @@ sub start_transaction ($package, $context, $custom_sampling_context = undef) {
   return _call_on_hub('start_transaction', $context, $custom_sampling_context);
 }
 
+sub flush ($package, $timeout = undef) {
+  my $client = Sentry::Hub->get_current_hub()->client;
+  return $client ? $client->flush($timeout) : 1;
+}
+
+sub close ($package, $timeout = undef) {
+  my $client = Sentry::Hub->get_current_hub()->client;
+  return $client ? $client->close($timeout) : 1;
+}
+
 1;
 
 __END__
@@ -475,6 +485,28 @@ The span (or transaction) of the current scope, if any.
   $transaction->finish();
 
 Is needed for recording tracing information. Transactions are usually handled by the respective framework integration. See L<Sentry::Tracing::Transaction>.
+
+=head2 flush
+
+  my $all_sent = Sentry::SDK->flush($timeout);
+
+Inside a running L<Mojo::IOLoop>, events are sent in the background. C<flush>
+waits up to C<$timeout> seconds (default: 2) until all of them are sent and
+returns whether that succeeded. Pending events are flushed automatically when
+the process exits normally.
+
+C<flush> runs the event loop to wait, i.e. other events of the loop are
+processed meanwhile. It can't wait while the loop is running (inside a
+callback) and returns false immediately if events are pending then. A forked
+child neither waits for events of its parent nor sends its own events in the
+background while it is still inside the parent's loop.
+
+=head2 close
+
+  Sentry::SDK->close($timeout);
+
+Like L</flush>, but disables the client afterwards: nothing is captured
+anymore until the next L</init>.
 
 =head1 AUTHOR
 

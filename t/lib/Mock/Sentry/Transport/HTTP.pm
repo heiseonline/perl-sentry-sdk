@@ -4,9 +4,15 @@ use Mojo::Base -base, -signatures;
 use Test::More;
 
 has events_sent => sub { [] };
+has flushes     => sub { [] };    # timeouts
 
 sub send ($self, $event) {
   push $self->events_sent->@*, $event;
+}
+
+sub flush ($self, $timeout = undef) {
+  push $self->flushes->@*, $timeout;
+  return 1;
 }
 
 sub expect_to_have_sent ($self) {

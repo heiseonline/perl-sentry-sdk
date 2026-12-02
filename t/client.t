@@ -410,6 +410,25 @@ describe 'Sentry::Client' => sub {
 
     is $event_id, $transport->events_sent->[0]{event_id};
   };
+
+  describe 'flush()' => sub {
+    it 'waits for the transport' => sub {
+      my $flushed = $client->flush(3);
+
+      is_deeply [$flushed, $transport->flushes], [1, [3]];
+    };
+  };
+
+  describe 'close()' => sub {
+    it 'flushes and stops capturing' => sub {
+      my $flushed  = $client->close(3);
+      my $event_id = $client->capture_message('too late');
+
+      is_deeply [$flushed, $transport->flushes, $event_id,
+        $transport->events_sent],
+        [1, [3], undef, []];
+    };
+  };
 };
 
 runtests;

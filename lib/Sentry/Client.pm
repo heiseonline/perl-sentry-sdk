@@ -26,6 +26,7 @@ has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options => sub { {} };
 has _transport =>
   sub ($self) { Sentry::Transport::Http->new(dsn => $self->_dsn) };
+has _closed      => 0;
 has integrations => sub ($self) {
   Sentry::Integration->resolve(
     $self->_options->{integrations} // [],
@@ -140,6 +141,8 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
 
 # Returns the event id, or undef if the event was not sent
 sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
+  return undef if $self->_closed;
+
   return try {
     $self->_process_event($event, $hint // {}, $scope);
   } catch {
@@ -148,14 +151,18 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
   };
 }
 
-# Flushes out the queue for up to timeout seconds. If the client can guarantee
-# delivery of events only up to the current point in time this is preferred.
-# This might block for timeout seconds. The client should be disabled or
-# disposed after close is called
-sub close ($self, $timeout) { }
+# Waits up to $timeout seconds for events sent in the background. Returns
+# whether all were sent. See Sentry::SDK->flush.
+sub flush ($self, $timeout = undef) {
+  return $self->_transport->flush($timeout);
+}
 
-# Same as close difference is that the client is NOT disposed after calling flush
-sub flush ($self, $timeout) { }
+# Like flush, but the client captures nothing afterwards
+sub close ($self, $timeout = undef) {
+  my $flushed = $self->flush($timeout);
+  $self->_closed(1);
+  return $flushed;
+}
 
 # The parts of the event filled with arbitrary data by the application or
 # integrations must not break serialization or bloat the event
