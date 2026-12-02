@@ -170,6 +170,7 @@ use Mojo::Base -base, -signatures;
 use Sentry::Hub;
 use Sentry::SDK;
 use Sentry::Tracing::Status;
+use Try::Tiny;
 
 has 'depth';
 has failed   => 0;
@@ -200,14 +201,19 @@ sub finish ($self, $http_status = undef) {
   return if $self->finished;
   $self->finished(1);
 
-  my $transaction = $self->transaction;
-  $transaction->set_http_status($http_status)                  if $http_status;
-  $transaction->status(Sentry::Tracing::Status->InternalError) if $self->failed;
-  $transaction->finish;
-
-  # Also drops scopes the application pushed and did not pop
-  my $hub = Sentry::Hub->get_current_hub;
-  $hub->pop_scope while $hub->scopes->@* > $self->depth;
+  # A scope left on the stack would leak into all later requests of a
+  # persistent process
+  try {
+    my $transaction = $self->transaction or return;
+    $transaction->set_http_status($http_status) if $http_status;
+    $transaction->status(Sentry::Tracing::Status->InternalError)
+      if $self->failed;
+    $transaction->finish;
+  } finally {
+    # Also drops scopes the application pushed and did not pop
+    my $hub = Sentry::Hub->get_current_hub;
+    $hub->pop_scope while $hub->scopes->@* > $self->depth;
+  };
 }
 
 # Requests that died outside of the run mode (e.g. in cgiapp_prerun or
@@ -266,7 +272,9 @@ callback alone is not picked up. C<server_name> defaults to the host name.
 Every request runs in its own scope, pushed in the C<prerun> callback (before
 C<cgiapp_prerun> if the plugin is loaded in the application class) and
 popped when the request ends. Tags, breadcrumbs etc. set during the request
-stay in that scope.
+stay in that scope. C<cgiapp_init> and C<setup> run before it exists: set
+request specific data such as the user in C<cgiapp_prerun> or later, in a
+persistent process it would be kept for all later requests otherwise.
 
 The transaction is named after the request method and run mode (e.g.
 C<GET show>) and gets the HTTP status from C<header_props> (C<-status>,

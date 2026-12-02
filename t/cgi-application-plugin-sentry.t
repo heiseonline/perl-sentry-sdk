@@ -52,7 +52,8 @@ sub events () { $transport->events_sent }
 
   sub setup ($self) {
     $self->start_mode('mode1');
-    $self->run_modes([qw(mode1 not_found redirect_away dies)]);
+    $self->run_modes(
+      [qw(mode1 not_found redirect_away prints_headers leaks_scope dies)]);
   }
 
   sub mode1 ($self) {
@@ -68,6 +69,16 @@ sub events () { $transport->events_sent }
   sub redirect_away ($self) {
     $self->header_type('redirect');
     $self->header_props(-url => 'https://example.com/');
+    return '';
+  }
+
+  sub prints_headers ($self) {
+    $self->header_type('none');
+    return "Status: 204\r\n\r\n";
+  }
+
+  sub leaks_scope ($self) {
+    Sentry::Hub->get_current_hub->push_scope;
     return '';
   }
 
@@ -99,6 +110,23 @@ sub events () { $transport->events_sent }
 
   sub cgiapp_prerun ($self, $rm) {
     die "prerun failed\n";
+  }
+}
+
+{
+
+  package My::ApplicationWithClosure;
+  use Mojo::Base 'My::Application', -signatures;
+
+  our $OPTIONS;
+
+  # A new closure per request, as in typical applications
+  sub cgiapp_init ($self) {
+    $OPTIONS = {
+      %My::Application::OPTIONS,
+      before_send => sub ($event, $hint) { $self && $event }
+    };
+    $self->param(sentry_options => $OPTIONS);
   }
 }
 
@@ -233,6 +261,20 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [$first == $second, $second == $third], [1, ''];
     };
 
+    it 'ignores recreated code references and keeps the options' => sub {
+      my $hub = Sentry::Hub->get_current_hub;
+
+      run_app('My::ApplicationWithClosure');
+      my $first = refaddr $hub->client;
+      run_app('My::ApplicationWithClosure');
+
+      is_deeply [
+        refaddr $hub->client,
+        [sort keys $My::ApplicationWithClosure::OPTIONS->%*]
+        ],
+        [$first, [sort keys %My::Application::OPTIONS]];
+    };
+
     it 'keeps a given server_name' => sub {
       local $My::Application::OPTIONS{server_name} = 'web-1';
       run_app('My::Application');
@@ -251,6 +293,27 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         ] } events->@*
         ],
         [[404, 'not_found'], [302, 'ok']];
+    };
+
+    it 'is not set when the application prints the headers' => sub {
+      run_app('My::Application', QUERY_STRING => 'rm=prints_headers');
+
+      is_deeply [events->[0]{tags}{'http.status_code'}], [undef];
+    };
+  };
+
+  describe 'request scope' => sub {
+    it 'drops scopes the application did not pop' => sub {
+      run_app('My::Application', QUERY_STRING => 'rm=leaks_scope');
+
+      is scalar Sentry::Hub->get_current_hub->scopes->@*, 1;
+    };
+
+    it 'is popped even if finishing the transaction fails' => sub {
+      Sentry::Tracing::Transaction->stubs(finish => sub { die "boom\n" });
+      run_app('My::Application');
+
+      is scalar Sentry::Hub->get_current_hub->scopes->@*, 1;
     };
   };
 
