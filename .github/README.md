@@ -9,9 +9,9 @@
 [![CI](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml)
 [![CPAN](https://img.shields.io/cpan/v/Sentry-SDK?label=CPAN)](https://metacpan.org/dist/Sentry-SDK)
 [![Perl](https://img.shields.io/badge/perl-5.30%2B-39457E)](#compatibility)
-[![License](https://img.shields.io/cpan/l/Sentry-SDK)](LICENSE)
+[![License](https://img.shields.io/cpan/l/Sentry-SDK)](../LICENSE)
 
-[Quick start](#quick-start) · [What you get](#what-you-get) · [Integrations](#integrations) · [Privacy](#privacy-by-default) · [Upgrading from 1.x](#upgrading-from-1x) · [API reference](https://metacpan.org/pod/Sentry::SDK)
+[Quick start](#quick-start) · [What you get](#what-you-get) · [Integrations](#integrations) · [Privacy](#privacy-by-default) · [Upgrading from 1.x](../MIGRATION.md) · [API reference](https://metacpan.org/pod/Sentry::SDK)
 
 <!-- TODO screenshot: an error in Sentry with stack trace, source context and breadcrumbs (light/dark via <picture>) -->
 
@@ -114,7 +114,7 @@ Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
 |---|---|
 | Web | Mojolicious, CGI::Application, Plack/PSGI, FastCGI |
 | Databases | DBI, DBIx::Class, MongoDB, Redis, Memcached, Elasticsearch |
-| HTTP clients | LWP::UserAgent, HTTP::Tiny, Mojo::UserAgent |
+| HTTP clients | LWP::UserAgent (incl. LWP::Simple, WWW::Mechanize), HTTP::Tiny, Mojo::UserAgent |
 | Templates | Mojo::Template, Template Toolkit, HTML::Template, XML::LibXSLT |
 | Logging | Log::Log4perl, Mojo::Log *(opt-in)* |
 | Other | subprocesses, mail, SOAP::Lite, Net::LDAP, Net::FTP |
@@ -157,7 +157,7 @@ flowchart TD
 
 ## Upgrading from 1.x
 
-2.0 is a major release. [`Sentry::SDK::Migration`](https://metacpan.org/pod/Sentry::SDK::Migration) lists every incompatible change with its migration step.
+2.0 is a major release. The [migration guide](../MIGRATION.md) lists every incompatible change with its migration step.
 
 ## Contributing · Security · License
 
