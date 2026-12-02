@@ -1,152 +1,162 @@
-# NAME
+<!-- DRAFT: structure and tone for review. Final content is written before the 2.0.0 release. -->
 
-Sentry::SDK - sentry.io integration
+<div align="center">
 
-# SYNOPSIS
+# Sentry::SDK
 
-    use Sentry::SDK;
+**Error monitoring and tracing for Perl, done the way the official Sentry SDKs do it.**
 
-    Sentry::SDK->init({
-      dsn => "https://examplePublicKey@o0.ingest.sentry.io/0",
+[![CI](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml)
+[![CPAN](https://img.shields.io/cpan/v/Sentry-SDK?label=CPAN)](https://metacpan.org/dist/Sentry-SDK)
+[![Perl](https://img.shields.io/badge/perl-5.30%2B-39457E)](#compatibility)
+[![License](https://img.shields.io/cpan/l/Sentry-SDK)](LICENSE)
 
-      # Adjust this value in production
-      traces_sample_rate => 1.0,
-    });
+[Quick start](#quick-start) · [What you get](#what-you-get) · [Integrations](#integrations) · [Privacy](#privacy-by-default) · [Upgrading from 1.x](#upgrading-from-1x) · [API reference](https://metacpan.org/pod/Sentry::SDK)
 
-# DESCRIPTION
+<!-- TODO screenshot: an error in Sentry with stack trace, source context and breadcrumbs (light/dark via <picture>) -->
 
-# FUNCTIONS
+</div>
 
-## init
+---
 
-    Sentry::SDK->init(\%options);
+## Why Sentry::SDK
 
-Initializes the Sentry SDK in your app. The following options are provided:
+- **Errors with context.** Chained exceptions, stack traces with source context, breadcrumbs from SQL, HTTP and logs, and the request that failed.
+- **Tracing that connects.** Transactions and spans for requests, database queries, HTTP calls and templates, continued across services via `sentry-trace` and `baggage`.
+- **Correct under concurrency.** Every request gets its own scope, also across `Mojo::Promise`, timers and non-blocking HTTP callbacks.
+- **Private by default.** Credentials, cookies and personal data are scrubbed before anything leaves the process.
+- **Never in the way.** Events are sent after the response, non-blocking where an event loop runs, and an integration that doesn't fit your versions switches itself off instead of breaking your app.
+- **Small footprint.** The core depends on Perl core modules only. Mojolicious is optional.
 
-### dsn
+## Quick start
 
-The DSN tells the SDK where to send the events. If this value is not provided, the SDK will try to read it from the `SENTRY_DSN` environment variable. If that variable also does not exist, the SDK will just not send any events.
+```sh
+cpanm Sentry::SDK
+```
 
-### release
+<details open>
+<summary><b>Mojolicious</b></summary>
 
-Sets the release. Defaults to the `SENTRY_RELEASE` environment variable.
+```perl
+plugin SentrySDK => {
+  dsn                => 'https://<key>@<org>.ingest.sentry.io/<project>',
+  traces_sample_rate => 0.2,
+};
+```
 
-### environment
+</details>
 
-Sets the environment. This string is freeform and not set by default. A release can be associated with more than one environment to separate them in the UI (think staging vs prod or similar).
+<details>
+<summary><b>CGI::Application</b></summary>
 
-By default the SDK will try to read this value from the `SENTRY_ENVIRONMENT` environment variable.
+```perl
+package My::App;
+use parent 'CGI::Application';
+use CGI::Application::Plugin::Sentry;
 
-### traces\_sample\_rate
+sub cgiapp_init ($self) {
+  $self->param(sentry_options => { dsn => $ENV{SENTRY_DSN}, traces_sample_rate => 0.2 });
+}
+```
 
-A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This must be defined to enable tracing.
+</details>
 
-### before\_send
+<details>
+<summary><b>Plack / PSGI</b></summary>
 
-    Sentry::SDK->init({
-      before_send => sub ($event, $hint) {
+```perl
+# TODO: final API of the PSGI middleware
+enable 'SentrySDK', dsn => $ENV{SENTRY_DSN};
+```
 
-        # discard event we don't care about
-        if (ref($hint->{original_exception}) eq 'My::Ignorable::Exception') {
-          return undef;
-        }
+</details>
 
-        # add a custom tag otherwise
-        $event->tags->{foo} = 'bar';
+<details>
+<summary><b>Scripts and workers</b></summary>
 
-        return $event;
-      };
-    });
+```perl
+use Sentry::SDK;
 
-`beforeSend` is called immediately before the event is sent to the server, so it’s the final place where you can edit its data. It receives the event object as a parameter, so you can use that to modify the event’s data or drop it completely (by returning `undef`) based on custom logic and the data available on the event.
+Sentry::SDK->init({ dsn => $ENV{SENTRY_DSN} });
 
-### integrations
+eval { run_import(); 1 } or Sentry::SDK->capture_exception($@);
+```
 
-    Sentry::SDK->init({
-      integrations => [My::Integration->new],
-    });
+<!-- TODO: zero-config variant (Sentry::SDK::Auto via PERL5OPT) and cron check-ins -->
 
-Enables your custom integration. Optional.
+</details>
 
-### default\_integrations
+Then add context wherever it helps:
 
-This can be used to disable integrations that are added by default. When set to a falsy value, no default integrations are added.
+```perl
+Sentry::SDK->set_user({ id => $user->id });
+Sentry::SDK->set_tag(tenant => $tenant);
+Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
+```
 
-### debug
+## What you get
 
-Enables debug printing.
+<!-- TODO screenshot: trace waterfall of one request (DB, HTTP, template spans) -->
 
-## add\_breadcrumb
+| | |
+|---|---|
+| **Errors** | exceptions incl. `Exception::Class` / `Throwable` / `Mojo::Exception`, chained causes, mechanism, source context, local variables *(opt-in)* |
+| **Tracing** | request transactions, spans for DB / HTTP / templates / subprocesses, distributed tracing, sampling and `traces_sampler` |
+| **Context** | request data, user, tags, contexts, breadcrumbs, release and environment from CI or git |
+| **Products** | release health, structured logs, metrics, cron check-ins, user feedback, attachments |
+| **Control** | `before_send`, `ignore_errors`, `sample_rate`, rate limits, client reports |
 
-    Sentry::SDK->add_breadcrumb({
-      category => "auth",
-      message => "Authenticated user " . user->{email},
-      level => Sentry::Severity->Info,
-    });
+<!-- TODO: verify every row against the final feature set -->
 
-You can manually add breadcrumbs whenever something interesting happens. For example, you might manually record a breadcrumb if the user authenticates or another state change happens.
+## Integrations
 
-## capture\_exception
+| Area | Supported | |
+|---|---|---|
+| Web | Mojolicious, CGI::Application, Plack/PSGI, FastCGI | automatic |
+| Databases | DBI, DBIx::Class, MongoDB, Redis, Memcached, Elasticsearch | automatic |
+| HTTP clients | LWP::UserAgent, HTTP::Tiny, Mojo::UserAgent | automatic |
+| Templates | Mojo::Template, Template Toolkit, HTML::Template, XML::LibXSLT | automatic |
+| Logging | Log::Log4perl, Mojo::Log | opt-in |
+| Other | subprocesses, mail, SOAP::Lite, Net::LDAP, Net::FTP | automatic / opt-in |
 
-    eval {
-      $app->run();
-    };
-    if ($@) {
-      Sentry::SDK->capture_exception($@);
-    }
+<!-- TODO: final list, per-row status, link each to its POD -->
 
-You can pass an error object to capture\_exception() to get it captured as event. It's possible to throw strings as errors.
+## How it works
 
-## capture\_message
+```mermaid
+flowchart LR
+  app["your code"] --> scopes["scopes<br/>global · isolation · current"]
+  scopes --> pipeline["before_send · sampling<br/>scrubbing"]
+  pipeline --> transport["transport<br/>after the response"]
+  transport --> sentry[("Sentry")]
+```
 
-    Sentry::SDK->capture_message("Something went wrong");
+<!-- TODO: short explanation of scopes; keep it to one screen -->
 
-Another common operation is to capture a bare message. A message is textual information that should be sent to Sentry. Typically messages are not emitted, but they can be useful for some teams.
+## Privacy by default
 
-## capture\_event
+<!-- TODO: what is never sent, what send_default_pii adds, denylist, max_request_body_size, how to verify with before_send -->
 
-    Sentry::SDK->capture_event(\%data);
+## Configuration
 
-Captures a manually created event and sends it to Sentry.
+<!-- TODO: table of the 10 most used options with defaults; link to the full list in the POD -->
 
-## configure\_scope
+## Testing your application
 
-    Sentry::SDK->configure_scope(sub ($scope) {
-      $scope->set_tag(foo => "bar");
-      $scope->set_user({id => 1, email => "john.doe@example.com"});
-    });
+<!-- TODO: Sentry::Test / memory transport recipe: assert on captured events without a DSN -->
 
-When an event is captured and sent to Sentry, event data with extra information will be merged from the current scope. The `configure_scope` function can be used to reconfigure the current scope. This for instance can be used to add custom tags or to inform sentry about the currently authenticated user. See [Sentry::Hub::Scope](https://metacpan.org/pod/Sentry%3A%3AHub%3A%3AScope) for further information.
+## Compatibility
 
-## start\_transaction
+| | |
+|---|---|
+| Perl | 5.30 and newer, tested up to the latest release |
+| Mojolicious | optional; 8.0 and newer |
+| Sentry | sentry.io and self-hosted |
 
-    my $transaction = Sentry::SDK->start_transaction({
-      name => 'MyScript',
-      op => 'http.server',
-    });
+## Upgrading from 1.x
 
-    Sentry::SDK->configure_scope(sub ($scope) {
-      $scope->set_span($transaction);
-    });
+2.0 is a major release. [`Sentry::SDK::Migration`](https://metacpan.org/pod/Sentry::SDK::Migration) lists every incompatible change with its migration step.
 
-    # ...
+## Contributing · Security · License
 
-    $transaction->set_http_status(200);
-    $transaction->finish();
-
-Is needed for recording tracing information. Transactions are usually handled by the respective framework integration. See [Sentry::Tracing::Transaction](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ATransaction).
-
-# AUTHOR
-
-Philipp Busse <pmb@heise.de>
-
-# COPYRIGHT
-
-Copyright 2021- Philipp Busse
-
-# LICENSE
-
-This library is free software; you can redistribute it and/or modify
-it under the same terms as Perl itself.
-
-# SEE ALSO
+<!-- TODO: CONTRIBUTING (dev setup, tests, lint), SECURITY.md (private reporting), license -->
