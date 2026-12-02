@@ -53,7 +53,12 @@ jobs:
           - os: ubuntu-latest
             perl: '5'
             deps: core
-          # The Mojolicious that production applications pin, on their Perl
+          # The Mojolicious that production applications pin, on the Perls they
+          # run and test on
+          - os: ubuntu-latest
+            perl: '5.30'
+            deps: minimum
+            mojolicious: '8.17'
           - os: ubuntu-latest
             perl: '5.40'
             deps: minimum
