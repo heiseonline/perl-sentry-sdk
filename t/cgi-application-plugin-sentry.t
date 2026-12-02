@@ -386,14 +386,17 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         ];
     };
 
-    it 'contains scrubbed JSON bodies' => sub {
-      my $request = post_request(
+    it 'contains scrubbed JSON bodies of POST and PUT' => sub {
+      my %json = (
         CONTENT_TYPE => 'application/json; charset=utf-8',
         body         => '{"user":"jane","password":"secret"}',
       );
+      my $post = post_request(%json);
+      $transport->events_sent([]);
+      my $put = post_request(%json, REQUEST_METHOD => 'PUT');
 
-      is_deeply $request->{data},
-        { user => 'jane', password => '[Filtered]' };
+      my $data = { user => 'jane', password => '[Filtered]' };
+      is_deeply [$post->{data}, $put->{data}], [$data, $data];
     };
 
     it 'leaves out other bodies' => sub {

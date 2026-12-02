@@ -12,11 +12,11 @@ Revision history for Sentry-SDK
     Authorization headers and any header, cookie, query or body parameter
     whose name looks like a password, secret, token, API key, session,
     CSRF token or signature are always replaced by [Filtered], also inside
-    the Cookie header. Names are matched word by word, so e.g. `author` or
-    `session_count` are kept (see Sentry::DataScrubber for the list). URLs
-    are sent without fragment. Migration: set send_default_pii => 1 if you
-    need cookies or client IPs; read environment values you need into tags
-    or contexts yourself.
+    the Cookie header. Ambiguous names are matched word by word, so e.g.
+    `author` or `session_count` are kept (see Sentry::DataScrubber for the
+    list). URLs are sent without fragment. Migration: set send_default_pii
+    => 1 if you need cookies or client IPs; read environment values you
+    need into tags or contexts yourself.
   - Request data of both framework plugins: the URL is sent without query
     string, the query parameters as query_string and the form parameters
     as data (limited by the new option max_request_body_size, default
