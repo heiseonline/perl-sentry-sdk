@@ -52,6 +52,16 @@ $CGI::USE_PARAM_SEMICOLONS = 0;
   }
 }
 
+{
+
+  package My::ApplicationWithoutDsn;
+  use Mojo::Base 'My::Application', -signatures;
+
+  sub cgiapp_init ($self) {
+    $self->param(sentry_options => {});
+  }
+}
+
 describe 'CGI::Application::Plugin::Sentry' => sub {
   my $app;
   my $http;
@@ -121,6 +131,18 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
   };
 
+  describe 'without a DSN' => sub {
+    it 'serves the request' => sub {
+      local $ENV{SENTRY_DSN};
+      local $ENV{HTTP_HOST}      = 'example.com';
+      local $ENV{REQUEST_METHOD} = 'GET';
+
+      my ($out, $err) = capture { My::ApplicationWithoutDsn->new->run };
+
+      is_deeply [$out, $err],
+        ["Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc", ''];
+    };
+  };
 };
 
 runtests;

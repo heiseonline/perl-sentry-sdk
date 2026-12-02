@@ -59,6 +59,17 @@ use Test::Spec;
   sub dies { die 'boom' }
 }
 
+{
+
+  package MyAppWithoutDsn;
+  use Mojo::Base 'Mojolicious', -signatures;
+
+  sub startup ($self) {
+    $self->plugin('SentrySDK', {});
+    $self->routes->get('/')->to(cb => sub ($c) { $c->render(text => 'ok') });
+  }
+}
+
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $t;
   my $http;
@@ -97,7 +108,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     # Sentry-Requests are ignored in the MojoUserAgent integration
     my %do_not_track = ('x-sentry-auth' => 1);
     %do_not_track = ();
-    $t->get_ok('/adds-breadcrumb' => \%do_not_track)->status_is(HTTP_OK)
+    $t->get_ok('/adds-breadcrumb' => \%do_not_track)
+      ->status_is(HTTP_OK)
       ->content_is('breadcrumb added!');
 
     # Notification; Transaction
@@ -121,7 +133,20 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     is $event{transaction} => '/dies/nested/:foo';
 
-  }
+  };
+
+  it 'works without a DSN' => sub {
+    local $ENV{SENTRY_DSN};
+    my @warnings;
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+
+    Test::Mojo->new('MyAppWithoutDsn')
+      ->get_ok('/')
+      ->status_is(HTTP_OK)
+      ->content_is('ok');
+
+    is_deeply \@warnings, [];
+  };
 };
 
 runtests;
