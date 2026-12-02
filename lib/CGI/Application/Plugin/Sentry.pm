@@ -16,16 +16,16 @@ Readonly my $FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
 Readonly my $JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 
-# Callbacks of the importing class run before those of CGI::Application, in
-# particular before cgiapp_prerun, so that everything the application sets
-# there ends up in the request scope.
-sub import ($package, @) {
-  my $caller = caller;
-  my $target = $caller->can('add_callback') ? $caller : 'CGI::Application';
+# Registered at load time, as applications often load plugins without
+# calling import (`use ... qw()`). Callbacks of the object run before those of
+# any class, so the request scope exists before cgiapp_prerun.
+CGI::Application->add_callback(init => \&_add_request_callbacks);
 
-  $target->add_callback(prerun   => \&_prerun);
-  $target->add_callback(error    => \&_error);
-  $target->add_callback(teardown => \&_teardown);
+sub _add_request_callbacks ($c, @) {
+  $c->add_callback(prerun   => \&_prerun);
+  $c->add_callback(error    => \&_error);
+  $c->add_callback(teardown => \&_teardown);
+  return;
 }
 
 sub _prerun ($c, $rm) {
@@ -190,10 +190,10 @@ CGI::Application::Plugin::Sentry - Sentry plugin for CGI::Application
 
 Reports exceptions of run modes and records a transaction per request.
 
-Load the plugin in your application class (or a common base class) after
-declaring C<CGI::Application> as base class. Its callbacks then run before
-those of C<CGI::Application>, e.g. before C<cgiapp_prerun>. Loaded elsewhere,
-it registers its callbacks for all C<CGI::Application> classes, after
+Loading the plugin (with or without import list) enables it for all
+C<CGI::Application> applications of the process. It adds its callbacks to
+every application object while it is created, after C<cgiapp_init>. As
+callbacks of the object, they run before those of all classes, e.g. before
 C<cgiapp_prerun>.
 
 =head2 Initialization
@@ -208,7 +208,7 @@ callback alone is not picked up.
 =head2 Requests
 
 Every request runs in its own scope, pushed in the C<prerun> callback (before
-C<cgiapp_prerun> if the plugin is loaded in the application class) and
+C<cgiapp_prerun>) and
 popped when the request ends. Tags, breadcrumbs etc. set during the request
 stay in that scope. C<cgiapp_init> and C<setup> run before it exists: set
 request specific data such as the user in C<cgiapp_prerun> or later, in a

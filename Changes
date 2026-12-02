@@ -88,13 +88,11 @@ Revision history for Sentry-SDK
     - CGI::Application::Plugin::Sentry initializes the SDK at the first
       request and again only when sentry_options change, instead of in
       every cgiapp_init, and no longer resets the hub. Every request runs in
-      its own scope, from the prerun callback until teardown. The plugin
-      registers its callbacks for the class that loads it, ahead of
-      cgiapp_prerun, instead of for all CGI::Application classes. The tags
-      runtime and server_name and the breadcrumbs prerun and postrun are
-      gone; server_name is sent as event attribute. Migration: load the
-      plugin in the application class or a common base class; adapt
-      searches and alerts that use the tags.
+      its own scope, from the prerun callback until teardown. Its callbacks
+      are added to every application object, so they run ahead of
+      cgiapp_prerun. The tags runtime and server_name and the breadcrumbs
+      prerun and postrun are gone; server_name is sent as event attribute.
+      Migration: adapt searches and alerts that use the tags.
 
     Integrations and tracing
 
