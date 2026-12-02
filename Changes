@@ -340,9 +340,12 @@ Revision history for Sentry-SDK
     - Fixed the sentry-trace header for unsampled spans.
     - No sentry-trace header without a DSN.
     - Fixed span start timestamps defaulting to the module load time.
-    - Span and trace ids are fully random, and forked processes no longer
-      repeat the ids and sampling decisions of their parent. An srand() of
-      the application is kept.
+    - Span, trace and event ids come from /dev/urandom (rand() where it is
+      missing, e.g. on Windows): ids derived from rand() revealed its state,
+      so a sent id made the following ones predictable. Forked processes no
+      longer repeat the ids and sampling decisions of their parent. An
+      srand() of the application is kept. If /dev/urandom exists but cannot
+      be read, a warning says so.
     - The Mojolicious plugin no longer carries a span of the root scope
       into requests.
     - Errors captured while a child span is active keep the request data.
@@ -367,7 +370,7 @@ Revision history for Sentry-SDK
       truncated to 200 characters, beyond which Sentry drops them.
       Booleans and references to scalars become "true" or "false" instead
       of JSON booleans; tags set to undef are left out.
-    - Readonly is no longer a dependency.
+    - Readonly and UUID::Tiny are no longer dependencies.
 
 1.3.9  2024-11-21 08:47:30 CET
 

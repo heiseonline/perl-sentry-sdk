@@ -7,14 +7,47 @@ use Sentry::Util qw(
 );
 
 subtest 'uuid4()' => sub {
-  ok(uuid4() =~ m{\A [a-z0-9]{32} \z}xms);
+  my @ids = map { uuid4() } 1 .. 2;
+
+  is_deeply [map { /\A[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\z/ ? 1 : 0 }
+      @ids], [1, 1];
+  isnt $ids[0], $ids[1];
 };
 
 subtest 'random_hex()' => sub {
-  my @ids = map { random_hex(16) } 1 .. 2;
+  my @ids = map { random_hex($_) } 16, 16, 3;
 
-  is_deeply [map { /\A[0-9a-f]{16}\z/ ? 1 : 0 } @ids], [1, 1];
+  is_deeply [map { /\A[0-9a-f]+\z/ ? length : 0 } @ids], [16, 16, 3];
   isnt $ids[0], $ids[1];
+};
+
+subtest 'ids are independent of rand()' => sub {
+  my @ids = map { srand 42; [uuid4(), random_hex(16)] } 1 .. 2;
+
+  isnt "@{ $ids[0] }", "@{ $ids[1] }";
+};
+
+subtest 'a replaced or closed /dev/urandom handle is reopened' => sub {
+  plan skip_all => 'no /dev/urandom' if !-c '/dev/urandom';
+  open my $urandom, '<', '/dev/urandom' or die $!;
+  open my $null,    '<', '/dev/null'    or die $!;
+  my $device = (stat $urandom)[6];
+  my @valid  = map { Sentry::Util::_is_device($_, $device) ? 1 : 0 } $urandom,
+    $null;
+  close $urandom;
+
+  is_deeply [@valid, Sentry::Util::_is_device($urandom, $device) ? 1 : 0],
+    [1, 0, 0];
+};
+
+subtest 'ids fall back to rand() without /dev/urandom' => sub {
+  no warnings 'redefine';
+  local *Sentry::Util::_urandom_bytes = sub {undef};
+
+  my @ids = map { srand 42; random_hex(16) } 1 .. 2;
+
+  is_deeply [$ids[0] =~ /\A[0-9a-f]{16}\z/ ? 1 : 0, $ids[0] eq $ids[1]],
+    [1, 1];
 };
 
 sub in_child ($cb) {

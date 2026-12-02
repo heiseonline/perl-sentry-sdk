@@ -56,7 +56,6 @@
             "Mojolicious" : "8",
             "Time::HiRes" : "0",
             "Try::Tiny" : "0",
-            "UUID::Tiny" : "0",
             "perl" : "v5.24.1"
          },
          "suggests" : {

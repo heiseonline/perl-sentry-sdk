@@ -1,17 +1,27 @@
 package Sentry::Util;
 use Mojo::Base -strict, -signatures;
 
-use Exporter   qw(import);
-use UUID::Tiny qw(create_uuid_as_string UUID_V4);
+use Exporter       qw(import);
+use Sentry::Logger qw(logger);
 
 our @EXPORT_OK = qw(uuid4 truncate merge random random_hex);
 
-my @HEX_DIGITS = ('0' .. '9', 'a' .. 'f');
+use constant _URANDOM     => '/dev/urandom';
+use constant _BYTE_VALUES => 256;
+use constant _UUID_BYTES  => 16;
+use constant _STAT_RDEV   => 6;
 
-sub uuid4 {
-  my $uuid = create_uuid_as_string(UUID_V4);
-  $uuid =~ s/-//g;
-  return $uuid;
+# [index, mask, bits] of the bytes holding the version (4) and the variant
+# (RFC 4122) of a UUID
+use constant _UUID_V4_BITS => ([6, 0x0f, 0x40], [8, 0x3f, 0x80]);
+
+sub uuid4 () {
+  my @bytes = unpack 'C*', _random_bytes(_UUID_BYTES);
+  for my $bits (_UUID_V4_BITS) {
+    my ($index, $mask, $set) = $bits->@*;
+    $bytes[$index] = $bytes[$index] & $mask | $set;
+  }
+  return unpack 'H*', pack 'C*', @bytes;
 }
 
 # The process that last seeded rand(). Not 0: reseeding in the process that
@@ -19,7 +29,7 @@ sub uuid4 {
 my $Seeded_pid = $$;
 
 # rand(), but forked workers don't repeat the sequence of their parent (and
-# with it its ids and sampling decisions)
+# with it its sampling decisions)
 sub random () {
   if ($Seeded_pid != $$) {
     srand();
@@ -29,10 +39,53 @@ sub random () {
   return rand;
 }
 
-# Trace and span ids must be fully random; uuid4 substrings contain fixed
-# version bits
+# Trace and span ids must be fully random (uuid4 has fixed version bits) and
+# unpredictable: rand() reveals its seed after a few outputs, so one sent id
+# would tell all later ones
 sub random_hex ($length) {
-  return join '', map { $HEX_DIGITS[random() * @HEX_DIGITS] } 1 .. $length;
+  return substr unpack('H*', _random_bytes(($length + 1) >> 1)), 0, $length;
+}
+
+sub _random_bytes ($length) {
+  return _urandom_bytes($length) // pack 'C*',
+    map { int(random() * _BYTE_VALUES) } 1 .. $length;
+}
+
+# Read unbuffered, so that forked processes share no bytes read ahead. The
+# handle is kept: opening it per id costs more than the read. Systems without
+# /dev/urandom (Windows) get rand().
+{
+  my $urandom;
+  my $device;
+
+  sub _urandom_bytes ($length) {
+    return undef if !-e _URANDOM;
+
+    # A second attempt for a handle closed behind our back (daemonizing).
+    # Its descriptor may since belong to another file, e.g. /dev/null.
+    for (1 .. 2) {
+      undef $urandom if $urandom && !_is_device($urandom, $device);
+      if (!$urandom) {
+        open $urandom, '<:raw', _URANDOM or last;    ## no critic (InputOutput::RequireBriefOpen)
+        $device = (stat $urandom)[_STAT_RDEV];
+      }
+
+      my $bytes;
+      my $read = sysread $urandom, $bytes, $length;
+      return $bytes if ($read // 0) == $length;
+      undef $urandom;
+    }
+
+    logger->warn('Cannot read ' . _URANDOM . ", ids are predictable: $!",
+      __PACKAGE__);
+    return undef;
+  }
+}
+
+sub _is_device ($handle, $device) {
+  return 0 if !defined fileno $handle;
+  my @stat = stat $handle;
+  return @stat && -c _ && $stat[_STAT_RDEV] == $device;
 }
 
 sub truncate ($string, $max = 0) {

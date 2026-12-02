@@ -3,7 +3,6 @@ requires 'List::Util',  '1.44';
 requires 'Mojolicious', '>= 8';
 requires 'Time::HiRes';
 requires 'Try::Tiny';
-requires 'UUID::Tiny';
 requires 'perl', 'v5.24.1';
 
 feature 'cgiapp', 'CGI::Application plugin' => sub {
