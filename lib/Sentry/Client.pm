@@ -20,6 +20,8 @@ use Time::HiRes  qw(time);
 use Try::Tiny    qw(catch try);
 
 use constant MAX_TAG_VALUE_LENGTH => 200;
+use constant _LOOPBACK_HOST =>
+  qr/\A(?:localhost|127(?:\.[0-9]+){3}|\[?::1\]?)\z/i;
 
 has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options => sub { {} };
@@ -36,7 +38,17 @@ has integrations => sub ($self) {
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->_options(Sentry::Options->normalize($self->_options));
+  $self->_warn_about_plain_http;
   return $self;
+}
+
+# Events carry request data, stack traces and source code
+sub _warn_about_plain_http ($self) {
+  my $dsn = $self->_dsn or return;
+  return if $dsn->protocol ne 'http' || ($dsn->host // '') =~ _LOOPBACK_HOST;
+
+  logger->warn('The DSN uses http: events are sent unencrypted');
+  return;
 }
 
 # Persistent processes recreate closures over request objects per request.

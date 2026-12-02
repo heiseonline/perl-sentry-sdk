@@ -28,7 +28,7 @@ my @scopes_in_prerun;
     $self->param(
       sentry_options => {
         dsn =>
-          'http://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
+          'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
         traces_sample_rate => 1,
       }
     );

@@ -33,7 +33,7 @@ sub events () { $transport->events_sent }
   use CGI::Application::Plugin::Sentry;
 
   our %OPTIONS = (
-    dsn => 'http://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
+    dsn => 'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
     traces_sample_rate => 1,
     before_send        => sub ($event, $hint) {
       push @hints, $hint;

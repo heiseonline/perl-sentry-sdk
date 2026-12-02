@@ -189,6 +189,9 @@ Revision history for Sentry-SDK
       integration) are always printed to STDERR, not only in debug mode.
       The same message is printed at most once per minute, unless debug
       output is enabled. Migration: none; redirect STDERR if needed.
+    - init warns about DSNs with http:// (except for this host): events,
+      request data and source code would travel unencrypted. Migration: use
+      an https DSN.
 
   New
 
@@ -312,6 +315,8 @@ Revision history for Sentry-SDK
       credentials in the URL.
     - Debug output of the transport no longer contains the sent events
       (personal data), only their ids and sizes.
+    - The response body of Sentry is no longer parsed: it is of no use, and
+      a server or proxy in between could send anything.
     - CGI::Application plugin: raw bodies (POSTDATA etc.) are no longer
       sent.
 

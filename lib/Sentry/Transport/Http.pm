@@ -161,8 +161,9 @@ sub send ($self, $event) {
     return;
   }
 
-  return $self->_handle_response(
-    $self->_http->post($url => $self->_headers, $body), $event_id);
+  $self->_handle_response($self->_http->post($url => $self->_headers, $body),
+    $event_id);
+  return;
 }
 
 sub _handle_response ($self, $tx, $event_id) {
@@ -200,10 +201,11 @@ sub _handle_response ($self, $tx, $event_id) {
 
   if ($res->is_error) {
     logger->error("Sentry rejected event $event_id: $code", __PACKAGE__);
-    return;
   }
 
-  return $res->json;
+  # The response body is of no use; parsing it would only expose the
+  # process to whatever a server or proxy in between sends
+  return;
 }
 
 sub flush ($package, $timeout = undef) {

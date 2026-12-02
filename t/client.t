@@ -571,6 +571,22 @@ describe 'Sentry::Client' => sub {
     is $event_id, $transport->events_sent->[0]{event_id};
   };
 
+  it 'warns about DSNs without encryption, except for this host' => sub {
+    my @dsns = qw(
+      http://k@sentry.example.com/1 https://k@sentry.example.com/1
+      http://k@localhost:9000/1 http://k@127.0.0.1/1 http://k@[::1]/1
+    );
+    my @warned = map {
+      my $dsn = $_;
+      Sentry::Logger::logger()->_last_reported({});
+      my $stderr
+        = capture_stderr { Sentry::Client->new(_options => { dsn => $dsn }) };
+      $stderr =~ /unencrypted/ ? 1 : 0;
+    } @dsns;
+
+    is_deeply \@warned, [1, 0, 0, 0, 0];
+  };
+
   describe 'flush()' => sub {
     it 'waits for the transport' => sub {
       my $flushed = $client->flush(3);

@@ -30,7 +30,7 @@ describe 'default_integrations => 0' => sub {
     my $custom         = My::Integration->new;
 
     Sentry::SDK->init({
-      dsn                  => 'http://key@example.com/1',
+      dsn                  => 'https://key@example.com/1',
       default_integrations => 0,
       integrations         => [$custom],
     });

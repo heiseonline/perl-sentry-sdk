@@ -27,7 +27,7 @@ sub sentry_url ($dsn) {
 
 sub transport_with ($http) {
   my $transport = Sentry::Transport::Http->new(
-    dsn => Sentry::DSN->parse('http://key@sentry.example.com/1'));
+    dsn => Sentry::DSN->parse('https://key@sentry.example.com/1'));
   $transport->_http($http);
   return $transport;
 }
@@ -101,16 +101,16 @@ describe 'Sentry::Transport::Http' => sub {
     it 'sends events as envelopes' => sub {
       $http->next_response(response(json => { id => 'x' }));
 
-      my $result  = $transport->send({ event_id => 'abc', message => 'hi' });
+      my @result  = $transport->send({ event_id => 'abc', message => 'hi' });
       my $request = $http->requests->[0];
       delete $request->{envelope}{header}{sent_at};
 
       my $client = 'sentry.perl/' . Sentry::SDK->VERSION;
-      is_deeply [$result, $request],
+      is_deeply [\@result, $request],
         [
-          { id => 'x' },
+          [],
           {
-            url     => 'http://sentry.example.com/api/1/envelope/',
+            url     => 'https://sentry.example.com/api/1/envelope/',
             headers => {
               'Content-Type'  => 'application/x-sentry-envelope',
               'User-Agent'    => $client,
@@ -119,7 +119,7 @@ describe 'Sentry::Transport::Http' => sub {
             },
             envelope => {
               header =>
-              { event_id => 'abc', dsn => 'http://key@sentry.example.com/1', },
+              { event_id => 'abc', dsn => 'https://key@sentry.example.com/1', },
               items => [{
                 header  => { type     => 'event', length  => 33 },
                 payload => { event_id => 'abc',   message => 'hi' },
