@@ -465,6 +465,10 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'spends at most http_timeout on release, flush sends the rest' => sub {
+      my $now = 1_000;
+      no warnings 'redefine';
+      local *Time::HiRes::time = sub () {$now};
+      $http->clock(\$now);
       $transport->http_timeout(0.2);
       $http->delay(0.15);
       my $hold = Sentry::Transport::Queue->hold;

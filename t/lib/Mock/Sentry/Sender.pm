@@ -16,6 +16,10 @@ has in_loop       => 0;
 # Seconds each request takes
 has delay => 0;
 
+# A reference to the fake time of a test: requests then advance it by
+# `delay` instead of sleeping, so timing tests do not depend on the machine
+has clock => undef;
+
 # Holds back the responses until respond() is called
 has defer     => 0;
 has _deferred => sub { [] };
@@ -33,7 +37,11 @@ sub disable ($self, $reason) {
 
 sub send ($self, @requests) {
   for my $request (@requests) {
-    Time::HiRes::sleep($self->delay) if $self->delay;
+    if ($self->delay) {
+      $self->clock
+        ? (${ $self->clock } += $self->delay)
+        : Time::HiRes::sleep($self->delay);
+    }
     my $envelope = parse_envelope($request->body);
     push $self->requests->@*,
       {
