@@ -19,9 +19,9 @@ use Sentry::Util                        qw(reject_unknown_attributes);
 
 use constant _SENTRY_API_VERSION => '7';
 
-has dsn         => undef;
-has sender      => sub { Sentry::Transport::Sender::HttpTiny->new };
-has loop_sender => sub { Sentry::Transport::Sender::Mojo->new };
+has dsn          => undef;
+has _sender      => sub { Sentry::Transport::Sender::HttpTiny->new };
+has _loop_sender => sub { Sentry::Transport::Sender::Mojo->new };
 
 has _sentry_client => sub { 'sentry.perl/' . Sentry::SDK->VERSION };
 has _headers       => sub ($self) {
@@ -83,20 +83,26 @@ sub send_envelopes ($self, @envelopes) {
   return;
 }
 
-# Returns the requests that were rejected
+# Returns the requests that were rejected. A loop sender failing in any
+# way leaves the rest to the blocking sender.
 sub _send ($self, @requests) {
+  my $loop_sender = $self->_loop_sender;
   my @rejected;
-  while (@requests && $self->loop_sender->is_usable) {
-    my $request = $requests[0];
-    my $ok = eval { push @rejected, $self->loop_sender->send($request); 1 };
-    if (!$ok) {
-      $self->loop_sender->disable("$@");
+  while (@requests) {
+    my $sent = eval {
+      my $usable = $loop_sender->is_usable;
+      push @rejected, $loop_sender->send($requests[0]) if $usable;
+      $usable;
+    };
+    if (!defined $sent) {
+      $loop_sender->disable("$@");
       last;
     }
+    last if !$sent;
     shift @requests;
   }
 
-  return @rejected, $self->sender->send(@requests);
+  return @rejected, $self->_sender->send(@requests);
 }
 
 # The request for what may be sent of the envelope, if anything
@@ -194,8 +200,8 @@ sub _handle_response ($self, $state, $envelope, $description, $response) {
 }
 
 sub flush ($self, $timeout = undef) {
-  my $flushed = $self->loop_sender->flush($timeout);
-  return $self->sender->flush($timeout) && $flushed;
+  my $flushed = $self->_loop_sender->flush($timeout);
+  return $self->_sender->flush($timeout) && $flushed;
 }
 
 1;

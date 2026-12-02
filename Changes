@@ -20,8 +20,10 @@ Revision history for Sentry-SDK
       name and User-Agent). Migration: proxies or firewalls that only let
       /api/<project>/store/ pass must allow the envelope endpoint.
     - Envelopes are sent with HTTP::Tiny instead of Mojo::UserAgent, which
-      waits for Sentry's response (at most 2 seconds of inactivity), and
-      TLS certificates are always verified. Only inside a running
+      waits for Sentry's response (at most 2 seconds of inactivity). TLS
+      certificates are always verified (also with MOJO_INSECURE), and the
+      proxy variables of the environment (http_proxy, https_proxy,
+      all_proxy, no_proxy) are honored. Only inside a running
       Mojo::IOLoop of an application that loaded Mojolicious they are sent
       in the background with Mojo::UserAgent, at most 30 at a time; further
       events are dropped. Pending events are flushed at exit; exits that
@@ -29,8 +31,9 @@ Revision history for Sentry-SDK
       process are sent right away until its loop has iterated, so that a
       process forked inside a running loop does not lose them. If
       Mojolicious lacks the API this relies on or sending fails there, the
-      SDK warns once and sends everything with HTTP::Tiny. Migration:
-      none.
+      SDK warns once and sends everything with HTTP::Tiny. Migration: set
+      no_proxy for the Sentry host if a proxy of the environment must not
+      be used.
     - Sentry::Transport::Http sends envelopes (send_envelope) instead of
       events (send); Sentry::Client->transport replaces the internal
       _transport. Migration: code that called the transport directly

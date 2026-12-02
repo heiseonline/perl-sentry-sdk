@@ -20,17 +20,19 @@ use constant _CONNECT_TIMEOUT => 10;
 use constant _REQUEST_TIMEOUT => 30;
 
 use constant _REQUIRED_API => (
-  ['Mojo::IOLoop',            qw(is_running next_tick one_tick timer remove)],
-  ['Mojo::UserAgent',         qw(new post connect_timeout request_timeout)],
+  ['Mojo::IOLoop',    qw(is_running next_tick one_tick timer remove)],
+  ['Mojo::UserAgent', qw(new post connect_timeout request_timeout insecure)],
   ['Mojo::Transaction::HTTP', qw(res)],
   ['Mojo::Message::Response', qw(code error headers)],
   ['Mojo::Headers',           qw(header)],
 );
 
+# Certificates are verified, whatever MOJO_INSECURE says
 has _http => sub {
   Mojo::UserAgent->new(
     connect_timeout => _CONNECT_TIMEOUT,
-    request_timeout => _REQUEST_TIMEOUT
+    request_timeout => _REQUEST_TIMEOUT,
+    insecure        => 0,
   );
 };
 
@@ -74,7 +76,11 @@ sub reset_process_state ($package) {
 
 # Whether requests sent now go out in the background
 sub is_usable ($package) {
-  return 0 if !$INC{'Mojo/IOLoop.pm'} || !$package->_check_api;
+  return 0 if defined $Unusable;
+
+  # Loaded by the application, e.g. by Mojolicious; never by the SDK
+  return 0 if !$INC{'Mojo/IOLoop.pm'} || !$INC{'Mojo/UserAgent.pm'};
+  return 0 if !$package->_check_api;
   return 0 if !Mojo::IOLoop->is_running;
   return 1 if ($Loop_pid // 0) == $$;
 
@@ -87,10 +93,9 @@ sub is_usable ($package) {
 }
 
 sub _check_api ($package) {
-  return !defined $Unusable if $Api_checked++;
+  return 1 if $Api_checked++;
 
   my $fits = eval {
-    require Mojo::UserAgent;
     for my $api (_REQUIRED_API) {
       my ($class, @methods) = $api->@*;
       my @missing = grep { !$class->can($_) } @methods;
@@ -151,7 +156,16 @@ sub send ($self, @requests) {
   return @rejected;
 }
 
+# A response it cannot read counts as failed request
 sub _response ($tx) {
+  my $response = eval { _read_response($tx) };
+  return $response if $response;
+
+  __PACKAGE__->disable("Reading the response failed: $@");
+  return Sentry::Transport::Response->new(error => 'unreadable response');
+}
+
+sub _read_response ($tx) {
   my $res = $tx->res;
   return Sentry::Transport::Response->new(
     status      => $res->code,

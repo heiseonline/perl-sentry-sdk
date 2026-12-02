@@ -19,9 +19,9 @@ sub sentry_url ($dsn) {
 
 sub transport_with ($http) {
   return Sentry::Transport::Http->new(
-    dsn         => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-    sender      => $http,
-    loop_sender => $http,
+    dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+    _sender      => $http,
+    _loop_sender => $http,
   );
 }
 
@@ -175,6 +175,18 @@ describe 'Sentry::Transport::Http' => sub {
     };
   };
 
+  describe 'after a fork' => sub {
+    it 'starts with fresh suspensions' => sub {
+      $http->next_response(response(status => 503));
+      capture_stderr { send_event($transport, {}) };
+      local $$ = $$ + 1;
+      $http->next_response(response());
+      send_event($transport, {});
+
+      is scalar $http->requests->@*, 2;
+    };
+  };
+
   describe 'with a loop sender' => sub {
     before each => sub {
       $http->in_loop(1)->defer(1);
@@ -223,9 +235,9 @@ describe 'Sentry::Transport::Http' => sub {
       my $loop_sender = Mock::Sentry::Sender->new(in_loop => 1);
       my $sender      = Mock::Sentry::Sender->new;
       my $transport   = Sentry::Transport::Http->new(
-        dsn         => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-        sender      => $sender,
-        loop_sender => $loop_sender,
+        dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+        _sender      => $sender,
+        _loop_sender => $loop_sender,
       );
       no warnings 'redefine';
       my $send = \&Mock::Sentry::Sender::send;
@@ -242,6 +254,30 @@ describe 'Sentry::Transport::Http' => sub {
         scalar $sender->requests->@*
         ],
         [0, 0, 2];
+    };
+
+    it 'falls back to the blocking sender if asking it fails' => sub {
+      my $loop_sender = Mock::Sentry::Sender->new(in_loop => 1);
+      my $sender      = Mock::Sentry::Sender->new;
+      my $transport   = Sentry::Transport::Http->new(
+        dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+        _sender      => $sender,
+        _loop_sender => $loop_sender,
+      );
+      no warnings 'redefine';
+      local *Mock::Sentry::Sender::is_usable = sub ($self) {
+        die "boom\n" if $self->in_loop;
+        return 0;
+      };
+
+      send_event($transport, {});
+
+      is_deeply [
+        $loop_sender->in_loop,
+        scalar $loop_sender->requests->@*,
+        scalar $sender->requests->@*
+        ],
+        [0, 0, 1];
     };
   };
 };

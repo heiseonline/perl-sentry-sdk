@@ -88,6 +88,23 @@ subtest 'gives up on a server that never answers' => sub {
   is_deeply [$response->is_network_error, $waited < 4], [1, 1];
 };
 
+subtest 'ignores a proxy environment it cannot use' => sub {
+  my $server
+    = Local::HttpServer->start("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  local $ENV{http_proxy} = 'proxy.example.com:3128';
+
+  my ($response, $warning);
+  {
+    local *STDERR;
+    open STDERR, '>', \$warning or die $!;
+    ($response) = post($server->url);
+  }
+  $server->requests;
+
+  is_deeply [$response->status, $warning =~ /Ignoring the proxy environment/],
+    [200, 1];
+};
+
 subtest 'verifies certificates' => sub {
   is(Sentry::Transport::Sender::HttpTiny->new->_http->verify_SSL, 1);
 };

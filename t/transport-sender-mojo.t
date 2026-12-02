@@ -9,6 +9,7 @@ use Mock::Mojo::UserAgent;
 use Mock::Sentry::Sender;
 use Mojo::IOLoop;
 use Mojo::Server::Daemon;
+use Mojo::UserAgent ();
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Transport::Http;
@@ -83,9 +84,9 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     $http      = Mock::Mojo::UserAgent->new(defer => 1);
     $blocking  = Mock::Sentry::Sender->new;
     $transport = Sentry::Transport::Http->new(
-      dsn         => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-      sender      => $blocking,
-      loop_sender => Sentry::Transport::Sender::Mojo->new(_http => $http),
+      dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+      _sender      => $blocking,
+      _loop_sender => Sentry::Transport::Sender::Mojo->new(_http => $http),
     );
   };
 
@@ -159,6 +160,36 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       };
   };
 
+  it 'leaves sending to the blocking sender without Mojo::UserAgent' => sub {
+    delete local $INC{'Mojo/UserAgent.pm'};
+    in_loop(sub { send_event($transport) });
+
+    is_deeply $sent->(), [0, 1];
+  };
+
+  it 'counts a response it cannot read as failure and gives up' => sub {
+    no warnings 'redefine';
+    local *Mock::Mojo::Response::code = sub { die "drift\n" };
+    my $stderr = capture_stderr {
+      in_loop(sub { send_event($transport) });
+      $http->respond;
+    };
+    my ($usable)
+      = in_loop(sub { Sentry::Transport::Sender::Mojo->is_usable });
+
+    is_deeply [
+      $sent->(), $usable,
+      [$stderr =~ /Reading the response failed: drift/g],
+      $stderr =~ /Error: unreadable response/ ? 1 : 0,
+      ],
+      [[1, 0], 0, ['Reading the response failed: drift'], 1];
+  };
+
+  it 'verifies certificates whatever MOJO_INSECURE says' => sub {
+    local $ENV{MOJO_INSECURE} = 1;
+    is(Sentry::Transport::Sender::Mojo->new->_http->insecure, 0);
+  };
+
   describe 'after a fork' => sub {
     it 'starts with fresh pending requests' => sub {
       in_loop(sub { send_event($transport) for 1 .. 30 });
@@ -204,7 +235,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         dsn => Sentry::DSN->parse(
           'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
         ),
-        sender => $blocking,
+        _sender => $blocking,
       );
     };
 
