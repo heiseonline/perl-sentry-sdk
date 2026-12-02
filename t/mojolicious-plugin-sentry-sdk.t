@@ -13,6 +13,9 @@ use Mojo::JSON 'decode_json';
 use Mojo::Util 'dumper';
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::SDK;
+use Mojo::IOLoop;
+use Mojo::Promise;
+use Scalar::Util 'weaken';
 use Test::Mojo;
 use Test::Spec;
 
@@ -45,6 +48,10 @@ use Test::Spec;
     $self->routes->get('/delayed')->to('foo#delayed');
     $self->routes->post('/login')->to('foo#index');
     $self->routes->get('/sets-user')->to('foo#sets_user');
+    $self->routes->get('/promise-rejects')->to('foo#promise_rejects');
+    $self->routes->get('/never-renders')->to('foo#never_renders');
+    $self->routes->get('/async-user')->to('foo#async_user');
+    $self->routes->get('/helper-scope')->to('foo#helper_scope');
     $self->routes->under(
       '/bridged' => sub ($c) {
         Sentry::SDK->add_breadcrumb({ category => 'bridge', message => 'x' });
@@ -86,6 +93,41 @@ use Test::Spec;
     $self->render_later;
     Mojo::IOLoop->timer(
       0 => sub { $self->render(text => 'later', status => 201) });
+  }
+
+  sub promise_rejects ($self) {
+    return Mojo::Promise->new->reject('promise boom');
+  }
+
+  sub never_renders ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(0 => sub { $self->tx->res->code(204); $self->finish });
+  }
+
+  # Sets a user in the root scope, like a non-blocking callback would
+  sub async_user ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0 => sub {
+        Sentry::SDK->configure_scope(sub ($scope) {
+          $scope->set_user({ id => 'leaked' });
+        });
+        $self->render(text => 'ok');
+      }
+    );
+  }
+
+  sub helper_scope ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0 => sub {
+        $self->sentry->run_in_scope(sub ($scope) {
+          $scope->set_tag(from => 'callback');
+          Sentry::SDK->capture_message('in callback');
+        });
+        $self->render(text => 'ok');
+      }
+    );
   }
 
   sub dies { die 'boom' }
@@ -289,6 +331,63 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         '[Filtered]',
         '[Filtered]',
       ];
+  };
+
+  it 'does not leak controllers' => sub {
+    my $controller;
+    $t->app->hook(after_dispatch => sub ($c) { weaken($controller = $c) });
+
+    $t->get_ok('/')->status_is(HTTP_OK);
+    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    ok !defined $controller;
+  };
+
+  it 'keeps the response when the SDK fails' => sub {
+    no warnings 'redefine';
+    local *Sentry::Tracing::Transaction::finish = sub { die "sdk broken\n" };
+    local *Sentry::Client::capture_message      = sub { die "sdk broken\n" };
+
+    $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
+  };
+
+  it 'captures rejected promises' => sub {
+    return pass 'promise actions need Mojolicious 9'
+      if $Mojolicious::VERSION < 9;
+
+    $t->get_ok('/promise-rejects')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    is $http->requests->[0]{body}{exception}{values}[0]{value}
+      =~ /promise boom/ ? 1 : 0, 1;
+  };
+
+  it 'finishes the transaction of requests that are never rendered' => sub {
+    $t->get_ok('/never-renders')->status_is(204);
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    is decode_envelope($http->requests->[0]{body})->{transaction},
+      '/never-renders';
+  };
+
+  it 'does not leak data set in the root scope into later requests' => sub {
+    $t->get_ok('/async-user')->status_is(HTTP_OK);
+    $t->get_ok('/')->status_is(HTTP_OK);
+
+    my ($event)
+      = grep { ref $_->{body} && ($_->{body}{message} // '') eq 'hello' }
+      $http->requests->@*;
+    is_deeply [defined $event, exists $event->{body}{user}], [1, ''];
+  };
+
+  it 'runs callbacks in the request scope with sentry->run_in_scope' => sub {
+    $t->get_ok('/helper-scope')->status_is(HTTP_OK);
+
+    my $event = $http->requests->[0]{body};
+    is_deeply [
+      $event->@{qw(message)}, $event->{tags}{from},
+      $event->{request}{method}
+      ],
+      ['in callback', 'callback', 'GET'];
   };
 
   it 'works without a DSN' => sub {

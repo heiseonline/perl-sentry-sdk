@@ -105,6 +105,7 @@ sub add_breadcrumb ($self, $breadcrumb) {
 
 sub clear_breadcrumbs ($self) {
   $self->breadcrumbs([]);
+  return $self;
 }
 
 # Applies fingerprint from the scope to the event if there's one,
