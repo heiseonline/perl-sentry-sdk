@@ -53,10 +53,14 @@ plugin SentrySDK => {
 package My::App;
 use parent 'CGI::Application';
 use CGI::Application::Plugin::Sentry;
+```
 
-sub cgiapp_init ($self) {
-  $self->param(sentry_options => { dsn => $ENV{SENTRY_DSN}, traces_sample_rate => 0.2 });
-}
+That's all: the DSN, release and environment come from `SENTRY_DSN`, `SENTRY_RELEASE` and `SENTRY_ENVIRONMENT`. For more options, initialize once at process start, before the request loop:
+
+```perl
+use Sentry::SDK;
+
+Sentry::SDK->init({ traces_sample_rate => 0.2 });
 ```
 
 </details>
