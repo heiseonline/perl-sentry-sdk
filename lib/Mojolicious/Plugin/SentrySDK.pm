@@ -235,6 +235,9 @@ The SDK is initialized in L<Mojolicious/"before_server_start">, which
 L<Test::Mojo> triggers as well. Pass no C<dsn> in the test configuration, or
 your tests send events and transactions to Sentry.
 
+L<Mojo::Server::CGI> emits this hook only since Mojolicious 9.16. With older
+versions call L<Sentry::SDK/"init"> yourself when running as CGI.
+
 =head1 HELPERS
 
 =head2 sentry->run_in_scope
