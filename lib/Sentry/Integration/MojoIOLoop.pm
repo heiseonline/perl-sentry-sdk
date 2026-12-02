@@ -147,7 +147,11 @@ sub _on_reactor_error ($reactor, $message) {
 
 sub _capture_reactor_error ($message, $failed) {
   my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
-  return if !$integration || !$integration->capture_errors;
+  # The subscription outlives a disabling
+  return
+       if !$integration
+    || !$integration->capture_errors
+    || $integration->is_disabled;
 
   # Not ours: an I/O watcher of Mojo itself or one registered directly
   my ($error, @scopes)

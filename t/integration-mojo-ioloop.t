@@ -371,6 +371,15 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         $transport->events_sent],
         [1, []];
     };
+
+    it 'once it was disabled after subscribing to errors' => sub {
+      Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
+      capture_stderr { Sentry::Integration::MojoIOLoop->disable('test') };
+      my $warnings = $warnings_of_failing_timer->();
+      Sentry::Integration::Base->_reset_disabled;
+
+      is_deeply [scalar $warnings->@*, $transport->events_sent], [1, []];
+    };
   };
 
   describe 'subprocesses' => sub {
