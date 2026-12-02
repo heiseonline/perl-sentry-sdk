@@ -18,7 +18,7 @@ use Sentry::Stacktrace;
 use Sentry::Stacktrace::Origin;
 use Sentry::Transport::Http;
 use Sentry::Util qw(random truncate uuid4);
-use Time::HiRes qw(time);
+use Time::HiRes  qw(time);
 use Try::Tiny;
 
 has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
@@ -28,7 +28,7 @@ has _transport =>
 has _closed      => 0;
 has integrations => sub ($self) {
   Sentry::Integration->resolve(
-    $self->_options->{integrations} // [],
+    $self->_options->{integrations}         // [],
     $self->_options->{default_integrations} // 1
   );
 };
@@ -43,8 +43,9 @@ sub setup_integrations ($self) {
   Sentry::Integration->setup($self->integrations);
 }
 
-has _integrations_by_class =>
-  sub ($self) { +{ map { (ref $_ => $_) } $self->integrations->@* } };
+has _integrations_by_class => sub ($self) {
+  +{ map { (ref $_ => $_) } $self->integrations->@* };
+};
 
 # The instance of the given integration class this client uses, if any.
 # Called on every instrumented call.
@@ -87,10 +88,9 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
   my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
   $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
 
-  my $origin = Sentry::Stacktrace::Origin->new(
-    map  { ($_ => $self->_options->{$_}) }
-    grep { $self->_options->{$_} } qw(in_app_include in_app_exclude)
-  );
+  my $origin
+    = Sentry::Stacktrace::Origin->new(map { ($_ => $self->_options->{$_}) }
+      grep { $self->_options->{$_} } qw(in_app_include in_app_exclude));
 
   my @chain = Sentry::Exception->new(thrown => $exception)->chain;
   my @values;
@@ -117,7 +117,8 @@ sub _exception_value ($self, $exception, $origin, $is_captured) {
   # Without a known stack the best we have is the capturing call site
   my $frames = $exception->caller_frames;
   my $stacktrace
-    = $frames ? Sentry::Stacktrace->new(caller_frames => $frames, origin => $origin)
+    = $frames
+    ? Sentry::Stacktrace->new(caller_frames => $frames, origin => $origin)
     : $is_captured ? Sentry::Stacktrace->from_caller(origin => $origin)
     :                undef;
 
@@ -125,7 +126,7 @@ sub _exception_value ($self, $exception, $origin, $is_captured) {
   return {
     type  => $exception->type,
     value => $exception->value,
-    defined $module ? (module => $module) : (),
+    defined $module                        ? (module     => $module)     : (),
     $stacktrace && $stacktrace->frames->@* ? (stacktrace => $stacktrace) : (),
   };
 }

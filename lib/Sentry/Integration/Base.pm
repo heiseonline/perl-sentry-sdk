@@ -39,9 +39,9 @@ sub patch ($self, $module, $package, $method, $wrapper) {
       Sentry::Integration::Patcher::around(
         $package, $method,
         sub ($orig, @args) {
-          my $hub         = $get_current_hub->();
-          my $integration = $hub && $hub->client
-            && $hub->client->get_integration($class);
+          my $hub = $get_current_hub->();
+          my $integration
+            = $hub && $hub->client && $hub->client->get_integration($class);
 
           return $orig->(@args) unless $integration;
           return $wrapper->($integration, $hub, $orig, @args);
@@ -69,7 +69,7 @@ sub in_span ($self, $hub, $span_context, $code, $on_finish = undef) {
 
   my @result;
   my $ok = eval {
-    if    ($want)         { @result    = $code->($span) }
+    if    ($want)         { @result = $code->($span) }
     elsif (defined $want) { $result[0] = $code->($span) }
     else                  { $code->($span) }
     1;
@@ -80,8 +80,7 @@ sub in_span ($self, $hub, $span_context, $code, $on_finish = undef) {
   guarded(sub {
     $span->status('internal_error') if defined $error && !$span->status;
     $span->finish;
-  })
-    if $span;
+  }) if $span;
 
   die $error unless $ok;
   return $want ? @result : $result[0];

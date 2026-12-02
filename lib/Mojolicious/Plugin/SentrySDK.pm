@@ -71,8 +71,7 @@ sub register ($self, $app, $conf) {
           _guarded(sub {
             Sentry::Hub->get_current_hub->capture_exception($exception,
               { mechanism => { type => 'mojolicious', handled => 0 } });
-          })
-            if defined $exception;
+          }) if defined $exception;
           $reply_exception->($c, $exception, @args);
         }
       );
@@ -89,9 +88,7 @@ sub register ($self, $app, $conf) {
 sub _start_transaction ($c) {
   my $transaction_name = $c->match->endpoint->to_string || '/';
   my $transaction      = Sentry::SDK->start_transaction({
-    name => $transaction_name,
-    op   => 'http.server',
-  });
+    name => $transaction_name, op => 'http.server', });
   $c->stash->{'sentry.transaction'} = $transaction;
 
   Sentry::SDK->configure_scope(sub ($scope) {
@@ -103,7 +100,8 @@ sub _start_transaction ($c) {
   # render_later) don't reach after_dispatch. The closure must not hold the
   # controller: the controller holds the transaction via its stash and the
   # closure via its tx, so every request would leak.
-  my ($scope, $request_data) = $c->stash->@{qw(sentry.scope sentry.request_data)};
+  my ($scope, $request_data)
+    = $c->stash->@{qw(sentry.scope sentry.request_data)};
   $c->tx->on(
     finish => sub ($tx) {
       _guarded(sub {

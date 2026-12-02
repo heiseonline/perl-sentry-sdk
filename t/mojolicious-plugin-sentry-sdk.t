@@ -237,7 +237,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     };
 
     like "$rendered_exception", qr/^boom/;
-    like $stderr, qr/sdk broken/;
+    like $stderr,               qr/sdk broken/;
   };
 
   it 'keeps breadcrumbs of bridges in the request scope' => sub {
@@ -305,10 +305,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my $transaction = $http->requests->[0]{body};
     is_deeply [$transaction->@{qw(transaction tags)}],
-      [
-        '/delayed',
-        { 'http.status_code' => 201 }
-      ];
+      ['/delayed', { 'http.status_code' => 201 }];
   };
 
   it 'filters credentials and personal data' => sub {
@@ -424,7 +421,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     Sentry::Hub->get_current_hub->get_current_scope->set_span(undef);
 
     my $event = $http->requests->[0]{body};
-    isnt +($event->{contexts}{trace} // {})->{trace_id}, 'stale';
+    isnt + ($event->{contexts}{trace} // {})->{trace_id}, 'stale';
   };
 
   it 'works without a DSN' => sub {

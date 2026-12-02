@@ -7,7 +7,8 @@ use Mojo::File;
 # Mojo::File::curfile is missing in Mojolicious 8
 my $dir;
 BEGIN { $dir = Mojo::File->new(Cwd::realpath(__FILE__))->dirname }
-use lib $dir->child('lib')->to_string, $dir->dirname->dirname->child('lib')->to_string;
+use lib $dir->child('lib')->to_string,
+  $dir->dirname->dirname->child('lib')->to_string;
 
 use WebApp;
 

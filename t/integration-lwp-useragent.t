@@ -108,13 +108,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     is_deeply [map { $_->op, $_->data, $_->status } $span->spans->[0]],
       [
-      'http.client',
-      {
-        url                         => 'http://example.com/',
-        'http.request.method'       => 'GET',
-        'http.response.status_code' => HTTP_CREATED,
-      },
-      'ok'
+        'http.client',
+        {
+          url                         => 'http://example.com/',
+          'http.request.method'       => 'GET',
+          'http.response.status_code' => HTTP_CREATED,
+        },
+        'ok'
       ];
   };
 
@@ -137,7 +137,11 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     $hub->get_current_scope->set_span($span);
     $http->die_with("connection exploded\n");
 
-    my $error = do { local $@; eval { $http->get('http://example.com/') }; $@ };
+    my $error = do {
+      local $@;
+      eval { $http->get('http://example.com/') };
+      $@;
+    };
 
     my ($child) = $span->spans->@*;
     is_deeply [$error, $child->status, defined $child->timestamp],
@@ -145,7 +149,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    $hub->client(Sentry::Client->new(_options => { default_integrations => 0 }));
+    $hub->client(
+      Sentry::Client->new(_options => { default_integrations => 0 }));
 
     $http->get('http://example.com/');
 

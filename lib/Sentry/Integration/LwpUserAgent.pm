@@ -7,7 +7,9 @@ use Sentry::DataScrubber;
 # every redirect and authentication round trip
 sub install ($self) {
   $self->patch(
-    'LWP::UserAgent', 'LWP::UserAgent', 'simple_request',
+    'LWP::UserAgent',
+    'LWP::UserAgent',
+    'simple_request',
     sub ($integration, $hub, $orig, $ua, $request, @args) {
 
       # Requests to the Sentry server itself
@@ -26,8 +28,11 @@ sub install ($self) {
           data        => { url => $url, 'http.request.method' => $method },
         },
         sub ($span) {
-          $integration->propagate_trace($hub, $span, $request->uri->as_string,
-            sub (%headers) { $request->header(%headers) });
+          $integration->propagate_trace(
+            $hub, $span,
+            $request->uri->as_string,
+            sub (%headers) { $request->header(%headers) }
+          );
           return $orig->($ua, $request, @args);
         },
         sub ($span, $error, $response = undef) {

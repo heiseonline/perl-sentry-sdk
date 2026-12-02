@@ -13,10 +13,8 @@ use Sentry::Integration::MojoUserAgent;
 # compile-time error, unlike a quoted string
 use warnings FATAL => 'bareword';
 my @Default_integrations = (
-  Sentry::Integration::DieHandler::,
-  Sentry::Integration::DBI::,
-  Sentry::Integration::MojoUserAgent::,
-  Sentry::Integration::MojoTemplate::,
+  Sentry::Integration::DieHandler::,    Sentry::Integration::DBI::,
+  Sentry::Integration::MojoUserAgent::, Sentry::Integration::MojoTemplate::,
   Sentry::Integration::LwpUserAgent::,
 );
 

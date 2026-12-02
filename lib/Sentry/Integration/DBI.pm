@@ -27,8 +27,11 @@ our $In_statement;
 sub install ($self) {
   for my $method (@DB_METHODS) {
     $self->patch(
-      'DBI', 'DBI::db', $method,
-      sub ($integration, $hub, $orig, $dbh, $statement, $attr = undef, @bind) {
+      'DBI',
+      'DBI::db',
+      $method,
+      sub ($integration, $hub, $orig, $dbh, $statement, $attr = undef, @bind)
+      {
         return $orig->($dbh, $statement, $attr, @bind) if $In_statement;
 
         my $sql = ref $statement ? $statement->{Statement} : $statement;
@@ -39,7 +42,9 @@ sub install ($self) {
   }
 
   $self->patch(
-    'DBI', 'DBI::st', 'execute',
+    'DBI',
+    'DBI::st',
+    'execute',
     sub ($integration, $hub, $orig, $sth, @bind) {
       return $orig->($sth, @bind) if $In_statement;
 
@@ -58,15 +63,14 @@ sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
   # parameters, have no names a scrubber could judge them by
   my $client = $hub->client;
   my @params
-    = $client && $client->get_options->{record_sql_params} && $bind->@*
-    ? ('db.params' => [$bind->@*])
-    : ();
+    = $client
+    && $client->get_options->{record_sql_params}
+    && $bind->@* ? ('db.params' => [$bind->@*]) : ();
 
   my $driver = eval { $dbh->{Driver}{Name} } // '';
   my %data   = (
     'db.system' => $DB_SYSTEM{$driver} // lc $driver,
-    (eval { $dbh->{Name} } ? ('db.name' => $dbh->{Name}) : ()),
-    @params,
+    (eval { $dbh->{Name} } ? ('db.name' => $dbh->{Name}) : ()), @params,
   );
 
   return $self->in_span(

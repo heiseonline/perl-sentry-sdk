@@ -10,8 +10,12 @@ has responses        => sub { [] };
 has die_with         => undef;
 
 sub new ($class, @args) {
-  return Mojo::Base::new($class,
-    max_redirect => 7, requests_redirectable => ['GET', 'HEAD'], @args);
+  return Mojo::Base::new(
+    $class,
+    max_redirect          => 7,
+    requests_redirectable => ['GET', 'HEAD'],
+    @args
+  );
 }
 
 # The network layer below simple_request

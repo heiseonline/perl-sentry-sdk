@@ -7,10 +7,10 @@ use Sentry::SDK;
 sub cgiapp_init ($c, @params) {
   $c->param(
     sentry_options => {
-      dsn         => $ENV{SENTRY_DSN},
-      environment => 'my environment',
-      release     => '1.0.0',
-      dist        => '12345',
+      dsn                => $ENV{SENTRY_DSN},
+      environment        => 'my environment',
+      release            => '1.0.0',
+      dist               => '12345',
       traces_sample_rate => 1,
     }
   );

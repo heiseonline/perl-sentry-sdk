@@ -35,10 +35,13 @@ describe 'Sentry::Integration::Patcher' => sub {
     it 'wraps a method once and passes the original' => sub {
       my @calls;
       for (1 .. 2) {
-        patch_around('My::Counter', increment => sub ($orig, @args) {
-          push @calls, 'wrapper';
-          return $orig->(@args);
-        });
+        patch_around(
+          'My::Counter',
+          increment => sub ($orig, @args) {
+            push @calls, 'wrapper';
+            return $orig->(@args);
+          }
+        );
       }
 
       my $counter = My::Counter->new;
@@ -49,14 +52,18 @@ describe 'Sentry::Integration::Patcher' => sub {
 
     it 'is undone by restore_all()' => sub {
       my $original = My::Counter->can('increment');
-      patch_around('My::Counter', increment => sub ($orig, @args) { $orig->(@args) });
+      patch_around('My::Counter',
+        increment => sub ($orig, @args) { $orig->(@args) });
       restore_all();
 
       is(My::Counter->can('increment'), $original);
     };
 
     it 'dies for unknown methods' => sub {
-      throws_ok { patch_around('My::Counter', nope => sub { }) } qr/no such method/;
+      throws_ok {
+        patch_around('My::Counter', nope => sub { })
+      }
+      qr/no such method/;
     };
   };
 
@@ -71,15 +78,18 @@ describe 'Sentry::Integration::Patcher' => sub {
 
     it 'runs after the application loads the module' => sub {
       my @events;
-      when_loaded('Lazy::Module' => sub {
-        push @events, 'patched ' . Lazy::Module->hello;
-      });
+      when_loaded(
+        'Lazy::Module' => sub {
+          push @events, 'patched ' . Lazy::Module->hello;
+        }
+      );
       push @events, 'before require';
 
       require Lazy::Module;
       push @events, 'after require';
 
-      is_deeply [\@events, $INC{'Lazy/Module.pm'} =~ m{t/lib/Lazy/Module.pm$}],
+      is_deeply [\@events,
+        $INC{'Lazy/Module.pm'} =~ m{t/lib/Lazy/Module.pm$}],
         [['before require', 'patched hello', 'after require'], 1];
     };
 

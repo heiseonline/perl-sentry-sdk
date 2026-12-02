@@ -10,9 +10,9 @@ sub startup ($self) {
   $self->plugin(
     'SentrySDK',
     {
-      dsn     => $ENV{SENTRY_DSN},
-      release => '1.0.0',
-      dist    => '12345',
+      dsn                => $ENV{SENTRY_DSN},
+      release            => '1.0.0',
+      dist               => '12345',
       traces_sample_rate => 0.1,
     }
   );

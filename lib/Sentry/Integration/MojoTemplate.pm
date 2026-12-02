@@ -5,7 +5,9 @@ has fix_stacktrace => 1;
 
 sub install ($self) {
   $self->patch(
-    'Mojo::Template', 'Mojo::Template', 'render',
+    'Mojo::Template',
+    'Mojo::Template',
+    'render',
     sub ($integration, $hub, $orig, $mojo_template, @args) {
       my $namespace = $mojo_template->namespace;
 
@@ -16,8 +18,7 @@ sub install ($self) {
           {
             op          => 'template.render',
             description => $mojo_template->name,
-            data =>
-              { compiled => $mojo_template->compiled ? 'yes' : 'no' },
+            data => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
           },
           sub ($span) {
             $scope->set_span($span) if $span;

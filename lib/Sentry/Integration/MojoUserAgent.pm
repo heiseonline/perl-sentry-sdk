@@ -5,16 +5,17 @@ use Sentry::DataScrubber;
 
 sub install ($self) {
   $self->patch(
-    'Mojo::UserAgent', 'Mojo::UserAgent', 'start',
+    'Mojo::UserAgent',
+    'Mojo::UserAgent',
+    'start',
     sub ($integration, $hub, $orig, $ua, $tx, $cb = undef) {
 
       # Requests to the Sentry server itself
       return $orig->($ua, $tx, $cb)
         if $tx->req->headers->header('x-sentry-auth');
 
-      my $on_response
-        = Sentry::Integration::Base::guarded(sub { $integration->_start($hub, $tx) })
-        // sub { };
+      my $on_response = Sentry::Integration::Base::guarded(
+        sub { $integration->_start($hub, $tx) }) // sub { };
 
       # Non-blocking: start() returns right away, the response arrives later.
       # The caller's callback must run even if recording fails, or promises
@@ -48,14 +49,17 @@ sub _start ($self, $hub, $tx) {
   my $url = Sentry::DataScrubber->new->url($tx->req->url->to_string);
 
   my $parent = $self->tracing && $scope->get_span;
-  my $span   = $parent && $parent->start_child({
+  my $span   = $parent        && $parent->start_child({
     op          => 'http.client',
     description => "$method $url",
     data        => { url => $url, 'http.request.method' => $method },
   });
 
-  $self->propagate_trace($hub, $span, $tx->req->url->to_abs->to_string,
-    sub (%headers) { $tx->req->headers->header(%headers) });
+  $self->propagate_trace(
+    $hub, $span,
+    $tx->req->url->to_abs->to_string,
+    sub (%headers) { $tx->req->headers->header(%headers) }
+  );
 
   return sub ($tx) {
     my $status = $tx->res->code;
@@ -72,8 +76,8 @@ sub _start ($self, $hub, $tx) {
       if $self->breadcrumbs;
 
     return unless $span;
-    if    ($status)              { $span->set_http_status($status) }
-    elsif ($tx->error)           { $span->status('internal_error') }
+    if    ($status)    { $span->set_http_status($status) }
+    elsif ($tx->error) { $span->status('internal_error') }
     $span->finish;
   };
 }

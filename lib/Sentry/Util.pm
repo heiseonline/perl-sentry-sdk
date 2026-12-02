@@ -1,7 +1,7 @@
 package Sentry::Util;
 use Mojo::Base -strict, -signatures;
 
-use Exporter     qw(import);
+use Exporter qw(import);
 use UUID::Tiny ':std';
 
 our @EXPORT_OK = qw(uuid4 truncate merge random random_hex);

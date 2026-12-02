@@ -24,7 +24,8 @@ describe 'Sentry::Integration::DBI' => sub {
   my $span;
 
   before each => sub {
-    $dbh = DBI->connect('dbi:SQLite::memory:', '', '', { RaiseError => 1, PrintError => 0 });
+    $dbh = DBI->connect('dbi:SQLite::memory:', '', '',
+      { RaiseError => 1, PrintError => 0 });
     $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
 
     $hub->client(Sentry::Client->new);
@@ -44,17 +45,27 @@ describe 'Sentry::Integration::DBI' => sub {
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
     is_deeply $recorded->(),
-      [[$INSERT], [['db', $INSERT, { 'db.system' => 'sqlite', 'db.name' => ':memory:' }]]];
+      [
+      [$INSERT],
+      [['db', $INSERT, { 'db.system' => 'sqlite', 'db.name' => ':memory:' }]]
+      ];
   };
 
   it 'records bind values with record_sql_params' => sub {
     local $hub->client->_options->{record_sql_params} = 1;
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_deeply [$hub->get_current_scope->breadcrumbs->[0]{data}, $span->spans->[0]->data],
+    is_deeply [
+      $hub->get_current_scope->breadcrumbs->[0]{data},
+      $span->spans->[0]->data
+      ],
       [
         { 'db.params' => ['jane', 'secret'] },
-        { 'db.system' => 'sqlite', 'db.name' => ':memory:', 'db.params' => ['jane', 'secret'] },
+        {
+          'db.system' => 'sqlite',
+          'db.name'   => ':memory:',
+          'db.params' => ['jane', 'secret']
+        },
       ];
   };
 
@@ -75,22 +86,32 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'marks failing statements and rethrows' => sub {
-    my $error = do { local $@; eval { $dbh->do('SELECT * FROM nope') }; $@ };
+    my $error = do {
+      local $@;
+      eval { $dbh->do('SELECT * FROM nope') };
+      $@;
+    };
 
-    is_deeply [$error =~ /no such table/ ? 1 : 0, map { [$_->status, defined $_->timestamp] } $span->spans->@*],
+    is_deeply [
+      $error =~ /no such table/ ? 1 : 0,
+      map { [$_->status, defined $_->timestamp] } $span->spans->@*
+      ],
       [1, ['internal_error', 1]];
   };
 
   it 'keeps the calling context' => sub {
     $dbh->do($INSERT, undef, 'jane', 'secret');
 
-    is_deeply [[$dbh->selectrow_array('SELECT name, password FROM users')],
-      scalar $dbh->selectrow_array('SELECT name FROM users')],
+    is_deeply [
+      [$dbh->selectrow_array('SELECT name, password FROM users')],
+      scalar $dbh->selectrow_array('SELECT name FROM users')
+      ],
       [['jane', 'secret'], 'jane'];
   };
 
   it 'is inactive when the client does not use it' => sub {
-    $hub->client(Sentry::Client->new(_options => { default_integrations => 0 }));
+    $hub->client(
+      Sentry::Client->new(_options => { default_integrations => 0 }));
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
     is_deeply $recorded->(), [[], []];

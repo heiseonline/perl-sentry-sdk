@@ -62,11 +62,14 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       http_data($hub->get_current_scope->breadcrumbs->[0]), $child->status,
       defined $child->timestamp
       ],
-      [{
+      [
+        {
           url                         => 'URL',
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED
-        }, 'ok', 1];
+        },
+        'ok', 1
+      ];
   };
 
   describe 'non-blocking requests' => sub {
@@ -103,11 +106,14 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
         (map { http_data($_) } $request_scope->breadcrumbs->@*),
         scalar $hub->get_current_scope->breadcrumbs->@*,
         ],
-        [{
-          url                         => 'URL',
-          'http.request.method'       => 'GET',
-          'http.response.status_code' => HTTP_CREATED
-        }, 0];
+        [
+          {
+            url                         => 'URL',
+            'http.request.method'       => 'GET',
+            'http.response.status_code' => HTTP_CREATED
+          },
+          0
+        ];
     };
   };
 };
