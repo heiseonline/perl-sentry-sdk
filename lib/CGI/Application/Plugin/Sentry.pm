@@ -4,6 +4,7 @@ use Mojo::Base -base, -signatures;
 use CGI::Application;
 use HTTP::Status ':constants';
 use Mojo::Util 'dumper';
+use Sentry::DataScrubber;
 use Sentry::SDK;
 use Sys::Hostname 'hostname';
 
@@ -28,7 +29,6 @@ CGI::Application->add_callback(
 
 CGI::Application->add_callback(
   prerun => sub ($c, $rm) {
-    my $request_uri = $c->query->self_url;
 
     Sentry::SDK->configure_scope(sub ($scope) {
       $scope->set_tags({ runtime => "Perl $]", runmode => $rm, });
@@ -46,13 +46,7 @@ CGI::Application->add_callback(
       {
         name    => $transaction_name,
         op      => 'http.server',
-        request => {
-          url     => $request_uri,
-          method  => $method,
-          query   => { $c->query->Vars },
-          headers => { map { $_ => $c->query->http($_) } $c->query->http },
-          env     => \%ENV,
-        }
+        request => _request_data($c->query),
       },
     );
 
@@ -81,6 +75,39 @@ CGI::Application->add_callback(
     $c->param('__sentry__transaction', undef);
   }
 );
+
+sub _request_data ($query) {
+  my $scrubber     = Sentry::DataScrubber->from_current_client;
+  my %query_string = map { ($_ => _single_or_list([$query->url_param($_)])) }
+    grep {defined} $query->url_param;
+  my %body
+    = ($query->request_method // 'GET') eq 'GET'
+    ? ()
+    : map { ($_ => _single_or_list([_multi_param($query, $_)])) } $query->param;
+  my %headers = map { ($_ => $query->http($_)) } $query->http;
+
+  return {
+    url          => $scrubber->url($query->url(-path_info => 1)),
+    method       => $query->request_method,
+    query_string => $scrubber->params(\%query_string),
+    data         => $scrubber->body(\%body),
+    cookies      =>
+      $scrubber->cookies({ map { ($_ => $query->cookie($_)) } $query->cookie }),
+    headers => $scrubber->headers(\%headers),
+    env     => $scrubber->env(\%ENV),
+  };
+}
+
+# CGI warns about param() in list context since 4.08, multi_param() is newer
+sub _multi_param ($query, $name) {
+  return $query->can('multi_param')
+    ? $query->multi_param($name)
+    : $query->param($name);
+}
+
+sub _single_or_list ($values) {
+  return $values->@* == 1 ? $values->[0] : $values;
+}
 
 1;
 

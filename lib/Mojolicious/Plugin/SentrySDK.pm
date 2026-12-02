@@ -2,6 +2,8 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
+use Mojo::Parameters;
+use Sentry::DataScrubber;
 use Sentry::Logger 'logger';
 use Sentry::SDK;
 use Try::Tiny;
@@ -92,15 +94,18 @@ sub register ($self, $app, $conf) {
 }
 
 sub _request_data ($req) {
-  my %cookies = map { ($_->name, $_->value) } $req->cookies->@*;
+  my $scrubber = Sentry::DataScrubber->from_current_client;
+  my %cookies  = map { ($_->name, $_->value) } $req->cookies->@*;
+  my $url      = $req->url->to_abs->clone->query(Mojo::Parameters->new);
 
   return {
-    url          => $req->url->to_abs->to_string,
-    cookies      => \%cookies,
+    url          => $scrubber->url($url),
     method       => $req->method,
-    query_string => $req->url->query->to_hash,
-    headers      => $req->headers->to_hash,
-    env          => \%ENV,
+    query_string => $scrubber->params($req->url->query->to_hash),
+    data         => $scrubber->body($req->body_params->to_hash),
+    cookies      => $scrubber->cookies(\%cookies),
+    headers      => $scrubber->headers($req->headers->to_hash),
+    env          => $scrubber->env(\%ENV),
   };
 }
 

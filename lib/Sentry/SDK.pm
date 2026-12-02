@@ -120,6 +120,29 @@ By default the SDK will try to read this value from the C<SENTRY_ENVIRONMENT> en
 
 A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This must be defined to enable tracing.
 
+=head3 send_default_pii
+
+Set to a true value to send personal data with request data: cookies, the
+C<Cookie> header, forwarding headers with client IPs and C<REMOTE_ADDR>.
+Disabled by default. Credentials (authorization headers, and parameters or
+headers whose names contain e.g. C<password>, C<secret>, C<token> or
+C<session>) are always replaced by C<[Filtered]>. Of the process environment
+only C<SERVER_NAME> and C<SERVER_PORT> (and C<REMOTE_ADDR> with this option)
+are sent.
+
+=head3 max_request_body_size
+
+How much of a request body (form parameters) to send: C<never>, C<small>
+(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>.
+Bodies above the limit are left out entirely.
+
+=head3 record_sql_params
+
+Set to a true value to record the bind values of SQL statements in
+breadcrumbs and spans of the DBI integration. Disabled by default, as bind
+values may contain credentials or personal data. Useful while debugging an
+issue.
+
 =head3 trace_propagation_targets
 
   Sentry::SDK->init({

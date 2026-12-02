@@ -43,6 +43,7 @@ use Test::Spec;
 
     $self->routes->get('/')->to('foo#index');
     $self->routes->get('/delayed')->to('foo#delayed');
+    $self->routes->post('/login')->to('foo#index');
     $self->routes->get('/sets-user')->to('foo#sets_user');
     $self->routes->under(
       '/bridged' => sub ($c) {
@@ -262,6 +263,31 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
           __sentry_sampleRate     => 1,
           __sentry_samplingMethod => 'client_rate'
         }
+      ];
+  };
+
+  it 'filters credentials and personal data' => sub {
+    local $ENV{SERVER_NAME} = 'example.com';
+    local $ENV{DB_PASSWORD} = 'secret';
+
+    $t->post_ok('/login?token=abc&page=2' =>
+        { Authorization => 'Basic abc', Cookie => 'session=abc' } => form =>
+        { user          => 'jane', password => 'secret' })->status_is(HTTP_OK);
+
+    my $request = $http->requests->[0]{body}{request};
+    is_deeply [
+      $request->{url} =~ m{^http://127\.0\.0\.1:\d+/login$} ? 1 : 0,
+      $request->@{qw(query_string data cookies env)},
+      $request->{headers}->@{qw(Authorization Cookie)},
+      ],
+      [
+        1,
+        { token => '[Filtered]', page     => 2 },
+        { user  => 'jane',       password => '[Filtered]' },
+        undef,
+        { SERVER_NAME => 'example.com' },
+        '[Filtered]',
+        '[Filtered]',
       ];
   };
 

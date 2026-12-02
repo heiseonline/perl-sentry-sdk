@@ -113,9 +113,16 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     it 'provided request details' => sub {
       my $event = $http->requests->[0]{body};
 
-      is_deeply $event->{request}{headers}, { "HTTP_HOST" => "example.com" };
-      is_deeply $event->{request}{query},   { a           => 'b', d => 'e' };
-      is $event->{request}{url}, 'https://example.com/abc/def?a=b&d=e';
+      is_deeply $event->{request},
+        {
+          url          => 'https://example.com/abc/def',
+          method       => 'GET',
+          query_string => { a => 'b', d => 'e' },
+          data         => undef,
+          cookies      => undef,
+          headers      => { HTTP_HOST => 'example.com' },
+          env          => {},
+        };
     };
 
     it 'set tags' => sub {
@@ -128,6 +135,43 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       my $event = $http->requests->[0]{body};
 
       is $event->{message}, 'hello';
+    };
+  };
+
+  describe 'POST mode1' => sub {
+    it 'filters credentials and personal data' => sub {
+      my $body = 'user=jane&password=secret';
+      local $ENV{HTTP_HOST}          = 'example.com';
+      local $ENV{HTTP_AUTHORIZATION} = 'Basic abc';
+      local $ENV{HTTP_COOKIE}        = 'session=abc';
+      local $ENV{QUERY_STRING}       = 'token=abc&page=2';
+      local $ENV{REQUEST_METHOD}     = 'POST';
+      local $ENV{CONTENT_TYPE}       = 'application/x-www-form-urlencoded';
+      local $ENV{CONTENT_LENGTH}     = length $body;
+      local $ENV{SERVER_NAME}        = 'example.com';
+      local $ENV{DB_PASSWORD}        = 'secret';
+      open my $stdin, '<', \$body or die $!;
+      local *STDIN = $stdin;
+
+      # CGI reuses the parameters of the first request otherwise
+      CGI::initialize_globals();
+
+      my (undef, $err) = capture { $app->run };
+      die $err if $err;
+
+      my $request = $http->requests->[0]{body}{request};
+      is_deeply [$request->@{qw(query_string data cookies headers env)}],
+        [
+          { token => '[Filtered]', page     => 2 },
+          { user  => 'jane',       password => '[Filtered]' },
+          undef,
+          {
+            HTTP_HOST          => 'example.com',
+            HTTP_AUTHORIZATION => '[Filtered]',
+            HTTP_COOKIE        => '[Filtered]',
+          },
+          { SERVER_NAME => 'example.com' },
+        ];
     };
   };
 
