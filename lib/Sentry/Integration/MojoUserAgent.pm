@@ -2,7 +2,9 @@ package Sentry::Integration::MojoUserAgent;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
 use Sentry::DataScrubber;
+use Sentry::Logger 'logger';
 use Sentry::Util 'around';
+use Try::Tiny;
 
 has breadcrumbs => 1;
 has tracing     => 1;
@@ -62,17 +64,28 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
         return $orig->(
           $ua, $tx,
           sub ($ua, $tx) {
-            $on_response->($tx);
+            _guarded($on_response, $tx);
             $cb->($ua, $tx);
           }
         );
       }
 
       my $result = $orig->($ua, $tx);
-      $on_response->($result);
+      _guarded($on_response, $result);
       return $result;
     }
   );
+}
+
+# The caller's callback must run even if recording fails, or promises and
+# event loops waiting for it would hang
+sub _guarded ($cb, @args) {
+  try {
+    $cb->(@args);
+  } catch {
+    logger->error("Recording request failed: $_");
+  };
+  return;
 }
 
 1;
