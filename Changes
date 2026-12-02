@@ -9,16 +9,30 @@ Revision history for Sentry-SDK
     client IP headers or credentials. env only holds SERVER_NAME and
     SERVER_PORT. Cookies, the Cookie header and client IP headers (and
     REMOTE_ADDR) are only sent with the new option send_default_pii.
-    Authorization headers and any header, query or body parameter whose
-    name looks like a password, secret, token, API key, session or CSRF
-    token are always replaced by [Filtered]. Migration: set
-    send_default_pii => 1 if you need cookies or client IPs; read
-    environment values you need into tags or contexts yourself.
+    Authorization headers and any header, cookie, query or body parameter
+    whose name looks like a password, secret, token, API key, session,
+    CSRF token or signature are always replaced by [Filtered], also inside
+    the Cookie header. Names are matched word by word, so e.g. `author` or
+    `session_count` are kept (see Sentry::DataScrubber for the list). URLs
+    are sent without fragment. Migration: set send_default_pii => 1 if you
+    need cookies or client IPs; read environment values you need into tags
+    or contexts yourself.
   - Request data of both framework plugins: the URL is sent without query
     string, the query parameters as query_string and the form parameters
     as data (limited by the new option max_request_body_size, default
-    "medium" = 10 KB). Migration: before_send hooks reading the old
-    fields must be adapted.
+    "medium" = 10 KB). The CGI::Application plugin also sends JSON bodies,
+    decoded and filtered; other bodies are never sent. Migration:
+    before_send hooks reading the old fields must be adapted.
+  - CGI::Application::Plugin::Sentry initializes the SDK at the first
+    request and again only when sentry_options change, instead of in every
+    cgiapp_init, and no longer resets the hub. Every request runs in its
+    own scope, from the prerun callback until teardown. The plugin
+    registers its callbacks for the class that loads it, ahead of
+    cgiapp_prerun, instead of for all CGI::Application classes. The tags
+    runtime and server_name and the breadcrumbs prerun and postrun are
+    gone; server_name is sent as event attribute. Migration: load the
+    plugin in the application class or a common base class; adapt
+    searches and alerts that use the tags.
   - The DBI integration records bind values only with the new option
     record_sql_params. Migration: set record_sql_params => 1 to keep the
     old behavior.
@@ -162,6 +176,8 @@ Revision history for Sentry-SDK
     Mojolicious plugin does so for every request).
   - Scope->clear resets the scope; error processors registered with
     add_error_processor are applied to events with an exception.
+  - Sentry::DataScrubber is documented, with is_sensitive and json_body.
+  - Documentation of CGI::Application::Plugin::Sentry.
 
   Fixes:
 
@@ -210,6 +226,11 @@ Revision history for Sentry-SDK
   - Debug output of the transport no longer contains the sent events
     (personal data), only their ids and sizes.
   - Envelopes no longer contain the made-up sample_rates item header.
+  - CGI::Application plugin: transactions get the HTTP status of the
+    response instead of always 200, and internal_error after an
+    exception. Exceptions are captured as unhandled (mechanism
+    cgi_application). Scope and transaction also end when the request
+    dies. Raw bodies (POSTDATA etc.) are no longer sent.
 
 1.3.9  2024-11-21 08:47:30 CET
 
