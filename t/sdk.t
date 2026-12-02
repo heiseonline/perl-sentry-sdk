@@ -10,6 +10,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Mock::Sentry::Client;
 use Mojo::Exception;
 use Mojo::Util 'dumper';
+use Capture::Tiny 'capture_stderr';
 use Sentry::Hub;
 use Sentry::Logger 'logger';
 use Sentry::SDK;
@@ -128,6 +129,24 @@ describe 'Sentry::SDK' => sub {
           release            => 'release from env',
           traces_sample_rate => 0.123,
         };
+    };
+
+    it 'ignores empty environment variables' => sub {
+      local $ENV{SENTRY_TRACES_SAMPLE_RATE} = '';
+      local $ENV{SENTRY_MAX_BREADCRUMBS}    = '';
+
+      my $stderr = capture_stderr { Sentry::SDK->init({ dsn => 'abc' }) };
+
+      is_deeply [$stderr, $hub->client->get_options],
+        [
+          '',
+          {
+            default_options(),
+            dsn         => 'abc',
+            environment => undef,
+            release     => undef
+          }
+        ];
     };
 
     it 'disables SDK if DSN is empty' => sub {

@@ -27,15 +27,19 @@ sub _init_and_bind ($options) {
   $hub->bind_client($client);
 }
 
+# Deployments often define variables they don't use as empty strings; that
+# must not trigger warnings about invalid options
+sub _from_env ($name) {
+  my $value = $ENV{$name};
+  return defined $value && length $value ? $value : undef;
+}
+
 sub init ($package, $given_options = {}) {
   my %options = ($given_options // {})->%*;
   $options{default_integrations} //= 1;
-  $options{dsn}                  //= $ENV{SENTRY_DSN};
-  $options{traces_sample_rate}   //= $ENV{SENTRY_TRACES_SAMPLE_RATE};
-  $options{release}              //= $ENV{SENTRY_RELEASE};
-  $options{environment}          //= $ENV{SENTRY_ENVIRONMENT};
-  $options{max_breadcrumbs}      //= $ENV{SENTRY_MAX_BREADCRUMBS};
-  $options{_metadata}             = {
+  $options{$_} //= _from_env('SENTRY_' . uc $_)
+    for qw(dsn traces_sample_rate release environment max_breadcrumbs);
+  $options{_metadata} = {
     ($options{_metadata} // {})->%*,
     sdk => { name => 'sentry.perl', packages => [], version => $VERSION },
   };
