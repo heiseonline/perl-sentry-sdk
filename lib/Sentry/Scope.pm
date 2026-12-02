@@ -1,13 +1,11 @@
 package Sentry::Scope;
 use Mojo::Base -base, -signatures;
 
-use Carp         qw(croak);
 use List::Util   qw(first);
 use Scalar::Util qw(blessed looks_like_number refaddr);
 use Sentry::Client::NoOp;
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
-use Sentry::Scope::Guard;
 use Sentry::Severity;
 use Sentry::Tracing::SpanId  ();
 use Sentry::Tracing::TraceId ();
@@ -50,11 +48,6 @@ our $Isolation_scope = Sentry::Scope->new;
 our $Current_scope   = Sentry::Scope->new;
 ## use critic
 my $Global_scope = Sentry::Scope->new;
-
-# Entered by enter_isolation_scope and not left yet, oldest first:
-# [id, isolation scope, current scope, previous isolation, previous current]
-my @Entered;
-my $Last_guard_id = 0;
 
 sub get_global_scope    ($class) { return $Global_scope }
 sub get_isolation_scope ($class) { return $Isolation_scope }
@@ -110,45 +103,11 @@ sub bind_scopes ($class, $cb) {
 }
 ## use critic
 
-# For frameworks offering hooks only, no way to wrap a unit of work. The
-# returned guard leaves the scopes again, at the latest when it is destroyed.
-sub enter_isolation_scope ($class) {
-  # A guard not kept leaves at once
-  croak 'enter_isolation_scope: keep the guard, it leaves the scopes'
-    if !defined wantarray;
-
-  my @previous = ($Isolation_scope, $Current_scope);
-  $Isolation_scope = $Isolation_scope->clone;
-  $Current_scope   = $Current_scope->clone;
-
-  my $id = ++$Last_guard_id;
-  push @Entered, [$id, $Isolation_scope, $Current_scope, @previous];
-  return Sentry::Scope::Guard->new(id => $id);
-}
-
-# Leaving restores the scopes from before entering, also if scopes entered
-# later were not left (they are left with it). A scope switched in the
-# meantime by `local` is not touched: its block restores it. Leaving again
-# does nothing.
-sub leave_isolation_scope ($class, $guard) {
-  my $index = first { $Entered[$_][0] == $guard->id } 0 .. $#Entered;
-  return if !defined $index;
-
-  my @left    = splice @Entered, $index;
-  my %entered = map { (refaddr $_->[1] => 1, refaddr $_->[2] => 1) } @left;
-  my (undef, undef, undef, $isolation, $current) = $left[0]->@*;
-
-  $Isolation_scope = $isolation if $entered{ refaddr $Isolation_scope };
-  $Current_scope   = $current   if $entered{ refaddr $Current_scope };
-  return;
-}
-
 # For tests
 sub _reset ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   $Global_scope    = Sentry::Scope->new;
   $Isolation_scope = Sentry::Scope->new;
   $Current_scope   = Sentry::Scope->new;
-  @Entered         = ();
   return;
 }
 
@@ -593,17 +552,9 @@ L<Sentry::Client::NoOp> if none has one.
 
 The span of the current, else the isolation, else the global scope.
 
-=head2 with_scope, with_isolation_scope, enter_isolation_scope
+=head2 with_scope, with_isolation_scope
 
-See L<Sentry::SDK/"with_scope">, L<Sentry::SDK/"with_isolation_scope"> and
-L<Sentry::SDK/"enter_isolation_scope">.
-
-=head2 leave_isolation_scope
-
-  Sentry::Scope->leave_isolation_scope($guard);
-
-Leaves the scopes entered with L</enter_isolation_scope>. Called by
-C<< $guard->leave >>.
+See L<Sentry::SDK/"with_scope"> and L<Sentry::SDK/"with_isolation_scope">.
 
 =head2 use_scopes
 

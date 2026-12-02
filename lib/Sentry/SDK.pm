@@ -62,10 +62,6 @@ sub with_isolation_scope ($package, $cb) {
   return Sentry::Scope->with_isolation_scope($cb);
 }
 
-sub enter_isolation_scope ($package) {
-  return Sentry::Scope->enter_isolation_scope;
-}
-
 sub _capture_context ($capture_context) {
   return { capture_context => ref $capture_context ? $capture_context : undef };
 }
@@ -212,8 +208,7 @@ they were added.
 
 Switching scopes uses Perl's C<local>: a block (L</with_scope>,
 L</with_isolation_scope>) restores the previous scopes however it is
-left, also by an exception. Frameworks that offer hooks instead of a way to
-wrap a unit of work use L</enter_isolation_scope>.
+left, also by an exception.
 
 Callbacks of non-blocking code run after the block that registered them has
 been left. Callbacks of L<Mojo::Promise>, L<Mojo::IOLoop> timers and
@@ -618,23 +613,6 @@ those added afterwards to any scope.
 Runs the callback with clones of the isolation and the current scope, e.g.
 for a job of a worker process. The callback gets the isolation scope.
 Returns the callback's result and rethrows its exceptions.
-
-=head2 enter_isolation_scope
-
-  my $guard = Sentry::SDK->enter_isolation_scope;
-  ...
-  $guard->leave;
-
-Like L</with_isolation_scope>, for frameworks that offer hooks, not a way
-to wrap a unit of work: the cloned scopes stay in effect until
-C<< $guard->leave >> is called or the guard is destroyed, so the guard must
-be kept (it croaks in void context). Leaving also leaves scopes entered
-later and not left yet.
-
-Leave at the level the scopes were entered at. A block such as
-L</with_scope> restores the scopes in effect when it started, at its end:
-entered within the block and left after it is fine, but entered before the
-block and left within it brings the entered current scope back at its end.
 
 =head2 get_global_scope, get_isolation_scope, get_current_scope
 

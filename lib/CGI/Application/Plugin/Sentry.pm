@@ -6,9 +6,10 @@ use CGI::Application::Plugin::Sentry::Request;
 use Data::Dumper ();
 use HTTP::Status qw(HTTP_FOUND HTTP_OK);
 use Sentry::DataScrubber;
-use Sentry::Logger  qw(logger);
-use Sentry::Options ();
-use Sentry::Scope   ();
+use Sentry::Integration::Patcher ();
+use Sentry::Logger               qw(logger);
+use Sentry::Options              ();
+use Sentry::Scope                ();
 use Sentry::SDK;
 use Try::Tiny qw(catch try);
 
@@ -18,8 +19,23 @@ use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 
 # Registered at load time, as applications often load plugins without
 # calling import (`use ... qw()`). Callbacks of the object run before those of
-# any class, so the request scope exists before cgiapp_prerun.
+# any class, so the request is started before cgiapp_prerun.
 CGI::Application->add_callback(init => \&_add_request_callbacks);
+
+# CGI::Application has no hook around a request, but run() is one. Wrapping
+# it restores the scopes of the process however the request ends. Installed
+# once: Patcher::restore_all() removes it for good.
+Sentry::Integration::Patcher::around('CGI::Application', 'run', \&_run,
+  __PACKAGE__);
+
+sub _run ($orig, $c, @args) {
+  return Sentry::Scope->with_isolation_scope(sub ($) {
+    return try { $orig->($c, @args) } catch {
+      _end_failed_request($c, $_);
+      die $_;
+    };
+  });
+}
 
 sub _add_request_callbacks ($c, @) {
   $c->add_callback(prerun   => \&_prerun);
@@ -30,9 +46,6 @@ sub _add_request_callbacks ($c, @) {
 
 sub _prerun ($c, $rm) {
   _guarded(sub {
-    # Ends a previous request of this object that died before teardown
-    delete $c->{ +__PACKAGE__ };
-
     _init_once($c->param('sentry_options'));
     $c->{ +__PACKAGE__ } = CGI::Application::Plugin::Sentry::Request->start(
       app          => $c,
@@ -43,17 +56,33 @@ sub _prerun ($c, $rm) {
   });
 }
 
-# Runs before error_mode. Without error_mode, run() dies right afterwards and
-# no other callback is called.
+# Runs before error_mode, which may still turn the error into a response.
+# Without error_mode, run() dies right afterwards.
 sub _error ($c, $error) {
   _guarded(sub {
-    Sentry::Scope->get_current_scope->capture_exception($error,
-      { mechanism => { type => 'auto.http.cgi_application', handled => 0 } });
-
+    _capture_unhandled($error);
     my $request = $c->{ +__PACKAGE__ } or return;
     $request->failed(1);
-    $request->finish unless $c->error_mode;
   });
+}
+
+# Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
+# error nor the teardown callback. Those of run modes were captured already.
+sub _end_failed_request ($c, $error) {
+  my $request = delete $c->{ +__PACKAGE__ };
+  _guarded(sub {
+    _capture_unhandled($error) if !$request || !$request->failed;
+    return                     if !$request;
+    $request->failed(1);
+    $request->finish;
+  });
+  return;
+}
+
+sub _capture_unhandled ($error) {
+  Sentry::Scope->get_current_scope->capture_exception($error,
+    { mechanism => { type => 'auto.http.cgi_application', handled => 0 } });
+  return;
 }
 
 sub _teardown ($c) {
@@ -252,14 +281,16 @@ L</Errors>).
 =head2 Requests
 
 Every request runs in its own isolation and current scope (see
-L<Sentry::SDK/"SCOPES">), entered in the C<prerun> callback (before
-C<cgiapp_prerun>) and left when the request ends, also when it dies outside
-of the run mode. Tags, the user, breadcrumbs etc. set during the request
-stay in its scopes; breadcrumbs recorded before the request are not
-attached to its events. C<cgiapp_init> and C<setup> run before the scopes
-exist: set request specific data such as the user in C<cgiapp_prerun> or
-later, in a persistent process it would be kept for all later requests
-otherwise.
+L<Sentry::SDK/"SCOPES">): C<run> is wrapped in
+L<Sentry::SDK/"with_isolation_scope">, which restores the scopes of the
+process however the request ends. Tags, the user, breadcrumbs etc. set
+during the request stay in its scopes; breadcrumbs recorded before the
+request (also in C<cgiapp_init> and C<setup>, which run when the
+application object is created) are not attached to its events. Set request
+specific data such as the user in C<cgiapp_prerun> or later; in a
+persistent process it would be kept for all later requests otherwise. The
+same holds for an application that overrides C<run>: what it does before
+or after calling the inherited C<run> happens in the scopes of the process.
 
 The transaction is named after the request method and run mode (e.g.
 C<GET show>) and gets the HTTP status from C<header_props> (C<-status>,
@@ -282,9 +313,11 @@ C<header_props>, as applications do that turn exceptions into error pages
 (e.g. 404 for a "not found" exception); then the transaction gets the
 status of that HTTP status like any other response.
 
-Exceptions outside of run modes (e.g. in C<cgiapp_prerun> or C<error_mode>)
-are not captured, as C<CGI::Application> offers no hook for them. Their
-request ends with C<internal_error> once the application object is destroyed.
+Exceptions outside of run modes that end C<run> (e.g. in C<cgiapp_prerun>
+or C<teardown>) are captured the same way, and the transaction ends with
+C<internal_error>. An exception of C<error_mode> is not captured if the
+exception of the run mode it handled was. Exceptions outside of C<run>
+(e.g. in C<new> or C<cgiapp_init>) are not captured.
 
 =head1 SEE ALSO
 

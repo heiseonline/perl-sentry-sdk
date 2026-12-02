@@ -11,6 +11,7 @@ use CGI;
 use Capture::Tiny qw(capture);
 use Devel::Cycle  qw(find_cycle);
 use Mock::Sentry::Transport::HTTP;
+use POSIX        ();
 use Mojo::JSON   qw(false);
 use Scalar::Util qw(refaddr);
 use Sentry::Client;
@@ -67,7 +68,7 @@ sub in_process_scopes () {
     $self->start_mode('mode1');
     $self->run_modes(
       [qw(mode1 remembers last_event not_found redirect_away prints_headers
-        leaks_scope dies)]
+        dies)]
     );
   }
 
@@ -103,14 +104,6 @@ sub in_process_scopes () {
   sub prints_headers ($self) {
     $self->header_type('none');
     return "Status: 204\r\n\r\n";
-  }
-
-  # Entered, never left: the guard lives on
-  our $Leaked_scopes;
-
-  sub leaks_scope ($self) {
-    $Leaked_scopes = Sentry::SDK->enter_isolation_scope;
-    return '';
   }
 
   sub dies ($self) {
@@ -163,6 +156,34 @@ sub in_process_scopes () {
 
 {
 
+  # Ends the process in teardown, as some CGI scripts do
+  package My::ApplicationExiting;
+  use Mojo::Base 'My::Application', -signatures;
+
+  our $Sent_before_exit;
+
+  sub teardown ($self) {
+    open my $fh, '>', $Sent_before_exit or die "$Sent_before_exit: $!";
+    print {$fh} Mojo::JSON::encode_json(main::summaries());
+    close $fh or die "$Sent_before_exit: $!";
+    exit 0;
+  }
+}
+
+{
+
+  # Serves several requests with one object, as FastCGI loops may do
+  package My::ApplicationReused;
+  use Mojo::Base 'My::Application', -signatures;
+
+  sub cgiapp_prerun ($self, $rm) {
+    die "prerun failed\n" if $self->query->param('die_in_prerun');
+    return $self->SUPER::cgiapp_prerun($rm);
+  }
+}
+
+{
+
   package My::ApplicationWithClosure;
   use Mojo::Base 'My::Application', -signatures;
 
@@ -208,6 +229,21 @@ sub post_request (%env) {
 }
 
 # Returns the output; the application object is gone afterwards
+# What the sent events are about
+sub summaries () {
+  return [
+    map { {
+      type    => $_->{type} // 'event',
+      message => $_->{message}
+        // ($_->{exception} && $_->{exception}{values}[-1]{value}),
+      transaction => $_->{transaction},
+      status      => $_->{contexts}{trace}{status},
+      user        => $_->{user},
+    } } events->@*
+  ];
+}
+
+# Runs a new object of the class, or the given object with a new query
 sub run_app ($class, %env) {
   my $body = delete $env{body} // '';
   local %ENV = (
@@ -225,7 +261,8 @@ sub run_app ($class, %env) {
   # CGI reuses the parameters of the previous request otherwise
   CGI::initialize_globals();
 
-  my ($out, $err, $result) = capture { $class->new->run };
+  my $app = ref $class ? $class->query(CGI->new) && $class : $class->new;
+  my ($out, $err, $result) = capture { $app->run };
   die $err if $err;
   return $result;
 }
@@ -397,10 +434,101 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   };
 
   describe 'request scopes' => sub {
-    it 'are left with scopes the application did not leave' => sub {
-      run_app('My::Application', QUERY_STRING => 'rm=leaks_scope');
+    it 'send the transaction of a request exiting in teardown' => sub {
+      local $My::ApplicationExiting::Sent_before_exit = Mojo::File::tempfile;
+      my $pid = fork // die "fork: $!";
+      if (!$pid) {
+        eval { run_app('My::ApplicationExiting') };
+        POSIX::_exit(1);    # only if it did not exit
+      }
+      waitpid $pid, 0;
 
-      is in_process_scopes, 1;
+      is_deeply [
+        $? >> 8,
+        Mojo::JSON::decode_json(
+          Mojo::File->new($My::ApplicationExiting::Sent_before_exit)->slurp
+        )
+        ],
+        [
+          0,
+          [
+            {
+              type        => 'event',
+              message     => 'hello',
+              transaction => 'GET mode1',
+              status      => undef,
+              user        => undef
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'GET mode1',
+              status      => 'ok',
+              user        => undef
+            },
+          ]
+        ];
+    };
+
+    it 'end each request of an object serving several' => sub {
+      my $app = My::ApplicationReused->new;
+      run_app($app, QUERY_STRING => 'rm=remembers');
+      eval { run_app($app, QUERY_STRING => 'rm=mode1&die_in_prerun=1'); 1 }
+        and fail 'run must die';
+      my $sent_after_failure = events->@*;
+      run_app($app, QUERY_STRING => 'rm=mode1');
+
+      my $remembered = { id => 'remembered' };
+      is_deeply [$sent_after_failure, summaries, in_process_scopes],
+        [
+          4,
+          [
+            {
+              type        => 'event',
+              message     => 'remembers',
+              transaction => 'GET remembers',
+              status      => undef,
+              user        => $remembered
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'GET remembers',
+              status      => 'ok',
+              user        => $remembered
+            },
+            {
+              type    => 'event',
+              message =>
+              'Error executing class callback in prerun stage: prerun failed',
+              transaction => 'GET mode1',
+              status      => undef,
+              user        => undef
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'GET mode1',
+              status      => 'internal_error',
+              user        => undef
+            },
+            {
+              type        => 'event',
+              message     => 'hello',
+              transaction => 'GET mode1',
+              status      => undef,
+              user        => undef
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'GET mode1',
+              status      => 'ok',
+              user        => undef
+            },
+          ],
+          1
+        ];
     };
 
     it 'keep the data of requests apart' => sub {
@@ -446,9 +574,12 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
     it 'are left even if finishing the transaction fails' => sub {
       Sentry::Tracing::Transaction->stubs(finish => sub { die "boom\n" });
-      run_app('My::Application');
 
-      is in_process_scopes, 1;
+      # run_app dies with what the application wrote to STDERR
+      my $stderr = eval { run_app('My::Application'); '' } // $@;
+
+      is_deeply [$stderr =~ /(Sentry::SDK failed: boom)/, in_process_scopes],
+        ['Sentry::SDK failed: boom', 1];
     };
   };
 
@@ -512,16 +643,23 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         { $mechanism->%*, handled => false };
     };
 
-    it 'outside of run modes end the request' => sub {
+    it 'outside of run modes are captured and end the request' => sub {
       eval { run_app('My::ApplicationDyingInPrerun'); 1 }
         and fail 'run must die';
 
       is_deeply [
-        [map { $_->{type} } events->@*],
-        events->[0]{contexts}{trace}{status},
+        [map { $_->{type} // 'event' } events->@*],
+        events->[0]{exception}{values}[-1]{value},
+        $hints[0]{mechanism},
+        events->[1]{contexts}{trace}{status},
+        events->[1]{transaction},
         in_process_scopes,
         ],
-        [['transaction'], 'internal_error', 1];
+        [
+          ['event', 'transaction'],
+          'Error executing class callback in prerun stage: prerun failed',
+          $mechanism, 'internal_error', 'GET mode1', 1
+        ];
     };
   };
 

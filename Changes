@@ -114,9 +114,8 @@ Revision history for Sentry-SDK
                                              request-wide data
         $hub->configure_scope($cb)        -> Sentry::SDK->configure_scope($cb)
         $hub->push_scope / pop_scope      -> Sentry::SDK->with_scope($cb), or
-                                             my $guard = Sentry::SDK
-                                               ->enter_isolation_scope;
-                                             $guard->leave
+                                             with_isolation_scope($cb) around
+                                             a request or job
         $hub->with_scope($cb)             -> Sentry::SDK->with_scope($cb)
         $hub->run_in_scope($scope, $cb)   -> Sentry::Scope->use_scopes(
                                                $isolation, $current, $cb);
@@ -180,10 +179,15 @@ Revision history for Sentry-SDK
       change, instead of in every cgiapp_init, and no longer resets the
       scopes. Callbacks such as before_send are still taken from every
       request, so closures created per request keep working. Every request
-      clones the isolation and the current scope, from the prerun callback
-      until teardown or until the application object is destroyed (a
-      request dying outside of run modes); breadcrumbs recorded before the
-      request are not attached to its events. Its
+      runs in clones of the isolation and the current scope: the plugin
+      wraps CGI::Application::run in with_isolation_scope, which restores
+      the scopes of the process however the request ends. Breadcrumbs
+      recorded before the request are not attached to its events; what an
+      application overriding run does around the inherited run happens in
+      the scopes of the process. Exceptions ending run outside of run modes
+      (e.g. in cgiapp_prerun) are captured as unhandled too and end the
+      transaction with internal_error at once, not when the application
+      object is destroyed. Its
       callbacks are added to every application object, so they run ahead
       of cgiapp_prerun. The tags runtime and server_name and the breadcrumbs
       prerun and postrun are gone; server_name is sent as event attribute.
@@ -313,9 +317,8 @@ Revision history for Sentry-SDK
 
     - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
       set_context, set_user, set_level, with_scope, with_isolation_scope,
-      enter_isolation_scope (for hook-based frameworks), get_global_scope,
-      get_isolation_scope, get_current_scope, get_client, get_current_span
-      and last_event_id.
+      get_global_scope, get_isolation_scope, get_current_scope, get_client,
+      get_current_span and last_event_id.
     - Sentry::SDK->flush($timeout) waits for events sent in the
       background, Sentry::SDK->close($timeout) additionally disables the
       client. Both are available on Sentry::Client as well.
