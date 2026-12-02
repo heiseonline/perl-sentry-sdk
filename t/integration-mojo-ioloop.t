@@ -4,9 +4,13 @@ use Mojo::File;
 # curfile missing in Mojolicious@^8, see t/cgi-application-plugin-sentry.t
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Mock::Sentry::Transport::HTTP;
+use Mojo::Exception;
 use Mojo::IOLoop;
-use Time::HiRes qw(time);
+use Mojo::IOLoop::Subprocess;
+use Mojo::JSON qw(false);
 use Mojo::Promise;
+use Time::HiRes qw(time);
 use Mojo::UserAgent;
 use Mojolicious::Lite ();
 use Sentry::Client;
@@ -20,6 +24,15 @@ $integration->setup_once(sub { });
 # The tag "unit" of the isolation scope in effect, e.g. in a callback
 sub unit () { Sentry::Scope->get_isolation_scope->tags->{unit} // 'process' }
 
+# Runs the loop until $done returns true, or 5 seconds passed
+sub run_loop_until ($done) {
+  my $deadline = time + 5;
+  my $timeout  = Mojo::IOLoop->timer(5 => sub { });    # wakes the loop up
+  Mojo::IOLoop->one_tick while !$done->() && time < $deadline;
+  Mojo::IOLoop->remove($timeout);
+  return;
+}
+
 # Registers $count callbacks via $register inside a unit of work and returns
 # the units they ran in, and the one in effect afterwards
 sub seen_by_callbacks ($count, $register) {
@@ -30,19 +43,45 @@ sub seen_by_callbacks ($count, $register) {
     $register->($record);
   });
 
-  # Wakes the loop up in any case
-  my $deadline = time + 5;
-  my $timeout  = Mojo::IOLoop->timer(5 => sub { });
-  Mojo::IOLoop->one_tick while @seen < $count && time < $deadline;
-  Mojo::IOLoop->remove($timeout);
+  run_loop_until(sub { @seen >= $count });
   return [@seen, unit];
 }
 
+# The parts of the sent events about the exception and where it happened
+sub exceptions_sent ($transport) {
+  return [
+    map {
+      my $event = $_;
+      {
+        exception => [
+          map { +{ $_->%{qw(type value mechanism)} } }
+            $event->{exception}{values}->@*
+        ],
+        level => $event->{level},
+        tags  => $event->{tags},
+      }
+    } $transport->events_sent->@*
+  ];
+}
+
+# Mojo::IOLoop still warns about errors of callbacks
+sub quietly ($code) {
+  my @warnings;
+  local $SIG{__WARN__} = sub { push @warnings, @_ };
+  $code->();
+  return \@warnings;
+}
+
 describe 'Sentry::Integration::MojoIOLoop' => sub {
+  my $transport;
+
   before each => sub {
     Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { integrations => [$integration] }));
+    $transport = Mock::Sentry::Transport::HTTP->new;
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _transport => $transport,
+      _options   => { integrations => [$integration] }
+    ));
   };
 
   after each => sub {
@@ -120,18 +159,20 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
   };
 
   it 'restores the scopes when a callback dies' => sub {
-    my $process = Sentry::Scope->get_isolation_scope;
-    my $error;
-    Sentry::Scope->with_isolation_scope(sub ($) {
-      Mojo::Promise->resolve->then(sub { die "in callback\n" })
-        ->catch(sub ($e) {
-          $error = $e;
-        });
+    my ($error, $unit_in_callback);
+    Sentry::Scope->with_isolation_scope(sub ($scope) {
+      $scope->set_tag(unit => 'registered');
+      Mojo::Promise->resolve->then(sub {
+        $unit_in_callback = unit;
+        die "in callback\n";
+      })->catch(sub ($e) {
+        $error = $e;
+      });
     });
-    Mojo::IOLoop->one_tick for 1 .. 3;
+    run_loop_until(sub { defined $error });
 
-    is_deeply [$error, Sentry::Scope->get_isolation_scope == $process],
-      ["in callback\n", 1];
+    is_deeply [$unit_in_callback, $error, unit],
+      ['registered', "in callback\n", 'process'];
   };
 
   it 'passes arguments and results of callbacks' => sub {
@@ -174,6 +215,241 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       }
       ),
       ['process', 'process'];
+  };
+
+  describe 'captures exceptions of callbacks the loop runs' => sub {
+    my $unhandled
+      = { type => 'auto.function.mojo_reactor', handled => false, };
+
+    it 'in the scopes of the callback, keeping exception objects' => sub {
+      Sentry::Scope->with_isolation_scope(sub ($scope) {
+        $scope->set_tag(unit => 'registered');
+        Mojo::IOLoop->timer(0 => sub { die Mojo::Exception->new('timer') });
+      });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply exceptions_sent($transport),
+        [{
+          exception => [{
+            type      => 'Mojo::Exception',
+            value     => 'timer',
+            mechanism => $unhandled,
+          }],
+          level => 'error',
+          tags  => { unit => 'registered' },
+        }];
+    };
+
+    it 'of non-blocking requests' => sub {
+      my $app = Mojolicious::Lite->new;
+      $app->log->level('fatal');
+      $app->routes->get('/' => sub ($c) { $c->render(text => 'ok') });
+      my $ua = Mojo::UserAgent->new;
+      $ua->server->app($app);
+
+      Sentry::Scope->with_isolation_scope(sub ($scope) {
+        $scope->set_tag(unit => 'registered');
+        $ua->get('/' => sub (@) { die "response\n" });
+      });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply exceptions_sent($transport),
+        [{
+          exception =>
+          [{ type => 'Error', value => 'response', mechanism => $unhandled }],
+          level => 'error',
+          tags  => { unit => 'registered' },
+        }];
+    };
+
+    it 'of watchers registered with the reactor, without the prefix' => sub {
+      Sentry::Scope->get_isolation_scope->set_tag(unit => 'process');
+      Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
+      Mojo::IOLoop->singleton->reactor->timer(0 => sub { die "reactor\n" });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply exceptions_sent($transport),
+        [{
+          exception =>
+          [{ type => 'Error', value => 'reactor', mechanism => $unhandled }],
+          level => 'error',
+          tags  => { unit => 'process' },
+        }];
+    };
+
+    it 'but leaves rejected promises to their handlers' => sub {
+      my $rejected;
+      Mojo::Promise->resolve->then(sub { die "promise\n" })
+        ->catch(sub ($error) {
+          $rejected = $error;
+        });
+      run_loop_until(sub { defined $rejected });
+
+      is_deeply [$rejected, $transport->events_sent], ["promise\n", []];
+    };
+
+    it 'and still lets Mojo::IOLoop warn about them' => sub {
+      Mojo::IOLoop->timer(0 => sub { die "warned\n" });
+      my $warnings = quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply $warnings,
+        [ref(Mojo::IOLoop->singleton->reactor) . ": Timer failed: warned\n"];
+    };
+  };
+
+  describe 'with a loop of its own' => sub {
+    my $loop;
+
+    # Returns the error the loop died of, if it did
+    my $run_failing_timer = sub {
+      $loop->timer(0 => sub { die "fatal\n" });
+      my $ticks = 0;
+      eval {
+        $loop->one_tick while !$transport->events_sent->@* && $ticks++ < 100;
+        1;
+      } or return $@;
+      return undef;
+    };
+
+    before each => sub { $loop = Mojo::IOLoop->new };
+
+    it 'captures errors after the loop was reset' => sub {
+      $loop->timer(0 => sub { });
+      $loop->reset;
+      $loop->reactor->catch(sub { });
+
+      is_deeply [$run_failing_timer->(), scalar $transport->events_sent->@*],
+        [undef, 1];
+    };
+
+    it 'keeps errors fatal nobody else handles' => sub {
+      $loop->reactor->unsubscribe('error');
+
+      is_deeply [$run_failing_timer->(), scalar $transport->events_sent->@*],
+        [ref($loop->reactor) . ": Timer failed: fatal\n", 1];
+    };
+  };
+
+  describe 'leaves exceptions of callbacks alone' => sub {
+    my $warnings_of_failing_timer = sub {
+      Mojo::IOLoop->timer(0 => sub { die "ignored\n" });
+      my $called;
+      Mojo::IOLoop->timer(0.01 => sub { $called = 1 });
+      return quietly(sub {
+        run_loop_until(sub {$called});
+      });
+    };
+
+    it 'with capture_errors disabled' => sub {
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        _transport => $transport,
+        _options   => {
+          integrations =>
+            [Sentry::Integration::MojoIOLoop->new(capture_errors => 0)]
+        }
+      ));
+
+      is_deeply [scalar $warnings_of_failing_timer->()->@*,
+        $transport->events_sent],
+        [1, []];
+    };
+
+    it 'when the client does not use it' => sub {
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        _transport => $transport,
+        _options   => { default_integrations => 0 }
+      ));
+
+      is_deeply [scalar $warnings_of_failing_timer->()->@*,
+        $transport->events_sent],
+        [1, []];
+    };
+  };
+
+  describe 'subprocesses' => sub {
+    my $span_of = sub ($transaction) {
+      my ($span) = $transaction->spans->@*;
+      return {
+        op          => $span->op,
+        description => $span->description,
+        status      => $span->status,
+        has_pid     => defined $span->data->{'process.pid'} ? 1 : 0,
+        finished    => defined $span->timestamp             ? 1 : 0,
+      };
+    };
+
+    my $run_traced = sub ($child) {
+      my $transaction = Sentry::Scope->get_current_scope->start_transaction({
+        name => 'job' });
+      Sentry::Scope->get_current_scope->set_span($transaction);
+      my @parent;
+      Sentry::Scope->with_isolation_scope(sub ($scope) {
+        $scope->set_tag(unit => 'registered');
+        Mojo::IOLoop::Subprocess->new->run($child,
+          sub ($subprocess, @results) { @parent = (@results, unit) });
+      });
+      run_loop_until(sub {@parent});
+      return ($transaction, \@parent);
+    };
+
+    it 'are recorded as span of the active span' => sub {
+      my ($transaction, $parent) = $run_traced->(sub ($) { return 'result' });
+
+      is_deeply [$span_of->($transaction), $parent],
+        [
+          {
+            op          => 'subprocess',
+            description => 'Mojo::IOLoop::Subprocess',
+            status      => 'ok',
+            has_pid     => 1,
+            finished    => 1,
+          },
+          ['', 'result', 'registered']
+        ];
+    };
+
+    it 'with the status of failed ones' => sub {
+      my ($transaction, $parent) = $run_traced->(sub ($) { die "child\n" });
+
+      is_deeply [$span_of->($transaction)->{status}, $parent],
+        ['internal_error', ["child\n", 'registered']];
+    };
+
+    it 'run in forks of their scopes and send their events before exiting' =>
+      sub {
+        my $flushed = Mojo::File::tempfile;
+        $transport->on_flush(sub ($events) {
+          # spurt is deprecated in recent Mojolicious, spew missing in old ones
+          open my $fh, '>', $flushed or die "$flushed: $!";
+          print {$fh} join "\n", $$, map { $_->{message} } $events->@*;
+          close $fh or die "$flushed: $!";
+        });
+
+        my (undef, $parent) = $run_traced->(sub ($) {
+          Sentry::Scope->get_isolation_scope->set_tag(child => 1);
+          Sentry::Scope->get_current_scope->capture_message('from the child');
+          return Sentry::Scope->get_isolation_scope->tags;
+        });
+        my ($pid, @messages) = split /\n/, $flushed->slurp;
+
+        is_deeply [
+          $parent,
+          Sentry::Scope->get_isolation_scope->tags,
+          $pid != $$ ? 'child' : 'parent', \@messages
+        ],
+        [
+          ['', { unit => 'registered', child => 1 }, 'registered'],
+          {}, 'child', ['from the child']
+        ];
+      };
   };
 
   it 'resumes async subs in their scopes' => sub {

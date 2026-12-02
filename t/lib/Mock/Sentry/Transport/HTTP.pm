@@ -7,6 +7,9 @@ has events_sent       => sub { [] };
 has sampling_contexts => sub { [] };    # of each event
 has flushes           => sub { [] };    # timeouts
 
+# Called with the events sent so far on each flush
+has on_flush => undef;
+
 sub send ($self, $event, $sampling_context = undef) {
   push $self->events_sent->@*,       $event;
   push $self->sampling_contexts->@*, $sampling_context;
@@ -14,6 +17,7 @@ sub send ($self, $event, $sampling_context = undef) {
 
 sub flush ($self, $timeout = undef) {
   push $self->flushes->@*, $timeout;
+  $self->on_flush->($self->events_sent) if $self->on_flush;
   return 1;
 }
 

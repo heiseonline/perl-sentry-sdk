@@ -358,6 +358,16 @@ Revision history for Sentry-SDK
       scopes in effect when they were registered, so data set in them stays
       in their request and events get the request's data (#28).
       Sentry::Scope->bind_scopes($cb) does the same for other callbacks.
+      It also captures exceptions of callbacks the event loop runs (timers,
+      requests, I/O watchers), which Mojo::IOLoop only warns about, as
+      unhandled in the scopes of the callback (option capture_errors), and
+      traces Mojo::IOLoop::Subprocess runs as spans with op "subprocess".
+      Their child sends its events before it exits, which skips END blocks.
+      As default integration it wraps Mojo::Promise, Mojo::IOLoop and
+      Mojo::UserAgent methods and sends events for errors that were only
+      warned about before. To turn it off, pass
+      Sentry::Integration::MojoIOLoop->new(async_context => 0,
+      capture_errors => 0) in the option integrations.
 
     Sending
 

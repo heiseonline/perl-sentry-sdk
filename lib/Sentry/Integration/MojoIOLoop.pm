@@ -1,43 +1,202 @@
 package Sentry::Integration::MojoIOLoop;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
+use List::Util                   qw(none);
+use Scalar::Util                 qw(blessed);
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
 
-has async_context => 1;
+has async_context  => 1;
+has capture_errors => 1;
+
+use constant _MECHANISM_TYPE => 'auto.function.mojo_reactor';
 
 # The methods registering callbacks: catch() calls then() in Mojolicious 8
 # and 9, AWAIT_ON_READY resumes async subs (Future::AsyncAwait) since 9.
-# Mojo::IOLoop's are class and instance methods; the reactor runs their
-# callbacks as timers. A non-blocking request calls back on the response.
-use constant _CALLBACK_METHODS => (
-  ['Mojo::Promise',   qw(then finally AWAIT_ON_READY)],
-  ['Mojo::IOLoop',    qw(timer recurring next_tick)],
-  ['Mojo::UserAgent', qw(start)],
+# Exceptions of promise callbacks reject the next promise.
+use constant _PROMISE_METHODS => qw(then finally AWAIT_ON_READY);
+
+# The event loop runs these callbacks; their exceptions go to the reactor.
+# Mojo::IOLoop's are class and instance methods. A non-blocking request
+# calls back on the response.
+use constant _LOOP_METHODS => (
+  ['Mojo::IOLoop', qw(timer recurring next_tick)],
+  ['Mojo::UserAgent', 'start']
 );
 
-sub install ($self) {
-  for my $methods (_CALLBACK_METHODS) {
-    my ($package, @methods) = $methods->@*;
+# The exception of the last failed callback and the scopes it ran in, until
+# the reactor reports it. The reactor reports it right after the callback
+# died, as a string; the original keeps objects and the request's scopes.
+# If a handler subscribed before ours dies, it stays until the next failure.
+my $Failed_callback;
 
-    Sentry::Integration::Patcher::when_loaded(
-      $package => sub {
-        $self->patch($package, $package, $_, \&_with_bound_callbacks)
-          for grep { $package->can($_) } @methods;
-      }
-    );
-  }
+sub install ($self) {
+  $self->_patch_existing('Mojo::Promise', \&_with_bound_callbacks,
+    _PROMISE_METHODS);
+  $self->_patch_existing(
+    $_->[0],
+    \&_with_bound_loop_callbacks,
+    $_->@[1 .. $_->$#*]
+  ) for _LOOP_METHODS;
+
+  # Private, but shared by run and run_p in Mojolicious 8 and 9
+  $self->_patch_existing('Mojo::IOLoop::Subprocess', \&_traced_subprocess,
+    '_start');
 
   return;
+}
+
+# Methods that not all supported Mojolicious versions have are left out
+sub _patch_existing ($self, $package, $wrapper, @methods) {
+  Sentry::Integration::Patcher::when_loaded(
+    $package => sub {
+      $self->patch($package, $package, $_, $wrapper)
+        for grep { $package->can($_) } @methods;
+    }
+  );
+  return;
+}
+
+sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
+  return $orig->(
+    $subprocess,
+    _in_child($child),
+    $integration->_bind_loop_callback(
+      $subprocess->ioloop, $integration->_subprocess_span($parent)
+    )
+  );
 }
 
 sub _with_bound_callbacks ($integration, $orig, $invocant, @args) {
   return $orig->($invocant, map { $integration->_bind($_) } @args);
 }
 
+sub _with_bound_loop_callbacks ($integration, $orig, $invocant, @args) {
+  my $loop = $invocant->isa('Mojo::IOLoop') ? $invocant : 'Mojo::IOLoop';
+  return $orig->(
+    $invocant, map { $integration->_bind_loop_callback($loop, $_) } @args
+  );
+}
+
 sub _bind ($self, $cb) {
   return $cb if ref $cb ne 'CODE' || !$self->async_context;
   return Sentry::Scope->bind_scopes($cb);
+}
+
+sub _bind_loop_callback ($self, $loop, $cb) {
+  return $cb if ref $cb ne 'CODE';
+
+  if ($self->capture_errors) {
+    _watch_errors($loop);
+    $cb = _noting_failure($cb);
+  }
+  return $self->_bind($cb);
+}
+
+# The loop ignores what its callbacks return
+sub _noting_failure ($cb) {
+  return sub {
+    return if eval { $cb->(@_); 1 };
+
+    my $error = $@;
+    $Failed_callback = [
+      $error, Sentry::Scope->get_isolation_scope,
+      Sentry::Scope->get_current_scope
+    ];
+    die $error;
+  };
+}
+
+# Mojo::IOLoop warns about errors of callbacks and keeps running. Checked
+# on each registration: resetting the loop drops the subscription.
+sub _watch_errors ($loop) {
+  my $reactor = (ref $loop ? $loop : $loop->singleton)->reactor;
+
+  # subscribers() creates the list, which would make errors non-fatal
+  $reactor->on(error => \&_on_reactor_error)
+    if !$reactor->has_subscribers('error')
+    || none { $_ == \&_on_reactor_error } $reactor->subscribers('error')->@*;
+  return;
+}
+
+sub _on_reactor_error ($reactor, $message) {
+  my $failed = $Failed_callback;
+  undef $Failed_callback;
+
+  _capture_reactor_error($message, $failed);
+
+  # Errors nobody else handles are fatal, as without this subscriber
+  die "@{[blessed $reactor]}: $message"
+    if $reactor->subscribers('error')->@* == 1;
+  return;
+}
+
+sub _capture_reactor_error ($message, $failed) {
+  my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+  return if !$integration || !$integration->capture_errors;
+
+  # Not ours: an I/O watcher of Mojo itself or one registered directly
+  my ($error, @scopes)
+    = $failed && _reports($message, $failed->[0])
+    ? $failed->@*
+    : (
+      $message =~ s/\A[\w\/ ]+? failed: //r,
+      Sentry::Scope->get_isolation_scope,
+      Sentry::Scope->get_current_scope
+    );
+
+  Sentry::Integration::Base::guarded(sub {
+    Sentry::Scope->use_scopes(
+      @scopes,
+      sub {
+        Sentry::Scope->get_current_scope->capture_exception($error,
+          { mechanism => { type => _MECHANISM_TYPE, handled => 0 } });
+      }
+    );
+  });
+  return;
+}
+
+sub _reports ($message, $error) {
+  my $text = "$error";
+  return
+    length $message >= length $text && substr($message, -length $text) eq $text;
+}
+
+# The child is a copy of the process. It ends with POSIX::_exit, which skips
+# END blocks and with them the flush at exit.
+sub _in_child ($child) {
+  return sub (@args) {
+    return Sentry::Scope->with_isolation_scope(sub ($) {
+      my @result;
+      my $ok    = eval { @result = $child->(@args); 1 };
+      my $error = $@;
+      Sentry::Integration::Base::guarded(
+        sub { Sentry::Scope->get_client->flush });
+      die $error if !$ok;
+      return @result;
+    });
+  };
+}
+
+# The span ends when the parent gets the results
+sub _subprocess_span ($self, $parent) {
+  my $span = Sentry::Integration::Base::guarded(sub {
+    return if !$self->tracing;
+    my $active = Sentry::Scope->get_active_span or return;
+    return $active->start_child(
+      { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' });
+  }) or return $parent;
+
+  return sub ($subprocess, $error, @results) {
+    Sentry::Integration::Base::guarded(sub {
+      # No pid when it could not fork
+      $span->data({ 'process.pid' => $subprocess->pid }) if $subprocess->pid;
+      $span->status($error ? 'internal_error' : 'ok');
+      $span->finish;
+    });
+    return $subprocess->$parent($error, @results);
+  };
 }
 
 1;
@@ -63,6 +222,20 @@ callbacks (e.g. of L<Mojo::EventEmitter> events, or watchers registered
 with the reactor directly) can be bound with
 L<Sentry::Scope/"bind_scopes">.
 
+Exceptions of callbacks the event loop runs (timers, callbacks of
+non-blocking requests, I/O watchers), which L<Mojo::IOLoop> only warns
+about, are captured as unhandled with the mechanism
+C<auto.function.mojo_reactor>, in the scopes the callback ran in.
+Exceptions of promise callbacks reject the promise and are not captured
+here. Errors nobody else subscribed to stay fatal (see
+L<Mojo::Reactor/"error">).
+
+Runs of L<Mojo::IOLoop::Subprocess> are recorded as span (op C<subprocess>)
+of the active span. The span ends when the parent callback gets the
+results. The child runs in forks of the scopes the subprocess was started
+in, and sends its events before it exits. Spans it starts are lost: their
+transaction lives in the parent.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
@@ -70,6 +243,10 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
 =head2 async_context
 
 Carry the scopes into callbacks. Default: 1.
+
+=head2 capture_errors
+
+Capture exceptions of event loop callbacks. Default: 1.
 
 =head1 METHODS
 
