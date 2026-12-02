@@ -82,6 +82,31 @@ Revision history for Sentry-SDK
   - The LWP::UserAgent integration instruments simple_request instead of
     request, i.e. every request of a redirect chain gets its own span.
   - Sentry::Util::around and restore_original are gone (internal).
+  - before_send is only called for errors and messages, no longer for
+    transactions. Migration: move code handling transactions to the new
+    option before_send_transaction.
+  - capture_message, capture_exception and capture_event return undef
+    when the event was not sent (no DSN, sampled out, dropped by
+    ignore_errors, before_send or an event processor, or an error inside
+    the SDK). last_event_id only changes for sent errors and messages,
+    never for transactions. Migration: check the returned id for
+    definedness before showing it.
+  - Transactions no longer carry the tags __sentry_samplingMethod and
+    __sentry_sampleRate; the values are available as sampling_method and
+    sample_rate of the transaction. Migration: adapt searches and alerts
+    using these tags.
+  - Transactions no longer contain breadcrumbs, unfinished child spans
+    and spans beyond max_spans (default 1000). Migration: finish spans
+    before the transaction; raise max_spans if needed.
+  - Options are validated at init: invalid values are replaced by the
+    default with a warning, single patterns become lists. get_options
+    returns the normalized options including defaults. init no longer
+    modifies the hash it is given.
+  - Sentry::Hub->init, run and get_scope, Sentry::Client->from_config and
+    Sentry::Client->scope are gone; they were unused. Migration: use
+    Sentry::Hub->get_current_hub and get_current_scope.
+  - Scope->add_breadcrumb no longer modifies the given hash and returns
+    the scope.
 
   New:
 
@@ -105,6 +130,19 @@ Revision history for Sentry-SDK
     minutes) and while Sentry rate-limits the project (429).
   - Sentry::Transport::Http->flush($timeout) waits for pending background
     requests.
+  - Options before_send_transaction, before_breadcrumb, ignore_errors
+    (class names or message regexes), ignore_transactions, sample_rate
+    (for errors and messages), max_breadcrumbs (default 100,
+    SENTRY_MAX_BREADCRUMBS), max_spans, server_name, normalize_depth and
+    normalize_max_breadth.
+  - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
+    set_context, set_user, set_level, with_scope, get_current_span and
+    last_event_id.
+  - Every event carries the runtime and os contexts and server_name.
+    Errors outside of transactions get the trace context of their scope,
+    so errors of the same request are linked.
+  - Scope->clear resets the scope; error processors registered with
+    add_error_processor are applied to events with an exception.
 
   Fixes:
 
@@ -135,6 +173,17 @@ Revision history for Sentry-SDK
   - Logger->enable works.
   - Errors captured while a child span is active keep the request data.
   - LWP::UserAgent spans no longer contain stringified objects.
+  - Contexts, extra, user, request and breadcrumb data are normalized:
+    reference cycles no longer hang the JSON encoder, objects without
+    TO_JSON are sent as string, depth and breadth are limited.
+  - max_value_length also applies to exception values.
+  - An event processor returning undef drops the event instead of
+    breaking the next processor.
+  - A before_send returning undef is no longer logged as error.
+  - before_send can no longer change the breadcrumbs of the scope.
+  - A single string as trace_propagation_targets no longer dies.
+  - Span and trace ids are fully random, also in forked workers.
+  - HTTP status 499 maps to the span status cancelled.
 
 1.3.9  2024-11-21 08:47:30 CET
 
