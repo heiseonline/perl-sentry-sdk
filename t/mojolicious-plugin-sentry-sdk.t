@@ -10,6 +10,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Capture::Tiny 'capture_stderr';
 use HTTP::Status qw(:constants);
 use Mock::Mojo::UserAgent;
+use Mojo::JSON qw(false);
 use Mojo::Util 'dumper';
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::SDK;
@@ -178,7 +179,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       $http->requests->[0]{body}{level}
       ],
       [
-        { type => 'auto.http.mojolicious', handled => 0 },
+        { type => 'auto.http.mojolicious', handled => false },
         Sentry::Severity->Error
       ];
   };

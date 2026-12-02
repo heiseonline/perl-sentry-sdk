@@ -11,6 +11,7 @@ use CGI;
 use Capture::Tiny qw(capture);
 use Devel::Cycle  qw(find_cycle);
 use Mock::Sentry::Transport::HTTP;
+use Mojo::JSON   qw(false);
 use Scalar::Util qw(refaddr);
 use Sentry::Client;
 use Sentry::SDK;
@@ -450,7 +451,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     it 'are sent with their mechanism' => sub {
       run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
 
-      is_deeply events->[0]{exception}{values}[-1]{mechanism}, $mechanism;
+      # A JSON boolean: as which value it compares depends on the JSON module
+      is_deeply events->[0]{exception}{values}[-1]{mechanism},
+        { $mechanism->%*, handled => false };
     };
 
     it 'outside of run modes end the request' => sub {
