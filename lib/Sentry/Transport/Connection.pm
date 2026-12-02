@@ -80,11 +80,19 @@ sub _bypasses_proxy ($self) {
 my %Warned;
 
 sub _valid_proxy ($value, $source) {
-  my $url = Sentry::URL->parse($value =~ m{://} ? $value : "http://$value");
+  my $url  = Sentry::URL->parse($value =~ m{://} ? $value : "http://$value");
+  my $host = $url->host // '';
+
+  # What HTTP::Tiny takes: a host name or IPv4 address and a port, nothing
+  # else (it dies on a path)
   return $url->to_string
     if ($url->protocol // '') eq 'http'
-    && length($url->host // '')
-    && ($url->port // 1) =~ /\A\d+\z/;
+    && length $host
+    && $host !~ /:/
+    && ($url->port // 1)  =~ /\A\d+\z/
+    && ($url->path // '') =~ m{\A/?\z}
+    && !defined $url->query
+    && !defined $url->fragment;
 
   logger->warn("Ignoring the proxy of the $source: not an http:// URL",
     __PACKAGE__)
@@ -94,7 +102,8 @@ sub _valid_proxy ($value, $source) {
 
 # Options for IO::Socket::SSL: certificates are always verified, against
 # ca_certs or the CAs IO::Socket::SSL uses by default (SSL_CERT_FILE,
-# SSL_CERT_DIR, OpenSSL's, finally Mozilla::CA)
+# SSL_CERT_DIR, OpenSSL's, finally Mozilla::CA). HTTP::Tiny adds a bundle
+# file of its own choice where that is only a directory.
 has ssl_options => sub ($self) {
   my $ca_certs = $self->ca_certs;
   return {

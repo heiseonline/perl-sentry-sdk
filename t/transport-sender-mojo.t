@@ -303,7 +303,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
     it 'forgets those that outlived their timeouts' => sub {
       in_loop(sub { send_event($transport) for 1 .. 30 });
-      my $later = Time::HiRes::time + 60;
+      my $later = Time::HiRes::time + 100;
       no warnings 'redefine';
       local *Time::HiRes::time = sub {$later};
       in_loop(sub { send_event($transport) });

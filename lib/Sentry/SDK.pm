@@ -326,7 +326,9 @@ Only C<http://> proxies are supported; others are ignored with a warning.
 A file of the certificates to trust for an https DSN, e.g. of the
 certificate authority of a self-hosted Sentry. Defaults to the certificates
 L<IO::Socket::SSL> uses: C<SSL_CERT_FILE> or C<SSL_CERT_DIR>, else those of
-OpenSSL, else L<Mozilla::CA>. Certificates are always verified.
+OpenSSL, else L<Mozilla::CA>. If that is only a directory, sending without
+a running L<Mojo::IOLoop> (with L<HTTP::Tiny>) also trusts a bundle file:
+Mozilla::CA or the system's. Certificates are always verified.
 
 =head3 server_name
 

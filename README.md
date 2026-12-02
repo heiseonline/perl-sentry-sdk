@@ -166,7 +166,9 @@ Only `http://` proxies are supported; others are ignored with a warning.
 A file of the certificates to trust for an https DSN, e.g. of the
 certificate authority of a self-hosted Sentry. Defaults to the certificates
 [IO::Socket::SSL](https://metacpan.org/pod/IO%3A%3ASocket%3A%3ASSL) uses: `SSL_CERT_FILE` or `SSL_CERT_DIR`, else those of
-OpenSSL, else [Mozilla::CA](https://metacpan.org/pod/Mozilla%3A%3ACA). Certificates are always verified.
+OpenSSL, else [Mozilla::CA](https://metacpan.org/pod/Mozilla%3A%3ACA). If that is only a directory, sending without
+a running [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) (with [HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny)) also trusts a bundle file:
+Mozilla::CA or the system's. Certificates are always verified.
 
 ### server\_name
 

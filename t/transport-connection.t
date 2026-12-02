@@ -125,6 +125,20 @@ subtest 'an unusable proxy is ignored, warning without its value' => sub {
     ];
 };
 
+subtest 'only proxies HTTP::Tiny can use' => sub {
+  my @unusable = (
+    'http://proxy.example.com:3128/squid', 'http://proxy.example.com?x',
+    'http://proxy.example.com:abc',        'http://[::1]:3128',
+    'http://proxy.example.com#x',          'http://',
+  );
+  is_deeply [
+    map { proxy_for(HTTPS, {}, https_proxy => $_)->[0] } @unusable,
+    'http://proxy.example.com:3128/',
+    'http://u:p@proxy.example.com',
+    ],
+    [(undef) x @unusable, PROXY . '/', 'http://u:p@proxy.example.com'];
+};
+
 subtest 'certificates are verified against ca_certs or the defaults' => sub {
   is_deeply [
     Sentry::Transport::Connection->new(url => HTTPS)->ssl_options,

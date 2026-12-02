@@ -21,8 +21,9 @@ use constant _DEFAULT_TIMEOUT => 2;
 use constant _CONNECT_TIMEOUT => 10;
 use constant _REQUEST_TIMEOUT => 30;
 
-# A request still pending after this has been dropped without callback
-use constant _GIVE_UP_AFTER => _CONNECT_TIMEOUT + _REQUEST_TIMEOUT + 5;
+# A request still pending after this has been dropped without callback.
+# Through a proxy, the CONNECT gets both timeouts and the request another.
+use constant _GIVE_UP_AFTER => _CONNECT_TIMEOUT + 2 * _REQUEST_TIMEOUT + 5;
 
 use constant _LOOP_API => (
   ['Mojo::IOLoop', qw(singleton is_running next_tick one_tick timer remove)],
