@@ -438,6 +438,14 @@ You can manually add breadcrumbs whenever something interesting happens. For exa
 
 You can pass an error object to capture_exception() to get it captured as event. It's possible to throw strings as errors.
 
+Stack traces are taken from the exception if it carries one: Mojo::Exception,
+Exception::Class, Throwable with StackTrace::Auto and others providing a
+L<Devel::StackTrace> via C<trace> or C<stack_trace>. String exceptions get the
+stack trace recorded by the die handler integration, others the one of the
+C<capture_exception> call (see L</attach_stacktrace>). Exceptions found via
+C<cause>, C<previous> or C<previous_exception> are reported as chained
+exceptions.
+
 All C<capture_*> functions return the id of the event, or C<undef> if it
 was not sent (no DSN, dropped by sampling, L</ignore_errors>,
 L</before_send> or an event processor, or an error inside the SDK).
@@ -448,12 +456,6 @@ L</before_send> or an event processor, or an error inside the SDK).
 
 The id of the last error or message event sent (transactions don't count),
 e.g. to show it to the user. C<undef> if none was sent.
-Stack traces are taken from the exception if it carries one: Mojo::Exception,
-Exception::Class, Throwable with StackTrace::Auto and others providing a
-L<Devel::StackTrace> via C<trace> or C<stack_trace>. String exceptions get the
-stack trace recorded by the die handler integration. Exceptions found via
-C<cause>, C<previous> or C<previous_exception> are reported as chained
-exceptions.
 
 =head2 capture_message
 
