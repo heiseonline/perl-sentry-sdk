@@ -6,17 +6,19 @@ use JSON::PP ();
 
 our @EXPORT_OK = qw(decode_json encode_json false true);
 
-# JSON::PP's booleans: Cpanel::JSON::XS encodes and decodes them too, so
-# payloads are the same with and without it
+# JSON::PP's booleans: Cpanel::JSON::XS encodes and decodes them too
 use constant true  => JSON::PP::true;
 use constant false => JSON::PP::false;
 
-# Cpanel::JSON::XS is optional and much faster. Keys are sorted, so that
-# equal data gives equal bytes. Objects become their TO_JSON data, others
-# null; event data is normalized beforehand (Sentry::Normalizer).
+# Cpanel::JSON::XS is optional and much faster; 3.0201 is the first with
+# JSON::PP's booleans. Keys are sorted, so that equal data gives equal bytes.
+# Objects without TO_JSON become null; event data is normalized beforehand
+# (Sentry::Normalizer), which also leaves no infinite numbers.
 my $Codec = do {
   my $class
-    = eval { require Cpanel::JSON::XS; 1 } ? 'Cpanel::JSON::XS' : 'JSON::PP';
+    = eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->VERSION('3.0201') }
+    ? 'Cpanel::JSON::XS'
+    : 'JSON::PP';
   my $codec = $class->new;
   $codec->$_(1)
     for qw(utf8 canonical allow_nonref allow_blessed convert_blessed);
@@ -48,8 +50,9 @@ Sentry::JSON - Internal: JSON for the SDK's payloads
 =head1 DESCRIPTION
 
 Internal. Encodes to and decodes from UTF-8 bytes with L<Cpanel::JSON::XS>
-if it is installed, else with the core module L<JSON::PP>, with the same
-result. Keys are sorted. C<true> and C<false> are L<JSON::PP::Boolean>
+3.0201 or newer if it is installed, else with the core module L<JSON::PP>.
+Both give the same JSON for normalized data, apart from the formatting of
+floating point numbers. Keys are sorted. C<true> and C<false> are L<JSON::PP::Boolean>
 values, which both decode JSON booleans to.
 
 =cut

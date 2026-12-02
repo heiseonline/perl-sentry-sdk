@@ -317,8 +317,8 @@ Revision history for Sentry-SDK
     - HTTP::Tiny 0.083 or newer is required: older releases, as shipped
       with Perl 5.30 to 5.36, do not verify certificates by default
       (CVE-2023-31486). IO::Socket::SSL and Net::SSLeay are required for
-      https DSNs. JSON is encoded with Cpanel::JSON::XS if installed,
-      otherwise with the core module JSON::PP, with the same result.
+      https DSNs. JSON is encoded with Cpanel::JSON::XS 3.0201 or newer if
+      installed, otherwise with the core module JSON::PP.
       Migration: none; cpanm installs them.
     - The suggestions IO::Socket::Socks, Net::DNS::Native (only used by
       Mojo::UserAgent) and Role::Tiny (unused) are gone.

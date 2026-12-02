@@ -20,7 +20,7 @@ feature 'cgiapp', 'CGI::Application plugin' => sub {
   requires 'CGI::Application';
 };
 
-suggests 'Cpanel::JSON::XS';
+suggests 'Cpanel::JSON::XS', '3.0201';
 
 on 'test' => sub {
   requires 'Capture::Tiny';
