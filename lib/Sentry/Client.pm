@@ -18,7 +18,7 @@ use Sentry::SourceFileRegistry;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Registry;
 use Sentry::Transport::Http;
-use Sentry::Util qw(uuid4 truncate);
+use Sentry::Util qw(random truncate uuid4);
 use Time::HiRes;
 use Try::Tiny;
 
@@ -291,7 +291,7 @@ sub _process_event ($self, $event, $hint, $scope) {
     return _discard('ignore_transactions')
       if $self->_is_ignored_transaction($event);
   } else {
-    return _discard('sample_rate')   if rand() >= $options->{sample_rate};
+    return _discard('sample_rate')   if random() >= $options->{sample_rate};
     return _discard('ignore_errors') if $self->_is_ignored_error($event, $hint);
   }
 

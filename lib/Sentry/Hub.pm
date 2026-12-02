@@ -9,7 +9,8 @@ use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::SamplingMethod;
 use Sentry::Tracing::Transaction;
-use Time::HiRes qw(time);
+use Sentry::Util qw(random);
+use Time::HiRes  qw(time);
 use Try::Tiny;
 
 my $Instance;
@@ -146,18 +147,15 @@ sub sample ($self, $transaction, $sampling_context) {
 
   if (!$sample_rate) {
     logger->log(
-      'Discarding transaction because a negative sampling decision was inherited or tracesSampleRate is set to 0',
+      'Discarding transaction because a negative sampling decision was inherited or traces_sample_rate is 0',
       'Tracing'
     );
     $transaction->sampled(0);
     return $transaction;
   }
 
-  # Now we roll the dice. Math.random is inclusive of 0, but not of 1, so
-  # strict < is safe here. In case sampleRate is a boolean, the < comparison
-  # will cause it to be automatically cast to 1 if it's true and 0 if it's
-  # false.
-  $transaction->sampled(rand() < $sample_rate);
+  # random() is in [0, 1), so a rate of 1 keeps every transaction
+  $transaction->sampled(random() < $sample_rate);
 
   # if we're not going to keep it, we're done
   if (!$transaction->sampled) {

@@ -4,7 +4,7 @@ use Mojo::Base -strict, -signatures;
 use Exporter     qw(import);
 use UUID::Tiny ':std';
 
-our @EXPORT_OK = qw(uuid4 truncate merge random_hex);
+our @EXPORT_OK = qw(uuid4 truncate merge random random_hex);
 
 sub uuid4 {
   my $uuid = create_uuid_as_string(UUID_V4);
@@ -12,20 +12,25 @@ sub uuid4 {
   return $uuid;
 }
 
-my $Seeded_pid = 0;
+# The process that last seeded rand(). Not 0: reseeding in the process that
+# loads us would destroy an srand() of the application.
+my $Seeded_pid = $$;
 
-# Trace and span ids must be fully random; uuid4 substrings contain fixed
-# version bits
-sub random_hex ($length) {
-
-  # Forked workers would otherwise repeat the rand() sequence of the parent
-  # and generate the same ids
+# rand(), but forked workers don't repeat the sequence of their parent (and
+# with it its ids and sampling decisions)
+sub random () {
   if ($Seeded_pid != $$) {
     srand();
     $Seeded_pid = $$;
   }
 
-  return join '', map { sprintf '%x', int rand 16 } 1 .. $length;
+  return rand;
+}
+
+# Trace and span ids must be fully random; uuid4 substrings contain fixed
+# version bits
+sub random_hex ($length) {
+  return join '', map { sprintf '%x', int(random() * 16) } 1 .. $length;
 }
 
 sub truncate ($string, $max = 0) {
