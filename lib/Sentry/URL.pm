@@ -11,14 +11,19 @@ use constant _URL_REFERENCE =>
 
 # The last @ ends the user info, as in browsers; a bracketed host is an IPv6
 # address, whose colons are no port separators
-use constant _AUTHORITY => qr{\A(?:(.*)@)?(\[[^\]]*\]|[^:]*)(?::(\d*))?\z}s;
+use constant _AUTHORITY => qr{\A(?:(.*)@)?(.*)\z}s;
+use constant _HOST_PORT => qr{\A(\[[^\]]*\]|[^:]*)(?::(\d*))?\z}s;
 
 sub parse ($class, $string) {
   my ($scheme, $authority, $path, $query, $fragment)
     = "$string" =~ _URL_REFERENCE;
 
-  my ($userinfo, $host, $port)
+  my ($userinfo, $host_port)
     = defined $authority ? $authority =~ _AUTHORITY : ();
+  my ($host, $port) = defined $host_port ? $host_port =~ _HOST_PORT : ();
+
+  # Invalid, like a port that is no number: kept as is, not dropped
+  $host //= $host_port;
 
   return $class->new(
     scheme   => $scheme,

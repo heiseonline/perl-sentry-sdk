@@ -37,6 +37,11 @@ subtest 'parse' => sub {
     ['[::1]', '[fe80::1]'], 'IPv6';
   is_deeply [map { parts($_)->{port} } 'http://[::1]:80/', 'http://a:/'],
     [80, undef], 'empty port';
+  is_deeply [
+    map { @{ parts($_) }{qw(userinfo host port)} } 'http://u:p@a.example:x/',
+    'http://[::1/'
+    ],
+    ['u:p', 'a.example:x', undef, undef, '[::1', undef], 'invalid host or port';
   is_deeply [map { @{ parts($_) }{qw(userinfo host)} }
       'https://api.example.com@evil.example/'],
     ['api.example.com', 'evil.example'], 'user info is no host';
@@ -49,6 +54,7 @@ subtest 'to_string' => sub {
   my @urls = (
     'https://key:secret@example.com:9000/a%20b/?x=%2F&y=+#f',
     '/relative?q', 'http://[::1]:8080', 'mailto:a@example.com',
+    'http://u:p@a.example:x/',
   );
   is_deeply [map { Sentry::URL->parse($_)->to_string } @urls], \@urls,
     'unchanged';
