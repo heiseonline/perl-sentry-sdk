@@ -2,11 +2,20 @@ requires 'HTTP::Status';
 
 # 0.083 verifies TLS certificates by default (CVE-2023-31486)
 requires 'HTTP::Tiny', '0.083';
-requires 'List::Util',  '1.44';
-requires 'Mojolicious', '>= 8';
+
+# What HTTP::Tiny needs for https DSNs
+requires 'IO::Socket::SSL', '1.968';
+requires 'Net::SSLeay',     '1.49';
+
+requires 'JSON::PP';
+requires 'List::Util', '1.44';
 requires 'Time::HiRes';
 requires 'Try::Tiny';
 requires 'perl', '5.030';
+
+# Only for Mojolicious applications, which bring it along: the plugin and
+# the integrations for it, and sending in the background of Mojo::IOLoop
+recommends 'Mojolicious', '8';
 
 feature 'cgiapp', 'CGI::Application plugin' => sub {
   requires 'CGI';
@@ -14,10 +23,6 @@ feature 'cgiapp', 'CGI::Application plugin' => sub {
 };
 
 suggests 'Cpanel::JSON::XS';
-suggests 'IO::Socket::Socks';
-suggests 'IO::Socket::SSL';
-suggests 'Net::DNS::Native';
-suggests 'Role::Tiny';
 
 on 'test' => sub {
   requires 'Capture::Tiny';
@@ -30,8 +35,12 @@ on 'test' => sub {
   requires 'Import::Into';
   requires 'PadWalker';
   requires 'LWP::UserAgent';
+  requires 'URI';
   requires 'Test::Exception';
   requires 'Test::Spec';
+
+  # The tests of the Mojolicious parts are skipped without it
+  recommends 'Mojolicious', '8';
 };
 
 # The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact
