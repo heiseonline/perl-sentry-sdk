@@ -6,7 +6,7 @@
 #   latest   the newest of everything, optional features and suggested modules
 #            included: what a fresh installation gets today
 #   develop  latest plus the developer tools of the cpanfile: the style tools
-#            at their pinned versions and Dist::Milla
+#            at their pinned versions and Minilla
 #
 # Dependencies are installed without their tests: CPAN Testers tests them, and
 # their test suites would multiply the run time and the ways to fail.

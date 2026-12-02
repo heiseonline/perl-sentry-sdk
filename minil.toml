@@ -1,0 +1,5 @@
+name = "Sentry-SDK"
+
+# The tarball is for installing: development files stay in the repository
+[FileGatherer]
+exclude_match = ['^docs/', '^examples/', '^tidy-all$', '^perlimports\.toml$']

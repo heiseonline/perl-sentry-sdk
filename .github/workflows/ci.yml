@@ -86,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Git::Contributors reads the whole history
+          # Minilla lists the contributors from the whole history
           fetch-depth: 0
           persist-credentials: false
 
@@ -117,12 +117,13 @@ jobs:
           .github/ci/prove-quietly -l
           t/critic.t t/tidy.t t/imports.t t/pod.t t/pod-coverage.t
 
-      - name: milla build
-        run: local/bin/milla build
+      # Minilla's release tests (META, minimum Perl version, POD) in the
+      # distribution as built. `minil dist` would ignore their failures.
+      - name: Release tests
+        run: local/bin/minil test --release
 
-      # Loading validates the metadata against the CPAN::Meta::Spec
-      - name: Validate META.json
-        run: perl -MCPAN::Meta -e 'CPAN::Meta->load_file($_) for @ARGV' Sentry-SDK-*/META.json
+      - name: minil dist
+        run: local/bin/minil dist --no-test
 
       # What cpanm does with the tarball: catches files missing from it. No
       # retries: they would hide flaky tests

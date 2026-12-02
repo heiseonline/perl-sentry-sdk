@@ -1,7 +1,8 @@
-# Releases master to CPAN with `milla release`, after the full CI and the
-# approval of a reviewer of the environment `cpan`, which alone holds the PAUSE
-# credentials and the deploy key that may push the release commit and tag.
-# The tag push starts github-release.yml, as after a local `milla release`.
+# Releases master to CPAN with Minilla (.github/ci/minil-release), after the
+# full CI and the approval of a reviewer of the environment `cpan`, which alone
+# holds the PAUSE credentials and the deploy key that may push the release
+# commit and tag. The tag push starts github-release.yml, as after a local
+# release.
 name: CPAN release
 
 on:
@@ -65,7 +66,7 @@ jobs:
       # CPAN, which must not find the deploy key
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Git::Contributors reads the whole history
+          # Minilla lists the contributors from the whole history
           fetch-depth: 0
           persist-credentials: false
 
@@ -87,8 +88,8 @@ jobs:
             exit 1
           fi
 
-      # The release commit is the maintainer's, not a bot's: Git::Contributors
-      # would list a bot as contributor of the next release
+      # The release commit is the maintainer's, not a bot's: Minilla would
+      # list a bot as contributor of the next release
       - name: git identity
         env:
           NAME: ${{ vars.RELEASE_GIT_NAME }}
@@ -126,18 +127,17 @@ jobs:
           printf 'user %s\npassword %s\n' "$PAUSE_USERNAME" "$PAUSE_PASSWORD" > ~/.pause
 
       # Tests, uploads, then commits the Changes, tags and pushes both. The
-      # tests and every module milla loads can read ~/.pause and the key, as
+      # tests and every module minil loads can read ~/.pause and the key, as
       # in a local release.
-      - name: milla release
+      - name: Release
         env:
-          DZIL_CONFIRMRELEASE_DEFAULT: 1
           TRIAL: ${{ inputs.trial }}
         run: |
           trial=()
           if [[ $TRIAL == true ]]; then
             trial=(--trial)
           fi
-          V=$VERSION local/bin/milla release "${trial[@]}"
+          PATH=$PWD/local/bin:$PATH .github/ci/minil-release "$VERSION" "${trial[@]}"
 
       # After the upload a failed push loses the release commit with the
       # runner, and a re-run refuses the version as already on CPAN
@@ -147,6 +147,9 @@ jobs:
           if git log --oneline origin/master..HEAD | grep -q .; then
             echo "::error::Not pushed. Apply this patch to master, then tag and push: git tag -a -m $VERSION $VERSION"
             git format-patch --stdout origin/master..HEAD
+          elif ! git diff --quiet; then
+            echo "::error::Not committed. If $VERSION is on CPAN, commit this diff to master, then tag and push: git tag -a -m $VERSION $VERSION"
+            git diff
           fi
 
       - name: Remove the credentials

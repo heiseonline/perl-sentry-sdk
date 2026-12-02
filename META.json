@@ -4,23 +4,25 @@
       "Philipp Busse <pmb@heise.de>"
    ],
    "dynamic_config" : 0,
-   "generated_by" : "Dist::Milla version v1.0.22, Dist::Zilla version 6.040, CPAN::Meta::Converter version 2.150010",
+   "generated_by" : "Minilla/v3.3.2",
    "license" : [
       "perl_5"
    ],
    "meta-spec" : {
       "url" : "http://search.cpan.org/perldoc?CPAN::Meta::Spec",
-      "version" : 2
+      "version" : "2"
    },
    "name" : "Sentry-SDK",
    "no_index" : {
       "directory" : [
-         "eg",
-         "examples",
+         "t",
+         "xt",
          "inc",
          "share",
-         "t",
-         "xt"
+         "eg",
+         "examples",
+         "author",
+         "builder"
       ]
    },
    "optional_features" : {
@@ -39,20 +41,25 @@
    "prereqs" : {
       "configure" : {
          "requires" : {
-            "Module::Build::Tiny" : "0.034"
+            "Module::Build::Tiny" : "0.035"
          }
       },
       "develop" : {
          "requires" : {
             "App::perlimports" : "== 0.000067",
-            "Dist::Milla" : "v1.0.22",
+            "CPAN::Uploader" : "0",
+            "Minilla" : "== v3.3.2",
             "PPI" : "== 1.291",
             "Perl::Critic" : "== 1.156",
             "Perl::Tidy" : "== 20260826",
+            "Test::CPAN::Meta" : "0",
+            "Test::MinimumVersion::Fast" : "0.04",
+            "Test::PAUSE::Permissions" : "0.07",
             "Test::Perl::Critic" : "== 1.04",
             "Test::PerlTidy" : "== 20260110",
             "Test::Pod" : "1.41",
-            "Test::Pod::Coverage" : "1.04"
+            "Test::Pod::Coverage" : "1.04",
+            "Test::Spellunker" : "v0.2.7"
          }
       },
       "runtime" : {
@@ -89,7 +96,7 @@
          }
       }
    },
-   "release_status" : "stable",
+   "release_status" : "unstable",
    "resources" : {
       "bugtracker" : {
          "web" : "https://github.com/heiseonline/perl-sentry-sdk/issues"
@@ -103,16 +110,13 @@
    },
    "version" : "1.3.9",
    "x_contributors" : [
-      "bsd <bsd@heise.de>",
       "Michael Budde <mbu@jobindex.dk>",
       "Michael Schout <schoutm@gmail.com>",
       "Mike Gray <mgray88@gmail.com>",
-      "pmb0 <2140915+pmb0@users.noreply.github.com>",
-      "Veesh Goldman <rabbiveesh@gmail.com>"
+      "Veesh Goldman <rabbiveesh@gmail.com>",
+      "bsd <bsd@heise.de>",
+      "pmb0 <2140915+pmb0@users.noreply.github.com>"
    ],
-   "x_generated_by_perl" : "v5.40.1",
-   "x_serialization_backend" : "Cpanel::JSON::XS version 4.83",
-   "x_spdx_expression" : "Artistic-1.0-Perl OR GPL-1.0-or-later",
+   "x_serialization_backend" : "JSON::PP version 4.16",
    "x_static_install" : 1
 }
-

@@ -37,10 +37,14 @@ on 'test' => sub {
 # together with the reformatting.
 on 'develop' => sub {
   requires 'App::perlimports',    '== 0.000067';
-  requires 'Dist::Milla',         'v1.0.22';
+  requires 'CPAN::Uploader',      '0';
+  # Generates META.json, Build.PL and README.md, and drives the release
+  requires 'Minilla',             '== v3.3.2';
   requires 'PPI',                 '== 1.291';
   requires 'Perl::Critic',        '== 1.156';
   requires 'Perl::Tidy',          '== 20260826';
+  requires 'Test::CPAN::Meta',    '0';
+  requires 'Test::MinimumVersion::Fast', '0.04';
   requires 'Test::Perl::Critic',  '== 1.04';
   requires 'Test::PerlTidy',      '== 20260110';
   requires 'Test::Pod',           '1.14';

@@ -1,5 +1,5 @@
-# `milla release` uploads to CPAN and pushes the version tag, run locally or
-# by cpan-release.yml (with its deploy key, so the push starts workflows). This
+# A release uploads to CPAN and pushes the version tag, run locally or by
+# cpan-release.yml (with its deploy key, so the push starts workflows). This
 # turns the tag into a GitHub release with the Changes section as notes, so
 # that watchers of the repository learn about it. The only place a GitHub
 # release is made; no secrets involved.

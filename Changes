@@ -301,6 +301,8 @@ Revision history for Sentry-SDK
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
+    - For developers: the distribution is built and released with Minilla
+      instead of Dist::Milla, which needs a fraction of the dependencies.
 
   New
 
