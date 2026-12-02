@@ -1,0 +1,17 @@
+# Keeps the actions, pinned by commit SHA, current. CPAN dependencies are not
+# a Dependabot ecosystem; the weekly CI run against the newest CPAN releases
+# covers them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # A compromised release is usually found and pulled within days
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci

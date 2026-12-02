@@ -1,0 +1,38 @@
+# Merges Dependabot's action updates once the required checks pass: nobody
+# has to look after a rarely touched repository, and each merge keeps the
+# weekly schedule alive (GitHub disables it after 60 days without activity).
+# Major updates wait for a human, as they may change behavior.
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Enable auto-merge
+    # The PR's author: github.actor is whoever triggered the run last
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # merge
+      pull-requests: write # enable auto-merge
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      # An allowlist: update-type is empty when fetch-metadata finds no versions
+      - if: >-
+          steps.metadata.outputs.package-ecosystem == 'github_actions'
+          && contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'),
+            steps.metadata.outputs.update-type)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
