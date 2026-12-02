@@ -19,6 +19,8 @@ use Sentry::Util qw(random truncate uuid4);
 use Time::HiRes  qw(time);
 use Try::Tiny    qw(catch try);
 
+use constant MAX_TAG_VALUE_LENGTH => 200;
+
 has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options => sub { {} };
 has _transport =>
@@ -196,6 +198,26 @@ sub _normalize_event ($self, $event) {
   return \%normalized;
 }
 
+# Sentry's protocol: tag values are strings of at most 200 characters, longer
+# ones are dropped. JSON encoders would send numbers as numbers and
+# references to scalars as booleans.
+sub _normalize_tags ($tags) {
+  return { map { ($_ => _tag_value($tags->{$_})) }
+    grep { defined $tags->{$_} } keys $tags->%* };
+}
+
+sub _tag_value ($value) {
+  return $$value ? 'true' : 'false'
+    if ref $value eq 'SCALAR'
+    || (blessed $value && $value->isa('JSON::PP::Boolean'));
+
+  my $string = "$value";
+  return
+    length $string > MAX_TAG_VALUE_LENGTH
+    ? substr($string, 0, MAX_TAG_VALUE_LENGTH - 1) . "\N{HORIZONTAL ELLIPSIS}"
+    : $string;
+}
+
 sub _apply_client_options ($self, $event) {
   my $options          = $self->_options;
   my $max_value_length = $options->{max_value_length};
@@ -315,6 +337,10 @@ sub _process_event ($self, $event, $hint, $scope) {
     $prepared = $callback->($prepared, $hint)
       // return _discard($callback_name);
   }
+
+  # After the callbacks, which often set tags
+  $prepared->{tags} = _normalize_tags($prepared->{tags})
+    if ref $prepared->{tags} eq 'HASH';
 
   $self->_send_event($prepared);
 

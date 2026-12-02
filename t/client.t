@@ -10,6 +10,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Capture::Tiny 'capture_stderr';
 use Mock::Sentry::Transport::HTTP;
 use Mojo::JSON qw(decode_json encode_json false true);
+use Mojo::URL;
 use Mojo::Util 'dumper';
 use POSIX ();
 use Scalar::Util 'looks_like_number';
@@ -485,6 +486,46 @@ describe 'Sentry::Client' => sub {
           },
           { object => "$object" }
         ];
+    };
+
+    it 'turns tags into strings of at most 200 characters' => sub {
+      my $flag  = 1;
+      my $scope = Sentry::Hub::Scope->new(
+        tags => {
+          count   => 3,
+          flag    => \$flag,
+          bool    => false,
+          url     => Mojo::URL->new('https://example.com'),
+          long    => 'x' x 201,
+          missing => undef,
+          name    => 'jane',
+        }
+      );
+
+      $client->capture_message('foo', undef, undef, $scope);
+
+      # JSON shows strings and numbers apart
+      is encode_json($transport->events_sent->[0]{tags}),
+        encode_json({
+          count => '3',
+          flag  => 'true',
+          bool  => 'false',
+          url   => 'https://example.com',
+          long  => 'x' x 199 . "\N{HORIZONTAL ELLIPSIS}",
+          name  => 'jane',
+        });
+    };
+
+    it 'turns tags set by before_send into strings' => sub {
+      $client->_options->{before_send} = sub ($event, $hint) {
+        $event->{tags} = { count => 3 };
+        return $event;
+      };
+
+      $client->capture_message('foo');
+
+      is encode_json($transport->events_sent->[0]{tags}),
+        encode_json({ count => '3' });
     };
 
     it 'truncates exception values' => sub {
