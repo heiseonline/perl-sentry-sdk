@@ -12,6 +12,7 @@ use Sentry::Integration;
 use Sentry::Logger 'logger';
 use Sentry::SourceFileRegistry;
 use Sentry::Stacktrace;
+use Sentry::Stacktrace::Registry;
 use Sentry::Transport::Http;
 use Sentry::Util qw(uuid4 truncate);
 use Time::HiRes;
@@ -69,7 +70,13 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
   my $type = ref $exception;
   if (!blessed $exception) {
     my $message = $type ? _dump_reference($exception) : $exception;
-    $exception = Mojo::Exception->new($message)->trace;
+    my $frames  = Sentry::Stacktrace::Registry->frames_for($message);
+
+    # Without a recorded stack the best we have is the capturing call site
+    $exception
+      = $frames
+      ? Mojo::Exception->new($message)->frames($frames)
+      : Mojo::Exception->new($message)->trace;
     $type ||= ref $exception;
   }
 
