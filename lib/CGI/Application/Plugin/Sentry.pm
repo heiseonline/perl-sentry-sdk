@@ -35,10 +35,10 @@ sub _prerun ($c, $rm) {
 
     _init_once($c->param('sentry_options'));
     $c->{ +__PACKAGE__ } = CGI::Application::Plugin::Sentry::Request->start(
-      app     => $c,
-      name    => ($c->query->request_method // 'GET') . " $rm",
-      runmode => $rm,
-      request => _request_data($c->query),
+      app          => $c,
+      name         => ($c->query->request_method // 'GET') . " $rm",
+      runmode      => $rm,
+      request_data => _lazy_request_data($c->query),
     );
   });
 }
@@ -120,6 +120,19 @@ sub _guarded ($cb) {
     logger->error("Sentry::SDK failed: $_");
   };
   return;
+}
+
+# Collecting the request data parses and scrubs the body. Most requests send
+# neither an error nor a sampled transaction, so do it on demand, once. A
+# failure costs the request data, not the event.
+sub _lazy_request_data ($query) {
+  my $data;
+  return sub {
+    $data //= try { _request_data($query) } catch {
+      logger->error("Sentry::SDK failed to collect the request data: $_");
+      {};
+    };
+  };
 }
 
 sub _request_data ($query) {
@@ -254,7 +267,8 @@ unknown and not set.
 Request data contains form parameters (C<application/x-www-form-urlencoded>,
 C<multipart/form-data> without uploads) and JSON bodies, filtered by
 L<Sentry::DataScrubber> and limited by C<max_request_body_size>. Other
-bodies are never sent.
+bodies are never sent. The request data is collected and scrubbed only when
+an event or a sampled transaction needs it.
 
 =head2 Errors
 

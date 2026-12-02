@@ -461,6 +461,43 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   };
 
   describe 'request data' => sub {
+    it 'is only collected when an event or transaction needs it' => sub {
+      my $collected = 0;
+      my $original  = \&CGI::Application::Plugin::Sentry::_request_data;
+      no warnings 'redefine';
+      local *CGI::Application::Plugin::Sentry::_request_data
+        = sub { $collected++; $original->(@_) };
+      local $My::Application::OPTIONS{traces_sample_rate} = 0;
+
+      run_app('My::Application', QUERY_STRING => 'rm=not_found');
+      my $without_events = $collected;
+      run_app('My::Application');
+
+      is_deeply [$without_events, $collected, events->[0]{request}{method}],
+        [0, 1, 'GET'];
+    };
+
+    it 'is left out if collecting it fails' => sub {
+      no warnings 'redefine';
+      local *CGI::Application::Plugin::Sentry::_request_data
+        = sub { die "broken query\n" };
+
+      # run_app dies with what the application wrote to STDERR
+      my $stderr = eval {
+        run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
+        '';
+      } // $@;
+
+      is_deeply [
+        [map { [$_->{type} // 'event', $_->{request}] } events->@*],
+        $stderr =~ /(failed to collect the request data: broken query)/,
+        ],
+        [
+          [['event', {}], ['transaction', {}]],
+          'failed to collect the request data: broken query'
+        ];
+    };
+
     it 'filters credentials and personal data' => sub {
       my $request = post_request(
         HTTP_AUTHORIZATION => 'Basic abc',

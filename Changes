@@ -311,9 +311,10 @@ Revision history for Sentry-SDK
     - Spans of instrumented calls are finished with status internal_error
       when the call dies; a failing integration no longer breaks the call.
     - The Mojo::UserAgent integration always calls the caller's callback.
-    - The Mojolicious plugin collects and scrubs the request data only when
-      an event or a sampled transaction needs it, instead of twice per
-      request.
+    - Both framework plugins collect and scrub the request data (including
+      decoding JSON bodies) only when an event or a sampled transaction
+      needs it, instead of for every request (twice in the Mojolicious
+      plugin).
     - Exception messages can no longer make capturing take minutes:
       stripping an appended stack trace backtracked quadratically on
       crafted messages (e.g. containing user input). Exception values are
