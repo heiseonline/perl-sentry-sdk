@@ -36,7 +36,11 @@ on 'test' => sub {
 };
 
 on develop => sub {
+  requires 'App::perlimports';
   requires 'Dist::Milla';
+  requires 'Perl::Critic';
   requires 'Perl::Tidy';
+  requires 'Test::Perl::Critic';
+  requires 'Test::PerlTidy';
 };
 

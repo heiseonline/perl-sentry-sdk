@@ -46,8 +46,8 @@ describe 'Sentry::Integration::DBI' => sub {
 
     is_deeply $recorded->(),
       [
-      [$INSERT],
-      [['db', $INSERT, { 'db.system' => 'sqlite', 'db.name' => ':memory:' }]]
+        [$INSERT],
+        [['db', $INSERT, { 'db.system' => 'sqlite', 'db.name' => ':memory:' }]]
       ];
   };
 
