@@ -166,4 +166,13 @@ subtest 'trusts the certificates of ca_certs' => sub {
   is $response->status, 200;
 };
 
+subtest 'uses a client of its own in a forked child' => sub {
+  my $sender = sender('https://sentry.example.com/');
+  my $parent = $sender->_client;
+  my $same   = $sender->_client;
+  local $$ = $$ + 1;
+
+  is_deeply [$same == $parent, $sender->_client == $parent], [1, ''];
+};
+
 done_testing;

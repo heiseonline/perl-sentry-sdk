@@ -13,6 +13,11 @@ use constant _TIMEOUT => 2;
 
 has connection => undef;    # Sentry::Transport::Connection
 
+# Per process: closing the connection a forked child inherited would shut
+# down the TLS session of the parent. Dropping the client leaves that to
+# IO::Socket::SSL's destructor, which does not.
+has _pid => undef;
+
 has _http => sub ($self) {
   my $connection = $self->connection;
   my $proxy      = $connection->proxy;
@@ -33,10 +38,18 @@ has _http => sub ($self) {
   );
 };
 
+sub _client ($self) {
+  if (($self->_pid // 0) != $$) {
+    delete $self->{_http};
+    $self->_pid($$);
+  }
+  return $self->_http;
+}
+
 # Returns the requests that were rejected: none, all are sent
 sub send ($self, @requests) {
   for my $request (@requests) {
-    my $response = $self->_http->post($request->url,
+    my $response = $self->_client->post($request->url,
       { headers => $request->headers, content => $request->body });
     $request->on_response->(_response($response));
   }
