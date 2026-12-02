@@ -79,11 +79,13 @@ sub _invoke_client ($self, $method, @args) {
   my $client = $self->client or return;
   my $scope  = $self->get_current_scope;
 
-  if ($client->can($method)) {
+  # Capturing must never break the application
+  try {
     $client->$method(@args, $scope);
-  } else {
-    warn "Unknown method: $method";
-  }
+  } catch {
+    logger->error("Calling $method on the client failed: $_");
+  };
+  return;
 }
 
 sub _new_event_id ($self) {
