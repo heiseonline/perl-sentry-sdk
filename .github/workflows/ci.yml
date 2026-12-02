@@ -65,6 +65,9 @@ jobs:
       - id: perl
         uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
         with:
+          # Its cache of local/ ignores the dependency set (the core set got the
+          # minimum set's Mojolicious); the cache step below keys it per set
+          enable-modules-cache: false
           perl-version: ${{ matrix.perl }}
 
       # Net::SSLeay (for IO::Socket::SSL) does not build against OpenSSL 4,
@@ -101,6 +104,9 @@ jobs:
       - id: perl
         uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
         with:
+          # Its cache of local/ ignores the dependency set (the core set got the
+          # minimum set's Mojolicious); the cache step below keys it per set
+          enable-modules-cache: false
           perl-version: '5.40'
 
       - if: github.event_name != 'schedule'

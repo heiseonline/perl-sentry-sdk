@@ -72,6 +72,8 @@ jobs:
 
       - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
         with:
+          # A release builds from fresh dependencies, never from a cached local/
+          enable-modules-cache: false
           perl-version: '5.40'
 
       # No cache: a cache written by any branch's CI would supply the code
