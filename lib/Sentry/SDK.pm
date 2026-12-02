@@ -498,8 +498,10 @@ the process exits normally.
 C<flush> runs the event loop to wait, i.e. other events of the loop are
 processed meanwhile. It can't wait while the loop is running (inside a
 callback) and returns false immediately if events are pending then. A forked
-child neither waits for events of its parent nor sends its own events in the
-background while it is still inside the parent's loop.
+child does not wait for events of its parent. Events are sent in the
+background only once the loop has iterated in the current process, so that a
+child forked inside a running loop, which inherits its "running" state, does
+not lose them.
 
 =head2 close
 

@@ -54,7 +54,9 @@ Revision history for Sentry-SDK
   - Inside a running Mojo::IOLoop events are sent in the background, at
     most 30 at a time; further events are dropped. Pending events are
     flushed at exit; exits that skip END blocks (POSIX::_exit) lose them.
-    A process forked inside a running loop sends synchronously.
+    The first events of a process are sent synchronously until its loop
+    has iterated, so that a process forked inside a running loop does not
+    lose them.
   - All events, errors included, are sent as envelopes to the envelope
     endpoint (/api/<project>/envelope/) instead of the deprecated store
     endpoint. The SDK identifies itself as sentry.perl/<version> (client

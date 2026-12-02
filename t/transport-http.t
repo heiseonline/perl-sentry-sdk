@@ -50,14 +50,29 @@ sub sent_types ($http) {
   return [map { $_->{envelope}{items}[0]{header}{type} } $http->requests->@*];
 }
 
-sub in_loop ($cb) {
+# Runs the callbacks on consecutive ticks of the event loop
+sub on_ticks (@callbacks) {
   my @result;
-  Mojo::IOLoop->next_tick(sub {
+  my $tick;
+  $tick = sub {
+    my $cb = shift @callbacks;
     @result = $cb->();
+    return Mojo::IOLoop->next_tick($tick) if @callbacks;
+    undef $tick;
     Mojo::IOLoop->stop;
-  });
+  };
+  Mojo::IOLoop->next_tick($tick);
   Mojo::IOLoop->start;
   return @result;
+}
+
+# Runs $cb in an event loop the transport has seen iterating
+sub in_loop ($cb) {
+  return on_ticks(sub { Sentry::Transport::Http::_send_in_background() }, $cb);
+}
+
+sub sent_in_background ($http) {
+  return [map { $_->{background} } $http->requests->@*];
 }
 
 describe 'Sentry::Transport::Http' => sub {
@@ -122,7 +137,7 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply sent_types($http), ['transaction'];
     };
 
-    it 'suspends sending with growing delays after failures' => sub {
+    it 'suspends sending after a failure' => sub {
       $http->next_response(response(code => 503));
       $transport->send({});
       $transport->send({});
@@ -199,7 +214,13 @@ describe 'Sentry::Transport::Http' => sub {
     it 'sends in the background' => sub {
       in_loop(sub { $transport->send({}) });
 
-      is_deeply [map { $_->{background} } $http->requests->@*], [!!1];
+      is_deeply sent_in_background($http), [!!1];
+    };
+
+    it 'sends synchronously until the loop iterated in this process' => sub {
+      on_ticks(sub { $transport->send({}) }, sub { $transport->send({}) });
+
+      is_deeply sent_in_background($http), [!!0, !!1];
     };
 
     it 'counts parallel failures once' => sub {
@@ -247,7 +268,15 @@ describe 'Sentry::Transport::Http' => sub {
           $transport->send({});
         });
 
-        is_deeply [map { $_->{background} } $http->requests->@*], [!!1, !!0];
+        is_deeply sent_in_background($http), [!!1, !!0];
+      };
+
+      it 'sends in the background once its own loop iterated' => sub {
+        in_loop(sub { $transport->send({}) });
+        local $$ = $$ + 1;
+        on_ticks(sub { $transport->send({}) }, sub { $transport->send({}) });
+
+        is_deeply sent_in_background($http), [!!1, !!0, !!1];
       };
 
       it 'ignores responses to requests of the parent' => sub {

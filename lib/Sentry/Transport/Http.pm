@@ -54,11 +54,12 @@ my %Rate_limits;       # sentry URL => Sentry::Transport::RateLimits
 my %Backoffs;          # sentry URL => Sentry::Transport::Backoff
 my $Pending = 0;       # requests sent in the background
 
-# The process whose event loop we last saw running. A child forked inside a
-# running loop inherits its "running" state, but must not rely on it: it
-# usually exits without returning to the loop, and an EV loop does not even
-# work in a child without EV::loop_fork.
+# A child forked inside a running loop inherits its "running" state, but must
+# not rely on it: it usually exits without returning to the loop, and an EV
+# loop does not even work in a child without EV::loop_fork. Only a loop seen
+# iterating in this process ($Loop_pid) delivers background requests.
 my $Loop_pid;
+my $Probe_pid;         # the process that waits for its loop to iterate
 
 sub _start_afresh () {
   $Pid     = $$;
@@ -77,6 +78,7 @@ sub _detect_fork () {
 sub _reset_state ($package) {
   _start_afresh();
   undef $Loop_pid;
+  undef $Probe_pid;
   return;
 }
 
@@ -92,15 +94,15 @@ sub _backoff ($self) {
 }
 
 sub _send_in_background () {
-  if (!Mojo::IOLoop->is_running) {
-    undef $Loop_pid if defined $Loop_pid && $Loop_pid == $$;
-    return 0;
+  return 0 unless Mojo::IOLoop->is_running;
+  return 1 if ($Loop_pid // 0) == $$;
+
+  # Until then, events are sent synchronously
+  if (($Probe_pid // 0) != $$) {
+    $Probe_pid = $$;
+    Mojo::IOLoop->next_tick(sub { $Loop_pid = $$ });
   }
-
-  return 0 if defined $Loop_pid && $Loop_pid != $$;
-
-  $Loop_pid = $$;
-  return 1;
+  return 0;
 }
 
 sub send ($self, $event) {
