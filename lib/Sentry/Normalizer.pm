@@ -1,7 +1,9 @@
 package Sentry::Normalizer;
 use Sentry::Base -base;
 
-use Scalar::Util    qw(blessed refaddr);
+use POSIX           ();
+use Scalar::Util    qw(blessed looks_like_number refaddr);
+use Sentry::JSON    qw(false true);
 use Sentry::Options ();
 use Sentry::Util    qw(truncate);
 use Try::Tiny       qw(catch try);
@@ -19,14 +21,16 @@ sub normalize ($self, $data) {
 
 sub _normalize ($self, $value, $depth, $ancestors) {
   my $type = ref $value;
-  return truncate($value, $self->max_value_length) if !$type;
-  return $value if $type eq 'SCALAR';    # SCALAR refs are booleans
+  return _finite(truncate($value, $self->max_value_length)) if !$type;
+
+  # Booleans. JSON encoders only take \0 and \1 for them and die on others.
+  return $$value ? true : false if $type eq 'SCALAR';
 
   my $address = refaddr $value;
   return '[Circular ~]' if $ancestors->{$address};
 
   # Only ancestors make a cycle: siblings may share a reference
-  local $ancestors->{$address} = 1;      ## no critic (Variables::ProhibitLocalVars)
+  local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   if (blessed $value) {
     return $value if $value->isa('JSON::PP::Boolean');
@@ -61,6 +65,15 @@ sub _normalize ($self, $value, $depth, $ancestors) {
 
   # Code, glob and other references
   return "$value";
+}
+
+# JSON knows no infinity or NaN: JSON::PP would write invalid JSON
+sub _finite ($value) {
+  return $value if !looks_like_number($value);
+
+  # Compare a copy: numeric use would make JSON encode a string as number
+  my $number = $value;
+  return $number != $number || abs $number > POSIX::DBL_MAX ? "$value" : $value;
 }
 
 1;
