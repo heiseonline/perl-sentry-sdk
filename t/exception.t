@@ -118,6 +118,43 @@ describe 'Sentry::Exception' => sub {
       is $exception->value, 'stringified';
     };
 
+    it 'of a message containing a Devel::StackTrace' => sub {
+      my $message = "failed\nTrace begun at x line 1\n"
+        . "main::f(1) called at x line 2\nmain::g called at y line 3\n";
+      is(Sentry::Exception->new(thrown => $message)->value, 'failed');
+    };
+
+    it 'keeps lines that only look like calls' => sub {
+      my $message = "called at x line 1\n\tno call\nTrace begun at x line 1\n"
+        . "main::f called at x line 2\nafter";
+      is(Sentry::Exception->new(thrown => $message)->value,
+        "called at x line 1\n\tno call\nafter");
+    };
+
+    describe 'of hostile messages' => sub {
+      my $max = Sentry::Exception->MAX_MESSAGE_LENGTH;
+
+      it 'cuts them' => sub {
+        my $value = Sentry::Exception->new(thrown => 'x' x ($max + 1))->value;
+        is $value, 'x' x $max;
+      };
+
+      # Took minutes with backtracking regexes; linear work takes milliseconds
+      it 'strips stack traces in linear time' => sub {
+        my $n = 100_000;
+        local $SIG{ALRM} = sub { die "timeout\n" };
+        alarm 5;
+        my @values = map { Sentry::Exception->new(thrown => $_)->value } (
+          "\t" . (' called at x' x $n),
+          "\t" . (' called at x line ' x $n) . "x\n",
+          'Trace begun at ' . (' line 1 called at' x $n),
+          "a" . (" \n" x $n),
+        );
+        alarm 0;
+        is_deeply [map {length} @values], [$max, $max, $max, 1];
+      };
+    };
+
     it 'of an object without message' => sub {
       my $object = My::Plain->new;
       is_deeply [Sentry::Exception->new(thrown => $object)->value],

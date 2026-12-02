@@ -14,6 +14,9 @@ use overload                     ();
 use constant MAX_CHAIN_LENGTH => 5;
 use constant MAX_DUMP_DEPTH   => 3;
 
+# Far beyond what Sentry keeps of a value; bounds the work spent on a message
+use constant MAX_MESSAGE_LENGTH => 65_536;
+
 # Accessors of the exception that caused this one
 use constant CAUSE_ACCESSORS => qw(cause previous previous_exception);
 
@@ -128,12 +131,36 @@ sub _message ($object) {
 # Carp::confess/longmess and Devel::StackTrace append the call stack to the
 # message. It is sent as frames anyway, and its arguments would make the
 # message differ on every call.
+#
+# Messages are arbitrary data, so the work must stay linear in their length:
+# they are cut first, and lines are recognized by anchored checks instead of
+# regexes like /.* called at .* line \d+/, which backtrack quadratically.
 sub _strip_stack_trace ($message) {
-  my $call = qr/.* called at .* line \d+/;
-  $message =~ s/^\t$call\.?\n?//mg;
-  $message =~ s/^Trace begun at .* line \d+\n(?:$call\n?)*//m;
-  $message =~ s/\s+\z//;
-  return $message;
+  my @kept;
+  my $in_trace = 0;
+  for my $line (split /\n/, substr($message, 0, MAX_MESSAGE_LENGTH)) {
+    if (_is_trace_start($line)) {
+      $in_trace = 1;
+      next;
+    }
+
+    my $is_call = _is_call($line);
+    next if $is_call && ($in_trace || $line =~ /\A\t/);
+    $in_trace = 0;
+    push @kept, $line;
+  }
+
+  return join("\n", @kept) =~ s/\s+\z//r;
+}
+
+# "Trace begun at FILE line N" of Devel::StackTrace
+sub _is_trace_start ($line) {
+  return rindex($line, 'Trace begun at ', 0) == 0 && $line =~ / line \d+\z/;
+}
+
+# "main::f(ARGS) called at FILE line N", with a tab and a final dot from Carp
+sub _is_call ($line) {
+  return index($line, ' called at ') >= 0 && $line =~ / line \d+\.?\z/;
 }
 
 # Unblessed references (`die { code => 42 }`): the structure is all there is

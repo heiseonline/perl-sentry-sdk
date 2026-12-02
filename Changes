@@ -293,6 +293,10 @@ Revision history for Sentry-SDK
       an event or a sampled transaction needs it, instead of twice per
       request.
     - The source file cache is bounded.
+    - Exception messages can no longer make capturing take minutes:
+      stripping an appended stack trace backtracked quadratically on
+      crafted messages (e.g. containing user input). Exception values are
+      cut at 65,536 characters first, also with max_value_length 0.
     - SENTRY_DEBUG values can no longer make logging die.
     - A single string as trace_propagation_targets no longer dies.
 
