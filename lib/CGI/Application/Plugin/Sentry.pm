@@ -1,7 +1,7 @@
 package CGI::Application::Plugin::Sentry;
 use Mojo::Base -strict, -signatures;
 
-use CGI::Application;
+use CGI::Application ();
 use CGI::Application::Plugin::Sentry::Request;
 use Data::Dumper ();
 use HTTP::Status qw(HTTP_FOUND HTTP_OK);
@@ -32,7 +32,7 @@ sub _prerun ($c, $rm) {
     # Ends a previous request of this object that died before teardown
     delete $c->{ +__PACKAGE__ };
 
-    _init_once($c->param('sentry_options') // {});
+    _init_once($c->param('sentry_options'));
     $c->{ +__PACKAGE__ } = CGI::Application::Plugin::Sentry::Request->start(
       app     => $c,
       name    => ($c->query->request_method // 'GET') . " $rm",
@@ -68,6 +68,11 @@ sub _teardown ($c) {
   my $initialized_with;
 
   sub _init_once ($options) {
+    # Every application of the process gets the plugin. One without options
+    # must not replace the client of another one, but may use SENTRY_DSN.
+    return if !defined $options && defined $initialized_with;
+    $options //= {};
+
     my $dump = _dump($options);
     if (defined $initialized_with && $dump eq $initialized_with) {
       my $client = Sentry::Hub->get_current_hub->client;
@@ -205,7 +210,10 @@ C<cgiapp_prerun>.
 
 The SDK is initialized with the application parameter C<sentry_options> (see
 L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
-mod_perl) initialize it again only when the options change. Options are
+mod_perl) initialize it again only when the options change. Applications
+without C<sentry_options> keep the SDK as another application of the process
+initialized it, or initialize it from the environment (C<SENTRY_DSN>) if
+none did. Options are
 compared by value, code references aside: the callbacks C<before_send>,
 C<before_send_transaction> and C<before_breadcrumb> of every request replace
 those of the previous one, so closures created per request work. Other code

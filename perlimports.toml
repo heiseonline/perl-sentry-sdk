@@ -8,6 +8,5 @@ preserve_unused     = false
 tidy_whitespace     = false
 
 # False positives:
-# - CGI::Application: only used as class name in a string
 # - Time::HiRes: only used in signature defaults, which PPI can't see into
-ignore_modules = ["CGI::Application", "Time::HiRes"]
+ignore_modules = ["Time::HiRes"]

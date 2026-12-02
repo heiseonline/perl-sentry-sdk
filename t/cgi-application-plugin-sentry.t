@@ -141,6 +141,14 @@ sub events () { $transport->events_sent }
 
 {
 
+  package My::ApplicationWithoutOptions;
+  use Mojo::Base 'My::Application', -signatures;
+
+  sub cgiapp_init ($self) { }
+}
+
+{
+
   package My::ApplicationWithoutDsn;
   use Mojo::Base 'My::Application', -signatures;
 
@@ -293,6 +301,16 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         ],
         [$first, [0, 1]];
       };
+
+    it 'is left to other applications without options' => sub {
+      my $hub = Sentry::Hub->get_current_hub;
+
+      run_app('My::Application');
+      my $client = refaddr $hub->client;
+      run_app('My::ApplicationWithoutOptions');
+
+      is_deeply [refaddr $hub->client, scalar events->@*], [$client, 4];
+    };
 
     it 'keeps a given server_name' => sub {
       local $My::Application::OPTIONS{server_name} = 'web-1';
