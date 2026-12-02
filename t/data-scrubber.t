@@ -52,6 +52,13 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  it 'keeps its tables unchanged' => sub {
+    my $changed = eval { Sentry::DataScrubber->_COOKIE_HEADERS->{x} = 1; 1 };
+
+    is_deeply [$changed, $scrubber->headers({ X => 'y' })],
+      [undef, { X => 'y' }];
+  };
+
   describe 'denylist' => sub {
     my $denylisting = Sentry::DataScrubber->new(
       denylist => ['customer_id', qr/\Ainternal-/i]);

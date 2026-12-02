@@ -1,18 +1,20 @@
 package Sentry::Stacktrace;
 use Mojo::Base -base, -signatures;
 
+use Hash::Util qw(lock_hashref_recurse);
 use Sentry::Stacktrace::Frame;
 use Sentry::Stacktrace::Origin;
 
-# Index in caller() layout: [package, filename, line, subroutine]
+# Index in caller() layout: [package, filename, line, subroutine]. Also used
+# by other modules handling caller frames.
 use constant CALLER_SUBROUTINE => 3;
 
 # The SDK's own frames (and those of helpers wrapping every call) are noise
-use constant NOISE_MODULES => {
+use constant _NOISE_MODULES => lock_hashref_recurse({
   map { ($_ => 1) }
     qw(Mojolicious::Plugin::SentrySDK
     CGI::Application::Plugin::Sentry Class::MOP CGI::Carp Try::Tiny)
-};
+});
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
 has caller_frames          => sub { [] };
@@ -22,7 +24,7 @@ has include_source_context => 1;
 has frame_filter => sub {
   sub ($frame) {
     my $module = $frame->module // '';
-    return !(NOISE_MODULES->{$module} || $module =~ /\ASentry::/);
+    return !(exists _NOISE_MODULES->{$module} || $module =~ /\ASentry::/);
   }
 };
 

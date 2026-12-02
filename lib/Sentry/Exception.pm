@@ -11,18 +11,18 @@ use overload                     ();
 # What Sentry needs to know about a thrown value. Perl lets anything be
 # thrown, so everything is found out by duck typing.
 
-use constant MAX_CHAIN_LENGTH => 5;
-use constant MAX_DUMP_DEPTH   => 3;
+use constant _MAX_CHAIN_LENGTH => 5;
+use constant _MAX_DUMP_DEPTH   => 3;
 
 # Far beyond what Sentry keeps of a value; bounds the work spent on a message
-use constant MAX_MESSAGE_LENGTH => 65_536;
+use constant _MAX_MESSAGE_LENGTH => 65_536;
 
 # Accessors of the exception that caused this one
-use constant CAUSE_ACCESSORS => qw(cause previous previous_exception);
+use constant _CAUSE_ACCESSORS => qw(cause previous previous_exception);
 
 # Accessors of a Devel::StackTrace: StackTrace::Auto (Throwable),
 # Exception::Class
-use constant STACK_TRACE_ACCESSORS => qw(stack_trace trace);
+use constant _STACK_TRACE_ACCESSORS => qw(stack_trace trace);
 
 has 'thrown';
 
@@ -59,7 +59,7 @@ sub caller_frames ($self) {
     return _complete_frames($frames->@*) if ref $frames eq 'ARRAY';
   }
 
-  for my $accessor (STACK_TRACE_ACCESSORS) {
+  for my $accessor (_STACK_TRACE_ACCESSORS) {
     my $trace = $thrown->can($accessor) && _call($thrown, $accessor);
     next if !blessed $trace || !$trace->can('frames');
 
@@ -84,7 +84,7 @@ sub cause ($self) {
   my $thrown = $self->thrown;
   return undef if !blessed $thrown;
 
-  for my $accessor (CAUSE_ACCESSORS) {
+  for my $accessor (_CAUSE_ACCESSORS) {
     next if !$thrown->can($accessor);
 
     my $cause = _call($thrown, $accessor);
@@ -101,7 +101,7 @@ sub chain ($self) {
   my @chain = ($self);
   my %seen  = (_identity($self->thrown) => 1);
 
-  while (@chain < MAX_CHAIN_LENGTH) {
+  while (@chain < _MAX_CHAIN_LENGTH) {
     my $cause = $chain[-1]->cause or last;
     last if $seen{ _identity($cause->thrown) }++;
     push @chain, $cause;
@@ -138,7 +138,7 @@ sub _message ($object) {
 sub _strip_stack_trace ($message) {
   my @kept;
   my $in_trace = 0;
-  for my $line (split /\n/, substr($message, 0, MAX_MESSAGE_LENGTH)) {
+  for my $line (split /\n/, substr($message, 0, _MAX_MESSAGE_LENGTH)) {
     if (_is_trace_start($line)) {
       $in_trace = 1;
       next;
@@ -167,7 +167,7 @@ sub _is_call ($line) {
 # to tell, but it may contain credentials
 sub _dump_reference ($reference) {
   my $scrubbed = Sentry::DataScrubber->from_current_client->params(
-    _limit_depth($reference, MAX_DUMP_DEPTH));
+    _limit_depth($reference, _MAX_DUMP_DEPTH));
 
   return Data::Dumper->new([$scrubbed])
     ->Indent(1)

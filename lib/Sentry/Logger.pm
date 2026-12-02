@@ -7,8 +7,8 @@ use Time::HiRes ();
 
 our @EXPORT_OK = qw(logger);
 
-use constant REPEAT_INTERVAL => 60;
-use constant PRUNE_THRESHOLD => 100;
+use constant _REPEAT_INTERVAL => 60;
+use constant _PRUNE_THRESHOLD => 100;
 
 has context         => 'Sentry';
 has active_contexts => sub { _contexts_from_env($ENV{SENTRY_DEBUG}) };
@@ -67,13 +67,13 @@ sub _is_repeated ($self, $line) {
   my $now           = Time::HiRes::time;
   my $last_reported = $self->_last_reported;
 
-  return 1 if ($last_reported->{$line} // 0) > $now - REPEAT_INTERVAL;
+  return 1 if ($last_reported->{$line} // 0) > $now - _REPEAT_INTERVAL;
 
   # Messages contain variable data (e.g. exception texts), so forget expired
   # ones to keep memory bounded
-  if (keys $last_reported->%* >= PRUNE_THRESHOLD) {
+  if (keys $last_reported->%* >= _PRUNE_THRESHOLD) {
     delete $last_reported->@{
-      grep { $last_reported->{$_} <= $now - REPEAT_INTERVAL }
+      grep { $last_reported->{$_} <= $now - _REPEAT_INTERVAL }
         keys $last_reported->%* };
   }
 

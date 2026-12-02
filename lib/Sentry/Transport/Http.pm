@@ -11,9 +11,9 @@ use Sentry::Transport::Backoff;
 use Sentry::Transport::RateLimits;
 use Time::HiRes;
 
-use constant SENTRY_API_VERSION => '7';
-use constant MAX_PENDING        => 30;
-use constant DEFAULT_TIMEOUT    => 2;
+use constant _SENTRY_API_VERSION => '7';
+use constant _MAX_PENDING        => 30;
+use constant _DEFAULT_TIMEOUT    => 2;
 
 has dsn => undef;
 
@@ -23,7 +23,7 @@ has _http => sub {
 has _sentry_client => sub { 'sentry.perl/' . Sentry::SDK->VERSION };
 has _headers       => sub ($self) {
   my @auth = (
-    'Sentry sentry_version=' . SENTRY_API_VERSION,
+    'Sentry sentry_version=' . _SENTRY_API_VERSION,
     'sentry_client=' . $self->_sentry_client,
     'sentry_key=' . $self->dsn->user,
   );
@@ -139,8 +139,8 @@ sub send ($self, $event, $sampling_context = undef) {
 
   # In an event loop (e.g. Mojolicious), don't make the request wait
   if (_send_in_background()) {
-    if ($Pending >= MAX_PENDING) {
-      logger->warn(MAX_PENDING . " requests pending, dropping event $event_id",
+    if ($Pending >= _MAX_PENDING) {
+      logger->warn(_MAX_PENDING . " requests pending, dropping event $event_id",
         __PACKAGE__);
       return;
     }
@@ -212,7 +212,7 @@ sub _handle_response ($self, $tx, $event_id) {
 
 sub flush ($package, $timeout = undef) {
   _detect_fork();
-  $timeout //= DEFAULT_TIMEOUT;
+  $timeout //= _DEFAULT_TIMEOUT;
 
   my $deadline = Time::HiRes::time + $timeout;
   while ($Pending > 0 && !Mojo::IOLoop->is_running) {

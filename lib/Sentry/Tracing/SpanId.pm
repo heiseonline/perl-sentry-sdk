@@ -2,7 +2,7 @@ package Sentry::Tracing::SpanId;
 use Mojo::Base 'Sentry::Tracing::Id';
 
 # 8 random bytes
-use constant HEX_LENGTH => 16;
+use constant _HEX_LENGTH => 16;
 
 1;
 

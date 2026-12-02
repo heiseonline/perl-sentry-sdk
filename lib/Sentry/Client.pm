@@ -19,7 +19,7 @@ use Sentry::Util qw(random truncate uuid4);
 use Time::HiRes  qw(time);
 use Try::Tiny    qw(catch try);
 
-use constant MAX_TAG_VALUE_LENGTH => 200;
+use constant _MAX_TAG_VALUE_LENGTH => 200;
 use constant _LOOPBACK_HOST =>
   qr/\A(?:localhost|127(?:\.[0-9]+){3}|\[?::1\]?)\z/i;
 
@@ -187,8 +187,10 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
 sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
   return undef if $self->_closed;
 
+  # A copy: event processors add to the hint (e.g. the CGI::Application
+  # object), the caller's hash must stay as it is
   return try {
-    $self->_process_event($event, $hint // {}, $scope);
+    $self->_process_event($event, { ($hint // {})->%* }, $scope);
   } catch {
     logger->error("Capturing the event failed: $_");
     undef;
@@ -247,7 +249,7 @@ sub _tag_value ($value) {
     if ref $value eq 'SCALAR'
     || (blessed $value && $value->isa('JSON::PP::Boolean'));
 
-  return truncate("$value", MAX_TAG_VALUE_LENGTH);
+  return truncate("$value", _MAX_TAG_VALUE_LENGTH);
 }
 
 sub _apply_client_options ($self, $event) {

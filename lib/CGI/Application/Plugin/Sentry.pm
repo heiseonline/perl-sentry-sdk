@@ -12,9 +12,9 @@ use Sentry::Options ();
 use Sentry::SDK;
 use Try::Tiny qw(catch try);
 
-use constant FORM_CONTENT_TYPE =>
+use constant _FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
-use constant JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
+use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 
 # Registered at load time, as applications often load plugins without
 # calling import (`use ... qw()`). Callbacks of the object run before those of
@@ -162,9 +162,9 @@ sub _body ($query, $scrubber) {
 
   # CGI keeps other bodies as a whole in POSTDATA, PUTDATA or PATCHDATA
   return $scrubber->json_body(scalar $query->param("${method}DATA"))
-    if $content_type =~ JSON_CONTENT_TYPE;
+    if $content_type =~ _JSON_CONTENT_TYPE;
 
-  return undef unless $content_type =~ FORM_CONTENT_TYPE;
+  return undef unless $content_type =~ _FORM_CONTENT_TYPE;
 
   my %form = map { _form_field($query, $_) } $query->param;
   return $scrubber->body(\%form);

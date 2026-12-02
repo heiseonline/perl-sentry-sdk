@@ -1,13 +1,14 @@
 package Sentry::DataScrubber;
 use Mojo::Base -base, -signatures;
 
+use Hash::Util qw(lock_hashref_recurse);
 use List::Util qw(any pairmap);
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::URL;
 use Sentry::Hub;
 use Try::Tiny qw(catch try);
 
-use constant FILTERED => '[Filtered]';
+use constant _FILTERED => '[Filtered]';
 
 # Matched against the name in lower case without separators, so that
 # "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
@@ -34,27 +35,29 @@ use constant _SENSITIVE_WORDS => qr/
 /x;
 
 # Personal data (who is the user), only sent with send_default_pii
-use constant _CLIENT_IP_HEADERS => {
+use constant _CLIENT_IP_HEADERS => lock_hashref_recurse({
   map { ($_ => 1) }
     qw(cf-connecting-ip client-ip fastly-client-ip forwarded forwarded-for
     true-client-ip x-client-ip x-cluster-client-ip x-envoy-external-address
     x-forwarded x-forwarded-for x-original-forwarded-for x-proxyuser-ip
     x-real-ip)
-};
-use constant _COOKIE_HEADERS => { map { $_ => 1 } qw(cookie set-cookie) };
+});
+use constant _COOKIE_HEADERS =>
+  lock_hashref_recurse({ map { $_ => 1 } qw(cookie set-cookie) });
 
 # Their query strings may carry credentials, like the request URL itself
-use constant _URL_HEADERS => {
+use constant _URL_HEADERS => lock_hashref_recurse({
   map { $_ => 1 }
     qw(origin referer x-original-url x-rewrite-url x-original-uri
     x-forwarded-uri x-forwarded-url)
-};
+});
 
 # Sentry's convention for request.env; REMOTE_ADDR identifies the user
-use constant ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
-use constant PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
+use constant _ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
+use constant _PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
 
-use constant MAX_BODY_SIZE => { never => 0, small => 1_000, medium => 10_000 };
+use constant _MAX_BODY_SIZE =>
+  lock_hashref_recurse({ never => 0, small => 1_000, medium => 10_000 });
 
 has denylist              => sub { [] };
 has send_default_pii      => 0;
@@ -106,15 +109,16 @@ sub headers ($self, $headers) {
 sub _header_value ($self, $name, $value) {
   return [map { $self->_header_value($name, $_) } $value->@*]
     if ref $value eq 'ARRAY';
-  return $value   if !defined $value;
-  return FILTERED if $self->is_sensitive($name);
+  return $value    if !defined $value;
+  return _FILTERED if $self->is_sensitive($name);
 
-  if (_COOKIE_HEADERS->{$name}) {
-    return $self->send_default_pii ? $self->_cookie_header($value) : FILTERED;
+  if (exists _COOKIE_HEADERS->{$name}) {
+    return $self->send_default_pii ? $self->_cookie_header($value) : _FILTERED;
   }
 
-  return FILTERED if _CLIENT_IP_HEADERS->{$name} && !$self->send_default_pii;
-  return $self->url($value) if _URL_HEADERS->{$name};
+  return _FILTERED
+    if exists _CLIENT_IP_HEADERS->{$name} && !$self->send_default_pii;
+  return $self->url($value) if exists _URL_HEADERS->{$name};
   return $value;
 }
 
@@ -124,7 +128,7 @@ sub _header_value ($self, $name, $value) {
 sub _cookie_header ($self, $value) {
   return $value =~ s{((?:\A|[;,])\s*([^=;,]+?)\s*=\s*)([^;,]*)}{
     my ($prefix, $name, $cookie) = ($1, $2, $3);
-    $prefix . ($self->is_sensitive($name) ? FILTERED : $cookie)
+    $prefix . ($self->is_sensitive($name) ? _FILTERED : $cookie)
   }ger;
 }
 
@@ -134,7 +138,8 @@ sub cookies ($self, $cookies) {
 }
 
 sub env ($self, $env) {
-  my @names = (ENV_ALLOWLIST, $self->send_default_pii ? PII_ENV_ALLOWLIST : ());
+  my @names
+    = (_ENV_ALLOWLIST, $self->send_default_pii ? _PII_ENV_ALLOWLIST : ());
   return { map { ($_ => $env->{$_}) } grep { defined $env->{$_} } @names };
 }
 
@@ -162,7 +167,9 @@ sub json_body ($self, $json) {
 
 sub _fits ($self, $length) {
   my $size = $self->max_request_body_size;
-  return $size eq 'always' || $length <= (MAX_BODY_SIZE->{$size} // 0);
+  return $size eq 'always'
+    || $length
+    <= (exists _MAX_BODY_SIZE->{$size} ? _MAX_BODY_SIZE->{$size} : 0);
 }
 
 # Removes credentials (user:password@) and the fragment and filters sensitive
@@ -174,7 +181,7 @@ sub url ($self, $url) {
 
   my $query = $parsed->query;
   $query->pairs([
-    pairmap { ($a => $self->is_sensitive($a) ? FILTERED : $b) }
+    pairmap { ($a => $self->is_sensitive($a) ? _FILTERED : $b) }
     $query->pairs->@*
   ]);
 
@@ -185,7 +192,7 @@ sub _scrub ($self, $data) {
   if (ref $data eq 'HASH') {
     return {
       map { ($_ => $self->is_sensitive($_)
-        ? FILTERED
+        ? _FILTERED
         : $self->_scrub($data->{$_})) } keys $data->%*
     };
   }

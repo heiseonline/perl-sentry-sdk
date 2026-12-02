@@ -1,6 +1,7 @@
 package Sentry::Tracing::Status;
 use Mojo::Base -base, -signatures;
 
+use Hash::Util   qw(lock_hashref_recurse);
 use HTTP::Status qw(
   HTTP_BAD_REQUEST
   HTTP_CONFLICT
@@ -16,7 +17,7 @@ use HTTP::Status qw(
 );
 
 # nginx: the client closed the connection before the response was sent
-use constant HTTP_CLIENT_CLOSED_REQUEST => 499;
+use constant _HTTP_CLIENT_CLOSED_REQUEST => 499;
 
 # The operation completed successfully.
 sub Ok {'ok'}
@@ -70,23 +71,25 @@ sub OutOfRange {'out_of_range'}
 sub DataLoss {'data_loss'}
 
 # Codes with a status of their own; others map to their class
-use constant STATUS_OF_HTTP_CODE => {
-  HTTP_UNAUTHORIZED()          => Unauthenticated(),
-  HTTP_FORBIDDEN()             => PermissionDenied(),
-  HTTP_NOT_FOUND()             => NotFound(),
-  HTTP_CONFLICT()              => AlreadyExists(),
-  HTTP_PRECONDITION_FAILED()   => FailedPrecondition(),
-  HTTP_TOO_MANY_REQUESTS()     => ResourceExhausted(),
-  HTTP_CLIENT_CLOSED_REQUEST() => Cancelled(),
-  HTTP_NOT_IMPLEMENTED()       => Unimplemented(),
-  HTTP_SERVICE_UNAVAILABLE()   => Unavailable(),
-  HTTP_GATEWAY_TIMEOUT()       => DeadlineExceeded(),
-};
+use constant _STATUS_OF_HTTP_CODE => lock_hashref_recurse({
+  HTTP_UNAUTHORIZED()           => Unauthenticated(),
+  HTTP_FORBIDDEN()              => PermissionDenied(),
+  HTTP_NOT_FOUND()              => NotFound(),
+  HTTP_CONFLICT()               => AlreadyExists(),
+  HTTP_PRECONDITION_FAILED()    => FailedPrecondition(),
+  HTTP_TOO_MANY_REQUESTS()      => ResourceExhausted(),
+  _HTTP_CLIENT_CLOSED_REQUEST() => Cancelled(),
+  HTTP_NOT_IMPLEMENTED()        => Unimplemented(),
+  HTTP_SERVICE_UNAVAILABLE()    => Unavailable(),
+  HTTP_GATEWAY_TIMEOUT()        => DeadlineExceeded(),
+});
 
 sub from_http_code ($package, $code) {
-  return Ok() if $code < HTTP_BAD_REQUEST;
-  return STATUS_OF_HTTP_CODE->{$code} // (
-    $code < HTTP_INTERNAL_SERVER_ERROR ? InvalidArgument() : InternalError());
+  return Ok()                          if $code < HTTP_BAD_REQUEST;
+  return _STATUS_OF_HTTP_CODE->{$code} if exists _STATUS_OF_HTTP_CODE->{$code};
+  return $code < HTTP_INTERNAL_SERVER_ERROR
+    ? InvalidArgument()
+    : InternalError();
 }
 
 1;

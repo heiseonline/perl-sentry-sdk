@@ -4,7 +4,7 @@ use Mojo::Base -base, -signatures;
 use List::Util qw(min);
 use Time::HiRes;
 
-use constant MAX_DELAY => 300;
+use constant _MAX_DELAY => 300;
 
 has _failures => 0;
 has _until    => 0;
@@ -20,7 +20,7 @@ sub failure ($self, $now = Time::HiRes::time) {
   return undef if $self->is_suspended($now);
 
   my $failures = $self->_failures + 1;
-  my $delay    = min 2**$failures, MAX_DELAY;
+  my $delay    = min 2**$failures, _MAX_DELAY;
   $self->_failures($failures)->_until($now + $delay);
 
   return $delay;

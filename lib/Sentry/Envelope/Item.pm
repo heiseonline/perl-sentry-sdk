@@ -1,10 +1,11 @@
 package Sentry::Envelope::Item;
 use Mojo::Base -base, -signatures;
 
+use Hash::Util qw(lock_hashref_recurse);
 use Mojo::JSON qw(encode_json);
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
-use constant CATEGORY_OF_TYPE => {
+use constant _CATEGORY_OF_TYPE => lock_hashref_recurse({
   attachment       => 'attachment',
   check_in         => 'monitor',
   client_report    => 'internal',
@@ -21,7 +22,7 @@ use constant CATEGORY_OF_TYPE => {
   span             => 'span',
   statsd           => 'metric_bucket',
   transaction      => 'transaction',
-};
+});
 
 has type => sub { die 'type is required' };
 
@@ -32,7 +33,9 @@ has payload => sub { {} };
 has headers => sub { {} };
 
 sub category ($self) {
-  return CATEGORY_OF_TYPE->{ $self->type } // 'default';
+  my $type = $self->type;
+  return
+    exists _CATEGORY_OF_TYPE->{$type} ? _CATEGORY_OF_TYPE->{$type} : 'default';
 }
 
 sub serialize ($self) {

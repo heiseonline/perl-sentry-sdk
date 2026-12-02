@@ -119,6 +119,21 @@ describe 'Sentry::Client' => sub {
       ok !exists $transport->events_sent->[0]{threads};
     };
 
+    it 'leaves the hint of the caller alone' => sub {
+      my $scope = Sentry::Hub::Scope->new;
+      $scope->add_event_processor(
+        sub ($event, $hint) {
+          $hint->{added} = 1;
+          return $event;
+        }
+      );
+      my %hint = (event_id => 'abc');
+
+      $client->capture_message('hello', undef, \%hint, $scope);
+
+      is_deeply \%hint, { event_id => 'abc' };
+    };
+
     it 'w/ scope' => sub {
       my %tags  = (foo => 'bar', bar => 'baz');
       my $scope = Sentry::Hub::Scope->new(tags => {%tags});

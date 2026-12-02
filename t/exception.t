@@ -132,7 +132,7 @@ describe 'Sentry::Exception' => sub {
     };
 
     describe 'of hostile messages' => sub {
-      my $max = Sentry::Exception->MAX_MESSAGE_LENGTH;
+      my $max = Sentry::Exception->_MAX_MESSAGE_LENGTH;
 
       it 'cuts them' => sub {
         my $value = Sentry::Exception->new(thrown => 'x' x ($max + 1))->value;

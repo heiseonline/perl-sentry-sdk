@@ -9,17 +9,17 @@ use overload
   eq       => sub ($self, $other, @) { $self->to_string eq "$other" },
   fallback => 1;
 
-# Subclasses define HEX_LENGTH, the length of the id in hex digits
+# Subclasses define _HEX_LENGTH, the length of the id in hex digits
 
 sub generate ($class) {
-  return $class->_new(random_hex($class->HEX_LENGTH));
+  return $class->_new(random_hex($class->_HEX_LENGTH));
 }
 
 # Lenient about case like the W3C trace context, strict about everything else
 sub parse ($class, $string) {
   return undef if !defined $string || ref $string;
 
-  my $length = $class->HEX_LENGTH;
+  my $length = $class->_HEX_LENGTH;
   return undef if $string !~ /\A[0-9a-fA-F]{$length}\z/;
 
   return $class->_new(lc $string);

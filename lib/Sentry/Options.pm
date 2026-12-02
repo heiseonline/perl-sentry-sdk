@@ -11,11 +11,11 @@ use Try::Tiny      qw(catch try);
 # Options are validated once at init: the code reading them runs inside
 # instrumented calls of the application and must not die on bad values.
 # A validator returns the normalized value or dies with the reason.
-use constant CALLBACKS =>
+use constant _CALLBACKS =>
   qw(before_breadcrumb before_send before_send_transaction);
 
 my %VALIDATORS = (
-  (map { ($_ => \&_code) } CALLBACKS),
+  (map { ($_ => \&_code) } _CALLBACKS),
   (
     map { ($_ => \&_flag) }
       qw(attach_stacktrace debug default_integrations include_source_context
@@ -41,22 +41,22 @@ my %VALIDATORS = (
 
 use constant _BODY_SIZES => qw(never small medium always);
 
-use constant DEFAULT_MAX_BREADCRUMBS       => 100;
-use constant DEFAULT_MAX_SPANS             => 1000;
-use constant DEFAULT_MAX_VALUE_LENGTH      => 8192;
-use constant DEFAULT_NORMALIZE_DEPTH       => 10;
-use constant DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
+use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
+use constant _DEFAULT_MAX_SPANS             => 1000;
+use constant _DEFAULT_MAX_VALUE_LENGTH      => 8192;
+use constant _DEFAULT_NORMALIZE_DEPTH       => 10;
+use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
 
 my %DEFAULTS = (
   attach_stacktrace      => sub {1},
   include_source_context => sub {1},
   ignore_errors          => sub { [] },
   ignore_transactions    => sub { [] },
-  max_breadcrumbs        => \&DEFAULT_MAX_BREADCRUMBS,
-  max_spans              => \&DEFAULT_MAX_SPANS,
-  max_value_length       => \&DEFAULT_MAX_VALUE_LENGTH,
-  normalize_depth        => \&DEFAULT_NORMALIZE_DEPTH,
-  normalize_max_breadth  => \&DEFAULT_NORMALIZE_MAX_BREADTH,
+  max_breadcrumbs        => \&_DEFAULT_MAX_BREADCRUMBS,
+  max_spans              => \&_DEFAULT_MAX_SPANS,
+  max_value_length       => \&_DEFAULT_MAX_VALUE_LENGTH,
+  normalize_depth        => \&_DEFAULT_NORMALIZE_DEPTH,
+  normalize_max_breadth  => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
   sample_rate            => sub {1},
   server_name            => \&_hostname,
 );
@@ -79,7 +79,7 @@ sub normalize ($package, $options) {
 
 # The normalized callback options (before_send etc.), undef where missing
 sub callbacks ($package, $options) {
-  return { map { ($_ => _validated($_, $options->{$_})) } CALLBACKS };
+  return { map { ($_ => _validated($_, $options->{$_})) } _CALLBACKS };
 }
 
 sub _validated ($name, $value) {
