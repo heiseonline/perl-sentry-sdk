@@ -120,6 +120,18 @@ By default the SDK will try to read this value from the C<SENTRY_ENVIRONMENT> en
 
 A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This must be defined to enable tracing.
 
+=head3 trace_propagation_targets
+
+  Sentry::SDK->init({
+    trace_propagation_targets => ['api.example.com', qr{^https://internal\.}],
+  });
+
+The outgoing HTTP integrations add a C<sentry-trace> header to requests made
+inside a transaction, so that the receiving service can continue the trace.
+This option limits that header to URLs containing one of the given strings
+or matching one of the given regexes. By default, the header is added to all
+requests.
+
 =head3 before_send
 
   Sentry::SDK->init({

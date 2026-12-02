@@ -1,6 +1,7 @@
 package Sentry::Hub;
 use Mojo::Base -base, -signatures;
 
+use List::Util 'any';
 use Mojo::Util 'dumper';
 use Sentry::Hub::Scope;
 use Sentry::Logger 'logger';
@@ -200,6 +201,16 @@ sub sample ($self, $transaction, $sampling_context) {
     'Tracing',
   );
   return $transaction;
+}
+
+# Without a client nobody traces, so there is nothing to propagate
+sub should_propagate_trace ($self, $url) {
+  my $client  = $self->client or return 0;
+  my $targets = $client->get_options->{trace_propagation_targets};
+
+  return 1 unless $targets;
+  return
+    any { ref $_ eq 'Regexp' ? $url =~ $_ : index($url, $_) >= 0 } $targets->@*;
 }
 
 sub start_transaction ($self, $context, $custom_sampling_context = {}) {

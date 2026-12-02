@@ -10,6 +10,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use HTTP::Status ':constants';
 use Mojo::Util qw(dumper);
 use Scalar::Util 'looks_like_number';
+use Sentry::Client;
 use Sentry::Hub;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Tracing::Span;
@@ -21,7 +22,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   my $hub;
 
   before each => sub {
-    $hub = Sentry::Hub->new;
+    $hub = Sentry::Hub->new(client => Sentry::Client->new);
 
     $integration = Sentry::Integration::LwpUserAgent->new(
       _package_name => 'Mock::LWP::UserAgent',
@@ -60,6 +61,32 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     like $http->requests->[0]->header('Sentry-Trace'),
       qr{\A [a-z0-9]{32} - [a-z0-9]{16} \z}xms;
+  };
+
+  describe 'trace_propagation_targets' => sub {
+    my $sentry_trace_header_for = sub ($url) {
+      $hub->get_current_scope->set_span(Sentry::Tracing::Span->new);
+      $http->get($url);
+      return defined $http->requests->[-1]->header('Sentry-Trace') ? 1 : 0;
+    };
+
+    it 'adds the header only for matching URLs' => sub {
+      $hub->client->_options->{trace_propagation_targets}
+        = ['api.example.com', qr{^https://internal\.}];
+
+      is_deeply [
+        map { $sentry_trace_header_for->($_) } 'http://api.example.com/x',
+        'https://internal.example.org/',
+        'http://third-party.example.net/'
+        ],
+        [1, 1, 0];
+    };
+
+    it 'adds no header without a client' => sub {
+      $hub->client(undef);
+
+      is $sentry_trace_header_for->('http://api.example.com/x'), 0;
+    };
   };
 
   it 'records serializable span data' => sub {

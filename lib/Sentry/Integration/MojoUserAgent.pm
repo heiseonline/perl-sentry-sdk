@@ -31,7 +31,9 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
             { url => $tx->req->url->to_string, method => $tx->req->method, },
         });
 
-        $tx->req->headers->add('sentry-trace' => $span->to_trace_parent);
+        $tx->req->headers->add('sentry-trace' => $span->to_trace_parent)
+          if $get_current_hub->()
+          ->should_propagate_trace($tx->req->url->to_abs->to_string);
       }
 
       my $on_response = sub ($tx) {

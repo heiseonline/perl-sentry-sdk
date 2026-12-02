@@ -32,7 +32,8 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
             { url => $request->uri->as_string, method => $request->method },
         });
 
-        $request->header('sentry-trace' => $span->to_trace_parent);
+        $request->header('sentry-trace' => $span->to_trace_parent)
+          if $hub->should_propagate_trace($request->uri->as_string);
       }
 
       my $result = $orig->($lwp, $request, @args);
