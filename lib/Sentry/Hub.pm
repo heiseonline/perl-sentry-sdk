@@ -54,8 +54,11 @@ sub pop_scope ($self) { pop @{ $self->scopes } }
 sub with_scope ($self, $cb) {
   my $scope = $self->push_scope;
 
-  try {
+  # Without a catch block Try::Tiny would swallow the exception
+  return try {
     $cb->($scope);
+  } catch {
+    die $_;
   } finally {
     $self->pop_scope;
   };
@@ -121,7 +124,7 @@ sub run ($self, $cb) {
 }
 
 sub sample ($self, $transaction, $sampling_context) {
-  my $client  = $self->client or return;
+  my $client  = $self->client;
   my $options = ($client && $client->get_options) // {};
 
   #  nothing to do if there's no client or if tracing is disabled
