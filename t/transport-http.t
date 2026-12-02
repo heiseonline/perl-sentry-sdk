@@ -52,6 +52,23 @@ describe 'Sentry::Transport::Http' => sub {
     $transport = transport_with($http);
   };
 
+  it 'takes proxies and certificates from the options' => sub {
+    my $connection = Sentry::Transport::Http->from_options({
+      dsn         => 'https://key@sentry.example.com/1',
+      http_proxy  => '',
+      https_proxy => 'http://proxy.example.com:3128',
+      ca_certs    => '/ca.pem',
+    })->_connection;
+
+    is_deeply [map { $connection->$_ }
+        qw(url http_proxy https_proxy ca_certs proxy)],
+      [
+        'https://sentry.example.com/api/1', '',
+        'http://proxy.example.com:3128',    '/ca.pem',
+        'http://proxy.example.com:3128'
+      ];
+  };
+
   describe '_sentry_url' => sub {
     it 'builds the API URL' => sub {
       is sentry_url('https://key@sentry.example.com/42'),

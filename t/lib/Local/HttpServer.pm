@@ -1,18 +1,66 @@
 package Local::HttpServer;
 use Sentry::Base -base;
 
+use File::Temp qw(tempdir);
 use IO::Socket::INET;
-use POSIX ();
+use IO::Socket::SSL        ();
+use IO::Socket::SSL::Utils qw(CERT_create PEM_cert2file PEM_key2file);
+use POSIX                  ();
 use Time::HiRes;
 
-# A minimal HTTP server in a child process, without Mojolicious: answers
+# A minimal HTTP(S) server in a child process, without Mojolicious: answers
 # each connection with the next of the given responses (undef: never
 # answers) and reports the raw requests it got.
 
 has [qw(port _reader _pid)];
+has scheme => 'http';
 
 sub start ($class, @responses) {
-  my $server = IO::Socket::INET->new(
+  return $class->_start({}, @responses);
+}
+
+# With a certificate for 127.0.0.1 by the CA in ca_file()
+sub start_tls ($class, @responses) {
+  my $files = _certificates();
+  return $class->_start(
+    {
+      class           => 'IO::Socket::SSL',
+      SSL_server      => 1,
+      SSL_cert_file   => $files->{cert},
+      SSL_key_file    => $files->{key},
+      SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_NONE(),
+    },
+    @responses
+  )->scheme('https');
+}
+
+sub ca_file ($class) {
+  return _certificates()->{ca};
+}
+
+sub _certificates () {
+  state $files = do {
+    my $dir = tempdir(CLEANUP => 1);
+    my ($ca, $ca_key)
+      = CERT_create(CA => 1, subject => { CN => 'Sentry SDK test CA' });
+    my ($cert, $key) = CERT_create(
+      subject         => { CN => '127.0.0.1' },
+      subjectAltNames => [[IP => '127.0.0.1']],
+      issuer          => [$ca, $ca_key],
+      purpose         => 'server',
+    );
+    PEM_cert2file($ca,   "$dir/ca.pem");
+    PEM_cert2file($cert, "$dir/cert.pem");
+    PEM_key2file($key, "$dir/key.pem");
+    { ca => "$dir/ca.pem", cert => "$dir/cert.pem", key => "$dir/key.pem" };
+  };
+  return $files;
+}
+
+sub _start ($class, $tls, @responses) {
+  my %tls          = $tls->%*;
+  my $socket_class = delete $tls{class} // 'IO::Socket::INET';
+  my $server       = $socket_class->new(
     LocalAddr => '127.0.0.1',
     LocalPort => 0,
     Listen    => 5,
@@ -20,7 +68,8 @@ sub start ($class, @responses) {
 
     # A test that fails before connecting must not wait forever
     Timeout => 10,
-  ) or die "Cannot listen: $!";
+    %tls,
+  ) or die "Cannot listen: $! $IO::Socket::SSL::SSL_ERROR";
   pipe(my $reader, my $writer) or die "Cannot pipe: $!";
 
   my $pid = fork // die "Cannot fork: $!";
@@ -38,11 +87,16 @@ sub start ($class, @responses) {
 
 sub _serve ($server, $writer, @responses) {
   for my $response (@responses) {
+
+    # A client rejecting the certificate ends the handshake, and the server
     my $client  = $server->accept or return;
     my $request = '';
     $request .= $_ while defined($_ = <$client>) && $_ ne "\r\n";
     my ($length) = $request =~ /^Content-Length:\s*(\d+)/mi;
-    read($client, my $body, $length // 0);
+    my $body = '';
+
+    # Reading nothing would wait for data on a TLS connection
+    read($client, $body, $length) if $length;
     print {$writer} length("$request\r\n$body"), "\n$request\r\n$body";
 
     if (!defined $response) {
@@ -56,7 +110,7 @@ sub _serve ($server, $writer, @responses) {
 }
 
 sub url ($self, $path = '/') {
-  return 'http://127.0.0.1:' . $self->port . $path;
+  return $self->scheme . '://127.0.0.1:' . $self->port . $path;
 }
 
 # Waits until the server answered all responses

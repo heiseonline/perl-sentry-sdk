@@ -3,24 +3,34 @@ use Sentry::Base -base;
 
 # 0.083 fixed CVE-2023-31486: before, certificates were not verified by
 # default, and perl 5.30 to 5.36 ship older releases
-use HTTP::Tiny 0.083            ();
-use Sentry::Logger              qw(logger);
+use HTTP::Tiny 0.083 ();
 use Sentry::Transport::Response ();
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
 # response: works in every process, forked children and event loops included
 
-use constant _TIMEOUT       => 2;
-use constant _PROXY_OPTIONS => qw(proxy http_proxy https_proxy);
+use constant _TIMEOUT => 2;
 
-# Proxies come from http_proxy, https_proxy, all_proxy and no_proxy. One
-# HTTP::Tiny rejects must not keep the events from being sent.
-has _http => sub {
-  my %options = (timeout => _TIMEOUT, verify_SSL => 1, keep_alive => 1);
-  return eval { HTTP::Tiny->new(%options) } // do {
-    logger->warn("Ignoring the proxy environment: $@", __PACKAGE__);
-    HTTP::Tiny->new(%options, map { ($_ => undef) } _PROXY_OPTIONS);
-  };
+has connection => undef;    # Sentry::Transport::Connection
+
+has _http => sub ($self) {
+  my $connection = $self->connection;
+  my $proxy      = $connection->proxy;
+  return HTTP::Tiny->new(
+    timeout    => _TIMEOUT,
+    keep_alive => 1,
+
+    # A redirect would take the credentials and the event elsewhere
+    max_redirect => 0,
+    verify_SSL   => 1,
+    SSL_options  => $connection->ssl_options,
+
+    # The connection decided; HTTP::Tiny must not read the environment
+    proxy       => undef,
+    http_proxy  => $proxy,
+    https_proxy => $proxy,
+    no_proxy    => [],
+  );
 };
 
 # Returns the requests that were rejected: none, all are sent
@@ -74,8 +84,8 @@ Sentry::Transport::Sender::HttpTiny - Internal: posts envelopes with HTTP::Tiny
 =head1 DESCRIPTION
 
 Internal sender of L<Sentry::Transport::Http>. Sends each request right
-away and waits for the response, at most two seconds of inactivity.
-Certificates of https DSNs are always verified. Proxies are taken from the
-environment (C<http_proxy>, C<https_proxy>, C<all_proxy>, C<no_proxy>).
+away and waits for the response, at most two seconds of inactivity, through
+the proxy and with the certificates of its L<Sentry::Transport::Connection>.
+Certificates are always verified; redirects are not followed.
 
 =cut

@@ -60,6 +60,9 @@ describe 'Sentry::Options' => sub {
       normalize_depth           => 3,
       normalize_max_breadth     => 50,
       project_root              => '/srv/app',
+      ca_certs                  => __FILE__,
+      http_proxy                => '',
+      https_proxy               => 'http://proxy.example.com:3128',
       sample_rate               => 0.5,
       server_name               => 'web1',
       trace_propagation_targets => ['example.com', qr/^https:/],
@@ -107,6 +110,8 @@ describe 'Sentry::Options' => sub {
       ignore_transactions       => ['('],
       max_breadcrumbs           => -1,
       sample_rate               =>  2,
+      ca_certs                  => '/no/such/ca.pem',
+      https_proxy               => {},
       trace_propagation_targets => [{}],
       traces_sample_rate        => 'often',
     });
@@ -120,6 +125,10 @@ describe 'Sentry::Options' => sub {
           . 'not a boolean',
           '[Sentry] WARNING: Ignoring invalid option before_send: '
           . 'not a code reference',
+          '[Sentry] WARNING: Ignoring invalid option ca_certs: '
+          . 'not a readable file',
+          '[Sentry] WARNING: Ignoring invalid option https_proxy: '
+          . 'not a string',
           q{[Sentry] WARNING: Ignoring invalid option ignore_transactions: }
           . q{invalid regex '(},
           '[Sentry] WARNING: Ignoring invalid option max_breadcrumbs: '

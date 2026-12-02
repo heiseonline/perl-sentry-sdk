@@ -3,13 +3,29 @@ use lib "$FindBin::RealBin/lib";
 use Sentry::Base;
 
 use Local::HttpServer;
+use Sentry::Transport::Connection;
 use Sentry::Transport::Request;
 use Sentry::Transport::Response;
 use Sentry::Transport::Sender::HttpTiny;
 use Test::More;
 use Time::HiRes;
 
-sub post ($url, $body = 'envelope') {
+# The proxy of the developer's machine must not get in the way
+delete @ENV{
+  qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
+  qw(no_proxy NO_PROXY)
+};
+
+sub sender ($url, %connection) {
+  return Sentry::Transport::Sender::HttpTiny->new(connection =>
+      Sentry::Transport::Connection->new(url => $url, %connection));
+}
+
+sub post ($url, %connection) {
+  return post_with(sender($url, %connection), $url);
+}
+
+sub post_with ($sender, $url, $body = 'envelope') {
   my @responses;
   my $request = Sentry::Transport::Request->new(
     url         => $url,
@@ -18,15 +34,18 @@ sub post ($url, $body = 'envelope') {
     envelope    => 'not used',
     on_response => sub ($response) { push @responses, $response },
   );
-  Sentry::Transport::Sender::HttpTiny->new->send($request);
+  $sender->send($request);
   return @responses;
 }
+
+use constant OK => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
 
 subtest 'posts the request' => sub {
   my $server = Local::HttpServer->start(
     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
 
-  my @responses = post($server->url('/api/1/envelope/'), 'data');
+  my $url       = $server->url('/api/1/envelope/');
+  my @responses = post_with(sender($url), $url, 'data');
   my ($request) = $server->requests->@*;
 
   is_deeply \@responses,
@@ -88,25 +107,63 @@ subtest 'gives up on a server that never answers' => sub {
   is_deeply [$response->is_network_error, $waited < 4], [1, 1];
 };
 
-subtest 'ignores a proxy environment it cannot use' => sub {
+subtest 'does not follow redirects' => sub {
+  my $elsewhere = Local::HttpServer->start(OK);
   my $server
-    = Local::HttpServer->start("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-  local $ENV{http_proxy} = 'proxy.example.com:3128';
+    = Local::HttpServer->start("HTTP/1.1 303 See Other\r\nLocation: "
+      . $elsewhere->url('/stolen')
+      . "\r\nContent-Length: 0\r\n\r\n");
 
-  my ($response, $warning);
-  {
-    local *STDERR;
-    open STDERR, '>', \$warning or die $!;
-    ($response) = post($server->url);
-  }
+  my ($response) = post($server->url);
+  $server->requests;
+  $elsewhere->stop;
+
+  is_deeply [$response->status, $elsewhere->requests], [303, []];
+};
+
+subtest 'sends through the proxy of the connection' => sub {
+  my $proxy = Local::HttpServer->start(OK);
+  local $ENV{http_proxy} = 'http://127.0.0.1:1';
+
+  my ($response)
+    = post('http://sentry.example.com/api/1/envelope/',
+      http_proxy => $proxy->url);
+  my ($request) = $proxy->requests->@*;
+
+  is $response->status, 200;
+  like $request, qr{\APOST http://sentry\.example\.com/api/1/envelope/ };
+};
+
+subtest 'reads no proxy of the environment the connection ignores' => sub {
+  my $server = Local::HttpServer->start(OK);
+  local $ENV{all_proxy} = 'http://127.0.0.1:1';
+
+  my ($response) = post($server->url, http_proxy => '');
   $server->requests;
 
-  is_deeply [$response->status, $warning =~ /Ignoring the proxy environment/],
-    [200, 1];
+  is $response->status, 200;
 };
 
 subtest 'verifies certificates' => sub {
-  is(Sentry::Transport::Sender::HttpTiny->new->_http->verify_SSL, 1);
+
+  # HTTP::Tiny would not verify by default with this
+  local $ENV{PERL_HTTP_TINY_SSL_INSECURE_BY_DEFAULT} = 1;
+  my $server = Local::HttpServer->start_tls(OK);
+
+  my ($response) = post($server->url);
+  $server->stop;
+
+  is_deeply [$response->is_network_error, $response->error =~ /certificate/],
+    [1, 1];
+};
+
+subtest 'trusts the certificates of ca_certs' => sub {
+  my $server = Local::HttpServer->start_tls(OK);
+
+  my ($response) = post($server->url, ca_certs => Local::HttpServer->ca_file);
+  $server->requests;
+
+  is $response->status, 200;
 };
 
 done_testing;

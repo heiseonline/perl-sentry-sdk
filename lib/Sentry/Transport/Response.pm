@@ -16,7 +16,16 @@ use constant {
 has [qw(status error rate_limits retry_after)];
 
 sub new ($class, @args) {
-  return reject_unknown_attributes($class->SUPER::new(@args));
+  my $self = reject_unknown_attributes($class->SUPER::new(@args));
+  $self->{error} = _scrub($self->{error}) if defined $self->{error};
+  return $self;
+}
+
+# Errors of HTTP clients may quote the proxy URL or the auth header, and they
+# end up in the log
+sub _scrub ($error) {
+  return $error =~ s{//[^/\s@]*@}{//[Filtered]@}gr
+    =~ s{(sentry_secret=)[^,\s]*}{$1\[Filtered\]}gr;
 }
 
 sub is_success ($self) {

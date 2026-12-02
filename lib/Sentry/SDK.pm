@@ -307,6 +307,27 @@ application code, and their file names are sent relative to it. Defaults
 to the working directory at C<init>; the Mojolicious plugin defaults it to
 the application's home.
 
+=head3 http_proxy, https_proxy
+
+  Sentry::SDK->init({ https_proxy => 'http://proxy.example.com:3128' });
+
+The HTTP proxy to send through, as with sentry-python: an https DSN uses
+C<https_proxy>, else C<http_proxy>; a plain http DSN uses C<http_proxy>.
+An empty string means no proxy. Unset, the proxy comes from the environment
+of the DSN's scheme: C<https_proxy> or C<HTTPS_PROXY>, C<http_proxy> (in
+CGI requests not C<HTTP_PROXY>, which clients can set), then C<all_proxy>
+or C<ALL_PROXY>, unless C<no_proxy> or C<NO_PROXY> lists the Sentry host.
+Only C<http://> proxies are supported; others are ignored with a warning.
+
+=head3 ca_certs
+
+  Sentry::SDK->init({ ca_certs => '/etc/ssl/my-ca.pem' });
+
+A file of the certificates to trust for an https DSN, e.g. of the
+certificate authority of a self-hosted Sentry. Defaults to the certificates
+L<IO::Socket::SSL> uses: C<SSL_CERT_FILE> or C<SSL_CERT_DIR>, else those of
+OpenSSL, else L<Mozilla::CA>. Certificates are always verified.
+
 =head3 server_name
 
 The name of the host, sent with every event. Defaults to the host name.

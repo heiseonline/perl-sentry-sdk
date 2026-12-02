@@ -20,20 +20,29 @@ Revision history for Sentry-SDK
       name and User-Agent). Migration: proxies or firewalls that only let
       /api/<project>/store/ pass must allow the envelope endpoint.
     - Envelopes are sent with HTTP::Tiny instead of Mojo::UserAgent, which
-      waits for Sentry's response (at most 2 seconds of inactivity). TLS
-      certificates are always verified (also with MOJO_INSECURE), and the
-      proxy variables of the environment (http_proxy, https_proxy,
-      all_proxy, no_proxy) are honored. Only inside a running
-      Mojo::IOLoop of an application that loaded Mojolicious they are sent
-      in the background with Mojo::UserAgent, at most 30 at a time; further
-      events are dropped. Pending events are flushed at exit; exits that
-      skip END blocks (POSIX::_exit) lose them. The first events of a
-      process are sent right away until its loop has iterated, so that a
-      process forked inside a running loop does not lose them. If
-      Mojolicious lacks the API this relies on or sending fails there, the
-      SDK warns once and sends everything with HTTP::Tiny. Migration: set
-      no_proxy for the Sentry host if a proxy of the environment must not
-      be used.
+      waits for Sentry's response (at most 2 seconds of inactivity). Only
+      inside a running Mojo::IOLoop they are sent in the background with
+      Mojo::UserAgent, at most 30 at a time; further events are dropped.
+      Pending events are flushed at exit; exits that skip END blocks
+      (POSIX::_exit) lose them. The first events of a process are sent
+      right away until its loop has iterated, so that a process forked
+      inside a running loop does not lose them. If Mojolicious lacks the
+      API this relies on or sending fails there, the SDK warns once and
+      sends everything with HTTP::Tiny. Migration: none.
+    - Both ways of sending take the same path to Sentry. Certificates are
+      always verified, also with MOJO_INSECURE, against the new option
+      ca_certs or IO::Socket::SSL's default CAs (SSL_CERT_FILE,
+      SSL_CERT_DIR, OpenSSL's, Mozilla::CA); MOJO_CA_FILE is no longer
+      read. Redirects are never followed, also with MOJO_MAX_REDIRECTS, so
+      that credentials and events cannot end up elsewhere. Proxies are
+      taken from the new options http_proxy and https_proxy (as in
+      sentry-python; an empty string means none), else from the
+      environment of the DSN's scheme (https_proxy, http_proxy, all_proxy,
+      no_proxy; HTTP_PROXY not in CGI requests, where clients can set it).
+      Before, Mojo::UserAgent ignored proxy variables. Only http:// proxies
+      work; others are ignored with a warning. Migration: set ca_certs
+      instead of MOJO_CA_FILE; set https_proxy => '' if a proxy of the
+      environment must not be used for Sentry.
     - Sentry::Transport::Http sends envelopes (send_envelope) instead of
       events (send); Sentry::Client->transport replaces the internal
       _transport. Migration: code that called the transport directly
@@ -359,7 +368,7 @@ Revision history for Sentry-SDK
       errors and messages).
     - max_breadcrumbs (default 100, SENTRY_MAX_BREADCRUMBS; #22),
       max_spans, server_name, normalize_depth and normalize_max_breadth.
-    - project_root (see above).
+    - project_root, ca_certs, http_proxy and https_proxy (see above).
     - attach_stacktrace (see above) and include_source_context (default
       on; 0 sends no source code).
     - trace_propagation_targets: hosts, URL prefixes or regexes the URL of

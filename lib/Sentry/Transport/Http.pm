@@ -6,6 +6,7 @@ use Sentry::Logger qw(logger);
 use Sentry::SDK    ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
+use Sentry::Transport::Connection       ();
 use Sentry::Transport::Request          ();
 use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
@@ -19,9 +20,23 @@ use Sentry::Util                        qw(reject_unknown_attributes);
 
 use constant _SENTRY_API_VERSION => '7';
 
-has dsn          => undef;
-has _sender      => sub { Sentry::Transport::Sender::HttpTiny->new };
-has _loop_sender => sub { Sentry::Transport::Sender::Mojo->new };
+has dsn => undef;
+
+# The options of the same name (see Sentry::SDK)
+has [qw(http_proxy https_proxy ca_certs)];
+
+has _connection => sub ($self) {
+  return Sentry::Transport::Connection->new(
+    url => $self->_sentry_url,
+    map { ($_ => $self->$_) } qw(http_proxy https_proxy ca_certs)
+  );
+};
+has _sender => sub ($self) {
+  Sentry::Transport::Sender::HttpTiny->new(connection => $self->_connection);
+};
+has _loop_sender => sub ($self) {
+  Sentry::Transport::Sender::Mojo->new(connection => $self->_connection);
+};
 
 has _sentry_client => sub { 'sentry.perl/' . Sentry::SDK->VERSION };
 has _headers       => sub ($self) {
@@ -53,7 +68,11 @@ sub new ($class, @args) {
 }
 
 sub from_options ($class, $options) {
-  return $class->new(dsn => Sentry::DSN->parse($options->{dsn}));
+  return $class->new(
+    dsn => Sentry::DSN->parse($options->{dsn}),
+    map { ($_ => $options->{$_}) }
+      grep { defined $options->{$_} } qw(http_proxy https_proxy ca_certs)
+  );
 }
 
 # Looked up for every use: a forked child gets a state of its own
@@ -219,7 +238,8 @@ endpoint of the DSN's Sentry, honors rate limits and suspends sending while
 Sentry fails. It sends with L<HTTP::Tiny> and waits for the response,
 except inside a running L<Mojo::IOLoop> of an application using
 Mojolicious: there it sends in the background with L<Mojo::UserAgent> (see
-L<Sentry::SDK/"flush">). Certificates are always verified.
+L<Sentry::SDK/"flush">). Certificates are always verified, redirects are
+not followed.
 
 =head1 METHODS
 
@@ -227,7 +247,8 @@ L<Sentry::SDK/"flush">). Certificates are always verified.
 
   my $transport = Sentry::Transport::Http->new(dsn => $dsn);
 
-C<dsn> is a L<Sentry::DSN>. Dies on unknown attributes.
+C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy> and C<ca_certs>
+are optional, see L<Sentry::SDK/"init">. Dies on unknown attributes.
 
 =head2 from_options
 

@@ -27,6 +27,8 @@ my %VALIDATORS = (
       qw(dist environment project_root release server_name)
   ),
   (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
+  (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
+  ca_certs                  => \&_readable_file,
   denylist                  => \&_patterns,
   dsn                       => \&_dsn,
   ignore_errors             => \&_patterns,
@@ -158,6 +160,11 @@ sub _count ($value) {
 
 sub _string ($value) {
   die "not a string\n" if ref $value;
+  return $value;
+}
+
+sub _readable_file ($value) {
+  die "not a readable file\n" if ref $value || !-f $value || !-r _;
   return $value;
 }
 

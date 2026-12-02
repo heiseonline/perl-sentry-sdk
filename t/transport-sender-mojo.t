@@ -4,6 +4,7 @@ use Local::Spec;
 use Local::NeedsMojolicious;
 
 use Capture::Tiny qw(capture_stderr);
+use Local::HttpServer;
 use Mock::Mojo::Response;
 use Mock::Mojo::UserAgent;
 use Mock::Sentry::Sender;
@@ -12,10 +13,24 @@ use Mojo::Server::Daemon;
 use Mojo::UserAgent ();
 use Sentry::DSN;
 use Sentry::Envelope;
+use Sentry::Transport::Connection;
 use Sentry::Transport::Http;
 use Sentry::Transport::Sender::Mojo;
 use Sentry::Transport::State;
 use Time::HiRes;
+
+# The proxy of the developer's machine must not get in the way
+delete @ENV{
+  qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
+  qw(no_proxy NO_PROXY)
+};
+
+sub connection (%options) {
+  return Sentry::Transport::Connection->new(
+    url => 'https://sentry.example.com/api/1',
+    %options
+  );
+}
 
 sub send_event ($transport, $event = {}) {
   return $transport->send_envelope(
@@ -86,7 +101,10 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     $transport = Sentry::Transport::Http->new(
       dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
       _sender      => $blocking,
-      _loop_sender => Sentry::Transport::Sender::Mojo->new(_http => $http),
+      _loop_sender => Sentry::Transport::Sender::Mojo->new(
+        _http      => $http,
+        connection => connection()
+      ),
     );
   };
 
@@ -185,9 +203,51 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       [[1, 0], 0, ['Reading the response failed: drift'], 1];
   };
 
-  it 'verifies certificates whatever MOJO_INSECURE says' => sub {
-    local $ENV{MOJO_INSECURE} = 1;
-    is(Sentry::Transport::Sender::Mojo->new->_http->insecure, 0);
+  describe 'configures its user agent' => sub {
+    local @ENV{qw(MOJO_INSECURE MOJO_MAX_REDIRECTS MOJO_CA_FILE)}
+      = (1, 3, '/env-ca.pem');
+
+    my $configured = sub (%options) {
+      my $ua = Sentry::Transport::Sender::Mojo->new(
+        connection => connection(%options))->_http;
+      return {
+        insecure      => $ua->insecure,
+        max_redirects => $ua->max_redirects,
+        ca            => $ua->ca,
+        proxy         => [$ua->proxy->http, $ua->proxy->https],
+        $ua->can('tls_options')
+        ? (verify_mode => $ua->tls_options->{SSL_verify_mode})
+        : (),
+      };
+    };
+    my %verify
+      = Mojo::UserAgent->can('tls_options') ? (verify_mode => 1) : ();
+
+    it 'with the connection, nothing of the environment' => sub {
+      is_deeply [
+        $configured->(),
+        $configured->(
+          ca_certs    => '/ca.pem',
+          https_proxy => 'http://proxy.example.com'
+        )
+        ],
+        [
+          {
+            insecure      => 0,
+            max_redirects => 0,
+            ca            => undef,
+            proxy         => [undef, undef],
+            %verify
+          },
+          {
+            insecure      => 0,
+            max_redirects => 0,
+            ca            => '/ca.pem',
+            proxy         => [('http://proxy.example.com') x 2],
+            %verify
+          },
+        ];
+    };
   };
 
   describe 'after a fork' => sub {
@@ -262,6 +322,36 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       };
 
       is_deeply [\@received, $stderr], [[{ message => 'blocked' }], ''];
+    };
+  };
+
+  describe 'with a Sentry using TLS' => sub {
+    my $send_with = sub (%options) {
+      my $server = Local::HttpServer->start_tls(
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+      my $transport = Sentry::Transport::Http->new(
+        dsn =>
+          Sentry::DSN->parse('https://key@127.0.0.1:' . $server->port . '/1'),
+        _sender => $blocking,
+        %options
+      );
+      my $stderr = capture_stderr {
+        in_loop(sub { send_event($transport) });
+        $transport->flush(5);
+      };
+      $server->stop;
+      return [scalar $server->requests->@*, $stderr];
+    };
+
+    it 'verifies its certificate' => sub {
+      my ($received, $stderr) = $send_with->()->@*;
+
+      is_deeply [$received, $stderr =~ /certificate verify failed/i ? 1 : 0],
+        [0, 1];
+    };
+
+    it 'trusts the certificates of ca_certs' => sub {
+      is_deeply $send_with->(ca_certs => Local::HttpServer->ca_file), [1, ''];
     };
   };
 

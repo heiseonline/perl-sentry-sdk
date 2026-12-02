@@ -20,20 +20,41 @@ use constant _CONNECT_TIMEOUT => 10;
 use constant _REQUEST_TIMEOUT => 30;
 
 use constant _REQUIRED_API => (
-  ['Mojo::IOLoop',    qw(is_running next_tick one_tick timer remove)],
-  ['Mojo::UserAgent', qw(new post connect_timeout request_timeout insecure)],
+  ['Mojo::IOLoop', qw(is_running next_tick one_tick timer remove)],
+  [
+    'Mojo::UserAgent',
+    qw(new post connect_timeout request_timeout insecure),
+    qw(ca max_redirects proxy)
+  ],
+  ['Mojo::UserAgent::Proxy',  qw(http https)],
   ['Mojo::Transaction::HTTP', qw(res)],
   ['Mojo::Message::Response', qw(code error headers)],
   ['Mojo::Headers',           qw(header)],
 );
 
-# Certificates are verified, whatever MOJO_INSECURE says
-has _http => sub {
-  Mojo::UserAgent->new(
+has connection => undef;    # Sentry::Transport::Connection
+
+# The proxy and the certificates of the connection, nothing of the
+# environment: neither MOJO_INSECURE nor MOJO_CA_FILE nor MOJO_MAX_REDIRECTS
+has _http => sub ($self) {
+  my $connection = $self->connection;
+  my $proxy      = $connection->proxy;
+  my $ua         = Mojo::UserAgent->new(
     connect_timeout => _CONNECT_TIMEOUT,
     request_timeout => _REQUEST_TIMEOUT,
     insecure        => 0,
+    ca              => $connection->ca_certs,
+
+    # A redirect would take the credentials and the event elsewhere
+    max_redirects => 0,
   );
+  $ua->proxy->http($proxy)->https($proxy);
+
+  # Since Mojolicious 9.x, so that IO::Socket::SSL defaults an application
+  # changed cannot turn verification off
+  $ua->tls_options({ $connection->ssl_options->%* })
+    if $ua->can('tls_options');
+  return $ua;
 };
 
 # Process-wide: requests of all senders count. Belongs to the process $Pid:
@@ -209,9 +230,15 @@ Sentry::Transport::Sender::Mojo - Internal: posts envelopes in the background of
 =head1 DESCRIPTION
 
 Internal sender of L<Sentry::Transport::Http>. Inside a running
-L<Mojo::IOLoop> of an application that loaded Mojolicious, envelopes are
-posted with L<Mojo::UserAgent> without waiting for the response, at most
-30 at a time. If the API it relies on is missing or fails, it warns once
-and the blocking sender sends everything.
+L<Mojo::IOLoop>, envelopes are posted with L<Mojo::UserAgent> without
+waiting for the response, at most 30 at a time, through the proxy and with
+the certificates of its L<Sentry::Transport::Connection>. Redirects are not
+followed. If the API it relies on is missing or fails, it warns once and
+the blocking sender sends everything.
+
+Certificates are verified: C<insecure> is off whatever C<MOJO_INSECURE>
+says. Mojolicious versions with C<tls_options> get the verification mode
+explicitly; with older ones it is IO::Socket::SSL's default for clients,
+which an application can change with C<IO::Socket::SSL::set_defaults>.
 
 =cut
