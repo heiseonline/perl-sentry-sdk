@@ -216,8 +216,10 @@ left, also by an exception. Frameworks that offer hooks instead of a way to
 wrap a unit of work use L</enter_isolation_scope>.
 
 Callbacks of non-blocking code run after the block that registered them has
-been left; use L<Sentry::Scope/"use_scopes"> to run them in the scopes
-they belong to.
+been left. Callbacks of L<Mojo::Promise>, L<Mojo::IOLoop> timers and
+non-blocking L<Mojo::UserAgent> requests take the scopes along (see
+L<Sentry::Integration::MojoIOLoop>); for others use
+L<Sentry::Scope/"bind_scopes">.
 
 =head1 FUNCTIONS
 
@@ -465,7 +467,8 @@ is loaded before or after C<init>. They never load modules themselves.
   Sentry::SDK->init({ default_integrations => 0 });
 
 Set to a false value to skip the integrations that are enabled by default
-(die handler, DBI, Mojo::UserAgent, Mojo::Template, LWP::UserAgent). Custom
+(die handler, DBI, Mojo::UserAgent, Mojo::Template, LWP::UserAgent,
+Mojo::IOLoop). Custom
 C<integrations> are enabled nevertheless.
 
 Integrations patch code process-wide and only once, but a patched call is

@@ -53,6 +53,12 @@ use Test::Spec;
     $self->routes->get('/never-renders')->to('foo#never_renders');
     $self->routes->get('/async-user')->to('foo#async_user');
     $self->routes->get('/helper-scope')->to('foo#helper_scope');
+    $self->routes->get('/interleaved/:id')->to('foo#interleaved');
+
+    # Requests to the application itself; Mojolicious 9 does this already
+    Scalar::Util::weaken($self->ua->server->app($self)->{app});
+    $self->routes->get('/ping')
+      ->to(cb => sub ($c) { $c->render(text => 'pong') });
     $self->routes->under(
       '/bridged' => sub ($c) {
         Sentry::SDK->add_breadcrumb({ category => 'bridge', message => 'x' });
@@ -88,6 +94,34 @@ use Test::Spec;
       $scope->set_context(request_context => { foo => 'bar' });
     });
     $self->render(text => 'user set');
+  }
+
+  # Every step runs in another callback; timers make two requests take turns
+  sub interleaved ($self) {
+    my $id    = $self->param('id');
+    my %delay = (a => [0.05, 0], b => [0, 0.1]);
+    Sentry::SDK->set_user({ id => $id });
+    $self->render_later;
+
+    Mojo::IOLoop->timer(
+      $delay{$id}[0] => sub {
+        Sentry::SDK->set_tag(step => "timer $id");
+        Sentry::SDK->add_breadcrumb({ message => "timer $id" });
+
+        $self->ua->get_p('/ping')->then(sub (@) {
+          Sentry::SDK->add_breadcrumb({ message => "promise $id" });
+          return Mojo::Promise->timer($delay{$id}[1]);
+        })->then(sub (@) {
+          $self->ua->get(
+            '/ping' => sub (@) {
+              Sentry::SDK->set_context(request => { id => $id });
+              Sentry::SDK->capture_message("done $id");
+              $self->render(text => $id);
+            }
+          );
+        });
+      }
+    );
   }
 
   sub delayed ($self) {
@@ -393,8 +427,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     is $http->requests->[0]{body}->{transaction}, '/never-renders';
   };
 
-  # Callbacks run outside of the request until the async context integration
-  xit 'does not leak data set in the root scope into later requests' => sub {
+  it 'keeps data set in callbacks in their request' => sub {
     $t->get_ok('/async-user')->status_is(HTTP_OK);
     $t->get_ok('/')->status_is(HTTP_OK);
 
@@ -402,6 +435,46 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       = grep { ref $_->{body} && ($_->{body}{message} // '') eq 'hello' }
       $http->requests->@*;
     is_deeply [defined $event, exists $event->{body}{user}], [1, ''];
+  };
+
+  it 'keeps the data of concurrent requests apart' => sub {
+    my @ids
+      = Mojo::Promise->all(map { $t->ua->get_p("/interleaved/$_") } qw(a b))
+      ->then(sub (@txs) {
+        map { $_->[0]->res->body } @txs;
+      })->wait;
+    $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
+
+    my %events = map { ($_->{message} => $_) }
+      grep { ref $_ && $_->{message} } map { $_->{body} } $http->requests->@*;
+    my $summary = sub ($event) {
+      return {
+        breadcrumbs => [
+          map { ($_->{category} // '') eq 'http' ? 'http' : $_->{message} }
+            $event->{breadcrumbs}->@*
+        ],
+        contexts => $event->{contexts}{request},
+        tags     => $event->{tags},
+        user     => $event->{user},
+      };
+    };
+
+    is_deeply [map { $summary->($events{$_}) } 'done a', 'done b', 'hello'],
+      [
+        map({ {
+            breadcrumbs =>
+            ["/interleaved/$_", "timer $_", 'http', "promise $_", 'http'],
+            contexts => { id   => $_ },
+            tags     => { step => "timer $_" },
+            user     => { id   => $_ },
+        } } qw(a b)),
+        {
+          breadcrumbs => ['/adds-breadcrumb', 'hello'],
+          contexts    => undef,
+          tags        => {},
+          user        => undef,
+        }
+      ];
   };
 
   it 'runs callbacks in the request scope with sentry->run_in_scope' => sub {

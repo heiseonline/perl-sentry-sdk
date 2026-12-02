@@ -37,7 +37,8 @@ sub patch ($self, $module, $package, $method, $wrapper) {
           my $integration = Sentry::Scope->get_client->get_integration($class)
             or return $orig->(@args);
           return $wrapper->($integration, $orig, @args);
-        }
+        },
+        $class
       );
     }
   );

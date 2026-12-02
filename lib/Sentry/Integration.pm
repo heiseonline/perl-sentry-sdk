@@ -5,6 +5,7 @@ use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
 use Sentry::Integration::LwpUserAgent;
+use Sentry::Integration::MojoIOLoop;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Integration::MojoUserAgent;
 
@@ -14,7 +15,7 @@ use warnings FATAL => 'bareword';
 my @Default_integrations = (
   Sentry::Integration::DieHandler::,    Sentry::Integration::DBI::,
   Sentry::Integration::MojoUserAgent::, Sentry::Integration::MojoTemplate::,
-  Sentry::Integration::LwpUserAgent::,
+  Sentry::Integration::LwpUserAgent::,  Sentry::Integration::MojoIOLoop::,
 );
 
 my %Installed;

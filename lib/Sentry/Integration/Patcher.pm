@@ -11,6 +11,7 @@ our @EXPORT_OK = qw(around restore_all when_loaded);
 my %Pending;     # module file => [callbacks]
 my %Loading;     # module file => 1 while the hook loads it itself
 my %Original;    # "Package::method" => original code ref
+my %Wrapped;     # "Package::method owner" => 1
 my $Hook_installed;
 
 # Runs $cb once $module is loaded: right away if it already is, otherwise
@@ -38,15 +39,17 @@ sub run_pending () {
   return;
 }
 
-# Installs $wrapper around $package::$method once. The wrapper receives the
-# original code ref first.
-sub around ($package, $method, $wrapper) {
+# Installs $wrapper around $package::$method once per owner (e.g. an
+# integration class); wrappers of several owners stack. The wrapper receives
+# the code ref it wraps first.
+sub around ($package, $method, $wrapper, $owner = '') {
   my $name = "${package}::$method";
-  return if $Original{$name};
+  return if $Wrapped{"$name $owner"};
 
   my $orig = $package->can($method)
     or die "Cannot patch $name: no such method\n";
-  $Original{$name} = $orig;
+  $Original{$name} //= $orig;
+  $Wrapped{"$name $owner"} = 1;
 
   monkey_patch $package, $method => sub { $wrapper->($orig, @_) };
   return;
@@ -59,6 +62,7 @@ sub restore_all () {
     monkey_patch $package, $method => delete $Original{$name};
   }
   %Pending = ();
+  %Wrapped = ();
   return;
 }
 

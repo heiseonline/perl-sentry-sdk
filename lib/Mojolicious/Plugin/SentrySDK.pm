@@ -206,21 +206,22 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 Captures exceptions and records a transaction per routed request.
 
-Every request runs in its own scope, from L<Mojolicious/"around_dispatch">
-until the response has been rendered. Breadcrumbs, tags, users and contexts
-set during the request stay in that scope.
+Every request runs in its own isolation and current scope (see
+L<Sentry::SDK/"SCOPES">), forked from those of the process in
+L<Mojolicious/"around_dispatch"> and kept until the response has been
+rendered. Breadcrumbs, tags, users and contexts set during the request stay
+in its scopes; breadcrumbs and spans recorded outside of requests are not
+attached to its events.
 
-Callbacks of non-blocking operations (timers, non-blocking user agent
-requests, promises) run after the request scope has been left, in the
-process-wide root scope. Anything they set via
-L<Sentry::SDK/"configure_scope"> stays there and applies to everything
-captured later by this process. To work on the request scope in such a
-callback, make it current again:
+Callbacks of promises, L<Mojo::IOLoop> timers and non-blocking user agent
+requests run in the scopes of the request that registered them (see
+L<Sentry::Integration::MojoIOLoop>), also after it has left
+C<around_dispatch>. For other callbacks, e.g. of events of the transaction
+or a WebSocket, enter the request's scopes again:
 
-  Mojo::IOLoop->timer(1 => sub {
+  $c->on(message => sub ($c, $message) {
     $c->sentry->run_in_scope(sub ($scope) {
-      $scope->set_user({ id => $user_id });
-      Sentry::SDK->capture_message('done');
+      Sentry::SDK->capture_message("got $message");
     });
   });
 
@@ -248,7 +249,8 @@ versions call L<Sentry::SDK/"init"> yourself when running as CGI.
 
   $c->sentry->run_in_scope(sub ($scope) { ... });
 
-Runs the callback with the scope of the request as current scope.
+Runs the callback with the isolation and current scope of the request in
+effect and passes the isolation scope. Returns the callback's result.
 
 =head1 OPTIONS
 

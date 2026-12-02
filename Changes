@@ -157,11 +157,13 @@ Revision history for Sentry-SDK
       captured in the reply.exception helper, which covers rejected
       promises and explicit calls. Transactions are finished once the
       response has been rendered, or when the connection ends for requests
-      that are never rendered. Callbacks of non-blocking operations run
-      outside of the request's scopes; use the new helper
-      sentry->run_in_scope to get back into them. Migration: code that read
-      breadcrumbs or scope data of the process scopes after a request must
-      be adapted. (#28)
+      that are never rendered. Callbacks of promises, timers and
+      non-blocking user agent requests run in the scopes of their request
+      (see the new Mojo::IOLoop integration); the new helper
+      sentry->run_in_scope enters them for other callbacks. Migration: code
+      that read breadcrumbs or scope data of the process scopes after a
+      request must be adapted; workarounds that copied request data into
+      callbacks can go. (#28)
     - CGI::Application::Plugin::Sentry initializes the SDK at the first
       request and again only when sentry_options or the SENTRY_* variables
       change, instead of in every cgiapp_init, and no longer resets the
@@ -350,6 +352,12 @@ Revision history for Sentry-SDK
       load modules or die when a module is not installed.
     - The DBI integration records do, select* and execute, also for drivers
       that implement select* in C.
+    - Sentry::Integration::MojoIOLoop (default): callbacks of Mojo::Promise
+      (then, catch, finally, await), Mojo::IOLoop timers (timer, recurring,
+      next_tick) and non-blocking Mojo::UserAgent requests run in the
+      scopes in effect when they were registered, so data set in them stays
+      in their request and events get the request's data (#28).
+      Sentry::Scope->bind_scopes($cb) does the same for other callbacks.
 
     Sending
 

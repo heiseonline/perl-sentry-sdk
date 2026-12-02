@@ -96,6 +96,17 @@ sub use_scopes ($class, $isolation, $current, $cb) {
   local $Current_scope   = $current;
   return $cb->();
 }
+
+# A callback running in the scopes in effect now, whenever it is called.
+# For callbacks of non-blocking code; cheaper than use_scopes per call.
+sub bind_scopes ($class, $cb) {
+  my ($isolation, $current) = ($Isolation_scope, $Current_scope);
+  return sub {
+    local $Isolation_scope = $isolation;
+    local $Current_scope   = $current;
+    return $cb->(@_);
+  };
+}
 ## use critic
 
 # For frameworks offering hooks only, no way to wrap a unit of work. The
@@ -587,6 +598,16 @@ C<< $guard->leave >>.
 Runs the callback with the given scopes in effect, e.g. a callback of
 non-blocking code in the scopes of the code that registered it. Returns the
 callback's result and rethrows its exceptions.
+
+=head2 bind_scopes
+
+  Mojo::IOLoop->singleton->reactor->io(
+    $handle => Sentry::Scope->bind_scopes(sub ($reactor, $writable) { ... }));
+
+Returns a callback that calls the given one with the scopes in effect now,
+whenever and wherever it is called, and passes its arguments and result.
+L<Sentry::Integration::MojoIOLoop> does this for promises, timers and user
+agent callbacks.
 
 =head1 ATTRIBUTES
 

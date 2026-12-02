@@ -50,10 +50,32 @@ describe 'Sentry::Integration::Patcher' => sub {
       is_deeply [\@calls, $counter->count], [['wrapper'], 2];
     };
 
+    it 'stacks the wrappers of different owners, once per owner' => sub {
+      my @calls;
+      for my $owner (qw(inner inner outer)) {
+        patch_around(
+          'My::Counter',
+          increment => sub ($orig, @args) {
+            push @calls, $owner;
+            return $orig->(@args);
+          },
+          $owner
+        );
+      }
+
+      my $counter = My::Counter->new;
+      $counter->increment(2);
+
+      is_deeply [\@calls, $counter->count], [[qw(outer inner)], 2];
+    };
+
     it 'is undone by restore_all()' => sub {
       my $original = My::Counter->can('increment');
-      patch_around('My::Counter',
-        increment => sub ($orig, @args) { $orig->(@args) });
+      patch_around(
+        'My::Counter',
+        increment => sub ($orig, @args) { $orig->(@args) },
+        $_
+      ) for qw(first second);
       restore_all();
 
       is(My::Counter->can('increment'), $original);

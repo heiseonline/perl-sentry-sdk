@@ -17,6 +17,7 @@ pod_coverage_ok($_) for qw(
   Sentry::Integration::Base
   Sentry::Integration::DBI
   Sentry::Integration::LwpUserAgent
+  Sentry::Integration::MojoIOLoop
   Sentry::Integration::MojoTemplate
   Sentry::Integration::MojoUserAgent
 );
