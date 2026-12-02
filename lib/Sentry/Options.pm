@@ -28,27 +28,29 @@ my %VALIDATORS = (
   ),
   (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
-  ca_certs                  => \&_readable_file,
-  http_timeout              => \&_positive_number,
-  denylist                  => \&_patterns,
-  dsn                       => \&_dsn,
-  ignore_errors             => \&_patterns,
-  ignore_transactions       => \&_transaction_patterns,
-  integrations              => \&_integrations,
-  max_breadcrumbs           => \&_count,
-  max_request_body_size     => \&_body_size,
-  max_spans                 => \&_count,
-  max_value_length          => \&_count,
-  normalize_depth           => \&_count,
-  normalize_max_breadth     => \&_count,
-  sample_rate               => \&_rate,
-  trace_propagation_targets => \&_patterns,
-  traces_sample_rate        => \&_rate,
-  transport                 => \&_transport,
+  ca_certs                    => \&_readable_file,
+  http_timeout                => \&_positive_number,
+  denylist                    => \&_patterns,
+  dsn                         => \&_dsn,
+  ignore_errors               => \&_patterns,
+  ignore_transactions         => \&_transaction_patterns,
+  integrations                => \&_integrations,
+  max_breadcrumbs             => \&_count,
+  max_request_body_size       => \&_body_size,
+  max_spans                   => \&_count,
+  max_value_length            => \&_count,
+  normalize_depth             => \&_count,
+  normalize_max_breadth       => \&_count,
+  sample_rate                 => \&_rate,
+  trace_propagation_targets   => \&_patterns,
+  traces_sample_rate          => \&_rate,
+  transport                   => \&_transport,
+  transport_compression_level => \&_compression_level,
 );
 
 use constant _BODY_SIZES => qw(never small medium always);
 
+use constant _DEFAULT_COMPRESSION_LEVEL     => 9;
 use constant _DEFAULT_HTTP_TIMEOUT          => 2;
 use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
 use constant _DEFAULT_MAX_SPANS             => 1000;
@@ -57,19 +59,20 @@ use constant _DEFAULT_NORMALIZE_DEPTH       => 10;
 use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
 
 my %DEFAULTS = (
-  attach_stacktrace      => sub {1},
-  http_timeout           => \&_DEFAULT_HTTP_TIMEOUT,
-  include_source_context => sub {1},
-  ignore_errors          => sub { [] },
-  ignore_transactions    => sub { [] },
-  max_breadcrumbs        => \&_DEFAULT_MAX_BREADCRUMBS,
-  max_spans              => \&_DEFAULT_MAX_SPANS,
-  max_value_length       => \&_DEFAULT_MAX_VALUE_LENGTH,
-  normalize_depth        => \&_DEFAULT_NORMALIZE_DEPTH,
-  normalize_max_breadth  => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
-  project_root           => sub { Cwd::getcwd() },
-  sample_rate            => sub {1},
-  server_name            => \&_hostname,
+  attach_stacktrace           => sub {1},
+  http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
+  include_source_context      => sub {1},
+  ignore_errors               => sub { [] },
+  ignore_transactions         => sub { [] },
+  max_breadcrumbs             => \&_DEFAULT_MAX_BREADCRUMBS,
+  max_spans                   => \&_DEFAULT_MAX_SPANS,
+  max_value_length            => \&_DEFAULT_MAX_VALUE_LENGTH,
+  normalize_depth             => \&_DEFAULT_NORMALIZE_DEPTH,
+  normalize_max_breadth       => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
+  project_root                => sub { Cwd::getcwd() },
+  sample_rate                 => sub {1},
+  server_name                 => \&_hostname,
+  transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
 );
 
 # Returns a normalized copy; options it doesn't know are passed through
@@ -163,6 +166,12 @@ sub _positive_number ($value) {
     if ref $value
     || !looks_like_number($value)
     || !($value > 0 && $value - $value == 0);
+  return 0+ $value;
+}
+
+# gzip's levels; 0 means no compression
+sub _compression_level ($value) {
+  die "not an integer from 0 to 9\n" if ref $value || $value !~ /\A[0-9]\z/;
   return 0+ $value;
 }
 

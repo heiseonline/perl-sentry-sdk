@@ -1,7 +1,8 @@
 package Mock::Sentry::Sender;
 use Sentry::Base -base;
 
-use Sentry::JSON qw(decode_json);
+use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
+use Sentry::JSON           qw(decode_json);
 use Sentry::Transport::Response;
 
 # Stands in for both senders of Sentry::Transport::Http and records the
@@ -33,6 +34,7 @@ sub send ($self, @requests) {
       {
         url        => $request->url,
         headers    => $request->headers,
+        raw        => $request->body,
         envelope   => $envelope,
         body       => $envelope->{items}[0]{payload},
         background => $self->in_loop ? 1 : 0,
@@ -56,7 +58,14 @@ sub flush ($self, $timeout = undef) {
   return $self->_deferred->@* ? 0 : 1;
 }
 
+# Takes gzip-compressed envelopes as well
 sub parse_envelope ($body) {
+  if ($body =~ /\A\x1f\x8b/) {
+    gunzip(\(my $compressed = $body) => \my $decompressed)
+      or die "gunzip failed: $GunzipError";
+    $body = $decompressed;
+  }
+
   my ($header, $rest) = split /\n/, $body, 2;
   my @items;
   while (defined $rest && length $rest) {

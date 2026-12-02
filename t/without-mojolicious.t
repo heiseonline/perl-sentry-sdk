@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Sentry::Base;
 
 use Local::HttpServer;
+use Mock::Sentry::Sender;
 use Test::More;
 
 # Mojolicious is optional: an application without it must be able to use
@@ -35,15 +36,19 @@ sub run_application ($hide_mojolicious) {
   my $loaded = do { local $/ = undef; readline $child };
   close $child;
   my ($request) = $server->requests->@*;
+  my ($body)    = $request =~ /\r\n\r\n(.*)\z/s;
 
-  return [$?, $loaded, $request =~ /without Mojolicious/ ? 1 : 0];
+  return [$?, $loaded,
+    Mock::Sentry::Sender::parse_envelope($body)->{items}[0]{payload}{message}
+  ];
 }
 
-is_deeply run_application(1), [0, '', 1], 'works without Mojolicious';
+is_deeply run_application(1), [0, '', 'without Mojolicious'],
+  'works without Mojolicious';
 
 SKIP: {
   skip 'Mojolicious is not installed', 1 if !eval { require Mojolicious; 1 };
-  is_deeply run_application(0), [0, '', 1],
+  is_deeply run_application(0), [0, '', 'without Mojolicious'],
     'loads none of Mojolicious if it is installed';
 }
 

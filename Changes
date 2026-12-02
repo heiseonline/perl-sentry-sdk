@@ -472,6 +472,10 @@ Revision history for Sentry-SDK
       Requests in the background of Mojo::IOLoop never suspend sending: a
       timeout there may only mean that the application blocked the loop.
 
+    - Envelopes are sent gzip-compressed (new option
+      transport_compression_level, default 9 as in sentry-python; 0 sends
+      them uncompressed).
+
     Documentation
 
     - Documentation of CGI::Application::Plugin::Sentry.

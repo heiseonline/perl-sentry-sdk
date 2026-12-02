@@ -107,6 +107,7 @@ describe 'Sentry::Transport::Http' => sub {
         = send_event($transport, { event_id => 'abc', message => 'hi' });
       my $request = $http->requests->[0];
       delete $request->{envelope}{header}{sent_at};
+      delete $request->{raw};
 
       my $client = 'sentry.perl/' . Sentry::SDK->VERSION;
       is_deeply [\@result, $request],
@@ -115,9 +116,10 @@ describe 'Sentry::Transport::Http' => sub {
           {
             url     => 'https://sentry.example.com/api/1/envelope/',
             headers => {
-              'Content-Type'  => 'application/x-sentry-envelope',
-              'User-Agent'    => $client,
-              'X-Sentry-Auth' =>
+              'Content-Encoding' => 'gzip',
+              'Content-Type'     => 'application/x-sentry-envelope',
+              'User-Agent'       => $client,
+              'X-Sentry-Auth'    =>
               "Sentry sentry_version=7, sentry_client=$client, sentry_key=key",
             },
             envelope => {
@@ -132,6 +134,31 @@ describe 'Sentry::Transport::Http' => sub {
             background => 0,
           }
         ];
+    };
+
+    it 'compresses envelopes unless transport_compression_level is 0' => sub {
+      my $uncompressed = Mock::Sentry::Sender->new;
+      Sentry::Transport::Http->new(
+        dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+        _sender      => $uncompressed,
+        _loop_sender => $uncompressed,
+        transport_compression_level => 0,
+        )
+        ->send_envelope(
+          Sentry::Envelope->for_event({ message => 'hi' }, undef));
+      send_event($transport, { message => 'hi' });
+
+      is_deeply [
+        map {
+          my $request = $_->requests->[0];
+          [
+            $request->{headers}{'Content-Encoding'},
+            substr($request->{raw}, 0, 2)
+          ]
+        } $http,
+        $uncompressed
+        ],
+        [["gzip", "\x1f\x8b"], [undef, '{"']];
     };
 
     it 'sends transactions as envelopes' => sub {

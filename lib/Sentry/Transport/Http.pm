@@ -1,9 +1,10 @@
 package Sentry::Transport::Http;
 use Sentry::Base 'Sentry::Transport';
 
-use Sentry::DSN    ();
-use Sentry::Logger qw(logger);
-use Sentry::SDK    ();
+use IO::Compress::Gzip qw(gzip $GzipError);
+use Sentry::DSN        ();
+use Sentry::Logger     qw(logger);
+use Sentry::SDK        ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
 use Sentry::Transport::Connection       ();
@@ -25,6 +26,9 @@ has dsn => undef;
 # The options of the same name (see Sentry::SDK)
 has [qw(http_proxy https_proxy ca_certs)];
 has http_timeout => 2;
+
+# 0 sends envelopes uncompressed
+has transport_compression_level => 9;
 
 has _connection => sub ($self) {
   return Sentry::Transport::Connection->new(
@@ -76,7 +80,8 @@ sub from_options ($class, $options) {
     dsn => Sentry::DSN->parse($options->{dsn}),
     map { ($_ => $options->{$_}) }
       grep { defined $options->{$_} }
-      qw(http_proxy https_proxy ca_certs http_timeout)
+      qw(http_proxy https_proxy ca_certs http_timeout),
+    qw(transport_compression_level)
   );
 }
 
@@ -164,13 +169,13 @@ sub _request_for ($self, $envelope) {
   }
   return () unless $envelope->items->@*;
 
-  my $body = $envelope->serialize;
+  my ($body, %encoding) = $self->_encode($envelope->serialize);
   logger->log(sprintf('Sending %s (%d bytes)', $description, length $body),
     __PACKAGE__);
 
   return Sentry::Transport::Request->new(
     url         => $self->_sentry_url . '/envelope/',
-    headers     => $self->_headers,
+    headers     => { $self->_headers->%*, %encoding },
     body        => $body,
     description => $description,
     envelope    => $envelope,
@@ -178,6 +183,19 @@ sub _request_for ($self, $envelope) {
       $self->_handle_response($state, $response, $request);
     },
   );
+}
+
+# Like sentry-python, every envelope is compressed: events with stack
+# traces, source context and request data shrink to a fraction
+sub _encode ($self, $body) {
+  my $level = $self->transport_compression_level or return $body;
+
+  my $compressed;
+  return ($compressed, 'Content-Encoding' => 'gzip')
+    if gzip(\$body => \$compressed, -Level => $level, Minimal => 1);
+
+  logger->warn("Sending uncompressed, gzip failed: $GzipError", __PACKAGE__);
+  return $body;
 }
 
 sub _describe ($envelope) {
@@ -269,9 +287,9 @@ not followed.
 
   my $transport = Sentry::Transport::Http->new(dsn => $dsn);
 
-C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>
-and C<http_timeout> are optional, see L<Sentry::SDK/"init">. Dies on
-unknown attributes.
+C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>,
+C<http_timeout> and C<transport_compression_level> are optional, see
+L<Sentry::SDK/"init">. Dies on unknown attributes.
 
 =head2 from_options
 

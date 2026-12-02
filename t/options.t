@@ -16,19 +16,20 @@ sub normalized_with_warnings ($options) {
 }
 
 my %DEFAULTS = (
-  attach_stacktrace      => 1,
-  http_timeout           => 2,
-  ignore_errors          => [],
-  ignore_transactions    => [],
-  include_source_context => 1,
-  max_breadcrumbs        => 100,
-  max_spans              => 1000,
-  max_value_length       => 8192,
-  normalize_depth        => 10,
-  normalize_max_breadth  => 1000,
-  project_root           => getcwd(),
-  sample_rate            => 1,
-  server_name            => hostname(),
+  attach_stacktrace           => 1,
+  http_timeout                => 2,
+  ignore_errors               => [],
+  ignore_transactions         => [],
+  include_source_context      => 1,
+  max_breadcrumbs             => 100,
+  max_spans                   => 1000,
+  max_value_length            => 8192,
+  normalize_depth             => 10,
+  normalize_max_breadth       => 1000,
+  project_root                => getcwd(),
+  sample_rate                 => 1,
+  server_name                 => hostname(),
+  transport_compression_level => 9,
 );
 
 describe 'Sentry::Options' => sub {
@@ -49,26 +50,27 @@ describe 'Sentry::Options' => sub {
   it 'keeps valid values' => sub {
     my $callback = sub { };
     my %options  = (
-      before_breadcrumb         => $callback,
-      before_send               => $callback,
-      before_send_transaction   => $callback,
-      attach_stacktrace         => 0,
-      include_source_context    => 0,
-      ignore_errors             => ['My::Error', qr/boom/],
-      max_breadcrumbs           => 0,
-      max_spans                 => 10,
-      max_value_length          => 100,
-      normalize_depth           => 3,
-      normalize_max_breadth     => 50,
-      project_root              => '/srv/app',
-      ca_certs                  => __FILE__,
-      http_proxy                => '',
-      https_proxy               => 'http://proxy.example.com:3128',
-      http_timeout              => 0.5,
-      sample_rate               => 0.5,
-      server_name               => 'web1',
-      trace_propagation_targets => ['example.com', qr/^https:/],
-      traces_sample_rate        => 0,
+      before_breadcrumb           => $callback,
+      before_send                 => $callback,
+      before_send_transaction     => $callback,
+      attach_stacktrace           => 0,
+      include_source_context      => 0,
+      ignore_errors               => ['My::Error', qr/boom/],
+      max_breadcrumbs             => 0,
+      max_spans                   => 10,
+      max_value_length            => 100,
+      normalize_depth             => 3,
+      normalize_max_breadth       => 50,
+      project_root                => '/srv/app',
+      ca_certs                    => __FILE__,
+      http_proxy                  => '',
+      https_proxy                 => 'http://proxy.example.com:3128',
+      http_timeout                => 0.5,
+      sample_rate                 => 0.5,
+      server_name                 => 'web1',
+      trace_propagation_targets   => ['example.com', qr/^https:/],
+      traces_sample_rate          => 0,
+      transport_compression_level => 0,
     );
 
     is_deeply normalized_with_warnings({%options}),
@@ -147,14 +149,15 @@ describe 'Sentry::Options' => sub {
 
   it 'validates every documented option' => sub {
     my $result = normalized_with_warnings({
-      debug                 => {},
-      dsn                   => 'sentry.example.com',
-      environment           => [],
-      http_timeout          => 0,
-      in_app_include        => [undef],
-      integrations          => ['My::Integration'],
-      max_request_body_size => 'huge',
-      send_default_pii      => 'yes',
+      debug                       => {},
+      dsn                         => 'sentry.example.com',
+      environment                 => [],
+      http_timeout                => 0,
+      in_app_include              => [undef],
+      integrations                => ['My::Integration'],
+      max_request_body_size       => 'huge',
+      send_default_pii            => 'yes',
+      transport_compression_level => 10,
     });
 
     is_deeply $result,
@@ -174,6 +177,8 @@ describe 'Sentry::Options' => sub {
           . 'not a list of integration objects',
           '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
           . 'not one of never, small, medium, always',
+          '[Sentry] WARNING: Ignoring invalid option '
+          . 'transport_compression_level: not an integer from 0 to 9',
         ]
       ];
   };

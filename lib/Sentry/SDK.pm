@@ -359,6 +359,14 @@ L<Mojo::IOLoop> get generous timeouts instead (10 seconds to connect, 30
 for the response), since a handler blocking the loop for a while must not
 make them fail.
 
+=head3 transport_compression_level
+
+  Sentry::SDK->init({ transport_compression_level => 0 });
+
+Envelopes are sent gzip-compressed (C<Content-Encoding: gzip>) with this
+level, from 1 (fastest) to 9 (smallest, default), as with sentry-python. 0
+sends them uncompressed.
+
 =head3 server_name
 
 The name of the host, sent with every event. Defaults to the host name.
