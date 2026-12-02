@@ -328,6 +328,21 @@ describe 'Sentry::Client' => sub {
     };
   };
 
+  describe 'update_callbacks()' => sub {
+    it 'replaces the callbacks and keeps the other options' => sub {
+      my ($old, $new) = (sub { }, sub { });
+      $client = Sentry::Client->new(
+        _options => { before_send => $old, before_breadcrumb => $old });
+      my %expected = ($client->get_options->%*, before_send => $new);
+
+      $client->update_callbacks(
+        { before_send => $new, before_breadcrumb => $old, release => '2' });
+
+      is_deeply $client->get_options,
+        { %expected, before_send_transaction => undef };
+    };
+  };
+
   describe 'ignore_errors' => sub {
     before each => sub {
       $client->_options->{ignore_errors}

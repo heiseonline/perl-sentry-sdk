@@ -35,6 +35,7 @@ sub _prerun ($c, $rm) {
 
     _init_once($c->param('sentry_options') // {});
     $c->{ +__PACKAGE__ } = CGI::Application::Plugin::Sentry::Request->start(
+      app     => $c,
       name    => ($c->query->request_method // 'GET') . " $rm",
       runmode => $rm,
       request => _request_data($c->query),
@@ -61,14 +62,19 @@ sub _teardown ($c) {
 }
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
-# Code references are not compared: closures recreated per request would
-# otherwise replace the client every time.
+# Data::Dumper doesn't tell code references apart: callbacks recreated per
+# request (closures over the application object) only replace those of the
+# client.
 {
   my $initialized_with;
 
   sub _init_once ($options) {
     my $dump = _dump($options);
-    return if defined $initialized_with && $dump eq $initialized_with;
+    if (defined $initialized_with && $dump eq $initialized_with) {
+      my $client = Sentry::Hub->get_current_hub->client;
+      $client->update_callbacks($options) if $client;
+      return;
+    }
 
     # SDK->init changes the hash it gets
     Sentry::SDK->init({ $options->%* });
@@ -201,9 +207,22 @@ C<cgiapp_prerun>.
 The SDK is initialized with the application parameter C<sentry_options> (see
 L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
 mod_perl) initialize it again only when the options change. Options are
-compared by value; code references (e.g. C<before_send>) are considered
-equal, so recreating closures per request does no harm, but a changed
-callback alone is not picked up.
+compared by value, code references aside: the callbacks C<before_send>,
+C<before_send_transaction> and C<before_breadcrumb> of every request replace
+those of the previous one, so closures created per request work. Other code
+references in the options are not compared and keep their first value.
+
+Callbacks need no closure over the application object, though: events
+captured during a request get it in the hint as C<cgiapp>, as weak
+reference. It is missing for events outside of requests and for the
+transaction of a request whose application object is already gone (see
+L</Errors>).
+
+  before_send => sub ($event, $hint) {
+    my $c = $hint->{cgiapp} or return $event;
+    $event->{tags}{customer} = $c->param('customer');
+    return $event;
+  },
 
 =head2 Requests
 

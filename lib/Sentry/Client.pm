@@ -38,6 +38,14 @@ sub new ($class, @args) {
   return $self;
 }
 
+# Persistent processes recreate closures over request objects per request.
+# Replacing just them keeps the client, its transport and its integrations.
+sub update_callbacks ($self, $options) {
+  $self->_options(
+    { $self->_options->%*, Sentry::Options->callbacks($options)->%* });
+  return;
+}
+
 sub setup_integrations ($self) {
   Sentry::Integration->setup($self->integrations);
 }

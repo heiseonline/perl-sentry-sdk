@@ -20,6 +20,7 @@ use Test::Spec;
 $CGI::USE_PARAM_SEMICOLONS = 0;
 
 my @hints;
+my @hinted_apps;
 my $transport;
 
 sub events () { $transport->events_sent }
@@ -36,6 +37,8 @@ sub events () { $transport->events_sent }
     traces_sample_rate => 1,
     before_send        => sub ($event, $hint) {
       push @hints, $hint;
+      push @hinted_apps,
+        [ref $hint->{cgiapp}, Scalar::Util::isweak($hint->{cgiapp})];
       return $event;
     },
   );
@@ -119,12 +122,18 @@ sub events () { $transport->events_sent }
   use Mojo::Base 'My::Application', -signatures;
 
   our $OPTIONS;
+  our @SENT_BY;
+  my $requests = 0;
 
   # A new closure per request, as in typical applications
   sub cgiapp_init ($self) {
+    my $request = ++$requests;
     $OPTIONS = {
       %My::Application::OPTIONS,
-      before_send => sub ($event, $hint) { $self && $event }
+      before_send => sub ($event, $hint) {
+        push @SENT_BY, $request;
+        return $event;
+      },
     };
     $self->param(sentry_options => $OPTIONS);
   }
@@ -172,7 +181,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   before each => sub {
     $transport = Mock::Sentry::Transport::HTTP->new;
     Sentry::Client->stubs(_transport => $transport);
-    @hints = ();
+    @hints       = ();
+    @hinted_apps = ();
   };
 
   describe 'GET mode1' => sub {
@@ -218,6 +228,10 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [{ bla => 'blubb', runmode => 'mode1' }, 1, {}];
     };
 
+    it 'passes the application in the hint' => sub {
+      is_deeply \@hinted_apps, [['My::Application', 1]];
+    };
+
     it 'sets server_name instead of tags' => sub {
       is_deeply [map { $_->{server_name} } events->@*], [hostname, hostname];
     };
@@ -261,19 +275,24 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [$first == $second, $second == $third], [1, ''];
     };
 
-    it 'ignores recreated code references and keeps the options' => sub {
-      my $hub = Sentry::Hub->get_current_hub;
+    it 'keeps the client but uses the code references of every request' =>
+      sub {
+        my $hub = Sentry::Hub->get_current_hub;
+        local @My::ApplicationWithClosure::SENT_BY;
 
-      run_app('My::ApplicationWithClosure');
-      my $first = refaddr $hub->client;
-      run_app('My::ApplicationWithClosure');
+        run_app('My::ApplicationWithClosure');
+        my $first = refaddr $hub->client;
+        run_app('My::ApplicationWithClosure');
 
-      is_deeply [
-        refaddr $hub->client,
-        [sort keys $My::ApplicationWithClosure::OPTIONS->%*]
+        is_deeply [
+          refaddr $hub->client,
+          [
+            map { $_ - $My::ApplicationWithClosure::SENT_BY[0] }
+            @My::ApplicationWithClosure::SENT_BY
+          ],
         ],
-        [$first, [sort keys %My::Application::OPTIONS]];
-    };
+        [$first, [0, 1]];
+      };
 
     it 'keeps a given server_name' => sub {
       local $My::Application::OPTIONS{server_name} = 'web-1';

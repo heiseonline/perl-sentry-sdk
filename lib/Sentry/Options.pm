@@ -10,10 +10,11 @@ use Try::Tiny      qw(catch try);
 # Options are validated once at init: the code reading them runs inside
 # instrumented calls of the application and must not die on bad values.
 # A validator returns the normalized value or dies with the reason.
+use constant CALLBACKS =>
+  qw(before_breadcrumb before_send before_send_transaction);
+
 my %VALIDATORS = (
-  before_breadcrumb         => \&_code,
-  before_send               => \&_code,
-  before_send_transaction   => \&_code,
+  (map { ($_ => \&_code) } CALLBACKS),
   ignore_errors             => \&_patterns,
   ignore_transactions       => \&_transaction_patterns,
   max_breadcrumbs           => \&_count,
@@ -50,22 +51,32 @@ sub normalize ($package, $options) {
   my %normalized = $options->%*;
 
   for my $name (sort keys %VALIDATORS) {
-    my $value = $normalized{$name};
-    delete $normalized{$name};
-
+    my $value = _validated($name, delete $normalized{$name});
     if (defined $value) {
-      try {
-        $normalized{$name} = $VALIDATORS{$name}->($value);
-      } catch {
-        chomp(my $reason = $_);
-        logger->warn("Ignoring invalid option $name: $reason");
-      };
+      $normalized{$name} = $value;
+    } elsif (my $default = $DEFAULTS{$name}) {
+      $normalized{$name} = $default->();
     }
-
-    $normalized{$name} //= $DEFAULTS{$name}->() if $DEFAULTS{$name};
   }
 
   return \%normalized;
+}
+
+# The normalized callback options (before_send etc.), undef where missing
+sub callbacks ($package, $options) {
+  return { map { ($_ => _validated($_, $options->{$_})) } CALLBACKS };
+}
+
+sub _validated ($name, $value) {
+  return undef unless defined $value;
+
+  return try {
+    $VALIDATORS{$name}->($value);
+  } catch {
+    chomp(my $reason = $_);
+    logger->warn("Ignoring invalid option $name: $reason");
+    undef;
+  };
 }
 
 # For code that runs without an initialized client

@@ -1,6 +1,7 @@
 package CGI::Application::Plugin::Sentry::Request;
 use Mojo::Base -base, -signatures;
 
+use Scalar::Util qw(weaken);
 use Sentry::Hub;
 use Sentry::Logger qw(logger);
 use Sentry::SDK;
@@ -25,12 +26,25 @@ sub start ($class, %args) {
   $self->transaction($transaction);
 
   Sentry::SDK->configure_scope(sub ($scope) {
+    $scope->add_event_processor(_app_hint_processor($args{app}));
     $scope->set_tags({ runmode => $args{runmode} });
     $scope->set_transaction_name($args{name});
     $scope->set_span($transaction);
   });
 
   return $self;
+}
+
+# Weak references: the application holds the request, and its destruction
+# ends it, also if before_send keeps the hint. Not created in the
+# configure_scope callback of start(): a nested closure keeps its enclosing
+# closure alive, and with it %args and the application.
+sub _app_hint_processor ($app) {
+  weaken($app);
+  return sub ($event, $hint) {
+    weaken($hint->{cgiapp} = $app) if $app && !$hint->{cgiapp};
+    return $event;
+  };
 }
 
 sub finish ($self, $http_status = undef) {

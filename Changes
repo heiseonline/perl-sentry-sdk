@@ -87,7 +87,9 @@ Revision history for Sentry-SDK
       request must be adapted. (#28)
     - CGI::Application::Plugin::Sentry initializes the SDK at the first
       request and again only when sentry_options change, instead of in
-      every cgiapp_init, and no longer resets the hub. Every request runs in
+      every cgiapp_init, and no longer resets the hub. Callbacks such as
+      before_send are still taken from every request, so closures created
+      per request keep working. Every request runs in
       its own scope, from the prerun callback until teardown. Its callbacks
       are added to every application object, so they run ahead of
       cgiapp_prerun. The tags runtime and server_name and the breadcrumbs
@@ -214,6 +216,9 @@ Revision history for Sentry-SDK
     - Scope->clear resets the scope; error processors registered with
       add_error_processor are applied to events with an exception.
     - Sentry::DataScrubber is documented, with is_sensitive and json_body.
+    - CGI::Application plugin: the hint of events captured during a
+      request contains the application object as `cgiapp`, so before_send
+      needs no closure over it.
 
     Events and tracing
 
