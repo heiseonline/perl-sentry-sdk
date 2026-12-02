@@ -10,13 +10,29 @@ my $Payload = <<'PERL';
   package My::Id;
   sub TO_JSON { 'abc' }
 }
+{
+  package My::Named;
+  use overload '""' => sub {'named'}, fallback => 1;
+}
+{
+  package My::Failing;
+  use overload '""' => sub {'failing'}, fallback => 1;
+  sub TO_JSON { die "no JSON\n" }
+}
 my $number = '42';
 my $used_as_number = $number + 0;
+my $numeric_string = '12';
+my $infinity = 9**9**9;
+my $cycle = [];
+push @$cycle, $cycle;
 my $payload = {
-  booleans  => [Sentry::JSON::true(), Sentry::JSON::false(), \1, \0],
+  booleans  => [Sentry::JSON::true(), Sentry::JSON::false(), \1, \0, \'yes', \''],
   numbers   => [1, -2, 0.5, 1700000000.123456, $used_as_number],
-  strings   => ['42', "caf\x{e9}", "\x{1F600}", "a\n\"b\"/"],
+  infinite  => [$infinity, -$infinity],
+  strings   => ['42', "caf\x{e9}", "\x{1F600}", "a\n\"b\"/", $numeric_string],
   object    => bless({}, 'My::Id'),
+  objects   => [bless({}, 'My::Named'), bless([], 'My::Failing'), version->declare('1.2.3')],
+  cycle     => $cycle,
   undefined => undef,
   nested    => { b => [{}], a => {} },
 };
@@ -38,13 +54,25 @@ PERL
 
 subtest 'encoding does not depend on Cpanel::JSON::XS' => sub {
   my $expected
-    = '{"booleans":[true,false,true,false],"nested":{"a":{},"b":[{}]},'
+    = '{"booleans":[true,false,true,false,true,false],"cycle":[null],'
+    . '"infinite":["Inf","-Inf"],"nested":{"a":{},"b":[{}]},'
     . '"numbers":[1,-2,0.5,1700000000.12346,42],"object":"abc",'
-    . qq{"strings":["42","caf\xc3\xa9","\xf0\x9f\x98\x80","a\\n\\"b\\"/"],}
+    . '"objects":["named","failing","1.2.3"],'
+    . qq{"strings":["42","caf\xc3\xa9","\xf0\x9f\x98\x80","a\\n\\"b\\"/","12"],}
     . '"undefined":null}';
 
   is encode_in_child(1), $expected, 'JSON::PP';
   is encode_in_child(0), $expected, 'with Cpanel::JSON::XS if installed';
+};
+
+subtest 'other references become strings' => sub {
+  like encode_json([sub { }, \*STDOUT, \\1]),
+    qr/\A\["CODE\(0x\w+\)","GLOB\(0x\w+\)","REF\(0x\w+\)"\]\z/;
+};
+
+subtest 'NaN becomes a string' => sub {
+  my $nan = 9**9**9 - 9**9**9;
+  is encode_json([$nan]), qq{["$nan"]};
 };
 
 subtest 'decoding' => sub {

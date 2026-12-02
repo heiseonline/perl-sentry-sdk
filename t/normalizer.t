@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::JSON qw(encode_json false true);
+use Sentry::JSON qw(encode_json true);
 use Sentry::Normalizer;
 
 {
@@ -29,23 +29,7 @@ describe 'Sentry::Normalizer' => sub {
   it 'keeps plain data and booleans' => sub {
     is_deeply $normalizer->normalize(
       { a => [1, 'two', undef, \1, true], b => { c => 'd' } }),
-      { a => [1, 'two', undef, true, true], b => { c => 'd' } };
-  };
-
-  it 'turns references to scalars into booleans' => sub {
-    is_deeply $normalizer->normalize([\0, \1, \'yes', \'', \undef]),
-      [false, true, true, false, false];
-  };
-
-  it 'turns infinite numbers and NaN into strings' => sub {
-    my $inf = 9**9**9;
-
-    is encode_json($normalizer->normalize([$inf, -$inf, $inf - $inf, 1.5])),
-      encode_json(["$inf", "${\ -$inf}", "${\ ($inf - $inf)}", 1.5]);
-  };
-
-  it 'keeps numeric strings strings' => sub {
-    is encode_json($normalizer->normalize(['12', 12])), '["12",12]';
+      { a => [1, 'two', undef, \1, true], b => { c => 'd' } };
   };
 
   it 'breaks cycles' => sub {

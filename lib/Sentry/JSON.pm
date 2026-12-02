@@ -1,8 +1,11 @@
 package Sentry::JSON;
 use Sentry::Base;
 
-use Exporter qw(import);
-use JSON::PP ();
+use Exporter     qw(import);
+use JSON::PP     ();
+use POSIX        ();
+use Scalar::Util qw(blessed looks_like_number refaddr);
+use Sentry::Try  qw(try_catch);
 
 our @EXPORT_OK = qw(decode_json encode_json false true);
 
@@ -12,21 +15,54 @@ use constant false => JSON::PP::false;
 
 # Cpanel::JSON::XS is optional and much faster; 3.0201 is the first with
 # JSON::PP's booleans. Keys are sorted, so that equal data gives equal bytes.
-# Objects without TO_JSON become null; event data is normalized beforehand
-# (Sentry::Normalizer), which also leaves no infinite numbers.
 my $Codec = do {
   my $class
     = eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->VERSION('3.0201') }
     ? 'Cpanel::JSON::XS'
     : 'JSON::PP';
   my $codec = $class->new;
-  $codec->$_(1)
-    for qw(utf8 canonical allow_nonref allow_blessed convert_blessed);
+  $codec->$_(1) for qw(utf8 canonical allow_nonref);
   $codec;
 };
 
 sub encode_json ($data) {
-  return $Codec->encode($data);
+  return $Codec->encode(_jsonable($data, {}));
+}
+
+# What the codecs would die on, encode as null or, JSON::PP, as invalid JSON
+# becomes what Mojo::JSON made of it: data that cannot be encoded must
+# never cost the whole event.
+sub _jsonable ($value, $ancestors) {
+  my $type = ref $value;
+  return _finite($value) if !$type;
+
+  my $address = refaddr $value;
+  return undef if $ancestors->{$address};
+  local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
+
+  if (blessed $value) {
+    return $value   if $value->isa('JSON::PP::Boolean');
+    return "$value" if !$value->can('TO_JSON');
+
+    my ($data, $failed)
+      = try_catch(sub { (scalar $value->TO_JSON, 0) }, sub ($) { (undef, 1) });
+    return $failed ? "$value" : _jsonable($data, $ancestors);
+  }
+
+  return { map { ($_ => _jsonable($value->{$_}, $ancestors)) } keys $value->%* }
+    if $type eq 'HASH';
+  return [map { _jsonable($_, $ancestors) } $value->@*] if $type eq 'ARRAY';
+  return $$value ? true : false                         if $type eq 'SCALAR';
+  return "$value";
+}
+
+# JSON knows no infinity or NaN
+sub _finite ($value) {
+  return $value if !looks_like_number($value);
+
+  # Numeric use of a string would make the codecs write it as number
+  my $number = $value;
+  return $number != $number || abs $number > POSIX::DBL_MAX ? "$value" : $value;
 }
 
 sub decode_json ($bytes) {
@@ -51,8 +87,11 @@ Sentry::JSON - Internal: JSON for the SDK's payloads
 
 Internal. Encodes to and decodes from UTF-8 bytes with L<Cpanel::JSON::XS>
 3.0201 or newer if it is installed, else with the core module L<JSON::PP>.
-Both give the same JSON for normalized data, apart from the formatting of
-floating point numbers. Keys are sorted. C<true> and C<false> are L<JSON::PP::Boolean>
+Keys are sorted. Like L<Mojo::JSON>, encoding never fails on data: objects
+become their C<TO_JSON> data or their string, references to scalars
+booleans, other references, infinity and NaN strings, and cycles C<null>.
+Both codecs give the same JSON, apart from the formatting of floating point
+numbers. C<true> and C<false> are L<JSON::PP::Boolean>
 values, which both decode JSON booleans to.
 
 =cut

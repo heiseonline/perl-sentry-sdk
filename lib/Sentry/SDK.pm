@@ -20,7 +20,7 @@ sub init ($package, $given_options = {}) {
     sdk => {
       name     => 'sentry.perl',
       packages => [{ name => 'cpan:Sentry-SDK', version => "$VERSION" }],
-      version  => $VERSION,
+      version  => "$VERSION",
     },
   };
 

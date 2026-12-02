@@ -23,7 +23,7 @@ sub default_options () {
         name     => 'sentry.perl',
         packages =>
           [{ name => 'cpan:Sentry-SDK', version => "$Sentry::SDK::VERSION" }],
-        version => $Sentry::SDK::VERSION
+        version => "$Sentry::SDK::VERSION"
       }
     },
     default_integrations   => 1,
