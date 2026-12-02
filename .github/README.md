@@ -143,6 +143,21 @@ flowchart TD
 
 <!-- TODO: what is never sent, what send_default_pii adds, denylist, max_request_body_size, how to verify with before_send -->
 
+## Dependencies and supply chain
+
+Every dependency runs with your application's permissions, so Sentry::SDK keeps the list short:
+
+| | |
+|---|---|
+| **Required** | Perl core modules, plus [`IO::Socket::SSL`](https://metacpan.org/pod/IO::Socket::SSL) and [`Net::SSLeay`](https://metacpan.org/pod/Net::SSLeay) for https DSNs |
+| **Optional** | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), used only if your application loads it; [`Cpanel::JSON::XS`](https://metacpan.org/pod/Cpanel::JSON::XS) for faster JSON |
+
+Integrations never install the library they instrument. They switch on when your application loads it.
+
+Releases are built from the tagged commit and uploaded to CPAN by CI, after manual approval. The CI actions are pinned by commit SHA.
+
+CPAN installs the newest release of everything by default. To deploy exactly what you tested, pin your versions, for example with a `cpanfile.snapshot` and [`Carton`](https://metacpan.org/pod/Carton).
+
 ## Configuration
 
 <!-- TODO: table of the 10 most used options with defaults; link to the full list in the POD -->
