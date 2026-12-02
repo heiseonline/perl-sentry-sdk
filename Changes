@@ -24,6 +24,23 @@ Revision history for Sentry-SDK
     such a transaction.
   - Exceptions that are unblessed references are reported with their
     reference type (e.g. HASH) and a dump limited to three levels.
+  - Mojolicious::Plugin::SentrySDK pushes the request scope in
+    around_dispatch instead of around_action, so hooks, bridges and
+    rendering run in the request scope as well. Each request scope starts
+    without breadcrumbs. Exceptions are captured in around_dispatch and
+    rethrown to Mojolicious' exception handling. Transactions are finished
+    once the response has been rendered (after_dispatch), so delayed
+    responses report their real status and duration. Migration: code that
+    read breadcrumbs or scope data of the root scope after a request, or
+    relied on the plugin rendering exceptions itself, must be adapted.
+  - The Mojo::UserAgent integration records non-blocking requests when the
+    response arrives and adds their breadcrumb to the scope that was
+    current when the request was started.
+
+  New:
+
+  - Sentry::Hub->run_in_scope($scope, $cb) makes a given scope current for
+    the duration of $cb, e.g. for callbacks of non-blocking operations.
 
   Fixes:
 

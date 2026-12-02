@@ -114,7 +114,30 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 =head1 SYNOPSIS
 
+  $app->plugin(SentrySDK => { dsn => '...', traces_sample_rate => 0.1 });
+
 =head1 DESCRIPTION
+
+Captures exceptions and records a transaction per routed request.
+
+Every request runs in its own scope, from L<Mojolicious/"around_dispatch">
+until the response has been rendered. Breadcrumbs, tags, users and contexts
+set during the request stay in that scope.
+
+Callbacks of non-blocking operations (timers, non-blocking user agent
+requests, promises) run after the request scope has been left, in the
+process-wide root scope. Anything they set via
+L<Sentry::SDK/"configure_scope"> stays there and applies to everything
+captured later by this process. To work on the request scope in such a
+callback, make it current explicitly:
+
+  my $scope = $c->stash('sentry.scope');
+  Mojo::IOLoop->timer(1 => sub {
+    Sentry::Hub->get_current_hub->run_in_scope($scope, sub ($scope) {
+      $scope->set_user({ id => $user_id });
+      Sentry::SDK->capture_message('done');
+    });
+  });
 
 =head1 OPTIONS
 
