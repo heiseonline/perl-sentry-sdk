@@ -7,6 +7,11 @@ no warnings 'experimental::signatures';    ## no critic (TestingAndDebugging::Pr
 use Carp      qw(croak);
 use Sub::Util qw(set_subname);
 
+# Only what the SDK uses; a bundle like ':5.16' would bring `switch`, which
+# is deprecated. unicode_strings: string operations independent of the
+# internal encoding.
+use constant _FEATURES => qw(signatures state unicode_strings);
+
 # The SDK must not dictate the application's version of an object system, so
 # its classes get by with this: a constructor and accessors with defaults.
 # Attributes are hash entries, so moving to perl's `class` feature later
@@ -31,7 +36,7 @@ sub import ($class, $base = undef) {
 
   strict->import;
   warnings->import;
-  feature->import(':5.16', 'signatures');
+  feature->import(_FEATURES);
   warnings->unimport('experimental::signatures');
   return;
 }
@@ -84,9 +89,9 @@ Sentry::Base - Internal: base class and pragmas of the SDK's modules
 
 =head1 DESCRIPTION
 
-Internal. Enables C<strict>, C<warnings>, the features of perl 5.16
-(like C<state>) and C<signatures> (without the experimental warning of
-perls before 5.36) and, with C<-base> or a base class, makes the caller a class with a constructor and C<has>.
+Internal. Enables C<strict>, C<warnings> and the features C<signatures>
+(without the experimental warning of perls before 5.36), C<state> and
+C<unicode_strings> and, with C<-base> or a base class, makes the caller a class with a constructor and C<has>.
 
 C<has> creates accessors: without argument they return the value, with one
 they set it and return the object. A default is a constant or a code ref,

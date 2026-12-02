@@ -76,6 +76,13 @@ CODE
     'strict';
 };
 
+subtest 'only the features it needs' => sub {
+  ok eval "package My::Features; use Sentry::Base; state \$x; 1",           ## no critic (BuiltinFunctions::ProhibitStringyEval)
+    'state';
+  ok !eval "package My::Features; use Sentry::Base; given (1) { } 1",       ## no critic (BuiltinFunctions::ProhibitStringyEval)
+    'no switch';
+};
+
 subtest 'classes do not pass the pragmas on' => sub {
   my @warnings;
   local $SIG{__WARN__} = sub { push @warnings, @_ };
