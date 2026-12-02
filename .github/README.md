@@ -21,12 +21,12 @@
 
 ## Why Sentry::SDK
 
-- **Errors with context.** Chained exceptions, stack traces with source context, breadcrumbs from SQL, HTTP and logs, and the request that failed.
-- **Tracing that connects.** Transactions and spans for requests, database queries, HTTP calls and templates, continued across services via `sentry-trace` and `baggage`.
+- **Errors with context.** Chained exceptions, stack traces with source context, breadcrumbs from SQL and HTTP, and the request that failed.
+- **Tracing.** Transactions and spans for requests, database queries, HTTP calls and templates. Outgoing requests carry a `sentry-trace` header; continuing incoming traces and `baggage` are planned.
 - **Correct under concurrency.** Every request gets its own scope, also across [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), timers and non-blocking HTTP callbacks.
-- **Private by default.** Credentials, cookies and personal data are scrubbed before anything leaves the process.
-- **Never in the way.** Events are sent after the response, non-blocking where an event loop runs, and an integration that doesn't fit your versions switches itself off instead of breaking your app.
-- **Small footprint.** The core depends on Perl core modules only. [`Mojolicious`](https://metacpan.org/pod/Mojolicious) is optional.
+- **Private by default.** Request data leaves out cookies, client IPs and the process environment unless you enable `send_default_pii`. Credentials and session cookies are always filtered.
+- **Never in the way.** Mojolicious apps send in the background of the event loop, CGI::Application apps after the response, scripts with a 2-second limit. An integration that doesn't fit your versions switches itself off instead of breaking your app.
+- **Small footprint.** The core needs Perl core modules plus [`IO::Socket::SSL`](https://metacpan.org/pod/IO::Socket::SSL) for https. [`Mojolicious`](https://metacpan.org/pod/Mojolicious) is optional.
 
 ## Quick start
 
@@ -66,16 +66,6 @@ Sentry::SDK->init({ traces_sample_rate => 0.2 });
 </details>
 
 <details>
-<summary><b>Plack / PSGI</b></summary>
-
-```perl
-# TODO: final API of the PSGI middleware
-enable 'SentrySDK', dsn => $ENV{SENTRY_DSN};
-```
-
-</details>
-
-<details>
 <summary><b>Scripts and workers</b></summary>
 
 ```perl
@@ -104,24 +94,26 @@ Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
 
 | | |
 |---|---|
-| **Errors** | exceptions incl. [`Exception::Class`](https://metacpan.org/pod/Exception::Class) / [`Throwable`](https://metacpan.org/pod/Throwable) / [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception), chained causes, mechanism, source context, local variables *(opt-in)* |
-| **Tracing** | request transactions, spans for DB / HTTP / templates / subprocesses, distributed tracing, sampling and `traces_sampler` |
-| **Context** | request data, user, tags, contexts, breadcrumbs, release and environment from CI or git |
-| **Products** | release health, structured logs, metrics, cron check-ins, user feedback, attachments |
+| **Errors** | exceptions incl. [`Exception::Class`](https://metacpan.org/pod/Exception::Class) / [`Throwable`](https://metacpan.org/pod/Throwable) / [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception), chained causes, mechanism, source context |
+| **Tracing** | request transactions, spans for DB / HTTP / templates / subprocesses, outgoing `sentry-trace`, `traces_sample_rate` |
+| **Context** | request data, user, tags, contexts, breadcrumbs, release and environment (`SENTRY_RELEASE`, `SENTRY_ENVIRONMENT`) |
 | **Control** | `before_send`, `ignore_errors`, `sample_rate`, rate limits, client reports |
+
+*Planned for 2.0:* local variables in stack frames, `traces_sampler`, incoming trace continuation and `baggage`, release from CI or git, release health, structured logs, metrics, cron check-ins, user feedback, attachments.
 
 <!-- TODO: verify every row against the final feature set -->
 
 ## Integrations
 
-| Area | Supported |
-|---|---|
-| Web | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), [`CGI::Application`](https://metacpan.org/pod/CGI::Application), [`Plack`](https://metacpan.org/pod/Plack) / PSGI, [`FCGI`](https://metacpan.org/pod/FCGI) (FastCGI) |
-| Databases | [`DBI`](https://metacpan.org/pod/DBI), [`DBIx::Class`](https://metacpan.org/pod/DBIx::Class), [`MongoDB`](https://metacpan.org/pod/MongoDB), [`Redis`](https://metacpan.org/pod/Redis), [`Cache::Memcached`](https://metacpan.org/pod/Cache::Memcached), [`Search::Elasticsearch`](https://metacpan.org/pod/Search::Elasticsearch) |
-| HTTP clients | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) (incl. [`LWP::Simple`](https://metacpan.org/pod/LWP::Simple), [`WWW::Mechanize`](https://metacpan.org/pod/WWW::Mechanize)), [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny), [`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent) |
-| Templates | [`Mojo::Template`](https://metacpan.org/pod/Mojo::Template), [`Template`](https://metacpan.org/pod/Template) (Template Toolkit), [`HTML::Template`](https://metacpan.org/pod/HTML::Template), [`XML::LibXSLT`](https://metacpan.org/pod/XML::LibXSLT) |
-| Logging | [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl), [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) *(opt-in)* |
-| Other | subprocesses ([`Mojo::IOLoop::Subprocess`](https://metacpan.org/pod/Mojo::IOLoop::Subprocess)), mail, [`SOAP::Lite`](https://metacpan.org/pod/SOAP::Lite), [`Net::LDAP`](https://metacpan.org/pod/Net::LDAP), [`Net::FTP`](https://metacpan.org/pod/Net::FTP) |
+| Area | Available | Planned |
+|---|---|---|
+| Web | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), [`CGI::Application`](https://metacpan.org/pod/CGI::Application) | [`Plack`](https://metacpan.org/pod/Plack) / PSGI, [`FCGI`](https://metacpan.org/pod/FCGI) (FastCGI), [`mod_perl2`](https://metacpan.org/pod/mod_perl2) |
+| Databases | [`DBI`](https://metacpan.org/pod/DBI) | [`DBIx::Class`](https://metacpan.org/pod/DBIx::Class), [`MongoDB`](https://metacpan.org/pod/MongoDB), [`Redis`](https://metacpan.org/pod/Redis), [`Cache::Memcached`](https://metacpan.org/pod/Cache::Memcached), [`Search::Elasticsearch`](https://metacpan.org/pod/Search::Elasticsearch) |
+| HTTP clients | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) (incl. [`LWP::Simple`](https://metacpan.org/pod/LWP::Simple), [`WWW::Mechanize`](https://metacpan.org/pod/WWW::Mechanize)), [`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent) | [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny) |
+| Templates | [`Mojo::Template`](https://metacpan.org/pod/Mojo::Template) | [`Template`](https://metacpan.org/pod/Template) (Template Toolkit), [`HTML::Template`](https://metacpan.org/pod/HTML::Template), [`HTML::Template::Pro`](https://metacpan.org/pod/HTML::Template::Pro), [`XML::LibXSLT`](https://metacpan.org/pod/XML::LibXSLT) |
+| Logging | | [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl), [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) |
+| Async | [`Mojo::IOLoop`](https://metacpan.org/pod/Mojo::IOLoop), [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), [`Mojo::IOLoop::Subprocess`](https://metacpan.org/pod/Mojo::IOLoop::Subprocess) | |
+| Other | | subprocesses (`system`, backticks, [`IPC::Open3`](https://metacpan.org/pod/IPC::Open3), [`IPC::Cmd`](https://metacpan.org/pod/IPC::Cmd)), mail ([`MIME::Lite`](https://metacpan.org/pod/MIME::Lite)), socket connects, `sleep`, [`SOAP::Lite`](https://metacpan.org/pod/SOAP::Lite), [`Net::LDAP`](https://metacpan.org/pod/Net::LDAP), [`Net::FTP`](https://metacpan.org/pod/Net::FTP), [`Image::Magick`](https://metacpan.org/pod/Image::Magick) |
 
 Integrations switch on automatically when the module is loaded.
 
@@ -132,7 +124,7 @@ Integrations switch on automatically when the module is loaded.
 ```mermaid
 flowchart TD
   app["your code"] --> scopes["scopes<br/>global · isolation · current"]
-  scopes --> pipeline["before_send · sampling<br/>scrubbing"]
+  scopes --> pipeline["sampling · ignore rules<br/>before_send"]
   pipeline --> transport["transport<br/>after the response"]
   transport --> sentry[("Sentry")]
 ```
@@ -154,7 +146,7 @@ Every dependency runs with your application's permissions, so Sentry::SDK keeps 
 
 Integrations never install the library they instrument. They switch on when your application loads it.
 
-Releases are built from the tagged commit and uploaded to CPAN by CI, after manual approval. The CI actions are pinned by commit SHA.
+Releases are normally made by CI from `master` after manual approval: it uploads to CPAN and tags the release commit. The CI actions are pinned by commit SHA.
 
 CPAN installs the newest release of everything by default. To deploy exactly what you tested, pin your versions, for example with a `cpanfile.snapshot` and [`Carton`](https://metacpan.org/pod/Carton).
 
@@ -172,11 +164,11 @@ CPAN installs the newest release of everything by default. To deploy exactly wha
 |---|---|
 | Perl | 5.30 and newer, tested up to the latest release |
 | [`Mojolicious`](https://metacpan.org/pod/Mojolicious) | optional; 8.0 and newer |
-| Sentry | sentry.io and self-hosted |
+| Sentry | sentry.io and self-hosted 20.6.0 or newer (envelope endpoint) |
 
 ## Upgrading from 1.x
 
-2.0 is a major release. The [migration guide](../MIGRATION.md) lists every incompatible change with its migration step.
+2.0 is a major release. Until it is published, the `{{$NEXT}}` section of [Changes](../Changes) lists every incompatible change with its migration step; the [migration guide](../MIGRATION.md) is being written.
 
 ## Contributing · Security · License
 
