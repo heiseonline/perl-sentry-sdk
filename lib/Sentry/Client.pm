@@ -108,14 +108,10 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
   my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
   $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
 
-  my $origin
-    = Sentry::Stacktrace::Origin->new(map { ($_ => $self->_options->{$_}) }
-      grep { $self->_options->{$_} } qw(in_app_include in_app_exclude));
-
   my @chain = Sentry::Exception->new(thrown => $exception)->chain;
   my @values;
   for my $id (0 .. $#chain) {
-    my $value = $self->_exception_value($chain[$id], $origin, $id == 0);
+    my $value = $self->_exception_value($chain[$id], $id == 0);
 
     $value->{mechanism}
       = { %mechanism, @chain > 1 ? (exception_id => $id) : () };
@@ -133,14 +129,16 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
   };
 }
 
-sub _exception_value ($self, $exception, $origin, $is_captured) {
+sub _exception_value ($self, $exception, $is_captured) {
   # Without a known stack the best we have is the capturing call site
-  my $frames = $exception->caller_frames;
-  my $stacktrace
-    = $frames
-    ? Sentry::Stacktrace->new(caller_frames => $frames, origin => $origin)
-    : $is_captured ? Sentry::Stacktrace->from_caller(origin => $origin)
-    :                undef;
+  my $frames     = $exception->caller_frames;
+  my $stacktrace = $frames ? Sentry::Stacktrace->new(
+    caller_frames => $frames,
+    $self->_stacktrace_options
+    )
+    : $is_captured && $self->_options->{attach_stacktrace}
+    ? Sentry::Stacktrace->from_caller($self->_stacktrace_options)
+    : undef;
 
   my $module = $exception->module;
   return {
@@ -149,6 +147,33 @@ sub _exception_value ($self, $exception, $origin, $is_captured) {
     defined $module                        ? (module     => $module)     : (),
     $stacktrace && $stacktrace->frames->@* ? (stacktrace => $stacktrace) : (),
   };
+}
+
+sub _stacktrace_options ($self) {
+  my $options = $self->_options;
+  return (
+    origin => Sentry::Stacktrace::Origin->new(
+      map  { ($_ => $options->{$_}) }
+      grep { $options->{$_} } qw(in_app_include in_app_exclude)
+    ),
+    include_source_context => $options->{include_source_context},
+  );
+}
+
+# Like sentry-python: messages get the stack of the place they were captured
+# at, as current thread. Sentry groups them by it.
+sub _attach_stacktrace ($self, $event) {
+  return
+       if !$self->_options->{attach_stacktrace}
+    || ($event->{type} // '') eq 'transaction'
+    || any { defined $event->{$_} } qw(exception stacktrace threads);
+
+  my $stacktrace = Sentry::Stacktrace->from_caller($self->_stacktrace_options);
+  return if !$stacktrace->frames->@*;
+
+  $event->{threads} = { values =>
+      [{ stacktrace => $stacktrace, crashed => false, current => true }] };
+  return;
 }
 
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
@@ -304,6 +329,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
 
   $self->_apply_client_options(\%prepared);
   $self->_apply_integrations_metadata(\%prepared);
+  $self->_attach_stacktrace(\%prepared);
 
   # If we have scope given to us, use it as the base for further modifications.
   # This allows us to prevent unnecessary copying of data if `capture_context`

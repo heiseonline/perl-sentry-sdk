@@ -1,7 +1,7 @@
 package Sentry::Options;
 use Mojo::Base -strict, -signatures;
 
-use Scalar::Util   qw(looks_like_number);
+use Scalar::Util   qw(blessed looks_like_number);
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Try::Tiny      qw(catch try);
@@ -14,6 +14,8 @@ use constant CALLBACKS =>
 
 my %VALIDATORS = (
   (map { ($_ => \&_code) } CALLBACKS),
+  attach_stacktrace         => \&_flag,
+  include_source_context    => \&_flag,
   denylist                  => \&_patterns,
   ignore_errors             => \&_patterns,
   ignore_transactions       => \&_transaction_patterns,
@@ -35,15 +37,17 @@ use constant DEFAULT_NORMALIZE_DEPTH       => 10;
 use constant DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
 
 my %DEFAULTS = (
-  ignore_errors         => sub { [] },
-  ignore_transactions   => sub { [] },
-  max_breadcrumbs       => \&DEFAULT_MAX_BREADCRUMBS,
-  max_spans             => \&DEFAULT_MAX_SPANS,
-  max_value_length      => \&DEFAULT_MAX_VALUE_LENGTH,
-  normalize_depth       => \&DEFAULT_NORMALIZE_DEPTH,
-  normalize_max_breadth => \&DEFAULT_NORMALIZE_MAX_BREADTH,
-  sample_rate           => sub {1},
-  server_name           => \&_hostname,
+  attach_stacktrace      => sub {1},
+  include_source_context => sub {1},
+  ignore_errors          => sub { [] },
+  ignore_transactions    => sub { [] },
+  max_breadcrumbs        => \&DEFAULT_MAX_BREADCRUMBS,
+  max_spans              => \&DEFAULT_MAX_SPANS,
+  max_value_length       => \&DEFAULT_MAX_VALUE_LENGTH,
+  normalize_depth        => \&DEFAULT_NORMALIZE_DEPTH,
+  normalize_max_breadth  => \&DEFAULT_NORMALIZE_MAX_BREADTH,
+  sample_rate            => sub {1},
+  server_name            => \&_hostname,
 );
 
 # Returns a normalized copy; options it doesn't know are passed through
@@ -93,6 +97,16 @@ sub _hostname () {
 sub _code ($value) {
   die "not a code reference\n" unless ref $value eq 'CODE';
   return $value;
+}
+
+sub _flag ($value) {
+  die "not a boolean\n" if ref $value && !_is_boolean($value);
+  return $value ? 1 : 0;
+}
+
+# JSON booleans from configuration files
+sub _is_boolean ($value) {
+  return blessed $value && $value->isa('JSON::PP::Boolean');
 }
 
 sub _rate ($value) {

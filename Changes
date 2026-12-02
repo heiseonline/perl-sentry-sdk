@@ -75,6 +75,10 @@ Revision history for Sentry-SDK
       reference type (e.g. HASH) and a dump limited to three levels,
       scrubbed like request data. Nested objects are dumped as their class
       name only.
+    - Messages carry the stack trace of the place they were captured at,
+      as sentry-python does with the new option attach_stacktrace (default
+      on). Sentry groups messages by it. Migration: set attach_stacktrace =>
+      0 to keep the old grouping.
     - max_value_length defaults to 8192 instead of 250 characters and
       applies to all strings of an event, ellipsis included: also exception
       values, breadcrumbs (SQL statements), spans, request data, contexts
@@ -209,6 +213,8 @@ Revision history for Sentry-SDK
       errors and messages).
     - max_breadcrumbs (default 100, SENTRY_MAX_BREADCRUMBS; #22),
       max_spans, server_name, normalize_depth and normalize_max_breadth.
+    - attach_stacktrace (see above) and include_source_context (default
+      on; 0 sends no source code).
     - trace_propagation_targets: hosts, URL prefixes or regexes the URL of
       an outgoing request must match to get a sentry-trace header (default:
       all). Unlike in sentry-python and sentry-javascript, strings are no
@@ -308,7 +314,6 @@ Revision history for Sentry-SDK
     - The Mojolicious plugin collects and scrubs the request data only when
       an event or a sampled transaction needs it, instead of twice per
       request.
-    - The source file cache is bounded.
     - Exception messages can no longer make capturing take minutes:
       stripping an appended stack trace backtracked quadratically on
       crafted messages (e.g. containing user input). Exception values are
@@ -340,6 +345,10 @@ Revision history for Sentry-SDK
       the original stack trace, also from Try::Tiny catch blocks.
     - Source context of UTF-8 files is no longer garbled; undecodable bytes
       (e.g. Latin-1) are replaced by U+FFFD. (#33)
+    - Source context is only read from Perl files and templates of up to
+      1 MB. File names of frames can be set by code (`#line`), so any
+      readable file (e.g. /etc/passwd) could end up in an event. The source
+      file cache is bounded to 10 MB.
 
     Tracing
 

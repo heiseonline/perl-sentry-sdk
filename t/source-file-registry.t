@@ -44,6 +44,57 @@ describe 'Sentry::SourceFileRegistry' => sub {
       is(scalar $cache->set_calls->@*, 1);
     };
 
+    describe 'files' => sub {
+      my $dir;
+
+      before each => sub { $dir = tempdir };
+
+      my $context_line = sub ($name, $content) {
+        my $file = write_file("$dir/$name", $content);
+        return $registry->get_context_lines($file, 1)->{context_line};
+      };
+
+      it 'reads Perl code and templates' => sub {
+        is_deeply [map { $context_line->($_, "line of $_\n") }
+            qw(a.pm a.pl a.t a.cgi a.psgi a.html.ep a.tt a.tmpl A.PM)],
+          [map {"line of $_"}
+            qw(a.pm a.pl a.t a.cgi a.psgi a.html.ep a.tt a.tmpl A.PM)];
+      };
+
+      it 'reads scripts without extension only with a perl shebang' => sub {
+        is_deeply [
+          $context_line->('script',  "#!/usr/bin/env perl\n"),
+          $context_line->('script2', "#!/bin/sh\nperl\n"),
+          $context_line->('hosts',   "127.0.0.1 localhost\n"),
+          ],
+          ['#!/usr/bin/env perl', undef, undef];
+      };
+
+      it 'reads no other files' => sub {
+        is_deeply [
+          $context_line->('secrets.yml', "password: x\n"),
+          $context_line->('.env',        "#!perl\n"),
+          $context_line->('id_rsa.pub',  "ssh-rsa x\n"),
+          ],
+          [undef, undef, undef];
+      };
+
+      it 'reads no files above 1 MB' => sub {
+        is_deeply [
+          $context_line->('small.pm', 'x' x 1_000_000),
+          $context_line->('big.pm',   'x' x 1_000_001),
+          ],
+          ['x' x 1_000_000, undef];
+      };
+
+      it 'tells the cache the size of the source' => sub {
+        my $file = write_file("$dir/a.pm", "abc\n");
+        $registry->get_context_lines($file, 1);
+
+        is_deeply $cache->_sizes, { $file => 4 };
+      };
+    };
+
     describe 'decoding' => sub {
       my $dir;
 

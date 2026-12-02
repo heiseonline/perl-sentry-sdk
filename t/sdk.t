@@ -31,16 +31,18 @@ sub default_options () {
         version  => $Sentry::SDK::VERSION
       }
     },
-    default_integrations  => 1,
-    ignore_errors         => [],
-    ignore_transactions   => [],
-    max_breadcrumbs       => 100,
-    max_spans             => 1000,
-    max_value_length      => 8192,
-    normalize_depth       => 10,
-    normalize_max_breadth => 1000,
-    sample_rate           => 1,
-    server_name           => hostname(),
+    default_integrations   => 1,
+    attach_stacktrace      => 1,
+    ignore_errors          => [],
+    ignore_transactions    => [],
+    include_source_context => 1,
+    max_breadcrumbs        => 100,
+    max_spans              => 1000,
+    max_value_length       => 8192,
+    normalize_depth        => 10,
+    normalize_max_breadth  => 1000,
+    sample_rate            => 1,
+    server_name            => hostname(),
   );
 }
 

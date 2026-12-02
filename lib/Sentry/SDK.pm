@@ -357,6 +357,24 @@ C<[Object]> or C<[Array]>, only the first C<normalize_max_breadth> (default
 1000) keys or items are kept. Reference cycles are broken, objects are sent
 as the result of their C<TO_JSON> method or as string.
 
+=head3 attach_stacktrace
+
+Messages (L</capture_message>) get the stack trace of the place they were
+captured at, and so do exceptions that carry no stack trace of their own and
+were not seen by the die handler integration. Enabled by default. Sentry
+groups such events by their stack trace; set to 0 to send messages without
+one.
+
+=head3 include_source_context
+
+Stack trace frames carry the surrounding lines of source code. Enabled by
+default. Only Perl files (C<.pm>, C<.pl>, C<.t>, C<.cgi>, C<.fcgi>,
+C<.psgi>, C<.plx>, and files without extension starting with a C<perl>
+shebang line) and templates (C<.ep>, C<.mt>, C<.tt>, C<.tt2>, C<.tmpl>,
+C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
+code (C<#line>) and must not make the SDK send arbitrary files. Set to 0 to
+send no source code to Sentry.
+
 =head3 integrations
 
   Sentry::SDK->init({

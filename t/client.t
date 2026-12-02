@@ -82,6 +82,43 @@ describe 'Sentry::Client' => sub {
       is $event{message} => 'hello';
     };
 
+    it 'attaches the stack of the capturing code as current thread' => sub {
+      my $capture_line = __LINE__ + 1;
+      $client->capture_message('hello');
+
+      my $threads
+        = decode_json(encode_json($transport->events_sent->[0]{threads}))
+        ->{values};
+      my $innermost = $threads->[0]{stacktrace}{frames}[-1];
+      is_deeply [
+        scalar $threads->@*,
+        $threads->[0]->@{qw(crashed current)},
+        $innermost->@{qw(abs_path lineno)},
+        defined $innermost->{context_line} ? 1 : 0
+        ],
+        [1, false, true, __FILE__, $capture_line, 1];
+    };
+
+    it 'attaches no stack trace without attach_stacktrace' => sub {
+      $client->_options->{attach_stacktrace} = 0;
+      $client->capture_message('hello');
+      $client->capture_exception(My::Chained->new(message => 'oops'));
+
+      is_deeply [
+        exists $transport->events_sent->[0]{threads} ? 1 : 0,
+        exists $transport->events_sent->[1]{exception}{values}[0]{stacktrace}
+        ? 1
+        : 0
+        ],
+        [0, 0];
+    };
+
+    it 'attaches no stack trace to transactions' => sub {
+      $client->capture_event({ type => 'transaction', transaction => '/' });
+
+      ok !exists $transport->events_sent->[0]{threads};
+    };
+
     it 'w/ scope' => sub {
       my %tags  = (foo => 'bar', bar => 'baz');
       my $scope = Sentry::Hub::Scope->new(tags => {%tags});
@@ -206,6 +243,16 @@ describe 'Sentry::Client' => sub {
         is_deeply [$innermost->@{qw(abs_path lineno)}],
         [__FILE__, $capture_line];
       };
+
+    it 'sends no source context without include_source_context' => sub {
+      $client->_options->{include_source_context} = 0;
+      $client->capture_exception("boom\n");
+
+      my $innermost
+        = sent_exceptions($transport)->[0]{stacktrace}{frames}[-1];
+      is_deeply [$innermost->{abs_path}, exists $innermost->{context_line}],
+        [__FILE__, ''];
+    };
 
     it 'sends no stack trace for causes without one' => sub {
       $client->capture_exception(My::Chained->new(

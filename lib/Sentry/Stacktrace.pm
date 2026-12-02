@@ -15,8 +15,9 @@ use constant NOISE_MODULES => {
 };
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
-has caller_frames => sub { [] };
-has origin        => sub { Sentry::Stacktrace::Origin->new };
+has caller_frames          => sub { [] };
+has origin                 => sub { Sentry::Stacktrace::Origin->new };
+has include_source_context => 1;
 
 has frame_filter => sub {
   sub ($frame) {
@@ -53,12 +54,13 @@ sub _build_frames ($self) {
 
     push @frames,
       Sentry::Stacktrace::Frame->new(
-        module   => $module,
-        abs_path => $filename,
-        filename => $origin->filename($filename),
-        line     => $line,
-        function => $enclosing,
-        in_app   => $origin->is_in_app($module, $filename),
+        module                 => $module,
+        abs_path               => $filename,
+        filename               => $origin->filename($filename),
+        line                   => $line,
+        function               => $enclosing,
+        in_app                 => $origin->is_in_app($module, $filename),
+        include_source_context => $self->include_source_context,
       );
 
     $subroutine //= '';

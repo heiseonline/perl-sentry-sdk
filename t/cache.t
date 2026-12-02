@@ -32,6 +32,29 @@ describe 'Sentry::Cache' => sub {
     is_deeply $cache->_cache => { b => 2, c => 4 };
   };
 
+  it 'evicts the oldest entries beyond max_size, but keeps the newest' =>
+    sub {
+      $cache->max_size(10);
+      $cache->set(a => 1, 4);
+      $cache->set(b => 2, 4);
+      $cache->set(c => 3, 4);
+      my $after_c = { $cache->_cache->%* };
+      $cache->set(d => 4, 20);
+
+      is_deeply [$after_c, $cache->_cache, $cache->_size],
+      [{ b => 2, c => 3 }, { d => 4 }, 20];
+    };
+
+  it 'keeps an entry set again, even if it was the oldest' => sub {
+    $cache->max_size(10);
+    $cache->set(a => 1, 5);
+    $cache->set(b => 2, 4);
+    $cache->set(a => 3, 8);
+
+    is_deeply [$cache->_cache, $cache->_keys, $cache->_size],
+      [{ a => 3 }, ['a'], 8];
+  };
+
   it 'get_instance()' => sub {
     Sentry::Cache->get_instance()->set(foo => 'bar');
 

@@ -6,7 +6,8 @@ use Sentry::SourceFileRegistry;
 
 # abs_path is the file as perl knows it, filename its display name
 has [qw(module abs_path filename line function in_app)];
-has _source_file_registry => sub { Sentry::SourceFileRegistry->new };
+has include_source_context => 1;
+has _source_file_registry  => sub { Sentry::SourceFileRegistry->new };
 
 sub TO_JSON ($self) {
   my %frame = (
@@ -15,8 +16,10 @@ sub TO_JSON ($self) {
     filename => $self->filename,
     lineno   => $self->line,
     module   => $self->module,
-    $self->_source_file_registry->get_context_lines($self->abs_path,
-      $self->line)->%*,
+    $self->include_source_context
+    ? $self->_source_file_registry->get_context_lines($self->abs_path,
+      $self->line)->%*
+    : (),
   );
 
   # Code outside of any subroutine

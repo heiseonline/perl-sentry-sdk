@@ -13,15 +13,17 @@ sub normalized_with_warnings ($options) {
 }
 
 my %DEFAULTS = (
-  ignore_errors         => [],
-  ignore_transactions   => [],
-  max_breadcrumbs       => 100,
-  max_spans             => 1000,
-  max_value_length      => 8192,
-  normalize_depth       => 10,
-  normalize_max_breadth => 1000,
-  sample_rate           => 1,
-  server_name           => hostname(),
+  attach_stacktrace      => 1,
+  ignore_errors          => [],
+  ignore_transactions    => [],
+  include_source_context => 1,
+  max_breadcrumbs        => 100,
+  max_spans              => 1000,
+  max_value_length       => 8192,
+  normalize_depth        => 10,
+  normalize_max_breadth  => 1000,
+  sample_rate            => 1,
+  server_name            => hostname(),
 );
 
 describe 'Sentry::Options' => sub {
@@ -44,6 +46,8 @@ describe 'Sentry::Options' => sub {
       before_breadcrumb         => $callback,
       before_send               => $callback,
       before_send_transaction   => $callback,
+      attach_stacktrace         => 0,
+      include_source_context    => 0,
       ignore_errors             => ['My::Error', qr/boom/],
       max_breadcrumbs           => 0,
       max_spans                 => 10,
@@ -92,6 +96,7 @@ describe 'Sentry::Options' => sub {
 
   it 'falls back to the default for invalid values and warns' => sub {
     my $result = normalized_with_warnings({
+      attach_stacktrace         => [],
       before_send               => 'not code',
       ignore_transactions       => ['('],
       max_breadcrumbs           => -1,
@@ -105,7 +110,9 @@ describe 'Sentry::Options' => sub {
       [
         \%DEFAULTS,
         [
-            '[Sentry] WARNING: Ignoring invalid option before_send: '
+            '[Sentry] WARNING: Ignoring invalid option attach_stacktrace: '
+          . 'not a boolean',
+          '[Sentry] WARNING: Ignoring invalid option before_send: '
           . 'not a code reference',
           q{[Sentry] WARNING: Ignoring invalid option ignore_transactions: }
           . q{invalid regex '(},
