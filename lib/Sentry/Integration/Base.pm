@@ -4,7 +4,7 @@ use Sentry::Base -base;
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
 use Sentry::Scope                ();
-use Try::Tiny                    qw(catch try);
+use Sentry::Try                  qw(try_catch);
 
 has breadcrumbs => 1;
 has tracing     => 1;
@@ -156,12 +156,13 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
 
 # Runs SDK code on behalf of the application: an error is logged, not thrown
 sub guarded ($code) {
-  return try {
-    $code->();
-  } catch {
-    logger->error("Integration failed: $_");
-    undef;
-  };
+  return try_catch(
+    $code,
+    sub ($error) {
+      logger->error("Integration failed: $error");
+      return undef;
+    }
+  );
 }
 
 1;

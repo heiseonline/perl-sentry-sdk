@@ -12,7 +12,7 @@ use Sentry::Tracing::TraceId     ();
 use Sentry::Tracing::Transaction ();
 use Sentry::Util                 qw(merge);
 use Time::HiRes                  qw(time);
-use Try::Tiny                    qw(catch try);
+use Sentry::Try                  qw(try_catch);
 use sort 'stable';
 
 # https://develop.sentry.dev/sdk/telemetry/scopes/
@@ -202,12 +202,14 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   $breadcrumb = { timestamp => time, $breadcrumb->%* };
 
   if (my $before_breadcrumb = $options->{before_breadcrumb}) {
-    $breadcrumb = try {
-      $before_breadcrumb->($breadcrumb, $hint // {});
-    } catch {
-      logger->error("before_breadcrumb failed, dropping the breadcrumb: $_");
-      undef;
-    };
+    $breadcrumb = try_catch(
+      sub { $before_breadcrumb->($breadcrumb, $hint // {}) },
+      sub ($error) {
+        logger->error(
+          "before_breadcrumb failed, dropping the breadcrumb: $error");
+        return undef;
+      }
+    );
     return $self unless $breadcrumb;
   }
 
@@ -281,12 +283,13 @@ sub _capture ($self, $method, @args) {
   my $client = Sentry::Scope->get_client;
   return undef if !$client->is_active;
 
-  return try {
-    $client->$method(@args, $self->_merged($client));
-  } catch {
-    logger->error("Calling $method on the client failed: $_");
-    undef;
-  };
+  return try_catch(
+    sub { $client->$method(@args, $self->_merged($client)) },
+    sub ($error) {
+      logger->error("Calling $method on the client failed: $error");
+      return undef;
+    }
+  );
 }
 
 sub _remember_event_id ($self, $event_id) {
@@ -438,12 +441,14 @@ sub apply_to_event ($self, $event, $hint = undef) {
 
   # A processor returning undef drops the event, so does a failing one
   foreach my $processor (@event_processors) {
-    $event = try {
-      $processor->($event, $hint);
-    } catch {
-      logger->error("An event processor failed, dropping the event: $_");
-      undef;
-    };
+    $event = try_catch(
+      sub { $processor->($event, $hint) },
+      sub ($error) {
+        logger->error(
+          "An event processor failed, dropping the event: $error");
+        return undef;
+      }
+    );
     return undef if !defined $event;
   }
 

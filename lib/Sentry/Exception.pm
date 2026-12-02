@@ -5,7 +5,7 @@ use Data::Dumper                 ();
 use Scalar::Util                 qw(blessed refaddr);
 use Sentry::DataScrubber         ();
 use Sentry::Stacktrace::Registry ();
-use Try::Tiny                    qw(catch try);
+use Sentry::Try                  qw(try_catch);
 use overload                     ();
 
 # What Sentry needs to know about a thrown value. Perl lets anything be
@@ -63,10 +63,13 @@ sub caller_frames ($self) {
     my $trace = $thrown->can($accessor) && _call($thrown, $accessor);
     next if !blessed $trace || !$trace->can('frames');
 
-    return _complete_frames(try {
-      map { [$_->package, $_->filename, $_->line, $_->subroutine] }
-        $trace->frames;
-    });
+    return _complete_frames(try_catch(
+      sub {
+        map { [$_->package, $_->filename, $_->line, $_->subroutine] }
+          $trace->frames;
+      },
+      sub ($) { () }
+    ));
   }
 
   return undef;
@@ -116,7 +119,7 @@ sub _identity ($thrown) {
 
 # Methods of foreign objects must not break capturing
 sub _call ($object, $method) {
-  return try { $object->$method } catch {undef};
+  return try_catch(sub { $object->$method }, sub ($) {undef});
 }
 
 # A message method is the most precise; stringification (overloaded or not)
@@ -125,7 +128,7 @@ sub _message ($object) {
   my $message = $object->can('message') && _call($object, 'message');
   return $message if defined $message && !ref $message && $message ne '';
 
-  return try {"$object"} catch { overload::StrVal($object) };
+  return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
 }
 
 # Carp::confess/longmess and Devel::StackTrace append the call stack to the

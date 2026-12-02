@@ -7,7 +7,7 @@ use Sentry::DataScrubber ();
 use Sentry::Logger       qw(logger);
 use Sentry::Scope        ();
 use Sentry::SDK          ();
-use Try::Tiny            qw(catch try);
+use Sentry::Try          qw(try_catch);
 
 sub register ($self, $app, $conf) {
   $app->hook(
@@ -146,11 +146,7 @@ sub _in_scopes ($scopes, $cb) {
 
 # A failing SDK must not change what the application does
 sub _guarded ($cb) {
-  try {
-    $cb->();
-  } catch {
-    logger->error("Sentry::SDK failed: $_");
-  };
+  try_catch($cb, sub ($error) { logger->error("Sentry::SDK failed: $error") });
   return;
 }
 

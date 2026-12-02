@@ -45,6 +45,29 @@ describe 'Sentry::Stacktrace::Registry' => sub {
       is_deeply $Registry->frames_for("boom\n"), $original;
     };
 
+  it 'keeps the original frames on a rethrow from a catch block of the SDK' =>
+    sub {
+      my @try_catch = ('My', 'My.pm', 8, 'Sentry::Try::try_catch');
+      my $thrown    = [
+        [@Die],
+        ['My',          'My.pm',         5,  'My::inner'],
+        ['Sentry::Try', 'Sentry/Try.pm', 20, 'My::__ANON__'],
+        ['Sentry::Try', 'Sentry/Try.pm', 17, '(eval)'],
+        [@try_catch],
+        [@In_outer],
+      ];
+      $Registry->record("thrown\n", $thrown);
+      $Registry->record(
+        "thrown\n",
+        [
+          ['My',          'My.pm',         9,  '__ANON__'],
+          ['Sentry::Try', 'Sentry/Try.pm', 26, 'My::__ANON__'],
+          [@try_catch], [@In_outer],
+        ]
+      );
+      is_deeply $Registry->frames_for("thrown\n"), $thrown;
+    };
+
   it 'replaces the frames of the same message thrown on another path' => sub {
     my $other = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
     $Registry->record("boom\n", $other);

@@ -4,7 +4,7 @@ use Sentry::Base;
 use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 use Sub::Util      qw(set_subname);
-use Try::Tiny      qw(catch try);
+use Sentry::Try    qw(try_catch);
 
 our @EXPORT_OK = qw(around restore_all when_loaded);
 
@@ -101,11 +101,8 @@ sub _run_callbacks ($file) {
 }
 
 sub _run ($module, $cb) {
-  try {
-    $cb->();
-  } catch {
-    logger->error("Instrumenting $module failed: $_");
-  };
+  try_catch($cb,
+    sub ($error) { logger->error("Instrumenting $module failed: $error") });
   return;
 }
 

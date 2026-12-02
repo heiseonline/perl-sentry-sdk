@@ -6,7 +6,7 @@ use List::Util    qw(any);
 use Sentry::JSON  qw(decode_json encode_json);
 use Sentry::Scope ();
 use Sentry::URL   ();
-use Try::Tiny     qw(catch try);
+use Sentry::Try   qw(try_catch);
 
 use constant _FILTERED        => '[Filtered]';
 use constant _FILTERED_IN_URL => '%5BFiltered%5D';
@@ -162,7 +162,7 @@ sub json_body ($self, $json) {
   return undef unless defined $json && length $json;
   return undef unless $self->_fits(length $json);
 
-  return try { $self->params(decode_json($json)) } catch {undef};
+  return try_catch(sub { $self->params(decode_json($json)) }, sub ($) {undef});
 }
 
 sub _fits ($self, $length) {

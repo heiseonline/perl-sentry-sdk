@@ -10,7 +10,7 @@ use Sentry::Logger                            qw(logger);
 use Sentry::Options                           ();
 use Sentry::Scope                             ();
 use Sentry::SDK                               ();
-use Try::Tiny                                 qw(catch try);
+use Sentry::Try                               qw(try_catch);
 
 use constant { _HTTP_OK => 200, _HTTP_FOUND => 302, };
 
@@ -31,10 +31,13 @@ Sentry::Integration::Patcher::around('CGI::Application', 'run', \&_run,
 
 sub _run ($orig, $c, @args) {
   return Sentry::Scope->with_isolation_scope(sub ($) {
-    return try { $orig->($c, @args) } catch {
-      _end_failed_request($c, $_);
-      die $_;
-    };
+    return try_catch(
+      sub { $orig->($c, @args) },
+      sub ($error) {
+        _end_failed_request($c, $error);
+        die $error;
+      }
+    );
   });
 }
 
@@ -143,11 +146,7 @@ sub _http_status ($c) {
 
 # A failing SDK must not change what the application does
 sub _guarded ($cb) {
-  try {
-    $cb->();
-  } catch {
-    logger->error("Sentry::SDK failed: $_");
-  };
+  try_catch($cb, sub ($error) { logger->error("Sentry::SDK failed: $error") });
   return;
 }
 
@@ -157,10 +156,14 @@ sub _guarded ($cb) {
 sub _lazy_request_data ($query) {
   my $data;
   return sub {
-    $data //= try { _request_data($query) } catch {
-      logger->error("Sentry::SDK failed to collect the request data: $_");
-      {};
-    };
+    $data //= try_catch(
+      sub { _request_data($query) },
+      sub ($error) {
+        logger->error(
+          "Sentry::SDK failed to collect the request data: $error");
+        return {};
+      }
+    );
   };
 }
 

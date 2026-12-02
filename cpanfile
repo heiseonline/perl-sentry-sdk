@@ -8,7 +8,6 @@ requires 'Net::SSLeay',     '1.49';
 requires 'JSON::PP';
 requires 'List::Util', '1.44';
 requires 'Time::HiRes';
-requires 'Try::Tiny';
 requires 'perl', '5.030';
 
 # Only for Mojolicious applications, which bring it along: the plugin and
@@ -37,6 +36,7 @@ on 'test' => sub {
   requires 'URI';
   requires 'Test::Exception';
   requires 'Test::Spec';
+  requires 'Try::Tiny';
 
   # The tests of the Mojolicious parts are skipped without it
   recommends 'Mojolicious', '8';

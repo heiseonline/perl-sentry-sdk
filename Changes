@@ -324,6 +324,9 @@ Revision history for Sentry-SDK
       Mojo::UserAgent) and Role::Tiny (unused) are gone.
     - HTTP::Status is no longer required, and with it HTTP-Message, URI,
       HTTP::Date, Encode::Locale, IO::HTML and LWP::MediaTypes.
+    - Try::Tiny is no longer required; the SDK catches exceptions with a
+      small internal module until perl's own try/catch is available to all
+      supported perls. Migration: none.
     - Clone, Readonly and UUID::Tiny are no longer required: the scope
       copies itself, constants use the constant pragma and ids are made
       from /dev/urandom. Migration: none; installations no longer pull

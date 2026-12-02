@@ -43,8 +43,12 @@ sub clear ($package) {
 
 # Catching needs an eval, so a rethrow happens further out than the original
 # die, on the same path: apart from the dies themselves, the rethrowing stack
-# is a proper suffix of the original one. Try::Tiny calls catch blocks from
-# its own frames, which are not part of the original stack.
+# is a proper suffix of the original one. Try::Tiny and Sentry::Try call
+# catch blocks from their own frames, which are not part of the original
+# stack.
+use constant _CATCHING_PACKAGES =>
+  { map { ($_ => 1) } qw(Try::Tiny Sentry::Try) };
+
 sub _is_rethrow ($original, $rethrown) {
   my @original = _call_path($original);
   my @outer    = _call_path($rethrown);
@@ -59,7 +63,7 @@ sub _call_path ($frames) {
   return
     # package, file, line and the called subroutine locate a call
     map { join "\0", $_->@[0 .. Sentry::Stacktrace::CALLER_SUBROUTINE] }
-    grep { $_->[0] ne 'Try::Tiny' } @callers;
+    grep { !_CATCHING_PACKAGES->{ $_->[0] } } @callers;
 }
 
 1;

@@ -6,7 +6,7 @@ use Scalar::Util    qw(blessed looks_like_number refaddr);
 use Sentry::JSON    qw(false true);
 use Sentry::Options ();
 use Sentry::Util    qw(truncate);
-use Try::Tiny       qw(catch try);
+use Sentry::Try     qw(try_catch);
 
 has depth       => sub { Sentry::Options->default('normalize_depth') };
 has max_breadth => sub { Sentry::Options->default('normalize_max_breadth') };
@@ -37,7 +37,7 @@ sub _normalize ($self, $value, $depth, $ancestors) {
     return "$value" unless $value->can('TO_JSON');
 
     my ($data, $failed)
-      = try { (scalar $value->TO_JSON, 0) } catch { (undef, 1) };
+      = try_catch(sub { (scalar $value->TO_JSON, 0) }, sub ($) { (undef, 1) });
     return $failed ? "$value" : $self->_normalize($data, $depth, $ancestors);
   }
 

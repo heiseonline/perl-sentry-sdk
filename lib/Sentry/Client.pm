@@ -20,7 +20,7 @@ use Sentry::Envelope                    ();
 use Sentry::Transport::Http             ();
 use Sentry::Util                        qw(random truncate uuid4);
 use Time::HiRes                         qw(time);
-use Try::Tiny                           qw(catch try);
+use Sentry::Try                         qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
@@ -229,12 +229,13 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
 
   # A copy: event processors add to the hint (e.g. the CGI::Application
   # object), the caller's hash must stay as it is
-  return try {
-    $self->_process_event($event, { ($hint // {})->%* }, $scope);
-  } catch {
-    logger->error("Capturing the event failed: $_");
-    undef;
-  };
+  return try_catch(
+    sub { $self->_process_event($event, { ($hint // {})->%* }, $scope) },
+    sub ($error) {
+      logger->error("Capturing the event failed: $error");
+      return undef;
+    }
+  );
 }
 
 # Waits up to $timeout seconds for events sent in the background. Returns
@@ -422,12 +423,13 @@ sub _process_event ($self, $event, $hint, $scope) {
 
 # Errors of the application's code must name it, or they look like SDK bugs
 sub _call_hook ($name, $hook, $event, $hint) {
-  return try {
-    $hook->($event, $hint);
-  } catch {
-    logger->error("$name failed, dropping the event: $_");
-    undef;
-  };
+  return try_catch(
+    sub { $hook->($event, $hint) },
+    sub ($error) {
+      logger->error("$name failed, dropping the event: $error");
+      return undef;
+    }
+  );
 }
 
 # Dropping events on purpose is no error

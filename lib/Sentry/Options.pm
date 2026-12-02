@@ -6,7 +6,7 @@ use Scalar::Util   qw(blessed looks_like_number);
 use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
-use Try::Tiny      qw(catch try);
+use Sentry::Try    qw(try_catch);
 
 # Options are validated once at init: the code reading them runs inside
 # instrumented calls of the application and must not die on bad values.
@@ -86,13 +86,14 @@ sub callbacks ($package, $options) {
 sub _validated ($name, $value) {
   return undef unless defined $value;
 
-  return try {
-    $VALIDATORS{$name}->($value);
-  } catch {
-    chomp(my $reason = $_);
-    logger->warn("Ignoring invalid option $name: $reason");
-    undef;
-  };
+  return try_catch(
+    sub { $VALIDATORS{$name}->($value) },
+    sub ($error) {
+      chomp $error;
+      logger->warn("Ignoring invalid option $name: $error");
+      return undef;
+    }
+  );
 }
 
 # Options the SDK reads from SENTRY_* environment variables if not given
