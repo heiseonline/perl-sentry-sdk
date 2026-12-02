@@ -101,12 +101,14 @@ Revision history for Sentry-SDK
   - Options are validated at init: invalid values are replaced by the
     default with a warning, single patterns become lists. get_options
     returns the normalized options including defaults. init no longer
-    modifies the hash it is given.
+    modifies the hash it is given. Migration: fix values reported as
+    invalid on STDERR.
   - Sentry::Hub->init, run and get_scope, Sentry::Client->from_config and
     Sentry::Client->scope are gone; they were unused. Migration: use
     Sentry::Hub->get_current_hub and get_current_scope.
   - Scope->add_breadcrumb no longer modifies the given hash and returns
-    the scope.
+    the scope. Migration: read the breadcrumb from the scope if you
+    relied on the added timestamp.
 
   New:
 
@@ -140,7 +142,9 @@ Revision history for Sentry-SDK
     last_event_id.
   - Every event carries the runtime and os contexts and server_name.
     Errors outside of transactions get the trace context of their scope,
-    so errors of the same request are linked.
+    so errors of the same request are linked. Copies of a scope stay in
+    its trace; Scope->set_new_propagation_context starts a new one (the
+    Mojolicious plugin does so for every request).
   - Scope->clear resets the scope; error processors registered with
     add_error_processor are applied to events with an exception.
 
@@ -182,7 +186,11 @@ Revision history for Sentry-SDK
   - A before_send returning undef is no longer logged as error.
   - before_send can no longer change the breadcrumbs of the scope.
   - A single string as trace_propagation_targets no longer dies.
-  - Span and trace ids are fully random, also in forked workers.
+  - Span and trace ids are fully random, and forked processes no longer
+    repeat the ids and sampling decisions of their parent. An srand() of
+    the application is kept.
+  - Event timestamps have sub-second precision.
+  - Capturing an event no longer adds the integrations to the options.
   - HTTP status 499 maps to the span status cancelled.
 
 1.3.9  2024-11-21 08:47:30 CET
