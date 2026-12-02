@@ -242,7 +242,10 @@ the one this plugin uses to capture exceptions.
 
 The SDK is initialized in L<Mojolicious/"before_server_start">, which
 L<Test::Mojo> triggers as well. Pass no C<dsn> in the test configuration, or
-your tests send events and transactions to Sentry.
+your tests send events and transactions to Sentry. To check what the
+application reports, pass a L<Sentry::Transport::Memory> as option
+C<transport> instead (see L<Sentry::Transport::Memory/"TESTING AN
+APPLICATION">).
 
 L<Mojo::Server::CGI> emits this hook only since Mojolicious 9.16. With older
 versions call L<Sentry::SDK/"init"> yourself when running as CGI.

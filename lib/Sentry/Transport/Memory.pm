@@ -56,6 +56,44 @@ Sentry::Transport::Memory - Keeps envelopes instead of sending them
 A L<Sentry::Transport> for tests of applications: it sends nothing and
 keeps the envelopes. No DSN is needed when a transport is passed.
 
+=head1 TESTING AN APPLICATION
+
+This is the supported way to check what an application reports to Sentry.
+Pass a memory transport as option C<transport> wherever the application
+initializes the SDK, e.g. through the configuration of a Mojolicious
+application that hands its C<sentry> section to
+L<Mojolicious::Plugin::SentrySDK>:
+
+  use Test::More;
+  use Test::Mojo;
+  use Sentry::Transport::Memory;
+
+  my $transport = Sentry::Transport::Memory->new;
+  my $t = Test::Mojo->new('MyApp',
+    { sentry => { transport => $transport, traces_sample_rate => 1 } });
+
+  $t->get_ok('/fails')->status_is(500);
+
+  my ($error) = grep { !$_->{type} } $transport->events->@*;
+  is $error->{exception}{values}[-1]{value}, "Something failed\n";
+  is_deeply $transport->discarded_events, [];
+
+  $transport->clear;    # before the next test
+
+Events are kept as they would be sent, after L<Sentry::SDK/"before_send">
+and the event processors; transactions have C<< type => 'transaction' >>.
+What was dropped instead (sampling, C<before_send>, C<ignore_errors>...)
+shows up in L</discarded_events>.
+
+For a L<CGI::Application>, pass the transport in the C<sentry_options>
+parameter (see L<CGI::Application::Plugin::Sentry>) or call
+C<< Sentry::SDK->init({ transport => $transport }) >> in the test, without
+DSN in the environment.
+
+Don't replace the client or mock L<Sentry::SDK> methods for this: a mock
+returning nothing where the SDK expects an event id, or lacking methods the
+SDK calls, breaks in ways the real client never does.
+
 =head1 ATTRIBUTES
 
 =head2 envelopes

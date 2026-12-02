@@ -210,7 +210,7 @@ One per process. Data that applies to every event; the client lives here.
 =item isolation scope
 
 One per unit of work: a request (the framework plugins clone one for every
-request) or a job (L</with_isolation_scope>). L</set_tag>, L</set_user>,
+request) or a job (L</with_isolation_scope>). L</"set_tag, set_tags">, L</set_user>,
 L</add_breadcrumb>, L</configure_scope> etc. write here. It also holds the
 id of the last event (L</last_event_id>) and the trace that errors outside
 of transactions are linked by.
@@ -262,7 +262,8 @@ sending. Whatever is dropped is counted and reported to Sentry (see
 L</send_client_reports>).
 
 For tests of an application, capture into L<Sentry::Transport::Memory>
-instead of sending:
+instead of sending (see L<Sentry::Transport::Memory/"TESTING AN
+APPLICATION">):
 
   use Sentry::SDK;
   use Sentry::Transport::Memory;
@@ -743,7 +744,7 @@ Runs the callback with a clone of the current scope as current
 scope, so that changes don't outlive the callback. Returns the callback's
 result and rethrows its exceptions.
 
-Top-level functions such as L</set_tag> write to the isolation scope, so
+Top-level functions such as L</"set_tag, set_tags"> write to the isolation scope, so
 their data outlives the block; change the scope given to the callback
 instead.
 
