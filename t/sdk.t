@@ -14,11 +14,33 @@ use Sentry::Hub;
 use Sentry::Logger 'logger';
 use Sentry::SDK;
 use Sentry::Severity;
+use Sys::Hostname 'hostname';
 use Test::Exception;
-use Test::Snapshot;
 use Test::Spec;
 use UUID::Tiny 'is_UUID_string';
 use version;
+
+sub default_options () {
+  return (
+    _metadata => {
+      sdk => {
+        name     => 'sentry.perl',
+        packages => [],
+        version  => $Sentry::SDK::VERSION
+      }
+    },
+    default_integrations  => 1,
+    ignore_errors         => [],
+    ignore_transactions   => [],
+    max_breadcrumbs       => 100,
+    max_spans             => 1000,
+    max_value_length      => 250,
+    normalize_depth       => 10,
+    normalize_max_breadth => 1000,
+    sample_rate           => 1,
+    server_name           => hostname(),
+  );
+}
 
 describe 'Sentry::SDK' => sub {
   my $hub;
@@ -49,8 +71,24 @@ describe 'Sentry::SDK' => sub {
       isa_ok $hub->client, 'Sentry::Client';
     };
 
-    it 'passes options to the client' => sub {
-      is_deeply_snapshot($hub->client->get_options, 'client options');
+    it 'passes normalized options to the client' => sub {
+      is_deeply $hub->client->get_options,
+        {
+          default_options(),
+          debug              => 1,
+          dsn                => 'abc',
+          environment        => 'my env',
+          release            => 'my release',
+          traces_sample_rate => 0.5,
+        };
+    };
+
+    it 'does not modify the given options' => sub {
+      my %options = (dsn => 'abc', trace_propagation_targets => 'example');
+      Sentry::SDK->init(\%options);
+
+      is_deeply [\%options, $hub->client->get_options->{trace_propagation_targets}],
+        [{ dsn => 'abc', trace_propagation_targets => 'example' }, ['example']];
     };
 
     it 'sets the logger context' => sub {
@@ -62,10 +100,19 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_RELEASE}            = 'release from env';
       local $ENV{SENTRY_TRACES_SAMPLE_RATE} = '0.123';
       local $ENV{SENTRY_ENVIRONMENT}        = 'environment from env';
+      local $ENV{SENTRY_MAX_BREADCRUMBS}    = '5';
 
       Sentry::SDK->init();
 
-      is_deeply_snapshot($hub->client->get_options, 'client options (env)');
+      is_deeply $hub->client->get_options,
+        {
+          default_options(),
+          dsn                => 'DSN from env',
+          environment        => 'environment from env',
+          max_breadcrumbs    => 5,
+          release            => 'release from env',
+          traces_sample_rate => 0.123,
+        };
     };
 
     it 'disables SDK if DSN is empty' => sub {

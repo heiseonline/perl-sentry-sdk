@@ -30,7 +30,6 @@ on 'test' => sub {
   requires 'Test::Exception';
   requires 'Test::Pod::Coverage';
   requires 'Test::Pod';
-  requires 'Test::Snapshot';
   requires 'Test::Spec';
 };
 

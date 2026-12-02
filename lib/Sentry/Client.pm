@@ -10,6 +10,7 @@ use Sentry::DSN;
 use Sentry::Hub::Scope;
 use Sentry::Integration;
 use Sentry::Logger 'logger';
+use Sentry::Options;
 use Sentry::SourceFileRegistry;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Registry;
@@ -29,6 +30,12 @@ has integrations => sub ($self) {
     $self->_options->{default_integrations} // 1
   );
 };
+
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  $self->_options(Sentry::Options->normalize($self->_options));
+  return $self;
+}
 
 sub setup_integrations ($self) {
   Sentry::Integration->setup($self->integrations);

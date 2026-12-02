@@ -218,7 +218,7 @@ sub start_transaction ($self, $context, $custom_sampling_context = {}) {
     $context->%*,
     _hub            => $self,
     start_timestamp => time,
-    ($client ? (max_spans => $client->get_options->{max_spans} // 1000) : ()),
+    ($client ? (max_spans => $client->get_options->{max_spans}) : ()),
   });
 
   return $self->sample(

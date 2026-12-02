@@ -27,19 +27,21 @@ sub _init_and_bind ($options) {
   $hub->bind_client($client);
 }
 
-sub init ($package, $options = {}) {
-  $options->{default_integrations} //= 1;
-  $options->{dsn}                  //= $ENV{SENTRY_DSN};
-  $options->{traces_sample_rate}   //= $ENV{SENTRY_TRACES_SAMPLE_RATE};
-  $options->{release}              //= $ENV{SENTRY_RELEASE};
-  $options->{environment}          //= $ENV{SENTRY_ENVIRONMENT};
-  $options->{_metadata}            //= {};
-  $options->{_metadata}{sdk}
+sub init ($package, $given_options = {}) {
+  my %options = ($given_options // {})->%*;
+  $options{default_integrations} //= 1;
+  $options{dsn}                  //= $ENV{SENTRY_DSN};
+  $options{traces_sample_rate}   //= $ENV{SENTRY_TRACES_SAMPLE_RATE};
+  $options{release}              //= $ENV{SENTRY_RELEASE};
+  $options{environment}          //= $ENV{SENTRY_ENVIRONMENT};
+  $options{max_breadcrumbs}      //= $ENV{SENTRY_MAX_BREADCRUMBS};
+  $options{_metadata}            //= {};
+  $options{_metadata}{sdk}
     = { name => 'sentry.perl', packages => [], version => $VERSION };
 
-  logger->enable if $options->{debug};
+  logger->enable if $options{debug};
 
-  _init_and_bind($options);
+  _init_and_bind(\%options);
 }
 
 sub capture_message ($self, $message, $capture_context = undef) {

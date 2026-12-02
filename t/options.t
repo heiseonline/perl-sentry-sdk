@@ -1,0 +1,115 @@
+use Mojo::Base -strict, -signatures;
+
+use Capture::Tiny 'capture_stderr';
+use Sentry::Options;
+use Sys::Hostname 'hostname';
+use Test::Spec;
+
+sub normalized_with_warnings ($options) {
+  my $normalized;
+  my $stderr
+    = capture_stderr { $normalized = Sentry::Options->normalize($options) };
+  return [$normalized, [split /\n/, $stderr]];
+}
+
+my %DEFAULTS = (
+  ignore_errors         => [],
+  ignore_transactions   => [],
+  max_breadcrumbs       => 100,
+  max_spans             => 1000,
+  max_value_length      => 250,
+  normalize_depth       => 10,
+  normalize_max_breadth => 1000,
+  sample_rate           => 1,
+  server_name           => hostname(),
+);
+
+describe 'Sentry::Options' => sub {
+  it 'fills in defaults and keeps unknown options' => sub {
+    is_deeply normalized_with_warnings({ dsn => 'abc', custom => [1] }),
+      [{ %DEFAULTS, dsn => 'abc', custom => [1] }, []];
+  };
+
+  it 'keeps valid values' => sub {
+    my $callback = sub { };
+    my %options  = (
+      before_breadcrumb         => $callback,
+      before_send               => $callback,
+      before_send_transaction   => $callback,
+      ignore_errors             => ['My::Error', qr/boom/],
+      max_breadcrumbs           => 0,
+      max_spans                 => 10,
+      max_value_length          => 100,
+      normalize_depth           => 3,
+      normalize_max_breadth     => 50,
+      sample_rate               => 0.5,
+      server_name               => 'web1',
+      trace_propagation_targets => ['example.com', qr/^https:/],
+      traces_sample_rate        => 0,
+    );
+
+    is_deeply normalized_with_warnings({%options}),
+      [{ %DEFAULTS, %options }, []];
+  };
+
+  it 'wraps single patterns in a list' => sub {
+    is_deeply normalized_with_warnings({
+      ignore_errors => 'My::Error', trace_propagation_targets => qr/x/
+    }),
+      [
+      {
+        %DEFAULTS,
+        ignore_errors             => ['My::Error'],
+        trace_propagation_targets => [qr/x/]
+      },
+      []
+      ];
+  };
+
+  it 'turns transaction names into regexes matching the end' => sub {
+    my $patterns = Sentry::Options->normalize(
+      { ignore_transactions => ['/health', qr/^GET \/static/] })
+      ->{ignore_transactions};
+
+    is_deeply [
+      map {
+        my $name = $_;
+        [map { $name =~ $_ ? 1 : 0 } $patterns->@*]
+      } 'GET /health', '/health/deep', 'GET /static/app.js'
+      ],
+      [[1, 0], [0, 0], [0, 1]];
+  };
+
+  it 'falls back to the default for invalid values and warns' => sub {
+    my $result = normalized_with_warnings({
+      before_send               => 'not code',
+      ignore_transactions       => ['('],
+      max_breadcrumbs           => -1,
+      sample_rate               => 2,
+      trace_propagation_targets => [{}],
+      traces_sample_rate        => 'often',
+    });
+
+    $_ =~ s/'\(\K.*// for $result->[1]->@*;
+    is_deeply $result,
+      [
+      \%DEFAULTS,
+      [
+        '[Sentry] WARNING: Ignoring invalid option before_send: '
+          . 'not a code reference',
+        q{[Sentry] WARNING: Ignoring invalid option ignore_transactions: }
+          . q{invalid regex '(},
+        '[Sentry] WARNING: Ignoring invalid option max_breadcrumbs: '
+          . 'not a non-negative integer',
+        '[Sentry] WARNING: Ignoring invalid option sample_rate: '
+          . 'not a number between 0 and 1',
+        '[Sentry] WARNING: Ignoring invalid option '
+          . 'trace_propagation_targets: not a string or regex',
+        '[Sentry] WARNING: Ignoring invalid option traces_sample_rate: '
+          . 'not a number between 0 and 1',
+      ]
+      ];
+  };
+};
+
+runtests;
