@@ -58,7 +58,7 @@ sub _fix_template_stack_frames($namespace, $exc) {
       $frame->[3] = '';    # subroutine
     } elsif ($frame->[3]) {
       # Remove namespace from subroutine name
-      $frame->[3] =~ s/^${namespace}:://;
+      $frame->[3] =~ s/^\Q$namespace\E:://;
     }
   }
 }

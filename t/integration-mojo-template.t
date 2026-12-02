@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Mojo::Exception;
 use Mojo::Template;
 use Sentry::Hub;
 use Sentry::Integration::MojoTemplate;
@@ -77,6 +78,20 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     is $module,     '';
     is $filename,   'tmpl foo';
     is $subroutine, '';
+  };
+
+  it 'strips a namespace with regex metacharacters literally' => sub {
+    my $exception = Mojo::Exception->new('x');
+    $exception->frames([
+      ['Other', 'file', 1, 'Foo.Bar::render'],
+      ['Other', 'file', 2, 'FooXBar::render'],
+    ]);
+
+    Sentry::Integration::MojoTemplate::_fix_template_stack_frames('Foo.Bar',
+      $exception);
+
+    is_deeply [map { $_->[3] } $exception->frames->@*],
+      ['render', 'FooXBar::render'];
   };
 
   it 'does not fix stacktrace when fix_stacktrace is false' => sub {
