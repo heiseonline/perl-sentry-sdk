@@ -181,7 +181,7 @@ Revision history for Sentry-SDK
       Sentry::Client->scope are gone; they were unused. Migration: use
       Sentry::Hub->get_current_hub and get_current_scope.
     - Scope->clone copies the scope shallowly: containers are copied, the
-      span is shared. The Clone dependency is gone.
+      span is shared.
     - Scope->add_breadcrumb no longer modifies the given hash and returns
       the scope. Migration: read the breadcrumb from the scope if you
       relied on the added timestamp.
@@ -202,6 +202,13 @@ Revision history for Sentry-SDK
     - init warns about DSNs with http:// (except for this host): events,
       request data and source code would travel unencrypted. Migration: use
       an https DSN.
+
+    Dependencies
+
+    - Clone, Readonly and UUID::Tiny are no longer required: the scope
+      copies itself, constants use the constant pragma and ids are made
+      from /dev/urandom. Migration: none; installations no longer pull
+      them in.
 
   New
 
@@ -392,7 +399,6 @@ Revision history for Sentry-SDK
       truncated to 200 characters, beyond which Sentry drops them.
       Booleans and references to scalars become "true" or "false" instead
       of JSON booleans; tags set to undef are left out.
-    - Readonly and UUID::Tiny are no longer dependencies.
     - Events name the SDK's CPAN distribution in sdk.packages.
     - Errors of before_send and before_send_transaction are logged with
       the callback's name, errors of event processors as such; the event
