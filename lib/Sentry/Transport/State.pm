@@ -18,7 +18,14 @@ has rate_limits    => sub { Sentry::Transport::RateLimits->new };
 # When client reports were sent last
 has reported_at => sub {Time::HiRes::time};
 
+# Set on creation: read lazily, a child would take the state for its own
 has pid => sub {$$};
+
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  $self->pid;
+  return $self;
+}
 
 my %States;    # sentry URL => state of the process
 

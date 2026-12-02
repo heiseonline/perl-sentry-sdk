@@ -185,6 +185,17 @@ describe 'Sentry::Transport::Http' => sub {
 
       is scalar $http->requests->@*, 2;
     };
+
+    it 'ignores responses to requests of the parent' => sub {
+      $http->defer(1)->next_response(response(status => 503));
+      send_event($transport, {});
+      local $$ = $$ + 1;
+      my $stderr = capture_stderr { $http->respond };
+      $http->defer(0)->next_response(response());
+      send_event($transport, {});
+
+      is_deeply [scalar $http->requests->@*, $stderr], [2, ''];
+    };
   };
 
   describe 'with a loop sender' => sub {
