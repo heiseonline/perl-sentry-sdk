@@ -7,7 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
-use Capture::Tiny 'capture';
+use Capture::Tiny qw(capture capture_stderr);
 use Sentry::Logger;
 use Test::Spec;
 
@@ -60,6 +60,68 @@ describe 'Sentry::Logger' => sub {
     my ($stdout, $stderr) = capture { Sentry::Logger->new->log('hi', 'Ctx') };
 
     is_deeply [$stdout, $stderr], ['', "[Ctx] hi\n"];
+  };
+
+  describe 'warn() and error()' => sub {
+    my $logger;
+    my $now;
+
+    before each => sub {
+      $now    = 1000;
+      $logger = Sentry::Logger->new(active_contexts => []);
+    };
+
+    around {
+      no warnings 'redefine';
+      local *Time::HiRes::time = sub {$now};
+      yield;
+    };
+
+    it 'print to STDERR without SENTRY_DEBUG' => sub {
+      my ($stdout, $stderr) = capture {
+        $logger->warn('careful', 'Ctx');
+        $logger->error("broken\n");
+      };
+
+      is_deeply [$stdout, $stderr],
+        ['', "[Ctx] WARNING: careful\n[Sentry] ERROR: broken\n"];
+    };
+
+    it 'print a repeated message at most once a minute' => sub {
+      my $stderr = capture_stderr {
+        $logger->error('down');
+        $logger->error('other');
+        $now += 59;
+        $logger->error('down');
+        $now += 2;
+        $logger->error('down');
+      };
+
+      is $stderr,
+        "[Sentry] ERROR: down\n[Sentry] ERROR: other\n[Sentry] ERROR: down\n";
+    };
+
+    it 'forget expired messages' => sub {
+      capture_stderr { $logger->error("message $_") for 1 .. 100 };
+      $now += 61;
+      capture_stderr { $logger->error('new') };
+
+      is_deeply [keys $logger->_last_reported->%*], ['[Sentry] ERROR: new'];
+    };
+
+    it 'print every repetition while debugging' => sub {
+      $logger->enable;
+      my $stderr = capture_stderr { $logger->warn('again') for 1 .. 2 };
+
+      is $stderr, "[Sentry] WARNING: again\n" x 2;
+    };
+  };
+
+  it 'log() prints nothing without SENTRY_DEBUG' => sub {
+    my $stderr
+      = capture_stderr { Sentry::Logger->new(active_contexts => [])->log('hi') };
+
+    is $stderr, '';
   };
 
   it 'enable() activates all contexts' => sub {

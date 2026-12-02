@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Capture::Tiny 'capture_stderr';
 use HTTP::Status qw(:constants);
 use Mock::Mojo::UserAgent;
 use Mojo::JSON 'decode_json';
@@ -236,9 +237,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       }
     );
 
-    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+    my $stderr = capture_stderr {
+      $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+    };
 
     like "$rendered_exception", qr/^boom/;
+    like $stderr, qr/sdk broken/;
   };
 
   it 'keeps breadcrumbs of bridges in the request scope' => sub {
@@ -348,7 +352,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     local *Sentry::Tracing::Transaction::finish = sub { die "sdk broken\n" };
     local *Sentry::Client::capture_message      = sub { die "sdk broken\n" };
 
-    $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
+    my $stderr = capture_stderr {
+      $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
+    };
+    like $stderr, qr/sdk broken/;
   };
 
   it 'captures rejected promises' => sub {

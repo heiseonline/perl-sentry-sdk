@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Capture::Tiny 'capture_stderr';
 use Mock::Mojo::Response;
 use Mock::Mojo::UserAgent;
 use Mojo::IOLoop;
@@ -64,10 +65,13 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'suspends sending with growing delays after failures' => sub {
       $http->next_response(Mock::Mojo::Response->new(code => 503));
-      $transport->send({});
-      $transport->send({});
+      my $stderr = capture_stderr {
+        $transport->send({});
+        $transport->send({});
+      };
 
       is scalar $http->requests->@*, 1;
+      like $stderr, qr/503, suspending/;
     };
 
     it 'suspends sending as long as the rate limit says' => sub {
@@ -75,10 +79,13 @@ describe 'Sentry::Transport::Http' => sub {
       $response->headers->header('Retry-After' => 3600);
       $http->next_response($response);
 
-      $transport->send({});
-      $transport->send({});
+      my $stderr = capture_stderr {
+        $transport->send({});
+        $transport->send({});
+      };
 
       is scalar $http->requests->@*, 1;
+      like $stderr, qr/Rate limited/;
     };
 
     it 'reads X-Sentry-Rate-Limits' => sub {
@@ -90,7 +97,7 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'shares the suspension between transports' => sub {
       $http->next_response(Mock::Mojo::Response->new(code => undef));
-      $transport->send({});
+      capture_stderr { $transport->send({}) };
 
       my $other_http = Mock::Mojo::UserAgent->new;
       transport_with($other_http)->send({});

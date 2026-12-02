@@ -3,11 +3,17 @@ use Mojo::Base -base, -signatures;
 
 use Exporter qw(import);
 use List::Util 'any';
+use Readonly;
+use Time::HiRes ();
 
 our @EXPORT_OK = qw(logger);
 
+Readonly my $REPEAT_INTERVAL => 60;
+Readonly my $PRUNE_THRESHOLD => 100;
+
 has context         => 'Sentry';
 has active_contexts => sub { _contexts_from_env($ENV{SENTRY_DEBUG}) };
+has _last_reported  => sub { {} };    # line => epoch
 
 # SENTRY_DEBUG=1 enables all contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::*
 # only matching ones. Contexts are matched as substrings with `*` as wildcard,
@@ -28,21 +34,53 @@ sub _glob_to_regex ($glob) {
 }
 
 # Never STDOUT: under CGI that is the HTTP response body
-sub _print ($self, $message, $context) {
-  return unless $self->_should_print($context);
-  print STDERR qq{[$context] $message\n};
+sub _print ($self, $line) {
+  chomp $line;
+  print STDERR "$line\n";
+  return;
 }
 
 sub log ($self, $message, $context = $self->context) {
-  $self->_print($message, $context);
+  $self->_print("[$context] $message") if $self->_should_print($context);
+  return;
 }
 
 sub warn ($self, $message, $context = $self->context) {
-  $self->_print($message, $context);
+  $self->_report(WARNING => $message, $context);
 }
 
 sub error ($self, $message, $context = $self->context) {
-  $self->_print($message, $context);
+  $self->_report(ERROR => $message, $context);
+}
+
+# Problems must be visible in production, but an unreachable Sentry must not
+# write a line per event. While debugging, every occurrence is of interest.
+sub _report ($self, $level, $message, $context) {
+  chomp $message;
+  my $line = "[$context] $level: $message";
+  return if !$self->_should_print($context) && $self->_is_repeated($line);
+
+  $self->_print($line);
+  return;
+}
+
+sub _is_repeated ($self, $line) {
+  my $now           = Time::HiRes::time;
+  my $last_reported = $self->_last_reported;
+
+  return 1 if ($last_reported->{$line} // 0) > $now - $REPEAT_INTERVAL;
+
+  # Messages contain variable data (e.g. exception texts), so forget expired
+  # ones to keep memory bounded
+  if (keys $last_reported->%* >= $PRUNE_THRESHOLD) {
+    delete $last_reported->@{
+      grep { $last_reported->{$_} <= $now - $REPEAT_INTERVAL }
+        keys $last_reported->%*
+    };
+  }
+
+  $last_reported->{$line} = $now;
+  return 0;
 }
 
 sub enable ($self) {

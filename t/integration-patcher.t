@@ -11,6 +11,7 @@ use Sentry::Integration::Patcher qw(restore_all when_loaded);
 
 # Test::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
+use Capture::Tiny 'capture_stderr';
 use Test::Exception;
 use Test::Spec;
 
@@ -104,7 +105,10 @@ describe 'Sentry::Integration::Patcher' => sub {
       when_loaded('Lazy::Failing' => sub { die 'callback failed' });
       $INC{'Lazy/Failing.pm'} = __FILE__;
 
-      lives_ok { Sentry::Integration::Patcher::run_pending() };
+      my $stderr = capture_stderr {
+        lives_ok { Sentry::Integration::Patcher::run_pending() };
+      };
+      like $stderr, qr/Instrumenting Lazy\/Failing\.pm failed/;
     };
   };
 };

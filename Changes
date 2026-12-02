@@ -32,6 +32,10 @@ Revision history for Sentry-SDK
     with `*` as wildcard (previously regexes). Migration: replace
     DEBUG=<regex> with SENTRY_DEBUG=<contexts>.
   - Debug output goes to STDERR instead of STDOUT.
+  - Warnings and errors of the SDK (e.g. Sentry unreachable, a failing
+    integration) are always printed to STDERR, not only in debug mode.
+    The same message is printed at most once per minute, unless debug
+    output is enabled. Migration: none; redirect STDERR if needed.
   - Sentry::Hub->with_scope rethrows exceptions of the callback instead of
     swallowing them, and returns the callback's result. Migration: callers
     relying on the silent behavior must catch exceptions themselves.

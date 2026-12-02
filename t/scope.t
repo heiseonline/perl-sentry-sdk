@@ -7,6 +7,7 @@ use Mojo::File;
 # See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
+use Capture::Tiny 'capture_stderr';
 use Mojo::Util 'dumper';
 use Sentry::Hub::Scope;
 use Sentry::Severity;
@@ -199,7 +200,9 @@ describe 'Sentry::Hub::Scope' => sub {
 
     it 'ignores unknown keys' => sub {
       my $before = $scope->clone;
-      $scope->update({ unknown => 1, tags => { foo => 'bar' } });
+      my $stderr
+        = capture_stderr { $scope->update({ unknown => 1, tags => { foo => 'bar' } }) };
+      like $stderr, qr/Ignoring unknown capture context key 'unknown'/;
 
       is_deeply [$scope->tags, { scope_state($scope)->%*, tags => {} }],
         [{ foo => 'bar' }, { scope_state($before)->%*, tags => {} }];
