@@ -203,6 +203,8 @@ Revision history for Sentry-SDK
     credentials in the URL.
   - Separate hub instances no longer share one scope stack.
   - The source file cache is bounded.
+  - Source context of UTF-8 files is no longer garbled; undecodable bytes
+    (e.g. Latin-1) are replaced by U+FFFD.
   - The DSN path prefix is now respected.
   - SENTRY_DEBUG values can no longer make logging die.
   - Logger->enable works.

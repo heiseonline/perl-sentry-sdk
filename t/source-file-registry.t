@@ -8,12 +8,20 @@ use Mojo::File;
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Mock::Sentry::Cache;
-use Mojo::Util 'dumper';
+use Mojo::File qw(tempdir);
 use Sentry::SourceFileRegistry;
 use Test::Exception;
 use Test::Spec;
 
-describe 'Sentry::SDK' => sub {
+# Mojo::File->spurt is deprecated in recent Mojolicious, spew missing in old
+sub write_file ($path, $bytes) {
+  open my $fh, '>:raw', $path or die "$path: $!";
+  print {$fh} $bytes;
+  close $fh or die "$path: $!";
+  return $path;
+}
+
+describe 'Sentry::SourceFileRegistry' => sub {
   my $registry;
   my $cache;
 
@@ -24,8 +32,8 @@ describe 'Sentry::SDK' => sub {
 
   describe 'get_context_lines()' => sub {
     it 'does not throw if file does not exist' => sub {
-      my $lines = $registry->get_context_lines('does-not-exist', 1);
-      $registry->get_context_lines('does-not-exist', 1);
+      is_deeply $registry->get_context_lines('does-not-exist', 1),
+        { pre_context => [], context_line => undef, post_context => [] };
     };
 
     it 'uses the context line cache even for not existing files' => sub {
@@ -34,6 +42,38 @@ describe 'Sentry::SDK' => sub {
       $registry->get_context_lines('does-not-exist', 1);
 
       is(scalar $cache->set_calls->@*, 1);
+    };
+
+    describe 'decoding' => sub {
+      my $dir;
+
+      before each => sub { $dir = tempdir };
+
+      it 'decodes UTF-8 sources' => sub {
+        my $file = write_file("$dir/utf8.pl",
+          "# 1\nmy \$s = '\xc3\xa4\xe2\x82\xac';\n");
+
+        is_deeply $registry->get_context_lines($file, 2),
+          {
+            pre_context  => ['# 1'],
+            context_line => "my \$s = '\x{e4}\x{20ac}';",
+            post_context => [],
+          };
+      };
+
+      it 'replaces bytes of legacy encodings' => sub {
+        my $file = write_file("$dir/latin1.pl", "my \$s = '\xe4';\n");
+
+        is $registry->get_context_lines($file, 1)->{context_line},
+          "my \$s = '\x{fffd}';";
+      };
+
+      it 'removes carriage returns' => sub {
+        my $file = write_file("$dir/crlf.pl", "a\r\nb\r\n");
+
+        is_deeply $registry->get_context_lines($file, 1),
+          { pre_context => [], context_line => 'a', post_context => ['b'] };
+      };
     };
   };
 };
