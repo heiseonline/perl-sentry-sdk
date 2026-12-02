@@ -2,6 +2,7 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
+use Sentry::Logger 'logger';
 use Sentry::SDK;
 use Try::Tiny;
 
@@ -12,36 +13,23 @@ sub register ($self, $app, $conf) {
     }
   );
 
+  # around_dispatch also covers hooks, bridges and rendering, not only the
+  # action
   $app->hook(
-    around_action => sub ($next, $c, $action, $last) {
-      return $next->() unless $last;
+    around_dispatch => sub ($next, $c) {
+      Sentry::Hub->get_current_hub->with_scope(sub ($scope) {
+        $c->stash->{'sentry.scope'} = $scope;
 
-      my $req = $c->req;
+        # Code running outside of any request, e.g. callbacks of non-blocking
+        # calls, writes to the process-wide root scope. Its breadcrumbs
+        # belong to other requests.
+        $scope->clear_breadcrumbs();
 
-      Sentry::Hub->get_current_hub()->with_scope(sub ($scope) {
-        my %cookies = map { ($_->name, $_->value) } ($req->cookies // [])->@*;
-        my $transaction_name = $c->match->endpoint->to_string || '/';
-        $scope->set_transaction_name($transaction_name);
-        my $transaction = Sentry::SDK->start_transaction(
-          {
-            name    => $transaction_name,
-            op      => 'http.server',
-            request => {
-              url          => $req->url->to_abs->to_string,
-              cookies      => \%cookies,
-              method       => $req->method,
-              query_string => $req->url->query->to_hash,
-              headers      => $req->headers->to_hash,
-              env          => \%ENV,
-            },
-          },
-        );
-        $scope->set_span($transaction);
-
+        my $request = _request_data($c->req);
         $scope->add_event_processor(
           sub ($event, $hint) {
-            my $modules = $event->{modules} //= {};
-            $modules->{Mojolicious} = $Mojolicious::VERSION;
+            $event->{request} //= $request;
+            $event->{modules}{Mojolicious} = $Mojolicious::VERSION;
             return $event;
           }
         );
@@ -49,16 +37,71 @@ sub register ($self, $app, $conf) {
         try {
           $next->();
         } catch {
-          Sentry::SDK->capture_exception($_);
-          $c->reply->exception($_)
-        } finally {
-          my $status = $c->res->code;
-          $transaction->set_http_status($status) if $status;
-          $transaction->finish();
+          my $exception = $_;
+
+          # A failing SDK must not replace the application's exception
+          try {
+            Sentry::SDK->capture_exception($exception);
+          } catch {
+            logger->error("Capturing exception failed: $_");
+          };
+
+          die $exception;
         };
       });
     }
   );
+
+  $app->hook(
+    around_action => sub ($next, $c, $action, $last) {
+      return $next->() unless $last;
+
+      my $transaction_name = $c->match->endpoint->to_string || '/';
+      my $transaction      = Sentry::SDK->start_transaction({
+        name    => $transaction_name,
+        op      => 'http.server',
+        request => _request_data($c->req),
+      });
+      $c->stash->{'sentry.transaction'} = $transaction;
+
+      Sentry::SDK->configure_scope(sub ($scope) {
+        $scope->set_transaction_name($transaction_name);
+        $scope->set_span($transaction);
+      });
+
+      return $next->();
+    }
+  );
+
+  # Emitted once the response has been rendered. For delayed responses and
+  # exceptions that happens after around_dispatch has popped the scope.
+  $app->hook(
+    after_dispatch => sub ($c) {
+      my $transaction = delete $c->stash->{'sentry.transaction'} or return;
+
+      Sentry::Hub->get_current_hub->run_in_scope(
+        $c->stash->{'sentry.scope'},
+        sub ($scope) {
+          my $status = $c->res->code;
+          $transaction->set_http_status($status) if $status;
+          $transaction->finish();
+        }
+      );
+    }
+  );
+}
+
+sub _request_data ($req) {
+  my %cookies = map { ($_->name, $_->value) } $req->cookies->@*;
+
+  return {
+    url          => $req->url->to_abs->to_string,
+    cookies      => \%cookies,
+    method       => $req->method,
+    query_string => $req->url->query->to_hash,
+    headers      => $req->headers->to_hash,
+    env          => \%ENV,
+  };
 }
 
 1;

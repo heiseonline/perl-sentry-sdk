@@ -9,6 +9,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use HTTP::Status qw(:constants);
 use Mock::Mojo::UserAgent;
+use Mojo::JSON 'decode_json';
 use Mojo::Util 'dumper';
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::SDK;
@@ -32,7 +33,23 @@ use Test::Spec;
       }
     );
 
+    $self->hook(
+      before_dispatch => sub ($c) {
+        my $path = $c->req->url->path->to_string;
+        die 'hook boom' if $path eq '/hook-dies';
+        Sentry::SDK->add_breadcrumb({ category => 'hook', message => $path });
+      }
+    );
+
     $self->routes->get('/')->to('foo#index');
+    $self->routes->get('/delayed')->to('foo#delayed');
+    $self->routes->get('/sets-user')->to('foo#sets_user');
+    $self->routes->under(
+      '/bridged' => sub ($c) {
+        Sentry::SDK->add_breadcrumb({ category => 'bridge', message => 'x' });
+        return 1;
+      }
+    )->get('/')->to('foo#adds_breadcrumb');
     $self->routes->get('/adds-breadcrumb')->to('foo#adds_breadcrumb');
     my $route = $self->routes->get('/dies')->to(controller => 'foo');
     $route->get('')->to(action => 'dies');
@@ -56,6 +73,20 @@ use Test::Spec;
     $self->render(text => 'breadcrumb added!');
   }
 
+  sub sets_user ($self) {
+    Sentry::SDK->configure_scope(sub ($scope) {
+      $scope->set_user({ id => 'request-user' });
+      $scope->set_context(request_context => { foo => 'bar' });
+    });
+    $self->render(text => 'user set');
+  }
+
+  sub delayed ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0 => sub { $self->render(text => 'later', status => 201) });
+  }
+
   sub dies { die 'boom' }
 }
 
@@ -68,6 +99,12 @@ use Test::Spec;
     $self->plugin('SentrySDK', {});
     $self->routes->get('/')->to(cb => sub ($c) { $c->render(text => 'ok') });
   }
+}
+
+# Never dump a raw request body in a failing test: it contains %ENV
+sub decode_envelope ($envelope) {
+  my (undef, undef, $item) = map { decode_json($_) } split /\n/, $envelope;
+  return $item;
 }
 
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
@@ -133,6 +170,99 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     is $event{transaction} => '/dies/nested/:foo';
 
+  };
+
+  it 'sets the status of the transaction of a failed request' => sub {
+    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    my $transaction = decode_envelope($http->requests->[1]{body});
+    is_deeply [
+      $transaction->{contexts}{trace}{status},
+      $transaction->{tags}{'http.status_code'}
+      ],
+      ['internal_error', 500];
+  };
+
+  it 'keeps the exception of the application when capturing fails' => sub {
+    no warnings 'redefine';
+    local *Sentry::Client::capture_exception = sub { die "sdk broken\n" };
+    my $rendered_exception;
+    $t->app->hook(
+      before_render => sub ($c, $args) {
+        $rendered_exception //= $c->stash("exception");
+      }
+    );
+
+    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    like "$rendered_exception", qr/^boom/;
+  };
+
+  it 'keeps breadcrumbs of bridges in the request scope' => sub {
+    $t->get_ok('/bridged')->status_is(HTTP_OK);
+
+    my @categories
+      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
+    is_deeply \@categories, ['hook', 'bridge', 'foo'];
+  };
+
+  it 'leaves the root scope untouched' => sub {
+    $t->get_ok('/sets-user')->status_is(HTTP_OK);
+
+    my $root = Sentry::Hub->get_current_scope;
+    is_deeply [
+      $root->user, $root->contexts,
+      [grep { $_->{category} eq 'hook' } $root->breadcrumbs->@*]
+      ],
+      [undef, {}, []];
+  };
+
+  it 'keeps breadcrumbs of hooks in the request scope' => sub {
+    $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
+
+    my @categories
+      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
+    my @root_categories = grep { $_ eq 'hook' || $_ eq 'foo' }
+      map { $_->{category} } Sentry::Hub->get_current_scope->breadcrumbs->@*;
+    is_deeply [\@categories, \@root_categories], [['hook', 'foo'], []];
+  };
+
+  it 'does not leak breadcrumbs of the root scope into requests' => sub {
+    Sentry::SDK->add_breadcrumb({ category => 'outside', message => 'x' });
+
+    $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
+
+    my @categories
+      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
+    is_deeply \@categories, ['hook', 'foo'];
+  };
+
+  it 'captures exceptions thrown in hooks' => sub {
+    $t->get_ok('/hook-dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    my $event = $http->requests->[0]{body};
+    is_deeply [
+      $event->{exception}{values}[0]{value} =~ /hook boom/ ? 1 : 0,
+      $event->{request}{method}
+      ],
+      [1, 'GET'];
+  };
+
+  it 'finishes the transaction of a delayed response' => sub {
+    $t->get_ok('/delayed')->status_is(HTTP_CREATED)->content_is('later');
+
+    is scalar $http->requests->@*, 1;
+
+    my $transaction = decode_envelope($http->requests->[0]{body});
+    is_deeply [$transaction->@{qw(transaction tags)}],
+      [
+        '/delayed',
+        {
+          'http.status_code'      => 201,
+          __sentry_sampleRate     => 1,
+          __sentry_samplingMethod => 'client_rate'
+        }
+      ];
   };
 
   it 'works without a DSN' => sub {

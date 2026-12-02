@@ -52,7 +52,13 @@ sub push_scope ($self) {
 sub pop_scope ($self) { pop @{ $self->scopes } }
 
 sub with_scope ($self, $cb) {
-  my $scope = $self->push_scope;
+  return $self->run_in_scope($self->get_current_scope->clone, $cb);
+}
+
+# For callbacks that run after the scope they belong to has been popped, e.g.
+# when a delayed response is rendered
+sub run_in_scope ($self, $scope, $cb) {
+  push $self->scopes->@*, $scope;
 
   # Without a catch block Try::Tiny would swallow the exception
   return try {
