@@ -5,6 +5,7 @@ use Data::Dumper;
 use Mojo::Exception;
 use Mojo::Home;
 use Mojo::Util 'dumper';
+use POSIX ();
 use List::Util 'any';
 use Scalar::Util 'blessed';
 use Sentry::DSN;
@@ -184,11 +185,26 @@ sub _apply_client_options ($self, $event) {
   $event->{environment} //= $options->{environment} // 'production';
   $event->{dist}        //= $options->{dist};
   $event->{release}     //= $options->{release} if $options->{release};
+  $event->{server_name} //= $options->{server_name};
+  $event->{contexts} = { _default_contexts(), ($event->{contexts} // {})->%* };
 
   $event->{message} = truncate($event->{message}, $max_value_length)
     if $event->{message};
 
   return;
+}
+
+sub _default_contexts () {
+  state $os = do {
+    my ($name, undef, $version) = eval { POSIX::uname() };
+    +{ name => $name // $^O, version => $version };
+  };
+
+  # Copies: before_send may change them
+  return (
+    runtime => { name => 'perl', version => sprintf('%vd', $^V) },
+    os      => {%$os},
+  );
 }
 
 sub get_options ($self) {

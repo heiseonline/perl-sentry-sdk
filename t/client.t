@@ -10,6 +10,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Capture::Tiny 'capture_stderr';
 use Mock::Sentry::Transport::HTTP;
 use Mojo::Util 'dumper';
+use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
 use Sentry::Hub::Scope;
@@ -296,6 +297,41 @@ describe 'Sentry::Client' => sub {
 
       is_deeply [$event_id, $stderr],
         [undef, "[Sentry] ERROR: Capturing the event failed: broken\n"];
+    };
+  };
+
+  describe 'default data' => sub {
+    it 'adds server_name and the runtime and os contexts' => sub {
+      $client->_options->{server_name} = 'web1';
+      my ($os_name, undef, $os_version) = POSIX::uname();
+
+      $client->capture_message('hello');
+
+      my $event = $transport->events_sent->[0];
+      is_deeply [$event->@{qw(server_name contexts)}],
+        [
+        'web1',
+        {
+          runtime => { name => 'perl', version => sprintf('%vd', $^V) },
+          os      => { name => $os_name, version => $os_version },
+        }
+        ];
+    };
+
+    it 'keeps contexts of the event' => sub {
+      $client->capture_event({ contexts => { runtime => { name => 'mine' } } });
+
+      is_deeply $transport->events_sent->[0]{contexts}{runtime},
+        { name => 'mine' };
+    };
+
+    it 'links errors without span by the trace of the scope' => sub {
+      my $scope = Sentry::Hub::Scope->new;
+      $client->capture_message('one', undef, undef, $scope);
+      $client->capture_message('two', undef, undef, $scope);
+
+      is_deeply [map { $_->{contexts}{trace} } $transport->events_sent->@*],
+        [($scope->propagation_context) x 2];
     };
   };
 

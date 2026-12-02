@@ -5,7 +5,7 @@ use Mojo::Util 'dumper';
 use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::Span;
-use Sentry::Util 'merge';
+use Sentry::Util qw(merge random_hex);
 use Time::HiRes qw(time);
 use Try::Tiny;
 
@@ -23,6 +23,12 @@ has span                   => undef;
 has tags                   => sub { {} };
 has transaction_name       => undef;
 has user                   => undef;
+
+# Not copied by clone(): every scope, e.g. the one of a request, starts its
+# own trace
+has propagation_context => sub {
+  { span_id => random_hex(16), trace_id => random_hex(32) };
+};
 
 my $DEFAULT_MAX_BREADCRUMBS = 100;
 
@@ -165,12 +171,15 @@ sub apply_to_event ($self, $event, $hint = undef) {
     my $request     = $self->span->request
       // ($transaction && $transaction->request);
     $event->{request} //= $request if $request;
-
-    $event->{contexts} = {
-      trace => $self->span->get_trace_context(),
-      ($event->{contexts} // {})->%*
-    };
   }
+
+  # Errors outside of transactions are linked by the trace of the scope
+  my $trace_context
+    = $self->span
+    ? $self->span->get_trace_context()
+    : { $self->propagation_context->%* };
+  $event->{contexts}
+    = { trace => $trace_context, ($event->{contexts} // {})->%* };
 
   $self->_apply_fingerprint($event);
 

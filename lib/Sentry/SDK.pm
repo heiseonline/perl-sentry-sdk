@@ -161,6 +161,10 @@ This option limits that header to URLs containing one of the given strings
 or matching one of the given regexes. By default, the header is added to all
 requests.
 
+=head3 server_name
+
+The name of the host, sent with every event. Defaults to the host name.
+
 =head3 sample_rate
 
 A number between 0 and 1: the share of error and message events that is

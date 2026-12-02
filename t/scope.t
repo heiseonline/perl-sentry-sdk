@@ -89,6 +89,36 @@ describe 'Sentry::Hub::Scope' => sub {
     };
   };
 
+  describe 'trace context' => sub {
+    it 'is the one of the span' => sub {
+      is_deeply $scope->apply_to_event({})->{contexts}{trace},
+        $span->get_trace_context;
+    };
+
+    it 'comes from the propagation context without span' => sub {
+      $scope->set_span(undef);
+      my $context = $scope->propagation_context;
+
+      is_deeply [
+        $scope->apply_to_event({})->{contexts}{trace},
+        map { /\A[0-9a-f]+\z/ ? length : 0 } $context->@{qw(trace_id span_id)}
+        ],
+        [$context, 32, 16];
+    };
+
+    it 'is a new trace in every copy of the scope' => sub {
+      isnt $scope->clone->propagation_context->{trace_id},
+        $scope->propagation_context->{trace_id};
+    };
+
+    it 'keeps the trace context of the event' => sub {
+      my $event
+        = $scope->apply_to_event({ contexts => { trace => { trace_id => 1 } } });
+
+      is_deeply $event->{contexts}{trace}, { trace_id => 1 };
+    };
+  };
+
   describe 'global event processors' => sub {
     it 'defaults to an empty array ref' => sub {
       is_deeply Sentry::Hub::Scope::get_global_event_processors, [];
