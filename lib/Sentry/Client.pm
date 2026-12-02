@@ -12,6 +12,7 @@ use Sentry::DSN;
 use Sentry::Hub::Scope;
 use Sentry::Integration;
 use Sentry::Logger 'logger';
+use Sentry::Normalizer;
 use Sentry::Options;
 use Sentry::SourceFileRegistry;
 use Sentry::Stacktrace;
@@ -167,14 +168,30 @@ sub close ($self, $timeout) { }
 # Same as close difference is that the client is NOT disposed after calling flush
 sub flush ($self, $timeout) { }
 
-# Applies `normalize` function on necessary `Event` attributes to make them safe for serialization.
-# Normalized keys:
-# - `breadcrumbs.data`
-# - `user`
-# - `contexts`
-# - `extra`
+# The parts of the event filled with arbitrary data by the application or
+# integrations must not break serialization or bloat the event
 sub _normalize_event ($self, $event) {
-  my %normalized = ($event->%*,);
+  my $options    = $self->_options;
+  my $normalizer = Sentry::Normalizer->new(
+    depth       => $options->{normalize_depth},
+    max_breadth => $options->{normalize_max_breadth},
+  );
+  my %normalized = $event->%*;
+
+  for my $key (qw(contexts extra request user)) {
+    $normalized{$key} = $normalizer->normalize($normalized{$key})
+      if defined $normalized{$key};
+  }
+
+  $normalized{breadcrumbs} = [
+    map {
+      ref $_ eq 'HASH' && defined $_->{data}
+        ? { $_->%*, data => $normalizer->normalize($_->{data}) }
+        : $_
+    } $normalized{breadcrumbs}->@*
+  ]
+    if ref $normalized{breadcrumbs} eq 'ARRAY';
+
   return \%normalized;
 }
 
@@ -190,6 +207,21 @@ sub _apply_client_options ($self, $event) {
 
   $event->{message} = truncate($event->{message}, $max_value_length)
     if $event->{message};
+
+  # Copies: the exception may come from the caller of capture_event
+  if (_first_exception($event)) {
+    $event->{exception} = {
+      $event->{exception}->%*,
+      values => [
+        map {
+          defined $_->{value}
+            ? +{ $_->%*, value => truncate($_->{value}, $max_value_length) }
+            : $_
+        }
+          $event->{exception}{values}->@*
+      ],
+    };
+  }
 
   return;
 }

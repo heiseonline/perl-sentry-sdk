@@ -335,6 +335,40 @@ describe 'Sentry::Client' => sub {
     };
   };
 
+  describe 'normalization' => sub {
+    it 'makes data of the application serializable' => sub {
+      $client->_options->{normalize_depth} = 2;
+      my $object = My::Error->new;
+      my %extra  = (object => $object, deep => { a => { b => 1 } });
+      $extra{node}{self} = $extra{node} = {};
+      my $scope = Sentry::Hub::Scope->new(extra => \%extra);
+      $scope->add_breadcrumb({ message => 'crumb', data => { object => $object } });
+
+      $client->capture_message('foo', undef, undef, $scope);
+
+      my $event = $transport->events_sent->[0];
+      is_deeply [$event->{extra}, $event->{breadcrumbs}[0]{data}],
+        [
+        { object => "$object", deep => { a => '[Object]' }, node => { self => '[Circular ~]' } },
+        { object => "$object" }
+        ];
+    };
+
+    it 'truncates exception values' => sub {
+      $client->_options->{max_value_length} = 5;
+      my $event = {
+        exception => { values => [{ type => 'X', value => 'too long' }] } };
+
+      $client->capture_event($event);
+
+      is_deeply [$transport->events_sent->[0]{exception}, $event->{exception}],
+        [
+        { values => [{ type => 'X', value => 'too l...' }] },
+        { values => [{ type => 'X', value => 'too long' }] }
+        ];
+    };
+  };
+
   it 'returns the event id of sent events' => sub {
     my $event_id = $client->capture_message('hello');
 

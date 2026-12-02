@@ -1,0 +1,58 @@
+package Sentry::Normalizer;
+use Mojo::Base -base, -signatures;
+
+use Scalar::Util qw(blessed refaddr);
+use Try::Tiny;
+
+has depth       => 10;
+has max_breadth => 1000;
+
+# Returns a copy of $data that every JSON encoder can serialize and that
+# can't bloat the event: cycles are broken, depth and breadth are limited,
+# objects become their TO_JSON data or their string.
+sub normalize ($self, $data) {
+  return $self->_normalize($data, $self->depth, {});
+}
+
+sub _normalize ($self, $value, $depth, $ancestors) {
+  my $type = ref $value;
+  return $value if !$type || $type eq 'SCALAR';    # SCALAR refs are booleans
+
+  my $address = refaddr $value;
+  return '[Circular ~]' if $ancestors->{$address};
+  local $ancestors->{$address} = 1;
+
+  if (blessed $value) {
+    return $value if $value->isa('JSON::PP::Boolean');
+    return "$value" unless $value->can('TO_JSON');
+
+    my ($data, $failed) = try { (scalar $value->TO_JSON, 0) } catch { (undef, 1) };
+    return $failed ? "$value" : $self->_normalize($data, $depth, $ancestors);
+  }
+
+  if ($type eq 'HASH') {
+    return '[Object]' if $depth <= 0;
+
+    my @keys = sort keys $value->%*;
+    my %normalized
+      = map { ($_ => $self->_normalize($value->{$_}, $depth - 1, $ancestors)) }
+      splice @keys, 0, $self->max_breadth;
+    $normalized{'...'} = '[MaxProperties ~]' if @keys;
+    return \%normalized;
+  }
+
+  if ($type eq 'ARRAY') {
+    return '[Array]' if $depth <= 0;
+
+    my @items      = $value->@*;
+    my @normalized = map { $self->_normalize($_, $depth - 1, $ancestors) }
+      splice @items, 0, $self->max_breadth;
+    push @normalized, '[MaxProperties ~]' if @items;
+    return \@normalized;
+  }
+
+  # Code, glob and other references
+  return "$value";
+}
+
+1;

@@ -254,6 +254,16 @@ Further spans work, but are not sent.
 Messages and exception values are cut after this many characters, default
 250.
 
+=head3 normalize_depth
+
+=head3 normalize_max_breadth
+
+Limits for the data of contexts, extra, user, request and breadcrumbs:
+structures deeper than C<normalize_depth> levels (default 10) are replaced by
+C<[Object]> or C<[Array]>, only the first C<normalize_max_breadth> (default
+1000) keys or items are kept. Reference cycles are broken, objects are sent
+as the result of their C<TO_JSON> method or as string.
+
 =head3 integrations
 
   Sentry::SDK->init({
