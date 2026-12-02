@@ -219,7 +219,7 @@ describe 'Sentry::SDK' => sub {
   describe 'flush() and close()' => sub {
     it 'delegate to the client' => sub {
       my $transport = Mock::Sentry::Transport::HTTP->new;
-      bind_client(Sentry::Client->new(_transport => $transport));
+      bind_client(Sentry::Client->new(transport => $transport));
 
       my @results = (Sentry::SDK->flush(1), Sentry::SDK->close(2));
       Sentry::SDK->capture_message('too late');
@@ -389,7 +389,7 @@ describe 'Sentry::SDK' => sub {
   describe 'init()' => sub {
     it 'closes the previous client' => sub {
       my $transport = Mock::Sentry::Transport::HTTP->new;
-      my $previous  = Sentry::Client->new(_transport => $transport);
+      my $previous  = Sentry::Client->new(transport => $transport);
       bind_client($previous);
 
       Sentry::SDK->init({ dsn => 'https://key@example.com/1' });

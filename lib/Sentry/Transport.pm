@@ -1,0 +1,132 @@
+package Sentry::Transport;
+use Mojo::Base -base, -signatures;
+
+use Sentry::Transport::ClientReports ();
+
+# The discards of this transport; transports sharing state with others of
+# the process override it
+has client_reports => sub { Sentry::Transport::ClientReports->new };
+
+sub from_options ($class, $options) {
+  return $class->new;
+}
+
+sub send_envelope ($self, $envelope) {
+  die ref($self) . " does not implement send_envelope\n";
+}
+
+# Several envelopes at once, e.g. those held back until a request ended
+sub send_envelopes ($self, @envelopes) {
+  $self->send_envelope($_) for @envelopes;
+  return;
+}
+
+sub flush ($self, $timeout = undef) {
+  return 1;
+}
+
+sub record_lost_event ($self, $reason, $category, $quantity = 1) {
+  $self->client_reports->record($reason, $category, $quantity);
+  return;
+}
+
+sub record_lost_item ($self, $reason, $item) {
+  $self->client_reports->record_item($reason, $item);
+  return;
+}
+
+sub record_lost_envelope ($self, $reason, $envelope) {
+  $self->client_reports->record_envelope($reason, $envelope);
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport - Base class of the transports sending envelopes to Sentry
+
+=head1 SYNOPSIS
+
+  package My::Transport;
+  use Mojo::Base 'Sentry::Transport', -signatures;
+
+  sub send_envelope ($self, $envelope) {
+    my $bytes = $envelope->serialize;
+    ...
+  }
+
+  # elsewhere
+  Sentry::SDK->init({ dsn => ..., transport => 'My::Transport' });
+
+=head1 DESCRIPTION
+
+A transport takes envelopes (L<Sentry::Envelope>) from the client and
+delivers them. The default is L<Sentry::Transport::Http>;
+L<Sentry::Transport::Memory> keeps them for tests. Pass a class name or an
+instance as the option C<transport> of L<Sentry::SDK/"init"> to use another
+one.
+
+Transports must not die: whatever goes wrong while sending is logged and the
+envelope is recorded as lost.
+
+=head1 ATTRIBUTES
+
+=head2 client_reports
+
+The L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>
+of the transport: what was discarded, why, and how much. A
+L<Sentry::Transport::ClientReports> object (internal).
+
+=head1 METHODS
+
+=head2 from_options
+
+  my $transport = My::Transport->from_options(\%options);
+
+Creates the transport for the (normalized) options of the client when the
+option C<transport> is a class name. The default calls C<new> without
+arguments.
+
+=head2 send_envelope
+
+  $transport->send_envelope($envelope);
+
+Sends the envelope. Every transport implements it.
+
+=head2 send_envelopes
+
+  $transport->send_envelopes(@envelopes);
+
+Sends several envelopes, by default one after the other.
+
+=head2 flush
+
+  my $all_sent = $transport->flush($timeout);
+
+Waits up to C<$timeout> seconds until the envelopes sent in the background
+are delivered and returns whether all were. The default returns true.
+
+=head2 record_lost_event
+
+  $transport->record_lost_event($reason, $category, $quantity);
+
+Records discarded events for the client reports: the reason (e.g.
+C<before_send>), the data category (e.g. C<error>, C<transaction>, C<span>)
+and their number (default 1).
+
+=head2 record_lost_item, record_lost_envelope
+
+  $transport->record_lost_item($reason, $item);
+  $transport->record_lost_envelope($reason, $envelope);
+
+Records the content of an envelope item or of all items of an envelope as
+discarded. A transaction also counts its spans.
+
+=head1 SEE ALSO
+
+L<Sentry::Transport::Http>, L<Sentry::Transport::Memory>
+
+=cut

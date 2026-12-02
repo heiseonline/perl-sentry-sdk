@@ -26,8 +26,8 @@ sub init ($package, $given_options = {}) {
 
   logger->enable if $options{debug};
 
-  my $client
-    = $options{dsn} ? Sentry::Client->new(_options => \%options) : undef;
+  my $client = $options{dsn}
+    || $options{transport} ? Sentry::Client->new(_options => \%options) : undef;
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
@@ -469,6 +469,15 @@ C<integrations> are enabled nevertheless.
 Integrations patch code process-wide and only once, but a patched call is
 only recorded while the current client has the integration enabled. An
 C<init> with other integration options therefore takes effect.
+
+=head3 transport
+
+  Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+
+The L<Sentry::Transport> that delivers the envelopes: an instance, or the
+name of a class, which is loaded and created with C<from_options>. Defaults
+to L<Sentry::Transport::Http>. With a transport given, the SDK captures
+events also without L</dsn>, e.g. into L<Sentry::Transport::Memory> in tests.
 
 =head3 debug
 

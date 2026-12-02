@@ -77,8 +77,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     Sentry::Scope->_reset;
     $transport = Mock::Sentry::Transport::HTTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _transport => $transport,
-      _options   => { integrations => [$integration] }
+      transport => $transport,
+      _options  => { integrations => [$integration] }
     ));
   };
 
@@ -348,8 +348,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     it 'with capture_errors disabled' => sub {
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _transport => $transport,
-        _options   => {
+        transport => $transport,
+        _options  => {
           integrations =>
             [Sentry::Integration::MojoIOLoop->new(capture_errors => 0)]
         }
@@ -362,8 +362,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     it 'when the client does not use it' => sub {
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _transport => $transport,
-        _options   => { default_integrations => 0 }
+        transport => $transport,
+        _options  => { default_integrations => 0 }
       ));
 
       is_deeply [scalar $warnings_of_failing_timer->()->@*,

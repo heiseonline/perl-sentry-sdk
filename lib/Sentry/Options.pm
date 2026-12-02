@@ -37,6 +37,7 @@ my %VALIDATORS = (
   sample_rate               => \&_rate,
   trace_propagation_targets => \&_patterns,
   traces_sample_rate        => \&_rate,
+  transport                 => \&_transport,
 );
 
 use constant _BODY_SIZES => qw(never small medium always);
@@ -184,6 +185,20 @@ sub _integrations ($value) {
     if ref $value ne 'ARRAY'
     || any { !blessed $_ || !$_->can('setup_once') } $value->@*;
   return [$value->@*];
+}
+
+# A class name or an instance
+sub _transport ($value) {
+  my $class = blessed $value // _loaded_class($value);
+  die "not a Sentry::Transport\n" unless $class->isa('Sentry::Transport');
+  return $value;
+}
+
+sub _loaded_class ($name) {
+  die "not a class name\n"
+    if ref $name || $name !~ /\A[[:alpha:]_]\w*(?:::\w+)*\z/;
+  require(($name =~ s{::}{/}gr) . '.pm') unless $name->can('new');
+  return $name;
 }
 
 # A single string or regex, or a list of them

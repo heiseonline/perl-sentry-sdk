@@ -5,7 +5,8 @@ use B              ();
 use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 
-our @EXPORT_OK = qw(uuid4 truncate merge random random_hex);
+our @EXPORT_OK
+  = qw(uuid4 truncate merge random random_hex reject_unknown_attributes);
 
 use constant _URANDOM     => '/dev/urandom';
 use constant _BYTE_VALUES => 256;
@@ -105,6 +106,14 @@ sub truncate ($string, $max = 0) {
 sub _is_number ($value) {
   my $flags = B::svref_2object(\$value)->FLAGS;
   return $flags & (B::SVp_IOK | B::SVp_NOK) && !($flags & B::SVp_POK);
+}
+
+# For constructors: Mojo::Base takes any key, so a misspelt attribute would
+# silently be ignored. Keys without accessor are rejected.
+sub reject_unknown_attributes ($object) {
+  my @unknown = sort grep { !$object->can($_) } keys $object->%*;
+  die ref($object) . ": unknown attributes @unknown\n" if @unknown;
+  return $object;
 }
 
 sub merge ($target, $source, $key) {

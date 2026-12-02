@@ -3,13 +3,17 @@ use Mojo::Base -base, -signatures;
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/
 
-use HTTP::Status qw(HTTP_TOO_MANY_REQUESTS);
-use List::Util   qw(max);
-use Mojo::Date;
+use List::Util qw(max);
 use Time::HiRes;
+use Time::Local qw(timegm);
 
 use constant _ALL_CATEGORIES      => '';
 use constant _DEFAULT_RETRY_AFTER => 60;
+
+use constant _MONTH_INDEX => do {
+  my @months = qw(jan feb mar apr may jun jul aug sep oct nov dec);
+  +{ map { ($months[$_] => $_) } 0 .. $#months };
+};
 
 has _until => sub { {} };    # category => epoch
 
@@ -21,17 +25,18 @@ sub limited_until ($self, $category) {
   return max map { $self->_until->{$_} // 0 } _ALL_CATEGORIES, $category;
 }
 
-# Every response may carry rate limits, not only 429
-sub update ($self, $code, $headers, $now = Time::HiRes::time) {
-  if (defined(my $limits = $headers->header('X-Sentry-Rate-Limits'))) {
+# Every response may carry rate limits, not only 429.
+# $response: a Sentry::Transport::Response
+sub update ($self, $response, $now = Time::HiRes::time) {
+  if (defined(my $limits = $response->rate_limits)) {
     $self->_apply_limit($now, $_) for split /,/, $limits;
     return;
   }
 
-  return unless ($code // 0) == HTTP_TOO_MANY_REQUESTS;
+  return unless $response->is_rate_limited;
 
   $self->_limit(_ALL_CATEGORIES,
-    $now + _retry_after($headers->header('Retry-After'), $now));
+    $now + _retry_after($response->retry_after, $now));
   return;
 }
 
@@ -57,9 +62,21 @@ sub _retry_after ($value, $now) {
   return _DEFAULT_RETRY_AFTER unless defined $value;
   return $value if $value =~ /^\d+$/;
 
-  my $epoch = Mojo::Date->new($value)->epoch;
+  my $epoch = _http_date($value);
   return _DEFAULT_RETRY_AFTER unless defined $epoch;
   return max 0, $epoch - $now;
+}
+
+# IMF-fixdate, the format servers must send (RFC 9110), e.g.
+# "Sun, 06 Nov 1994 08:49:37 GMT"
+sub _http_date ($value) {
+  my ($day, $month, $year, $hour, $minute, $second)
+    = $value =~ /\A\s*\w{3},\s+(\d\d)\s+(\w{3})\s+(\d{4})\s+
+      (\d\d):(\d\d):(\d\d)\s+GMT\s*\z/x
+    or return undef;
+  my $index = _MONTH_INDEX->{ lc $month } // return undef;
+
+  return eval { timegm($second, $minute, $hour, $day, $index, $year) };
 }
 
 1;

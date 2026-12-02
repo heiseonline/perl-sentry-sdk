@@ -25,6 +25,10 @@ Revision history for Sentry-SDK
       The first events of a process are sent synchronously until its loop
       has iterated, so that a process forked inside a running loop does not
       lose them.
+    - Sentry::Transport::Http sends envelopes (send_envelope) instead of
+      events (send); Sentry::Client->transport replaces the internal
+      _transport. Migration: code that called the transport directly
+      builds an envelope with Sentry::Envelope->for_event.
 
     Privacy and request data
 
@@ -332,6 +336,11 @@ Revision history for Sentry-SDK
       set_context, set_user, set_level, with_scope, with_isolation_scope,
       get_global_scope, get_isolation_scope, get_current_scope, get_client,
       get_current_span and last_event_id.
+    - The option transport takes a Sentry::Transport class name or
+      instance; transports deliver envelopes (send_envelope) and record
+      what was discarded (record_lost_event). Sentry::Transport::Memory
+      keeps the envelopes, e.g. for tests of applications. With a
+      transport given, events are captured also without DSN.
     - Sentry::SDK->flush($timeout) waits for events sent in the
       background, Sentry::SDK->close($timeout) additionally disables the
       client. Both are available on Sentry::Client as well.

@@ -3,15 +3,21 @@ use Mojo::File ();
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Local::Spec;
 
-use Mojo::Date;
-use Mojo::Headers;
 use Sentry::Transport::RateLimits;
+use Sentry::Transport::Response;
 
 my $now = 1_000_000;
 
 sub limits_after ($code, %headers) {
   my $limits = Sentry::Transport::RateLimits->new;
-  $limits->update($code, Mojo::Headers->new->from_hash(\%headers), $now);
+  $limits->update(
+    Sentry::Transport::Response->new(
+      status      => $code,
+      rate_limits => $headers{'X-Sentry-Rate-Limits'},
+      retry_after => $headers{'Retry-After'},
+    ),
+    $now
+  );
   return $limits;
 }
 
@@ -63,13 +69,17 @@ describe 'Sentry::Transport::RateLimits' => sub {
     is_deeply [
       until_of(limits_after(429, 'Retry-After' => 30), 'error'),
       until_of(
-        limits_after(429, 'Retry-After' => Mojo::Date->new($now + 120)),
+        limits_after(429, 'Retry-After' => 'Mon, 12 Jan 1970 13:48:40 GMT'),
+        'error'
+      ),
+      until_of(
+        limits_after(429, 'Retry-After' => 'Mon, 12 Foo 1970 13:48:40 GMT'),
         'error'
       ),
       until_of(limits_after(429, 'Retry-After' => 'garbage'), 'error'),
       until_of(limits_after(429),                             'error'),
       ],
-      [[30], [120], [60], [60]];
+      [[30], [120], [60], [60], [60]];
   };
 
   it 'ignores Retry-After without 429' => sub {

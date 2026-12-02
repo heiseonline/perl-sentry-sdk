@@ -5,10 +5,12 @@ use Hash::Util qw(lock_hashref_recurse);
 use Mojo::JSON qw(encode_json);
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
+use constant INTERNAL_CATEGORY => 'internal';
+
 use constant _CATEGORY_OF_TYPE => lock_hashref_recurse({
   attachment       => 'attachment',
   check_in         => 'monitor',
-  client_report    => 'internal',
+  client_report    => INTERNAL_CATEGORY,
   event            => 'error',
   feedback         => 'feedback',
   log              => 'log_item',
@@ -32,10 +34,28 @@ has payload => sub { {} };
 # Additional item headers, e.g. filename and content_type of an attachment
 has headers => sub { {} };
 
+# The item of an error, message or transaction event
+sub for_event ($class, $event) {
+  return $class->new(
+    type => ($event->{type} // '') eq 'transaction' ? 'transaction' : 'event',
+    payload => $event,
+  );
+}
+
 sub category ($self) {
   my $type = $self->type;
   return
     exists _CATEGORY_OF_TYPE->{$type} ? _CATEGORY_OF_TYPE->{$type} : 'default';
+}
+
+# What a discarded item counts as in client reports: Sentry extracts a span
+# of each transaction in addition to its child spans
+sub quantities ($self) {
+  my $category = $self->category;
+  return ($category => 1) if $self->type ne 'transaction';
+
+  my $spans = ref $self->payload eq 'HASH' && $self->payload->{spans};
+  return ($category => 1, span => 1 + (ref $spans eq 'ARRAY' ? @$spans : 0));
 }
 
 sub serialize ($self) {

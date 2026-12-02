@@ -86,7 +86,7 @@ sub run_app ($class) {
 describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
   before each => sub {
     $transport = Mock::Sentry::Transport::HTTP->new;
-    Sentry::Client->stubs(_transport => $transport);
+    Sentry::Client->stubs(transport => $transport);
     @scopes_in_prerun = ();
   };
 

@@ -1,18 +1,20 @@
 package Mock::Sentry::Transport::HTTP;
-use Mojo::Base -base, -signatures;
+use Mojo::Base 'Sentry::Transport::Memory', -signatures;
 
 use Test::More;
 
-has events_sent       => sub { [] };
-has sampling_contexts => sub { [] };    # of each event
-has flushes           => sub { [] };    # timeouts
+has flushes => sub { [] };    # timeouts
 
 # Called with the events sent so far on each flush
 has on_flush => undef;
 
-sub send ($self, $event, $sampling_context = undef) {
-  push $self->events_sent->@*,       $event;
-  push $self->sampling_contexts->@*, $sampling_context;
+sub events_sent ($self) {
+  return $self->events;
+}
+
+# The trace headers of the envelopes
+sub trace_headers ($self) {
+  return [map { $_->headers->{trace} } $self->envelopes->@*];
 }
 
 sub flush ($self, $timeout = undef) {

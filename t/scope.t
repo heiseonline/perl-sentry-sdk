@@ -405,8 +405,8 @@ describe 'Sentry::Scope' => sub {
       Sentry::Scope->_reset;
       $transport = Mock::Sentry::Transport::HTTP->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _transport => $transport,
-        _options   => { max_breadcrumbs => 3 }
+        transport => $transport,
+        _options  => { max_breadcrumbs => 3 }
       ));
     };
 
@@ -631,8 +631,8 @@ describe 'Sentry::Scope' => sub {
       Sentry::Scope->_reset;
       $transport = Mock::Sentry::Transport::HTTP->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _options   => { traces_sample_rate => 1 },
-        _transport => $transport,
+        _options  => { traces_sample_rate => 1 },
+        transport => $transport,
       ));
     };
 
@@ -700,7 +700,10 @@ describe 'Sentry::Scope' => sub {
 
       my $sampling = { sample_rate => '0.75', sampled => 'true' };
       is_deeply [
-        $transport->sampling_contexts,
+        [
+          map { +{ $_->%{qw(sample_rate sampled)} } }
+            $transport->trace_headers->@*
+        ],
         [
           map { exists $_->{contexts}{trace}{dynamic_sampling_context} }
             $transport->events_sent->@*

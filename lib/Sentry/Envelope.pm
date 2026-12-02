@@ -14,10 +14,10 @@ has headers => sub { {} };
 has items   => sub { [] };
 
 sub for_event ($package, $event, $dsn, $sampling_context = undef) {
-  my $type = ($event->{type} // '') eq 'transaction' ? 'transaction' : 'event';
-  my $sdk  = $event->{sdk} // {};
+  my $sdk = $event->{sdk} // {};
 
-  my %headers = (event_id => $event->{event_id}, dsn => $dsn->to_public_string);
+  my %headers = (event_id => $event->{event_id});
+  $headers{dsn} = $dsn->to_public_string if $dsn;
   $headers{sdk} = { name => $sdk->{name}, version => "$sdk->{version}" }
     if $sdk->{name} && defined $sdk->{version};
   if (my $trace = _dynamic_sampling_context($event, $dsn, $sampling_context)) {
@@ -25,7 +25,7 @@ sub for_event ($package, $event, $dsn, $sampling_context = undef) {
   }
 
   return $package->new(headers => \%headers)
-    ->add_item(Sentry::Envelope::Item->new(type => $type, payload => $event));
+    ->add_item(Sentry::Envelope::Item->for_event($event));
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
@@ -36,7 +36,7 @@ sub _dynamic_sampling_context ($event, $dsn, $sampling_context) {
 
   my %context = (
     trace_id    => $trace_id,
-    public_key  => $dsn->user,
+    public_key  => $dsn && $dsn->user,
     release     => $event->{release},
     environment => $event->{environment},
     transaction => $event->{transaction},

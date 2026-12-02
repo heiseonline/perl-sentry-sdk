@@ -13,6 +13,9 @@ use Mojolicious;
 use Sentry::DSN;
 use Sentry::SDK;
 use Sentry::Transport::Http;
+use Sentry::Transport::Sender::Mojo;
+use Sentry::Transport::State;
+use Sentry::Envelope;
 use Time::HiRes;
 
 sub sentry_url ($dsn) {
@@ -23,8 +26,13 @@ sub sentry_url ($dsn) {
 sub transport_with ($http) {
   my $transport = Sentry::Transport::Http->new(
     dsn => Sentry::DSN->parse('https://key@sentry.example.com/1'));
-  $transport->_http($http);
+  $transport->sender->_http($http);
   return $transport;
+}
+
+sub send_event ($transport, $event) {
+  return $transport->send_envelope(
+    Sentry::Envelope->for_event($event, $transport->dsn));
 }
 
 sub response (%attributes) {
@@ -63,7 +71,8 @@ sub on_ticks (@callbacks) {
 
 # Runs $cb in an event loop the transport has seen iterating
 sub in_loop ($cb) {
-  return on_ticks(sub { Sentry::Transport::Http::_send_in_background() }, $cb);
+  return on_ticks(
+    sub { Sentry::Transport::Sender::Mojo::_send_in_background() }, $cb);
 }
 
 sub sent_in_background ($http) {
@@ -75,7 +84,8 @@ describe 'Sentry::Transport::Http' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Transport::Http->reset_process_state;
+    Sentry::Transport::Sender::Mojo->reset_process_state;
+    Sentry::Transport::State->reset_all;
     $http      = Mock::Mojo::UserAgent->new;
     $transport = transport_with($http);
   };
@@ -92,11 +102,12 @@ describe 'Sentry::Transport::Http' => sub {
     };
   };
 
-  describe 'send()' => sub {
+  describe 'send_envelope()' => sub {
     it 'sends events as envelopes' => sub {
       $http->next_response(response(json => { id => 'x' }));
 
-      my @result  = $transport->send({ event_id => 'abc', message => 'hi' });
+      my @result
+        = send_event($transport, { event_id => 'abc', message => 'hi' });
       my $request = $http->requests->[0];
       delete $request->{envelope}{header}{sent_at};
 
@@ -127,7 +138,7 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'sends transactions as envelopes' => sub {
-      $transport->send(transaction());
+      send_event($transport, transaction());
 
       is_deeply sent_types($http), ['transaction'];
     };
@@ -135,8 +146,8 @@ describe 'Sentry::Transport::Http' => sub {
     it 'suspends sending after a failure' => sub {
       $http->next_response(response(code => 503));
       my $stderr = capture_stderr {
-        $transport->send({});
-        $transport->send({});
+        send_event($transport, {});
+        send_event($transport, {});
       };
 
       is_deeply [scalar $http->requests->@*,
@@ -149,8 +160,8 @@ describe 'Sentry::Transport::Http' => sub {
         response(code => 429, headers => { 'Retry-After' => 3600 }));
 
       my $stderr = capture_stderr {
-        $transport->send({});
-        $transport->send(transaction());
+        send_event($transport, {});
+        send_event($transport, transaction());
       };
 
       is_deeply [sent_types($http), $stderr =~ /Rate limited/ ? 1 : 0],
@@ -163,8 +174,8 @@ describe 'Sentry::Transport::Http' => sub {
         headers => { 'Retry-After' => Mojo::Date->new(time + 3600) }
       ));
 
-      $transport->send({});
-      $transport->send({});
+      send_event($transport, {});
+      send_event($transport, {});
 
       is_deeply sent_types($http), ['event'];
     };
@@ -174,11 +185,11 @@ describe 'Sentry::Transport::Http' => sub {
         code    => 429,
         headers => { 'X-Sentry-Rate-Limits' => '3600:transaction:org' }
       ));
-      $transport->send(transaction());
+      send_event($transport, transaction());
       $http->next_response(response());
 
-      $transport->send(transaction());
-      $transport->send({});
+      send_event($transport, transaction());
+      send_event($transport, {});
 
       is_deeply sent_types($http), ['transaction', 'event'];
     };
@@ -186,20 +197,20 @@ describe 'Sentry::Transport::Http' => sub {
     it 'applies rate limits of successful responses' => sub {
       $http->next_response(
         response(headers => { 'X-Sentry-Rate-Limits' => '3600:error:key' }));
-      $transport->send({});
-      $transport->send({});
-      $transport->send(transaction());
+      send_event($transport, {});
+      send_event($transport, {});
+      send_event($transport, transaction());
 
       is_deeply sent_types($http), ['event', 'transaction'];
     };
 
     it 'shares the suspension between transports' => sub {
       $http->next_response(response(code => undef));
-      my $stderr = capture_stderr { $transport->send({}) };
+      my $stderr = capture_stderr { send_event($transport, {}) };
       like $stderr, qr/no response, suspending/;
 
       my $other_http = Mock::Mojo::UserAgent->new;
-      transport_with($other_http)->send({});
+      send_event(transport_with($other_http), {});
 
       is scalar $other_http->requests->@*, 0;
     };
@@ -215,13 +226,16 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'sends in the background' => sub {
-      in_loop(sub { $transport->send({}) });
+      in_loop(sub { send_event($transport, {}) });
 
       is_deeply sent_in_background($http), [!!1];
     };
 
     it 'sends synchronously until the loop iterated in this process' => sub {
-      on_ticks(sub { $transport->send({}) }, sub { $transport->send({}) });
+      on_ticks(
+        sub { send_event($transport, {}) },
+        sub { send_event($transport, {}) }
+      );
 
       is_deeply sent_in_background($http), [!!0, !!1];
     };
@@ -229,39 +243,41 @@ describe 'Sentry::Transport::Http' => sub {
     it 'counts parallel failures once' => sub {
       $http->next_response(response(code => 503));
       my $stderr = capture_stderr {
-        in_loop(sub { $transport->send({}) for 1 .. 10 });
+        in_loop(sub { send_event($transport, {}) for 1 .. 10 });
         $http->respond;
       };
       like $stderr, qr/Error: 503/;
 
       # A second failure doubles the delay of the first
-      is $transport->_backoff->failure(Time::HiRes::time + 2), 4;
+      is $transport->_state->backoff->failure(Time::HiRes::time + 2), 4;
     };
 
     it 'drops events beyond 30 pending requests' => sub {
       my $stderr = capture_stderr {
-        in_loop(sub { $transport->send({}) for 1 .. 31 });
+        in_loop(sub { send_event($transport, {}) for 1 .. 31 });
       };
 
-      is_deeply [scalar $http->requests->@*,
-        $stderr =~ /30 requests pending/ ? 1 : 0],
+      is_deeply [
+        scalar $http->requests->@*,
+        $stderr =~ /Too many envelopes pending/ ? 1 : 0
+        ],
         [30, 1];
     };
 
     describe 'after a fork' => sub {
       it 'starts with fresh pending requests and suspensions' => sub {
-        in_loop(sub { $transport->send({}) for 1 .. 30 });
+        in_loop(sub { send_event($transport, {}) for 1 .. 30 });
         $http->next_response(response(code => 503));
-        $transport->send({});
+        send_event($transport, {});
         my $requests_in_parent = $http->requests->@*;
 
         local $$ = $$ + 1;
         my $started = Time::HiRes::time;
-        my $flushed = Sentry::Transport::Http->flush(5);
+        my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
         my $waited  = Time::HiRes::time - $started;
         $http->next_response(response());
-        $transport->send({});
-        in_loop(sub { $transport->send({}) });
+        send_event($transport, {});
+        in_loop(sub { send_event($transport, {}) });
 
         is_deeply [
           $requests_in_parent, $flushed,
@@ -273,28 +289,31 @@ describe 'Sentry::Transport::Http' => sub {
 
       it 'sends synchronously inside the event loop of the parent' => sub {
         in_loop(sub {
-          $transport->send({});
+          send_event($transport, {});
           local $$ = $$ + 1;
-          $transport->send({});
+          send_event($transport, {});
         });
 
         is_deeply sent_in_background($http), [!!1, !!0];
       };
 
       it 'sends in the background once its own loop iterated' => sub {
-        in_loop(sub { $transport->send({}) });
+        in_loop(sub { send_event($transport, {}) });
         local $$ = $$ + 1;
-        on_ticks(sub { $transport->send({}) }, sub { $transport->send({}) });
+        on_ticks(
+          sub { send_event($transport, {}) },
+          sub { send_event($transport, {}) }
+        );
 
         is_deeply sent_in_background($http), [!!1, !!0, !!1];
       };
 
       it 'ignores responses to requests of the parent' => sub {
-        in_loop(sub { $transport->send({}) });
+        in_loop(sub { send_event($transport, {}) });
         local $$ = $$ + 1;
         $http->next_response(response(code => 503));
         $http->respond;
-        $transport->send({});
+        send_event($transport, {});
 
         is scalar $http->requests->@*, 2;
       };
@@ -324,10 +343,10 @@ describe 'Sentry::Transport::Http' => sub {
         dsn => Sentry::DSN->parse("http://key\@127.0.0.1:$port/1"));
 
       my ($result)
-        = in_loop(sub { $transport->send({ message => 'in loop' }) });
+        = in_loop(sub { send_event($transport, { message => 'in loop' }) });
       my $received_before_flush = scalar @received;
 
-      my $flushed = Sentry::Transport::Http->flush(5);
+      my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
 
       is_deeply [$result, $received_before_flush, $flushed, \@received],
         [undef, 0, 1, [{ message => 'in loop' }]];
@@ -335,10 +354,10 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'gives up after the timeout' => sub {
       $http->defer(1);
-      in_loop(sub { $transport->send({}) });
+      in_loop(sub { send_event($transport, {}) });
 
       my $started = Time::HiRes::time;
-      my $flushed = Sentry::Transport::Http->flush(0.2);
+      my $flushed = Sentry::Transport::Sender::Mojo->flush(0.2);
       my $waited  = Time::HiRes::time - $started;
       $http->respond;
 

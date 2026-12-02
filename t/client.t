@@ -45,7 +45,7 @@ describe 'Sentry::Client' => sub {
 
   before each => sub {
     $transport = Mock::Sentry::Transport::HTTP->new;
-    $client    = Sentry::Client->new(_transport => $transport);
+    $client    = Sentry::Client->new(transport => $transport);
   };
 
   describe 'event_from_message()' => sub {
@@ -674,8 +674,8 @@ describe 'Sentry::Client' => sub {
 
   it 'adds the integrations to a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
-      _transport => $transport,
-      _options   => { _metadata => { sdk => { name => 'sentry.perl' } } },
+      transport => $transport,
+      _options  => { _metadata => { sdk => { name => 'sentry.perl' } } },
     );
 
     $client->capture_message('hello');

@@ -21,7 +21,7 @@ sub calls_throws_string { $CALL_LINE        = __LINE__; throws_string() }
 sub captured_frames ($exception) {
   my $transport = Mock::Sentry::Transport::HTTP->new;
   $CAPTURE_LINE = __LINE__ + 1;
-  Sentry::Client->new(_transport => $transport)->capture_exception($exception);
+  Sentry::Client->new(transport => $transport)->capture_exception($exception);
   my $stacktrace
     = $transport->events_sent->[0]{exception}{values}[0]{stacktrace};
   return decode_json(encode_json($stacktrace))->{frames};

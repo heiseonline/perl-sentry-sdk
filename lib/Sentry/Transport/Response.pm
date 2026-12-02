@@ -1,0 +1,48 @@
+package Sentry::Transport::Response;
+use Mojo::Base -base, -signatures;
+
+use Sentry::Util qw(reject_unknown_attributes);
+
+use constant {
+  _HTTP_OK                => 200,
+  _HTTP_MULTIPLE_CHOICES  => 300,
+  _HTTP_PAYLOAD_TOO_LARGE => 413,
+  _HTTP_TOO_MANY_REQUESTS => 429,
+  _HTTP_SERVER_ERROR      => 500,
+};
+
+# What the transport needs to know of a response to an envelope, whatever
+# HTTP client sent it. Without status the request failed: error says why.
+has [qw(status error rate_limits retry_after)];
+
+sub new ($class, @args) {
+  return reject_unknown_attributes($class->SUPER::new(@args));
+}
+
+sub is_success ($self) {
+  my $status = $self->status // return 0;
+  return $status >= _HTTP_OK && $status < _HTTP_MULTIPLE_CHOICES ? 1 : 0;
+}
+
+sub is_network_error ($self) {
+  return defined $self->status ? 0 : 1;
+}
+
+sub is_rate_limited ($self) {
+  return ($self->status // 0) == _HTTP_TOO_MANY_REQUESTS ? 1 : 0;
+}
+
+sub is_too_large ($self) {
+  return ($self->status // 0) == _HTTP_PAYLOAD_TOO_LARGE ? 1 : 0;
+}
+
+sub is_server_error ($self) {
+  return ($self->status // 0) >= _HTTP_SERVER_ERROR ? 1 : 0;
+}
+
+# For log messages
+sub description ($self) {
+  return $self->status // $self->error // 'no response';
+}
+
+1;

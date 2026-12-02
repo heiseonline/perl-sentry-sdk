@@ -5,6 +5,7 @@ use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
 use Sentry::Options;
+use Sentry::Transport::Memory;
 use Sys::Hostname 'hostname';
 
 sub normalized_with_warnings ($options) {
@@ -157,6 +158,32 @@ describe 'Sentry::Options' => sub {
           . 'not a list of integration objects',
           '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
           . 'not one of never, small, medium, always',
+        ]
+      ];
+  };
+
+  it 'takes a transport class or instance' => sub {
+    my $transport = Sentry::Transport::Memory->new;
+    my $result    = normalized_with_warnings({ transport => $transport });
+    my @invalid
+      = map { normalized_with_warnings({ transport => $_ })->[1][0] }
+      'Sentry::DSN', 'No::Such::Transport', {};
+    s/: \K(Can't locate No).*/$1/s for @invalid;
+
+    is_deeply [
+      $result,
+      normalized_with_warnings({ transport => 'Sentry::Transport::Memory' }),
+      \@invalid
+      ],
+      [
+        [{ %DEFAULTS, transport => $transport },                  []],
+        [{ %DEFAULTS, transport => 'Sentry::Transport::Memory' }, []],
+        [
+            '[Sentry] WARNING: Ignoring invalid option transport: '
+          . 'not a Sentry::Transport',
+          q{[Sentry] WARNING: Ignoring invalid option transport: Can't locate No},
+          '[Sentry] WARNING: Ignoring invalid option transport: '
+          . 'not a class name',
         ]
       ];
   };

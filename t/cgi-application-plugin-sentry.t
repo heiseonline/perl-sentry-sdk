@@ -265,7 +265,7 @@ sub run_app ($class, %env) {
 describe 'CGI::Application::Plugin::Sentry' => sub {
   before each => sub {
     $transport = Mock::Sentry::Transport::HTTP->new;
-    Sentry::Client->stubs(_transport => $transport);
+    Sentry::Client->stubs(transport => $transport);
     @hints       = ();
     @hinted_apps = ();
   };
@@ -727,7 +727,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         body         => '{"user":"jane","password":"secret"}',
       );
       my $post = post_request(%json);
-      $transport->events_sent([]);
+      $transport->clear;
       my $put = post_request(%json, REQUEST_METHOD => 'PUT');
 
       my $data = { user => 'jane', password => '[Filtered]' };

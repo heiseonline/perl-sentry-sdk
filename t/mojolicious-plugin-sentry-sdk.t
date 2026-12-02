@@ -197,7 +197,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $t->app->hook(
       before_server_start => sub {
         my $client = Sentry::SDK->get_client;
-        $client->_transport->_http($http);
+        $client->transport->sender->_http($http);
       }
     );
   };

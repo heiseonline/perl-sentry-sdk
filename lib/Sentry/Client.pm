@@ -16,6 +16,7 @@ use Sentry::Normalizer;
 use Sentry::Options ();
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Origin;
+use Sentry::Envelope;
 use Sentry::Transport::Http;
 use Sentry::Util qw(random truncate uuid4);
 use Time::HiRes  qw(time);
@@ -35,10 +36,13 @@ use constant _PRIVATE_NETWORKS => (
   [AF_INET6, 'fe80::',      10],
 );
 
-has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
-has _options => sub { {} };
-has _transport =>
-  sub ($self) { Sentry::Transport::Http->new(dsn => $self->_dsn) };
+has _dsn      => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
+has _options  => sub { {} };
+has transport => sub ($self) {
+  my $transport = $self->_options->{transport} // 'Sentry::Transport::Http';
+  return
+    ref $transport ? $transport : $transport->from_options($self->_options);
+};
 has _closed      => 0;
 has integrations => sub ($self) {
   Sentry::Integration->resolve(
@@ -236,7 +240,7 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
 # Waits up to $timeout seconds for events sent in the background. Returns
 # whether all were sent. See Sentry::SDK->flush.
 sub flush ($self, $timeout = undef) {
-  return $self->_transport->flush($timeout);
+  return $self->transport->flush($timeout);
 }
 
 # Like flush, but the client captures nothing afterwards
@@ -459,7 +463,8 @@ sub _is_ignored_transaction ($self, $event) {
 }
 
 sub _send_event ($self, $event, $sampling_context) {
-  $self->_transport->send($event, $sampling_context);
+  $self->transport->send_envelope(
+    Sentry::Envelope->for_event($event, $self->_dsn, $sampling_context));
   return;
 }
 
