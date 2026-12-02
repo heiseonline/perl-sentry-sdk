@@ -5,13 +5,16 @@ use Local::Spec;
 use CGI;
 use Capture::Tiny qw(capture);
 use Devel::Cycle  qw(find_cycle);
+use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
 use File::Temp   ();
 use POSIX        ();
 use Sentry::JSON qw(false);
 use Scalar::Util qw(refaddr);
 use Sentry::Client;
+use Sentry::DSN;
 use Sentry::SDK;
+use Sentry::Transport::Http;
 use Sys::Hostname 'hostname';
 
 $CGI::USE_PARAM_SEMICOLONS = 0;
@@ -49,8 +52,16 @@ sub in_process_scopes () {
     },
   );
 
+  # Called at the end of every request, if set
+  our $On_teardown;
+
   sub cgiapp_init ($self) {
     $self->param(sentry_options => {%OPTIONS});
+  }
+
+  sub teardown ($self) {
+    $On_teardown->() if $On_teardown;
+    return;
   }
 
   sub cgiapp_prerun ($self, $rm) {
@@ -751,6 +762,39 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       );
 
       is_deeply $request->{data}, { name => 'jane' };
+    };
+  };
+
+  describe 'sending' => sub {
+    it 'happens after run() has produced the response' => sub {
+      my $sender = Mock::Sentry::Sender->new;
+      Sentry::Client->stubs(
+        transport => Sentry::Transport::Http->new(
+          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+          _sender      => $sender,
+          _loop_sender => $sender,
+        )
+      );
+      my ($torn_down, @torn_down_when_sending);
+      local $My::Application::On_teardown = sub { $torn_down = 1 };
+      my $send = \&Mock::Sentry::Sender::send;
+      no warnings 'redefine';
+      local *Mock::Sentry::Sender::send = sub ($self, @requests) {
+        push @torn_down_when_sending, $torn_down;
+        return $self->$send(@requests);
+      };
+
+      my $out = run_app('My::Application');
+
+      is_deeply [
+        $out =~ /abc\z/ ? 1 : 0,
+        [
+          map { $_->{envelope}{items}[0]{header}{type} }
+            $sender->requests->@*
+        ],
+        \@torn_down_when_sending
+        ],
+        [1, ['event', 'transaction'], [1, 1]];
     };
   };
 

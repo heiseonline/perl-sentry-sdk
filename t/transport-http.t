@@ -11,6 +11,7 @@ use Sentry::Logger qw(logger);
 use Sentry::SDK;
 use Sentry::Transport::Http;
 use Sentry::Transport::Response;
+use Sentry::Transport::Queue;
 use Sentry::Transport::State;
 use Time::HiRes;
 
@@ -54,6 +55,7 @@ describe 'Sentry::Transport::Http' => sub {
 
   before each => sub {
     Sentry::Transport::State->reset_all;
+    Sentry::Transport::Queue->reset_all;
 
     # Repeated warnings are only printed once a minute
     logger->_last_reported({});
@@ -108,6 +110,7 @@ describe 'Sentry::Transport::Http' => sub {
       my $request = $http->requests->[0];
       delete $request->{envelope}{header}{sent_at};
       delete $request->{raw};
+      delete $request->{deadline};
 
       my $client = 'sentry.perl/' . Sentry::SDK->VERSION;
       is_deeply [\@result, $request],
@@ -357,6 +360,110 @@ describe 'Sentry::Transport::Http' => sub {
       $transport->flush;
 
       is_deeply $items->(), [['event']];
+    };
+  };
+
+  describe 'while a request holds sending' => sub {
+    my $sent = sub () { scalar $http->requests->@* };
+
+    it 'sends what it held back once released' => sub {
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {}) for 1 .. 2;
+      my $before = $sent->();
+      $hold->release;
+      $hold->release;
+
+      is_deeply [$before, $sent->(), Sentry::Transport::Queue->size],
+        [0, 2, 0];
+    };
+
+    it 'sends once the last of nested holds is released' => sub {
+      my $outer = Sentry::Transport::Queue->hold;
+      my $inner = Sentry::Transport::Queue->hold;
+      send_event($transport, {});
+      $inner->release;
+      my $before = $sent->();
+      $outer->release;
+
+      is_deeply [$before, $sent->()], [0, 1];
+    };
+
+    it 'releases a hold that goes out of scope' => sub {
+      {
+        my $hold = Sentry::Transport::Queue->hold;
+        send_event($transport, {});
+      }
+
+      is $sent->(), 1;
+    };
+
+    it 'sends in the background right away' => sub {
+      $http->in_loop(1);
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {});
+
+      is $sent->(), 1;
+    };
+
+    it 'drops envelopes beyond transport_queue_size and counts them' => sub {
+      $transport->transport_queue_size(2);
+      my $hold   = Sentry::Transport::Queue->hold;
+      my $stderr = capture_stderr { send_event($transport, {}) for 1 .. 3 };
+      $hold->release;
+
+      is_deeply [
+        $sent->(),
+        $stderr =~ /Too many envelopes held back, dropping envelope/ ? 1 : 0,
+        $transport->client_reports->discarded_events
+        ],
+        [
+          2,
+          1,
+          [{ reason => 'queue_overflow', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    it 'spends at most http_timeout on release, flush sends the rest' => sub {
+      $transport->http_timeout(0.2);
+      $http->delay(0.15);
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {}) for 1 .. 3;
+      $hold->release;
+      my $on_release = $sent->();
+      my $flushed    = $transport->flush(1);
+
+      is_deeply [$on_release, $sent->(), $flushed], [2, 3, 1];
+    };
+
+    it 'drains the queue on flush also without DSN' => sub {
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {});
+
+      is_deeply [Sentry::Transport::Http->new->flush(1), $sent->()], [1, 1];
+    };
+
+    it 'lets flush limit every request by its timeout' => sub {
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {});
+      my $before = Time::HiRes::time;
+      $transport->flush(1);
+      my $deadline = $http->requests->[0]{deadline} - $before;
+
+      is_deeply [$deadline >= 1 && $deadline < 1.1], [1];
+    };
+
+    it 'leaves held envelopes of the parent to the parent' => sub {
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {});
+      {
+        local $$ = $$ + 1;
+        $transport->flush(1);
+        $hold->release;
+      }
+      my $in_child = $sent->();
+      $hold->release;
+
+      is_deeply [$in_child, $sent->()], [0, 0];
     };
   };
 

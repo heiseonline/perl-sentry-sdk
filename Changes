@@ -30,6 +30,18 @@ Revision history for Sentry-SDK
       inside a running loop does not lose them. If Mojolicious lacks the
       API this relies on or sending fails there, the SDK warns once and
       sends everything with HTTP::Tiny. Migration: none.
+    - Events captured during a CGI::Application request are held back and
+      sent when run() has printed the response, instead of making the
+      request wait for Sentry; at most transport_queue_size (new option,
+      default 100, as in sentry-python) per request, further ones are
+      dropped, and sending them spends about http_timeout seconds at most
+      (the rest follows with the next request). Pending events are sent at
+      a normal exit within the new option shutdown_timeout (default 2, as
+      in sentry-python), which is also the default timeout of flush and
+      close now. A forked child never sends events of its parent. The
+      Mojolicious plugin sends in the background from the first request
+      of a worker on. Migration: applications ending a process with
+      POSIX::_exit or exec must call Sentry::SDK->flush first.
     - Both ways of sending take the same path to Sentry. Certificates are
       always verified, also with MOJO_INSECURE, against the new option
       ca_certs or IO::Socket::SSL's default CAs (SSL_CERT_FILE,

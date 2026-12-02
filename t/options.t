@@ -29,8 +29,10 @@ my %DEFAULTS = (
   project_root                => getcwd(),
   sample_rate                 => 1,
   send_client_reports         => 1,
+  shutdown_timeout            => 2,
   server_name                 => hostname(),
   transport_compression_level => 9,
+  transport_queue_size        => 100,
 );
 
 describe 'Sentry::Options' => sub {
@@ -72,6 +74,8 @@ describe 'Sentry::Options' => sub {
       trace_propagation_targets   => ['example.com', qr/^https:/],
       traces_sample_rate          => 0,
       transport_compression_level => 0,
+      shutdown_timeout            => 0,
+      transport_queue_size        => 1,
     );
 
     is_deeply normalized_with_warnings({%options}),
@@ -158,7 +162,9 @@ describe 'Sentry::Options' => sub {
       integrations                => ['My::Integration'],
       max_request_body_size       => 'huge',
       send_default_pii            => 'yes',
-      transport_compression_level => 10,
+      transport_compression_level =>  10,
+      shutdown_timeout            => -1,
+      transport_queue_size        =>  0,
     });
 
     is_deeply $result,
@@ -178,8 +184,12 @@ describe 'Sentry::Options' => sub {
           . 'not a list of integration objects',
           '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
           . 'not one of never, small, medium, always',
+          '[Sentry] WARNING: Ignoring invalid option shutdown_timeout: '
+          . 'not a non-negative number',
           '[Sentry] WARNING: Ignoring invalid option '
           . 'transport_compression_level: not an integer from 0 to 9',
+          '[Sentry] WARNING: Ignoring invalid option transport_queue_size: '
+          . 'not a positive integer',
         ]
       ];
   };

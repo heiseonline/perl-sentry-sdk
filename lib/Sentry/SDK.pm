@@ -6,6 +6,7 @@ use Sentry::Client  ();
 use Sentry::Logger  qw(logger);
 use Sentry::Options ();
 use Sentry::Scope   ();
+use Sentry::Try     qw(try_catch);
 
 our $VERSION = version->declare('1.3.9');
 
@@ -148,6 +149,25 @@ sub close ($package, $timeout = undef) {
   return Sentry::Scope->get_client->close($timeout);
 }
 
+# Like sentry-python's atexit integration: what is still pending is sent
+# within shutdown_timeout when the process exits normally, also when a
+# prefork worker is stopped gracefully. Exits that skip END blocks
+# (POSIX::_exit, exec, kill -9) lose it.
+END {
+  if (my $client = Sentry::Scope->get_global_scope->client) {
+    local $? = $?;
+    try_catch(
+      sub {
+        logger->warn('Not all events were sent before exit')
+          if !$client->flush;
+      },
+      sub ($error) {
+        logger->error("Sending the pending events at exit failed: $error");
+      }
+    );
+  }
+}
+
 1;
 
 __END__
@@ -221,14 +241,40 @@ L<Sentry::Scope/"bind_scopes">.
 Events are sent with L<HTTP::Tiny>, and the application waits for the
 response, at most L</http_timeout> seconds. Inside a running
 L<Mojo::IOLoop> of an application using Mojolicious, they are sent in the
-background with L<Mojo::UserAgent> instead, at most 30 at a time.
+background with L<Mojo::UserAgent> instead, at most 30 at a time; further
+ones are dropped.
+
+During a request of L<CGI::Application::Plugin::Sentry>, events are held
+back and sent when C<run> has produced the response, at most
+L</transport_queue_size> of them; sending them spends at most about
+L</http_timeout> seconds, the rest follows with the next request. Pending
+events are sent at a normal exit of the process (also of a prefork worker
+stopped gracefully), within L</shutdown_timeout>. Exits that skip C<END>
+blocks (C<POSIX::_exit>, C<exec>, C<kill -9>) lose them. A forked child
+never sends events of its parent.
 
 Failed requests are not retried. While Sentry rate-limits the project
 (C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
 limited categories are dropped. After repeated network errors of requests
 the application waited for, events are dropped for a while (2 seconds,
 doubling up to 5 minutes). Requests in the background never suspend
-sending.
+sending. Whatever is dropped is counted and reported to Sentry (see
+L</send_client_reports>).
+
+For tests of an application, capture into L<Sentry::Transport::Memory>
+instead of sending:
+
+  use Sentry::SDK;
+  use Sentry::Transport::Memory;
+
+  my $transport = Sentry::Transport::Memory->new;
+  Sentry::SDK->init({ transport => $transport });
+
+  # ... exercise the application, e.g. with Test::Mojo ...
+
+  is $transport->events->[0]{message}, 'something went wrong';
+  is_deeply $transport->discarded_events, [];
+  $transport->clear;
 
 =head1 FUNCTIONS
 
@@ -378,6 +424,20 @@ L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
 so that Sentry's statistics show them. The counts travel with the next
 envelope at most every 30 seconds, and on their own on L</flush> and
 L</close>. Enabled by default; set to 0 to send none.
+
+=head3 shutdown_timeout
+
+  Sentry::SDK->init({ shutdown_timeout => 5 });
+
+The seconds the SDK waits at exit (and by default in L</flush> and
+L</close>) for pending events to be sent, as in sentry-python: default 2. 0
+does not wait; what is pending then is lost, with a warning.
+
+=head3 transport_queue_size
+
+The number of events held back during a request (see L</SENDING>), as in
+sentry-python: default 100. Further events are dropped and counted as
+C<queue_overflow>.
 
 =head3 server_name
 
@@ -745,18 +805,20 @@ Is needed for recording tracing information. Transactions are usually handled by
 
   my $all_sent = Sentry::SDK->flush($timeout);
 
-Inside a running L<Mojo::IOLoop>, events are sent in the background. C<flush>
-waits up to C<$timeout> seconds (default: 2) until all of them are sent and
-returns whether that succeeded. Pending events are flushed automatically when
-the process exits normally.
+Sends what is pending within C<$timeout> seconds (default:
+L</shutdown_timeout>): the events held back during a request, the client
+reports, and the events sent in the background of L<Mojo::IOLoop>. Returns
+whether all of them were sent. This happens automatically when the process
+exits normally.
 
-C<flush> runs the event loop to wait, i.e. other events of the loop are
-processed meanwhile. It can't wait while the loop is running (inside a
-callback) and returns false immediately if events are pending then. A forked
-child does not wait for events of its parent. Events are sent in the
-background only once the loop has iterated in the current process, so that a
-child forked inside a running loop, which inherits its "running" state, does
-not lose them.
+C<flush> runs the event loop to wait for background requests, i.e. other
+events of the loop are processed meanwhile. It can't wait while the loop is
+running (inside a callback) and returns false immediately if events are
+pending then. A forked child does not wait for events of its parent. Events
+are sent in the background only once the loop has iterated in the current
+process (or the Mojolicious plugin dispatches a request), so that a child
+forked inside a running loop, which inherits its "running" state, does not
+lose them.
 
 =head2 close
 

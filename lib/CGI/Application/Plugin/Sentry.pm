@@ -10,6 +10,7 @@ use Sentry::Logger                            qw(logger);
 use Sentry::Options                           ();
 use Sentry::Scope                             ();
 use Sentry::SDK                               ();
+use Sentry::Transport::Queue                  ();
 use Sentry::Try                               qw(try_catch);
 
 use constant { _HTTP_OK => 200, _HTTP_FOUND => 302, };
@@ -30,6 +31,11 @@ Sentry::Integration::Patcher::around('CGI::Application', 'run', \&_run,
   __PACKAGE__);
 
 sub _run ($orig, $c, @args) {
+
+  # The events of the request are sent when run() has printed the response,
+  # however it is left. An exit() in teardown leaves sending to the exit.
+  my $hold = Sentry::Transport::Queue->hold;
+
   return Sentry::Scope->with_isolation_scope(sub ($) {
     return try_catch(
       sub { $orig->($c, @args) },
@@ -306,6 +312,14 @@ C<multipart/form-data> without uploads) and JSON bodies, filtered by
 L<Sentry::DataScrubber> and limited by C<max_request_body_size>. Other
 bodies are never sent. The request data is collected and scrubbed only when
 an event or a sampled transaction needs it.
+
+=head2 Sending
+
+Events captured during C<run> are held back and sent when C<run> has
+printed the response, so that Sentry does not delay it. (With
+C<CGI_APP_RETURN_ONLY>, the caller prints the response after that.) An
+application calling C<exit> in C<teardown> sends them at exit. See
+L<Sentry::SDK/"SENDING">.
 
 =head2 Errors
 

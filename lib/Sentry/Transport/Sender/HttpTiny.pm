@@ -4,8 +4,10 @@ use Sentry::Base -base;
 # 0.083 fixed CVE-2023-31486: before, certificates were not verified by
 # default, and perl 5.30 to 5.36 ship older releases
 use HTTP::Tiny 0.083            ();
+use List::Util                  qw(min);
 use Sentry::Transport::Deadline ();
 use Sentry::Transport::Response ();
+use Time::HiRes;
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
 # response: works in every process, forked children and event loops included
@@ -51,7 +53,9 @@ sub _client ($self) {
 sub send ($self, @requests) {
   for my $request (@requests) {
     my $client = $self->_client;
-    $client->timeout(Sentry::Transport::Deadline->in($self->timeout));
+    $client->timeout(Sentry::Transport::Deadline->new(
+      at => min(Time::HiRes::time + $self->timeout, $request->deadline // ())
+    ));
     my $response = $client->post($request->url,
       { headers => $request->headers, content => $request->body });
     $request->respond(_response($response));

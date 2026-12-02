@@ -3,11 +3,12 @@ use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
 use Mojo::Parameters;
-use Sentry::DataScrubber ();
-use Sentry::Logger       qw(logger);
-use Sentry::Scope        ();
-use Sentry::SDK          ();
-use Sentry::Try          qw(try_catch);
+use Sentry::DataScrubber            ();
+use Sentry::Logger                  qw(logger);
+use Sentry::Scope                   ();
+use Sentry::SDK                     ();
+use Sentry::Transport::Sender::Mojo ();
+use Sentry::Try                     qw(try_catch);
 
 sub register ($self, $app, $conf) {
   $app->hook(
@@ -20,6 +21,10 @@ sub register ($self, $app, $conf) {
   # action
   $app->hook(
     around_dispatch => sub ($next, $c) {
+
+      # Events are sent in the background of the loop serving the request,
+      # never making it wait
+      _guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
       Sentry::Scope->with_isolation_scope(sub ($isolation) {
         _guarded(sub { _start_request($c, $isolation) });
         $next->();

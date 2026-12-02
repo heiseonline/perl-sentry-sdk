@@ -22,16 +22,8 @@ use constant _MINIMUM => 0.001;
 
 has at => sub { die 'at is required' };    # epoch
 
-sub in ($class, $seconds) {
-  return $class->new(at => Time::HiRes::time + $seconds);
-}
-
 sub seconds_left ($self, @) {
   return max _MINIMUM, $self->at - Time::HiRes::time;
-}
-
-sub has_passed ($self) {
-  return Time::HiRes::time >= $self->at;
 }
 
 1;

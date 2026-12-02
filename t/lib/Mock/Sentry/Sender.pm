@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
 use Sentry::JSON           qw(decode_json);
 use Sentry::Transport::Response;
+use Time::HiRes;
 
 # Stands in for both senders of Sentry::Transport::Http and records the
 # requests. As loop sender, it is usable if `in_loop` is set.
@@ -11,6 +12,9 @@ use Sentry::Transport::Response;
 has requests      => sub { [] };
 has next_response => sub { response() };
 has in_loop       => 0;
+
+# Seconds each request takes
+has delay => 0;
 
 # Holds back the responses until respond() is called
 has defer     => 0;
@@ -29,12 +33,14 @@ sub disable ($self, $reason) {
 
 sub send ($self, @requests) {
   for my $request (@requests) {
+    Time::HiRes::sleep($self->delay) if $self->delay;
     my $envelope = parse_envelope($request->body);
     push $self->requests->@*,
       {
         url        => $request->url,
         headers    => $request->headers,
         raw        => $request->body,
+        deadline   => $request->deadline,
         envelope   => $envelope,
         body       => $envelope->{items}[0]{payload},
         background => $self->in_loop ? 1 : 0,

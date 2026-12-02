@@ -9,7 +9,9 @@ use Sentry::Logger         qw(logger);
 use Sentry::SDK            ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
+use List::Util                          qw(max);
 use Sentry::Transport::Connection       ();
+use Sentry::Transport::Queue            ();
 use Sentry::Transport::Request          ();
 use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
@@ -28,6 +30,8 @@ use constant _SENTRY_API_VERSION => '7';
 # this often, and on flush in an envelope of their own
 use constant _CLIENT_REPORT_INTERVAL => 30;
 
+use constant _DEFAULT_FLUSH_TIMEOUT => 2;
+
 has dsn => undef;
 
 # The options of the same name (see Sentry::SDK)
@@ -37,6 +41,9 @@ has http_timeout => 2;
 # 0 sends envelopes uncompressed
 has transport_compression_level => 9;
 has send_client_reports         => 1;
+
+# Envelopes held back while a request runs, at most
+has transport_queue_size => 100;
 
 has _connection => sub ($self) {
   return Sentry::Transport::Connection->new(
@@ -107,10 +114,37 @@ sub send_envelope ($self, $envelope) {
   return;
 }
 
+# While a request runs, envelopes the application would have to wait for
+# are held back until it has ended (see Sentry::Transport::Queue)
 sub send_envelopes ($self, @envelopes) {
   return unless $self->dsn;
 
-  my @requests = map { $self->_request_for($_) } @envelopes;
+  if (Sentry::Transport::Queue->is_held && !$self->_sends_in_background) {
+    for my $envelope (@envelopes) {
+      next
+        if Sentry::Transport::Queue->add($self, $envelope,
+          $self->transport_queue_size);
+      logger->warn(
+        'Too many envelopes held back, dropping ' . _describe($envelope),
+        __PACKAGE__);
+      _record_lost($self->_state, QUEUE_OVERFLOW, $envelope);
+    }
+    return;
+  }
+
+  $self->send_now($_) for @envelopes;
+  return;
+}
+
+# A loop sender that dies here is disabled when sending
+sub _sends_in_background ($self) {
+  return eval { $self->_loop_sender->is_usable } ? 1 : 0;
+}
+
+# Sends without holding back, the request ending by $deadline (epoch) at the
+# latest. Also called by Sentry::Transport::Queue.
+sub send_now ($self, $envelope, $deadline = undef) {
+  my @requests = map { $_->deadline($deadline) } $self->_request_for($envelope);
   for my $request ($self->_send(@requests)) {
     logger->warn(
       'Too many envelopes pending, dropping ' . $request->description,
@@ -232,12 +266,10 @@ sub _encode ($self, $body) {
   return $body;
 }
 
-sub _send_client_report ($self) {
-  return unless $self->dsn;
-
+sub _send_client_report ($self, $deadline) {
   my $envelope = Sentry::Envelope->new;
   $self->_attach_client_report($self->_state, $envelope, 1);
-  $self->send_envelopes($envelope) if $envelope->items->@*;
+  $self->send_now($envelope, $deadline) if $envelope->items->@*;
   return;
 }
 
@@ -301,10 +333,18 @@ sub _handle_response ($self, $state, $response, $request) {
   return;
 }
 
+# Held back envelopes first, then the client report, then whatever is
+# pending in the background, all within $timeout
 sub flush ($self, $timeout = undef) {
-  $self->_send_client_report;
-  my $flushed = $self->_loop_sender->flush($timeout);
-  return $self->_sender->flush($timeout) && $flushed;
+  my $deadline = Time::HiRes::time + ($timeout // _DEFAULT_FLUSH_TIMEOUT);
+  my $drained  = Sentry::Transport::Queue->drain($deadline);
+  return $drained if !$self->dsn;
+
+  $self->_send_client_report($deadline) if Time::HiRes::time < $deadline;
+
+  my $remaining = max 0, $deadline - Time::HiRes::time;
+  my $flushed   = $self->_loop_sender->flush($remaining);
+  return $drained && $self->_sender->flush($remaining) && $flushed ? 1 : 0;
 }
 
 1;
@@ -332,8 +372,9 @@ not followed.
   my $transport = Sentry::Transport::Http->new(dsn => $dsn);
 
 C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>,
-C<http_timeout> and C<transport_compression_level> are optional, see
-L<Sentry::SDK/"init">. Dies on unknown attributes.
+C<http_timeout>, C<transport_compression_level>, C<send_client_reports>
+and C<transport_queue_size> are optional, see L<Sentry::SDK/"init">. Dies
+on unknown attributes.
 
 =head2 from_options
 
@@ -341,7 +382,17 @@ Creates the transport for the options of the client.
 
 =head2 send_envelope, send_envelopes
 
-Sends envelopes, see L<Sentry::Transport>.
+Sends envelopes, see L<Sentry::Transport>. While a framework plugin holds
+sending for a request (L<Sentry::Transport::Queue>), envelopes that would
+be sent with L<HTTP::Tiny> are queued until the request has ended, at most
+C<transport_queue_size> of them.
+
+=head2 send_now
+
+  $transport->send_now($envelope, $deadline);
+
+Sends the envelope without holding it back; the request ends by the epoch
+time C<$deadline> at the latest, if given.
 
 =head2 client_reports
 
@@ -350,7 +401,10 @@ Sentry.
 
 =head2 flush
 
-Sends the pending client reports and waits for envelopes sent in the
-background, see L<Sentry::SDK/"flush">.
+  my $all_sent = $transport->flush($timeout);
+
+Within C<$timeout> seconds (default 2): sends the envelopes held back, the
+pending client reports, and waits for envelopes sent in the background, see
+L<Sentry::SDK/"flush">.
 
 =cut

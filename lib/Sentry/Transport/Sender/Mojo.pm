@@ -156,6 +156,14 @@ sub is_usable ($package) {
   return 0;
 }
 
+# For the Mojolicious plugin: a request the loop received proves that the
+# loop iterates in this process, so the first events of a prefork worker
+# need not wait for it
+sub loop_iterates ($package) {
+  $Loop_pid = $$ if !defined $Unusable && Mojo::IOLoop->is_running;
+  return;
+}
+
 sub _check_api ($checked, @api) {
   return 1 if $$checked++;
 
@@ -261,10 +269,6 @@ sub flush ($package, $timeout = undef) {
 
   return _pending() == 0;
 }
-
-# Workers that are stopped gracefully exit normally; give pending requests a
-# chance. Exits that skip END blocks (POSIX::_exit, kill -9) lose them.
-END { __PACKAGE__->flush }
 
 1;
 

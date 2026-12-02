@@ -40,8 +40,10 @@ sub default_options () {
     project_root                => Cwd::getcwd(),
     sample_rate                 => 1,
     send_client_reports         => 1,
+    shutdown_timeout            => 2,
     server_name                 => hostname(),
     transport_compression_level => 9,
+    transport_queue_size        => 100,
   );
 }
 
@@ -399,7 +401,7 @@ describe 'Sentry::SDK' => sub {
 
       is_deeply [$transport->flushes, $previous->is_active,
         client != $previous],
-        [[undef], 0, 1];
+        [[2], 0, 1];
     };
   };
 

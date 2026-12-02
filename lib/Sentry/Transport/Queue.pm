@@ -1,0 +1,115 @@
+package Sentry::Transport::Queue;
+use Sentry::Base;
+
+use Sentry::Logger                 qw(logger);
+use Sentry::Transport::Queue::Hold ();
+use Sentry::Try                    qw(try_catch);
+use Time::HiRes;
+
+# Envelopes held back while a request runs, so that the application does not
+# wait for Sentry before it has answered. Process-wide: a framework plugin
+# holds sending for the request, whichever client captures during it. A
+# forked child starts with an empty queue: the parent sends its envelopes
+# itself.
+
+my $Pid   = $$;
+my $Holds = 0;
+my @Queued;    # [transport, envelope], oldest first
+
+sub _detect_fork () {
+  return if $Pid == $$;
+  $Pid    = $$;
+  $Holds  = 0;
+  @Queued = ();
+  return;
+}
+
+# Returns a Sentry::Transport::Queue::Hold. Sending is held until all holds
+# of the process are released.
+sub hold ($class) {
+  _detect_fork();
+  $Holds++;
+  return Sentry::Transport::Queue::Hold->new;
+}
+
+sub is_held ($class) {
+  _detect_fork();
+  return $Holds > 0 ? 1 : 0;
+}
+
+sub size ($class) {
+  _detect_fork();
+  return scalar @Queued;
+}
+
+# Returns false if the queue is full. $transport needs send_now.
+sub add ($class, $transport, $envelope, $limit) {
+  _detect_fork();
+  return 0 if @Queued >= $limit;
+  push @Queued, [$transport, $envelope];
+  return 1;
+}
+
+# Called by Sentry::Transport::Queue::Hold
+sub release_hold ($class, $pid) {
+  return if $pid != $$ || $Pid != $$ || $Holds == 0;
+  return if --$Holds;
+
+  # Waiting for Sentry after the response is fine, but not for long: what is
+  # left after the timeout of one request goes with the next release, flush
+  # or at exit
+  my $budget = _first_transport_timeout();
+  $class->drain(defined $budget ? Time::HiRes::time + $budget : undef, 0);
+  return;
+}
+
+sub _first_transport_timeout () {
+  my $transport = (($Queued[0] // [])->[0]) or return undef;
+  return $transport->can('http_timeout') ? $transport->http_timeout : undef;
+}
+
+# Sends the queued envelopes in order. No new request is started after
+# $until (epoch, undef: none); with $bound, requests must also end by then.
+# Returns whether the queue is empty.
+sub drain ($class, $until = undef, $bound = 1) {
+  _detect_fork();
+  while (@Queued) {
+    last if defined $until && Time::HiRes::time >= $until;
+    my ($transport, $envelope) = (shift @Queued)->@*;
+    try_catch(
+      sub { $transport->send_now($envelope, $bound ? $until : undef) },
+      sub ($error) { logger->error("Sending a held envelope failed: $error") }
+    );
+  }
+  return @Queued ? 0 : 1;
+}
+
+# For tests: forgets everything this process holds
+sub reset_all ($class) {
+  $Holds  = 0;
+  @Queued = ();
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::Queue - Internal: envelopes held back until a request has ended
+
+=head1 SYNOPSIS
+
+  my $hold = Sentry::Transport::Queue->hold;
+  ...    # events captured meanwhile are queued, unless sent in the background
+  $hold->release;    # sends them, also when $hold goes out of scope
+
+=head1 DESCRIPTION
+
+Internal. Framework plugins hold sending while a request runs, so that
+L<Sentry::Transport::Http> sends the request's events after the response
+instead of making the application wait for Sentry before it answers. The
+queue is process-wide and empty in a forked child.
+
+=cut

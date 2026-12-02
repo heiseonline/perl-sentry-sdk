@@ -42,10 +42,12 @@ my %VALIDATORS = (
   normalize_depth             => \&_count,
   normalize_max_breadth       => \&_count,
   sample_rate                 => \&_rate,
+  shutdown_timeout            => \&_non_negative_number,
   trace_propagation_targets   => \&_patterns,
   traces_sample_rate          => \&_rate,
   transport                   => \&_transport,
   transport_compression_level => \&_compression_level,
+  transport_queue_size        => \&_positive_integer,
 );
 
 use constant _BODY_SIZES => qw(never small medium always);
@@ -57,6 +59,8 @@ use constant _DEFAULT_MAX_SPANS             => 1000;
 use constant _DEFAULT_MAX_VALUE_LENGTH      => 8192;
 use constant _DEFAULT_NORMALIZE_DEPTH       => 10;
 use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
+use constant _DEFAULT_SHUTDOWN_TIMEOUT      => 2;
+use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
 
 my %DEFAULTS = (
   attach_stacktrace           => sub {1},
@@ -72,8 +76,10 @@ my %DEFAULTS = (
   project_root                => sub { Cwd::getcwd() },
   sample_rate                 => sub {1},
   send_client_reports         => sub {1},
+  shutdown_timeout            => \&_DEFAULT_SHUTDOWN_TIMEOUT,
   server_name                 => \&_hostname,
   transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
+  transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
 );
 
 # Returns a normalized copy; options it doesn't know are passed through
@@ -173,6 +179,19 @@ sub _positive_number ($value) {
 # gzip's levels; 0 means no compression
 sub _compression_level ($value) {
   die "not an integer from 0 to 9\n" if ref $value || $value !~ /\A[0-9]\z/;
+  return 0+ $value;
+}
+
+sub _non_negative_number ($value) {
+  die "not a non-negative number\n"
+    if ref $value
+    || !looks_like_number($value)
+    || !($value >= 0 && $value - $value == 0);
+  return 0+ $value;
+}
+
+sub _positive_integer ($value) {
+  die "not a positive integer\n" if ref $value || $value !~ /\A[1-9][0-9]*\z/;
   return 0+ $value;
 }
 

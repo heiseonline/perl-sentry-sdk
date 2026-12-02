@@ -262,10 +262,12 @@ sub _record_discard ($self, $reason, $event) {
   return;
 }
 
-# Waits up to $timeout seconds for events sent in the background. Returns
-# whether all were sent. See Sentry::SDK->flush.
+# Sends what is pending within $timeout seconds (default: the option
+# shutdown_timeout, as in sentry-python). Returns whether all was sent. See
+# Sentry::SDK->flush.
 sub flush ($self, $timeout = undef) {
-  return $self->transport->flush($timeout);
+  return $self->transport->flush($timeout
+      // $self->_options->{shutdown_timeout});
 }
 
 # Like flush, but the client captures nothing afterwards

@@ -390,6 +390,63 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     };
   };
 
+  it 'sends right away once the application says the loop iterates' => sub {
+    on_ticks(sub {
+      Sentry::Transport::Sender::Mojo->loop_iterates;
+      send_event($transport);
+    });
+
+    is_deeply $sent->(), [1, 0];
+  };
+
+  it 'does not make other requests wait for a Sentry that never answers' =>
+    sub {
+      my $sentry    = Local::HttpServer->start(undef);
+      my $transport = Sentry::Transport::Http->new(dsn =>
+        Sentry::DSN->parse('http://key@127.0.0.1:' . $sentry->port . '/1'),);
+      my $app = Mojolicious->new;
+      $app->log->level('fatal');
+      $app->routes->get(
+        '/capture' => sub ($c) {
+          Sentry::Transport::Sender::Mojo->loop_iterates;
+          send_event($transport, { message => 'hanging' });
+          $c->render(text => 'captured');
+        }
+      );
+      $app->routes->get('/other' => sub ($c) { $c->render(text => 'other') });
+      my $daemon = Mojo::Server::Daemon->new(
+        app    => $app,
+        listen => ['http://127.0.0.1'],
+        silent => 1,
+      )->start;
+      my $url = 'http://127.0.0.1:' . $daemon->ports->[0];
+      my $ua  = Mojo::UserAgent->new;
+
+      my (@bodies, $waited);
+      my $started = Time::HiRes::time;
+      $ua->get(
+        "$url/capture" => sub ($ua, $tx) {
+          push @bodies, $tx->res->body;
+          $ua->get(
+            "$url/other" => sub ($ua, $tx) {
+              push @bodies, $tx->res->body;
+              $waited = Time::HiRes::time - $started;
+              Mojo::IOLoop->stop;
+            }
+          );
+        }
+      );
+      my $timeout = Mojo::IOLoop->timer(5 => sub { Mojo::IOLoop->stop });
+      Mojo::IOLoop->start;
+      Mojo::IOLoop->remove($timeout);
+
+      # Mojolicious 8.0 fails the pending request on reset
+      capture_stderr { Mojo::IOLoop->reset };
+      $sentry->stop;
+
+      is_deeply [\@bodies, $waited < 0.5], [['captured', 'other'], 1];
+    };
+
   describe 'with a Sentry using TLS' => sub {
     my $send_with = sub (%options) {
       my $server = Local::HttpServer->start_tls(
