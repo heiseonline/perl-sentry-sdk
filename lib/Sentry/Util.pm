@@ -2,11 +2,9 @@ package Sentry::Util;
 use Mojo::Base -strict, -signatures;
 
 use Exporter     qw(import);
-use Mojo::Loader qw(load_class);
-use Mojo::Util   qw(dumper monkey_patch);
 use UUID::Tiny ':std';
 
-our @EXPORT_OK = qw(uuid4 truncate merge around restore_original);
+our @EXPORT_OK = qw(uuid4 truncate merge);
 
 sub uuid4 {
   my $uuid = create_uuid_as_string(UUID_V4);
@@ -23,32 +21,6 @@ sub truncate ($string, $max = 0) {
 sub merge ($target, $source, $key) {
   $target->{$key}
     = { ($target->{$key} // {})->%*, ($source->{$key} // {})->%* };
-}
-
-my %Patched = ();
-
-sub around ($package, $method, $cb) {
-  my $key = $package . '::' . $method;
-  return if $Patched{$key};
-
-  if (my $e = load_class $package) {
-    die ref $e ? "Exception: $e" : "Module $package not found";
-  }
-
-  my $orig = $package->can($method);
-
-  monkey_patch $package, $method => sub { $cb->($orig, @_) };
-
-  $Patched{$key} = $orig;
-
-  return;
-}
-
-sub restore_original ($package, $method) {
-  my $key  = $package . '::' . $method;
-  my $orig = $Patched{$key} or return;
-  monkey_patch $package, $method, $orig;
-  delete $Patched{$key};
 }
 
 1;

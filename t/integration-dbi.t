@@ -17,47 +17,83 @@ use Test::Spec;
 my $hub = Sentry::Hub->new(client => Sentry::Client->new);
 Sentry::Integration::DBI->new->setup_once(sub { }, sub {$hub});
 
+my $INSERT = 'INSERT INTO users VALUES (?, ?)';
+
 describe 'Sentry::Integration::DBI' => sub {
   my $dbh;
   my $span;
 
   before each => sub {
+    $dbh = DBI->connect('dbi:SQLite::memory:', '', '', { RaiseError => 1, PrintError => 0 });
+    $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
+
+    $hub->client(Sentry::Client->new);
     $hub->get_current_scope->clear_breadcrumbs;
     $span = Sentry::Tracing::Span->new;
     $hub->get_current_scope->set_span($span);
-
-    $dbh = DBI->connect('dbi:SQLite::memory:', '', '', { RaiseError => 1 });
-    $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
   };
 
-  my $execute = sub {
-    $dbh->prepare('INSERT INTO users VALUES (?, ?)')
-      ->execute('jane', 'secret');
-    my ($crumb)
-      = grep { $_->{category} eq 'execute' }
-      $hub->get_current_scope->breadcrumbs->@*;
-    my ($child)
-      = grep { $_->op eq 'sql.query' && $_->description =~ /INSERT/ }
-      $span->spans->@*;
-    return [$crumb->{data}, $child->data];
+  my $recorded = sub {
+    return [
+      [map { $_->{message} } $hub->get_current_scope->breadcrumbs->@*],
+      [map { [$_->op, $_->description, $_->data] } $span->spans->@*],
+    ];
   };
 
   it 'records statements without bind values by default' => sub {
-    is_deeply $execute->(),
-      [{ sql => 'INSERT INTO users VALUES (?, ?)' }, undef];
+    $dbh->prepare($INSERT)->execute('jane', 'secret');
+
+    is_deeply $recorded->(),
+      [[$INSERT], [['db', $INSERT, { 'db.system' => 'sqlite', 'db.name' => ':memory:' }]]];
   };
 
   it 'records bind values with record_sql_params' => sub {
     local $hub->client->_options->{record_sql_params} = 1;
+    $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_deeply $execute->(),
+    is_deeply [$hub->get_current_scope->breadcrumbs->[0]{data}, $span->spans->[0]->data],
       [
-        {
-          sql  => 'INSERT INTO users VALUES (?, ?)',
-          args => ['jane', 'secret']
-        },
-        { args => ['jane', 'secret'] }
+        { 'db.params' => ['jane', 'secret'] },
+        { 'db.system' => 'sqlite', 'db.name' => ':memory:', 'db.params' => ['jane', 'secret'] },
       ];
+  };
+
+  it 'records one span for statements that run execute internally' => sub {
+    $dbh->do($INSERT, undef, 'jane', 'secret');
+    $dbh->selectall_arrayref('SELECT * FROM users');
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      [$INSERT, 'SELECT * FROM users'];
+  };
+
+  it 'takes the statement of a statement handle' => sub {
+    my $sth = $dbh->prepare('SELECT name FROM users');
+    $dbh->selectall_arrayref($sth);
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      ['SELECT name FROM users'];
+  };
+
+  it 'marks failing statements and rethrows' => sub {
+    my $error = do { local $@; eval { $dbh->do('SELECT * FROM nope') }; $@ };
+
+    is_deeply [$error =~ /no such table/ ? 1 : 0, map { [$_->status, defined $_->timestamp] } $span->spans->@*],
+      [1, ['internal_error', 1]];
+  };
+
+  it 'keeps the calling context' => sub {
+    $dbh->do($INSERT, undef, 'jane', 'secret');
+
+    is_deeply [[$dbh->selectrow_array('SELECT name, password FROM users')],
+      scalar $dbh->selectrow_array('SELECT name FROM users')],
+      [['jane', 'secret'], 'jane'];
+  };
+
+  it 'is inactive when the client does not use it' => sub {
+    $hub->client(Sentry::Client->new(_options => { default_integrations => 0 }));
+    $dbh->prepare($INSERT)->execute('jane', 'secret');
+
+    is_deeply $recorded->(), [[], []];
   };
 };
 

@@ -9,10 +9,11 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Mojo::Exception;
 use Mojo::Template;
+use Sentry::Client;
 use Sentry::Hub;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Tracing::Span;
-use Sentry::Util qw(restore_original);
+use Sentry::Integration::Patcher qw(restore_all);
 use Test::Exception;
 use Test::Spec;
 
@@ -21,18 +22,18 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   my $hub;
 
   before each => sub {
-    $hub = Sentry::Hub->new;
-
     $integration = Sentry::Integration::MojoTemplate->new(
       tracing        => 1,
       fix_stacktrace => 1,
     );
+    $hub = Sentry::Hub->new(client =>
+        Sentry::Client->new(_options => { integrations => [$integration] }));
 
     $integration->setup_once(sub { }, sub {$hub});
   };
 
   after each => sub {
-    restore_original 'Mojo::Template', 'render';
+    restore_all();
   };
 
   it 'creates a span when rendering template' => sub {
@@ -46,7 +47,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     is scalar $span->spans->@*, 1;
     my %tmpl_span = $span->spans->[0]->%*;
     is $tmpl_span{description}, 'tmpl foo';
-    is $tmpl_span{op},          'mojo.template';
+    is $tmpl_span{op},          'template.render';
     is_deeply $tmpl_span{data}, { compiled => 'no' };
   };
 
@@ -58,7 +59,8 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     local *Mojo::Template::parse = sub { die "parse failed\n" };
 
     throws_ok { Mojo::Template->new->render('foo') } qr/^parse failed$/;
-    ok defined $span->spans->[0]->timestamp;
+    is_deeply [map { defined $_->timestamp, $_->status } $span->spans->@*],
+      [1, 'internal_error'];
   };
 
   it 'fixes stacktrace' => sub {

@@ -180,16 +180,27 @@ C<beforeSend> is called immediately before the event is sent to the server, so i
     integrations => [My::Integration->new],
   });
 
-Enables your custom integration. Optional.
+Adds custom integrations and configures the default ones: an instance of a
+default integration class replaces the default instance.
+
+  Sentry::SDK->init({
+    integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)],
+  });
+
+Integrations instrument a module once it is loaded, regardless of whether it
+is loaded before or after C<init>. They never load modules themselves.
 
 =head3 default_integrations
 
   Sentry::SDK->init({ default_integrations => 0 });
 
-Set to a false value to skip the integrations that are installed by default
+Set to a false value to skip the integrations that are enabled by default
 (die handler, DBI, Mojo::UserAgent, Mojo::Template, LWP::UserAgent). Custom
-C<integrations> are installed nevertheless. Integrations patch code
-process-wide; an integration installed by an earlier C<init> stays installed.
+C<integrations> are enabled nevertheless.
+
+Integrations patch code process-wide and only once, but a patched call is
+only recorded while the current client has the integration enabled. An
+C<init> with other integration options therefore takes effect.
 
 =head3 debug
 

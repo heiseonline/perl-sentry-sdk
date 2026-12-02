@@ -1,47 +1,43 @@
 package Sentry::Integration::MojoTemplate;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
-use Try::Tiny;
-use Sentry::Util 'around';
-
-has tracing        => 1;
 has fix_stacktrace => 1;
 
-sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
-  around(
-    'Mojo::Template',
-    render => sub ($orig, $mojo_template, @args) {
-      my $hub         = $get_current_hub->();
-      my $parent_span = $self->tracing && $hub->get_current_scope->get_span;
+sub install ($self) {
+  $self->patch(
+    'Mojo::Template', 'Mojo::Template', 'render',
+    sub ($integration, $hub, $orig, $mojo_template, @args) {
+      my $namespace = $mojo_template->namespace;
+
+      # Errors raised while rendering belong to the template's span
       return $hub->with_scope(sub ($scope) {
-        my $namespace = $mojo_template->namespace;
-
-        my $span;
-        if ($parent_span) {
-          $span = $parent_span->start_child({
-            op          => 'mojo.template',
+        return $integration->in_span(
+          $hub,
+          {
+            op          => 'template.render',
             description => $mojo_template->name,
-            data => { compiled => $mojo_template->compiled ? 'yes' : 'no', },
-          });
-          $scope->set_span($span);
-        }
+            data =>
+              { compiled => $mojo_template->compiled ? 'yes' : 'no' },
+          },
+          sub ($span) {
+            $scope->set_span($span) if $span;
+            my $output = $orig->($mojo_template, @args);
 
-        return try {
-          my $output = $orig->($mojo_template, @args);
-          if ( $self->fix_stacktrace
-            && ref $output
-            && $output->isa('Mojo::Exception')) {
-            _fix_template_stack_frames($namespace, $output);
-          }
-          return $output;
-        } catch {
-          die $_;
-        } finally {
-          $span->finish() if $span;
-        };
+            # Mojo::Template returns exceptions instead of throwing them
+            Sentry::Integration::Base::guarded(
+              sub { _fix_template_stack_frames($namespace, $output) })
+              if $integration->fix_stacktrace
+              && ref $output
+              && $output->isa('Mojo::Exception');
+
+            return $output;
+          },
+        );
       });
     }
   );
+
+  return;
 }
 
 sub _fix_template_stack_frames($namespace, $exc) {

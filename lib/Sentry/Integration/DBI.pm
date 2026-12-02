@@ -1,92 +1,86 @@
 package Sentry::Integration::DBI;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
-use Mojo::Util qw(dumper monkey_patch);
+# Spans and breadcrumbs for SQL statements, following
+# https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
 
-has breadcrumbs => 1;
-has tracing     => 1;
+my %DB_SYSTEM = (
+  MariaDB => 'mariadb',
+  mysql   => 'mysql',
+  Oracle  => 'oracle',
+  Pg      => 'postgresql',
+  SQLite  => 'sqlite',
+  Sybase  => 'sybase',
+);
 
-# DBI is special. Classes are generated on-the-fly.
-sub around ($package, $method, $cb) {
-  ## no critic (TestingAndDebugging::ProhibitNoStrict, TestingAndDebugging::ProhibitNoWarnings, TestingAndDebugging::ProhibitProlongedStrictureOverride)
-  no strict 'refs';
-  no warnings 'redefine';
+# Database handle methods that run a statement. Drivers implement some of
+# them in C without calling DBI::st::execute, so they are recorded too.
+my @DB_METHODS = qw(
+  do selectall_arrayref selectall_hashref selectcol_arrayref
+  selectrow_array selectrow_arrayref selectrow_hashref
+);
 
-  my $symbol = join('::', $package, $method);
+# Set while a statement is recorded, so that e.g. selectall_arrayref
+# calling execute internally results in one span
+our $In_statement;
 
-  my $orig = \&{$symbol};
-  *{$symbol} = sub { $cb->($orig, @_) };
+sub install ($self) {
+  for my $method (@DB_METHODS) {
+    $self->patch(
+      'DBI', 'DBI::db', $method,
+      sub ($integration, $hub, $orig, $dbh, $statement, $attr = undef, @bind) {
+        return $orig->($dbh, $statement, $attr, @bind) if $In_statement;
+
+        my $sql = ref $statement ? $statement->{Statement} : $statement;
+        return $integration->_record($hub, $dbh, $sql, \@bind,
+          sub { $orig->($dbh, $statement, $attr, @bind) });
+      }
+    );
+  }
+
+  $self->patch(
+    'DBI', 'DBI::st', 'execute',
+    sub ($integration, $hub, $orig, $sth, @bind) {
+      return $orig->($sth, @bind) if $In_statement;
+
+      return $integration->_record($hub, $sth->{Database}, $sth->{Statement},
+        \@bind, sub { $orig->($sth, @bind) });
+    }
+  );
 
   return;
 }
 
-sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
+sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
+  local $In_statement = 1;
 
-  around(
-    'DBI::db',
-    do => sub ($orig, $dbh, $statement, @args) {
-      my $hub = $get_current_hub->();
+  # Bind values may be credentials or personal data and, unlike request
+  # parameters, have no names a scrubber could judge them by
+  my $client = $hub->client;
+  my @params
+    = $client && $client->get_options->{record_sql_params} && $bind->@*
+    ? ('db.params' => [$bind->@*])
+    : ();
 
-      my $span;
-
-      if ($self->tracing && (my $parent_span = $hub->get_scope()->get_span)) {
-        $span = $parent_span->start_child({
-          op => 'sql.query', description => $statement, });
-      }
-
-      my $value = $orig->($dbh, $statement, @args);
-
-      $hub->add_breadcrumb({
-        type => 'query', category => 'do', data => { sql => $statement }, })
-        if $self->breadcrumbs;
-
-      if (defined $span && $self->tracing) {
-        $span->finish();
-      }
-
-      return $value;
-    }
+  my $driver = eval { $dbh->{Driver}{Name} } // '';
+  my %data   = (
+    'db.system' => $DB_SYSTEM{$driver} // lc $driver,
+    (eval { $dbh->{Name} } ? ('db.name' => $dbh->{Name}) : ()),
+    @params,
   );
 
-  return if (!$self->breadcrumbs && !$self->tracing);
-
-  around(
-    'DBI::st',
-    execute => sub ($orig, $sth, @args) {
-      my $statement = $sth->{Statement};
-
-      my $hub = $get_current_hub->();
-
-      # Bind values may be credentials or personal data and, unlike request
-      # parameters, have no names a scrubber could judge them by
-      my $record_params
-        = $hub->client && $hub->client->get_options->{record_sql_params};
-
-      my $span;
-
-      if ($self->tracing && (my $parent_span = $hub->get_scope()->get_span)) {
-        $span = $parent_span->start_child({
-          op          => 'sql.query',
-          description => $statement,
-          ($record_params ? (data => { args => [@args] }) : ()),
-        });
-      }
-
-      my $value = $orig->($sth, @args);
-
+  return $self->in_span(
+    $hub,
+    { op => 'db', description => $sql, data => \%data },
+    $code,
+    sub ($span, $error, @) {
+      return unless $self->breadcrumbs;
       $hub->add_breadcrumb({
         type     => 'query',
-        category => 'execute',
-        data     =>
-          { sql => $statement, ($record_params ? (args => [@args]) : ()) },
-      })
-        if $self->breadcrumbs;
-
-      if (defined $span && $self->tracing) {
-        $span->finish();
-      }
-
-      return $value;
+        category => 'query',
+        message  => $sql,
+        (@params ? (data => {@params}) : ()),
+      });
     }
   );
 }

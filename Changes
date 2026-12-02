@@ -64,8 +64,30 @@ Revision history for Sentry-SDK
   - The Mojo::UserAgent integration records non-blocking requests when the
     response arrives and adds their breadcrumb to the scope that was
     current when the request was started.
+  - Span operations and data follow Sentry's conventions, so Sentry's
+    Queries and Requests views work: `db` (with data db.system, db.name and
+    db.params) instead of `sql.query`, `http.client` for both HTTP clients
+    (LWP used `http`), `template.render` instead of `mojo.template`. HTTP
+    spans and breadcrumbs carry url, http.request.method and
+    http.response.status_code. Breadcrumbs of SQL statements have category
+    `query` and the statement as message, those of HTTP requests category
+    `http`. Migration: adapt dashboards, alerts and before_send hooks that
+    match the old names.
+  - Integrations only record while the current client has them enabled; in
+    particular nothing is recorded without a client.
+  - The LWP::UserAgent integration instruments simple_request instead of
+    request, i.e. every request of a redirect chain gets its own span.
+  - Sentry::Util::around and restore_original are gone (internal).
 
   New:
+
+  - Integrations are configured by passing an instance to `integrations`,
+    which replaces the default instance of the same class, e.g.
+    `integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)]`.
+  - Integrations instrument modules loaded after init as well, and never
+    load modules or die when a module is not installed.
+  - The DBI integration records do, select* and execute, also for drivers
+    that implement select* in C.
 
   - Options send_default_pii, max_request_body_size, record_sql_params
     and trace_propagation_targets (strings or regexes the URL of an
@@ -81,6 +103,9 @@ Revision history for Sentry-SDK
     requests.
 
   Fixes:
+
+  - Spans of instrumented calls are finished with status internal_error
+    when the call dies; a failing integration no longer breaks the call.
 
   - Fixed the sentry-trace header for unsampled spans.
   - No sentry-trace header without a DSN.

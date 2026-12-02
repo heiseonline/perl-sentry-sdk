@@ -122,6 +122,7 @@ sub set_tag ($self, $key, $value) {
 
 sub set_http_status ($self, $status) {
   $self->set_tag('http.status_code' => $status);
+  $self->data({ ($self->data // {})->%*, 'http.response.status_code' => $status });
   $self->status(Sentry::Tracing::Status->from_http_code($status));
 }
 

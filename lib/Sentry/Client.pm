@@ -23,11 +23,24 @@ has _options => sub { {} };
 has _transport =>
   sub ($self) { Sentry::Transport::Http->new(dsn => $self->_dsn) };
 has scope        => sub { Sentry::Hub::Scope->new };
-has integrations => sub ($self) { $self->_options->{integrations} // [] };
+has integrations => sub ($self) {
+  Sentry::Integration->resolve(
+    $self->_options->{integrations} // [],
+    $self->_options->{default_integrations} // 1
+  );
+};
 
 sub setup_integrations ($self) {
-  Sentry::Integration->setup($self->integrations,
-    $self->_options->{default_integrations} // 1);
+  Sentry::Integration->setup($self->integrations);
+}
+
+has _integrations_by_class =>
+  sub ($self) { +{ map { (ref $_ => $_) } $self->integrations->@* } };
+
+# The instance of the given integration class this client uses, if any.
+# Called on every instrumented call.
+sub get_integration ($self, $class) {
+  return $self->_integrations_by_class->{$class};
 }
 
 #  (alternatively normal constructor) This takes typically an object with options + dsn.

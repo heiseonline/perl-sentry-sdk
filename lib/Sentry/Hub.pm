@@ -4,6 +4,7 @@ use Mojo::Base -base, -signatures;
 use List::Util 'any';
 use Mojo::Util 'dumper';
 use Sentry::Hub::Scope;
+use Sentry::Integration::Patcher ();
 use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::SamplingMethod;
@@ -218,6 +219,8 @@ sub should_propagate_trace ($self, $url) {
 }
 
 sub start_transaction ($self, $context, $custom_sampling_context = {}) {
+  Sentry::Integration::Patcher::run_pending();
+
   my $transaction = Sentry::Tracing::Transaction->new(
     { $context->%*, _hub => $self, start_timestamp => time });
 

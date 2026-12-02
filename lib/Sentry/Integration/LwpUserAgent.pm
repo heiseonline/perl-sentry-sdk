@@ -1,65 +1,55 @@
 package Sentry::Integration::LwpUserAgent;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
-use Mojo::Util qw(dumper);
 use Sentry::DataScrubber;
-use Sentry::Util 'around';
 
-has _package_name => 'LWP::UserAgent';
-has breadcrumbs   => 1;
-has tracing       => 1;
+# simple_request sends exactly one HTTP request; request() calls it for
+# every redirect and authentication round trip
+sub install ($self) {
+  $self->patch(
+    'LWP::UserAgent', 'LWP::UserAgent', 'simple_request',
+    sub ($integration, $hub, $orig, $ua, $request, @args) {
 
-sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
-  return if (!$self->breadcrumbs && !$self->tracing);
-
-  around(
-    $self->_package_name,
-    request => sub ($orig, $lwp, $request, @args) {
-
-      # Query strings and userinfo may carry credentials
-      my $url = Sentry::DataScrubber->new->url($request->uri->as_string);
-
-      # Exclude Requests to the Sentry server
-      return $orig->($lwp, $request, @args)
+      # Requests to the Sentry server itself
+      return $orig->($ua, $request, @args)
         if $request->header('x-sentry-auth');
 
-      my $hub = $get_current_hub->();
-      my $span;
+      # Query strings and userinfo may carry credentials
+      my $url    = Sentry::DataScrubber->new->url($request->uri->as_string);
+      my $method = $request->method;
 
-      if ($self->tracing && (my $parent_span = $hub->get_scope()->get_span)) {
-        $span = $parent_span->start_child({
-          op          => 'http',
-          description => $request->method . ' ' . $url,
-          data        => { url => $url, method => $request->method },
-        });
+      return $integration->in_span(
+        $hub,
+        {
+          op          => 'http.client',
+          description => "$method $url",
+          data        => { url => $url, 'http.request.method' => $method },
+        },
+        sub ($span) {
+          $integration->propagate_trace($hub, $span, $request->uri->as_string,
+            sub (%headers) { $request->header(%headers) });
+          return $orig->($ua, $request, @args);
+        },
+        sub ($span, $error, $response = undef) {
+          my $status = $response && $response->code;
+          $span->set_http_status($status) if $span && $status;
 
-        $request->header('sentry-trace' => $span->to_trace_parent)
-          if $hub->should_propagate_trace($request->uri->as_string);
-      }
-
-      my $result = $orig->($lwp, $request, @args);
-
-      $hub->add_breadcrumb({
-        type     => 'http',
-        category => 'LWP::UserAgent',
-        data     => {
-          url         => $url,
-          method      => $request->method,
-          status_code => $result->code,
+          $hub->add_breadcrumb({
+            type     => 'http',
+            category => 'http',
+            data     => {
+              url                         => $url,
+              'http.request.method'       => $method,
+              'http.response.status_code' => $status,
+            },
+          })
+            if $integration->breadcrumbs;
         }
-      })
-        if $self->breadcrumbs;
-
-      if ($span) {
-        if ($result->code) {
-          $span->set_http_status($result->code);
-        }
-        $span->finish();
-      }
-
-      return $result;
+      );
     }
   );
+
+  return;
 }
 
 1;

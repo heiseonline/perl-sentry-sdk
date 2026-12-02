@@ -10,6 +10,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use HTTP::Status ':constants';
 use Mojo::Util qw(dumper);
 use Scalar::Util 'looks_like_number';
+use Mock::LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Hub;
 use Sentry::Integration::LwpUserAgent;
@@ -22,12 +23,9 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   my $hub;
 
   before each => sub {
-    $hub = Sentry::Hub->new(client => Sentry::Client->new);
-
-    $integration = Sentry::Integration::LwpUserAgent->new(
-      _package_name => 'Mock::LWP::UserAgent',
-      tracing       => 1,
-    );
+    $integration = Sentry::Integration::LwpUserAgent->new;
+    $hub         = Sentry::Hub->new(client =>
+        Sentry::Client->new(_options => { integrations => [$integration] }));
 
     $integration->setup_once(sub { }, sub {$hub});
 
@@ -45,11 +43,17 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     $http->get('http://example.com/');
 
     my %crumb = $hub->get_current_scope->breadcrumbs->[0]->%*;
-    ok looks_like_number $crumb{timestamp};
-    is $crumb{category}          => 'LWP::UserAgent';
-    is $crumb{data}{status_code} => HTTP_CREATED;
-    is $crumb{data}{url}         => 'http://example.com/';
-    is $crumb{type}              => 'http';
+    ok looks_like_number delete $crumb{timestamp};
+    is_deeply \%crumb,
+      {
+        type     => 'http',
+        category => 'http',
+        data     => {
+          url                         => 'http://example.com/',
+          'http.request.method'       => 'GET',
+          'http.response.status_code' => HTTP_CREATED,
+        },
+      };
   };
 
   it 'sets the Sentry-Trace request header' => sub {
@@ -102,8 +106,50 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
-    is_deeply $span->spans->[0]->data,
-      { url => 'http://example.com/', method => 'GET' };
+    is_deeply [map { $_->op, $_->data, $_->status } $span->spans->[0]],
+      [
+      'http.client',
+      {
+        url                         => 'http://example.com/',
+        'http.request.method'       => 'GET',
+        'http.response.status_code' => HTTP_CREATED,
+      },
+      'ok'
+      ];
+  };
+
+  it 'records each request of a redirect chain' => sub {
+    my $span = Sentry::Tracing::Span->new();
+    $hub->get_current_scope->set_span($span);
+    $http->responses([
+      HTTP::Response->new(302, 'Found', [Location => 'http://example.com/b']),
+      HTTP::Response->new(HTTP_OK),
+    ]);
+
+    $http->get('http://example.com/a');
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      ['GET http://example.com/a', 'GET http://example.com/b'];
+  };
+
+  it 'finishes the span and rethrows when the request dies' => sub {
+    my $span = Sentry::Tracing::Span->new();
+    $hub->get_current_scope->set_span($span);
+    $http->die_with("connection exploded\n");
+
+    my $error = do { local $@; eval { $http->get('http://example.com/') }; $@ };
+
+    my ($child) = $span->spans->@*;
+    is_deeply [$error, $child->status, defined $child->timestamp],
+      ["connection exploded\n", 'internal_error', 1];
+  };
+
+  it 'is inactive when the client does not use it' => sub {
+    $hub->client(Sentry::Client->new(_options => { default_integrations => 0 }));
+
+    $http->get('http://example.com/');
+
+    is_deeply $hub->get_current_scope->breadcrumbs, [];
   };
 };
 

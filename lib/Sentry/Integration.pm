@@ -1,32 +1,53 @@
 package Sentry::Integration;
-use Mojo::Base -base, -signatures;
+use Mojo::Base -strict, -signatures;
 
 use Sentry::Hub;
 use Sentry::Hub::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
-use Sentry::Integration::MojoUserAgent;
-use Sentry::Integration::MojoTemplate;
 use Sentry::Integration::LwpUserAgent;
+use Sentry::Integration::MojoTemplate;
+use Sentry::Integration::MojoUserAgent;
 
-my @Global_integrations = (
-  Sentry::Integration::DieHandler->new,
-  Sentry::Integration::DBI->new,
-  Sentry::Integration::MojoUserAgent->new,
-  Sentry::Integration::MojoTemplate->new,
-  Sentry::Integration::LwpUserAgent->new,
+my @Default_integrations = qw(
+  Sentry::Integration::DieHandler
+  Sentry::Integration::DBI
+  Sentry::Integration::MojoUserAgent
+  Sentry::Integration::MojoTemplate
+  Sentry::Integration::LwpUserAgent
 );
 
-sub setup ($package, $custom_integrations = [], $with_defaults = 1) {
-  my @all_integrations
-    = (($with_defaults ? @Global_integrations : ()), $custom_integrations->@*);
-  foreach my $integration (grep { !$_->initialized } @all_integrations) {
+my %Installed;
+
+# The integrations a client uses: the defaults, each replaced by a custom
+# instance of the same class (that is how integrations are configured)
+sub resolve ($package, $custom = [], $with_defaults = 1) {
+  my %custom_by_class = map { (ref $_ => $_) } $custom->@*;
+  my @defaults
+    = $with_defaults
+    ? map { delete $custom_by_class{$_} // $_->new } @Default_integrations
+    : ();
+
+  return [@defaults, grep { $custom_by_class{ ref $_ } } $custom->@*];
+}
+
+# Patches are process-wide and installed once per integration class.
+# Which options apply is decided per call by the current client.
+sub setup ($package, $integrations) {
+  for my $integration ($integrations->@*) {
+    next if $Installed{ ref $integration }++;
+
     $integration->setup_once(
       Sentry::Hub::Scope->can('add_global_event_processor'),
-      Sentry::Hub->can('get_current_hub'));
-
-    $integration->initialized(1);
+      sub { Sentry::Hub->get_current_hub });
   }
+  return;
+}
+
+# For tests
+sub reset_installed ($package) {
+  %Installed = ();
+  return;
 }
 
 1;

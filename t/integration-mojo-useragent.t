@@ -11,10 +11,11 @@ use HTTP::Status qw(:constants);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
 use Mojolicious;
+use Sentry::Client;
 use Sentry::Hub;
 use Sentry::Integration::MojoUserAgent;
 use Sentry::Tracing::Span;
-use Sentry::Util qw(restore_original);
+use Sentry::Integration::Patcher qw(restore_all);
 use Test::Spec;
 
 # The URL contains the random port of the test server
@@ -30,6 +31,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   before each => sub {
     $hub = Sentry::Hub->get_current_hub;
     $hub->reset;
+    $hub->client(Sentry::Client->new);
 
     Sentry::Integration::MojoUserAgent->new->setup_once(sub { }, sub {$hub});
 
@@ -47,7 +49,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   };
 
   after each => sub {
-    restore_original 'Mojo::UserAgent', 'start';
+    restore_all();
   };
 
   it 'records blocking requests' => sub {
@@ -60,7 +62,11 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       http_data($hub->get_current_scope->breadcrumbs->[0]), $child->status,
       defined $child->timestamp
       ],
-      [{ url => 'URL', method => 'GET', status_code => HTTP_CREATED }, 'ok', 1];
+      [{
+          url                         => 'URL',
+          'http.request.method'       => 'GET',
+          'http.response.status_code' => HTTP_CREATED
+        }, 'ok', 1];
   };
 
   describe 'non-blocking requests' => sub {
@@ -97,7 +103,11 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
         (map { http_data($_) } $request_scope->breadcrumbs->@*),
         scalar $hub->get_current_scope->breadcrumbs->@*,
         ],
-        [{ url => 'URL', method => 'GET', status_code => HTTP_CREATED }, 0];
+        [{
+          url                         => 'URL',
+          'http.request.method'       => 'GET',
+          'http.response.status_code' => HTTP_CREATED
+        }, 0];
     };
   };
 };
