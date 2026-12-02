@@ -1,6 +1,7 @@
 package CGI::Application::Plugin::Sentry::Request;
 use Mojo::Base -base, -signatures;
 
+use HTTP::Status qw(HTTP_INTERNAL_SERVER_ERROR);
 use Scalar::Util qw(weaken);
 use Sentry::Hub;
 use Sentry::Logger qw(logger);
@@ -47,7 +48,9 @@ sub _app_hint_processor ($app) {
   };
 }
 
-sub finish ($self, $http_status = undef) {
+# An error_mode that answers with a status of its own below 500 (e.g. 404 for
+# a "not found" exception) handled the error; otherwise the request failed
+sub finish ($self, $http_status = undef, $status_set_by_application = 0) {
   return if $self->finished;
   $self->finished(1);
 
@@ -57,7 +60,9 @@ sub finish ($self, $http_status = undef) {
     my $transaction = $self->transaction or return;
     $transaction->set_http_status($http_status) if $http_status;
     $transaction->status(Sentry::Tracing::Status->InternalError)
-      if $self->failed;
+      if $self->failed
+      && !($status_set_by_application
+        && $http_status < HTTP_INTERNAL_SERVER_ERROR);
     $transaction->finish;
   } finally {
     # Also drops scopes the application pushed and did not pop

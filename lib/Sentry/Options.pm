@@ -83,6 +83,24 @@ sub _validated ($name, $value) {
   };
 }
 
+# Options the SDK reads from SENTRY_* environment variables if not given
+use constant _ENV_OPTIONS =>
+  qw(dsn environment max_breadcrumbs release traces_sample_rate);
+
+# A copy of the options with values from the environment for missing ones
+sub with_env ($package, $options) {
+  my %options = $options->%*;
+  $options{$_} //= _from_env('SENTRY_' . uc $_) for _ENV_OPTIONS;
+  return \%options;
+}
+
+# Deployments often define variables they don't use as empty strings; that
+# must not trigger warnings about invalid options
+sub _from_env ($name) {
+  my $value = $ENV{$name};
+  return defined $value && length $value ? $value : undef;
+}
+
 # For code that runs without an initialized client
 sub default ($package, $name) {
   my $default = $DEFAULTS{$name} or die "No default for option $name";

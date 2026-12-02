@@ -7,7 +7,8 @@ use Data::Dumper ();
 use HTTP::Status qw(HTTP_FOUND HTTP_OK);
 use Sentry::DataScrubber;
 use Sentry::Hub;
-use Sentry::Logger qw(logger);
+use Sentry::Logger  qw(logger);
+use Sentry::Options ();
 use Sentry::SDK;
 use Try::Tiny qw(catch try);
 
@@ -61,9 +62,10 @@ sub _teardown ($c) {
 }
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
-# Data::Dumper doesn't tell code references apart: callbacks recreated per
-# request (closures over the application object) only replace those of the
-# client.
+# The environment counts, too: FastCGI servers may pass SENTRY_* variables
+# per request. Data::Dumper doesn't tell code references apart: callbacks
+# recreated per request (closures over the application object) only replace
+# those of the client.
 {
   my $initialized_with;
 
@@ -73,16 +75,14 @@ sub _teardown ($c) {
     return if !defined $options && defined $initialized_with;
     $options //= {};
 
-    my $dump = _dump($options);
+    my $dump = _dump(Sentry::Options->with_env($options));
     if (defined $initialized_with && $dump eq $initialized_with) {
       my $client = Sentry::Hub->get_current_hub->client;
       $client->update_callbacks($options) if $client;
       return;
     }
 
-    # SDK->init changes the hash it gets
-    Sentry::SDK->init({ $options->%* });
-
+    Sentry::SDK->init($options);
     $initialized_with = $dump;
   }
 }
@@ -98,18 +98,18 @@ sub _dump ($data) {
   return Data::Dumper::Dumper($data);
 }
 
+# The HTTP status and whether the application set it; nothing if the
+# application prints its headers itself
 sub _http_status ($c) {
   my $type = $c->header_type;
-
-  # The application prints its headers itself
-  return undef if $type eq 'none';
+  return () if $type eq 'none';
 
   my %props    = $c->header_props;
   my ($status) = map { $props{$_} } grep {/\A-?status\z/i} keys %props;
   my ($code)   = ($status // '') =~ /\A\s*(\d{3})/;
-  return $code if defined $code;
+  return ($code, 1) if defined $code;
 
-  return $type eq 'redirect' ? HTTP_FOUND : HTTP_OK;
+  return ($type eq 'redirect' ? HTTP_FOUND : HTTP_OK, 0);
 }
 
 # A failing SDK must not change what the application does
@@ -210,11 +210,17 @@ C<cgiapp_prerun>.
 
 The SDK is initialized with the application parameter C<sentry_options> (see
 L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
-mod_perl) initialize it again only when the options change. Applications
-without C<sentry_options> keep the SDK as another application of the process
-initialized it, or initialize it from the environment (C<SENTRY_DSN>) if
-none did. Options are
-compared by value, code references aside: the callbacks C<before_send>,
+mod_perl) initialize it again only when the options change, including the
+C<SENTRY_*> environment variables the SDK reads (C<SENTRY_DSN>,
+C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>, C<SENTRY_TRACES_SAMPLE_RATE>,
+C<SENTRY_MAX_BREADCRUMBS>), which FastCGI servers may set per request.
+
+Applications without C<sentry_options> keep the SDK as another application
+of the process initialized it, or initialize it from the environment
+(C<SENTRY_DSN>) if none did. They never initialize it again, also not when
+the environment changes.
+
+Options are compared by value, code references aside: the callbacks C<before_send>,
 C<before_send_transaction> and C<before_breadcrumb> of every request replace
 those of the previous one, so closures created per request work. Other code
 references in the options are not compared and keep their first value.
@@ -253,8 +259,12 @@ bodies are never sent.
 =head2 Errors
 
 Exceptions of run modes are captured as unhandled (mechanism
-C<cgi_application>), whether C<error_mode> handles them or not. The
-transaction gets the status C<internal_error>.
+C<cgi_application>), whether C<error_mode> handles them or not: they are
+captured before C<error_mode> runs. The transaction gets the status
+C<internal_error>, unless C<error_mode> sets an HTTP status below 500 via
+C<header_props>, as applications do that turn exceptions into error pages
+(e.g. 404 for a "not found" exception); then the transaction gets the
+status of that HTTP status like any other response.
 
 Exceptions outside of run modes (e.g. in C<cgiapp_prerun> or C<error_mode>)
 are not captured, as C<CGI::Application> offers no hook for them. Their

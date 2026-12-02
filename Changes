@@ -99,13 +99,13 @@ Revision history for Sentry-SDK
       code that read breadcrumbs or scope data of the root scope after a
       request must be adapted. (#28)
     - CGI::Application::Plugin::Sentry initializes the SDK at the first
-      request and again only when sentry_options change, instead of in
-      every cgiapp_init, and no longer resets the hub. Callbacks such as
-      before_send are still taken from every request, so closures created
-      per request keep working. Every request runs in
-      its own scope, from the prerun callback until teardown. Its callbacks
-      are added to every application object, so they run ahead of
-      cgiapp_prerun. The tags runtime and server_name and the breadcrumbs
+      request and again only when sentry_options or the SENTRY_* variables
+      change, instead of in every cgiapp_init, and no longer resets the
+      hub. Callbacks such as before_send are still taken from every
+      request, so closures created per request keep working. Every request
+      runs in its own scope, from the prerun callback until teardown. Its
+      callbacks are added to every application object, so they run ahead
+      of cgiapp_prerun. The tags runtime and server_name and the breadcrumbs
       prerun and postrun are gone; server_name is sent as event attribute.
       Migration: adapt searches and alerts that use the tags.
 
@@ -368,7 +368,8 @@ Revision history for Sentry-SDK
       response instead of always 200, and internal_error after an
       exception. Exceptions are captured as unhandled (mechanism
       cgi_application). Scope and transaction also end when the request
-      dies.
+      dies. An error_mode answering with an HTTP status below 500 (e.g.
+      404) sets that status instead of internal_error.
     - HTTP status 499 maps to the span status cancelled.
     - LWP::UserAgent spans no longer contain stringified objects.
     - Separate hub instances no longer share one scope stack.

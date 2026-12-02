@@ -4,7 +4,8 @@ use Mojo::Base -base, -signatures;
 use version 0.77;
 use Sentry::Client;
 use Sentry::Hub;
-use Sentry::Logger qw(logger);
+use Sentry::Logger  qw(logger);
+use Sentry::Options ();
 
 our $VERSION = version->declare('1.3.9');
 
@@ -26,18 +27,9 @@ sub _init_and_bind ($options) {
   $hub->bind_client($client);
 }
 
-# Deployments often define variables they don't use as empty strings; that
-# must not trigger warnings about invalid options
-sub _from_env ($name) {
-  my $value = $ENV{$name};
-  return defined $value && length $value ? $value : undef;
-}
-
 sub init ($package, $given_options = {}) {
-  my %options = ($given_options // {})->%*;
+  my %options = Sentry::Options->with_env($given_options // {})->%*;
   $options{default_integrations} //= 1;
-  $options{$_} //= _from_env('SENTRY_' . uc $_)
-    for qw(dsn traces_sample_rate release environment max_breadcrumbs);
   $options{_metadata} = {
     ($options{_metadata} // {})->%*,
     sdk => { name => 'sentry.perl', packages => [], version => $VERSION },

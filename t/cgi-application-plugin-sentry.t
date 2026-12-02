@@ -108,6 +108,23 @@ sub events () { $transport->events_sent }
 
 {
 
+  # Turns exceptions into error pages: exceptions may be answers
+  package My::ApplicationWithNotFoundErrors;
+  use Mojo::Base 'My::Application', -signatures;
+
+  sub setup ($self) {
+    $self->SUPER::setup;
+    $self->error_mode('error_page');
+  }
+
+  sub error_page ($self, $error) {
+    $self->header_props(-status => '404 Not Found') if $error =~ /oops/;
+    return "error: $error";
+  }
+}
+
+{
+
   package My::ApplicationDyingInPrerun;
   use Mojo::Base 'My::Application', -signatures;
 
@@ -302,6 +319,22 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [$first, [0, 1]];
       };
 
+    it 'happens again when SENTRY_* variables change' => sub {
+      my $hub = Sentry::Hub->get_current_hub;
+
+      my @clients = map {
+        run_app('My::Application', SENTRY_RELEASE => $_);
+        refaddr $hub->client;
+      } qw(1.0 1.0 2.0);
+
+      is_deeply [
+        $clients[0] == $clients[1],
+        $clients[1] == $clients[2],
+        events->[-1]{release}
+        ],
+        [1, '', '2.0'];
+    };
+
     it 'is left to other applications without options' => sub {
       my $hub = Sentry::Hub->get_current_hub;
 
@@ -382,6 +415,30 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         Sentry::Hub->get_current_hub->scopes->@* +0,
         ],
         [2, $mechanism, 'internal_error', 1];
+    };
+
+    it 'keep the status below 500 an error_mode answered with' => sub {
+      run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        $hints[0]{mechanism},
+        events->[1]->{contexts}{trace}{status},
+        events->[1]{tags}{'http.status_code'},
+        ],
+        [$mechanism, 'not_found', 404];
+    };
+
+    it 'fail requests whose error_mode sets no status' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page
+        = sub ($self, $error) {"error: $error"};
+      run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        events->[1]->{contexts}{trace}{status},
+        events->[1]{tags}{'http.status_code'},
+        ],
+        ['internal_error', 200];
     };
 
     it 'are sent with their mechanism' => sub {
