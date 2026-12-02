@@ -13,10 +13,11 @@ Readonly my $FILTERED => '[Filtered]';
 # _words), so that e.g. "author" or "session_count" are not mistaken for
 # credentials. Credentials are always filtered, whatever send_default_pii says.
 Readonly my $SENSITIVE_WORDS => qr/
-    _(?:password|passwd|pwd|passphrase|secrets?|tokens?|credentials?
-       |auth|authorization|authentication|bearer|jwt
-       |csrf|xsrf|csrftoken|xsrftoken|csrfmiddlewaretoken
-       |apikey|privatekey|sessionid|sessid|phpsessid|jsessionid)_
+  # Filtered inside words too ("accesstoken", "password2"): leaking a
+  # credential is worse than filtering "secretary"
+    password|passwd|passphrase|secret|token|credential|bearer
+  | apikey|privatekey|csrf|xsrf|sessid|sessionid
+  | _(?:pwd|auth|authorization|authentication|jwt)_
   | _(?:api|private)_key_
   | _session_(?:id|key)_
   # Too generic in other positions: "session_count", "signature_version"
@@ -82,13 +83,15 @@ sub _header_value ($self, $name, $value) {
   return $value;
 }
 
-# Filters the values of sensitive cookies, like cookies() does
+# Filters the values of sensitive cookies, like cookies() does. Commas
+# separate cookies too: Mojo::Headers->to_hash joins repeated headers with
+# them.
 sub _cookie_header ($self, $value) {
   return $value unless defined $value;
-  return join '; ', map {
-    my ($name, $cookie) = split /=/, $_, 2;
-    defined $cookie && $self->is_sensitive($name) ? "$name=$FILTERED" : $_
-  } split /;\s*/, $value;
+  return $value =~ s{((?:\A|[;,])\s*([^=;,]+?)\s*=\s*)([^;,]*)}{
+    my ($prefix, $name, $cookie) = ($1, $2, $3);
+    $prefix . ($self->is_sensitive($name) ? $FILTERED : $cookie)
+  }ger;
 }
 
 sub cookies ($self, $cookies) {
@@ -191,11 +194,13 @@ sensitive if
 
 =over 4
 
-=item * one of its words is C<password>, C<passwd>, C<pwd>, C<passphrase>,
-C<secret(s)>, C<token(s)>, C<credential(s)>, C<auth>, C<authorization>,
-C<authentication>, C<bearer>, C<jwt>, C<csrf>, C<xsrf>, C<csrftoken>,
-C<xsrftoken>, C<csrfmiddlewaretoken>, C<apikey>, C<privatekey>, C<sessionid>,
-C<sessid>, C<phpsessid> or C<jsessionid>,
+=item * it contains C<password>, C<passwd>, C<passphrase>, C<secret>,
+C<token>, C<credential>, C<bearer>, C<apikey>, C<privatekey>, C<csrf>,
+C<xsrf>, C<sessid> or C<sessionid>, also inside a word (C<accesstoken>,
+C<password2>, C<PHPSESSID>; but also C<secretary> or C<token_count>),
+
+=item * one of its words is C<pwd>, C<auth>, C<authorization>,
+C<authentication> or C<jwt>,
 
 =item * it contains the words C<api key>, C<private key>, C<session id> or
 C<session key>,
@@ -208,7 +213,7 @@ C<laravel_session>, C<connect.sid>, C<X-Amz-Signature>),
 =back
 
 This follows the default deny list of Sentry's Python SDK and Relay's default
-PII rules, with word boundaries instead of substrings.
+PII rules, with word boundaries for the ambiguous names.
 
 Without C<send_default_pii> the C<Cookie> and C<Set-Cookie> headers, cookies,
 client IP headers (C<X-Forwarded-For>, C<X-Real-IP>, C<Forwarded>,

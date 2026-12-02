@@ -29,6 +29,7 @@ describe 'Sentry::DataScrubber' => sub {
         csrftoken HTTP_X_CSRF_TOKEN X-XSRF-TOKEN _csrf csrfmiddlewaretoken
         session sessionid sessionId X-Session-Id laravel_session PHPSESSID
         JSESSIONID connect.sid bearer jwt X-Amz-Signature sig key
+        accesstoken authtoken clientsecret password1 password2 userPassword
       );
       my @not_sensitive = qw(
         author authority session_count signature_version X-Amz-SignedHeaders
@@ -99,7 +100,7 @@ describe 'Sentry::DataScrubber' => sub {
         {
           %headers, %credentials,
           'COOKIE'      => 'lang=de; session=[Filtered]',
-          'HTTP_COOKIE' => 'lang=de; sessionid=[Filtered]',
+          'HTTP_COOKIE' => 'lang=de;sessionid=[Filtered]',
         };
       };
 
@@ -107,6 +108,12 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply $pii_scrubber->headers({
         'Set-Cookie' => 'sessionid=abc; Path=/; HttpOnly', }),
         { 'Set-Cookie' => 'sessionid=[Filtered]; Path=/; HttpOnly' };
+    };
+
+    it 'filters sensitive cookies of joined Cookie headers' => sub {
+      is_deeply $pii_scrubber->headers(
+        { Cookie => 'lang=de, PHPSESSID = abc;csrftoken=x=y' }),
+        { Cookie => 'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]' };
     };
   };
 
