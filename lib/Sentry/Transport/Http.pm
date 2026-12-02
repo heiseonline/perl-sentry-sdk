@@ -1,5 +1,5 @@
 package Sentry::Transport::Http;
-use Mojo::Base 'Sentry::Transport', -signatures;
+use Sentry::Base 'Sentry::Transport';
 
 use Sentry::DSN;
 use Sentry::Envelope;

@@ -1,5 +1,5 @@
 package Sentry::Exception;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Data::Dumper ();
 use Scalar::Util qw(blessed refaddr);

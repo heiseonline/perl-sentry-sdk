@@ -1,5 +1,5 @@
 package Sentry::Stacktrace::Origin;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Config     qw(%Config);
 use List::Util qw(any first);

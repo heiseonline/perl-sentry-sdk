@@ -1,5 +1,5 @@
 package Sentry::Integration::Patcher;
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use Exporter       qw(import);
 use Mojo::Util     qw(monkey_patch);

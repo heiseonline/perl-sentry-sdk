@@ -1,5 +1,5 @@
 package Sentry::Tracing::Id;
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use Sentry::Util qw(random_hex);
 

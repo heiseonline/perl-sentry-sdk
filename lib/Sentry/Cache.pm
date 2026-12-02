@@ -1,5 +1,5 @@
 package Sentry::Cache;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 # The cache lives as long as the process. Without a limit, a long-running
 # worker would keep the source of every file that ever appeared in a stack
@@ -42,7 +42,7 @@ sub get ($self, $key) {
   return $self->_cache->{$key};
 }
 
-# `has` is taken by Mojo::Base, so we have to use a different name
+# `has` is the attribute declarator of Sentry::Base
 sub exists ($self, $key) {
   return exists $self->_cache->{$key};
 }

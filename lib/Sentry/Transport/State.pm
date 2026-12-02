@@ -1,5 +1,5 @@
 package Sentry::Transport::State;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Sentry::Transport::Backoff;
 use Sentry::Transport::ClientReports ();

@@ -1,0 +1,79 @@
+use Sentry::Base;
+
+use Test::More;
+
+{
+
+  package My::Thing;
+  use Sentry::Base -base;
+
+  has name => 'default';
+  has [qw(left right)];
+  has items   => sub ($self) { [$self->name] };
+  has counter => sub { state $calls = 0; ++$calls };
+}
+
+{
+
+  package My::Child;
+  use Sentry::Base 'My::Thing';
+
+  has extra => 1;
+}
+
+subtest 'constructor' => sub {
+  is_deeply(My::Thing->new(name => 'a', left => 1),
+    bless { name => 'a', left => 1 }, 'My::Thing');
+  is_deeply(My::Thing->new({ name => 'b' }),
+    bless { name => 'b' }, 'My::Thing');
+  is_deeply(My::Thing->new, bless {}, 'My::Thing');
+  is ref My::Thing->new->new, 'My::Thing', 'called on an object';
+};
+
+subtest 'accessors' => sub {
+  my $thing = My::Thing->new;
+
+  is $thing->left, undef, 'no default';
+  ok !exists $thing->{left}, 'reading without default does not store';
+  is $thing->name,               'default';
+  is $thing->left(3),            $thing, 'setters chain';
+  is $thing->right(undef)->left, 3;
+
+  is_deeply $thing->name('x')->items, ['x'], 'lazy default gets the object';
+  is $thing->counter, 1;
+  is $thing->counter, 1, 'built once';
+  is(My::Thing->new(counter => undef)->counter,
+    undef, 'an undef value is no reason to build');
+};
+
+subtest 'inheritance' => sub {
+  my $child = My::Child->new;
+  is_deeply [$child->isa('My::Thing'), $child->isa('Sentry::Base')], [1, 1];
+  is_deeply [$child->extra, $child->name], [1, 'default'];
+};
+
+subtest 'invalid declarations' => sub {
+  ok !eval { My::Thing::has(bad => []); 1 };
+  like $@, qr/Default has to be a code reference or constant value/;
+  ok !eval { My::Thing::has('1bad'); 1 };
+  like $@, qr/Attribute "1bad" invalid/;
+};
+
+subtest 'pragmas' => sub {
+  my @warnings;
+  local $SIG{__WARN__} = sub { push @warnings, @_ };
+
+  my $code = <<'CODE';
+package My::Pragmas;
+use Sentry::Base;
+sub add ($x, $y) { return $x + $y }
+add(1, 2);
+CODE
+  is eval $code, 3, 'signatures';    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  is_deeply \@warnings, [], 'no experimental warnings';
+
+  ok !eval "package My::Pragmas; use Sentry::Base; \$undeclared = 1; 1",    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+    'strict';
+};
+
+done_testing;

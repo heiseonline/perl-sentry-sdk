@@ -1,0 +1,92 @@
+package Sentry::Base;
+use strict;
+use warnings;
+use feature 'signatures';
+no warnings 'experimental::signatures';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+
+use Carp      qw(croak);
+use Sub::Util qw(set_subname);
+
+# The SDK must not dictate the application's version of an object system, so
+# its classes get by with this: a constructor and accessors with defaults.
+# Attributes are hash entries, so moving to perl's `class` feature later
+# only changes the declarations.
+
+sub import ($class, $base = undef) {
+  my $caller = caller;
+
+  if (defined $base) {
+    $base = __PACKAGE__ if $base eq '-base';
+    require(($base =~ s{::}{/}gr) . '.pm') unless $base->can('new');
+
+    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    push @{"${caller}::ISA"}, $base;
+    *{"${caller}::has"} = set_subname("${caller}::has",
+      sub ($names, $default = undef) { _attr($caller, $names, $default) });
+  }
+
+  strict->import;
+  warnings->import;
+  feature->import(':5.16', 'signatures');
+  warnings->unimport('experimental::signatures');
+  return;
+}
+
+sub new ($class, @args) {
+  return bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
+}
+
+sub _attr ($class, $names, $default) {
+  croak 'Default has to be a code reference or constant value'
+    if ref $default && ref $default ne 'CODE';
+
+  for my $name (ref $names ? $names->@* : $names) {
+    croak qq{Attribute "$name" invalid} unless $name =~ /\A[a-zA-Z_]\w*\z/;
+
+    my $accessor = sub ($self, @value) {
+      if (@value) {
+        $self->{$name} = $value[0];
+        return $self;
+      }
+      return $self->{$name} if exists $self->{$name} || !defined $default;
+      return $self->{$name} = ref $default ? $default->($self) : $default;
+    };
+
+    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    *{"${class}::$name"} = set_subname("${class}::$name", $accessor);
+  }
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Base - Internal: base class and pragmas of the SDK's modules
+
+=head1 SYNOPSIS
+
+  package Sentry::Foo;
+  use Sentry::Base -base;    # or: use Sentry::Base 'Sentry::Parent';
+
+  has name  => 'default';
+  has items => sub ($self) { [] };    # lazy, built on first use
+
+  # Just strict, warnings and signatures
+  package Sentry::Bar;
+  use Sentry::Base;
+
+=head1 DESCRIPTION
+
+Internal. Enables C<strict>, C<warnings>, the features of perl 5.16
+(like C<state>) and C<signatures> (without the experimental warning of
+perls before 5.36) and, with C<-base> or a base class, makes the caller a class with a constructor and C<has>.
+
+C<has> creates accessors: without argument they return the value, with one
+they set it and return the object. A default is a constant or a code ref,
+which is called with the object the first time the value is read. The
+constructor takes a list or a hash ref of attribute values.
+
+=cut

@@ -1,5 +1,5 @@
 package Sentry::Tracing::Transaction;
-use Mojo::Base 'Sentry::Tracing::Span', -signatures;
+use Sentry::Base 'Sentry::Tracing::Span';
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 

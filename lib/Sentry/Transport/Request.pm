@@ -1,5 +1,5 @@
 package Sentry::Transport::Request;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Sentry::Util qw(reject_unknown_attributes);
 

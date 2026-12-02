@@ -273,6 +273,12 @@ Revision history for Sentry-SDK
       the scope. Migration: read the breadcrumb from the scope if you
       relied on the added timestamp.
     - Sentry::Util::around and restore_original are gone (internal).
+    - SDK objects are no longer Mojo::Base objects but hash-based objects
+      of the internal Sentry::Base: Mojo::Base methods such as tap or
+      with_roles are gone. Migration: subclasses of SDK classes (e.g. own
+      integrations or transports) inherit with `use parent` or still with
+      `use Mojo::Base "Sentry::...", -signatures` if the application has
+      Mojolicious.
 
     Logging
 

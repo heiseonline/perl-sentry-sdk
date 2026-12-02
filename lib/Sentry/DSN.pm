@@ -1,5 +1,5 @@
 package Sentry::DSN;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Mojo::URL;
 

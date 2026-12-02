@@ -1,5 +1,5 @@
 package Sentry::Integration::DBI;
-use Mojo::Base 'Sentry::Integration::Base', -signatures;
+use Sentry::Base 'Sentry::Integration::Base';
 
 use Sentry::Scope ();
 

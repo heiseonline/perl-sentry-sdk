@@ -1,5 +1,5 @@
 package Sentry::Scope;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use List::Util   qw(first);
 use Scalar::Util qw(blessed looks_like_number refaddr);

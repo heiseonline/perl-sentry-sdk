@@ -1,5 +1,5 @@
 package Sentry::Tracing::PropagationTargets;
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use List::Util qw(any);
 use Mojo::URL;

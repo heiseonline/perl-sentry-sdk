@@ -1,5 +1,5 @@
 package Sentry::Transport::Sender::Mojo;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Mojo::IOLoop;
 use Mojo::UserAgent;

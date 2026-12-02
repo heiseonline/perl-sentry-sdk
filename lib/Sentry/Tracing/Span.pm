@@ -1,5 +1,5 @@
 package Sentry::Tracing::Span;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Scalar::Util            qw(weaken);
 use Sentry::Tracing::SpanId ();

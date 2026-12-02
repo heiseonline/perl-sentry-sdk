@@ -1,5 +1,5 @@
 package Sentry::Options;
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use List::Util   qw(any);
 use Scalar::Util qw(blessed looks_like_number);

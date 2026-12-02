@@ -1,5 +1,5 @@
 package Sentry::Client;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Mojo::JSON   qw(false true);
 use List::Util   qw(any);

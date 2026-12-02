@@ -1,5 +1,5 @@
 package CGI::Application::Plugin::Sentry::Request;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use HTTP::Status  qw(HTTP_INTERNAL_SERVER_ERROR);
 use Scalar::Util  qw(weaken);

@@ -1,5 +1,5 @@
 package Sentry::Transport::Memory;
-use Mojo::Base 'Sentry::Transport', -signatures;
+use Sentry::Base 'Sentry::Transport';
 
 use Sentry::Transport::ClientReports ();
 use Sentry::Util                     qw(reject_unknown_attributes);

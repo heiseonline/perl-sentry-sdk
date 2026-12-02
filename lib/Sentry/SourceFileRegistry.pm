@@ -1,5 +1,5 @@
 package Sentry::SourceFileRegistry;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Encode     qw(decode);
 use Mojo::File ();

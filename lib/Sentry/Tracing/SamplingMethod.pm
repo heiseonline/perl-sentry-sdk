@@ -1,5 +1,5 @@
 package Sentry::Tracing::SamplingMethod;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 sub Explicit    {'explicitly_set'}
 sub Sampler     {'client_sampler'}

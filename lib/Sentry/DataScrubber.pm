@@ -1,5 +1,5 @@
 package Sentry::DataScrubber;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Hash::Util qw(lock_hashref_recurse);
 use List::Util qw(any pairmap);

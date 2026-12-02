@@ -1,5 +1,5 @@
 package Sentry::Severity;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 sub Fatal   {'fatal'}
 sub Error   {'error'}

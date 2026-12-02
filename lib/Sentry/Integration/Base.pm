@@ -1,5 +1,5 @@
 package Sentry::Integration::Base;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
@@ -123,7 +123,8 @@ Sentry::Integration::Base - Base class for integrations
 =head1 SYNOPSIS
 
   package My::Integration::Foo;
-  use Mojo::Base 'Sentry::Integration::Base', -signatures;
+  use parent 'Sentry::Integration::Base';
+  use feature 'signatures';
 
   sub install ($self) {
     $self->patch(

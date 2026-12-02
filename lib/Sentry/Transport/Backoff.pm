@@ -1,5 +1,5 @@
 package Sentry::Transport::Backoff;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use List::Util qw(min);
 use Time::HiRes;

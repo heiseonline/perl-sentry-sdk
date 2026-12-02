@@ -1,5 +1,5 @@
 package CGI::Application::Plugin::Sentry;
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use CGI::Application ();
 use CGI::Application::Plugin::Sentry::Request;

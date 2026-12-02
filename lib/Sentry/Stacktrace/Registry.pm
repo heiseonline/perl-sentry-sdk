@@ -1,5 +1,5 @@
 package Sentry::Stacktrace::Registry;
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use List::Util         qw(all);
 use Sentry::Stacktrace ();

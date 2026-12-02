@@ -1,5 +1,5 @@
 package Sentry::Normalizer;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Scalar::Util    qw(blessed refaddr);
 use Sentry::Options ();

@@ -1,5 +1,5 @@
 package Sentry::Logger;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Exporter    qw(import);
 use List::Util  qw(any);

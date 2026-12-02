@@ -1,5 +1,5 @@
 package Sentry::Util;
-use Mojo::Base -strict, -signatures;
+use Sentry::Base;
 
 use B              ();
 use Exporter       qw(import);
@@ -108,7 +108,7 @@ sub _is_number ($value) {
   return $flags & (B::SVp_IOK | B::SVp_NOK) && !($flags & B::SVp_POK);
 }
 
-# For constructors: Mojo::Base takes any key, so a misspelt attribute would
+# For constructors: Sentry::Base takes any key, so a misspelt attribute would
 # silently be ignored. Keys without accessor are rejected.
 sub reject_unknown_attributes ($object) {
   my @unknown = sort grep { !$object->can($_) } keys $object->%*;

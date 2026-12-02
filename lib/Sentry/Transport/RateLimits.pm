@@ -1,5 +1,5 @@
 package Sentry::Transport::RateLimits;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/
 

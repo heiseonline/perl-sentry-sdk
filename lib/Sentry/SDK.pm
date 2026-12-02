@@ -1,5 +1,5 @@
 package Sentry::SDK;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use version 0.77;
 use Sentry::Client;

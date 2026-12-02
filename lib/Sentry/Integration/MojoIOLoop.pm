@@ -1,5 +1,5 @@
 package Sentry::Integration::MojoIOLoop;
-use Mojo::Base 'Sentry::Integration::Base', -signatures;
+use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                   qw(none);
 use Scalar::Util                 qw(blessed);

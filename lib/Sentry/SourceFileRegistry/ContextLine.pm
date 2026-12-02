@@ -1,5 +1,5 @@
 package Sentry::SourceFileRegistry::ContextLine;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use List::Util qw(max min uniq);
 

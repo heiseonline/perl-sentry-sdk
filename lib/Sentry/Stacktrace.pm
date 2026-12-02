@@ -1,5 +1,5 @@
 package Sentry::Stacktrace;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Hash::Util qw(lock_hashref_recurse);
 use Sentry::Stacktrace::Frame;

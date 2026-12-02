@@ -1,5 +1,5 @@
 package Sentry::Stacktrace::Frame;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Mojo::JSON qw(false true);
 use Sentry::SourceFileRegistry;

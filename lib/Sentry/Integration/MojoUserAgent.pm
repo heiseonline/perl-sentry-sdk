@@ -1,5 +1,5 @@
 package Sentry::Integration::MojoUserAgent;
-use Mojo::Base 'Sentry::Integration::Base', -signatures;
+use Sentry::Base 'Sentry::Integration::Base';
 
 use Sentry::DataScrubber;
 use Sentry::Scope ();

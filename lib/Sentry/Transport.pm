@@ -1,5 +1,5 @@
 package Sentry::Transport;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Sentry::Transport::ClientReports ();
 
@@ -51,7 +51,8 @@ Sentry::Transport - Base class of the transports sending envelopes to Sentry
 =head1 SYNOPSIS
 
   package My::Transport;
-  use Mojo::Base 'Sentry::Transport', -signatures;
+  use parent 'Sentry::Transport';
+  use feature 'signatures';
 
   sub send_envelope ($self, $envelope) {
     my $bytes = $envelope->serialize;

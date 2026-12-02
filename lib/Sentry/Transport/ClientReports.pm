@@ -1,5 +1,5 @@
 package Sentry::Transport::ClientReports;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 # https://develop.sentry.dev/sdk/telemetry/client-reports/
 

@@ -1,5 +1,5 @@
 package Sentry::Client::NoOp;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
 use Sentry::Options ();
 
