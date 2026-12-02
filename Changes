@@ -127,6 +127,12 @@ Revision history for Sentry-SDK
       using these tags.
     - Without a DSN, start_transaction returns an unsampled transaction
       instead of undef.
+    - span_id, trace_id and parent_span_id of spans and transactions are
+      Sentry::Tracing::SpanId/TraceId objects instead of strings. They
+      stringify and compare with eq as before and serialize to hex strings
+      via TO_JSON; events and sentry-trace headers contain plain strings.
+      Migration: stringify them ("$id") before checking ref() or encoding
+      them with a JSON encoder without convert_blessed.
 
     Capturing and hooks
 
