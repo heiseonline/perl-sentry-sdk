@@ -310,6 +310,15 @@ Integrations patch code process-wide and only once, but a patched call is
 only recorded while the current client has the integration enabled. An
 `init` with other integration options therefore takes effect.
 
+### transport
+
+    Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+
+The [Sentry::Transport](https://metacpan.org/pod/Sentry%3A%3ATransport) that delivers the envelopes: an instance, or the
+name of a class, which is loaded and created with `from_options`. Defaults
+to [Sentry::Transport::Http](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AHttp). With a transport given, the SDK captures
+events also without ["dsn"](#dsn), e.g. into [Sentry::Transport::Memory](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AMemory) in tests.
+
 ### debug
 
 Enables debug printing of all contexts to STDERR.

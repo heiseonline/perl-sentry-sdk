@@ -63,23 +63,27 @@
          }
       },
       "runtime" : {
+         "recommends" : {
+            "Mojolicious" : "8"
+         },
          "requires" : {
-            "HTTP::Status" : "0",
+            "HTTP::Tiny" : "0.083",
+            "IO::Socket::SSL" : "1.968",
+            "JSON::PP" : "0",
             "List::Util" : "1.44",
-            "Mojolicious" : "8",
+            "Net::SSLeay" : "1.49",
             "Time::HiRes" : "0",
             "Try::Tiny" : "0",
             "perl" : "5.030"
          },
          "suggests" : {
-            "Cpanel::JSON::XS" : "0",
-            "IO::Socket::SSL" : "0",
-            "IO::Socket::Socks" : "0",
-            "Net::DNS::Native" : "0",
-            "Role::Tiny" : "0"
+            "Cpanel::JSON::XS" : "3.0201"
          }
       },
       "test" : {
+         "recommends" : {
+            "Mojolicious" : "8"
+         },
          "requires" : {
             "CGI" : "0",
             "CGI::Application" : "0",
@@ -88,11 +92,13 @@
             "Devel::Cycle" : "0",
             "Devel::StackTrace" : "0",
             "Exception::Class" : "0",
+            "HTTP::Status" : "0",
             "Import::Into" : "0",
             "LWP::UserAgent" : "0",
             "PadWalker" : "0",
             "Test::Exception" : "0",
-            "Test::Spec" : "0"
+            "Test::Spec" : "0",
+            "URI" : "0"
          }
       }
    },
