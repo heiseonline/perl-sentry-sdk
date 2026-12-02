@@ -203,6 +203,10 @@ Revision history for Sentry-SDK
     credentials in the URL.
   - Separate hub instances no longer share one scope stack.
   - The source file cache is bounded.
+  - A string exception thrown again with the same message from another place
+    (e.g. `die "failed\n"` in two subroutines) is reported with its own stack
+    trace instead of the one of the first throw. Rethrows keep the original
+    stack trace, also from Try::Tiny catch blocks.
   - Source context of UTF-8 files is no longer garbled; undecodable bytes
     (e.g. Latin-1) are replaced by U+FFFD.
   - The DSN path prefix is now respected.
