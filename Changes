@@ -5,52 +5,99 @@ Revision history for Sentry-SDK
 
   Incompatible changes:
 
-  - Debug output is controlled by SENTRY_DEBUG only. The generic DEBUG
-    variable is ignored. SENTRY_DEBUG=1 enables all contexts, otherwise it
-    is a comma separated list of context names with `*` as wildcard
-    (previously regexes). Migration: replace DEBUG=<regex> with
-    SENTRY_DEBUG=<contexts>.
+  - Request data no longer contains the process environment, cookies,
+    client IP headers or credentials. env only holds SERVER_NAME and
+    SERVER_PORT. Cookies, the Cookie header and client IP headers (and
+    REMOTE_ADDR) are only sent with the new option send_default_pii.
+    Authorization headers and any header, query or body parameter whose
+    name looks like a password, secret, token, API key, session or CSRF
+    token are always replaced by [Filtered]. Migration: set
+    send_default_pii => 1 if you need cookies or client IPs; read
+    environment values you need into tags or contexts yourself.
+  - Request data of both framework plugins: the URL is sent without query
+    string, the query parameters as query_string and the form parameters
+    as data (limited by the new option max_request_body_size, default
+    "medium" = 10 KB). Migration: before_send hooks reading the old
+    fields must be adapted.
+  - The DBI integration records bind values only with the new option
+    record_sql_params. Migration: set record_sql_params => 1 to keep the
+    old behavior.
+  - The DieHandler integration no longer turns string exceptions into
+    Mojo::Exception objects. It records their stack trace instead and
+    calls a previously installed $SIG{__DIE__} handler. Migration: code
+    that relied on $@ being a Mojo::Exception must handle strings.
+  - Debug output is controlled by SENTRY_DEBUG (or the debug option)
+    only. The generic DEBUG variable is ignored. SENTRY_DEBUG=1 enables
+    all contexts, otherwise it is a comma separated list of context names
+    with `*` as wildcard (previously regexes). Migration: replace
+    DEBUG=<regex> with SENTRY_DEBUG=<contexts>.
   - Debug output goes to STDERR instead of STDOUT.
   - Sentry::Hub->with_scope rethrows exceptions of the callback instead of
     swallowing them, and returns the callback's result. Migration: callers
     relying on the silent behavior must catch exceptions themselves.
+  - capture_message, capture_exception and capture_event never throw.
+    Errors inside the client (e.g. a dying before_send) are logged.
   - The capture context (second argument of capture_message,
     capture_exception and capture_event) supports exactly the keys
     contexts, extra, fingerprint, level, tags and user. Other keys are
     ignored with a debug warning instead of being mapped to set_<key>.
   - Without a DSN, start_transaction returns an unsampled transaction
-    instead of undef. The LWP and Mojo::UserAgent integrations therefore
-    add an unsampled sentry-trace header to outgoing requests made inside
-    such a transaction.
+    instead of undef.
+  - Scope->clone copies the scope shallowly: containers are copied, the
+    span is shared. The Clone dependency is gone.
   - Exceptions that are unblessed references are reported with their
     reference type (e.g. HASH) and a dump limited to three levels.
-  - Mojolicious::Plugin::SentrySDK pushes the request scope in
-    around_dispatch instead of around_action, so hooks, bridges and
-    rendering run in the request scope as well. Each request scope starts
-    without breadcrumbs. Exceptions are captured in around_dispatch and
-    rethrown to Mojolicious' exception handling. Transactions are finished
-    once the response has been rendered (after_dispatch), so delayed
-    responses report their real status and duration. Migration: code that
-    read breadcrumbs or scope data of the root scope after a request, or
-    relied on the plugin rendering exceptions itself, must be adapted.
+  - Inside a running Mojo::IOLoop events are sent in the background.
+    Pending events are flushed at exit; exits that skip END blocks
+    (POSIX::_exit) lose them.
+  - Mojolicious::Plugin::SentrySDK isolates each request in its own scope
+    for the whole dispatch cycle (hooks, bridges, rendering), starting
+    from a snapshot of the root scope taken at the first request, without
+    breadcrumbs. Exceptions are captured in the reply.exception helper,
+    which covers rejected promises and explicit calls. Transactions are
+    finished once the response has been rendered, or when the connection
+    ends for requests that are never rendered. Callbacks of non-blocking
+    operations run in the root scope; use the new helper
+    sentry->run_in_scope to get back into the request scope. Migration:
+    code that read breadcrumbs or scope data of the root scope after a
+    request must be adapted.
   - The Mojo::UserAgent integration records non-blocking requests when the
     response arrives and adds their breadcrumb to the scope that was
     current when the request was started.
 
   New:
 
+  - Options send_default_pii, max_request_body_size, record_sql_params
+    and trace_propagation_targets (strings or regexes the URL of an
+    outgoing request must match to get a sentry-trace header; default:
+    all).
+  - The documented option default_integrations is honored.
   - Sentry::Hub->run_in_scope($scope, $cb) makes a given scope current for
     the duration of $cb, e.g. for callbacks of non-blocking operations.
+  - Mojolicious helper sentry->run_in_scope($cb).
+  - Sending is suspended after failures (exponential backoff up to 5
+    minutes) and while Sentry rate-limits the project (429).
+  - Sentry::Transport::Http->flush($timeout) waits for pending background
+    requests.
 
   Fixes:
 
   - Fixed the sentry-trace header for unsampled spans.
+  - No sentry-trace header without a DSN.
   - Fixed span start timestamps defaulting to the module load time.
   - Fixed set_extras, scalar fingerprints and the capture context keys
     `extra` and `contexts`, which silently dropped events.
   - Fixed capturing unblessed references (`die { ... }`).
   - Fixed both framework plugins crashing without a DSN.
   - Fixed exceptions being swallowed while rendering Mojo templates.
+  - Fixed memory leaks: every transaction (reference cycle) and, in the
+    Mojolicious plugin, every controller.
+  - A failing SDK no longer changes the response of a Mojolicious app.
+  - The Mojo::UserAgent integration always calls the caller's callback.
+  - Breadcrumbs and spans of outgoing HTTP requests no longer contain
+    credentials in the URL.
+  - Separate hub instances no longer share one scope stack.
+  - The source file cache is bounded.
   - The DSN path prefix is now respected.
   - SENTRY_DEBUG values can no longer make logging die.
   - Logger->enable works.
