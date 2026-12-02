@@ -1,0 +1,17 @@
+# Pure formatting commits, hidden from `git blame`:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub's blame view reads this file automatically.
+
+# chore: perltidy (2022-02-02)
+3eb0ed4f7755a86863a939329c189006657f1d1f
+# chore: perltidy (2022-03-11)
+e627ea95877ce0cfc55b11cc3503f4a74c8fe433
+# chore: perltidy (2024-11-18)
+6baf3823a5f4aa4459efc5d554bed994b6277362
+66f1d5bc3a03967572cfa346038dc40568df9162
+f9f558313fca1cdbb1ce68696cd8285232c0f920
+c9773fe14414c22b39c411455b5e724db9248227
+# style: tidy the client, hub and scope changes
+c5e74032a1f03960817929b2845d377ed3550dbc
+# style: tidy all code with the project's .perltidyrc
+b277f60c65f4bda9b8d8728525bc0ce927064d02
