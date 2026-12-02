@@ -280,7 +280,7 @@ describe 'Sentry::SDK' => sub {
   };
 
   describe 'with_scope()' => sub {
-    it 'forks the current scope and returns the result' => sub {
+    it 'clones the current scope and returns the result' => sub {
       my $outer = Sentry::SDK->get_current_scope;
       $outer->set_tag(outer => 1);
 
@@ -317,7 +317,7 @@ describe 'Sentry::SDK' => sub {
   };
 
   describe 'with_isolation_scope()' => sub {
-    it 'forks the isolation and the current scope' => sub {
+    it 'clones the isolation and the current scope' => sub {
       my @outer
         = (Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope);
       $outer[0]->set_tag(isolation => 1);
@@ -391,7 +391,7 @@ describe 'Sentry::SDK' => sub {
         Sentry::SDK->get_current_scope];
     }
 
-    it 'forks both scopes until the guard leaves them' => sub {
+    it 'clones both scopes until the guard leaves them' => sub {
       my $guard   = Sentry::SDK->enter_isolation_scope;
       my $entered = in_effect;
       $guard->leave;

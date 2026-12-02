@@ -232,7 +232,7 @@ L<Mojo::Reactor/"error">).
 
 Runs of L<Mojo::IOLoop::Subprocess> are recorded as span (op C<subprocess>)
 of the active span. The span ends when the parent callback gets the
-results. The child runs in forks of the scopes the subprocess was started
+results. The child runs in clones of the scopes the subprocess was started
 in, and sends its events before it exits. Spans it starts are lost: their
 transaction lives in the parent.
 

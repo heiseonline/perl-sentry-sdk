@@ -78,15 +78,15 @@ sub get_active_span ($class) {
 # Switching the scopes for a block is what local is made for
 
 sub with_scope ($class, $cb) {
-  local $Current_scope = $Current_scope->fork;
+  local $Current_scope = $Current_scope->clone;
   return $cb->($Current_scope);
 }
 
-# Like other SDKs, forks the current scope as well: data of the current
+# Like other SDKs, clones the current scope as well: data of the current
 # scope must not leak out of the isolated unit of work either
 sub with_isolation_scope ($class, $cb) {
-  local $Isolation_scope = $Isolation_scope->fork;
-  local $Current_scope   = $Current_scope->fork;
+  local $Isolation_scope = $Isolation_scope->clone;
+  local $Current_scope   = $Current_scope->clone;
   return $cb->($Isolation_scope);
 }
 
@@ -118,8 +118,8 @@ sub enter_isolation_scope ($class) {
     if !defined wantarray;
 
   my @previous = ($Isolation_scope, $Current_scope);
-  $Isolation_scope = $Isolation_scope->fork;
-  $Current_scope   = $Current_scope->fork;
+  $Isolation_scope = $Isolation_scope->clone;
+  $Current_scope   = $Current_scope->clone;
 
   my $id = ++$Last_guard_id;
   push @Entered, [$id, $Isolation_scope, $Current_scope, @previous];
@@ -264,7 +264,7 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
 
 # Events get the breadcrumbs of all scopes in effect, so clearing the ones
 # of this scope alone would not do: those the global and isolation scope
-# hold now are hidden from the events of this scope (and its forks), too.
+# hold now are hidden from the events of this scope (and its clones), too.
 # Breadcrumbs added later show up again.
 sub clear_breadcrumbs ($self) {
   $self->breadcrumbs([]);
@@ -492,8 +492,8 @@ sub apply_to_event ($self, $event, $hint = undef) {
 }
 
 # Copies the containers, not their content. A deep copy would also copy the
-# span and the client, with its transport and user agent, on every fork.
-sub fork ($self) {
+# span and the client, with its transport and user agent, on every clone.
+sub clone ($self) {
   return Sentry::Scope->new(
     breadcrumbs            => [$self->breadcrumbs->@*],
     client                 => $self->client,
@@ -661,7 +661,7 @@ Like L<Sentry::SDK/"add_breadcrumb">, but adds to this scope.
 
 Removes the breadcrumbs of this scope and hides those the global and
 isolation scope hold at that moment from the events of this scope and its
-forks. Breadcrumbs added later show up.
+clones. Breadcrumbs added later show up.
 
 =head2 clear
 
@@ -681,10 +681,11 @@ with an exception and run first.
 Starts a new trace for errors outside of transactions. Integrations call
 it on the isolation scope where a unit of work begins.
 
-=head2 fork
+=head2 clone
 
-A copy of the scope: containers are copied, the span and the client are
-shared.
+A shallow copy of the scope: its lists and hashes (tags, contexts,
+breadcrumbs etc.) are copied one level deep, their values (e.g. a single
+context or breadcrumb), the span and the client are shared.
 
 =head2 capture_message, capture_exception, capture_event
 

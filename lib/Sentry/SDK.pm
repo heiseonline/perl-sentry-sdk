@@ -193,7 +193,7 @@ One per process. Data that applies to every event; the client lives here.
 
 =item isolation scope
 
-One per unit of work: a request (the framework plugins fork one for every
+One per unit of work: a request (the framework plugins clone one for every
 request) or a job (L</with_isolation_scope>). L</set_tag>, L</set_user>,
 L</add_breadcrumb>, L</configure_scope> etc. write here. It also holds the
 id of the last event (L</last_event_id>) and the trace that errors outside
@@ -595,7 +595,7 @@ Sets the level of all events captured in the isolation scope.
     Sentry::SDK->capture_message('batch failed');
   });
 
-Runs the callback with a fork (a copy) of the current scope as current
+Runs the callback with a clone of the current scope as current
 scope, so that changes don't outlive the callback. Returns the callback's
 result and rethrows its exceptions.
 
@@ -615,7 +615,7 @@ those added afterwards to any scope.
     $job->run;
   });
 
-Runs the callback with forks of the isolation and the current scope, e.g.
+Runs the callback with clones of the isolation and the current scope, e.g.
 for a job of a worker process. The callback gets the isolation scope.
 Returns the callback's result and rethrows its exceptions.
 
@@ -626,7 +626,7 @@ Returns the callback's result and rethrows its exceptions.
   $guard->leave;
 
 Like L</with_isolation_scope>, for frameworks that offer hooks, not a way
-to wrap a unit of work: the forked scopes stay in effect until
+to wrap a unit of work: the cloned scopes stay in effect until
 C<< $guard->leave >> is called or the guard is destroyed, so the guard must
 be kept (it croaks in void context). Leaving also leaves scopes entered
 later and not left yet.

@@ -108,7 +108,7 @@ describe 'Sentry::Scope' => sub {
 
     it 'stays the same in copies of the scope' => sub {
       $scope->set_span(undef);
-      my $clone = $scope->fork;
+      my $clone = $scope->clone;
 
       is_deeply $clone->apply_to_event({})->{contexts}{trace},
         $scope->propagation_context;
@@ -157,20 +157,20 @@ describe 'Sentry::Scope' => sub {
     };
   };
 
-  describe 'fork()' => sub {
+  describe 'clone()' => sub {
     it 'copies all fields and shares the span' => sub {
       $scope->set_user({ id => 1 });
       $scope->set_tag(foo => 'bar');
       $scope->add_breadcrumb({ message => 'crumb' });
 
-      my $clone = $scope->fork;
+      my $clone = $scope->clone;
 
       is_deeply [scope_state($clone), $clone->span == $scope->span],
         [scope_state($scope), 1];
     };
 
     it 'does not write through to the original' => sub {
-      my $clone = $scope->fork;
+      my $clone = $scope->clone;
       $clone->set_tag(foo => 'bar');
       $clone->set_extra(foo => 'bar');
       $clone->set_context(foo => {});
@@ -305,7 +305,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'ignores unknown keys' => sub {
-      my $before = $scope->fork;
+      my $before = $scope->clone;
       my $stderr = capture_stderr {
         $scope->update({ unknown => 1, tags => { foo => 'bar' } })
       };

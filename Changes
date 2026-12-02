@@ -95,7 +95,7 @@ Revision history for Sentry-SDK
       get the data of all three, in this order of precedence, and the
       breadcrumbs of all three. set_tag(s), set_extra(s), set_context,
       set_user, set_level, add_breadcrumb and configure_scope work on the
-      isolation scope; with_scope forks the current scope,
+      isolation scope; with_scope clones the current scope,
       with_isolation_scope both. Scopes are switched with Perl's local, so
       leaving a block restores them, also by an exception; there is no
       scope stack to push and pop anymore. Migration: code that read data
@@ -137,12 +137,13 @@ Revision history for Sentry-SDK
       instead of ($integration, $hub, $orig, @args); in_span and
       propagate_trace take no hub; $hub->add_breadcrumb becomes
       $integration->add_breadcrumb; setup_once gets no hub getter.
-    - Sentry::Hub::Scope is now Sentry::Scope; clone is now fork (spec
-      wording) and copies the scope shallowly: containers are copied, the
-      span and the client are shared. clear_breadcrumbs also hides the
-      breadcrumbs the global and isolation scope hold at that moment from
-      events of the scope, so inside with_scope it removes everything the
-      event would get. Migration: rename.
+    - Sentry::Hub::Scope is now Sentry::Scope. Its clone copies one level
+      deep instead of deeply: values such as a single context or breadcrumb
+      are shared with the original, as are the span and the client.
+      clear_breadcrumbs also hides the breadcrumbs the global and isolation
+      scope hold at that moment from events of the scope, so inside
+      with_scope it removes everything the event would get. Migration:
+      rename; copy nested values before changing them in a clone.
     - Spans and transaction names set with configure_scope land on the
       isolation scope, but the framework plugins set the request's
       transaction on the current scope, which takes precedence. Migration:
@@ -160,7 +161,7 @@ Revision history for Sentry-SDK
 
     Framework plugins
 
-    - Mojolicious::Plugin::SentrySDK forks the isolation and the current
+    - Mojolicious::Plugin::SentrySDK clones the isolation and the current
       scope for each request and keeps them for the whole dispatch cycle
       (hooks, bridges, rendering). Breadcrumbs and spans recorded outside
       of requests are not attached to events of requests. Exceptions are
@@ -179,7 +180,7 @@ Revision history for Sentry-SDK
       change, instead of in every cgiapp_init, and no longer resets the
       scopes. Callbacks such as before_send are still taken from every
       request, so closures created per request keep working. Every request
-      forks the isolation and the current scope, from the prerun callback
+      clones the isolation and the current scope, from the prerun callback
       until teardown or until the application object is destroyed (a
       request dying outside of run modes); breadcrumbs recorded before the
       request are not attached to its events. Its

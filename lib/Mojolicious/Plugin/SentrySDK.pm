@@ -208,7 +208,7 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 Captures exceptions and records a transaction per routed request.
 
 Every request runs in its own isolation and current scope (see
-L<Sentry::SDK/"SCOPES">), forked from those of the process in
+L<Sentry::SDK/"SCOPES">), cloned from those of the process in
 L<Mojolicious/"around_dispatch"> and kept until the response has been
 rendered. Breadcrumbs, tags, users and contexts set during the request stay
 in its scopes; breadcrumbs and spans recorded outside of requests are not

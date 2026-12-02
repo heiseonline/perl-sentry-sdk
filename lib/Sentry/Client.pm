@@ -375,7 +375,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $final_scope = $scope;
   if (($hint // {})->{capture_context}) {
     $final_scope
-      = ($scope // Sentry::Scope->new)->fork->update($hint->{capture_context});
+      = ($scope // Sentry::Scope->new)->clone->update($hint->{capture_context});
   }
 
   # Event processors of the scope get the finished event, so this comes last

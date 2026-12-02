@@ -423,7 +423,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         ['internal_error', ["child\n", 'registered']];
     };
 
-    it 'run in forks of their scopes and send their events before exiting' =>
+    it 'run in clones of their scopes and send their events before exiting' =>
       sub {
         my $flushed = Mojo::File::tempfile;
         $transport->on_flush(sub ($events) {
