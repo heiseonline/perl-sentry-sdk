@@ -3,269 +3,342 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
-  Incompatible changes:
+  Upgrading from 1.x: read Sentry::SDK::Migration first. 2.0.0 reworks
+  most of the SDK to follow Sentry's current protocol and the behavior of
+  the official SDKs; each incompatible change below names its migration
+  step.
 
-  - Request data no longer contains the process environment, cookies,
-    client IP headers or credentials. env only holds SERVER_NAME and
-    SERVER_PORT. Cookies, the Cookie header and client IP headers (and
-    REMOTE_ADDR) are only sent with the new option send_default_pii.
-    Authorization headers and any header, cookie, query or body parameter
-    whose name looks like a password, secret, token, API key, session,
-    CSRF token or signature are always replaced by [Filtered], also inside
-    the Cookie header. Ambiguous names are matched word by word, so e.g.
-    `author` or `session_count` are kept (see Sentry::DataScrubber for the
-    list). URLs are sent without fragment. Migration: set send_default_pii
-    => 1 if you need cookies or client IPs; read environment values you
-    need into tags or contexts yourself.
-  - Request data of both framework plugins: the URL is sent without query
-    string, the query parameters as query_string and the form parameters
-    as data (limited by the new option max_request_body_size, default
-    "medium" = 10 KB). The CGI::Application plugin also sends JSON bodies,
-    decoded and filtered; other bodies are never sent. Migration:
-    before_send hooks reading the old fields must be adapted.
-  - CGI::Application::Plugin::Sentry initializes the SDK at the first
-    request and again only when sentry_options change, instead of in every
-    cgiapp_init, and no longer resets the hub. Every request runs in its
-    own scope, from the prerun callback until teardown. The plugin
-    registers its callbacks for the class that loads it, ahead of
-    cgiapp_prerun, instead of for all CGI::Application classes. The tags
-    runtime and server_name and the breadcrumbs prerun and postrun are
-    gone; server_name is sent as event attribute. Migration: load the
-    plugin in the application class or a common base class; adapt
-    searches and alerts that use the tags.
-  - The DBI integration records bind values only with the new option
-    record_sql_params. Migration: set record_sql_params => 1 to keep the
-    old behavior.
-  - The DieHandler integration no longer turns string exceptions into
-    Mojo::Exception objects. It records their stack trace instead and
-    calls a previously installed $SIG{__DIE__} handler. Migration: code
-    that relied on $@ being a Mojo::Exception must handle strings.
-  - Debug output is controlled by SENTRY_DEBUG (or the debug option)
-    only. The generic DEBUG variable is ignored. SENTRY_DEBUG=1 enables
-    all contexts, otherwise it is a comma separated list of context names
-    with `*` as wildcard (previously regexes). Migration: replace
-    DEBUG=<regex> with SENTRY_DEBUG=<contexts>.
-  - Debug output goes to STDERR instead of STDOUT.
-  - Warnings and errors of the SDK (e.g. Sentry unreachable, a failing
-    integration) are always printed to STDERR, not only in debug mode.
-    The same message is printed at most once per minute, unless debug
-    output is enabled. Migration: none; redirect STDERR if needed.
-  - Sentry::Hub->with_scope rethrows exceptions of the callback instead of
-    swallowing them, and returns the callback's result. Migration: callers
-    relying on the silent behavior must catch exceptions themselves.
-  - capture_message, capture_exception and capture_event never throw.
-    Errors inside the client (e.g. a dying before_send) are logged.
-  - The capture context (second argument of capture_message,
-    capture_exception and capture_event) supports exactly the keys
-    contexts, extra, fingerprint, level, tags and user. Other keys are
-    ignored with a debug warning instead of being mapped to set_<key>.
-  - Without a DSN, start_transaction returns an unsampled transaction
-    instead of undef.
-  - Scope->clone copies the scope shallowly: containers are copied, the
-    span is shared. The Clone dependency is gone.
-  - Exceptions that are unblessed references are reported with their
-    reference type (e.g. HASH) and a dump limited to three levels, scrubbed
-    like request data. Nested objects are dumped as their class name only.
-  - Stack trace frames follow Sentry's protocol: `filename` instead of
-    `file_name`, relative to the home directory or, for library modules, to
-    their library directory. `function` is the subroutine containing the
-    line, not the one called there; code outside of subroutines has none.
-    Frames of perl's library directories, local::lib and Carton
-    (local/lib/perl5) are never in_app, also inside the home directory.
-    Sentry groups by these fields, so existing issues may get new groups.
-    Migration: adapt before_send hooks and fingerprint rules reading frames.
-  - String exceptions are reported with type `Error` instead of
-    `Mojo::Exception`. Exception values no longer contain the trailing
-    newline, the stack trace appended by Carp::confess or Devel::StackTrace,
-    or the source context of a Mojo::Exception; objects are described by
-    their message method if they have one. Migration: adapt alerts and
-    fingerprint rules matching type or value.
-  - Inside a running Mojo::IOLoop events are sent in the background, at
-    most 30 at a time; further events are dropped. Pending events are
-    flushed at exit; exits that skip END blocks (POSIX::_exit) lose them.
-    The first events of a process are sent synchronously until its loop
-    has iterated, so that a process forked inside a running loop does not
-    lose them.
-  - All events, errors included, are sent as envelopes to the envelope
-    endpoint (/api/<project>/envelope/) instead of the deprecated store
-    endpoint. The SDK identifies itself as sentry.perl/<version> (client
-    name and User-Agent). Migration: proxies or firewalls that only let
-    /api/<project>/store/ pass must allow the envelope endpoint.
-  - Mojolicious::Plugin::SentrySDK isolates each request in its own scope
-    for the whole dispatch cycle (hooks, bridges, rendering), starting
-    from a snapshot of the root scope taken at the first request, without
-    breadcrumbs. Exceptions are captured in the reply.exception helper,
-    which covers rejected promises and explicit calls. Transactions are
-    finished once the response has been rendered, or when the connection
-    ends for requests that are never rendered. Callbacks of non-blocking
-    operations run in the root scope; use the new helper
-    sentry->run_in_scope to get back into the request scope. Migration:
-    code that read breadcrumbs or scope data of the root scope after a
-    request must be adapted.
-  - The Mojo::UserAgent integration records non-blocking requests when the
-    response arrives and adds their breadcrumb to the scope that was
-    current when the request was started.
-  - Span operations and data follow Sentry's conventions, so Sentry's
-    Queries and Requests views work: `db` (with data db.system, db.name and
-    db.params) instead of `sql.query`, `http.client` for both HTTP clients
-    (LWP used `http`), `template.render` instead of `mojo.template`. HTTP
-    spans and breadcrumbs carry url, http.request.method and
-    http.response.status_code. Breadcrumbs of SQL statements have category
-    `query` and the statement as message, those of HTTP requests category
-    `http`. Migration: adapt dashboards, alerts and before_send hooks that
-    match the old names.
-  - Integrations only record while the current client has them enabled; in
-    particular nothing is recorded without a client.
-  - The LWP::UserAgent integration instruments simple_request instead of
-    request, i.e. every request of a redirect chain gets its own span.
-  - Sentry::Util::around and restore_original are gone (internal).
-  - before_send is only called for errors and messages, no longer for
-    transactions. Migration: move code handling transactions to the new
-    option before_send_transaction.
-  - capture_message, capture_exception and capture_event return undef
-    when the event was not sent (no DSN, sampled out, dropped by
-    ignore_errors, before_send or an event processor, or an error inside
-    the SDK). last_event_id only changes for sent errors and messages,
-    never for transactions. Migration: check the returned id for
-    definedness before showing it.
-  - Transactions no longer carry the tags __sentry_samplingMethod and
-    __sentry_sampleRate; the values are available as sampling_method and
-    sample_rate of the transaction. Migration: adapt searches and alerts
-    using these tags.
-  - Transactions no longer contain breadcrumbs, unfinished child spans
-    and spans beyond max_spans (default 1000). Migration: finish spans
-    before the transaction; raise max_spans if needed.
-  - Options are validated at init: invalid values are replaced by the
-    default with a warning, single patterns become lists. get_options
-    returns the normalized options including defaults. init no longer
-    modifies the hash it is given. Migration: fix values reported as
-    invalid on STDERR.
-  - Sentry::Hub->init, run and get_scope, Sentry::Client->from_config and
-    Sentry::Client->scope are gone; they were unused. Migration: use
-    Sentry::Hub->get_current_hub and get_current_scope.
-  - Scope->add_breadcrumb no longer modifies the given hash and returns
-    the scope. Migration: read the breadcrumb from the scope if you
-    relied on the added timestamp.
+  Incompatible changes
 
-  New:
+    Sending
 
-  - Integrations are configured by passing an instance to `integrations`,
-    which replaces the default instance of the same class, e.g.
-    `integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)]`.
-  - Integrations instrument modules loaded after init as well, and never
-    load modules or die when a module is not installed.
-  - The DBI integration records do, select* and execute, also for drivers
-    that implement select* in C.
+    - All events, errors included, are sent as envelopes to the envelope
+      endpoint (/api/<project>/envelope/) instead of the deprecated store
+      endpoint. The SDK identifies itself as sentry.perl/<version> (client
+      name and User-Agent). Migration: proxies or firewalls that only let
+      /api/<project>/store/ pass must allow the envelope endpoint.
+    - Inside a running Mojo::IOLoop events are sent in the background, at
+      most 30 at a time; further events are dropped. Pending events are
+      flushed at exit; exits that skip END blocks (POSIX::_exit) lose them.
+      The first events of a process are sent synchronously until its loop
+      has iterated, so that a process forked inside a running loop does not
+      lose them.
 
-  - Options send_default_pii, max_request_body_size, record_sql_params
-    and trace_propagation_targets (strings or regexes the URL of an
-    outgoing request must match to get a sentry-trace header; default:
-    all).
-  - The documented option default_integrations is honored.
-  - Sentry::Hub->run_in_scope($scope, $cb) makes a given scope current for
-    the duration of $cb, e.g. for callbacks of non-blocking operations.
-  - Mojolicious helper sentry->run_in_scope($cb).
-  - Sending is suspended after failures (exponential backoff up to 5
-    minutes; failures of requests sent in parallel count once) and while
-    Sentry rate-limits the project. Rate limits are honored per category
-    as X-Sentry-Rate-Limits says, also on successful responses, e.g. a
-    limit on transactions does not stop errors. Retry-After is read as
-    seconds or HTTP-date.
-  - Sentry::SDK->flush($timeout) waits for events sent in the background,
-    Sentry::SDK->close($timeout) additionally disables the client. Both
-    are available on Sentry::Client as well.
-  - Envelopes carry the dynamic sampling context (trace header) of the
-    trace an event belongs to.
-  - Options before_send_transaction, before_breadcrumb, ignore_errors
-    (class names or message regexes), ignore_transactions, sample_rate
-    (for errors and messages), max_breadcrumbs (default 100,
-    SENTRY_MAX_BREADCRUMBS), max_spans, server_name, normalize_depth and
-    normalize_max_breadth.
-  - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
-    set_context, set_user, set_level, with_scope, get_current_span and
-    last_event_id.
-  - Every event carries the runtime and os contexts and server_name.
-    Errors outside of transactions get the trace context of their scope,
-    so errors of the same request are linked. Copies of a scope stay in
-    its trace; Scope->set_new_propagation_context starts a new one (the
-    Mojolicious plugin does so for every request).
-  - Scope->clear resets the scope; error processors registered with
-    add_error_processor are applied to events with an exception.
-  - Sentry::DataScrubber is documented, with is_sensitive and json_body.
-  - Documentation of CGI::Application::Plugin::Sentry.
-  - Stack traces of exceptions carrying a Devel::StackTrace are reported:
-    Exception::Class (trace), Throwable with StackTrace::Auto (stack_trace)
-    and others.
-  - Causes of an exception (cause, previous or previous_exception) are
-    reported as chained exceptions, up to five.
-  - Exceptions carry a mechanism, by default `generic` and handled. The hint
-    of Sentry::Hub->capture_exception accepts `mechanism => { type => ...,
-    handled => 0 }`.
-  - Options in_app_include and in_app_exclude (module name prefixes).
+    Privacy and request data
 
-  Fixes:
+    - Request data no longer contains the process environment, cookies,
+      client IP headers or credentials. env only holds SERVER_NAME and
+      SERVER_PORT. Cookies, the Cookie header and client IP headers (and
+      REMOTE_ADDR) are only sent with the new option send_default_pii.
+      Authorization headers and any header, cookie, query or body parameter
+      whose name looks like a password, secret, token, API key, session,
+      CSRF token or signature are always replaced by [Filtered], also inside
+      the Cookie header. Ambiguous names are matched word by word, so e.g.
+      `author` or `session_count` are kept (see Sentry::DataScrubber for the
+      list). URLs are sent without fragment. Migration: set send_default_pii
+      => 1 if you need cookies or client IPs; read environment values you
+      need into tags or contexts yourself.
+    - Request data of both framework plugins: the URL is sent without query
+      string, the query parameters as query_string and the form parameters
+      as data (limited by the new option max_request_body_size, default
+      "medium" = 10 KB). The CGI::Application plugin also sends JSON bodies,
+      decoded and filtered; other bodies are never sent. Migration:
+      before_send hooks reading the old fields must be adapted.
+    - The DBI integration records bind values only with the new option
+      record_sql_params. Migration: set record_sql_params => 1 to keep the
+      old behavior.
 
-  - The Mojolicious plugin collects and scrubs the request data only when
-    an event or a sampled transaction needs it, instead of twice per
-    request, and no longer carries a span of the root scope into requests.
-  - Spans of instrumented calls are finished with status internal_error
-    when the call dies; a failing integration no longer breaks the call.
+    Issue grouping
 
-  - Fixed the sentry-trace header for unsampled spans.
-  - No sentry-trace header without a DSN.
-  - Fixed span start timestamps defaulting to the module load time.
-  - Fixed set_extras, scalar fingerprints and the capture context keys
-    `extra` and `contexts`, which silently dropped events.
-  - Fixed capturing unblessed references (`die { ... }`).
-  - Fixed both framework plugins crashing without a DSN.
-  - Fixed exceptions being swallowed while rendering Mojo templates.
-  - Fixed memory leaks: every transaction (reference cycle) and, in the
-    Mojolicious plugin, every controller.
-  - A failing SDK no longer changes the response of a Mojolicious app.
-  - The Mojo::UserAgent integration always calls the caller's callback.
-  - Breadcrumbs and spans of outgoing HTTP requests no longer contain
-    credentials in the URL.
-  - Separate hub instances no longer share one scope stack.
-  - The source file cache is bounded.
-  - Stack traces no longer contain frames of the SDK (e.g. of the die
-    handler integration).
-  - Exception objects without stack trace of their own get the stack of the
-    capture_exception call, like strings, instead of none. Sentry could not
-    group them.
-  - A string exception thrown again with the same message from another place
-    (e.g. `die "failed\n"` in two subroutines) is reported with its own stack
-    trace instead of the one of the first throw. Rethrows keep the original
-    stack trace, also from Try::Tiny catch blocks.
-  - Source context of UTF-8 files is no longer garbled; undecodable bytes
-    (e.g. Latin-1) are replaced by U+FFFD.
-  - The DSN path prefix is now respected.
-  - SENTRY_DEBUG values can no longer make logging die.
-  - Logger->enable works.
-  - Errors captured while a child span is active keep the request data.
-  - LWP::UserAgent spans no longer contain stringified objects.
-  - Contexts, extra, user, request and breadcrumb data are normalized:
-    reference cycles no longer hang the JSON encoder, objects without
-    TO_JSON are sent as string, depth and breadth are limited.
-  - max_value_length also applies to exception values.
-  - An event processor returning undef drops the event instead of
-    breaking the next processor.
-  - A before_send returning undef is no longer logged as error.
-  - before_send can no longer change the breadcrumbs of the scope.
-  - A single string as trace_propagation_targets no longer dies.
-  - Span and trace ids are fully random, and forked processes no longer
-    repeat the ids and sampling decisions of their parent. An srand() of
-    the application is kept.
-  - Event timestamps have sub-second precision.
-  - Capturing an event no longer adds the integrations to the options.
-  - HTTP status 499 maps to the span status cancelled.
-  - Debug output of the transport no longer contains the sent events
-    (personal data), only their ids and sizes.
-  - Envelopes no longer contain the made-up sample_rates item header.
-  - CGI::Application plugin: transactions get the HTTP status of the
-    response instead of always 200, and internal_error after an
-    exception. Exceptions are captured as unhandled (mechanism
-    cgi_application). Scope and transaction also end when the request
-    dies. Raw bodies (POSTDATA etc.) are no longer sent.
+    Sentry groups errors by exception type, value and stack trace frames,
+    so the following changes may open new issues for known errors.
+
+    - Stack trace frames follow Sentry's protocol: `filename` instead of
+      `file_name`, relative to the home directory or, for library modules,
+      to their library directory. `function` is the subroutine containing
+      the line, not the one called there; code outside of subroutines has
+      none. Frames of perl's library directories, local::lib and Carton
+      (local/lib/perl5) are never in_app, also inside the home directory.
+      Migration: adapt before_send hooks and fingerprint rules reading
+      frames.
+    - String exceptions are reported with type `Error` instead of
+      `Mojo::Exception`. Exception values no longer contain the trailing
+      newline, the stack trace appended by Carp::confess or
+      Devel::StackTrace, or the source context of a Mojo::Exception; objects
+      are described by their message method if they have one. Migration:
+      adapt alerts and fingerprint rules matching type or value.
+    - Exceptions that are unblessed references are reported with their
+      reference type (e.g. HASH) and a dump limited to three levels,
+      scrubbed like request data. Nested objects are dumped as their class
+      name only.
+
+    Framework plugins
+
+    - Mojolicious::Plugin::SentrySDK isolates each request in its own scope
+      for the whole dispatch cycle (hooks, bridges, rendering), starting
+      from a snapshot of the root scope taken at the first request, without
+      breadcrumbs. Exceptions are captured in the reply.exception helper,
+      which covers rejected promises and explicit calls. Transactions are
+      finished once the response has been rendered, or when the connection
+      ends for requests that are never rendered. Callbacks of non-blocking
+      operations run in the root scope; use the new helper
+      sentry->run_in_scope to get back into the request scope. Migration:
+      code that read breadcrumbs or scope data of the root scope after a
+      request must be adapted. (#28)
+    - CGI::Application::Plugin::Sentry initializes the SDK at the first
+      request and again only when sentry_options change, instead of in
+      every cgiapp_init, and no longer resets the hub. Every request runs in
+      its own scope, from the prerun callback until teardown. The plugin
+      registers its callbacks for the class that loads it, ahead of
+      cgiapp_prerun, instead of for all CGI::Application classes. The tags
+      runtime and server_name and the breadcrumbs prerun and postrun are
+      gone; server_name is sent as event attribute. Migration: load the
+      plugin in the application class or a common base class; adapt
+      searches and alerts that use the tags.
+
+    Integrations and tracing
+
+    - Span operations and data follow Sentry's conventions, so Sentry's
+      Queries and Requests views work: `db` (with data db.system, db.name
+      and db.params) instead of `sql.query`, `http.client` for both HTTP
+      clients (LWP used `http`), `template.render` instead of
+      `mojo.template`. HTTP spans and breadcrumbs carry url,
+      http.request.method and http.response.status_code. Breadcrumbs of SQL
+      statements have category `query` and the statement as message, those
+      of HTTP requests category `http`. Migration: adapt dashboards, alerts
+      and before_send hooks that match the old names.
+    - Integrations only record while the current client has them enabled;
+      in particular nothing is recorded without a client.
+    - The DieHandler integration no longer turns string exceptions into
+      Mojo::Exception objects. It records their stack trace instead and
+      calls a previously installed $SIG{__DIE__} handler. Migration: code
+      that relied on $@ being a Mojo::Exception must handle strings.
+    - The LWP::UserAgent integration instruments simple_request instead of
+      request, i.e. every request of a redirect chain gets its own span.
+    - The Mojo::UserAgent integration records non-blocking requests when
+      the response arrives and adds their breadcrumb to the scope that was
+      current when the request was started.
+    - Transactions no longer contain breadcrumbs, unfinished child spans
+      and spans beyond max_spans (default 1000). Migration: finish spans
+      before the transaction; raise max_spans if needed.
+    - Transactions no longer carry the tags __sentry_samplingMethod and
+      __sentry_sampleRate; the values are available as sampling_method and
+      sample_rate of the transaction. Migration: adapt searches and alerts
+      using these tags.
+    - Without a DSN, start_transaction returns an unsampled transaction
+      instead of undef.
+
+    Capturing and hooks
+
+    - before_send is only called for errors and messages, no longer for
+      transactions. Migration: move code handling transactions to the new
+      option before_send_transaction.
+    - capture_message, capture_exception and capture_event return undef
+      when the event was not sent (no DSN, sampled out, dropped by
+      ignore_errors, before_send or an event processor, or an error inside
+      the SDK). last_event_id only changes for sent errors and messages,
+      never for transactions. Migration: check the returned id for
+      definedness before showing it.
+    - capture_message, capture_exception and capture_event never throw.
+      Errors inside the client (e.g. a dying before_send) are logged.
+    - The capture context (second argument of capture_message,
+      capture_exception and capture_event) supports exactly the keys
+      contexts, extra, fingerprint, level, tags and user. Other keys are
+      ignored with a debug warning instead of being mapped to set_<key>.
+    - Sentry::Hub->with_scope rethrows exceptions of the callback instead
+      of swallowing them, and returns the callback's result. Migration:
+      callers relying on the silent behavior must catch exceptions
+      themselves.
+
+    Options and API
+
+    - Options are validated at init: invalid values are replaced by the
+      default with a warning, single patterns become lists. get_options
+      returns the normalized options including defaults. init no longer
+      modifies the hash it is given. Migration: fix values reported as
+      invalid on STDERR.
+    - Sentry::Hub->init, run and get_scope, Sentry::Client->from_config and
+      Sentry::Client->scope are gone; they were unused. Migration: use
+      Sentry::Hub->get_current_hub and get_current_scope.
+    - Scope->clone copies the scope shallowly: containers are copied, the
+      span is shared. The Clone dependency is gone.
+    - Scope->add_breadcrumb no longer modifies the given hash and returns
+      the scope. Migration: read the breadcrumb from the scope if you
+      relied on the added timestamp.
+    - Sentry::Util::around and restore_original are gone (internal).
+
+    Logging
+
+    - Debug output is controlled by SENTRY_DEBUG (or the debug option)
+      only. The generic DEBUG variable is ignored. SENTRY_DEBUG=1 enables
+      all contexts, otherwise it is a comma separated list of context names
+      with `*` as wildcard (previously regexes). Migration: replace
+      DEBUG=<regex> with SENTRY_DEBUG=<contexts>.
+    - Debug output goes to STDERR instead of STDOUT.
+    - Warnings and errors of the SDK (e.g. Sentry unreachable, a failing
+      integration) are always printed to STDERR, not only in debug mode.
+      The same message is printed at most once per minute, unless debug
+      output is enabled. Migration: none; redirect STDERR if needed.
+
+  New
+
+    Options
+
+    - send_default_pii, max_request_body_size and record_sql_params (see
+      above).
+    - before_send_transaction, before_breadcrumb, ignore_errors (class
+      names or message regexes), ignore_transactions and sample_rate (for
+      errors and messages).
+    - max_breadcrumbs (default 100, SENTRY_MAX_BREADCRUMBS; #22),
+      max_spans, server_name, normalize_depth and normalize_max_breadth.
+    - trace_propagation_targets: strings or regexes the URL of an outgoing
+      request must match to get a sentry-trace header (default: all).
+    - in_app_include and in_app_exclude (module name prefixes).
+    - The documented option default_integrations is honored. (#34, #31)
+
+    API
+
+    - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
+      set_context, set_user, set_level, with_scope, get_current_span and
+      last_event_id.
+    - Sentry::SDK->flush($timeout) waits for events sent in the
+      background, Sentry::SDK->close($timeout) additionally disables the
+      client. Both are available on Sentry::Client as well.
+    - Sentry::Hub->run_in_scope($scope, $cb) makes a given scope current
+      for the duration of $cb, e.g. for callbacks of non-blocking
+      operations. Mojolicious helper sentry->run_in_scope($cb).
+    - Scope->clear resets the scope; error processors registered with
+      add_error_processor are applied to events with an exception.
+    - Sentry::DataScrubber is documented, with is_sensitive and json_body.
+
+    Events and tracing
+
+    - Every event carries the runtime and os contexts and server_name.
+    - Errors outside of transactions get the trace context of their scope,
+      so errors of the same request are linked. Copies of a scope stay in
+      its trace; Scope->set_new_propagation_context starts a new one (the
+      Mojolicious plugin does so for every request).
+    - Envelopes carry the dynamic sampling context (trace header) of the
+      trace an event belongs to.
+
+    Exceptions
+
+    - Stack traces of exceptions carrying a Devel::StackTrace are reported:
+      Exception::Class (trace), Throwable with StackTrace::Auto
+      (stack_trace) and others.
+    - Causes of an exception (cause, previous or previous_exception) are
+      reported as chained exceptions, up to five.
+    - Exceptions carry a mechanism, by default `generic` and handled. The
+      hint of Sentry::Hub->capture_exception accepts `mechanism => { type
+      => ..., handled => 0 }`.
+
+    Integrations
+
+    - Integrations are configured by passing an instance to
+      `integrations`, which replaces the default instance of the same
+      class, e.g. `integrations => [Sentry::Integration::DBI->new(breadcrumbs
+      => 0)]`.
+    - Integrations instrument modules loaded after init as well, and never
+      load modules or die when a module is not installed.
+    - The DBI integration records do, select* and execute, also for drivers
+      that implement select* in C.
+
+    Sending
+
+    - Sending is suspended after failures (exponential backoff up to 5
+      minutes; failures of requests sent in parallel count once) and while
+      Sentry rate-limits the project. Rate limits are honored per category
+      as X-Sentry-Rate-Limits says, also on successful responses, e.g. a
+      limit on transactions does not stop errors. Retry-After is read as
+      seconds or HTTP-date.
+
+    Documentation
+
+    - Documentation of CGI::Application::Plugin::Sentry.
+
+  Fixes
+
+    Events that were lost
+
+    - Fixed set_extras, scalar fingerprints and the capture context keys
+      `extra` and `contexts`, which silently dropped events.
+    - Fixed capturing unblessed references (`die { ... }`).
+    - Contexts, extra, user, request and breadcrumb data are normalized:
+      reference cycles no longer hang the JSON encoder, objects without
+      TO_JSON are sent as string, depth and breadth are limited.
+    - An event processor returning undef drops the event instead of
+      breaking the next processor.
+    - The DSN path prefix is now respected.
+
+    Stability and resources
+
+    - Fixed memory leaks: every transaction (reference cycle) and, in the
+      Mojolicious plugin, every controller.
+    - A failing SDK no longer changes the response of a Mojolicious app.
+    - Fixed both framework plugins crashing without a DSN.
+    - Fixed exceptions being swallowed while rendering Mojo templates.
+    - Spans of instrumented calls are finished with status internal_error
+      when the call dies; a failing integration no longer breaks the call.
+    - The Mojo::UserAgent integration always calls the caller's callback.
+    - The Mojolicious plugin collects and scrubs the request data only when
+      an event or a sampled transaction needs it, instead of twice per
+      request.
+    - The source file cache is bounded.
+    - SENTRY_DEBUG values can no longer make logging die.
+    - A single string as trace_propagation_targets no longer dies.
+
+    Privacy
+
+    - Breadcrumbs and spans of outgoing HTTP requests no longer contain
+      credentials in the URL.
+    - Debug output of the transport no longer contains the sent events
+      (personal data), only their ids and sizes.
+    - CGI::Application plugin: raw bodies (POSTDATA etc.) are no longer
+      sent.
+
+    Stack traces and exceptions
+
+    - Stack traces no longer contain frames of the SDK (e.g. of the die
+      handler integration).
+    - Exception objects without stack trace of their own get the stack of
+      the capture_exception call, like strings, instead of none. Sentry
+      could not group them.
+    - A string exception thrown again with the same message from another
+      place (e.g. `die "failed\n"` in two subroutines) is reported with its
+      own stack trace instead of the one of the first throw. Rethrows keep
+      the original stack trace, also from Try::Tiny catch blocks.
+    - Source context of UTF-8 files is no longer garbled; undecodable bytes
+      (e.g. Latin-1) are replaced by U+FFFD. (#33)
+    - max_value_length also applies to exception values.
+
+    Tracing
+
+    - Fixed the sentry-trace header for unsampled spans.
+    - No sentry-trace header without a DSN.
+    - Fixed span start timestamps defaulting to the module load time.
+    - Span and trace ids are fully random, and forked processes no longer
+      repeat the ids and sampling decisions of their parent. An srand() of
+      the application is kept.
+    - The Mojolicious plugin no longer carries a span of the root scope
+      into requests.
+    - Errors captured while a child span is active keep the request data.
+    - CGI::Application plugin: transactions get the HTTP status of the
+      response instead of always 200, and internal_error after an
+      exception. Exceptions are captured as unhandled (mechanism
+      cgi_application). Scope and transaction also end when the request
+      dies.
+    - HTTP status 499 maps to the span status cancelled.
+    - LWP::UserAgent spans no longer contain stringified objects.
+    - Separate hub instances no longer share one scope stack.
+    - Envelopes no longer contain the made-up sample_rates item header.
+
+    Other
+
+    - Event timestamps have sub-second precision.
+    - Capturing an event no longer adds the integrations to the options.
+    - A before_send returning undef is no longer logged as error.
+    - before_send can no longer change the breadcrumbs of the scope.
+    - Logger->enable works.
 
 1.3.9  2024-11-21 08:47:30 CET
 
