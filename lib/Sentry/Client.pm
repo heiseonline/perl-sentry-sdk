@@ -12,7 +12,6 @@ use Sentry::Integration ();
 use Sentry::Logger      qw(logger);
 use Sentry::Normalizer;
 use Sentry::Options ();
-use Sentry::SourceFileRegistry;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Origin;
 use Sentry::Transport::Http;
