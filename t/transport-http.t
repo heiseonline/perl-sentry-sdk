@@ -7,8 +7,10 @@ use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
+use Sentry::Logger qw(logger);
 use Sentry::SDK;
 use Sentry::Transport::Http;
+use Sentry::Transport::Response;
 use Sentry::Transport::State;
 use Time::HiRes;
 
@@ -34,6 +36,10 @@ sub response (%attributes) {
   return Mock::Sentry::Sender::response(%attributes);
 }
 
+sub network_error () {
+  return Sentry::Transport::Response->new(error => 'refused');
+}
+
 sub transaction () {
   return { type => 'transaction', transaction => '/' };
 }
@@ -48,6 +54,9 @@ describe 'Sentry::Transport::Http' => sub {
 
   before each => sub {
     Sentry::Transport::State->reset_all;
+
+    # Repeated warnings are only printed once a minute
+    logger->_last_reported({});
     $http      = Mock::Sentry::Sender->new;
     $transport = transport_with($http);
   };
@@ -122,16 +131,60 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply sent_types($http), ['transaction'];
     };
 
-    it 'suspends sending after a failure' => sub {
+    it 'reports server errors without suspending sending' => sub {
       $http->next_response(response(status => 503));
       my $stderr = capture_stderr {
         send_event($transport, {});
         send_event($transport, {});
       };
 
-      is_deeply [scalar $http->requests->@*,
-        $stderr =~ /503, suspending/ ? 1 : 0],
-        [1, 1];
+      is_deeply [
+        scalar $http->requests->@*,
+        $stderr =~ /Sentry rejected envelope: 503/ ? 1 : 0,
+        $transport->client_reports->discarded_events
+        ],
+        [2, 1,
+          [{ reason => 'send_error', category => 'error', quantity => 2 }]];
+    };
+
+    it 'tolerates a single network error' => sub {
+      $http->next_response(network_error());
+      my $stderr = capture_stderr { send_event($transport, {}) };
+      $http->next_response(response());
+      send_event($transport, {});
+
+      is_deeply [
+        scalar $http->requests->@*,
+        $stderr =~ /Sending envelope failed: refused\n\z/ ? 1 : 0
+        ],
+        [2, 1];
+    };
+
+    it 'drops events after repeated network errors and counts them' => sub {
+      $http->next_response(network_error());
+      my $stderr = capture_stderr {
+        send_event($transport, {});
+        send_event($transport, {});
+        send_event($transport, transaction());
+      };
+
+      is_deeply [
+        scalar $http->requests->@*,
+        $stderr =~ /failed: refused, dropping events for 2s/ ? 1 : 0,
+        $transport->client_reports->discarded_events
+        ],
+        [
+          2, 1,
+          [
+            { reason => 'network_error', category => 'error', quantity => 2 },
+            { reason => 'network_error', category => 'span',  quantity => 1 },
+            {
+              reason   => 'network_error',
+              category => 'transaction',
+              quantity => 1
+            },
+          ]
+        ];
     };
 
     it 'suspends sending as long as the rate limit says' => sub {
@@ -153,8 +206,10 @@ describe 'Sentry::Transport::Http' => sub {
           POSIX::strftime('%a, %d %b %Y %H:%M:%S GMT', gmtime(time + 3600))
       ));
 
-      send_event($transport, {});
-      send_event($transport, {});
+      capture_stderr {
+        send_event($transport, {});
+        send_event($transport, {});
+      };
 
       is_deeply sent_types($http), ['event'];
     };
@@ -162,7 +217,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'does not let a limit on transactions block errors' => sub {
       $http->next_response(response(
         status => 429, rate_limits => '3600:transaction:org'));
-      send_event($transport, transaction());
+      capture_stderr { send_event($transport, transaction()) };
       $http->next_response(response());
 
       send_event($transport, transaction());
@@ -181,9 +236,9 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'shares the suspension between transports' => sub {
-      $http->next_response(Sentry::Transport::Response->new);
-      my $stderr = capture_stderr { send_event($transport, {}) };
-      like $stderr, qr/no response, suspending/;
+      $http->next_response(network_error());
+      my $stderr = capture_stderr { send_event($transport, {}) for 1 .. 2 };
+      like $stderr, qr/dropping events for 2s/;
 
       my $other_http = Mock::Sentry::Sender->new;
       send_event(transport_with($other_http), {});
@@ -194,24 +249,24 @@ describe 'Sentry::Transport::Http' => sub {
 
   describe 'after a fork' => sub {
     it 'starts with fresh suspensions' => sub {
-      $http->next_response(response(status => 503));
-      capture_stderr { send_event($transport, {}) };
+      $http->next_response(network_error());
+      capture_stderr { send_event($transport, {}) for 1 .. 2 };
       local $$ = $$ + 1;
       $http->next_response(response());
       send_event($transport, {});
 
-      is scalar $http->requests->@*, 2;
+      is scalar $http->requests->@*, 3;
     };
 
     it 'ignores responses to requests of the parent' => sub {
-      $http->defer(1)->next_response(response(status => 503));
-      send_event($transport, {});
+      $http->defer(1)->next_response(network_error());
+      send_event($transport, {}) for 1 .. 2;
       local $$ = $$ + 1;
       my $stderr = capture_stderr { $http->respond };
       $http->defer(0)->next_response(response());
       send_event($transport, {});
 
-      is_deeply [scalar $http->requests->@*, $stderr], [2, ''];
+      is_deeply [scalar $http->requests->@*, $stderr], [3, ''];
     };
   };
 
@@ -229,16 +284,24 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply [map { $_->{background} } $http->requests->@*], [1, 0];
     };
 
-    it 'counts parallel failures once' => sub {
-      $http->next_response(response(status => 503));
+    it 'goes on sending after network errors in the background' => sub {
+      $http->next_response(network_error());
       my $stderr = capture_stderr {
-        send_event($transport, {}) for 1 .. 10;
+        send_event($transport, {}) for 1 .. 3;
         $http->respond;
       };
-      like $stderr, qr/Error: 503/;
+      $http->in_loop(0)->defer(0)->next_response(response());
+      send_event($transport, {});
 
-      # A second failure doubles the delay of the first
-      is $transport->_state->backoff->failure(Time::HiRes::time + 2), 4;
+      is_deeply [
+        scalar $http->requests->@*,
+        [$stderr =~ /(dropping events)/g],
+        $transport->client_reports->discarded_events
+        ],
+        [
+          4, [],
+          [{ reason => 'network_error', category => 'error', quantity => 3 }]
+        ];
     };
 
     it 'drops what it rejects' => sub {

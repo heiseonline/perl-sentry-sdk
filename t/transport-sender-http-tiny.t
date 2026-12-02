@@ -32,7 +32,7 @@ sub post_with ($sender, $url, $body = 'envelope') {
     headers     => { 'X-Sentry-Auth' => 'Sentry sentry_key=key' },
     body        => $body,
     envelope    => 'not used',
-    on_response => sub ($response) { push @responses, $response },
+    on_response => sub ($response, $) { push @responses, $response },
   );
   $sender->send($request);
   return @responses;

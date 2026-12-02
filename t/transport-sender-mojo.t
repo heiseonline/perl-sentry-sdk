@@ -146,7 +146,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       $http->respond;
     };
 
-    like $stderr, qr/Error: 503, suspending/;
+    like $stderr, qr/Sentry rejected envelope: 503/;
   };
 
   describe 'if Mojolicious does not work as expected' => sub {
@@ -235,7 +235,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     is_deeply [
       $sent->(), $usable,
       [$stderr =~ /Reading the response failed: drift/g],
-      $stderr =~ /Error: unreadable response/ ? 1 : 0,
+      $stderr =~ /Sending envelope failed: unreadable response/ ? 1 : 0,
       ],
       [[1, 0], 0, ['Reading the response failed: drift'], 1];
   };
@@ -378,12 +378,15 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
           send_event($transport, { message => 'blocked' });
 
           # A handler making a synchronous call
-          Time::HiRes::sleep(1.5);
+          Time::HiRes::sleep(3);
         });
+        in_loop(sub { send_event($transport, { message => 'afterwards' }) });
         $transport->flush(5);
       };
 
-      is_deeply [\@received, $stderr], [[{ message => 'blocked' }], ''];
+      is_deeply [\@received, $stderr,
+        $transport->client_reports->discarded_events],
+        [[{ message => 'blocked' }, { message => 'afterwards' }], '', []];
     };
   };
 

@@ -39,7 +39,7 @@ sub send ($self, @requests) {
       };
 
     my $response = $self->next_response;
-    my $respond  = sub { $request->on_response->($response) };
+    my $respond  = sub { $request->respond($response) };
     $self->defer ? push $self->_deferred->@*, $respond : $respond->();
   }
   return;

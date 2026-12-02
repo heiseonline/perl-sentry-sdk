@@ -51,7 +51,7 @@ sub send ($self, @requests) {
   for my $request (@requests) {
     my $response = $self->_client->post($request->url,
       { headers => $request->headers, content => $request->body });
-    $request->on_response->(_response($response));
+    $request->respond(_response($response));
   }
   return;
 }

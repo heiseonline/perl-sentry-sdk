@@ -209,7 +209,7 @@ sub send ($self, @requests) {
           return unless $generation == $Generation;
 
           delete $Pending{$id};
-          $request->on_response->(_response($tx));
+          $request->respond(_response($tx));
         }
       );
       1;

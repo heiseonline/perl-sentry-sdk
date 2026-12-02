@@ -108,12 +108,14 @@ sub _send ($self, @requests) {
   my $loop_sender = $self->_loop_sender;
   my @rejected;
   while (@requests) {
-    my $sent = eval {
+    my $request = $requests[0];
+    my $sent    = eval {
       my $usable = $loop_sender->is_usable;
-      push @rejected, $loop_sender->send($requests[0]) if $usable;
+      push @rejected, $loop_sender->send($request->background(1)) if $usable;
       $usable;
     };
     if (!defined $sent) {
+      $request->background(0);
       $loop_sender->disable("$@");
       last;
     }
@@ -121,22 +123,31 @@ sub _send ($self, @requests) {
     shift @requests;
   }
 
-  return @rejected, $self->_sender->send(@requests);
+  $self->_send_blocking(@requests);
+  return @rejected;
+}
+
+# Waiting for an unreachable Sentry would slow down the application with
+# every event; while the backoff lasts, they are dropped
+sub _send_blocking ($self, @requests) {
+  my $state = $self->_state;
+  for my $request (@requests) {
+    if ($state->backoff->is_suspended) {
+      logger->log('Sentry unreachable, dropping ' . $request->description,
+        __PACKAGE__);
+      $state->client_reports->record_envelope(NETWORK_ERROR,
+        $request->envelope);
+      next;
+    }
+    $self->_sender->send($request);
+  }
+  return;
 }
 
 # The request for what may be sent of the envelope, if anything
 sub _request_for ($self, $envelope) {
   my $state       = $self->_state;
   my $description = _describe($envelope);
-
-  # A Sentry that is down must not be flooded with requests that are going
-  # to fail anyway
-  if ($state->backoff->is_suspended) {
-    logger->log("Sentry unavailable, dropping $description", __PACKAGE__);
-    $state->client_reports->record_envelope(RATELIMIT_BACKOFF, $envelope);
-    return ();
-  }
-
   my $rate_limits = $state->rate_limits;
   for my $item ($envelope->remove_items(sub ($item) {
     $rate_limits->is_limited($item->category);
@@ -158,8 +169,8 @@ sub _request_for ($self, $envelope) {
     body        => $body,
     description => $description,
     envelope    => $envelope,
-    on_response => sub ($response) {
-      $self->_handle_response($state, $envelope, $description, $response);
+    on_response => sub ($response, $request) {
+      $self->_handle_response($state, $response, $request);
     },
   );
 }
@@ -169,11 +180,13 @@ sub _describe ($envelope) {
   return defined $event_id ? "event $event_id" : 'envelope';
 }
 
-sub _handle_response ($self, $state, $envelope, $description, $response) {
+sub _handle_response ($self, $state, $response, $request) {
 
   # A request of the parent process, whose state the child must not change
   return unless $state->is_current;
 
+  my $description = $request->description;
+  my $envelope    = $request->envelope;
   logger->log(
     sprintf(
       'Sentry request for %s done: %s',
@@ -182,22 +195,26 @@ sub _handle_response ($self, $state, $envelope, $description, $response) {
     __PACKAGE__
   );
 
-  $state->rate_limits->update($response) unless $response->is_network_error;
+  if ($response->is_network_error) {
+    $state->client_reports->record_envelope(NETWORK_ERROR, $envelope);
 
-  if ($response->is_network_error || $response->is_server_error) {
-    my $delay = $state->backoff->failure;
-    my $error = $response->description;
+    # In the background, a timeout may only mean that the application
+    # blocked the event loop for a while: no reason to drop further events
+    my $delay = $request->background ? undef : $state->backoff->failure;
     logger->warn(
-      defined $delay
-      ? "Error: $error, suspending for ${delay}s"
-      : "Error: $error",
+      sprintf(
+        'Sending %s failed: %s%s',
+        $description, $response->description,
+        defined $delay ? ", dropping events for ${delay}s" : ''
+      ),
       __PACKAGE__
     );
-    $state->client_reports->record_envelope(
-      $response->is_network_error ? NETWORK_ERROR : SEND_ERROR, $envelope);
     return;
   }
 
+  # Like the official SDKs, only the server suspends sending: by rate limits
+  # on any response, Retry-After on 429
+  $state->rate_limits->update($response);
   $state->backoff->success;
 
   # Sentry counts what it rate limits itself

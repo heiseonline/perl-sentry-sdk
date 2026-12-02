@@ -459,12 +459,16 @@ Revision history for Sentry-SDK
 
     Sending
 
-    - Sending is suspended after failures (exponential backoff up to 5
-      minutes; failures of requests sent in parallel count once) and while
-      Sentry rate-limits the project. Rate limits are honored per category
-      as X-Sentry-Rate-Limits says, also on successful responses, e.g. a
-      limit on transactions does not stop errors. Retry-After is read as
-      seconds or HTTP-date.
+    - Rate limits are honored per category as X-Sentry-Rate-Limits says,
+      also on successful responses, e.g. a limit on transactions does not
+      stop errors; Retry-After of a 429 response is read as seconds or
+      HTTP-date. As in the official SDKs, failed requests are not retried
+      and server errors do not suspend sending. Only after repeated network
+      errors of requests the application waits for (HTTP::Tiny), events
+      are dropped for a while (2 seconds, doubling up to 5 minutes), so
+      that an unreachable Sentry does not slow down every request.
+      Requests in the background of Mojo::IOLoop never suspend sending: a
+      timeout there may only mean that the application blocked the loop.
 
     Documentation
 
