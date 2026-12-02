@@ -766,8 +766,10 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   };
 
   describe 'sending' => sub {
-    it 'happens after run() has produced the response' => sub {
-      my $sender = Mock::Sentry::Sender->new;
+    my $sender;
+
+    before each => sub {
+      $sender = Mock::Sentry::Sender->new;
       Sentry::Client->stubs(
         transport => Sentry::Transport::Http->new(
           dsn          => Sentry::DSN->parse('https://key@example.com/1'),
@@ -775,6 +777,35 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           _loop_sender => $sender,
         )
       );
+    };
+
+    it 'happens once the printed response is flushed' => sub {
+      my $out = File::Temp->new;
+      my @printed_when_sending;
+      my $send = \&Mock::Sentry::Sender::send;
+      no warnings 'redefine';
+      local *Mock::Sentry::Sender::send = sub ($self, @requests) {
+        push @printed_when_sending, -s $out->filename;
+        return $self->$send(@requests);
+      };
+
+      {
+        open my $stdout, '>', $out->filename or die $!;
+        local *STDOUT = $stdout;
+        local %ENV
+          = (%ENV, HTTP_HOST => 'example.com', REQUEST_METHOD => 'GET');
+        delete local $ENV{CGI_APP_RETURN_ONLY};
+        delete local $ENV{SENTRY_DSN};
+        CGI::initialize_globals();
+        My::Application->new->run;
+      }
+
+      my $printed = -s $out->filename;
+      is_deeply [$printed > 0, \@printed_when_sending],
+        [1, [$printed, $printed]];
+    };
+
+    it 'happens after run() has produced the response' => sub {
       my ($torn_down, @torn_down_when_sending);
       local $My::Application::On_teardown = sub { $torn_down = 1 };
       my $send = \&Mock::Sentry::Sender::send;

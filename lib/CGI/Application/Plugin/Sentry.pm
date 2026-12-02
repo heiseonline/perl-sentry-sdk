@@ -36,7 +36,7 @@ sub _run ($orig, $c, @args) {
   # however it is left. An exit() in teardown leaves sending to the exit.
   my $hold = Sentry::Transport::Queue->hold;
 
-  return Sentry::Scope->with_isolation_scope(sub ($) {
+  my $response = Sentry::Scope->with_isolation_scope(sub ($) {
     return try_catch(
       sub { $orig->($c, @args) },
       sub ($error) {
@@ -45,6 +45,11 @@ sub _run ($orig, $c, @args) {
       }
     );
   });
+
+  # The client gets the response printed so far while the events are sent.
+  # (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
+  STDOUT->printflush;
+  return $response;
 }
 
 sub _add_request_callbacks ($c, @) {
@@ -315,10 +320,14 @@ an event or a sampled transaction needs it.
 
 =head2 Sending
 
-Events captured during C<run> are held back and sent when C<run> has
-printed the response, so that Sentry does not delay it. (With
-C<CGI_APP_RETURN_ONLY>, the caller prints the response after that.) An
-application calling C<exit> in C<teardown> sends them at exit. See
+Events captured during C<run> are held back. When C<run> has printed the
+response, STDOUT is flushed and the events are sent, so that the client
+has the whole page while Sentry is waited for. The request itself still
+ends only after that: under CGI when the process exits, under FastCGI or
+mod_perl when the next request is accepted or the handler returns. (With
+C<CGI_APP_RETURN_ONLY> or as PSGI application, the caller even outputs the
+response after that.) An application calling C<exit> in C<teardown> sends
+them at exit. See
 L<Sentry::SDK/"SENDING">.
 
 =head2 Errors

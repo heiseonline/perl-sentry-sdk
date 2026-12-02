@@ -245,9 +245,10 @@ background with L<Mojo::UserAgent> instead, at most 30 at a time; further
 ones are dropped.
 
 During a request of L<CGI::Application::Plugin::Sentry>, events are held
-back and sent when C<run> has produced the response, at most
-L</transport_queue_size> of them; sending them spends at most about
-L</http_timeout> seconds, the rest follows with the next request. Pending
+back and sent when C<run> has printed and flushed the response, at most
+L</transport_queue_size> of them. No request is started after
+L</http_timeout> seconds, so a request started just before may take up
+to twice that; the rest follows with the next request. Pending
 events are sent at a normal exit of the process (also of a prefork worker
 stopped gracefully), within L</shutdown_timeout>. Exits that skip C<END>
 blocks (C<POSIX::_exit>, C<exec>, C<kill -9>) lose them. A forked child
