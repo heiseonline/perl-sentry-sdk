@@ -1,7 +1,7 @@
 package Sentry::Client;
 use Sentry::Base -base;
 
-use Mojo::JSON   qw(false true);
+use Sentry::JSON qw(false true);
 use List::Util   qw(any);
 use POSIX        ();
 use Scalar::Util qw(blessed reftype);

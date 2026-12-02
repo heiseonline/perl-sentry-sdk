@@ -1,9 +1,9 @@
 package Sentry::DataScrubber;
 use Sentry::Base -base;
 
-use Hash::Util qw(lock_hashref_recurse);
-use List::Util qw(any pairmap);
-use Mojo::JSON qw(decode_json encode_json);
+use Hash::Util   qw(lock_hashref_recurse);
+use List::Util   qw(any pairmap);
+use Sentry::JSON qw(decode_json encode_json);
 use Mojo::URL;
 use Sentry::Scope ();
 use Try::Tiny     qw(catch try);

@@ -1,8 +1,8 @@
 package Sentry::Envelope::Item;
 use Sentry::Base -base;
 
-use Hash::Util qw(lock_hashref_recurse);
-use Mojo::JSON qw(encode_json);
+use Hash::Util   qw(lock_hashref_recurse);
+use Sentry::JSON qw(encode_json);
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
 use constant INTERNAL_CATEGORY => 'internal';

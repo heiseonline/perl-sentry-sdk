@@ -1,7 +1,7 @@
 package Sentry::Stacktrace::Frame;
 use Sentry::Base -base;
 
-use Mojo::JSON qw(false true);
+use Sentry::JSON qw(false true);
 use Sentry::SourceFileRegistry;
 
 # abs_path is the file as perl knows it, filename its display name
