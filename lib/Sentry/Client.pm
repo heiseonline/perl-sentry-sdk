@@ -87,10 +87,15 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
   my %mechanism = (type => 'generic', (($hint // {})->{mechanism} // {})->%*);
   $mechanism{handled} = ($mechanism{handled} // 1) ? true : false;
 
+  my $origin = Sentry::Stacktrace::Origin->new(
+    map  { ($_ => $self->_options->{$_}) }
+    grep { $self->_options->{$_} } qw(in_app_include in_app_exclude)
+  );
+
   my @chain = Sentry::Exception->new(thrown => $exception)->chain;
   my @values;
   for my $id (0 .. $#chain) {
-    my $value = $self->_exception_value($chain[$id], $id == 0);
+    my $value = $self->_exception_value($chain[$id], $origin, $id == 0);
 
     $value->{mechanism}
       = { %mechanism, @chain > 1 ? (exception_id => $id) : () };
@@ -108,12 +113,7 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
   };
 }
 
-sub _exception_value ($self, $exception, $is_captured) {
-  my $origin = Sentry::Stacktrace::Origin->new(
-    map  { ($_ => $self->_options->{$_}) }
-    grep { $self->_options->{$_} } qw(in_app_include in_app_exclude)
-  );
-
+sub _exception_value ($self, $exception, $origin, $is_captured) {
   # Without a known stack the best we have is the capturing call site
   my $frames = $exception->caller_frames;
   my $stacktrace

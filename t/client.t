@@ -216,11 +216,13 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'applies in_app_include and in_app_exclude' => sub {
-      $client->_options->{in_app_exclude} = ['main'];
+      $client->_options->@{qw(in_app_include in_app_exclude)}
+        = (['Test::Spec'], ['main']);
       $client->capture_exception("boom\n");
-      my @frames = sent_exceptions($transport)->[0]{stacktrace}{frames}->@*;
+      my %in_app = map { ($_->{module} => $_->{in_app}) }
+        sent_exceptions($transport)->[0]{stacktrace}{frames}->@*;
 
-      is_deeply [grep { $_->{in_app} } @frames], [];
+      is_deeply [@in_app{qw(main Test::Spec)}], [false, true];
     };
 
     it 'captures an unblessed reference' => sub {
