@@ -238,11 +238,12 @@ L</traces_sample_rate>.
   });
 
 Stack trace frames are marked as application code (C<in_app>) if their file
-lies below the application's home directory (see L<Mojo::Home>) and not in a
-library directory (perl's own, CPAN, local::lib or Carton's
-C<local/lib/perl5>). These options override that for the given module name
-prefixes: C<My::Shared> matches C<My::Shared> and C<My::Shared::Util>, but not
-C<My::SharedUtil>. C<in_app_include> takes precedence.
+lies below the application's home directory (C<MOJO_HOME>, otherwise the
+current working directory) and not in a library directory (perl's own, CPAN,
+local::lib or Carton's C<local/lib/perl5>). These options override that for
+the given module name prefixes: C<My::Shared> matches C<My::Shared> and
+C<My::Shared::Util>, but not C<My::SharedUtil>. C<in_app_include> takes
+precedence.
 
 =head3 before_send
 
