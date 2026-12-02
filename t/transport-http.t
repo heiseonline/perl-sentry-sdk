@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -17,7 +20,6 @@ use Mojolicious;
 use Sentry::DSN;
 use Sentry::SDK;
 use Sentry::Transport::Http;
-use Test::Spec;
 use Time::HiRes;
 
 sub sentry_url ($dsn) {

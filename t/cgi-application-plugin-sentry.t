@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -17,7 +20,6 @@ use Scalar::Util qw(refaddr);
 use Sentry::Client;
 use Sentry::SDK;
 use Sys::Hostname 'hostname';
-use Test::Spec;
 
 $CGI::USE_PARAM_SEMICOLONS = 0;
 

@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -16,7 +19,6 @@ use Sentry::Stacktrace;
 use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
 use Test::Exception;
-use Test::Spec;
 
 my $HELPER_DIE_LINE;
 sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }

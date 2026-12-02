@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -18,18 +21,17 @@ use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
-use Test::Spec;
 
 {
 
   package My::Error;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
 
   package My::Error::Sub;
-  use Mojo::Base 'My::Error';
+  use Mojo::Base 'My::Error', -signatures;
 
   package My::Chained;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   has [qw(message cause)];
 }
 

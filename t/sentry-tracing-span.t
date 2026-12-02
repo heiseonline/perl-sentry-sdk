@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::Util 'dumper';
@@ -5,7 +8,6 @@ use Sentry::Tracing::Span;
 use Sentry::Tracing::Transaction;
 use Test::More;
 use Time::HiRes;
-use Test::Spec;
 
 describe 'Sentry::Tracing::Span' => sub {
   my $span;

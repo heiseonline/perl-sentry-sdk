@@ -1,6 +1,8 @@
-use Mojo::Base -strict;
-
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
 use Test::Spec;
+use Mojo::Base -strict, -signatures;
+
 use Sentry::DSN;
 
 describe 'Sentry::DSN' => sub {

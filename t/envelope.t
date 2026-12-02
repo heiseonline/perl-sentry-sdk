@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -10,7 +13,6 @@ use Mojo::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
-use Test::Spec;
 
 my $dsn = Sentry::DSN->parse('https://public:secret@sentry.example.com/42');
 my %sdk = (name => 'sentry.perl', version => '2.0.0');

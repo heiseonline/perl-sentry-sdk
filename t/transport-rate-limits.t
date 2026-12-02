@@ -1,9 +1,11 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::Date;
 use Mojo::Headers;
 use Sentry::Transport::RateLimits;
-use Test::Spec;
 
 my $now = 1_000_000;
 

@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -16,7 +19,6 @@ use Mojolicious::Lite ();
 use Sentry::Client;
 use Sentry::Integration::MojoIOLoop;
 use Sentry::Scope;
-use Test::Spec;
 
 my $integration = Sentry::Integration::MojoIOLoop->new;
 $integration->setup_once(sub { });

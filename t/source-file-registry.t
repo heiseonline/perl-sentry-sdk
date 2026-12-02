@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -11,7 +14,6 @@ use Mock::Sentry::Cache;
 use Mojo::File qw(tempdir);
 use Sentry::SourceFileRegistry;
 use Test::Exception;
-use Test::Spec;
 
 # Mojo::File->spurt is deprecated in recent Mojolicious, spew missing in old
 sub write_file ($path, $bytes) {

@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -14,7 +17,6 @@ use Scalar::Util qw(refaddr);
 use Sentry::Client;
 use Sentry::Integration::DieHandler;
 use Sentry::Stacktrace::Registry;
-use Test::Spec;
 use Try::Tiny;
 
 my ($DIE_LINE, $NEWLINE_DIE_LINE, $CALL_LINE, $CAPTURE_LINE);

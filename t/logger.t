@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -9,7 +12,6 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Capture::Tiny qw(capture capture_stderr);
 use Sentry::Logger;
-use Test::Spec;
 
 sub printed_contexts ($sentry_debug, @contexts) {
   local $ENV{SENTRY_DEBUG} = $sentry_debug;

@@ -1,9 +1,11 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Capture::Tiny 'capture_stderr';
 use Sentry::Options;
 use Sys::Hostname 'hostname';
-use Test::Spec;
 
 sub normalized_with_warnings ($options) {
   my $normalized;

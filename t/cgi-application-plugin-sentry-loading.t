@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -8,7 +11,6 @@ use Capture::Tiny qw(capture);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::SDK;
-use Test::Spec;
 
 # A process of its own: the plugin registers its callbacks once, when it is
 # loaded, and the way it is loaded is what this test is about.

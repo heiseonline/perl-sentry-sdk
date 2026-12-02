@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -12,7 +15,6 @@ use Devel::StackTrace;
 use Mojo::Exception;
 use Sentry::Exception;
 use Sentry::Stacktrace::Registry;
-use Test::Spec;
 
 use Exception::Class ('My::Exception::Class');
 
@@ -20,7 +22,7 @@ use Exception::Class ('My::Exception::Class');
 
   # Throwable with StackTrace::Auto
   package My::Throwable;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   has [qw(message stack_trace)];
 
   sub throw ($class, $message) {
@@ -37,15 +39,15 @@ use Exception::Class ('My::Exception::Class');
   sub new { bless {}, shift }
 
   package My::Chained;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   has [qw(message cause)];
 
   package My::Previous;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   has [qw(message previous)];
 
   package My::Framed;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   has 'frames';
 
   package My::Broken::Trace;
@@ -53,7 +55,7 @@ use Exception::Class ('My::Exception::Class');
   sub frames { die "broken frames\n" }
 
   package My::Traced;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   has 'trace';
 
   package My::Broken;

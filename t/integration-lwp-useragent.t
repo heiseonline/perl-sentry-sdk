@@ -1,3 +1,6 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::File;
@@ -15,7 +18,6 @@ use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Tracing::Span;
-use Test::Spec;
 
 describe 'Sentry::Integration::LwpUserAgent' => sub {
   my $http;

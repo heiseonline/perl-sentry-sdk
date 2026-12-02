@@ -1,20 +1,22 @@
+# Before Mojo::Base: Test::Spec turns on all warnings, Mojo::Base then turns
+# off those about signatures (experimental before perl 5.36)
+use Test::Spec;
 use Mojo::Base -strict, -signatures;
 
 use Mojo::JSON qw(encode_json true);
 use Sentry::Normalizer;
-use Test::Spec;
 
 {
 
   package My::Plain;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
 
   package My::Serializable;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   sub TO_JSON { { id => 7, nested => $_[0]{nested} } }
 
   package My::Broken;
-  use Mojo::Base -base;
+  use Mojo::Base -base, -signatures;
   sub TO_JSON { die 'broken' }
 }
 
