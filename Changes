@@ -292,6 +292,14 @@ Revision history for Sentry-SDK
       copies itself, constants use the constant pragma and ids are made
       from /dev/urandom. Migration: none; installations no longer pull
       them in.
+    - Perl 5.30 or newer is required (was 5.24.1). Migration: stay with
+      1.x on older Perls.
+    - Perl::Critic, Test::Pod and Test::Pod::Coverage are no longer test
+      requirements, only developer ones: installing the SDK no longer pulls
+      in Perl::Critic, PPI and their dependencies. Migration: none.
+    - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
+      their test modules are pinned to exact versions, so that a new
+      release of a tool cannot fail the style tests without a code change.
 
   New
 

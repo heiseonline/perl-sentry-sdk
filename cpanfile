@@ -3,7 +3,7 @@ requires 'List::Util',  '1.44';
 requires 'Mojolicious', '>= 8';
 requires 'Time::HiRes';
 requires 'Try::Tiny';
-requires 'perl', 'v5.24.1';
+requires 'perl', '5.030';
 
 feature 'cgiapp', 'CGI::Application plugin' => sub {
   requires 'CGI';
@@ -26,19 +26,22 @@ on 'test' => sub {
   requires 'Exception::Class';
   requires 'PadWalker';
   requires 'LWP::UserAgent';
-  requires 'Perl::Critic';
   requires 'Test::Exception';
-  requires 'Test::Pod::Coverage';
-  requires 'Test::Pod';
   requires 'Test::Spec';
 };
 
-on develop => sub {
-  requires 'App::perlimports';
-  requires 'Dist::Milla';
-  requires 'Perl::Critic';
-  requires 'Perl::Tidy';
-  requires 'Test::Perl::Critic';
-  requires 'Test::PerlTidy';
+# The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact
+# versions: each release may judge differently and fail the build without a
+# code change. For developers, tidy-all and CI alike; bump them deliberately,
+# together with the reformatting.
+on 'develop' => sub {
+  requires 'App::perlimports',    '== 0.000067';
+  requires 'Dist::Milla',         'v1.0.22';
+  requires 'PPI',                 '== 1.291';
+  requires 'Perl::Critic',        '== 1.156';
+  requires 'Perl::Tidy',          '== 20260826';
+  requires 'Test::Perl::Critic',  '== 1.04';
+  requires 'Test::PerlTidy',      '== 20260110';
+  requires 'Test::Pod',           '1.14';
+  requires 'Test::Pod::Coverage', '1.04';
 };
-

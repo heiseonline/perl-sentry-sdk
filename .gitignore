@@ -38,3 +38,6 @@ inc/
 /*.zip
 /.prove
 .env
+
+# cpanm -L local, as in CI
+/local/
