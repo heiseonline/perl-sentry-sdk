@@ -10,7 +10,7 @@ use Sentry::Stacktrace::Registry ();
 # The exception itself is left untouched: code catching it must not notice
 # the SDK (`ref $@`, `$@ eq ...`). A handler installed before is called
 # afterwards.
-sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
+sub setup_once ($self, $add_global_event_processor) {
   my $previous = $SIG{__DIE__};
 
   ## no critic (Variables::RequireLocalizedPunctuationVars)

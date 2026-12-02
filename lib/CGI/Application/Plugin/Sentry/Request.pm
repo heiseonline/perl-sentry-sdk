@@ -1,50 +1,46 @@
 package CGI::Application::Plugin::Sentry::Request;
 use Mojo::Base -base, -signatures;
 
-use HTTP::Status qw(HTTP_INTERNAL_SERVER_ERROR);
-use Scalar::Util qw(weaken);
-use Sentry::Hub;
+use HTTP::Status   qw(HTTP_INTERNAL_SERVER_ERROR);
+use Scalar::Util   qw(weaken);
 use Sentry::Logger qw(logger);
-use Sentry::SDK;
+use Sentry::Scope  ();
 use Sentry::Tracing::Status;
 use Try::Tiny qw(catch finally try);
 
-has 'depth';
 has failed   => 0;
 has finished => 0;
 has 'request_data';    # code returning the request data, collected once
+has 'scopes';          # guard of the request's scopes
 has 'transaction';
 
-# The scope stays current until finish(), as CGI::Application offers hooks
+# The scopes stay in effect until finish(), as CGI::Application offers hooks
 # only, no way to wrap the request
 sub start ($class, %args) {
-  my $hub  = Sentry::Hub->get_current_hub;
   my $self = $class->new(
-    depth        => scalar $hub->scopes->@*,
     request_data => $args{request_data},
+    scopes       => Sentry::Scope->enter_isolation_scope,
   );
 
-  # Persistent processes serve many requests, each is a trace of its own
-  $hub->push_scope->set_new_propagation_context;
-  my $transaction = Sentry::SDK->start_transaction({
-    name => $args{name}, op => 'http.server' });
-  $self->transaction($transaction);
+  # Persistent processes serve many requests, each is a trace of its own.
+  # What the process did before belongs to no request.
+  my $isolation = Sentry::Scope->get_isolation_scope;
+  $isolation->set_new_propagation_context->clear_breadcrumbs;
+  $isolation->add_event_processor(_app_hint_processor($args{app}));
+  $isolation->add_event_processor(_request_processor($args{request_data}));
+  $isolation->set_tags({ runmode => $args{runmode} });
 
-  Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->add_event_processor(_app_hint_processor($args{app}));
-    $scope->add_event_processor(_request_processor($args{request_data}));
-    $scope->set_tags({ runmode => $args{runmode} });
-    $scope->set_transaction_name($args{name});
-    $scope->set_span($transaction);
-  });
+  my $current = Sentry::Scope->get_current_scope;
+  my $transaction
+    = $current->start_transaction({ name => $args{name}, op => 'http.server' });
+  $self->transaction($transaction);
+  $current->set_transaction_name($args{name})->set_span($transaction);
 
   return $self;
 }
 
 # Weak references: the application holds the request, and its destruction
-# ends it, also if before_send keeps the hint. Not created in the
-# configure_scope callback of start(): a nested closure keeps its enclosing
-# closure alive, and with it %args and the application.
+# ends it, also if before_send keeps the hint.
 sub _app_hint_processor ($app) {
   weaken($app);
   return sub ($event, $hint) {
@@ -66,7 +62,7 @@ sub finish ($self, $http_status = undef, $status_set_by_application = 0) {
   return if $self->finished;
   $self->finished(1);
 
-  # A scope left on the stack would leak into all later requests of a
+  # Scopes left in effect would leak into all later requests of a
   # persistent process
   try {
     my $transaction = $self->transaction or return;
@@ -80,9 +76,7 @@ sub finish ($self, $http_status = undef, $status_set_by_application = 0) {
         && $http_status < HTTP_INTERNAL_SERVER_ERROR);
     $transaction->finish;
   } finally {
-    # Also drops scopes the application pushed and did not pop
-    my $hub = Sentry::Hub->get_current_hub;
-    $hub->pop_scope while $hub->scopes->@* > $self->depth;
+    $self->scopes->leave;
   };
 }
 

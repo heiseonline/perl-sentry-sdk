@@ -8,18 +8,21 @@ use Mojo::File;
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Devel::Cycle qw(find_cycle);
-use Mock::Sentry::Hub;
+use Mock::Sentry::Client;
 use Mojo::Util 'dumper';
+use Sentry::Scope;
 use Sentry::Tracing::Transaction;
 use Test::Spec;
 
 describe 'Sentry::Tracing::Transaction' => sub {
   my $tx;
-  my $hub;
+  my $client;
 
   before each => sub {
-    $hub = Mock::Sentry::Hub->new;
-    $tx  = Sentry::Tracing::Transaction->new(_hub => $hub);
+    Sentry::Scope->_reset;
+    $client = Mock::Sentry::Client->new;
+    Sentry::Scope->get_global_scope->set_client($client);
+    $tx = Sentry::Tracing::Transaction->new;
   };
 
   it 'has no reference cycles with child spans' => sub {
@@ -37,8 +40,8 @@ describe 'Sentry::Tracing::Transaction' => sub {
     it 'does nothing unless sampled' => sub {
       $tx->sampled(0);
 
-      is $tx->finish(),             undef;
-      is $hub->captured_events->@*, 0;
+      is $tx->finish(),                undef;
+      is $client->captured_events->@*, 0;
     };
 
     it 'sends only finished spans' => sub {
@@ -49,7 +52,7 @@ describe 'Sentry::Tracing::Transaction' => sub {
 
       $tx->finish();
 
-      is_deeply $hub->captured_events->[0]{spans}, [$finished];
+      is_deeply $client->captured_events->[0]{spans}, [$finished];
     };
 
     it 'records at most max_spans spans' => sub {
@@ -61,7 +64,7 @@ describe 'Sentry::Tracing::Transaction' => sub {
 
       $tx->finish();
 
-      is_deeply [$hub->captured_events->[0]{spans}, $dropped->trace_id],
+      is_deeply [$client->captured_events->[0]{spans}, $dropped->trace_id],
         [[$child, $grandchild], $tx->trace_id];
     };
 
@@ -71,18 +74,24 @@ describe 'Sentry::Tracing::Transaction' => sub {
       my $timestamp = $tx->timestamp;
       $tx->finish();
 
-      is_deeply [scalar $hub->captured_events->@*, $tx->timestamp],
+      is_deeply [scalar $client->captured_events->@*, $tx->timestamp],
         [1, $timestamp];
     };
 
-    it 'captures the event' => sub {
+    it 'captures the event in the current scope' => sub {
       $tx->sampled(1);
       $tx->set_name('foo');
 
-      $tx->finish();
+      Sentry::Scope->with_scope(sub ($scope) {
+        $scope->set_tag(in => 'scope');
+        $tx->finish();
+      });
 
-      is $hub->captured_events->@*,               1;
-      is $hub->captured_events->[0]{transaction}, 'foo';
+      is_deeply [
+        [map { $_->{transaction} } $client->captured_events->@*],
+        $client->_captured_message->{scope}->tags
+        ],
+        [['foo'], { in => 'scope' }];
     };
   };
 

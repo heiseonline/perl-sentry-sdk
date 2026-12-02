@@ -8,9 +8,10 @@ use Scalar::Util qw(blessed reftype);
 use Socket       qw(AF_INET AF_INET6 inet_pton);
 use Sentry::DSN;
 use Sentry::Exception;
-use Sentry::Scope;
-use Sentry::Integration ();
-use Sentry::Logger      qw(logger);
+use Sentry::Scope                       ();
+use Sentry::Tracing::PropagationTargets ();
+use Sentry::Integration                 ();
+use Sentry::Logger                      qw(logger);
 use Sentry::Normalizer;
 use Sentry::Options ();
 use Sentry::Stacktrace;
@@ -83,6 +84,15 @@ sub update_callbacks ($self, $options) {
   $self->_options(
     { $self->_options->%*, Sentry::Options->callbacks($options)->%* });
   return;
+}
+
+sub is_active ($self) {
+  return $self->_closed ? 0 : 1;
+}
+
+sub should_propagate_trace ($self, $url) {
+  return Sentry::Tracing::PropagationTargets->matches(
+    $self->_options->{trace_propagation_targets}, $url);
 }
 
 sub setup_integrations ($self) {
@@ -365,9 +375,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $final_scope = $scope;
   if (($hint // {})->{capture_context}) {
     $final_scope
-      = ($scope // Sentry::Scope->new)
-      ->clone()
-      ->update($hint->{capture_context});
+      = ($scope // Sentry::Scope->new)->fork->update($hint->{capture_context});
   }
 
   # Event processors of the scope get the finished event, so this comes last

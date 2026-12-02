@@ -12,6 +12,7 @@ plan skip_all => 'Test::Pod::Coverage 1.04+ required for this test!'
 pod_coverage_ok('Sentry::SDK');
 pod_coverage_ok('CGI::Application::Plugin::Sentry');
 pod_coverage_ok('Mojolicious::Plugin::SentrySDK');
+pod_coverage_ok('Sentry::Scope');
 pod_coverage_ok($_) for qw(
   Sentry::Integration::Base
   Sentry::Integration::DBI

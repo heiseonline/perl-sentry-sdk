@@ -3,22 +3,18 @@ use Mojo::Base -base, -signatures;
 
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
+use Sentry::Scope                ();
 use Try::Tiny                    qw(catch try);
 
 has breadcrumbs => 1;
 has tracing     => 1;
-
-has _get_current_hub => sub {
-  sub { Sentry::Hub->get_current_hub }
-};
 
 sub name ($self) { ref $self || $self }
 
 # Integrations patch process-wide code once. Whether and how a patched call
 # is recorded is decided per call by the integration instance of the current
 # client (see `patch`), so later inits with other options take effect.
-sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
-  $self->_get_current_hub($get_current_hub);
+sub setup_once ($self, $add_global_event_processor) {
   $self->install;
   return;
 }
@@ -29,22 +25,18 @@ sub install ($self) {
 
 # Wraps $package::$method as soon as $module is loaded. The wrapper is only
 # called while the current client has this integration enabled:
-#   $wrapper->($integration, $hub, $orig, @args)
+#   $wrapper->($integration, $orig, @args)
 sub patch ($self, $module, $package, $method, $wrapper) {
-  my $class           = ref $self;
-  my $get_current_hub = $self->_get_current_hub;
+  my $class = ref $self;
 
   Sentry::Integration::Patcher::when_loaded(
     $module => sub {
       Sentry::Integration::Patcher::around(
         $package, $method,
         sub ($orig, @args) {
-          my $hub = $get_current_hub->();
-          my $integration
-            = $hub && $hub->client && $hub->client->get_integration($class);
-
-          return $orig->(@args) unless $integration;
-          return $wrapper->($integration, $hub, $orig, @args);
+          my $integration = Sentry::Scope->get_client->get_integration($class)
+            or return $orig->(@args);
+          return $wrapper->($integration, $orig, @args);
         }
       );
     }
@@ -58,12 +50,12 @@ sub patch ($self, $module, $package, $method, $wrapper) {
 # internal_error if $code dies; the exception is rethrown unchanged.
 # $on_finish->($span, $error, @result) records breadcrumbs and response data.
 # Failures of the SDK are logged and never reach the application.
-sub in_span ($self, $hub, $span_context, $code, $on_finish = undef) {
+sub in_span ($self, $span_context, $code, $on_finish = undef) {
   my $want = wantarray;
 
   my $span = guarded(sub {
     return unless $self->tracing;
-    my $parent = $hub->get_current_scope->get_span or return;
+    my $parent = Sentry::Scope->get_active_span or return;
     return $parent->start_child($span_context);
   });
 
@@ -93,12 +85,19 @@ sub in_span ($self, $hub, $span_context, $code, $on_finish = undef) {
 }
 
 # Adds the trace headers for $url to an outgoing request via $set_headers
-sub propagate_trace ($self, $hub, $span, $url, $set_headers) {
+sub propagate_trace ($self, $span, $url, $set_headers) {
   return unless $span;
   guarded(sub {
     $set_headers->('sentry-trace' => $span->to_trace_parent)
-      if $hub->should_propagate_trace($url);
+      if Sentry::Scope->get_client->should_propagate_trace($url);
   });
+  return;
+}
+
+# Breadcrumbs belong to the unit of work (e.g. the request), like those of
+# Sentry::SDK->add_breadcrumb
+sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
+  Sentry::Scope->get_isolation_scope->add_breadcrumb($breadcrumb, $hint);
   return;
 }
 
@@ -128,13 +127,12 @@ Sentry::Integration::Base - Base class for integrations
   sub install ($self) {
     $self->patch(
       'Foo', 'Foo', 'fetch',
-      sub ($integration, $hub, $orig, $foo, $key) {
+      sub ($integration, $orig, $foo, $key) {
         return $integration->in_span(
-          $hub,
           { op => 'cache.get', description => $key },
           sub ($span) { $orig->($foo, $key) },
           sub ($span, $error, @result) {
-            $hub->add_breadcrumb({ category => 'cache', message => $key })
+            $integration->add_breadcrumb({ category => 'cache', message => $key })
               if $integration->breadcrumbs;
           },
         );
@@ -190,14 +188,14 @@ The name of the integration, its class name.
 
 =head2 patch
 
-  $self->patch($module, $package, $method, sub ($integration, $hub, $orig, @args) { ... });
+  $self->patch($module, $package, $method, sub ($integration, $orig, @args) { ... });
 
 Wraps C<$package::$method> once C<$module> is loaded, whether that happens
 before or after C<init>. The module is never loaded by the SDK.
 
 =head2 in_span
 
-  my @result = $integration->in_span($hub, \%span_context, $code, $on_finish);
+  my @result = $integration->in_span(\%span_context, $code, $on_finish);
 
 Calls C<< $code->($span) >> in the caller's context, inside a child span of
 the current span if L</"tracing"> is enabled and a span is active (C<$span>
@@ -208,10 +206,17 @@ data; failures in it are logged.
 
 =head2 propagate_trace
 
-  $integration->propagate_trace($hub, $span, $url, sub (%headers) { ... });
+  $integration->propagate_trace($span, $url, sub (%headers) { ... });
 
 Passes the tracing headers for an outgoing request to the callback if
 C<$url> matches L<Sentry::SDK/"trace_propagation_targets">.
+
+=head2 add_breadcrumb
+
+  $integration->add_breadcrumb(\%breadcrumb, \%hint);
+
+Adds a breadcrumb to the isolation scope, like
+L<Sentry::SDK/"add_breadcrumb">.
 
 =head2 guarded
 

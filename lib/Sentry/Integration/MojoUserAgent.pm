@@ -2,20 +2,22 @@ package Sentry::Integration::MojoUserAgent;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
 use Sentry::DataScrubber;
+use Sentry::Scope ();
 
 sub install ($self) {
   $self->patch(
     'Mojo::UserAgent',
     'Mojo::UserAgent',
     'start',
-    sub ($integration, $hub, $orig, $ua, $tx, $cb = undef) {
+    sub ($integration, $orig, $ua, $tx, $cb = undef) {
 
       # Requests to the Sentry server itself
       return $orig->($ua, $tx, $cb)
         if $tx->req->headers->header('x-sentry-auth');
 
-      my $on_response = Sentry::Integration::Base::guarded(
-        sub { $integration->_start($hub, $tx) }) // sub { };
+      my $on_response
+        = Sentry::Integration::Base::guarded(sub { $integration->_start($tx) })
+        // sub { };
 
       # Non-blocking: start() returns right away, the response arrives later.
       # The caller's callback must run even if recording fails, or promises
@@ -38,11 +40,11 @@ sub install ($self) {
 }
 
 # Starts the span and returns the code recording the response
-sub _start ($self, $hub, $tx) {
+sub _start ($self, $tx) {
 
-  # Callbacks of non-blocking requests run after the caller's scope has
-  # been popped, so hold on to it instead of asking the hub again later
-  my $scope  = $hub->get_current_scope;
+  # Callbacks of non-blocking requests may run in other scopes, so hold on
+  # to those of the request
+  my $scope  = Sentry::Scope->get_isolation_scope;
   my $req    = $tx->req;
   my $method = $req->method;
 
@@ -50,7 +52,7 @@ sub _start ($self, $hub, $tx) {
   my $url
     = Sentry::DataScrubber->from_current_client->url($req->url->to_string);
 
-  my $parent = $self->tracing && $scope->get_span;
+  my $parent = $self->tracing && Sentry::Scope->get_active_span;
   my $span   = $parent        && $parent->start_child({
     op          => 'http.client',
     description => "$method $url",
@@ -58,7 +60,7 @@ sub _start ($self, $hub, $tx) {
   });
 
   $self->propagate_trace(
-    $hub, $span,
+    $span,
     $req->url->to_abs->to_string,
     sub (%headers) { $req->headers->header(%headers) }
   );
@@ -97,8 +99,8 @@ Sentry::Integration::MojoUserAgent - Spans and breadcrumbs for Mojo::UserAgent
 Enabled by default. Records blocking and non-blocking requests of
 L<Mojo::UserAgent> as span (op C<http.client>) and breadcrumb (category
 C<http>). Non-blocking requests are recorded when the response arrives,
-their breadcrumb goes to the scope that was current when the request was
-started. Credentials in URLs are filtered. Adds the C<sentry-trace> header,
+their breadcrumb goes to the isolation scope that was in effect when the
+request was started. Credentials in URLs are filtered. Adds the C<sentry-trace> header,
 see L<Sentry::SDK/"trace_propagation_targets">.
 
 =head1 ATTRIBUTES

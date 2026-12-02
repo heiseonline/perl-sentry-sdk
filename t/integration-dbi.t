@@ -9,13 +9,12 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use DBI;
 use Sentry::Client;
-use Sentry::Hub;
+use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Tracing::Span;
 use Test::Spec;
 
-my $hub = Sentry::Hub->new(client => Sentry::Client->new);
-Sentry::Integration::DBI->new->setup_once(sub { }, sub {$hub});
+Sentry::Integration::DBI->new->setup_once(sub { });
 
 my $INSERT = 'INSERT INTO users VALUES (?, ?)';
 
@@ -28,15 +27,18 @@ describe 'Sentry::Integration::DBI' => sub {
       { RaiseError => 1, PrintError => 0 });
     $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
 
-    $hub->client(Sentry::Client->new);
-    $hub->get_current_scope->clear_breadcrumbs;
+    Sentry::Scope->_reset;
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
     $span = Sentry::Tracing::Span->new;
-    $hub->get_current_scope->set_span($span);
+    Sentry::Scope->get_current_scope->set_span($span);
   };
 
   my $recorded = sub {
     return [
-      [map { $_->{message} } $hub->get_current_scope->breadcrumbs->@*],
+      [
+        map { $_->{message} }
+          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+      ],
       [map { [$_->op, $_->description, $_->data] } $span->spans->@*],
     ];
   };
@@ -52,11 +54,11 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'records bind values with record_sql_params' => sub {
-    local $hub->client->_options->{record_sql_params} = 1;
+    local Sentry::Scope->get_client->_options->{record_sql_params} = 1;
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
     is_deeply [
-      $hub->get_current_scope->breadcrumbs->[0]{data},
+      Sentry::Scope->get_isolation_scope->breadcrumbs->[0]{data},
       $span->spans->[0]->data
       ],
       [
@@ -158,7 +160,7 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    $hub->client(
+    Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { default_integrations => 0 }));
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 

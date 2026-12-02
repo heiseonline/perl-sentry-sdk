@@ -9,8 +9,8 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Capture::Tiny 'capture_stderr';
 use Mojo::Util 'dumper';
+use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
-use Sentry::Hub;
 use Sentry::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
@@ -21,8 +21,8 @@ use Test::Spec;
 sub scope_state ($scope) {
   return {
     map { ($_ => scalar $scope->$_) }
-      qw(breadcrumbs contexts error_event_processors event_processors extra
-      fingerprint level span tags transaction_name user)
+      qw(breadcrumbs client contexts error_event_processors event_processors
+      extra fingerprint last_event_id level span tags transaction_name user)
   };
 }
 
@@ -108,7 +108,7 @@ describe 'Sentry::Scope' => sub {
 
     it 'stays the same in copies of the scope' => sub {
       $scope->set_span(undef);
-      my $clone = $scope->clone;
+      my $clone = $scope->fork;
 
       is_deeply $clone->apply_to_event({})->{contexts}{trace},
         $scope->propagation_context;
@@ -157,20 +157,20 @@ describe 'Sentry::Scope' => sub {
     };
   };
 
-  describe 'clone()' => sub {
+  describe 'fork()' => sub {
     it 'copies all fields and shares the span' => sub {
       $scope->set_user({ id => 1 });
       $scope->set_tag(foo => 'bar');
       $scope->add_breadcrumb({ message => 'crumb' });
 
-      my $clone = $scope->clone;
+      my $clone = $scope->fork;
 
       is_deeply [scope_state($clone), $clone->span == $scope->span],
         [scope_state($scope), 1];
     };
 
     it 'does not write through to the original' => sub {
-      my $clone = $scope->clone;
+      my $clone = $scope->fork;
       $clone->set_tag(foo => 'bar');
       $clone->set_extra(foo => 'bar');
       $clone->set_context(foo => {});
@@ -211,11 +211,13 @@ describe 'Sentry::Scope' => sub {
         [
           {
             breadcrumbs            => [],
+            client                 => undef,
             contexts               => {},
             error_event_processors => [$error_processor],
             event_processors       => [$processor],
             extra                  => {},
             fingerprint            => [],
+            last_event_id          => undef,
             level                  => undef,
             span                   => undef,
             tags                   => {},
@@ -303,7 +305,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'ignores unknown keys' => sub {
-      my $before = $scope->clone;
+      my $before = $scope->fork;
       my $stderr = capture_stderr {
         $scope->update({ unknown => 1, tags => { foo => 'bar' } })
       };
@@ -317,12 +319,12 @@ describe 'Sentry::Scope' => sub {
   describe 'add_breadcrumb' => sub {
 
     sub with_client_options (%options) {
-      Sentry::Hub->get_current_hub->client(
+      Sentry::Scope->get_global_scope->set_client(
         Sentry::Client->new(_options => \%options));
     }
 
     after each => sub {
-      Sentry::Hub->get_current_hub->client(undef);
+      Sentry::Scope->_reset;
     };
 
     it 'limits breadcrumb items' => sub {
@@ -398,6 +400,280 @@ describe 'Sentry::Scope' => sub {
       my $event = $scope->apply_to_event({ type => 'transaction' });
 
       ok !exists $event->{breadcrumbs};
+    };
+  };
+
+  describe 'scopes in effect' => sub {
+    my $transport;
+
+    before each => sub {
+      Sentry::Scope->_reset;
+      $transport = Mock::Sentry::Transport::HTTP->new;
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        _transport => $transport,
+        _options   => { max_breadcrumbs => 3 }
+      ));
+    };
+
+    after each => sub {
+      Sentry::Scope->_reset;
+    };
+
+    sub sent_event ($transport) {
+      my $event = $transport->events_sent->[-1];
+      return { map { ($_ => $event->{$_}) }
+          qw(breadcrumbs extra fingerprint level tags transaction user) };
+    }
+
+    sub crumb ($message, $timestamp) {
+      return { message => $message, timestamp => $timestamp };
+    }
+
+    it 'are merged into events: global < isolation < current < capture' =>
+      sub {
+        my $global    = Sentry::Scope->get_global_scope;
+        my $isolation = Sentry::Scope->get_isolation_scope;
+        my $current   = Sentry::Scope->get_current_scope;
+        my @processed;
+        for my $scope ($global, $isolation, $current) {
+          my $name
+          = $scope == $global    ? 'global'
+          : $scope == $isolation ? 'isolation'
+          :                        'current';
+          $scope->set_tags({ $name => 1, winner => $name });
+          $scope->set_extra(winner => $name);
+          $scope->set_user({ id => $name });
+          $scope->set_level($name eq 'current' ? 'fatal' : 'debug');
+          $scope->set_transaction_name($name);
+          $scope->set_fingerprint([$name]) if $name ne 'current';
+          $scope->add_event_processor(
+            sub ($event, $) {
+              push @processed, $name;
+              $event;
+            }
+          );
+        }
+        $global->add_breadcrumb(crumb('global', 2));
+        $isolation->add_breadcrumb(crumb('isolation', 1));
+        $current->add_breadcrumb(crumb('current', 3));
+
+        Sentry::Scope->get_current_scope->capture_message('merged', undef,
+          { capture_context => { tags => { winner => 'capture' } } });
+
+        is_deeply [sent_event($transport), \@processed],
+        [
+          {
+            breadcrumbs =>
+            [crumb('isolation', 1), crumb('global', 2), crumb('current', 3)],
+            extra       => { winner => 'current' },
+            fingerprint => ['isolation'],
+            level       => 'fatal',
+            tags        =>
+            { global => 1, isolation => 1, current => 1, winner => 'capture' },
+            transaction => 'current',
+            user        => { id => 'current' },
+          },
+          [qw(global isolation current)]
+        ];
+      };
+
+    it 'keep the newest max_breadcrumbs breadcrumbs of all scopes' => sub {
+      Sentry::Scope->get_isolation_scope->add_breadcrumb(crumb($_, $_))
+        for 1, 3, 5;
+      Sentry::Scope->get_current_scope->add_breadcrumb(crumb($_, $_))
+        for 2, 4;
+
+      Sentry::Scope->get_current_scope->capture_message('limited');
+
+      is_deeply sent_event($transport)->{breadcrumbs},
+        [map { crumb($_, $_) } 3 .. 5];
+    };
+
+    it 'link errors by the propagation context of the isolation scope' =>
+      sub {
+        my $context = Sentry::Scope->get_isolation_scope->propagation_context;
+
+        Sentry::Scope->get_current_scope->capture_message('linked');
+
+        my $trace = $transport->events_sent->[0]{contexts}{trace};
+        is_deeply [$trace->@{qw(trace_id span_id)}],
+        ["$context->{trace_id}", "$context->{span_id}"];
+      };
+
+    describe 'clear_breadcrumbs() in with_scope()' => sub {
+      before each => sub {
+        Sentry::Scope->get_global_scope->add_breadcrumb(crumb('global', 1));
+        Sentry::Scope->get_isolation_scope->add_breadcrumb(
+          crumb('isolation', 2));
+      };
+
+      it 'hides the breadcrumbs of all scopes from its events' => sub {
+        Sentry::Scope->with_scope(sub ($scope) {
+          $scope->add_breadcrumb(crumb('current', 3));
+          $scope->clear_breadcrumbs;
+          Sentry::Scope->get_current_scope->capture_message('cleared');
+        });
+
+        is_deeply sent_event($transport)->{breadcrumbs}, [];
+      };
+
+      it 'keeps breadcrumbs added afterwards to any scope' => sub {
+        Sentry::Scope->with_scope(sub ($scope) {
+          $scope->clear_breadcrumbs;
+          Sentry::Scope->get_isolation_scope->add_breadcrumb(
+            crumb('isolation later', 4));
+          $scope->add_breadcrumb(crumb('current later', 5));
+          Sentry::Scope->get_current_scope->capture_message('cleared');
+        });
+
+        is_deeply sent_event($transport)->{breadcrumbs},
+          [crumb('isolation later', 4), crumb('current later', 5)];
+      };
+
+      it 'leaves the events outside of the block alone' => sub {
+        Sentry::Scope->with_scope(sub ($scope) {
+          $scope->clear_breadcrumbs;
+        });
+        Sentry::Scope->get_current_scope->capture_message('outside');
+
+        is_deeply sent_event($transport)->{breadcrumbs},
+          [crumb('global', 1), crumb('isolation', 2)];
+      };
+
+      it 'applies to nested blocks' => sub {
+        Sentry::Scope->with_scope(sub ($scope) {
+          $scope->clear_breadcrumbs;
+          Sentry::Scope->with_scope(sub ($) {
+            Sentry::Scope->get_current_scope->capture_message('nested');
+          });
+        });
+
+        is_deeply sent_event($transport)->{breadcrumbs}, [];
+      };
+    };
+
+    it 'clear_breadcrumbs() of the isolation scope hides global ones' => sub {
+      Sentry::Scope->get_global_scope->add_breadcrumb(crumb('global', 1));
+      Sentry::Scope->with_isolation_scope(sub ($isolation) {
+        $isolation->clear_breadcrumbs;
+        $isolation->add_breadcrumb(crumb('request', 2));
+        Sentry::Scope->get_current_scope->capture_message('request');
+      });
+
+      is_deeply sent_event($transport)->{breadcrumbs}, [crumb('request', 2)];
+    };
+
+    it 'remember the last event id in the isolation scope' => sub {
+      my $event_id
+        = Sentry::Scope->get_current_scope->capture_message('remembered');
+
+      is_deeply [
+        Sentry::Scope->get_isolation_scope->last_event_id,
+        Sentry::Scope->get_current_scope->last_event_id
+        ],
+        [$event_id, undef];
+    };
+
+    it 'do not remember transactions as last event' => sub {
+      Sentry::Scope->get_current_scope->capture_event(
+        { type => 'transaction', transaction => 'tx' });
+
+      is(Sentry::Scope->get_isolation_scope->last_event_id, undef);
+    };
+
+    it 'capture nothing with the client of an SDK not initialized' => sub {
+      Sentry::Scope->_reset;
+      my $event_id = Sentry::Scope->get_current_scope->capture_message('no');
+
+      is_deeply [ref Sentry::Scope->get_client, $event_id],
+        ['Sentry::Client::NoOp', undef];
+    };
+
+    it 'resolve the client from the current scope downwards' => sub {
+      my $global         = Sentry::Scope->get_client;
+      my $own            = Sentry::Client->new;
+      my $from_isolation = Sentry::Scope->with_isolation_scope(sub ($scope) {
+        $scope->set_client($own);
+        return Sentry::Scope->get_client;
+      });
+
+      is_deeply [$from_isolation == $own,
+        Sentry::Scope->get_client == $global],
+        [1, 1];
+    };
+  };
+
+  describe 'start_transaction()' => sub {
+    my $transport;
+
+    sub sampling ($transaction) {
+      return [
+        $transaction->sampled,         $transaction->sample_rate,
+        $transaction->sampling_method, $transaction->tags
+      ];
+    }
+
+    sub start (@args) {
+      return Sentry::Scope->get_current_scope->start_transaction(@args);
+    }
+
+    before each => sub {
+      Sentry::Scope->_reset;
+      $transport = Mock::Sentry::Transport::HTTP->new;
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        _options   => { traces_sample_rate => 1 },
+        _transport => $transport,
+      ));
+    };
+
+    after each => sub {
+      Sentry::Scope->_reset;
+    };
+
+    it 'samples with traces_sample_rate' => sub {
+      is_deeply sampling(start({ name => 'foo' })), [1, 1, 'client_rate', {}];
+    };
+
+    it 'keeps an explicit sampling decision' => sub {
+      is_deeply sampling(start({ sampled => 0 })),
+        [0, 0, 'explicitly_set', {}];
+    };
+
+    it 'inherits the sampling decision of the parent' => sub {
+      is_deeply sampling(start({ parent_sampled => 1 })),
+        [1, 1, 'inheritance', {}];
+    };
+
+    it 'passes max_spans to the transaction' => sub {
+      Sentry::Scope->get_client->get_options->{max_spans} = 5;
+
+      is start({})->max_spans, 5;
+    };
+
+    it 'sends the sample rate of the trace with its events' => sub {
+      my $transaction = start({});
+      $transaction->sampled(1)->sample_rate(0.75);
+      Sentry::Scope->get_current_scope->set_span($transaction);
+
+      Sentry::Scope->get_current_scope->capture_message('in the transaction');
+      $transaction->finish;
+
+      my $sampling = { sample_rate => '0.75', sampled => 'true' };
+      is_deeply [
+        $transport->sampling_contexts,
+        [
+          map { exists $_->{contexts}{trace}{dynamic_sampling_context} }
+            $transport->events_sent->@*
+        ]
+        ],
+        [[$sampling, $sampling], ['', '']];
+    };
+
+    it 'returns an unsampled transaction without a client' => sub {
+      Sentry::Scope->_reset;
+
+      is_deeply [ref start({ name => 'foo' }), start({})->sampled],
+        ['Sentry::Tracing::Transaction', 0];
     };
   };
 };

@@ -5,6 +5,7 @@ use Mojolicious;
 use Mojo::Parameters;
 use Sentry::DataScrubber;
 use Sentry::Logger qw(logger);
+use Sentry::Scope  ();
 use Sentry::SDK;
 use Try::Tiny qw(catch try);
 
@@ -15,28 +16,14 @@ sub register ($self, $app, $conf) {
     }
   );
 
-  # Callbacks of non-blocking calls run in the process-wide root scope and
-  # may change it at any time. Requests therefore start from the root scope
-  # as it was when the first request came in, without its breadcrumbs.
-  my $base_scope;
-
   # around_dispatch also covers hooks, bridges and rendering, not only the
   # action
   $app->hook(
     around_dispatch => sub ($next, $c) {
-      my $hub = Sentry::Hub->get_current_hub;
-      $base_scope //= _snapshot($hub->get_current_scope);
-
-      my $scope = $base_scope->clone->set_new_propagation_context;
-      $c->stash->{'sentry.scope'} = $scope;
-      _guarded(sub {
-        my $request_data
-          = _lazy_request_data($c->req, $c->app->sessions->cookie_name);
-        $c->stash->{'sentry.request_data'} = $request_data;
-        $scope->add_event_processor(_request_processor($request_data));
+      Sentry::Scope->with_isolation_scope(sub ($isolation) {
+        _guarded(sub { _start_request($c, $isolation) });
+        $next->();
       });
-
-      $hub->run_in_scope($scope, sub ($scope) { $next->() });
     }
   );
 
@@ -53,9 +40,12 @@ sub register ($self, $app, $conf) {
     after_dispatch => sub ($c) {
       my $transaction = $c->stash->{'sentry.transaction'} or return;
       _guarded(sub {
-        _finish_transaction($transaction,
-          $c->stash->@{qw(sentry.scope sentry.request_data)},
-          $c->res->code);
+        _finish_transaction(
+          $transaction,
+          $c->stash->{'sentry.scopes'},
+          $c->stash->{'sentry.request_data'},
+          $c->res->code
+        );
       });
     }
   );
@@ -70,7 +60,7 @@ sub register ($self, $app, $conf) {
         $c,
         sub {
           _guarded(sub {
-            Sentry::Hub->get_current_hub->capture_exception(
+            Sentry::Scope->get_current_scope->capture_exception(
               $exception,
               {
                 mechanism => { type => 'auto.http.mojolicious', handled => 0 }
@@ -85,44 +75,57 @@ sub register ($self, $app, $conf) {
 
   $app->helper(
     'sentry.run_in_scope' => sub ($c, $cb) {
-      _in_request_scope($c, sub { $cb->(Sentry::Hub->get_current_scope) });
+      _in_request_scope($c,
+        sub { $cb->(Sentry::Scope->get_isolation_scope) });
     }
   );
 }
 
+# Each request is a trace of its own. Breadcrumbs and spans recorded
+# outside of requests (e.g. by timers) belong to no request.
+sub _start_request ($c, $isolation) {
+  my $current = Sentry::Scope->get_current_scope;
+  $c->stash->{'sentry.scopes'} = [$isolation, $current];
+  $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
+
+  my $request_data
+    = _lazy_request_data($c->req, $c->app->sessions->cookie_name);
+  $c->stash->{'sentry.request_data'} = $request_data;
+  $isolation->set_new_propagation_context->clear_breadcrumbs
+    ->add_event_processor(_request_processor($request_data));
+  return;
+}
+
 sub _start_transaction ($c) {
   my $transaction_name = $c->match->endpoint->to_string || '/';
-  my $transaction      = Sentry::SDK->start_transaction({
+  my $current          = Sentry::Scope->get_current_scope;
+  my $transaction      = $current->start_transaction({
     name => $transaction_name, op => 'http.server', });
   $c->stash->{'sentry.transaction'} = $transaction;
-
-  Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->set_transaction_name($transaction_name);
-    $scope->set_span($transaction);
-  });
+  $current->set_transaction_name($transaction_name)->set_span($transaction);
 
   # Requests that are never rendered (client went away, missing render after
   # render_later) don't reach after_dispatch. The closure must not hold the
   # controller: the controller holds the transaction via its stash and the
   # closure via its tx, so every request would leak.
-  my ($scope, $request_data)
-    = $c->stash->@{qw(sentry.scope sentry.request_data)};
+  my ($scopes, $request_data)
+    = $c->stash->@{qw(sentry.scopes sentry.request_data)};
   $c->tx->on(
     finish => sub ($tx) {
       _guarded(sub {
-        _finish_transaction($transaction, $scope, $request_data,
+        _finish_transaction($transaction, $scopes, $request_data,
           $tx->res->code);
       });
     }
   );
 }
 
-sub _finish_transaction ($transaction, $scope, $request_data, $status) {
+sub _finish_transaction ($transaction, $scopes, $request_data, $status) {
   return if defined $transaction->timestamp;
 
-  Sentry::Hub->get_current_hub->run_in_scope(
-    $scope,
-    sub ($scope) {
+  _in_scopes(
+    $scopes,
+    sub {
       # Only sampled transactions are sent, only they need the request data
       $transaction->request($request_data->())
         if $transaction->sampled && $request_data;
@@ -132,18 +135,12 @@ sub _finish_transaction ($transaction, $scope, $request_data, $status) {
   );
 }
 
-# The root scope as it is at the first request, without what belongs to
-# whatever ran outside of requests until then
-sub _snapshot ($root_scope) {
-  my $snapshot = $root_scope->clone->clear_breadcrumbs;
-  $snapshot->set_span(undef);
-  $snapshot->set_transaction_name(undef);
-  return $snapshot;
+sub _in_request_scope ($c, $cb) {
+  return _in_scopes($c->stash->{'sentry.scopes'}, $cb);
 }
 
-sub _in_request_scope ($c, $cb) {
-  my $scope = $c->stash->{'sentry.scope'} or return $cb->();
-  return Sentry::Hub->get_current_hub->run_in_scope($scope, $cb);
+sub _in_scopes ($scopes, $cb) {
+  return $scopes ? Sentry::Scope->use_scopes($scopes->@*, $cb) : $cb->();
 }
 
 # A failing SDK must not change what the application does

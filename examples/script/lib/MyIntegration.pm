@@ -6,13 +6,12 @@ use Mojo::Base 'Sentry::Integration::Base', -signatures;
 sub install ($self) {
   $self->patch(
     'MyLib', 'MyLib', 'foo2',
-    sub ($integration, $hub, $orig, @args) {
+    sub ($integration, $orig, @args) {
       return $integration->in_span(
-        $hub,
         { op => 'function', description => 'MyLib::foo2' },
         sub ($span) { $orig->(@args) },
         sub ($span, $error, @) {
-          $hub->add_breadcrumb({
+          $integration->add_breadcrumb({
             category => 'mylib',
             message  => 'foo2 ' . ($error ? 'died' : 'returned'),
           })

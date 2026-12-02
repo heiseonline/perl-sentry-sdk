@@ -10,7 +10,7 @@ sub install ($self) {
     'LWP::UserAgent',
     'LWP::UserAgent',
     'simple_request',
-    sub ($integration, $hub, $orig, $ua, $request, @args) {
+    sub ($integration, $orig, $ua, $request, @args) {
 
       # Requests to the Sentry server itself
       return $orig->($ua, $request, @args)
@@ -22,7 +22,6 @@ sub install ($self) {
       my $method = $request->method;
 
       return $integration->in_span(
-        $hub,
         {
           op          => 'http.client',
           description => "$method $url",
@@ -30,7 +29,7 @@ sub install ($self) {
         },
         sub ($span) {
           $integration->propagate_trace(
-            $hub, $span,
+            $span,
             $request->uri->as_string,
             sub (%headers) { $request->header(%headers) }
           );
@@ -40,7 +39,7 @@ sub install ($self) {
           my $status = $response && $response->code;
           $span->set_http_status($status) if $span && $status;
 
-          $hub->add_breadcrumb({
+          $integration->add_breadcrumb({
             type     => 'http',
             category => 'http',
             data     => {

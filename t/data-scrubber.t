@@ -9,7 +9,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 
 use Sentry::Client;
 use Sentry::DataScrubber;
-use Sentry::Hub;
+use Sentry::Scope;
 use Test::Spec;
 
 describe 'Sentry::DataScrubber' => sub {
@@ -70,12 +70,12 @@ describe 'Sentry::DataScrubber' => sub {
     };
 
     it 'is taken from the client options' => sub {
-      my $hub = Sentry::Hub->get_current_hub;
-      $hub->client(
+      my $global = Sentry::Scope->get_global_scope;
+      $global->set_client(
         Sentry::Client->new(_options => { denylist => 'customer_id' }));
 
       my $scrubber = Sentry::DataScrubber->from_current_client('my_cookie');
-      $hub->client(undef);
+      $global->set_client(undef);
 
       is_deeply $scrubber->params(
         { customerId => 1, my_cookie => 2, other => 3 }),

@@ -5,8 +5,10 @@ use Mojo::Base 'Sentry::Tracing::Span', -signatures;
 
 use Sentry::Logger  qw(logger);
 use Sentry::Options ();
+use Sentry::Scope   ();
+use Sentry::Tracing::SamplingMethod;
+use Sentry::Util qw(random);
 
-has _hub        => undef;
 has _span_count => 0;
 has sampled     => undef;
 has context     => undef;
@@ -47,7 +49,68 @@ sub finish ($self) {
     type            => 'transaction',
   );
 
-  $self->_hub->capture_event(\%transaction);
+  # The scopes in effect when it ends: integrations finish transactions in
+  # the scopes of their unit of work
+  Sentry::Scope->get_current_scope->capture_event(\%transaction);
+}
+
+# Sets sampled, sample_rate and sampling_method from the options of the
+# client and the sampling context (parent_sampled: the decision of an
+# incoming trace)
+sub decide_sampling ($self, $options, $sampling_context) {
+
+  # Tracing is disabled
+  if (!$options->{traces_sample_rate}) {
+    $self->sampled(0);
+    return $self;
+  }
+
+  # The user forced a sampling decision via the transaction context
+  if (defined $self->sampled) {
+    $self->sampling_method(Sentry::Tracing::SamplingMethod->Explicit);
+    $self->sample_rate($self->sampled ? 1 : 0);
+    return $self;
+  }
+
+  my $sample_rate;
+  if (defined $sampling_context->{parent_sampled}) {
+    $sample_rate = $sampling_context->{parent_sampled} ? 1 : 0;
+    $self->sampling_method(Sentry::Tracing::SamplingMethod->Inheritance);
+  } else {
+    $sample_rate = $options->{traces_sample_rate};
+    $self->sampling_method(Sentry::Tracing::SamplingMethod->Rate);
+  }
+  $self->sample_rate($sample_rate);
+
+  if (!$sample_rate) {
+    logger->log(
+      'Discarding transaction because a negative sampling decision was inherited or traces_sample_rate is 0',
+      'Tracing'
+    );
+    $self->sampled(0);
+    return $self;
+  }
+
+  # random() is in [0, 1), so a rate of 1 keeps every transaction
+  $self->sampled(random() < $sample_rate);
+
+  if (!$self->sampled) {
+    logger->log(
+      "Discarding transaction because it's not included in the random sample (sampling rate = $sample_rate)",
+      'Tracing',
+    );
+    return $self;
+  }
+
+  logger->log(
+    sprintf(
+      'Starting %s transaction - %s',
+      $self->op // '(unknown op)',
+      $self->name
+    ),
+    'Tracing',
+  );
+  return $self;
 }
 
 sub _descendants ($self, $span) {

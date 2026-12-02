@@ -1,6 +1,8 @@
 package Sentry::Integration::DBI;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
+use Sentry::Scope ();
+
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
 
@@ -31,12 +33,11 @@ sub install ($self) {
       'DBI',
       'DBI::db',
       $method,
-      sub ($integration, $hub, $orig, $dbh, $statement, $attr = undef, @bind)
-      {
+      sub ($integration, $orig, $dbh, $statement, $attr = undef, @bind) {
         return $orig->($dbh, $statement, $attr, @bind) if $In_statement;
 
         my $sql = ref $statement ? $statement->{Statement} : $statement;
-        return $integration->_record($hub, $dbh, $sql, \@bind,
+        return $integration->_record($dbh, $sql, \@bind,
           sub { $orig->($dbh, $statement, $attr, @bind) });
       }
     );
@@ -46,10 +47,10 @@ sub install ($self) {
     'DBI',
     'DBI::st',
     'execute',
-    sub ($integration, $hub, $orig, $sth, @bind) {
+    sub ($integration, $orig, $sth, @bind) {
       return $orig->($sth, @bind) if $In_statement;
 
-      return $integration->_record($hub, $sth->{Database}, $sth->{Statement},
+      return $integration->_record($sth->{Database}, $sth->{Statement},
         \@bind, sub { $orig->($sth, @bind) });
     }
   );
@@ -57,15 +58,12 @@ sub install ($self) {
   return;
 }
 
-sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
+sub _record ($self, $dbh, $sql, $bind, $code) {
   local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   # Bind values may be credentials or personal data and, unlike request
   # parameters, have no names a scrubber could judge them by
-  my $client = $hub->client;
-  my @params
-    = $client
-    && $client->get_options->{record_sql_params}
+  my @params = Sentry::Scope->get_client->get_options->{record_sql_params}
     && $bind->@* ? ('db.params' => [$bind->@*]) : ();
 
   my $driver = _attribute($dbh, 'Driver', 'Name') // '';
@@ -75,12 +73,11 @@ sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
   );
 
   return $self->in_span(
-    $hub,
     { op => 'db', description => $sql, data => \%data },
     $code,
     sub ($span, $error, @) {
       return unless $self->breadcrumbs;
-      $hub->add_breadcrumb({
+      $self->add_breadcrumb({
         type     => 'query',
         category => 'query',
         message  => $sql,

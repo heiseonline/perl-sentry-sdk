@@ -12,8 +12,8 @@ use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
 use Mojo::Util 'dumper';
 use Capture::Tiny 'capture_stderr';
-use Sentry::Hub;
 use Sentry::Logger 'logger';
+use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
@@ -47,12 +47,20 @@ sub default_options () {
   );
 }
 
-describe 'Sentry::SDK' => sub {
-  my $hub;
+sub scope_data ($scope) {
+  return { map { ($_ => scalar $scope->$_) }
+      qw(breadcrumbs contexts extra level tags user) };
+}
 
+sub client () { Sentry::SDK->get_client }
+
+sub bind_client ($client) {
+  Sentry::Scope->get_global_scope->set_client($client);
+}
+
+describe 'Sentry::SDK' => sub {
   before each => sub {
-    $hub = Sentry::Hub->get_current_hub();
-    $hub->reset();
+    Sentry::Scope->_reset;
   };
 
   it 'has a $VERSION' => sub {
@@ -73,11 +81,11 @@ describe 'Sentry::SDK' => sub {
     };
 
     it 'creates a client' => sub {
-      isa_ok $hub->client, 'Sentry::Client';
+      isa_ok client, 'Sentry::Client';
     };
 
     it 'passes normalized options to the client' => sub {
-      is_deeply $hub->client->get_options,
+      is_deeply client->get_options,
         {
           default_options(),
           debug              => 1,
@@ -98,7 +106,7 @@ describe 'Sentry::SDK' => sub {
 
       is_deeply [
         \%options,
-        $hub->client->get_options->@{qw(trace_propagation_targets _metadata)}
+        client->get_options->@{qw(trace_propagation_targets _metadata)}
         ],
         [
           {
@@ -124,7 +132,7 @@ describe 'Sentry::SDK' => sub {
 
       Sentry::SDK->init();
 
-      is_deeply $hub->client->get_options,
+      is_deeply client->get_options,
         {
           default_options(),
           dsn                => 'https://env@example.com/1',
@@ -143,14 +151,14 @@ describe 'Sentry::SDK' => sub {
         Sentry::SDK->init({ dsn => 'https://key@example.com/1' })
       };
 
-      is_deeply [$stderr, $hub->client->get_options],
+      is_deeply [$stderr, client->get_options],
         ['', { default_options(), dsn => 'https://key@example.com/1' }];
     };
 
     it 'disables SDK if DSN is empty' => sub {
       Sentry::SDK->init({ dsn => '' });
 
-      is($hub->client, undef, 'client is undefined');
+      isa_ok client, 'Sentry::Client::NoOp';
 
       lives_ok { Sentry::SDK->capture_message('foo') };
     };
@@ -161,7 +169,7 @@ describe 'Sentry::SDK' => sub {
 
     before each => sub {
       $client = Mock::Sentry::Client->new;
-      $hub->client($client);
+      bind_client($client);
     };
 
     it 'capture_message()' => sub {
@@ -216,7 +224,7 @@ describe 'Sentry::SDK' => sub {
   describe 'flush() and close()' => sub {
     it 'delegate to the client' => sub {
       my $transport = Mock::Sentry::Transport::HTTP->new;
-      $hub->client(Sentry::Client->new(_transport => $transport));
+      bind_client(Sentry::Client->new(_transport => $transport));
 
       my @results = (Sentry::SDK->flush(1), Sentry::SDK->close(2));
       Sentry::SDK->capture_message('too late');
@@ -230,7 +238,7 @@ describe 'Sentry::SDK' => sub {
     };
   };
 
-  it 'configure_scope()' => sub {
+  it 'configure_scope() passes the isolation scope' => sub {
     my %user = (id => 1, email => 'john.doe@example.com');
 
     Sentry::SDK->configure_scope(sub ($scope) {
@@ -238,12 +246,13 @@ describe 'Sentry::SDK' => sub {
       $scope->set_user({%user});
     });
 
-    my $scope = $hub->get_current_scope();
-    is_deeply $scope->tags => { foo => 'bar' };
-    is_deeply $scope->user => \%user;
+    my $scope = Sentry::SDK->get_isolation_scope;
+    is_deeply [$scope->tags, $scope->user,
+      Sentry::SDK->get_current_scope->tags],
+      [{ foo => 'bar' }, \%user, {}];
   };
 
-  it 'sets scope data' => sub {
+  it 'sets scope data on the isolation scope' => sub {
     Sentry::SDK->set_tag(a => 1);
     Sentry::SDK->set_tags({ b => 2 });
     Sentry::SDK->set_extra(c => 3);
@@ -251,48 +260,237 @@ describe 'Sentry::SDK' => sub {
     Sentry::SDK->set_context(e => { f => 5 });
     Sentry::SDK->set_user({ id => 6 });
     Sentry::SDK->set_level(Sentry::Severity->Warning);
+    Sentry::SDK->add_breadcrumb({ message => 'crumb', timestamp => 7 });
 
-    my $scope = $hub->get_current_scope;
     is_deeply [
-      $scope->tags, $scope->extra, $scope->contexts,
-      $scope->user, $scope->level
+      map { scope_data($_) } Sentry::SDK->get_isolation_scope,
+      Sentry::SDK->get_current_scope
       ],
       [
-        { a  => 1, b => 2 },
-        { c  => 3, d => 4 },
-        { e  => { f => 5 } },
-        { id => 6 },
-        'warning'
+        {
+          breadcrumbs => [{ message => 'crumb', timestamp => 7 }],
+          contexts    => { e => { f => 5 } },
+          extra       => { c => 3, d => 4 },
+          level       => 'warning',
+          tags        => { a  => 1, b => 2 },
+          user        => { id => 6 },
+        },
+        scope_data(Sentry::Scope->new),
       ];
   };
 
-  it 'with_scope() isolates changes and returns the result' => sub {
-    my $result = Sentry::SDK->with_scope(sub ($scope) {
-      Sentry::SDK->set_tag(inner => 1);
-      return $hub->get_current_scope == $scope ? 'current' : 'other';
-    });
+  describe 'with_scope()' => sub {
+    it 'forks the current scope and returns the result' => sub {
+      my $outer = Sentry::SDK->get_current_scope;
+      $outer->set_tag(outer => 1);
 
-    is_deeply [$result, $hub->get_current_scope->tags], ['current', {}];
+      my @result = Sentry::SDK->with_scope(sub ($scope) {
+        $scope->set_tag(inner => 1);
+        return (
+          Sentry::SDK->get_current_scope == $scope ? 'current' : 'other',
+          $scope->tags);
+      });
+
+      is_deeply [@result, Sentry::SDK->get_current_scope == $outer,
+        $outer->tags],
+        ['current', { outer => 1, inner => 1 }, 1, { outer => 1 }];
+    };
+
+    it 'keeps the isolation scope' => sub {
+      my $isolation = Sentry::SDK->get_isolation_scope;
+      my $inside
+        = Sentry::SDK->with_scope(sub ($) { Sentry::SDK->get_isolation_scope });
+
+      ok $inside == $isolation;
+    };
+
+    it 'restores the scope and rethrows exceptions' => sub {
+      my $outer = Sentry::SDK->get_current_scope;
+      my $error = Mojo::Exception->new('inner');
+
+      eval {
+        Sentry::SDK->with_scope(sub ($) { die $error });
+      };
+
+      is_deeply [$@, Sentry::SDK->get_current_scope == $outer], [$error, 1];
+    };
   };
 
-  it 'get_current_span()' => sub {
-    my $span = Sentry::Tracing::Span->new;
-    $hub->get_current_scope->set_span($span);
+  describe 'with_isolation_scope()' => sub {
+    it 'forks the isolation and the current scope' => sub {
+      my @outer
+        = (Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope);
+      $outer[0]->set_tag(isolation => 1);
+      $outer[1]->set_tag(current   => 1);
 
-    is(Sentry::SDK->get_current_span, $span);
+      my @inside = Sentry::SDK->with_isolation_scope(sub ($scope) {
+        Sentry::SDK->set_tag(inner => 1);
+        return (
+          $scope == Sentry::SDK->get_isolation_scope,
+          map { $_->tags } Sentry::SDK->get_isolation_scope,
+          Sentry::SDK->get_current_scope
+        );
+      });
+
+      is_deeply [
+        @inside,
+        Sentry::SDK->get_isolation_scope == $outer[0],
+        Sentry::SDK->get_current_scope == $outer[1],
+        map { $_->tags } @outer
+        ],
+        [
+          1,
+          { isolation => 1, inner => 1 },
+          { current   => 1 },
+          1, 1,
+          { isolation => 1 },
+          { current   => 1 }
+        ];
+    };
+
+    it 'restores the scopes and rethrows exceptions' => sub {
+      my @outer
+        = (Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope);
+
+      eval {
+        Sentry::SDK->with_isolation_scope(sub ($) { die "inner\n" });
+      };
+
+      is_deeply [
+        $@,
+        Sentry::SDK->get_isolation_scope == $outer[0],
+        Sentry::SDK->get_current_scope == $outer[1]
+        ],
+        ["inner\n", 1, 1];
+    };
+
+    it 'keeps last_event_id per isolation scope' => sub {
+      bind_client(Mock::Sentry::Client->new(event_id => 'outer'));
+      Sentry::SDK->capture_message('outer');
+
+      my $inner = Sentry::SDK->with_isolation_scope(sub ($) {
+        client->event_id('inner');
+        Sentry::SDK->capture_message('inner');
+        return Sentry::SDK->last_event_id;
+      });
+
+      is_deeply [$inner, Sentry::SDK->last_event_id], ['inner', 'outer'];
+    };
   };
 
-  it 'add_breadcrumb()' => sub {
-    my %breadcrumb = (
-      type      => 'query',
-      category  => 'mycat',
-      data      => { my => 'data' },
-      timestamp => time,
+  describe 'enter_isolation_scope()' => sub {
+    my @outer;
+
+    before each => sub {
+      @outer
+        = (Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope);
+    };
+
+    sub in_effect () {
+      return [Sentry::SDK->get_isolation_scope,
+        Sentry::SDK->get_current_scope];
+    }
+
+    it 'forks both scopes until the guard leaves them' => sub {
+      my $guard   = Sentry::SDK->enter_isolation_scope;
+      my $entered = in_effect;
+      $guard->leave;
+
+      is_deeply [(map { $entered->[$_] != $outer[$_] } 0, 1), in_effect],
+        [1, 1, \@outer];
+    };
+
+    it 'leaves when the guard is destroyed' => sub {
+      { my $guard = Sentry::SDK->enter_isolation_scope; }
+
+      is_deeply in_effect, \@outer;
+    };
+
+    it 'leaves only once' => sub {
+      my $first = Sentry::SDK->enter_isolation_scope;
+      $first->leave;
+      my $second  = Sentry::SDK->enter_isolation_scope;
+      my $entered = in_effect;
+      $first->leave;
+
+      is_deeply in_effect, $entered;
+    };
+
+    it 'also leaves scopes entered later and not left' => sub {
+      my $outer_guard = Sentry::SDK->enter_isolation_scope;
+      my $inner_guard = Sentry::SDK->enter_isolation_scope;
+      $outer_guard->leave;
+      my $after = in_effect;
+      $inner_guard->leave;
+
+      is_deeply [$after, in_effect], [\@outer, \@outer];
+    };
+
+    it 'does not touch a scope switched by with_scope meanwhile' => sub {
+      my ($guard, $entered);
+      Sentry::SDK->with_scope(sub ($) {
+        $guard   = Sentry::SDK->enter_isolation_scope;
+        $entered = in_effect;
+      });
+      $guard->leave;
+
+      is_deeply in_effect, \@outer;
+    };
+  };
+
+  describe 'get_client()' => sub {
+    it 'is a client that captures nothing before init' => sub {
+      my $client = Sentry::SDK->get_client;
+
+      is_deeply [
+        ref $client,                          $client->is_active,
+        Sentry::SDK->capture_message('lost'), Sentry::SDK->last_event_id,
+        Sentry::SDK->flush
+        ],
+        ['Sentry::Client::NoOp', 0, undef, undef, 1];
+    };
+  };
+
+  describe 'init()' => sub {
+    it 'closes the previous client' => sub {
+      my $transport = Mock::Sentry::Transport::HTTP->new;
+      my $previous  = Sentry::Client->new(_transport => $transport);
+      bind_client($previous);
+
+      Sentry::SDK->init({ dsn => 'https://key@example.com/1' });
+
+      is_deeply [$transport->flushes, $previous->is_active,
+        client != $previous],
+        [[undef], 0, 1];
+    };
+  };
+
+  it 'get_current_span() falls back to the isolation scope' => sub {
+    my ($current, $isolation) = map { Sentry::Tracing::Span->new } 1, 2;
+    Sentry::SDK->get_isolation_scope->set_span($isolation);
+    my $from_isolation = Sentry::SDK->get_current_span;
+    Sentry::SDK->get_current_scope->set_span($current);
+
+    is_deeply [$from_isolation, Sentry::SDK->get_current_span],
+      [$isolation, $current];
+  };
+
+  it 'add_breadcrumb() passes the hint to before_breadcrumb' => sub {
+    bind_client(Sentry::Client->new(
+      _options => {
+        before_breadcrumb => sub ($crumb, $hint) {
+          return { $crumb->%*, hinted => $hint->{value} };
+        }
+      }
+    ));
+
+    Sentry::SDK->add_breadcrumb({ message => 'crumb', timestamp => 1 },
+      { value => 42 });
+
+    is_deeply(
+      Sentry::SDK->get_isolation_scope->breadcrumbs,
+      [{ message => "crumb", timestamp => 1, hinted => 42 }]
     );
-
-    Sentry::SDK->add_breadcrumb({%breadcrumb});
-
-    is_deeply $hub->get_current_scope()->breadcrumbs, [{%breadcrumb}];
   };
 
   it 'start_transaction()' => sub {

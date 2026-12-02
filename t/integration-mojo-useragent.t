@@ -12,7 +12,7 @@ use Mojo::IOLoop;
 use Mojo::UserAgent;
 use Mojolicious;
 use Sentry::Client;
-use Sentry::Hub;
+use Sentry::Scope;
 use Sentry::Integration::MojoUserAgent;
 use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
@@ -24,16 +24,14 @@ sub http_data ($breadcrumb) {
 }
 
 describe 'Sentry::Integration::MojoUserAgent' => sub {
-  my $hub;
   my $ua;
   my $span;
 
   before each => sub {
-    $hub = Sentry::Hub->get_current_hub;
-    $hub->reset;
-    $hub->client(Sentry::Client->new);
+    Sentry::Scope->_reset;
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
 
-    Sentry::Integration::MojoUserAgent->new->setup_once(sub { }, sub {$hub});
+    Sentry::Integration::MojoUserAgent->new->setup_once(sub { });
 
     my $app = Mojolicious->new;
     $app->log->level('fatal');
@@ -53,14 +51,14 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   };
 
   it 'records blocking requests' => sub {
-    $hub->get_current_scope->set_span($span);
+    Sentry::Scope->get_current_scope->set_span($span);
 
     $ua->get('/created');
 
     my ($child) = $span->spans->@*;
     is_deeply [
-      http_data($hub->get_current_scope->breadcrumbs->[0]), $child->status,
-      defined $child->timestamp
+      http_data(Sentry::Scope->get_isolation_scope->breadcrumbs->[0]),
+      $child->status, defined $child->timestamp
       ],
       [
         {
@@ -77,9 +75,9 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     my $span_finished_before_response;
 
     before each => sub {
-      $hub->with_scope(sub ($scope) {
+      Sentry::Scope->with_isolation_scope(sub ($scope) {
         $request_scope = $scope;
-        $scope->set_span($span);
+        Sentry::Scope->get_current_scope->set_span($span);
 
         $ua->get(
           '/created' => sub ($ua, $tx) {
@@ -101,10 +99,10 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
         [!!0, 'ok', 1];
     };
 
-    it 'adds the breadcrumb to the scope of the caller' => sub {
+    it 'adds the breadcrumb to the isolation scope of the caller' => sub {
       is_deeply [
         (map { http_data($_) } $request_scope->breadcrumbs->@*),
-        scalar $hub->get_current_scope->breadcrumbs->@*,
+        scalar Sentry::Scope->get_isolation_scope->breadcrumbs->@*,
         ],
         [
           {

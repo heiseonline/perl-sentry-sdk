@@ -6,9 +6,9 @@ use CGI::Application::Plugin::Sentry::Request;
 use Data::Dumper ();
 use HTTP::Status qw(HTTP_FOUND HTTP_OK);
 use Sentry::DataScrubber;
-use Sentry::Hub;
 use Sentry::Logger  qw(logger);
 use Sentry::Options ();
+use Sentry::Scope   ();
 use Sentry::SDK;
 use Try::Tiny qw(catch try);
 
@@ -47,7 +47,7 @@ sub _prerun ($c, $rm) {
 # no other callback is called.
 sub _error ($c, $error) {
   _guarded(sub {
-    Sentry::Hub->get_current_hub->capture_exception($error,
+    Sentry::Scope->get_current_scope->capture_exception($error,
       { mechanism => { type => 'auto.http.cgi_application', handled => 0 } });
 
     my $request = $c->{ +__PACKAGE__ } or return;
@@ -77,8 +77,7 @@ sub _teardown ($c) {
 
     my $dump = _dump(Sentry::Options->with_env($options));
     if (defined $initialized_with && $dump eq $initialized_with) {
-      my $client = Sentry::Hub->get_current_hub->client;
-      $client->update_callbacks($options) if $client;
+      Sentry::Scope->get_client->update_callbacks($options);
       return;
     }
 
@@ -252,12 +251,15 @@ L</Errors>).
 
 =head2 Requests
 
-Every request runs in its own scope, pushed in the C<prerun> callback (before
-C<cgiapp_prerun>) and
-popped when the request ends. Tags, breadcrumbs etc. set during the request
-stay in that scope. C<cgiapp_init> and C<setup> run before it exists: set
-request specific data such as the user in C<cgiapp_prerun> or later, in a
-persistent process it would be kept for all later requests otherwise.
+Every request runs in its own isolation and current scope (see
+L<Sentry::SDK/"SCOPES">), entered in the C<prerun> callback (before
+C<cgiapp_prerun>) and left when the request ends, also when it dies outside
+of the run mode. Tags, the user, breadcrumbs etc. set during the request
+stay in its scopes; breadcrumbs recorded before the request are not
+attached to its events. C<cgiapp_init> and C<setup> run before the scopes
+exist: set request specific data such as the user in C<cgiapp_prerun> or
+later, in a persistent process it would be kept for all later requests
+otherwise.
 
 The transaction is named after the request method and run mode (e.g.
 C<GET show>) and gets the HTTP status from C<header_props> (C<-status>,

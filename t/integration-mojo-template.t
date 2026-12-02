@@ -10,7 +10,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Mojo::Exception;
 use Mojo::Template;
 use Sentry::Client;
-use Sentry::Hub;
+use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Stacktrace;
 use Sentry::Tracing::Span;
@@ -23,17 +23,17 @@ sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
 
 describe 'Sentry::Integration::MojoTemplate' => sub {
   my $integration;
-  my $hub;
 
   before each => sub {
+    Sentry::Scope->_reset;
     $integration = Sentry::Integration::MojoTemplate->new(
       tracing        => 1,
       fix_stacktrace => 1,
     );
-    $hub = Sentry::Hub->new(client =>
-        Sentry::Client->new(_options => { integrations => [$integration] }));
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(_options => { integrations => [$integration] }));
 
-    $integration->setup_once(sub { }, sub {$hub});
+    $integration->setup_once(sub { });
   };
 
   after each => sub {
@@ -41,7 +41,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   };
 
   it 'creates a span when rendering template' => sub {
-    my $scope = $hub->get_current_scope;
+    my $scope = Sentry::Scope->get_current_scope;
     my $span  = Sentry::Tracing::Span->new();
     $scope->set_span($span);
 
@@ -57,7 +57,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 
   it 'propagates exceptions and finishes the span' => sub {
     my $span = Sentry::Tracing::Span->new();
-    $hub->get_current_scope->set_span($span);
+    Sentry::Scope->get_current_scope->set_span($span);
 
     no warnings 'redefine';
     local *Mojo::Template::parse = sub { die "parse failed\n" };
@@ -69,7 +69,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 
   it 'fixes stacktrace' => sub {
     $integration->fix_stacktrace(1);
-    my $scope = $hub->get_current_scope;
+    my $scope = Sentry::Scope->get_current_scope;
     my $span  = Sentry::Tracing::Span->new();
     $scope->set_span($span);
 
@@ -108,7 +108,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 
   it 'does not fix stacktrace when fix_stacktrace is false' => sub {
     $integration->fix_stacktrace(0);
-    my $scope = $hub->get_current_scope;
+    my $scope = Sentry::Scope->get_current_scope;
     my $span  = Sentry::Tracing::Span->new();
     $scope->set_span($span);
 

@@ -12,7 +12,7 @@ use Mojo::Util qw(dumper);
 use Scalar::Util 'looks_like_number';
 use Mock::LWP::UserAgent;
 use Sentry::Client;
-use Sentry::Hub;
+use Sentry::Scope;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Tracing::Span;
 use Test::Spec;
@@ -20,14 +20,14 @@ use Test::Spec;
 describe 'Sentry::Integration::LwpUserAgent' => sub {
   my $http;
   my $integration;
-  my $hub;
 
   before each => sub {
+    Sentry::Scope->_reset;
     $integration = Sentry::Integration::LwpUserAgent->new;
-    $hub         = Sentry::Hub->new(client =>
-        Sentry::Client->new(_options => { integrations => [$integration] }));
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(_options => { integrations => [$integration] }));
 
-    $integration->setup_once(sub { }, sub {$hub});
+    $integration->setup_once(sub { });
 
     $http = Mock::LWP::UserAgent->new(next_status_code => HTTP_CREATED);
   };
@@ -35,14 +35,14 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   it 'adds a single breadcrumb' => sub {
     $http->get('http://example.com/');
 
-    my @breadcrumbs = $hub->get_current_scope->breadcrumbs->@*;
+    my @breadcrumbs = Sentry::Scope->get_isolation_scope->breadcrumbs->@*;
     is scalar @breadcrumbs, 1;
   };
 
   it 'sets request information as breadcrumb item' => sub {
     $http->get('http://example.com/');
 
-    my %crumb = $hub->get_current_scope->breadcrumbs->[0]->%*;
+    my %crumb = Sentry::Scope->get_isolation_scope->breadcrumbs->[0]->%*;
     ok looks_like_number delete $crumb{timestamp};
     is_deeply \%crumb,
       {
@@ -57,7 +57,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   };
 
   it 'sets the Sentry-Trace request header' => sub {
-    my $scope = $hub->get_current_scope;
+    my $scope = Sentry::Scope->get_current_scope;
     my $span  = Sentry::Tracing::Span->new(tags => { foo => 'bar' });
     $scope->set_span($span);
 
@@ -69,13 +69,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
   describe 'trace_propagation_targets' => sub {
     my $sentry_trace_header_for = sub ($url) {
-      $hub->get_current_scope->set_span(Sentry::Tracing::Span->new);
+      Sentry::Scope->get_current_scope->set_span(Sentry::Tracing::Span->new);
       $http->get($url);
       return defined $http->requests->[-1]->header('Sentry-Trace') ? 1 : 0;
     };
 
     it 'adds the header only for matching URLs' => sub {
-      $hub->client->_options->{trace_propagation_targets} = [
+      Sentry::Scope->get_client->_options->{trace_propagation_targets} = [
         'api.example.com',     'https://example.com/api',
         'https://example.org', qr{^https://internal\.}
       ];
@@ -100,7 +100,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
 
     it 'adds no header without a client' => sub {
-      $hub->client(undef);
+      Sentry::Scope->get_global_scope->set_client(undef);
 
       is $sentry_trace_header_for->('http://api.example.com/x'), 0;
     };
@@ -109,13 +109,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   it 'filters credentials in recorded URLs' => sub {
     $http->get('https://user:pass@example.com/?token=abc&page=2');
 
-    is $hub->get_current_scope->breadcrumbs->[-1]{data}{url},
-      'https://example.com/?token=%5BFiltered%5D&page=2';
+    is(Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}{url},
+      'https://example.com/?token=%5BFiltered%5D&page=2');
   };
 
   it 'records serializable span data' => sub {
     my $span = Sentry::Tracing::Span->new();
-    $hub->get_current_scope->set_span($span);
+    Sentry::Scope->get_current_scope->set_span($span);
 
     $http->get('http://example.com/');
 
@@ -133,7 +133,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
   it 'records each request of a redirect chain' => sub {
     my $span = Sentry::Tracing::Span->new();
-    $hub->get_current_scope->set_span($span);
+    Sentry::Scope->get_current_scope->set_span($span);
     $http->responses([
       HTTP::Response->new(302, 'Found', [Location => 'http://example.com/b']),
       HTTP::Response->new(HTTP_OK),
@@ -147,7 +147,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
   it 'finishes the span and rethrows when the request dies' => sub {
     my $span = Sentry::Tracing::Span->new();
-    $hub->get_current_scope->set_span($span);
+    Sentry::Scope->get_current_scope->set_span($span);
     $http->die_with("connection exploded\n");
 
     my $error = do {
@@ -162,12 +162,12 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    $hub->client(
+    Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { default_integrations => 0 }));
 
     $http->get('http://example.com/');
 
-    is_deeply $hub->get_current_scope->breadcrumbs, [];
+    is_deeply(Sentry::Scope->get_isolation_scope->breadcrumbs, []);
   };
 };
 

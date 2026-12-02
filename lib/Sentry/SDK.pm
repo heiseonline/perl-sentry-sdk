@@ -3,29 +3,14 @@ use Mojo::Base -base, -signatures;
 
 use version 0.77;
 use Sentry::Client;
-use Sentry::Hub;
 use Sentry::Logger  qw(logger);
 use Sentry::Options ();
+use Sentry::Scope;
 
 our $VERSION = version->declare('1.3.9');
 
-sub _call_on_hub ($method, @args) {
-  my $hub = Sentry::Hub->get_current_hub();
-
-  if (my $cb = $hub->can($method)) {
-    return $cb->($hub, @args);
-  }
-
-  die
-    "No hub defined or $method was not found on the hub, please open a bug report.";
-}
-
-sub _init_and_bind ($options) {
-  my $hub = Sentry::Hub->get_current_hub();
-  my $client
-    = $options->{dsn} ? Sentry::Client->new(_options => $options) : undef;
-  $hub->bind_client($client);
-}
+# Applications mock these class methods in their tests; code of the SDK
+# therefore uses Sentry::Scope, never Sentry::SDK.
 
 sub init ($package, $given_options = {}) {
   my %options = Sentry::Options->with_env($given_options // {})->%*;
@@ -41,91 +26,130 @@ sub init ($package, $given_options = {}) {
 
   logger->enable if $options{debug};
 
-  _init_and_bind(\%options);
+  my $client
+    = $options{dsn} ? Sentry::Client->new(_options => \%options) : undef;
+  my $global   = Sentry::Scope->get_global_scope;
+  my $previous = $global->client;
+  $global->set_client($client);
+  $client->setup_integrations if $client;
+
+  # Events still queued in the previous client would be lost otherwise
+  $previous->close if $previous;
+  return;
 }
 
-sub capture_message ($self, $message, $capture_context = undef) {
-  my $level = ref($capture_context) ? undef : $capture_context;
-
-  _call_on_hub('capture_message', $message, $level,
-    { capture_context => ref($capture_context) ? $capture_context : undef, });
+sub get_client ($package) {
+  return Sentry::Scope->get_client;
 }
 
-sub capture_event ($package, $event, $capture_context = undef) {
-  _call_on_hub('capture_event', $event,
-    { capture_context => ref($capture_context) ? $capture_context : undef, });
+sub get_global_scope ($package) {
+  return Sentry::Scope->get_global_scope;
 }
 
-sub capture_exception ($package, $exception, $capture_context = undef) {
-  _call_on_hub('capture_exception', $exception,
-    { capture_context => ref($capture_context) ? $capture_context : undef, });
+sub get_isolation_scope ($package) {
+  return Sentry::Scope->get_isolation_scope;
 }
 
-sub last_event_id ($package) {
-  return Sentry::Hub->get_current_hub()->last_event_id;
-}
-
-sub configure_scope ($package, $cb) {
-  Sentry::Hub->get_current_hub()->configure_scope($cb);
-}
-
-sub add_breadcrumb ($package, $crumb, $hint = undef) {
-  Sentry::Hub->get_current_hub()->add_breadcrumb($crumb, $hint);
+sub get_current_scope ($package) {
+  return Sentry::Scope->get_current_scope;
 }
 
 sub with_scope ($package, $cb) {
-  return Sentry::Hub->get_current_hub()->with_scope($cb);
+  return Sentry::Scope->with_scope($cb);
 }
 
-sub _configure_current_scope ($method, @args) {
-  Sentry::Hub->get_current_hub()->get_current_scope->$method(@args);
+sub with_isolation_scope ($package, $cb) {
+  return Sentry::Scope->with_isolation_scope($cb);
+}
+
+sub enter_isolation_scope ($package) {
+  return Sentry::Scope->enter_isolation_scope;
+}
+
+sub _capture_context ($capture_context) {
+  return { capture_context => ref $capture_context ? $capture_context : undef };
+}
+
+sub capture_message ($package, $message, $capture_context = undef) {
+  my $level = ref $capture_context ? undef : $capture_context;
+  return Sentry::Scope->get_current_scope->capture_message($message, $level,
+    _capture_context($capture_context));
+}
+
+sub capture_event ($package, $event, $capture_context = undef) {
+  return Sentry::Scope->get_current_scope->capture_event($event,
+    _capture_context($capture_context));
+}
+
+sub capture_exception ($package, $exception, $capture_context = undef) {
+  return Sentry::Scope->get_current_scope->capture_exception($exception,
+    _capture_context($capture_context));
+}
+
+sub last_event_id ($package) {
+  return Sentry::Scope->get_isolation_scope->last_event_id;
+}
+
+# The isolation scope: what applications configure belongs to the whole
+# request (or job), not only to the innermost with_scope block
+sub configure_scope ($package, $cb) {
+  $cb->(Sentry::Scope->get_isolation_scope);
+  return;
+}
+
+sub add_breadcrumb ($package, $crumb, $hint = undef) {
+  Sentry::Scope->get_isolation_scope->add_breadcrumb($crumb, $hint);
+  return;
+}
+
+sub _configure_isolation_scope ($method, @args) {
+  Sentry::Scope->get_isolation_scope->$method(@args);
   return;
 }
 
 sub set_tag ($package, $key, $value) {
-  _configure_current_scope(set_tag => $key, $value);
+  _configure_isolation_scope(set_tag => $key, $value);
 }
 
 sub set_tags ($package, $tags) {
-  _configure_current_scope(set_tags => $tags);
+  _configure_isolation_scope(set_tags => $tags);
 }
 
 sub set_extra ($package, $name, $value) {
-  _configure_current_scope(set_extra => $name, $value);
+  _configure_isolation_scope(set_extra => $name, $value);
 }
 
 sub set_extras ($package, $extras) {
-  _configure_current_scope(set_extras => $extras);
+  _configure_isolation_scope(set_extras => $extras);
 }
 
 sub set_context ($package, $name, $context) {
-  _configure_current_scope(set_context => $name, $context);
+  _configure_isolation_scope(set_context => $name, $context);
 }
 
 sub set_user ($package, $user) {
-  _configure_current_scope(set_user => $user);
+  _configure_isolation_scope(set_user => $user);
 }
 
 sub set_level ($package, $level) {
-  _configure_current_scope(set_level => $level);
+  _configure_isolation_scope(set_level => $level);
 }
 
 sub get_current_span ($package) {
-  return Sentry::Hub->get_current_hub()->get_current_scope->get_span;
+  return Sentry::Scope->get_active_span;
 }
 
 sub start_transaction ($package, $context, $custom_sampling_context = undef) {
-  return _call_on_hub('start_transaction', $context, $custom_sampling_context);
+  return Sentry::Scope->get_current_scope->start_transaction($context,
+    $custom_sampling_context);
 }
 
 sub flush ($package, $timeout = undef) {
-  my $client = Sentry::Hub->get_current_hub()->client;
-  return $client ? $client->flush($timeout) : 1;
+  return Sentry::Scope->get_client->flush($timeout);
 }
 
 sub close ($package, $timeout = undef) {
-  my $client = Sentry::Hub->get_current_hub()->client;
-  return $client ? $client->close($timeout) : 1;
+  return Sentry::Scope->get_client->close($timeout);
 }
 
 1;
@@ -154,6 +178,47 @@ Sentry::SDK - sentry.io integration
 Captures errors and messages and records performance data (transactions)
 and sends them to L<Sentry|https://sentry.io>.
 
+=head1 SCOPES
+
+Data attached to events (tags, the user, contexts, extra data,
+breadcrumbs, the active span) lives in scopes. Like the other Sentry SDKs
+(see L<Sentry's scope model|https://develop.sentry.dev/sdk/telemetry/scopes/>),
+this SDK has three of them in effect at any time:
+
+=over
+
+=item global scope
+
+One per process. Data that applies to every event; the client lives here.
+
+=item isolation scope
+
+One per unit of work: a request (the framework plugins fork one for every
+request) or a job (L</with_isolation_scope>). L</set_tag>, L</set_user>,
+L</add_breadcrumb>, L</configure_scope> etc. write here. It also holds the
+id of the last event (L</last_event_id>) and the trace that errors outside
+of transactions are linked by.
+
+=item current scope
+
+One per block of code (L</with_scope>). It holds the active span.
+
+=back
+
+An event gets the data of all three, in the order global, isolation,
+current: data of a later scope wins, and data given to the capture call
+wins over all of them. Breadcrumbs of all three are combined in the order
+they were added.
+
+Switching scopes uses Perl's C<local>: a block (L</with_scope>,
+L</with_isolation_scope>) restores the previous scopes however it is
+left, also by an exception. Frameworks that offer hooks instead of a way to
+wrap a unit of work use L</enter_isolation_scope>.
+
+Callbacks of non-blocking code run after the block that registered them has
+been left; use L<Sentry::Scope/"use_scopes"> to run them in the scopes
+they belong to.
+
 =head1 FUNCTIONS
 
 =head2 init
@@ -161,6 +226,9 @@ and sends them to L<Sentry|https://sentry.io>.
   Sentry::SDK->init(\%options);
 
 Initializes the Sentry SDK in your app. The following options are provided:
+
+Calling C<init> again replaces the client; the previous one is flushed
+and closed.
 
 =head3 dsn
 
@@ -331,7 +399,8 @@ to drop it.
 
 =head3 max_breadcrumbs
 
-The number of breadcrumbs kept per scope, default 100 or the value of the
+The number of breadcrumbs kept per scope and attached to an event (the
+newest of all scopes in effect), default 100 or the value of the
 C<SENTRY_MAX_BREADCRUMBS> environment variable. Breadcrumbs are attached to
 errors and messages, not to transactions.
 
@@ -423,7 +492,8 @@ takes precedence and enables all contexts.
 
   Sentry::SDK->add_breadcrumb(\%breadcrumb, \%hint);
 
-The optional hint is passed to L</before_breadcrumb>.
+Adds the breadcrumb to the isolation scope. The optional hint is passed to
+L</before_breadcrumb>.
 
 You can manually add breadcrumbs whenever something interesting happens. For example, you might manually record a breadcrumb if the user authenticates or another state change happens.
 
@@ -454,8 +524,9 @@ L</before_send> or an event processor, or an error inside the SDK).
 
   my $event_id = Sentry::SDK->last_event_id;
 
-The id of the last error or message event sent (transactions don't count),
-e.g. to show it to the user. C<undef> if none was sent.
+The id of the last error or message event sent in the current isolation
+scope (i.e. by this request; transactions don't count), e.g. to show it to
+the user. C<undef> if none was sent.
 
 =head2 capture_message
 
@@ -476,14 +547,16 @@ Captures a manually created event and sends it to Sentry.
     $scope->set_user({id => 1, email => "john.doe@example.com"});
   });
 
-When an event is captured and sent to Sentry, event data with extra information will be merged from the current scope. The C<configure_scope> function can be used to reconfigure the current scope. This for instance can be used to add custom tags or to inform sentry about the currently authenticated user. See L<Sentry::Scope> for further information.
+Passes the isolation scope to the callback, i.e. the data applies to
+the whole request or job, not only to the innermost L</with_scope> block.
+See L</SCOPES> and L<Sentry::Scope>.
 
 =head2 set_tag, set_tags
 
   Sentry::SDK->set_tag(page_locale => 'de-at');
   Sentry::SDK->set_tags({ page_locale => 'de-at', tenant => 'acme' });
 
-Sets tags on the current scope. Tags are indexed by Sentry and can be
+Sets tags on the isolation scope. Tags are indexed by Sentry and can be
 searched and filtered by.
 
 =head2 set_extra, set_extras
@@ -491,26 +564,26 @@ searched and filtered by.
   Sentry::SDK->set_extra(order => { id => 42, items => 3 });
   Sentry::SDK->set_extras({ order => { id => 42 }, cart => [...] });
 
-Sets additional data on the current scope. It is not indexed.
+Sets additional data on the isolation scope. It is not indexed.
 
 =head2 set_context
 
   Sentry::SDK->set_context(character => { name => 'Mighty Fighter', level => 19 });
   Sentry::SDK->set_context(character => undef);    # removes it
 
-Sets (or, with C<undef>, removes) a named context on the current scope.
+Sets (or, with C<undef>, removes) a named context on the isolation scope.
 
 =head2 set_user
 
   Sentry::SDK->set_user({ id => 42, username => 'jane' });
 
-Sets the user on the current scope. Mind your privacy obligations.
+Sets the user on the isolation scope. Mind your privacy obligations.
 
 =head2 set_level
 
   Sentry::SDK->set_level(Sentry::Severity->Warning);
 
-Sets the level of all events captured in the current scope.
+Sets the level of all events captured in the isolation scope.
 
 =head2 with_scope
 
@@ -519,16 +592,63 @@ Sets the level of all events captured in the current scope.
     Sentry::SDK->capture_message('batch failed');
   });
 
-Runs the callback with a copy of the current scope as current scope, so
-that changes don't outlive the callback. Returns the callback's result and
-rethrows its exceptions.
+Runs the callback with a fork (a copy) of the current scope as current
+scope, so that changes don't outlive the callback. Returns the callback's
+result and rethrows its exceptions.
+
+Top-level functions such as L</set_tag> write to the isolation scope, so
+their data outlives the block; change the scope given to the callback
+instead.
+
+C<< $scope->clear_breadcrumbs >> on the given scope also hides the
+breadcrumbs the global and isolation scope hold at that moment from events
+captured in the block: the event gets no breadcrumb added before, but
+those added afterwards to any scope.
+
+=head2 with_isolation_scope
+
+  Sentry::SDK->with_isolation_scope(sub ($scope) {
+    Sentry::SDK->set_user({ id => $job->user_id });
+    $job->run;
+  });
+
+Runs the callback with forks of the isolation and the current scope, e.g.
+for a job of a worker process. The callback gets the isolation scope.
+Returns the callback's result and rethrows its exceptions.
+
+=head2 enter_isolation_scope
+
+  my $guard = Sentry::SDK->enter_isolation_scope;
+  ...
+  $guard->leave;
+
+Like L</with_isolation_scope>, for frameworks that offer hooks, not a way
+to wrap a unit of work: the forked scopes stay in effect until
+C<< $guard->leave >> is called or the guard is destroyed. Leaving also
+leaves scopes entered later and not left yet; a scope switched meanwhile by
+a block such as L</with_scope> is left to that block.
+
+=head2 get_global_scope, get_isolation_scope, get_current_scope
+
+  Sentry::SDK->get_isolation_scope->set_tag(tenant => 'acme');
+
+The scopes in effect, see L</SCOPES> and L<Sentry::Scope>.
+
+=head2 get_client
+
+  my $client = Sentry::SDK->get_client;
+
+The client of the current scope, else of the isolation scope, else of the
+global scope, where L</init> puts it. Never C<undef>: before L</init> and
+without DSN it is a L<Sentry::Client::NoOp>, which sends nothing.
 
 =head2 get_current_span
 
   my $span = Sentry::SDK->get_current_span;
   my $child = $span && $span->start_child({ op => 'task' });
 
-The span (or transaction) of the current scope, if any.
+The span (or transaction) of the current scope, else of the isolation or
+global scope, if any.
 
 =head2 start_transaction
 
@@ -537,9 +657,7 @@ The span (or transaction) of the current scope, if any.
     op => 'http.server',
   });
 
-  Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->set_span($transaction);
-  });
+  Sentry::SDK->get_current_scope->set_span($transaction);
 
   # ...
 

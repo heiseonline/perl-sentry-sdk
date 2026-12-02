@@ -1,6 +1,7 @@
 package Sentry::Integration::MojoTemplate;
 use Mojo::Base 'Sentry::Integration::Base', -signatures;
 
+use Sentry::Scope      ();
 use Sentry::Stacktrace ();
 
 has fix_stacktrace => 1;
@@ -10,13 +11,12 @@ sub install ($self) {
     'Mojo::Template',
     'Mojo::Template',
     'render',
-    sub ($integration, $hub, $orig, $mojo_template, @args) {
+    sub ($integration, $orig, $mojo_template, @args) {
       my $namespace = $mojo_template->namespace;
 
       # Errors raised while rendering belong to the template's span
-      return $hub->with_scope(sub ($scope) {
+      return Sentry::Scope->with_scope(sub ($scope) {
         return $integration->in_span(
-          $hub,
           {
             op          => 'template.render',
             description => $mojo_template->name,

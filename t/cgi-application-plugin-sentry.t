@@ -13,7 +13,7 @@ use Devel::Cycle  qw(find_cycle);
 use Mock::Sentry::Transport::HTTP;
 use Scalar::Util qw(refaddr);
 use Sentry::Client;
-use Sentry::Hub;
+use Sentry::SDK;
 use Sys::Hostname 'hostname';
 use Test::Spec;
 
@@ -24,6 +24,15 @@ my @hinted_apps;
 my $transport;
 
 sub events () { $transport->events_sent }
+
+# The isolation and the current scope of the process, outside of requests
+my @process_scopes
+  = (Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope);
+
+sub in_process_scopes () {
+  return Sentry::SDK->get_isolation_scope == $process_scopes[0]
+    && Sentry::SDK->get_current_scope == $process_scopes[1] ? 1 : 0;
+}
 
 {
 
@@ -80,8 +89,11 @@ sub events () { $transport->events_sent }
     return "Status: 204\r\n\r\n";
   }
 
+  # Entered, never left: the guard lives on
+  our $Leaked_scopes;
+
   sub leaks_scope ($self) {
-    Sentry::Hub->get_current_hub->push_scope;
+    $Leaked_scopes = Sentry::SDK->enter_isolation_scope;
     return '';
   }
 
@@ -246,11 +258,10 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
     it 'sets tags in the request scope only' => sub {
       is_deeply [
-        events->[0]{tags},
-        Sentry::Hub->get_current_hub->scopes->@* +0,
-        Sentry::Hub->get_current_scope->tags,
+        events->[0]{tags}, in_process_scopes,
+        map { $_->tags } @process_scopes,
         ],
-        [{ bla => 'blubb', runmode => 'mode1' }, 1, {}];
+        [{ bla => 'blubb', runmode => 'mode1' }, 1, {}, {}];
     };
 
     it 'passes the application in the hint' => sub {
@@ -286,31 +297,29 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
   describe 'initialization' => sub {
     it 'happens once as long as the options do not change' => sub {
-      my $hub = Sentry::Hub->get_current_hub;
 
       run_app('My::Application');
-      my $first = refaddr $hub->client;
+      my $first = refaddr(Sentry::SDK->get_client);
       run_app('My::Application');
-      my $second = refaddr $hub->client;
+      my $second = refaddr(Sentry::SDK->get_client);
 
       local $My::Application::OPTIONS{release} = '1.2.3';
       run_app('My::Application');
-      my $third = refaddr $hub->client;
+      my $third = refaddr(Sentry::SDK->get_client);
 
       is_deeply [$first == $second, $second == $third], [1, ''];
     };
 
     it 'keeps the client but uses the code references of every request' =>
       sub {
-        my $hub = Sentry::Hub->get_current_hub;
         local @My::ApplicationWithClosure::SENT_BY;
 
         run_app('My::ApplicationWithClosure');
-        my $first = refaddr $hub->client;
+        my $first = refaddr(Sentry::SDK->get_client);
         run_app('My::ApplicationWithClosure');
 
         is_deeply [
-          refaddr $hub->client,
+          refaddr(Sentry::SDK->get_client),
           [
             map { $_ - $My::ApplicationWithClosure::SENT_BY[0] }
             @My::ApplicationWithClosure::SENT_BY
@@ -320,11 +329,10 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       };
 
     it 'happens again when SENTRY_* variables change' => sub {
-      my $hub = Sentry::Hub->get_current_hub;
 
       my @clients = map {
         run_app('My::Application', SENTRY_RELEASE => $_);
-        refaddr $hub->client;
+        refaddr(Sentry::SDK->get_client);
       } qw(1.0 1.0 2.0);
 
       is_deeply [
@@ -336,13 +344,13 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'is left to other applications without options' => sub {
-      my $hub = Sentry::Hub->get_current_hub;
 
       run_app('My::Application');
-      my $client = refaddr $hub->client;
+      my $client = refaddr(Sentry::SDK->get_client);
       run_app('My::ApplicationWithoutOptions');
 
-      is_deeply [refaddr $hub->client, scalar events->@*], [$client, 4];
+      is_deeply [refaddr(Sentry::SDK->get_client), scalar events->@*],
+        [$client, 4];
     };
 
     it 'keeps a given server_name' => sub {
@@ -372,18 +380,18 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
   };
 
-  describe 'request scope' => sub {
-    it 'drops scopes the application did not pop' => sub {
+  describe 'request scopes' => sub {
+    it 'are left with scopes the application did not leave' => sub {
       run_app('My::Application', QUERY_STRING => 'rm=leaks_scope');
 
-      is scalar Sentry::Hub->get_current_hub->scopes->@*, 1;
+      is in_process_scopes, 1;
     };
 
-    it 'is popped even if finishing the transaction fails' => sub {
+    it 'are left even if finishing the transaction fails' => sub {
       Sentry::Tracing::Transaction->stubs(finish => sub { die "boom\n" });
       run_app('My::Application');
 
-      is scalar Sentry::Hub->get_current_hub->scopes->@*, 1;
+      is in_process_scopes, 1;
     };
   };
 
@@ -399,7 +407,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         $hints[0]{mechanism},
         events->[1]{contexts}{trace}{status},
         events->[1]{tags}{'http.status_code'},
-        Sentry::Hub->get_current_hub->scopes->@* +0,
+        in_process_scopes,
         ],
         ['error: oops', $mechanism, 'internal_error', 500, 1];
     };
@@ -409,10 +417,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         and fail 'run must die';
 
       is_deeply [
-        scalar events->@*,
-        $hints[0]{mechanism},
-        events->[1]{contexts}{trace}{status},
-        Sentry::Hub->get_current_hub->scopes->@* +0,
+        scalar events->@*,                    $hints[0]{mechanism},
+        events->[1]{contexts}{trace}{status}, in_process_scopes,
         ],
         [2, $mechanism, 'internal_error', 1];
     };
@@ -454,7 +460,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [
         [map { $_->{type} } events->@*],
         events->[0]{contexts}{trace}{status},
-        Sentry::Hub->get_current_hub->scopes->@* +0,
+        in_process_scopes,
         ],
         [['transaction'], 'internal_error', 1];
     };

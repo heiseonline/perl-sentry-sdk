@@ -35,7 +35,7 @@ sub captured_frames ($exception) {
 sub install_handler ($previous = undef) {
   $SIG{__DIE__} = $previous;
   Sentry::Stacktrace::Registry->clear;
-  Sentry::Integration::DieHandler->new->setup_once(sub { }, sub { });
+  Sentry::Integration::DieHandler->new->setup_once(sub { });
 }
 
 describe 'Sentry::Integration::DieHandler' => sub {

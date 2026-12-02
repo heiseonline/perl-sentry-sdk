@@ -7,7 +7,7 @@ use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Capture::Tiny qw(capture);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
-use Sentry::Hub;
+use Sentry::SDK;
 use Test::Spec;
 
 # A process of its own: the plugin registers its callbacks once, when it is
@@ -15,6 +15,7 @@ use Test::Spec;
 
 my $transport;
 my @scopes_in_prerun;
+my $process_isolation_scope = Sentry::SDK->get_isolation_scope;
 
 {
 
@@ -35,7 +36,10 @@ my @scopes_in_prerun;
   }
 
   sub cgiapp_prerun ($self, $rm) {
-    push @scopes_in_prerun, scalar Sentry::Hub->get_current_hub->scopes->@*;
+    push @scopes_in_prerun,
+      Sentry::SDK->get_isolation_scope == $process_isolation_scope
+      ? 'process'
+      : 'request';
   }
 
   sub setup ($self) {
@@ -99,7 +103,7 @@ describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
     it "starts the request of $class before cgiapp_prerun" => sub {
       run_app($class);
 
-      is_deeply \@scopes_in_prerun, [2];
+      is_deeply \@scopes_in_prerun, ['request'];
     };
   }
 };

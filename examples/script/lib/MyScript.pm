@@ -5,7 +5,6 @@ use Mojo::Util 'dumper';
 use MyIntegration;
 use MyLib;
 use Sentry::SDK;
-use Sentry::Hub;
 use Sentry::Severity;
 use Try::Tiny;
 
@@ -18,9 +17,7 @@ Sentry::SDK->init({
 });
 
 sub main {
-  Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->set_tag(foo => 'bar');
-  });
+  Sentry::SDK->set_tag(foo => 'bar');
   Sentry::SDK->configure_scope(sub ($scope) {
     $scope->set_tag(bar => 'baz');
   });
@@ -36,9 +33,7 @@ sub main {
       request => { url => '/foo/bar', query => { bla => 'blubb' } }
     },
   );
-  Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->set_span($transaction);
-  });
+  Sentry::SDK->get_current_scope->set_span($transaction);
   try {
     my $s = MyLib->new(foo => 'my foo');
     $s->foo1('foo1 value');

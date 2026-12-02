@@ -85,25 +85,92 @@ Revision history for Sentry-SDK
       and extra data. Migration: set max_value_length => 250 to keep the
       old grouping of long messages.
 
+    Scopes
+
+    - Scopes follow Sentry's current model of three scopes in effect at any
+      time: the global scope (process-wide data and the client), the
+      isolation scope (one per request or job: user, tags, breadcrumbs,
+      last_event_id, the trace of errors outside transactions) and the
+      current scope (one per with_scope block: the active span). Events
+      get the data of all three, in this order of precedence, and the
+      breadcrumbs of all three. set_tag(s), set_extra(s), set_context,
+      set_user, set_level, add_breadcrumb and configure_scope work on the
+      isolation scope; with_scope forks the current scope,
+      with_isolation_scope both. Scopes are switched with Perl's local, so
+      leaving a block restores them, also by an exception; there is no
+      scope stack to push and pop anymore. Migration: code that read data
+      from Sentry::Hub->get_current_scope reads it from
+      Sentry::SDK->get_isolation_scope; inside with_scope, change the scope
+      given to the callback to keep data in the block.
+    - Sentry::Hub is removed. Migration (1.x -> 2.0):
+        Sentry::Hub->get_current_hub      -> not needed, use Sentry::SDK
+        $hub->client                      -> Sentry::SDK->get_client (never
+                                             undef: Sentry::Client::NoOp
+                                             before init and without DSN)
+        $hub->bind_client($client)        -> Sentry::SDK->get_global_scope
+                                               ->set_client($client)
+        $hub->get_current_scope           -> Sentry::SDK->get_current_scope,
+                                             or get_isolation_scope for
+                                             request-wide data
+        $hub->configure_scope($cb)        -> Sentry::SDK->configure_scope($cb)
+        $hub->push_scope / pop_scope      -> Sentry::SDK->with_scope($cb), or
+                                             my $guard = Sentry::SDK
+                                               ->enter_isolation_scope;
+                                             $guard->leave
+        $hub->with_scope($cb)             -> Sentry::SDK->with_scope($cb)
+        $hub->run_in_scope($scope, $cb)   -> Sentry::Scope->use_scopes(
+                                               $isolation, $current, $cb);
+                                             Mojolicious:
+                                             $c->sentry->run_in_scope($cb)
+        $hub->scopes, $hub->reset         -> gone (no scope stack)
+        $hub->capture_message/
+          capture_exception/capture_event -> Sentry::SDK->capture_* (or
+                                             ->get_current_scope->capture_*
+                                             to pass a hint)
+        $hub->add_breadcrumb              -> Sentry::SDK->add_breadcrumb
+        $hub->last_event_id               -> Sentry::SDK->last_event_id
+        $hub->start_transaction           -> Sentry::SDK->start_transaction
+        $hub->sample                      -> gone (start_transaction samples)
+        $hub->should_propagate_trace($u)  -> Sentry::SDK->get_client
+                                               ->should_propagate_trace($u)
+      Custom integrations: patch wrappers get ($integration, $orig, @args)
+      instead of ($integration, $hub, $orig, @args); in_span and
+      propagate_trace take no hub; $hub->add_breadcrumb becomes
+      $integration->add_breadcrumb; setup_once gets no hub getter.
+    - Sentry::Hub::Scope is now Sentry::Scope; clone is now fork (spec
+      wording) and copies the scope shallowly: containers are copied, the
+      span and the client are shared. clear_breadcrumbs also hides the
+      breadcrumbs the global and isolation scope hold at that moment from
+      events of the scope, so inside with_scope it removes everything the
+      event would get. Migration: rename.
+    - last_event_id is kept per isolation scope, i.e. per request.
+      Migration: none, unless code read it outside of the request that
+      sent the event.
+    - init flushes and closes the previous client when called again.
+
     Framework plugins
 
-    - Mojolicious::Plugin::SentrySDK isolates each request in its own scope
-      for the whole dispatch cycle (hooks, bridges, rendering), starting
-      from a snapshot of the root scope taken at the first request, without
-      breadcrumbs. Exceptions are captured in the reply.exception helper,
-      which covers rejected promises and explicit calls. Transactions are
-      finished once the response has been rendered, or when the connection
-      ends for requests that are never rendered. Callbacks of non-blocking
-      operations run in the root scope; use the new helper
-      sentry->run_in_scope to get back into the request scope. Migration:
-      code that read breadcrumbs or scope data of the root scope after a
-      request must be adapted. (#28)
+    - Mojolicious::Plugin::SentrySDK forks the isolation and the current
+      scope for each request and keeps them for the whole dispatch cycle
+      (hooks, bridges, rendering). Breadcrumbs and spans recorded outside
+      of requests are not attached to events of requests. Exceptions are
+      captured in the reply.exception helper, which covers rejected
+      promises and explicit calls. Transactions are finished once the
+      response has been rendered, or when the connection ends for requests
+      that are never rendered. Callbacks of non-blocking operations run
+      outside of the request's scopes; use the new helper
+      sentry->run_in_scope to get back into them. Migration: code that read
+      breadcrumbs or scope data of the process scopes after a request must
+      be adapted. (#28)
     - CGI::Application::Plugin::Sentry initializes the SDK at the first
       request and again only when sentry_options or the SENTRY_* variables
       change, instead of in every cgiapp_init, and no longer resets the
-      hub. Callbacks such as before_send are still taken from every
+      scopes. Callbacks such as before_send are still taken from every
       request, so closures created per request keep working. Every request
-      runs in its own scope, from the prerun callback until teardown. Its
+      forks the isolation and the current scope, from the prerun callback
+      until teardown or until the application object is destroyed (a
+      request dying outside of run modes); breadcrumbs recorded before the
+      request are not attached to its events. Its
       callbacks are added to every application object, so they run ahead
       of cgiapp_prerun. The tags runtime and server_name and the breadcrumbs
       prerun and postrun are gone; server_name is sent as event attribute.
@@ -165,10 +232,10 @@ Revision history for Sentry-SDK
       capture_exception and capture_event) supports exactly the keys
       contexts, extra, fingerprint, level, tags and user. Other keys are
       ignored with a debug warning instead of being mapped to set_<key>.
-    - Sentry::Hub->with_scope rethrows exceptions of the callback instead
-      of swallowing them, and returns the callback's result. Migration:
-      callers relying on the silent behavior must catch exceptions
-      themselves.
+    - with_scope rethrows exceptions of the callback instead of swallowing
+      them (as Sentry::Hub->with_scope did), and returns the callback's
+      result. Migration: callers relying on the silent behavior must catch
+      exceptions themselves.
 
     Options and API
 
@@ -177,11 +244,8 @@ Revision history for Sentry-SDK
       returns the normalized options including defaults. init no longer
       modifies the hash it is given. Migration: fix values reported as
       invalid on STDERR.
-    - Sentry::Hub->init, run and get_scope, Sentry::Client->from_config and
-      Sentry::Client->scope are gone; they were unused. Migration: use
-      Sentry::Hub->get_current_hub and get_current_scope.
-    - Scope->clone copies the scope shallowly: containers are copied, the
-      span is shared.
+    - Sentry::Client->from_config and Sentry::Client->scope are gone; they
+      were unused.
     - Scope->add_breadcrumb no longer modifies the given hash and returns
       the scope. Migration: read the breadcrumb from the scope if you
       relied on the added timestamp.
@@ -235,14 +299,16 @@ Revision history for Sentry-SDK
     API
 
     - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
-      set_context, set_user, set_level, with_scope, get_current_span and
-      last_event_id.
+      set_context, set_user, set_level, with_scope, with_isolation_scope,
+      enter_isolation_scope (for hook-based frameworks), get_global_scope,
+      get_isolation_scope, get_current_scope, get_client, get_current_span
+      and last_event_id.
     - Sentry::SDK->flush($timeout) waits for events sent in the
       background, Sentry::SDK->close($timeout) additionally disables the
       client. Both are available on Sentry::Client as well.
-    - Sentry::Hub->run_in_scope($scope, $cb) makes a given scope current
-      for the duration of $cb, e.g. for callbacks of non-blocking
-      operations. Mojolicious helper sentry->run_in_scope($cb).
+    - Sentry::Scope->use_scopes($isolation, $current, $cb) puts given
+      scopes in effect for the duration of $cb, e.g. for callbacks of
+      non-blocking operations. Mojolicious helper sentry->run_in_scope($cb).
     - Scope->clear resets the scope; error processors registered with
       add_error_processor are applied to events with an exception.
     - Sentry::DataScrubber is documented, with is_sensitive and json_body.
@@ -269,7 +335,7 @@ Revision history for Sentry-SDK
     - Causes of an exception (cause, previous or previous_exception) are
       reported as chained exceptions, up to five.
     - Exceptions carry a mechanism, by default `generic` and handled. The
-      hint of Sentry::Hub->capture_exception accepts `mechanism => { type
+      hint of Sentry::Scope->capture_exception accepts `mechanism => { type
       => ..., handled => 0 }`. The framework plugins capture exceptions as
       unhandled with the types auto.http.mojolicious and
       auto.http.cgi_application, following Sentry's naming.
@@ -377,7 +443,7 @@ Revision history for Sentry-SDK
       longer repeat the ids and sampling decisions of their parent. An
       srand() of the application is kept. If /dev/urandom exists but cannot
       be read, a warning says so.
-    - The Mojolicious plugin no longer carries a span of the root scope
+    - The Mojolicious plugin no longer carries a span of the process scopes
       into requests.
     - Errors captured while a child span is active keep the request data.
     - CGI::Application plugin: transactions get the HTTP status of the
@@ -387,7 +453,6 @@ Revision history for Sentry-SDK
       transaction also end when the request dies.
     - HTTP status 499 maps to the span status cancelled.
     - LWP::UserAgent spans no longer contain stringified objects.
-    - Separate hub instances no longer share one scope stack.
     - Envelopes no longer contain the made-up sample_rates item header.
 
     Other
