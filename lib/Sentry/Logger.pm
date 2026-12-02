@@ -75,8 +75,7 @@ sub _is_repeated ($self, $line) {
   if (keys $last_reported->%* >= $PRUNE_THRESHOLD) {
     delete $last_reported->@{
       grep { $last_reported->{$_} <= $now - $REPEAT_INTERVAL }
-        keys $last_reported->%*
-    };
+        keys $last_reported->%* };
   }
 
   $last_reported->{$line} = $now;

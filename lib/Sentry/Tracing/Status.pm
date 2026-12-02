@@ -62,14 +62,14 @@ sub from_http_code ($package, $code) {
   return Sentry::Tracing::Status->Ok if $code < HTTP_BAD_REQUEST;
 
   if ($code >= HTTP_BAD_REQUEST && $code < HTTP_INTERNAL_SERVER_ERROR) {
-    if    ($code == HTTP_UNAUTHORIZED)        { return Unauthenticated() }
-    elsif ($code == HTTP_FORBIDDEN)           { return PermissionDenied() }
-    elsif ($code == HTTP_NOT_FOUND)           { return NotFound() }
-    elsif ($code == HTTP_CONFLICT)            { return AlreadyExists() }
-    elsif ($code == HTTP_PRECONDITION_FAILED) { return FailedPrecondition() }
-    elsif ($code == HTTP_TOO_MANY_REQUESTS)   { return ResourceExhausted() }
+    if    ($code == HTTP_UNAUTHORIZED)           { return Unauthenticated() }
+    elsif ($code == HTTP_FORBIDDEN)              { return PermissionDenied() }
+    elsif ($code == HTTP_NOT_FOUND)              { return NotFound() }
+    elsif ($code == HTTP_CONFLICT)               { return AlreadyExists() }
+    elsif ($code == HTTP_PRECONDITION_FAILED)    { return FailedPrecondition() }
+    elsif ($code == HTTP_TOO_MANY_REQUESTS)      { return ResourceExhausted() }
     elsif ($code == $HTTP_CLIENT_CLOSED_REQUEST) { return Cancelled() }
-    else                                      { return InvalidArgument() }
+    else                                         { return InvalidArgument() }
   }
 
   if ($code >= HTTP_INTERNAL_SERVER_ERROR) {

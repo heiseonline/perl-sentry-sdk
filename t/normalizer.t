@@ -43,13 +43,15 @@ describe 'Sentry::Normalizer' => sub {
   it 'keeps repeated references that are no cycle' => sub {
     my $shared = { a => 1 };
 
-    is_deeply $normalizer->normalize([$shared, $shared]), [{ a => 1 }, { a => 1 }];
+    is_deeply $normalizer->normalize([$shared, $shared]),
+      [{ a => 1 }, { a => 1 }];
   };
 
   it 'limits the depth' => sub {
     $normalizer->depth(2);
 
-    is_deeply $normalizer->normalize({ a => { b => { c => 1 }, l => [[1]] } }),
+    is_deeply $normalizer->normalize({
+      a => { b => { c => 1 }, l => [[1]] } }),
       { a => { b => '[Object]', l => '[Array]' } };
   };
 
@@ -77,11 +79,11 @@ describe 'Sentry::Normalizer' => sub {
 
     is_deeply $normalized,
       {
-      plain        => "$plain",
-      broken       => "$broken",
-      code         => "$code",
-      regex        => "${\ qr/x/}",
-      serializable => { id => 7, nested => "$data->{serializable}{nested}" },
+        plain        => "$plain",
+        broken       => "$broken",
+        code         => "$code",
+        regex        => "${\ qr/x/}",
+        serializable => { id => 7, nested => "$data->{serializable}{nested}" },
       };
     ok encode_json($normalized);
   };

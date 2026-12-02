@@ -9,7 +9,7 @@ use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::SamplingMethod;
 use Sentry::Tracing::Transaction;
-use Time::HiRes  qw(time);
+use Time::HiRes qw(time);
 use Try::Tiny;
 
 my $Instance;
@@ -87,7 +87,6 @@ sub last_event_id ($self) {
   return $self->_last_event_id;
 }
 
-# Transactions are no events the user could refer to, e.g. in a feedback form
 sub _remember_event_id ($self, $event_id) {
   $self->_last_event_id($event_id) if defined $event_id;
   return $event_id;
@@ -104,6 +103,7 @@ sub capture_exception ($self, $exception, $hint = undef) {
     $self->_invoke_client('capture_exception', $exception, $hint));
 }
 
+# Transactions are no events the user could refer to, e.g. in a feedback form
 sub capture_event ($self, $event, $hint = undef) {
   my $event_id = $self->_invoke_client('capture_event', $event, $hint);
   return ($event->{type} // '') eq 'transaction'
@@ -137,8 +137,7 @@ sub sample ($self, $transaction, $sampling_context) {
 
   if (defined $sampling_context->{parent_sampled}) {
     $sample_rate = $sampling_context->{parent_sampled} ? 1 : 0;
-    $transaction->sampling_method(
-      Sentry::Tracing::SamplingMethod->Inheritance);
+    $transaction->sampling_method(Sentry::Tracing::SamplingMethod->Inheritance);
   } else {
     $sample_rate = $options->{traces_sample_rate};
     $transaction->sampling_method(Sentry::Tracing::SamplingMethod->Rate);

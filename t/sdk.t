@@ -87,7 +87,8 @@ describe 'Sentry::SDK' => sub {
       my %options = (dsn => 'abc', trace_propagation_targets => 'example');
       Sentry::SDK->init(\%options);
 
-      is_deeply [\%options, $hub->client->get_options->{trace_propagation_targets}],
+      is_deeply [\%options,
+        $hub->client->get_options->{trace_propagation_targets}],
         [{ dsn => 'abc', trace_propagation_targets => 'example' }, ['example']];
     };
 
@@ -143,14 +144,15 @@ describe 'Sentry::SDK' => sub {
         $captured->@{qw(message level hint)}
         ],
         [
-        'mock-event-id', 'mock-event-id', 'foo', 'warning',
-        { capture_context => undef }
+          'mock-event-id', 'mock-event-id',
+          'foo',           'warning',
+          { capture_context => undef }
         ];
     };
 
     it 'capture_event()' => sub {
-      my $event   = { foo   => 'bar' };
-      my $context = { level => Sentry::Severity->Error };
+      my $event    = { foo   => 'bar' };
+      my $context  = { level => Sentry::Severity->Error };
       my $event_id = Sentry::SDK->capture_event($event, $context);
 
       my $captured = $client->_captured_message;
@@ -204,14 +206,15 @@ describe 'Sentry::SDK' => sub {
 
     my $scope = $hub->get_current_scope;
     is_deeply [
-      $scope->tags, $scope->extra, $scope->contexts, $scope->user,
-      $scope->level
+      $scope->tags, $scope->extra, $scope->contexts,
+      $scope->user, $scope->level
       ],
       [
-      { a => 1, b => 2 },
-      { c => 3, d => 4 },
-      { e => { f => 5 } },
-      { id => 6 }, 'warning'
+        { a  => 1, b => 2 },
+        { c  => 3, d => 4 },
+        { e  => { f => 5 } },
+        { id => 6 },
+        'warning'
       ];
   };
 
@@ -256,7 +259,8 @@ describe 'Sentry::SDK' => sub {
     is $tx->name => 'my transaction name';
     is $tx->op   => 'my.op';
     ok defined $tx->start_timestamp;
-    is_deeply [$tx->tags, $tx->sample_rate, $tx->sampling_method, $tx->sampled],
+    is_deeply [$tx->tags, $tx->sample_rate, $tx->sampling_method,
+      $tx->sampled],
       [{}, 1, 'client_rate', 1];
   };
 };

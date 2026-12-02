@@ -26,7 +26,8 @@ sub _normalize ($self, $value, $depth, $ancestors) {
     return $value if $value->isa('JSON::PP::Boolean');
     return "$value" unless $value->can('TO_JSON');
 
-    my ($data, $failed) = try { (scalar $value->TO_JSON, 0) } catch { (undef, 1) };
+    my ($data, $failed)
+      = try { (scalar $value->TO_JSON, 0) } catch { (undef, 1) };
     return $failed ? "$value" : $self->_normalize($data, $depth, $ancestors);
   }
 
@@ -44,9 +45,10 @@ sub _normalize ($self, $value, $depth, $ancestors) {
   if ($type eq 'ARRAY') {
     return '[Array]' if $depth <= 0;
 
-    my @items      = $value->@*;
-    my @normalized = map { $self->_normalize($_, $depth - 1, $ancestors) }
-      splice @items, 0, $self->max_breadth;
+    my @items = $value->@*;
+    my @normalized
+      = map { $self->_normalize($_, $depth - 1, $ancestors) } splice @items, 0,
+      $self->max_breadth;
     push @normalized, '[MaxProperties ~]' if @items;
     return \@normalized;
   }

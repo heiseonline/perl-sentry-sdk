@@ -69,12 +69,12 @@ sub _code ($value) {
 sub _rate ($value) {
   die "not a number between 0 and 1\n"
     unless looks_like_number($value) && $value >= 0 && $value <= 1;
-  return 0 + $value;
+  return 0+ $value;
 }
 
 sub _count ($value) {
   die "not a non-negative integer\n" unless $value =~ /\A[0-9]+\z/;
-  return 0 + $value;
+  return 0+ $value;
 }
 
 sub _string ($value) {
@@ -97,7 +97,7 @@ sub _transaction_patterns ($value) {
   return [
     map {
       my $pattern = $_;
-      ref $pattern ? $pattern : eval { qr/$pattern\z/ }
+      ref $pattern ? $pattern : eval {qr/$pattern\z/}
         // die "invalid regex '$pattern'\n";
     } _patterns($value)->@*
   ];

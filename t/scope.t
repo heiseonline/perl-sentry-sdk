@@ -112,8 +112,8 @@ describe 'Sentry::Hub::Scope' => sub {
     };
 
     it 'keeps the trace context of the event' => sub {
-      my $event
-        = $scope->apply_to_event({ contexts => { trace => { trace_id => 1 } } });
+      my $event = $scope->apply_to_event({
+        contexts => { trace => { trace_id => 1 } } });
 
       is_deeply $event->{contexts}{trace}, { trace_id => 1 };
     };
@@ -199,30 +199,32 @@ describe 'Sentry::Hub::Scope' => sub {
         $scope->propagation_context->{trace_id} ne $trace_id
         ],
         [
-        {
-          breadcrumbs            => [],
-          contexts               => {},
-          error_event_processors => [$error_processor],
-          event_processors       => [$processor],
-          extra                  => {},
-          fingerprint            => [],
-          level                  => undef,
-          span                   => undef,
-          tags                   => {},
-          transaction_name       => undef,
-          user                   => undef,
-        },
-        1
+          {
+            breadcrumbs            => [],
+            contexts               => {},
+            error_event_processors => [$error_processor],
+            event_processors       => [$processor],
+            extra                  => {},
+            fingerprint            => [],
+            level                  => undef,
+            span                   => undef,
+            tags                   => {},
+            transaction_name       => undef,
+            user                   => undef,
+          },
+          1
         ];
     };
   };
 
   describe 'error processors' => sub {
     before each => sub {
-      $scope->add_error_processor(sub ($event, $hint) {
-        $event->{processed} = 1;
-        return $event;
-      });
+      $scope->add_error_processor(
+        sub ($event, $hint) {
+          $event->{processed} = 1;
+          return $event;
+        }
+      );
     };
 
     it 'process events with an exception' => sub {
@@ -292,8 +294,9 @@ describe 'Sentry::Hub::Scope' => sub {
 
     it 'ignores unknown keys' => sub {
       my $before = $scope->clone;
-      my $stderr
-        = capture_stderr { $scope->update({ unknown => 1, tags => { foo => 'bar' } }) };
+      my $stderr = capture_stderr {
+        $scope->update({ unknown => 1, tags => { foo => 'bar' } })
+      };
       like $stderr, qr/Ignoring unknown capture context key 'unknown'/;
 
       is_deeply [$scope->tags, { scope_state($scope)->%*, tags => {} }],
@@ -302,8 +305,10 @@ describe 'Sentry::Hub::Scope' => sub {
   };
 
   describe 'add_breadcrumb' => sub {
+
     sub with_client_options (%options) {
-      Sentry::Hub->get_current_hub->client(Sentry::Client->new(_options => \%options));
+      Sentry::Hub->get_current_hub->client(
+        Sentry::Client->new(_options => \%options));
     }
 
     after each => sub {
@@ -317,7 +322,8 @@ describe 'Sentry::Hub::Scope' => sub {
       $scope->add_breadcrumb({ message => 'bar' });
       $scope->add_breadcrumb({ message => 'baz' });
 
-      is_deeply [map { $_->{message} } $scope->breadcrumbs->@*], [qw(bar baz)];
+      is_deeply [map { $_->{message} } $scope->breadcrumbs->@*],
+        [qw(bar baz)];
     };
 
     it 'limits breadcrumb items with the max_breadcrumbs option' => sub {
@@ -359,8 +365,8 @@ describe 'Sentry::Hub::Scope' => sub {
 
       is_deeply [$scope->breadcrumbs, $stderr],
         [
-        [],
-        "[Sentry] ERROR: before_breadcrumb failed, dropping the breadcrumb: "
+          [],
+          "[Sentry] ERROR: before_breadcrumb failed, dropping the breadcrumb: "
           . "broken\n"
         ];
     };

@@ -5,8 +5,8 @@ use Data::Dumper;
 use Mojo::Exception;
 use Mojo::Home;
 use Mojo::Util 'dumper';
-use POSIX ();
 use List::Util 'any';
+use POSIX ();
 use Scalar::Util 'blessed';
 use Sentry::DSN;
 use Sentry::Hub::Scope;
@@ -180,7 +180,7 @@ sub _normalize_event ($self, $event) {
         ? { $_->%*, data => $normalizer->normalize($_->{data}) }
         : $_
     } $normalized{breadcrumbs}->@*
-  ]
+    ]
     if ref $normalized{breadcrumbs} eq 'ARRAY';
 
   return \%normalized;
@@ -208,8 +208,7 @@ sub _apply_client_options ($self, $event) {
           defined $_->{value}
             ? +{ $_->%*, value => truncate($_->{value}, $max_value_length) }
             : $_
-        }
-          $event->{exception}{values}->@*
+        } $event->{exception}{values}->@*
       ],
     };
   }
@@ -271,7 +270,9 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   # is not provided.
   my $final_scope = $scope;
   if (($hint // {})->{capture_context}) {
-    $final_scope = ($scope // Sentry::Hub::Scope->new)->clone()
+    $final_scope
+      = ($scope // Sentry::Hub::Scope->new)
+      ->clone()
       ->update($hint->{capture_context});
   }
 
@@ -290,7 +291,7 @@ sub _process_event ($self, $event, $hint, $scope) {
     return _discard('ignore_transactions')
       if $self->_is_ignored_transaction($event);
   } else {
-    return _discard('sample_rate') if rand() >= $options->{sample_rate};
+    return _discard('sample_rate')   if rand() >= $options->{sample_rate};
     return _discard('ignore_errors') if $self->_is_ignored_error($event, $hint);
   }
 
@@ -300,7 +301,8 @@ sub _process_event ($self, $event, $hint, $scope) {
   my $callback_name
     = $is_transaction ? 'before_send_transaction' : 'before_send';
   if (my $callback = $options->{$callback_name}) {
-    $prepared = $callback->($prepared, $hint) // return _discard($callback_name);
+    $prepared = $callback->($prepared, $hint)
+      // return _discard($callback_name);
   }
 
   $self->_send_event($prepared);
@@ -319,11 +321,10 @@ sub _is_ignored_error ($self, $event, $hint) {
   my $original  = $hint->{original_exception};
 
   return any {
-    ref $_ eq 'Regexp' ? ($exception->{value} // '') =~ $_
-      : blessed $original ? $original->isa($_)
-      :                     ($exception->{type} // '') eq $_;
-  }
-  $self->_options->{ignore_errors}->@*;
+        ref $_ eq 'Regexp' ? ($exception->{value} // '') =~ $_
+      : blessed $original  ? $original->isa($_)
+      :                      ($exception->{type} // '') eq $_;
+  } $self->_options->{ignore_errors}->@*;
 }
 
 sub _first_exception ($event) {

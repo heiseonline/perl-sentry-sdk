@@ -161,8 +161,10 @@ describe 'Sentry::Client' => sub {
       };
 
       my $event_id;
-      my $stderr = capture_stderr { $event_id = $client->capture_message('katze') };
-      is_deeply [$event_id, $transport->events_sent, $stderr], [undef, [], ''];
+      my $stderr
+        = capture_stderr { $event_id = $client->capture_message('katze') };
+      is_deeply [$event_id, $transport->events_sent, $stderr],
+        [undef, [], ''];
     };
 
     it 'gets the original exception in the hint' => sub {
@@ -204,7 +206,8 @@ describe 'Sentry::Client' => sub {
 
       is_deeply [
         defined $event_ids[0] ? 1 : 0,
-        $event_ids[1], $transport->events_sent->[0]{tags},
+        $event_ids[1],
+        $transport->events_sent->[0]{tags},
         scalar $transport->events_sent->@*
         ],
         [1, undef, { seen => 1 }, 1];
@@ -213,8 +216,10 @@ describe 'Sentry::Client' => sub {
     it 'is not called for errors' => sub {
       $client->capture_message('drop');
 
-      is_deeply [scalar $transport->events_sent->@*,
-        $transport->events_sent->[0]{tags}],
+      is_deeply [
+        scalar $transport->events_sent->@*,
+        $transport->events_sent->[0]{tags}
+        ],
         [1, undef];
     };
   };
@@ -269,8 +274,8 @@ describe 'Sentry::Client' => sub {
         $client->capture_message('dropped'),
         $client->capture_exception('dropped'),
         $client->capture_event({ type => 'transaction', transaction => 'tx' })
-          ? 1
-          : 0,
+        ? 1
+        : 0,
         ],
         [undef, undef, 1];
     };
@@ -279,11 +284,13 @@ describe 'Sentry::Client' => sub {
   describe 'event processors' => sub {
     it 'drops the event if a processor returns undef' => sub {
       my $scope = Sentry::Hub::Scope->new;
-      $scope->add_event_processor(sub { undef });
+      $scope->add_event_processor(sub {undef});
       $scope->add_event_processor(sub { die 'must not be called' });
 
-      is_deeply [$client->capture_message('foo', undef, undef, $scope),
-        $transport->events_sent],
+      is_deeply [
+        $client->capture_message('foo', undef, undef, $scope),
+        $transport->events_sent
+        ],
         [undef, []];
     };
   };
@@ -293,7 +300,8 @@ describe 'Sentry::Client' => sub {
       $client->_options->{before_send} = sub { die "broken\n" };
 
       my $event_id;
-      my $stderr = capture_stderr { $event_id = $client->capture_message('x') };
+      my $stderr
+        = capture_stderr { $event_id = $client->capture_message('x') };
 
       is_deeply [$event_id, $stderr],
         [undef, "[Sentry] ERROR: Capturing the event failed: broken\n"];
@@ -310,16 +318,17 @@ describe 'Sentry::Client' => sub {
       my $event = $transport->events_sent->[0];
       is_deeply [$event->@{qw(server_name contexts)}],
         [
-        'web1',
-        {
-          runtime => { name => 'perl', version => sprintf('%vd', $^V) },
-          os      => { name => $os_name, version => $os_version },
-        }
+          'web1',
+          {
+            runtime => { name => 'perl',   version => sprintf('%vd', $^V) },
+            os      => { name => $os_name, version => $os_version },
+          }
         ];
     };
 
     it 'keeps contexts of the event' => sub {
-      $client->capture_event({ contexts => { runtime => { name => 'mine' } } });
+      $client->capture_event({
+        contexts => { runtime => { name => 'mine' } } });
 
       is_deeply $transport->events_sent->[0]{contexts}{runtime},
         { name => 'mine' };
@@ -342,29 +351,35 @@ describe 'Sentry::Client' => sub {
       my %extra  = (object => $object, deep => { a => { b => 1 } });
       $extra{node}{self} = $extra{node} = {};
       my $scope = Sentry::Hub::Scope->new(extra => \%extra);
-      $scope->add_breadcrumb({ message => 'crumb', data => { object => $object } });
+      $scope->add_breadcrumb({
+        message => 'crumb', data => { object => $object } });
 
       $client->capture_message('foo', undef, undef, $scope);
 
       my $event = $transport->events_sent->[0];
       is_deeply [$event->{extra}, $event->{breadcrumbs}[0]{data}],
         [
-        { object => "$object", deep => { a => '[Object]' }, node => { self => '[Circular ~]' } },
-        { object => "$object" }
+          {
+            object => "$object",
+            deep   => { a    => '[Object]' },
+            node   => { self => '[Circular ~]' }
+          },
+          { object => "$object" }
         ];
     };
 
     it 'truncates exception values' => sub {
       $client->_options->{max_value_length} = 5;
-      my $event = {
-        exception => { values => [{ type => 'X', value => 'too long' }] } };
+      my $event
+        = { exception => { values => [{ type => 'X', value => 'too long' }] } };
 
       $client->capture_event($event);
 
-      is_deeply [$transport->events_sent->[0]{exception}, $event->{exception}],
+      is_deeply [$transport->events_sent->[0]{exception},
+        $event->{exception}],
         [
-        { values => [{ type => 'X', value => 'too l...' }] },
-        { values => [{ type => 'X', value => 'too long' }] }
+          { values => [{ type => 'X', value => 'too l...' }] },
+          { values => [{ type => 'X', value => 'too long' }] }
         ];
     };
   };

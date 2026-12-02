@@ -49,10 +49,8 @@ describe 'Sentry::Tracing::Span' => sub {
   it 'generates random hex ids' => sub {
     my $other = Sentry::Tracing::Span->new;
 
-    is_deeply [
-      map { /\A[0-9a-f]+\z/ ? length : 0 } $span->span_id,
-      $span->trace_id
-      ],
+    is_deeply [map { /\A[0-9a-f]+\z/ ? length : 0 } $span->span_id,
+      $span->trace_id],
       [16, 32];
     isnt $other->trace_id, $span->trace_id;
   };

@@ -73,8 +73,11 @@ describe 'Sentry::Hub' => sub {
       $transport = Mock::Sentry::Transport::HTTP->new;
       $hub->client(Sentry::Client->new(
         _transport => $transport,
-        _options   => { before_send => sub ($event, $hint) {
-          $event->{message} eq 'drop' ? undef : $event } },
+        _options   => {
+          before_send => sub ($event, $hint) {
+            $event->{message} eq 'drop' ? undef : $event;
+          }
+        },
       ));
     };
 
@@ -105,9 +108,10 @@ describe 'Sentry::Hub' => sub {
   };
 
   describe 'start_transaction()' => sub {
+
     sub sampling ($transaction) {
       return [
-        $transaction->sampled,     $transaction->sample_rate,
+        $transaction->sampled,         $transaction->sample_rate,
         $transaction->sampling_method, $transaction->tags
       ];
     }

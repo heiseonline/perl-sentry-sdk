@@ -13,7 +13,7 @@ subtest 'uuid4()' => sub {
 subtest 'random_hex()' => sub {
   my @ids = map { random_hex(16) } 1 .. 2;
 
-  is_deeply [map {/\A[0-9a-f]{16}\z/ ? 1 : 0} @ids], [1, 1];
+  is_deeply [map { /\A[0-9a-f]{16}\z/ ? 1 : 0 } @ids], [1, 1];
   isnt $ids[0], $ids[1];
 };
 

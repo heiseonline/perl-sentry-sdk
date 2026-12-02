@@ -6,7 +6,7 @@ use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sentry::Util qw(merge random_hex);
-use Time::HiRes qw(time);
+use Time::HiRes  qw(time);
 use Try::Tiny;
 
 # Circular: the hub holds scopes
@@ -27,7 +27,7 @@ has user                   => undef;
 # Not copied by clone(): every scope, e.g. the one of a request, starts its
 # own trace
 has propagation_context => sub {
-  { span_id => random_hex(16), trace_id => random_hex(32) };
+  +{ span_id => random_hex(16), trace_id => random_hex(32) };
 };
 
 my $DEFAULT_MAX_BREADCRUMBS = 100;
@@ -189,13 +189,19 @@ sub apply_to_event ($self, $event, $hint = undef) {
 
   # Like sentry-python: transactions show spans, not breadcrumbs. Copies, so
   # that before_send can't change the breadcrumbs of the scope.
-  $event->{breadcrumbs}
-    = [($event->{breadcrumbs} // [])->@*, map { +{ $_->%* } } $self->breadcrumbs->@*]
+  $event->{breadcrumbs} = [
+    ($event->{breadcrumbs} // [])->@*,
+    map { +{ $_->%* } } $self->breadcrumbs->@*
+    ]
     unless ($event->{type} // '') eq 'transaction';
 
   # Error processors first, like in sentry-python
   my @event_processors = (
-    (ref $event->{exception} eq 'HASH' ? $self->error_event_processors->@* : ()),
+    (
+      ref $event->{exception} eq 'HASH'
+      ? $self->error_event_processors->@*
+      : ()
+    ),
     get_global_event_processors()->@*,
     $self->event_processors->@*,
   );

@@ -54,28 +54,30 @@ describe 'Sentry::Options' => sub {
 
   it 'wraps single patterns in a list' => sub {
     is_deeply normalized_with_warnings({
-      ignore_errors => 'My::Error', trace_propagation_targets => qr/x/
-    }),
+      ignore_errors => 'My::Error', trace_propagation_targets => qr/x/ }),
       [
-      {
-        %DEFAULTS,
-        ignore_errors             => ['My::Error'],
-        trace_propagation_targets => [qr/x/]
-      },
-      []
+        {
+          %DEFAULTS,
+          ignore_errors             => ['My::Error'],
+          trace_propagation_targets => [qr/x/]
+        },
+        []
       ];
   };
 
   it 'turns transaction names into regexes matching the end' => sub {
-    my $patterns = Sentry::Options->normalize(
-      { ignore_transactions => ['/health', qr/^GET \/static/] })
+    my $patterns
+      = Sentry::Options->normalize(
+        { ignore_transactions => ['/health', qr/^GET \/static/] })
       ->{ignore_transactions};
 
     is_deeply [
       map {
         my $name = $_;
         [map { $name =~ $_ ? 1 : 0 } $patterns->@*]
-      } 'GET /health', '/health/deep', 'GET /static/app.js'
+      } 'GET /health',
+      '/health/deep',
+      'GET /static/app.js'
       ],
       [[1, 0], [0, 0], [0, 1]];
   };
@@ -85,7 +87,7 @@ describe 'Sentry::Options' => sub {
       before_send               => 'not code',
       ignore_transactions       => ['('],
       max_breadcrumbs           => -1,
-      sample_rate               => 2,
+      sample_rate               =>  2,
       trace_propagation_targets => [{}],
       traces_sample_rate        => 'often',
     });
@@ -93,21 +95,21 @@ describe 'Sentry::Options' => sub {
     $_ =~ s/'\(\K.*// for $result->[1]->@*;
     is_deeply $result,
       [
-      \%DEFAULTS,
-      [
-        '[Sentry] WARNING: Ignoring invalid option before_send: '
+        \%DEFAULTS,
+        [
+            '[Sentry] WARNING: Ignoring invalid option before_send: '
           . 'not a code reference',
-        q{[Sentry] WARNING: Ignoring invalid option ignore_transactions: }
+          q{[Sentry] WARNING: Ignoring invalid option ignore_transactions: }
           . q{invalid regex '(},
-        '[Sentry] WARNING: Ignoring invalid option max_breadcrumbs: '
+          '[Sentry] WARNING: Ignoring invalid option max_breadcrumbs: '
           . 'not a non-negative integer',
-        '[Sentry] WARNING: Ignoring invalid option sample_rate: '
+          '[Sentry] WARNING: Ignoring invalid option sample_rate: '
           . 'not a number between 0 and 1',
-        '[Sentry] WARNING: Ignoring invalid option '
+          '[Sentry] WARNING: Ignoring invalid option '
           . 'trace_propagation_targets: not a string or regex',
-        '[Sentry] WARNING: Ignoring invalid option traces_sample_rate: '
+          '[Sentry] WARNING: Ignoring invalid option traces_sample_rate: '
           . 'not a number between 0 and 1',
-      ]
+        ]
       ];
   };
 };
