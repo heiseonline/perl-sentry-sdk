@@ -9,12 +9,15 @@ use Sentry::Integration::LwpUserAgent;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Integration::MojoUserAgent;
 
-my @Default_integrations = qw(
-  Sentry::Integration::DieHandler
-  Sentry::Integration::DBI
-  Sentry::Integration::MojoUserAgent
-  Sentry::Integration::MojoTemplate
-  Sentry::Integration::LwpUserAgent
+# Class names as `Package::` barewords: a misspelled or not loaded class is a
+# compile-time error, unlike a quoted string
+use warnings FATAL => 'bareword';
+my @Default_integrations = (
+  Sentry::Integration::DieHandler::,
+  Sentry::Integration::DBI::,
+  Sentry::Integration::MojoUserAgent::,
+  Sentry::Integration::MojoTemplate::,
+  Sentry::Integration::LwpUserAgent::,
 );
 
 my %Installed;
