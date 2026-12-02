@@ -23,10 +23,10 @@
 
 - **Errors with context.** Chained exceptions, stack traces with source context, breadcrumbs from SQL, HTTP and logs, and the request that failed.
 - **Tracing that connects.** Transactions and spans for requests, database queries, HTTP calls and templates, continued across services via `sentry-trace` and `baggage`.
-- **Correct under concurrency.** Every request gets its own scope, also across `Mojo::Promise`, timers and non-blocking HTTP callbacks.
+- **Correct under concurrency.** Every request gets its own scope, also across [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), timers and non-blocking HTTP callbacks.
 - **Private by default.** Credentials, cookies and personal data are scrubbed before anything leaves the process.
 - **Never in the way.** Events are sent after the response, non-blocking where an event loop runs, and an integration that doesn't fit your versions switches itself off instead of breaking your app.
-- **Small footprint.** The core depends on Perl core modules only. Mojolicious is optional.
+- **Small footprint.** The core depends on Perl core modules only. [`Mojolicious`](https://metacpan.org/pod/Mojolicious) is optional.
 
 ## Quick start
 
@@ -104,7 +104,7 @@ Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
 
 | | |
 |---|---|
-| **Errors** | exceptions incl. `Exception::Class` / `Throwable` / `Mojo::Exception`, chained causes, mechanism, source context, local variables *(opt-in)* |
+| **Errors** | exceptions incl. [`Exception::Class`](https://metacpan.org/pod/Exception::Class) / [`Throwable`](https://metacpan.org/pod/Throwable) / [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception), chained causes, mechanism, source context, local variables *(opt-in)* |
 | **Tracing** | request transactions, spans for DB / HTTP / templates / subprocesses, distributed tracing, sampling and `traces_sampler` |
 | **Context** | request data, user, tags, contexts, breadcrumbs, release and environment from CI or git |
 | **Products** | release health, structured logs, metrics, cron check-ins, user feedback, attachments |
@@ -116,12 +116,12 @@ Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
 
 | Area | Supported |
 |---|---|
-| Web | Mojolicious, CGI::Application, Plack/PSGI, FastCGI |
-| Databases | DBI, DBIx::Class, MongoDB, Redis, Memcached, Elasticsearch |
-| HTTP clients | LWP::UserAgent (incl. LWP::Simple, WWW::Mechanize), HTTP::Tiny, Mojo::UserAgent |
-| Templates | Mojo::Template, Template Toolkit, HTML::Template, XML::LibXSLT |
-| Logging | Log::Log4perl, Mojo::Log *(opt-in)* |
-| Other | subprocesses, mail, SOAP::Lite, Net::LDAP, Net::FTP |
+| Web | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), [`CGI::Application`](https://metacpan.org/pod/CGI::Application), [`Plack`](https://metacpan.org/pod/Plack) / PSGI, [`FCGI`](https://metacpan.org/pod/FCGI) (FastCGI) |
+| Databases | [`DBI`](https://metacpan.org/pod/DBI), [`DBIx::Class`](https://metacpan.org/pod/DBIx::Class), [`MongoDB`](https://metacpan.org/pod/MongoDB), [`Redis`](https://metacpan.org/pod/Redis), [`Cache::Memcached`](https://metacpan.org/pod/Cache::Memcached), [`Search::Elasticsearch`](https://metacpan.org/pod/Search::Elasticsearch) |
+| HTTP clients | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) (incl. [`LWP::Simple`](https://metacpan.org/pod/LWP::Simple), [`WWW::Mechanize`](https://metacpan.org/pod/WWW::Mechanize)), [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny), [`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent) |
+| Templates | [`Mojo::Template`](https://metacpan.org/pod/Mojo::Template), [`Template`](https://metacpan.org/pod/Template) (Template Toolkit), [`HTML::Template`](https://metacpan.org/pod/HTML::Template), [`XML::LibXSLT`](https://metacpan.org/pod/XML::LibXSLT) |
+| Logging | [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl), [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) *(opt-in)* |
+| Other | subprocesses ([`Mojo::IOLoop::Subprocess`](https://metacpan.org/pod/Mojo::IOLoop::Subprocess)), mail, [`SOAP::Lite`](https://metacpan.org/pod/SOAP::Lite), [`Net::LDAP`](https://metacpan.org/pod/Net::LDAP), [`Net::FTP`](https://metacpan.org/pod/Net::FTP) |
 
 Integrations switch on automatically when the module is loaded.
 
@@ -156,7 +156,7 @@ flowchart TD
 | | |
 |---|---|
 | Perl | 5.30 and newer, tested up to the latest release |
-| Mojolicious | optional; 8.0 and newer |
+| [`Mojolicious`](https://metacpan.org/pod/Mojolicious) | optional; 8.0 and newer |
 | Sentry | sentry.io and self-hosted |
 
 ## Upgrading from 1.x
