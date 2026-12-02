@@ -28,11 +28,8 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
         $span = $parent_span->start_child({
           op          => 'http',
           description => $request->method . ' ' . $request->uri,
-          data        => {
-            url     => $request->uri,
-            method  => $request->method,
-            headers => $request->headers,
-          },
+          data        =>
+            { url => $request->uri->as_string, method => $request->method },
         });
 
         $request->header('sentry-trace' => $span->to_trace_parent);
@@ -44,7 +41,7 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
         type     => 'http',
         category => 'LWP::UserAgent',
         data     => {
-          url         => $request->uri,
+          url         => $request->uri->as_string,
           method      => $request->method,
           status_code => $result->code,
         }

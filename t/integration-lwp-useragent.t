@@ -58,9 +58,18 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
-    my %headers = $span->spans->[0]->data->{headers}->flatten;
+    like $http->requests->[0]->header('Sentry-Trace'),
+      qr{\A [a-z0-9]{32} - [a-z0-9]{16} \z}xms;
+  };
 
-    like $headers{'Sentry-Trace'}, qr{\A [a-z0-9]{32} - [a-z0-9]{16} \z}xms;
+  it 'records serializable span data' => sub {
+    my $span = Sentry::Tracing::Span->new();
+    $hub->get_current_scope->set_span($span);
+
+    $http->get('http://example.com/');
+
+    is_deeply $span->spans->[0]->data,
+      { url => 'http://example.com/', method => 'GET' };
   };
 };
 
