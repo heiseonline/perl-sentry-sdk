@@ -3,6 +3,7 @@ use Mojo::File ();
 use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
 use Local::Spec;
 
+use Capture::Tiny qw(capture_stderr);
 use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
 use Mojo::IOLoop;
@@ -471,6 +472,46 @@ PERL
       }
       ),
       ['registered', 'process'];
+  };
+
+  describe 'if Mojolicious lacks what it relies on' => sub {
+    my @cases = (
+      ['Mojo::IOLoop::Subprocess', '_start'],
+
+      # Inherited by the reactor
+      ['Mojo::EventEmitter', 'has_subscribers', 'Mojo::Reactor'],
+      (
+        Mojo::Promise->can('AWAIT_GET')
+        ? ['Mojo::Promise', 'AWAIT_ON_READY']
+        : ()
+      ),
+    );
+
+    for my $case (@cases) {
+      my ($class, $method, $user) = $case->@*;
+      $user //= $class;
+
+      it "is disabled with a warning without ${user}::$method" => sub {
+        my $subclass = "My::MojoIOLoop::Without::$method";
+        {
+          no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+          @{"${subclass}::ISA"} = ('Sentry::Integration::MojoIOLoop');
+        }
+        no strict 'refs';      ## no critic (TestingAndDebugging::ProhibitNoStrict)
+        no warnings 'redefine';
+        local *{"${class}::$method"};
+
+        my $stderr = capture_stderr {
+          $subclass->new->setup_once(sub { })
+        };
+
+        is_deeply [$subclass->is_disabled, $stderr],
+          [
+            1,
+            "[Sentry] WARNING: $subclass disabled: missing ${user}::$method\n"
+          ];
+      };
+    }
   };
 };
 

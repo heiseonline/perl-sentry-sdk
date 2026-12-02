@@ -12,7 +12,8 @@ has capture_errors => 1;
 use constant _MECHANISM_TYPE => 'auto.function.mojo_reactor';
 
 # The methods registering callbacks: catch() calls then() in Mojolicious 8
-# and 9, AWAIT_ON_READY resumes async subs (Future::AsyncAwait) since 9.
+# and 9, AWAIT_ON_READY resumes async subs (Future::AsyncAwait) since 9,
+# where promises can be awaited.
 # Exceptions of promise callbacks reject the next promise.
 use constant _PROMISE_METHODS => qw(then finally AWAIT_ON_READY);
 
@@ -31,30 +32,43 @@ use constant _LOOP_METHODS => (
 my $Failed_callback;
 
 sub install ($self) {
-  $self->_patch_existing('Mojo::Promise', \&_with_bound_callbacks,
-    _PROMISE_METHODS);
-  $self->_patch_existing(
-    $_->[0],
-    \&_with_bound_loop_callbacks,
-    $_->@[1 .. $_->$#*]
-  ) for _LOOP_METHODS;
+  $self->_patch_all('Mojo::Promise', \&_with_bound_callbacks, _PROMISE_METHODS);
+  $self->_patch_all($_->[0], \&_with_bound_loop_callbacks, $_->@[1 .. $_->$#*])
+    for _LOOP_METHODS;
 
   # Private, but shared by run and run_p in Mojolicious 8 and 9
-  $self->_patch_existing('Mojo::IOLoop::Subprocess', \&_traced_subprocess,
-    '_start');
+  $self->_patch_all('Mojo::IOLoop::Subprocess', \&_traced_subprocess, '_start');
 
   return;
 }
 
-# Methods that not all supported Mojolicious versions have are left out
-sub _patch_existing ($self, $package, $wrapper, @methods) {
+# Promises can be awaited since Mojolicious 9: then AWAIT_ON_READY must be
+# there, otherwise it need not
+sub _patch_all ($self, $package, $wrapper, @methods) {
   Sentry::Integration::Patcher::when_loaded(
     $package => sub {
       $self->patch($package, $package, $_, $wrapper)
-        for grep { $package->can($_) } @methods;
+        for grep { $_ ne 'AWAIT_ON_READY' || $package->can('AWAIT_GET') }
+        @methods;
     }
   );
   return;
+}
+
+# Methods used beyond the patched ones: errors of callbacks reach Sentry via
+# the reactor's error event
+use constant _USED_API => {
+  'Mojo::IOLoop' => [
+    ['Mojo::IOLoop',  qw(singleton reactor)],
+    ['Mojo::Reactor', qw(on has_subscribers subscribers)],
+  ],
+  'Mojo::IOLoop::Subprocess' =>
+    [['Mojo::IOLoop::Subprocess', qw(ioloop pid)]],
+};
+
+sub incompatibility ($self, $module) {
+  return Sentry::Integration::Base::missing_api(
+    (_USED_API->{$module} // [])->@*);
 }
 
 sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
@@ -236,6 +250,11 @@ results. The child runs in clones of the scopes the subprocess was started
 in, and sends its events before it exits. Spans it starts are lost: their
 transaction lives in the parent.
 
+It relies on internals of Mojolicious (the private
+C<Mojo::IOLoop::Subprocess::_start>, the error event of the reactor and,
+since Mojolicious 9, C<Mojo::Promise::AWAIT_ON_READY>). If they are
+missing, it warns once and disables itself.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
@@ -253,5 +272,9 @@ Capture exceptions of event loop callbacks. Default: 1.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 incompatibility
+
+See L<Sentry::Integration::Base/"incompatibility">.
 
 =cut

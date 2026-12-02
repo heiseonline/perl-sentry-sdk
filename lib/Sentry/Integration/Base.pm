@@ -23,18 +23,32 @@ sub install ($self) {
   die ref($self) . ' must implement install() or setup_once()';
 }
 
-# Wraps $package::$method as soon as $module is loaded. The wrapper is only
-# called while the current client has this integration enabled:
+# Integrations whose preconditions failed, with the reason: their wrappers
+# call the original code only
+my %Disabled;
+
+# Wraps $package::$method as soon as $module is loaded, if the module
+# provides what the integration relies on (see `incompatibility`). The
+# wrapper is only called while the current client has this integration
+# enabled:
 #   $wrapper->($integration, $orig, @args)
 sub patch ($self, $module, $package, $method, $wrapper) {
   my $class = ref $self;
 
   Sentry::Integration::Patcher::when_loaded(
     $module => sub {
+      return if $Disabled{$class};
+
+      my $problem = $self->incompatibility($module)
+        // missing_api([$package, $method]);
+      return $self->disable($problem) if defined $problem;
+
       Sentry::Integration::Patcher::around(
         $package, $method,
         sub ($orig, @args) {
-          my $integration = Sentry::Scope->get_client->get_integration($class)
+          my $integration
+            = !$Disabled{$class}
+            && Sentry::Scope->get_client->get_integration($class)
             or return $orig->(@args);
           return $wrapper->($integration, $orig, @args);
         },
@@ -44,6 +58,44 @@ sub patch ($self, $module, $package, $method, $wrapper) {
   );
 
   return;
+}
+
+# Why the integration cannot work with the loaded $module, if it can't.
+# Integrations relying on more than the patched method (private methods,
+# internals of other classes) check it here.
+sub incompatibility ($self, $module) {
+  return undef;
+}
+
+# Turns the integration off for the process, the application keeps running
+sub disable ($self, $reason) {
+  my $class = ref $self || $self;
+  return if $Disabled{$class};
+
+  chomp $reason;
+  $Disabled{$class} = $reason;
+  logger->warn("$class disabled: $reason");
+  return;
+}
+
+sub is_disabled ($self) {
+  return $Disabled{ ref $self || $self } ? 1 : 0;
+}
+
+# For tests
+sub _reset_disabled ($package) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  %Disabled = ();
+  return;
+}
+
+# A description of the methods missing of [$class, @methods], if any
+sub missing_api (@api) {
+  my @missing;
+  for my $class_methods (@api) {
+    my ($class, @methods) = $class_methods->@*;
+    push @missing, map {"${class}::$_"} grep { !$class->can($_) } @methods;
+  }
+  return @missing ? "missing @missing" : undef;
 }
 
 # Calls $code in the caller's context, inside a child span of the current
@@ -193,7 +245,38 @@ The name of the integration, its class name.
   $self->patch($module, $package, $method, sub ($integration, $orig, @args) { ... });
 
 Wraps C<$package::$method> once C<$module> is loaded, whether that happens
-before or after C<init>. The module is never loaded by the SDK.
+before or after C<init>. The module is never loaded by the SDK. If the
+method is missing or L</"incompatibility"> reports a problem, the
+integration is disabled instead.
+
+=head2 incompatibility
+
+  sub incompatibility ($self, $module) {
+    return missing_api(['Foo::Internal', qw(_fetch)]);
+  }
+
+Override to check what the integration relies on when C<$module> has been
+loaded, beyond the patched method, which is always checked: return why it
+cannot work, or undef. If it cannot, the integration is disabled with one
+warning and the application runs as without it.
+
+=head2 disable
+
+  $integration->disable($reason);
+
+Disables the integration for the process: its wrappers call the original
+code only. Warns once.
+
+=head2 is_disabled
+
+Whether the integration has been disabled.
+
+=head2 missing_api
+
+  my $problem = Sentry::Integration::Base::missing_api(
+    ['Foo', qw(fetch store)], ['Foo::Item', qw(key)]);
+
+Describes the methods missing of the given classes, or returns undef.
 
 =head2 in_span
 

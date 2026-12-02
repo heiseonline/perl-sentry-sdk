@@ -39,6 +39,19 @@ sub install ($self) {
   return;
 }
 
+# What _start uses of the transaction
+use constant _USED_API => (
+  ['Mojo::Transaction',       qw(req res error)],
+  ['Mojo::Message::Request',  qw(method url headers)],
+  ['Mojo::Message::Response', qw(code)],
+  ['Mojo::URL',               qw(to_abs to_string)],
+  ['Mojo::Headers',           qw(header)],
+);
+
+sub incompatibility ($self, $module) {
+  return Sentry::Integration::Base::missing_api(_USED_API);
+}
+
 # Starts the span and returns the code recording the response
 sub _start ($self, $tx) {
 
@@ -112,5 +125,9 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 incompatibility
+
+See L<Sentry::Integration::Base/"incompatibility">.
 
 =cut

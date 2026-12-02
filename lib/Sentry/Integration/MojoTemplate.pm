@@ -43,6 +43,14 @@ sub install ($self) {
   return;
 }
 
+# What the wrapper uses of templates and their exceptions
+sub incompatibility ($self, $module) {
+  return Sentry::Integration::Base::missing_api(
+    ['Mojo::Template',  qw(namespace name compiled)],
+    ['Mojo::Exception', qw(frames)],
+  );
+}
+
 # The namespace of template code is the same for all templates, and the one
 # of Mojolicious::Plugin::EPRenderer contains a hash value, which would mess up
 # issue grouping. Without module and function, Sentry falls back to the
@@ -87,5 +95,9 @@ Default: 1.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 incompatibility
+
+See L<Sentry::Integration::Base/"incompatibility">.
 
 =cut
