@@ -13,8 +13,7 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
     render => sub ($orig, $mojo_template, @args) {
       my $hub         = $get_current_hub->();
       my $parent_span = $self->tracing && $hub->get_current_scope->get_span;
-      my $output;
-      $hub->with_scope(sub ($scope) {
+      return $hub->with_scope(sub ($scope) {
         my $namespace = $mojo_template->namespace;
 
         my $span;
@@ -27,18 +26,20 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
           $scope->set_span($span);
         }
 
-        try {
-          $output = $orig->($mojo_template, @args);
+        return try {
+          my $output = $orig->($mojo_template, @args);
           if ( $self->fix_stacktrace
             && ref $output
             && $output->isa('Mojo::Exception')) {
             _fix_template_stack_frames($namespace, $output);
           }
+          return $output;
+        } catch {
+          die $_;
         } finally {
           $span->finish() if $span;
         };
       });
-      return $output;
     }
   );
 }

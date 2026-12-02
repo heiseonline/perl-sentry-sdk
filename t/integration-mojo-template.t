@@ -12,6 +12,7 @@ use Sentry::Hub;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Tracing::Span;
 use Sentry::Util qw(restore_original);
+use Test::Exception;
 use Test::Spec;
 
 describe 'Sentry::Integration::MojoTemplate' => sub {
@@ -46,6 +47,17 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     is $tmpl_span{description}, 'tmpl foo';
     is $tmpl_span{op},          'mojo.template';
     is_deeply $tmpl_span{data}, { compiled => 'no' };
+  };
+
+  it 'propagates exceptions and finishes the span' => sub {
+    my $span = Sentry::Tracing::Span->new();
+    $hub->get_current_scope->set_span($span);
+
+    no warnings 'redefine';
+    local *Mojo::Template::parse = sub { die "parse failed\n" };
+
+    throws_ok { Mojo::Template->new->render('foo') } qr/^parse failed$/;
+    ok defined $span->spans->[0]->timestamp;
   };
 
   it 'fixes stacktrace' => sub {
