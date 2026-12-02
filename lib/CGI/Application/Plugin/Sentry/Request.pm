@@ -1,10 +1,11 @@
 package CGI::Application::Plugin::Sentry::Request;
 use Sentry::Base -base;
 
-use HTTP::Status            qw(HTTP_INTERNAL_SERVER_ERROR);
 use Scalar::Util            qw(weaken);
 use Sentry::Scope           ();
 use Sentry::Tracing::Status ();
+
+use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 
 has failed   => 0;
 has finished => 0;
@@ -64,7 +65,7 @@ sub finish ($self, $http_status = undef, $status_set_by_application = 0) {
   $transaction->status(Sentry::Tracing::Status->InternalError)
     if $self->failed
     && !($status_set_by_application
-      && $http_status < HTTP_INTERNAL_SERVER_ERROR);
+      && $http_status < _HTTP_INTERNAL_SERVER_ERROR);
   $transaction->finish;
   return;
 }

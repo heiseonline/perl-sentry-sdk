@@ -1,5 +1,3 @@
-requires 'HTTP::Status';
-
 # 0.083 verifies TLS certificates by default (CVE-2023-31486)
 requires 'HTTP::Tiny', '0.083';
 
@@ -34,6 +32,7 @@ on 'test' => sub {
   requires 'Exception::Class';
   requires 'Import::Into';
   requires 'PadWalker';
+  requires 'HTTP::Status';
   requires 'LWP::UserAgent';
   requires 'URI';
   requires 'Test::Exception';

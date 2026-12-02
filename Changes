@@ -319,6 +319,8 @@ Revision history for Sentry-SDK
       Migration: none; cpanm installs them.
     - The suggestions IO::Socket::Socks, Net::DNS::Native (only used by
       Mojo::UserAgent) and Role::Tiny (unused) are gone.
+    - HTTP::Status is no longer required, and with it HTTP-Message, URI,
+      HTTP::Date, Encode::Locale, IO::HTML and LWP::MediaTypes.
     - Clone, Readonly and UUID::Tiny are no longer required: the scope
       copies itself, constants use the constant pragma and ids are made
       from /dev/urandom. Migration: none; installations no longer pull

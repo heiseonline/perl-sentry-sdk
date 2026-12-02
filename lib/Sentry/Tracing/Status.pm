@@ -1,20 +1,23 @@
 package Sentry::Tracing::Status;
 use Sentry::Base -base;
 
-use Hash::Util   qw(lock_hashref_recurse);
-use HTTP::Status qw(
-  HTTP_BAD_REQUEST
-  HTTP_CONFLICT
-  HTTP_FORBIDDEN
-  HTTP_GATEWAY_TIMEOUT
-  HTTP_INTERNAL_SERVER_ERROR
-  HTTP_NOT_FOUND
-  HTTP_NOT_IMPLEMENTED
-  HTTP_PRECONDITION_FAILED
-  HTTP_SERVICE_UNAVAILABLE
-  HTTP_TOO_MANY_REQUESTS
-  HTTP_UNAUTHORIZED
-);
+use Hash::Util qw(lock_hashref_recurse);
+
+# HTTP status codes; constants of their own spare the dependency on
+# HTTP::Status (HTTP-Message)
+use constant {
+  _HTTP_BAD_REQUEST           => 400,
+  _HTTP_UNAUTHORIZED          => 401,
+  _HTTP_FORBIDDEN             => 403,
+  _HTTP_NOT_FOUND             => 404,
+  _HTTP_CONFLICT              => 409,
+  _HTTP_PRECONDITION_FAILED   => 412,
+  _HTTP_TOO_MANY_REQUESTS     => 429,
+  _HTTP_INTERNAL_SERVER_ERROR => 500,
+  _HTTP_NOT_IMPLEMENTED       => 501,
+  _HTTP_SERVICE_UNAVAILABLE   => 503,
+  _HTTP_GATEWAY_TIMEOUT       => 504,
+};
 
 # nginx: the client closed the connection before the response was sent
 use constant _HTTP_CLIENT_CLOSED_REQUEST => 499;
@@ -72,22 +75,22 @@ sub DataLoss {'data_loss'}
 
 # Codes with a status of their own; others map to their class
 use constant _STATUS_OF_HTTP_CODE => lock_hashref_recurse({
-  HTTP_UNAUTHORIZED()           => Unauthenticated(),
-  HTTP_FORBIDDEN()              => PermissionDenied(),
-  HTTP_NOT_FOUND()              => NotFound(),
-  HTTP_CONFLICT()               => AlreadyExists(),
-  HTTP_PRECONDITION_FAILED()    => FailedPrecondition(),
-  HTTP_TOO_MANY_REQUESTS()      => ResourceExhausted(),
+  _HTTP_UNAUTHORIZED()          => Unauthenticated(),
+  _HTTP_FORBIDDEN()             => PermissionDenied(),
+  _HTTP_NOT_FOUND()             => NotFound(),
+  _HTTP_CONFLICT()              => AlreadyExists(),
+  _HTTP_PRECONDITION_FAILED()   => FailedPrecondition(),
+  _HTTP_TOO_MANY_REQUESTS()     => ResourceExhausted(),
   _HTTP_CLIENT_CLOSED_REQUEST() => Cancelled(),
-  HTTP_NOT_IMPLEMENTED()        => Unimplemented(),
-  HTTP_SERVICE_UNAVAILABLE()    => Unavailable(),
-  HTTP_GATEWAY_TIMEOUT()        => DeadlineExceeded(),
+  _HTTP_NOT_IMPLEMENTED()       => Unimplemented(),
+  _HTTP_SERVICE_UNAVAILABLE()   => Unavailable(),
+  _HTTP_GATEWAY_TIMEOUT()       => DeadlineExceeded(),
 });
 
 sub from_http_code ($package, $code) {
-  return Ok()                          if $code < HTTP_BAD_REQUEST;
+  return Ok()                          if $code < _HTTP_BAD_REQUEST;
   return _STATUS_OF_HTTP_CODE->{$code} if exists _STATUS_OF_HTTP_CODE->{$code};
-  return $code < HTTP_INTERNAL_SERVER_ERROR
+  return $code < _HTTP_INTERNAL_SERVER_ERROR
     ? InvalidArgument()
     : InternalError();
 }

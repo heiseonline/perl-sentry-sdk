@@ -4,7 +4,6 @@ use Sentry::Base;
 use CGI::Application                          ();
 use CGI::Application::Plugin::Sentry::Request ();
 use Data::Dumper                              ();
-use HTTP::Status                              qw(HTTP_FOUND HTTP_OK);
 use Sentry::DataScrubber                      ();
 use Sentry::Integration::Patcher              ();
 use Sentry::Logger                            qw(logger);
@@ -12,6 +11,8 @@ use Sentry::Options                           ();
 use Sentry::Scope                             ();
 use Sentry::SDK                               ();
 use Try::Tiny                                 qw(catch try);
+
+use constant { _HTTP_OK => 200, _HTTP_FOUND => 302, };
 
 use constant _FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
@@ -137,7 +138,7 @@ sub _http_status ($c) {
   my ($code)   = ($status // '') =~ /\A\s*(\d{3})/;
   return ($code, 1) if defined $code;
 
-  return ($type eq 'redirect' ? HTTP_FOUND : HTTP_OK, 0);
+  return ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK, 0);
 }
 
 # A failing SDK must not change what the application does
