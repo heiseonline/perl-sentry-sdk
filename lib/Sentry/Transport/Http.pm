@@ -104,7 +104,7 @@ sub _handle_response ($self, $tx) {
     $backoff = $MAX_BACKOFF if $backoff > $MAX_BACKOFF;
     $Suspended_until{$sentry_url} = time + $backoff;
     logger->warn('Error: '
-        . (($tx->res->error // {})->{message} // $code)
+        . (($tx->res->error // {})->{message} // $code // 'no response')
         . ", suspending for ${backoff}s");
     return;
   }
