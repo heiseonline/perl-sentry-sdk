@@ -85,8 +85,65 @@ describe 'Sentry::Hub::Scope' => sub {
   };
 
   describe 'set_extras' => sub {
-    it 'set_extras should not crash' => sub {
-      lives_ok { Sentry::Hub::Scope->new->set_extras({ foo => 'bar' }) };
+    it 'merges the given extras' => sub {
+      $scope->set_extra(existing => 1);
+      $scope->set_extras({ foo => 'bar', baz => 'qux' });
+
+      is_deeply $scope->extra, { existing => 1, foo => 'bar', baz => 'qux' };
+    };
+  };
+
+  describe 'fingerprint' => sub {
+    it 'wraps a scalar event fingerprint and appends the scope fingerprint' =>
+      sub {
+        $scope->set_fingerprint(['scope']);
+        my $event = $scope->apply_to_event({ fingerprint => 'event' });
+
+        is_deeply $event->{fingerprint}, ['event', 'scope'];
+      };
+
+    it 'removes an empty fingerprint' => sub {
+      my $event = $scope->apply_to_event({ fingerprint => [] });
+
+      ok !exists $event->{fingerprint};
+    };
+  };
+
+  describe 'update()' => sub {
+    it 'applies all supported capture context keys' => sub {
+      $scope->update({
+        contexts    => { os  => { name => 'Linux' } },
+        extra       => { foo => 'bar' },
+        fingerprint => ['my-group'],
+        level       => Sentry::Severity->Warning,
+        tags        => { tag => 'value' },
+        user        => { id  => 1 },
+      });
+
+      is_deeply {
+        contexts    => $scope->contexts,
+        extra       => $scope->extra,
+        fingerprint => $scope->fingerprint,
+        level       => $scope->level,
+        tags        => $scope->tags,
+        user        => $scope->user,
+        },
+        {
+          contexts    => { os  => { name => 'Linux' } },
+          extra       => { foo => 'bar' },
+          fingerprint => ['my-group'],
+          level       => Sentry::Severity->Warning,
+          tags        => { tag => 'value' },
+          user        => { id  => 1 },
+        };
+    };
+
+    it 'ignores unknown keys' => sub {
+      my $before = $scope->clone;
+      $scope->update({ unknown => 1, tags => { foo => 'bar' } });
+
+      is_deeply [$scope->tags, { %$scope, tags => {} }],
+        [{ foo => 'bar' }, { %$before, tags => {} }];
     };
   };
 

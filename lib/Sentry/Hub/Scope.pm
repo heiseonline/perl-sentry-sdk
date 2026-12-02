@@ -3,6 +3,7 @@ use Mojo::Base -base, -signatures;
 
 use Clone qw();
 use Mojo::Util 'dumper';
+use Sentry::Logger 'logger';
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sentry::Util 'merge';
@@ -36,9 +37,7 @@ sub set_extra ($self, $name, $value) {
 }
 
 sub set_extras ($self, $extras) {
-  for my $key (%$extras) {
-    $self->extra->{$key} = $extras->{$key};
-  }
+  $self->extra({ $self->extra->%*, $extras->%* });
 }
 
 sub set_tag ($self, $key, $value) {
@@ -112,14 +111,16 @@ sub clear_breadcrumbs ($self) {
 # Applies fingerprint from the scope to the event if there's one,
 # uses message if there's one instead or get rid of empty fingerprint
 sub _apply_fingerprint ($self, $event) {
-  $event->{fingerprint} //= [];
+  my $fingerprint = $event->{fingerprint} // [];
+  $fingerprint = [$fingerprint] if ref $fingerprint ne 'ARRAY';
 
-  $event->{fingerprint} = [$event->{fingerprint}]
-    if ref($event->{fingerprint} ne 'ARRAY');
+  my @merged = ($fingerprint->@*, $self->fingerprint->@*);
 
-  $event->{fingerprint} = [$event->{fingerprint}->@*, $self->fingerprint->@*];
-
-  delete $event->{fingerprint} unless scalar $event->{fingerprint}->@*;
+  if (@merged) {
+    $event->{fingerprint} = \@merged;
+  } else {
+    delete $event->{fingerprint};
+  }
 }
 
 # Applies the scope data to the given event object. This also applies the event
@@ -162,10 +163,29 @@ sub clone ($self) {
   Clone::clone($self);
 }
 
-sub update ($self, $fields) {
-  for (keys $fields->%*) {
-    my $methodName = "set_$_";
-    $self->$methodName($fields->{$_});
+my %CAPTURE_CONTEXT_SETTERS = (
+  contexts => sub ($scope, $contexts) {
+    $scope->set_context($_ => $contexts->{$_}) for keys $contexts->%*;
+  },
+  extra       => sub ($scope, $extra) { $scope->set_extras($extra) },
+  fingerprint =>
+    sub ($scope, $fingerprint) { $scope->set_fingerprint($fingerprint) },
+  level => sub ($scope, $level) { $scope->set_level($level) },
+  tags  => sub ($scope, $tags) { $scope->set_tags($tags) },
+  user  => sub ($scope, $user) { $scope->set_user($user) },
+);
+
+sub update ($self, $capture_context) {
+  for my $key (keys $capture_context->%*) {
+    my $setter = $CAPTURE_CONTEXT_SETTERS{$key};
+
+    # An unknown key must not cost us the whole event
+    if (!$setter) {
+      logger->warn("Ignoring unknown capture context key '$key'");
+      next;
+    }
+
+    $setter->($self, $capture_context->{$key});
   }
   return $self;
 }
