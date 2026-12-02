@@ -8,19 +8,22 @@ use Sentry::Envelope::Item ();
 
 # The discard reasons of the protocol the SDK uses
 use constant {
-  BEFORE_SEND       => 'before_send',
-  CACHE_OVERFLOW    => 'cache_overflow',
-  CALLBACK_ERROR    => 'callback_error',
-  EVENT_PROCESSOR   => 'event_processor',
-  NETWORK_ERROR     => 'network_error',
-  QUEUE_OVERFLOW    => 'queue_overflow',
-  RATELIMIT_BACKOFF => 'ratelimit_backoff',
-  SAMPLE_RATE       => 'sample_rate',
-  SEND_ERROR        => 'send_error',
+  BEFORE_SEND        => 'before_send',
+  BUFFER_OVERFLOW    => 'buffer_overflow',
+  CACHE_OVERFLOW     => 'cache_overflow',
+  CALLBACK_ERROR     => 'callback_error',
+  EVENT_PROCESSOR    => 'event_processor',
+  INTERNAL_SDK_ERROR => 'internal_sdk_error',
+  NETWORK_ERROR      => 'network_error',
+  QUEUE_OVERFLOW     => 'queue_overflow',
+  RATELIMIT_BACKOFF  => 'ratelimit_backoff',
+  SAMPLE_RATE        => 'sample_rate',
+  SEND_ERROR         => 'send_error',
 };
 
-our @EXPORT_OK = qw(BEFORE_SEND CACHE_OVERFLOW CALLBACK_ERROR EVENT_PROCESSOR
-  NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
+our @EXPORT_OK = qw(BEFORE_SEND BUFFER_OVERFLOW CACHE_OVERFLOW CALLBACK_ERROR
+  EVENT_PROCESSOR INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
+  RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
 
 has _quantities => sub { {} };    # reason => category => quantity
 

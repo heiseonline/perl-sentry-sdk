@@ -39,6 +39,7 @@ sub default_options () {
     normalize_max_breadth       => 1000,
     project_root                => Cwd::getcwd(),
     sample_rate                 => 1,
+    send_client_reports         => 1,
     server_name                 => hostname(),
     transport_compression_level => 9,
   );

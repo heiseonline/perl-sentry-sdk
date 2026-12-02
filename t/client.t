@@ -534,6 +534,86 @@ describe 'Sentry::Client' => sub {
     };
   };
 
+  describe 'client reports' => sub {
+    my $discarded = sub ($reason, $category, $quantity = 1) {
+      return {
+        reason   => $reason,
+        category => $category,
+        quantity => $quantity
+      };
+    };
+    my $transaction = sub ($name = 'tx', $spans = 2) {
+      return {
+        type        => 'transaction',
+        transaction => $name,
+        spans       => [map { { span_id => $_ } } 1 .. $spans]
+      };
+    };
+
+    it 'count events dropped by sampling and ignore options' => sub {
+      $client->_options->{sample_rate}         = 0;
+      $client->_options->{ignore_transactions} = [qr/health/];
+      $client->capture_message('sampled out');
+      $client->capture_event($transaction->('/health'));
+      $client->_options->{sample_rate}   = 1;
+      $client->_options->{ignore_errors} = [qr/ignored/];
+      $client->capture_exception("ignored\n");
+
+      is_deeply $transport->discarded_events,
+        [
+          $discarded->(event_processor => 'error'),
+          $discarded->(event_processor => 'span', 3),
+          $discarded->(event_processor => 'transaction'),
+          $discarded->(sample_rate     => 'error'),
+        ];
+    };
+
+    it 'count events dropped by event processors and callbacks' => sub {
+      my $scope = Sentry::Scope->new;
+      $scope->add_event_processor(sub {undef});
+      $client->capture_message('processed', undef, undef, $scope);
+      $client->_options->{before_send} = sub {undef};
+      $client->capture_message('dropped');
+      $client->_options->{before_send_transaction} = sub {undef};
+      $client->capture_event($transaction->());
+
+      is_deeply $transport->discarded_events,
+        [
+          $discarded->(before_send     => 'error'),
+          $discarded->(before_send     => 'span', 3),
+          $discarded->(before_send     => 'transaction'),
+          $discarded->(event_processor => 'error'),
+        ];
+    };
+
+    it 'count spans removed by before_send_transaction' => sub {
+      $client->_options->{before_send_transaction} = sub ($event, $) {
+        shift $event->{spans}->@*;
+        return $event;
+      };
+      $client->capture_event($transaction->('tx', 3));
+
+      is_deeply [scalar $transport->events_sent->@*,
+        $transport->discarded_events],
+        [1, [$discarded->(before_send => 'span', 1)]];
+    };
+
+    it 'count failures of callbacks and of the SDK' => sub {
+      $client->_options->{before_send} = sub { die "broken\n" };
+      capture_stderr { $client->capture_message('x') };
+      no warnings 'redefine';
+      local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
+      capture_stderr { $client->capture_event($transaction->('tx', 0)) };
+
+      is_deeply $transport->discarded_events,
+        [
+          $discarded->(callback_error     => 'error'),
+          $discarded->(internal_sdk_error => 'span'),
+          $discarded->(internal_sdk_error => 'transaction'),
+        ];
+    };
+  };
+
   describe 'default data' => sub {
     it 'adds server_name and the runtime and os contexts' => sub {
       $client->_options->{server_name} = 'web1';

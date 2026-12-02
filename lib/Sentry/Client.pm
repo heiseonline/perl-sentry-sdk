@@ -17,10 +17,13 @@ use Sentry::Options                     ();
 use Sentry::Stacktrace                  ();
 use Sentry::Stacktrace::Origin          ();
 use Sentry::Envelope                    ();
-use Sentry::Transport::Http             ();
-use Sentry::Util                        qw(random truncate uuid4);
-use Time::HiRes                         qw(time);
-use Sentry::Try                         qw(try_catch);
+use Sentry::Envelope::Item              ();
+use Sentry::Transport::ClientReports
+  qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
+use Sentry::Transport::Http ();
+use Sentry::Util            qw(random truncate uuid4);
+use Time::HiRes             qw(time);
+use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
@@ -233,9 +236,30 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
     sub { $self->_process_event($event, { ($hint // {})->%* }, $scope) },
     sub ($error) {
       logger->error("Capturing the event failed: $error");
+      $self->_record_discard(INTERNAL_SDK_ERROR, $event);
       return undef;
     }
   );
+}
+
+# For the client reports: what the SDK dropped instead of sending, e.g.
+# record_lost_event(sample_rate => 'transaction')
+sub record_lost_event ($self, $reason, $category, $quantity = 1) {
+  try_catch(
+    sub { $self->transport->record_lost_event($reason, $category, $quantity) },
+    sub ($error) { logger->error("Recording a discard failed: $error") }
+  );
+  return;
+}
+
+# A transaction counts with its spans
+sub _record_discard ($self, $reason, $event) {
+  my %quantities
+    = Sentry::Envelope::Item->for_event(ref $event eq 'HASH' ? $event : {})
+    ->quantities;
+  $self->record_lost_event($reason, $_, $quantities{$_})
+    for sort keys %quantities;
+  return;
 }
 
 # Waits up to $timeout seconds for events sent in the background. Returns
@@ -394,22 +418,36 @@ sub _process_event ($self, $event, $hint, $scope) {
   my $options        = $self->_options;
   my $is_transaction = ($event->{type} // '') eq 'transaction';
 
+  # Like sentry-python: ignored errors and transactions count as dropped by
+  # an event processor
   if ($is_transaction) {
-    return _discard('ignore_transactions')
+    return $self->_discard(EVENT_PROCESSOR, 'ignore_transactions', $event)
       if $self->_is_ignored_transaction($event);
   } else {
-    return _discard('sample_rate')   if random() >= $options->{sample_rate};
-    return _discard('ignore_errors') if $self->_is_ignored_error($event, $hint);
+    return $self->_discard(SAMPLE_RATE, 'sample_rate', $event)
+      if random() >= $options->{sample_rate};
+    return $self->_discard(EVENT_PROCESSOR, 'ignore_errors', $event)
+      if $self->_is_ignored_error($event, $hint);
   }
 
   my $prepared = $self->_prepare_event($event, $scope, $hint)
-    // return _discard('an event processor');
+    // return $self->_discard(EVENT_PROCESSOR, 'an event processor', $event);
 
   my $callback_name
     = $is_transaction ? 'before_send_transaction' : 'before_send';
   if (my $callback = $options->{$callback_name}) {
-    $prepared = _call_hook($callback_name, $callback, $prepared, $hint)
-      // return _discard($callback_name);
+    my $spans = _span_count($prepared);
+    my ($result, $failed)
+      = _call_hook($callback_name, $callback, $prepared, $hint);
+    return $self->_discard(CALLBACK_ERROR, $callback_name, $prepared)
+      if $failed;
+    return $self->_discard(BEFORE_SEND, $callback_name, $prepared)
+      if !defined $result;
+
+    # Spans removed by the callback were dropped, too
+    $self->record_lost_event(BEFORE_SEND, span => $spans - _span_count($result))
+      if $spans > _span_count($result);
+    $prepared = $result;
   }
 
   # After the callbacks, which often set tags
@@ -421,20 +459,27 @@ sub _process_event ($self, $event, $hint, $scope) {
   return $prepared->{event_id};
 }
 
-# Errors of the application's code must name it, or they look like SDK bugs
+sub _span_count ($event) {
+  my $spans = ref $event eq 'HASH' && $event->{spans};
+  return ref $spans eq 'ARRAY' ? scalar $spans->@* : 0;
+}
+
+# Errors of the application's code must name it, or they look like SDK
+# bugs. Returns the result and whether the hook failed.
 sub _call_hook ($name, $hook, $event, $hint) {
   return try_catch(
-    sub { $hook->($event, $hint) },
+    sub { (scalar $hook->($event, $hint), 0) },
     sub ($error) {
       logger->error("$name failed, dropping the event: $error");
-      return undef;
+      return (undef, 1);
     }
   );
 }
 
-# Dropping events on purpose is no error
-sub _discard ($reason) {
-  logger->log("Event discarded by $reason");
+# Dropping events on purpose is no error, but it is counted
+sub _discard ($self, $reason, $by, $event) {
+  logger->log("Event discarded by $by");
+  $self->_record_discard($reason, $event);
   return undef;
 }
 

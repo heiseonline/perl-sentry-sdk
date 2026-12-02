@@ -283,6 +283,83 @@ describe 'Sentry::Transport::Http' => sub {
     };
   };
 
+  describe 'client reports' => sub {
+    my $items = sub () {
+      return [
+        map {
+          [map { $_->{header}{type} } $_->{envelope}{items}->@*]
+        } $http->requests->@*
+      ];
+    };
+    my $report = sub ($request_index) {
+      my ($item)
+        = grep { $_->{header}{type} eq 'client_report' }
+        $http->requests->[$request_index]{envelope}{items}->@*;
+      return [
+        delete $item->{payload}{timestamp} ? 'timestamp' : (),
+        $item->{payload}
+      ];
+    };
+
+    before each => sub {
+      $transport->record_lost_event(sample_rate => 'error', 2);
+    };
+
+    it 'travel with the next envelope at most every 30 seconds' => sub {
+      send_event($transport, {});
+      $transport->_state->reported_at(Time::HiRes::time - 31);
+      send_event($transport, {});
+      send_event($transport, {});
+
+      is_deeply [$items->(), $report->(1),
+        $transport->client_reports->is_empty],
+        [
+          [['event'], ['event', 'client_report'], ['event']],
+          [
+            'timestamp',
+            {
+              discarded_events =>
+              [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+            }
+          ],
+          1
+        ];
+    };
+
+    it 'are sent on their own by flush, also while rate limited' => sub {
+      $http->next_response(response(rate_limits => '60::organization'));
+      send_event($transport, {});
+      $transport->flush;
+      $transport->flush;
+
+      is_deeply [$items->(), $report->(1)->[1]{discarded_events}],
+        [
+          [['event'], ['client_report']],
+          [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+        ];
+    };
+
+    it 'are kept if sending them fails' => sub {
+      $http->next_response(network_error());
+      capture_stderr { $transport->flush };
+
+      is_deeply [$items->(), $transport->client_reports->discarded_events],
+        [
+          [['client_report']],
+          [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+        ];
+    };
+
+    it 'are not sent with send_client_reports off' => sub {
+      $transport->send_client_reports(0);
+      $transport->_state->reported_at(0);
+      send_event($transport, {});
+      $transport->flush;
+
+      is_deeply $items->(), [['event']];
+    };
+  };
+
   describe 'after a fork' => sub {
     it 'starts with fresh suspensions' => sub {
       $http->next_response(network_error());

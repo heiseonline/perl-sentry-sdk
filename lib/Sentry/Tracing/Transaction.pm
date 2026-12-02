@@ -3,17 +3,19 @@ use Sentry::Base 'Sentry::Tracing::Span';
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-use Sentry::Logger                  qw(logger);
-use Sentry::Options                 ();
-use Sentry::Scope                   ();
-use Sentry::Tracing::SamplingMethod ();
-use Sentry::Util                    qw(random);
+use Sentry::Logger                   qw(logger);
+use Sentry::Options                  ();
+use Sentry::Scope                    ();
+use Sentry::Tracing::SamplingMethod  ();
+use Sentry::Transport::ClientReports qw(BUFFER_OVERFLOW SAMPLE_RATE);
+use Sentry::Util                     qw(random);
 
-has _span_count => 0;
-has sampled     => undef;
-has context     => undef;
-has name        => '<unlabeled transaction>';
-has spans       => sub { [] };
+has _span_count    => 0;
+has _dropped_spans => 0;                           # beyond max_spans
+has sampled        => undef;
+has context        => undef;
+has name           => '<unlabeled transaction>';
+has spans          => sub { [] };
 
 # The scopes it was started in, to be sent in them: it may end in a callback
 # running in other scopes. Released when it ends, as the scope usually holds
@@ -35,7 +37,11 @@ sub finish ($self) {
 
   my ($isolation, $scope) = ($self->isolation_scope, $self->scope);
   $self->isolation_scope(undef)->scope(undef);
-  return unless $self->sampled;
+  return $self->_record_unsampled unless $self->sampled;
+
+  Sentry::Scope->get_client->record_lost_event(BUFFER_OVERFLOW,
+    span => $self->_dropped_spans)
+    if $self->_dropped_spans;
 
   my @spans      = $self->_descendants($self);
   my @finished   = grep { defined $_->timestamp } @spans;
@@ -60,6 +66,18 @@ sub finish ($self) {
     if !$isolation || !$scope;
   return Sentry::Scope->use_scopes($isolation, $scope,
     sub { $scope->capture_event(\%transaction) });
+}
+
+# Like sentry-python, only while tracing is enabled: Relay extracts a span
+# from every transaction, so it counts as one more
+sub _record_unsampled ($self) {
+  my $client = Sentry::Scope->get_client;
+  return if !defined $client->get_options->{traces_sample_rate};
+
+  $client->record_lost_event(SAMPLE_RATE, 'transaction');
+  $client->record_lost_event(SAMPLE_RATE,
+    span => 1 + $self->_descendants($self));
+  return;
 }
 
 # Sets sampled, sample_rate and sampling_method from the options of the
@@ -129,6 +147,7 @@ sub _descendants ($self, $span) {
 sub _record_span ($self) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   if ($self->_span_count >= $self->max_spans) {
     logger->log('Not recording span, max_spans reached', 'Tracing');
+    $self->_dropped_spans($self->_dropped_spans + 1);
     return 0;
   }
 

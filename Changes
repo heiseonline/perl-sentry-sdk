@@ -472,6 +472,14 @@ Revision history for Sentry-SDK
       Requests in the background of Mojo::IOLoop never suspend sending: a
       timeout there may only mean that the application blocked the loop.
 
+    - Client reports: Sentry learns how many events, transactions and
+      spans the SDK dropped and why (sample_rate, before_send,
+      event_processor for ignore_errors/ignore_transactions and event
+      processors, callback_error, ratelimit_backoff, network_error,
+      queue_overflow, send_error, buffer_overflow for spans beyond
+      max_spans, internal_sdk_error). They travel with the next envelope
+      at most every 30 seconds and on their own on flush and close, as in
+      sentry-python. New option send_client_reports (default on).
     - Envelopes are sent gzip-compressed (new option
       transport_compression_level, default 9 as in sentry-python; 0 sends
       them uncompressed).

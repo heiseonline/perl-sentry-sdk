@@ -20,7 +20,7 @@ my %VALIDATORS = (
   (
     map { ($_ => \&_flag) }
       qw(attach_stacktrace debug default_integrations include_source_context
-      record_sql_params send_default_pii)
+      record_sql_params send_client_reports send_default_pii)
   ),
   (
     map { ($_ => \&_string) }
@@ -71,6 +71,7 @@ my %DEFAULTS = (
   normalize_max_breadth       => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
   project_root                => sub { Cwd::getcwd() },
   sample_rate                 => sub {1},
+  send_client_reports         => sub {1},
   server_name                 => \&_hostname,
   transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
 );

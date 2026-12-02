@@ -37,6 +37,19 @@ describe 'Sentry::Tracing::Transaction' => sub {
       is $client->captured_events->@*, 0;
     };
 
+    it 'counts unsampled transactions while tracing is enabled' => sub {
+      $tx->sampled(0)->start_child({ op => 'child' });
+      $tx->finish();
+      $client->options({ traces_sample_rate => 0 });
+      $tx = Sentry::Tracing::Transaction->new(sampled => 0);
+      $tx->start_child({ op => 'child' })
+        ->start_child({ op => 'grandchild' });
+      $tx->finish();
+
+      is_deeply $client->lost_events,
+        [[sample_rate => 'transaction'], [sample_rate => span => 3]];
+    };
+
     it 'sends only finished spans' => sub {
       $tx->sampled(1);
       my $finished = $tx->start_child({ op => 'finished' });
@@ -57,8 +70,12 @@ describe 'Sentry::Tracing::Transaction' => sub {
 
       $tx->finish();
 
-      is_deeply [$client->captured_events->[0]{spans}, $dropped->trace_id],
-        [[$child, $grandchild], $tx->trace_id];
+      is_deeply [
+        $client->captured_events->[0]{spans}, $dropped->trace_id,
+        $client->lost_events
+        ],
+        [[$child, $grandchild], $tx->trace_id,
+          [[buffer_overflow => span => 1]]];
     };
 
     it 'sends the transaction once' => sub {

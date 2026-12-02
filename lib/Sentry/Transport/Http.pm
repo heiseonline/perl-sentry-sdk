@@ -1,10 +1,12 @@
 package Sentry::Transport::Http;
 use Sentry::Base 'Sentry::Transport';
 
-use IO::Compress::Gzip qw(gzip $GzipError);
-use Sentry::DSN        ();
-use Sentry::Logger     qw(logger);
-use Sentry::SDK        ();
+use IO::Compress::Gzip     qw(gzip $GzipError);
+use Sentry::DSN            ();
+use Sentry::Envelope       ();
+use Sentry::Envelope::Item ();
+use Sentry::Logger         qw(logger);
+use Sentry::SDK            ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
 use Sentry::Transport::Connection       ();
@@ -13,6 +15,7 @@ use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
 use Sentry::Transport::State            ();
 use Sentry::Util                        qw(reject_unknown_attributes);
+use Time::HiRes;
 
 # The protocol: which envelopes may be sent, what responses mean, what was
 # lost. Posting them is up to the senders, the only parts tied to an HTTP
@@ -20,6 +23,10 @@ use Sentry::Util                        qw(reject_unknown_attributes);
 # Mojo::IOLoop.
 
 use constant _SENTRY_API_VERSION => '7';
+
+# Like sentry-python: pending discards travel with the next envelope at most
+# this often, and on flush in an envelope of their own
+use constant _CLIENT_REPORT_INTERVAL => 30;
 
 has dsn => undef;
 
@@ -29,6 +36,7 @@ has http_timeout => 2;
 
 # 0 sends envelopes uncompressed
 has transport_compression_level => 9;
+has send_client_reports         => 1;
 
 has _connection => sub ($self) {
   return Sentry::Transport::Connection->new(
@@ -107,8 +115,17 @@ sub send_envelopes ($self, @envelopes) {
     logger->warn(
       'Too many envelopes pending, dropping ' . $request->description,
       __PACKAGE__);
-    $self->record_lost_envelope(QUEUE_OVERFLOW, $request->envelope);
+    _record_lost($self->_state, QUEUE_OVERFLOW, $request->envelope);
   }
+  return;
+}
+
+# The discards reported by a lost envelope are reported with the next one
+sub _record_lost ($state, $reason, $envelope) {
+  my $reports = $state->client_reports;
+  $reports->record_envelope($reason, $envelope);
+  $reports->restore_item($_)
+    for grep { $_->type eq 'client_report' } $envelope->items->@*;
   return;
 }
 
@@ -145,8 +162,7 @@ sub _send_blocking ($self, @requests) {
     if ($state->backoff->is_suspended) {
       logger->log('Sentry unreachable, dropping ' . $request->description,
         __PACKAGE__);
-      $state->client_reports->record_envelope(NETWORK_ERROR,
-        $request->envelope);
+      _record_lost($state, NETWORK_ERROR, $request->envelope);
       next;
     }
     $self->_sender->send($request);
@@ -159,8 +175,12 @@ sub _request_for ($self, $envelope) {
   my $state       = $self->_state;
   my $description = _describe($envelope);
   my $rate_limits = $state->rate_limits;
+
+  # Client reports are never rate limited
   for my $item ($envelope->remove_items(sub ($item) {
-    $rate_limits->is_limited($item->category);
+    my $category = $item->category;
+    $category ne Sentry::Envelope::Item::INTERNAL_CATEGORY
+      && $rate_limits->is_limited($category);
   })) {
     logger->log(
       sprintf('Rate limited, dropping %s of %s', $item->type, $description),
@@ -168,6 +188,7 @@ sub _request_for ($self, $envelope) {
     $state->client_reports->record_item(RATELIMIT_BACKOFF, $item);
   }
   return () unless $envelope->items->@*;
+  $self->_attach_client_report($state, $envelope);
 
   my ($body, %encoding) = $self->_encode($envelope->serialize);
   logger->log(sprintf('Sending %s (%d bytes)', $description, length $body),
@@ -185,6 +206,19 @@ sub _request_for ($self, $envelope) {
   );
 }
 
+sub _attach_client_report ($self, $state, $envelope, $now_or_never = 0) {
+  return if !$self->send_client_reports;
+
+  my $now = Time::HiRes::time;
+  return
+    if !$now_or_never && $state->reported_at > $now - _CLIENT_REPORT_INTERVAL;
+
+  my $item = $state->client_reports->take_item($now) or return;
+  $state->reported_at($now);
+  $envelope->add_item($item);
+  return;
+}
+
 # Like sentry-python, every envelope is compressed: events with stack
 # traces, source context and request data shrink to a fraction
 sub _encode ($self, $body) {
@@ -196,6 +230,15 @@ sub _encode ($self, $body) {
 
   logger->warn("Sending uncompressed, gzip failed: $GzipError", __PACKAGE__);
   return $body;
+}
+
+sub _send_client_report ($self) {
+  return unless $self->dsn;
+
+  my $envelope = Sentry::Envelope->new;
+  $self->_attach_client_report($self->_state, $envelope, 1);
+  $self->send_envelopes($envelope) if $envelope->items->@*;
+  return;
 }
 
 sub _describe ($envelope) {
@@ -219,7 +262,7 @@ sub _handle_response ($self, $state, $response, $request) {
   );
 
   if ($response->is_network_error) {
-    $state->client_reports->record_envelope(NETWORK_ERROR, $envelope);
+    _record_lost($state, NETWORK_ERROR, $envelope);
 
     # In the background, a timeout may only mean that the application
     # blocked the event loop for a while: no reason to drop further events
@@ -259,6 +302,7 @@ sub _handle_response ($self, $state, $response, $request) {
 }
 
 sub flush ($self, $timeout = undef) {
+  $self->_send_client_report;
   my $flushed = $self->_loop_sender->flush($timeout);
   return $self->_sender->flush($timeout) && $flushed;
 }
@@ -306,6 +350,7 @@ Sentry.
 
 =head2 flush
 
-Waits for envelopes sent in the background, see L<Sentry::SDK/"flush">.
+Sends the pending client reports and waits for envelopes sent in the
+background, see L<Sentry::SDK/"flush">.
 
 =cut

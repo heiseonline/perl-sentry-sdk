@@ -32,6 +32,8 @@ sub capture_exception ($self, @) {undef}
 
 sub capture_event ($self, @) {undef}
 
+sub record_lost_event ($self, @) {return}
+
 sub flush ($self, $timeout = undef) {1}
 
 sub close ($self, $timeout = undef) {1}

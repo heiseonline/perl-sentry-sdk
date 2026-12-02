@@ -367,6 +367,18 @@ Envelopes are sent gzip-compressed (C<Content-Encoding: gzip>) with this
 level, from 1 (fastest) to 9 (smallest, default), as with sentry-python. 0
 sends them uncompressed.
 
+=head3 send_client_reports
+
+  Sentry::SDK->init({ send_client_reports => 0 });
+
+The SDK tells Sentry how many events, transactions and spans it dropped and
+why (sampling, L</before_send>, rate limits, network errors, full queues
+and others; see
+L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
+so that Sentry's statistics show them. The counts travel with the next
+envelope at most every 30 seconds, and on their own on L</flush> and
+L</close>. Enabled by default; set to 0 to send none.
+
 =head3 server_name
 
 The name of the host, sent with every event. Defaults to the host name.

@@ -11,7 +11,17 @@ has event_id => 'mock-event-id';
 
 sub is_active ($self) {1}
 
-sub get_options ($self) { return { max_breadcrumbs => 100 } }
+has options => sub { { max_breadcrumbs => 100 } };
+
+# The arguments of record_lost_event calls
+has lost_events => sub { [] };
+
+sub get_options ($self) { return $self->options }
+
+sub record_lost_event ($self, @args) {
+  push $self->lost_events->@*, [@args];
+  return;
+}
 
 sub capture_message (
   $self, $message,
