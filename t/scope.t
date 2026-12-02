@@ -39,6 +39,28 @@ describe 'Sentry::Hub::Scope' => sub {
       is_deeply $event->{request}, { url => 'http://example.com' };
     };
 
+    it 'takes the request from the transaction of a child span' => sub {
+      my $transaction = Sentry::Tracing::Transaction->new(
+        request => { url => 'http://example.com/tx' });
+      $scope->set_span($transaction->start_child({ op => 'child' }));
+
+      my $event = $scope->apply_to_event({});
+
+      is_deeply $event->{request}, { url => 'http://example.com/tx' };
+    };
+
+    it 'adds no request key without a request' => sub {
+      $scope->set_span(Sentry::Tracing::Span->new);
+
+      ok !exists $scope->apply_to_event({})->{request};
+    };
+
+    it 'keeps the request of the event' => sub {
+      my $event = $scope->apply_to_event({ request => { url => 'mine' } });
+
+      is_deeply $event->{request}, { url => 'mine' };
+    };
+
     describe 'level' => sub {
       it 'has no default level' => sub {
         my $event = $scope->apply_to_event({});

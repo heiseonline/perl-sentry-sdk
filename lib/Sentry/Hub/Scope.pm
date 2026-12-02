@@ -136,7 +136,11 @@ sub apply_to_event ($self, $event, $hint = undef) {
   $event->{transaction} = $self->transaction_name if $self->transaction_name;
 
   if ($self->span) {
-    $event->{request} = $self->span->request;
+    # Child spans (e.g. a template span) don't carry the request
+    my $transaction = $self->span->transaction;
+    my $request     = $self->span->request
+      // ($transaction && $transaction->request);
+    $event->{request} //= $request if $request;
 
     $event->{contexts} = {
       trace => $self->span->get_trace_context(),
