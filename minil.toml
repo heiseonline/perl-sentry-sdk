@@ -1,5 +1,9 @@
 name = "Sentry-SDK"
 
+# Minilla's spelling and PAUSE-permission release tests skip themselves on
+# purpose: cpanfile leaves out Test::Spellunker and Test::PAUSE::Permissions,
+# which META.json lists anyway because Minilla adds them
+
 # The tarball is for installing: development files stay in the repository
 [FileGatherer]
 exclude_match = ['^docs/', '^examples/', '^tidy-all$', '^perlimports\.toml$']
