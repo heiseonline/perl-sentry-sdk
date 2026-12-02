@@ -18,7 +18,7 @@ describe 'Sentry::Stacktrace' => sub {
   my $origin;
 
   before each => sub {
-    $origin = Sentry::Stacktrace::Origin->new(home => '/app');
+    $origin = Sentry::Stacktrace::Origin->new(project_root => '/app');
   };
 
   describe 'frames' => sub {
@@ -82,7 +82,7 @@ describe 'Sentry::Stacktrace' => sub {
     it 'classifies frames by their origin' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
         origin => Sentry::Stacktrace::Origin->new(
-          home         => '/app',
+          project_root => '/app',
           library_dirs => ['/perl/lib']
         ),
         caller_frames => [

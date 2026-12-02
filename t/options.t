@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
+use Cwd qw(getcwd);
 use Sentry::Options;
 use Sentry::Transport::Memory;
 use Sys::Hostname 'hostname';
@@ -24,6 +25,7 @@ my %DEFAULTS = (
   max_value_length       => 8192,
   normalize_depth        => 10,
   normalize_max_breadth  => 1000,
+  project_root           => getcwd(),
   sample_rate            => 1,
   server_name            => hostname(),
 );
@@ -57,6 +59,7 @@ describe 'Sentry::Options' => sub {
       max_value_length          => 100,
       normalize_depth           => 3,
       normalize_max_breadth     => 50,
+      project_root              => '/srv/app',
       sample_rate               => 0.5,
       server_name               => 'web1',
       trace_propagation_targets => ['example.com', qr/^https:/],

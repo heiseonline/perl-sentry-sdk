@@ -298,6 +298,15 @@ C<api.example.com> would also match
 C<https://elsewhere.example/?api.example.com> and send trace ids to a third
 party. Use a regex for other matches.
 
+=head3 project_root
+
+  Sentry::SDK->init({ project_root => '/srv/my-app' });
+
+The application's directory: stack trace frames of files below it are
+application code, and their file names are sent relative to it. Defaults
+to the working directory at C<init>; the Mojolicious plugin defaults it to
+the application's home.
+
 =head3 server_name
 
 The name of the host, sent with every event. Defaults to the host name.
@@ -316,8 +325,7 @@ L</traces_sample_rate>.
   });
 
 Stack trace frames are marked as application code (C<in_app>) if their file
-lies below the application's home directory (C<MOJO_HOME>, otherwise the
-current working directory) and not in a library directory (perl's own, CPAN,
+lies below L</project_root> and not in a library directory (perl's own, CPAN,
 local::lib or Carton's C<local/lib/perl5>). These options override that for
 the given module name prefixes: C<My::Shared> matches C<My::Shared> and
 C<My::Shared::Util>, but not C<My::SharedUtil>. C<in_app_include> takes

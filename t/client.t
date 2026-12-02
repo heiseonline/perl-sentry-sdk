@@ -282,6 +282,13 @@ describe 'Sentry::Client' => sub {
       is_deeply [@in_app{qw(main Test::Spec)}], [false, true];
     };
 
+    it 'locates application files by the project root' => sub {
+      $client->_options->{project_root} = '/srv/app';
+      my %options = $client->_stacktrace_options;
+
+      is $options{origin}->project_root, '/srv/app';
+    };
+
     it 'captures an unblessed reference' => sub {
       $client->capture_exception(
         { code => 42, deep => { a => { b => { c => 1 } } } });

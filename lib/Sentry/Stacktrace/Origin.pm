@@ -11,10 +11,9 @@ use List::Util qw(any first);
 
 # Detection touches the file system and is the same for every frame of the
 # process
-my ($Home, $Library_dirs);
+my $Library_dirs;
 
-# Like the home of a Mojolicious application, which MOJO_HOME overrides
-has home => sub { $Home //= _path(_abs($ENV{MOJO_HOME} // Cwd::getcwd())) };
+has project_root   => sub { Cwd::getcwd() };
 has library_dirs   => sub { $Library_dirs //= [_detect_library_dirs()] };
 has in_app_include => sub { [] };
 has in_app_exclude => sub { [] };
@@ -29,19 +28,19 @@ sub is_in_app ($self, $module, $filename) {
   # file at all (string eval, templates)
   return 1 if !File::Spec->file_name_is_absolute($filename);
 
-  return _is_below(_path($filename), $self->home);
+  return _is_below(_path($filename), $self->_root);
 }
 
 # Library files are named like their module (Mojo/Exception.pm), application
-# files relative to the home directory
+# files relative to the project root
 sub filename ($self, $filename) {
   my $library_dir = $self->_library_dir_of($filename);
 
   return File::Spec->abs2rel(_abs($filename), $library_dir)
     if defined $library_dir;
-  return File::Spec->abs2rel($filename, $self->home)
+  return File::Spec->abs2rel($filename, $self->_root)
     if File::Spec->file_name_is_absolute($filename)
-    && _is_below(_path($filename), $self->home);
+    && _is_below(_path($filename), $self->_root);
   return $filename;
 }
 
@@ -51,7 +50,7 @@ sub _library_dir_of ($self, $filename) {
 }
 
 # Perl's own and CPAN directories plus those of local::lib and Carton, which
-# may live inside the application's home. Most specific first, so that
+# may live inside the project root. Most specific first, so that
 # filenames are relative to the arch directory, not to its parent.
 sub _detect_library_dirs () {
   my @config
@@ -75,6 +74,12 @@ sub _has_module_prefix ($module, $prefixes) {
 
 sub _is_below ($path, $dir) {
   return $path eq $dir || index($path, $dir eq '/' ? '/' : "$dir/") == 0;
+}
+
+# Unknown if the working directory is gone: then nothing is below it
+sub _root ($self) {
+  my $root = $self->project_root;
+  return defined $root ? _path(_abs($root)) : "\0";
 }
 
 sub _abs ($file) {

@@ -12,7 +12,7 @@ use Sentry::Try          qw(try_catch);
 sub register ($self, $app, $conf) {
   $app->hook(
     before_server_start => sub ($server, $app) {
-      Sentry::SDK->init($conf);
+      Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* });
     }
   );
 
@@ -201,7 +201,9 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 =head1 DESCRIPTION
 
-Captures exceptions and records a transaction per routed request.
+Captures exceptions and records a transaction per routed request. It
+initializes the SDK with the given options when the server starts;
+L<Sentry::SDK/"project_root"> defaults to the application's home.
 
 Every request runs in its own isolation and current scope (see
 L<Sentry::SDK/"SCOPES">), cloned from those of the process in

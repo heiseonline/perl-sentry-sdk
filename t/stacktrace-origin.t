@@ -11,7 +11,7 @@ describe 'Sentry::Stacktrace::Origin' => sub {
 
   before each => sub {
     $origin = Sentry::Stacktrace::Origin->new(
-      home         => '/app',
+      project_root => '/app',
       library_dirs =>
         ['/perl/lib/5.40/darwin', '/perl/lib/5.40', '/app/local/lib/perl5'],
     );
@@ -63,15 +63,16 @@ describe 'Sentry::Stacktrace::Origin' => sub {
   };
 
   describe 'filename()' => sub {
-    it 'names files relative to their home or library directory' => sub {
-      is_deeply [
-        map { $origin->filename($_) } '/app/lib/My/App.pm',
-        '/perl/lib/5.40/Carp.pm',
-        '/perl/lib/5.40/darwin/Encode.pm',
-        '/app/local/lib/perl5/Mojo/Base.pm',
-        '/elsewhere/Foo.pm',
-        'lib/My/App.pm',
-        '(eval 12)'
+    it 'names files relative to the project root or library directory' =>
+      sub {
+        is_deeply [
+          map { $origin->filename($_) } '/app/lib/My/App.pm',
+          '/perl/lib/5.40/Carp.pm',
+          '/perl/lib/5.40/darwin/Encode.pm',
+          '/app/local/lib/perl5/Mojo/Base.pm',
+          '/elsewhere/Foo.pm',
+          'lib/My/App.pm',
+          '(eval 12)'
         ],
         [
           'lib/My/App.pm',     'Carp.pm',
@@ -79,10 +80,10 @@ describe 'Sentry::Stacktrace::Origin' => sub {
           '/elsewhere/Foo.pm', 'lib/My/App.pm',
           '(eval 12)'
         ];
-    };
+      };
 
-    it 'handles the root directory as home' => sub {
-      $origin->home('/');
+    it 'handles the root directory as project root' => sub {
+      $origin->project_root('/');
       is_deeply [map { $origin->filename($_) } '/srv/app.pl'], ['srv/app.pl'];
     };
   };

@@ -1,6 +1,7 @@
 package Sentry::Options;
 use Sentry::Base;
 
+use Cwd            ();
 use List::Util     qw(any);
 use Scalar::Util   qw(blessed looks_like_number);
 use Sentry::DSN    ();
@@ -21,7 +22,10 @@ my %VALIDATORS = (
       qw(attach_stacktrace debug default_integrations include_source_context
       record_sql_params send_default_pii)
   ),
-  (map { ($_ => \&_string) } qw(dist environment release server_name)),
+  (
+    map { ($_ => \&_string) }
+      qw(dist environment project_root release server_name)
+  ),
   (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
   denylist                  => \&_patterns,
   dsn                       => \&_dsn,
@@ -58,6 +62,7 @@ my %DEFAULTS = (
   max_value_length       => \&_DEFAULT_MAX_VALUE_LENGTH,
   normalize_depth        => \&_DEFAULT_NORMALIZE_DEPTH,
   normalize_max_breadth  => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
+  project_root           => sub { Cwd::getcwd() },
   sample_rate            => sub {1},
   server_name            => \&_hostname,
 );

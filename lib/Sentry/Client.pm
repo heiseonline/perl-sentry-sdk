@@ -194,7 +194,7 @@ sub _stacktrace_options ($self) {
   return (
     origin => Sentry::Stacktrace::Origin->new(
       map  { ($_ => $options->{$_}) }
-      grep { $options->{$_} } qw(in_app_include in_app_exclude)
+      grep { $options->{$_} } qw(in_app_include in_app_exclude project_root)
     ),
     include_source_context => $options->{include_source_context},
   );

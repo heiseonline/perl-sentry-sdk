@@ -73,13 +73,18 @@ Revision history for Sentry-SDK
     so the following changes may open new issues for known errors.
 
     - Stack trace frames follow Sentry's protocol: `filename` instead of
-      `file_name`, relative to the home directory or, for library modules,
-      to their library directory. `function` is the subroutine containing
-      the line, not the one called there; code outside of subroutines has
-      none. Frames of perl's library directories, local::lib and Carton
-      (local/lib/perl5) are never in_app, also inside the home directory.
-      Migration: adapt before_send hooks and fingerprint rules reading
-      frames.
+      `file_name`, relative to the new option project_root or, for library
+      modules, to their library directory. `function` is the subroutine
+      containing the line, not the one called there; code outside of
+      subroutines has none. Frames of perl's library directories,
+      local::lib and Carton (local/lib/perl5) are never in_app, also inside
+      the project root. Migration: adapt before_send hooks and fingerprint
+      rules reading frames.
+    - Files below project_root are application code (in_app). It defaults
+      to the working directory at init, in Mojolicious applications to the
+      application's home; MOJO_HOME is no longer read by the SDK itself.
+      Migration: set project_root if the working directory is not the
+      application's directory (e.g. a daemon that changes to /).
     - String exceptions are reported with type `Error` instead of
       `Mojo::Exception`. Exception values no longer contain the trailing
       newline, the stack trace appended by Carp::confess or
@@ -354,6 +359,7 @@ Revision history for Sentry-SDK
       errors and messages).
     - max_breadcrumbs (default 100, SENTRY_MAX_BREADCRUMBS; #22),
       max_spans, server_name, normalize_depth and normalize_max_breadth.
+    - project_root (see above).
     - attach_stacktrace (see above) and include_source_context (default
       on; 0 sends no source code).
     - trace_propagation_targets: hosts, URL prefixes or regexes the URL of

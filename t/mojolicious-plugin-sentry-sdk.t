@@ -533,6 +533,13 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $t->content_is('none');
   };
 
+  it 'takes the home of the application as project root' => sub {
+    $t->get_ok('/');
+
+    is(Sentry::SDK->get_client->_options->{project_root},
+      $t->app->home->to_string);
+  };
+
   it 'works without a DSN' => sub {
     local $ENV{SENTRY_DSN};
     my @warnings;

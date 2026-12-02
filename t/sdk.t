@@ -6,6 +6,7 @@ use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Exception::Class ('My::SDK::Exception');
 use Capture::Tiny 'capture_stderr';
+use Cwd ();
 use Sentry::Logger 'logger';
 use Sentry::Scope;
 use Sentry::SDK;
@@ -35,6 +36,7 @@ sub default_options () {
     max_value_length       => 8192,
     normalize_depth        => 10,
     normalize_max_breadth  => 1000,
+    project_root           => Cwd::getcwd(),
     sample_rate            => 1,
     server_name            => hostname(),
   );
