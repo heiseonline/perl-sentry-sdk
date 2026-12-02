@@ -199,9 +199,11 @@ Revision history for Sentry-SDK
       integration) are always printed to STDERR, not only in debug mode.
       The same message is printed at most once per minute, unless debug
       output is enabled. Migration: none; redirect STDERR if needed.
-    - init warns about DSNs with http:// (except for this host): events,
-      request data and source code would travel unencrypted. Migration: use
-      an https DSN.
+    - init warns about DSNs with http://: events, request data and source
+      code would travel unencrypted. Hosts given as IP address of a loopback
+      or private network (10/8, 172.16/12, 192.168/16, fc00::/7, fe80::/10)
+      and localhost are exempt, as relays there are local. Migration: use an
+      https DSN.
 
     Dependencies
 

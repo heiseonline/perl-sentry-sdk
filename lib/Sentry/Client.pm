@@ -5,6 +5,7 @@ use Mojo::JSON   qw(false true);
 use List::Util   qw(any);
 use POSIX        ();
 use Scalar::Util qw(blessed reftype);
+use Socket       qw(AF_INET AF_INET6 inet_pton);
 use Sentry::DSN;
 use Sentry::Exception;
 use Sentry::Hub::Scope;
@@ -20,8 +21,18 @@ use Time::HiRes  qw(time);
 use Try::Tiny    qw(catch try);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
-use constant _LOOPBACK_HOST =>
-  qr/\A(?:localhost|127(?:\.[0-9]+){3}|\[?::1\]?)\z/i;
+
+# Loopback and private networks: a DSN pointing there is a local or
+# in-house relay. Only IP literals count, a host name may resolve anywhere.
+use constant _PRIVATE_NETWORKS => (
+  [AF_INET,  '10.0.0.0',    8],
+  [AF_INET,  '172.16.0.0',  12],
+  [AF_INET,  '192.168.0.0', 16],
+  [AF_INET,  '127.0.0.0',   8],
+  [AF_INET6, '::1',         128],
+  [AF_INET6, 'fc00::',      7],
+  [AF_INET6, 'fe80::',      10],
+);
 
 has _dsn     => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options => sub { {} };
@@ -44,11 +55,26 @@ sub new ($class, @args) {
 
 # Events carry request data, stack traces and source code
 sub _warn_about_plain_http ($self) {
-  my $dsn = $self->_dsn or return;
-  return if $dsn->protocol ne 'http' || ($dsn->host // '') =~ _LOOPBACK_HOST;
+  my $dsn  = $self->_dsn or return;
+  my $host = $dsn->host // '';
+  return
+       if $dsn->protocol ne 'http'
+    || lc $host eq 'localhost'
+    || _is_private_address($host =~ s/\A\[(.*)\]\z/$1/r);
 
   logger->warn('The DSN uses http: events are sent unencrypted');
   return;
+}
+
+sub _is_private_address ($host) {
+  for my $network (_PRIVATE_NETWORKS) {
+    my ($family, $address, $prefix_length) = $network->@*;
+    my $packed = inet_pton($family, $host) // next;
+    my $mask   = pack 'B*', '1' x $prefix_length;
+    $mask .= "\0" x (length($packed) - length $mask);
+    return 1 if ($packed & $mask) eq (inet_pton($family, $address) & $mask);
+  }
+  return 0;
 }
 
 # Persistent processes recreate closures over request objects per request.
