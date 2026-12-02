@@ -173,9 +173,11 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     is_deeply [map { $_->{envelope}{items}[0]{header}{type} }
         $http->requests->@*], ['event', 'transaction'];
 
-    ok exists $http->requests->[0]{body}{exception};
-
-    is $http->requests->[0]{body}{level}, Sentry::Severity->Error;
+    is_deeply [
+      $http->requests->[0]{body}{exception}{values}[-1]{mechanism},
+      $http->requests->[0]{body}{level}
+      ],
+      [{ type => 'mojolicious', handled => 0 }, Sentry::Severity->Error];
   };
 
   it 'registers breadcrumbs' => sub {
