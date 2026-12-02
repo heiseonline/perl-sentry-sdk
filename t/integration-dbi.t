@@ -99,6 +99,18 @@ describe 'Sentry::Integration::DBI' => sub {
       [1, ['internal_error', 1]];
   };
 
+  it 'leaves $@ of an earlier eval alone' => sub {
+    my $errsv = do {
+      local $@;
+      eval { die "earlier\n" };
+      $dbh->do($INSERT, undef, 'jane', 'secret');
+      $dbh->prepare('SELECT 1')->execute;
+      $@;
+    };
+
+    is_deeply [$errsv, scalar $span->spans->@*], ["earlier\n", 2];
+  };
+
   it 'keeps the calling context' => sub {
     $dbh->do($INSERT, undef, 'jane', 'secret');
 

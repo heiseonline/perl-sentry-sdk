@@ -67,11 +67,16 @@ sub in_span ($self, $hub, $span_context, $code, $on_finish = undef) {
     return $parent->start_child($span_context);
   });
 
+  # The eval must not change the $@ the code sees or leaves behind: callers
+  # may inspect $@ of an earlier eval after an instrumented call
+  my $errsv = $@;
   my @result;
   my $ok = eval {
+    $@ = $errsv;    ## no critic (Variables::RequireLocalizedPunctuationVars)
     if    ($want)         { @result = $code->($span) }
     elsif (defined $want) { $result[0] = $code->($span) }
     else                  { $code->($span) }
+    $errsv = $@;
     1;
   };
   my $error = $ok ? undef : $@;
@@ -83,6 +88,7 @@ sub in_span ($self, $hub, $span_context, $code, $on_finish = undef) {
   }) if $span;
 
   die $error unless $ok;
+  $@ = $errsv;    ## no critic (Variables::RequireLocalizedPunctuationVars)
   return $want ? @result : $result[0];
 }
 

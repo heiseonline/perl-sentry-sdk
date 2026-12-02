@@ -286,6 +286,8 @@ Revision history for Sentry-SDK
     - A failing SDK no longer changes the response of a Mojolicious app.
     - Fixed both framework plugins crashing without a DSN.
     - Fixed exceptions being swallowed while rendering Mojo templates.
+    - Instrumented calls (DBI, HTTP clients, templates) no longer reset $@:
+      code checking $@ of an earlier eval after such a call found it empty.
     - Spans of instrumented calls are finished with status internal_error
       when the call dies; a failing integration no longer breaks the call.
     - The Mojo::UserAgent integration always calls the caller's callback.

@@ -68,10 +68,11 @@ sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
     && $client->get_options->{record_sql_params}
     && $bind->@* ? ('db.params' => [$bind->@*]) : ();
 
-  my $driver = eval { $dbh->{Driver}{Name} } // '';
+  my $driver = _attribute($dbh, 'Driver', 'Name') // '';
+  my $name   = _attribute($dbh, 'Name');
   my %data   = (
     'db.system' => $DB_SYSTEM{$driver} // lc $driver,
-    (eval { $dbh->{Name} } ? ('db.name' => $dbh->{Name}) : ()), @params,
+    ($name ? ('db.name' => $name) : ()), @params,
   );
 
   return $self->in_span(
@@ -88,6 +89,17 @@ sub _record ($self, $hub, $dbh, $sql, $bind, $code) {
       });
     }
   );
+}
+
+# Handles of foreign drivers may die on attribute access. The application
+# may inspect $@ of an earlier eval after the statement.
+sub _attribute ($dbh, @path) {
+  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+  return eval {
+    my $value = $dbh;
+    $value = $value->{$_} for @path;
+    $value;
+  };
 }
 
 1;
