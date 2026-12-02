@@ -66,12 +66,24 @@ sub in_process_scopes () {
   sub setup ($self) {
     $self->start_mode('mode1');
     $self->run_modes(
-      [qw(mode1 not_found redirect_away prints_headers leaks_scope dies)]);
+      [
+        qw(mode1 remembers not_found redirect_away prints_headers leaks_scope dies)
+      ]
+    );
   }
 
   sub mode1 ($self) {
     Sentry::SDK->capture_message('hello');
     return 'abc';
+  }
+
+  # Sets data of all kinds; requests must not inherit it
+  sub remembers ($self) {
+    Sentry::SDK->set_user({ id => 'remembered' });
+    Sentry::SDK->set_tag(remembered => 1);
+    Sentry::SDK->add_breadcrumb({ message => 'remembered' });
+    Sentry::SDK->capture_message('remembers');
+    return '';
   }
 
   sub not_found ($self) {
@@ -386,6 +398,39 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       run_app('My::Application', QUERY_STRING => 'rm=leaks_scope');
 
       is in_process_scopes, 1;
+    };
+
+    it 'keep the data of requests apart' => sub {
+      run_app('My::Application', QUERY_STRING => 'rm=remembers');
+      run_app('My::Application', QUERY_STRING => 'rm=mode1');
+      my @messages = grep { $_->{message} } events->@*;
+
+      is_deeply [
+        (
+          map { {
+            message     => $_->{message},
+            user        => $_->{user},
+            tags        => $_->{tags},
+            breadcrumbs => [map { $_->{message} } $_->{breadcrumbs}->@*],
+          } } @messages
+        ),
+        Sentry::SDK->get_isolation_scope->user,
+        ],
+        [
+          {
+            message => 'remembers',
+            user => { id  => 'remembered' },
+            tags => { bla => 'blubb', remembered => 1, runmode => 'remembers' },
+            breadcrumbs => ['remembered'],
+          },
+          {
+            message     => 'hello',
+            user        => undef,
+            tags        => { bla => 'blubb', runmode => 'mode1' },
+            breadcrumbs => [],
+          },
+          undef,
+        ];
     };
 
     it 'are left even if finishing the transaction fails' => sub {
