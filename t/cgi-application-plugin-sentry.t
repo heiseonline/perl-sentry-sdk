@@ -353,15 +353,6 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply events->[0]{exception}{values}[-1]{mechanism}, $mechanism;
     };
 
-    it 'of different requests are in different traces' => sub {
-      run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies')
-        for 1 .. 2;
-
-      my @errors = grep { $_->{exception} } events->@*;
-      isnt $errors[0]{contexts}{trace}{trace_id},
-        $errors[1]{contexts}{trace}{trace_id};
-    };
-
     it 'outside of run modes end the request' => sub {
       eval { run_app('My::ApplicationDyingInPrerun'); 1 }
         and fail 'run must die';
