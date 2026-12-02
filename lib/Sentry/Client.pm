@@ -8,7 +8,7 @@ use Scalar::Util qw(blessed reftype);
 use Socket       qw(AF_INET AF_INET6 inet_pton);
 use Sentry::DSN;
 use Sentry::Exception;
-use Sentry::Hub::Scope;
+use Sentry::Scope;
 use Sentry::Integration ();
 use Sentry::Logger      qw(logger);
 use Sentry::Normalizer;
@@ -365,7 +365,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $final_scope = $scope;
   if (($hint // {})->{capture_context}) {
     $final_scope
-      = ($scope // Sentry::Hub::Scope->new)
+      = ($scope // Sentry::Scope->new)
       ->clone()
       ->update($hint->{capture_context});
   }

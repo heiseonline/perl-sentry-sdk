@@ -476,7 +476,7 @@ Captures a manually created event and sends it to Sentry.
     $scope->set_user({id => 1, email => "john.doe@example.com"});
   });
 
-When an event is captured and sent to Sentry, event data with extra information will be merged from the current scope. The C<configure_scope> function can be used to reconfigure the current scope. This for instance can be used to add custom tags or to inform sentry about the currently authenticated user. See L<Sentry::Hub::Scope> for further information.
+When an event is captured and sent to Sentry, event data with extra information will be merged from the current scope. The C<configure_scope> function can be used to reconfigure the current scope. This for instance can be used to add custom tags or to inform sentry about the currently authenticated user. See L<Sentry::Scope> for further information.
 
 =head2 set_tag, set_tags
 

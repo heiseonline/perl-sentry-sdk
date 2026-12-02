@@ -3,7 +3,7 @@ use Mojo::Base -base, -signatures;
 
 use List::Util qw(any);
 use Mojo::URL;
-use Sentry::Hub::Scope;
+use Sentry::Scope;
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
 use Sentry::Severity;
@@ -20,10 +20,10 @@ my $Instance;
 
 has _last_event_id => undef;
 has client         => undef;
-has scopes         => sub { [Sentry::Hub::Scope->new] };
+has scopes         => sub { [Sentry::Scope->new] };
 
 sub reset ($self) {
-  $self->scopes([Sentry::Hub::Scope->new]);
+  $self->scopes([Sentry::Scope->new]);
 }
 
 sub bind_client ($self, $client) {

@@ -2,7 +2,7 @@ package Sentry::Integration;
 use Mojo::Base -strict, -signatures;
 
 use Sentry::Hub;
-use Sentry::Hub::Scope;
+use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
 use Sentry::Integration::LwpUserAgent;
@@ -38,8 +38,7 @@ sub setup ($package, $integrations) {
   for my $integration ($integrations->@*) {
     next if $Installed{ ref $integration }++;
 
-    $integration->setup_once(
-      Sentry::Hub::Scope->can('add_global_event_processor'),
+    $integration->setup_once(Sentry::Scope->can('add_global_event_processor'),
       sub { Sentry::Hub->get_current_hub });
   }
   return;

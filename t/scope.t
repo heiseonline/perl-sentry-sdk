@@ -11,7 +11,7 @@ use Capture::Tiny 'capture_stderr';
 use Mojo::Util 'dumper';
 use Sentry::Client;
 use Sentry::Hub;
-use Sentry::Hub::Scope;
+use Sentry::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sentry::Tracing::Transaction;
@@ -26,20 +26,20 @@ sub scope_state ($scope) {
   };
 }
 
-describe 'Sentry::Hub::Scope' => sub {
+describe 'Sentry::Scope' => sub {
   my $scope;
   my $span;
   my $tx;
 
   before each => sub {
     # Reset global event processors
-    splice Sentry::Hub::Scope::get_global_event_processors()->@*, 0,
-      Sentry::Hub::Scope::get_global_event_processors()->@*;
+    splice Sentry::Scope::get_global_event_processors()->@*, 0,
+      Sentry::Scope::get_global_event_processors()->@*;
 
     $tx   = Sentry::Tracing::Transaction->new();
     $span = Sentry::Tracing::Span->new(
       { transaction => $tx, request => { url => 'http://example.com' } });
-    $scope = Sentry::Hub::Scope->new({ span => $span });
+    $scope = Sentry::Scope->new({ span => $span });
   };
 
   describe 'apply_to_event()' => sub {
@@ -131,16 +131,16 @@ describe 'Sentry::Hub::Scope' => sub {
 
   describe 'global event processors' => sub {
     it 'defaults to an empty array ref' => sub {
-      is_deeply Sentry::Hub::Scope::get_global_event_processors, [];
+      is_deeply Sentry::Scope::get_global_event_processors, [];
     };
 
     it 'adds an event processor' => sub {
       my $processor = sub ($event, $hint = undef) {
         return undef;
       };
-      Sentry::Hub::Scope::add_global_event_processor($processor);
+      Sentry::Scope::add_global_event_processor($processor);
 
-      is_deeply Sentry::Hub::Scope::get_global_event_processors, [$processor];
+      is_deeply Sentry::Scope::get_global_event_processors, [$processor];
     };
 
     it 'uses the global event processor' => sub {
@@ -148,7 +148,7 @@ describe 'Sentry::Hub::Scope' => sub {
         $event->{foo} = 'bar';
         return $event;
       };
-      Sentry::Hub::Scope::add_global_event_processor($processor);
+      Sentry::Scope::add_global_event_processor($processor);
 
       my $event
         = $scope->apply_to_event({ level => Sentry::Severity->Fatal });

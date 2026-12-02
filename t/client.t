@@ -15,7 +15,7 @@ use Mojo::Util 'dumper';
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
-use Sentry::Hub::Scope;
+use Sentry::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Test::Spec;
@@ -120,7 +120,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'leaves the hint of the caller alone' => sub {
-      my $scope = Sentry::Hub::Scope->new;
+      my $scope = Sentry::Scope->new;
       $scope->add_event_processor(
         sub ($event, $hint) {
           $hint->{added} = 1;
@@ -136,7 +136,7 @@ describe 'Sentry::Client' => sub {
 
     it 'w/ scope' => sub {
       my %tags  = (foo => 'bar', bar => 'baz');
-      my $scope = Sentry::Hub::Scope->new(tags => {%tags});
+      my $scope = Sentry::Scope->new(tags => {%tags});
       $client->capture_message('foo', undef, undef, $scope);
 
       is $transport->events_sent->@*, 1, 'Event was sent';
@@ -161,7 +161,7 @@ describe 'Sentry::Client' => sub {
 
     it 'w/ scope' => sub {
       my %tags  = (foo => 'bar', bar => 'baz');
-      my $scope = Sentry::Hub::Scope->new(tags => {%tags});
+      my $scope = Sentry::Scope->new(tags => {%tags});
       my $event = { event => 'happened' };
       $client->capture_event($event, undef, $scope);
 
@@ -173,7 +173,7 @@ describe 'Sentry::Client' => sub {
 
     it 'updates scope' => sub {
       my %tags  = (foo => 'bar', bar => 'baz');
-      my $scope = Sentry::Hub::Scope->new(tags => {%tags});
+      my $scope = Sentry::Scope->new(tags => {%tags});
       my $event = { event => 'happened' };
       $client->capture_event($event,
         { capture_context => { tags => { foo => 'baz' } } }, $scope);
@@ -487,7 +487,7 @@ describe 'Sentry::Client' => sub {
 
   describe 'event processors' => sub {
     it 'drops the event if a processor returns undef' => sub {
-      my $scope = Sentry::Hub::Scope->new;
+      my $scope = Sentry::Scope->new;
       $scope->add_event_processor(sub {undef});
       $scope->add_event_processor(sub { die 'must not be called' });
 
@@ -502,7 +502,7 @@ describe 'Sentry::Client' => sub {
   describe 'failures' => sub {
     it 'of callbacks are logged with their name and drop the event' => sub {
       $client->_options->{before_send} = sub { die "broken\n" };
-      my $scope = Sentry::Hub::Scope->new;
+      my $scope = Sentry::Scope->new;
       $scope->add_event_processor(sub { die "processor broken\n" });
 
       my @event_ids;
@@ -561,7 +561,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'links errors without span by the trace of the scope' => sub {
-      my $scope = Sentry::Hub::Scope->new;
+      my $scope = Sentry::Scope->new;
       $client->capture_message('one', undef, undef, $scope);
       $client->capture_message('two', undef, undef, $scope);
 
@@ -576,7 +576,7 @@ describe 'Sentry::Client' => sub {
       my $object = My::Error->new;
       my %extra  = (object => $object, deep => { a => { b => 1 } });
       $extra{node}{self} = $extra{node} = {};
-      my $scope = Sentry::Hub::Scope->new(extra => \%extra);
+      my $scope = Sentry::Scope->new(extra => \%extra);
       $scope->add_breadcrumb({
         message => 'crumb', data => { object => $object } });
 
@@ -597,7 +597,7 @@ describe 'Sentry::Client' => sub {
     it 'cuts strings of breadcrumbs, spans and request data' => sub {
       $client->_options->{max_value_length} = 5;
       my $span  = Sentry::Tracing::Span->new(description => 'SELECT 1, 2');
-      my $scope = Sentry::Hub::Scope->new;
+      my $scope = Sentry::Scope->new;
       $scope->add_breadcrumb({
         message => 'SELECT 1', data => { x => 'yyyyyy' } });
 
@@ -623,7 +623,7 @@ describe 'Sentry::Client' => sub {
 
     it 'turns tags into strings of at most 200 characters' => sub {
       my $flag  = 1;
-      my $scope = Sentry::Hub::Scope->new(
+      my $scope = Sentry::Scope->new(
         tags => {
           count   => 3,
           flag    => \$flag,

@@ -1,4 +1,4 @@
-package Sentry::Hub::Scope;
+package Sentry::Scope;
 use Mojo::Base -base, -signatures;
 
 use Scalar::Util    qw(blessed);
@@ -245,7 +245,7 @@ sub apply_to_event ($self, $event, $hint = undef) {
 # span and, through its hub, the client, transport and user agent, on every
 # push_scope.
 sub clone ($self) {
-  return Sentry::Hub::Scope->new(
+  return Sentry::Scope->new(
     breadcrumbs            => [$self->breadcrumbs->@*],
     contexts               => { $self->contexts->%* },
     error_event_processors => [$self->error_event_processors->@*],
