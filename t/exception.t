@@ -44,6 +44,18 @@ use Exception::Class ('My::Exception::Class');
   use Mojo::Base -base;
   has [qw(message previous)];
 
+  package My::Framed;
+  use Mojo::Base -base;
+  has 'frames';
+
+  package My::Broken::Trace;
+  sub new    { bless {}, shift }
+  sub frames { die "broken frames\n" }
+
+  package My::Traced;
+  use Mojo::Base -base;
+  has 'trace';
+
   package My::Broken;
   sub new     { bless {}, shift }
   sub message { die "broken message\n" }
@@ -197,6 +209,18 @@ DUMP
         Mojo::Exception->new('not traced'),
         ],
         [undef, undef, undef, undef];
+    };
+
+    it 'leaves out incomplete foreign frames' => sub {
+      my $framed
+        = My::Framed->new(frames =>
+          [['main'], 'string', ['main', 'f.pm', 'x'], ['main', 'f.pm', 3, 'f']]
+        );
+      is_deeply [
+        map { Sentry::Exception->new(thrown => $_)->caller_frames } $framed,
+        My::Traced->new(trace => My::Broken::Trace->new)
+        ],
+        [[['main', 'f.pm', 3, 'f']], undef];
     };
 
     it 'does not trace an untraced Mojo::Exception' => sub {

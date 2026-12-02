@@ -54,22 +54,28 @@ sub caller_frames ($self) {
   # Mojo::Exception. Its trace() would overwrite the frames.
   if ($thrown->can('frames')) {
     my $frames = _call($thrown, 'frames');
-    if (ref $frames eq 'ARRAY') {
-      my @frames = grep { ref eq 'ARRAY' } $frames->@*;
-      return @frames ? \@frames : undef;
-    }
+    return _complete_frames($frames->@*) if ref $frames eq 'ARRAY';
   }
 
   for my $accessor (@STACK_TRACE_ACCESSORS) {
     my $trace = $thrown->can($accessor) && _call($thrown, $accessor);
     next if !blessed $trace || !$trace->can('frames');
 
-    my @frames = map { [$_->package, $_->filename, $_->line, $_->subroutine] }
-      $trace->frames;
-    return @frames ? \@frames : undef;
+    return _complete_frames(try {
+      map { [$_->package, $_->filename, $_->line, $_->subroutine] }
+        $trace->frames;
+    });
   }
 
   return undef;
+}
+
+# Frames of foreign objects may lack what a Sentry frame needs
+sub _complete_frames (@frames) {
+  my @complete
+    = grep { ref eq 'ARRAY' && defined $_->[1] && ($_->[2] // '') =~ /\A\d+\z/ }
+    @frames;
+  return @complete ? \@complete : undef;
 }
 
 sub cause ($self) {
