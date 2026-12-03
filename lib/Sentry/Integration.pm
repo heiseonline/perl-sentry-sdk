@@ -3,6 +3,7 @@ use Sentry::Base;
 
 use Sentry::Scope                       ();
 use Sentry::Integration::CGIApplication ();
+use Sentry::Integration::FCGI           ();
 use Sentry::Integration::ModPerl        ();
 use Sentry::Integration::DBI            ();
 use Sentry::Integration::DieHandler     ();
@@ -23,6 +24,7 @@ my @Default_integrations = (
   Sentry::Integration::MojoIOLoop::,
   Sentry::Integration::CGIApplication::,
   Sentry::Integration::ModPerl::,
+  Sentry::Integration::FCGI::,
 );
 
 my %Installed;

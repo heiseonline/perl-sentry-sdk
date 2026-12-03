@@ -80,6 +80,41 @@ sub _header_name ($name) {
   return lc($name =~ s/\AHTTP_//r) =~ tr/_/-/r;
 }
 
+# For subclasses: a query string or Cookie header as hash. Repeated names
+# become lists, like those of CGI and Mojolicious.
+sub parse_query ($class, $query) {
+  my %params;
+  for my $pair (split /[&;]/, $query // '') {
+    my ($name, $value) = map { _decode($_) } split /=/, $pair, 2;
+    _add(\%params, $name, $value // '') if length $name;
+  }
+  return \%params;
+}
+
+sub parse_cookies ($class, $header) {
+  my %cookies;
+  for my $cookie (split /\s*;\s*/, $header // '') {
+    my ($name, $value) = split /=/, $cookie, 2;
+    _add(\%cookies, $name, $value // '') if defined $name && length $name;
+  }
+  return \%cookies;
+}
+
+sub _decode ($string) {
+  return $string =~ tr/+/ /r =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ger;
+}
+
+sub _add ($hash, $name, $value) {
+  if (!exists $hash->{$name}) {
+    $hash->{$name} = $value;
+  } elsif (ref $hash->{$name} eq 'ARRAY') {
+    push $hash->{$name}->@*, $value;
+  } else {
+    $hash->{$name} = [$hash->{$name}, $value];
+  }
+  return;
+}
+
 # What subclasses provide. The URL is absolute, without query string.
 
 sub method ($self) { die ref($self) . ' must implement method' }
@@ -136,6 +171,14 @@ string and a few headers (L</reduced>).
 =head2 for_event
 
   my $request = $data->for_event($event);
+
+=head2 parse_query, parse_cookies
+
+  my $params  = $class->parse_query('a=1&a=2&b=%20');
+  my $cookies = $class->parse_cookies('a=1; b=2');
+
+For subclasses: hashes of a query string or Cookie header, repeated names
+as lists.
 
 =head2 full, reduced
 

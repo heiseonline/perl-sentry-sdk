@@ -26,6 +26,10 @@ has finished    => 0;
 has outer => undef;
 has _hold => undef;
 
+# The HTTP status a nested adapter saw, for servers that do not know it
+# (FastCGI)
+has nested_http_status => undef;
+
 # The request being served in the scopes in effect, if any
 sub current ($class) {
   my $request = Sentry::Scope->get_isolation_scope->request;
@@ -104,11 +108,16 @@ sub cancel ($self) {
 }
 
 # Ends the transaction with the HTTP status of the response, if known.
-# Nested adapters only leave the request.
+# Nested adapters only leave the request, and their status for servers that
+# do not know it.
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
   $self->finished(1);
-  return $self if $self->outer;
+  if ($self->outer) {
+    $self->outer->nested_http_status($http_status) if $http_status;
+    return $self;
+  }
+  $http_status //= $self->nested_http_status;
 
   my $transaction = $self->transaction or return $self;
   $transaction->set_http_status($http_status) if $http_status;

@@ -1,0 +1,106 @@
+package Sentry::Integration::FCGI;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use Scalar::Util                  qw(refaddr);
+use Sentry::Scope                 ();
+use Sentry::Web::Request          qw(guarded);
+use Sentry::Web::RequestData::Env ();
+
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+# The request being served per FCGI request object: its scopes, and those to
+# restore when it ends
+my %Serving;
+
+# A FastCGI loop (FCGI directly, CGI::Fast, or anything built on FCGI)
+# serves one request from Accept to Finish or the next Accept. Finish is
+# when the client gets the end of the response, so that is when to send.
+sub install ($self) {
+  $self->patch(
+    'FCGI', 'FCGI', 'Accept',
+    sub ($integration, $orig, $fcgi, @args) {
+
+      # Accept finishes the previous request; doing it first lets the
+      # client go before the events are sent
+      $fcgi->Finish if $Serving{ refaddr $fcgi };
+
+      my $status = $orig->($fcgi, @args);
+      guarded(sub { _start($fcgi) }) if $status >= 0;
+      return $status;
+    }
+  );
+  $self->patch(
+    'FCGI', 'FCGI', 'Finish',
+    sub ($integration, $orig, $fcgi, @args) {
+      my $state = delete $Serving{ refaddr $fcgi };
+      guarded(sub { $state->{request}->finish }) if $state;
+
+      my @result = $orig->($fcgi, @args);
+      if ($state) {
+        Sentry::Scope->set_scopes($state->{previous}->@*);
+        guarded(sub { $state->{request}->release });
+      }
+      return wantarray ? @result : $result[0];
+    }
+  );
+  return;
+}
+
+# Like mod_perl's phases, Accept and Finish are separate calls: no block can
+# localize the scopes
+sub _start ($fcgi) {
+  my %env  = $fcgi->GetEnvironment->%*;
+  my $data = Sentry::Web::RequestData::Env->new(environment => \%env);
+
+  my @previous
+    = Sentry::Scope->set_scopes(
+      Sentry::Scope->get_isolation_scope->clone->request(undef),
+      Sentry::Scope->get_current_scope->clone);
+  my $state = $Serving{ refaddr $fcgi } = { previous => \@previous };
+
+  $state->{request} = Sentry::Web::Request->begin(
+    data   => $data,
+    name   => ($env{REQUEST_METHOD} // 'GET') . ' ' . $data->path,
+    source => 'url',
+  );
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::FCGI - Requests of FastCGI processes
+
+=head1 SYNOPSIS
+
+  use CGI::Fast;
+  use Sentry::SDK;
+
+  Sentry::SDK->init({ dsn => '...', traces_sample_rate => 0.1 });
+
+  while (my $q = CGI::Fast->new) {
+    ...
+  }
+
+=head1 DESCRIPTION
+
+A default integration, active once the application loads L<FCGI> (also
+through L<CGI::Fast>). Every request a FastCGI loop accepts runs in its own
+isolation and current scope and gets a transaction (op C<http.server>,
+named after method and path, source C<url>). Applications instrumented on
+their own, such as L<CGI::Application>, adopt it and give it their name
+and HTTP status. Events captured during the request are sent once it is
+finished, i.e. when the application calls C<Finish> or accepts the next
+request: the client has the whole response by then.
+
+The request data of events contains method, URL, query string, headers and
+cookies, but no body.
+
+Initialize the SDK before the loop. With a process manager forking the
+workers (e.g. L<FCGI::ProcManager>), initialize it in the manager: the
+children inherit the client, which is safe (see L<Sentry::SDK/"SENDING">).
+
+=cut

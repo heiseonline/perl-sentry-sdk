@@ -1,0 +1,261 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  for my $module (qw(FCGI CGI::Fast)) {
+    eval "require $module; 1"
+      or Test::More::plan(skip_all => "$module is not installed");
+  }
+}
+
+use File::Temp qw(tempdir);
+use IO::Socket::INET;
+use Mock::Sentry::Sender;
+use POSIX        ();
+use Sentry::JSON qw(decode_json encode_json);
+use Sentry::DSN;
+use Sentry::SDK;
+use Sentry::Transport::Http;
+use Time::HiRes qw(time);
+
+# A FastCGI worker in a child process, spoken to over the FastCGI protocol
+# like a web server does
+
+use constant {
+  FCGI_BEGIN_REQUEST => 1,
+  FCGI_END_REQUEST   => 3,
+  FCGI_PARAMS        => 4,
+  FCGI_STDIN         => 5,
+  FCGI_STDOUT        => 6,
+  FCGI_RESPONDER     => 1,
+};
+
+{
+
+  package My::App;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('hello');
+    $self->run_modes([qw(hello)]);
+  }
+
+  sub hello ($self) {
+    Sentry::SDK->set_user({ id => $self->query->param('user') })
+      if $self->query->param('user');
+    Sentry::SDK->capture_message('hello');
+    return 'hello';
+  }
+}
+
+my $dir = tempdir(CLEANUP => 1);
+
+# Each envelope the worker sends, with the time it was sent
+sub sent () {
+  open my $fh, '<', "$dir/sent" or return [];
+  return [map { decode_json($_) } <$fh>];
+}
+
+# Serves $count requests with $serve in a forked worker, which sends to a
+# mock that records the time of sending
+sub start_worker ($count, $serve) {
+  my $listen = IO::Socket::INET->new(
+    Listen    => 5,
+    LocalAddr => '127.0.0.1',
+    ReuseAddr => 1
+  ) or die "listen: $!";
+  my $port = $listen->sockport;
+  close $listen;
+
+  my $pid = fork // die "fork: $!";
+  return ($pid, $port) if $pid;
+
+  my $sender = Mock::Sentry::Sender->new;
+  my $send   = \&Mock::Sentry::Sender::send;
+  no warnings 'redefine';
+  *Mock::Sentry::Sender::send = sub ($self, @requests) {
+    my @result = $self->$send(@requests);
+    open my $fh, '>>', "$dir/sent" or die $!;
+    for my $sent (@{ $self->requests }[-@requests .. -1]) {
+      print {$fh} encode_json({
+        time => time,
+        type => $sent->{envelope}{items}[0]{header}{type},
+        body => $sent->{body},
+        }),
+        "\n";
+    }
+    close $fh;
+    return @result;
+  };
+  Sentry::SDK->init({
+    traces_sample_rate => 1,
+    transport          => Sentry::Transport::Http->new(
+      dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+      _sender      => $sender,
+      _loop_sender => $sender,
+    ),
+  });
+
+  my $socket = FCGI::OpenSocket("127.0.0.1:$port", 5);
+  $serve->($socket, $count);
+  POSIX::_exit(0);
+}
+
+sub record ($type, $content) {
+  return pack('CCnnCx', 1, $type, 1, length $content, 0) . $content;
+}
+
+sub pairs (%params) {
+  return join '',
+    map { pack('CC', length $_, length $params{$_}) . $_ . $params{$_} }
+    sort keys %params;
+}
+
+# Sends a request, returns the response and when its end arrived
+sub fastcgi_request ($port, %params) {
+  my $socket;
+  for (1 .. 50) {
+    $socket = IO::Socket::INET->new("127.0.0.1:$port") and last;
+    Time::HiRes::sleep(0.05);
+  }
+  die "worker not listening\n" if !$socket;
+  print {$socket} record(FCGI_BEGIN_REQUEST, pack('nCx5', FCGI_RESPONDER, 0)),
+    record(FCGI_PARAMS, pairs(%params)), record(FCGI_PARAMS, ''),
+    record(FCGI_STDIN, '');
+
+  my $response = '';
+  while (read($socket, my $header, 8) == 8) {
+    my ($type, $length, $padding) = (unpack 'CCnnCx', $header)[1, 3, 4];
+    read $socket, my $content, $length + $padding;
+    return ($response, time) if $type == FCGI_END_REQUEST;
+    $response .= substr $content, 0, $length if $type == FCGI_STDOUT;
+  }
+  die "no end of the request\n";
+}
+
+sub summaries () {
+  return [
+    map { {
+      type   => $_->{type},
+      name   => $_->{body}{transaction},
+      source => $_->{body}{transaction_info}{source},
+      status => $_->{body}{contexts}{trace}{status},
+      user   => $_->{body}{user},
+      url    => $_->{body}{request}{url},
+    } } sent->@*
+  ];
+}
+
+my %request = (
+  REQUEST_METHOD    => 'GET',
+  REQUEST_URI       => '/app.fcgi?user=jane',
+  SCRIPT_NAME       => '/app.fcgi',
+  QUERY_STRING      => 'user=jane',
+  HTTP_HOST         => 'example.com',
+  SERVER_NAME       => 'example.com',
+  SERVER_PORT       => 80,
+  GATEWAY_INTERFACE => 'CGI/1.1',
+);
+
+describe 'Sentry::Integration::FCGI' => sub {
+  before each => sub {
+    unlink "$dir/sent";
+  };
+
+  it 'gives each request of an FCGI loop a transaction, sent after it' =>
+    sub {
+      my ($pid, $port) = start_worker(
+        2,
+        sub ($socket, $count) {
+          my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+          while ($count-- && $fcgi->Accept >= 0) {
+            Sentry::SDK->set_user({ id => 'jane' }) if $env{QUERY_STRING};
+            Sentry::SDK->capture_message('in request');
+            print "Content-Type: text/plain\r\n\r\nok";
+          }
+          $fcgi->Finish;
+        }
+      );
+      my (undef, $first_end) = fastcgi_request($port, %request);
+      fastcgi_request(
+        $port, %request,
+        REQUEST_URI  => '/app.fcgi',
+        QUERY_STRING => ''
+      );
+      waitpid $pid, 0;
+
+      is_deeply [
+        summaries,
+        (sent->[0]{time} >= $first_end ? 'after the response' : 'before'),
+      ],
+      [
+        [
+          {
+            type   => 'event',
+            name   => 'GET /app.fcgi',
+            source => undef,
+            status => undef,
+            user   => { id => 'jane' },
+            url    => 'http://example.com/app.fcgi',
+          },
+          {
+            type   => 'transaction',
+            name   => 'GET /app.fcgi',
+            source => 'url',
+            status => undef,
+            user   => { id => 'jane' },
+            url    => 'http://example.com/app.fcgi',
+          },
+          {
+            type   => 'event',
+            name   => 'GET /app.fcgi',
+            source => undef,
+            status => undef,
+            user   => undef,
+            url    => 'http://example.com/app.fcgi',
+          },
+          {
+            type   => 'transaction',
+            name   => 'GET /app.fcgi',
+            source => 'url',
+            status => undef,
+            user   => undef,
+            url    => 'http://example.com/app.fcgi',
+          },
+        ],
+        'after the response'
+      ];
+    };
+
+  it 'lets a CGI::Application in a CGI::Fast loop adopt the request' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        local $ENV{FCGI_SOCKET_PATH} = undef;
+        CGI::Fast->file_handles({ fcgi_input_file_handle => \*STDIN });
+        $CGI::Fast::Ext_Request
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
+        while ($count-- && (my $q = CGI::Fast->new)) {
+          My::App->new(QUERY => $q)->run;
+        }
+        $CGI::Fast::Ext_Request->Finish;
+      }
+    );
+    my ($response) = fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    is_deeply [
+      $response =~ /(hello)\z/,
+      map { [$_->@{qw(type name source status user)}] } summaries->@*
+      ],
+      [
+        'hello',
+        ['event',       'GET hello', undef,       undef, { id => 'jane' }],
+        ['transaction', 'GET hello', 'component', 'ok',  { id => 'jane' }],
+      ];
+  };
+};
+
+runtests;

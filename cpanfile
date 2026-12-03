@@ -41,6 +41,10 @@ on 'test' => sub {
 
   # The tests of the Mojolicious parts are skipped without it
   recommends 'Mojolicious', '8';
+
+  # Optional integrations, whose tests are skipped without them
+  recommends 'CGI::Fast';
+  recommends 'FCGI';
 };
 
 # The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact

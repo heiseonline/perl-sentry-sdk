@@ -17,20 +17,18 @@ sub url ($self) {
 }
 
 sub query_params ($self) {
-  my %params;
-  for my $pair (split /[&;]/, $self->_r->args // '') {
-    my ($name, $value) = map { _decode($_) } split /=/, $pair, 2;
-    next if !length $name;
-    _add(\%params, $name, $value // '');
-  }
-  return \%params;
+  return $self->parse_query($self->_r->args);
 }
 
 sub headers ($self) {
   my %headers;
   $self->_r->headers_in->do(
     sub ($name, $value) {
-      _add(\%headers, $name, $value);
+      my $old = $headers{$name};
+      $headers{$name}
+        = !defined $old       ? $value
+        : ref $old eq 'ARRAY' ? [$old->@*, $value]
+        :                       [$old, $value];
       return 1;
     }
   );
@@ -38,14 +36,7 @@ sub headers ($self) {
 }
 
 sub cookies ($self) {
-  my %cookies;
-  for
-    my $cookie (split /\s*[;,]\s*/, $self->_r->headers_in->get('Cookie') // '')
-  {
-    my ($name, $value) = split /=/, $cookie, 2;
-    _add(\%cookies, $name, $value // '') if defined $name && length $name;
-  }
-  return \%cookies;
+  return $self->parse_cookies($self->_r->headers_in->get('Cookie'));
 }
 
 sub env ($self) {
@@ -69,22 +60,6 @@ sub detach ($self) {
 
 sub _r ($self) {
   return $self->r // die "the request has ended\n";
-}
-
-sub _decode ($string) {
-  return $string =~ tr/+/ /r =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ger;
-}
-
-# Repeated names become lists, like those of CGI and Mojolicious
-sub _add ($hash, $name, $value) {
-  if (!exists $hash->{$name}) {
-    $hash->{$name} = $value;
-  } elsif (ref $hash->{$name} eq 'ARRAY') {
-    push $hash->{$name}->@*, $value;
-  } else {
-    $hash->{$name} = [$hash->{$name}, $value];
-  }
-  return;
 }
 
 1;
