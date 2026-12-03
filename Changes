@@ -577,7 +577,9 @@ Revision history for Sentry-SDK
     - in_app_include and in_app_exclude (module name prefixes).
     - The documented option default_integrations is honored. (#34, #31)
     - disabled_integrations (class names or instances) turns single
-      integrations off, default ones included, as in sentry-python.
+      integrations off, default ones included, as in sentry-python. A
+      class that is neither an integration of the SDK nor one of the
+      option integrations is reported with a warning (once per process).
     - org_id and strict_trace_continuation decide whether traces of other
       Sentry organizations are continued (see "Distributed tracing").
 

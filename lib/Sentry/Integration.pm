@@ -1,6 +1,7 @@
 package Sentry::Integration;
 use Sentry::Base;
 
+use Sentry::Logger                        qw(logger);
 use Sentry::Scope                         ();
 use Sentry::Integration::CacheMemcached   ();
 use Sentry::Integration::CGIApplication   ();
@@ -48,6 +49,8 @@ sub resolve ($package, $options) {
   my %disabled
     = map { ($_ => 1) } ($options->{disabled_integrations} // [])->@*;
   my %custom_by_class = map { (ref $_ => $_) } $custom->@*;
+  _warn_about_unknown_disabled(\%disabled, keys %custom_by_class);
+
   my @defaults
     = ($options->{default_integrations} // 1)
     ? map { delete $custom_by_class{$_} // $_->new } @Default_integrations
@@ -63,6 +66,23 @@ sub resolve ($package, $options) {
       : ()
     )
   ];
+}
+
+# A misspelt class would leave the integration on without notice. Once per
+# name and process, as unknown options: CGI applications initialize per
+# request.
+{
+  my %warned;
+
+  sub _warn_about_unknown_disabled ($disabled, @custom_classes) {
+    my %known = map { ($_ => 1) } @Default_integrations,
+      Sentry::Integration::FunctionsToTrace::, @custom_classes;
+    logger->warn(
+          "Ignoring disabled integration $_: not an integration of the SDK or"
+        . ' of the option integrations')
+      for grep { !$known{$_} && !$warned{$_}++ } sort keys $disabled->%*;
+    return;
+  }
 }
 
 # Patches are process-wide and installed once per integration class (which

@@ -155,6 +155,24 @@ describe 'disabled_integrations' => sub {
       ],
       [undef, undef, 1];
   };
+
+  it 'warns once about a class that is no integration in use' => sub {
+    my @options = (
+      integrations          => [My::Integration->new],
+      disabled_integrations => [
+        'My::Integration',                       'Sentry::Integration::DBI',
+        'Sentry::Integration::FunctionsToTrace', 'Sentry::Integration::DBl'
+      ],
+    );
+    my $stderr = capture_stderr {
+      Sentry::Client->new(_options => {@options})->integrations for 1 .. 2;
+    };
+
+    is $stderr,
+        '[Sentry] WARNING: Ignoring disabled integration'
+      . ' Sentry::Integration::DBl: not an integration of the SDK or of the'
+      . " option integrations\n";
+  };
 };
 
 describe 'An integration' => sub {

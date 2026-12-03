@@ -944,7 +944,9 @@ C<init> with other integration options therefore takes effect.
   });
 
 Integrations not to use, as class names or instances, like sentry-python's
-option of that name: e.g. one default integration, keeping the others.
+option of that name: e.g. one default integration, keeping the others. A
+class that is neither an integration of the SDK nor one of
+L</integrations> (e.g. misspelt) is ignored with a warning.
 
 =head3 transport
 
