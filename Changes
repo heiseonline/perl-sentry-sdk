@@ -810,6 +810,11 @@ Revision history for Sentry-SDK
       URLs, URL headers such as Referer and the http.query of outgoing
       requests; only "&" separated them before, so their credentials were
       sent.
+    - Without send_default_pii, the headers with which authenticating
+      proxies pass on the user (e.g. X-Forwarded-User, X-Amzn-Oidc-Data,
+      Remote-User, client certificates) and further client IP headers
+      (CF-Connecting-IPv6, Fly-Client-IP, ...) are filtered: they sent the
+      user's identity with every error event.
 
   Fixes
 

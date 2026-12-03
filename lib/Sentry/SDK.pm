@@ -444,7 +444,9 @@ A number between 0 and 1, controlling the percentage chance a given transaction 
 =head3 send_default_pii
 
 Set to a true value to send personal data with request data: cookies, the
-C<Cookie> header, forwarding headers with client IPs and C<REMOTE_ADDR>.
+C<Cookie> header, forwarding headers with client IPs, the headers with
+which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
+C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>.
 Disabled by default. Credentials (authorization headers, and parameters or
 headers whose names contain e.g. C<password>, C<secret>, C<token> or
 C<session>) are always replaced by C<[Filtered]>. Of the process environment

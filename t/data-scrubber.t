@@ -79,6 +79,19 @@ describe 'Sentry::DataScrubber' => sub {
   };
 
   describe 'headers()' => sub {
+    # Set by proxies and CDNs, which may authenticate the user
+    my @personal = qw(
+      CF-Connecting-IPv6 Fly-Client-IP X-Azure-ClientIP X-Appengine-User-IP
+      Remote-User HTTP_X_REMOTE_USER X-Forwarded-User X-Forwarded-Email
+      X-Forwarded-Preferred-Username X-Amzn-Oidc-Identity X-Amzn-Oidc-Data
+      X-MS-Client-Principal X-MS-Client-Principal-Name
+      X-MS-Client-Principal-Id X-Goog-Authenticated-User-Email
+      X-Goog-Authenticated-User-Id X-Userinfo X-SSL-Client-Cert
+      X-SSL-Client-S-DN X-Forwarded-Client-Cert
+      X-SSL-Client-DN X-Client-Cert X-ARR-ClientCert X-Amzn-Mtls-Clientcert
+      X-Amzn-Mtls-Clientcert-Subject X-Forwarded-Groups
+      Cf-Access-Authenticated-User-Email
+    );
     my %headers = (
       'Content-Type'             => 'text/html',
       'authorization'            => 'Bearer abc',
@@ -103,6 +116,7 @@ describe 'Sentry::DataScrubber' => sub {
       'X-Original-Forwarded-For' => '192.0.2.1',
       'X-Envoy-External-Address' => '192.0.2.1',
       'X-ProxyUser-Ip'           => '192.0.2.1',
+      map { ($_ => 'alice@example.com') } @personal,
     );
     my %credentials = (
       'authorization'       => '[Filtered]',
@@ -134,6 +148,7 @@ describe 'Sentry::DataScrubber' => sub {
           'X-Original-Forwarded-For' => '[Filtered]',
           'X-Envoy-External-Address' => '[Filtered]',
           'X-ProxyUser-Ip'           => '[Filtered]',
+          map { ($_ => '[Filtered]') } @personal,
         };
     };
 

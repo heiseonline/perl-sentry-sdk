@@ -88,7 +88,9 @@ A number between 0 and 1, controlling the percentage chance a given transaction 
 ### send\_default\_pii
 
 Set to a true value to send personal data with request data: cookies, the
-`Cookie` header, forwarding headers with client IPs and `REMOTE_ADDR`.
+`Cookie` header, forwarding headers with client IPs, the headers with
+which authenticating proxies pass on the user (e.g. `X-Forwarded-User`,
+`X-Amzn-Oidc-Data`) and `REMOTE_ADDR`.
 Disabled by default. Credentials (authorization headers, and parameters or
 headers whose names contain e.g. `password`, `secret`, `token` or
 `session`) are always replaced by `[Filtered]`. Of the process environment

@@ -34,13 +34,25 @@ use constant _SENSITIVE_WORDS => qr/
   | \A_key_\z
 /x;
 
-# Personal data (who is the user), only sent with send_default_pii
-use constant _CLIENT_IP_HEADERS => lock_hashref_recurse({
+# Personal data (who is the user), only sent with send_default_pii: the
+# client's address as proxies and CDNs pass it on, and the identity that
+# authenticating proxies (oauth2-proxy, load balancers and gateways of
+# cloud providers, Apache) pass on, client certificates included
+use constant _PII_HEADERS => lock_hashref_recurse({
   map { ($_ => 1) }
-    qw(cf-connecting-ip client-ip fastly-client-ip forwarded forwarded-for
-    true-client-ip x-client-ip x-cluster-client-ip x-envoy-external-address
+    qw(cf-connecting-ip cf-connecting-ipv6 client-ip fastly-client-ip
+    fly-client-ip forwarded forwarded-for true-client-ip x-appengine-user-ip
+    x-azure-clientip x-client-ip x-cluster-client-ip x-envoy-external-address
     x-forwarded x-forwarded-for x-original-forwarded-for x-proxyuser-ip
-    x-real-ip)
+    x-real-ip), qw(remote-user x-remote-user x-forwarded-user x-forwarded-email
+    x-forwarded-preferred-username x-amzn-oidc-identity x-amzn-oidc-data
+    x-ms-client-principal x-ms-client-principal-name x-ms-client-principal-id
+    x-goog-authenticated-user-email x-goog-authenticated-user-id x-userinfo
+    x-ssl-client-cert x-ssl-client-s-dn x-ssl-client-dn x-client-cert
+    x-forwarded-client-cert x-arr-clientcert x-amzn-mtls-clientcert
+    x-amzn-mtls-clientcert-leaf x-amzn-mtls-clientcert-subject
+    x-amzn-mtls-clientcert-issuer x-amzn-mtls-clientcert-serial-number
+    x-forwarded-groups cf-access-authenticated-user-email)
 });
 use constant _COOKIE_HEADERS =>
   lock_hashref_recurse({ map { $_ => 1 } qw(cookie set-cookie) });
@@ -115,8 +127,7 @@ sub _header_value ($self, $name, $value) {
     return $self->send_default_pii ? $self->_cookie_header($value) : _FILTERED;
   }
 
-  return _FILTERED
-    if exists _CLIENT_IP_HEADERS->{$name} && !$self->send_default_pii;
+  return _FILTERED if exists _PII_HEADERS->{$name} && !$self->send_default_pii;
   return $self->url($value) if exists _URL_HEADERS->{$name};
   return $value;
 }
@@ -294,10 +305,24 @@ PII rules, with word boundaries for the ambiguous names.
 Without C<send_default_pii> the C<Cookie> and C<Set-Cookie> headers, cookies,
 client IP headers (C<X-Forwarded-For>, C<X-Real-IP>, C<Forwarded>,
 C<Forwarded-For>, C<X-Forwarded>, C<X-Original-Forwarded-For>,
-C<True-Client-IP>, C<CF-Connecting-IP>, C<Client-IP>, C<X-Client-IP>,
-C<X-Cluster-Client-IP>, C<Fastly-Client-IP>, C<X-Envoy-External-Address>,
-C<X-ProxyUser-Ip>) and C<REMOTE_ADDR> are left out or filtered as well. With
-it, sensitive cookies are still filtered, also inside the C<Cookie> header.
+C<True-Client-IP>, C<CF-Connecting-IP>, C<CF-Connecting-IPv6>, C<Client-IP>,
+C<X-Client-IP>, C<X-Cluster-Client-IP>, C<Fastly-Client-IP>,
+C<Fly-Client-IP>, C<X-Azure-ClientIP>, C<X-Appengine-User-IP>,
+C<X-Envoy-External-Address>, C<X-ProxyUser-Ip>), the headers with which
+authenticating proxies pass on the user (C<Remote-User>, C<X-Remote-User>,
+C<X-Forwarded-User>, C<X-Forwarded-Email>,
+C<X-Forwarded-Preferred-Username>, C<X-Amzn-Oidc-Identity>,
+C<X-Amzn-Oidc-Data>, C<X-MS-Client-Principal>,
+C<X-MS-Client-Principal-Name>, C<X-MS-Client-Principal-Id>,
+C<X-Goog-Authenticated-User-Email>, C<X-Goog-Authenticated-User-Id>,
+C<X-Userinfo>, C<X-Forwarded-Groups>,
+C<Cf-Access-Authenticated-User-Email>, and client certificates:
+C<X-SSL-Client-Cert>, C<X-SSL-Client-S-DN>, C<X-SSL-Client-DN>,
+C<X-Client-Cert>, C<X-Forwarded-Client-Cert>, C<X-ARR-ClientCert>,
+C<X-Amzn-Mtls-Clientcert> and its C<-Leaf>, C<-Subject>, C<-Issuer> and
+C<-Serial-Number> variants) and C<REMOTE_ADDR> are
+left out or filtered as well. With it, sensitive cookies are still
+filtered, also inside the C<Cookie> header.
 
 Headers holding URLs (C<Referer>, C<Origin>, C<X-Original-URL>,
 C<X-Rewrite-URL>, C<X-Original-URI>, C<X-Forwarded-Uri>, C<X-Forwarded-Url>)
