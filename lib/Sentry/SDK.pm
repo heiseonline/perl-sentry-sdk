@@ -686,6 +686,10 @@ Requests of L<HTTP::Tiny>, other than the SDK's own.
 
 Calls of L<SOAP::Lite>.
 
+=item L<Sentry::Integration::NetFTP>
+
+Commands of L<Net::FTP>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

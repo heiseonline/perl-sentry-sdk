@@ -766,6 +766,13 @@ Revision history for Sentry-SDK
       (op rpc, named after the method, with rpc.system soap, rpc.method and
       the endpoint without credentials), status internal_error on faults;
       the HTTP request is its child span.
+    - Sentry::Integration::NetFTP (default): connecting with Net::FTP and
+      its methods (login, cwd, ls, dir, get, put, delete, rename, mkdir,
+      rmdir, ...) as spans (op ftp.client) and breadcrumbs (category ftp),
+      described by the method and the remote path, with server.address and
+      server.port; failures get status internal_error. Never credentials or
+      the user; ids and tokens in paths become "*" without
+      send_default_pii.
     - Sentry::Integration::Redis (default): every command of Redis and
       Redis::Fast as span (op db.redis) and breadcrumb (category redis),
       like sentry-python: described by the command and its key, never
