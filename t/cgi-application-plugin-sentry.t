@@ -112,6 +112,8 @@ sub in_process_scopes () {
     return "Status: 204\r\n\r\n";
   }
 
+  use constant DIES_LINE => __LINE__ + 3;
+
   sub dies ($self) {
     die "oops\n";
   }
@@ -654,15 +656,92 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [2, $mechanism, 'internal_error', 1];
     };
 
-    it 'keep the status below 500 an error_mode answered with' => sub {
+    # Like sentry-python, which counts only server errors as failures
+    it 'are answers if error_mode answers with a client error' => sub {
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 
       is_deeply [
-        $hints[0]{mechanism},
-        events->[1]->{contexts}{trace}{status},
-        events->[1]{tags}{'http.status_code'},
+        map { [
+          $_->{type}, $_->{contexts}{trace}{status},
+          $_->{tags}{'http.status_code'}
+        ] } events->@*
         ],
-        [$mechanism, 'not_found', 404];
+        [['transaction', 'not_found', 404]];
+    };
+
+    it 'are answers if error_mode answers with a redirect' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page = sub ($self, $) {
+        $self->header_type('redirect');
+        $self->header_props(-url => 'https://example.com/login');
+        return '';
+      };
+      run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        map { [
+          $_->{type}, $_->{contexts}{trace}{status},
+          $_->{tags}{'http.status_code'}
+        ] } events->@*
+        ],
+        [['transaction', 'ok', 302]];
+    };
+
+    # Decided after error_mode, from where the exception was thrown
+    it 'answered with a server error keep the stack of the run mode' => sub {
+      run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        events->[0]{exception}{values}[-1]{stacktrace}{frames}[-1]
+          ->@{qw(function line)},
+        events->[1]{type},
+        ],
+        ['My::Application::dies', My::Application::DIES_LINE, 'transaction'];
+    };
+
+    it 'are captured once if error_mode dies with them' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page
+        = sub ($self, $error) { die "error page failed\n" };
+      eval {
+        run_app('My::ApplicationWithNotFoundErrors',
+          QUERY_STRING => 'rm=dies');
+        1;
+      } and fail 'run must die';
+
+      is_deeply [
+        map { [
+          $_->{type} // 'event',
+          ($_->{exception} || { values => [{}] })->{values}[-1]{value},
+          $_->{contexts}{trace}{status},
+        ] } events->@*
+        ],
+        [['event', "oops", undef], ['transaction', undef, 'internal_error']];
+    };
+
+    it 'answered do not stand for a later failure' => sub {
+      no warnings qw(once redefine);
+      local *My::ApplicationWithNotFoundErrors::cgiapp_postrun
+        = sub { die "postrun failed\n" };
+      eval {
+        run_app('My::ApplicationWithNotFoundErrors',
+          QUERY_STRING => 'rm=dies');
+        1;
+      } and fail 'run must die';
+
+      is_deeply [
+        map { [
+          $_->{type} // 'event',
+          ($_->{exception} || { values => [{}] })->{values}[-1]{value},
+        ] } events->@*
+        ],
+        [
+          [
+            'event',
+            'Error executing class callback in postrun stage: postrun failed'
+          ],
+          ['transaction', undef]
+        ];
     };
 
     it 'fail requests whose error_mode sets no status' => sub {

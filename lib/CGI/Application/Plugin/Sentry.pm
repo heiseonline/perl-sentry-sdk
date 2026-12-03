@@ -177,17 +177,23 @@ L<Sentry::SDK/"SENDING">.
 =head2 Errors
 
 Exceptions of run modes are captured as unhandled (mechanism
-C<auto.http.cgi_application>), whether C<error_mode> handles them or not: they are
-captured before C<error_mode> runs. The transaction gets the status
-C<internal_error>, unless C<error_mode> sets an HTTP status below 500 via
-C<header_props>, as applications do that turn exceptions into error pages
-(e.g. 404 for a "not found" exception); then the transaction gets the
-status of that HTTP status like any other response.
+C<auto.http.cgi_application>), with the stack of the place they were
+thrown, and the transaction gets the status C<internal_error>.
+
+An exception C<error_mode> turns into a redirect or a client error (status
+3xx or 4xx, e.g. 404 for a "not found" exception, set via C<header_type> or
+C<header_props>) is how the application answers, not a failure: it is not
+captured, and the transaction gets the status of the response like any
+other. As in sentry-python, only server errors count as failed requests:
+exceptions C<error_mode> answers with status 5xx, with an error page of
+status 200 or with headers of its own (C<header_type('none')>) are
+captured. Whether the request failed is decided once the response's status
+is known, at the end of C<run>.
 
 Exceptions outside of run modes that end C<run> (e.g. in C<cgiapp_prerun>
 or C<teardown>) are captured the same way, and the transaction ends with
-C<internal_error>. An exception of C<error_mode> is not captured if the
-exception of the run mode it handled was. Exceptions while the application object is created (in C<cgiapp_init> or
+C<internal_error>. If C<error_mode> dies, the exception of the run mode it
+handled is captured instead of its own. Exceptions while the application object is created (in C<cgiapp_init> or
 C<setup>) are captured as well, once the SDK has been initialized: the
 plugin does that at the first request, so only an initialization before
 (e.g. at process start) covers the first object.

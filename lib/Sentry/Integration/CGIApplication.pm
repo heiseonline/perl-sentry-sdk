@@ -12,6 +12,7 @@ use Sentry::Web::RequestData::CGI   ();
 
 use constant {
   _HTTP_OK                    => 200,
+  _HTTP_MULTIPLE_CHOICES      => 300,
   _HTTP_FOUND                 => 302,
   _HTTP_INTERNAL_SERVER_ERROR => 500,
 };
@@ -94,7 +95,7 @@ sub _new ($orig, @args) {
 
 sub _run ($orig, $c, @args) {
   return $orig->($c, @args) if !_is_active();
-  $c->{ +__PACKAGE__ } = { error => 0 };
+  $c->{ +__PACKAGE__ } = {};
 
   my $response = Sentry::Web::Request->in_scopes(sub ($) {
     return try_catch(
@@ -137,6 +138,7 @@ sub _psgi_env ($c) {
 sub _add_request_callbacks ($c, @) {
   $c->add_callback(prerun   => \&_prerun);
   $c->add_callback(error    => \&_error);
+  $c->add_callback(postrun  => \&_postrun);
   $c->add_callback(teardown => \&_teardown);
   return;
 }
@@ -212,25 +214,40 @@ sub _app_hint_processor ($app) {
   };
 }
 
-# Runs before error_mode, which may still turn the error into a response.
+# Runs before error_mode, which may still turn the error into a response:
+# whether it does is known once the response's status is (_teardown).
 # Without error_mode, run() dies right afterwards.
 sub _error ($c, $error) {
   my $state = $c->{ +__PACKAGE__ } or return;
-  guarded(sub {
-    _capture_unhandled($error);
-    $state->{error} = 1;
-  });
+  $state->{error} = $error;
+  guarded(sub { _capture_error($state) if !$c->error_mode });
+}
+
+# error_mode has answered: what dies from here on is a failure of its own
+sub _postrun ($c, @) {
+  my $state = $c->{ +__PACKAGE__ } or return;
+  $state->{answered} = 1;
+  return;
+}
+
+sub _capture_error ($state) {
+  return if $state->{captured}++;
+  _capture_unhandled($state->{error});
+  return;
 }
 
 # Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
-# error nor the teardown callback. Those of run modes were captured already.
+# error nor the teardown callback. If error_mode died with a run mode's
+# exception, the request ends with that one.
 # The events are sent before the caller prints its error page: CGI::Application
 # has no hook after the response, and in a persistent process nothing else
 # would send them before the next request.
 sub _end_failed_request ($c, $error) {
   my $state = delete $c->{ +__PACKAGE__ } // {};
   guarded(sub {
-    _capture_unhandled($error) if !$state->{error};
+    exists $state->{error} && !$state->{answered}
+      ? _capture_error($state)
+      : _capture_unhandled($error);
     my $request = $state->{request} or return _fail_outer_request();
     $request->fail->finish->release_before_response;
   });
@@ -251,32 +268,39 @@ sub _capture_unhandled ($error) {
   return;
 }
 
-# An error_mode that answers with a status of its own below 500 (e.g. 404 for
-# a "not found" exception) handled the error; otherwise the request failed
+# An exception error_mode answers with a redirect or a client error (e.g.
+# 404 for a "not found" exception) is how the application answers, not a
+# failure: like sentry-python, only server errors count as failed requests.
+# Error pages with status 200 or of unknown status are failures.
 sub _teardown ($c) {
-  my $state   = $c->{ +__PACKAGE__ } or return;
-  my $request = $state->{request}    or return;
+  my $state = $c->{ +__PACKAGE__ } or return;
   guarded(sub {
-    my ($http_status, $set_by_application) = _http_status($c);
-    $request->fail
-      if $state->{error}
-      && !($set_by_application && $http_status < _HTTP_INTERNAL_SERVER_ERROR);
+    my $http_status = _http_status($c);
+    my $failed      = exists $state->{error} && !_is_answer($http_status);
+    _capture_error($state) if $failed;
+
+    my $request = $state->{request} or return;
+    $request->fail if $failed;
     $request->finish($http_status);
   });
 }
 
-# The HTTP status and whether the application set it; nothing if the
-# application prints its headers itself
+sub _is_answer ($http_status) {
+  return
+       defined $http_status
+    && $http_status >= _HTTP_MULTIPLE_CHOICES
+    && $http_status < _HTTP_INTERNAL_SERVER_ERROR;
+}
+
+# Nothing if the application prints its headers itself
 sub _http_status ($c) {
   my $type = $c->header_type;
-  return () if $type eq 'none';
+  return undef if $type eq 'none';
 
   my %props    = $c->header_props;
   my ($status) = map { $props{$_} } grep {/\A-?status\z/i} keys %props;
   my ($code)   = ($status // '') =~ /\A\s*(\d{3})/;
-  return ($code, 1) if defined $code;
-
-  return ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK, 0);
+  return $code // ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK);
 }
 
 1;

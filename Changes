@@ -340,6 +340,14 @@ Revision history for Sentry-SDK
       so that values of the run mode parameter make no names of their own;
       the context cgiapp has the requested_run_mode. Migration: adapt searches,
       alerts and dashboards that use the transaction names.
+    - CGI::Application: exceptions that error_mode answers with a redirect
+      or a client error (status 3xx or 4xx, e.g. 404 for a "not found"
+      exception) are no longer captured, and their transaction gets the
+      status of the response: like sentry-python, only server errors count
+      as failed requests. Those answered with 5xx, an error page of status
+      200 or headers of the application's own are captured as before.
+      Migration: capture_exception in error_mode where such exceptions
+      should still become issues.
     - Applications that call Sentry::SDK->init and run CGI::Application
       subclasses without the plugin now send their transactions and
       exceptions (see Sentry::Integration::CGIApplication below).
@@ -1019,9 +1027,8 @@ Revision history for Sentry-SDK
     - Errors captured while a child span is active keep the request data.
     - CGI::Application plugin: transactions get the HTTP status of the
       response instead of always 200, and internal_error after an
-      exception, unless error_mode answers with an HTTP status below 500
-      (e.g. 404). Exceptions are captured as unhandled. Scope and
-      transaction also end when the request dies.
+      exception (see above for error_mode). Exceptions are captured as
+      unhandled. Scope and transaction also end when the request dies.
     - HTTP status 499 maps to the span status cancelled.
     - LWP::UserAgent spans no longer contain stringified objects.
     - Mojo templates rendered again from the renderer's cache (every
