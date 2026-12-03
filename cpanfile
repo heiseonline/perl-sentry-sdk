@@ -47,6 +47,9 @@ on 'test' => sub {
   # For the test of async subs awaiting Mojo::Promise (Mojolicious 9)
   recommends 'Future::AsyncAwait';
 
+  # For the test of rethrows from its catch blocks
+  recommends 'Syntax::Keyword::Try';
+
   # Optional integrations, whose tests are skipped without them
   recommends 'AnyEvent';
   recommends 'Archive::Zip';

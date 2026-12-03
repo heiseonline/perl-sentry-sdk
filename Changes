@@ -554,6 +554,8 @@ Revision history for Sentry-SDK
     - DBIx::Class, Search::Elasticsearch and Net::LDAP are new test
       recommendations: the tests of their integrations are skipped
       without them. Migration: none.
+    - Syntax::Keyword::Try is a new test recommendation: the test of
+      rethrows from its catch blocks is skipped without it. Migration: none.
     - PadWalker is a new recommendation, for the variables of stack trace
       frames (include_local_variables); without it, frames carry none.
       Migration: none.
@@ -1251,7 +1253,10 @@ Revision history for Sentry-SDK
     - A string exception thrown again with the same message from another
       place (e.g. `die "failed\n"` in two subroutines) is reported with its
       own stack trace instead of the one of the first throw. Rethrows keep
-      the original stack trace, also from Try::Tiny catch blocks.
+      the original stack trace, also from Try::Tiny catch blocks, from
+      catch blocks of nested try blocks (Try::Tiny, Syntax::Keyword::Try)
+      and from functions catch blocks call. Not yet those from the catch
+      blocks of perl's own try/catch, which leave no trace in the stack.
     - abs_path of frames is absolute also for files perl names relatively
       (a script started as `perl script.pl`, modules of `use lib 'lib'`):
       they are resolved against the working directory at the time the SDK

@@ -2,7 +2,8 @@ package Sentry::Stacktrace::Registry;
 use Sentry::Base;
 
 use Hash::Util::FieldHash qw(fieldhash);
-use List::Util            qw(all first);
+use List::Util            qw(all any first);
+use Scalar::Util          qw(refaddr);
 use Sentry::Stacktrace    ();
 
 # Remembers the throws of recent exceptions: the call stack, for exceptions
@@ -30,7 +31,8 @@ sub record ($package, $exception, $frames, $variables = undef) {
   my $existing = _entry_for($exception);
   my $entry
     = $existing
-    && (!$existing->{frames} || _is_rethrow($existing->{frames}, $frames))
+    && (!$existing->{frames}
+      || _is_rethrow($exception, $existing->{frames}, $frames))
     ? $existing
     : {};
   if (!$entry->{frames}) {
@@ -135,21 +137,93 @@ sub clear ($package) {
 use constant _CATCHING_PACKAGES =>
   { map { ($_ => 1) } qw(Try::Tiny Sentry::Try) };
 
-sub _is_rethrow ($original, $rethrown) {
+sub _is_rethrow ($exception, $original, $rethrown) {
+  return _is_rethrow_further_out($original, $rethrown)
+    || _is_rethrow_from_catch_block($exception, $original, $rethrown);
+}
+
+sub _is_rethrow_further_out ($original, $rethrown) {
   my @original = _call_path($original);
   my @outer    = _call_path($rethrown);
-  return 0 if @outer >= @original;
+  return !!0 if @outer >= @original;
 
   my @tail = @original[@original - @outer .. $#original];
   return all { $outer[$_] eq $tail[$_] } 0 .. $#outer;
 }
 
+# The catch block is called by the same try (or try_catch) call that ran the
+# block the exception was thrown in, from no deeper than that: the rethrow's
+# path need not be shorter, e.g. in a catch block of an outer try. The
+# original went through the eval of that call, the rethrow did not. The
+# same call in a later round of a loop has the same place, so the catch
+# block must also have been handed this very exception: a new throw of the
+# same message there, or in a sibling function, is no rethrow.
+sub _is_rethrow_from_catch_block ($exception, $original, $rethrown) {
+  my (undef, @rethrowing) = $rethrown->@*;
+  my $catch_block = _catch_block_index(\@rethrowing) // return !!0;
+  my @outer       = @rethrowing[$catch_block + 1 .. $#rethrowing];
+
+  my (undef, @callers) = $original->@*;
+  my $in_try_call = @callers - @outer - 1;
+  return !!0 if $in_try_call < 0 || !_is_catching_eval($callers[$in_try_call]);
+  my @try_call = @callers[$in_try_call + 1 .. $#callers];
+  return !!0
+    if any { _location($outer[$_]) ne _location($try_call[$_]) } 0 .. $#outer;
+
+  my $handed = _live_arguments($rethrowing[$catch_block]) // return !!0;
+  return _is_same($handed->[0], $exception);
+}
+
+# The innermost catch block the die is in. Try blocks run in the eval of
+# the catching package, catch blocks are called after it.
+sub _catch_block_index ($callers) {
+  return first {
+         _CATCHING_PACKAGES->{ $callers->[$_][0] }
+      && !_is_catching_eval($callers->[$_])
+      && !_is_catching_eval($callers->[$_ + 1] // [])
+  } 0 .. $callers->$#*;
+}
+
+# The arguments of the call of $frame on the current stack (the die handler
+# records while it runs), undef if it is not on it
+sub _live_arguments ($frame) {
+  my $location = _location($frame);
+  for (my $level = 1;; $level++) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
+    my @caller = _caller_with_arguments($level) or return undef;
+
+    # Only read here, as perl's interface for the arguments of a frame
+    return [@DB::args] if _location(\@caller) eq $location;    ## no critic (Variables::ProhibitPackageVars)
+  }
+}
+
+# caller sets @DB::args only when called from package DB
+sub _caller_with_arguments ($level) {
+
+  package DB;    ## no critic (Modules::ProhibitMultiplePackages)
+  return caller $level + 1;
+}
+
+sub _is_same ($handed, $exception) {
+  return
+      ref $exception
+    ? ref $handed && refaddr $handed == refaddr $exception
+    : !ref $handed && defined $handed && $handed eq $exception;
+}
+
+sub _is_catching_eval ($frame) {
+  return ($frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] // '') eq '(eval)'
+    && !!_CATCHING_PACKAGES->{ $frame->[0] };
+}
+
 sub _call_path ($frames) {
   my (undef, @callers) = $frames->@*;
   return
-    # package, file, line and the called subroutine locate a call
-    map { join "\0", $_->@[0 .. Sentry::Stacktrace::CALLER_SUBROUTINE] }
-    grep { !_CATCHING_PACKAGES->{ $_->[0] } } @callers;
+    map { _location($_) } grep { !_CATCHING_PACKAGES->{ $_->[0] } } @callers;
+}
+
+# package, file, line and the called subroutine locate a call
+sub _location ($frame) {
+  return join "\0", $frame->@[0 .. Sentry::Stacktrace::CALLER_SUBROUTINE];
 }
 
 1;
