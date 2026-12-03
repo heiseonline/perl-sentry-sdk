@@ -862,8 +862,8 @@ Revision history for Sentry-SDK
       inside (Mojolicious, CGI::Application) adopt the request; a second
       SentrySDK middleware inside passes it through. A delayed response
       (Twiggy, Feersum and other servers of event loops) runs in the
-      scopes of its request, as do the callbacks it sets up there. Plack is only
-      required by the optional feature plack.
+      scopes of its request, as do the callbacks it sets up there. Plack
+      is only required by the optional feature plack.
     - Sentry::Integration::FCGI (default): every request a FastCGI loop
       accepts (FCGI, CGI::Fast) gets its own scopes and a transaction
       (named after method and path, ending with the HTTP status of the CGI
