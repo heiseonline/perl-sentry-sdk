@@ -8,7 +8,7 @@ use parent 'CGI::Application';
 sub setup {
   my ($self) = @_;
   $self->start_mode('show');
-  $self->run_modes([qw(show fails)]);
+  $self->run_modes([qw(show fails exits)]);
   return;
 }
 
@@ -18,6 +18,12 @@ sub show {
 
 sub fails {
   die "run mode failed\n";
+}
+
+# Under ModPerl::Registry, exit dies with an exception to end the script,
+# which CGI::Application turns into an error
+sub exits {
+  exit;
 }
 
 1;

@@ -152,6 +152,20 @@ subtest 'a CGI::Application without the plugin adopts the request' => sub {
     ];
 };
 
+subtest 'exit in a CGI::Application run mode is captured once' => sub {
+  my $res = $http->get("$base/registry/app.pl?rm=exits");
+
+  is_deeply [
+    $res->{status},
+    map { [$_->{type}, $_->{mechanism}, $_->{status}] } summaries(2)->@*
+    ],
+    [
+      500,
+      ['event',       'auto.http.cgi_application', undef],
+      ['transaction', undef,                       'internal_error'],
+    ];
+};
+
 subtest 'a handler of its own gets a transaction' => sub {
   $http->get("$base/handler");
   $http->get("$base/handler/dies");
