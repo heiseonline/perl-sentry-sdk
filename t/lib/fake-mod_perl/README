@@ -47,5 +47,7 @@ Apache2::Const -compile => qw(OK DECLINED)   OK = 0, DECLINED = -1
 
 t/lib/Local/ModPerl.pm drives a request through the phases like httpd:
 the server's PostReadRequest handlers, the response handler, then the
-request's cleanup handlers and pool cleanups (which Apache runs after the
-response has been sent, also after errors and aborted connections).
+request's cleanup handlers, then its pool cleanups (which Apache runs after
+the response has been sent, also after errors and aborted connections). The
+order is mod_perl's: cleanup handlers of the configuration still run in the
+request the SDK traces (checked in xt/mod_perl).

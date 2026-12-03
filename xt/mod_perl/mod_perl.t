@@ -222,7 +222,7 @@ subtest 'a virtual host initializing its own interpreter in <Perl>' => sub {
     ],
     [
       "hello\n", [['transaction', 'GET /perlrun/hello.pl', 'vhost-test']],
-      ['/perlrun/hello.pl']
+      ['/perlrun/hello.pl traced']
     ];
 };
 
