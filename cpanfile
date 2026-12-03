@@ -50,6 +50,7 @@ on 'test' => sub {
   recommends 'CGI::Fast';
   recommends 'FCGI';
   recommends 'Plack';
+  recommends 'Starman';
 };
 
 # The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact
