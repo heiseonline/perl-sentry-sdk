@@ -140,8 +140,11 @@ sub parse_cookies ($class, $header) {
   return \%cookies;
 }
 
+# Browsers encode UTF-8; other bytes stay as they are
 sub _decode ($string) {
-  return $string =~ tr/+/ /r =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ger;
+  my $decoded = $string =~ tr/+/ /r =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ger;
+  utf8::decode($decoded);
+  return $decoded;
 }
 
 sub _add ($hash, $name, $value) {
