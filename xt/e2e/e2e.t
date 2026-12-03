@@ -48,6 +48,8 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
   TODO_CANCELLED => 'behind nginx, Mojolicious transactions end as cancelled',
+  TODO_PLUGIN_INIT =>
+    'the request that initializes the SDK through the plugin waits for the send',
 };
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
@@ -217,6 +219,12 @@ subtest 'Mojolicious and FastCGI call each other' => sub {
   is $trace->{trace_id}, $order->{contexts}{trace}{trace_id}, 'FastCGI: trace id';
   is $trace->{parent_span_id}, $call && $call->{span_id},
     'FastCGI: parent is the span of the call';
+  {
+    # The first request of its FastCGI process
+    local $TODO = TODO_PLUGIN_INIT;
+    cmp_ok overhead($call, $customer), '<', CALL_OVERHEAD,
+      'FastCGI: call barely longer than the callee';
+  }
 
   my ($back) = spans($customer, op => 'http.client', description => 'GET http://web/loyalty/1');
   is $loyalty->{contexts}{trace}{trace_id}, $trace->{trace_id}, 'back in Mojolicious: trace id';
@@ -281,9 +289,8 @@ subtest 'backend transactions continue the trace of the calls' => sub {
       "$name: parent is the span of the call";
 
     # Sending to Sentry must not delay the response
-    my $overhead = ($client->{timestamp} - $client->{start_timestamp})
-      - ($callee->{endTimestamp} - $callee->{startTimestamp});
-    cmp_ok $overhead, '<', CALL_OVERHEAD, "$name: call barely longer than the callee";
+    cmp_ok overhead($client, $callee), '<', CALL_OVERHEAD,
+      "$name: call barely longer than the callee";
   }
 };
 
@@ -382,6 +389,13 @@ sub wait_for_events () {
   }
   return map { ($_ => api("projects/$org/$project/events/$found{$_}/")) }
     keys %found;
+}
+
+# Seconds a call took beyond the transaction it called
+sub overhead ($span, $transaction) {
+  return 9**9 if !$span;    # fails any check
+  return ($span->{timestamp} - $span->{start_timestamp})
+    - ($transaction->{endTimestamp} - $transaction->{startTimestamp});
 }
 
 sub entry ($event, $type) {
