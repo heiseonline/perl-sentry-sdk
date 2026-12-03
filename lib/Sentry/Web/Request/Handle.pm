@@ -1,0 +1,118 @@
+package Sentry::Web::Request::Handle;
+use Sentry::Base -base;
+
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+has request  => undef;    # Sentry::Web::Request
+has owner    => 0;        # began the request, rather than adopted it
+has finished => 0;
+has _hold    => undef;
+
+sub data        ($self) { $self->request->data }
+sub transaction ($self) { $self->request->transaction }
+sub failed      ($self) { $self->request->failed }
+
+sub set_name ($self, @args) {
+  $self->request->set_name(@args);
+  return $self;
+}
+
+sub fail ($self) {
+  $self->request->fail;
+  return $self;
+}
+
+sub cancel ($self) {
+  $self->request->cancel;
+  return $self;
+}
+
+# Adopting adapters only leave the request, and their status for servers
+# that do not know it
+sub finish ($self, $http_status = undef) {
+  return $self if $self->finished;
+  $self->finished(1);
+  if ($self->owner) {
+    $self->request->finish($http_status);
+  } elsif ($http_status) {
+    $self->request->nested_http_status($http_status);
+  }
+  return $self;
+}
+
+# Sends what was held back during the request. Call it when the response
+# is complete.
+sub release ($self) {
+  my $hold = $self->_hold or return $self;
+  $self->_hold(undef);
+  $hold->release;
+  return $self;
+}
+
+# For a request that ends with an exception: whoever catches it still has to
+# answer (e.g. print the error page), which must not wait for Sentry. The
+# events go with the next release, flush or at exit.
+sub release_later ($self) {
+  my $hold = $self->_hold or return $self;
+  $self->_hold(undef);
+  $hold->release_later;
+  return $self;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Web::Request::Handle - Internal: an adapter's part in a request
+
+=head1 DESCRIPTION
+
+Internal. What L<Sentry::Web::Request/begin> returns to a web adapter. The
+adapter that began the request finishes its transaction and holds sending
+back until L</release>; an adopting adapter (e.g. L<CGI::Application> under
+mod_perl) may rename and fail the request, but leaves finishing and sending
+to the outer one.
+
+The hold lives here, not in the scope: dropping the handle of an abandoned
+request ends it.
+
+=head1 METHODS
+
+=head2 data
+
+=head2 transaction
+
+=head2 failed
+
+Those of the request.
+
+=head2 set_name
+
+  $handle->set_name('GET /users/:id', 'route');
+
+=head2 fail
+
+Marks the request as failed: its transaction ends with C<internal_error>,
+whatever its HTTP status.
+
+=head2 cancel
+
+Marks the request as cancelled by the client; its transaction ends with
+status C<cancelled> unless it failed.
+
+=head2 finish
+
+  $handle->finish($http_status);
+
+=head2 release
+
+Sends the events held back during the request.
+
+=head2 release_later
+
+Ends the hold without sending, for requests ending with an exception: the
+events go with the next release, flush or at exit.
+
+=cut

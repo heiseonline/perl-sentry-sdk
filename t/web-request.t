@@ -154,7 +154,7 @@ describe 'Sentry::Web::Request' => sub {
     my @current;
     Sentry::Web::Request->in_scopes(sub ($) {
       my $request = begin();
-      push @current, Sentry::Web::Request->current == $request;
+      push @current, Sentry::Web::Request->current == $request->request;
       $request->finish;
       push @current, Sentry::Web::Request->current;
     });
@@ -178,6 +178,12 @@ describe 'Sentry::Web::Request' => sub {
     });
 
     is_deeply \@held, [1, 0];
+  };
+
+  it 'stops holding sending back when its adapter abandons it' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) { begin(); return });
+
+    is(Sentry::Transport::Queue->is_held, 0);
   };
 
   it 'can leave sending alone' => sub {

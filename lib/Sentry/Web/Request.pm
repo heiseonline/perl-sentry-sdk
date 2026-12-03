@@ -1,15 +1,16 @@
 package Sentry::Web::Request;
 use Sentry::Base -base;
 
-use Exporter                 qw(import);
-use Sentry::Logger           qw(logger);
-use Sentry::Scope            ();
-use Sentry::Tracing::Status  ();
-use Sentry::Transport::Queue ();
-use Sentry::Try              qw(try_catch);
+use Exporter                     qw(import);
+use Sentry::Logger               qw(logger);
+use Sentry::Scope                ();
+use Sentry::Tracing::Status      ();
+use Sentry::Transport::Queue     ();
+use Sentry::Try                  qw(try_catch);
+use Sentry::Web::Request::Handle ();
 
-# Its wrappers sit between the application and the code it calls: croak and
-# confess report the application's frames, as without the SDK
+# Its wrappers sit between the application and the code it calls: croak
+# reports the application's frames, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(guarded);
@@ -19,12 +20,6 @@ has transaction => undef;
 has failed      => 0;
 has cancelled   => 0;
 has finished    => 0;
-
-# The request of the adapter this one is nested in (e.g. a CGI::Application
-# under mod_perl): it shares its transaction, but only the outer adapter
-# finishes it and sends
-has outer => undef;
-has _hold => undef;
 
 # The HTTP status a nested adapter saw, for servers that do not know it
 # (FastCGI)
@@ -46,19 +41,15 @@ sub in_scopes ($class, $cb) {
 
 # Starts a request in the isolation scope in effect, which belongs to it, or
 # adopts the one already started there. %args: data, name, source, and hold
-# (hold sending until release, default 1).
+# (hold sending until release, default 1). Returns the adapter's
+# Sentry::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
-    return $class->new(
-      outer       => $outer,
-      data        => $outer->data,
-      transaction => $outer->transaction,
-    );
+    return Sentry::Web::Request::Handle->new(request => $outer);
   }
 
   my $self = $class->new(data => $args{data});
-  $self->_hold(Sentry::Transport::Queue->hold) if $args{hold} // 1;
 
   # Persistent processes serve many requests, each is a trace of its own.
   # What the process did before belongs to no request.
@@ -80,7 +71,15 @@ sub begin ($class, %args) {
   });
   $self->transaction($transaction);
   $current->set_transaction_name($transaction->name)->set_span($transaction);
-  return $self;
+
+  # The hold stays with the adapter: the scope and the transaction refer to
+  # each other until the transaction ends, and an abandoned request must not
+  # hold sending back for the rest of the process
+  return Sentry::Web::Request::Handle->new(
+    request => $self,
+    owner   => 1,
+    ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
+  );
 }
 
 # Names the transaction once the application knows what the request is
@@ -97,30 +96,17 @@ sub set_name ($self, $name, $source = undef) {
 }
 
 # A failed request ends with internal_error, whatever its HTTP status
-sub fail ($self) {
-  $self->failed(1);
-  $self->outer->fail if $self->outer;
-  return $self;
-}
+sub fail ($self) { return $self->failed(1) }
 
 # The client went away before the response was complete: no error of the
 # application, but the transaction did not end as its status says
-sub cancel ($self) {
-  $self->cancelled(1);
-  $self->outer->cancel if $self->outer;
-  return $self;
-}
+sub cancel ($self) { return $self->cancelled(1) }
 
-# Ends the transaction with the HTTP status of the response, if known.
-# Nested adapters only leave the request, and their status for servers that
-# do not know it.
+# Ends the transaction with the HTTP status of the response, if known. Only
+# the adapter that began the request calls it, through its handle.
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
   $self->finished(1);
-  if ($self->outer) {
-    $self->outer->nested_http_status($http_status) if $http_status;
-    return $self;
-  }
   $http_status //= $self->nested_http_status;
 
   my $transaction = $self->transaction or return $self;
@@ -131,25 +117,6 @@ sub finish ($self, $http_status = undef) {
     $transaction->status(Sentry::Tracing::Status->Cancelled);
   }
   $transaction->finish;
-  return $self;
-}
-
-# Sends what was held back during the request. Call it when the response
-# is complete.
-sub release ($self) {
-  my $hold = $self->_hold or return $self;
-  $self->_hold(undef);
-  $hold->release;
-  return $self;
-}
-
-# For a request that ends with an exception: whoever catches it still has to
-# answer (e.g. print the error page), which must not wait for Sentry. The
-# events go with the next release, flush or at exit.
-sub release_later ($self) {
-  my $hold = $self->_hold or return $self;
-  $self->_hold(undef);
-  $hold->release_later;
   return $self;
 }
 
@@ -191,10 +158,10 @@ scope, its request data (see L<Sentry::Web::RequestData>) in the scope's
 C<request> slot, an C<http.server> transaction, and sending held back until
 the response is complete.
 
-An adapter running inside another one (e.g. L<CGI::Application> under
-mod_perl) adopts the outer request: L</begin> returns a request sharing its
-transaction, which it may rename and L</fail>, while L</finish> and
-L</release> leave the outer request to the outer adapter.
+L</begin> returns the adapter's L<Sentry::Web::Request::Handle>. An adapter
+running inside another one (e.g. L<CGI::Application> under mod_perl) adopts
+the outer request: its handle may rename and fail the request, while
+finishing and sending stay with the outer adapter.
 
 =head1 METHODS
 
@@ -209,7 +176,7 @@ effect if a request is being served there already.
 
 =head2 begin
 
-Starts or adopts the request, see L</SYNOPSIS>.
+Starts or adopts the request and returns a handle, see L</SYNOPSIS>.
 
 =head2 set_name
 
@@ -217,25 +184,17 @@ Starts or adopts the request, see L</SYNOPSIS>.
 
 =head2 fail
 
-Marks the request, and the one it is nested in, as failed.
+Marks the request as failed.
 
 =head2 cancel
 
-Marks the request, and the one it is nested in, as cancelled by the client;
-its transaction ends with status C<cancelled> unless it failed.
+Marks the request as cancelled by the client.
 
 =head2 finish
 
   $request->finish($http_status);
 
-=head2 release
-
-Sends the events held back during the request.
-
-=head2 release_later
-
-Ends the hold without sending, for requests ending with an exception: the
-events go with the next release, flush or at exit.
+Ends the transaction; adapters call it through their handle.
 
 =head2 guarded
 
