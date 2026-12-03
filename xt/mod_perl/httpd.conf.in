@@ -46,6 +46,12 @@ PerlPostConfigRequire "@DIR@/startup.pl"
   PerlResponseHandler My::Handler
 </Location>
 
+# An error page is an internal redirect, which answers with the error's
+# status
+<Location /handler/error-page>
+  ErrorDocument 500 /registry/hello.pl
+</Location>
+
 # Shares the interpreter of the main server, which initialized the SDK
 Listen 127.0.0.1:@PLAIN_PORT@
 <VirtualHost 127.0.0.1:@PLAIN_PORT@>

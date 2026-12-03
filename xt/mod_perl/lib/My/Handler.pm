@@ -15,7 +15,8 @@ sub handler {
   my ($r) = @_;
   my $path = $r->uri;
 
-  die "handler died\n" if $path eq '/handler/dies';
+  die "handler died\n"
+    if $path eq '/handler/dies' || $path eq '/handler/error-page';
 
   if ($path eq '/handler/redirect') {
     $r->internal_redirect('/registry/dies.pl');

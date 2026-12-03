@@ -218,6 +218,23 @@ subtest 'an internal redirect ends with the status of its target' => sub {
     ];
 };
 
+subtest 'an error page ends with the status and error of the failure' => sub {
+  my $res = $http->get("$base/handler/error-page");
+
+  is_deeply [
+    $res->{status},
+    $res->{content},
+    map { [$_->{type}, $_->{name}, $_->{message}, $_->{status}] }
+      summaries(2)->@*
+    ],
+    [
+      500,
+      "hello\n",
+      ['event',       'GET /handler/error-page', 'handler died', undef],
+      ['transaction', 'GET /handler/error-page', undef, 'internal_error'],
+    ];
+};
+
 subtest 'a virtual host sharing the main interpreter is traced' => sub {
   $http->get("http://127.0.0.1:$plain_port/registry/hello.pl");
 
