@@ -1,12 +1,12 @@
 package Sentry::Integration::ImageMagick;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use B                              ();
-use List::Util                     qw(any);
-use mro                            ();
-use Sentry::Integration::CacheSpan qw(shown_key);
-use Sentry::Integration::Patcher   ();
-use Sentry::Scope                  ();
+use B                            ();
+use List::Util                   qw(any);
+use mro                          ();
+use Sentry::DataScrubber         ();
+use Sentry::Integration::Patcher ();
+use Sentry::Scope                ();
 
 # Its wrappers sit between the application and Image::Magick: croak
 # reports the application's line, as without the SDK
@@ -111,7 +111,10 @@ sub _description ($name, $method, @args) {
 }
 
 sub _details ($name, $method, @args) {
-  return map { shown_key($_) } _files(@args) if _FILE_METHODS->{$method};
+  if (_FILE_METHODS->{$method}) {
+    my $scrubber = Sentry::DataScrubber->from_current_client;
+    return map { $scrubber->key($_) } _files(@args);
+  }
   return $args[0] if $name =~ /\Amogrify(?:image)?\z/i && _is_name($args[0]);
   return;
 }

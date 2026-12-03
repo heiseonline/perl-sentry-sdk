@@ -8,6 +8,7 @@ use Sentry::JSON  qw(decode_json encode_json);
 use Sentry::Scope ();
 use Sentry::URL   ();
 use Sentry::Try   qw(try_catch);
+use Sentry::Util  qw(parameterize_key);
 
 use constant _FILTERED => '[Filtered]';
 
@@ -233,6 +234,14 @@ sub _fits ($self, $length) {
   return $size eq 'always'
     || $length
     <= (exists _MAX_BODY_SIZE->{$size} ? _MAX_BODY_SIZE->{$size} : 0);
+}
+
+# Keys (of caches, objects in buckets) and file paths often hold ids and
+# tokens, e.g. session stores the session id: a credential like the session
+# cookie. Unlike sentry-python, the parts that look like one become "*"
+# without send_default_pii, as in the names of URL transactions.
+sub key ($self, $key) {
+  return $self->send_default_pii ? $key : parameterize_key($key);
 }
 
 # Removes credentials (user:password@) and the fragment and filters sensitive
@@ -592,6 +601,14 @@ C<max_request_body_size>.
 
 Decodes and filters a JSON request body. Returns undef if the body is empty,
 exceeds C<max_request_body_size> or is no valid JSON.
+
+=head2 key
+
+  my $shown = $scrubber->key('session:3f9a1c2e7b5d4a6f');    # "session:*"
+
+A cache key, object key or file path as recorded: without
+L</send_default_pii>, its C<:>- or C</>-separated parts that look like ids
+or tokens replaced by C<*>.
 
 =head2 url
 

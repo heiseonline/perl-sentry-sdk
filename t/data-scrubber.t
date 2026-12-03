@@ -316,6 +316,28 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  it 'key() shows ids and tokens of keys and paths only with send_default_pii'
+    => sub {
+      my @keys = (
+        'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60', 'user:42:profile',
+        'reset/Xk3_aB9-QpZ2r7LmWv8yT4',             'page:about-us',
+        '/reports/7f3a9c1e/q3.pdf',                 undef,
+      );
+
+      is_deeply [
+        [map { $scrubber->key($_) } @keys],
+        [map { $pii_scrubber->key($_) } @keys],
+      ],
+      [
+        [
+          'session:*',         'user:*:profile',
+          'reset/*',           'page:about-us',
+          '/reports/*/q3.pdf', undef,
+        ],
+        \@keys,
+      ];
+    };
+
   describe 'url()' => sub {
     it 'removes credentials and filters sensitive query parameters' => sub {
       is $scrubber->url('https://user:pass@example.com/p?token=abc&page=2'),

@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Sentry::Client;
 use Sentry::Integration::CacheSpan
-  qw(byte_size cache_span_context host_and_port shown_key);
+  qw(byte_size cache_span_context host_and_port);
 use Sentry::Scope;
 
 sub with_pii ($send_default_pii, $code) {
@@ -33,29 +33,17 @@ describe 'Sentry::Integration::CacheSpan' => sub {
 
   # Session stores use the session id as key, e.g. Plack::Session::Store::Cache
   it 'shows ids and tokens of keys only with send_default_pii' => sub {
-    my @keys = (
-      'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60', 'user:42:profile',
-      'reset/Xk3_aB9-QpZ2r7LmWv8yT4',             'page:about-us',
-    );
-    my $context = sub { cache_span_context('cache.get', [$keys[0]]) };
+    my $key     = 'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60';
+    my $context = sub { cache_span_context('cache.get', [$key]) };
 
-    is_deeply [
-      with_pii(0, sub { [(map { shown_key($_) } @keys), $context->()] }),
-      with_pii(1, sub { [shown_key($keys[0]), $context->()->{description}] }),
-      ],
+    is_deeply [with_pii(0, $context), with_pii(1, $context)],
       [
-        [
-          'session:*',
-          'user:*:profile',
-          'reset/*',
-          'page:about-us',
-          {
-            op          => 'cache.get',
-            description => 'session:*',
-            data        => { 'cache.key' => ['session:*'] },
-          },
-        ],
-        [($keys[0]) x 2],
+        map { {
+          op          => 'cache.get',
+          description => $_,
+          data        => { 'cache.key' => [$_] },
+        } } 'session:*',
+        $key
       ];
   };
 

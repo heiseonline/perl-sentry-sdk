@@ -1,8 +1,8 @@
 package Sentry::Integration::NetFTP;
 use Sentry::Base 'Sentry::Integration::NetCmd';
 
-use File::Basename                 qw(basename);
-use Sentry::Integration::CacheSpan qw(shown_key);
+use File::Basename       qw(basename);
+use Sentry::DataScrubber ();
 
 sub origin   ($self) {'auto.ftp.net_ftp'}
 sub protocol ($self) {'ftp'}
@@ -47,7 +47,8 @@ sub _describe_store ($name, $ftp, $local = undef, $remote = undef, @) {
 # Paths may hold ids and tokens, which become "*" without send_default_pii,
 # as in cache keys
 sub _described ($name, $path) {
-  return join ' ', $name, defined $path ? shown_key($path) : ();
+  return join ' ', $name,
+    defined $path ? Sentry::DataScrubber->from_current_client->key($path) : ();
 }
 
 1;

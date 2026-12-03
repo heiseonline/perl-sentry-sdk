@@ -4,7 +4,6 @@ use Sentry::Base 'Sentry::Integration::Base';
 use List::Util                                 qw(any);
 use Scalar::Util                               qw(blessed);
 use Sentry::DataScrubber                       ();
-use Sentry::Integration::CacheSpan             qw(shown_key);
 use Sentry::Integration::NetAmazonS3::Recorder ();
 use Sentry::Scope                              ();
 
@@ -119,8 +118,10 @@ sub _span_context ($operation, $params) {
     data        => {
       'aws.service_id'     => 'S3',
       'aws.operation_name' => $name,
-      defined $bucket && !ref $bucket ? ('aws.s3.bucket' => $bucket)      : (),
-      defined $key    && !ref $key    ? ('aws.s3.key' => shown_key($key)) : (),
+      defined $bucket && !ref $bucket ? ('aws.s3.bucket' => $bucket) : (),
+      defined $key    && !ref $key
+      ? ('aws.s3.key' => Sentry::DataScrubber->from_current_client->key($key))
+      : (),
     },
   };
 }
@@ -144,12 +145,11 @@ sub _record ($span, $response) {
   my $http_response = $response->http_response or return;
   my $request       = $http_response->request;
   if ($request) {
-    my ($url, $query)
-      = Sentry::DataScrubber->from_current_client->url_and_query(
-        $request->uri->as_string);
+    my $scrubber = Sentry::DataScrubber->from_current_client;
+    my ($url, $query) = $scrubber->url_and_query($request->uri->as_string);
     $span->set_data('http.request.method' => $request->method);
-    $span->set_data('aws.request.url'     => _masked_path($url));
-    $span->set_data('http.query'          => shown_key($query))
+    $span->set_data('aws.request.url'     => _masked_path($scrubber, $url));
+    $span->set_data('http.query'          => $scrubber->key($query))
       if defined $query && length $query;
   }
 
@@ -158,10 +158,10 @@ sub _record ($span, $response) {
   return;
 }
 
-# The path segments as shown_key masks cache keys
-sub _masked_path ($url) {
+# The path segments masked like the key
+sub _masked_path ($scrubber, $url) {
   my ($origin, $path) = $url =~ m{\A([^:/]+://[^/]*)(.*)\z}s or return $url;
-  return $origin . shown_key($path);
+  return $origin . $scrubber->key($path);
 }
 
 1;

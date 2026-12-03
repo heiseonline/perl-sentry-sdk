@@ -8,7 +8,8 @@ use POSIX          qw(strftime);
 use Sentry::Logger qw(logger);
 
 our @EXPORT_OK
-  = qw(uuid4 truncate trim parameterize_segment merge random random_hex
+  = qw(uuid4 truncate trim parameterize_segment parameterize_key merge random
+  random_hex
   reject_unknown_attributes without_empty signal_handler at_exit is_exiting
   rfc3339 as_sdk_io is_sdk_io);
 
@@ -123,6 +124,13 @@ sub parameterize_segment ($segment) {
     or return $segment;
   return '*' . ($extension // '') if _is_identifier($stem);
   return _is_identifier($segment) ? '*' : $segment;
+}
+
+# The parts of a key or path (separated by ":" or "/") that look like an id
+# or token become "*"
+sub parameterize_key ($key) {
+  return undef if !defined $key;
+  return join '', map { parameterize_segment($_) } split m{([:/])}, $key, -1;
 }
 
 use constant _UUID =>

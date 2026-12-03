@@ -4,7 +4,8 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Integration::CacheSpan
-  qw(byte_size cache_span_context host_and_port shown_key);
+  qw(byte_size cache_span_context host_and_port);
+use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::JSON                 qw(false true);
 use Sentry::Scope                ();
@@ -273,13 +274,14 @@ sub _describe ($self, $client, $redis, $name, $args) {
   return \%command;
 }
 
-# As shown in Sentry: the key (see shown_key), but neither values nor
-# credentials
+# As shown in Sentry: the key (see Sentry::DataScrubber), but neither
+# values nor credentials
 sub _safe_command ($name, $args) {
-  my $shown = min(scalar $args->@*, _MAX_ARGS);
+  my $scrubber = Sentry::DataScrubber->from_current_client;
+  my $shown    = min(scalar $args->@*, _MAX_ARGS);
   return join ' ', $name, map {
     $_ == 0 && !$SECRET_ARGS{$name}
-      ? "'" . (shown_key($args->[0]) // '') . "'"
+      ? "'" . ($scrubber->key($args->[0]) // '') . "'"
       : _FILTERED
   } 0 .. $shown - 1;
 }
