@@ -431,6 +431,22 @@ sub _send_items ($self, @items) {
   return;
 }
 
+# Returns the id of the check-in (a Sentry::CheckIn), or undef if it was
+# not sent. Check-ins pass no hooks: before_send is for errors (see
+# https://develop.sentry.dev/sdk/telemetry/check-ins/).
+sub capture_check_in ($self, $check_in) {
+  return undef if $self->_closed;
+  my $options = $self->_options;
+  $self->_send_items(Sentry::Envelope::Item->new(
+    type    => 'check_in',
+    payload => $check_in->to_payload(
+      release     => $options->{release},
+      environment => $options->{environment} // 'production',
+    ),
+  ));
+  return $check_in->check_in_id;
+}
+
 # Spec of release health: errors dropped by sampling or rate limits count,
 # those dropped by ignore_errors, event processors and before_send don't
 sub _count_for_session ($event, $scope, %how) {
@@ -833,6 +849,13 @@ of the next L<Sentry::SDK/"init">) or of a request (mode C<request>, see
 L<Sentry::Web::Request>). Ended sessions wait to be sent together: by
 L</flush>, or when one ends a minute or more after the first of them.
 C<start_session> returns C<undef> without release.
+
+=head2 capture_check_in
+
+  my $check_in_id = $client->capture_check_in($check_in);
+
+Sends a L<Sentry::CheckIn> with release and environment of the client, see
+L<Sentry::SDK/"capture_check_in">.
 
 =head2 event_from_message, event_from_exception
 

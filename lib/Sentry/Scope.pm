@@ -353,6 +353,13 @@ sub _trace_context ($self) {
   };
 }
 
+# The trace of the code running now, as trace_propagation tells it
+sub trace_id ($class) {
+  my $trace = _trace($class->get_client, $class->get_active_span,
+    $Isolation_scope->propagation_context);
+  return $trace->get_trace_context->{trace_id};
+}
+
 # The sentry-trace header and the dynamic sampling context for an
 # outgoing request: of $span (e.g. the span of the request) or the active
 # span, or of the propagation context of the isolation scope
@@ -734,6 +741,11 @@ Internal, for HTTP client integrations (see
 L<Sentry::Integration::Base/"propagate_trace">): the C<sentry-trace> value
 and the dynamic sampling context of C<$span> or the active span while
 tracing is enabled, else of the trace of the isolation scope.
+
+=head2 trace_id
+
+The id of the trace of the code running now: of the active span while
+tracing is enabled, else of the isolation scope.
 
 =head2 bind_scopes
 

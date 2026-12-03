@@ -646,6 +646,10 @@ Revision history for Sentry-SDK
       request is a session, counted per minute and sent as aggregates;
       scripts and workers have one session per run, crashed by an uncaught
       exception. Sentry::SDK->start_session and end_session.
+    - Cron monitoring: Sentry::SDK->capture_check_in and monitor($slug,
+      $cb, \%monitor_config) check in a job like sentry-python's
+      capture_checkin and monitor, with monitor upsert (crontab or interval
+      schedule, checkin_margin, max_runtime, timezone etc.).
 
     Events and tracing
 
