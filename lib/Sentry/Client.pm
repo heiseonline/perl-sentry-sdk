@@ -94,6 +94,9 @@ use constant _BUFFERS => qw(sessions log trace_metric);
 # timestamp, counted from the init
 has _metric_sequence => 0;
 
+# The item types whose before_send hook is running
+has _in_telemetry_hook => sub { {} };
+
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
   my $options = $self->_options;
@@ -505,12 +508,15 @@ use constant _TELEMETRY_HOOK =>
 
 # The hook sees attributes as they were given; they are typed after it
 # A hook logging through the SDK would log again and again: what it logs
-# is dropped, as in sentry-python
+# is dropped, as in sentry-python. A metric recorded in before_send_log is
+# no recursion and is sent.
 sub _buffer ($self, $type, $telemetry) {
-  return if $self->{_in_telemetry_hook};
+  my $in_hook   = $self->_in_telemetry_hook;
   my $hook_name = _TELEMETRY_HOOK->{$type};
+  return logger->log("Dropping a $type captured in $hook_name")
+    if $in_hook->{$type};
   if (my $hook = $self->_options->{$hook_name}) {
-    local $self->{_in_telemetry_hook} = 1;    ## no critic (Variables::ProhibitLocalVars)
+    local $in_hook->{$type} = !!1;    ## no critic (Variables::ProhibitLocalVars)
     my ($result, $failed) = _call_hook($hook_name, $hook, $telemetry, {}, 'it');
     return $self->_discard_telemetry(CALLBACK_ERROR, $type, $telemetry)
       if $failed;

@@ -260,6 +260,27 @@ describe 'Sentry::SDK->logger' => sub {
     is_deeply [map { $_->{body} } sent_logs->@*], ['outer'];
   };
 
+  it 'sends metrics a before_send_log records' => sub {
+    init(
+      before_send_log => sub ($log, $) {
+        Sentry::SDK->metrics->count('logs.seen');
+        return $log;
+      },
+      before_send_metric => sub ($metric, $) {
+        Sentry::SDK->metrics->count('recursion');
+        return $metric;
+      },
+    );
+    Sentry::SDK->logger->info('outer');
+    Sentry::SDK->flush;
+
+    is_deeply [
+      [map { $_->{body} } sent_logs->@*],
+      [map { $_->{name} } $transport->metrics->@*]
+      ],
+      [['outer'], ['logs.seen']];
+  };
+
   it 'reports wrong arguments instead of dying' => sub {
     my $stderr = capture_stderr {
       Sentry::SDK->logger->info;
