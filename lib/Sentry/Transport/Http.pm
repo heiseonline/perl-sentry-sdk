@@ -494,6 +494,17 @@ sub disconnect ($self) {
   return;
 }
 
+# When the connection kept for the next envelope is due to be closed, if
+# one is kept, and closing it then
+sub closes_at ($self) {
+  return $self->_sender->closes_at;
+}
+
+sub close_idle ($self, $now = Time::HiRes::time) {
+  $self->_sender->close_idle($now);
+  return;
+}
+
 # Held back envelopes first, then the client report, then whatever is
 # pending in the background, all within $timeout
 sub flush ($self, $timeout = undef) {

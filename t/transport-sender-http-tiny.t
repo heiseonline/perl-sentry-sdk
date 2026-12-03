@@ -255,4 +255,40 @@ subtest 'opens a new connection after disconnect' => sub {
   isnt $sender->_client, $before;
 };
 
+subtest 'closes a connection unused for idle_timeout seconds' => sub {
+  my $server = Local::HttpServer->start(OK, OK);
+  my $url    = $server->url('/api/1/envelope/');
+  my $sender = sender($url);
+  is $sender->closes_at, undef, 'none before the first request';
+
+  post_with($sender, $url);
+  my $client    = $sender->_client;
+  my $closes_at = $sender->closes_at;
+  $sender->close_idle($closes_at - 1);
+  my $kept = $sender->_client == $client;
+  $sender->close_idle($closes_at);
+
+  is_deeply [
+    $closes_at - Time::HiRes::time <= 30, $kept,
+    $sender->closes_at,                   $sender->_client == $client
+    ],
+    [1, 1, undef, ''];
+  $server->stop;
+};
+
+# Else the request would go out on a socket Sentry may have closed
+subtest 'opens a new connection for a request after idle_timeout' => sub {
+  my $server = Local::HttpServer->start(OK, OK);
+  my $url    = $server->url('/api/1/envelope/');
+  my $sender = sender($url);
+  $sender->idle_timeout(0);
+  post_with($sender, $url);
+  my $client = $sender->_client;
+
+  my @responses = post_with($sender, $url);
+
+  is_deeply [$responses[0]->status, $sender->_client == $client], [200, ''];
+  $server->stop;
+};
+
 done_testing;

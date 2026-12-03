@@ -2,6 +2,7 @@ package Sentry::Transport::SenderProcess::Main;
 use Sentry::Base -base;
 
 use IO::Select                              ();
+use List::Util                              qw(max);
 use Sentry::Envelope                        ();
 use Sentry::JSON                            qw(decode_json);
 use Sentry::Logger                          qw(logger);
@@ -56,10 +57,11 @@ sub run ($class, $worker = undef) {
 
 sub _serve ($self) {
   while (1) {
-    $self->_read(!$self->_queue->@* && !$self->_until);
+    $self->_read($self->_wait);
     my $message = $self->_next;
     if (!$message) {
-      last if $self->_until;
+      last                          if $self->_until;
+      $self->_transport->close_idle if $self->_transport;
       next;
     }
     $self->_handle($message);
@@ -90,11 +92,20 @@ sub _has_event ($message) {
   return $message->{envelope} && $message->{envelope}->has_event;
 }
 
-# Reads what is there; waits for more only if $wait
+# Seconds to wait for messages: none while some are queued, else until the
+# kept connection is due to be closed, or for good
+sub _wait ($self) {
+  return 0 if $self->_queue->@* || $self->_until;
+  my $closes_at = $self->_transport && $self->_transport->closes_at;
+  return undef if !defined $closes_at;
+  return max(0, $closes_at - Time::HiRes::time);
+}
+
+# Reads what is there, waiting $wait seconds (undef: for good) for the first
 sub _read ($self, $wait) {
   return if $self->_until;
   my $select = IO::Select->new($self->_socket);
-  while ($select->can_read($wait ? undef : 0)) {
+  while ($select->can_read($wait)) {
     $wait = 0;
     my $read = sysread $self->_socket, my $chunk, _READ_SIZE;
     if (!defined $read) {

@@ -24,6 +24,12 @@ has timeout => 2;
 # IO::Socket::SSL's destructor, which does not.
 has _pid => undef;
 
+# Seconds a kept connection may stay unused, like the inactivity_timeout of
+# the Mojo sender. Sentry closes idle connections itself, after which the
+# socket waits half-closed for the next request.
+has idle_timeout => 30;
+has _used_at     => undef;
+
 use constant _MAX_KEPT_BODY => 64 * 1024;
 
 has _http => sub ($self) {
@@ -59,13 +65,26 @@ sub _client ($self) {
 
 # The next request opens a new connection
 sub disconnect ($self) {
-  delete $self->{_http};
+  delete @$self{qw(_http _used_at)};
+  return;
+}
+
+# When the kept connection is due to be closed, if one is kept
+sub closes_at ($self) {
+  return undef if !$self->{_http} || !defined $self->_used_at;
+  return $self->_used_at + $self->idle_timeout;
+}
+
+sub close_idle ($self, $now = Time::HiRes::time) {
+  my $closes_at = $self->closes_at;
+  $self->disconnect if defined $closes_at && $closes_at <= $now;
   return;
 }
 
 # Returns the requests that were rejected: none, all are sent
 sub send ($self, @requests) {
   for my $request (@requests) {
+    $self->close_idle;
     my $client = $self->_client;
     $client->timeout(Sentry::Transport::Deadline->new(
       at => min(Time::HiRes::time + $self->timeout, $request->deadline // ())
@@ -83,6 +102,7 @@ sub send ($self, @requests) {
         }
       );
     });
+    $self->_used_at(Time::HiRes::time);
     $request->respond(_response($response));
   }
   return;

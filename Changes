@@ -66,7 +66,8 @@ Revision history for Sentry-SDK
       starts its sender (a new perl, detached, no zombie, also with CHLD
       ignored and under taint mode, named "sentry sender of <pid>") on its
       first event; it ends with its worker after sending what it got
-      within shutdown_timeout; flush and the exit wait for it. At most
+      within shutdown_timeout; flush and the exit wait for it. It keeps one
+      connection to Sentry, closed once unused for 30 seconds. At most
       transport_queue_size envelopes wait for it (queue_overflow); when
       Sentry is slow, errors go before transactions. A sender that dies
       loses what it got (network_error), the process sends what it did not
