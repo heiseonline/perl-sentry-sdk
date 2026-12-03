@@ -67,9 +67,13 @@ CGI::Application::Plugin::Sentry - Sentry plugin for CGI::Application
 
   use CGI::Application::Plugin::Sentry;
 
+That is all: the DSN, release and environment come from the environment
+variables C<SENTRY_DSN>, C<SENTRY_RELEASE> and C<SENTRY_ENVIRONMENT> (see
+L<Sentry::SDK/"init">). Options of your own go into the application
+parameter C<sentry_options>:
+
   sub cgiapp_init ($self) {
     $self->param(sentry_options => {
-      dsn                => 'https://key@sentry.example.com/1',
       traces_sample_rate => 0.1,
     });
   }
