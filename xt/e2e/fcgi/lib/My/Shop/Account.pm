@@ -1,6 +1,7 @@
-# CGI::Application under FastCGI, without the SDK's plugin: the FCGI
-# integration covers it. Reads MySQL, Memcached and Redis, renders with
-# Template Toolkit and calls the Mojolicious frontend with LWP::UserAgent.
+# CGI::Application under FastCGI that initializes the SDK through its plugin
+# at the first request, as applications sharing a base class do. Reads
+# MySQL, Memcached and Redis, renders with Template Toolkit and calls the
+# Mojolicious frontend with LWP::UserAgent.
 package My::Shop::Account;
 
 use strict;
@@ -8,15 +9,31 @@ use warnings;
 use feature 'state';
 use parent 'CGI::Application';
 
+use CGI::Application::Plugin::Sentry;
 use DBI;
 use JSON::PP ();
 use LWP::UserAgent;
 use My::Shop::Cache;
 use Redis;
+use Sentry::SDK;
 use Template;
 
 my $frontend = 'http://web';
+
+# Read once, as applications read their configuration: during a FastCGI
+# request %ENV holds the request's variables, not the service's
+my %sentry = (
+  dsn                => $ENV{SENTRY_DSN},
+  release            => $ENV{SENTRY_RELEASE},
+  environment        => $ENV{SENTRY_ENVIRONMENT},
+  traces_sample_rate => 1,
+);
 my $template = Template->new(INCLUDE_PATH => '/app/fcgi/templates');
+
+sub cgiapp_init {
+  my ($self) = @_;
+  $self->param(sentry_options => \%sentry);
+}
 
 sub setup {
   my ($self) = @_;

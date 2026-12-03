@@ -7,9 +7,6 @@ use lib '/app/lib', '/app/fcgi/lib';
 
 use CGI::Fast;
 use My::Shop::Account;
-use Sentry::SDK;
-
-Sentry::SDK->init({ traces_sample_rate => 1 });
 
 while (my $q = CGI::Fast->new) {
   my $app;
