@@ -280,14 +280,8 @@ subtest 'integrations beyond the common stack' => sub {
     auto.subprocess.ipc_cmd auto.template.html_template
     auto.template.libxslt auto.ftp.net_ftp auto.smtp.net_smtp auto.mail.mime_lite
     auto.rpc.soap_lite auto.db.dbix_class auto.db.elasticsearch auto.db.mongodb
-    auto.db.ldap
+    auto.db.ldap auto.subprocess.readpipe
   );
-  TODO: {
-    # Mojolicious::Lite loads the plugin, and with it the SDK, only after
-    # compiling the application's backticks
-    local our $TODO = 'backticks compiled before the SDK is loaded';
-    ok $origins{'auto.subprocess.readpipe'}, 'spans with origin auto.subprocess.readpipe';
-  }
 };
 
 # A session per request, none of the processes that serve them, and one per

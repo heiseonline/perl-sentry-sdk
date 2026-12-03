@@ -17,6 +17,9 @@ use My::Shop::Cache;
 use My::Shop::Checkout;
 use Redis;
 use Search::Elasticsearch;
+# Before the routes: the plugin loads the SDK only after perl compiled
+# their backticks, which then run without span
+use Sentry::SDK;
 
 # Mojo::Log goes to Sentry Logs as well, the prefork manager's too
 plugin SentrySDK => { traces_sample_rate => 1, enable_logs => 1 };
