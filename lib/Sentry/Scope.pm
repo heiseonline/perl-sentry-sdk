@@ -602,14 +602,8 @@ callback's result and rethrows its exceptions.
 
 =head2 set_scopes
 
-  my @previous = Sentry::Scope->set_scopes($isolation, $current);
-  ...    # later, in another callback of the same unit of work
-  Sentry::Scope->set_scopes(@previous);
-
-Puts the given scopes in effect without a block, for units of work spanning
-several callbacks of a server, e.g. the phases of a mod_perl request.
-Returns the scopes in effect before. The caller must restore them however
-the unit of work ends; prefer L</use_scopes> wherever a block will do.
+Internal, for the integrations of servers whose requests span several
+callbacks (mod_perl, FastCGI). Use L</use_scopes>.
 
 =head2 bind_scopes
 

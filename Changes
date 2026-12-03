@@ -524,8 +524,6 @@ Revision history for Sentry-SDK
       starting a second transaction; events then get the request data of
       the application, form bodies included. Tested against Apache 2.4 with
       mod_perl 2.0.12 (Debian 12) in CI.
-    - Sentry::Scope->set_scopes puts scopes in effect without a block, for
-      units of work spanning several callbacks of a server.
     - Sentry::Integration::CGIApplication (default): every
       CGI::Application of the process gets a transaction per request and
       its exceptions captured as soon as Sentry::SDK->init has run, also
