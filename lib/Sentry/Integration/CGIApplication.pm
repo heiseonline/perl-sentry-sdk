@@ -51,6 +51,11 @@ sub install ($self) {
       # request is started before cgiapp_prerun
       state $added
         = CGI::Application->add_callback(init => \&_add_request_callbacks);
+
+      # Class callbacks of CGI::Application run last, after cgiapp_prerun
+      # and those of plugins, which may choose another run mode
+      state $renaming
+        = CGI::Application->add_callback(prerun => \&_after_prerun);
       $self->activate;
     }
   );
@@ -120,14 +125,37 @@ sub _prerun ($c, $rm) {
 
     $state->{request} = Sentry::Web::Request->begin(
       data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
-      name   => ref($c) . "#$rm",
+      name   => _transaction_name($c, $rm),
       source => 'component',
     );
+    _tag_run_mode($c, $rm);
 
-    my $isolation = Sentry::Scope->get_isolation_scope;
-    $isolation->add_event_processor(_app_hint_processor($c));
-    $isolation->set_tags({ runmode => $rm, 'cgiapp.class' => ref $c });
+    Sentry::Scope->get_isolation_scope->add_event_processor(
+      _app_hint_processor($c));
   });
+}
+
+# A run mode set with prerun_mode (e.g. a login page instead of the one
+# asked for) is the one that runs
+sub _after_prerun ($c, @) {
+  my $state   = $c->{ +__PACKAGE__ } or return;
+  my $mode    = $c->prerun_mode;
+  my $request = $state->{request};
+  guarded(sub {
+    $request->set_name(_transaction_name($c, $mode), 'component');
+    _tag_run_mode($c, $mode);
+  }) if $request && length $mode;
+  return;
+}
+
+sub _transaction_name ($c, $rm) {
+  return ref($c) . "#$rm";
+}
+
+sub _tag_run_mode ($c, $rm) {
+  Sentry::Scope->get_isolation_scope->set_tags(
+    { runmode => $rm, 'cgiapp.class' => ref $c });
+  return;
 }
 
 # Weak references: the application holds the request, and its destruction

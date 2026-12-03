@@ -32,6 +32,15 @@ my $transport;
 
 {
 
+  # As authentication plugins send to a login page
+  package My::Redirecting;
+  use Sentry::Base 'My::Plain';
+
+  sub cgiapp_prerun ($self, $rm) { $self->prerun_mode('hello') }
+}
+
+{
+
   package My::DyingSetup;
   use Sentry::Base 'My::Plain';
 
@@ -102,6 +111,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           status    => 'ok',
         },
       ];
+  };
+
+  it 'names the request after the run mode prerun chose' => sub {
+    run_app('My::Redirecting', QUERY_STRING => 'rm=dies');
+
+    is_deeply [map { [$_->{transaction}, $_->{tags}{runmode}] }
+        $transport->events->@*],
+      [['My::Redirecting#hello', 'hello'], ['My::Redirecting#hello', 'hello']];
   };
 
   it 'captures exceptions of run modes' => sub {

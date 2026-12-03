@@ -287,7 +287,8 @@ Revision history for Sentry-SDK
       dashboards and ignore_transactions patterns that use the names.
     - CGI::Application transactions are named after the application's
       class and run mode, like the Controller#action of other SDKs (e.g.
-      "My::Article#show", source component), instead of method and run
+      "My::Article#show", source component; a run mode chosen with
+      prerun_mode, e.g. a login page, names it), instead of method and run
       mode ("GET show"): run modes of the same name in different
       applications are no longer merged. Migration: adapt searches,
       alerts and dashboards that use the transaction names.
