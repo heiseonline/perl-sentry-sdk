@@ -5,6 +5,7 @@ use Local::Spec;
 use Apache2::MPM;
 use Apache2::PerlSections;
 use Apache2::RequestRec;
+use Apache2::RequestUtil;
 use Apache2::ServerRec;
 use Apache2::ServerUtil;
 use APR::Table;
@@ -341,6 +342,35 @@ describe 'Sentry::Integration::ModPerl' => sub {
         ['transaction', 'GET /redirects', undef, 'internal_error'],
       ];
     };
+
+  # E.g. a ModPerl::Registry script initializing the SDK: the request's
+  # post-read phase is over
+  it 'starts the request the SDK is initialized in' => sub {
+    my $handlers = Apache2::ServerUtil->server->handlers;
+    {
+      local $handlers->{PerlPostReadRequestHandler} = [];
+      serve(
+        request(),
+        sub ($r) {
+          local $Apache2::RequestUtil::Request = $r;
+          Sentry::Integration::ModPerl->new->setup_once(sub (@) { });
+          Sentry::SDK->set_user({ id => 'jane' });
+          Sentry::SDK->capture_message('initialized');
+        }
+      );
+    }
+    serve(request(), sub ($r) { Sentry::SDK->capture_message('next') });
+
+    is_deeply [in_process_scopes,
+      map { [$_->@{qw(type message user)}] } summaries->@*],
+      [
+        1,
+        ['event',       'initialized', { id => 'jane' }],
+        ['transaction', undef,         { id => 'jane' }],
+        ['event',       'next',        undef],
+        ['transaction', undef,         undef],
+      ];
+  };
 
   it 'starts a request once, also if registered twice' => sub {
     my $r = request();

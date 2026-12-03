@@ -17,6 +17,10 @@ $s->next, is_virtual                   the next server (virtual host) of
 $s->is_perl_option_enabled($option)    PerlOptions of the server, e.g.
                                        Parent (an interpreter of its own)
 Apache2::MPM->is_threaded              whether the MPM runs threads
+Apache2::RequestUtil->request          the request being served, with
+                                       PerlOptions +GlobalRequest (the
+                                       default of SetHandler perl-script);
+                                       dies without
 $r->pool->cleanup_register($cb, $arg)  runs $cb->($arg) when the request's
                                        pool is destroyed, after the
                                        response and the cleanup handlers,

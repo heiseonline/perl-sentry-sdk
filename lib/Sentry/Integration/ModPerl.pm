@@ -65,6 +65,14 @@ sub setup_once ($self, $add_global_event_processor) {
   my @servers = _servers();
   $_->push_handlers(PerlPostReadRequestHandler => __PACKAGE__) for @servers;
   $self->activate if @servers || _configured();
+
+  # Initialized during a request (e.g. by a ModPerl::Registry script), whose
+  # post-read phase is over: started here, so that what it sets does not
+  # stick to the process's scopes, which the following requests start from.
+  # mod_perl tells the request with GlobalRequest, the default of SetHandler
+  # perl-script.
+  my $r = try_catch(sub { Apache2::RequestUtil->request }, sub ($) {undef});
+  _post_read_request($r, adopted => 1) if $r;
   return;
 }
 
@@ -137,14 +145,15 @@ sub _load_api () {
       qw(method unparsed_uri args headers_in status connection notes
         construct_url pnotes pool is_initial_req next)
     ],
-    ['Apache2::Connection', qw(aborted)],
-    ['APR::Table',          qw(get do)],
-    ['APR::Pool',           qw(cleanup_register)],
+    ['Apache2::RequestUtil', qw(request)],
+    ['Apache2::Connection',  qw(aborted)],
+    ['APR::Table',           qw(get do)],
+    ['APR::Pool',            qw(cleanup_register)],
   );
 }
 
-sub _post_read_request ($r) {
-  guarded(sub { _start($r) })
+sub _post_read_request ($r, %options) {
+  guarded(sub { _start($r, %options) })
     if $r->is_initial_req
     && !$r->pnotes(__PACKAGE__)
     && Sentry::Scope->get_client->get_integration(__PACKAGE__)
@@ -156,8 +165,8 @@ sub _post_read_request ($r) {
 # scopes: they are set here and restored in a cleanup of the request's pool,
 # which runs however the request ends. A PerlCleanupHandler pushed here would
 # replace those the configuration has for the request's location.
-sub _start ($r) {
-  my $state = {};
+sub _start ($r, %options) {
+  my $state = { adopted => $options{adopted} };
   $r->pnotes(__PACKAGE__, 1);
   $r->pool->cleanup_register(\&_cleanup, [$r, $state]);
 
@@ -168,6 +177,7 @@ sub _start ($r) {
       $isolation, Sentry::Scope->get_current_scope->clone
     )
   ];
+  $state->{isolation} = $isolation;
 
   my $data = $state->{data} = Sentry::Web::RequestData::ModPerl->new(r => $r);
   $state->{request} = Sentry::Web::Request->begin(
@@ -182,9 +192,15 @@ sub _cleanup ($args) {
   my ($r, $state) = $args->@*;
   my $request = $state->{request};
 
-  guarded(sub { _finish($r, $request) })            if $request;
-  $state->{data}->detach                            if $state->{data};
-  Sentry::Scope->set_scopes($state->{previous}->@*) if $state->{previous};
+  guarded(sub { _finish($r, $request) }) if $request;
+  $state->{data}->detach                 if $state->{data};
+
+  # An adopted request may have been started in a block of the application
+  # (with_isolation_scope), which restored the scopes when it ended
+  Sentry::Scope->set_scopes($state->{previous}->@*)
+    if $state->{previous}
+    && (!$state->{adopted}
+      || Sentry::Scope->get_isolation_scope == $state->{isolation});
 
   # The response is complete: sending no longer delays the client
   guarded(sub { $request->release }) if $request;
@@ -291,8 +307,12 @@ starts the request and registers a cleanup of the request's pool that ends
 it. C<PerlCleanupHandler>s of the configuration keep running. Initialize
 the SDK in the startup file, i.e. in the parent process: the children
 forked from it inherit the client, which is safe (see
-L<Sentry::SDK/"SENDING">). Initialized later in a child, only that child's
-following requests are traced.
+L<Sentry::SDK/"SENDING">). Initialized later in a child, that child's
+following requests are traced, and the request it is initialized in if
+mod_perl tells it (C<PerlOptions +GlobalRequest>, the default of
+C<SetHandler perl-script>). Without, that request cannot be told apart
+from the process: what it sets (e.g. the user) sticks to the following
+requests of the child.
 
 Where the handler goes depends on where C<init> runs:
 
