@@ -1,0 +1,201 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/lib/fake-mod_perl";
+use Local::Spec;
+
+use Apache2::RequestRec;
+use APR::Table;
+use CGI;
+use Capture::Tiny  qw(capture);
+use Local::ModPerl qw(serve);
+use Sentry::SDK;
+use Sentry::Transport::Memory;
+use Sentry::Transport::Queue;
+
+# Against fakes of mod_perl's API (see t/lib/fake-mod_perl/README); the
+# real thing is tested by xt/mod_perl
+
+my $transport;
+my @process_scopes
+  = (Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope);
+
+sub in_process_scopes () {
+  return Sentry::SDK->get_isolation_scope == $process_scopes[0]
+    && Sentry::SDK->get_current_scope == $process_scopes[1] ? 1 : 0;
+}
+
+sub request (%args) {
+  my $headers = delete $args{headers} // [];
+  return Apache2::RequestRec->new(
+    headers_in => APR::Table->new(pairs => $headers),
+    %args
+  );
+}
+
+sub summaries () {
+  return [
+    map { {
+      type    => $_->{type} // 'event',
+      name    => $_->{transaction},
+      source  => $_->{transaction_info}{source},
+      status  => $_->{contexts}{trace}{status},
+      message => $_->{message}
+        // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
+      mechanism => $_->{exception}
+      ? $_->{exception}{values}[-1]{mechanism}{type}
+      : undef,
+      user => $_->{user},
+    } } $transport->events->@*
+  ];
+}
+
+{
+
+  package My::App;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('hello');
+    $self->run_modes([qw(hello)]);
+  }
+
+  sub hello ($self) {'hello'}
+}
+
+describe 'Sentry::Integration::ModPerl' => sub {
+  before all => sub {
+    $ENV{MOD_PERL}             = 'mod_perl/2.0.12';
+    $ENV{MOD_PERL_API_VERSION} = 2;
+  };
+
+  before each => sub {
+    $transport = Sentry::Transport::Memory->new;
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+  };
+
+  it 'gives every request a transaction and its scopes' => sub {
+    my @in_request;
+    serve(
+      request(
+        unparsed_uri => '/perl/hello.pl?page=2&token=abc',
+        headers      => [[Host => 'example.com'], [Cookie => 'a=b']],
+      ),
+      sub ($r) {
+        push @in_request, in_process_scopes;
+        Sentry::SDK->set_user({ id => 'jane' });
+        Sentry::SDK->capture_message('hello');
+      }
+    );
+
+    is_deeply [
+      \@in_request, in_process_scopes,
+      summaries,    $transport->events->[0]{request}
+      ],
+      [
+        [0],
+        1,
+        [
+          {
+            type      => 'event',
+            name      => 'GET /perl/hello.pl',
+            source    => undef,
+            status    => undef,
+            message   => 'hello',
+            mechanism => undef,
+            user      => { id => 'jane' },
+          },
+          {
+            type      => 'transaction',
+            name      => 'GET /perl/hello.pl',
+            source    => 'url',
+            status    => 'ok',
+            message   => undef,
+            mechanism => undef,
+            user      => { id => 'jane' },
+          },
+        ],
+        {
+          url          => 'http://example.com/perl/hello.pl',
+          method       => 'GET',
+          query_string => { page => 2,             token  => '[Filtered]' },
+          headers      => { Host => 'example.com', Cookie => '[Filtered]' },
+          data         => undef,
+          cookies      => undef,
+          env          => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
+        },
+      ];
+  };
+
+  it 'keeps the data of requests apart' => sub {
+    serve(request(), sub ($r) { Sentry::SDK->set_user({ id => 'jane' }) });
+    serve(request(), sub ($r) { Sentry::SDK->capture_message('second') });
+
+    is_deeply [map { $_->{user} } summaries->@*],
+      [{ id => 'jane' }, undef, undef];
+  };
+
+  it 'sends after the response' => sub {
+    my $held_in_handler;
+    serve(request(),
+      sub ($r) { $held_in_handler = Sentry::Transport::Queue->is_held });
+
+    is_deeply [$held_in_handler, Sentry::Transport::Queue->is_held], [1, 0];
+  };
+
+  it 'captures the error a handler died with' => sub {
+    serve(request(unparsed_uri => '/dies'), sub ($r) { die "oops\n" });
+
+    is_deeply [map { [$_->@{qw(type message mechanism status)}] }
+        summaries->@*],
+      [
+        ['event',       'oops', 'auto.http.mod_perl', undef],
+        ['transaction', undef,  undef,                'internal_error'],
+      ];
+  };
+
+  it 'cleans up the error ModPerl::Registry leaves' => sub {
+    serve(request(),
+      sub ($r) { $r->status(500); $r->notes->set('error-notes' => "oops\n,") }
+    );
+
+    is_deeply [map { $_->{message} } summaries->@*], ['oops', undef];
+  };
+
+  it 'ends requests the client aborted as cancelled' => sub {
+    my $r = request();
+    $r->connection->aborted(1);
+    serve($r, sub ($r) { });
+
+    is summaries->[0]{status}, 'cancelled';
+  };
+
+  it 'leaves subrequests and internal redirects to the initial request' =>
+    sub {
+      serve(request(is_initial_req => 0), sub ($r) { });
+
+      is_deeply [scalar $transport->events->@*, in_process_scopes], [0, 1];
+    };
+
+  it 'lets CGI::Application adopt the request' => sub {
+    local %ENV = (%ENV, CGI_APP_RETURN_ONLY => 1, REQUEST_METHOD => 'GET');
+    serve(
+      request(unparsed_uri => '/cgi-bin/app.pl'),
+      sub ($r) {
+        CGI::initialize_globals();
+        capture { My::App->new->run };
+      }
+    );
+
+    is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
+      [['transaction', 'GET hello', 'component']];
+  };
+
+  it 'does nothing without a client' => sub {
+    Sentry::SDK->init({});
+    my $in_request;
+    serve(request(), sub ($r) { $in_request = in_process_scopes });
+
+    is $in_request, 1;
+  };
+};
+
+runtests;

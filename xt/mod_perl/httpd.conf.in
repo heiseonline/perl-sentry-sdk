@@ -1,0 +1,47 @@
+# A minimal Apache 2.4 with mod_perl 2 for mod_perl.t, which fills in the
+# @...@ placeholders. One prefork child, so that consecutive requests are
+# served by the same process.
+ServerRoot "@DIR@"
+ServerName localhost
+Listen 127.0.0.1:@PORT@
+PidFile "@DIR@/httpd.pid"
+ErrorLog "@DIR@/error.log"
+LogLevel warn
+@USER@
+
+LoadModule mpm_prefork_module @MODULES@/mod_mpm_prefork.so
+LoadModule authz_core_module @MODULES@/mod_authz_core.so
+LoadModule perl_module @MODULES@/mod_perl.so
+
+StartServers 1
+MinSpareServers 1
+MaxSpareServers 1
+MaxRequestWorkers 1
+KeepAlive On
+
+DocumentRoot "@HERE@/htdocs"
+<Directory "@HERE@/htdocs">
+  Require all granted
+</Directory>
+
+PerlSwitches -I@LIB@ -I@HERE@/lib
+PerlPostConfigRequire "@DIR@/startup.pl"
+
+<Location /registry>
+  SetHandler perl-script
+  PerlResponseHandler ModPerl::Registry
+  PerlOptions +ParseHeaders
+  Options +ExecCGI
+</Location>
+
+<Location /perlrun>
+  SetHandler perl-script
+  PerlResponseHandler ModPerl::PerlRun
+  PerlOptions +ParseHeaders
+  Options +ExecCGI
+</Location>
+
+<Location /handler>
+  SetHandler modperl
+  PerlResponseHandler My::Handler
+</Location>

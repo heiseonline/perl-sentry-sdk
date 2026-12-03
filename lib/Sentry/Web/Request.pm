@@ -17,6 +17,7 @@ our @EXPORT_OK = qw(guarded);
 has data        => undef;    # Sentry::Web::RequestData
 has transaction => undef;
 has failed      => 0;
+has cancelled   => 0;
 has finished    => 0;
 
 # The request of the adapter this one is nested in (e.g. a CGI::Application
@@ -94,6 +95,14 @@ sub fail ($self) {
   return $self;
 }
 
+# The client went away before the response was complete: no error of the
+# application, but the transaction did not end as its status says
+sub cancel ($self) {
+  $self->cancelled(1);
+  $self->outer->cancel if $self->outer;
+  return $self;
+}
+
 # Ends the transaction with the HTTP status of the response, if known.
 # Nested adapters only leave the request.
 sub finish ($self, $http_status = undef) {
@@ -102,8 +111,12 @@ sub finish ($self, $http_status = undef) {
   return $self if $self->outer;
 
   my $transaction = $self->transaction or return $self;
-  $transaction->set_http_status($http_status)                  if $http_status;
-  $transaction->status(Sentry::Tracing::Status->InternalError) if $self->failed;
+  $transaction->set_http_status($http_status) if $http_status;
+  if ($self->failed) {
+    $transaction->status(Sentry::Tracing::Status->InternalError);
+  } elsif ($self->cancelled) {
+    $transaction->status(Sentry::Tracing::Status->Cancelled);
+  }
   $transaction->finish;
   return $self;
 }
@@ -192,6 +205,11 @@ Starts or adopts the request, see L</SYNOPSIS>.
 =head2 fail
 
 Marks the request, and the one it is nested in, as failed.
+
+=head2 cancel
+
+Marks the request, and the one it is nested in, as cancelled by the client;
+its transaction ends with status C<cancelled> unless it failed.
 
 =head2 finish
 

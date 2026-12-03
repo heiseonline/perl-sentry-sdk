@@ -1,0 +1,33 @@
+Fakes of the parts of mod_perl 2's API that Sentry::Integration::ModPerl
+uses, for the unit tests (t/integration-mod-perl.t); mod_perl itself only
+installs into an Apache build. Each fake follows the documented semantics
+of mod_perl 2.0 (https://perl.apache.org/docs/2.0/api/):
+
+Apache2::ServerUtil->server            the main server (Apache2::ServerRec)
+$s->push_handlers($phase => $cb)       adds a handler of a phase for all
+                                       requests of the server
+$r->push_handlers($phase => $cb)       adds a handler for this request only
+$r->method, unparsed_uri, args         request line: method, URI as sent
+                                       (with query string), query string
+$r->headers_in                         APR::Table: get($name) (first value,
+                                       case-insensitive), do($cb) (all
+                                       pairs, stops when $cb returns false)
+$r->notes                              APR::Table; mod_perl and
+                                       ModPerl::Registry set 'error-notes'
+                                       to the error a handler died with
+$r->status                             HTTP status of the response
+$r->pnotes($key[, $value])             Perl data of the request
+$r->is_initial_req                     false for subrequests and internal
+                                       redirects
+$r->construct_url($path)               absolute URL of the server for $path
+$r->get_server_name, get_server_port   (Apache2::RequestUtil)
+$r->connection->aborted                whether the client closed the
+                                       connection before the response was
+                                       sent
+$r->connection->client_ip              (httpd 2.4)
+Apache2::Const -compile => qw(OK DECLINED)   OK = 0, DECLINED = -1
+
+t/lib/Local/ModPerl.pm drives a request through the phases like httpd:
+the server's PostReadRequest handlers, the response handler, then the
+request's cleanup handlers (which Apache runs after the response has been
+sent, also after errors and aborted connections).

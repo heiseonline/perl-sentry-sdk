@@ -156,3 +156,18 @@ jobs:
         run: >-
           cpanm --test-only --verbose --local-lib-contained local
           ./Sentry-SDK-*.tar.gz
+
+  # A real Apache 2.4 with mod_perl 2 (prefork) of Debian 12, which the unit
+  # tests can only fake: the integration hooks into the server's phases
+  mod_perl:
+    name: mod_perl 2 (Debian 12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: docker build -t sentry-sdk-mod-perl .github/ci/mod_perl
+
+      - run: docker run --rm -v "$PWD:/src:ro" sentry-sdk-mod-perl

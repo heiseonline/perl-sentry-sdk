@@ -111,6 +111,17 @@ sub bind_scopes ($class, $cb) {
 }
 ## use critic
 
+# For units of work spanning several callbacks of a server (e.g. the phases
+# of a mod_perl request), where no block could localize the scopes: puts
+# the given scopes in effect until the next call and returns the previous
+# ones, to be restored with this method once the unit of work has ended.
+# Inside a block that localized the scopes, leaving the block wins.
+sub set_scopes ($class, $isolation, $current) {
+  my @previous = ($Isolation_scope, $Current_scope);
+  ($Isolation_scope, $Current_scope) = ($isolation, $current);
+  return @previous;
+}
+
 # For tests
 sub _reset ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   $Global_scope    = Sentry::Scope->new;
@@ -589,6 +600,17 @@ See L<Sentry::SDK/"with_scope"> and L<Sentry::SDK/"with_isolation_scope">.
 Runs the callback with the given scopes in effect, e.g. a callback of
 non-blocking code in the scopes of the code that registered it. Returns the
 callback's result and rethrows its exceptions.
+
+=head2 set_scopes
+
+  my @previous = Sentry::Scope->set_scopes($isolation, $current);
+  ...    # later, in another callback of the same unit of work
+  Sentry::Scope->set_scopes(@previous);
+
+Puts the given scopes in effect without a block, for units of work spanning
+several callbacks of a server, e.g. the phases of a mod_perl request.
+Returns the scopes in effect before. The caller must restore them however
+the unit of work ends; prefer L</use_scopes> wherever a block will do.
 
 =head2 bind_scopes
 

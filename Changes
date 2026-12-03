@@ -481,6 +481,18 @@ Revision history for Sentry-SDK
       the application runs as without it.
     - The DBI integration records do, select* and execute, also for drivers
       that implement select* in C.
+    - Sentry::Integration::ModPerl (default): under mod_perl 2, every
+      request of the server gets its own scopes and a transaction (named
+      after method and path, ending with its HTTP status, cancelled if the
+      client went away), whatever handles it: ModPerl::Registry and
+      PerlRun scripts or handlers of any kind. Sentry::SDK->init in the
+      startup file is all it takes. Errors a handler died with are
+      captured, events are sent in the cleanup phase after the response,
+      and CGI::Application applications adopt the request instead of
+      starting a second transaction. Tested against Apache 2.4 with
+      mod_perl 2.0.12 (Debian 12) in CI.
+    - Sentry::Scope->set_scopes puts scopes in effect without a block, for
+      units of work spanning several callbacks of a server.
     - Sentry::Integration::CGIApplication (default): every
       CGI::Application of the process gets a transaction per request and
       its exceptions captured as soon as Sentry::SDK->init has run, also
