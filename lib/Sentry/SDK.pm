@@ -706,6 +706,10 @@ Parsing and rendering of L<HTML::Template>.
 
 Rendering of L<HTML::Template::Pro>.
 
+=item L<Sentry::Integration::LibXSLT>
+
+Stylesheets of L<XML::LibXSLT>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

@@ -63,6 +63,7 @@ on 'test' => sub {
   recommends 'SOAP::Lite';
   recommends 'Starman';
   recommends 'Template';
+  recommends 'XML::LibXSLT';
 };
 
 # The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact

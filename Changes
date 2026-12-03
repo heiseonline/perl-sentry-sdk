@@ -559,6 +559,7 @@ Revision history for Sentry-SDK
     - HTML::Template is a new test recommendation: the tests of its
       integration are skipped without it. Migration: none.
     - HTML::Template and HTML::Template::Pro are new test
+    - HTML::Template, HTML::Template::Pro and XML::LibXSLT are new test
       recommendations: the tests of their integrations are skipped
       without them. Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
@@ -933,6 +934,11 @@ Revision history for Sentry-SDK
     - Sentry::Integration::HTMLTemplatePro (default): output() of
       HTML::Template::Pro, which reads, parses and renders in C, as span
       template.render named after the template file (or "<inline>").
+    - Sentry::Integration::LibXSLT (default): XML::LibXSLT stylesheets
+      as spans named after their file or document location (or
+      "<inline>"), template.parse for parse_stylesheet(_file) and
+      template.render for transform, transform_file and
+      transform_into_chars. Documents and parameters are never recorded.
 
     Sending
 
