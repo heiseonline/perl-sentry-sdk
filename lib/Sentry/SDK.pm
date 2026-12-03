@@ -714,6 +714,10 @@ Stylesheets of L<XML::LibXSLT>.
 
 Reading, writing and processing images with L<Image::Magick>.
 
+=item L<Sentry::Integration::NetAmazonS3>
+
+Operations of L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

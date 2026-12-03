@@ -549,6 +549,8 @@ Revision history for Sentry-SDK
       integration are skipped without it. Migration: none.
     - MIME::Lite is a new test recommendation: the tests of its
       integration are skipped without it. Migration: none.
+    - Net::Amazon::S3 is a new test recommendation: the tests of its
+      integration are skipped without it. Migration: none.
     - Log::Log4perl is a new test recommendation: the tests of its
       integration are skipped without it. Migration: none.
     - Future::AsyncAwait is a new test recommendation: the test of async
@@ -949,6 +951,14 @@ Revision history for Sentry-SDK
       Read and Write show the file names, masked like cache keys without
       send_default_pii; blobs and other arguments are never recorded. A
       returned error (Exception 400 and up) sets status internal_error.
+    - Sentry::Integration::NetAmazonS3 (default): every request of
+      Net::Amazon::S3, classic API and Net::Amazon::S3::Client alike, as
+      span (op http.client) named after the S3 operation (S3 GetObject,
+      S3 PutObject, S3 CopyObject, ...) like sentry-python's boto3
+      integration, with aws.operation_name, aws.s3.bucket, aws.s3.key,
+      aws.request.url and the HTTP status; the HTTP request is its child.
+      Ids and tokens in keys become "*" without send_default_pii. Errors
+      are handled by Net::Amazon::S3's error handler as before.
 
     Sending
 

@@ -58,6 +58,7 @@ on 'test' => sub {
   recommends 'HTML::Template::Pro';
   recommends 'Log::Log4perl';
   recommends 'MIME::Lite';
+  recommends 'Net::Amazon::S3';
   recommends 'Plack';
   recommends 'Redis';
   recommends 'Redis::Fast';

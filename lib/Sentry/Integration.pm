@@ -28,6 +28,7 @@ use Sentry::Integration::HTMLTemplate     ();
 use Sentry::Integration::HTMLTemplatePro  ();
 use Sentry::Integration::LibXSLT          ();
 use Sentry::Integration::ImageMagick      ();
+use Sentry::Integration::NetAmazonS3      ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -57,6 +58,7 @@ my @Default_integrations = (
   Sentry::Integration::HTMLTemplatePro::,
   Sentry::Integration::LibXSLT::,
   Sentry::Integration::ImageMagick::,
+  Sentry::Integration::NetAmazonS3::,
 );
 
 my %Installed;
