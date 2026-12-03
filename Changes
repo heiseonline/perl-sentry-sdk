@@ -305,7 +305,10 @@ Revision history for Sentry-SDK
       Queries and Requests views work: `db` (with data db.system, db.name,
       server.address, server.port and db.params) instead of `sql.query`,
       `http.client` for both HTTP clients (LWP used `http`),
-      `template.render` instead of `mojo.template`. HTTP spans and
+      `template.render` instead of `mojo.template`, named after the
+      template (`order.html.ep`; `<inline>` for inline templates, only the
+      file name of absolute paths) instead of Mojo::Template's name
+      (`template "order.html.ep" from DATA section`). HTTP spans and
       breadcrumbs carry url, http.query, http.request.method and
       http.response.status_code (a number), as in sentry-python: url and
       the span description ("GET https://example.com/") without query,

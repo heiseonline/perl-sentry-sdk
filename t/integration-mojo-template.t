@@ -5,7 +5,6 @@ use Local::NeedsMojolicious;
 
 use File::Temp qw(tempdir);
 use Mojo::Exception;
-use Mojo::Util qw(md5_sum);
 use Mojo::Template;
 use Mojolicious;
 use Sentry::Client;
@@ -25,7 +24,7 @@ my $template_dir = tempdir(CLEANUP => 1);
 
 my $HELPER_DIE_LINE;
 
-# What the renderer renders, as [span description, compiled, output]
+# The spans of what the renderer renders, as [description, compiled, output]
 sub rendered_by_app (@renderings) {
   my $app = Mojolicious->new;
   $app->log->level('fatal');
@@ -78,20 +77,32 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     is_deeply $tmpl_span{data}, { compiled => 'no' };
   };
 
-  it 'records templates of the renderer, also cached ones' => sub {
+  it 'records templates of the renderer by name, also cached ones' => sub {
     is_deeply rendered_by_app(
       (['page',  format => 'html']) x 2,
       (['order', format => 'html']) x 2,
       (['inline' => '<%= 3 %>']) x 2,
       ),
       [
-        ['template "page.html.ep"',                       'no',  "page 2\n"],
-        ['template "page.html.ep"',                       'yes', "page 2\n"],
-        ['template "order.html.ep" from DATA section',    'no',  "order 4\n"],
-        ['template "order.html.ep" from DATA section',    'yes', "order 4\n"],
-        ['inline template "' . md5_sum('<%= 3 %>') . '"', 'no',  "3\n"],
-        ['inline template "' . md5_sum('<%= 3 %>') . '"', 'yes', "3\n"],
+        ['page.html.ep',  'no',  "page 2\n"],
+        ['page.html.ep',  'yes', "page 2\n"],
+        ['order.html.ep', 'no',  "order 4\n"],
+        ['order.html.ep', 'yes', "order 4\n"],
+        ['<inline>',      'no',  "3\n"],
+        ['<inline>',      'yes', "3\n"],
       ];
+  };
+
+  it 'names templates rendered on their own without directories' => sub {
+    my $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+
+    Mojo::Template->new->render_file("$template_dir/page.html.ep");
+    Mojo::Template->new->render('x');
+    Mojo::Template->new(name => 'mail/welcome.txt.ep')->render('x');
+
+    is_deeply [map { $_->{description} } $span->spans->@*],
+      ['page.html.ep', '<inline>', 'mail/welcome.txt.ep'];
   };
 
   it 'propagates exceptions and finishes the span' => sub {

@@ -1,10 +1,17 @@
 package Sentry::Integration::MojoTemplate;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use File::Basename     qw(basename);
+use File::Spec         ();
 use Sentry::Scope      ();
 use Sentry::Stacktrace ();
 
 has fix_stacktrace => 1;
+
+use constant _INLINE => '<inline>';
+
+# Of templates not named by the application
+use constant _DEFAULT_NAME => 'template';
 
 # Set while Mojo::Template->render records a template: the process call it
 # makes on that template must not get a second span
@@ -50,7 +57,7 @@ sub _in_template_span ($self, $mojo_template, $render) {
     return $self->in_span(
       {
         op          => 'template.render',
-        description => $mojo_template->name,
+        description => _description($mojo_template->name),
         data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
       },
       sub ($span) {
@@ -68,6 +75,17 @@ sub _in_template_span ($self, $mojo_template, $render) {
       },
     );
   });
+}
+
+# The template name only, as for other template engines. Mojolicious names
+# templates `template "x.html.ep"` (also `... from DATA section`) and
+# `inline template "<md5 of the text>"`; render_file names it by its path,
+# of which the directories would only show where the application lives.
+sub _description ($name) {
+  my ($template) = $name =~ /\Atemplate "(.*)"(?: from DATA section)?\z/s;
+  return $template if defined $template;
+  return _INLINE   if $name =~ /\Ainline template "/ || $name eq _DEFAULT_NAME;
+  return File::Spec->file_name_is_absolute($name) ? basename($name) : $name;
 }
 
 # What the wrapper uses of templates and their exceptions
@@ -104,8 +122,12 @@ Sentry::Integration::MojoTemplate - Spans for Mojo::Template
 =head1 DESCRIPTION
 
 Enabled by default. Records rendering of L<Mojo::Template> templates as span
-(op C<template.render>), also when they are rendered again after they were
-compiled, e.g. from the cache of L<Mojolicious::Renderer>. Errors raised
+(op C<template.render>), named after the template as the renderer looks it
+up (e.g. C<order.html.ep>, also for templates of a C<DATA> section), the
+file name of templates rendered with C<render_file> from an absolute path,
+or C<< <inline> >> for inline templates and those without a name.
+Templates rendered again after they were compiled, e.g. from the cache of
+L<Mojolicious::Renderer>, get spans as well. Errors raised
 while rendering are captured with the template's span.
 
 =head1 ATTRIBUTES
