@@ -69,13 +69,17 @@ sub _post_read_request ($r) {
 # scopes: they are set here and restored in the cleanup handler, which
 # Apache runs however the request ends.
 sub _start ($r) {
-  my $isolation = Sentry::Scope->get_isolation_scope->clone->request(undef);
-  my @previous  = Sentry::Scope->set_scopes($isolation,
-    Sentry::Scope->get_current_scope->clone);
-
-  my $state = { previous => \@previous };
+  my $state = {};
   $r->pnotes(__PACKAGE__, $state);
   $r->push_handlers(PerlCleanupHandler => \&_cleanup);
+
+  # Only once the cleanup handler is sure to restore them
+  my $isolation = Sentry::Scope->get_isolation_scope->clone->request(undef);
+  $state->{previous} = [
+    Sentry::Scope->set_scopes(
+      $isolation, Sentry::Scope->get_current_scope->clone
+    )
+  ];
 
   my $data = Sentry::Web::RequestData::ModPerl->new(r => $r);
   $state->{request} = Sentry::Web::Request->begin(
@@ -90,8 +94,8 @@ sub _cleanup ($r) {
   my $state   = $r->pnotes(__PACKAGE__) or return Apache2::Const::OK();
   my $request = $state->{request};
 
-  guarded(sub { _finish($r, $request) }) if $request;
-  Sentry::Scope->set_scopes($state->{previous}->@*);
+  guarded(sub { _finish($r, $request) })            if $request;
+  Sentry::Scope->set_scopes($state->{previous}->@*) if $state->{previous};
   $r->pnotes(__PACKAGE__, undef);
 
   # The response is complete: sending no longer delays the client

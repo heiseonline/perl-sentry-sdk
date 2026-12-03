@@ -227,6 +227,17 @@ describe 'Sentry::Integration::ModPerl' => sub {
     };
   }
 
+  it 'leaves the scopes of the process alone if it cannot clean up' => sub {
+    no warnings 'redefine';
+    local *Apache2::RequestRec::push_handlers
+      = sub (@) { die "no handlers\n" };
+    capture {
+      serve(request(), sub ($r) { })
+    };
+
+    is in_process_scopes, 1;
+  };
+
   it 'does nothing without a client' => sub {
     Sentry::SDK->init({});
     my $in_request;
