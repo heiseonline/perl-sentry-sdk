@@ -105,6 +105,18 @@ describe 'Sentry::Web::Request' => sub {
       [$full_request, 'POST /users/1'];
   };
 
+  it 'gives transactions only what describes the request' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+
+    is_deeply events->[0]{request},
+      {
+        url          => 'https://example.com/users/1',
+        method       => 'POST',
+        query_string => { page => 2,             token        => '[Filtered]' },
+        headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+      };
+  };
+
   it 'starts a trace of its own without the breadcrumbs of the process' =>
     sub {
       Sentry::SDK->add_breadcrumb({ message => 'process' });

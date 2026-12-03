@@ -87,6 +87,13 @@ Revision history for Sentry-SDK
       "medium" = 10 KB). The CGI::Application plugin also sends JSON bodies,
       decoded and filtered; other bodies are never sent. Migration:
       before_send hooks reading the old fields must be adapted.
+    - Transactions carry only the request data that describes the request:
+      method, URL, query string and the headers Accept, Content-Length,
+      Content-Type, Host, Referer, User-Agent and X-Request-ID. Errors
+      still get all of it (body, cookies, all headers, env). Bodies are
+      parsed only when an error needs them. Migration:
+      before_send_transaction hooks reading other request fields must be
+      adapted.
     - The DBI integration records bind values only with the new option
       record_sql_params. Migration: set record_sql_params => 1 to keep the
       old behavior.

@@ -17,9 +17,11 @@ use constant _TRANSACTION_HEADERS => {
 # cookie of a framework, whatever the application calls it)
 has session_cookie => undef;
 
-# The request data of $event
+# The request data of $event: errors get all of it, transactions only what
+# describes the request. Most requests send just a transaction, so most
+# never have their body parsed.
 sub for_event ($self, $event) {
-  return $self->full;
+  return ($event->{type} // '') eq 'transaction' ? $self->reduced : $self->full;
 }
 
 # Collecting parses and scrubs the body. Most requests send neither an error
