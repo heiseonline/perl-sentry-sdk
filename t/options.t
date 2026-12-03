@@ -57,6 +57,7 @@ describe 'Sentry::Options' => sub {
       before_send                 => $callback,
       before_send_transaction     => $callback,
       attach_stacktrace           => 1,
+      background_sender           => 0,
       include_source_context      => 0,
       ignore_errors               => ['My::Error', qr/boom/],
       max_breadcrumbs             => 0,
@@ -181,6 +182,7 @@ describe 'Sentry::Options' => sub {
 
   it 'validates every documented option' => sub {
     my $result = normalized_with_warnings({
+      background_sender           => [],
       debug                       => {},
       dsn                         => 'sentry.example.com',
       environment                 => [],
@@ -200,6 +202,8 @@ describe 'Sentry::Options' => sub {
       [
         { %DEFAULTS, send_default_pii => 1 },
         [
+            '[Sentry] WARNING: Ignoring invalid option background_sender: '
+          . 'not a boolean',
           '[Sentry] WARNING: Ignoring invalid option debug: not a boolean',
           '[Sentry] WARNING: Ignoring invalid option dsn: '
           . 'not a DSN (https://<key>@<host>/<project id>)',

@@ -1,8 +1,9 @@
 package Sentry::Envelope;
 use Sentry::Base -base;
 
-use Sentry::JSON           qw(decode_json encode_json);
+use List::Util             qw(any);
 use POSIX                  qw(strftime);
+use Sentry::JSON           qw(decode_json encode_json);
 use Sentry::Envelope::Item ();
 use Time::HiRes;
 
@@ -52,6 +53,11 @@ sub _dynamic_sampling_context ($event, $dsn, $sampling_context) {
 sub add_item ($self, $item) {
   push $self->items->@*, $item;
   return $self;
+}
+
+# Errors and messages matter more than transactions when time runs out
+sub has_event ($self) {
+  return (any { $_->type eq 'event' } $self->items->@*) ? 1 : 0;
 }
 
 # Removes the items $predicate returns true for and returns them
@@ -142,6 +148,15 @@ The L<Sentry::Envelope::Item> objects, an array reference.
 
 =head1 METHODS
 
+=head2 parse
+
+  my $envelope = Sentry::Envelope->parse($bytes);
+
+The envelope of the bytes made by L</serialize>, e.g. in the sender
+process (L<Sentry::Transport::SenderProcess>). Payloads stay bytes and
+are sent as they are; only client reports are decoded. Dies on malformed
+input.
+
 =head2 serialize
 
   my $bytes = $envelope->serialize;
@@ -159,6 +174,11 @@ Used by the SDK; not part of the public API, may change without notice.
   my $envelope = Sentry::Envelope->for_event(\%event, $dsn, \%sampling_context);
 
 The envelope of an event or transaction.
+
+=head2 has_event
+
+Whether the envelope carries an event (an error or message), which is sent
+before others when not all may be sent in time.
 
 =head2 add_item, remove_items
 

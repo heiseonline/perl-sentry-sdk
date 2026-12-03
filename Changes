@@ -48,6 +48,25 @@ Revision history for Sentry-SDK
       in the background from the first request of a worker on. Migration:
       applications ending a process with POSIX::_exit or exec must call
       Sentry::SDK->flush first.
+    - Processes serving many requests under Plack servers (except CGI;
+      also Mojolicious and CGI::Application run as PSGI applications) and
+      FastCGI loops hand their envelopes to a sender process of their own,
+      like the background thread of sentry-python: neither the response nor
+      the worker waits for Sentry. It costs some 20 to 30 MB resident per
+      worker, partly shared libraries; mod_perl and the Mojolicious daemons
+      keep sending after the response and in their event loop,
+      background_sender => 1 makes them use it as well. Each process starts
+      its sender (a new perl, detached, no zombie, also with CHLD ignored
+      and under taint mode, named "sentry sender of <pid>") on its first
+      event; it ends with its worker after sending what it got within
+      shutdown_timeout; flush and the exit wait for it. At most
+      transport_queue_size envelopes wait for it (queue_overflow); when
+      Sentry is slow, errors go before transactions. A sender that dies
+      loses what it got (network_error), the process sends what it did not
+      get and, for 30 seconds until another one may start, what follows;
+      one that cannot start leaves sending to the process as before.
+      Scripts, CGI and Windows send as before. Migration: none; the new
+      option background_sender => 0 turns it off.
     - Both ways of sending take the same path to Sentry. Certificates are
       always verified, also with MOJO_INSECURE, against the new option
       ca_certs or IO::Socket::SSL's default CAs (SSL_CERT_FILE,

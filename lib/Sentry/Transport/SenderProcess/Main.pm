@@ -1,0 +1,184 @@
+package Sentry::Transport::SenderProcess::Main;
+use Sentry::Base -base;
+
+use IO::Select                              ();
+use Sentry::Envelope                        ();
+use Sentry::JSON                            qw(decode_json);
+use Sentry::Logger                          qw(logger);
+use Sentry::Transport::Http                 ();
+use Sentry::Transport::SenderProcess::Frame qw(
+  CONFIG
+  DONE
+  ENVELOPE
+  FLUSH
+  FLUSHED
+  frame
+  READY
+  take_frames
+);
+use Sentry::Try qw(try_catch);
+use Time::HiRes;
+
+# The sender process (see Sentry::Transport::SenderProcess): reads
+# envelopes from the socket on STDIN and sends them one after the other with
+# a transport of its own, which applies rate limits, backoff and client
+# reports. It ends once the worker closed the socket and what it got is
+# sent, within shutdown_timeout.
+
+use constant _READ_SIZE => 65_536;
+
+has _socket    => undef;
+has _transport => undef;
+has _queue     => sub { [] };    # messages (see _read), oldest first
+has _received  => 0;             # envelopes
+has _in        => '';
+has _ended_at  => undef;         # when the socket ended
+
+sub run ($class, $worker = undef) {
+
+  # Servers signal their process group (Apache) or terminal (Ctrl-C) to
+  # stop: the sender ends with its socket, after sending what it got
+  ## no critic (Variables::RequireLocalizedPunctuationVars)
+  $SIG{$_} = 'IGNORE' for qw(HUP INT PIPE QUIT TERM USR1 USR2);
+  ## use critic
+  local $0 = 'sentry sender' . (defined $worker ? " of $worker" : '');
+
+  # Open as long as the process runs
+  ## no critic (InputOutput::RequireBriefOpen)
+  open my $socket, '+<&=', 0 or die "Cannot open the socket: $!\n";
+  ## use critic
+  binmode $socket;
+  my $self = $class->new(_socket => $socket);
+  try_catch(sub { $self->_serve },
+    sub ($error) { logger->error("The sender process failed: $error") });
+  return;
+}
+
+sub _serve ($self) {
+  while (1) {
+    $self->_read(!$self->_queue->@* && !$self->_until);
+    my $message = $self->_next;
+    if (!$message) {
+      last if $self->_until;
+      next;
+    }
+    $self->_handle($message);
+  }
+  $self->_transport->send_client_report($self->_until)
+    if $self->_transport && Time::HiRes::time < $self->_until;
+  return;
+}
+
+# Envelopes in the order they came, but those with events first: when
+# Sentry is slow, e.g. at exit, errors are not left behind transactions.
+# Within what came between two other messages (a flush, say): the answer to
+# a flush comes after all envelopes before it.
+sub _next ($self) {
+  my $queue = $self->_queue;
+  for my $index (0 .. $#$queue) {
+    my $message = $queue->[$index];
+    last if $message->{type} ne ENVELOPE;
+    return splice $queue->@*, $index, 1 if _has_event($message);
+  }
+  return shift $queue->@*;
+}
+
+# Parsed once; one that cannot be parsed fails when sent
+sub _has_event ($message) {
+  $message->{envelope}
+    //= eval { Sentry::Envelope->parse($message->{payload}) } // 0;
+  return $message->{envelope} && $message->{envelope}->has_event;
+}
+
+# Reads what is there; waits for more only if $wait
+sub _read ($self, $wait) {
+  return if $self->_until;
+  my $select = IO::Select->new($self->_socket);
+  while ($select->can_read($wait ? undef : 0)) {
+    $wait = 0;
+    my $read = sysread $self->_socket, my $chunk, _READ_SIZE;
+    if (!defined $read) {
+      next if $!{EINTR};
+      logger->error("Reading envelopes failed: $!", __PACKAGE__);
+    }
+    if (!$read) {
+      $self->_ended_at(Time::HiRes::time);
+      return;
+    }
+    $self->{_in} .= $chunk;
+    for my $frame (take_frames(\$self->{_in})) {
+      my ($type, $payload) = $frame->@*;
+      push $self->_queue->@*,
+        {
+          type    => $type,
+          payload => $payload,
+          $type eq ENVELOPE ? (number => ++$self->{_received}) : (),
+        };
+    }
+  }
+  return;
+}
+
+sub _handle ($self, $message) {
+  my ($type, $payload) = $message->@{qw(type payload)};
+  if ($type eq CONFIG) {
+    $self->_transport(
+      Sentry::Transport::Http->for_sender_process(decode_json($payload)));
+    $self->_tell(READY, $$);
+    return;
+  }
+
+  if ($type eq ENVELOPE) {
+    try_catch(
+      sub {
+        my $envelope
+          = $message->{envelope} || Sentry::Envelope->parse($payload);
+        $self->_transport->send_now($envelope, $self->_until);
+      },
+      sub ($error) { logger->error("Sending an envelope failed: $error") }
+    ) if !$self->_is_late;
+    $self->_tell(DONE, $message->{number});
+    return;
+  }
+
+  # The worker waits until its deadline, the requests do not: what they
+  # send is not lost when the worker gives up
+  if ($type eq FLUSH) {
+    $self->_transport->send_client_report($self->_until) if !$self->_is_late;
+    $self->_tell(FLUSHED, $payload);
+  }
+  return;
+}
+
+# The epoch to be done by once the socket ended. The configuration comes
+# first, so its shutdown_timeout is known by then, also if the socket ended
+# right after it.
+sub _until ($self) {
+  my $ended_at  = $self->_ended_at // return undef;
+  my $transport = $self->_transport;
+  return $ended_at + ($transport ? $transport->shutdown_timeout : 0);
+}
+
+sub _is_late ($self) {
+  return $self->_until && Time::HiRes::time >= $self->_until;
+}
+
+# The worker may be gone
+sub _tell ($self, $type, $payload = '') {
+  syswrite $self->_socket, frame($type, $payload);
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::SenderProcess::Main - Internal: the sender process
+
+=head1 DESCRIPTION
+
+Internal, see L<Sentry::Transport::SenderProcess>.
+
+=cut

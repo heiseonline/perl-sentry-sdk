@@ -1,9 +1,10 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                    qw(weaken);
+use Scalar::Util                    qw(blessed weaken);
 use Sentry::Integration::DieHandler ();
 use Sentry::Integration::Patcher    ();
+use Sentry::Runtime                 qw(PSGI);
 use Sentry::Scope                   ();
 use Sentry::Try                     qw(try_catch);
 use Sentry::Web::Request            qw(guarded);
@@ -109,8 +110,28 @@ sub _run ($orig, $c, @args) {
   # (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
   guarded(sub { STDOUT->printflush }) if !$ENV{CGI_APP_RETURN_ONLY};
   my $state = delete $c->{ +__PACKAGE__ };
-  $state->{request}->release if $state && $state->{request};
+  _release($state) if $state && $state->{request};
   return $response;
+}
+
+# A PSGI server writes the response after run returned: with a cleanup
+# phase, the events are sent then
+sub _release ($state) {
+  my $request = $state->{request};
+  my $cleanup = $state->{cleanup} or return $request->release;
+  push $cleanup->@*, sub (@) {
+    guarded(sub { $request->release });
+  };
+  return;
+}
+
+# As psgi_app or run_as_psgi run the application, without
+# Plack::Middleware::SentrySDK
+sub _psgi_env ($c) {
+  my $query = $c->query;
+  return undef if !blessed $query || !$query->can('env');
+  my $env = $query->env;
+  return ref $env eq 'HASH' && exists $env->{'psgi.version'} ? $env : undef;
 }
 
 sub _add_request_callbacks ($c, @) {
@@ -124,6 +145,12 @@ sub _prerun ($c, $rm) {
   my $state = $c->{ +__PACKAGE__ } or return;
   guarded(sub {
     $Before_request->($c) if $Before_request;
+
+    if (my $env = _psgi_env($c)) {
+      Sentry::Runtime->serves_requests(PSGI) if !$env->{'psgi.run_once'};
+      $state->{cleanup} = $env->{'psgix.cleanup.handlers'}
+        if $env->{'psgix.cleanup'};
+    }
 
     $state->{request} = Sentry::Web::Request->begin(
       data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
@@ -281,6 +308,11 @@ e.g. at the start of the script or in the startup file of a persistent
 server. With it, the plugin initializes the SDK from the application's
 C<sentry_options>, and the applications are instrumented even when this
 integration is not among the client's integrations.
+
+Run as PSGI application (C<psgi_app>, C<run_as_psgi>) by a server that
+serves many requests per process, its requests are those of a server:
+events are sent by a sender process, or in the server's cleanup phase (see
+L<CGI::Application::Plugin::Sentry/Sending>).
 
 Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:

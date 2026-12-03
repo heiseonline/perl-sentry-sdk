@@ -499,6 +499,14 @@ describe 'Sentry::Transport::Http' => sub {
         [[1_000.2, 1_000.2], 1];
     };
 
+    it 'sends held errors before held transactions' => sub {
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, $_) for transaction(), {}, transaction(), {};
+      $hold->release;
+
+      is_deeply sent_types($http), [qw(event event transaction transaction)];
+    };
+
     it 'drains the queue on flush also without DSN' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});

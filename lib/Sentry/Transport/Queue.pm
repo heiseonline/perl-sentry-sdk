@@ -1,9 +1,10 @@
 package Sentry::Transport::Queue;
 use Sentry::Base;
 
-use Sentry::Logger                 qw(logger);
-use Sentry::Transport::Queue::Hold ();
-use Sentry::Try                    qw(try_catch);
+use Sentry::Logger                   qw(logger);
+use Sentry::Transport::Queue::Hold   ();
+use Sentry::Transport::SenderProcess ();
+use Sentry::Try                      qw(try_catch);
 use Time::HiRes;
 
 # Envelopes held back while a request runs, so that the application does not
@@ -62,6 +63,9 @@ sub release_hold ($class, $pid, %args) {
   my $budget = _first_transport_timeout();
   $class->drain(defined $budget ? Time::HiRes::time + $budget : undef,
     $args{before_response} ? 1 : 0);
+
+  # What the sender process's socket did not take at once
+  Sentry::Transport::SenderProcess->pump_all;
   return;
 }
 
@@ -70,11 +74,15 @@ sub _first_transport_timeout () {
   return $transport->can('http_timeout') ? $transport->http_timeout : undef;
 }
 
-# Sends the queued envelopes in order. No new request is started after
+# Sends the queued envelopes in order, those with events first (see
+# Sentry::Envelope's has_event). No new request is started after
 # $until (epoch, undef: none); with $bound, requests must also end by then.
 # Returns whether the queue is empty.
 sub drain ($class, $until = undef, $bound = 1) {
   _detect_fork();
+  my %has_event = map { ($_ => $_->[1]->has_event) } @Queued;
+  @Queued
+    = ((grep { $has_event{$_} } @Queued), (grep { !$has_event{$_} } @Queued));
   while (@Queued) {
     last if defined $until && Time::HiRes::time >= $until;
     my ($transport, $envelope) = (shift @Queued)->@*;

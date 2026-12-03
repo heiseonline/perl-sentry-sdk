@@ -2,7 +2,9 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
+use Mojo::IOLoop                    ();
 use Scalar::Util                    qw(weaken);
+use Sentry::Runtime                 qw(MOJO PSGI);
 use Sentry::Scope                   ();
 use Sentry::SDK                     ();
 use Sentry::Transport::Sender::Mojo ();
@@ -100,7 +102,9 @@ sub _start_request ($c, $isolation) {
   $c->stash->{'sentry.scopes'} = [$isolation, Sentry::Scope->get_current_scope];
 
   # Sent in the background, nothing to hold back
-  my $req     = $c->req;
+  my $req    = $c->req;
+  my $server = _server($req);
+  Sentry::Runtime->serves_requests($server) if $server;
   my $request = Sentry::Web::Request->begin(
     data => Sentry::Web::RequestData::Mojo->new(
       req            => $req,
@@ -161,6 +165,15 @@ sub _after_dispatch ($c, $request) {
   # hours
   $request->finish($c->res->code) if $c->tx->is_websocket;
   return;
+}
+
+# The server if it serves many requests: daemons run the loop, PSGI servers
+# tell; Mojo::Server::CGI does neither
+sub _server ($req) {
+  my $env = $req->env;
+  return $env->{'psgi.run_once'} ? undef : PSGI
+    if exists $env->{'psgi.version'};
+  return Mojo::IOLoop->is_running ? MOJO : undef;
 }
 
 sub _cancel ($isolation, $request) {

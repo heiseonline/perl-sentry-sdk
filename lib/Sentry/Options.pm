@@ -20,7 +20,8 @@ my %VALIDATORS = (
   (map { ($_ => \&_code) } _CALLBACKS),
   (
     map { ($_ => \&_flag) }
-      qw(attach_stacktrace debug default_integrations include_source_context
+      qw(attach_stacktrace background_sender debug default_integrations
+      include_source_context
       record_sql_params send_client_reports send_default_pii
       strict_trace_continuation)
   ),

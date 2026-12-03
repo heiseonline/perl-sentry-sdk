@@ -11,6 +11,7 @@ BEGIN {
 
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
+use Local::HttpServer;
 use Mock::Sentry::Sender;
 use POSIX        ();
 use Sentry::JSON qw(decode_json encode_json);
@@ -99,9 +100,10 @@ sub start_worker ($count, $serve, %options) {
   my %sdk_options = (
     traces_sample_rate => 1,
     transport          => Sentry::Transport::Http->new(
-      dsn          => Sentry::DSN->parse('https://key@example.com/1'),
-      _sender      => $sender,
-      _loop_sender => $sender,
+      dsn               => Sentry::DSN->parse('https://key@example.com/1'),
+      _sender           => $sender,
+      _loop_sender      => $sender,
+      background_sender => 0,
     ),
   );
   if ($options{init_in_request}) { $options{init_in_request}->(\%sdk_options) }
@@ -500,6 +502,46 @@ describe 'Sentry::Integration::FCGI' => sub {
   # (systemd, docker): the web server passes none of them with the request,
   # and the plugin initializes the SDK only in the first request, when FCGI
   # has replaced %ENV with the request's parameters
+  # Each worker hands its events to a sender process of its own: neither the
+  # response nor the next request waits for Sentry
+  it 'serves the next request while a sender process sends' => sub {
+    my $sentry = Local::HttpServer->start(
+      (["HTTP/1.1 200 OK\r\n", "Content-Length: 0\r\n", "\r\n"]) x 3);
+    my $listen = IO::Socket::INET->new(
+      Listen    => 5,
+      LocalAddr => '127.0.0.1',
+      ReuseAddr => 1
+    ) or die "listen: $!";
+    my $port = $listen->sockport;
+    close $listen;
+
+    my $pid = fork // die "fork: $!";
+    if (!$pid) {
+      Sentry::SDK->init({
+        dsn                 => 'http://key@127.0.0.1:' . $sentry->port . '/1',
+        send_client_reports => 0,
+
+        # The worker leaves without END blocks
+        shutdown_timeout => 10,
+      });
+      serve_cgi_fast(FCGI::OpenSocket("127.0.0.1:$port", 5), 3);
+      POSIX::_exit(0);
+    }
+
+    my $start = time;
+    my @responses
+      = map { (fastcgi_request($port, %request))[0] =~ /(hello)\z/ } 1 .. 3;
+    my $seconds = time - $start;
+    waitpid $pid, 0;
+
+    is_deeply [
+      \@responses,
+      $seconds < 2,
+      [map {/"message":"(\w+)"/} $sentry->requests->@*]
+      ],
+      [[qw(hello hello hello)], 1, [qw(hello hello hello)]];
+  };
+
   it 'reads SENTRY_* variables from the process, not from the request' =>
     sub {
       my $port = do {

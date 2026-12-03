@@ -4,6 +4,7 @@ use Sentry::Base 'Plack::Middleware';
 use Plack::Middleware::SentrySDK::Body ();
 use Plack::Util                        ();
 use Sentry::Integration::DieHandler    ();
+use Sentry::Runtime                    qw(PSGI);
 use Sentry::Scope                      ();
 use Sentry::SDK                        ();
 use Sentry::Try                        qw(try_catch);
@@ -33,6 +34,9 @@ sub call ($self, $env) {
   return Sentry::Web::Request->in_scopes(sub ($) {
     my ($request, $response);
     guarded(sub {
+      # Not under CGI (Plack::Handler::CGI)
+      Sentry::Runtime->serves_requests(PSGI) if !$env->{'psgi.run_once'};
+
       my $data = Sentry::Web::RequestData::Env->new(environment => $env);
       $request = Sentry::Web::Request->begin(
         data   => $data,
@@ -161,8 +165,14 @@ Options given to C<enable> initialize the SDK (see L<Sentry::SDK/"init">)
 when the application is built. Without options, initialize it yourself
 before.
 
-Events captured during the request are held back and sent once the server
-has written the response: in its cleanup phase if it supports
+Under servers that run the application for many requests (all but
+L<Plack::Handler::CGI>, whose C<psgi.run_once> is true), events are
+handed to a sender process and sent from there: neither the response nor
+the worker waits for Sentry (see L<Sentry::SDK/"SENDING">,
+L<Sentry::SDK/"background_sender">).
+
+Without sender process, events captured during the request are held back
+and sent once the server has written the response: in its cleanup phase if it supports
 C<psgix.cleanup>, otherwise when it closes the response body. So that the
 client need not wait for that, the middleware then adds a
 C<Content-Length> header to responses whose length is known (array bodies

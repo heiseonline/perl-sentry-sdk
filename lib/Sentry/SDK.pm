@@ -357,25 +357,69 @@ Traces of other Sentry organizations are not continued (see L</org_id>).
 
 =head1 SENDING
 
-Events are sent with L<HTTP::Tiny>, and the application waits for the
-response, at most L</http_timeout> seconds. Inside a running
-L<Mojo::IOLoop> of an application using Mojolicious, they are sent in the
-background with L<Mojo::UserAgent> instead, at most 30 at a time; further
-ones are dropped.
+Where an application serves many requests in one process, a sender
+process sends its events, like the background thread of sentry-python:
+the SDK hands each envelope to it through a socket and returns at once, so
+neither the response nor the worker waits for Sentry. That is the case
+under L<Plack::Middleware::SentrySDK> (unless the server runs the
+application once, as L<Plack::Handler::CGI> does), also with the
+Mojolicious plugin or L<CGI::Application> served by a PSGI server, and
+with a FastCGI loop (L<Sentry::Integration::FCGI>); each of them tells the SDK when it starts
+serving a request. Under mod_perl (L<Sentry::Integration::ModPerl>) events
+are sent in the cleanup phase after the response instead, unless
+L</background_sender> is 1: a sender per worker costs memory (see below),
+and an Apache runs many workers. The daemons of Mojolicious send in the
+background of their event loop anyway.
 
-During a request of L<CGI::Application::Plugin::Sentry>, events are held
-back and sent when C<run> has printed and flushed the response, at most
+Each process gets its own sender on its first event, also each worker a
+preforking server forks; a worker never uses the sender of its parent. The
+sender is a new perl process (started with the perl and C<@INC> of the
+worker) rather than a copy of the worker: it loads only the transport,
+L<HTTP::Tiny> and L<IO::Socket::SSL>, not the worker's memory. That costs
+about 20 to 30 MB resident per worker, much of it shared libraries, whose
+pages all senders share. One sender shared by all workers of a server
+would cost less, but is not implemented. It closes the files of the
+worker, ignores the signals a server sends its process group, and ends
+once its worker has ended and it has sent what it got, within
+L</shutdown_timeout>; a child the worker forked without C<exec> keeps it
+until that child ends or sends an event itself. It is started detached,
+so it is no child of the worker: the application's C<wait> never sees it,
+and it leaves no zombie, also with C<$SIG{CHLD}> ignored. Under taint mode
+it runs with C<PATH> set to F</usr/bin:/bin>. C<ps> shows it as C<sentry
+sender of> the worker's pid. The sender sends one envelope
+after the other, keeping the connection to Sentry open, and applies the
+rate limits and client reports itself. At most L</transport_queue_size>
+envelopes wait for it; further ones are dropped (C<queue_overflow>). If it
+ends unexpectedly, the envelopes it got are lost (C<network_error>), those
+it did not get yet are sent by the worker itself, as are the following
+ones until another sender starts with the next event, at most every 30
+seconds. When Sentry is slow (e.g. at exit), events are sent before
+transactions. If it cannot start at all (e.g. no C<fork>, or the new perl cannot load the SDK),
+the process sends without it, as described next. L</background_sender>
+turns it off.
+
+Everywhere else, i.e. in scripts, under CGI and on Windows, starting a
+process would cost more than it saves: events are sent with L<HTTP::Tiny>,
+and the application waits for the response, at most L</http_timeout>
+seconds. Inside a running L<Mojo::IOLoop> of an application using
+Mojolicious (its daemons, also preforking ones), they are sent in the
+background of the loop with L<Mojo::UserAgent> instead, at most 30 at a
+time; further ones are dropped.
+
+Without sender process, events of a request served by
+L<CGI::Application::Plugin::Sentry> or L<Plack::Middleware::SentrySDK> are
+held back and sent when the response is complete, at most
 L</transport_queue_size> of them. No request is started after
 L</http_timeout> seconds, so a request started just before may take up
-to twice that; the rest follows with the next request. If C<run> dies,
-they are sent before the exception leaves it, so that a persistent
-process does not keep them until its next request; the error page waits
-for that at most L</http_timeout> seconds in all, as it does with the
-Plack middleware on servers without cleanup phase. Pending
+to twice that; the rest follows with the next request. If the request
+dies, they are sent before the exception leaves the SDK, so that a
+persistent process does not keep them until its next request; the error
+page waits for that at most L</http_timeout> seconds in all. Pending
 events are sent at a normal exit of the process (also of a prefork worker
-stopped gracefully), within L</shutdown_timeout>. Exits that skip C<END>
-blocks (C<POSIX::_exit>, C<exec>, C<kill -9>) lose them. A forked child
-never sends events of its parent.
+stopped gracefully), within L</shutdown_timeout>; with a sender process,
+the exit waits until it has sent them. Exits that skip C<END> blocks
+(C<POSIX::_exit>, C<exec>, C<kill -9>) lose what was not handed over yet.
+A forked child never sends events of its parent.
 
 Failed requests are not retried. While Sentry rate-limits the project
 (C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
@@ -605,9 +649,21 @@ does not wait; what is pending then is lost, with a warning.
 
 =head3 transport_queue_size
 
-The number of events held back during a request (see L</SENDING>), as in
-sentry-python: default 100. Further events are dropped and counted as
-C<queue_overflow>.
+The number of events waiting for the sender process, or held back during a
+request without one (see L</SENDING>), as in sentry-python:
+default 100. Further events are dropped and counted as C<queue_overflow>.
+
+=head3 background_sender
+
+  Sentry::SDK->init({ background_sender => 0 });
+
+Whether a process serving many requests hands its events to a sender
+process of its own instead of waiting for Sentry (see
+L</SENDING>). Unset (the default), it does under PSGI servers
+and FastCGI loops; 1 also under mod_perl, and in the daemons of Mojolicious
+when their event loop cannot send. Like setting
+C<background_worker_threads> to 0 in sentry-ruby, 0 sends every event in
+the process that captured it.
 
 =head3 server_name
 
@@ -1031,9 +1087,10 @@ C<< <meta name="baggage"> >>). C<undef> without client.
 
 Sends what is pending within C<$timeout> seconds (default:
 L</shutdown_timeout>): the events held back during a request, the client
-reports, and the events sent in the background of L<Mojo::IOLoop>. Returns
-whether all of them were sent. This happens automatically when the process
-exits normally.
+reports, and the events sent in the background, by the sender process or
+by L<Mojo::IOLoop>. Returns whether all of them were sent (or dropped, e.g.
+by rate limits, which client reports count). This happens automatically
+when the process exits normally.
 
 C<flush> runs the event loop to wait for background requests, i.e. other
 events of the loop are processed meanwhile; at exit, callbacks of timers

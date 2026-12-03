@@ -4,13 +4,17 @@ use Local::Spec;
 
 use CGI;
 use Capture::Tiny qw(capture capture_stderr);
+use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
+use Sentry::Transport::Queue;
 
 # A process of its own: no application here loads
 # CGI::Application::Plugin::Sentry, as in applications that cannot be changed
 
 my $transport;
+
+my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
 {
 
@@ -331,6 +335,54 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     is_deeply [run_app('My::Plain') =~ /(hello)\z/,
       scalar $transport->events->@*],
       ['hello', 1];
+  };
+};
+
+describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
+  before each => sub {
+    Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+    Sentry::Runtime->reset;
+  };
+
+  after each => sub { Sentry::Runtime->reset };
+
+  # Without Plack::Middleware::SentrySDK
+  my $serve = sub (%env) {
+    my $app = My::Plain->psgi_app;
+    capture_stderr {
+      $app->({
+        'psgi.version'    => [1, 1],
+        'psgi.run_once'   => 0,
+        'psgi.input'      => \*STDIN,
+        'psgi.errors'     => \*STDERR,
+        'psgi.url_scheme' => 'http',
+        REQUEST_METHOD    => 'GET',
+        SERVER_NAME       => 'example.com',
+        SERVER_PORT       => 80,
+        %env,
+      });
+    };
+    return [Sentry::Runtime->server, Sentry::Transport::Queue->is_held];
+  };
+
+  it 'serves requests of a server, sending in its cleanup phase' => sub {
+    return pass 'needs CGI::PSGI' if !$Has_cgi_psgi;
+    my @cleanup;
+    my $served
+      = $serve->('psgix.cleanup' => 1, 'psgix.cleanup.handlers' => \@cleanup,);
+    $_->({}) for @cleanup;
+
+    is_deeply [$served, Sentry::Transport::Queue->is_held], [['psgi', 1], 0];
+  };
+
+  it 'sends at once without cleanup phase' => sub {
+    return pass 'needs CGI::PSGI' if !$Has_cgi_psgi;
+    is_deeply $serve->(), ['psgi', 0];
+  };
+
+  it 'serves no requests of a server when run once' => sub {
+    return pass 'needs CGI::PSGI' if !$Has_cgi_psgi;
+    is_deeply $serve->('psgi.run_once' => 1), [undef, 0];
   };
 };
 

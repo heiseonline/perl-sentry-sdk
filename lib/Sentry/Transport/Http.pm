@@ -6,15 +6,17 @@ use Sentry::DSN            ();
 use Sentry::Envelope       ();
 use Sentry::Envelope::Item ();
 use Sentry::Logger         qw(logger);
-use Sentry::SDK            ();
+use Sentry::Runtime        ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
 use List::Util                          qw(max);
+use Scalar::Util                        qw(weaken);
 use Sentry::Transport::Connection       ();
 use Sentry::Transport::Queue            ();
 use Sentry::Transport::Request          ();
 use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
+use Sentry::Transport::SenderProcess    ();
 use Sentry::Transport::State            ();
 use Sentry::Util                        qw(reject_unknown_attributes);
 use Time::HiRes;
@@ -37,6 +39,12 @@ use constant _DEFAULT_FLUSH_TIMEOUT => 2;
 # inside the event loop
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
 
+# Where a sender process is worth its memory (some 20 to 30 MB per worker)
+# without asking: mod_perl servers run many workers, Mojo::IOLoop sends in
+# the background itself
+use constant _SENDER_PROCESS_BY_DEFAULT =>
+  { map { ($_ => 1) } Sentry::Runtime::FASTCGI, Sentry::Runtime::PSGI };
+
 has dsn => undef;
 
 # The options of the same name (see Sentry::SDK)
@@ -47,8 +55,17 @@ has http_timeout => 2;
 has transport_compression_level => 6;
 has send_client_reports         => 1;
 
-# Envelopes held back while a request runs, at most
+# Envelopes held back while a request runs, or handed to the sender
+# process and not yet sent, at most
 has transport_queue_size => 100;
+
+# Whether a process serving many requests sends in a process of its own:
+# 1 under any such server, 0 never, undef (default) under the servers of
+# _SENDER_PROCESS_BY_DEFAULT
+has background_sender => undef;
+
+# What the sender process may take to send what it got when it ends
+has shutdown_timeout => 2;
 
 has _connection => sub ($self) {
   return Sentry::Transport::Connection->new(
@@ -66,8 +83,13 @@ has _loop_sender => sub ($self) {
   Sentry::Transport::Sender::Mojo->new(connection => $self->_connection);
 };
 
-has _sentry_client => sub { 'sentry.perl/' . Sentry::SDK->VERSION };
-has _headers       => sub ($self) {
+# Loaded here, not at compile time: the sender process gets the name from
+# the worker and must not load the whole SDK
+has _sentry_client => sub {
+  require Sentry::SDK;
+  'sentry.perl/' . Sentry::SDK->VERSION;
+};
+has _headers => sub ($self) {
   my @auth = (
     'Sentry sentry_version=' . _SENTRY_API_VERSION,
     'sentry_client=' . $self->_sentry_client,
@@ -100,9 +122,98 @@ sub from_options ($class, $options) {
     dsn => Sentry::DSN->parse($options->{dsn}),
     map { ($_ => $options->{$_}) }
       grep { defined $options->{$_} }
-      qw(http_proxy https_proxy ca_certs http_timeout),
-    qw(transport_compression_level send_client_reports transport_queue_size)
+      qw(http_proxy https_proxy ca_certs http_timeout shutdown_timeout),
+    qw(transport_compression_level send_client_reports transport_queue_size),
+    qw(background_sender)
   );
+}
+
+# The transport of the sender process: sends like $config's, which is
+# _sender_process_config of a transport of the worker
+sub for_sender_process ($class, $config) {
+  my $self = $class->new(
+    dsn               => Sentry::DSN->parse($config->{dsn}),
+    background_sender => 0,
+    _sentry_client    => $config->{sentry_client},
+    map { ($_ => $config->{$_}) }
+      qw(http_timeout shutdown_timeout transport_compression_level),
+    qw(send_client_reports transport_queue_size)
+  );
+
+  # Resolved by the worker, whose environment may be a request's
+  return $self->_connection(Sentry::Transport::Connection->new(
+    url => $self->_sentry_url,
+    map { ($_ => $config->{$_}) } qw(proxy ssl_options)
+  ));
+}
+
+# Made once: the attributes do not change once sending started
+has _sender_process_config => sub ($self) {
+  my $connection = $self->_connection;
+  return {
+    dsn           => $self->dsn->to_string,
+    sentry_client => $self->_sentry_client,
+    proxy         => $connection->proxy,
+    ssl_options   => $connection->ssl_options,
+    map { ($_ => $self->$_) }
+      qw(http_timeout shutdown_timeout transport_compression_level),
+    qw(send_client_reports transport_queue_size)
+  };
+};
+
+# The sender process of this process for this transport's configuration,
+# if it sends in one. $start: may be made, for an envelope to send.
+sub _sender_process ($self, $start = 0) {
+  my $server = Sentry::Runtime->server // return undef;
+  my $wanted = $self->background_sender
+    // _SENDER_PROCESS_BY_DEFAULT->{$server};
+  return undef if !$wanted || !Sentry::Transport::SenderProcess->is_supported;
+
+  my $config = $self->_sender_process_config;
+  return Sentry::Transport::SenderProcess->existing($config) if !$start;
+
+  my $process = Sentry::Transport::SenderProcess->for_config($config,
+    queue_size => $self->transport_queue_size);
+  if (!$process->on_pending) {
+    weaken(my $weak = $self);
+    $process->on_pending(sub ($process) {
+      $weak->_settle($process) if $weak;
+    });
+  }
+  return $process;
+}
+
+# Records what the sender process lost. What no sender got is sent here: by
+# $deadline (epoch) if given, else as without sender (held back during a
+# request).
+sub _settle ($self, $process, $deadline = undef) {
+  my $state = $self->_state;
+  for my $lost ($process->take_lost) {
+    my ($reason, $envelope) = $lost->@*;
+    logger->warn(
+      "Dropping @{[_describe($envelope)]}: the sender process lost it",
+      __PACKAGE__);
+    _record_lost($state, $reason, $envelope);
+  }
+  my @unsent = $process->take_unsent;
+  if (defined $deadline) {
+    $self->send_now($_, $deadline) for @unsent;
+  } else {
+    $self->_send_here(@unsent);
+  }
+  return;
+}
+
+sub _hand_over ($self, $process, $envelope) {
+  my $state = $self->_state;
+  $self->_attach_client_report($state, $envelope);
+  if (my $reason = $process->send($envelope)) {
+    logger->warn('Sender process busy, dropping ' . _describe($envelope),
+      __PACKAGE__);
+    _record_lost($state, $reason, $envelope);
+  }
+  $self->_settle($process);
+  return;
 }
 
 # Looked up for every use: a forked child gets a state of its own
@@ -124,6 +235,18 @@ sub send_envelope ($self, $envelope) {
 sub send_envelopes ($self, @envelopes) {
   return unless $self->dsn;
 
+  # Mojo::IOLoop sends in the background already, without another process
+  my $process = !$self->_sends_in_background && $self->_sender_process(1);
+  if ($process && !$process->failed) {
+    $self->_hand_over($process, $_) for @envelopes;
+    return;
+  }
+  $self->_send_here(@envelopes);
+  return;
+}
+
+# Without sender process
+sub _send_here ($self, @envelopes) {
   if (Sentry::Transport::Queue->is_held && !$self->_sends_in_background) {
     for my $envelope (@envelopes) {
       next
@@ -270,7 +393,9 @@ sub _encode ($self, $body) {
   return $body;
 }
 
-sub _send_client_report ($self, $deadline) {
+# Sends the pending client reports on their own, by $deadline (epoch) if
+# given
+sub send_client_report ($self, $deadline) {
   my $envelope = Sentry::Envelope->new;
   $self->_attach_client_report($self->_state, $envelope, 1);
   $self->send_now($envelope, $deadline) if $envelope->items->@*;
@@ -351,6 +476,10 @@ sub _handle_response ($self, $state, $response, $request) {
 # connections of the running event loop, which the parent does not run.
 sub disconnect ($self) {
   $self->_sender->disconnect;
+  if (my $process = $self->_sender_process) {
+    $process->stop;
+    $self->_settle($process);
+  }
   return;
 }
 
@@ -361,11 +490,28 @@ sub flush ($self, $timeout = undef) {
   my $drained  = Sentry::Transport::Queue->drain($deadline);
   return $drained if !$self->dsn;
 
-  $self->_send_client_report($deadline) if Time::HiRes::time < $deadline;
+  # A sender that is not running is not started for the client report
+  my $handed_over = 1;
+  my $process     = $self->_sender_process;
+  my $running     = $process && $process->is_running;
+  $self->_settle($process, $deadline) if $process;
+  if ($running) {
+    my $report = Sentry::Envelope->new;
+    $self->_attach_client_report($self->_state, $report, 1);
+    $self->_hand_over($process, $report) if $report->items->@*;
+    $handed_over = $process->flush($deadline);
+    $self->_settle($process, $deadline);
+  } elsif (Time::HiRes::time < $deadline) {
+    $self->send_client_report($deadline);
+  }
 
   my $remaining = max 0, $deadline - Time::HiRes::time;
   my $flushed   = $self->_loop_sender->flush($remaining);
-  return $drained && $self->_sender->flush($remaining) && $flushed ? 1 : 0;
+  return
+       $drained
+    && $handed_over
+    && $self->_sender->flush($remaining)
+    && $flushed ? 1 : 0;
 }
 
 1;
@@ -380,10 +526,12 @@ Sentry::Transport::Http - Sends envelopes to Sentry via HTTP
 
 The default L<Sentry::Transport>. It posts envelopes to the envelope
 endpoint of the DSN's Sentry, honors rate limits and suspends sending while
-Sentry fails. It sends with L<HTTP::Tiny> and waits for the response,
-except inside a running L<Mojo::IOLoop> of an application using
-Mojolicious: there it sends in the background with L<Mojo::UserAgent> (see
-L<Sentry::SDK/"flush">). Certificates are always verified, redirects are
+Sentry fails. In processes serving many requests (see
+L<Sentry::SDK/"background_sender">) it hands envelopes to a sender process
+of its own (L<Sentry::Transport::SenderProcess>), inside
+a running L<Mojo::IOLoop> of an application using Mojolicious it sends in
+the background with L<Mojo::UserAgent>, else it sends with L<HTTP::Tiny>
+and waits for the response (see L<Sentry::SDK/"SENDING">). Certificates are always verified, redirects are
 not followed.
 
 =head1 METHODS
@@ -393,8 +541,9 @@ not followed.
   my $transport = Sentry::Transport::Http->new(dsn => $dsn);
 
 C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>,
-C<http_timeout>, C<transport_compression_level>, C<send_client_reports>
-and C<transport_queue_size> are optional, see L<Sentry::SDK/"init">. Dies
+C<http_timeout>, C<shutdown_timeout>, C<transport_compression_level>,
+C<send_client_reports>, C<transport_queue_size> and C<background_sender>
+are optional, see L<Sentry::SDK/"init">. Dies
 on unknown attributes.
 
 =head2 from_options
@@ -420,6 +569,19 @@ time C<$deadline> at the latest, if given.
 The client reports of all transports of the process sending to the same
 Sentry.
 
+=head2 for_sender_process
+
+Internal: the transport of the sender process, sending like the worker's
+transport whose configuration it gets (see
+L<Sentry::Transport::SenderProcess>).
+
+=head2 send_client_report
+
+  $transport->send_client_report($deadline);
+
+Sends the pending client reports in an envelope of their own, the request
+ending by the epoch time C<$deadline> if given.
+
 =head2 disconnect
 
   $transport->disconnect;
@@ -428,7 +590,8 @@ Closes the connection that L<HTTP::Tiny> keeps open for the next envelope;
 the next one opens a new connection. For servers forking their workers
 after the SDK sent something, e.g. the Mojolicious plugin with a preforking
 server: each worker would otherwise keep a copy of the parent's
-connection open.
+connection open. A sender process of this process ends after sending what
+it got; the next envelope starts a new one.
 
 =head2 flush
 

@@ -115,6 +115,11 @@ The project id, the number at the end of the path.
 The organization id of a host like C<o1234.ingest.sentry.io> (sentry.io),
 C<undef> for other hosts.
 
+=head2 to_string
+
+The DSN as given, secret key included: for the SDK's own processes (see
+L<Sentry::Transport::SenderProcess>), never for events.
+
 =head2 to_public_string
 
 The DSN without the secret key.

@@ -155,6 +155,30 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
       is_deeply [$response->@{qw(status content)}, $seconds < 0.5, $sent],
         [200, 'hello', 1, ['transaction']];
     };
+
+    # Each worker hands its events to a sender process of its own
+    it "serves the next request while sending ($server->[0])" => sub {
+      my $sentry = Local::HttpServer->start(
+        (["HTTP/1.1 200 OK\r\n", "Content-Length: 0\r\n", "\r\n"]) x 3);
+      my $port = free_port();
+      my $pid  = start_server($server, $port, $sentry);
+
+      my ($statuses, $seconds, $sent) = eval {
+        my $http  = HTTP::Tiny->new(keep_alive => 0);
+        my $start = Time::HiRes::time;
+        my @statuses
+          = map { $http->get("http://127.0.0.1:$port/hello")->{status} } 1 .. 3;
+        my $seconds = Time::HiRes::time - $start;
+        (\@statuses, $seconds, envelope_types($sentry->requests));
+      };
+      my $error = $@;
+      kill 'TERM', -$pid;
+      waitpid $pid, 0;
+      die $error if $error;
+
+      is_deeply [$statuses, $seconds < 2, $sent],
+        [[200, 200, 200], 1, [('transaction') x 3]];
+    };
   }
 };
 

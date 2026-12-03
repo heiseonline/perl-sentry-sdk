@@ -2,8 +2,8 @@ package Local::Spec;
 use Sentry::Base;
 
 use Import::Into;
-use Local::Hermetic ();
-use Test::Spec      ();
+use Local::Hermetic;
+use Test::Spec ();
 
 # The preamble of the spec tests, internal to them. Test::Spec turns on all
 # warnings in its caller, so Sentry::Base comes after it, to turn off those

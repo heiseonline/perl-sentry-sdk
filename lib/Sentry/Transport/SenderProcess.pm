@@ -1,0 +1,452 @@
+package Sentry::Transport::SenderProcess;
+use Sentry::Base -base;
+
+use Config                                  qw(%Config);
+use File::Basename                          qw(basename);
+use IO::Select                              ();
+use List::Util                              qw(any min);
+use POSIX                                   ();
+use Sentry::JSON                            qw(encode_json);
+use Sentry::Logger                          qw(logger);
+use Sentry::Transport::ClientReports        qw(NETWORK_ERROR QUEUE_OVERFLOW);
+use Sentry::Transport::SenderProcess::Frame qw(
+  CONFIG
+  DONE
+  ENVELOPE
+  FLUSH
+  FLUSHED
+  frame
+  READY
+  take_frames
+);
+use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
+use Time::HiRes;
+
+# Like the background thread of sentry-python: a process serving requests
+# hands its envelopes to a sender process of its own and returns at once.
+# The sender posts them (Sentry::Transport::SenderProcess::Main), so
+# neither the response nor the worker waits for Sentry.
+#
+# The sender is a fresh perl (fork and exec), not a fork of the worker: a
+# forked copy would keep the worker's memory as it was, which the worker
+# changes page by page, so in the end each worker would count twice. Forked
+# twice, it is no child of the worker: no zombie, and the application's
+# wait() never sees it. It ends when its socket does, i.e. with the worker.
+
+use constant _READ_SIZE => 65_536;
+
+# Larger socket buffers take bigger envelopes at once (the system may cap
+# them, e.g. Linux at twice net.core.wmem_max)
+use constant _SOCKET_BUFFER => 4 * 1024 * 1024;
+
+# A sender that ended after it ran is started again at most this often
+use constant _RESTART_INTERVAL => 30;
+
+# Where /dev/fd is missing, file descriptors are closed up to this
+use constant _MAX_FD       => 65_536;
+use constant _EXEC_FAILED  => 127;
+use constant _STANDARD_FDS => 3;
+use constant _SAFE_PATH    => '/usr/bin:/bin';
+
+# What the sender needs to send (see Sentry::Transport::Http)
+has config => sub { {} };
+
+# Envelopes handed over and not yet done, at most
+has queue_size => 100;
+
+# Called with the sender when a request ends and it has envelopes it lost
+# or did not get (see take_lost, take_unsent)
+has on_pending => undef;
+
+has _socket     => undef;
+has _started_at => undef;
+has _ready      => 0;
+has _child      => undef;         # its pid, once ready
+has _in         => '';
+has _out        => sub { [] };    # messages not (completely) written yet
+has _offset     => 0;             # of the first of them written
+has _inflight   => sub { [] };    # [number, envelope] handed over, oldest first
+has _handed     => 0;             # envelopes handed to this sender
+has _flushes    => 0;
+has _flushed    => 0;
+has _lost       => sub { [] };    # [reason, envelope]
+
+# Why the sender cannot work in this process
+has failed => undef;
+
+# Envelopes no sender got, left to the caller: all of a sender that could
+# not start, else those not yet written when it ended
+has _unsent => sub { [] };
+
+# Per process: a forked child starts senders of its own
+my $Pid = $$;
+my %Senders;                      # configuration => sender
+
+sub _detect_fork () {
+  return if $Pid == $$;
+  $Pid = $$;
+
+  # The parent's sender ends with the parent, not with its children
+  $_->_close for values %Senders;
+  %Senders = ();
+  return;
+}
+
+sub is_supported ($class) {
+  return $^O ne 'MSWin32' && $Config{d_fork} ? 1 : 0;
+}
+
+# The sender of this process for $config, made (not started) if missing
+sub for_config ($class, $config, %args) {
+  _detect_fork();
+  my $key = encode_json($config);
+  return $Senders{$key} //= $class->new(config => $config, %args);
+}
+
+# The one for $config if this process has it
+sub existing ($class, $config) {
+  _detect_fork();
+  return $Senders{ encode_json($config) };
+}
+
+# For Sentry::Transport::Queue, when a request ends: writes what the socket
+# did not take at once. A sender found ended leaves its envelopes to
+# on_pending: there may be no next event for long.
+sub pump_all ($class) {
+  _detect_fork();
+  for my $sender (grep { $_->_socket } values %Senders) {
+    $sender->_poll;
+    my $on_pending = $sender->on_pending or next;
+    $on_pending->($sender) if $sender->_lost->@* || $sender->_unsent->@*;
+  }
+  return;
+}
+
+# For tests: forgets the senders, which end
+sub reset_all ($class) {
+  $_->_close for values %Senders;
+  %Senders = ();
+  return;
+}
+
+# Returns undef if the envelope was handed over (or left to the caller,
+# see failed), else the reason for dropping it
+sub send ($self, $envelope) {
+  $self->_poll;
+  if ($self->failed) {
+    push $self->_unsent->@*, $envelope;
+    return undef;
+  }
+
+  if (!$self->_socket) {
+    if (!$self->_may_start || !$self->_start) {
+      push $self->_unsent->@*, $envelope;
+      return undef;
+    }
+  }
+  return QUEUE_OVERFLOW if $self->_inflight->@* >= $self->queue_size;
+
+  my $number = $self->_handed + 1;
+  $self->_handed($number);
+  push $self->_inflight->@*, [$number, $envelope];
+  push $self->_out->@*,      frame(ENVELOPE, $envelope->serialize);
+  $self->_write;
+  return undef;
+}
+
+# A sender that ended unexpectedly is started again at most every
+# _RESTART_INTERVAL seconds; until then, the caller sends
+sub _may_start ($self) {
+  return !defined $self->_started_at
+    || Time::HiRes::time >= $self->_started_at + _RESTART_INTERVAL;
+}
+
+sub is_running ($self) {
+  $self->_poll;
+  return $self->_socket ? 1 : 0;
+}
+
+# What the caller has to record as lost: [reason, envelope]
+sub take_lost ($self) {
+  my @lost = $self->_lost->@*;
+  $self->_lost([]);
+  return @lost;
+}
+
+# The envelopes no sender got, for the caller to send
+sub take_unsent ($self) {
+  my @unsent = $self->_unsent->@*;
+  $self->_unsent([]);
+  return @unsent;
+}
+
+# Waits until the sender has sent (or dropped) what it got so far, and its
+# client reports, until $deadline (epoch). Returns whether it has.
+sub flush ($self, $deadline) {
+  $self->_poll;
+  return 1 if !$self->_socket;
+
+  my $flush = $self->_flushes + 1;
+  $self->_flushes($flush);
+  push $self->_out->@*, frame(FLUSH, $flush);
+
+  while (1) {
+    $self->_poll;
+    last if $self->_flushed >= $flush;
+    my $socket = $self->_socket or last;
+    my $left   = $deadline - Time::HiRes::time;
+    last if $left <= 0;
+
+    my $select = IO::Select->new($socket);
+    IO::Select->select($select, $self->_out->@* ? $select : undef, undef,
+      $left);
+  }
+  return $self->_flushed >= $flush ? 1 : 0;
+}
+
+# The sender ends once it has sent what it got (e.g. before a server forks
+# its workers). What it could not get yet is left to the caller.
+sub stop ($self) {
+  $self->_poll;
+  return if !$self->_socket;
+  $self->_ended('stopped', 1);
+
+  # Not ended unexpectedly: the next envelope starts a new one at once
+  $self->_started_at(undef);
+  return;
+}
+
+sub _start ($self) {
+  my ($mine, $theirs);
+  if (!socketpair($mine, $theirs, AF_UNIX, SOCK_STREAM, PF_UNSPEC)) {
+    return $self->_fail("Cannot create a socket: $!");
+  }
+  setsockopt($mine,   SOL_SOCKET, SO_SNDBUF, _SOCKET_BUFFER);
+  setsockopt($theirs, SOL_SOCKET, SO_RCVBUF, _SOCKET_BUFFER);
+
+  my $perl    = _perl() // return $self->_fail('No perl to run found');
+  my @command = (
+    $perl,
+    (map { '-I' . _untainted($_) } grep { !ref } @INC),
+    '-MSentry::Transport::SenderProcess::Main',
+    '-e',
+    'Sentry::Transport::SenderProcess::Main->run(@ARGV)',
+    $$,
+  );
+
+  # With CHLD ignored (as daemons do), waitpid would wait for all children
+  local $SIG{CHLD} = 'DEFAULT';
+  my $pid = fork;
+  return $self->_fail("Cannot fork: $!")  if !defined $pid;
+  _run_detached($mine, $theirs, @command) if !$pid;
+
+  waitpid $pid, 0;
+  undef $theirs;
+  $mine->blocking(0);
+
+  $self->_socket($mine)->_started_at(Time::HiRes::time);
+  $self->_ready(0)->_child(undef)->_in('');
+  $self->_handed(0);
+  $self->_out([frame(CONFIG, encode_json($self->config))])->_offset(0);
+  logger->log("Started the sender process for $$", __PACKAGE__);
+  return 1;
+}
+
+# In the first child, which exits at once, so that its child, the sender,
+# is reparented to init. Never returns.
+sub _run_detached ($mine, $theirs, @command) {
+  my $pid = fork;
+  POSIX::_exit(defined $pid ? 0 : 1) if !defined $pid || $pid;
+
+  # Whatever dies here must not return into the worker's code: this copy
+  # would serve its request a second time
+  eval { _exec($mine, $theirs, @command); 1 } or POSIX::_exit(_EXEC_FAILED);
+  POSIX::_exit(_EXEC_FAILED);
+}
+
+sub _exec ($mine, $theirs, @command) {
+
+  # Until exec, a signal must not run a handler of the worker
+  ## no critic (Variables::RequireLocalizedPunctuationVars)
+  $SIG{$_} = 'DEFAULT' for grep { $_ ne 'ZERO' } keys %SIG;
+  ## use critic
+
+  # The socket becomes STDIN; the server's (e.g. FastCGI's listening
+  # socket) must not stay open, nor STDOUT (CGI's response)
+  my $null = POSIX::open('/dev/null', POSIX::O_RDWR());
+  my $fd   = fileno $theirs;
+  _exit_unless(defined $null);
+  _exit_unless($fd == 0 || defined POSIX::dup2($fd, 0));
+  _exit_unless(defined POSIX::dup2($null, 1));
+  _exit_unless(defined POSIX::dup2($null, 2))
+    if any { $_ == 2 } fileno($mine), $fd;
+  POSIX::close($_) for grep { $_ > 2 } _open_fds();
+
+  local %ENV = _environment();
+  exec { $command[0] } @command or die "exec: $!\n";
+}
+
+# Taint mode: what the command consists of is the worker's own perl and
+# @INC, not input
+sub _untainted ($value) {
+  return $value =~ /\A(.*)\z/s ? $1 : $value;
+}
+
+sub _exit_unless ($ok) {
+  POSIX::_exit(_EXEC_FAILED) if !$ok;
+  return;
+}
+
+# mod_perl's $^X is the web server. Absolute, for taint mode.
+sub _perl () {
+  for my $perl ($^X, $Config{perlpath}) {
+    next if !defined $perl || basename($perl) !~ /perl/i;
+    my ($path) = $perl =~ m{\A(/[^\0]+)\z} or next;
+    return $path if -x $path;
+  }
+  return undef;
+}
+
+sub _open_fds () {
+  for my $dir ('/proc/self/fd', '/dev/fd') {
+    opendir my $dh, $dir or next;
+    my @fds = grep {/\A\d+\z/} readdir $dh;
+    closedir $dh;
+
+    # FreeBSD's /dev/fd without fdescfs lists 0 to 2 only
+    return @fds if @fds > _STANDARD_FDS;
+  }
+  my $max = POSIX::sysconf(POSIX::_SC_OPEN_MAX()) // _MAX_FD;
+  return 0 .. min($max, _MAX_FD) - 1;
+}
+
+# Without what describes a request (CGI, FastCGI): its headers, HTTP_PROXY
+# among them. The proxy is part of the configuration. Under taint mode, what
+# perl refuses to exec with: the sender looks up no program.
+sub _environment () {
+  my %environment = map { ($_ => $ENV{$_}) } grep {
+    !/\A(?:HTTP_|CONTENT_|REQUEST_|REMOTE_|SERVER_|SCRIPT_|PATH_INFO|PATH_TRANSLATED|QUERY_STRING|GATEWAY_INTERFACE|AUTH_TYPE|DOCUMENT_|HTTPS|FCGI_|MOD_PERL)/
+      && !/_proxy\z/i
+  } keys %ENV;
+  if (${^TAINT}) {
+    delete @environment{qw(IFS CDPATH ENV BASH_ENV)};
+    $environment{PATH} = _SAFE_PATH;
+  }
+  return %environment;
+}
+
+sub _fail ($self, $reason) {
+  logger->warn("$reason; sending without sender process", __PACKAGE__);
+  $self->failed($reason);
+  return 0;
+}
+
+# Reads the sender's messages and writes what is pending
+sub _poll ($self) {
+  my $socket = $self->_socket or return;
+  my $ended;
+  while (1) {
+    my $read = sysread $socket, my $chunk, _READ_SIZE;
+    if (!defined $read) {
+      next if $!{EINTR};
+      last if $!{EAGAIN} || $!{EWOULDBLOCK};
+      $ended = "reading failed: $!";
+      last;
+    }
+    if (!$read) {
+      $ended = 'it ended';
+      last;
+    }
+    $self->{_in} .= $chunk;
+  }
+
+  # Also what it told before it ended
+  for my $frame (take_frames(\$self->{_in})) {
+    my ($type, $payload) = $frame->@*;
+    if    ($type eq READY)   { $self->_ready(1)->_child($payload) }
+    elsif ($type eq DONE)    { $self->_done($payload) }
+    elsif ($type eq FLUSHED) { $self->_flushed($payload) }
+  }
+  return $self->_ended($ended) if defined $ended;
+  $self->_write;
+  return;
+}
+
+sub _done ($self, $number) {
+  $self->_inflight([grep { $_->[0] != $number } $self->_inflight->@*]);
+  return;
+}
+
+sub _write ($self) {
+  my $socket = $self->_socket or return;
+  my $out    = $self->_out;
+
+  # A sender that ended must not end the process
+  local $SIG{PIPE} = 'IGNORE';
+  while ($out->@*) {
+    my $offset  = $self->_offset;
+    my $written = syswrite $socket, $out->[0], length($out->[0]) - $offset,
+      $offset;
+    if (!defined $written) {
+      next if $!{EINTR};
+      last if $!{EAGAIN} || $!{EWOULDBLOCK};
+      return $self->_ended("writing failed: $!");
+    }
+    if ($offset + $written < length $out->[0]) {
+      $self->_offset($offset + $written);
+      next;
+    }
+    shift $out->@*;
+    $self->_offset(0);
+  }
+  return;
+}
+
+# Ending unexpectedly before it was ready, the sender cannot work here
+# (e.g. perl cannot load the SDK): the caller sends what it had. Else the
+# caller sends what it did not get, its last envelopes, whose frames are not
+# (completely) written. What it got, it sent unless it ended unexpectedly:
+# possibly not, but sending again could send twice. A new one starts with
+# the next envelope (see _RESTART_INTERVAL).
+sub _ended ($self, $why, $stopped = 0) {
+  $self->_close;
+  my @inflight  = map  { $_->[1] } $self->_inflight->@*;
+  my $unwritten = grep { substr($_, 0, 1) eq ENVELOPE } $self->_out->@*;
+  $self->_inflight([])->_out([])->_offset(0);
+  $self->_in('')->_flushed($self->_flushes);
+
+  if (!$self->_ready && !$stopped) {
+    $self->_fail("The sender process could not start ($why)");
+    push $self->_unsent->@*, @inflight;
+    return;
+  }
+  my @got = splice @inflight, 0, @inflight - $unwritten;
+  push $self->_unsent->@*, @inflight;
+  return if $stopped;
+
+  logger->warn("The sender process ended ($why)", __PACKAGE__);
+  push $self->_lost->@*, map { [NETWORK_ERROR, $_] } @got;
+  return;
+}
+
+# Dropping the last reference closes it
+sub _close ($self) {
+  $self->_socket(undef);
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::SenderProcess - Internal: sends envelopes in a process of its own
+
+=head1 DESCRIPTION
+
+Internal sender of L<Sentry::Transport::Http> for processes serving many
+requests: hands envelopes to a sender process through a socket and returns
+at once. See L<Sentry::SDK/"SENDING">.
+
+=cut

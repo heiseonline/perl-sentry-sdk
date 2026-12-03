@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                        qw(any);
 use Sentry::Logger                    qw(logger);
+use Sentry::Runtime                   qw(MOD_PERL);
 use Sentry::Scope                     ();
 use Sentry::Try                       qw(try_catch);
 use Sentry::Web::Request              qw(guarded);
@@ -180,6 +181,8 @@ sub _start ($r, %options) {
   $state->{isolation} = $isolation;
 
   my $data = $state->{data} = Sentry::Web::RequestData::ModPerl->new(r => $r);
+  # Forking a threaded process is not safe
+  Sentry::Runtime->serves_requests(MOD_PERL) if !Apache2::MPM->is_threaded;
   $state->{request} = Sentry::Web::Request->begin(
     data   => $data,
     name   => $r->method . ' ' . (split /\?/, $r->unparsed_uri // '/')[0],
@@ -288,7 +291,9 @@ them), its message is captured as unhandled exception (mechanism
 C<auto.http.mod_perl>), unless the application captured the error itself.
 
 Events captured during the request are held back and sent in the cleanup
-phase, after the response has been sent. The request data of events
+phase, after the response has been sent; the worker serves no other request
+meanwhile. With L<Sentry::SDK/"background_sender"> 1 and the prefork MPM, a
+sender process of each worker sends them instead. The request data of events
 contains method, URL, query string, headers and cookies (see
 L<Sentry::DataScrubber>); the body only once an application instrumented
 on its own (such as L<CGI::Application>) adopted the request.

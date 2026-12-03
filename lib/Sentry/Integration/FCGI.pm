@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                  qw(blessed refaddr weaken);
 use Sentry::Integration::Patcher  ();
+use Sentry::Runtime               qw(FASTCGI);
 use Sentry::Scope                 ();
 use Sentry::Web::Request          qw(guarded);
 use Sentry::Web::RequestData::Env ();
@@ -252,6 +253,7 @@ sub _begin ($environment, $stdout) {
     $Reading_header{ $state->{stdout} } = $state;
   }
 
+  Sentry::Runtime->serves_requests(FASTCGI);
   $state->{request} = Sentry::Web::Request->begin(
     data   => $data,
     name   => ($data->method // 'GET') . ' ' . $data->path,

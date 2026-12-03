@@ -78,6 +78,10 @@ sub _start ($class, $tls, @responses) {
   my $pid = fork // die "Cannot fork: $!";
   if (!$pid) {
     close $reader;
+
+    # A client that went away must not end the server before it recorded
+    # the request
+    local $SIG{PIPE} = 'IGNORE';
     _serve($server, $writer, @responses);
     close $writer;
     POSIX::_exit(0);
@@ -100,9 +104,10 @@ sub _serve ($server, $writer, @responses) {
 
     # Reading nothing would wait for data on a TLS connection
     read($client, $body, $length) if $length;
-    print {$writer} length("$request\r\n$body"), "\n$request\r\n$body";
+    my $record = length("$request\r\n$body") . "\n$request\r\n$body";
 
     if (!defined $response) {
+      print {$writer} $record;
       Time::HiRes::sleep(5);
       next;
     }
@@ -112,6 +117,10 @@ sub _serve ($server, $writer, @responses) {
       Time::HiRes::sleep(_PAUSE) if @parts;
     }
     close $client;
+
+    # After answering: a request bigger than the pipe's buffer blocks until
+    # read
+    print {$writer} $record;
   }
   return;
 }
@@ -120,15 +129,16 @@ sub url ($self, $path = '/') {
   return $self->scheme . '://127.0.0.1:' . $self->port . $path;
 }
 
-# Waits until the server answered all responses
+# Waits until the server answered all responses. Reads before waiting: the
+# server blocks on requests bigger than the pipe's buffer.
 sub requests ($self) {
-  waitpid $self->_pid, 0;
   my $reader = $self->_reader;
   my @requests;
   while (defined(my $length = <$reader>)) {
     read($reader, my $request, $length);
     push @requests, $request;
   }
+  waitpid $self->_pid, 0;
   return \@requests;
 }
 
