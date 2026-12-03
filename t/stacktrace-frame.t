@@ -44,6 +44,11 @@ describe 'Sentry::Stacktrace::Frame' => sub {
       [{ file => '/app/lib/My/Module.pm', line => 12 }];
   };
 
+  it 'carries the variables of the frame' => sub {
+    $frame->vars({ '$id' => 7 });
+    is_deeply decode_json(encode_json($frame))->{vars}, { '$id' => 7 };
+  };
+
   it 'omits the function of code outside of subroutines' => sub {
     $frame->function(undef)->in_app(0);
     my $json = decode_json(encode_json($frame));

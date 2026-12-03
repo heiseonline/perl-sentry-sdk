@@ -33,6 +33,7 @@ sub default_options () {
     http_timeout                => 2,
     ignore_errors               => [],
     ignore_transactions         => [],
+    include_local_variables     => 1,
     include_source_context      => 1,
     max_breadcrumbs             => 100,
     max_spans                   => 1000,

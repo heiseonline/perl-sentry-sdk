@@ -15,6 +15,7 @@ use Mojo::Server::Daemon;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
+use Sentry::Stacktrace::LocalVariables;
 use Mojo::IOLoop;
 use Mojo::Promise;
 use Scalar::Util 'weaken';
@@ -221,7 +222,10 @@ use Test::Mojo;
     );
   }
 
-  sub dies { die 'boom' }
+  sub dies ($self) {
+    my $order_id = 42;
+    die 'boom';
+  }
 }
 
 {
@@ -293,6 +297,23 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       [
         { type => 'auto.http.mojolicious', handled => false },
         Sentry::Severity->Error
+      ];
+  };
+
+  it 'sends the variables of the frames of an action' => sub {
+    return pass 'PadWalker is not installed'
+      if !Sentry::Stacktrace::LocalVariables->is_available;
+    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    my ($innermost)
+      = reverse $http->requests->[0]{body}{exception}{values}[-1]{stacktrace}
+      {frames}->@*;
+    my %vars = ($innermost->{vars} // {})->%*;
+    $vars{'$self'} =~ s/\(0x\w+\)\z//;
+    is_deeply [$innermost->{function}, \%vars],
+      [
+        'MyApp::Controller::Foo::dies',
+        { '$order_id' => 42, '$self' => 'MyApp::Controller::Foo=HASH' }
       ];
   };
 

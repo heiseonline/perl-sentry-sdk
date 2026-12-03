@@ -23,15 +23,20 @@ my @Entries;
 # A field hash forgets references with the exception
 fieldhash my %By_reference;
 
-# Frames in caller() layout, innermost (the die) first
-sub record ($package, $exception, $frames) {
+# Frames in caller() layout, innermost (the die) first. $variables returns
+# the variables of the frames (see Sentry::Stacktrace::LocalVariables): only
+# called for a new throw, a rethrow keeps those of the original one.
+sub record ($package, $exception, $frames, $variables = undef) {
   my $existing = _entry_for($exception);
   my $entry
     = $existing
     && (!$existing->{frames} || _is_rethrow($existing->{frames}, $frames))
     ? $existing
     : {};
-  $entry->{frames} //= $frames;
+  if (!$entry->{frames}) {
+    $entry->{frames}    = $frames;
+    $entry->{variables} = $variables && $variables->();
+  }
   _store($exception, $entry);
   return;
 }
@@ -41,12 +46,17 @@ sub frames_for ($package, $exception) {
   return $entry && $entry->{frames};
 }
 
+sub variables_for ($package, $exception) {
+  my $entry = _entry_for($exception);
+  return $entry && $entry->{variables};
+}
+
 # A framework that handed the exception to an error handler knows that the
 # handler's `die $error` rethrows it, which record cannot tell from a new
 # throw: the handler runs outside the stack the exception was thrown in.
-sub restore_throw ($package, $exception, $frames) {
+sub restore_throw ($package, $exception, $frames, $variables = undef) {
   my $entry = _entry_for($exception) // {};
-  $entry->{frames} = $frames;
+  $entry->@{qw(frames variables)} = ($frames, $variables);
   _store($exception, $entry);
   return;
 }
@@ -154,7 +164,8 @@ Sentry::Stacktrace::Registry - Internal: where recent exceptions were thrown
 
 Internal; not part of the public API, may change without notice. Remembers
 the call stack of recently thrown exceptions that carry none themselves
-(recorded by L<Sentry::Integration::DieHandler>), and whether an exception
-was captured since, so that a rethrown exception is not reported twice.
+(recorded by L<Sentry::Integration::DieHandler>), the variables of its
+frames, and whether an exception was captured since, so that a rethrown
+exception is not reported twice.
 
 =cut

@@ -17,6 +17,7 @@ use Sentry::Normalizer                  ();
 use Sentry::Severity                    ();
 use Sentry::Options                     ();
 use Sentry::Stacktrace                  ();
+use Sentry::Stacktrace::LocalVariables  ();
 use Sentry::Stacktrace::Origin          ();
 use Sentry::Stacktrace::Registry        ();
 use Sentry::Envelope                    ();
@@ -230,8 +231,11 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
 sub _exception_value ($self, $exception, $is_captured) {
   # Without a known stack the best we have is the capturing call site, which
   # an exception of other languages would have in its traceback, too
-  my @options = $self->_stacktrace_options;
-  my $frames  = $exception->caller_frames;
+  my @options = (
+    $self->_stacktrace_options,
+    local_variables => $exception->local_variables,
+  );
+  my $frames = $exception->caller_frames;
   my $stacktrace
     = $frames      ? Sentry::Stacktrace->new(caller_frames => $frames, @options)
     : $is_captured ? Sentry::Stacktrace->from_caller(@options)
@@ -247,15 +251,26 @@ sub _exception_value ($self, $exception, $is_captured) {
 }
 
 sub _stacktrace_options ($self) {
-  my $options = $self->_options;
   return (
-    origin => Sentry::Stacktrace::Origin->new(
-      map  { ($_ => $options->{$_}) }
-      grep { $options->{$_} } qw(in_app_include in_app_exclude project_root)
-    ),
-    include_source_context => $options->{include_source_context},
+    origin                 => $self->_origin,
+    include_source_context => $self->_options->{include_source_context},
   );
 }
+
+sub _origin ($self) {
+  my $options = $self->_options;
+  return Sentry::Stacktrace::Origin->new(map { ($_ => $options->{$_}) }
+    grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
+}
+
+# Takes the variables of the frames of thrown exceptions, if enabled and
+# PadWalker is installed. Kept: the die handler asks at every die.
+has local_variables => sub ($self) {
+  return undef
+    if !$self->_options->{include_local_variables}
+    || !Sentry::Stacktrace::LocalVariables->is_available;
+  return Sentry::Stacktrace::LocalVariables->new(origin => $self->_origin);
+};
 
 # Like sentry-python with attach_stacktrace: messages get the stack of the
 # place they were captured at, as current thread. Sentry groups them by it.
@@ -822,6 +837,12 @@ transport; dies if the transport cannot be created.
 The transport and the integrations of the client, installing the
 integrations, and replacing the callback options (L<Sentry::SDK/"before_send">
 etc.) of a persistent process per request.
+
+=head2 local_variables
+
+What takes the variables of the frames of thrown exceptions (a
+L<Sentry::Stacktrace::LocalVariables>), C<undef> if
+L<Sentry::SDK/"include_local_variables"> is off or L<PadWalker> is missing.
 
 =head2 should_propagate_trace, org_id, is_tracing_enabled, dynamic_sampling_context
 

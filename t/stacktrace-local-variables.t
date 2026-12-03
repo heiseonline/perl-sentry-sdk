@@ -1,0 +1,285 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  eval { require PadWalker; 1 }
+    or Test::More::plan(skip_all => 'PadWalker is not installed');
+}
+
+use Exception::Class ('My::TracedError');
+use File::Spec   ();
+use Sentry::JSON qw(decode_json encode_json);
+use Sentry::SDK;
+use Sentry::Stacktrace::LocalVariables;
+use Sentry::Stacktrace::Origin;
+use Sentry::Stacktrace::Registry;
+use Sentry::Transport::Memory;
+use Tie::Hash ();
+use Try::Tiny;
+
+# Not a lexical, which would be in scope in the frames of this file
+our $Transport;
+
+sub init (%options) {
+  $Transport = Sentry::Transport::Memory->new;
+  Sentry::Stacktrace::Registry->clear;
+  Sentry::SDK->init({
+    transport => $Transport, project_root => $FindBin::RealBin, %options });
+  return;
+}
+
+# The frames of the captured exception, outermost first, as sent
+sub frames_of ($exception) {
+  $Transport->clear;
+  Sentry::SDK->capture_exception($exception);
+  my $event = decode_json(encode_json($Transport->events->[0]));
+  return $event->{exception}{values}[-1]{stacktrace}{frames};
+}
+
+# The variables of the frames of this file, innermost first
+sub variables_of ($exception) {
+  my $file = File::Spec->rel2abs(__FILE__);
+  return [map { $_->{vars} }
+      reverse grep { $_->{abs_path} eq $file } frames_of($exception)->@*];
+}
+
+sub fails ($argument) {
+  my $local = 'inner';
+  die "failed\n";
+}
+
+sub calls_fails { my $count = 2; fails('given') }
+
+# Subroutines of a file with a lexical of its own, like a cache
+{
+  my $File_cache = 'cached';
+  sub uses_cache    { my $value = $File_cache; die "failed\n" }
+  sub ignores_cache { my $value = 1;           die "failed\n" }
+}
+
+describe 'Local variables of stack frames' => sub {
+  before each => sub { init() };
+
+  it 'are those in scope at each frame where the exception was thrown' =>
+    sub {
+      eval { calls_fails() };
+
+      is_deeply variables_of($@), [
+        { '$argument' => 'given', '$local' => 'inner' }, { '$count' => 2 },
+        {},    # the test
+        {},    # runtests at the top of the file
+      ];
+    };
+
+  it 'are those of the code of a string eval, not of its frame' => sub {
+    my $outer = 'outer';
+    eval {
+      my $in_eval = 1;
+      eval q{ my $in_string_eval = 2; calls_fails() };    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+      die $@;
+    };
+
+    # Innermost first: fails, calls_fails, the call in the string eval
+    # and the place of the eval in this file
+    my @frames = reverse frames_of($@)->@*;
+    is_deeply [
+      map { [$_->{filename} =~ /\A\(eval/ ? 'string eval' : 'file', $_->{vars}
+      ] } @frames[2, 3]
+      ],
+      [
+        [
+          'string eval',
+          { '$in_string_eval' => 2, '$in_eval' => 1, '$outer' => 'outer' }
+        ],
+        ['file', undef],
+      ];
+  };
+
+  it 'are matched to the frames of an exception object with a trace' => sub {
+    my $object = sub { my $id = 7; My::TracedError->throw('traced') };
+    eval { $object->() };
+
+    is_deeply variables_of($@)->[0], { '$id' => 7 };
+  };
+
+  it 'of a named subroutine leave out lexicals of the file it does not use' =>
+    sub {
+      my @variables = map {
+        eval { $_->() };
+        variables_of($@)->[0]
+      } \&uses_cache, \&ignores_cache;
+
+      is_deeply \@variables,
+      [{ '$value' => 'cached', '$File_cache' => 'cached' }, { '$value' => 1 }];
+    };
+
+  it 'are those of the original throw after a rethrow' => sub {
+    eval {
+      eval { calls_fails() };
+      my $rethrown_at = 'outer';
+      die $@;
+    };
+
+    is_deeply variables_of($@)->[0],
+      { '$argument' => 'given', '$local' => 'inner' };
+  };
+
+  it 'are values of the moment of the throw, not keeping objects alive' =>
+    sub {
+      my $destroyed = 0;
+
+      package My::Guard {
+        sub DESTROY { ${ $_[0]{destroyed} }++ }
+      }
+      eval {
+        my $guard = bless { destroyed => \$destroyed }, 'My::Guard';
+        my @list  = (1, 2);
+        die "failed\n";
+      };
+      my $destroyed_before_capture = $destroyed;
+
+      is_deeply [$destroyed_before_capture, variables_of($@)->[0]{'@list'}],
+      [1, [1, 2]];
+    };
+
+  it 'are scrubbed like the other data of events' => sub {
+    init(denylist => ['customer']);
+    eval {
+      my $password = 'secret';
+      my %headers  = (Authorization => 'Bearer x', Accept => 'text/html');
+      my $customer = 'Jane';
+      die "failed\n";
+    };
+
+    is_deeply variables_of($@)->[0],
+      {
+        '$password' => '[Filtered]',
+        '%headers'  => { Authorization => '[Filtered]', Accept => 'text/html' },
+        '$customer' => '[Filtered]',
+      };
+  };
+
+  it 'are limited in depth, breadth and length, objects as strings' => sub {
+    my $object = bless {}, 'My::Object';
+    eval {
+      my $deep  = { a => { b => { c => { d => 1 } } } };
+      my @wide  = (1 .. 12);
+      my $long  = 'x' x 2000;
+      my $thing = $object;
+      die "failed\n";
+    };
+
+    my $variables = variables_of($@)->[0];
+    is_deeply [@$variables{qw($deep @wide $thing)},
+      length $variables->{'$long'}],
+      [
+        { a => { b => '[Object]' } }, [1 .. 10, '[MaxProperties ~]'],
+        "$object",                    1024,
+      ];
+  };
+
+  it 'leave a hash being iterated and tied ones alone' => sub {
+    tie my %tied, 'Tie::StdHash';
+    %tied = (key => 'value');
+    my %iterated   = map { ($_ => 1) } 1 .. 3;
+    my $iterations = 0;
+    while (my ($key) = each %iterated) {
+      eval { die "failed\n" };
+      last if ++$iterations > 3;
+    }
+    my $variables = variables_of($@)->[0];
+
+    is_deeply [$iterations, @$variables{qw(%iterated %tied)}],
+      [3, '[Object]', '[Object]'];
+  };
+
+  it 'are not taken without include_local_variables' => sub {
+    init(include_local_variables => 0);
+    eval { calls_fails() };
+
+    is_deeply [grep {defined} variables_of($@)->@*], [];
+  };
+
+  it 'are not taken without PadWalker' => sub {
+    no warnings 'redefine';
+    local *Sentry::Stacktrace::LocalVariables::is_available = sub {0};
+    init();
+    eval { calls_fails() };
+
+    is_deeply [grep {defined} variables_of($@)->@*], [];
+  };
+
+  it 'are not taken for exceptions the SDK throws' => sub {
+
+    package Sentry::Fake {
+      sub throws { my $internal = 1; die "internal\n" }
+    }
+    eval { Sentry::Fake::throws() };
+
+    is(Sentry::Stacktrace::Registry->variables_for("internal\n"), undef);
+  };
+
+  it 'go to the innermost frames of a recursion' => sub {
+    my $recurses;
+    $recurses = sub ($depth) {
+      return $recurses->($depth - 1) if $depth;
+      die "deep\n";
+    };
+    eval { $recurses->(7) };
+
+    is_deeply [map { $_ && $_->{'$depth'} } variables_of($@)->@*],
+      [0 .. 4, (undef) x 5];
+  };
+
+  it 'are taken for exceptions caught by Try::Tiny' => sub {
+    my $error;
+    try { my $in_try = 1; die "failed\n" } catch { $error = $_ };
+
+    is_deeply variables_of($error)->[0],
+      { '$in_try' => 1, '$error' => undef };
+  };
+};
+
+describe 'Sentry::Stacktrace::LocalVariables' => sub {
+  my $local_variables = Sentry::Stacktrace::LocalVariables->new;
+  my $frames          = sub { Sentry::Stacktrace->from_caller->caller_frames };
+
+  it 'takes up to 5 frames, application code first' => sub {
+    my $variables = Sentry::Stacktrace::LocalVariables->new(origin =>
+        Sentry::Stacktrace::Origin->new(in_app_exclude => ['My::Lib']));
+
+    package My::Lib {
+
+      sub nested ($lib_depth, $code) {
+        return $lib_depth ? nested($lib_depth - 1, $code) : $code->();
+      }
+    }
+    my $app;
+    $app = sub ($app_depth) {
+      return $app_depth ? $app->($app_depth - 1) : My::Lib::nested(
+        3,
+        sub { my $closed_over = $app_depth; $variables->capture($frames->()) }
+      );
+    };
+    my $captured = $app->(2);
+
+    # The callback (closing over $app_depth), $app thrice, this test
+
+    is_deeply [map { [sort grep {/_depth\z/} keys $_->[2]->%*] } @$captured],
+      [(['$app_depth']) x 4, []];
+  };
+
+  it 'takes up to 50 stacks per second' => sub {
+    no warnings 'redefine';
+    local *Time::HiRes::time = sub {1000};
+    my @taken
+      = grep {defined} map { $local_variables->capture($frames->()) } 1 .. 60;
+    local *Time::HiRes::time = sub {1001};
+
+    is_deeply [scalar @taken, defined $local_variables->capture($frames->())],
+      [50, 1];
+  };
+};
+
+runtests;

@@ -24,6 +24,9 @@ feature 'plack', 'PSGI middleware' => sub {
   requires 'Plack';
 };
 
+# The values of variables in stack trace frames (include_local_variables)
+recommends 'PadWalker', '2.0';
+
 suggests 'Cpanel::JSON::XS', '3.0201';
 
 on 'test' => sub {

@@ -4,6 +4,7 @@ use Mojo::Base 'Mojolicious::Plugin', -signatures;
 use Mojolicious;
 use Mojo::IOLoop                    ();
 use Scalar::Util                    qw(weaken);
+use Sentry::Integration::DieHandler ();
 use Sentry::Runtime                 qw(MOJO PSGI);
 use Sentry::Scope                   ();
 use Sentry::SDK                     ();
@@ -44,10 +45,13 @@ sub register ($self, $app, $conf) {
     }
   );
 
+  # Mojolicious turns the exceptions of actions into Mojo::Exception objects
+  # with a die handler of its own, which hides the SDK's: the variables of
+  # their frames would be lost
   $app->hook(
     around_action => sub ($next, $c, $action, $last) {
       guarded(sub { _name_transaction($c) }) if $last;
-      return $next->();
+      return Sentry::Integration::DieHandler->in_front($next);
     }
   );
 

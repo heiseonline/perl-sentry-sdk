@@ -68,6 +68,46 @@ describe 'Sentry::Stacktrace::Registry' => sub {
       is_deeply $Registry->frames_for("thrown\n"), $thrown;
     };
 
+  describe 'variables of the frames' => sub {
+    my $taken;
+    my $elsewhere = [[@Die], ['main', 'app.pl', 30, 'My::other']];
+    my $variables = sub ($name) {
+      return sub { $taken++; [['My.pm', 3, { '$name' => $name }]] };
+    };
+
+    before each => sub {
+      $taken = 0;
+      $Registry->record("thrown\n", $original, $variables->('first'));
+    };
+
+    it 'are taken for a new throw' => sub {
+      $Registry->record("thrown\n", $elsewhere, $variables->('new'));
+      is_deeply [$Registry->variables_for("thrown\n"), $taken],
+        [[['My.pm', 3, { '$name' => 'new' }]], 2];
+    };
+
+    it 'are kept on a rethrow, without taking them again' => sub {
+      $Registry->record(
+        "thrown\n",
+        [['My', 'My.pm', 9, '__ANON__'], [@In_outer]],
+        $variables->('rethrown')
+      );
+      is_deeply [$Registry->variables_for("thrown\n"), $taken],
+        [[['My.pm', 3, { '$name' => 'first' }]], 1];
+    };
+
+    it 'are restored with the throw' => sub {
+      my ($frames, $kept)
+        = map { $Registry->$_("thrown\n") } qw(frames_for variables_for);
+      $Registry->record("thrown\n", $elsewhere, $variables->('new'));
+      $Registry->restore_throw("thrown\n", $frames, $kept);
+
+      is_deeply [map { $Registry->$_("thrown\n") }
+          qw(frames_for variables_for)],
+        [$original, [['My.pm', 3, { '$name' => 'first' }]]];
+    };
+  };
+
   it 'replaces the frames of the same message thrown on another path' => sub {
     my $other = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
     $Registry->record("boom\n", $other);

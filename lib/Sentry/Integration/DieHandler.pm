@@ -6,6 +6,8 @@ use List::Util                   qw(any);
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
+use Sentry::Logger               qw(logger);
+use Sentry::Try                  qw(try_catch);
 use Sentry::Util                 qw(signal_handler);
 use Sentry::Web::Request         ();
 
@@ -39,6 +41,13 @@ sub setup_once ($self, $add_global_event_processor) {
   return;
 }
 
+# Loads PadWalker now, not at the first die: in the parent of preforked
+# workers, before requests
+sub setup ($self, $client) {
+  $client->local_variables;
+  return;
+}
+
 sub _handler_before ($previous) {
   return sub {
     my ($exception) = @_;
@@ -63,7 +72,21 @@ sub _on_die ($exception, $frames) {
   my $ends_program = !$Program_ends && _ends_program();
   Sentry::Integration::Base::guarded(sub {
     $exception = _without_cgi_carp_stamp($exception) if $ends_program;
-    Sentry::Stacktrace::Registry->record($exception, $frames);
+    # An optional extra: failing, it must not cost the stack trace
+    my $local_variables = Sentry::Scope->get_client->local_variables;
+    Sentry::Stacktrace::Registry->record(
+      $exception,
+      $frames,
+      $local_variables && sub {
+        try_catch(
+          sub { $local_variables->capture($frames) },
+          sub ($error) {
+            logger->error("Taking the local variables failed: $error");
+            return undef;
+          }
+        );
+      }
+    );
 
     # Also when the application rethrows it once more
     Sentry::Stacktrace::Registry->mark_reported($exception)

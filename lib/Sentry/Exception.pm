@@ -89,6 +89,17 @@ sub _complete_frames (@frames) {
   return @complete ? \@complete : undef;
 }
 
+# The variables of the frames where the exception was thrown, see
+# Sentry::Stacktrace::LocalVariables. An object that a framework's die
+# handler made of a message (Mojo::Exception) has those of the message.
+sub local_variables ($self) {
+  my $thrown = $self->thrown;
+  return Sentry::Stacktrace::Registry->variables_for($thrown)
+    // (blessed $thrown
+      ? Sentry::Stacktrace::Registry->variables_for(_message($thrown))
+      : undef);
+}
+
 sub cause ($self) {
   my $thrown = $self->thrown;
   return undef if !blessed $thrown;

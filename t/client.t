@@ -531,6 +531,33 @@ describe 'Sentry::Client' => sub {
         };
     };
 
+    it 'filters the variables of stack trace frames' => sub {
+      my $frames = sub (%vars) {
+        { frames => [{ function => 'run', vars => {%vars} }] };
+      };
+      my $event = $sent->({
+        exception => {
+          values => [{
+            type       => 'Error',
+            stacktrace => $frames->('$token' => 't', '%headers' => {%data})
+          }]
+        },
+        threads => {
+          values =>
+            [{ stacktrace => $frames->('$password' => 'p', '$a' => 1) }]
+        },
+      });
+
+      is_deeply [
+        $event->{exception}{values}[0]{stacktrace},
+        $event->{threads}{values}[0]{stacktrace}
+        ],
+        [
+          $frames->('$token'    => '[Filtered]', '%headers' => {%scrubbed}),
+          $frames->('$password' => '[Filtered]', '$a'       => 1),
+        ];
+    };
+
     it 'keeps personal data with send_default_pii' => sub {
       my $event = $sent->(
         {

@@ -4,6 +4,8 @@ use Local::Spec;
 
 use Sentry::JSON qw(encode_json true);
 use Sentry::Normalizer;
+use Tie::Array ();
+use Tie::Hash  ();
 
 {
 
@@ -113,6 +115,52 @@ describe 'Sentry::Normalizer' => sub {
     }
 
     is_deeply [$iterations, $normalized], [3, { iterated => '[Object]' }];
+  };
+
+  describe 'with max_nodes' => sub {
+    before each => sub {
+      $normalizer = Sentry::Normalizer->new(max_breadth => 3, max_nodes => 6);
+    };
+
+    it 'enters no container beyond that many values' => sub {
+      is_deeply $normalizer->normalize({
+        a => [1, 2], b => { c => 1 }, c => [3] }),
+        { a => [1, 2], b => { c => 1 }, c => '[Array]' }, 'hash';
+      is_deeply $normalizer->normalize([[1, 2, 3], [4], [5]]),
+        [[1, 2, 3], [4], '[Array]'], 'array';
+    };
+
+    it 'stringifies objects without calling TO_JSON' => sub {
+      my $object = My::Serializable->new;
+      is_deeply $normalizer->normalize([$object]), ["$object"];
+    };
+
+    it 'leaves tied containers alone' => sub {
+      tie my %hash,  'Tie::StdHash';
+      tie my @array, 'Tie::StdArray';
+      %hash  = (a => 1);
+      @array = (1);
+
+      is_deeply $normalizer->normalize([\%hash, \@array]),
+        ['[Object]', '[Array]'];
+    };
+
+    it 'copies booleans and stringifies other references to scalars' => sub {
+      my $text       = 'text';
+      my $normalized = $normalizer->normalize([\1, \0, \$text]);
+
+      is_deeply [$normalized, $normalized->[0] == \1],
+        [[\1, \0, "${\ \$text}"], ''];
+    };
+
+    it 'takes any keys of a big hash, in order' => sub {
+      my %big        = map { ($_ => 1) } 'a' .. 'z';
+      my $normalized = $normalizer->normalize(\%big);
+      my @keys       = grep { $_ ne '...' } sort keys %$normalized;
+
+      is_deeply [scalar @keys, $normalized->{'...'}, scalar keys %big],
+        [3, '[MaxProperties ~]', 26];
+    };
   };
 };
 

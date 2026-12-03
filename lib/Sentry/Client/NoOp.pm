@@ -20,6 +20,8 @@ sub get_options ($self) {
 
 sub get_integration ($self, $class) {undef}
 
+sub local_variables ($self) {undef}
+
 sub setup_integrations ($self) {return}
 
 sub update_callbacks ($self, $options) {return}

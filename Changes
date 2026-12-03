@@ -549,6 +549,9 @@ Revision history for Sentry-SDK
       integration are skipped without it. Migration: none.
     - Future::AsyncAwait is a new test recommendation: the test of async
       subs resuming in their scopes is skipped without it. Migration: none.
+    - PadWalker is a new recommendation, for the variables of stack trace
+      frames (include_local_variables); without it, frames carry none.
+      Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
@@ -732,6 +735,12 @@ Revision history for Sentry-SDK
       The value is the message without the `[<time>] <script>: ` stamp
       CGI::Carp puts in front of each line, which would make every event
       a title of its own; the server's error log still gets it.
+    - Frames of exceptions carry the values of the variables in scope where
+      the exception was thrown (new option include_local_variables, on by
+      default like in sentry-python, if PadWalker is installed). They are
+      taken by the die handler and copied at once; limited to 5 frames,
+      application code first, small values and 50 exceptions per second,
+      as this runs at every die. Scrubbed like the other event data.
 
     Integrations
 

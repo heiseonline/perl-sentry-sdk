@@ -25,10 +25,19 @@ use constant _NOISE_MODULES => lock_hashref_recurse({
 use constant _SDK_FILE =>
   qr{\A(?:Sentry/|${\ join '|', map { s{::}{/}gr . '\.pm\z' } _SDK_MODULES})};
 
+# The SDK's own code and helpers wrapping every call, judged by the package
+# of a frame of the current stack
+sub is_sdk_package ($package, $name) {
+  return exists _NOISE_MODULES->{$name} || $name =~ /\ASentry::/;
+}
+
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
 has caller_frames          => sub { [] };
 has origin                 => sub { Sentry::Stacktrace::Origin->new };
 has include_source_context => 1;
+
+# The variables of frames, see Sentry::Stacktrace::LocalVariables
+has local_variables => undef;
 
 # Frames of the stack traces exception objects bring may name another
 # package than that of the code (e.g. the one of the called subroutine):
@@ -37,8 +46,7 @@ has frame_filter => sub ($self) {
   my $sdk_files = $self->_sdk_files;
   return sub ($frame) {
     my $module = $frame->module // '';
-    return !(exists _NOISE_MODULES->{$module}
-      || $module =~ /\ASentry::/
+    return !(__PACKAGE__->is_sdk_package($module)
       || exists $sdk_files->{ $frame->abs_path });
   };
 };
@@ -74,12 +82,23 @@ sub from_caller ($package, @attributes) {
 sub _build_frames ($self) {
   my $origin = $self->origin;
 
+  # Innermost first, as the variables were taken: the outer frames of a
+  # recursion beyond those taken have none
+  my %variables_at;
+  push $variables_at{ _place($_->@[0, 1]) }->@*, $_->[2]
+    for ($self->local_variables // [])->@*;
+  my @variables = map {
+    _is_eval_block($_)
+      ? undef
+      : shift(($variables_at{ _place($_->@[1, 2]) } // [])->@*)
+  } $self->caller_frames->@*;
+
   my (@frames, $enclosing);
   for my $caller_frame (reverse $self->caller_frames->@*) {
+    my $vars = pop @variables;
     my ($module, $filename, $line, $subroutine) = $caller_frame->@*;
     $subroutine //= '';
-    next
-      if $subroutine eq '(eval)' && !defined $caller_frame->[CALLER_EVALTEXT];
+    next if _is_eval_block($caller_frame);
 
     my $package = _stable_package($module);
     push @frames,
@@ -91,6 +110,7 @@ sub _build_frames ($self) {
         function               => _stable_function($enclosing),
         in_app                 => $origin->is_in_app($package, $filename),
         include_source_context => $self->include_source_context,
+        vars                   => $vars,
       );
 
     $enclosing = $subroutine eq '' ? undef : $subroutine
@@ -98,6 +118,17 @@ sub _build_frames ($self) {
   }
 
   return grep { $self->frame_filter->($_) } @frames;
+}
+
+sub _is_eval_block ($caller_frame) {
+  return ($caller_frame->[CALLER_SUBROUTINE] // '') eq '(eval)'
+    && !defined $caller_frame->[CALLER_EVALTEXT];
+}
+
+# Frames of exceptions with a stack trace of their own are not those the die
+# handler saw: they are matched by their place, outermost first
+sub _place ($file, $line) {
+  return "$file\0$line";
 }
 
 # Packages named after the encoded absolute path of a file: Plack::Util

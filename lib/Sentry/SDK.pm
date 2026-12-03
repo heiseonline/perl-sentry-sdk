@@ -1319,6 +1319,47 @@ C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
 code (C<#line>) and must not make the SDK send arbitrary files. Set to 0 to
 send no source code to Sentry.
 
+=head3 include_local_variables
+
+Stack trace frames of exceptions carry the values of the lexical (C<my>)
+variables in scope where the exception was thrown, like sentry-python's
+option of that name; in a named subroutine, the lexicals of the file only
+if it uses them. Enabled by default if L<PadWalker> is installed (a
+recommended dependency); without it, frames carry no variables. Set to 0 to
+send none.
+
+Perl unwinds the frames before an exception can be captured, so the
+values are taken when it is thrown, by the die handler (see
+L<Sentry::Integration::DieHandler>), and copied right away, so that no
+object lives longer because of it. That happens at every C<die>, also of
+exceptions caught right away, which bounds the work:
+
+=over
+
+=item *
+
+Up to 5 frames per exception, application code (see L</in_app_include>)
+first, the innermost first; never those of the SDK.
+
+=item *
+
+Up to 10 variables per frame, and 10 keys or items per structure, 3 levels
+deep, at most 50 values per frame; strings are cut after 1024 characters.
+Objects are sent as their string, without calling C<TO_JSON>; tied
+variables and hashes a loop iterates over with C<each> are not looked into.
+
+=item *
+
+Variables are taken for up to 50 exceptions per second and process; the
+frames of further ones carry none. A rethrown exception keeps the
+variables of its first throw.
+
+=back
+
+The values are scrubbed like the other data of the event (see
+L</denylist>): C<$password> or the C<Authorization> key of C<%headers> are
+sent as C<[Filtered]>.
+
 =head3 integrations
 
   Sentry::SDK->init({

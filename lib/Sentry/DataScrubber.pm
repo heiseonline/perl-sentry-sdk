@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use Hash::Util    qw(lock_hashref_recurse);
 use List::Util    qw(any);
+use Scalar::Util  qw(blessed);
 use Sentry::JSON  qw(decode_json encode_json);
 use Sentry::Scope ();
 use Sentry::URL   ();
@@ -271,8 +272,8 @@ sub _query_pair ($self) {
 }
 
 # What the application sets on an event, like sentry-python's
-# EventScrubber: request, extra, user, and the data of breadcrumbs and
-# spans; not contexts and tags. The request the SDK collected was scrubbed
+# EventScrubber: request, extra, user, the data of breadcrumbs and spans,
+# and the variables of stack trace frames; not contexts and tags. The request the SDK collected was scrubbed
 # already, which changes nothing here.
 sub event ($self, $event) {
 
@@ -296,6 +297,15 @@ sub event ($self, $event) {
   }
   $scrubbed{request} = $self->_request($event->{request})
     if ref $event->{request} eq 'HASH';
+  for my $key (qw(exception threads)) {
+    my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
+    next if ref $values ne 'ARRAY';
+    $scrubbed{$key} = {
+      $event->{$key}->%*,
+      values =>
+        [map { $self->_with_scrubbed_frame_variables($_) } $values->@*],
+    };
+  }
 
   # A transaction's own span data is in its trace context
   my $contexts = $event->{contexts};
@@ -306,6 +316,36 @@ sub event ($self, $event) {
     }
     if ref $trace eq 'HASH' && ref $trace->{data} eq 'HASH';
   return \%scrubbed;
+}
+
+# The frames of the SDK's stack traces (Sentry::Stacktrace) are objects
+# made for this event: their variables are replaced in place
+sub _with_scrubbed_frame_variables ($self, $value) {
+  my $stacktrace = ref $value eq 'HASH' && $value->{stacktrace};
+  return $value if !ref $stacktrace;
+
+  if (blessed $stacktrace) {
+    return $value if !$stacktrace->isa('Sentry::Stacktrace');
+    $_->vars($self->_scrub_event_data($_->vars))
+      for grep { defined $_->vars } $stacktrace->frames->@*;
+    return $value;
+  }
+
+  my $frames = ref $stacktrace eq 'HASH' && $stacktrace->{frames};
+  return $value if ref $frames ne 'ARRAY';
+  return {
+    $value->%*,
+    stacktrace => {
+      $stacktrace->%*,
+      frames => [
+        map {
+          ref $_ eq 'HASH' && ref $_->{vars} eq 'HASH'
+            ? { $_->%*, vars => $self->_scrub_event_data($_->{vars}) }
+            : $_
+        } $frames->@*
+      ],
+    },
+  };
 }
 
 sub _request ($self, $request) {

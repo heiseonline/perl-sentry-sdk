@@ -221,8 +221,9 @@ sub _app_hint_processor ($app) {
 # Without error_mode, run() dies right afterwards.
 sub _error ($c, $error) {
   my $state = $c->{ +__PACKAGE__ } or return;
-  $state->{error}  = $error;
-  $state->{frames} = Sentry::Stacktrace::Registry->frames_for($error);
+  $state->{error}     = $error;
+  $state->{frames}    = Sentry::Stacktrace::Registry->frames_for($error);
+  $state->{variables} = Sentry::Stacktrace::Registry->variables_for($error);
   guarded(sub { _capture_error($state) if !$c->error_mode });
 }
 
@@ -236,7 +237,8 @@ sub _postrun ($c, @) {
 # error_mode may have rethrown the exception (`die $error`)
 sub _capture_error ($state) {
   return if $state->{captured}++;
-  Sentry::Stacktrace::Registry->restore_throw($state->@{qw(error frames)})
+  Sentry::Stacktrace::Registry->restore_throw(
+    $state->@{qw(error frames variables)})
     if $state->{frames};
   _capture_unhandled($state->{error});
   return;
