@@ -768,6 +768,9 @@ Revision history for Sentry-SDK
       the application runs as without it.
     - The DBI integration records do, select* and execute, also for drivers
       that implement select* in C.
+    - The DBI integration records connections made (connect,
+      connect_cached on a miss, Apache::DBI) as span "connect" (op db),
+      with db.system, db.name and server address, never user or password.
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without

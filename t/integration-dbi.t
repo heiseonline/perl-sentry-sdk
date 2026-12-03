@@ -114,6 +114,42 @@ describe 'Sentry::Integration::DBI' => sub {
     is_deeply [$errsv, scalar $span->spans->@*], ["earlier\n", 2];
   };
 
+  describe 'connecting' => sub {
+    my $spans = sub {
+      [map { [$_->op, $_->description, $_->data, $_->status] }
+          $span->spans->@*];
+    };
+
+    it 'records connections made, not cached ones reused' => sub {
+      DBI->connect_cached('dbi:SQLite:dbname=:memory:', 'app', 'secret')
+        for 1 .. 2;
+
+      is_deeply $spans->(),
+        [[
+          'db',                                                 'connect',
+          { 'db.system' => 'sqlite', 'db.name' => ':memory:' }, undef
+        ]];
+    };
+
+    it 'marks failed connections' => sub {
+      my $error = eval {
+        DBI->connect('dbi:SQLite:dbname=/nonexistent/dir/x.db',
+          '', '', { RaiseError => 1, PrintError => 0 });
+        1;
+      } ? undef : $@;
+
+      is_deeply [defined $error, $spans->()],
+        [
+          !!1,
+          [[
+            'db', 'connect',
+            { 'db.system' => 'sqlite', 'db.name' => '/nonexistent/dir/x.db' },
+            'internal_error'
+          ]]
+        ];
+    };
+  };
+
   it 'records the database and server, never credentials' => sub {
     my $data_of = \&Sentry::Integration::DBI::_connection_data;
 

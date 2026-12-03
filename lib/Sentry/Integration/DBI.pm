@@ -58,7 +58,38 @@ sub install ($self) {
     }
   );
 
+  # Called by DBI->connect, connect_cached (on a cache miss) and
+  # Apache::DBI for connections actually made, not for reused ones
+  $self->patch(
+    'DBI',
+    'DBI::dr',
+    'connect',
+    sub ($integration, $orig, $drh, $source, @args) {
+      return $integration->_connect($drh, $source,
+        sub { $orig->($drh, $source, @args) });
+    }
+  );
+
   return;
+}
+
+# Like sentry-python's Django integration: a span "connect", with the data
+# source of the statements' spans but never the user name or credentials
+sub _connect ($self, $drh, $source, $code) {
+  return $self->in_span(
+    {
+      op          => 'db',
+      description => 'connect',
+      data        => {
+        'db.system' => _system(_attribute($drh, 'Name')),
+        _connection_data($source),
+      },
+    },
+    $code,
+    sub ($span, $error, $dbh = undef) {
+      $span->status('internal_error') if $span && !defined $error && !$dbh;
+    }
+  );
 }
 
 sub _record ($self, $dbh, $sql, $bind, $code) {
@@ -69,9 +100,8 @@ sub _record ($self, $dbh, $sql, $bind, $code) {
   my @params = Sentry::Scope->get_client->get_options->{record_sql_params}
     && $bind->@* ? ('db.params' => [$bind->@*]) : ();
 
-  my $driver = _attribute($dbh, 'Driver', 'Name') // '';
-  my %data   = (
-    'db.system' => $DB_SYSTEM{$driver} // lc $driver,
+  my %data = (
+    'db.system' => _system(_attribute($dbh, 'Driver', 'Name')),
     _connection_data(_attribute($dbh, 'Name')), @params,
   );
 
@@ -88,6 +118,11 @@ sub _record ($self, $dbh, $sql, $bind, $code) {
       });
     }
   );
+}
+
+sub _system ($driver) {
+  $driver //= '';
+  return $DB_SYSTEM{$driver} // lc $driver;
 }
 
 # The data source after "dbi:<driver>:" is either just the database (a file
@@ -149,7 +184,9 @@ Sentry::Integration::DBI - Spans and breadcrumbs for DBI statements
 
 Enabled by default. Records statements run via C<do>, the C<select*>
 methods and C<execute> as spans (op C<db>) and breadcrumbs (category
-C<query>). Spans carry C<db.system> and, as far as the data source names
+C<query>). Connections made (by C<connect>, C<connect_cached> when it
+connects, or L<Apache::DBI>) get a span C<connect> (op C<db>) with the data
+of the data source, like sentry-python's Django integration. Spans carry C<db.system> and, as far as the data source names
 them, C<db.name>, C<server.address> and C<server.port>; never its
 credentials. Bind values are only recorded with
 L<Sentry::SDK/"record_sql_params">.
