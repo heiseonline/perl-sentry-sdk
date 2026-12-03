@@ -121,14 +121,28 @@ sub _header_value ($self, $name, $value) {
   return $value;
 }
 
-# Filters the values of sensitive cookies, like cookies() does. Commas
-# separate cookies too: Mojo::Headers->to_hash joins repeated headers with
-# them.
+# Filters the values of sensitive cookies, like cookies() does. A value
+# ends at the next ";" only: browsers send commas in values. Commas may also
+# separate cookies (Mojo::Headers->to_hash joins repeated headers with them),
+# so from a sensitive name after a comma on, the rest up to the next ";" is
+# filtered as well. split and index, not a regex: a lazy name followed by
+# optional spaces backtracks quadratically on attacker data.
 sub _cookie_header ($self, $value) {
-  return $value =~ s{((?:\A|[;,])\s*([^=;,]+?)\s*=\s*)([^;,]*)}{
-    my ($prefix, $name, $cookie) = ($1, $2, $3);
-    $prefix . ($self->is_sensitive($name) ? _FILTERED : $cookie)
-  }ger;
+  return join ';', map { $self->_cookie_segment($_) } split /;/, $value, -1;
+}
+
+sub _cookie_segment ($self, $segment) {
+  my @kept;
+  for my $part (split /,/, $segment, -1) {
+    my $equals = index $part, '=';
+    if ($equals >= 0 && $self->is_sensitive(substr $part, 0, $equals)) {
+      my ($spaces) = substr($part, $equals + 1) =~ /\A(\s*)/;
+      return join ',', @kept,
+        substr($part, 0, $equals + 1) . $spaces . _FILTERED;
+    }
+    push @kept, $part;
+  }
+  return join ',', @kept;
 }
 
 sub cookies ($self, $cookies) {

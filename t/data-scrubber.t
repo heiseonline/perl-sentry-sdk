@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::CpuTime qw(cpu_seconds);
 use Sentry::Client;
 use Sentry::DataScrubber;
 use Sentry::Scope;
@@ -182,6 +183,34 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply $pii_scrubber->headers(
         { Cookie => 'lang=de, PHPSESSID = abc;csrftoken=x=y' }),
         { Cookie => 'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]' };
+    };
+
+    it 'filters a sensitive cookie up to the next semicolon' => sub {
+      is_deeply $pii_scrubber->headers({
+        Cookie => [
+          'sessionid=abc,secret; theme=dark',
+          'auth_token="a,secret"; x=1',
+          'lang=de, token=a,b=c; x=1',
+        ],
+        'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+        }),
+        {
+          Cookie => [
+            'sessionid=[Filtered]; theme=dark',
+            'auth_token=[Filtered]; x=1',
+            'lang=de, token=[Filtered]; x=1',
+          ],
+          'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+        };
+    };
+
+    it 'scrubs Cookie headers in linear time' => sub {
+      my $cookie = join ', ', ('a' . (' ' x 8100) . 'b;c=d') x 10;
+      my $scrubbed;
+      cmp_ok cpu_seconds(
+        sub { $scrubbed = $pii_scrubber->headers({ Cookie => $cookie }) }),
+        '<', 0.1;
+      is_deeply $scrubbed, { Cookie => $cookie };
     };
   };
 
