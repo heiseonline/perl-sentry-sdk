@@ -2,13 +2,11 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
-use Mojo::Parameters;
-use Sentry::DataScrubber            ();
-use Sentry::Logger                  qw(logger);
 use Sentry::Scope                   ();
 use Sentry::SDK                     ();
 use Sentry::Transport::Sender::Mojo ();
-use Sentry::Try                     qw(try_catch);
+use Sentry::Web::Request            qw(guarded);
+use Sentry::Web::RequestData::Mojo  ();
 
 sub register ($self, $app, $conf) {
   $app->hook(
@@ -24,9 +22,9 @@ sub register ($self, $app, $conf) {
 
       # Events are sent in the background of the loop serving the request,
       # never making it wait
-      _guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
-      Sentry::Scope->with_isolation_scope(sub ($isolation) {
-        _guarded(sub { _start_request($c, $isolation) });
+      guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
+      Sentry::Web::Request->in_scopes(sub ($isolation) {
+        guarded(sub { _start_request($c, $isolation) });
         $next->();
       });
     }
@@ -34,7 +32,7 @@ sub register ($self, $app, $conf) {
 
   $app->hook(
     around_action => sub ($next, $c, $action, $last) {
-      _guarded(sub { _start_transaction($c) }) if $last;
+      guarded(sub { _name_transaction($c) }) if $last;
       return $next->();
     }
   );
@@ -43,15 +41,8 @@ sub register ($self, $app, $conf) {
   # this runs later, after around_dispatch has left the request scope.
   $app->hook(
     after_dispatch => sub ($c) {
-      my $transaction = $c->stash->{'sentry.transaction'} or return;
-      _guarded(sub {
-        _finish_transaction(
-          $transaction,
-          $c->stash->{'sentry.scopes'},
-          $c->stash->{'sentry.request_data'},
-          $c->res->code
-        );
-      });
+      my $request = $c->stash->{'sentry.request'} or return;
+      guarded(sub { $request->finish($c->res->code) });
     }
   );
 
@@ -64,7 +55,7 @@ sub register ($self, $app, $conf) {
       _in_request_scope(
         $c,
         sub {
-          _guarded(sub {
+          guarded(sub {
             Sentry::Scope->get_current_scope->capture_exception(
               $exception,
               {
@@ -89,107 +80,48 @@ sub register ($self, $app, $conf) {
 # Each request is a trace of its own. Breadcrumbs and spans recorded
 # outside of requests (e.g. by timers) belong to no request.
 sub _start_request ($c, $isolation) {
-  my $current = Sentry::Scope->get_current_scope;
-  $c->stash->{'sentry.scopes'} = [$isolation, $current];
-  $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
+  $c->stash->{'sentry.scopes'} = [$isolation, Sentry::Scope->get_current_scope];
 
-  my $request_data
-    = _lazy_request_data($c->req, $c->app->sessions->cookie_name);
-  $c->stash->{'sentry.request_data'} = $request_data;
-  $isolation->set_new_propagation_context->clear_breadcrumbs
-    ->add_event_processor(_request_processor($request_data));
-  $isolation->last_event_id(undef);
-  return;
-}
-
-sub _start_transaction ($c) {
-  my $transaction_name = $c->match->endpoint->to_string || '/';
-  my $current          = Sentry::Scope->get_current_scope;
-  my $transaction      = $current->start_transaction({
-    name => $transaction_name, op => 'http.server', });
-  $c->stash->{'sentry.transaction'} = $transaction;
-  $current->set_transaction_name($transaction_name)->set_span($transaction);
+  # Sent in the background, nothing to hold back
+  my $req     = $c->req;
+  my $request = Sentry::Web::Request->begin(
+    data => Sentry::Web::RequestData::Mojo->new(
+      req            => $req,
+      session_cookie => $c->app->sessions->cookie_name,
+    ),
+    name   => $req->method . ' ' . $req->url->path->to_abs_string,
+    source => 'url',
+    hold   => 0,
+  );
+  $c->stash->{'sentry.request'} = $request;
+  $isolation->add_event_processor(\&_add_modules);
 
   # Requests that are never rendered (client went away, missing render after
   # render_later) don't reach after_dispatch. The closure must not hold the
-  # controller: the controller holds the transaction via its stash and the
+  # controller: the controller holds the request via its stash and the
   # closure via its tx, so every request would leak.
-  my ($scopes, $request_data)
-    = $c->stash->@{qw(sentry.scopes sentry.request_data)};
   $c->tx->on(
     finish => sub ($tx) {
-      _guarded(sub {
-        _finish_transaction($transaction, $scopes, $request_data,
-          $tx->res->code);
-      });
+      guarded(sub { $request->finish($tx->res->code) });
     }
   );
-}
-
-sub _finish_transaction ($transaction, $scopes, $request_data, $status) {
-  return if defined $transaction->timestamp;
-
-  _in_scopes(
-    $scopes,
-    sub {
-      # Only sampled transactions are sent, only they need the request data
-      $transaction->request($request_data->())
-        if $transaction->sampled && $request_data;
-      $transaction->set_http_status($status) if $status;
-      $transaction->finish();
-    }
-  );
-}
-
-sub _in_request_scope ($c, $cb) {
-  return _in_scopes($c->stash->{'sentry.scopes'}, $cb);
-}
-
-sub _in_scopes ($scopes, $cb) {
-  return $scopes ? Sentry::Scope->use_scopes($scopes->@*, $cb) : $cb->();
-}
-
-# A failing SDK must not change what the application does
-sub _guarded ($cb) {
-  try_catch($cb, sub ($error) { logger->error("Sentry::SDK failed: $error") });
   return;
 }
 
-# A named factory on purpose: an anonymous sub created inside the dispatch
-# hook would keep the hook's lexicals, including the controller, alive via
-# the scope in the stash
-sub _request_processor ($request_data) {
-  return sub ($event, $hint) {
-    $event->{request} //= { $request_data->()->%* };
-    $event->{modules}{Mojolicious} = $Mojolicious::VERSION;
-    return $event;
-  };
+sub _add_modules ($event, $hint) {
+  $event->{modules}{Mojolicious} = $Mojolicious::VERSION;
+  return $event;
 }
 
-# Collecting the request data parses and scrubs the body. Most requests send
-# neither an error nor a sampled transaction, so do it on demand, once.
-# Holding the request is fine: unlike the controller, it holds nothing that
-# holds the scope.
-sub _lazy_request_data ($req, $session_cookie) {
-  my $data;
-  return sub { $data //= _request_data($req, $session_cookie) };
+sub _name_transaction ($c) {
+  my $request = $c->stash->{'sentry.request'} or return;
+  $request->set_name($c->match->endpoint->to_string || '/', 'route');
+  return;
 }
 
-# The session cookie holds the session, whatever the application calls it
-sub _request_data ($req, $session_cookie) {
-  my $scrubber = Sentry::DataScrubber->from_current_client($session_cookie);
-  my %cookies  = map { ($_->name, $_->value) } $req->cookies->@*;
-  my $url      = $req->url->to_abs->query(Mojo::Parameters->new);
-
-  return {
-    url          => $scrubber->url($url),
-    method       => $req->method,
-    query_string => $scrubber->params($req->url->query->to_hash),
-    data         => $scrubber->body($req->body_params->to_hash),
-    cookies      => $scrubber->cookies(\%cookies),
-    headers      => $scrubber->headers($req->headers->to_hash),
-    env          => $scrubber->env(\%ENV),
-  };
+sub _in_request_scope ($c, $cb) {
+  my $scopes = $c->stash->{'sentry.scopes'};
+  return $scopes ? Sentry::Scope->use_scopes($scopes->@*, $cb) : $cb->();
 }
 
 1;
@@ -206,7 +138,9 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 =head1 DESCRIPTION
 
-Captures exceptions and records a transaction per routed request. It
+Captures exceptions and records a transaction per request, named after the
+route (e.g. C</users/:id>), or after method and path (e.g. C<GET /favicon.ico>)
+for requests that reach no action, such as static files. It
 initializes the SDK with the given options when the server starts;
 L<Sentry::SDK/"project_root"> defaults to the application's home.
 

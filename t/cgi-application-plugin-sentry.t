@@ -334,11 +334,11 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     it 'finishes the transaction with the http status' => sub {
       my $transaction = events->[1];
       is_deeply [
-        $transaction->{transaction},
+        $transaction->@{qw(transaction transaction_info)},
         $transaction->{contexts}{trace}{status},
         $transaction->{tags}{'http.status_code'},
         ],
-        ['GET mode1', 'ok', 200];
+        ['GET mode1', { source => 'component' }, 'ok', 200];
     };
   };
 
@@ -694,9 +694,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   describe 'request data' => sub {
     it 'is only collected when an event or transaction needs it' => sub {
       my $collected = 0;
-      my $original  = \&CGI::Application::Plugin::Sentry::_request_data;
+      my $original  = \&Sentry::Web::RequestData::CGI::body;
       no warnings 'redefine';
-      local *CGI::Application::Plugin::Sentry::_request_data
+      local *Sentry::Web::RequestData::CGI::body
         = sub { $collected++; $original->(@_) };
       local $My::Application::OPTIONS{traces_sample_rate} = 0;
 
@@ -710,7 +710,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
     it 'is left out if collecting it fails' => sub {
       no warnings 'redefine';
-      local *CGI::Application::Plugin::Sentry::_request_data
+      local *Sentry::Web::RequestData::CGI::headers
         = sub { die "broken query\n" };
 
       # run_app dies with what the application wrote to STDERR

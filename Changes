@@ -237,6 +237,12 @@ Revision history for Sentry-SDK
       runtime and server_name and the breadcrumbs prerun and postrun are
       gone; server_name is sent as event attribute. Migration: adapt
       searches and alerts that use the tags.
+    - Mojolicious::Plugin::SentrySDK records a transaction for every
+      request, also for those that reach no action (static files, 404,
+      exceptions in before_dispatch hooks), named after method and path
+      (e.g. "GET /favicon.ico"); routed requests are still named after
+      their route. Migration: drop unwanted transactions with
+      ignore_transactions or lower traces_sample_rate.
 
     Integrations and tracing
 
@@ -427,6 +433,10 @@ Revision history for Sentry-SDK
       so errors of the same request are linked. Copies of a scope stay in
       its trace; Scope->set_new_propagation_context starts a new one (the
       Mojolicious plugin does so for every request).
+    - Transactions of the framework plugins carry how their name was made
+      (transaction_info.source: route for Mojolicious routes, url for
+      paths, component for CGI::Application run modes), so that Sentry
+      groups and sanitizes them correctly.
     - Envelopes carry the dynamic sampling context (trace header) of the
       trace an event belongs to, including its sample rate and sampling
       decision.

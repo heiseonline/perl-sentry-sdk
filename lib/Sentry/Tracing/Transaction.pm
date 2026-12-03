@@ -17,6 +17,10 @@ has context        => undef;
 has name           => '<unlabeled transaction>';
 has spans          => sub { [] };
 
+# How the name was made (url, route, view, component, task, custom), so that
+# Sentry knows whether it may group names by their URL
+has source => undef;
+
 # The scopes it was started in, to be sent in them: it may end in a callback
 # running in other scopes. Released when it ends, as the scope usually holds
 # the transaction as span.
@@ -59,7 +63,12 @@ sub finish ($self) {
     timestamp       => $self->timestamp,
     transaction     => $self->name,
     request         => $self->request,
-    type            => 'transaction',
+    (
+      defined $self->source
+      ? (transaction_info => { source => $self->source })
+      : ()
+    ),
+    type => 'transaction',
   );
 
   return Sentry::Scope->get_current_scope->capture_event(\%transaction)

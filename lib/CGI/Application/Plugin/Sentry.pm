@@ -1,23 +1,22 @@
 package CGI::Application::Plugin::Sentry;
 use Sentry::Base;
 
-use CGI::Application                          ();
-use CGI::Application::Plugin::Sentry::Request ();
-use Data::Dumper                              ();
-use Sentry::DataScrubber                      ();
-use Sentry::Integration::Patcher              ();
-use Sentry::Logger                            qw(logger);
-use Sentry::Options                           ();
-use Sentry::Scope                             ();
-use Sentry::SDK                               ();
-use Sentry::Transport::Queue                  ();
-use Sentry::Try                               qw(try_catch);
+use CGI::Application              ();
+use Data::Dumper                  ();
+use Scalar::Util                  qw(weaken);
+use Sentry::Integration::Patcher  ();
+use Sentry::Options               ();
+use Sentry::Scope                 ();
+use Sentry::SDK                   ();
+use Sentry::Try                   qw(try_catch);
+use Sentry::Web::Request          qw(guarded);
+use Sentry::Web::RequestData::CGI ();
 
-use constant { _HTTP_OK => 200, _HTTP_FOUND => 302, };
-
-use constant _FORM_CONTENT_TYPE =>
-  qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
-use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
+use constant {
+  _HTTP_OK                    => 200,
+  _HTTP_FOUND                 => 302,
+  _HTTP_INTERNAL_SERVER_ERROR => 500,
+};
 
 # Registered at load time, as applications often load plugins without
 # calling import (`use ... qw()`). Callbacks of the object run before those of
@@ -31,12 +30,7 @@ Sentry::Integration::Patcher::around('CGI::Application', 'run', \&_run,
   __PACKAGE__);
 
 sub _run ($orig, $c, @args) {
-
-  # The events of the request are sent when run() has printed the response,
-  # however it is left. An exit() in teardown leaves sending to the exit.
-  my $hold = Sentry::Transport::Queue->hold;
-
-  my $response = Sentry::Scope->with_isolation_scope(sub ($) {
+  my $response = Sentry::Web::Request->in_scopes(sub ($) {
     return try_catch(
       sub { $orig->($c, @args) },
       sub ($error) {
@@ -49,6 +43,8 @@ sub _run ($orig, $c, @args) {
   # The client gets the response printed so far while the events are sent.
   # (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
   STDOUT->printflush;
+  my $state = delete $c->{ +__PACKAGE__ };
+  $state->{request}->release if $state;
   return $response;
 }
 
@@ -60,36 +56,50 @@ sub _add_request_callbacks ($c, @) {
 }
 
 sub _prerun ($c, $rm) {
-  _guarded(sub {
+  guarded(sub {
     _init_once($c->param('sentry_options'));
-    $c->{ +__PACKAGE__ } = CGI::Application::Plugin::Sentry::Request->start(
-      app          => $c,
-      name         => ($c->query->request_method // 'GET') . " $rm",
-      runmode      => $rm,
-      request_data => _lazy_request_data($c->query),
+
+    my $request = Sentry::Web::Request->begin(
+      data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
+      name   => ($c->query->request_method // 'GET') . " $rm",
+      source => 'component',
     );
+    $c->{ +__PACKAGE__ } = { request => $request, error => 0 };
+
+    my $isolation = Sentry::Scope->get_isolation_scope;
+    $isolation->add_event_processor(_app_hint_processor($c));
+    $isolation->set_tags({ runmode => $rm });
   });
+}
+
+# Weak references: the application holds the request, and its destruction
+# ends it, also if before_send keeps the hint.
+sub _app_hint_processor ($app) {
+  weaken($app);
+  return sub ($event, $hint) {
+    weaken($hint->{cgiapp} = $app) if $app && !$hint->{cgiapp};
+    return $event;
+  };
 }
 
 # Runs before error_mode, which may still turn the error into a response.
 # Without error_mode, run() dies right afterwards.
 sub _error ($c, $error) {
-  _guarded(sub {
+  guarded(sub {
     _capture_unhandled($error);
-    my $request = $c->{ +__PACKAGE__ } or return;
-    $request->failed(1);
+    my $state = $c->{ +__PACKAGE__ } or return;
+    $state->{error} = 1;
   });
 }
 
 # Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
 # error nor the teardown callback. Those of run modes were captured already.
 sub _end_failed_request ($c, $error) {
-  my $request = delete $c->{ +__PACKAGE__ };
-  _guarded(sub {
-    _capture_unhandled($error) if !$request || !$request->failed;
-    return                     if !$request;
-    $request->failed(1);
-    $request->finish;
+  my $state = delete $c->{ +__PACKAGE__ };
+  guarded(sub {
+    _capture_unhandled($error) if !$state || !$state->{error};
+    return                     if !$state;
+    $state->{request}->fail->finish;
   });
   return;
 }
@@ -100,9 +110,17 @@ sub _capture_unhandled ($error) {
   return;
 }
 
+# An error_mode that answers with a status of its own below 500 (e.g. 404 for
+# a "not found" exception) handled the error; otherwise the request failed
 sub _teardown ($c) {
-  my $request = delete $c->{ +__PACKAGE__ } or return;
-  _guarded(sub { $request->finish(_http_status($c)) });
+  my $state = $c->{ +__PACKAGE__ } or return;
+  guarded(sub {
+    my ($http_status, $set_by_application) = _http_status($c);
+    $state->{request}->fail
+      if $state->{error}
+      && !($set_by_application && $http_status < _HTTP_INTERNAL_SERVER_ERROR);
+    $state->{request}->finish($http_status);
+  });
 }
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
@@ -156,81 +174,6 @@ sub _http_status ($c) {
   return ($code, 1) if defined $code;
 
   return ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK, 0);
-}
-
-# A failing SDK must not change what the application does
-sub _guarded ($cb) {
-  try_catch($cb, sub ($error) { logger->error("Sentry::SDK failed: $error") });
-  return;
-}
-
-# Collecting the request data parses and scrubs the body. Most requests send
-# neither an error nor a sampled transaction, so do it on demand, once. A
-# failure costs the request data, not the event.
-sub _lazy_request_data ($query) {
-  my $data;
-  return sub {
-    $data //= try_catch(
-      sub { _request_data($query) },
-      sub ($error) {
-        logger->error(
-          "Sentry::SDK failed to collect the request data: $error");
-        return {};
-      }
-    );
-  };
-}
-
-sub _request_data ($query) {
-  my $scrubber     = Sentry::DataScrubber->from_current_client;
-  my %query_string = map { ($_ => _single_or_list([$query->url_param($_)])) }
-    grep {defined} $query->url_param;
-  my %headers = map { ($_ => $query->http($_)) } $query->http;
-
-  return {
-    url          => $scrubber->url($query->url(-path_info => 1)),
-    method       => $query->request_method,
-    query_string => $scrubber->params(\%query_string),
-    data         => _body($query, $scrubber),
-    cookies      =>
-      $scrubber->cookies({ map { ($_ => $query->cookie($_)) } $query->cookie }),
-    headers => $scrubber->headers(\%headers),
-    env     => $scrubber->env(\%ENV),
-  };
-}
-
-# Like the official SDKs: form parameters and JSON only, never raw bodies
-sub _body ($query, $scrubber) {
-  my $method = uc($query->request_method // 'GET');
-  return undef if $method eq 'GET' || $method eq 'HEAD';
-
-  my $content_type = $query->content_type // '';
-
-  # CGI keeps other bodies as a whole in POSTDATA, PUTDATA or PATCHDATA
-  return $scrubber->json_body(scalar $query->param("${method}DATA"))
-    if $content_type =~ _JSON_CONTENT_TYPE;
-
-  return undef unless $content_type =~ _FORM_CONTENT_TYPE;
-
-  my %form = map { _form_field($query, $_) } $query->param;
-  return $scrubber->body(\%form);
-}
-
-# Uploads are file handles; their content is never sent
-sub _form_field ($query, $name) {
-  my @values = grep { !ref } _multi_param($query, $name);
-  return @values ? ($name => _single_or_list(\@values)) : ();
-}
-
-# CGI warns about param() in list context since 4.08, multi_param() is newer
-sub _multi_param ($query, $name) {
-  return $query->can('multi_param')
-    ? $query->multi_param($name)
-    : $query->param($name);
-}
-
-sub _single_or_list ($values) {
-  return $values->@* == 1 ? $values->[0] : $values;
 }
 
 1;
@@ -311,7 +254,7 @@ same holds for an application that overrides C<run>: what it does before
 or after calling the inherited C<run> happens in the scopes of the process.
 
 The transaction is named after the request method and run mode (e.g.
-C<GET show>) and gets the HTTP status from C<header_props> (C<-status>,
+C<GET show>, source C<component>) and gets the HTTP status from C<header_props> (C<-status>,
 default 200, or 302 for redirects). With C<header_type('none')> the status is
 unknown and not set.
 

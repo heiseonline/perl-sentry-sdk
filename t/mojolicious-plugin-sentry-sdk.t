@@ -335,11 +335,13 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       [1, 'GET'];
   };
 
-  it 'links errors outside of transactions per request' => sub {
+  it 'links the errors of each request' => sub {
     $t->get_ok('/hook-dies') for 1 .. 2;
 
-    my @trace_ids = map { $_->{body}{contexts}{trace}{trace_id} // 'none' }
-      grep { ref $_->{body} eq 'HASH' } $http->requests->@*;
+    my @trace_ids
+      = map { $_->{body}{contexts}{trace}{trace_id} // 'none' }
+      grep  { ref $_->{body} eq 'HASH' && !$_->{body}{type} }
+      $http->requests->@*;
     is_deeply [scalar @trace_ids, $trace_ids[0] ne $trace_ids[1]], [2, 1];
   };
 
@@ -429,7 +431,19 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $t->get_ok('/never-renders')->status_is(204);
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-    is $http->requests->[0]{body}->{transaction}, '/never-renders';
+    is_deeply [$http->requests->[0]{body}->@{qw(transaction transaction_info)}
+    ], ['/never-renders', { source => 'route' }];
+  };
+
+  it 'names the transactions of unrouted requests after their path' => sub {
+    $t->get_ok('/not-found')->status_is(404);
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    is_deeply [
+      $http->requests->[0]{body}->@{qw(transaction transaction_info)},
+      $http->requests->[0]{body}{contexts}{trace}{status},
+      ],
+      ['GET /not-found', { source => 'url' }, 'not_found'];
   };
 
   it 'keeps data set in callbacks in their request' => sub {
@@ -499,9 +513,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
   it 'collects the request data once per request' => sub {
     my $collected = 0;
-    my $original  = \&Mojolicious::Plugin::SentrySDK::_request_data;
+    my $original  = \&Sentry::Web::RequestData::Mojo::body;
     no warnings 'redefine';
-    local *Mojolicious::Plugin::SentrySDK::_request_data
+    local *Sentry::Web::RequestData::Mojo::body
       = sub { $collected++; $original->(@_) };
 
     $t->get_ok('/')->status_is(HTTP_OK);

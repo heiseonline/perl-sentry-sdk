@@ -1,0 +1,142 @@
+package Sentry::Web::RequestData;
+use Sentry::Base -base;
+
+use Sentry::DataScrubber ();
+use Sentry::Logger       qw(logger);
+use Sentry::Try          qw(try_catch);
+
+# Headers transactions carry: enough to tell requests apart, nothing about
+# the user
+use constant _TRANSACTION_HEADERS => {
+  map { ($_ => 1) }
+    qw(accept content-length content-type host referer user-agent
+    x-request-id)
+};
+
+# Cookie name the scrubber must treat as credential (e.g. the session
+# cookie of a framework, whatever the application calls it)
+has session_cookie => undef;
+
+# The request data of $event
+sub for_event ($self, $event) {
+  return $self->full;
+}
+
+# Collecting parses and scrubs the body. Most requests send neither an error
+# nor a sampled transaction, so it happens on demand, once. A failure costs
+# the request data, not the event.
+sub full ($self) {
+  return $self->{_full} //= $self->_collect(sub ($scrubber) {
+    return {
+      $self->_basic($scrubber)->%*,
+      data    => $self->body($scrubber),
+      cookies => $scrubber->cookies($self->cookies),
+      env     => $scrubber->env($self->env),
+    };
+  });
+}
+
+sub reduced ($self) {
+  return $self->{_reduced} //= $self->_collect(sub ($scrubber) {
+    my $basic   = $self->_basic($scrubber);
+    my $headers = $basic->{headers};
+    return {
+      $basic->%*,
+      headers => {
+        map  { ($_ => $headers->{$_}) }
+        grep { _TRANSACTION_HEADERS->{ _header_name($_) } } keys $headers->%*
+      },
+    };
+  });
+}
+
+sub _basic ($self, $scrubber) {
+  return $self->{_basic} //= {
+    url          => $scrubber->url($self->url),
+    method       => $self->method,
+    query_string => $scrubber->params($self->query_params),
+    headers      => $scrubber->headers($self->headers),
+  };
+}
+
+sub _collect ($self, $build) {
+  return try_catch(
+    sub {
+      $build->(Sentry::DataScrubber->from_current_client(
+        grep {defined} $self->session_cookie
+      ));
+    },
+    sub ($error) {
+      logger->error("Sentry::SDK failed to collect the request data: $error");
+      return {};
+    }
+  );
+}
+
+# Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
+sub _header_name ($name) {
+  return lc($name =~ s/\AHTTP_//r) =~ tr/_/-/r;
+}
+
+# What subclasses provide. The URL is absolute, without query string.
+
+sub method ($self) { die ref($self) . ' must implement method' }
+sub url    ($self) { die ref($self) . ' must implement url' }
+
+# Hashes of name => value, or => [values] for repeated names
+sub query_params ($self) { return {} }
+sub headers      ($self) { return {} }
+sub cookies      ($self) { return {} }
+
+# Returns the scrubbed body, or undef. Like the official SDKs: form
+# parameters and JSON only, never raw bodies.
+sub body ($self, $scrubber) { return undef }
+
+# Only SERVER_NAME, SERVER_PORT and (with send_default_pii) REMOTE_ADDR are
+# sent, see Sentry::DataScrubber
+sub env ($self) { return {} }
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Web::RequestData - Internal: the request data of events
+
+=head1 SYNOPSIS
+
+  package Sentry::Web::RequestData::Foo;
+  use Sentry::Base 'Sentry::Web::RequestData';
+
+  has 'req';
+
+  sub method ($self) { $self->req->method }
+  sub url ($self)    { $self->req->url_without_query }
+
+  # In the request's isolation scope
+  Sentry::Scope->get_isolation_scope->request(
+    Sentry::Web::Request->new(data => Sentry::Web::RequestData::Foo->new(req => $req)));
+
+=head1 DESCRIPTION
+
+Internal. Turns a request of a web framework or server into the C<request>
+of Sentry events, scrubbed by L<Sentry::DataScrubber>. Subclasses read the
+request (C<method>, C<url>, C<query_params>, C<headers>, C<cookies>, C<body>,
+C<env>); this class scrubs the data and collects it only when an event needs
+it.
+
+Errors get all of it (L</full>), transactions only method, URL, query
+string and a few headers (L</reduced>).
+
+=head1 METHODS
+
+=head2 for_event
+
+  my $request = $data->for_event($event);
+
+=head2 full, reduced
+
+The request data, collected once. C<{}> if collecting it failed.
+
+=cut

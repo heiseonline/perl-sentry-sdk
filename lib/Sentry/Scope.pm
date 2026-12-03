@@ -36,6 +36,10 @@ has user                   => undef;
 # where a new unit of work begins.
 has propagation_context => sub { _new_propagation_context() };
 
+# The request being served (see Sentry::Web::Request), set on the isolation
+# scope by the web integrations. Events get its request data.
+has request => undef;
+
 # Breadcrumbs of the global and isolation scope that clear_breadcrumbs hid
 # from the events of this scope, by address. Holding them keeps the address
 # from being reused by a new breadcrumb.
@@ -346,6 +350,7 @@ sub _merged ($self, $client) {
       // [],
     level               => $last->('level'),
     propagation_context => $Isolation_scope->propagation_context,
+    request             => $last->('request'),
     span                => $last->('span'),
     tags                => $combined->('tags'),
     transaction_name    => $last->('transaction_name'),
@@ -403,8 +408,11 @@ sub apply_to_event ($self, $event, $hint = undef) {
   $event->{level}       = $self->level            if $self->level;
   $event->{transaction} = $self->transaction_name if $self->transaction_name;
 
+  $event->{request} //= $self->request->data->for_event($event)
+    if $self->request && $self->request->data;
+
+  # A request set on the transaction by the application
   if ($self->span) {
-    # Child spans (e.g. a template span) don't carry the request
     my $transaction = $self->span->transaction;
     my $request     = $self->span->request
       // ($transaction && $transaction->request);
@@ -470,6 +478,7 @@ sub clone ($self) {
     last_event_id          => $self->last_event_id,
     level                  => $self->level,
     propagation_context    => { $self->propagation_context->%* },
+    request                => $self->request,
     span                   => $self->span,
     tags                   => { $self->tags->%* },
     transaction_name       => $self->transaction_name,
@@ -591,7 +600,7 @@ agent callbacks.
 
 Plain data accessors: C<breadcrumbs>, C<client>, C<contexts>,
 C<error_event_processors>, C<event_processors>, C<extra>, C<fingerprint>,
-C<last_event_id>, C<level>, C<propagation_context>, C<span>, C<tags>,
+C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<span>, C<tags>,
 C<transaction_name> and C<user>. They hold the data of this scope only;
 events get the data of all scopes in effect.
 
