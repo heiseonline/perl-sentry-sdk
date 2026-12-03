@@ -99,7 +99,7 @@ sub _run ($orig, $c, @args) {
 
   # The client gets the response printed so far while the events are sent.
   # (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
-  STDOUT->printflush;
+  guarded(sub { STDOUT->printflush }) if !$ENV{CGI_APP_RETURN_ONLY};
   my $state = delete $c->{ +__PACKAGE__ };
   $state->{request}->release if $state && $state->{request};
   return $response;

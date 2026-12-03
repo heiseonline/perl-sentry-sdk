@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use CGI;
-use Capture::Tiny qw(capture);
+use Capture::Tiny qw(capture capture_stderr);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -36,6 +36,15 @@ my $transport;
   use Sentry::Base 'My::Plain';
 
   sub setup ($self) { die "setup failed\n" }
+}
+
+{
+
+  # A STDOUT whose flushing fails, e.g. of a client gone away
+  package Local::FailingFlush;
+
+  sub TIEHANDLE ($class)       { bless {}, $class }
+  sub PRINT     ($self, @data) { @data or die "cannot flush\n" }
 }
 
 sub run_app ($class, %env) {
@@ -123,6 +132,20 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
     like $error,
       qr/No such run mode.* at \S*integration-cgi-application\.t line/;
+  };
+
+  it 'answers whatever flushing STDOUT does' => sub {
+    local %ENV = (%ENV, REQUEST_METHOD => 'GET');
+    CGI::initialize_globals();
+    my $response;
+    capture_stderr {
+      tie *STDOUT, 'Local::FailingFlush';
+      $response = eval { My::Plain->new->run };
+      untie *STDOUT;
+    };
+
+    is_deeply [$response =~ /(hello)\z/, map { $_->{type} } summaries->@*],
+      ['hello', 'event', 'transaction'];
   };
 
   it 'leaves applications alone when it is not enabled' => sub {
