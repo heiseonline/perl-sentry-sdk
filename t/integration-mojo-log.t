@@ -28,7 +28,8 @@ sub init (%options) {
   Sentry::SDK->init({
     $sdk_options->%*,
     transport    => $transport,
-    integrations => [Sentry::Integration::MojoLog->new(%options)],
+    integrations =>
+      [Sentry::Integration::MojoLog->new(event_level => 'error', %options)],
   });
   return;
 }
@@ -298,7 +299,13 @@ describe 'Sentry::Integration::MojoLog in a Mojolicious application' => sub {
   my $app = sub {
     my $app = Mojolicious->new;
     $app->log(new_log);
-    $app->plugin(SentrySDK => { transport => $transport });
+    $app->plugin(
+      SentrySDK => {
+        transport    => $transport,
+        integrations =>
+          [Sentry::Integration::MojoLog->new(event_level => 'error')],
+      }
+    );
     my $r = $app->routes;
     $r->get('/string' => sub { die "string failed\n" });
     $r->get('/object' => sub { Mojo::Exception->throw("object failed\n") });

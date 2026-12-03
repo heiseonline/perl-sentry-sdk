@@ -809,9 +809,14 @@ Revision history for Sentry-SDK
       are unchanged.
     - Sentry::Integration::MojoLog and Sentry::Integration::Log4perl
       (default): what the application logs with Mojo::Log (e.g. $app->log)
-      or Log::Log4perl becomes breadcrumbs from info on and events from
-      error on, like sentry-python's logging integration (options level
-      and event_level; Sentry::Integration::Logging->ignore_logger). Only
+      or Log::Log4perl becomes breadcrumbs from info on, like
+      sentry-python's logging integration (options level and event_level;
+      Sentry::Integration::Logging->ignore_logger). As in sentry-python 3,
+      no message becomes an event unless event_level is set (e.g. to
+      error): errors reach Sentry as the exceptions the die handler and the
+      framework integrations capture. Log4perl's logdie, logcroak,
+      logconfess and error_die record a breadcrumb only, also with
+      event_level, as the exception they throw is the event. Only
       what the logger writes counts, with the application's configuration
       as it is; the output is unchanged. A message carrying an exception
       ("Failed: $@", an exception object) is reported as that exception;

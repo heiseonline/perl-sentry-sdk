@@ -9,8 +9,10 @@ use Sentry::Scope                ();
 use Sentry::Severity             ();
 use Sentry::Stacktrace::Registry ();
 
-has level       => Sentry::Severity->Info;
-has event_level => Sentry::Severity->Error;
+has level => Sentry::Severity->Info;
+# Like sentry-python 3: messages are breadcrumbs, errors reach Sentry as
+# the exceptions the die handler and the frameworks capture
+has event_level => undef;
 
 use constant _RANK => {
   Sentry::Severity->Debug   => 1,
@@ -73,8 +75,10 @@ sub _reaches ($rank, $threshold) {
 # Records a message the application's logger wrote: an event from
 # event_level on, then a breadcrumb from level on, like sentry-python.
 # $parts are what the application passed the logger, which joins them with
-# $separator.
-sub record ($self, $logger, $severity, $parts, $separator) {
+# $separator. $breadcrumb_only: the logger dies right after the message,
+# and that exception is the event.
+sub record ($self, $logger, $severity, $parts, $separator, $breadcrumb_only = 0)
+{
   return if $Recording;
   my $rank = _RANK->{$severity} // return;
   return if any { $logger =~ $_ } values %Ignored;
@@ -87,7 +91,7 @@ sub record ($self, $logger, $severity, $parts, $separator) {
     my $message = _without_trailing_newlines(join $separator,
       map { $_ // '' } $parts->@*);
     $self->_capture($logger, $severity, $message, $parts)
-      if _reaches($rank, $self->event_level);
+      if !$breadcrumb_only && _reaches($rank, $self->event_level);
     $self->add_breadcrumb({
       type     => 'log',
       level    => $severity,
@@ -174,7 +178,7 @@ Sentry::Integration::Logging - Base class of the logging integrations
   Sentry::SDK->init({
     integrations => [
       Sentry::Integration::MojoLog->new(level => 'warning', event_level => 'fatal'),
-      Sentry::Integration::Log4perl->new(event_level => undef),
+      Sentry::Integration::Log4perl->new(event_level => 'error'),
     ],
   });
 
@@ -211,8 +215,13 @@ the message of one, and that message names the place perl added (C<at FILE
 line N.>); messages ending with a newline count only as they are, so that
 C<"connect timeout\n"> is not taken for a C<"timeout\n"> thrown before.
 
-Logging and dying in one (Log4perl's C<logdie>, C<logcroak>) sends the
-message as event, and the exception, if no C<eval> catches it, as one more.
+Logging and dying in one (Log4perl's C<logdie>, C<logcroak>,
+C<logconfess>, C<error_die>) records the message as breadcrumb only, also
+from L</"event_level"> on: the exception is the event, captured once by
+L<Sentry::Integration::DieHandler> or the framework integration if no
+C<eval> catches it. Not so for C<LOGDIE> of Log4perl's easy mode, which
+cannot be told apart from C<FATAL>, nor with C<:no_extra_logdie_message>,
+which makes C<logdie> exit instead of die.
 
 =head1 ATTRIBUTES
 
@@ -225,8 +234,11 @@ on messages become breadcrumbs. Default: C<info>. undef records none.
 
 =head2 event_level
 
-The severity from which on messages become events. Default: C<error>.
-undef sends none.
+The severity from which on messages become events. Default: undef, none,
+as in sentry-python 3: errors reach Sentry as the exceptions the die
+handler and the framework integrations capture, log messages are the
+breadcrumbs leading to them. Set it to C<error> to send logged errors as
+well.
 
 =head1 METHODS
 
@@ -261,10 +273,12 @@ recorded, to do no work for others.
 
 =head2 record
 
-  $integration->record($logger_name, $severity, \@parts, $separator);
+  $integration->record($logger_name, $severity, \@parts, $separator,
+    $breadcrumb_only);
 
 For logging integrations: records a message the logger wrote. C<@parts>
 are what the application passed the logger, which joins them with
-C<$separator>. Failures are logged, never thrown.
+C<$separator>. With C<$breadcrumb_only> (the logger dies after the
+message), it is no event. Failures are logged, never thrown.
 
 =cut

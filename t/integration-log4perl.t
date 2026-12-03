@@ -25,7 +25,8 @@ sub init (%options) {
   $transport = Sentry::Transport::Memory->new;
   Sentry::SDK->init({
     transport    => $transport,
-    integrations => [Sentry::Integration::Log4perl->new(%options)],
+    integrations =>
+      [Sentry::Integration::Log4perl->new(event_level => 'error', %options)],
   });
   return;
 }
@@ -127,6 +128,30 @@ describe 'Sentry::Integration::Log4perl' => sub {
       ];
   };
 
+  it 'sends no events by default, as sentry-python 3' => sub {
+    $transport = Sentry::Transport::Memory->new;
+    Sentry::SDK->init({
+      transport    => $transport,
+      integrations => [Sentry::Integration::Log4perl->new],
+    });
+    Log::Log4perl->get_logger('My::App')->error('failed');
+
+    is_deeply [events(), breadcrumbs()], [[], [crumb(error => 'failed')]];
+  };
+
+  # The exception is the event, captured by the die handler or a framework
+  it 'records only a breadcrumb for messages it dies with' => sub {
+    my $log = Log::Log4perl->get_logger('My::App');
+    for my $method (qw(logdie logcroak logconfess error_die)) {
+      eval { $log->$method("by $method"); 1 } and fail "$method must die";
+    }
+
+    # logcroak and logconfess add where they were called
+    is_deeply [events(),
+      [map { $_->{message} =~ /\A(by \w+)/ } breadcrumbs()->@*]],
+      [[], [map {"by $_"} qw(logdie logcroak logconfess error_die)]];
+  };
+
   it 'leaves what the application writes as it is' => sub {
     my $log = Log::Log4perl->get_logger('My::App');
     $log->info('started');
@@ -156,7 +181,9 @@ log4perl.appender.Null = Log::Log4perl::Appender::TestBuffer
 log4perl.appender.Null.layout = SimpleLayout
 CONF
 my $log = Log::Log4perl->get_logger('My::App');
-Local::EventsAtExit->init;
+Local::EventsAtExit->init({
+  integrations => [Sentry::Integration::Log4perl->new(event_level => 'error')]
+});
 $log->error('configured before');
 PERL
     my ($stdout) = capture {

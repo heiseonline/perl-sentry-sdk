@@ -70,9 +70,38 @@ sub _on_log ($category, $level, $parts) {
     || !$integration->wants($severity);
 
   $parts = [$parts] if ref $parts ne 'ARRAY';
-  $integration->record($category, $severity, $parts,
-    $Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '');
+  $integration->record(
+    $category, $severity, $parts,
+    $Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '',
+    _may_die($integration, $severity)
+  );
   return;
+}
+
+# logdie and its kin die right after logging: the exception is captured
+# once, by the die handler or a framework, so the message is no event of
+# its own. Detected by the stack, as a wrapper would add frames to the
+# caller_depth Log4perl's layouts (%F, %L) count on.
+use constant _CALLER_SUB => 3;    # of caller's list
+use constant _DYING_CALLS => qr/
+  \ALog::Log4perl::Logger::(?:logdie|logcroak|logconfess|error_die)\z
+/x;
+
+# The dying calls log at fatal or error; the stack is walked only for a
+# message that would be an event
+sub _may_die ($integration, $severity) {
+  return 0 if !defined $integration->event_level
+
+    # :no_extra_logdie_message: logdie exits instead, nothing else reports
+    || !$Log::Log4perl::LOGDIE_MESSAGE_ON_STDERR
+    || ( $severity ne Sentry::Severity->Fatal
+      && $severity ne Sentry::Severity->Error);
+
+  my $depth = 1;
+  while (my $sub = (caller $depth++)[_CALLER_SUB]) {
+    return 1 if $sub =~ _DYING_CALLS;
+  }
+  return 0;
 }
 
 # Levels of Log::Log4perl::Logger::create_custom_level (e.g. NOTICE between
