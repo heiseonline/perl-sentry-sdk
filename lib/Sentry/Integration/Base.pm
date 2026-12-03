@@ -100,9 +100,18 @@ sub patch ($self, $module, $package, $method, $wrapper) {
           my $integration
             = !$Disabled{$class}
             && !is_sdk_io()
+            && ${^GLOBAL_PHASE} ne 'DESTRUCT'
             && Sentry::Scope->get_client->get_integration($class)
             or return $orig->(@_);
-          return $wrapper->($integration, $orig, @_);
+
+          # What the wrapper does first must not change the $! and $? the
+          # original sees
+          my ($errno, $child_error) = (0+ $!, $?);
+          my $call_orig = sub {
+            ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+            goto &$orig;
+          };
+          return $wrapper->($integration, $call_orig, @_);
         },
         $class
       );

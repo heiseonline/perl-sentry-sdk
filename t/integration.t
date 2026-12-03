@@ -56,6 +56,8 @@ use Sentry::Util qw(as_sdk_io);
   sub fetch ($class) { return 'original' }
 
   sub fill { $_[1] = 'filled'; return }
+
+  sub errno ($class) { return 0+ $! }
 }
 
 {
@@ -271,6 +273,36 @@ describe 'A patched function' => sub {
     My::Library->fill(my $value);
 
     is $value, 'filled';
+  };
+};
+
+{
+
+  # Changes $! before it calls the original, as SDK code may
+  package My::Clobbering;
+  use Sentry::Base 'Sentry::Integration::Base';
+
+  sub install ($self) {
+    $self->patch('My::Library', 'My::Library', 'errno',
+      sub ($integration, $orig, @args) { $! = 0; return $orig->(@args) });
+  }
+}
+
+describe 'The original of a patched function' => sub {
+  before each => sub {
+    Sentry::Integration::Patcher::restore_all();
+    Sentry::Integration->reset_installed;
+  };
+
+  it 'sees $! as the application left it' => sub {
+    Sentry::SDK->init({
+      dsn                  => 'https://key@example.com/1',
+      default_integrations => 0,
+      integrations         => [My::Clobbering->new],
+    });
+
+    $! = Errno::ENOENT();
+    is_deeply [My::Library->errno], [Errno::ENOENT()];
   };
 };
 

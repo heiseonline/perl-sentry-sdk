@@ -917,7 +917,9 @@ Revision history for Sentry-SDK
       one captured before, e.g. by the Mojolicious plugin, which
       Mojolicious logs as well, is no second event.
     - Instrumented calls leave $! and $? as the call set them, and the
-      SDK's own requests to Sentry are never recorded by integrations.
+      original code sees them as the application left them. The SDK's own
+      requests to Sentry, and calls during global destruction, are never
+      recorded by integrations.
     - Patched calls get their arguments aliased, as without the SDK:
       functions assigning to them (e.g. IPC::Open3's handles) keep working.
     - Sentry::Integration::Subprocess (default): commands run with
