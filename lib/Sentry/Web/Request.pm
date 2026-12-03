@@ -55,12 +55,13 @@ sub begin ($class, %args) {
 
   my $self = $class->new(data => $args{data});
 
-  # Persistent processes serve many requests, each is a trace of its own.
-  # What the process did before belongs to no request.
+  # Persistent processes serve many requests, each is a trace of its own
+  # or continues the caller's. What the process did before belongs to no
+  # request.
   my $isolation = Sentry::Scope->get_isolation_scope;
   my $current   = Sentry::Scope->get_current_scope;
   $_->set_span(undef)->set_transaction_name(undef) for $isolation, $current;
-  $isolation->set_new_propagation_context->clear_breadcrumbs;
+  $isolation->continue_trace(_headers($args{data}))->clear_breadcrumbs;
   $isolation->last_event_id(undef);
   $isolation->request($self);
   guarded(sub {
@@ -68,8 +69,11 @@ sub begin ($class, %args) {
     $isolation->set_tag(request_id => $request_id) if defined $request_id;
   });
 
+  # Also without incoming trace: errors outside the transaction belong to
+  # its trace
   my $transaction = $current->start_transaction({
-    name =>
+    propagation_context => $isolation->propagation_context,
+    name                =>
       _parameterize($args{name} // '<unlabeled transaction>', $args{source}),
     op     => 'http.server',
     source => $args{source},
@@ -84,6 +88,17 @@ sub begin ($class, %args) {
     request => $self,
     owner   => 1,
     ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
+  );
+}
+
+sub _headers ($data) {
+  return {} if !$data;
+  return try_catch(
+    sub { $data->headers },
+    sub ($error) {
+      logger->error("Sentry::SDK failed to read the request headers: $error");
+      return {};
+    }
   );
 }
 

@@ -20,7 +20,8 @@ my %VALIDATORS = (
   (
     map { ($_ => \&_flag) }
       qw(attach_stacktrace debug default_integrations include_source_context
-      record_sql_params send_client_reports send_default_pii)
+      record_sql_params send_client_reports send_default_pii
+      strict_trace_continuation)
   ),
   (
     map { ($_ => \&_string) }
@@ -41,6 +42,7 @@ my %VALIDATORS = (
   max_value_length            => \&_count,
   normalize_depth             => \&_count,
   normalize_max_breadth       => \&_count,
+  org_id                      => \&_org_id,
   sample_rate                 => \&_rate,
   shutdown_timeout            => \&_non_negative_number,
   trace_propagation_targets   => \&_patterns,
@@ -203,6 +205,11 @@ sub _count ($value) {
 sub _string ($value) {
   die "not a string\n" if ref $value;
   return $value;
+}
+
+sub _org_id ($value) {
+  die "not a number\n" if ref $value || $value !~ /\A[0-9]+\z/;
+  return "$value";
 }
 
 sub _readable_file ($value) {

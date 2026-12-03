@@ -161,7 +161,9 @@ describe 'Sentry::Options' => sub {
       in_app_include              => [undef],
       integrations                => ['My::Integration'],
       max_request_body_size       => 'huge',
+      org_id                      => 'o1',
       send_default_pii            => 'yes',
+      strict_trace_continuation   => {},
       transport_compression_level =>  10,
       shutdown_timeout            => -1,
       transport_queue_size        =>  0,
@@ -184,8 +186,11 @@ describe 'Sentry::Options' => sub {
           . 'not a list of integration objects',
           '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
           . 'not one of never, small, medium, always',
+          '[Sentry] WARNING: Ignoring invalid option org_id: not a number',
           '[Sentry] WARNING: Ignoring invalid option shutdown_timeout: '
           . 'not a non-negative number',
+          '[Sentry] WARNING: Ignoring invalid option '
+          . 'strict_trace_continuation: not a boolean',
           '[Sentry] WARNING: Ignoring invalid option '
           . 'transport_compression_level: not an integer from 0 to 9',
           '[Sentry] WARNING: Ignoring invalid option transport_queue_size: '

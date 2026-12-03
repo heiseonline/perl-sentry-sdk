@@ -14,6 +14,9 @@ has project_id =>
   sub ($self) { $self->_parse_project_id($self->_url->path // '') };
 has host_port => sub ($self) { $self->_url->host_port };
 
+# Sentry's SaaS hosts name the organization: o123.ingest.sentry.io
+has org_id => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef };
+
 sub parse ($package, $url) {
   return $url && Sentry::DSN->new(_url => Sentry::URL->parse($url));
 }

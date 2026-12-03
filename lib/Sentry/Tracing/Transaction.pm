@@ -3,18 +3,20 @@ use Sentry::Base 'Sentry::Tracing::Span';
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-use Sentry::Logger                   qw(logger);
-use Sentry::Options                  ();
-use Sentry::Scope                    ();
-use Sentry::Tracing::SamplingMethod  ();
-use Sentry::Transport::ClientReports qw(BUFFER_OVERFLOW SAMPLE_RATE);
-use Sentry::Util                     qw(random);
+use Sentry::Logger                      qw(logger);
+use Sentry::Options                     ();
+use Sentry::Scope                       ();
+use Sentry::Tracing::PropagationContext ();
+use Sentry::Tracing::SamplingMethod     ();
+use Sentry::Transport::ClientReports    qw(BUFFER_OVERFLOW SAMPLE_RATE);
+
+use constant _UNLABELED => '<unlabeled transaction>';
 
 has _span_count    => 0;
-has _dropped_spans => 0;                           # beyond max_spans
+has _dropped_spans => 0;                  # beyond max_spans
 has sampled        => undef;
 has context        => undef;
-has name           => '<unlabeled transaction>';
+has name           => sub {_UNLABELED};
 has spans          => sub { [] };
 
 # How the name was made (url, route, view, component, task, custom), so that
@@ -29,6 +31,15 @@ has [qw(isolation_scope scope)];
 # Bounds the memory of long running transactions, e.g. a batch job running
 # thousands of queries
 has max_spans => sub { Sentry::Options->default('max_spans') };
+
+# The trace the transaction belongs to: the one of its isolation scope if it
+# continues an incoming trace, else one of its own. Its sample_rand decides
+# the sampling, and it holds the dynamic sampling context.
+has propagation_context => sub ($self) {
+  Sentry::Tracing::PropagationContext->new(
+    exists $self->{trace_id} ? (trace_id => $self->{trace_id}) : ());
+};
+has trace_id => sub ($self) { $self->propagation_context->trace_id };
 
 # How the sampling decision was made (see Sentry::Tracing::SamplingMethod)
 # and with which rate, for the dynamic sampling context
@@ -56,7 +67,13 @@ sub finish ($self) {
     if $unfinished;
 
   my %transaction = (
-    contexts        => { trace => $self->get_trace_context(), },
+    contexts => {
+      trace => {
+        $self->get_trace_context->%*,
+        dynamic_sampling_context =>
+          $self->dynamic_sampling_context(Sentry::Scope->get_client),
+      },
+    },
     spans           => \@finished,
     start_timestamp => $self->start_timestamp,
     tags            => $self->tags,
@@ -95,7 +112,7 @@ sub _record_unsampled ($self) {
 sub decide_sampling ($self, $options, $sampling_context) {
 
   # Tracing is disabled
-  if (!$options->{traces_sample_rate}) {
+  if (!defined $options->{traces_sample_rate}) {
     $self->sampled(0);
     return $self;
   }
@@ -126,8 +143,10 @@ sub decide_sampling ($self, $options, $sampling_context) {
     return $self;
   }
 
-  # random() is in [0, 1), so a rate of 1 keeps every transaction
-  $self->sampled(random() < $sample_rate);
+  # sample_rand is in [0, 1), so a rate of 1 keeps every transaction. Being
+  # the same for the whole trace, services with the same rate keep the
+  # same traces.
+  $self->sampled($self->propagation_context->sample_rand < $sample_rate);
 
   if (!$self->sampled) {
     logger->log(
@@ -146,6 +165,24 @@ sub decide_sampling ($self, $options, $sampling_context) {
     'Tracing',
   );
   return $self;
+}
+
+# The dynamic sampling context of the trace, made from this transaction if
+# it is the head of the trace. Names made from URLs are left out: they may
+# carry ids and are no good for sampling rules. So is the placeholder of a
+# transaction not yet named when the context is frozen.
+sub dynamic_sampling_context ($self, $client) {
+  return $self->propagation_context->freeze_dynamic_sampling_context(
+    $client,
+    defined $self->sample_rate
+    ? (
+      sample_rate => $self->sample_rate,
+      sampled     => $self->sampled ? 'true' : 'false',
+      )
+    : (),
+    ($self->source // '') ne 'url'
+      && $self->name ne _UNLABELED ? (transaction => $self->name) : (),
+  );
 }
 
 sub _descendants ($self, $span) {

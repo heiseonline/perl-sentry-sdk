@@ -116,6 +116,33 @@ sub should_propagate_trace ($self, $url) {
     $self->_options->{trace_propagation_targets}, $url);
 }
 
+# The organization traces may be continued from, see
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/
+sub org_id ($self) {
+  return $self->_options->{org_id} // ($self->_dsn && $self->_dsn->org_id);
+}
+
+sub is_tracing_enabled ($self) {
+  return defined $self->_options->{traces_sample_rate} ? 1 : 0;
+}
+
+# The dynamic sampling context of a trace this SDK is the head of: what
+# the client knows, and the given values of the trace. As strings, which
+# is what baggage and the envelope header carry.
+# https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
+sub dynamic_sampling_context ($self, %trace) {
+  my $options = $self->_options;
+  my %context = (
+    public_key  => $self->_dsn && $self->_dsn->user,
+    org_id      => $self->org_id,
+    release     => $options->{release},
+    environment => $options->{environment} // 'production',
+    %trace,
+  );
+  return { map { defined $context{$_} ? ($_ => "$context{$_}") : () }
+      keys %context };
+}
+
 sub setup_integrations ($self) {
   Sentry::Integration->setup($self->integrations);
 }
@@ -313,7 +340,20 @@ sub _normalize_event ($self, $event) {
       if ref $event->{$key} eq 'ARRAY';
   }
 
+  # Not the application's data, but the envelope header's
+  my $sampling_context = _trace_context($event)->{dynamic_sampling_context};
+  my $trace            = _trace_context(\%normalized);
+  $trace->{dynamic_sampling_context} = $sampling_context
+    if ref $sampling_context eq 'HASH'
+    && exists $trace->{dynamic_sampling_context};
+
   return \%normalized;
+}
+
+sub _trace_context ($event) {
+  my $contexts = $event->{contexts};
+  my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
+  return ref $trace eq 'HASH' ? $trace : {};
 }
 
 # Sentry's protocol: tag values are strings of at most 200 characters, longer
@@ -536,17 +576,16 @@ sub _send_event ($self, $event, $sampling_context) {
 }
 
 # Returns the event without the dynamic sampling context of its trace
-# context (see Sentry::Tracing::Span), and that context
+# context (see Sentry::Scope->apply_to_event), and that context
 sub _extract_sampling_context ($event) {
-  my $trace = ($event->{contexts} // {})->{trace};
-  return ($event, undef)
-    if ref $trace ne 'HASH' || !exists $trace->{dynamic_sampling_context};
+  my $trace = _trace_context($event);
+  return ($event, undef) if !exists $trace->{dynamic_sampling_context};
 
   my %trace   = $trace->%*;
   my $context = delete $trace{dynamic_sampling_context};
   return (
     { $event->%*, contexts => { $event->{contexts}->%*, trace => \%trace } },
-    $context
+    ref $context eq 'HASH' ? $context : undef
   );
 }
 

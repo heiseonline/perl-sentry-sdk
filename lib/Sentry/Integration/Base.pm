@@ -5,6 +5,7 @@ use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
 use Sentry::Scope                ();
+use Sentry::Tracing::Baggage     qw(with_sentry_entries);
 use Sentry::Try                  qw(try_catch);
 
 # Its wrappers sit between the application and the code it calls: carp and
@@ -160,12 +161,19 @@ sub in_span ($self, $span_context, $code, $on_finish = undef) {
   return $want ? @result : $result[0];
 }
 
-# Adds the trace headers for $url to an outgoing request via $set_headers
-sub propagate_trace ($self, $span, $url, $set_headers) {
-  return unless $span;
+# Adds the trace headers for $url to an outgoing request: $header->($name)
+# returns a header, $header->($name, $value) sets it, like the header
+# methods of HTTP::Headers and Mojo::Headers. $span is the span of the
+# request, if any.
+sub propagate_trace ($self, $span, $url, $header) {
   guarded(sub {
-    $set_headers->('sentry-trace' => $span->to_trace_parent)
-      if Sentry::Scope->get_client->should_propagate_trace($url);
+    return if !Sentry::Scope->get_client->should_propagate_trace($url);
+
+    my ($trace_parent, $sampling_context)
+      = Sentry::Scope->trace_propagation($span);
+    $header->('sentry-trace' => $trace_parent);
+    $header->(baggage =>
+        with_sentry_entries(scalar $header->('baggage'), $sampling_context));
   });
   return;
 }
@@ -341,10 +349,16 @@ data; failures in it are logged.
 
 =head2 propagate_trace
 
-  $integration->propagate_trace($span, $url, sub (%headers) { ... });
+  $integration->propagate_trace($span, $url, sub { $request->header(@_) });
 
-Passes the tracing headers for an outgoing request to the callback if
-C<$url> matches L<Sentry::SDK/"trace_propagation_targets">.
+Adds the C<sentry-trace> and C<baggage> headers to an outgoing request if
+C<$url> matches L<Sentry::SDK/"trace_propagation_targets">. The callback
+returns the value of the header named by its first argument, or sets it to
+the second argument, like the C<header> methods of L<HTTP::Headers> and
+L<Mojo::Headers>. Entries of other vendors in an existing C<baggage> header
+are kept. C<$span> is the span of the request, if any; without one, the
+headers continue the active span or the trace of the isolation scope (see
+L<Sentry::SDK/"get_traceparent">).
 
 =head2 http_request_data
 

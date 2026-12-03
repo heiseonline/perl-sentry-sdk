@@ -129,6 +129,27 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
         ];
     };
   };
+
+  it 'adds the trace headers, keeping baggage of others' => sub {
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => { dsn => 'https://public@example.com/1' }
+    ));
+    my $context = Sentry::Scope->get_isolation_scope->propagation_context;
+
+    my $headers
+      = $ua->get('/created' =>
+        { baggage => 'other=1,sentry-release=old', 'Sentry-Trace' => 'old' })
+      ->req->headers;
+
+    is_deeply [$headers->header('sentry-trace'), $headers->header('baggage')],
+      [
+        join('-', $context->trace_id, $context->span_id),
+        'other=1,sentry-environment=production,sentry-public_key=public'
+        . sprintf(',sentry-sample_rand=%.6f', $context->sample_rand)
+        . ',sentry-trace_id='
+        . $context->trace_id
+      ];
+  };
 };
 
 runtests;

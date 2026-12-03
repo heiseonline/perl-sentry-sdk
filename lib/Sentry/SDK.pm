@@ -2,11 +2,12 @@ package Sentry::SDK;
 use Sentry::Base -base;
 
 use version 0.77;
-use Sentry::Client  ();
-use Sentry::Logger  qw(logger);
-use Sentry::Options ();
-use Sentry::Scope   ();
-use Sentry::Try     qw(try_catch);
+use Sentry::Client           ();
+use Sentry::Logger           qw(logger);
+use Sentry::Options          ();
+use Sentry::Scope            ();
+use Sentry::Tracing::Baggage qw(with_sentry_entries);
+use Sentry::Try              qw(try_catch);
 
 our $VERSION = version->declare('1.3.9');
 
@@ -33,6 +34,12 @@ sub init ($package, $given_options = {}) {
   my $previous = $global->client;
   $global->set_client($client);
   $client->setup_integrations if $client;
+
+  # A process started by a traced one, e.g. a job runner, continues its
+  # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/)
+  Sentry::Scope->get_isolation_scope->continue_trace({
+    'sentry-trace' => $ENV{SENTRY_TRACE}, baggage => $ENV{SENTRY_BAGGAGE}, })
+    if defined $ENV{SENTRY_TRACE};
 
   # Events still queued in the previous client would be lost otherwise
   $previous->close if $previous;
@@ -141,6 +148,29 @@ sub start_transaction ($package, $context, $custom_sampling_context = undef) {
     $custom_sampling_context);
 }
 
+sub continue_trace ($package, $headers, $cb) {
+  return Sentry::Scope->with_isolation_scope(sub ($scope) {
+
+    # A span of the enclosing code would take precedence over the trace
+    $_->set_span(undef)->set_transaction_name(undef)
+      for $scope, Sentry::Scope->get_current_scope;
+    $scope->continue_trace($headers);
+    return $cb->($scope);
+  });
+}
+
+sub get_traceparent ($package) {
+  return undef if !Sentry::Scope->get_client->is_active;
+  my ($trace_parent) = Sentry::Scope->trace_propagation;
+  return $trace_parent;
+}
+
+sub get_baggage ($package) {
+  return undef if !Sentry::Scope->get_client->is_active;
+  my (undef, $sampling_context) = Sentry::Scope->trace_propagation;
+  return with_sentry_entries(undef, $sampling_context);
+}
+
 sub flush ($package, $timeout = undef) {
   return Sentry::Scope->get_client->flush($timeout);
 }
@@ -237,6 +267,60 @@ been left. Callbacks of L<Mojo::Promise>, L<Mojo::IOLoop> timers and
 non-blocking L<Mojo::UserAgent> requests take the scopes along (see
 L<Sentry::Integration::MojoIOLoop>); for others use
 L<Sentry::Scope/"bind_scopes">.
+
+=head1 DISTRIBUTED TRACING
+
+A service called by another one continues its trace, so that Sentry shows
+one trace across both: the caller's C<http.client> span is the parent of the
+callee's transaction, and the callee follows the caller's sampling decision.
+This works without configuration between services using this SDK or
+another Sentry SDK (see
+L<trace propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation/>):
+
+=over
+
+=item outgoing requests
+
+L<LWP::UserAgent> and L<Mojo::UserAgent> requests carry the C<sentry-trace>
+and C<baggage> headers (see L</trace_propagation_targets>). Entries of other
+vendors in a C<baggage> header the application sets are kept.
+
+=item incoming requests
+
+The framework and server integrations (Mojolicious, Plack, CGI::Application,
+mod_perl, FastCGI) continue the trace of the C<sentry-trace> and C<baggage>
+headers of a request. Malformed headers are ignored: the request starts a
+trace of its own.
+
+=item processes
+
+A process started with the environment variables C<SENTRY_TRACE> and
+C<SENTRY_BAGGAGE> (the values of the headers) continues their trace from
+L</init> on, e.g. a job run by a traced service.
+
+=item other units of work
+
+Messages of a job queue and the like continue a trace with
+L</continue_trace>; L</get_traceparent> and L</get_baggage> give the
+values to pass on, e.g. in HTML meta tags for a browser SDK.
+
+=back
+
+The incoming sampling decision applies even if L</traces_sample_rate> is
+0; without one, the service decides with its own rate. All services of a
+trace decide with the same random number, so services with the same rate
+keep or drop a trace together. With tracing disabled (no
+L</traces_sample_rate>), a service still passes the trace on, and its
+errors are linked to it.
+
+The L<dynamic sampling context|https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/>
+(release, environment, transaction name, sample rate etc. of the service
+that started the trace) is passed on in the C<baggage> header unchanged
+and sent with every event of the trace, so that Sentry samples whole
+traces. Transaction names made from URLs (source C<url>) are left out of
+it, as they may contain ids.
+
+Traces of other Sentry organizations are not continued (see L</org_id>).
 
 =head1 SENDING
 
@@ -351,9 +435,10 @@ issue.
     trace_propagation_targets => ['api.example.com', qr{^https://internal\.}],
   });
 
-The outgoing HTTP integrations add a C<sentry-trace> header to requests made
-inside a transaction, so that the receiving service can continue the trace.
-This option limits that header to URLs matching one of the given targets. A
+The outgoing HTTP integrations add the C<sentry-trace> and C<baggage>
+headers to requests, so that the receiving service can continue the trace
+(see L</DISTRIBUTED TRACING>). This option limits them to URLs matching
+one of the given targets. A
 string is either a host (C<api.example.com>, case-insensitive) or a URL
 prefix (C<https://example.com/api>). A prefix matches URLs with the same
 scheme, host and port whose path is the prefix's path or below it
@@ -364,6 +449,22 @@ Unlike in some other Sentry SDKs, strings are no substrings: as substring,
 C<api.example.com> would also match
 C<https://elsewhere.example/?api.example.com> and send trace ids to a third
 party. Use a regex for other matches.
+
+=head3 org_id
+
+  Sentry::SDK->init({ org_id => '1234' });
+
+The id of the Sentry organization. It defaults to the one in the host of
+a DSN of sentry.io (C<o1234.ingest.sentry.io>); set it for a self-hosted
+Sentry. Incoming traces of another organization are not continued, as
+their ids and sampling decision mean nothing to this one.
+
+=head3 strict_trace_continuation
+
+  Sentry::SDK->init({ strict_trace_continuation => 1 });
+
+Also not continue incoming traces whose organization is unknown, or with
+an organization when this SDK knows none. Disabled by default.
 
 =head3 project_root
 
@@ -808,6 +909,47 @@ global scope, if any.
   $transaction->finish();
 
 Is needed for recording tracing information. Transactions are usually handled by the respective framework integration. See L<Sentry::Tracing::Transaction>.
+
+A transaction without C<trace_id> joins the trace the isolation scope
+continues (see L</continue_trace>), otherwise it starts a trace of its own.
+It is sampled with the caller's sampling decision if there is one, else
+with L</traces_sample_rate>.
+
+=head2 continue_trace
+
+  my $result = Sentry::SDK->continue_trace(
+    { 'sentry-trace' => $message->{sentry_trace}, baggage => $message->{baggage} },
+    sub ($scope) {
+      my $transaction = Sentry::SDK->start_transaction(
+        { name => 'process message', op => 'queue.process' });
+      Sentry::SDK->get_current_scope->set_span($transaction);
+      ...;
+      $transaction->finish;
+    }
+  );
+
+Runs the callback in a new isolation scope (see L</with_isolation_scope>)
+that continues the trace of the given C<sentry-trace> and C<baggage>
+header values. Header names are case-insensitive; CGI variable names
+(C<HTTP_SENTRY_TRACE>) work as well, so C<\%ENV> of a CGI request will do.
+Without valid C<sentry-trace> the callback runs in a new trace.
+Transactions started in the callback without C<trace_id> join the trace:
+the caller's span is their parent and its sampling decision theirs. Errors
+captured in the callback belong to the trace, too. Returns the callback's
+result and rethrows its exceptions.
+
+Requests of the framework integrations do this on their own.
+
+=head2 get_traceparent, get_baggage
+
+  my $sentry_trace = Sentry::SDK->get_traceparent;
+  my $baggage      = Sentry::SDK->get_baggage;
+
+The values of the C<sentry-trace> and C<baggage> headers that continue the
+current trace: of the active span while tracing is enabled, else of the
+trace of the isolation scope. For custom clients and messages, or the
+meta tags of a browser SDK (C<< <meta name="sentry-trace"> >> and
+C<< <meta name="baggage"> >>). C<undef> without client.
 
 =head2 flush
 

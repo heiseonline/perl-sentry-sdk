@@ -29,20 +29,20 @@ sub for_event ($package, $event, $dsn, $sampling_context = undef) {
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
+# The one of the trace, which is frozen; what the event tells if a hook
+# removed it
 sub _dynamic_sampling_context ($event, $dsn, $sampling_context) {
-  my $trace_id = (($event->{contexts} // {})->{trace} // {})->{trace_id}
-    or return undef;
-  my $is_transaction = ($event->{type} // '') eq 'transaction';
+  return $sampling_context if $sampling_context;
+
+  my $contexts = $event->{contexts};
+  my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
+  my $trace_id = ref $trace eq 'HASH'    && $trace->{trace_id} or return undef;
 
   my %context = (
     trace_id    => $trace_id,
     public_key  => $dsn && $dsn->user,
     release     => $event->{release},
     environment => $event->{environment},
-    transaction => $event->{transaction},
-
-    # Unsampled transactions are never sent
-    $is_transaction ? (sampled => 'true') : (), ($sampling_context // {})->%*,
   );
 
   return { map { defined $context{$_} ? ($_ => $context{$_}) : () }

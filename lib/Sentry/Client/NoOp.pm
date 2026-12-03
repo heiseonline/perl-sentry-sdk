@@ -26,6 +26,14 @@ sub update_callbacks ($self, $options) {return}
 
 sub should_propagate_trace ($self, $url) {0}
 
+sub org_id ($self) {undef}
+
+sub is_tracing_enabled ($self) {0}
+
+sub dynamic_sampling_context ($self, %trace) {
+  return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };
+}
+
 sub capture_message ($self, @) {undef}
 
 sub capture_exception ($self, @) {undef}

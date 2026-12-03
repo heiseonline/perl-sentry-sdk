@@ -71,7 +71,7 @@ sub _start ($self, $tx) {
   $self->propagate_trace(
     $span,
     $req->url->to_abs->to_string,
-    sub (%headers) { $req->headers->header(%headers) }
+    sub (@args) { $req->headers->header(@args) }
   );
 
   return sub ($tx) {
@@ -106,8 +106,8 @@ Enabled by default. Records blocking and non-blocking requests of
 L<Mojo::UserAgent> as span (op C<http.client>) and breadcrumb (category
 C<http>). Non-blocking requests are recorded when the response arrives,
 their breadcrumb goes to the isolation scope that was in effect when the
-request was started. Credentials in URLs are filtered. Adds the C<sentry-trace> header,
-see L<Sentry::SDK/"trace_propagation_targets">.
+request was started. Credentials in URLs are filtered. Adds the C<sentry-trace> and C<baggage>
+headers, see L<Sentry::SDK/"trace_propagation_targets">.
 
 =head1 ATTRIBUTES
 

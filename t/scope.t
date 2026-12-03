@@ -84,20 +84,68 @@ describe 'Sentry::Scope' => sub {
   };
 
   describe 'trace context' => sub {
-    it 'is the one of the span' => sub {
+    my $tracing;
+
+    before each => sub {
+      $tracing = Mock::Sentry::Client->new(
+        options => { max_breadcrumbs => 100, traces_sample_rate => 1 });
+    };
+
+    it 'is the one of the span while tracing is enabled' => sub {
+      $tx->sample_rate(1)->sampled(1)->name('/users')->source('route');
+      $scope->set_client($tracing);
+
       is_deeply $scope->apply_to_event({})->{contexts}{trace},
-        $span->get_trace_context;
+        {
+          $span->get_trace_context->%*,
+          dynamic_sampling_context => {
+            trace_id    => $tx->trace_id->to_string,
+            sample_rand =>
+            sprintf('%.6f', $tx->propagation_context->sample_rand),
+            sample_rate => '1',
+            sampled     => 'true',
+            transaction => '/users',
+          },
+        };
     };
 
     it 'comes from the propagation context without span' => sub {
-      $scope->set_span(undef);
+      $scope->set_client($tracing)->set_span(undef);
       my $context = $scope->propagation_context;
 
       is_deeply [
         $scope->apply_to_event({})->{contexts}{trace},
-        map { /\A[0-9a-f]+\z/ ? length : 0 } $context->@{qw(trace_id span_id)}
+        map { /\A[0-9a-f]+\z/ ? length : 0 } $context->trace_id,
+        $context->span_id
         ],
-        [$context, 32, 16];
+        [
+          {
+            trace_id                 => $context->trace_id->to_string,
+            span_id                  => $context->span_id->to_string,
+            dynamic_sampling_context => {
+              trace_id    => $context->trace_id->to_string,
+              sample_rand => sprintf('%.6f', $context->sample_rand),
+              sample_rate => '1',
+            },
+          },
+          32, 16
+        ];
+    };
+
+    # Like sentry-python: the unsampled transaction would claim a sampling
+    # decision
+    it 'comes from the propagation context while tracing is disabled' => sub {
+      my $context = $scope->propagation_context;
+
+      is_deeply $scope->apply_to_event({})->{contexts}{trace},
+        {
+          trace_id                 => $context->trace_id->to_string,
+          span_id                  => $context->span_id->to_string,
+          dynamic_sampling_context => {
+            trace_id    => $context->trace_id->to_string,
+            sample_rand => sprintf('%.6f', $context->sample_rand),
+          },
+        };
     };
 
     it 'stays the same in copies of the scope' => sub {
@@ -105,14 +153,14 @@ describe 'Sentry::Scope' => sub {
       my $clone = $scope->clone;
 
       is_deeply $clone->apply_to_event({})->{contexts}{trace},
-        $scope->propagation_context;
+        $scope->apply_to_event({})->{contexts}{trace};
     };
 
     it 'is replaced by set_new_propagation_context()' => sub {
       my $before = $scope->propagation_context;
 
-      isnt $scope->set_new_propagation_context->propagation_context
-        ->{trace_id}, $before->{trace_id};
+      isnt $scope->set_new_propagation_context->propagation_context->trace_id,
+        $before->trace_id;
     };
 
     it 'keeps the trace context of the event' => sub {
@@ -184,7 +232,7 @@ describe 'Sentry::Scope' => sub {
     it 'resets the data and keeps the event processors' => sub {
       my $processor       = sub { $_[0] };
       my $error_processor = sub { $_[0] };
-      my $trace_id        = $scope->propagation_context->{trace_id};
+      my $trace_id        = $scope->propagation_context->trace_id;
       $scope->add_event_processor($processor);
       $scope->add_error_processor($error_processor);
       $scope->set_tag(foo => 'bar');
@@ -200,7 +248,7 @@ describe 'Sentry::Scope' => sub {
 
       is_deeply [
         scope_state($scope),
-        $scope->propagation_context->{trace_id} ne $trace_id
+        $scope->propagation_context->trace_id ne $trace_id
         ],
         [
           {
@@ -505,8 +553,7 @@ describe 'Sentry::Scope' => sub {
         Sentry::Scope->get_current_scope->capture_message('linked');
 
         my $trace = $transport->events_sent->[0]{contexts}{trace};
-        is_deeply [$trace->@{qw(trace_id span_id)}],
-        ["$context->{trace_id}", "$context->{span_id}"];
+        is_deeply $trace, $context->get_trace_context;
       };
 
     describe 'clear_breadcrumbs() in with_scope()' => sub {

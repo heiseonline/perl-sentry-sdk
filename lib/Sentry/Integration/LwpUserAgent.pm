@@ -28,7 +28,7 @@ sub install ($self) {
           $integration->propagate_trace(
             $span,
             $request->uri->as_string,
-            sub (%headers) { $request->header(%headers) }
+            sub (@args) { $request->header(@args) }
           );
           return $orig->($ua, $request, @args);
         },
@@ -67,7 +67,8 @@ Enabled by default. Records every HTTP request sent by L<LWP::UserAgent>
 (and modules built on it, like L<LWP::Simple> and L<WWW::Mechanize>) as span
 (op C<http.client>) and breadcrumb (category C<http>), each request of a
 redirect chain separately. Credentials in URLs are filtered. Adds the
-C<sentry-trace> header, see L<Sentry::SDK/"trace_propagation_targets">.
+C<sentry-trace> and C<baggage> headers, see
+L<Sentry::SDK/"trace_propagation_targets">.
 
 =head1 ATTRIBUTES
 

@@ -122,7 +122,8 @@ describe 'Sentry::Client' => sub {
 
     # Like sentry-python, which leaves out None
     it 'sends no fields without a value' => sub {
-      my $scope = Sentry::Scope->new;
+      $client->_options->{traces_sample_rate} = 1;    # trace of the span
+      my $scope = Sentry::Scope->new(client => $client);
       my $span  = Sentry::Tracing::Span->new(op => 'task');
       $scope->set_span($span);
       $client->capture_message('hello', undef, undef, $scope);
@@ -681,7 +682,7 @@ describe 'Sentry::Client' => sub {
       $client->capture_message('two', undef, undef, $scope);
 
       is_deeply [map { $_->{contexts}{trace} } $transport->events_sent->@*],
-        [($scope->propagation_context) x 2];
+        [($scope->propagation_context->get_trace_context) x 2];
     };
   };
 

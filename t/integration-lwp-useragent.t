@@ -186,6 +186,86 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       ["connection exploded\n", 'internal_error', 1];
   };
 
+  describe 'trace propagation' => sub {
+    my $trace_headers = sub ($request) {
+      return { map { ($_ => scalar $request->header($_)) }
+          qw(sentry-trace baggage) };
+    };
+
+    before each => sub {
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        _options => {
+          dsn                => 'https://public@o42.ingest.example.com/1',
+          release            => '1.0',
+          environment        => 'staging',
+          traces_sample_rate => 1,
+          integrations       => [$integration],
+        }
+      ));
+    };
+
+    it 'continues the span of the request and passes on the trace' => sub {
+      my $transaction = Sentry::Scope->get_current_scope->start_transaction(
+        { name => 'GET /users/:id', source => 'route' });
+      Sentry::Scope->get_current_scope->set_span($transaction);
+
+      $http->get('http://example.com/',
+        baggage => 'other=1;prop, sentry-release=foreign,sentry-x=y');
+
+      my ($child) = $transaction->spans->@*;
+      is_deeply $trace_headers->($http->requests->[0]),
+        {
+          'sentry-trace' =>
+          join('-', $transaction->trace_id, $child->span_id, 1),
+          baggage => 'other=1;prop,sentry-environment=staging'
+          . ',sentry-org_id=42,sentry-public_key=public'
+          . ',sentry-release=1.0'
+          . sprintf(',sentry-sample_rand=%.6f',
+            $transaction->propagation_context->sample_rand)
+          . ',sentry-sample_rate=1,sentry-sampled=true'
+          . ',sentry-trace_id='
+          . $transaction->trace_id
+          . ',sentry-transaction=GET%20%2Fusers%2F%3Aid',
+        };
+    };
+
+    it 'leaves out transaction names made from URLs' => sub {
+      my $transaction = Sentry::Scope->get_current_scope->start_transaction(
+        { name => 'GET /users/42', source => 'url' });
+      Sentry::Scope->get_current_scope->set_span($transaction);
+
+      $http->get('http://example.com/');
+
+      unlike $http->requests->[0]->header('baggage'), qr/sentry-transaction/;
+    };
+
+    it 'passes on the trace of the isolation scope without span' => sub {
+      my $context = Sentry::Scope->get_isolation_scope->propagation_context;
+
+      $http->get('http://example.com/');
+
+      is_deeply $trace_headers->($http->requests->[0]),
+        {
+          'sentry-trace' => join('-', $context->trace_id, $context->span_id),
+          baggage        => 'sentry-environment=staging,sentry-org_id=42'
+          . ',sentry-public_key=public,sentry-release=1.0'
+          . sprintf(',sentry-sample_rand=%.6f', $context->sample_rand)
+          . ',sentry-sample_rate=1,sentry-trace_id='
+          . $context->trace_id,
+        };
+    };
+
+    it 'adds no headers for other URLs' => sub {
+      Sentry::Scope->get_client->_options->{trace_propagation_targets}
+        = ['api.example.com'];
+
+      $http->get('http://example.com/', baggage => 'other=1');
+
+      is_deeply $trace_headers->($http->requests->[0]),
+        { 'sentry-trace' => undef, baggage => 'other=1' };
+    };
+  };
+
   it 'is inactive when the client does not use it' => sub {
     Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { default_integrations => 0 }));

@@ -1,18 +1,17 @@
 package Sentry::Scope;
 use Sentry::Base -base;
 
-use List::Util                   qw(first);
-use Scalar::Util                 qw(blessed looks_like_number refaddr);
-use Sentry::Client::NoOp         ();
-use Sentry::Integration::Patcher ();
-use Sentry::Logger               qw(logger);
-use Sentry::Severity             ();
-use Sentry::Tracing::SpanId      ();
-use Sentry::Tracing::TraceId     ();
-use Sentry::Tracing::Transaction ();
-use Sentry::Util                 qw(merge);
-use Time::HiRes                  qw(time);
-use Sentry::Try                  qw(try_catch);
+use List::Util                          qw(first);
+use Scalar::Util                        qw(looks_like_number refaddr);
+use Sentry::Client::NoOp                ();
+use Sentry::Integration::Patcher        ();
+use Sentry::Logger                      qw(logger);
+use Sentry::Severity                    ();
+use Sentry::Tracing::PropagationContext ();
+use Sentry::Tracing::Transaction        ();
+use Sentry::Util                        qw(merge);
+use Time::HiRes                         qw(time);
+use Sentry::Try                         qw(try_catch);
 use sort 'stable';
 
 # with_isolation_scope and use_scopes wrap calls of the application: croak
@@ -35,10 +34,11 @@ has tags                   => sub { {} };
 has transaction_name       => undef;
 has user                   => undef;
 
-# Links the errors of a unit of work (e.g. a request) that has no span. Read
-# from the isolation scope; integrations call set_new_propagation_context
-# where a new unit of work begins.
-has propagation_context => sub { _new_propagation_context() };
+# The trace of a unit of work (e.g. a request), see
+# Sentry::Tracing::PropagationContext. Read from the isolation scope;
+# integrations call continue_trace or set_new_propagation_context where a
+# new unit of work begins.
+has propagation_context => sub { Sentry::Tracing::PropagationContext->new };
 
 # The request being served (see Sentry::Web::Request), set on the isolation
 # scope by the web integrations. Events get its request data.
@@ -257,23 +257,73 @@ sub clear_breadcrumbs ($self) {
 }
 
 sub set_new_propagation_context ($self) {
-  $self->propagation_context(_new_propagation_context());
+  $self->propagation_context(Sentry::Tracing::PropagationContext->new);
   return $self;
 }
 
-sub _new_propagation_context () {
+# Continues the trace of incoming sentry-trace and baggage headers, or
+# starts a new one if there is none (or none to continue). Header names
+# are case-insensitive and may be given as CGI variables (HTTP_BAGGAGE).
+# Other variables of a CGI environment (e.g. SENTRY_TRACE) are no headers.
+sub continue_trace ($self, $headers) {
+  my %incoming;
+  for my $name (keys $headers->%*) {
+    my $normalized = lc $name;
+    $normalized =~ tr/_/-/ if $normalized =~ s/\Ahttp_//;
+    $incoming{$normalized} = $headers->{$name}
+      if $normalized eq 'sentry-trace' || $normalized eq 'baggage';
+  }
+
+  my $client = Sentry::Scope->get_client;
+  $self->propagation_context(
+    Sentry::Tracing::PropagationContext->from_incoming(
+      sentry_trace => _single($incoming{'sentry-trace'}),
+      baggage      => _joined($incoming{baggage}),
+      org_id       => $client->org_id,
+      strict       => $client->get_options->{strict_trace_continuation},
+    ) // Sentry::Tracing::PropagationContext->new
+  );
+  return $self;
+}
+
+# Repeated headers come as lists. A trace has one parent, but baggage
+# may be split into several headers.
+sub _single ($value) {
+  return ref $value eq 'ARRAY' ? $value->[0] : $value;
+}
+
+sub _joined ($value) {
+  return ref $value eq 'ARRAY' ? join(',', $value->@*) : $value;
+}
+
+# What events and outgoing requests carry of the trace: the span while
+# tracing is enabled, else the propagation context. As in sentry-python:
+# the unsampled transactions of disabled tracing would pass on a sampling
+# decision nobody made.
+sub _trace ($client, $span, $propagation_context) {
+  return $span && $client->is_tracing_enabled ? $span : $propagation_context;
+}
+
+sub _trace_context ($self) {
+  my $client = $self->client // Sentry::Scope->get_client;
+  my $trace  = _trace($client, $self->span, $self->propagation_context);
   return {
-    span_id  => Sentry::Tracing::SpanId->generate,
-    trace_id => Sentry::Tracing::TraceId->generate,
+    $trace->get_trace_context->%*,
+    dynamic_sampling_context => $trace->dynamic_sampling_context($client),
   };
 }
 
-# Ids as plain strings: events are data for before_send and JSON encoders
-sub _plain ($context) {
-  return {
-    map { ($_ => blessed $context->{$_} ? "$context->{$_}" : $context->{$_}) }
-      keys $context->%*
-  };
+# The sentry-trace header and the dynamic sampling context for an
+# outgoing request: of $span (e.g. the span of the request) or the active
+# span, or of the propagation context of the isolation scope
+sub trace_propagation ($class, $span = undef) {
+  my $client = $class->get_client;
+  my $trace  = _trace(
+    $client,
+    $span // $class->get_active_span,
+    $Isolation_scope->propagation_context
+  );
+  return ($trace->to_trace_parent, $trace->dynamic_sampling_context($client));
 }
 
 sub capture_message ($self, $message, $level = undef, $hint = undef) {
@@ -378,20 +428,36 @@ sub _uniq_by_address (@scopes) {
   return grep { !$seen{ refaddr $_ }++ } @scopes;
 }
 
+# A transaction without trace_id joins the trace its isolation scope
+# continues, e.g. of an incoming request. Others start a trace of their
+# own: a process starting one per job must not put all into one trace.
 sub start_transaction ($self, $context, $custom_sampling_context = undef) {
   Sentry::Integration::Patcher::run_pending();
 
+  my %context        = $context->%*;
+  my $parent_sampled = delete $context{parent_sampled};
+  my $propagation    = delete $context{propagation_context};
+  $propagation //= $Isolation_scope->propagation_context
+    if !defined $context{trace_id}
+    && $Isolation_scope->propagation_context->is_continued;
+  if ($propagation) {
+    %context = (
+      %context,
+      propagation_context => $propagation,
+      trace_id            => $propagation->trace_id,
+      parent_span_id      => $propagation->parent_span_id,
+    );
+    $parent_sampled = $propagation->parent_sampled;
+  }
+
   my $options     = Sentry::Scope->get_client->get_options;
   my $transaction = Sentry::Tracing::Transaction->new({
-    $context->%*,
-    start_timestamp => time,
-    max_spans       => $options->{max_spans},
-  });
+    %context, start_timestamp => time, max_spans => $options->{max_spans}, });
 
   $transaction->decide_sampling(
     $options,
     {
-      parent_sampled => $context->{parent_sampled},
+      parent_sampled => $parent_sampled,
       ($custom_sampling_context // {})->%*,
     }
   );
@@ -433,13 +499,12 @@ sub apply_to_event ($self, $event, $hint = undef) {
   $event->{request} //= $self->request->data->for_event($event)
     if $self->request && $self->request->data;
 
-  # Errors outside of transactions are linked by the trace of the scope
-  my $trace_context
-    = $self->span
-    ? $self->span->get_trace_context()
-    : _plain($self->propagation_context);
-  $event->{contexts}
-    = { trace => $trace_context, ($event->{contexts} // {})->%* };
+  # Errors outside of transactions are linked by the trace of the scope.
+  # Transactions bring their own; making one would freeze the dynamic
+  # sampling context, which the client moves into the envelope.
+  my $contexts = $event->{contexts} // {};
+  $event->{contexts} = { trace => $self->_trace_context, $contexts->%* }
+    if !$contexts->{trace};
 
   $self->_apply_fingerprint($event);
 
@@ -491,7 +556,7 @@ sub clone ($self) {
     fingerprint            => [$self->fingerprint->@*],
     last_event_id          => $self->last_event_id,
     level                  => $self->level,
-    propagation_context    => { $self->propagation_context->%* },
+    propagation_context    => $self->propagation_context,
     request                => $self->request,
     span                   => $self->span,
     tags                   => { $self->tags->%* },
@@ -605,6 +670,16 @@ callback's result and rethrows its exceptions.
 Internal, for the integrations of servers whose requests span several
 callbacks (mod_perl, FastCGI). Use L</use_scopes>.
 
+=head2 trace_propagation
+
+  my ($sentry_trace, $sampling_context)
+    = Sentry::Scope->trace_propagation($span);
+
+Internal, for HTTP client integrations (see
+L<Sentry::Integration::Base/"propagate_trace">): the C<sentry-trace> value
+and the dynamic sampling context of C<$span> or the active span while
+tracing is enabled, else of the trace of the isolation scope.
+
 =head2 bind_scopes
 
   Mojo::IOLoop->singleton->reactor->io(
@@ -665,6 +740,14 @@ with an exception and run first.
 
 Starts a new trace for errors outside of transactions. Integrations call
 it on the isolation scope where a unit of work begins.
+
+=head2 continue_trace
+
+  $isolation_scope->continue_trace(\%headers);
+
+Continues the trace of the C<sentry-trace> and C<baggage> headers, or
+starts a new one if there is no valid one; see
+L<Sentry::SDK/"continue_trace">.
 
 =head2 clone
 

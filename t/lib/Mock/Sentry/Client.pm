@@ -18,6 +18,17 @@ has lost_events => sub { [] };
 
 sub get_options ($self) { return $self->options }
 
+sub is_tracing_enabled ($self) {
+  return defined $self->options->{traces_sample_rate} ? 1 : 0;
+}
+
+sub org_id ($self) {undef}
+
+# Only the values of the trace, as strings
+sub dynamic_sampling_context ($self, %trace) {
+  return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };
+}
+
 sub record_lost_event ($self, @args) {
   push $self->lost_events->@*, [@args];
   return;

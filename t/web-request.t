@@ -180,7 +180,7 @@ describe 'Sentry::Web::Request' => sub {
     sub {
       Sentry::SDK->add_breadcrumb({ message => 'process' });
       my $process_trace
-      = Sentry::SDK->get_isolation_scope->propagation_context->{trace_id};
+      = Sentry::SDK->get_isolation_scope->propagation_context->trace_id;
 
       Sentry::Web::Request->in_scopes(sub ($) {
         my $request = begin();

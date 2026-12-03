@@ -364,7 +364,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'links the errors of each request' => sub {
-    $t->get_ok('/hook-dies') for 1 .. 2;
+
+    # The test's user agent propagates the trace of its scope
+    Sentry::SDK->continue_trace({}, sub ($) { $t->get_ok('/hook-dies') })
+      for 1 .. 2;
 
     my @trace_ids
       = map { $_->{body}{contexts}{trace}{trace_id} // 'none' }

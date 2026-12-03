@@ -35,18 +35,29 @@ describe 'Sentry::Envelope' => sub {
         ];
     };
 
-    it 'adds the dynamic sampling context of a transaction' => sub {
+    # It is frozen: the head of the trace may run another release
+    it 'carries the dynamic sampling context of the trace as it is' => sub {
+      my %context = (
+        trace_id    => 'trace',
+        public_key  => 'public',
+        release     => 'head-1.0',
+        environment => 'staging',
+        transaction => 'GET /users',
+        sampled     => 'true',
+        sample_rate => '0.5',
+        sample_rand => '0.123456',
+      );
       my $envelope = Sentry::Envelope->for_event(
         {
           event_id    => 'abc',
           type        => 'transaction',
           transaction => '/users',
           release     => '1.0',
-          environment => 'staging',
+          environment => 'production',
           contexts    => { trace => { trace_id => 'trace', span_id => 's' } },
         },
         $dsn,
-        { sample_rate => '0.5', sampled => 'true' }
+        {%context}
       );
 
       is_deeply [$envelope->headers, $envelope->items->[0]->type],
@@ -54,15 +65,7 @@ describe 'Sentry::Envelope' => sub {
           {
             event_id => 'abc',
             dsn      => 'https://public@sentry.example.com/42',
-            trace    => {
-              trace_id    => 'trace',
-              public_key  => 'public',
-              release     => '1.0',
-              environment => 'staging',
-              transaction => '/users',
-              sampled     => 'true',
-              sample_rate => '0.5',
-            },
+            trace    => \%context,
           },
           'transaction'
         ];

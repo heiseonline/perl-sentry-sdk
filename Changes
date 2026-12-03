@@ -199,7 +199,10 @@ Revision history for Sentry-SDK
       Custom integrations: patch wrappers get ($integration, $orig, @args)
       instead of ($integration, $hub, $orig, @args); in_span and
       propagate_trace take no hub; $hub->add_breadcrumb becomes
-      $integration->add_breadcrumb; setup_once gets no hub getter.
+      $integration->add_breadcrumb; setup_once gets no hub getter. The
+      callback of propagate_trace reads and sets a header like the header
+      methods of HTTP::Headers and Mojo::Headers ($cb->($name),
+      $cb->($name, $value)), as it also merges the baggage header.
     - Sentry::Hub::Scope is now Sentry::Scope. Its clone copies one level
       deep instead of deeply: values such as a single context or breadcrumb
       are shared with the original, as are the span and the client.
@@ -324,6 +327,11 @@ Revision history for Sentry-SDK
       using these tags.
     - Without a DSN, start_transaction returns an unsampled transaction
       instead of undef.
+    - Services continue the trace of incoming requests (see "Distributed
+      tracing" below) and follow the caller's sampling decision, also with
+      traces_sample_rate 0: a sampled caller makes them send their
+      transaction. Migration: leave traces_sample_rate unset to send no
+      transactions at all.
     - span_id, trace_id and parent_span_id of spans and transactions are
       Sentry::Tracing::SpanId/TraceId objects instead of strings. They
       stringify and compare with eq as before and serialize to hex strings
@@ -451,14 +459,21 @@ Revision history for Sentry-SDK
       Off by default, as in the official SDKs.
     - include_source_context (default on; 0 sends no source code).
     - trace_propagation_targets: hosts, URL prefixes or regexes the URL of
-      an outgoing request must match to get a sentry-trace header (default:
-      all). Unlike in sentry-python and sentry-javascript, strings are no
-      substrings, which would match foreign URLs containing them.
+      an outgoing request must match to get the sentry-trace and baggage
+      headers (default: all). Unlike in sentry-python and
+      sentry-javascript, strings are no substrings, which would match
+      foreign URLs containing them.
     - in_app_include and in_app_exclude (module name prefixes).
     - The documented option default_integrations is honored. (#34, #31)
+    - org_id and strict_trace_continuation decide whether traces of other
+      Sentry organizations are continued (see "Distributed tracing").
 
     API
 
+    - Sentry::SDK->continue_trace(\%headers, $cb) continues a trace in a
+      unit of work of its own, e.g. a message of a job queue;
+      get_traceparent and get_baggage return the header values that
+      continue the current trace, e.g. for meta tags of a browser SDK.
     - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
       set_context, set_user, set_level, with_scope, with_isolation_scope,
       get_global_scope, get_isolation_scope, get_current_scope, get_client,
@@ -488,10 +503,12 @@ Revision history for Sentry-SDK
       something in the process (e.g. DBI once DBI is loaded), as in the
       official SDKs. Integrations of other classes call the new
       Sentry::Integration::Base method activate when they do.
-    - Errors outside of transactions get the trace context of their scope,
-      so errors of the same request are linked. Copies of a scope stay in
-      its trace; Scope->set_new_propagation_context starts a new one (the
-      Mojolicious plugin does so for every request).
+    - Errors outside of transactions (and all errors while tracing is
+      disabled) get the trace context of their scope, so errors of the
+      same request are linked. Copies of a scope stay in its trace;
+      Scope->set_new_propagation_context starts a new one, and every
+      request of the web integrations has its own or continues the
+      caller's.
     - Events and transactions of web requests carry the tag request_id
       if the request has an X-Request-ID header, so that they can be
       matched with the logs of proxies and the application.
@@ -500,9 +517,23 @@ Revision history for Sentry-SDK
       (transaction_info.source: route for Mojolicious routes, url for
       paths, component for CGI::Application run modes), so that Sentry
       groups and sanitizes them correctly.
+    - Distributed tracing: a Perl service called by another service
+      continues its trace, so that Sentry shows one trace with the caller's
+      http.client span as parent of the callee's transaction. The framework
+      and server integrations (Mojolicious, Plack, CGI::Application,
+      mod_perl, FastCGI) read the sentry-trace and baggage headers, a
+      process started with SENTRY_TRACE and SENTRY_BAGGAGE continues their
+      trace. Transactions follow the caller's sampling decision; without
+      one, all services of a trace decide with the same random number
+      (sample_rand). LWP::UserAgent and Mojo::UserAgent send the baggage
+      header with the dynamic sampling context, merged into a baggage
+      header of the application, and propagate the trace also without
+      active span or with tracing disabled. Malformed headers are ignored.
     - Envelopes carry the dynamic sampling context (trace header) of the
-      trace an event belongs to, including its sample rate and sampling
-      decision.
+      trace an event belongs to, as Sentry's dynamic sampling needs it:
+      the one the trace came with, else made once from the transaction
+      (without names made from URLs) and frozen, the same for errors and
+      transactions of the trace.
 
     Exceptions
 
