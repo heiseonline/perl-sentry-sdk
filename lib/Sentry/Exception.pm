@@ -50,8 +50,8 @@ sub value ($self) {
 sub caller_frames ($self) {
   my $thrown = $self->thrown;
 
-  return Sentry::Stacktrace::Registry->frames_for($thrown) if !ref $thrown;
-  return undef                                             if !blessed $thrown;
+  my $recorded = Sentry::Stacktrace::Registry->frames_for($thrown);
+  return $recorded if !blessed $thrown;
 
   # Mojo::Exception. Its trace() would overwrite the frames.
   if ($thrown->can('frames')) {
@@ -76,7 +76,9 @@ sub caller_frames ($self) {
     ));
   }
 
-  return undef;
+  # Objects without a trace of their own: where the die handler saw them
+  # thrown
+  return $recorded;
 }
 
 # Frames of foreign objects may lack what a Sentry frame needs

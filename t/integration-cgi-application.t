@@ -19,7 +19,7 @@ my $transport;
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello dies)]);
+    $self->run_modes([qw(hello dies throws)]);
   }
 
   sub hello ($self) {
@@ -28,6 +28,13 @@ my $transport;
   }
 
   sub dies ($self) { die "oops\n" }
+
+  # An exception object without a stack trace of its own, e.g.
+  # Template::Exception
+  sub throws ($self) { level1() }
+  sub level1         { level2() }
+  sub level2         { level3() }
+  sub level3         { die bless { message => 'deep' }, 'My::Error' }
 }
 
 {
@@ -153,6 +160,16 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         ['My::Autoloading#hello', 'hello', undef],
         ['My::Autoloading#hello', 'hello', undef],
       ];
+  };
+
+  it 'reports where an object without a stack trace was thrown' => sub {
+    eval { run_app('My::Plain', QUERY_STRING => 'rm=throws'); 1 }
+      and fail 'run must die';
+
+    my ($event) = grep { $_->{exception} } $transport->events->@*;
+    my @frames = _exception($event)->{stacktrace}{frames}->@*;
+    is_deeply [map { $_->{function} } @frames[-4 .. -1]],
+      [map {"My::Plain::$_"} qw(throws level1 level2 level3)];
   };
 
   it 'captures exceptions of run modes' => sub {

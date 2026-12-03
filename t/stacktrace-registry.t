@@ -92,6 +92,28 @@ describe 'Sentry::Stacktrace::Registry' => sub {
     is_deeply $Registry->frames_for("boom\n"), $deeper;
   };
 
+  # By identity, not by message
+  it 'keeps the original frames on a rethrow of a reference' => sub {
+    my $exception = bless {}, 'My::Error';
+    $Registry->record($exception, $original);
+    $Registry->record($exception,
+      [['My', 'My.pm', 9, '__ANON__'], [@In_outer]]);
+
+    is_deeply [map { $Registry->frames_for($_) } $exception,
+      bless({}, 'My::Error')],
+      [$original, undef];
+  };
+
+  # E.g. an exception object kept in a constant
+  it 'replaces the frames of the same reference thrown elsewhere' => sub {
+    my $exception = bless {}, 'My::Error';
+    my $other     = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
+    $Registry->record($exception, $original);
+    $Registry->record($exception, $other);
+
+    is_deeply $Registry->frames_for($exception), $other;
+  };
+
   it 'forgets the oldest messages' => sub {
     $Registry->record("message $_\n", [[@Die]]) for 1 .. 20;
     is_deeply [

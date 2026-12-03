@@ -810,9 +810,12 @@ Revision history for Sentry-SDK
 
     - Stack traces no longer contain frames of the SDK (e.g. of the die
       handler integration).
-    - Exception objects without stack trace of their own get the stack of
-      the capture_exception call, like strings, instead of none. Sentry
-      could not group them.
+    - Exception objects without stack trace of their own (e.g.
+      Template::Exception) and unblessed references get the stack of the
+      place they were thrown, recorded by the die handler as for strings,
+      instead of none (Sentry could not group them); without the die
+      handler, the stack of the capture_exception call. Rethrows keep the
+      original stack, as for strings.
     - A string exception thrown again with the same message from another
       place (e.g. `die "failed\n"` in two subroutines) is reported with its
       own stack trace instead of the one of the first throw. Rethrows keep

@@ -5,8 +5,9 @@ use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
 use Sentry::Util                 qw(signal_handler);
 
-# Perl's string exceptions carry no stack trace. Record it when they are
-# thrown, so that capturing them later reports where they were raised.
+# Perl's string exceptions, and objects of classes that keep none, carry no
+# stack trace. Record it when they are thrown, so that capturing them later
+# reports where they were raised.
 #
 # The exception itself is left untouched: code catching it must not notice
 # the SDK (`ref $@`, `$@ eq ...`). A handler installed before is called
@@ -27,7 +28,7 @@ sub _handler_before ($previous) {
     # The innermost frame is the die itself
     Sentry::Stacktrace::Registry->record($exception,
       Sentry::Stacktrace->from_caller->caller_frames)
-      if defined $exception && !ref $exception;
+      if defined $exception;
 
     my $previous_code = signal_handler($previous) or return;
     return $previous_code->(@_);
