@@ -7,6 +7,7 @@ use warnings;
 use Apache2::Const -compile => qw(OK);
 use Apache2::RequestIO  ();
 use Apache2::RequestRec ();
+use Apache2::SubRequest ();
 use Apache2::Connection ();
 use Time::HiRes         ();
 
@@ -15,6 +16,11 @@ sub handler {
   my $path = $r->uri;
 
   die "handler died\n" if $path eq '/handler/dies';
+
+  if ($path eq '/handler/redirect') {
+    $r->internal_redirect('/registry/dies.pl');
+    return Apache2::Const::OK;
+  }
 
   $r->content_type('text/plain');
 

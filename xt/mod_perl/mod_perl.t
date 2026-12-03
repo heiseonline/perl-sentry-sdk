@@ -36,14 +36,18 @@ my $here = abs_path(dirname(__FILE__));
 my $lib  = abs_path("$here/../../lib");
 my $dir  = tempdir(CLEANUP => 1);
 chmod 0755, $dir or die "$dir: $!";
+
+# Written by the server's user
+my $cleanup_log = "$dir/cleanup.log";
+open my $touch, '>', $cleanup_log or die "$cleanup_log: $!";
+close $touch;
+chmod 0666, $cleanup_log or die "$cleanup_log: $!";
 my $json = JSON::PP->new->canonical;
 
 my ($sink_port, $sink_file, $sink_pid) = start_sink();
-my $port = free_port();
-write_from_template(
-  "$here/startup.pl.in" => "$dir/startup.pl",
-  SINK_PORT             => $sink_port
-);
+my ($port, $plain_port, $parent_port, $explicit_port) = free_ports(4);
+write_from_template("$here/$_.in" => "$dir/$_", SINK_PORT => $sink_port)
+  for qw(startup.pl vhost-startup.pl);
 write_from_template(
   "$here/httpd.conf.in" => "$dir/httpd.conf",
   DIR                   => $dir,
@@ -51,6 +55,9 @@ write_from_template(
   LIB                   => $lib,
   MODULES               => MODULES,
   PORT                  => $port,
+  PLAIN_PORT            => $plain_port,
+  PARENT_PORT           => $parent_port,
+  EXPLICIT_PORT         => $explicit_port,
   USER                  => $> == 0 ? "User www-data\nGroup www-data" : '',
 );
 start_apache();
@@ -72,6 +79,7 @@ subtest 'a Registry script gets a transaction named after its path' => sub {
       message   => undef,
       mechanism => undef,
       user      => undef,
+      release   => 'mod_perl-test',
       url       => "http://127.0.0.1:$port/registry/hello.pl",
       frames    => [],
     }];
@@ -179,6 +187,51 @@ subtest 'a handler of its own gets a transaction' => sub {
     ];
 };
 
+subtest 'an internal redirect ends with the status of its target' => sub {
+  my $res = $http->get("$base/handler/redirect");
+
+  is_deeply [
+    $res->{status},
+    map { [$_->{type}, $_->{name}, $_->{message}, $_->{status}] }
+      summaries(2)->@*
+    ],
+    [
+      500,
+      ['event',       'GET /handler/redirect', 'registry script died', undef],
+      ['transaction', 'GET /handler/redirect', undef, 'internal_error'],
+    ];
+};
+
+subtest 'a virtual host sharing the main interpreter is traced' => sub {
+  $http->get("http://127.0.0.1:$plain_port/registry/hello.pl");
+
+  is_deeply [map { [$_->{type}, $_->{name}, $_->{release}] }
+      summaries(1)->@*],
+    [['transaction', 'GET /registry/hello.pl', 'mod_perl-test']];
+};
+
+subtest 'a virtual host initializing its own interpreter in <Perl>' => sub {
+  my $res = $http->get("http://127.0.0.1:$parent_port/perlrun/hello.pl");
+
+  is_deeply [
+    $res->{content},
+    [map { [$_->{type}, $_->{name}, $_->{release}] } summaries(1)->@*],
+    [wait_for_lines($cleanup_log)],
+    ],
+    [
+      "hello\n", [['transaction', 'GET /perlrun/hello.pl', 'vhost-test']],
+      ['/perlrun/hello.pl']
+    ];
+};
+
+subtest 'a virtual host naming the handler in its configuration' => sub {
+  $http->get("http://127.0.0.1:$explicit_port/perlrun/hello.pl?capture");
+
+  is_deeply [map { [$_->{type}, $_->{message}, $_->{release}] }
+      summaries(2)->@*],
+    [['event', 'perlrun', 'vhost-test'], ['transaction', undef, 'vhost-test'],];
+};
+
 subtest 'a request the client aborted is cancelled' => sub {
   my $socket = IO::Socket::INET->new("127.0.0.1:$port") or die $!;
   print {$socket} "GET /handler/slow HTTP/1.1\r\nHost: localhost\r\n\r\n";
@@ -197,8 +250,16 @@ subtest 'a graceful restart keeps the requests traced' => sub {
     until $http->get("$base/registry/hello.pl")->{status} == 200
     || time > $deadline;
 
-  is_deeply [map { [$_->{type}, $_->{name}] } summaries(1)->@*],
-    [['transaction', 'GET /registry/hello.pl']];
+  $http->get("http://127.0.0.1:$parent_port/perlrun/hello.pl");
+  $http->get("http://127.0.0.1:$explicit_port/perlrun/hello.pl");
+
+  is_deeply [map { [$_->{type}, $_->{name}, $_->{release}] }
+      summaries(3)->@*],
+    [
+      ['transaction', 'GET /registry/hello.pl', 'mod_perl-test'],
+      ['transaction', 'GET /perlrun/hello.pl',  'vhost-test'],
+      ['transaction', 'GET /perlrun/hello.pl',  'vhost-test'],
+    ];
 };
 
 subtest 'errors of Registry scripts carry their stack trace' => sub {
@@ -246,6 +307,7 @@ sub summaries ($count) {
         message   => $event->{message} // $exception->{value},
         mechanism => $exception->{mechanism}{type},
         user      => $event->{user},
+        release   => $event->{release},
         url       => $event->{request}{url},
         frames    => $exception->{stacktrace}{frames} // [],
       }
@@ -264,6 +326,13 @@ sub envelope_items ($line) {
   return @items;
 }
 
+# The cleanup handler of the location runs after the SDK's, which sends
+sub wait_for_lines ($file) {
+  my $deadline = time + WAIT_EVENTS;
+  sleep 0.1 until read_lines($file) || time > $deadline;
+  return read_lines($file);
+}
+
 sub read_lines ($file) {
   open my $fh, '<', $file or return ();
   return map { chomp; $_ } <$fh>;
@@ -278,10 +347,12 @@ sub write_from_template ($from, $to, %values) {
   return;
 }
 
-sub free_port () {
-  my $socket = IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1')
-    or die "no free port: $!";
-  return $socket->sockport;
+sub free_ports ($count) {
+  my @sockets = map {
+    IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1')
+      or die "no free port: $!"
+  } 1 .. $count;
+  return map { $_->sockport } @sockets;
 }
 
 # Records every envelope it gets, answering after SINK_DELAY seconds: a

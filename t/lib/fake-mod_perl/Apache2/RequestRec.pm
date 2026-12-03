@@ -1,12 +1,15 @@
 package Apache2::RequestRec;
 use Sentry::Base -base;
 
+use APR::Pool  ();
 use APR::Table ();
 
 has method         => 'GET';
 has unparsed_uri   => '/';
 has status         => 200;
 has is_initial_req => 1;
+has next           => undef;    # the request of an internal redirect
+has pool           => sub { APR::Pool->new };
 has headers_in     => sub { APR::Table->new };
 has notes          => sub { APR::Table->new };
 has connection     => sub { Apache2::Connection->new };

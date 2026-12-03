@@ -519,12 +519,18 @@ Revision history for Sentry-SDK
       after method and path, ending with its HTTP status, cancelled if the
       client went away), whatever handles it: ModPerl::Registry and
       PerlRun scripts or handlers of any kind. Sentry::SDK->init in the
-      startup file is all it takes. Errors a handler died with are
-      captured, events are sent in the cleanup phase after the response,
-      and CGI::Application applications adopt the request instead of
-      starting a second transaction; events then get the request data of
-      the application, form bodies included. Tested against Apache 2.4 with
-      mod_perl 2.0.12 (Debian 12) in CI.
+      startup file is all it takes, also for virtual hosts sharing the
+      main interpreter; virtual hosts with an interpreter of their own
+      (PerlOptions +Parent) initialize in a <Perl> section or name the
+      handler (PerlPostReadRequestHandler Sentry::Integration::ModPerl).
+      Errors a handler died with are captured, also behind internal
+      redirects; events are sent in a cleanup of the request's pool after
+      the response, next to the PerlCleanupHandlers of the configuration.
+      CGI::Application applications adopt the request instead of starting
+      a second transaction; events then get the request data of the
+      application, form bodies included. Prefork MPM only; it warns under
+      threaded ones. Tested against Apache 2.4 with mod_perl 2.0.12
+      (Debian 12) in CI.
     - Sentry::Integration::CGIApplication (default): every
       CGI::Application of the process gets a transaction per request and
       its exceptions captured as soon as Sentry::SDK->init has run, also

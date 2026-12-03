@@ -1,6 +1,7 @@
 package Sentry::Integration::ModPerl;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Logger                    qw(logger);
 use Sentry::Scope                     ();
 use Sentry::Try                       qw(try_catch);
 use Sentry::Web::Request              qw(guarded);
@@ -13,7 +14,8 @@ use constant _MECHANISM => { type => 'auto.http.mod_perl', handled => 0 };
 # loaded only when running under it
 use constant _API_MODULES => qw(
   Apache2::Const Apache2::ServerUtil Apache2::RequestRec Apache2::RequestUtil
-  Apache2::Connection Apache2::URI APR::Table
+  Apache2::Connection Apache2::URI Apache2::ServerRec Apache2::MPM APR::Table
+  APR::Pool
 );
 
 sub _under_mod_perl2 () {
@@ -25,16 +27,49 @@ sub _under_mod_perl2 () {
 # handles it (ModPerl::Registry or PerlRun scripts, handlers of any kind),
 # without changes to the application: Sentry::SDK->init in the startup file
 # is enough. A phase handler on the server starts the request as early as
-# possible, a cleanup handler ends it after the response has been sent.
+# possible, a cleanup of the request's pool ends it after the response has
+# been sent.
 sub setup_once ($self, $add_global_event_processor) {
   return if !_under_mod_perl2();
 
   my $problem = _load_api();
   return $self->disable($problem) if defined $problem;
 
-  Apache2::ServerUtil->server->push_handlers(
-    PerlPostReadRequestHandler => \&_post_read_request);
+  logger->warn('Sentry::Integration::ModPerl supports only the prefork MPM;'
+      . ' threaded MPMs are untested')
+    if Apache2::MPM->is_threaded;
+
+  # Started at most once per request (see _post_read_request)
+  $_->push_handlers(PerlPostReadRequestHandler => \&_post_read_request)
+    for _servers();
   return;
+}
+
+# The servers of this Perl interpreter. In a <Perl> section, the one it
+# configures (Apache2::ServerUtil->server is always the main server); the
+# virtual hosts defined later inherit its handlers. Afterwards, e.g. in a
+# PerlPostConfigRequire file, the main server and every virtual host but
+# those with a Perl interpreter of their own (PerlOptions +Parent), which no
+# longer inherit from the main server.
+sub _servers () {
+  my $section
+    = $INC{'Apache2/PerlSections.pm'} && Apache2::PerlSections->server;
+  return $section if $section;
+
+  my @servers;
+  my $server = Apache2::ServerUtil->server;
+  while ($server) {
+    push @servers, $server
+      if !$server->is_virtual || !$server->is_perl_option_enabled('Parent');
+    $server = $server->next;
+  }
+  return @servers;
+}
+
+# For PerlPostReadRequestHandler Sentry::Integration::ModPerl, where the
+# SDK cannot register itself (see the documentation)
+sub handler ($r) {
+  return _post_read_request($r);
 }
 
 sub _load_api () {
@@ -47,33 +82,38 @@ sub _load_api () {
 
   return Sentry::Integration::Base::missing_api(
     ['Apache2::ServerUtil', qw(server)],
+    ['Apache2::ServerRec',  qw(next is_virtual is_perl_option_enabled)],
+    ['Apache2::MPM',        qw(is_threaded)],
     [
       'Apache2::RequestRec',
       qw(method unparsed_uri args headers_in status connection notes
-        construct_url pnotes push_handlers is_initial_req)
+        construct_url pnotes pool is_initial_req next)
     ],
     ['Apache2::Connection', qw(aborted)],
     ['APR::Table',          qw(get do)],
+    ['APR::Pool',           qw(cleanup_register)],
   );
 }
 
 sub _post_read_request ($r) {
   guarded(sub { _start($r) })
     if $r->is_initial_req
+    && !$r->pnotes(__PACKAGE__)
     && Sentry::Scope->get_client->get_integration(__PACKAGE__)
     && !__PACKAGE__->is_disabled;
   return Apache2::Const::DECLINED();
 }
 
 # The phases of a request are separate calls, so no block can localize the
-# scopes: they are set here and restored in the cleanup handler, which
-# Apache runs however the request ends.
+# scopes: they are set here and restored in a cleanup of the request's pool,
+# which runs however the request ends. A PerlCleanupHandler pushed here would
+# replace those the configuration has for the request's location.
 sub _start ($r) {
   my $state = {};
-  $r->pnotes(__PACKAGE__, $state);
-  $r->push_handlers(PerlCleanupHandler => \&_cleanup);
+  $r->pnotes(__PACKAGE__, 1);
+  $r->pool->cleanup_register(\&_cleanup, [$r, $state]);
 
-  # Only once the cleanup handler is sure to restore them
+  # Only once the cleanup is sure to restore them
   my $isolation = Sentry::Scope->get_isolation_scope->clone->request(undef);
   $state->{previous} = [
     Sentry::Scope->set_scopes(
@@ -90,22 +130,25 @@ sub _start ($r) {
   return;
 }
 
-sub _cleanup ($r) {
-  my $state   = $r->pnotes(__PACKAGE__) or return Apache2::Const::OK();
+sub _cleanup ($args) {
+  my ($r, $state) = $args->@*;
   my $request = $state->{request};
 
   guarded(sub { _finish($r, $request) })            if $request;
   $state->{data}->detach                            if $state->{data};
   Sentry::Scope->set_scopes($state->{previous}->@*) if $state->{previous};
-  $r->pnotes(__PACKAGE__, undef);
 
   # The response is complete: sending no longer delays the client
   guarded(sub { $request->release }) if $request;
-  return Apache2::Const::OK();
+  return;
 }
 
+# Internal redirects (e.g. $r->internal_redirect, ErrorDocument) end in the
+# last request of the chain, which has the status sent
 sub _finish ($r, $request) {
-  my $status = $r->status;
+  my $last = $r;
+  $last = $last->next while $last->next;
+  my $status = $last->status;
 
   if ($r->connection->aborted) {
     Sentry::Scope->get_isolation_scope->add_breadcrumb({
@@ -115,7 +158,7 @@ sub _finish ($r, $request) {
     });
     $request->cancel;
   } elsif ($status >= _HTTP_INTERNAL_SERVER_ERROR && !$request->failed) {
-    _capture_handler_error($r, $request);
+    _capture_handler_error($last, $r, $request);
   }
 
   $request->finish($status);
@@ -125,8 +168,9 @@ sub _finish ($r, $request) {
 # mod_perl and ModPerl::Registry log the exception a handler died with and
 # keep its message in the notes; the exception itself is gone. Applications
 # instrumented on their own (e.g. CGI::Application) failed the request.
-sub _capture_handler_error ($r, $request) {
-  my $error = $r->notes->get('error-notes') // return;
+sub _capture_handler_error ($last, $r, $request) {
+  my $error = $last->notes->get('error-notes') // $r->notes->get('error-notes')
+    // return;
 
   # ModPerl::Registry leaves a comma behind its message
   $error =~ s/,\s*\z//;
@@ -167,7 +211,9 @@ L<CGI::Application> (see L<Sentry::Integration::CGIApplication>), adopt
 the request: the transaction is renamed after their run mode.
 
 The transaction is named after method and path (C<GET /perl/hello.pl>,
-source C<url>) and ends with the HTTP status of the response. If the
+source C<url>) and ends with the HTTP status of the response; after an
+internal redirect (e.g. C<$r-E<gt>internal_redirect>, C<ErrorDocument>),
+with that of its target. If the
 client closed the connection before the response was complete, it ends
 with C<cancelled> and a breadcrumb says so. If a handler died (status 500
 and an C<error-notes> note, as mod_perl and L<ModPerl::Registry> leave
@@ -182,18 +228,52 @@ on its own (such as L<CGI::Application>) adopted the request.
 
 =head2 Setup
 
-C<Sentry::SDK-E<gt>init> pushes a C<PerlPostReadRequestHandler> on the
-main server; it starts the request and pushes a C<PerlCleanupHandler> that
-ends it. Initialize the SDK in the startup file, i.e. in the parent
-process: the children forked from it inherit the client, which is safe
-(see L<Sentry::SDK/"SENDING">). Initialized later in a child, only that
-child's following requests are traced.
+C<Sentry::SDK-E<gt>init> pushes a C<PerlPostReadRequestHandler>, which
+starts the request and registers a cleanup of the request's pool that ends
+it. C<PerlCleanupHandler>s of the configuration keep running. Initialize
+the SDK in the startup file, i.e. in the parent process: the children
+forked from it inherit the client, which is safe (see
+L<Sentry::SDK/"SENDING">). Initialized later in a child, only that child's
+following requests are traced.
 
-Virtual hosts that set a C<PerlPostReadRequestHandler> of their own
-replace the one of the main server unless they set
-C<PerlOptions +MergeHandlers>.
+Where the handler goes depends on where C<init> runs:
 
-Only the prefork MPM is supported: the scopes in effect are process-wide
-while a request is served.
+=over
+
+=item * In a C<PerlPostConfigRequire> or C<PerlRequire> file of the main
+server: on the main server and every virtual host sharing its Perl
+interpreter.
+
+=item * In a C<E<lt>PerlE<gt>> section: on the server, or virtual host, the
+section configures.
+
+=item * In a virtual host with a Perl interpreter of its own
+(C<PerlOptions +Parent>), outside of a C<E<lt>PerlE<gt>> section, e.g. in
+its C<PerlPostConfigRequire> file: mod_perl does not tell which host that
+is. Name the handler in the virtual host:
+
+  <VirtualHost ...>
+    PerlOptions +Parent
+    PerlPostConfigRequire /path/to/startup.pl
+    PerlPostReadRequestHandler Sentry::Integration::ModPerl
+  </VirtualHost>
+
+=back
+
+A request is started once, however often the handler is configured.
+
+Only the prefork MPM is supported and tested, with or without a Perl built
+with threads. Under a threaded MPM, mod_perl serves each request with one
+interpreter of a pool, so the scopes, which are global to an interpreter,
+would stay apart; but sending and flushing at exit are untested there, so
+the integration warns at startup.
+
+=head1 FUNCTIONS
+
+=head2 handler
+
+  PerlPostReadRequestHandler Sentry::Integration::ModPerl
+
+The handler, for virtual hosts that have to name it (see L</Setup>).
 
 =cut

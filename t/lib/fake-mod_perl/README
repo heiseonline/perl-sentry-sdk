@@ -3,9 +3,24 @@ uses, for the unit tests (t/integration-mod-perl.t); mod_perl itself only
 installs into an Apache build. Each fake follows the documented semantics
 of mod_perl 2.0 (https://perl.apache.org/docs/2.0/api/):
 
-Apache2::ServerUtil->server            the main server (Apache2::ServerRec)
+Apache2::ServerUtil->server            the main server (Apache2::ServerRec),
+                                       also in <Perl> sections of virtual
+                                       hosts
+Apache2::PerlSections->server          in a <Perl> section, the server it
+                                       configures
 $s->push_handlers($phase => $cb)       adds a handler of a phase for all
                                        requests of the server
+$s->next, is_virtual                   the next server (virtual host) of
+                                       the chain, whether it is one
+$s->is_perl_option_enabled($option)    PerlOptions of the server, e.g.
+                                       Parent (an interpreter of its own)
+Apache2::MPM->is_threaded              whether the MPM runs threads
+$r->pool->cleanup_register($cb, $arg)  runs $cb->($arg) when the request's
+                                       pool is destroyed, after the
+                                       response and the cleanup handlers,
+                                       last registered first
+$r->next                               the request of an internal redirect
+                                       (internal_redirect, ErrorDocument)
 $r->push_handlers($phase => $cb)       adds a handler for this request only
 $r->method, unparsed_uri, args         request line: method, URI as sent
                                        (with query string), query string
@@ -30,5 +45,5 @@ Apache2::Const -compile => qw(OK DECLINED)   OK = 0, DECLINED = -1
 
 t/lib/Local/ModPerl.pm drives a request through the phases like httpd:
 the server's PostReadRequest handlers, the response handler, then the
-request's cleanup handlers (which Apache runs after the response has been
-sent, also after errors and aborted connections).
+request's cleanup handlers and pool cleanups (which Apache runs after the
+response has been sent, also after errors and aborted connections).

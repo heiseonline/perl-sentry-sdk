@@ -1,16 +1,12 @@
 package Apache2::ServerUtil;
-use Sentry::Base -base;
+use Sentry::Base;
 
-has handlers => sub { {} };
+use Apache2::ServerRec ();
 
+# The main server (Apache2::ServerRec); tests chain virtual hosts by next
 sub server ($class) {
-  state $server = $class->new;
+  state $server = Apache2::ServerRec->new;
   return $server;
-}
-
-sub push_handlers ($self, $phase, $handler) {
-  push $self->handlers->{$phase}->@*, $handler;
-  return 1;
 }
 
 1;

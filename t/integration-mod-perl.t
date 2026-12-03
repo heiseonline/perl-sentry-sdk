@@ -2,10 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/lib/fake-mod_perl";
 use Local::Spec;
 
+use Apache2::MPM;
+use Apache2::PerlSections;
 use Apache2::RequestRec;
+use Apache2::ServerRec;
+use Apache2::ServerUtil;
 use APR::Table;
 use CGI;
-use Capture::Tiny  qw(capture);
+use Capture::Tiny  qw(capture capture_stderr);
 use Local::ModPerl qw(serve);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -229,8 +233,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
   it 'leaves the scopes of the process alone if it cannot clean up' => sub {
     no warnings 'redefine';
-    local *Apache2::RequestRec::push_handlers
-      = sub (@) { die "no handlers\n" };
+    local *APR::Pool::cleanup_register = sub (@) { die "no cleanup\n" };
     capture {
       serve(request(), sub ($r) { })
     };
@@ -252,6 +255,74 @@ describe 'Sentry::Integration::ModPerl' => sub {
     );
 
     is_deeply $transport->events->[0]{request}{data}, { name => 'jane' };
+  };
+
+  it 'reads status and error of the last request of internal redirects' =>
+    sub {
+      my $r = request(unparsed_uri => '/redirects');
+      serve(
+        $r,
+        sub ($r) {
+          my $redirect = request(unparsed_uri => '/dies', is_initial_req => 0);
+          $redirect->status(500);
+          $redirect->notes->set('error-notes' => "redirect target died\n");
+          $r->next($redirect);
+        }
+      );
+
+      is_deeply [map { [$_->@{qw(type name message status)}] } summaries->@*],
+      [
+        ['event',       'GET /redirects', 'redirect target died', undef],
+        ['transaction', 'GET /redirects', undef, 'internal_error'],
+      ];
+    };
+
+  it 'starts a request once, also if registered twice' => sub {
+    my $r = request();
+    serve($r, sub ($r) { Sentry::Integration::ModPerl::handler($r) });
+
+    is scalar $transport->events->@*, 1;
+  };
+
+  describe 'registering' => sub {
+
+    # The main server, a virtual host sharing its interpreter, one with an
+    # interpreter of its own
+    sub servers () {
+      my $parent
+        = Apache2::ServerRec->new(is_virtual => 1, options => { Parent => 1 });
+      my $plain = Apache2::ServerRec->new(is_virtual => 1, next => $parent);
+      return (Apache2::ServerRec->new(next => $plain), $plain, $parent);
+    }
+
+    # The number of PostReadRequest handlers per server after setting up
+    sub registered (@servers) {
+      no warnings 'redefine';
+      local *Apache2::ServerUtil::server = sub ($class) { $servers[0] };
+      Sentry::Integration::ModPerl->new->setup_once(sub (@) { });
+      return [
+        map { scalar(($_->handlers->{PerlPostReadRequestHandler} // [])->@*) }
+          @servers
+      ];
+    }
+
+    it 'serves the virtual hosts of its interpreter' => sub {
+      is_deeply registered(servers()), [1, 1, 0];
+    };
+
+    it 'serves the host of the <Perl> section it is set up in' => sub {
+      my @servers = servers();
+      local $Apache2::PerlSections::Server = $servers[2];
+
+      is_deeply registered(@servers), [0, 0, 1];
+    };
+
+    it 'warns that threaded MPMs are not supported' => sub {
+      local $Apache2::MPM::Threaded = 1;
+      my $stderr = capture_stderr { registered(servers()) };
+
+      like $stderr, qr/supports only the prefork MPM/;
+    };
   };
 
   it 'does nothing without a client' => sub {
