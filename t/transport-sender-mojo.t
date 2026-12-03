@@ -242,17 +242,20 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   };
 
   describe 'configures its user agent' => sub {
-    local @ENV{qw(MOJO_INSECURE MOJO_MAX_REDIRECTS MOJO_CA_FILE)}
-      = (1, 3, '/env-ca.pem');
+    local @ENV{
+      qw(MOJO_INSECURE MOJO_MAX_REDIRECTS MOJO_CA_FILE MOJO_INACTIVITY_TIMEOUT)}
+      = (1, 3, '/env-ca.pem', 300);
 
     my $configured = sub (%options) {
       my $ua = Sentry::Transport::Sender::Mojo->new(
         connection => connection(%options))->_http;
       return {
-        insecure      => $ua->insecure,
-        max_redirects => $ua->max_redirects,
-        ca            => $ua->ca,
-        proxy         => [$ua->proxy->http, $ua->proxy->https],
+        insecure           => $ua->insecure,
+        max_redirects      => $ua->max_redirects,
+        ca                 => $ua->ca,
+        proxy              => [$ua->proxy->http, $ua->proxy->https],
+        max_connections    => $ua->max_connections,
+        inactivity_timeout => $ua->inactivity_timeout,
         $ua->can('tls_options')
         ? (verify_mode => $ua->tls_options->{SSL_verify_mode})
         : (),
@@ -271,17 +274,21 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         ],
         [
           {
-            insecure      => 0,
-            max_redirects => 0,
-            ca            => undef,
-            proxy         => [undef, undef],
+            insecure           => 0,
+            max_redirects      => 0,
+            ca                 => undef,
+            proxy              => [undef, undef],
+            max_connections    => 1,
+            inactivity_timeout => 30,
             %verify
           },
           {
-            insecure      => 0,
-            max_redirects => 0,
-            ca            => '/ca.pem',
-            proxy         => [('http://proxy.example.com') x 2],
+            insecure           => 0,
+            max_redirects      => 0,
+            ca                 => '/ca.pem',
+            proxy              => [('http://proxy.example.com') x 2],
+            max_connections    => 1,
+            inactivity_timeout => 30,
             %verify
           },
         ];
@@ -444,6 +451,43 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         ],
         [[{ message => 'afterwards' }, { message => 'blocked' }], '', []];
     };
+  };
+
+  it 'keeps one connection of those of requests sent at once' => sub {
+    my (%remote_ports, $open);
+    my $app = Mojolicious->new;
+    $app->log->level('fatal');
+    $app->routes->post(
+      '/api/1/envelope' => sub ($c) {
+        my $id = $c->tx->connection;
+        if (!$remote_ports{ $c->tx->remote_port }++) {
+          $open++;
+          Mojo::IOLoop->stream($id)->on(close => sub { $open-- });
+        }
+        $c->render(json => { id => 'x' });
+      }
+    );
+    my $daemon = Mojo::Server::Daemon->new(
+      app    => $app,
+      listen => ['http://127.0.0.1'],
+      silent => 1,
+    )->start;
+    my $transport = Sentry::Transport::Http->new(
+      dsn => Sentry::DSN->parse(
+        'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
+      ),
+      _sender => $blocking,
+    );
+
+    in_loop(sub { send_event($transport) for 1 .. 3 });
+    $transport->flush(5);
+
+    # The closed connections reach the server
+    my $timer = Mojo::IOLoop->timer(0.2 => sub { Mojo::IOLoop->stop });
+    Mojo::IOLoop->start;
+    Mojo::IOLoop->remove($timer);
+
+    is_deeply [scalar keys %remote_ports, $open], [3, 1];
   };
 
   it 'sends right away once the application says the loop iterates' => sub {

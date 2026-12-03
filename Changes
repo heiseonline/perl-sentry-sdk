@@ -24,6 +24,8 @@ Revision history for Sentry-SDK
       whole (new option http_timeout; name resolution is not limited). Only
       inside a running Mojo::IOLoop they are sent in the background with
       Mojo::UserAgent, at most 30 at a time; further events are dropped.
+      Of the connections of requests sent at once, one is kept for the
+      next request, until it was unused for 30 seconds.
       Pending events are flushed at exit; exits that skip END blocks
       (POSIX::_exit) lose them. The first events of a process are sent
       right away until its loop has iterated, so that a process forked

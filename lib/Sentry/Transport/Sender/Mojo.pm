@@ -21,6 +21,15 @@ use constant _DEFAULT_TIMEOUT => 2;
 use constant _CONNECT_TIMEOUT => 10;
 use constant _REQUEST_TIMEOUT => 30;
 
+# Requests run at once, each on a connection of its own, so that one Sentry
+# leaves unanswered holds up none of the others. One of them is kept for the
+# next request, and only while it gets used: a prefork server would
+# otherwise hold several idle connections per worker. The idle timeout
+# applies to running requests as well, so it is not shorter than them; not
+# MOJO_INACTIVITY_TIMEOUT, which is meant for the application's server.
+use constant _KEPT_CONNECTIONS => 1;
+use constant _IDLE_TIMEOUT     => _REQUEST_TIMEOUT;
+
 # A request still pending after this has been dropped without callback.
 # Through a proxy, the CONNECT gets both timeouts and the request another.
 use constant _GIVE_UP_AFTER => _CONNECT_TIMEOUT + 2 * _REQUEST_TIMEOUT + 5;
@@ -33,7 +42,8 @@ use constant _CLIENT_API => (
   ['Mojo::IOLoop::TLS', qw(can_tls)],
   [
     'Mojo::UserAgent',
-    qw(new post connect_timeout request_timeout insecure),
+    qw(new post connect_timeout request_timeout inactivity_timeout),
+    qw(max_connections insecure),
     qw(ca max_redirects proxy on)
   ],
   ['Mojo::UserAgent::Proxy',  qw(http https)],
@@ -52,10 +62,12 @@ has _http => sub ($self) {
   my $connection = $self->connection;
   my $proxy      = $connection->proxy;
   my $ua         = Mojo::UserAgent->new(
-    connect_timeout => _CONNECT_TIMEOUT,
-    request_timeout => _REQUEST_TIMEOUT,
-    insecure        => 0,
-    ca              => $connection->ca_certs,
+    connect_timeout    => _CONNECT_TIMEOUT,
+    request_timeout    => _REQUEST_TIMEOUT,
+    inactivity_timeout => _IDLE_TIMEOUT,
+    max_connections    => _KEPT_CONNECTIONS,
+    insecure           => 0,
+    ca                 => $connection->ca_certs,
 
     # A redirect would take the credentials and the event elsewhere
     max_redirects => 0,
