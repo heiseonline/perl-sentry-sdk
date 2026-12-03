@@ -45,8 +45,7 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
-  TODO_CACHE   => 'no integration for Cache::Memcached and Redis yet',
-  TODO_MODPERL => 'mod_perl transactions carry the URL http://localhost/',
+  TODO_CACHE => 'no integration for Cache::Memcached and Redis yet',
 };
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
@@ -221,11 +220,8 @@ subtest 'mod_perl application' => sub {
     ok scalar(spans($report, op => 'cache.get')), 'span of the Memcached get';
     ok scalar(spans($report, op => 'db.redis')),  'span of the Redis command';
   }
-  {
-    local $TODO = TODO_MODPERL;
-    is((entry($report, 'request') // {})->{url},
-      'http://modperl:8080/registry/report.pl', 'URL of the request');
-  }
+  is((entry($report, 'request') // {})->{url},
+    'http://modperl:8080/registry/report.pl', 'URL of the request');
 };
 
 subtest 'error in mod_perl' => sub {
