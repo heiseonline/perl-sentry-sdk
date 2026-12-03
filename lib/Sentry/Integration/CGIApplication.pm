@@ -6,6 +6,7 @@ use Sentry::Integration::DieHandler ();
 use Sentry::Integration::Patcher    ();
 use Sentry::Runtime                 qw(PSGI);
 use Sentry::Scope                   ();
+use Sentry::Stacktrace::Registry    ();
 use Sentry::Try                     qw(try_catch);
 use Sentry::Web::Request            qw(guarded);
 use Sentry::Web::RequestData::CGI   ();
@@ -219,7 +220,8 @@ sub _app_hint_processor ($app) {
 # Without error_mode, run() dies right afterwards.
 sub _error ($c, $error) {
   my $state = $c->{ +__PACKAGE__ } or return;
-  $state->{error} = $error;
+  $state->{error}  = $error;
+  $state->{frames} = Sentry::Stacktrace::Registry->frames_for($error);
   guarded(sub { _capture_error($state) if !$c->error_mode });
 }
 
@@ -230,8 +232,11 @@ sub _postrun ($c, @) {
   return;
 }
 
+# error_mode may have rethrown the exception (`die $error`)
 sub _capture_error ($state) {
   return if $state->{captured}++;
+  Sentry::Stacktrace::Registry->restore_throw($state->@{qw(error frames)})
+    if $state->{frames};
   _capture_unhandled($state->{error});
   return;
 }

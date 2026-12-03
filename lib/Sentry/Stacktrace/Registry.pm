@@ -41,6 +41,16 @@ sub frames_for ($package, $exception) {
   return $entry && $entry->{frames};
 }
 
+# A framework that handed the exception to an error handler knows that the
+# handler's `die $error` rethrows it, which record cannot tell from a new
+# throw: the handler runs outside the stack the exception was thrown in.
+sub restore_throw ($package, $exception, $frames) {
+  my $entry = _entry_for($exception) // {};
+  $entry->{frames} = $frames;
+  _store($exception, $entry);
+  return;
+}
+
 # The exception was captured: rethrowing it must not report it again. One
 # captured before it is thrown (`capture_exception($e); die $e`) has no
 # throw yet; its first throw is this one.

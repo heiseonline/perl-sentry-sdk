@@ -1039,6 +1039,8 @@ Revision history for Sentry-SDK
       response instead of always 200, and internal_error after an
       exception (see above for error_mode). Exceptions are captured as
       unhandled. Scope and transaction also end when the request dies.
+      An exception error_mode rethrows (`die $error`) keeps the stack of
+      the run mode it was thrown in.
     - HTTP status 499 maps to the span status cancelled.
     - LWP::UserAgent spans no longer contain stringified objects.
     - Mojo templates rendered again from the renderer's cache (every

@@ -304,11 +304,8 @@ subtest 'Template Toolkit error through CGI::Application::Plugin::TT' => sub {
   my $exception = (entry($error, 'exception') // {})->{values}[-1];
   like $exception->{value}, qr/invoice\.tt/, 'message names the template';
   my @functions = map { $_->{function} // '' } ($exception->{stacktrace}{frames} // [])->@*;
-  TODO: {
-    local our $TODO = 'an error error_mode dies with again has the stack of error_mode';
-    ok((grep { $_ eq 'My::Shop::Account::invoice' } @functions), 'the run mode is in the stack trace')
-      or diag explain \@functions;
-  }
+  ok((grep { $_ eq 'My::Shop::Account::invoice' } @functions), 'the run mode is in the stack trace')
+    or diag explain \@functions;
   my ($template) = spans($tx, op => 'template.render', description => 'invoice.tt');
   is $template && $template->{status}, 'internal_error', 'span of the failed render';
 };

@@ -719,6 +719,26 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [['event', "oops", undef], ['transaction', undef, 'internal_error']];
     };
 
+    # A common error_mode answers some exceptions and rethrows the rest
+    it 'rethrown by error_mode keep the stack of the run mode' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page
+        = sub ($self, $error) { die $error };
+      eval {
+        run_app('My::ApplicationWithNotFoundErrors',
+          QUERY_STRING => 'rm=dies');
+        1;
+      } and fail 'run must die';
+
+      is_deeply [
+        map {
+          $_->{exception}{values}[-1]{stacktrace}{frames}[-1]
+            ->@{qw(function line)}
+        } grep { !$_->{type} } events->@*
+        ],
+        ['My::Application::dies', My::Application::DIES_LINE];
+    };
+
     it 'answered do not stand for a later failure' => sub {
       no warnings qw(once redefine);
       local *My::ApplicationWithNotFoundErrors::cgiapp_postrun
