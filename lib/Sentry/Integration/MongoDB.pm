@@ -25,6 +25,28 @@ my %DOCUMENT_FIELDS = map { ($_ => 1) } qw(filter query update);
 # Fields of the protocol, no part of the command
 my %PROTOCOL_FIELDS = map { ($_ => 1) } qw($db $clusterTime $signature);
 
+# Commands of the driver itself, not of the application: the handshake
+# and heartbeats of server monitoring (hello, isMaster in any case), and
+# authentication. The command monitoring spec keeps them from listeners;
+# this driver does not.
+my %DRIVER_COMMANDS = map { ($_ => 1) } qw(
+  hello ismaster authenticate saslstart saslcontinue getnonce
+);
+
+# The field naming the collection a command works on: mostly the command
+# itself
+my %COLLECTION_FIELD = (
+  (
+    map { ($_ => $_) }
+      qw(
+      aggregate collMod collStats count create createIndexes delete distinct
+      drop dropIndexes find findAndModify insert killCursors listIndexes
+      mapReduce update validate
+      )
+  ),
+  getMore => 'collection',
+);
+
 use constant _MASKED => '"%s"';
 
 sub install ($self) {
@@ -87,21 +109,23 @@ sub _on_event ($self, $spans, $event) {
 
 sub _started ($self, $spans, $event) {
   my $name = $event->{commandName} // '';
+  return if $DRIVER_COMMANDS{ lc $name };
+
   my @command
     = grep { !$PROTOCOL_FIELDS{ $_->[0] } } _fields($event->{command});
-  my ($collection) = map { $_->[1] } grep { $_->[0] eq $name } @command;
+  my $collection = _collection($name, @command);
   my ($host, $port)
     = ($event->{connectionId} // '') =~ /\A\[?(.*?)\]?:([0-9]+)\z/;
 
-  my $description = _json_command(\@command);
+  # The driver redacts commands of user management to an empty one
+  my $description = @command ? _json_command(\@command) : $name;
   my %data        = (
     'db.system'    => 'mongodb',
     'db.operation' => $name,
     defined $event->{databaseName} ? ('db.name' => $event->{databaseName})
     : (),
-    defined $collection
-      && !ref $collection ? ('db.mongodb.collection' => $collection) : (),
-    defined $host ? ('server.address' => $host, 'server.port' => 0+ $port)
+    defined $collection ? ('db.mongodb.collection' => $collection) : (),
+    defined $host       ? ('server.address' => $host, 'server.port' => 0+ $port)
     : (),
   );
 
@@ -121,6 +145,18 @@ sub _started ($self, $spans, $event) {
     data        => \%data,
   });
   return;
+}
+
+# The collection a command works on, if any; aggregate: 1 works on the
+# database
+sub _collection ($name, @command) {
+  my $field = $COLLECTION_FIELD{$name} // return undef;
+  my ($collection) = map { $_->[1] } grep { $_->[0] eq $field } @command;
+  return
+       defined $collection
+    && !ref $collection
+    && length $collection
+    && $collection ne '1' ? $collection : undef;
 }
 
 # The command as JSON, in the order of its fields, which starts with the
@@ -238,11 +274,13 @@ L<Sentry::SDK/"send_default_pii">, values are replaced by C<%s>, as in
 sentry-python: but for the names of collections and indexes and options
 like C<limit>, C<ordered> and C<singleBatch>; filters (C<filter>, C<query>,
 C<update>, C<$match> stages), and inserted C<documents> keep their field
-names. The driver itself leaves out the commands of authentication and
-user management. Spans carry C<db.system> (C<mongodb>), C<db.name>,
-C<db.operation> (the command), C<db.mongodb.collection>,
-C<server.address> and C<server.port>. Failed commands get the status
-C<internal_error>.
+names. Commands of the driver itself are not recorded: the handshake and
+the heartbeats of server monitoring (C<hello>, C<isMaster>) and
+authentication. Commands of user management, which the driver redacts,
+are described by their name only. Spans carry C<db.system> (C<mongodb>),
+C<db.name>, C<db.operation> (the command), C<db.mongodb.collection> (if
+the command names one), C<server.address> and C<server.port>. Failed
+commands get the status C<internal_error>.
 
 It relies on internals of the driver: C<BUILD> of
 L<MongoDB::MongoClient> and the hash key its C<monitoring_callback> is

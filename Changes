@@ -819,8 +819,10 @@ Revision history for Sentry-SDK
       integration: the command as JSON, without send_default_pii with
       values as %s except collection and index names and options; with
       db.system, db.name, db.operation, db.mongodb.collection and server
-      address. Clients get a monitoring_callback, chaining the
-      application's.
+      address. Not the commands of the driver itself (handshake,
+      heartbeats, authentication); commands of user management, which the
+      driver redacts, by name only. Clients get a monitoring_callback,
+      chaining the application's.
     - Sentry::Integration::Elasticsearch (default): requests of
       Search::Elasticsearch to a node as spans (op db) and breadcrumbs
       (category elasticsearch), described by method and path (document

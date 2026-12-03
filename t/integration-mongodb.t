@@ -31,8 +31,11 @@ describe 'Sentry::Integration::MongoDB' => sub {
   };
 
   # What the driver sends to the callback for a command
-  my $run = sub ($command, $outcome = 'command_succeeded') {
-    my ($name) = keys $command->%*;
+  my $run = sub (
+    $command,
+    $outcome = 'command_succeeded',
+    $name = (keys $command->%*)[0]
+  ) {
     my %event = (
       databaseName => 'app',
       commandName  => $name,
@@ -113,6 +116,59 @@ describe 'Sentry::Integration::MongoDB' => sub {
         '{"aggregate":"users","pipeline":[{"$match":{"name":"%s"}},'
         . '{"$limit":5}],"cursor":"%s"}',
         '{"update":"users","updates":"%s"}',
+      ];
+  };
+
+  it 'leaves out the commands of the driver itself' => sub {
+    $run->(doc(ismaster => 1, client => doc(driver => doc(name => 'x'))));
+    $run->(doc(isMaster => 1));
+    $run->(doc(hello    => 1));
+
+    # Redacted by the driver
+    $run->(doc(), 'command_succeeded', 'saslStart');
+    $run->(doc(), 'command_succeeded', 'createUser');
+    $run->(doc(find => 'users'));
+
+    is_deeply [
+      [map { $_->description } $span->spans->@*],
+      [
+        map { $_->{message} }
+          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+      ],
+      ],
+      [['createUser', '{"find":"users"}'], ['createUser', '{"find":"users"}']];
+  };
+
+  it 'names the collection only of commands on one' => sub {
+    $run->(doc(ping        => 1));
+    $run->(doc(aggregate   => 1, pipeline => [doc('$currentOp' => {})]));
+    $run->(doc(endSessions => [doc(id => 'x')]));
+    $run->(doc(getMore     => 123,     collection => 'users'));
+    $run->(doc(killCursors => 'users', cursors    => [123]));
+    $run->(doc(find        => '2024'));
+
+    my %data = (
+      'db.system'      => 'mongodb',
+      'db.name'        => 'app',
+      'server.address' => 'db.example.com',
+      'server.port'    => 27017,
+    );
+    is_deeply [map { $_->data } $span->spans->@*],
+      [
+        { %data, 'db.operation' => 'ping' },
+        { %data, 'db.operation' => 'aggregate' },
+        { %data, 'db.operation' => 'endSessions' },
+        {
+          %data,
+          'db.operation'          => 'getMore',
+          'db.mongodb.collection' => 'users'
+        },
+        {
+          %data,
+          'db.operation'          => 'killCursors',
+          'db.mongodb.collection' => 'users'
+        },
+        { %data, 'db.operation' => 'find', 'db.mongodb.collection' => '2024', },
       ];
   };
 
