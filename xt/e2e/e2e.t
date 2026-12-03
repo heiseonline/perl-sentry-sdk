@@ -434,18 +434,13 @@ subtest 'error raised in a module of the application' => sub {
     'breadcrumbs of the queries, the logs and the call'
     or diag explain entry($payment, 'breadcrumbs');
   my ($frame) = grep { ($_->{function} // '') eq 'My::Shop::Checkout::charge' } frames($payment);
-  my %vars  = (($frame // {})->{vars} // {})->%*;
-  my $self  = delete $vars{'$self'};
-  my $items = delete(($vars{'$order'} // {})->{items});
+  my %vars = (($frame // {})->{vars} // {})->%*;
+  my $self = delete $vars{'$self'};
   is_deeply \%vars, {
-    '$order' => { id => 2, customer_id => 2, total => 19.99 },
+    '$order' => { id => 2, customer_id => 2, total => 19.99, items => [{ sku => 2, quantity => 4 }] },
     '$amount' => '19.99', '$password' => '[Filtered]', '@skus' => [2],
-  }, 'local variables, the password filtered' or diag explain $frame;
+  }, 'local variables, nested data, the password filtered' or diag explain $frame;
   like $self, qr/\AMy::Shop::Checkout=HASH\(0x[0-9a-f]+\)\z/, 'object as string';
-  TODO: {
-    local $TODO = 'cut at depth 3, sentry-python keeps 5 levels';
-    is_deeply $items, [{ sku => 2, quantity => 4 }], 'nested data';
-  }
   is_deeply $payment->{user} && { $payment->{user}->%{qw(id username)} },
     { id => 2, username => 'John Roe' }, 'user';
   is tag($payment, 'payment_provider'), 'acme-pay', 'tag';
