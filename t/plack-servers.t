@@ -47,7 +47,12 @@ builder {
     };
   };
   enable 'SentrySDK', dsn => $ENV{SENTRY_TEST_DSN}, traces_sample_rate => 1;
-  sub { die "boom\n" };
+  sub {
+    my $env = shift;
+    return [200, ['Content-Type' => 'text/plain'], ['hello']]
+      if $env->{PATH_INFO} eq '/hello';
+    die "boom\n";
+  };
 };
 PSGI
 
@@ -127,6 +132,29 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
         is_deeply [$status, $queued, $sent],
         [500, '0 0', ['event', 'transaction']];
       };
+
+    it "answers before sending ($server->[0])" => sub {
+
+      # Answers after 1 second
+      my $sentry = Local::HttpServer->start(
+        ["HTTP/1.1 200 OK\r\n", "Content-Length: 0\r\n", "\r\n"]);
+      my $port = free_port();
+      my $pid  = start_server($server, $port, $sentry);
+
+      my ($response, $seconds, $sent) = eval {
+        my $start    = Time::HiRes::time;
+        my $response = HTTP::Tiny->new->get("http://127.0.0.1:$port/hello");
+        my $seconds  = Time::HiRes::time - $start;
+        ($response, $seconds, envelope_types($sentry->requests));
+      };
+      my $error = $@;
+      kill 'TERM', -$pid;
+      waitpid $pid, 0;
+      die $error if $error;
+
+      is_deeply [$response->@{qw(status content)}, $seconds < 0.5, $sent],
+        [200, 'hello', 1, ['transaction']];
+    };
   }
 };
 

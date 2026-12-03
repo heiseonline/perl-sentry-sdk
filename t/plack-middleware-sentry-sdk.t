@@ -277,6 +277,38 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     is_deeply \@held, [1, 1, 0, 0];
   };
 
+  it 'adds Content-Length where the server would answer chunked' => sub {
+    my $headers_of = sub ($method, $res, %args) {
+      my $wrapped = Plack::Middleware::SentrySDK->wrap(sub ($) {$res});
+      return $wrapped->(env(env => { REQUEST_METHOD => $method }, %args))
+        ->[1];
+    };
+    open my $file, '<', __FILE__ or die $!;
+
+    is_deeply [
+      $headers_of->(GET  => [200, [],                      ['he', 'llo']]),
+      $headers_of->(GET  => [200, [],                      $file]),
+      $headers_of->(POST => [404, ['X-A' => 1],            []]),
+      $headers_of->(HEAD => [200, [],                      []]),
+      $headers_of->(GET  => [204, [],                      []]),
+      $headers_of->(GET  => [304, [],                      []]),
+      $headers_of->(GET  => [200, ['Content-Length' => 9], ['hello']]),
+      $headers_of->(GET  => [200, ['Transfer-Encoding' => 'gzip'], ['x']]),
+      $headers_of->(GET  => [200, [], ['hello']], cleanup => 1),
+      ],
+      [
+        ['Content-Length' => 5],
+        ['Content-Length' => -s __FILE__],
+        ['X-A'            => 1, 'Content-Length' => 0],
+        [],
+        [],
+        [],
+        ['Content-Length'    => 9],
+        ['Transfer-Encoding' => 'gzip'],
+        [],
+      ];
+  };
+
   it 'sends once a streaming application closed its writer' => sub {
     is_deeply [serve(uri => '/stream'), \@held], ['streamed', [1, 1, 0, 0]];
   };

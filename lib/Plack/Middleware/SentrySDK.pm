@@ -85,6 +85,7 @@ sub _responded ($env, $request, $res) {
   return if _release_after_response($env, $request);
 
   if (@$res > 2) {
+    guarded(sub { _set_content_length($env, $res) });
     $res->[2] = Plack::Middleware::SentrySDK::Body->new(
       body     => $res->[2],
       on_close => sub {
@@ -99,6 +100,24 @@ sub _responded ($env, $request, $res) {
     guarded(sub { $request->release }) if !defined $chunk;
     return $chunk;
   };
+}
+
+# Without it the client sees the end of the response only once the server
+# closed the body (last chunk of HTTP/1.1, closed connection of HTTP/1.0),
+# so it would wait for sending. As Plack::Middleware::ContentLength does.
+sub _set_content_length ($env, $res) {
+  return
+    if ($env->{REQUEST_METHOD} // '') eq 'HEAD'
+    || Plack::Util::status_with_no_entity_body($res->[0]);
+
+  my $headers = Plack::Util::headers($res->[1]);
+  return
+    if $headers->exists('Content-Length')
+    || $headers->exists('Transfer-Encoding');
+
+  my $length = Plack::Util::content_length($res->[2]) // return;
+  $headers->push('Content-Length' => $length);
+  return;
 }
 
 sub _release_after_response ($env, $request) {
@@ -144,7 +163,13 @@ before.
 
 Events captured during the request are held back and sent once the server
 has written the response: in its cleanup phase if it supports
-C<psgix.cleanup>, otherwise when it closes the response body. For streaming
+C<psgix.cleanup>, otherwise when it closes the response body. So that the
+client need not wait for that, the middleware then adds a
+C<Content-Length> header to responses whose length is known (array bodies
+and real files), as L<Plack::Middleware::ContentLength> does; without it,
+the end of the response (the last chunk, or the closed connection) would
+only follow the closed body. Middleware outside of it that changes the
+body must adjust C<Content-Length>, as Plack's own does. For streaming
 responses without C<psgix.cleanup>, they are sent when the application
 closes the writer, which may delay the end of the response. If the
 application dies and the server has no cleanup phase, they are sent before

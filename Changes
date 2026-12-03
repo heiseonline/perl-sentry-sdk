@@ -595,7 +595,10 @@ Revision history for Sentry-SDK
     - Plack::Middleware::SentrySDK: a transaction per PSGI request, its
       own scopes, exceptions captured as unhandled (auto.http.plack), and
       events sent after the server has written the response (in its
-      psgix.cleanup phase, else when it closes the body; if the
+      psgix.cleanup phase, else when it closes the body, adding
+      Content-Length to responses of known length so that the client need
+      not wait for that: without it, it sees the end of the response (last
+      chunk, closed connection) only after the body is closed; if the
       application dies on a server without psgix.cleanup, before the
       exception is rethrown). String exceptions keep the stack of their
       die also under Plack::Middleware::StackTrace (plackup's development
