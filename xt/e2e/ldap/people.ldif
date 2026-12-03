@@ -9,6 +9,7 @@ cn: Jane Doe
 sn: Doe
 mail: jane@example.com
 departmentNumber: support
+userPassword: e2e-secret-jane
 
 dn: uid=john,ou=people,dc=example,dc=com
 objectClass: inetOrgPerson

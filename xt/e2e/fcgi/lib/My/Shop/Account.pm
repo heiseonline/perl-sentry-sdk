@@ -64,6 +64,7 @@ sub setup {
     staff     => 'staff',
     quote     => 'quote',
     feedback  => 'feedback',
+    login     => 'login',
     AUTOLOAD  => 'not_found',
   );
 }
@@ -210,6 +211,19 @@ sub staff {
   $template->param(name => $person->get_value('cn'), mail => $person->get_value('mail'),
     department => $person->get_value('departmentNumber'));
   return $template->output;
+}
+
+# A login against the directory: a wrong password is an answer, no error
+sub login {
+  my ($self) = @_;
+  my $uid    = $self->query->param('uid');
+  my $ldap   = Net::LDAP->new('ldap', timeout => 5) or die "ldap: $@\n";
+  my $result = $ldap->bind(
+    'uid=' . Net::LDAP::Util::escape_dn_value($uid) . ',ou=people,dc=example,dc=com',
+    password => scalar $self->query->param('password'));
+  return 'welcome' if !$result->code;
+  $self->header_add(-status => '401 Unauthorized');
+  return 'login failed';
 }
 
 # A quote with the tax rate from the partner's SOAP service

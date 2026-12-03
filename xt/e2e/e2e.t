@@ -38,6 +38,7 @@ use constant {
   POLL_SECONDS  => 5,
   CALL_OVERHEAD => 0.04,     # seconds a call may take beyond its callee (a send: ~0.1)
   SENT_WITHIN   => 3,        # seconds until Sentry received what a request ended with
+  IDLE_CONNECTION => 30,     # seconds a connection to Sentry is kept unused
   EXTENDED      => !!$ENV{E2E_EXTENDED},    # backends beyond the common stack
 };
 # When Sentry received a log, when it was logged (nanoseconds)
@@ -149,15 +150,35 @@ if (EXTENDED) {
   is request('/account/?rm=statement&id=1')->{status}, 200, 'statement';
   is request('/account/?rm=staff&uid=jane')->{status}, 200, 'staff';
   is request('/account/?rm=quote&id=1')->{status}, 200, 'quote';
+  is request('/account/?rm=login&uid=jane&password=e2e-secret-wrong')->{status}, 401,
+    'login with a wrong password';
+  isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(-e SENTRY_SEND_DEFAULT_PII=1),
+    qw(account perl cron/staff-sync.pl)), 0, 'directory job with expired credentials';
   is system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/order-summary.pl)), 0,
     'nightly job';
 }
+
+# A partner system calls the backend directly, with its credentials
+is system(@compose, qw(exec -T backend perl -MHTTP::Tiny -e), <<'PERL', $run), 0, 'direct call';
+my $response = HTTP::Tiny->new->post('http://127.0.0.1:5000/refunds', { headers => {
+  'X-E2E-Run' => $ARGV[0], Authorization => 'Bearer e2e-secret-token',
+  Cookie => 'session=e2e-secret-cookie', 'X-Api-Key' => 'e2e-secret-key',
+} });
+exit($response->{status} == 500 ? 0 : 1);
+PERL
+
+# Connections of the processes to Sentry while requests come, and once
+# they have stopped for longer than a kept connection may idle
+my %connections_busy = sentry_connections();
+my $idle_since = time;
 
 # A job that fails, then every service stopped as its init system would:
 # gracefully, so that it sends the sessions it still holds
 my $jobs_started = time;
 isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock-sync.pl)), 0,
   'failing job';
+sleep $idle_since + IDLE_CONNECTION + 5 - time if $idle_since + IDLE_CONNECTION + 5 > time;
+my %connections_idle = sentry_connections();
 system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
   or diag 'hypnotoad did not stop';
 is system(@compose, qw(stop -t 30 frontend hypnotoad account backend modperl cgi)), 0,
@@ -194,6 +215,8 @@ my @expected = (
   [backend  => 'transaction', '/stock/'],
   [backend  => 'transaction', '/pay'],
   [backend  => 'error',       '/pay'],
+  [backend  => 'transaction', '/refunds'],
+  [backend  => 'error',       '/refunds'],
   [frontend => 'transaction', '/reports/'],
   [frontend => 'transaction', '/report-crash'],
   [modperl  => 'transaction', '#report'],
@@ -225,6 +248,8 @@ my @expected_extended = (
   [account  => 'transaction', '#quote'],
   [backend  => 'transaction', '/soap/tax'],
   [account  => 'transaction', 'order-summary'],
+  [account  => 'transaction', '#login'],
+  [account  => 'transaction', 'staff-sync'],
 );
 push @expected, @expected_extended if EXTENDED;
 my %count;    # events per "service type path" and per "service type"
@@ -440,6 +465,41 @@ subtest 'error raised in a module of the application' => sub {
   is tag($payment, 'payment_provider'), 'acme-pay', 'tag';
 };
 
+# The span of a bind names the entry only with send_default_pii, and never
+# carries the password
+subtest 'failed LDAP binds' => sub {
+  plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
+  my %expected = (
+    '#login'     => 'bind uid=*,ou=people,dc=example,dc=com',
+    'staff-sync' => 'bind uid=jane,ou=people,dc=example,dc=com',
+  );
+  for my $name (sort keys %expected) {
+    my $transaction = $event{"account transaction $name"} or next;
+    is_deeply [map { +{ description => $_->{description}, status => $_->{status},
+          code => $_->{data}{'db.response.status_code'} } } spans($transaction, op => 'db.ldap')],
+      [{ description => $expected{$name}, status => 'internal_error', code => '49' }],
+      "$name: span of the bind";
+    my @leaked = $json->encode(api("projects/$org/$project/events/$transaction->{id}/json/"))
+      =~ /(e2e-secret-\w+)/g;
+    is_deeply \@leaked, [], "$name: no password anywhere in the event";
+  }
+};
+
+subtest 'credentials stay out of an error' => sub {
+  my $refund = $event{'backend error /refunds'} or return fail 'no error of the refund';
+  my $stored = $json->encode(api("projects/$org/$project/events/$refund->{id}/json/"));
+  my @leaked = $stored =~ /(e2e-secret-\w+)/g;
+  is_deeply \@leaked, [], 'no credential anywhere in the event';
+  ok((grep { ($_->{vars} // {})->{'$env'} } frames($refund)), 'with the PSGI environment');
+};
+
+subtest 'connections to Sentry' => sub {
+  ok keys %connections_busy, 'kept for the next requests' or diag explain \%connections_busy;
+  is_deeply [grep { $connections_busy{$_} > 1 } sort keys %connections_busy], [],
+    'at most one per process' or diag explain \%connections_busy;
+  is_deeply \%connections_idle, {}, 'closed when unused' or diag explain \%connections_idle;
+};
+
 subtest 'connections to the database' => sub {
   my @connects = grep { ($_->{description} // '') eq 'connect' }
     map { spans($_, op => 'db') } values %event;
@@ -471,6 +531,7 @@ subtest 'origin of transactions and spans' => sub {
     my $origin = $event{$name}{contexts}{trace}{origin} // '';
     my $expected = {
       'account transaction order-summary' => 'manual',
+      'account transaction staff-sync'    => 'manual',
       'cgi transaction #front'            => 'auto.http.cgi_application',    # adopted from CGI
     }->{$name} // $transaction{$service};
     push @wrong, "$name: $origin" if $origin ne $expected;
@@ -879,6 +940,22 @@ sub feedback_event () {
     sleep POLL_SECONDS;
   }
   return undef;
+}
+
+# "service pid command" => sockets to Sentry, of the processes of every
+# service that sends
+sub sentry_connections () {
+  my %connections;
+  for my $service (qw(frontend hypnotoad account backend modperl cgi)) {
+    open my $output, '-|', @compose, qw(exec -T), $service, qw(perl /app/sentry-connections.pl)
+      or die "$service: $!\n";
+    while (my $line = <$output>) {
+      chomp $line;
+      my ($pid, $count, $command) = $line =~ /\A(\d+) (\d+) (.*)\z/ or next;
+      $connections{"$service $pid $command"} = $count;
+    }
+  }
+  return %connections;
 }
 
 # Sessions of a release by status, as Sentry counts them
