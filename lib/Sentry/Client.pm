@@ -584,6 +584,24 @@ sub send_buffered ($self, @names) {
   return;
 }
 
+# Cheap enough for every pass of a loop: a process serving no requests,
+# such as the manager of a preforking server, sends its logs, metrics and
+# sessions here instead of at exit. Returns whether anything was sent.
+sub send_due ($self, $now = time) {
+  my $buffers = $self->_buffers;
+  my @due     = grep { $buffers->{$_}->is_due($now) } _BUFFERS;
+  $self->_send_buffer($buffers->{$_}) for @due;
+  return !!@due;
+}
+
+# Closes the connection the transport keeps open, e.g. before a server
+# forks its workers: each would keep a copy of it
+sub disconnect ($self) {
+  my $transport = $self->transport;
+  $transport->disconnect if $transport->can('disconnect');
+  return;
+}
+
 # Returns the event id, or undef if the event was not sent. %how: message
 # (captured by capture_message)
 sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
@@ -1235,6 +1253,28 @@ Sends what is buffered and must not wait for the next request, e.g. when
 a request has ended: the logs and metrics. Ended sessions wait to be
 counted until they are due. Or only the named buffers: C<log>,
 C<trace_metric>, C<sessions>; dies on others. L</flush> sends everything.
+
+=head2 send_due
+
+  $client->disconnect if $client->send_due;
+
+Sends the buffers that are due: those full, or whose oldest item has
+waited long enough (5 seconds for logs and metrics, 60 for ended sessions).
+Cheap enough to be called in every pass of a loop when nothing is due; what
+is due is sent right away, waiting for Sentry outside of a running
+L<Mojo::IOLoop> (at most C<http_timeout> per envelope). For processes serving no
+requests that would otherwise send what they buffered only at exit, such
+as the manager of a preforking server (see
+L<Mojolicious::Plugin::SentrySDK/Deployment> and
+L<Sentry::Integration::NetServer>). Returns whether anything was sent.
+
+=head2 disconnect
+
+  $client->disconnect;
+
+Closes the connection the transport keeps open for the next envelope, if
+it has one (see L<Sentry::Transport::Http/disconnect>), e.g. before a
+server forks its workers.
 
 =head2 event_from_message, event_from_exception
 

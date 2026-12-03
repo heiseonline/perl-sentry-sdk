@@ -747,7 +747,12 @@ Revision history for Sentry-SDK
       default) the Mojo::Log and Log4perl integrations send what the
       application logs from their new attribute logs_level (default info)
       on. A batch is sent when it is full, 5 seconds after its first log
-      (with the next one), when a request ends, at flush and at exit.
+      (with the next one), when a request ends, at flush and at exit. The
+      manager of a Mojolicious preforking server (prefork, hypnotoad)
+      serves no requests: it sends its logs and metrics while it
+      waits for the heartbeats of its workers, once they are due, instead
+      of only at exit (new Sentry::Client->send_due for such loops), and
+      closes the connection again before further workers fork.
     - Metrics: Sentry::SDK->metrics->count, gauge and distribution, the
       trace-connected metrics of sentry-python (envelope item
       trace_metric), sent in batches of up to 1000 like logs; new option

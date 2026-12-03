@@ -10,6 +10,7 @@ use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
 use Sys::Hostname qw(hostname);
+use Time::HiRes;
 
 my $transport;
 
@@ -295,6 +296,32 @@ describe 'Sentry::SDK->logger' => sub {
           q{[Sentry] WARNING: Sentry::Logs: ignoring argument 'extra'},
         ]
       ];
+  };
+};
+
+describe 'Sentry::Client->send_due' => sub {
+  before each => sub {
+    Sentry::Scope->_reset;
+    init();
+  };
+
+  my $sent_types = sub () {
+    return [map { [map { $_->type } $_->items->@*] }
+        splice $transport->envelopes->@*];
+  };
+
+  it 'sends the buffers that are due and tells whether it sent any' => sub {
+    my $client = Sentry::SDK->get_client;
+    Sentry::SDK->logger->info('log');
+    Sentry::SDK->metrics->count('metric');
+    my $now = Time::HiRes::time;
+
+    is_deeply [
+      $client->send_due($now),     $sent_types->(),
+      $client->send_due($now + 5), $sent_types->(),
+      $client->send_due($now + 5), $sent_types->(),
+      ],
+      [!!0, [], !!1, [['log'], ['trace_metric']], !!0, []];
   };
 };
 

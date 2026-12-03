@@ -50,6 +50,10 @@ sub capture_metric ($self, @) {return}
 
 sub send_buffered ($self, @) {return}
 
+sub send_due ($self, @) { !!0 }
+
+sub disconnect ($self) {return}
+
 sub record_lost_event ($self, @) {return}
 
 sub start_session ($self, @) {undef}

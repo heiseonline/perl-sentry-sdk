@@ -41,6 +41,7 @@ Sentry::SDK->get_global_scope->add_event_processor(sub ($event, $hint) {
 
 # In the manager, before the workers fork
 Sentry::SDK->capture_message('manager');
+Sentry::SDK->logger->info('manager');
 
 # In each worker: its loop is the one of the manager
 Mojo::IOLoop->next_tick(sub { Sentry::SDK->capture_message('worker') });
@@ -216,6 +217,31 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
     my $stderr               = stop_server($pid, 'QUIT');
 
     is_deeply [$closed_while_running, $stderr], [!!1, ''];
+  };
+
+  # It serves no requests: its logs would wait for its exit. The workers
+  # fork after the log.
+  it 'sends what the manager logs while it runs, once' => sub {
+    my $sentry = Local::FakeSentry->start;
+    my ($pid)  = start_server($sentry, 2);
+    my $logs   = sub {
+      return [grep { $_->{envelope}{items}[0]{header}{type} eq 'log' }
+          $sentry->received->@*];
+    };
+    my $closed = sub {
+      my ($log) = $logs->()->@*;
+      return $log && grep { $_ == $log->{port} } $sentry->closed->@*;
+    };
+    $sentry->wait_until($closed, 10);
+    my $closed_while_running = !!$closed->();
+    my $stderr               = stop_server($pid, 'QUIT');
+
+    is_deeply [
+      $closed_while_running,
+      [map { $_->{body} } map { payload($_)->{items}->@* } $logs->()->@*],
+      $stderr
+      ],
+      [!!1, ['manager'], ''];
   };
 
   it 'sends what a worker stopped gracefully has pending, once' => sub {

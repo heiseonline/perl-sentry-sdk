@@ -2,6 +2,7 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
+use List::Util                      qw(any);
 use Mojo::IOLoop                    ();
 use Scalar::Util                    qw(weaken);
 use Sentry::Integration::DieHandler ();
@@ -27,10 +28,14 @@ sub register ($self, $app, $conf) {
 
   # The manager of a preforking server (prefork, hypnotoad) forks its
   # workers after this; each would keep a copy of the connection the
-  # manager opened for events at startup
+  # manager opened for events at startup. It serves no requests: what it
+  # logs is sent while it waits for heartbeats, not only at exit.
   $app->hook(
     before_server_start => sub ($server, @) {
-      guarded(sub { _disconnect() }) if $server->isa('Mojo::Server::Prefork');
+      return if !$server->isa('Mojo::Server::Prefork');
+      guarded(sub { Sentry::SDK->get_client->disconnect });
+      $server->on(wait => \&_send_due)
+        if !any { $_ == \&_send_due } $server->subscribers('wait')->@*;
     }
   );
 
@@ -97,11 +102,13 @@ sub register ($self, $app, $conf) {
   );
 }
 
-sub _disconnect () {
-  my $client = Sentry::SDK->get_client;
-  return if !$client->can('transport');
-  my $transport = $client->transport;
-  $transport->disconnect if $transport->can('disconnect');
+# Workers fork between two waits: disconnected again, the manager leaves
+# them no connection
+sub _send_due ($server) {
+  guarded(sub {
+    my $client = Sentry::SDK->get_client;
+    $client->disconnect if $client->send_due;
+  });
   return;
 }
 
@@ -279,8 +286,11 @@ With the preforking servers (L<Mojo::Server::Prefork> and
 L<Mojo::Server::Hypnotoad>, e.g. C<./app.pl prefork> or C<hypnotoad
 app.pl>), the plugin initializes the SDK in the manager, and the workers
 fork from it. Before they do, the manager closes the connection it may
-have opened for events captured at startup. Each worker sends its events
-on connections of its own, in the background of its event loop; outside
+have opened for events captured at startup. As it serves no requests, the
+manager sends its logs and metrics (e.g. of L<Mojo::Log> with
+L<Sentry::SDK/enable_logs>) while it waits for the heartbeats of its
+workers, once they are due (see L<Sentry::Client/send_due>), and closes
+the connection again. Each worker sends its events on connections of its own, in the background of its event loop; outside
 of requests, its events get a trace of its own. The manager never sends
 events of a worker.
 
