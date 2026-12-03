@@ -13,6 +13,15 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 # restore when it ends
 my %Serving;
 
+# Per output stream of a request (refaddr), until the end of its CGI
+# header: the request's state
+my %Reading_header;
+
+# Beyond that, the output is no CGI header the integration understands
+use constant _MAX_HEADER => 8_192;
+
+use constant { _HTTP_OK => 200, _HTTP_FOUND => 302 };
+
 # A FastCGI loop (FCGI directly, CGI::Fast, or anything built on FCGI)
 # serves one request from Accept to Finish or the next Accept. Finish is
 # when the client gets the end of the response, so that is when to send.
@@ -22,7 +31,9 @@ sub install ($self) {
       return if $self->is_disabled;
 
       my $problem = Sentry::Integration::Base::missing_api(
-        ['FCGI', qw(Accept Finish GetEnvironment)]);
+        ['FCGI',         qw(Accept Finish GetEnvironment GetHandles)],
+        ['FCGI::Stream', qw(PRINT WRITE)],
+      );
       return $self->disable($problem) if defined $problem;
 
       # Only starting a request depends on the client: a request started
@@ -30,6 +41,10 @@ sub install ($self) {
       Sentry::Integration::Patcher::around('FCGI', 'Accept', \&_accept,
         __PACKAGE__);
       Sentry::Integration::Patcher::around('FCGI', 'Finish', \&_finish,
+        __PACKAGE__);
+      Sentry::Integration::Patcher::around('FCGI::Stream', 'PRINT', \&_print,
+        __PACKAGE__);
+      Sentry::Integration::Patcher::around('FCGI::Stream', 'WRITE', \&_write,
         __PACKAGE__);
       $self->activate;
     }
@@ -53,17 +68,63 @@ sub _accept ($orig, $fcgi, @args) {
 
 sub _finish ($orig, $fcgi, @args) {
   my $state = delete $Serving{ refaddr $fcgi };
-  guarded(sub { $state->{request}->finish }) if $state;
+  _end($state) if $state;
 
   my @result = $orig->($fcgi, @args);
   _leave($state) if $state;
   return wantarray ? @result : $result[0];
 }
 
+sub _end ($state) {
+  delete $Reading_header{ $state->{stdout} } if $state->{stdout};
+  guarded(sub { $state->{request}->finish($state->{http_status}) });
+  return;
+}
+
 sub _leave ($state) {
   Sentry::Scope->set_scopes($state->{previous}->@*);
   guarded(sub { $state->{request}->release });
   return;
+}
+
+# FastCGI servers do not tell the application the HTTP status of its
+# response: it is in the CGI header the application prints, e.g. a Status
+# header of its own
+sub _print ($orig, $stream, @output) {
+  _read_header($stream, join $, // '', @output) if %Reading_header;
+  return $orig->($stream, @output);
+}
+
+sub _write ($orig, $stream, @args) {
+  my ($buffer, $length, $offset) = @args;
+  _read_header($stream, substr $buffer, $offset // 0, $length // length $buffer)
+    if %Reading_header;
+  return $orig->($stream, @args);
+}
+
+sub _read_header ($stream, $output) {
+  my $state = $Reading_header{ refaddr $stream } // return;
+  guarded(sub {
+    my $header = $state->{header} .= $output;
+    if ($header =~ /\A(.*?)\r?\n\r?\n/s) {
+      $state->{http_status} = _http_status($1);
+    } elsif (length $header <= _MAX_HEADER) {
+      return;
+    }
+    delete $Reading_header{ refaddr $stream };
+    delete $state->{header};
+  });
+  return;
+}
+
+# As CGI defines it: Status, or a redirect to another site, or 200. A
+# Location of the same site is a redirect inside the server, whose status
+# the application does not know.
+sub _http_status ($header) {
+  my ($status) = $header =~ /^Status:[ \t]*(\d{3})\b/mi;
+  return $status if defined $status;
+  return _HTTP_FOUND if $header =~ m{^Location:[ \t]*[a-z][a-z0-9+.-]*://}mi;
+  return $header =~ /^Location:/mi ? undef : _HTTP_OK;
 }
 
 # A loop left without Finish (e.g. by last or exit) leaves its request
@@ -79,7 +140,7 @@ END {
       next;
     }
     my $state = delete $Serving{$key};
-    guarded(sub { $state->{request}->finish });
+    _end($state);
     _leave($state);
   }
 }
@@ -97,6 +158,13 @@ sub _start ($fcgi) {
   my $state = $Serving{ refaddr $fcgi }
     = { previous => \@previous, fcgi => $fcgi, pid => $$ };
   weaken $state->{fcgi};
+
+  my (undef, $stdout) = $fcgi->GetHandles;
+  if (my $stream = tied *$stdout) {
+    $state->{stdout}                    = refaddr $stream;
+    $state->{header}                    = '';
+    $Reading_header{ $state->{stdout} } = $state;
+  }
 
   $state->{request} = Sentry::Web::Request->begin(
     data   => $data,
@@ -131,9 +199,10 @@ A default integration, active once the application loads L<FCGI> (also
 through L<CGI::Fast>). Every request a FastCGI loop accepts runs in its own
 isolation and current scope and gets a transaction (op C<http.server>,
 named after method and path with ids and tokens replaced by C<*>, source
-C<url>). Applications instrumented on
-their own, such as L<CGI::Application>, adopt it and give it their name
-and HTTP status. Events captured during the request are sent once it is
+C<url>) that ends with the HTTP status of the CGI header the application
+prints (its C<Status> header, 302 for a C<Location> of another site, else
+200). Applications instrumented on their own, such as L<CGI::Application>,
+adopt it and give it their name. Events captured during the request are sent once it is
 finished, i.e. when the application calls C<Finish> or accepts the next
 request: the client has the whole response by then. A loop left without
 either finishes its last request when the process exits.

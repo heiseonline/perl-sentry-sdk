@@ -577,10 +577,12 @@ Revision history for Sentry-SDK
       not a dependency.
     - Sentry::Integration::FCGI (default): every request a FastCGI loop
       accepts (FCGI, CGI::Fast) gets its own scopes and a transaction
-      (named after method and path); events are sent once the request is
-      finished, when the client has the response. CGI::Application
-      applications in the loop adopt the request and give it their name
-      and HTTP status.
+      (named after method and path, ending with the HTTP status of the CGI
+      header the application prints: its Status header, 302 for a
+      redirect to another site, else 200); events are sent once the
+      request is finished, when the client has the response.
+      CGI::Application applications in the loop adopt the request and give
+      it their name.
     - Sentry::Integration::ModPerl (default): under mod_perl 2, every
       request of the server gets its own scopes and a transaction (named
       after method and path, ending with its HTTP status, cancelled if the

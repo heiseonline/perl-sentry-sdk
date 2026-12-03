@@ -204,7 +204,7 @@ describe 'Sentry::Integration::FCGI' => sub {
             type   => 'transaction',
             name   => 'GET /app.fcgi',
             source => 'url',
-            status => undef,
+            status => 'ok',
             user   => { id => 'jane' },
             url    => 'http://example.com/app.fcgi',
           },
@@ -220,7 +220,7 @@ describe 'Sentry::Integration::FCGI' => sub {
             type   => 'transaction',
             name   => 'GET /app.fcgi',
             source => 'url',
-            status => undef,
+            status => 'ok',
             user   => undef,
             url    => 'http://example.com/app.fcgi',
           },
@@ -228,6 +228,33 @@ describe 'Sentry::Integration::FCGI' => sub {
         'after the response'
       ];
     };
+
+  it 'ends requests with the status of the CGI header printed' => sub {
+    my ($pid, $port) = start_worker(
+      3,
+      sub ($socket, $count) {
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        my @responses = (
+          sub {
+            print "Status: 404 Not Found\r\nContent-Type: text/plain\r\n",
+              "\r\nnot found";
+          },
+          sub { syswrite STDOUT, "xStatus: 503\n\nbusy", 15, 1 },
+          sub { print "Location: /elsewhere\r\n\r\n" },
+        );
+        while ($count-- && $fcgi->Accept >= 0) {
+          (shift @responses)->();
+        }
+        $fcgi->Finish;
+      }
+    );
+    fastcgi_request($port, %request) for 1 .. 3;
+    waitpid $pid, 0;
+
+    is_deeply [map { $_->{status} } summaries->@*],
+      ['not_found', 'unavailable', undef];
+  };
 
   it 'leaves the scopes of a request whatever the client is by then' => sub {
     my ($pid, $port) = start_worker(
