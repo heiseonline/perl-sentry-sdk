@@ -484,6 +484,10 @@ Revision history for Sentry-SDK
     Events and tracing
 
     - Every event carries the runtime and os contexts and server_name.
+    - sdk.integrations lists only the integrations that instrument
+      something in the process (e.g. DBI once DBI is loaded), as in the
+      official SDKs. Integrations of other classes call the new
+      Sentry::Integration::Base method activate when they do.
     - Errors outside of transactions get the trace context of their scope,
       so errors of the same request are linked. Copies of a scope stay in
       its trace; Scope->set_new_propagation_context starts a new one (the

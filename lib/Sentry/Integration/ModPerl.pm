@@ -48,7 +48,9 @@ sub setup_once ($self, $add_global_event_processor) {
   # By name, which each interpreter resolves itself: virtual hosts with an
   # interpreter of their own may inherit the handler. Started at most once
   # per request (see _post_read_request).
-  $_->push_handlers(PerlPostReadRequestHandler => __PACKAGE__) for _servers();
+  my @servers = _servers();
+  $_->push_handlers(PerlPostReadRequestHandler => __PACKAGE__) for @servers;
+  $self->activate if @servers || _configured();
   return;
 }
 

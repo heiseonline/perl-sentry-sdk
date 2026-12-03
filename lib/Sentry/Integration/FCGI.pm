@@ -31,6 +31,7 @@ sub install ($self) {
         __PACKAGE__);
       Sentry::Integration::Patcher::around('FCGI', 'Finish', \&_finish,
         __PACKAGE__);
+      $self->activate;
     }
   );
   return;

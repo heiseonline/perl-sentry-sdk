@@ -24,6 +24,7 @@ sub setup_once ($self, $add_global_event_processor) {
 
     return _call_handler($previous, @_);
   };
+  $self->activate;
 
   return;
 }

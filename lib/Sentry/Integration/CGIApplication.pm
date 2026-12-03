@@ -51,6 +51,7 @@ sub install ($self) {
       # request is started before cgiapp_prerun
       state $added
         = CGI::Application->add_callback(init => \&_add_request_callbacks);
+      $self->activate;
     }
   );
   return;

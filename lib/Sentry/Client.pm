@@ -379,9 +379,11 @@ sub get_options ($self) {
   return $self->_options;
 }
 
-# A copy: the sdk data of the event comes from the options
+# A copy: the sdk data of the event comes from the options. Like the
+# official SDKs, only integrations that instrument something are listed.
 sub _apply_integrations_metadata ($self, $event) {
-  my @integrations = $self->integrations->@*;
+  my @integrations
+    = grep { !$_->can('is_active') || $_->is_active } $self->integrations->@*;
   $event->{sdk} = {
     ($event->{sdk} // {})->%*,
     (@integrations ? (integrations => [map { ref $_ } @integrations]) : ()),

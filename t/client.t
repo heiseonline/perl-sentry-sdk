@@ -28,6 +28,14 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
   package My::Chained;
   use Sentry::Base -base;
   has [qw(message cause)];
+
+  package My::Integration::Active;
+  use Sentry::Base 'Sentry::Integration::Base';
+  sub install ($self) { $self->activate }
+
+  package My::Integration::Idle;
+  use Sentry::Base 'Sentry::Integration::Base';
+  sub install ($self) { }
 }
 
 sub sent_exceptions ($transport) {
@@ -126,8 +134,8 @@ describe 'Sentry::Client' => sub {
         [sort keys $span->start_child({ op => 'db' })->TO_JSON->%*],
         ],
         [
-          [qw(contexts environment event_id message platform sdk
-            server_name timestamp)],
+          [qw(contexts environment event_id message platform server_name
+            timestamp)],
           [qw(op span_id trace_id)],
           [qw(op parent_span_id span_id start_timestamp trace_id)],
         ];
@@ -784,11 +792,19 @@ describe 'Sentry::Client' => sub {
     };
   };
 
-  it 'adds the integrations to a copy of the sdk metadata' => sub {
+  # Like the official SDKs: not those whose module the application never
+  # loaded
+  it 'lists the active integrations in a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,
-      _options  => { _metadata => { sdk => { name => 'sentry.perl' } } },
+      _options  => {
+        _metadata            => { sdk => { name => 'sentry.perl' } },
+        default_integrations => 0,
+        integrations         =>
+          [My::Integration::Active->new, My::Integration::Idle->new],
+      },
     );
+    $client->setup_integrations;
 
     $client->capture_message('hello');
 
@@ -797,10 +813,7 @@ describe 'Sentry::Client' => sub {
       $client->get_options->{_metadata}{sdk}
       ],
       [
-        {
-          name         => 'sentry.perl',
-          integrations => [map { ref $_ } $client->integrations->@*]
-        },
+        { name => 'sentry.perl', integrations => ['My::Integration::Active'], },
         { name => 'sentry.perl' }
       ];
   };

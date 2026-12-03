@@ -32,6 +32,10 @@ sub install ($self) {
 # call the original code only
 my %Disabled;
 
+# Integrations that instrumented something in this process, e.g. once the
+# module they patch was loaded
+my %Active;
+
 # Wraps $package::$method as soon as $module is loaded, if the module
 # provides what the integration relies on (see `incompatibility`). The
 # wrapper is only called while the current client has this integration
@@ -59,6 +63,7 @@ sub patch ($self, $module, $package, $method, $wrapper) {
         },
         $class
       );
+      $self->activate;
     }
   );
 
@@ -85,6 +90,19 @@ sub disable ($self, $reason) {
 
 sub is_disabled ($self) {
   return $Disabled{ ref $self || $self } ? 1 : 0;
+}
+
+# For integrations instrumenting without `patch`: call it once they have
+# instrumented something
+sub activate ($self) {
+  $Active{ ref $self || $self } = 1;
+  return;
+}
+
+# Whether the integration instruments anything in this process, as sent
+# in sdk.integrations
+sub is_active ($self) {
+  return $Active{ ref $self || $self } && !$self->is_disabled ? 1 : 0;
 }
 
 # For tests
@@ -288,6 +306,20 @@ code only. Warns once.
 =head2 is_disabled
 
 Whether the integration has been disabled.
+
+=head2 activate
+
+  $integration->activate;
+
+For integrations that instrument code without L</patch>: call it once the
+integration instruments something in the process (e.g. a module it hooks
+into was loaded). L</patch> does it itself.
+
+=head2 is_active
+
+Whether the integration instruments something in the process and is not
+disabled. Only active integrations are listed in the C<sdk.integrations> of
+events.
 
 =head2 missing_api
 
