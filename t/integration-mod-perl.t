@@ -382,12 +382,13 @@ describe 'Sentry::Integration::ModPerl' => sub {
   };
 
   it 'does nothing without a client, and says why once' => sub {
+    my $quiet  = capture_stderr { Sentry::SDK->init({ dsn => '' }) };
     my $stderr = capture_stderr { Sentry::SDK->init({}) for 1 .. 2 };
     my $in_request;
     serve(request(), sub ($r) { $in_request = in_process_scopes });
 
-    is_deeply [$in_request, [$stderr =~ /(PerlPassEnv SENTRY_DSN)/g]],
-      [1, ['PerlPassEnv SENTRY_DSN']];
+    is_deeply [$in_request, $quiet, [$stderr =~ /(PerlPassEnv SENTRY_DSN)/g]],
+      [1, '', ['PerlPassEnv SENTRY_DSN']];
   };
 };
 

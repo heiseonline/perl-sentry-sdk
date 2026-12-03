@@ -34,8 +34,11 @@ sub init ($package, $given_options = {}) {
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
-  $client->setup_integrations                    if $client;
-  Sentry::Integration::ModPerl->warn_without_dsn if !$client;
+  $client->setup_integrations if $client;
+
+  # An empty DSN turns the SDK off on purpose
+  Sentry::Integration::ModPerl->warn_without_dsn
+    if !$client && !defined $options{dsn};
 
   # A process started by a traced one, e.g. a job runner, continues its
   # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/)

@@ -281,7 +281,8 @@ on its own (such as L<CGI::Application>) adopted the request.
 mod_perl hides the environment of the server from Perl: C<SENTRY_DSN>,
 C<SENTRY_RELEASE> and C<SENTRY_ENVIRONMENT> reach the SDK only through
 C<PerlPassEnv> or C<PerlSetEnv>, as in the L</SYNOPSIS>. Without a DSN,
-C<init> warns once under mod_perl.
+C<init> warns once under mod_perl; an empty one (C<dsn =E<gt> ''>) turns the
+SDK off without a warning.
 
 C<Sentry::SDK-E<gt>init> pushes a C<PerlPostReadRequestHandler>, which
 starts the request and registers a cleanup of the request's pool that ends
