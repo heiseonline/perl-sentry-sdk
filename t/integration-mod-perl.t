@@ -140,6 +140,27 @@ describe 'Sentry::Integration::ModPerl' => sub {
       ];
   };
 
+  it 'names headers alike, whatever case the client sent' => sub {
+    serve(
+      request(
+        headers => [
+          [host         => 'example.com'],
+          ['user-agent' => 'test'],
+          ['X-CUSTOM'   => 'a'],
+          ['x-custom'   => 'b'],
+        ]
+      ),
+      sub ($r) { Sentry::SDK->capture_message('lowercase') }
+    );
+
+    is_deeply $transport->events->[0]{request}{headers},
+      {
+        Host         => 'example.com',
+        'User-Agent' => 'test',
+        'X-Custom'   => [qw(a b)]
+      };
+  };
+
   it 'gives errors of requests without cookies the request data' => sub {
     serve(request(), sub ($r) { Sentry::SDK->capture_message('no cookies') });
 

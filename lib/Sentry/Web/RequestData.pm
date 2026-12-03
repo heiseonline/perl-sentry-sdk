@@ -58,8 +58,25 @@ sub _basic ($self, $scrubber) {
     url          => $scrubber->url($self->url),
     method       => $self->method,
     query_string => $scrubber->params($self->query_params),
-    headers      => $scrubber->headers($self->headers),
+    headers      => $scrubber->headers($self->_normalized_headers),
   };
+}
+
+# Header names as sentry-python's WSGI integration writes them
+# (User-Agent), whatever case the client sent (HTTP/2: lowercase only)
+sub _normalized_headers ($self) {
+  my $headers = $self->headers;
+  my %normalized;
+  for my $name (sort keys $headers->%*) {
+    my $value = $headers->{$name};
+    _add(\%normalized, _header_name($name), $_)
+      for ref $value eq 'ARRAY' ? $value->@* : $value;
+  }
+  return \%normalized;
+}
+
+sub _header_name ($name) {
+  return join '-', map { ucfirst lc } split /-/, $name, -1;
 }
 
 sub _collect ($self, $build) {
@@ -98,8 +115,7 @@ sub cgi_headers ($class, $environment) {
   for my $variable (keys $environment->%*) {
     my ($name) = $variable =~ _CGI_HEADER or next;
     next if !defined $environment->{$variable};
-    $headers{ join '-', map { ucfirst lc } split /_/, $name }
-      = $environment->{$variable};
+    $headers{ _header_name($name =~ tr/_/-/r) } = $environment->{$variable};
   }
   return \%headers;
 }
@@ -144,7 +160,8 @@ sub _add ($hash, $name, $value) {
 sub method ($self) { die ref($self) . ' must implement method' }
 sub url    ($self) { die ref($self) . ' must implement url' }
 
-# Hashes of name => value, or => [values] for repeated names
+# Hashes of name => value, or => [values] for repeated names; header names
+# in any case
 sub query_params ($self) { return {} }
 sub headers      ($self) { return {} }
 sub cookies      ($self) { return {} }
