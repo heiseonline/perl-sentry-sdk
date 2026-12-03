@@ -556,6 +556,8 @@ Revision history for Sentry-SDK
     - PadWalker is a new recommendation, for the variables of stack trace
       frames (include_local_variables); without it, frames carry none.
       Migration: none.
+    - HTML::Template is a new test recommendation: the tests of its
+      integration are skipped without it. Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
@@ -920,6 +922,11 @@ Revision history for Sentry-SDK
       is loaded, which keeps warnings, errors, I/O layers, $? and $! as
       without it and calls an earlier override. system and exec are not
       recorded: an override of them breaks `system { $program } @args`.
+    - Sentry::Integration::HTMLTemplate (default): HTML::Template (also
+      CGI::Application's load_tmpl) gets spans named after the template
+      file (or "<inline>"), template.parse for new(), which reads and
+      parses it, and template.render for output(); rows of TMPL_LOOPs get
+      none. Content and parameters are never recorded.
 
     Sending
 

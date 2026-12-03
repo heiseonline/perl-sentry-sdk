@@ -53,6 +53,7 @@ on 'test' => sub {
   recommends 'CGI::Fast';
   recommends 'Cache::Memcached';
   recommends 'FCGI';
+  recommends 'HTML::Template';
   recommends 'Log::Log4perl';
   recommends 'MIME::Lite';
   recommends 'Plack';
