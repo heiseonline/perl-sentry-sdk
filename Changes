@@ -72,8 +72,9 @@ Revision history for Sentry-SDK
     - Request data no longer contains the process environment, cookies,
       client IP headers or credentials. env only holds SERVER_NAME and
       SERVER_PORT, as in sentry-python's WSGI integration; Mojolicious
-      takes them from the request and its connection instead of the
-      process environment, which belongs to no request. Cookies, the
+      takes the port from the request's connection instead of the process
+      environment, which belongs to no request, and sends no SERVER_NAME,
+      as it only knows the Host header the client sent. Cookies, the
       Cookie header and client IP headers (and REMOTE_ADDR) are only sent
       with the new option send_default_pii.
       Authorization headers and any header, cookie, query or body parameter

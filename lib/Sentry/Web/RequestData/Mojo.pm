@@ -31,12 +31,12 @@ sub cookies ($self) {
 }
 
 # What a CGI environment would have, as other integrations send it. The
-# process environment is no request's, e.g. under the daemon or PSGI.
+# process environment is no request's, e.g. under the daemon or PSGI. No
+# SERVER_NAME: Mojolicious knows only the Host header, which the client
+# sets, while CGI servers take it from their configuration.
 sub env ($self) {
-  my $url  = $self->req->url;
   my $port = $self->local_port;    # a string, as in CGI environments
   return {
-    SERVER_NAME => $url->to_abs->host,
     SERVER_PORT => $port && "$port",
     REMOTE_ADDR => $self->remote_address,
   };

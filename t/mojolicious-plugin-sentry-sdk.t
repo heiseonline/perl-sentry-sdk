@@ -406,10 +406,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         { token => '[Filtered]', page     => 2 },
         { user  => 'jane',       password => '[Filtered]' },
         undef,
-        {
-          SERVER_NAME => '127.0.0.1',
-          SERVER_PORT => $t->ua->server->url->port
-        },
+        { SERVER_PORT => $t->ua->server->url->port },
         '[Filtered]',
         '[Filtered]',
       ];
