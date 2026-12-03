@@ -77,8 +77,19 @@ case $set_name in
     # dependency
     optional="$(prereqs runtime recommends) $(prereqs runtime suggests)"
     optional="$optional $(prereqs test recommends)"
+    # Bindings of C libraries the runner may lack or have in another major
+    # version (Image::Magick 7 needs ImageMagick 7): their tests skip
+    # without them, the rest must not fail with them
+    with_c_libraries="Image::Magick XML::LibXSLT"
+    for module in $with_c_libraries; do
+      optional=$(tr ' ' '\n' <<<"$optional" | grep -vx "$module" | tr '\n' ' ')
+    done
     # shellcheck disable=SC2086 # module names contain no whitespace
     install $optional
+    for module in $with_c_libraries; do
+      install "$module" ||
+        echo "::warning::$module not installed, its tests are skipped"
+    done
     if [[ $set_name == develop ]]; then
       # Restores a pinned tool that a suggested module has upgraded
       install --installdeps --with-develop .

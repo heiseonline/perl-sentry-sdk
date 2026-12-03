@@ -85,6 +85,11 @@ jobs:
       - if: runner.os == 'macOS'
         run: echo "OPENSSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
 
+      # For XML::LibXSLT; Image::Magick needs ImageMagick 7, which Ubuntu
+      # lacks: its tests skip
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libxslt1-dev
+
       - if: github.event_name != 'schedule'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -119,6 +124,11 @@ jobs:
           # minimum set's Mojolicious); the cache step below keys it per set
           enable-modules-cache: false
           perl-version: '5.40'
+
+      # For XML::LibXSLT; Image::Magick needs ImageMagick 7, which Ubuntu
+      # lacks: its tests skip
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends libxslt1-dev
 
       - if: github.event_name != 'schedule'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
