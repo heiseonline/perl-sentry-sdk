@@ -30,14 +30,50 @@ services:
       interval: 2s
       retries: 60
 
+  # The entry point, in front of the FastCGI and the Mojolicious application
+  web:
+    image: nginx:1.27-alpine
+    hostname: web
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - fcgi-sockets:/run/fcgi
+    ports:
+      - "127.0.0.1:${E2E_FRONTEND_PORT:-38080}:80"
+    depends_on:
+      frontend:
+        condition: service_healthy
+      account:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 1s
+      retries: 30
+
   frontend:
     <<: *perl-service
     hostname: frontend
-    command: ["perl", "frontend.pl", "daemon", "-l", "http://*:3000", "-m", "production"]
-    ports:
-      - "127.0.0.1:${E2E_FRONTEND_PORT:-38080}:3000"
+    command: ["perl", "frontend.pl", "prefork", "-w", "2", "-p", "-l", "http://*:3000", "-m", "production"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
     healthcheck:
       test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:3000')"]
+      interval: 1s
+      retries: 30
+
+  # Two FastCGI processes, each on its own unix socket
+  account:
+    <<: *perl-service
+    hostname: account
+    command: ["perl", "fcgi/socket-activate.pl", "account", "2", "perl", "fcgi/account.fcgi"]
+    volumes:
+      - ${E2E_SDK_LIB:-../../lib}:/sdk/lib:ro
+      - .:/app:ro
+      - fcgi-sockets:/run/fcgi
+    healthcheck:
+      test: ["CMD", "sh", "-c", "test -S /run/fcgi/account-01.socket && test -S /run/fcgi/account-02.socket"]
       interval: 1s
       retries: 30
 
@@ -71,3 +107,6 @@ services:
 
   memcached:
     image: memcached:1.6-alpine
+
+volumes:
+  fcgi-sockets:

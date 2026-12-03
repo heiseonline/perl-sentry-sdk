@@ -10,6 +10,7 @@ RUN apt-get update \
     libwww-perl libio-socket-ssl-perl libnet-ssleay-perl \
     apache2 libapache2-mod-perl2 libcgi-application-perl \
     libredis-perl libcache-memcached-perl \
+    libcgi-fast-perl libfcgi-perl libtemplate-perl \
   && rm -rf /var/lib/apt/lists/*
 
 ENV PERL5LIB=/sdk/lib

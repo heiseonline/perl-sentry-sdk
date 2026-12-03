@@ -3,10 +3,11 @@ use warnings;
 use feature 'signatures';
 no warnings 'experimental::signatures';
 
-# End-to-end test against a real Sentry: three Perl services in containers
-# (Mojolicious frontend, PSGI backend under Starman, CGI::Application under
-# Apache with mod_perl), reading MySQL, Memcached and Redis and calling each
-# other over HTTP. Checks through Sentry's API what arrived: transactions,
+# End-to-end test against a real Sentry: Perl services in containers behind
+# nginx (Mojolicious under prefork, CGI::Application under FastCGI with a
+# process per unix socket), a PSGI backend under Starman and CGI::Application
+# under Apache with mod_perl, reading MySQL, Memcached and Redis and calling
+# each other over HTTP. Checks through Sentry's API what arrived: transactions,
 # spans, the trace across the services, errors and the absence of
 # processing errors. Needs docker compose and a Sentry project
 # to send to; run it locally:
@@ -46,8 +47,9 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
-  TODO_CACHE  => 'no integration for Cache::Memcached and Redis yet',
-  TODO_BLOCKS => 'Starman answers only after the events are sent',
+  TODO_CACHE     => 'no integration for Cache::Memcached and Redis yet',
+  TODO_BLOCKS    => 'Starman answers only after the events are sent',
+  TODO_CANCELLED => 'behind nginx, Mojolicious transactions end as cancelled',
 };
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
@@ -93,6 +95,11 @@ sub request ($path) {
 }
 
 is request('/orders/1')->{status}, 200, 'order page';
+is request('/account/?rm=profile&id=1')->{status}, 200, 'profile page';
+is request('/account/?rm=redeem&code=SPRING')->{status}, 500,
+  'voucher fails in the frontend';
+is request('/account/?rm=recycle')->{status}, 200,
+  'run mode that ends its FastCGI process';
 is request('/checkout')->{status}, 502, 'checkout fails in the backend';
 is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
@@ -100,6 +107,15 @@ is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 # What each request leaves in Sentry, once Sentry has processed it
 my @expected = (
   [frontend => 'transaction', '/orders/'],
+  [account  => 'transaction', '#customer'],
+  [frontend => 'transaction', '/loyalty/'],
+  [account  => 'transaction', '#profile'],
+  [frontend => 'transaction', '/recommendations/'],
+  [account  => 'transaction', '#redeem'],
+  [account  => 'error',       '#redeem'],
+  [frontend => 'transaction', '/vouchers/'],
+  [frontend => 'error',       '/vouchers/'],
+  [account  => 'transaction', '#recycle'],
   [frontend => 'transaction', '/checkout'],
   [backend  => 'transaction', '/prices/'],
   [backend  => 'transaction', '/stock/'],
@@ -131,13 +147,16 @@ my ($mojo) = spans($order, op => 'http.client', description => 'GET http://backe
 subtest 'frontend transaction' => sub {
   plan skip_all => 'not in Sentry' if !$order;
   my $trace = $order->{contexts}{trace};
-  is $trace->{op},     'http.server', 'op';
-  is $trace->{status}, 'ok',          'status';
+  is $trace->{op}, 'http.server', 'op';
+  {
+    local $TODO = TODO_CANCELLED;
+    is $trace->{status}, 'ok', 'status';
+  }
 
   my @queries = spans($order, op => 'db');
   # Sentry's API returns SQL reformatted over several lines
   is_deeply [map { $_->{description} =~ s/\s+/ /gr } @queries], [
-    'SELECT o.id, o.total, c.name AS customer FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?',
+    'SELECT o.id, o.total, c.id AS customer_id, c.name AS customer FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?',
     'SELECT sku, quantity FROM order_lines WHERE order_id = ? ORDER BY sku',
     'UPDATE orders SET total = total WHERE id = ?',
   ], 'a span per query, with the query as description';
@@ -155,6 +174,73 @@ subtest 'frontend transaction' => sub {
 
   my ($template) = spans($order, op => 'template.render');
   ok $template, 'span of the template';
+
+  # Behind nginx, not the address Mojolicious listens on
+  is((entry($order, 'request') // {})->{url}, FRONTEND . '/orders/1',
+    'URL the client requested');
+};
+
+subtest 'Mojolicious and FastCGI call each other' => sub {
+  my $customer = $event{'account transaction #customer'};
+  my $loyalty  = $event{'frontend transaction /loyalty/'};
+  plan skip_all => 'not in Sentry' if !$order || !$customer || !$loyalty;
+  my ($call) = spans($order, op => 'http.client', description => 'GET http://web/account/');
+  my $trace  = $customer->{contexts}{trace};
+  is $trace->{trace_id}, $order->{contexts}{trace}{trace_id}, 'FastCGI: trace id';
+  is $trace->{parent_span_id}, $call && $call->{span_id},
+    'FastCGI: parent is the span of the call';
+
+  my ($back) = spans($customer, op => 'http.client', description => 'GET http://web/loyalty/1');
+  is $loyalty->{contexts}{trace}{trace_id}, $trace->{trace_id}, 'back in Mojolicious: trace id';
+  is $loyalty->{contexts}{trace}{parent_span_id}, $back && $back->{span_id},
+    'back in Mojolicious: parent is the span of the call';
+  is((entry($loyalty, 'request') // {})->{url}, 'http://web/loyalty/1',
+    'Mojolicious: URL of the request');
+};
+
+subtest 'FastCGI application' => sub {
+  my $profile = $event{'account transaction #profile'};
+  my $callee  = $event{'frontend transaction /recommendations/'};
+  plan skip_all => 'not in Sentry' if !$profile;
+  my $trace = $profile->{contexts}{trace};
+  is $profile->{title}, 'My::Shop::Account#profile', 'named after class and run mode';
+  is $trace->{op},     'http.server', 'op';
+  is $trace->{status}, 'ok',          'status';
+  ok !$trace->{parent_span_id}, 'starts the trace';
+  is((entry($profile, 'request') // {})->{url}, FRONTEND . '/account/',
+    'URL the client requested');
+
+  my ($query) = spans($profile, op => 'db');
+  is $query && $query->{description} =~ s/\s+/ /gr,
+    'SELECT id, total FROM orders WHERE customer_id = ? ORDER BY id', 'span of the query';
+  my ($call) = spans($profile, op => 'http.client', description => 'GET http://web/recommendations/1');
+  ok $call, 'span of the LWP::UserAgent call';
+  is $callee && $callee->{contexts}{trace}{parent_span_id}, $call && $call->{span_id},
+    'its call continues in Mojolicious';
+
+  my ($template) = spans($profile, op => 'template.render');
+  is $template && $template->{description}, 'profile.tt', 'span of the template';
+};
+
+subtest 'error across Mojolicious and FastCGI' => sub {
+  my $redeem   = $event{'account transaction #redeem'};
+  my $error    = $event{'account error #redeem'};
+  my $voucher  = $event{'frontend error /vouchers/'};
+  my $vouchers = $event{'frontend transaction /vouchers/'};
+  plan skip_all => 'not in Sentry' if !$redeem || !$error || !$voucher || !$vouchers;
+  is $redeem->{contexts}{trace}{status}, 'internal_error', 'FastCGI: status';
+  my $exception = (entry($error, 'exception') // {})->{values}[-1];
+  like $exception->{value}, qr/\Avoucher service: 500\b/, 'FastCGI: message';
+  is $exception->{mechanism}{handled}, JSON::PP::false, 'FastCGI: unhandled';
+  is $error->{contexts}{trace}{span_id}, $redeem->{contexts}{trace}{span_id},
+    'FastCGI: in the root span of its transaction';
+
+  $exception = (entry($voucher, 'exception') // {})->{values}[-1];
+  is $exception->{value}, 'voucher expired', 'Mojolicious: message';
+  is $voucher->{contexts}{trace}{span_id}, $vouchers->{contexts}{trace}{span_id},
+    'Mojolicious: in the root span of its transaction';
+  is $voucher->{contexts}{trace}{trace_id}, $error->{contexts}{trace}{trace_id},
+    'both in one trace';
 };
 
 subtest 'backend transactions continue the trace of the calls' => sub {

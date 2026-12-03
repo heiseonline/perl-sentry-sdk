@@ -1,0 +1,2 @@
+<h2>[% customer.name | html %]</h2>
+<p>[% loyalty.orders %] orders, visit [% loyalty.visits %]</p>
