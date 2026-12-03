@@ -217,7 +217,9 @@ describe 'Sentry::Integration::NetFTP' => sub {
     my $line  = __LINE__ + 1;
     my $error = eval { $ftp->cwd(1, 2); 1 } ? undef : $@;
 
-    is $error, "usage: \$ftp->cwd([\$dir]) at ${\ __FILE__} line $line.\n";
+    # The usage text differs between Net::FTP versions
+    like $error,
+      qr{\Ausage: \$ftp->cwd\(.*\) at \Q${\ __FILE__}\E line $line\.\n\z};
   };
 };
 
