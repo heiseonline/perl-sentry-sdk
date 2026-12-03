@@ -62,7 +62,11 @@ sub call ($self, $env) {
       }
     );
 
-    # A streaming response calls back after the scopes have been left
+    # A delayed response and its writer are called after the scopes have
+    # been left: what the application does there (and in the callbacks of
+    # an event loop it sets up there) belongs to the request all the same
+    $response = Sentry::Scope->bind_scopes($response)
+      if ref $response eq 'CODE';
     return Plack::Util::response_cb(
       $response,
       Sentry::Scope->bind_scopes(sub ($res) {

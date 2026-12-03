@@ -426,6 +426,45 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ['streamed', [!!1, !!1, !!0, !!0]];
   };
 
+  # Servers of event loops (Twiggy, Feersum) call it once the request is
+  # read, after the middleware returned
+  it 'runs a delayed response in the scopes of its request' => sub {
+    local $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
+      Sentry::SDK->set_tag(request => $env->{PATH_INFO});
+      return sub ($responder) {
+        Sentry::SDK->start_span({ op => 'function', name => 'wait' })->finish;
+        Sentry::SDK->set_tag(answered => 1);
+        Sentry::SDK->capture_message('waited');
+        $responder->([200, [], ['ok']]);
+      };
+    });
+    serve(uri => '/delayed');
+
+    is_deeply [
+      map { {
+        type  => $_->{type} // 'event',
+        name  => $_->{transaction},
+        tags  => $_->{tags},
+        spans => [map { $_->{description} } ($_->{spans} // [])->@*],
+      } } payloads_sent($transport)->@*
+      ],
+      [
+        {
+          type  => 'event',
+          name  => 'GET /delayed',
+          tags  => { request => '/delayed', answered => 1 },
+          spans => [],
+        },
+        {
+          type => 'transaction',
+          name => 'GET /delayed',
+          tags =>
+          { request => '/delayed', answered => 1, 'http.status_code' => 200 },
+          spans => ['wait'],
+        },
+      ];
+  };
+
   # plackup enables it in development; its die handler replaces the SDK's
   it
     'reports where strings were thrown under Plack::Middleware::StackTrace' =>
