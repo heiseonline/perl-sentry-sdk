@@ -75,6 +75,17 @@ describe 'Sentry::Integration::Patcher' => sub {
       is(My::Counter->can('increment'), $original);
     };
 
+    it 'keeps the prototype of the wrapped sub' => sub {
+      no strict 'refs';
+      *{'My::Counter::with_prototype'} = sub : prototype($) {1};
+      my $stderr = capture_stderr {
+        patch_around('My::Counter', 'with_prototype',
+          sub ($orig, @args) { $orig->(@args) });
+      };
+
+      is_deeply [$stderr, prototype \&My::Counter::with_prototype], ['', '$'];
+    };
+
     it 'dies for unknown methods' => sub {
       throws_ok {
         patch_around('My::Counter', nope => sub { })

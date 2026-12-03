@@ -3,6 +3,7 @@ use Sentry::Base;
 
 use Exporter       qw(import);
 use Sentry::Logger qw(logger);
+use Scalar::Util   qw(set_prototype);
 use Sub::Util      qw(set_subname);
 use Sentry::Try    qw(try_catch);
 
@@ -55,7 +56,11 @@ sub around ($package, $method, $wrapper, $owner = '') {
   $Original{$name} //= $orig;
   $Wrapped{"$name $owner"} = 1;
 
-  _install($package, $method, sub { $wrapper->($orig, @_) });
+  # XS methods may have a prototype (FCGI's are ($)); a wrapper without it
+  # makes perl warn about the mismatch
+  my $code = sub { $wrapper->($orig, @_) };
+  set_prototype(\&$code, prototype $orig) if defined prototype $orig;
+  _install($package, $method, $code);
   return;
 }
 
