@@ -10,6 +10,7 @@ BEGIN {
 }
 
 use File::Temp qw(tempdir);
+use IO::Handle ();
 use IO::Socket::INET;
 use Local::HttpServer;
 use Mock::Sentry::Sender;
@@ -413,6 +414,62 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['transaction', undef,            'http://example.com/app.fcgi'],
       ];
     };
+
+  # Nothing tells that request while it lasts: only the request object's
+  # environment once the loop uses it again
+  it 'undoes what a request with handles of its own set at init' => sub {
+    my ($pid, $port) = start_worker(
+      2,
+      sub ($socket, $count) {
+        my ($in, $out, $err) = map { IO::Handle->new } 1 .. 3;
+        my $fcgi = FCGI::Request($in, $out, $err, \my %env, $socket);
+        while ($count-- && $fcgi->Accept >= 0) {
+          Sentry::SDK->init({ traces_sample_rate => 1 })
+            if !Sentry::SDK->get_client->is_active;
+          Sentry::SDK->set_user({ id => 'jane' }) if $env{QUERY_STRING};
+          Sentry::SDK->capture_message('in request');
+          print {$out} "Content-Type: text/plain\r\n\r\nok";
+        }
+        $fcgi->Finish;
+      },
+      init_in_request => sub ($options) {
+        my $init = \&Sentry::SDK::init;
+        no warnings 'redefine';
+        *Sentry::SDK::init = sub ($class, $) { $class->$init($options) };
+      },
+    );
+    fastcgi_request($port, %request);
+    fastcgi_request($port, %request, QUERY_STRING => '');
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type user url)}] } summaries->@*],
+      [
+        ['event',       { id => 'jane' }, undef],
+        ['event',       undef,            'http://example.com/app.fcgi'],
+        ['transaction', undef,            'http://example.com/app.fcgi'],
+      ];
+  };
+
+  # Run as CGI, the request is in %ENV before the loop: what the process
+  # sets after init is the request's
+  it 'keeps the scopes of a loop run as CGI' => sub {
+    my $code = <<~'PERL';
+      use FCGI;
+      use Sentry::SDK;
+      Sentry::SDK->init({ dsn => 'http://key@127.0.0.1:9/1' });
+      Sentry::SDK->set_tag(server => 'web1');
+      my $request = FCGI::Request();
+      while ($request->Accept >= 0) {
+        print Sentry::SDK->get_isolation_scope->tags->{server} // 'none';
+        last;
+      }
+      PERL
+    local %ENV = (%ENV, REQUEST_METHOD => 'GET');
+    open my $out, '-|', $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $code
+      or die "perl: $!";
+
+    is do { local $/; <$out> }, 'web1';
+  };
 
   it 'leaves the request to the process serving it' => sub {
     my ($pid, $port) = start_worker(

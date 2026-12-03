@@ -863,6 +863,10 @@ Revision history for Sentry-SDK
       described with the process's environment (HTTP_* variables of the
       process as headers), and what it set stuck to the following
       requests.
+    - FastCGI: what the request the SDK is initialized in sets in the
+      scopes (e.g. the user) is undone before the next request also if the
+      loop prints to handles of its own, where nothing tells that request
+      while it lasts; it stuck to all following requests of the process.
     - mod_perl: the request the SDK is initialized in (e.g. by a
       ModPerl::Registry script) gets its scopes and transaction too, if
       mod_perl tells it (GlobalRequest): what it set, such as the user,

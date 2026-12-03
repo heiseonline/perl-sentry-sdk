@@ -18,6 +18,11 @@ my %Serving;
 # _adopt_accepted), until Accept or Finish tells its request object
 my $Adopted;
 
+# The scopes as the SDK was initialized with output handles the integration
+# cannot tell a request by (see _remember_scopes), until the next Accept or
+# Finish
+my $Before_init;
+
 # Per output stream of a request (refaddr), until the end of its CGI
 # header: the request's state
 my %Reading_header;
@@ -40,7 +45,10 @@ sub install ($self) {
       return if $self->is_disabled;
 
       my $problem = Sentry::Integration::Base::missing_api(
-        ['FCGI',         qw(Accept Finish DESTROY GetEnvironment GetHandles)],
+        [
+          'FCGI',
+          qw(Accept Finish DESTROY GetEnvironment GetHandles IsFastCGI)
+        ],
         ['FCGI::Stream', qw(PRINT WRITE)],
       );
       return $self->disable($problem) if defined $problem;
@@ -70,6 +78,7 @@ sub install ($self) {
 }
 
 sub _accept ($orig, $fcgi, @args) {
+  guarded(sub { _undo_unseen_request($fcgi) }) if $Before_init;
 
   # Accept finishes the previous request; doing it first lets the client go
   # before the events are sent
@@ -84,6 +93,7 @@ sub _accept ($orig, $fcgi, @args) {
 }
 
 sub _finish ($orig, $fcgi, @args) {
+  guarded(sub { _undo_unseen_request($fcgi) }) if $Before_init;
   return _ending(delete $Serving{ refaddr $fcgi } // _take_adopted(),
     $orig, $fcgi, @args);
 }
@@ -211,8 +221,9 @@ sub _start ($fcgi) {
 # requests start from.
 sub _adopt_accepted () {
   my $stream = tied *STDOUT;
-  return if !blessed $stream || !$stream->isa('FCGI::Stream');
-  return if _adopted()       || Sentry::Web::Request->current;
+  return _remember_scopes()
+    if !blessed $stream || !$stream->isa('FCGI::Stream');
+  return if _adopted() || Sentry::Web::Request->current;
 
   $Adopted
     = exists $ENV{REQUEST_METHOD}
@@ -220,6 +231,38 @@ sub _adopt_accepted () {
     : { previous => [_set_own_scopes()], pid => $$ };
   $Adopted->{adopted}   = 1;
   $Adopted->{isolation} = refaddr(Sentry::Scope->get_isolation_scope);
+  return;
+}
+
+# A loop with output handles of its own (FCGI::Request(\*IN, \*OUT, ...))
+# may have accepted a request already, which nothing tells until the loop
+# uses the request object again. If its environment is a request's by then,
+# what that request set in the process's scopes (e.g. the user) is undone
+# before the next one starts from them.
+sub _remember_scopes () {
+  return if Sentry::Web::Request->current;
+  my $isolation = Sentry::Scope->get_isolation_scope;
+  $Before_init = {
+    pid       => $$,
+    isolation => refaddr $isolation,
+    scopes    => [$isolation->clone, Sentry::Scope->get_current_scope->clone],
+  };
+  return;
+}
+
+sub _undo_unseen_request ($fcgi) {
+  my $before = $Before_init;
+  undef $Before_init;
+  return
+    if $before->{pid} != $$
+    || refaddr(Sentry::Scope->get_isolation_scope) != $before->{isolation};
+
+  # Run as CGI, %ENV is the one request's from the start
+  return if !$fcgi->IsFastCGI;
+
+  my $environment = $fcgi->GetEnvironment;
+  Sentry::Scope->set_scopes($before->{scopes}->@*)
+    if ref $environment eq 'HASH' && exists $environment->{REQUEST_METHOD};
   return;
 }
 
@@ -303,8 +346,10 @@ that request is served the same way if its output handle is C<STDOUT> and
 its environment C<%ENV>, the defaults of L<CGI::Fast> and L<FCGI>. With an
 environment of its own, it is not traced, but still gets scopes of its own,
 so that what it sets (e.g. the user) does not stick to the following
-requests. With other output handles, the SDK cannot tell that request from
-the process: initialize it before the loop.
+requests. With other output handles, nothing tells that request while it
+lasts: its events are sent at once, it gets no transaction, and what it set
+in the scopes is undone before the next request. Initialize the SDK before
+the loop.
 
 The request data of events contains method, URL, query string, headers and
 cookies; the body only once an application instrumented on its own (such
