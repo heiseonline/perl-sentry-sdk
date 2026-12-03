@@ -195,9 +195,10 @@ sub start_transaction ($package, $context, $custom_sampling_context = undef) {
 
 # Like sentry-python's start_span: a child of the active span, else a
 # transaction. The name is the description of a child.
-sub start_span ($package, %context) {
-  my $name   = delete $context{name};
-  my $parent = Sentry::Scope->get_active_span;
+sub start_span ($package, $context = {}) {
+  my %context = $context->%*;
+  my $name    = delete $context{name};
+  my $parent  = Sentry::Scope->get_active_span;
   return $parent->start_child({ description => $name, %context }) if $parent;
   return Sentry::Scope->get_current_scope->start_transaction(
     { defined $name ? (name => $name) : (), %context });
@@ -1140,14 +1141,15 @@ with L</traces_sample_rate>.
 
 =head2 start_span
 
-  my $span = Sentry::SDK->start_span(op => 'task', name => 'resize images');
+  my $span = Sentry::SDK->start_span({ op => 'task', name => 'resize images' });
   ...;
   $span->finish;
 
 Starts a span for code of the application, like sentry-python's
 C<start_span>: a child of the active span (see L</get_current_span>), with
 the name as its description, or a transaction of that name if no span is
-active. Further arguments are those of
+active. Takes a hash reference, like L</start_transaction>; further keys are
+those of
 L<Sentry::Tracing::Span/"start_child"> or L</start_transaction>. Its
 C<origin> is C<manual>. The span does not become the active one: to nest
 spans in it, set it with C<< Sentry::SDK->get_current_scope->set_span >>

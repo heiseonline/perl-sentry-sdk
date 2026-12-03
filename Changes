@@ -586,9 +586,10 @@ Revision history for Sentry-SDK
       unit of work of its own, e.g. a message of a job queue;
       get_traceparent and get_baggage return the header values that
       continue the current trace, e.g. for meta tags of a browser SDK.
-    - Sentry::SDK->start_span(op => ..., name => ...) starts a child of the
-      active span, or a transaction if none is active, like sentry-python's
-      start_span.
+    - Sentry::SDK->start_span({ op => ..., name => ... }) starts a child
+      of the active span, or a transaction if none is active, like
+      sentry-python's start_span. It takes a hash reference, as
+      start_transaction and start_child do.
     - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
       set_context, set_user, set_level, with_scope, with_isolation_scope,
       get_global_scope, get_isolation_scope, get_current_scope, get_client,

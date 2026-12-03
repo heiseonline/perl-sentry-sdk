@@ -483,7 +483,7 @@ describe 'Sentry::SDK' => sub {
     };
 
     it 'starts a transaction if no span is active' => sub {
-      my $span = Sentry::SDK->start_span(op => 'task', name => 'resize');
+      my $span = Sentry::SDK->start_span({ op => 'task', name => 'resize' });
 
       is_deeply [ref $span, $span->name, $span->op, $span->origin,
         $span->sampled],
@@ -494,7 +494,8 @@ describe 'Sentry::SDK' => sub {
       my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
       Sentry::SDK->with_scope(sub ($scope) {
         $scope->set_span($transaction);
-        my $span = Sentry::SDK->start_span(op => 'task', name => 'resize');
+        my $span
+          = Sentry::SDK->start_span({ op => 'task', name => 'resize' });
 
         is_deeply [
           ref $span,             $span->description,
