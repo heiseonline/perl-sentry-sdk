@@ -11,8 +11,10 @@ use Sentry::Web::RequestData::Mojo  ();
 sub register ($self, $app, $conf) {
   # Right away, not when a server starts: commands, job queue workers and
   # code run at startup report as well. Preforking servers fork after this,
-  # which the transport handles.
-  Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* });
+  # which the transport handles. Without options, a client the application
+  # initialized itself stays.
+  Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* })
+    if $conf->%* || !Sentry::Scope->get_client->is_active;
 
   # around_dispatch also covers hooks, bridges and rendering, not only the
   # action
@@ -142,7 +144,8 @@ route (e.g. C</users/:id>), or after method and path (e.g. C<GET /favicon.ico>)
 for requests that reach no action, such as static files. It
 initializes the SDK with the given options when it is registered, so
 commands and job queue workers of the application report as well;
-L<Sentry::SDK/"project_root"> defaults to the application's home.
+L<Sentry::SDK/"project_root"> defaults to the application's home. Without
+options it keeps a client the application initialized itself.
 
 Every request runs in its own isolation and current scope (see
 L<Sentry::SDK/"SCOPES">), cloned from those of the process in

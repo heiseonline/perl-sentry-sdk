@@ -565,6 +565,23 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       $t->app->home->to_string);
   };
 
+  # In a new process, as an application initializes the SDK at startup
+  it 'keeps a client the application initialized itself' => sub {
+    my $code = <<~'PERL';
+      use Mojolicious::Lite;
+      Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own' });
+      plugin 'SentrySDK';
+      print Sentry::SDK->get_client->get_options->{release} // 'none';
+      PERL
+    open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
+      '-MSentry::SDK', '-e', $code
+      or die "Cannot run perl: $!";
+    my $release = do { local $/; <$child> };
+    close $child;
+
+    is_deeply [$release, $?], ['own', 0];
+  };
+
   it 'works without a DSN' => sub {
     local $ENV{SENTRY_DSN};
     my @warnings;

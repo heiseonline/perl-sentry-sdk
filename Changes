@@ -250,7 +250,8 @@ Revision history for Sentry-SDK
     - Mojolicious::Plugin::SentrySDK initializes the SDK when it is
       registered instead of in before_server_start, so commands, job queue
       workers and code run at startup report as well, also under
-      Mojo::Server::CGI before Mojolicious 9.16. Migration: applications
+      Mojo::Server::CGI before Mojolicious 9.16. Without options it keeps
+      a client the application initialized itself. Migration: applications
       whose commands must not report pass no dsn there.
     - Mojolicious::Plugin::SentrySDK records a transaction for every
       request, also for those that reach no action (static files, 404,
