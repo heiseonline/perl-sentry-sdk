@@ -82,16 +82,13 @@ sub install ($self) {
         );
 
       # The HTTP request (LWP::UserAgent's span) is a child
-      return Sentry::Scope->with_scope(sub ($scope) {
-        return $integration->in_span(
-          $span_context,
-          sub ($operation_span) {
-            $span = $operation_span;
-            $scope->set_span($span) if $span;
-            return $orig->($s3, $operation, %params);
-          },
-        );
-      });
+      return $integration->in_active_span(
+        $span_context,
+        sub ($operation_span) {
+          $span = $operation_span;
+          return $orig->($s3, $operation, %params);
+        },
+      );
     }
   );
 

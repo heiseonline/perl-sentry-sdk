@@ -188,6 +188,27 @@ sub in_span ($self, $span_context, $code, $on_finish = undef) {
   return $self->in_child_span($parent, $span_context, $code, $on_finish);
 }
 
+# Like in_span, with the span active while $code runs: spans and errors of
+# what it calls (e.g. the requests of a transport, nested templates) belong
+# to it
+sub in_active_span ($self, $span_context, $code, $on_finish = undef) {
+  my $in_span = sub ($scope = undef) {
+    return $self->in_span(
+      $span_context,
+      sub ($span) {
+        $scope->set_span($span) if $scope && $span;
+        return $code->($span);
+      },
+      $on_finish
+    );
+  };
+
+  # A scope of its own is only needed if there will be a span
+  return $self->tracing && guarded(sub { Sentry::Scope->get_active_span })
+    ? Sentry::Scope->with_scope($in_span)
+    : $in_span->();
+}
+
 # Like in_span, with the span a child of $parent (if any) instead of the
 # current span, e.g. to nest spans of one call
 sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
@@ -495,6 +516,14 @@ is undef otherwise). The span is finished in any case, with status
 C<internal_error> if C<$code> dies; the exception is rethrown.
 C<< $on_finish->($span, $error, @result) >> records breadcrumbs and response
 data; failures in it are logged.
+
+=head2 in_active_span
+
+  my @result = $integration->in_active_span(\%span_context, $code,
+    $on_finish);
+
+Like L</"in_span">, but the span is the active one while C<$code> runs, in
+a scope of its own: spans and errors of the code it calls belong to it.
 
 =head2 in_child_span
 

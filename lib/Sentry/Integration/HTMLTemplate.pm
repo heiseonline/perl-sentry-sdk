@@ -68,18 +68,13 @@ sub install ($self) {
 sub _in_template_span ($self, $op, $describe, $code) {
   return $code->() if !$self->tracing || !Sentry::Scope->get_active_span;
 
-  return Sentry::Scope->with_scope(sub ($scope) {
-    return $self->in_span(
-      {
-        op          => $op,
-        description => Sentry::Integration::Base::guarded($describe),
-      },
-      sub ($span) {
-        $scope->set_span($span) if $span;
-        return $code->();
-      },
-    );
-  });
+  return $self->in_active_span(
+    {
+      op          => $op,
+      description => Sentry::Integration::Base::guarded($describe),
+    },
+    sub ($) { $code->() },
+  );
 }
 
 # HTML::Template keeps the options with lower case names in the object;

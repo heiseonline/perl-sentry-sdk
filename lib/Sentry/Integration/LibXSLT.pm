@@ -61,15 +61,8 @@ sub install ($self) {
 sub _in_stylesheet_span ($self, $op, $name, $code) {
   return $code->() if !$self->tracing || !Sentry::Scope->get_active_span;
 
-  return Sentry::Scope->with_scope(sub ($scope) {
-    return $self->in_span(
-      { op => $op, description => $name },
-      sub ($span) {
-        $scope->set_span($span) if $span;
-        return $code->();
-      },
-    );
-  });
+  return $self->in_active_span({ op => $op, description => $name },
+    sub ($) { $code->() });
 }
 
 # A file name, or a document, whose URI is its location; libxml2 makes up

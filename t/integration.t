@@ -9,7 +9,9 @@ use Sentry::Client;
 use Sentry::Integration;
 use Sentry::Integration::Base;
 use Sentry::Integration::Patcher ();
+use Sentry::Scope;
 use Sentry::SDK;
+use Sentry::Tracing::Span;
 use Sentry::Util qw(as_sdk_io);
 
 {
@@ -254,6 +256,45 @@ describe 'in_span()' => sub {
     };
 
     is_deeply \@status, [Errno::ENOENT(), 256];
+  };
+};
+
+describe 'in_active_span()' => sub {
+  my $parent;
+
+  before each => sub {
+    Sentry::Scope->_reset;
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    $parent = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($parent);
+  };
+
+  it 'makes its span the active one while the code runs' => sub {
+    my $integration = My::Integration->new;
+    my $finished;
+    my ($span, $active) = $integration->in_active_span(
+      { op => 'outer' },
+      sub ($span) { ($span, Sentry::Scope->get_active_span) },
+      sub ($span, $error, @result) { $finished = [$error, @result] },
+    );
+
+    is_deeply [
+      $active == $span,                          $span->parent_span_id,
+      Sentry::Scope->get_active_span == $parent, $finished,
+      ],
+      [!!1, $parent->span_id, !!1, [undef, $span, $active]];
+  };
+
+  it 'calls the code and on_finish without a span when not tracing' => sub {
+    my $integration = My::Integration->new(tracing => 0);
+    my @calls;
+    my $result = $integration->in_active_span(
+      { op => 'outer' },
+      sub ($span) { push @calls, [$span, Sentry::Scope->get_active_span]; 7 },
+      sub ($span, $error, @result) { push @calls, [$span, $error, @result] },
+    );
+
+    is_deeply [$result, @calls], [7, [undef, $parent], [undef, undef, 7]];
   };
 };
 

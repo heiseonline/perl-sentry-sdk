@@ -80,20 +80,15 @@ sub install ($self) {
 sub _render ($self, $description, $code) {
   return $code->(undef) if !$self->_is_recording;
 
-  return Sentry::Scope->with_scope(sub ($scope) {
-    return $self->in_span(
-      { op => 'template.render', description => $description },
-      sub ($span) {
-        $scope->set_span($span) if $span;
-        return $code->($span);
-      },
-      sub ($span, $error, @) {
+  return $self->in_active_span(
+    { op => 'template.render', description => $description },
+    $code,
+    sub ($span, $error, @) {
 
-        # [% STOP %] ends rendering by an exception, successfully
-        $span->status('ok') if $span && _is_stop($error);
-      },
-    );
-  });
+      # [% STOP %] ends rendering by an exception, successfully
+      $span->status('ok') if $span && _is_stop($error);
+    },
+  );
 }
 
 sub _is_recording ($self) {

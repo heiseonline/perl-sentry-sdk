@@ -1,8 +1,6 @@
 package Sentry::Integration::MIMELite;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::Scope ();
-
 # Its wrappers sit between the application and MIME::Lite: croak reports
 # the application's line, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
@@ -28,31 +26,21 @@ sub install ($self) {
 }
 
 sub _send ($self, $transport, $send) {
-  my $in_span = sub ($scope = undef) {
-    return $self->in_span(
-      { op => 'mail.send', description => $transport },
-      sub ($span) {
-
-        # The SMTP commands of the transport are children
-        $scope->set_span($span) if $scope && $span;
-        return $send->();
-      },
-      sub ($span, $error, $sent = undef, @) {
-        my $ok = !defined $error && $sent;
-        $span->status($ok ? 'ok' : 'internal_error') if $span;
-        $self->add_breadcrumb({
-          category => 'mail',
-          message  => "sent by $transport",
-          $ok ? () : (level => 'error'),
-        })
-          if $self->breadcrumbs;
-      }
-    );
-  };
-
-  return $self->tracing && Sentry::Scope->get_active_span
-    ? Sentry::Scope->with_scope($in_span)
-    : $in_span->();
+  # The SMTP commands of the transport are children
+  return $self->in_active_span(
+    { op => 'mail.send', description => $transport },
+    sub ($) { $send->() },
+    sub ($span, $error, $sent = undef, @) {
+      my $ok = !defined $error && $sent;
+      $span->status($ok ? 'ok' : 'internal_error') if $span;
+      $self->add_breadcrumb({
+        category => 'mail',
+        message  => "sent by $transport",
+        $ok ? () : (level => 'error'),
+      })
+        if $self->breadcrumbs;
+    }
+  );
 }
 
 1;

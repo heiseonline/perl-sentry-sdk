@@ -57,25 +57,22 @@ sub _in_template_span ($self, $mojo_template, $render) {
     if !$self->tracing || !Sentry::Scope->get_active_span;
 
   # Errors raised while rendering belong to the template's span
-  return Sentry::Scope->with_scope(sub ($scope) {
-    return $self->in_span(
-      {
-        op          => 'template.render',
-        description => _description($mojo_template->name),
-        data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
-      },
-      sub ($span) {
-        $scope->set_span($span) if $span;
-        my $output = $self->_fix_exception($mojo_template, $render->());
+  return $self->in_active_span(
+    {
+      op          => 'template.render',
+      description => _description($mojo_template->name),
+      data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
+    },
+    sub ($span) {
+      my $output = $self->_fix_exception($mojo_template, $render->());
 
-        # A failed template returns its exception instead of dying
-        Sentry::Integration::Base::guarded(
-          sub { $span->status('internal_error') })
-          if $span && _is_exception($output);
-        return $output;
-      },
-    );
-  });
+      # A failed template returns its exception instead of dying
+      Sentry::Integration::Base::guarded(
+        sub { $span->status('internal_error') })
+        if $span && _is_exception($output);
+      return $output;
+    },
+  );
 }
 
 # Mojo::Template returns exceptions instead of throwing them

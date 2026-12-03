@@ -31,19 +31,14 @@ sub install ($self) {
         or return $call->();
 
       # The request of the transport (e.g. LWP::UserAgent's) is a child
-      return Sentry::Scope->with_scope(sub ($scope) {
-        return $integration->in_span(
-          $span_context,
-          sub ($span) {
-            $scope->set_span($span) if $span;
-            return $call->();
-          },
-          sub ($span, $error, $result = undef, @) {
-            $span->status('internal_error')
-              if $span && !defined $error && _failed($soap, $result);
-          }
-        );
-      });
+      return $integration->in_active_span(
+        $span_context,
+        sub ($) { $call->() },
+        sub ($span, $error, $result = undef, @) {
+          $span->status('internal_error')
+            if $span && !defined $error && _failed($soap, $result);
+        }
+      );
     }
   );
 

@@ -1,8 +1,7 @@
 package Sentry::Integration::NetCmd;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util  qw(blessed);
-use Sentry::Scope ();
+use Scalar::Util qw(blessed);
 
 # Its wrappers sit between the application and libnet: croak of the client
 # (e.g. on wrong arguments) reports the application's line, as without the
@@ -67,42 +66,33 @@ sub _in_command_span ($self, %command) {
     if ref $description;
   my $server = Sentry::Integration::Base::guarded($command{server}) // {};
 
-  my $in_span = sub ($scope = undef) {
-    return $self->in_span(
-      {
-        op          => $self->protocol . '.client',
-        description => $description,
-        data        => $server,
-      },
-      sub ($span) {
-        $scope->set_span($span) if $scope && $span;
-        return $command{call}->();
-      },
-      sub ($span, $error, @result) {
-        my $ok = !defined $error && !$command{failed}->(@result);
-        $server = { $server->%*, $command{connected}->($result[0])->%* }
-          if $ok && $command{connected};
-        if ($span) {
-          $span->set_data($_ => $server->{$_}) for keys $server->%*;
-          $span->status($ok ? 'ok' : 'internal_error');
-        }
-
-        $self->add_breadcrumb({
-          category => $self->protocol,
-          message  => $description,
-          data     => $server,
-          $ok ? () : (level => 'error'),
-        })
-          if $command{breadcrumb} && $self->breadcrumbs;
-      }
-    );
-  };
-
   # Methods built on others (e.g. Net::FTP's rmdir with $recurse) get child
   # spans for them
-  return $self->tracing && Sentry::Scope->get_active_span
-    ? Sentry::Scope->with_scope($in_span)
-    : $in_span->();
+  return $self->in_active_span(
+    {
+      op          => $self->protocol . '.client',
+      description => $description,
+      data        => $server,
+    },
+    sub ($) { $command{call}->() },
+    sub ($span, $error, @result) {
+      my $ok = !defined $error && !$command{failed}->(@result);
+      $server = { $server->%*, $command{connected}->($result[0])->%* }
+        if $ok && $command{connected};
+      if ($span) {
+        $span->set_data($_ => $server->{$_}) for keys $server->%*;
+        $span->status($ok ? 'ok' : 'internal_error');
+      }
+
+      $self->add_breadcrumb({
+        category => $self->protocol,
+        message  => $description,
+        data     => $server,
+        $ok ? () : (level => 'error'),
+      })
+        if $command{breadcrumb} && $self->breadcrumbs;
+    }
+  );
 }
 
 # Host and port as passed to new: ($host, %options) or (Host => ..., ...)

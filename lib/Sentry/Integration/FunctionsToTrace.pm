@@ -92,18 +92,12 @@ sub _wrap ($self, $package, $function) {
 # The span is the active one during the call, so that spans of what the
 # function calls (queries, requests, other traced functions) nest in it
 sub _traced ($self, $spec, $orig, $args) {
-  return $self->in_span(
+  return $self->in_active_span(
     {
       op          => $spec->{op}          // 'function',
       description => $spec->{description} // $spec->{qualified_name},
     },
-    sub ($span) {
-      return $orig->($args->@*) if !$span;
-      return Sentry::Scope->with_scope(sub ($scope) {
-        $scope->set_span($span);
-        return $orig->($args->@*);
-      });
-    }
+    sub ($) { $orig->($args->@*) }
   );
 }
 
