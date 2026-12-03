@@ -735,6 +735,9 @@ Revision history for Sentry-SDK
     Documentation
 
     - Documentation of CGI::Application::Plugin::Sentry.
+    - Mojolicious::Plugin::SentrySDK documents deployment with the
+      preforking servers (which stops let workers send their pending
+      events, systemd) and behind a reverse proxy.
 
   Fixes
 

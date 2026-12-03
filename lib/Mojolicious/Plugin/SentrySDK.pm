@@ -250,6 +250,43 @@ Load this plugin before other plugins: hooks registered earlier run outside
 of the request scope, and a C<reply.exception> helper defined later replaces
 the one this plugin uses to capture exceptions.
 
+=head2 Deployment
+
+With the preforking servers (L<Mojo::Server::Prefork> and
+L<Mojo::Server::Hypnotoad>, e.g. C<./app.pl prefork> or C<hypnotoad
+app.pl>), the plugin initializes the SDK in the manager, and the workers
+fork from it. Before they do, the manager closes the connection it may
+have opened for events captured at startup. Each worker sends its events
+on connections of its own, in the background of its event loop; outside
+of requests, its events get a trace of its own. The manager never sends
+events of a worker.
+
+A worker stopped gracefully finishes its requests and then sends what is
+still pending, waiting at most L<Sentry::SDK/"shutdown_timeout"> before
+it exits. The manager stops workers gracefully on C<QUIT> (C<hypnotoad
+-s>), on hot deployment (C<hypnotoad> again or C<USR2>), when a worker
+misses its heartbeats or has accepted its maximum of connections
+(C<accepts>), and with C<TTOU>. Callbacks of timers and requests of the
+application no longer run then. On C<INT> and C<TERM> the manager kills
+its workers right away: what they had not sent yet is lost.
+
+systemd stops a service with C<TERM> (to all of its processes, or with
+C<KillMode=process> to the manager only), which kills the workers right
+away, too; it also does so after an C<ExecStop> command has returned. For
+a graceful stop of C<prefork> or C<hypnotoad>, set C<KillSignal=SIGQUIT>
+and a C<TimeoutStopSec> above the server's C<graceful_timeout>.
+
+Behind a reverse proxy, the URL of the request (scheme) and the client
+address in events are what Mojolicious makes of the request: with
+C<--proxy>, C<MOJO_REVERSE_PROXY> or L<Mojo::Server/"reverse_proxy"> it
+takes them from C<X-Forwarded-Proto> and C<X-Forwarded-For>, with
+C<trusted_proxies> (newer Mojolicious) only up to the first address no
+trusted proxy added; without, it ignores both headers. The client address
+and C<X-Forwarded-For> are only sent with
+L<Sentry::SDK/"send_default_pii">. Mojolicious does not read
+C<X-Forwarded-Host>: the host is the one of the C<Host> header the proxy
+passes on.
+
 =head2 Tests
 
 The SDK is initialized when the plugin is registered, i.e. when
