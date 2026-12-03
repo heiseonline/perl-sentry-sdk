@@ -677,37 +677,39 @@ L<Sentry::SDK/"ca_certs"> for the way to Sentry.
 
 =head1 TESTING
 
-To check what your application reports, capture into
-L<Sentry::Transport::Memory> instead of sending. No DSN is needed:
+To check what your application reports, start L<Sentry::Test> in the
+test. It captures however and whenever the application initializes the
+SDK: before or after C<start>, through the Mojolicious plugin, the Plack
+middleware or the CGI::Application plugin, in a server hook, even without
+DSN. Nothing is sent and nothing runs in the background.
 
   use Test::More;
-  use Sentry::SDK;
-  use Sentry::Transport::Memory;
+  use Sentry::Test;
 
-  my $transport = Sentry::Transport::Memory->new;
-  Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+  my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
 
   My::App->new->run_failing_job;
 
-  my ($error) = grep { !$_->{type} } $transport->events->@*;
-  is $error->{exception}{values}[-1]{type}, 'My::Exception::Timeout';
-  is_deeply $transport->discarded_events, [];
+  is $sentry->last_event->{exception}{values}[-1]{type},
+    'My::Exception::Timeout';
+  is scalar $sentry->transactions->@*, 1;
+  is_deeply $sentry->discarded_events, [];
 
-  $transport->clear;    # before the next test
+  $sentry->clear;    # before the next case
 
-For a Mojolicious application, pass the transport in the plugin's options
-(e.g. from the configuration given to L<Test::Mojo>); for a
-L<CGI::Application>, in C<sentry_options>. See
-L<Sentry::Transport::Memory/"TESTING AN APPLICATION">.
+C<events> holds errors and messages, C<transactions> the transactions.
+Forked workers are not captured, so test in the test's process
+(L<Test::Mojo> and L<Plack::Test> do by default).
 
 =head2 Test helpers
 
-Keep tests independent of each other: initialize the SDK with a fresh
-transport in each test file, clear it between tests, and run code that
-sets scope data inside L<Sentry::SDK/"with_isolation_scope">, so that
-tags or users of one test do not reach the events of the next. Don't mock
-L<Sentry::SDK>'s functions: the memory transport sees the events as they
-would be sent, after sampling, scrubbing and C<before_send>.
+Keep tests independent of each other: clear the capture between cases and
+run code that sets scope data inside
+L<Sentry::SDK/"with_isolation_scope">, so that tags or users of one test
+do not reach the events of the next; L<Sentry::Test> does not reset
+scopes. Don't mock L<Sentry::SDK>'s functions: L<Sentry::Test> sees the
+events as they would be sent, after sampling, scrubbing and
+C<before_send>.
 
 =head1 TROUBLESHOOTING
 
