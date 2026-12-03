@@ -15,7 +15,9 @@ use DBI;
 use JSON::PP ();
 use LWP::UserAgent;
 use My::Shop::Cache;
+use My::Shop::Response;
 use Redis;
+use Scalar::Util qw(blessed);
 use Sentry::SDK;
 use Template;
 
@@ -28,6 +30,7 @@ sub cgiapp_init {
   # DSN, release and environment come from the service's environment
   $self->param(sentry_options => { traces_sample_rate => 1 });
   $self->tt_include_path('/app/fcgi/templates');
+  $self->error_mode('error_page');
 }
 
 sub setup {
@@ -40,6 +43,8 @@ sub setup {
     recycle  => 'recycle',
     catalog  => 'catalog',
     invoice  => 'invoice',
+    order    => 'order',
+    history  => 'history',
     AUTOLOAD => 'not_found',
   );
 }
@@ -123,6 +128,29 @@ sub catalog {
 sub invoice {
   my ($self) = @_;
   return $self->tt_process('invoice.tt', { id => $self->query->param('id') });
+}
+
+# Answers what a run mode dies with on purpose; anything else fails the
+# request in the FastCGI loop
+sub error_page {
+  my ($self, $error) = @_;
+  die $error unless blessed $error && $error->isa('My::Shop::Response');
+  return $error->apply($self);
+}
+
+sub order {
+  my ($self) = @_;
+  my $id    = $self->query->param('id');
+  my $order = $self->dbh->selectrow_hashref('SELECT id, total FROM orders WHERE id = ?', undef, $id)
+    or die My::Shop::Response::NotFound->new(what => "order $id");
+  return "order $order->{id}: $order->{total}";
+}
+
+# The profile's former address
+sub history {
+  my ($self) = @_;
+  die My::Shop::Response::Redirect->new(
+    url => '/account/?rm=profile&id=' . $self->query->param('id'));
 }
 
 sub not_found {
