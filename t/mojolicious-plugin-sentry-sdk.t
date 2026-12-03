@@ -45,6 +45,7 @@ use Test::Mojo;
     $self->routes->get('/sets-user')->to('foo#sets_user');
     $self->routes->get('/promise-rejects')->to('foo#promise_rejects');
     $self->routes->get('/never-renders')->to('foo#never_renders');
+    $self->routes->get('/slow')->to('foo#slow');
     $self->routes->get('/async-user')->to('foo#async_user');
     $self->routes->get('/helper-scope')->to('foo#helper_scope');
     $self->routes->get('/interleaved/:id')->to('foo#interleaved');
@@ -137,6 +138,12 @@ use Test::Mojo;
 
   sub promise_rejects ($self) {
     return Mojo::Promise->new->reject('promise boom');
+  }
+
+  sub slow ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0.2 => sub { $self->render(text => 'slow') if $self->tx });
   }
 
   sub never_renders ($self) {
@@ -464,6 +471,47 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     is_deeply [map { $_->{body}{transaction} } $http->requests->@*],
       ['/ping'];
+  };
+
+  it 'cancels the transaction of a request the client gave up' => sub {
+    my $url = $t->ua->server->nb_url;
+    Mojo::IOLoop->client(
+      { address => $url->host, port => $url->port },
+      sub ($loop, $error, $stream) {
+        $stream->write(
+          "GET /slow HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
+        Mojo::IOLoop->timer(0.05 => sub { $stream->close });
+      }
+    );
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    # until the application has rendered for nobody
+    Mojo::IOLoop->timer(0.3 => sub { Mojo::IOLoop->stop });
+    Mojo::IOLoop->start;
+
+    is_deeply [map { $_->{body}{type} // 'event' } $http->requests->@*],
+      ['transaction'];
+    is $http->requests->[0]{body}{contexts}{trace}{status}, 'cancelled';
+  };
+
+  it 'ends the transaction of a completed response with its status' => sub {
+    my $url      = $t->ua->server->nb_url;
+    my $response = '';
+    Mojo::IOLoop->client(
+      { address => $url->host, port => $url->port },
+      sub ($loop, $error, $stream) {
+        $stream->on(read => sub ($stream, $bytes) { $response .= $bytes });
+        $stream->write("GET /ping HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a"
+            . "Connection: close\x0d\x0a\x0d\x0a");
+      }
+    );
+    Mojo::IOLoop->one_tick while !$http->requests->@* || $response !~ /pong/;
+
+    is_deeply [
+      $response =~ /(pong)\z/,
+      $http->requests->[0]{body}{contexts}{trace}{status}
+      ],
+      ['pong', 'ok'];
   };
 
   it 'keeps data set in callbacks in their request' => sub {

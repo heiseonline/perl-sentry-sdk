@@ -38,17 +38,12 @@ sub register ($self, $app, $conf) {
     }
   );
 
-  # Normally the response has been rendered here. For delayed responses
-  # this runs later, after around_dispatch has left the request scope.
+  # Static files would outnumber the requests of the application
   $app->hook(
     after_dispatch => sub ($c) {
       my $request = $c->stash->{'sentry.request'} or return;
-      guarded(sub {
-
-        # Static files would outnumber the requests of the application
-        $request->drop_transaction if $c->stash->{'mojo.static'};
-        $request->finish($c->res->code);
-      });
+      guarded(sub { $request->drop_transaction })
+        if $c->stash->{'mojo.static'};
     }
   );
 
@@ -102,15 +97,37 @@ sub _start_request ($c, $isolation) {
   $c->stash->{'sentry.request'} = $request;
   $isolation->add_event_processor(\&_add_modules);
 
-  # Requests that are never rendered (client went away, missing render after
-  # render_later) don't reach after_dispatch. The closure must not hold the
-  # controller: the controller holds the request via its stash and the
-  # closure via its tx, so every request would leak.
+  # The transaction ends once the response has been written, or the
+  # connection closed, also for requests that are never rendered. The
+  # closure must not hold the controller: the controller holds the request
+  # via its stash and the closure via its tx, so every request would leak.
+  my $stream = _stream($c->tx);
   $c->tx->on(
     finish => sub ($tx) {
-      guarded(sub { $request->finish($tx->res->code) });
+      guarded(sub {
+        _cancel($isolation, $request) if $stream && !$stream->handle;
+        $request->finish($tx->res->code);
+      });
     }
   );
+  return;
+}
+
+# The connection of the servers built on Mojo::IOLoop (daemon, prefork,
+# hypnotoad); none for CGI and PSGI. A stream closed before the transaction
+# has finished lost its client.
+sub _stream ($tx) {
+  my $id = $tx->connection // return undef;
+  return Mojo::IOLoop->singleton->stream($id);
+}
+
+sub _cancel ($isolation, $request) {
+  $isolation->add_breadcrumb({
+    category => 'http',
+    level    => 'info',
+    message  => 'The client closed the connection',
+  });
+  $request->cancel;
   return;
 }
 
@@ -146,7 +163,11 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 Captures exceptions and records a transaction per request, named after the
 route (e.g. C</users/:id>), or after method and path (e.g. C<GET /not-found>)
-for requests that reach no action. Static files get no transaction. It
+for requests that reach no action. Static files get no transaction. The
+transaction ends with the HTTP status once the response has been written;
+if the client closes the connection before (with the daemon, prefork or
+hypnotoad servers), it ends as C<cancelled>, with a breadcrumb in the
+request's scope. It
 initializes the SDK with the given options when it is registered, so
 commands and job queue workers of the application report as well;
 L<Sentry::SDK/"project_root"> defaults to the application's home. Without
