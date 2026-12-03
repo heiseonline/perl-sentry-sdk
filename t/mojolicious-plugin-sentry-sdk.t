@@ -595,7 +595,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         {
           breadcrumbs => ['/adds-breadcrumb', 'hello'],
           contexts    => undef,
-          tags        => {},
+          tags        => undef,
           user        => undef,
         }
       ];

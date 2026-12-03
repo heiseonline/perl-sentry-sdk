@@ -112,6 +112,27 @@ describe 'Sentry::Client' => sub {
         [0, 1];
     };
 
+    # Like sentry-python, which leaves out None
+    it 'sends no fields without a value' => sub {
+      my $scope = Sentry::Scope->new;
+      my $span  = Sentry::Tracing::Span->new(op => 'task');
+      $scope->set_span($span);
+      $client->capture_message('hello', undef, undef, $scope);
+
+      my $event = decode_json(encode_json($transport->events_sent->[0]));
+      is_deeply [
+        [sort keys $event->%*],
+        [sort keys $event->{contexts}{trace}->%*],
+        [sort keys $span->start_child({ op => 'db' })->TO_JSON->%*],
+        ],
+        [
+          [qw(contexts environment event_id message platform sdk
+            server_name timestamp)],
+          [qw(op span_id trace_id)],
+          [qw(op parent_span_id span_id start_timestamp trace_id)],
+        ];
+    };
+
     it 'attaches no stack trace to transactions' => sub {
       $client->capture_event({ type => 'transaction', transaction => '/' });
 

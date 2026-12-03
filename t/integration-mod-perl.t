@@ -135,8 +135,6 @@ describe 'Sentry::Integration::ModPerl' => sub {
           method       => 'GET',
           query_string => { page => 2,             token  => '[Filtered]' },
           headers      => { Host => 'example.com', Cookie => '[Filtered]' },
-          data         => undef,
-          cookies      => undef,
           env          => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
         },
       ];

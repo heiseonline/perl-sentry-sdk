@@ -5,8 +5,8 @@ use B              ();
 use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 
-our @EXPORT_OK
-  = qw(uuid4 truncate merge random random_hex reject_unknown_attributes);
+our @EXPORT_OK = qw(uuid4 truncate merge random random_hex
+  reject_unknown_attributes without_empty);
 
 use constant _URANDOM     => '/dev/urandom';
 use constant _BYTE_VALUES => 256;
@@ -114,6 +114,21 @@ sub reject_unknown_attributes ($object) {
   my @unknown = sort grep { !$object->can($_) } keys $object->%*;
   die ref($object) . ": unknown attributes @unknown\n" if @unknown;
   return $object;
+}
+
+# A copy of the hash without undefined values, empty hashes and arrays. Like
+# sentry-python, which leaves out None, the SDK sends no fields it has no
+# value for.
+sub without_empty ($hash) {
+  return { map { ($_ => $hash->{$_}) }
+    grep { _has_value($hash->{$_}) } keys $hash->%* };
+}
+
+sub _has_value ($value) {
+  return 0 if !defined $value;
+  return $value->%* ? 1 : 0 if ref $value eq 'HASH';
+  return $value->@* ? 1 : 0 if ref $value eq 'ARRAY';
+  return 1;
 }
 
 sub merge ($target, $source, $key) {

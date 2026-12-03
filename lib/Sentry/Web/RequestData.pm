@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use Sentry::DataScrubber ();
 use Sentry::Logger       qw(logger);
 use Sentry::Try          qw(try_catch);
+use Sentry::Util         qw(without_empty);
 
 # Headers transactions carry: enough to tell requests apart, nothing about
 # the user
@@ -64,9 +65,9 @@ sub _basic ($self, $scrubber) {
 sub _collect ($self, $build) {
   return try_catch(
     sub {
-      $build->(Sentry::DataScrubber->from_current_client(
+      without_empty($build->(Sentry::DataScrubber->from_current_client(
         grep {defined} $self->session_cookie
-      ));
+      )));
     },
     sub ($error) {
       logger->error("Sentry::SDK failed to collect the request data: $error");

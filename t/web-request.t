@@ -64,9 +64,8 @@ my $full_request = {
     'X-Custom'    => 'custom',
     Authorization => '[Filtered]',
   },
-  data    => { name => 'jane' },
-  cookies => undef,
-  env     => { SERVER_NAME => 'example.com' },
+  data => { name        => 'jane' },
+  env  => { SERVER_NAME => 'example.com' },
 };
 
 describe 'Sentry::Web::Request' => sub {
@@ -193,7 +192,7 @@ describe 'Sentry::Web::Request' => sub {
         events->[0]{breadcrumbs},
         events->[0]{contexts}{trace}{trace_id} ne $process_trace
       ],
-      [[], 1];
+      [undef, 1];
     };
 
   it 'is the current request until it is finished' => sub {

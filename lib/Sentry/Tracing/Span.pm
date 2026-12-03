@@ -5,6 +5,7 @@ use Scalar::Util             qw(weaken);
 use Sentry::Tracing::SpanId  ();
 use Sentry::Tracing::Status  ();
 use Sentry::Tracing::TraceId ();
+use Sentry::Util             qw(without_empty);
 use Time::HiRes              qw(time);
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
@@ -77,14 +78,14 @@ sub start_child ($self, $span_context = {}) {
 
 # Ids as plain strings: events are data for before_send and JSON encoders
 sub get_trace_context ($self) {
-  return {
+  return without_empty({
     data        => $self->data,
     description => $self->description,
     op          => $self->op,
     status      => $self->status,
     tags        => $self->tags,
     $self->_ids, $self->_sampling_context,
-  };
+  });
 }
 
 # The sampling decision of the trace, which belongs into the dynamic
@@ -102,7 +103,7 @@ sub _sampling_context ($self) {
 }
 
 sub TO_JSON ($self) {
-  return {
+  return without_empty({
     data            => $self->data,
     description     => $self->description,
     op              => $self->op,
@@ -111,7 +112,7 @@ sub TO_JSON ($self) {
     tags            => $self->tags,
     timestamp       => $self->timestamp,
     $self->_ids,
-  };
+  });
 }
 
 sub _ids ($self) {

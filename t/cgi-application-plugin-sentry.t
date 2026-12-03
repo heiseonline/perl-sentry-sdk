@@ -307,11 +307,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         {
           url          => 'https://example.com/abc/def',
           method       => 'GET',
-          query_string => { a => 'b', d => 'e' },
-          data         => undef,
-          cookies      => undef,
+          query_string => { a    => 'b',           d                => 'e' },
           headers      => { Host => 'example.com', 'Content-Length' => 0 },
-          env          => {},
         };
     };
 
@@ -745,7 +742,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         $stderr =~ /(failed to collect the request data: broken query)/,
         ],
         [
-          [['event', {}], ['transaction', {}]],
+          [['event', undef], ['transaction', undef]],
           'failed to collect the request data: broken query'
         ];
     };

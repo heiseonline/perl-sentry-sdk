@@ -730,6 +730,9 @@ Revision history for Sentry-SDK
 
     Other
 
+    - Events, transactions and spans leave out fields without a value
+      (null, {} or []: e.g. dist, extra, tags, request cookies, trace
+      context status), as sentry-python does.
     - Event timestamps have sub-second precision.
     - Capturing an event no longer adds the integrations to the options.
     - A before_send returning undef is no longer logged as error.

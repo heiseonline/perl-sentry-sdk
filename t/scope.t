@@ -523,7 +523,7 @@ describe 'Sentry::Scope' => sub {
           Sentry::Scope->get_current_scope->capture_message('cleared');
         });
 
-        is_deeply sent_event($transport)->{breadcrumbs}, [];
+        is sent_event($transport)->{breadcrumbs}, undef;
       };
 
       it 'keeps breadcrumbs added afterwards to any scope' => sub {
@@ -557,7 +557,7 @@ describe 'Sentry::Scope' => sub {
           });
         });
 
-        is_deeply sent_event($transport)->{breadcrumbs}, [];
+        is sent_event($transport)->{breadcrumbs}, undef;
       };
     };
 

@@ -21,7 +21,7 @@ use Sentry::Envelope::Item              ();
 use Sentry::Transport::ClientReports
   qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
 use Sentry::Transport::Http ();
-use Sentry::Util            qw(random truncate uuid4);
+use Sentry::Util            qw(random truncate uuid4 without_empty);
 use Time::HiRes             qw(time);
 use Sentry::Try             qw(try_catch);
 
@@ -524,9 +524,12 @@ sub _is_ignored_transaction ($self, $event) {
   return any { $name =~ $_ } $self->_options->{ignore_transactions}->@*;
 }
 
+# Transactions always have their (maybe empty) list of spans
 sub _send_event ($self, $event, $sampling_context) {
+  my $sent = without_empty($event);
+  $sent->{spans} = $event->{spans} if ref $event->{spans} eq 'ARRAY';
   $self->transport->send_envelope(
-    Sentry::Envelope->for_event($event, $self->_dsn, $sampling_context));
+    Sentry::Envelope->for_event($sent, $self->_dsn, $sampling_context));
   return;
 }
 
