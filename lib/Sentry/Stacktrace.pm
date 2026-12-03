@@ -17,24 +17,37 @@ use constant {
 # The SDK's own frames (and those of helpers wrapping every call) are noise.
 # Carp's would be the innermost frame of every croak and confess: the stack
 # ends where they were called, as it does for die.
+use constant _SDK_MODULES => qw(Mojolicious::Plugin::SentrySDK
+  CGI::Application::Plugin::Sentry Plack::Middleware::SentrySDK
+  Plack::Middleware::SentrySDK::Body);
 use constant _NOISE_MODULES => lock_hashref_recurse({
-  map { ($_ => 1) }
-    qw(Mojolicious::Plugin::SentrySDK
-    CGI::Application::Plugin::Sentry Plack::Middleware::SentrySDK
-    Plack::Middleware::SentrySDK::Body Class::MOP Carp CGI::Carp Try::Tiny)
-});
+  map { ($_ => 1) } _SDK_MODULES, qw(Class::MOP Carp CGI::Carp Try::Tiny) });
+use constant _SDK_FILE =>
+  qr{\A(?:Sentry/|${\ join '|', map { s{::}{/}gr . '\.pm\z' } _SDK_MODULES})};
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
 has caller_frames          => sub { [] };
 has origin                 => sub { Sentry::Stacktrace::Origin->new };
 has include_source_context => 1;
 
-has frame_filter => sub {
-  sub ($frame) {
+# Frames of the stack traces exception objects bring may name another
+# package than that of the code (e.g. the one of the called subroutine):
+# the SDK's frames are told by their file as well
+has frame_filter => sub ($self) {
+  my $sdk_files = $self->_sdk_files;
+  return sub ($frame) {
     my $module = $frame->module // '';
-    return !(exists _NOISE_MODULES->{$module} || $module =~ /\ASentry::/);
-  }
+    return !(exists _NOISE_MODULES->{$module}
+      || $module =~ /\ASentry::/
+      || exists $sdk_files->{ $frame->abs_path });
+  };
 };
+
+sub _sdk_files ($self) {
+  my $origin = $self->origin;
+  return { map { ($origin->abs_path($INC{$_}) => 1) }
+    grep { /${\_SDK_FILE}/ && defined $INC{$_} && !ref $INC{$_} } keys %INC };
+}
 
 # Sentry's order: outermost first
 has frames => sub ($self) { [$self->_build_frames] };

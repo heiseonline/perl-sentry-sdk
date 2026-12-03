@@ -151,6 +151,22 @@ describe 'Sentry::Stacktrace' => sub {
         [[undef, 5, undef], ['My::App', 3, 'My::App::handler'],];
     };
 
+    # As exception objects with a trace of their own may name them: with
+    # the package of the called subroutine instead of the calling code's
+    it 'leaves out frames in files of the SDK whatever their package' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '/app/lib/My/App.pm',         3, 'My::Error::throw'],
+          ['My::App', $INC{'Sentry/Stacktrace.pm'}, 4, 'My::App::go'],
+          ['Some::Framework', '/app/script',        5, 'Some::Framework::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [['Some::Framework', 5, undef], ['My::App', 3, 'My::App::go']];
+    };
+
     it 'classifies frames by their origin' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
         origin => Sentry::Stacktrace::Origin->new(
