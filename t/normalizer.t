@@ -153,13 +153,20 @@ describe 'Sentry::Normalizer' => sub {
         [[\1, \0, "${\ \$text}"], ''];
     };
 
-    it 'takes any keys of a big hash, in order' => sub {
-      my %big        = map { ($_ => 1) } 'a' .. 'z';
-      my $normalized = $normalizer->normalize(\%big);
-      my @keys       = grep { $_ ne '...' } sort keys %$normalized;
+    it 'takes the first keys of a hash' => sub {
+      my %big = map { ($_ => 1) } 'a' .. 'z';
 
-      is_deeply [scalar @keys, $normalized->{'...'}, scalar keys %big],
-        [3, '[MaxProperties ~]', 26];
+      is_deeply $normalizer->normalize(\%big),
+        { a => 1, b => 1, c => 1, '...' => '[MaxProperties ~]' };
+    };
+
+    it 'takes any keys of a huge hash' => sub {
+      my %huge       = map { ($_ => 1) } 'aaa' .. 'azz';
+      my $normalized = $normalizer->normalize(\%huge);
+      my @keys       = grep { $_ ne '...' } keys %$normalized;
+
+      is_deeply [scalar @keys, $normalized->{'...'}, scalar keys %huge],
+        [3, '[MaxProperties ~]', 676];
     };
   };
 };

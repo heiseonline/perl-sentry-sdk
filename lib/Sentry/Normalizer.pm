@@ -108,11 +108,14 @@ sub _is_iterated ($hash) {
   return B::svref_2object($hash)->RITER != -1;
 }
 
-# The first keys in order, or, where the work must be bounded, any of a
-# bigger hash: sorting all of them takes time growing with the hash
+# The first keys in order, so that the same data shows the same keys
+# (Perl's hash order varies from process to process). Where the work must be
+# bounded, any of a huge hash: sorting all keys takes time growing with it.
+use constant _MAX_SORTED_KEYS => 256;
+
 sub _keys ($context, $hash, $is_bounded) {
   my $max = $context->{max_breadth};
-  if (!$is_bounded || keys $hash->%* <= $max) {
+  if (!$is_bounded || keys $hash->%* <= _MAX_SORTED_KEYS) {
     my @keys = sort keys $hash->%*;
     return ([splice @keys, 0, $max], !!@keys);
   }
