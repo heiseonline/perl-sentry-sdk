@@ -41,6 +41,9 @@ on 'test' => sub {
   # The tests of the Mojolicious parts are skipped without it
   recommends 'Mojolicious', '8';
 
+  # For the test of async subs awaiting Mojo::Promise (Mojolicious 9)
+  recommends 'Future::AsyncAwait';
+
   # Optional integrations, whose tests are skipped without them
   recommends 'CGI::Application::Plugin::TT';
   recommends 'CGI::PSGI';

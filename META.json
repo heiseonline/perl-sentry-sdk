@@ -96,6 +96,7 @@
             "CGI::PSGI" : "0",
             "Cache::Memcached" : "0",
             "FCGI" : "0",
+            "Future::AsyncAwait" : "0",
             "Log::Log4perl" : "0",
             "Mojolicious" : "8",
             "Plack" : "0",
