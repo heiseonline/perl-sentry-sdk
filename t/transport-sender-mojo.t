@@ -384,9 +384,13 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         $transport->flush(5);
       };
 
-      is_deeply [\@received, $stderr,
-        $transport->client_reports->discarded_events],
-        [[{ message => 'blocked' }, { message => 'afterwards' }], '', []];
+      # Both requests run at once, so either may arrive first
+      my @by_message = sort { $a->{message} cmp $b->{message} } @received;
+      is_deeply [
+        \@by_message, $stderr,
+        $transport->client_reports->discarded_events
+        ],
+        [[{ message => 'afterwards' }, { message => 'blocked' }], '', []];
     };
   };
 
