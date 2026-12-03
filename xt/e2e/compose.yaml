@@ -74,6 +74,8 @@ services:
   hypnotoad:
     <<: *perl-service
     hostname: hypnotoad
+    # hypnotoad daemonizes; a hot deployment leaves the old manager to PID 1
+    init: true
     command: ["sh", "-c", "hypnotoad frontend.pl && exec sleep infinity"]
     depends_on:
       mysql:
