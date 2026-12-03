@@ -28,6 +28,8 @@ my @DB_METHODS = qw(
 # it is reset however the statement ends.
 our $In_statement;    ## no critic (Variables::ProhibitPackageVars)
 
+sub origin ($self) {'auto.db.dbi'}
+
 sub install ($self) {
   for my $method (@DB_METHODS) {
     $self->patch(
@@ -165,5 +167,16 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.db.dbi> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut

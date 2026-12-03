@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Options qw(set_options);
 use Capture::Tiny 'capture_stderr';
+use JSON::PP ();
 use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
@@ -874,6 +875,80 @@ describe 'Sentry::Scope' => sub {
     it 'inherits the sampling decision of the parent' => sub {
       is_deeply sampling(start({ parent_sampled => 1 })),
         [1, 1, 'inheritance', {}];
+    };
+
+    describe 'with traces_sampler' => sub {
+      my @contexts;
+      my $sample_with = sub ($rate) {
+        set_options(
+          Sentry::Scope->get_client,
+          traces_sample_rate => undef,
+          traces_sampler     => sub ($context) {
+            push @contexts, $context;
+            return $rate;
+          }
+        );
+      };
+
+      before each => sub { @contexts = () };
+
+      it 'samples with its rate, over the parent decision' => sub {
+        $sample_with->(1);
+        my $transaction
+          = start({ name => 'GET /', op => 'http.server', parent_sampled => 0 },
+            { queue => 'jobs' });
+        my $trace_id = "@{[ $transaction->trace_id ]}";
+        my $span_id  = "@{[ $transaction->span_id ]}";
+
+        is_deeply [sampling($transaction), \@contexts],
+          [
+            [1, 1, 'client_sampler', {}],
+            [{
+              parent_sampled      => 0,
+              queue               => 'jobs',
+              transaction_context => {
+                name           => 'GET /',
+                op             => 'http.server',
+                origin         => 'manual',
+                parent_sampled => 0,
+                span_id        => $span_id,
+                trace_id       => $trace_id,
+              },
+            }],
+          ];
+      };
+
+      it 'takes booleans and samples nothing for other values' => sub {
+        my @results;
+        my $stderr = capture_stderr {
+          for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
+            'often', 2) {
+            $sample_with->($rate);
+            push @results, start({})->sampled ? 1 : 0;
+          }
+        };
+
+        is_deeply [\@results,
+          [$stderr =~ /returned no number[^\n]*: (\S+)/g]],
+          [[1, 0, 1, 0, 0, 0, 0, 0], ['undef', 'often', 2]];
+      };
+
+      it 'samples nothing if it dies' => sub {
+        set_options(Sentry::Scope->get_client,
+          traces_sampler => sub { die "broken\n" });
+        my $sampled;
+        my $stderr = capture_stderr { $sampled = start({})->sampled };
+
+        is_deeply [$sampled, $stderr],
+          [0, "[Sentry] ERROR: traces_sampler failed, not sampling: broken\n"];
+      };
+
+      it 'is not asked for an explicit decision' => sub {
+        $sample_with->(1);
+
+        is_deeply [sampling(start({ sampled => 0 })), \@contexts],
+          [[0, 0, 'explicitly_set', {}], []];
+      };
     };
 
     it 'passes max_spans to the transaction' => sub {

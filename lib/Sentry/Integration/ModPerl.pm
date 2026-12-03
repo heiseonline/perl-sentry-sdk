@@ -180,6 +180,7 @@ sub _start ($r, %options) {
     data   => $data,
     name   => $r->method . ' ' . (split /\?/, $r->unparsed_uri // '/')[0],
     source => 'url',
+    origin => 'auto.http.mod_perl',
   );
   return;
 }

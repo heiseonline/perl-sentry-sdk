@@ -159,6 +159,7 @@ sub _prerun ($c, $rm) {
       data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
       name   => _transaction_name($c, $rm),
       source => 'component',
+      origin => 'auto.http.cgi_application',
     );
     _describe_run_mode($c, $rm);
 

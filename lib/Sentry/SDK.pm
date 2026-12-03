@@ -193,6 +193,16 @@ sub start_transaction ($package, $context, $custom_sampling_context = undef) {
     $custom_sampling_context);
 }
 
+# Like sentry-python's start_span: a child of the active span, else a
+# transaction. The name is the description of a child.
+sub start_span ($package, %context) {
+  my $name   = delete $context{name};
+  my $parent = Sentry::Scope->get_active_span;
+  return $parent->start_child({ description => $name, %context }) if $parent;
+  return Sentry::Scope->get_current_scope->start_transaction(
+    { defined $name ? (name => $name) : (), %context });
+}
+
 sub continue_trace ($package, $headers, $cb) {
   return Sentry::Scope->with_isolation_scope(sub ($scope) {
 
@@ -501,7 +511,28 @@ Defaults to the C<SENTRY_ENVIRONMENT> environment variable, or C<production> if 
 
 =head3 traces_sample_rate
 
-A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This must be defined to enable tracing.
+A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This or L</traces_sampler> must be defined to enable tracing.
+
+=head3 traces_sampler
+
+  Sentry::SDK->init({
+    traces_sampler => sub ($context) {
+      return 0 if ($context->{request}{url} // '') =~ m{/health\z};
+      return $context->{parent_sampled} // 0.1;
+    },
+  });
+
+Decides per transaction with which rate it is sampled, like sentry-python's
+option of that name, and enables tracing. Called with the sampling context:
+C<transaction_context> (C<name>, C<op>, C<source>, C<origin>, the ids and
+C<parent_sampled>), C<parent_sampled> (the decision of an incoming trace,
+if any), C<request> (C<method>, C<url> and C<headers> of a request the
+framework integrations serve, unscrubbed) and what was passed to
+L</start_transaction>. Returns a rate from 0 to 1 or a boolean; anything
+else, C<undef> included, samples nothing with a warning, as does an error
+of the callback. Takes precedence over the decision of an incoming trace
+and L</traces_sample_rate>; a transaction started with C<sampled> keeps its
+decision.
 
 =head3 send_default_pii
 
@@ -1089,6 +1120,21 @@ A transaction without C<trace_id> joins the trace the isolation scope
 continues (see L</continue_trace>), otherwise it starts a trace of its own.
 It is sampled with the caller's sampling decision if there is one, else
 with L</traces_sample_rate>.
+
+=head2 start_span
+
+  my $span = Sentry::SDK->start_span(op => 'task', name => 'resize images');
+  ...;
+  $span->finish;
+
+Starts a span for code of the application, like sentry-python's
+C<start_span>: a child of the active span (see L</get_current_span>), with
+the name as its description, or a transaction of that name if no span is
+active. Further arguments are those of
+L<Sentry::Tracing::Span/"start_child"> or L</start_transaction>. Its
+C<origin> is C<manual>. The span does not become the active one: to nest
+spans in it, set it with C<< Sentry::SDK->get_current_scope->set_span >>
+inside L</with_scope>.
 
 =head2 continue_trace
 

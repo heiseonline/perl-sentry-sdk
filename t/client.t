@@ -139,8 +139,8 @@ describe 'Sentry::Client' => sub {
         [
           [qw(contexts environment event_id message platform server_name
             timestamp)],
-          [qw(op span_id trace_id)],
-          [qw(op parent_span_id span_id start_timestamp trace_id)],
+          [qw(op origin span_id trace_id)],
+          [qw(op origin parent_span_id span_id start_timestamp trace_id)],
         ];
     };
 

@@ -124,7 +124,7 @@ sub org_id ($self) {
 }
 
 sub is_tracing_enabled ($self) {
-  return defined $self->_options->{traces_sample_rate} ? 1 : 0;
+  return Sentry::Options->is_tracing_enabled($self->_options);
 }
 
 # The dynamic sampling context of a trace this SDK is the head of: what

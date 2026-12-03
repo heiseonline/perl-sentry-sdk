@@ -353,10 +353,16 @@ for my $client (@clients) {
         $redis->wait_all_responses;
 
         is_deeply [
-          map { [$_->op, $_->data->{'cache.hit'}, $_->spans->[0]->op] }
-            $span->spans->@*
+          map { [
+            $_->op,             $_->data->{'cache.hit'},
+            $_->spans->[0]->op, $_->origin,
+            $_->spans->[0]->origin
+          ] } $span->spans->@*
           ],
-          [['cache.put', undef, 'db.redis'], ['cache.get', true, 'db.redis']];
+          [
+            ['cache.put', undef, 'db.redis', ('auto.db.redis') x 2],
+            ['cache.get', true,  'db.redis', ('auto.db.redis') x 2]
+          ];
       };
     };
 

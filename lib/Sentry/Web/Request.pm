@@ -42,8 +42,8 @@ sub in_scopes ($class, $cb) {
 }
 
 # Starts a request in the isolation scope in effect, which belongs to it, or
-# adopts the one already started there. %args: data, name, source, and hold
-# (hold sending until release, default 1). Returns the adapter's
+# adopts the one already started there. %args: data, name, source, origin
+# (of the transaction) and hold (hold sending until release, default 1). Returns the adapter's
 # Sentry::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
@@ -71,13 +71,17 @@ sub begin ($class, %args) {
 
   # Also without incoming trace: errors outside the transaction belong to
   # its trace
-  my $transaction = $current->start_transaction({
-    propagation_context => $isolation->propagation_context,
-    name                =>
-      _parameterize($args{name} // '<unlabeled transaction>', $args{source}),
-    op     => 'http.server',
-    source => $args{source},
-  });
+  my $transaction = $current->start_transaction(
+    {
+      propagation_context => $isolation->propagation_context,
+      name                =>
+        _parameterize($args{name} // '<unlabeled transaction>', $args{source}),
+      op     => 'http.server',
+      source => $args{source},
+      origin => $args{origin} // 'auto.http',
+    },
+    _sampling_context($args{data})
+  );
   $self->transaction($transaction);
   $current->set_span($transaction);
 
@@ -89,6 +93,23 @@ sub begin ($class, %args) {
     owner   => 1,
     ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
   );
+}
+
+# For traces_sampler, which may sample by URL or header, like the WSGI
+# environ sentry-python passes. Unscrubbed: it stays in the process. Only
+# made for a sampler, as reading the request costs.
+sub _sampling_context ($data) {
+  return undef
+    if !$data || !Sentry::Scope->get_client->get_options->{traces_sampler};
+  return guarded(sub {
+    return {
+      request => {
+        method  => $data->method,
+        url     => $data->url,
+        headers => _headers($data),
+      }
+    };
+  });
 }
 
 sub _headers ($data) {
@@ -195,6 +216,7 @@ Sentry::Web::Request - Internal: the request core of the web integrations
       data   => Sentry::Web::RequestData::Foo->new(req => $req),
       name   => "GET $path",
       source => 'url',
+      origin => 'auto.http.foo',
     );
     my $response = eval { $app->handle($req) };
     $request->fail if !$response;

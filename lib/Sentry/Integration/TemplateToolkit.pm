@@ -5,6 +5,8 @@ use Scalar::Util  qw(blessed);
 use Sentry::Scope ();
 use Sentry::Try   qw(try_catch);
 
+sub origin ($self) {'auto.template.template_toolkit'}
+
 has included_templates => 1;
 
 use constant _INLINE => '<inline>';
@@ -206,5 +208,16 @@ With 0, only the templates rendered by C<< Template->process >> get spans:
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.template.template_toolkit> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut

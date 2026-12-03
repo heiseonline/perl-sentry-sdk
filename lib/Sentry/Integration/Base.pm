@@ -28,6 +28,12 @@ sub new ($class, @args) {
   return $self;
 }
 
+# The origin of the integration's spans, auto.<category>.<name> as in the
+# official SDKs (e.g. auto.db.dbi)
+sub origin ($self) {
+  return 'auto';
+}
+
 # Called at every init for the client that uses the integration, after
 # setup_once: for what belongs to a client rather than to the process
 sub setup ($self, $client) {
@@ -162,7 +168,8 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
 
   my $span = $parent && guarded(sub {
     return unless $self->tracing;
-    return $parent->start_child($span_context);
+    return $parent->start_child({
+      origin => $self->origin, $span_context->%* });
   });
 
   # The eval must not change the $@ the code sees or leaves behind: callers
@@ -333,6 +340,15 @@ after L</"setup_once">.
 Override if the integration knows why the SDK may have no DSN, e.g. a
 server that hides the environment variables: L<Sentry::SDK/"init"> without
 DSN then warns with the returned text (once per process).
+
+=head2 origin
+
+  sub origin ($self) { 'auto.db.foo' }
+
+The origin of the integration's spans (see
+L<trace origin|https://develop.sentry.dev/sdk/telemetry/traces/trace-origin/>):
+C<auto.E<lt>categoryE<gt>.E<lt>nameE<gt>>. L</"in_span"> sets it. Default:
+C<auto>.
 
 =head2 name
 

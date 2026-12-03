@@ -197,6 +197,13 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ];
   };
 
+  it 'marks the transaction as made by the middleware' => sub {
+    serve(uri => '/missing');
+
+    is_deeply [map { $_->{contexts}{trace}{origin} } $transport->events->@*],
+      ['auto.http.plack'];
+  };
+
   it 'gives the transaction and errors the name the application gave' => sub {
     serve(uri => '/renamed');
     eval { serve(uri => '/renamed-dies'); 1 } and fail 'serve must die';

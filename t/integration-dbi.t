@@ -38,6 +38,12 @@ describe 'Sentry::Integration::DBI' => sub {
     ];
   };
 
+  it 'marks its spans as made by the integration' => sub {
+    $dbh->prepare($INSERT)->execute('jane', 'secret');
+
+    is_deeply [map { $_->origin } $span->spans->@*], ['auto.db.dbi'];
+  };
+
   it 'records statements without bind values by default' => sub {
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 

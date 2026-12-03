@@ -1,6 +1,8 @@
 package Sentry::Integration::LwpUserAgent;
 use Sentry::Base 'Sentry::Integration::Base';
 
+sub origin ($self) {'auto.http.lwp_useragent'}
+
 # simple_request sends exactly one HTTP request; request() calls it for
 # every redirect and authentication round trip
 sub install ($self) {
@@ -79,5 +81,16 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.http.lwp_useragent> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut

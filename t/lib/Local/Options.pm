@@ -18,7 +18,7 @@ sub unset_options () {
     max_value_length normalize_depth normalize_max_breadth org_id project_root
     record_sql_params release sample_rate send_client_reports send_default_pii
     server_name shutdown_timeout strict_trace_continuation
-    trace_propagation_targets traces_sample_rate transport
+    trace_propagation_targets traces_sample_rate traces_sampler transport
     transport_compression_level transport_queue_size);
 }
 

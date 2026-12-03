@@ -582,6 +582,9 @@ Revision history for Sentry-SDK
       unit of work of its own, e.g. a message of a job queue;
       get_traceparent and get_baggage return the header values that
       continue the current trace, e.g. for meta tags of a browser SDK.
+    - Sentry::SDK->start_span(op => ..., name => ...) starts a child of the
+      active span, or a transaction if none is active, like sentry-python's
+      start_span.
     - Sentry::SDK functions set_tag, set_tags, set_extra, set_extras,
       set_context, set_user, set_level, with_scope, with_isolation_scope,
       get_global_scope, get_isolation_scope, get_current_scope, get_client,
@@ -645,6 +648,14 @@ Revision history for Sentry-SDK
       header with the dynamic sampling context, merged into a baggage
       header of the application, and propagate the trace also without
       active span or with tracing disabled. Malformed headers are ignored.
+    - The option traces_sampler decides the sample rate per transaction,
+      with the sampling context of sentry-python (transaction_context,
+      parent_sampled, what start_transaction got) and the method, URL and
+      headers of web requests; it takes precedence over the caller's
+      decision and traces_sample_rate, and enables tracing on its own.
+    - Spans and transactions carry their origin: manual for the
+      application's, auto.<category>.<name> for those of integrations (e.g.
+      auto.db.dbi, auto.http.mojolicious), so that Sentry tells them apart.
     - Envelopes carry the dynamic sampling context (trace header) of the
       trace an event belongs to, as Sentry's dynamic sampling needs it:
       the one the trace came with, else made once from the transaction

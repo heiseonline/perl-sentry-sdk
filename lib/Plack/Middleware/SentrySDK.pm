@@ -42,6 +42,7 @@ sub call ($self, $env) {
         data   => $data,
         name   => ($env->{REQUEST_METHOD} // 'GET') . ' ' . $data->path,
         source => 'url',
+        origin => 'auto.http.plack',
       );
     });
     return $self->app->($env) if !$request;

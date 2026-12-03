@@ -474,6 +474,41 @@ describe 'Sentry::SDK' => sub {
       $tx->sampled],
       [{}, 1, 'client_rate', 1];
   };
+
+  describe 'start_span()' => sub {
+    before each => sub {
+      logger->active_contexts([]);    # enabled by tests before
+      Sentry::SDK->init({
+        dsn => 'https://key@example.com/1', traces_sample_rate => 1 });
+    };
+
+    it 'starts a transaction if no span is active' => sub {
+      my $span = Sentry::SDK->start_span(op => 'task', name => 'resize');
+
+      is_deeply [ref $span, $span->name, $span->op, $span->origin,
+        $span->sampled],
+        ['Sentry::Tracing::Transaction', 'resize', 'task', 'manual', 1];
+    };
+
+    it 'starts a child of the active span, named by its description' => sub {
+      my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
+      Sentry::SDK->with_scope(sub ($scope) {
+        $scope->set_span($transaction);
+        my $span = Sentry::SDK->start_span(op => 'task', name => 'resize');
+
+        is_deeply [
+          ref $span,             $span->description,
+          $span->op,             $span->origin,
+          $span->parent_span_id, $transaction->spans->[0] == $span
+          ],
+          [
+            'Sentry::Tracing::Span', 'resize',
+            'task',                  'manual',
+            $transaction->span_id,   1
+          ];
+      });
+    };
+  };
 };
 
 runtests;

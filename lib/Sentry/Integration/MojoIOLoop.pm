@@ -9,6 +9,8 @@ use Sentry::Logger                  ();
 use Sentry::Scope                   ();
 use Sentry::Util                    qw(is_exiting);
 
+sub origin ($self) {'auto.function.mojo_ioloop'}
+
 has async_context  => 1;
 has capture_errors => 1;
 
@@ -266,8 +268,11 @@ sub _subprocess_span ($self, $parent) {
   my $span = Sentry::Integration::Base::guarded(sub {
     return if !$self->tracing;
     my $active = Sentry::Scope->get_active_span or return;
-    return $active->start_child(
-      { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' });
+    return $active->start_child({
+      op          => 'subprocess',
+      description => 'Mojo::IOLoop::Subprocess',
+      origin      => $self->origin
+    });
   }) or return $parent;
 
   return sub ($subprocess, $error, @results) {
@@ -361,5 +366,16 @@ See L<Sentry::Integration::Base/"install">.
 =head2 incompatibility
 
 See L<Sentry::Integration::Base/"incompatibility">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.function.mojo_ioloop> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut

@@ -7,6 +7,8 @@ use Scalar::Util       qw(blessed);
 use Sentry::Scope      ();
 use Sentry::Stacktrace ();
 
+sub origin ($self) {'auto.template.mojo_template'}
+
 has fix_stacktrace => 1;
 
 use constant _INLINE => '<inline>';
@@ -173,5 +175,16 @@ See L<Sentry::Integration::Base/"install">.
 =head2 incompatibility
 
 See L<Sentry::Integration::Base/"incompatibility">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.template.mojo_template> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut

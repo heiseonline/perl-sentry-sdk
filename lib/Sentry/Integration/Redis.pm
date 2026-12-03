@@ -13,6 +13,8 @@ use Sentry::Scope                ();
 # reports the application's line, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
+sub origin ($self) {'auto.db.redis'}
+
 # Keys starting with one of these are cache entries: their GET, MGET, SET,
 # SETEX, DEL and UNLINK get a span for Sentry's Caches insight as well
 has cache_prefixes => sub { [] };
@@ -203,8 +205,11 @@ sub _send ($self, $command, $call, $reply_of) {
 # Returns the callback ending them, and the code ending them as failed
 sub _start ($self, $command, $cb) {
   my $parent     = $self->tracing && Sentry::Scope->get_active_span or return;
-  my $cache_span = $command->{cache} && $parent->start_child($command->{cache});
-  my $db_span    = ($cache_span || $parent)->start_child($command->{db});
+  my $origin     = $self->origin;
+  my $cache_span = $command->{cache}
+    && $parent->start_child({ origin => $origin, $command->{cache}->%* });
+  my $db_span = ($cache_span || $parent)
+    ->start_child({ origin => $origin, $command->{db}->%* });
 
   my $finish = sub ($failed, $reply = undef) {
     _set_cache_data($cache_span, $command->{name}, $command->{args}, $failed,
@@ -381,5 +386,16 @@ See L<Sentry::Integration::Base/"install">.
 =head2 incompatibility
 
 See L<Sentry::Integration::Base/"incompatibility">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.db.redis> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut

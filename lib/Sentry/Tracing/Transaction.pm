@@ -3,12 +3,15 @@ use Sentry::Base 'Sentry::Tracing::Span';
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
+use Scalar::Util                        qw(blessed looks_like_number);
 use Sentry::Logger                      qw(logger);
 use Sentry::Options                     ();
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationContext ();
 use Sentry::Tracing::SamplingMethod     ();
 use Sentry::Transport::ClientReports    qw(BUFFER_OVERFLOW SAMPLE_RATE);
+use Sentry::Try                         qw(try_catch);
+use Sentry::Util                        qw(without_empty);
 
 use constant _UNLABELED => '<unlabeled transaction>';
 
@@ -98,7 +101,7 @@ sub finish ($self) {
 # from every transaction, so it counts as one more
 sub _record_unsampled ($self) {
   my $client = Sentry::Scope->get_client;
-  return if !defined $client->get_options->{traces_sample_rate};
+  return if !$client->is_tracing_enabled;
 
   $client->record_lost_event(SAMPLE_RATE, 'transaction');
   $client->record_lost_event(SAMPLE_RATE,
@@ -108,11 +111,13 @@ sub _record_unsampled ($self) {
 
 # Sets sampled, sample_rate and sampling_method from the options of the
 # client and the sampling context (parent_sampled: the decision of an
-# incoming trace)
+# incoming trace). As in sentry-python, traces_sampler takes precedence
+# over the parent's decision, which takes precedence over
+# traces_sample_rate.
 sub decide_sampling ($self, $options, $sampling_context) {
 
   # Tracing is disabled
-  if (!defined $options->{traces_sample_rate}) {
+  if (!Sentry::Options->is_tracing_enabled($options)) {
     $self->sampled(0);
     return $self;
   }
@@ -125,7 +130,18 @@ sub decide_sampling ($self, $options, $sampling_context) {
   }
 
   my $sample_rate;
-  if (defined $sampling_context->{parent_sampled}) {
+  if (my $sampler = $options->{traces_sampler}) {
+    $sample_rate = _sampler_rate(
+      $sampler,
+      {
+        $sampling_context->%*,
+        transaction_context => $self->_sampling_transaction_context(
+          $sampling_context->{parent_sampled}
+        ),
+      }
+    );
+    $self->sampling_method(Sentry::Tracing::SamplingMethod->Sampler);
+  } elsif (defined $sampling_context->{parent_sampled}) {
     $sample_rate = $sampling_context->{parent_sampled} ? 1 : 0;
     $self->sampling_method(Sentry::Tracing::SamplingMethod->Inheritance);
   } else {
@@ -136,7 +152,7 @@ sub decide_sampling ($self, $options, $sampling_context) {
 
   if (!$sample_rate) {
     logger->log(
-      'Discarding transaction because a negative sampling decision was inherited or traces_sample_rate is 0',
+      'Discarding transaction because a negative sampling decision was inherited, traces_sampler returned 0 or traces_sample_rate is 0',
       'Tracing'
     );
     $self->sampled(0);
@@ -165,6 +181,45 @@ sub decide_sampling ($self, $options, $sampling_context) {
     'Tracing',
   );
   return $self;
+}
+
+# What traces_sampler gets of the transaction, as sentry-python's
+# transaction_context
+sub _sampling_transaction_context ($self, $parent_sampled) {
+  return without_empty({
+    name           => $self->name,
+    op             => $self->op,
+    source         => $self->source,
+    origin         => $self->origin,
+    parent_sampled => $parent_sampled,
+    $self->_ids,
+  });
+}
+
+# The rate traces_sampler returns: a number from 0 to 1 or a boolean. Like
+# sentry-python, anything else (undef included) samples nothing, with a
+# warning. Errors of the application's sampler sample nothing either.
+sub _sampler_rate ($sampler, $sampling_context) {
+  my $rate = try_catch(
+    sub { scalar $sampler->($sampling_context) },
+    sub ($error) {
+      logger->error("traces_sampler failed, not sampling: $error");
+      return 0;
+    }
+  );
+  $rate = $$rate ? 1 : 0 if blessed $rate && $rate->isa('JSON::PP::Boolean');
+  $rate = 0 if defined $rate && !ref $rate && $rate eq '';    # Perl's false
+  return 0+ $rate
+    if defined $rate
+    && !ref $rate
+    && looks_like_number($rate)
+    && $rate >= 0
+    && $rate <= 1;
+
+  logger->warn('traces_sampler returned no number from 0 to 1 or boolean,'
+      . ' not sampling: '
+      . ($rate // 'undef'));
+  return 0;
 }
 
 # The dynamic sampling context of the trace, made from this transaction if

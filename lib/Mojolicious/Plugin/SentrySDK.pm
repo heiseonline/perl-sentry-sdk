@@ -114,6 +114,7 @@ sub _start_request ($c, $isolation) {
     ),
     name   => $req->method . ' ' . $req->url->path->to_abs_string,
     source => 'url',
+    origin => 'auto.http.mojolicious',
     hold   => 0,
   );
   $c->stash->{'sentry.request'} = $request;

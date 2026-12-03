@@ -48,6 +48,10 @@ has data => undef;
 
 has parent_span_id => undef;
 
+# What created the span: "manual" for the application, auto.<category>.<name>
+# for integrations (e.g. auto.db.dbi), as the official SDKs send it
+has origin => 'manual';
+
 # Was this span chosen to be sent as part of the sample?
 has sampled => undef;
 
@@ -82,6 +86,7 @@ sub get_trace_context ($self) {
     data        => $self->data,
     description => $self->description,
     op          => $self->op,
+    origin      => $self->origin,
     status      => $self->status,
     tags        => $self->tags,
     $self->_ids,
@@ -101,6 +106,7 @@ sub TO_JSON ($self) {
     data            => $self->data,
     description     => $self->description,
     op              => $self->op,
+    origin          => $self->origin,
     start_timestamp => $self->start_timestamp,
     status          => $self->status,
     tags            => $self->tags,

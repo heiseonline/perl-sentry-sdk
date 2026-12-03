@@ -15,7 +15,7 @@ use Sentry::Try    qw(try_catch);
 # instrumented calls of the application and must not die on bad values.
 # A validator returns the normalized value or dies with the reason.
 use constant _CALLBACKS =>
-  qw(before_breadcrumb before_send before_send_transaction);
+  qw(before_breadcrumb before_send before_send_transaction traces_sampler);
 
 my %VALIDATORS = (
   (map { ($_ => \&_code) } _CALLBACKS),
@@ -204,6 +204,12 @@ sub report_invalid_env ($package, $options) {
 sub _env_flag ($value) {
   return $ENV_FLAGS{ lc $value }
     // die "not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)\n";
+}
+
+# Like sentry-python's has_tracing_enabled
+sub is_tracing_enabled ($package, $options) {
+  return defined $options->{traces_sample_rate}
+    || defined $options->{traces_sampler} ? 1 : 0;
 }
 
 # For code that runs without an initialized client

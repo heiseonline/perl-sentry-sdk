@@ -301,6 +301,7 @@ sub _begin ($environment, $stdout) {
     data   => $data,
     name   => ($data->method // 'GET') . ' ' . $data->path,
     source => 'url',
+    origin => 'auto.http.fcgi',
   );
   return $state;
 }

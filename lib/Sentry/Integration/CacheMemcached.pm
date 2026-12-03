@@ -27,6 +27,8 @@ my %STORES_VALUE = map { $_ => 1 } qw(set add replace append prepend);
 # scoped, so that it is reset however the operation ends.
 our $In_operation;    ## no critic (Variables::ProhibitPackageVars)
 
+sub origin ($self) {'auto.cache.memcached'}
+
 sub install ($self) {
   for my $method (sort keys %OP) {
     $self->patch(
@@ -174,5 +176,16 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.cache.memcached> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut

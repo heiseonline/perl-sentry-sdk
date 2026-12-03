@@ -3,6 +3,8 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Sentry::Scope ();
 
+sub origin ($self) {'auto.http.mojo_useragent'}
+
 sub install ($self) {
   $self->patch(
     'Mojo::UserAgent',
@@ -64,6 +66,7 @@ sub _start ($self, $tx) {
   my $parent = $self->tracing && Sentry::Scope->get_active_span;
   my $span   = $parent        && $parent->start_child({
     op          => 'http.client',
+    origin      => $self->origin,
     description => "$method $data->{url}",
     data        => $data,
   });
@@ -122,5 +125,16 @@ See L<Sentry::Integration::Base/"install">.
 =head2 incompatibility
 
 See L<Sentry::Integration::Base/"incompatibility">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.http.mojo_useragent> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
 
 =cut
