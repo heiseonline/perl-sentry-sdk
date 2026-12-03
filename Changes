@@ -627,7 +627,8 @@ Revision history for Sentry-SDK
       what was discarded (record_lost_event). Sentry::Transport::Memory
       keeps the envelopes, e.g. for tests of applications; like
       Sentry::Test, its events are errors and messages, its transactions
-      the transactions. With a
+      the transactions, and it has logs, metrics, feedback and the
+      attachments of an event. With a
       transport given, events are captured also without DSN. init creates
       the transport (from_options of a class name): one that cannot be
       created leaves the SDK off with a warning instead of losing every
@@ -650,8 +651,9 @@ Revision history for Sentry-SDK
       request contains the application object as `cgiapp`, so before_send
       needs no closure over it.
     - Sentry::Test captures what an application sends, for its tests:
-      Sentry::Test->start, then events, transactions, last_event,
-      envelopes, discarded_events, clear and Sentry::Test->stop. It captures however and whenever the
+      Sentry::Test->start, then events, transactions, logs, metrics,
+      feedback, attachments($event), last_event, envelopes,
+      discarded_events, clear and Sentry::Test->stop. It captures however and whenever the
       application initializes the SDK (before or after start, through a
       plugin, in a hook when a server starts), also without DSN; nothing is
       sent, nothing in the background.

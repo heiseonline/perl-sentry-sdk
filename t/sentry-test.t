@@ -118,6 +118,43 @@ describe 'Sentry::Test' => sub {
       ];
   };
 
+  it 'shows logs, metrics, feedback and attachments' => sub {
+    my $sentry = Sentry::Test->start;
+    Sentry::SDK->logger->info('Order %s placed', [42]);
+    Sentry::SDK->metrics->count('order.placed', 2, { unit => 'order' });
+    Sentry::SDK->with_scope(sub ($scope) {
+      $scope->add_attachment({ bytes => 'state', filename => 'state.txt' });
+      Sentry::SDK->capture_message('failed');
+    });
+    Sentry::SDK->capture_feedback({ message => 'Broken' },
+      { attachments => [{ bytes => 'png', filename => 'screen.png' }] });
+
+    is_deeply [
+      [map { [$_->@{qw(level body)}] } $sentry->logs->@*],
+      [map { [$_->@{qw(type name value unit)}] } $sentry->metrics->@*],
+      [map { $_->{contexts}{feedback}{message} } $sentry->feedback->@*],
+      $sentry->attachments($sentry->last_event),
+      $sentry->attachments($sentry->feedback->[0]),
+      $sentry->attachments({}),
+      ],
+      [
+        [[info    => 'Order 42 placed']],
+        [[counter => 'order.placed', 2, 'order']],
+        ['Broken'],
+        [{
+          filename     => 'state.txt',
+          content_type => 'text/plain',
+          bytes        => 'state'
+        }],
+        [{
+          filename     => 'screen.png',
+          content_type => 'image/png',
+          bytes        => 'png'
+        }],
+        [],
+      ];
+  };
+
   it 'shows what was discarded' => sub {
     my $sentry = Sentry::Test->start({ before_send => sub {undef} });
     Sentry::SDK->capture_message('hello');

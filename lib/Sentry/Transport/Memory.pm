@@ -24,6 +24,29 @@ sub transactions ($self) {
   return $self->_payloads('transaction');
 }
 
+sub feedback ($self) {
+  return $self->_payloads('feedback');
+}
+
+# The single logs and metric values of all batches
+sub logs ($self) {
+  return [map { $_->{items}->@* } $self->_payloads('log')->@*];
+}
+
+sub metrics ($self) {
+  return [map { $_->{items}->@* } $self->_payloads('trace_metric')->@*];
+}
+
+# Those sent in the envelope of the event, e.g. of an error or feedback
+sub attachments ($self, $event) {
+  my $event_id = $event->{event_id} // return [];
+  return [map { +{ $_->headers->%*, bytes => $_->payload } }
+    grep { $_->type eq 'attachment' }
+    map  { $_->items->@* }
+    grep { ($_->headers->{event_id} // '') eq $event_id }
+      $self->envelopes->@*];
+}
+
 sub discarded_events ($self) {
   return $self->client_reports->discarded_events;
 }
@@ -102,6 +125,38 @@ The payloads of the event items of all envelopes: errors and messages.
   my $transactions = $transport->transactions;
 
 The payloads of the transaction items of all envelopes.
+
+=head2 feedback
+
+  my $feedback = $transport->feedback;
+
+The payloads of the feedback items of all envelopes (see
+L<Sentry::SDK/"capture_feedback">).
+
+=head2 logs
+
+  my $logs = $transport->logs;
+
+The logs of all log batches (see L<Sentry::SDK/"LOGS">), with their typed
+attributes as sent, e.g.
+C<< { type => 'string', value => 'checkout' } >>. Logs still buffered by
+the client are not here yet.
+
+=head2 metrics
+
+  my $metrics = $transport->metrics;
+
+The metric values of all batches (see L<Sentry::SDK/"METRICS">), like
+L</logs>.
+
+=head2 attachments
+
+  my $attachments = $transport->attachments($event);
+  # [{ filename => 'payload.json', content_type => 'application/json',
+  #    bytes => '{...}' }]
+
+The attachments sent with an event of L</events> or L</feedback>: the
+headers of each attachment item and its C<bytes>.
 
 =head2 discarded_events
 

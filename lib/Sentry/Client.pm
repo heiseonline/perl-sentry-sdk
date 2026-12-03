@@ -565,10 +565,12 @@ sub _send_buffer ($self, $buffer) {
   return;
 }
 
-# Sends the logs and metrics collected, e.g. when a request has ended
-sub send_buffered ($self) {
+# Sends the logs and metrics collected, e.g. when a request has ended;
+# only those of the given item types if any
+sub send_buffered ($self, @types) {
   my $buffers = $self->_buffers;
-  $self->_send_buffer($buffers->{$_}) for sort keys $buffers->%*;
+  @types = sort keys $buffers->%* if !@types;
+  $self->_send_buffer($_) for grep {defined} $buffers->@{@types};
   return;
 }
 
@@ -1220,7 +1222,11 @@ L<Sentry::SDK/"metrics">.
 
 =head2 send_buffered
 
-Sends the logs and metrics buffered so far, e.g. when a request has ended.
+  $client->send_buffered;
+  $client->send_buffered('log');
+
+Sends the logs and metrics buffered so far, e.g. when a request has ended,
+or only those of the given envelope item types (C<log>, C<trace_metric>).
 L</flush> does it, too.
 
 =head2 event_from_message, event_from_exception

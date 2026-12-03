@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Envelope;
+use Sentry::Envelope::Item;
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -50,6 +51,41 @@ describe 'Sentry::Transport::Memory' => sub {
       [map { $_->{transaction} } $transport->transactions->@*],
       ],
       [['hello'], ['job']];
+  };
+
+  it 'unpacks batches and finds the attachments of an event' => sub {
+    my $batch = sub ($type, @items) {
+      $transport->send_envelope(Sentry::Envelope->for_items(
+        undef, undef, Sentry::Envelope::Item->for_batch($type => \@items)
+      ));
+    };
+    $batch->(log          => { body => 'a' }, { body => 'b' });
+    $batch->(trace_metric => { name => 'm' });
+    $batch->(log          => { body => 'c' });
+    my $attachment = Sentry::Envelope::Item->new(
+      type    => 'attachment',
+      headers => { filename => 'a.txt' },
+      payload => 'abc'
+    );
+    $transport->send_envelope(Sentry::Envelope->for_event(
+      { event_id => 'e1', type => 'feedback' },
+      undef, undef, $attachment
+    ));
+    $transport->send_envelope(
+      Sentry::Envelope->for_event({ event_id => 'e2' }, undef));
+
+    is_deeply [
+      $transport->logs,
+      $transport->metrics,
+      [map { $_->{event_id} } $transport->feedback->@*],
+      $transport->attachments({ event_id => 'e1' }),
+      $transport->attachments({ event_id => 'e2' }),
+      ],
+      [
+        [{ body => 'a' }, { body => 'b' }, { body => 'c' }],
+        [{ name => 'm' }],
+        ['e1'], [{ filename => 'a.txt', bytes => 'abc' }], [],
+      ];
   };
 
   it 'is created from a class name' => sub {

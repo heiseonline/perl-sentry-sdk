@@ -1118,7 +1118,9 @@ DSN. Nothing is sent and nothing runs in the background.
 
   $sentry->clear;    # before the next case
 
-C<events> holds errors and messages, C<transactions> the transactions.
+C<events> holds errors and messages, C<transactions> the transactions;
+C<logs>, C<metrics>, C<feedback> and C<attachments($event)> show the
+rest.
 Forked workers are not captured, so test in the test's process
 (L<Test::Mojo> and L<Plack::Test> do by default).
 

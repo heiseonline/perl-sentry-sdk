@@ -36,6 +36,33 @@ sub transactions ($self) {
   return $self->transport->transactions;
 }
 
+sub feedback ($self) {
+  return $self->transport->feedback;
+}
+
+sub logs ($self) {
+  $self->_send_buffered('log');
+  return $self->transport->logs;
+}
+
+sub metrics ($self) {
+  $self->_send_buffered('trace_metric');
+  return $self->transport->metrics;
+}
+
+# Logs and metrics wait in the client for their batch. Only those of a
+# client sending here: after stop, the application's would go to Sentry.
+sub _send_buffered ($self, $type) {
+  my $client = Sentry::SDK->get_client;
+  $client->send_buffered($type)
+    if $client->can('transport') && $client->transport == $self->transport;
+  return;
+}
+
+sub attachments ($self, $event) {
+  return $self->transport->attachments($event);
+}
+
 sub last_event ($self) {
   return $self->events->[-1];
 }
@@ -192,6 +219,36 @@ receives.
   my $transactions = $sentry->transactions;
 
 The transactions sent, oldest first.
+
+=head2 feedback
+
+  my $feedback = $sentry->feedback;
+
+The feedback sent (see L<Sentry::SDK/"capture_feedback">), oldest first,
+as events with the feedback in C<< contexts->{feedback} >>.
+
+=head2 logs
+
+  Sentry::SDK->logger->info('Order %s placed', [42]);
+  is $sentry->logs->[-1]{body}, 'Order 42 placed';
+
+The logs sent (see L<Sentry::SDK/"LOGS">), oldest first, with their
+attributes typed as sent, e.g. C<< { type => 'integer', value => 42 } >>.
+Sends the logs the client still holds in its batch first.
+
+=head2 metrics
+
+  my $metrics = $sentry->metrics;
+
+The metric values sent (see L<Sentry::SDK/"METRICS">), like L</logs>.
+
+=head2 attachments
+
+  my $attachments = $sentry->attachments($sentry->last_event);
+  is $attachments->[0]{filename}, 'payload.json';
+
+The attachments sent with an event of L</events> or L</feedback>: their
+C<filename>, C<content_type>, C<attachment_type> (if set) and C<bytes>.
 
 =head2 last_event
 
