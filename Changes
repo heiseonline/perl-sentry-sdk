@@ -6,6 +6,7 @@ Revision history for Sentry-SDK
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the
   distribution or
   https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRATION.md
+
   2.0.0 reworks most of the SDK to follow Sentry's current protocol and
   the behavior of the official SDKs; each incompatible change below names
   its migration step. Perl 5.30 or newer is required (see Dependencies).

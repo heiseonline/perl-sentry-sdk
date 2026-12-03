@@ -1,9 +1,14 @@
 #!/usr/bin/env perl
-# Prints the Changes section of a version, without its header line, and exits
-# 1 if there is none or it is empty. With --trial, exits 0 only for a TRIAL
-# release.
+# Prints the Changes section of a version as Markdown for its GitHub release,
+# without its header line, and exits 1 if there is none or it is empty. With
+# --trial, exits 0 only for a TRIAL release.
+#
+# GitHub renders the indented plain text of Changes as a code block: one-line
+# paragraphs become headings, items list items with their wrapped lines
+# joined, and lines indented beyond an item's text (tables) code blocks.
 use v5.30;
 use warnings;
+use experimental qw(signatures);
 use Getopt::Long qw(GetOptions);
 
 GetOptions('trial' => \my $trial_check) or exit 2;
@@ -24,8 +29,65 @@ while (my $line = <$changes>) {
 exit 1 unless defined $header;
 exit($header =~ /\(TRIAL RELEASE\)/ ? 0 : 1) if $trial_check;
 
-my $notes = join '', @section;
-$notes =~ s/\A\s*\n//;
-$notes =~ s/\s+\z/\n/;
+my $notes = markdown(@section);
 exit 1 unless $notes =~ /\S/;
 print $notes;
+
+sub markdown (@lines) {
+  my @paragraphs = grep {@$_}
+    map { [grep {/\S/} split /\n/] } split /\n[ \t]*\n/, join '', @lines;
+  my ($margin) = sort { $a <=> $b } map { indent($_->[0]) } @paragraphs;
+  return join("\n\n", map { block($_, $margin) } @paragraphs) . "\n";
+}
+
+sub block ($lines, $margin) {
+  return paragraph(@$lines) if @$lines > 1 || $lines->[0] =~ /\A\s*- /;
+  my $level = 2 + (indent($lines->[0]) - $margin) / 2;
+  return ('#' x $level) . ' ' . inline(trim($lines->[0]));
+}
+
+# Items with their wrapped lines joined, as other text, lines indented beyond
+# the text of an item as a code block in it
+sub paragraph (@lines) {
+  my (@parts, $text_indent);
+  for my $line (@lines) {
+    if ($line =~ /\A(\s*)- (.*)\z/) {
+      $text_indent = length($1) + 2;
+      push @parts, { item => 1, text => $2 };
+    }
+    elsif (defined $text_indent && indent($line) > $text_indent) {
+      push @parts, { code => [] } unless $parts[-1] && $parts[-1]{code};
+      push $parts[-1]{code}->@*, $line;
+    }
+    elsif (@parts && !$parts[-1]{code}) {
+      $parts[-1]{text} .= ' ' . trim($line);
+    }
+    else {
+      push @parts, { text => trim($line), nested => defined $text_indent };
+    }
+  }
+  return join "\n", map { part($_) } @parts;
+}
+
+sub part ($part) {
+  if (my $code = $part->{code}) {
+    my ($margin) = sort { $a <=> $b } map { indent($_) } @$code;
+    return join "\n", '', '  ```', (map { '  ' . substr $_, $margin } @$code),
+      '  ```';
+  }
+  my $prefix = $part->{item} ? '- ' : $part->{nested} ? '  ' : '';
+  return $prefix . inline($part->{text});
+}
+
+# Text, but `code` as in Changes and URLs to be links. Arrays are code, as
+# GitHub would take @args for a mention.
+sub inline ($text) {
+  return join '', map {
+        m{\A(?:`|https?://)} ? $_
+      : /\A@/                ? "`$_`"
+      :                        s/([\\*_<>\[\]~])/\\$1/gr
+  } split m{(`[^`]*`|https?://\S+|(?<!\w)@\w+)}, $text;
+}
+
+sub indent ($line) { return length(($line =~ /\A(\s*)/)[0]) }
+sub trim ($text)   { return $text =~ s/\A\s+|\s+\z//gr }
