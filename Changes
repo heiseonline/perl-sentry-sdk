@@ -85,7 +85,7 @@ Revision history for Sentry-SDK
     - Sentry::Transport::Http sends envelopes (send_envelope) instead of
       events (send); Sentry::Client->transport replaces the internal
       _transport. Migration: code that called the transport directly
-      builds an envelope with Sentry::Envelope->for_event.
+      captures the event with Sentry::SDK->capture_event instead.
 
     Privacy and request data
 
@@ -140,8 +140,8 @@ Revision history for Sentry-SDK
       them unfiltered, although the denylist read as if it covered every
       key. The new option event_scrubber replaces the scrubber (e.g. a
       Sentry::DataScrubber with another denylist) or, set to 0, turns this
-      off. Migration: add names to denylist, or pass an event_scrubber,
-      if data the application sets is filtered that must not be.
+      off. Migration: set event_scrubber => 0 (or pass a scrubber of your
+      own) if data the application sets is filtered that must not be.
     - The DBI integration records bind values only with the new option
       record_sql_params. Migration: set record_sql_params => 1 to keep the
       old behavior.
@@ -882,6 +882,7 @@ Revision history for Sentry-SDK
       FastCGI, mod_perl, Plack and Mojolicious, and recipes for capturing,
       scopes, tracing, filtering, privacy, sending, testing and
       troubleshooting.
+    - MIGRATION.md: every incompatible change of 2.0 with before/after code.
 
   Security
 
