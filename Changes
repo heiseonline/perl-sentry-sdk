@@ -389,8 +389,9 @@ Revision history for Sentry-SDK
       requirements, only developer ones: installing the SDK no longer pulls
       in Perl::Critic, PPI and their dependencies. Migration: none.
     - Import::Into (pure Perl) is a new test requirement. Migration: none.
-    - CGI::Fast and FCGI are new test recommendations: the tests of the
-      FastCGI integration are skipped without them. Migration: none.
+    - CGI::Fast, FCGI and Plack are new test recommendations: the tests of
+      the FastCGI integration and the PSGI middleware are skipped without
+      them. Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
@@ -483,6 +484,12 @@ Revision history for Sentry-SDK
       the application runs as without it.
     - The DBI integration records do, select* and execute, also for drivers
       that implement select* in C.
+    - Plack::Middleware::SentrySDK: a transaction per PSGI request, its
+      own scopes, exceptions captured as unhandled (auto.http.plack), and
+      events sent after the server has written the response (in its
+      psgix.cleanup phase, else when it closes the body). Frameworks
+      inside (Mojolicious, CGI::Application) adopt the request. Plack is
+      not a dependency.
     - Sentry::Integration::FCGI (default): every request a FastCGI loop
       accepts (FCGI, CGI::Fast) gets its own scopes and a transaction
       (named after method and path); events are sent once the request is

@@ -66,6 +66,37 @@ Sentry::SDK->init({ traces_sample_rate => 0.2 });
 </details>
 
 <details>
+<summary><b>Plack / PSGI</b></summary>
+
+```perl
+# app.psgi
+use Plack::Builder;
+
+builder {
+  enable 'SentrySDK', dsn => $ENV{SENTRY_DSN}, traces_sample_rate => 0.2;
+  $app;
+};
+```
+
+Every request gets a transaction; events are sent after the server has written the response.
+
+</details>
+
+<details>
+<summary><b>mod_perl 2</b></summary>
+
+```perl
+# startup.pl, loaded with PerlPostConfigRequire
+use Sentry::SDK;
+
+Sentry::SDK->init({ dsn => $ENV{SENTRY_DSN}, traces_sample_rate => 0.2 });
+```
+
+Every request of the server gets a transaction, whatever handles it: [`ModPerl::Registry`](https://metacpan.org/pod/ModPerl::Registry) and [`ModPerl::PerlRun`](https://metacpan.org/pod/ModPerl::PerlRun) scripts, your own handlers, and [`CGI::Application`](https://metacpan.org/pod/CGI::Application) applications without the plugin. Events are sent in the cleanup phase, after the response. The same `init` before the loop covers FastCGI ([`FCGI`](https://metacpan.org/pod/FCGI), [`CGI::Fast`](https://metacpan.org/pod/CGI::Fast)).
+
+</details>
+
+<details>
 <summary><b>Scripts and workers</b></summary>
 
 ```perl
@@ -107,7 +138,7 @@ Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
 
 | Area | Available | Planned |
 |---|---|---|
-| Web | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), [`CGI::Application`](https://metacpan.org/pod/CGI::Application) | [`Plack`](https://metacpan.org/pod/Plack) / PSGI, [`FCGI`](https://metacpan.org/pod/FCGI) (FastCGI), [`mod_perl2`](https://metacpan.org/pod/mod_perl2) |
+| Web | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), [`CGI::Application`](https://metacpan.org/pod/CGI::Application), [`Plack`](https://metacpan.org/pod/Plack) / PSGI, [`FCGI`](https://metacpan.org/pod/FCGI) / [`CGI::Fast`](https://metacpan.org/pod/CGI::Fast) (FastCGI), [`mod_perl2`](https://metacpan.org/pod/mod_perl2) | |
 | Databases | [`DBI`](https://metacpan.org/pod/DBI) | [`DBIx::Class`](https://metacpan.org/pod/DBIx::Class), [`MongoDB`](https://metacpan.org/pod/MongoDB), [`Redis`](https://metacpan.org/pod/Redis), [`Cache::Memcached`](https://metacpan.org/pod/Cache::Memcached), [`Search::Elasticsearch`](https://metacpan.org/pod/Search::Elasticsearch) |
 | HTTP clients | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) (incl. [`LWP::Simple`](https://metacpan.org/pod/LWP::Simple), [`WWW::Mechanize`](https://metacpan.org/pod/WWW::Mechanize)), [`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent) | [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny) |
 | Templates | [`Mojo::Template`](https://metacpan.org/pod/Mojo::Template) | [`Template`](https://metacpan.org/pod/Template) (Template Toolkit), [`HTML::Template`](https://metacpan.org/pod/HTML::Template), [`HTML::Template::Pro`](https://metacpan.org/pod/HTML::Template::Pro), [`XML::LibXSLT`](https://metacpan.org/pod/XML::LibXSLT) |

@@ -20,6 +20,10 @@ feature 'cgiapp', 'CGI::Application plugin' => sub {
   requires 'CGI::Application';
 };
 
+feature 'plack', 'PSGI middleware' => sub {
+  requires 'Plack';
+};
+
 suggests 'Cpanel::JSON::XS', '3.0201';
 
 on 'test' => sub {
@@ -45,6 +49,7 @@ on 'test' => sub {
   # Optional integrations, whose tests are skipped without them
   recommends 'CGI::Fast';
   recommends 'FCGI';
+  recommends 'Plack';
 };
 
 # The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact

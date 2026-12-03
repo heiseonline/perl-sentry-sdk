@@ -1,0 +1,178 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  eval { require Plack::Middleware::SentrySDK; 1 }
+    or Test::More::plan(skip_all => 'Plack is not installed');
+}
+
+use Sentry::SDK;
+use Sentry::Transport::Memory;
+use Sentry::Transport::Queue;
+
+my $transport;
+my @held;    # whether sending was held at points of interest
+
+sub summaries () {
+  return [
+    map { {
+      type    => $_->{type} // 'event',
+      name    => $_->{transaction},
+      source  => $_->{transaction_info}{source},
+      status  => $_->{contexts}{trace}{status},
+      message => $_->{message}
+        // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
+      mechanism => $_->{exception}
+      ? $_->{exception}{values}[-1]{mechanism}{type}
+      : undef,
+      user => $_->{user},
+    } } $transport->events->@*
+  ];
+}
+
+my $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
+  my $path = $env->{PATH_INFO};
+  push @held, Sentry::Transport::Queue->is_held;
+  die "app died\n"                      if $path eq '/dies';
+  Sentry::SDK->set_user({ id => $1 })   if $env->{QUERY_STRING} =~ /user=(\w+)/;
+  Sentry::SDK->capture_message('hello') if $path eq '/capture';
+  return sub ($responder) {
+    my $writer = $responder->([200, ['Content-Type' => 'text/plain']]);
+    $writer->write('streamed');
+    push @held, Sentry::Transport::Queue->is_held;
+    $writer->close;
+    }
+    if $path eq '/stream';
+  return [404, ['Content-Type' => 'text/plain'], ['nope']]
+    if $path eq '/missing';
+  return [200, ['Content-Type' => 'text/plain'], ['hello']];
+});
+
+sub env (%args) {
+  my ($path, $query) = split /\?/, $args{uri} // '/', 2;
+  return {
+    REQUEST_METHOD    => 'GET',
+    REQUEST_URI       => $args{uri} // '/',
+    PATH_INFO         => $path,
+    QUERY_STRING      => $query // '',
+    SERVER_NAME       => 'example.com',
+    SERVER_PORT       => 80,
+    HTTP_HOST         => 'example.com',
+    'psgi.url_scheme' => 'http',
+    $args{cleanup}
+    ? ('psgix.cleanup' => 1, 'psgix.cleanup.handlers' => [])
+    : (),
+  };
+}
+
+# Serves the request like a server: writes the body, then closes it, then
+# runs the cleanup handlers
+sub serve (%args) {
+  my $env = env(%args);
+  my $res = $app->($env);
+  my @body;
+  my $write = sub ($res) {
+    if (@$res > 2) {
+      my $body = $res->[2];
+      if (ref $body eq 'ARRAY') { push @body, @$body }
+      else {
+        while (defined(my $line = $body->getline)) { push @body, $line }
+        push @held, Sentry::Transport::Queue->is_held;
+        $body->close;
+      }
+      return;
+    }
+    return Plack::Util::inline_object(
+      write => sub ($chunk) { push @body, $chunk },
+      close => sub { },
+    );
+  };
+  ref $res eq 'CODE' ? $res->($write) : $write->($res);
+  push @held, Sentry::Transport::Queue->is_held;
+  $_->($env) for ($env->{'psgix.cleanup.handlers'} // [])->@*;
+  push @held, Sentry::Transport::Queue->is_held;
+  return join '', @body;
+}
+
+describe 'Plack::Middleware::SentrySDK' => sub {
+  before each => sub {
+    $transport = Sentry::Transport::Memory->new;
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+    @held = ();
+  };
+
+  after each => sub {
+    Sentry::Transport::Queue->reset_all;
+  };
+
+  it 'gives every request a transaction and its scopes' => sub {
+    serve(uri => '/capture?user=jane');
+    serve(uri => '/missing');
+
+    is_deeply summaries,
+      [
+        {
+          type      => 'event',
+          name      => 'GET /capture',
+          source    => undef,
+          status    => undef,
+          message   => 'hello',
+          mechanism => undef,
+          user      => { id => 'jane' },
+        },
+        {
+          type      => 'transaction',
+          name      => 'GET /capture',
+          source    => 'url',
+          status    => 'ok',
+          message   => undef,
+          mechanism => undef,
+          user      => { id => 'jane' },
+        },
+        {
+          type      => 'transaction',
+          name      => 'GET /missing',
+          source    => 'url',
+          status    => 'not_found',
+          message   => undef,
+          mechanism => undef,
+          user      => undef,
+        },
+      ];
+  };
+
+  it 'captures exceptions and rethrows them' => sub {
+    my $error = eval { serve(uri => '/dies'); '' } // $@;
+
+    is_deeply [
+      $error,
+      map { [$_->@{qw(type message mechanism status)}] } summaries->@*
+      ],
+      [
+        "app died\n",
+        ['event',       'app died', 'auto.http.plack', undef],
+        ['transaction', undef,      undef,             'internal_error'],
+      ];
+  };
+
+  it 'sends in the cleanup phase of servers that have one' => sub {
+    serve(uri => '/', cleanup => 1);
+
+    # in the app, after the body was written, after cleanup
+    is_deeply \@held, [1, 1, 0];
+  };
+
+  it 'sends once the server closed the body otherwise' => sub {
+    serve(uri => '/');
+
+    # in the app, before closing the body, after
+    is_deeply \@held, [1, 1, 0, 0];
+  };
+
+  it 'sends once a streaming application closed its writer' => sub {
+    is_deeply [serve(uri => '/stream'), \@held], ['streamed', [1, 1, 0, 0]];
+  };
+};
+
+runtests;

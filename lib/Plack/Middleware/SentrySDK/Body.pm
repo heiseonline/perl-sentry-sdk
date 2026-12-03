@@ -1,0 +1,47 @@
+package Plack::Middleware::SentrySDK::Body;
+use Sentry::Base -base;
+
+# A response body that tells when the server is done with it: PSGI servers
+# call close on body objects once they have written them
+has [qw(body on_close)];
+has _index  => 0;
+has _closed => 0;
+
+sub getline ($self) {
+  my $body = $self->body;
+  return $body->getline if ref $body ne 'ARRAY';
+
+  my $index = $self->_index;
+  return undef if $index >= @$body;
+  $self->_index($index + 1);
+  return $body->[$index];
+}
+
+sub close ($self) {
+  return if $self->_closed;
+  $self->_closed(1);
+  $self->body->close if ref $self->body ne 'ARRAY';
+  $self->on_close->();
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Plack::Middleware::SentrySDK::Body - Internal: a response body that tells when it was written
+
+=head1 DESCRIPTION
+
+Internal, see L<Plack::Middleware::SentrySDK>. Wraps an array or handle
+body; calls C<on_close> when the server closes it.
+
+=head1 METHODS
+
+=head2 getline, close
+
+The PSGI body interface.
+
+=cut
