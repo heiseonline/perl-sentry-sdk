@@ -85,6 +85,24 @@ describe 'Release health' => sub {
         [[], [application_session(errors => 1, did => '42')]];
     };
 
+    it 'is counted as lost if sending it fails' => sub {
+      init();
+      no warnings 'redefine';
+      local *Sentry::Transport::Memory::send_envelope
+        = sub { die "unreachable\n" };
+      my ($stdout, $stderr) = capture { Sentry::SDK->close };
+
+      is_deeply [$stderr, $transport->discarded_events],
+        [
+          "[Sentry] ERROR: Sending buffered session failed: unreachable\n",
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'session',
+            quantity => 1
+          }]
+        ];
+    };
+
     it 'crashes with an unhandled exception' => sub {
       init();
       capture_unhandled("uncaught\n");
@@ -217,7 +235,7 @@ describe 'Release health' => sub {
 
     it 'sends them at the end of a request at most every minute' => sub {
       init();
-      Sentry::SDK->get_client->_session_flusher->interval(0);
+      Sentry::SDK->get_client->_buffers->{sessions}->interval(0);
       request();
       my $after_one = scalar sessions->@*;
       request();

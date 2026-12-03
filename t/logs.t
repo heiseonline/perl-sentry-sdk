@@ -3,7 +3,6 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
-use Sentry::Client::Buffer;
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::JSON qw(decode_json encode_json true);
@@ -275,38 +274,6 @@ describe 'Sentry::SDK->logger' => sub {
           q{[Sentry] WARNING: Sentry::Logs: ignoring argument 'extra'},
         ]
       ];
-  };
-};
-
-describe 'Sentry::Client::Buffer' => sub {
-  my $buffer;
-  before each => sub {
-    $buffer = Sentry::Client::Buffer->new(
-      item_type  => 'log',
-      flush_size => 3,
-      interval   => 5
-    );
-  };
-
-  it 'is due when full or when its oldest item waited long enough' => sub {
-    my @due  = map { $buffer->add($_->[0], $_->[1]) } [a => 100], [b => 101];
-    my @full = ($buffer->add(c => 102), [$buffer->take], [$buffer->take]);
-    my @old  = map { $buffer->add($_->[0], $_->[1]) } [d => 200], [e => 205];
-
-    is_deeply [\@due, \@full, \@old],
-      [[!!0, !!0], [!!1, [qw(a b c)], []], [!!0, !!1]];
-  };
-
-  it 'is empty in a forked child' => sub {
-    $buffer->add('a');
-    my $child = fork // die "fork: $!";
-    if (!$child) {
-      require POSIX;
-      POSIX::_exit($buffer->take ? 1 : 0);
-    }
-    waitpid $child, 0;
-
-    is_deeply [$? >> 8, [$buffer->take]], [0, ['a']];
   };
 };
 

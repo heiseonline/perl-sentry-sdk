@@ -1,18 +1,19 @@
 package Sentry::Client;
 use Sentry::Base -base;
 
-use Sentry::JSON           qw(false true);
-use List::Util             qw(any);
-use Sentry::Attachment     ();
-use Sentry::Attributes     qw(typed_attributes);
-use Sentry::Client::Buffer ();
-use POSIX                  ();
-use Scalar::Util           qw(blessed looks_like_number reftype);
-use Socket                 qw(AF_INET AF_INET6 inet_ntop inet_pton);
-use Sentry::DataScrubber   ();
-use Sentry::DSN            ();
-use Sentry::Exception      ();
-use Sentry::Scope          ();
+use Sentry::JSON                     qw(false true);
+use List::Util                       qw(any);
+use Sentry::Attachment               ();
+use Sentry::Attributes               qw(typed_attributes);
+use Sentry::Client::Buffer::Batch    ();
+use Sentry::Client::Buffer::Sessions ();
+use POSIX                            ();
+use Scalar::Util                     qw(blessed looks_like_number reftype);
+use Socket                           qw(AF_INET AF_INET6 inet_ntop inet_pton);
+use Sentry::DataScrubber             ();
+use Sentry::DSN                      ();
+use Sentry::Exception                ();
+use Sentry::Scope                    ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
 use Sentry::Logger                      qw(logger);
@@ -27,7 +28,6 @@ use Sentry::Envelope                    ();
 use Sentry::Envelope::Item              ();
 use Sentry::Runtime                     ();
 use Sentry::Session                     qw(APPLICATION);
-use Sentry::Session::Flusher            ();
 use Sentry::Transport::ClientReports
   qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
 use Sentry::Transport::Http ();
@@ -67,22 +67,28 @@ has transport => sub ($self) {
 has _closed => 0;
 has integrations =>
   sub ($self) { Sentry::Integration->resolve($self->_options) };
-has _session_flusher     => sub { Sentry::Session::Flusher->new };
 has _application_session => undef;
 
-# The most items of a type an envelope carries, as in sentry-python
-use constant _BATCH_SIZES => { log => 100, trace_metric => 1000 };
-
+# By the type of the envelope items they send. Logs go in batches of at
+# most 100 (the most an envelope may carry), metrics of 1000, as in
+# sentry-python; sessions are counted for a minute.
 has _buffers => sub {
   return {
-    map { (
-      $_ => Sentry::Client::Buffer->new(
-        item_type  => $_,
-        flush_size => _BATCH_SIZES->{$_}
-      )
-    ) } keys _BATCH_SIZES->%*
+    sessions     => Sentry::Client::Buffer::Sessions->new,
+    log          => _batch(log          => 100),
+    trace_metric => _batch(trace_metric => 1000),
   };
 };
+
+sub _batch ($item_type, $max_items) {
+  return Sentry::Client::Buffer::Batch->new(
+    item_type => $item_type,
+    max_items => $max_items
+  );
+}
+
+# The order in which they are sent at a flush
+use constant _BUFFERS => qw(sessions log trace_metric);
 
 # sentry.timestamp.sequence of the metrics: their order within a
 # timestamp, counted from the init
@@ -518,9 +524,8 @@ sub _buffer ($self, $type, $telemetry) {
     $telemetry = $result;
   }
 
-  my $item   = _serialized($telemetry);
   my $buffer = $self->_buffers->{$type};
-  $self->_send_buffer($buffer) if $buffer->add($item);
+  $self->_send_buffer($buffer) if $buffer->add(_serialized($telemetry));
   return;
 }
 
@@ -549,28 +554,27 @@ sub _serialized ($telemetry) {
 }
 
 sub _send_buffer ($self, $buffer) {
-  my @items = $buffer->take or return;
-  my $item  = Sentry::Envelope::Item->for_batch($buffer->item_type, \@items);
+  my @items = $buffer->take_items or return;
   try_catch(
-    sub {
-      $self->transport->send_envelope(
-        Sentry::Envelope->for_items($self->_dsn, $self->_sdk, $item));
-    },
+    sub { $self->_send_items(@items) },
     sub ($error) {
+      my %types = map { ($_->type => 1) } @items;
       logger->error(
-        "Sending a batch of @{[ $buffer->item_type ]} failed: $error");
-      $self->_record_lost_item(INTERNAL_SDK_ERROR, $item);
+        "Sending buffered @{[ sort keys %types ]} failed: $error");
+      $self->_record_lost_item(INTERNAL_SDK_ERROR, $_) for @items;
     }
   );
   return;
 }
 
-# Sends the logs and metrics collected, e.g. when a request has ended;
-# only those of the given item types if any
-sub send_buffered ($self, @types) {
+# Sends what must not wait for the next request, e.g. when a request has
+# ended: the logs and metrics collected. Only the named buffers if any.
+sub send_buffered ($self, @names) {
   my $buffers = $self->_buffers;
-  @types = sort keys $buffers->%* if !@types;
-  $self->_send_buffer($_) for grep {defined} $buffers->@{@types};
+  @names = grep { $buffers->{$_}->sends_at_request_end } _BUFFERS if !@names;
+  for my $name (@names) {
+    $self->_send_buffer($buffers->{$name} // die "No buffer $name\n");
+  }
   return;
 }
 
@@ -617,8 +621,7 @@ sub _record_discard ($self, $reason, $event) {
 # shutdown_timeout, as in sentry-python). Returns whether all was sent. See
 # Sentry::SDK->flush.
 sub flush ($self, $timeout = undef) {
-  $self->_send_sessions;
-  $self->send_buffered;
+  $self->_send_buffer($self->_buffers->{$_}) for _BUFFERS;
   return $self->transport->flush($timeout
       // $self->_options->{shutdown_timeout});
 }
@@ -702,23 +705,16 @@ sub capture_session ($self, $session) {
 
   # At exit, e.g. a request a FastCGI loop left unfinished, which an END
   # block running after the flush of Sentry::SDK ends
-  my $flusher = $self->_session_flusher;
-  $flusher->add($session);
-  $self->_send_sessions if $flusher->is_due || ${^GLOBAL_PHASE} eq 'END';
-  return;
-}
-
-sub _send_sessions ($self) {
-  my @items = $self->_session_flusher->take_items or return;
-  $self->_send_items(@items);
+  my $buffer = $self->_buffers->{sessions};
+  $self->_send_buffer($buffer)
+    if $buffer->add($session) || ${^GLOBAL_PHASE} eq 'END';
   return;
 }
 
 sub _send_items ($self, @items) {
-  my $sdk = ($self->_options->{_metadata} // {})->{sdk};
   while (my @batch = splice @items, 0, _MAX_ITEMS_PER_ENVELOPE) {
     $self->transport->send_envelope(
-      Sentry::Envelope->for_items($self->_dsn, $sdk, @batch));
+      Sentry::Envelope->for_items($self->_dsn, $self->_sdk, @batch));
   }
   return;
 }
@@ -1225,9 +1221,10 @@ L<Sentry::SDK/"metrics">.
   $client->send_buffered;
   $client->send_buffered('log');
 
-Sends the logs and metrics buffered so far, e.g. when a request has ended,
-or only those of the given envelope item types (C<log>, C<trace_metric>).
-L</flush> does it, too.
+Sends what is buffered and must not wait for the next request, e.g. when
+a request has ended: the logs and metrics. Ended sessions wait to be
+counted until they are due. Or only the named buffers: C<log>,
+C<trace_metric>, C<sessions>; dies on others. L</flush> sends everything.
 
 =head2 event_from_message, event_from_exception
 

@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Sentry::JSON    qw(decode_json encode_json false true);
 use Sentry::Session qw(APPLICATION REQUEST);
-use Sentry::Session::Flusher;
+use Sentry::Client::Buffer::Sessions;
 
 # 2026-12-03T10:15:30Z
 use constant STARTED => 1_796_292_930;
@@ -183,11 +183,11 @@ describe 'Sentry::Session' => sub {
   };
 };
 
-describe 'Sentry::Session::Flusher' => sub {
-  my $flusher;
+describe 'Sentry::Client::Buffer::Sessions' => sub {
+  my $buffer;
 
   before each => sub {
-    $flusher = Sentry::Session::Flusher->new;
+    $buffer = Sentry::Client::Buffer::Sessions->new;
   };
 
   my $request = sub (%args) {
@@ -195,16 +195,16 @@ describe 'Sentry::Session::Flusher' => sub {
   };
 
   my $payloads = sub () {
-    return [map { [$_->type, json($_->payload)] } $flusher->take_items];
+    return [map { [$_->type, json($_->payload)] } $buffer->take_items];
   };
 
   it 'counts request sessions per release, environment and minute' => sub {
-    $flusher->add($request->());
-    $flusher->add($request->(started => STARTED + 29));
-    $flusher->add($request->(errors  => 1));
-    $flusher->add($request->(status  => 'crashed'));
-    $flusher->add($request->(started => STARTED + 30));
-    $flusher->add($request->(release => 'app@2.0', status => 'abnormal'));
+    $buffer->add($request->());
+    $buffer->add($request->(started => STARTED + 29));
+    $buffer->add($request->(errors  => 1));
+    $buffer->add($request->(status  => 'crashed'));
+    $buffer->add($request->(started => STARTED + 30));
+    $buffer->add($request->(release => 'app@2.0', status => 'abnormal'));
 
     is_deeply [$payloads->(), $payloads->()],
       [
@@ -237,29 +237,29 @@ describe 'Sentry::Session::Flusher' => sub {
 
   it 'keeps application sessions as they are' => sub {
     my $session = session(mode => APPLICATION)->end;
-    $flusher->add($session);
+    $buffer->add($session);
 
     is_deeply $payloads->(), [[session => json($session->to_payload)]];
   };
 
   it 'is due a minute after the first session' => sub {
-    my $before = $flusher->is_due;
-    $flusher->add($request->());
+    my $before = $buffer->is_due;
+    $buffer->add($request->());
     my $now = time;
 
     is_deeply [
       $before,
-      $flusher->is_due($now + 59),
-      $flusher->is_due($now + 61)
+      $buffer->is_due($now + 59),
+      $buffer->is_due($now + 61)
       ],
       ['', '', 1];
   };
 
   it 'forgets the sessions of the parent process' => sub {
-    $flusher->add($request->());
-    $flusher->_pid($$ + 1);
+    $buffer->add($request->());
+    $buffer->_pid($$ + 1);
 
-    is_deeply [$payloads->(), $flusher->is_due(time + 120)], [[], ''];
+    is_deeply [$payloads->(), $buffer->is_due(time + 120)], [[], ''];
   };
 };
 

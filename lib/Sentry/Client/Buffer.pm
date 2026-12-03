@@ -1,44 +1,69 @@
 package Sentry::Client::Buffer;
 use Sentry::Base -base;
 
-use Time::HiRes;
+use Time::HiRes ();
 
-# Logs and the like are sent in batches, like sentry-python's batchers:
-# once flush_size are collected, or with the next one once the oldest has
-# waited interval seconds. Perl has no flusher thread; the client sends the
-# rest when it is flushed, when a request ends and at exit.
+# What a client sends in batches instead of one by one, like the batchers
+# and the session flusher of sentry-python: a buffer is due once it holds
+# max_items, or with the next item once the oldest has waited interval
+# seconds. Perl has no flusher thread; the client sends the rest when it
+# is flushed and at exit, and at the end of a request what must not wait
+# for the next one. Subclasses hold the content: keep($item),
+# envelope_items and forget.
 
-has item_type  => sub { die 'item_type is required' };
-has flush_size => 100;
-has interval   => 5;
+has max_items            => undef;    # undef: no limit
+has interval             => 5;
+has sends_at_request_end => !!1;
 
-has _items  => sub { [] };
-has _oldest => undef;        # when the first of _items came
+has _count  => 0;
+has _oldest => undef;                 # when the first item came
 has _pid    => sub {$$};
-
-# A forked child starts empty: its parent sends what it collected
-sub _detect_fork ($self) {
-  return if $self->_pid == $$;
-  $self->_pid($$)->_items([])->_oldest(undef);
-  return;
-}
 
 # Returns whether the buffer should be sent now
 sub add ($self, $item, $now = Time::HiRes::time) {
-  $self->_detect_fork;
-  push $self->_items->@*, $item;
+  $self->_forget_parent;
+  $self->keep($item);
+  $self->_count($self->_count + 1);
   $self->_oldest($now) if !defined $self->_oldest;
-  return $self->_items->@* >= $self->flush_size
-    || $now - $self->_oldest >= $self->interval;
+  return $self->is_due($now);
 }
 
-# The items collected, oldest first; the buffer is empty afterwards, so
-# that what is captured while they are sent goes into the next batch
-sub take ($self) {
-  $self->_detect_fork;
-  my $items = $self->_items;
-  $self->_items([])->_oldest(undef);
-  return $items->@*;
+sub is_due ($self, $now = Time::HiRes::time) {
+  $self->_forget_parent;
+  my $oldest = $self->_oldest // return !!0;
+  my $max    = $self->max_items;
+  return !!((defined $max && $self->_count >= $max)
+    || $now - $oldest >= $self->interval);
+}
+
+# The envelope items of what was collected; the buffer is empty
+# afterwards, so that what is captured while they are sent goes into the
+# next batch
+sub take_items ($self) {
+  $self->_forget_parent;
+  return () if !$self->_count;
+  my @items = $self->envelope_items;
+  $self->_reset;
+  return @items;
+}
+
+# The content, kept by subclasses
+sub keep           ($self, $item) { die ref($self) . " does not keep items\n" }
+sub envelope_items ($self) { die ref($self) . " has no envelope items\n" }
+sub forget         ($self) { die ref($self) . " cannot forget\n" }
+
+# A forked child starts empty: its parent sends what it collected
+sub _forget_parent ($self) {
+  return if $self->_pid == $$;
+  $self->_pid($$);
+  $self->_reset;
+  return;
+}
+
+sub _reset ($self) {
+  $self->_count(0)->_oldest(undef);
+  $self->forget;
+  return;
 }
 
 1;
@@ -51,8 +76,12 @@ Sentry::Client::Buffer - Internal: items waiting to be sent in a batch
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. Collects
-the items of one type (e.g. logs) of a client until a batch is due, see
-L<Sentry::SDK/LOGS>.
+Internal; not part of the public API, may change without notice. The base
+of what a client collects until it is due: logs and metrics
+(L<Sentry::Client::Buffer::Batch>, see L<Sentry::SDK/LOGS>) and ended
+sessions (L<Sentry::Client::Buffer::Sessions>, see
+L<Sentry::SDK/"RELEASE HEALTH">). C<add> returns whether the buffer is
+due, C<take_items> empties it into envelope items; subclasses implement
+C<keep($item)>, C<envelope_items> and C<forget>.
 
 =cut
