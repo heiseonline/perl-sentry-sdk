@@ -117,6 +117,17 @@ describe 'Sentry::Web::Request' => sub {
       };
   };
 
+  it 'leaves the request data to the application if it sets it' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      $request->transaction->request({ url => 'https://example.com/' });
+      Sentry::SDK->capture_message('oops');
+      $request->finish(200);
+    });
+
+    is_deeply events->[0]{request}, { url => 'https://example.com/' };
+  };
+
   it 'tags events with the id of the request' => sub {
     no warnings 'redefine';
     local *Local::RequestData::headers

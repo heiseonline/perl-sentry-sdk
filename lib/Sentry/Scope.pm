@@ -423,16 +423,15 @@ sub apply_to_event ($self, $event, $hint = undef) {
   $event->{level}       = $self->level            if $self->level;
   $event->{transaction} = $self->transaction_name if $self->transaction_name;
 
-  $event->{request} //= $self->request->data->for_event($event)
-    if $self->request && $self->request->data;
-
-  # A request set on the transaction by the application
+  # A request set on the span by the application, else the one served
   if ($self->span) {
     my $transaction = $self->span->transaction;
     my $request     = $self->span->request
       // ($transaction && $transaction->request);
     $event->{request} //= $request if $request;
   }
+  $event->{request} //= $self->request->data->for_event($event)
+    if $self->request && $self->request->data;
 
   # Errors outside of transactions are linked by the trace of the scope
   my $trace_context
