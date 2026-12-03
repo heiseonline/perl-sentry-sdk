@@ -25,6 +25,7 @@ my %DEFAULTS = (
   ignore_transactions         => [],
   include_local_variables     => 1,
   include_source_context      => 1,
+  max_attachment_size         => 20 * 1024 * 1024,
   max_breadcrumbs             => 100,
   max_spans                   => 1000,
   max_value_length            => 8192,
@@ -273,6 +274,7 @@ describe 'Sentry::Options' => sub {
       http_timeout                => 0,
       in_app_include              => [undef],
       integrations                => ['My::Integration'],
+      max_attachment_size         => '1.5',
       max_request_body_size       => 'huge',
       org_id                      => 'o1',
       send_default_pii            => 'yes',
@@ -305,6 +307,8 @@ describe 'Sentry::Options' => sub {
           . 'not a string or a list of strings',
           '[Sentry] WARNING: Ignoring invalid option integrations: '
           . 'not a list of integration objects',
+          '[Sentry] WARNING: Ignoring invalid option max_attachment_size: '
+          . 'not a positive integer',
           '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
           . 'not one of never, small, medium, always',
           '[Sentry] WARNING: Ignoring invalid option org_id: not a number',

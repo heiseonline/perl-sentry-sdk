@@ -724,6 +724,12 @@ Revision history for Sentry-SDK
       the one the trace came with, else made once from the transaction
       (without names made from URLs) and frozen, the same for errors and
       transactions of the trace.
+    - Attachments: Scope->add_attachment({ path | bytes, filename,
+      content_type, attachment_type }) and clear_attachments; sent with the
+      error and message events of the scope (not transactions),
+      read when sent, in before_send's hint as `attachments`; larger than
+      the new option max_attachment_size (default 20 MiB) or unreadable,
+      they are left out with a warning.
 
     Exceptions
 

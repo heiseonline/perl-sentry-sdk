@@ -370,6 +370,29 @@ Callbacks of non-blocking code run after the block that registered them.
 Under Mojolicious they keep their scopes automatically; elsewhere wrap
 them with L<Sentry::Scope/"bind_scopes">. See L<Sentry::SDK/"SCOPES">.
 
+=head1 ATTACHMENTS
+
+Files that explain an error, such as the input of a failed job or a log
+excerpt, go with the errors and messages captured in a scope:
+
+  Sentry::SDK->with_scope(sub ($scope) {
+    $scope->add_attachment({ path => $job->input_file });
+    $scope->add_attachment({
+      bytes    => encode_json($payload),
+      filename => 'payload.json',
+    });
+    process($job, $payload);    # errors captured here carry both files
+  });
+
+  # For every event of the request or job
+  Sentry::SDK->get_isolation_scope->add_attachment(
+    { path => '/var/log/myapp/import.log' });
+
+Files are read only when an event is sent, so attaching costs nothing
+until something fails; transactions carry none. Larger than
+L<Sentry::SDK/"max_attachment_size"> (20 MiB) or unreadable, a file is
+left out with a warning. See L<Sentry::Attachment>.
+
 =head1 TRACING
 
 Tracing is enabled by L<Sentry::SDK/"traces_sample_rate"> or

@@ -402,7 +402,11 @@ describe 'Sentry::Client' => sub {
       $client->capture_exception($exception, { capture_context => undef });
 
       is_deeply $hint,
-        { original_exception => $exception, capture_context => undef };
+        {
+          original_exception => $exception,
+          capture_context    => undef,
+          attachments        => [],
+        };
     };
 
     it 'is not called for transactions' => sub {

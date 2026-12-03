@@ -12,14 +12,17 @@ use Time::HiRes;
 has headers => sub { {} };
 has items   => sub { [] };
 
-sub for_event ($package, $event, $dsn, $sampling_context = undef) {
+# The event's item first, then further items of the event (attachments)
+sub for_event ($package, $event, $dsn, $sampling_context = undef, @items) {
   my %headers = (event_id => $event->{event_id}, _headers($dsn, $event->{sdk}));
   if (my $trace = _dynamic_sampling_context($event, $dsn, $sampling_context)) {
     $headers{trace} = $trace;
   }
 
-  return $package->new(headers => \%headers)
+  my $self = $package->new(headers => \%headers)
     ->add_item(Sentry::Envelope::Item->for_event($event));
+  $self->add_item($_) for @items;
+  return $self;
 }
 
 # An envelope of other items than events, e.g. sessions. $sdk: name and
@@ -137,7 +140,7 @@ Sentry::Envelope - The unit of data a transport sends to Sentry
 An L<envelope|https://develop.sentry.dev/sdk/data-model/envelopes/>: headers
 (event id, DSN, SDK, the dynamic sampling context of the trace) and items
 (L<Sentry::Envelope::Item>). The client creates one per event, with the
-event or transaction as its only item, and passes it to the
+event or transaction and its attachments, and passes it to the
 L<Sentry::Transport>; L<Sentry::Transport::Http> adds client reports
 itself. L<Sentry::Transport::Memory> keeps the envelopes for tests.
 
@@ -176,9 +179,11 @@ Used by the SDK; not part of the public API, may change without notice.
 
 =head2 for_event
 
-  my $envelope = Sentry::Envelope->for_event(\%event, $dsn, \%sampling_context);
+  my $envelope = Sentry::Envelope->for_event(\%event, $dsn,
+    \%sampling_context, @attachment_items);
 
-The envelope of an event or transaction.
+The envelope of an event or transaction, with further items of it
+(attachments).
 
 =head2 for_items
 

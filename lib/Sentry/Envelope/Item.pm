@@ -50,13 +50,19 @@ sub category ($self) {
 }
 
 # What a discarded item counts as in client reports: Sentry extracts a span
-# of each transaction in addition to its child spans
+# of each transaction in addition to its child spans, attachments their
+# size
 sub quantities ($self) {
+  my $type     = $self->type;
   my $category = $self->category;
-  return ($category => 1) if $self->type ne 'transaction';
+  if ($type eq 'transaction') {
+    my $spans = _data($self->payload)->{spans};
+    return ($category => 1, span => 1 + (ref $spans eq 'ARRAY' ? @$spans : 0));
+  }
 
-  my $spans = _data($self->payload)->{spans};
-  return ($category => 1, span => 1 + (ref $spans eq 'ARRAY' ? @$spans : 0));
+  # Empty attachments count, too
+  return ($category => length($self->_bytes) || 1) if $type eq 'attachment';
+  return ($category => 1);
 }
 
 # A parsed envelope (Sentry::Envelope->parse) keeps the bytes
@@ -67,10 +73,14 @@ sub _data ($payload) {
   return ref $data eq 'HASH' ? $data : {};
 }
 
-sub serialize ($self) {
+sub _bytes ($self) {
   my $payload = $self->payload;
-  my $bytes   = ref $payload ? encode_json($payload) : $payload;
-  my $header  = encode_json(
+  return ref $payload ? encode_json($payload) : $payload;
+}
+
+sub serialize ($self) {
+  my $bytes  = $self->_bytes;
+  my $header = encode_json(
     { $self->headers->%*, type => $self->type, length => length $bytes });
 
   return "$header\n$bytes";
@@ -136,7 +146,7 @@ The item of an error, message or transaction event.
 =head2 quantities
 
 What a discarded item counts as in client reports: a transaction also
-counts its spans.
+counts its spans, an attachment its size in bytes.
 
 =head2 INTERNAL_CATEGORY
 

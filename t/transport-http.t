@@ -339,6 +339,37 @@ describe 'Sentry::Transport::Http' => sub {
         ];
     };
 
+    it 'drops attachments with a rate limited event only' => sub {
+      $http->next_response(response(rate_limits => '3600:error:key'));
+      send_event($transport, {});
+      my $attachment = Sentry::Envelope::Item->new(
+        type    => 'attachment',
+        headers => { filename => 'a.txt' },
+        payload => '{}'                       # the mock server parses JSON
+      );
+      $transport->send_envelope(
+        Sentry::Envelope->for_event({}, $transport->dsn, undef, $attachment));
+      $transport->send_envelope(Sentry::Envelope->new->add_item($attachment));
+
+      is_deeply [sent_types($http),
+        $transport->client_reports->discarded_events],
+        [
+          ['event', 'attachment'],
+          [
+            {
+              reason   => 'ratelimit_backoff',
+              category => 'attachment',
+              quantity => 2
+            },
+            {
+              reason   => 'ratelimit_backoff',
+              category => 'error',
+              quantity => 1
+            },
+          ]
+        ];
+    };
+
     it 'shares the suspension between transports' => sub {
       $http->next_response(network_error());
       my $stderr = capture_stderr { send_event($transport, {}) for 1 .. 2 };

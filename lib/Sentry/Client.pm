@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use Sentry::JSON         qw(false true);
 use List::Util           qw(any);
+use Sentry::Attachment   ();
 use POSIX                ();
 use Scalar::Util         qw(blessed reftype);
 use Socket               qw(AF_INET AF_INET6 inet_ntop inet_pton);
@@ -630,6 +631,10 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
       = ($scope // Sentry::Scope->new)->clone->update($hint->{capture_context});
   }
 
+  # Like sentry-python, the attachments are in the hint for before_send
+  $self->_collect_attachments($hint, $final_scope)
+    if ($event->{type} // '') ne 'transaction';
+
   # Event processors of the scope get the finished event, so this comes last
   my $result = \%prepared;
   $result = $final_scope->apply_to_event(\%prepared, $hint) if $final_scope;
@@ -638,6 +643,26 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $normalized = $self->_normalize_event($result);
   my $scrubber   = $self->_event_scrubber;
   return $scrubber ? $scrubber->event($normalized) : $normalized;
+}
+
+# Those given in the hint, then the scope's. One with wrong arguments must
+# not cost the event.
+sub _collect_attachments ($self, $hint, $scope) {
+  $hint->{attachments} = [
+    grep {defined} map { _attachment($_) } ($hint->{attachments} // [])->@*,
+    $scope ? $scope->attachments->@* : ()
+  ];
+  return;
+}
+
+sub _attachment ($given) {
+  return try_catch(
+    sub { Sentry::Attachment->from($given) },
+    sub ($error) {
+      logger->warn("Ignoring an attachment: $error");
+      return undef;
+    }
+  );
 }
 
 # The application's scrubber, none if it turned scrubbing off, else one of
@@ -691,7 +716,8 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
 
   _count_for_session($prepared, $scope, %how) if !$is_transaction;
 
-  $self->_send_event(_extract_sampling_context($prepared));
+  $self->_send_event(_extract_sampling_context($prepared),
+    $hint->{attachments});
 
   return $prepared->{event_id};
 }
@@ -747,12 +773,23 @@ sub _is_ignored_transaction ($self, $event) {
 }
 
 # Transactions always have their (maybe empty) list of spans
-sub _send_event ($self, $event, $sampling_context) {
+sub _send_event ($self, $event, $sampling_context, $attachments) {
   my $sent = without_empty($event);
   $sent->{spans} = $event->{spans} if ref $event->{spans} eq 'ARRAY';
-  $self->transport->send_envelope(
-    Sentry::Envelope->for_event($sent, $self->_dsn, $sampling_context));
+
+  # before_send may have added attachments as hashes, too
+  my $max_size = $self->_options->{max_attachment_size};
+  my @items    = grep {defined}
+    map { _attachment_item($_, $max_size) } ($attachments // [])->@*;
+  $self->transport->send_envelope(Sentry::Envelope->for_event(
+    $sent, $self->_dsn, $sampling_context, @items
+  ));
   return;
+}
+
+sub _attachment_item ($given, $max_size) {
+  my $attachment = _attachment($given) // return undef;
+  return $attachment->to_envelope_item($max_size);
 }
 
 # Returns the event without the dynamic sampling context of its trace

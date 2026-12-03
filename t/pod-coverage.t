@@ -19,6 +19,7 @@ pod_coverage_ok('Mojolicious::Plugin::SentrySDK')
   if eval { require Mojolicious; 1 };
 pod_coverage_ok('Sentry::Scope');
 pod_coverage_ok($_) for qw(
+  Sentry::Attachment
   Sentry::Client
   Sentry::DSN
   Sentry::Envelope

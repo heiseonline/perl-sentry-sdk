@@ -2,6 +2,7 @@ package Sentry::Scope;
 use Sentry::Base -base;
 
 use List::Util                          qw(first);
+use Sentry::Attachment                  ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::Integration::Patcher        ();
@@ -20,6 +21,7 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 
 # https://develop.sentry.dev/sdk/telemetry/scopes/
 
+has attachments            => sub { [] };
 has breadcrumbs            => sub { [] };
 has client                 => undef;
 has contexts               => sub { {} };
@@ -220,12 +222,23 @@ sub add_error_processor ($self, $error_event_processor) {
   return $self;
 }
 
+# Arguments of Sentry::Attachment, or one. Dies on wrong arguments.
+sub add_attachment ($self, $attachment) {
+  push $self->attachments->@*, Sentry::Attachment->from($attachment);
+  return $self;
+}
+
+sub clear_attachments ($self) {
+  $self->attachments([]);
+  return $self;
+}
+
 # Keeps the event processors, like other Sentry SDKs: they are set up by
 # integrations, not by the application
 sub clear ($self) {
   delete $self->@{
-    qw(contexts extra fingerprint level propagation_context span tags
-      transaction_name user)
+    qw(attachments contexts extra fingerprint level propagation_context span
+      tags transaction_name user)
   };
   return $self->clear_breadcrumbs;
 }
@@ -452,6 +465,7 @@ sub _merged ($self, $client) {
   };
 
   return Sentry::Scope->new(
+    attachments            => $all->('attachments'),
     breadcrumbs            => \@breadcrumbs,
     client                 => $client,
     contexts               => $combined->('contexts'),
@@ -608,6 +622,7 @@ sub apply_to_event ($self, $event, $hint = undef) {
 # span and the client, with its transport and user agent, on every clone.
 sub clone ($self) {
   return Sentry::Scope->new(
+    attachments            => [$self->attachments->@*],
     breadcrumbs            => [$self->breadcrumbs->@*],
     client                 => $self->client,
     contexts               => { $self->contexts->%* },
@@ -759,7 +774,7 @@ agent callbacks.
 
 =head1 ATTRIBUTES
 
-Plain data accessors: C<breadcrumbs>, C<client>, C<contexts>,
+Plain data accessors: C<attachments>, C<breadcrumbs>, C<client>, C<contexts>,
 C<error_event_processors>, C<event_processors>, C<extra>, C<fingerprint>,
 C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
 (of L<Sentry::SDK/"RELEASE HEALTH">), C<span>, C<tags>,
@@ -864,6 +879,20 @@ context or breadcrumb), the span and the client are shared.
 
 Captures with this scope as current scope. L<Sentry::SDK/"capture_exception">
 etc. call them on the current scope.
+
+=head2 add_attachment
+
+  $scope->add_attachment({ path => '/var/log/myapp/last-job.log' });
+  $scope->add_attachment(Sentry::Attachment->new(
+    bytes => $dump, filename => 'state.json'));
+
+Adds an attachment (a L<Sentry::Attachment> or the arguments of one), which
+is sent with the error and message events captured while the scope is
+in effect. Dies on wrong arguments. Returns the scope.
+
+=head2 clear_attachments
+
+Removes the attachments of the scope. Returns the scope.
 
 =head2 start_transaction
 

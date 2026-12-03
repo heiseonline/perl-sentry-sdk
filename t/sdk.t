@@ -35,6 +35,7 @@ sub default_options () {
     ignore_transactions         => [],
     include_local_variables     => 1,
     include_source_context      => 1,
+    max_attachment_size         => 20 * 1024 * 1024,
     max_breadcrumbs             => 100,
     max_spans                   => 1000,
     max_value_length            => 8192,

@@ -9,7 +9,7 @@ use Sentry::Logger         qw(logger);
 use Sentry::Runtime        ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
-use List::Util                          qw(max);
+use List::Util                          qw(any max);
 use Scalar::Util                        qw(weaken);
 use Sentry::Transport::Connection       ();
 use Sentry::Transport::Queue            ();
@@ -33,6 +33,9 @@ use constant _SENTRY_API_VERSION => '7';
 use constant _CLIENT_REPORT_INTERVAL => 30;
 
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
+
+# The items attachments belong to
+use constant _EVENT_TYPES => { map { ($_ => 1) } qw(event transaction) };
 
 # Like sentry-ruby: Sentry usually runs close to the applications, so small
 # envelopes are not worth the CPU time, which in the Mojo sender is spent
@@ -339,11 +342,17 @@ sub _request_for ($self, $envelope) {
   my $description = _describe($envelope);
   my $rate_limits = $state->rate_limits;
 
-  # Client reports are never rate limited
-  for my $item ($envelope->remove_items(sub ($item) {
+  # Client reports are never rate limited. Attachments belong to their
+  # event: without it, they would only use up quota.
+  my $limited = sub ($item) {
     my $category = $item->category;
-    $category ne Sentry::Envelope::Item::INTERNAL_CATEGORY
+    return $category ne Sentry::Envelope::Item::INTERNAL_CATEGORY
       && $rate_limits->is_limited($category);
+  };
+  my $event_limited
+    = any { _EVENT_TYPES->{ $_->type } && $limited->($_) } $envelope->items->@*;
+  for my $item ($envelope->remove_items(sub ($item) {
+    $limited->($item) || ($event_limited && $item->type eq 'attachment');
   })) {
     logger->log(
       sprintf('Rate limited, dropping %s of %s', $item->type, $description),

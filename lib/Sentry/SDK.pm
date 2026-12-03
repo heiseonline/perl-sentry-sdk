@@ -920,7 +920,8 @@ L</debug>
 
 L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
 L</include_source_context>, L</project_root>, L</"in_app_include,
-in_app_exclude">, L</before_breadcrumb>, L</max_breadcrumbs>
+in_app_exclude">, L</before_breadcrumb>, L</max_breadcrumbs>,
+L</max_attachment_size>
 
 =item Tracing
 
@@ -1405,6 +1406,11 @@ as the result of their C<TO_JSON> method or as string.
 Messages (L</capture_message>) get the stack trace of the place they were
 captured at. Disabled by default, as in the official SDKs: Sentry groups
 messages by their text then, otherwise by the stack trace.
+
+=head3 max_attachment_size
+
+Attachments (L<Sentry::Attachment>) larger than this many bytes are not
+sent, default 20 MiB.
 
 =head3 include_source_context
 
