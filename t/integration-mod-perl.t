@@ -125,6 +125,12 @@ describe 'Sentry::Integration::ModPerl' => sub {
       ];
   };
 
+  it 'gives errors of requests without cookies the request data' => sub {
+    serve(request(), sub ($r) { Sentry::SDK->capture_message('no cookies') });
+
+    is_deeply $transport->events->[0]{request}{url}, 'http://example.com/';
+  };
+
   it 'keeps the data of requests apart' => sub {
     serve(request(), sub ($r) { Sentry::SDK->set_user({ id => 'jane' }) });
     serve(request(), sub ($r) { Sentry::SDK->capture_message('second') });

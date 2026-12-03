@@ -36,7 +36,7 @@ sub headers ($self) {
 }
 
 sub cookies ($self) {
-  return $self->parse_cookies($self->_r->headers_in->get('Cookie'));
+  return $self->parse_cookies(scalar $self->_r->headers_in->get('Cookie'));
 }
 
 sub env ($self) {

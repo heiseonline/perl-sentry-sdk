@@ -10,7 +10,8 @@ $r->push_handlers($phase => $cb)       adds a handler for this request only
 $r->method, unparsed_uri, args         request line: method, URI as sent
                                        (with query string), query string
 $r->headers_in                         APR::Table: get($name) (first value,
-                                       case-insensitive), do($cb) (all
+                                       case-insensitive; in list context
+                                       all values, maybe none), do($cb) (all
                                        pairs, stops when $cb returns false)
 $r->notes                              APR::Table; mod_perl and
                                        ModPerl::Registry set 'error-notes'
