@@ -33,8 +33,11 @@ pod_coverage_ok($_)
 pod_coverage_ok($_) for qw(
   Sentry::Integration::Base
   Sentry::Integration::DBI
+  Sentry::Integration::Log4perl
+  Sentry::Integration::Logging
   Sentry::Integration::LwpUserAgent
   Sentry::Integration::MojoIOLoop
+  Sentry::Integration::MojoLog
   Sentry::Integration::MojoTemplate
   Sentry::Integration::MojoUserAgent
 );

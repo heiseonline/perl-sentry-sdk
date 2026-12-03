@@ -230,6 +230,13 @@ undef sends none.
 
 =head1 METHODS
 
+=head2 new
+
+  my $integration = Sentry::Integration::MojoLog->new(level => 'warning');
+
+Takes the attributes above. A threshold that is no severity is reported
+with a warning and records nothing.
+
 =head2 ignore_logger
 
   Sentry::Integration::Logging->ignore_logger('My::Noisy');
