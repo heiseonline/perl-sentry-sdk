@@ -11,7 +11,9 @@
 
 [Quick start](#quick-start) · [What you get](#what-you-get) · [Integrations](#integrations) · [Privacy](#privacy-by-default) · [Manual](https://metacpan.org/pod/Sentry::SDK::Manual) · [Upgrading from 1.x](../MIGRATION.md) · [API reference](https://metacpan.org/pod/Sentry::SDK)
 
-<img src="images/error.png" width="860" alt="An unhandled exception in Sentry: the stack trace of a Perl module with source context and the local variables of the frame, a password among them filtered">
+<img src="images/error.png" width="820" alt="An unhandled exception in Sentry: the stack trace of a Perl module with source context and the local variables of the frame, a password among them filtered">
+
+<sub>An unhandled exception from a Perl module: source context and the local variables of the frame, the password filtered.</sub>
 
 </div>
 
@@ -151,7 +153,18 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 
 ## What you get
 
-<img src="images/trace.png" alt="The trace of one request in Sentry: database, Redis, cache and template spans, and HTTP calls to two other services with their own spans">
+<p align="center">
+  <img src="images/trace.png" alt="The trace of one request in Sentry: database, Redis, cache and template spans, and HTTP calls to other services with their own spans">
+  <br>
+  <sub>One request across several services: database, Redis, cache and template spans, and the HTTP calls between them.</sub>
+</p>
+
+<details>
+<summary>More: the breadcrumbs of the error above</summary>
+<p align="center">
+  <img src="images/breadcrumbs.png" width="700" alt="The breadcrumbs of the error in Sentry: SQL queries, an HTTP call with its status and log messages of the application, newest first">
+</p>
+</details>
 
 | | |
 |---|---|
