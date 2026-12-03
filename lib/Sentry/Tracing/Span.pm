@@ -153,3 +153,144 @@ sub finish ($self) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Tracing::Span - A timed operation within a transaction
+
+=head1 SYNOPSIS
+
+  my $parent = Sentry::SDK->get_current_span or return;
+
+  my $span = $parent->start_child({
+    op          => 'file.read',
+    description => 'read the price list',
+  });
+  $span->set_data('file.size' => -s $path);
+  ...
+  $span->finish;
+
+=head1 DESCRIPTION
+
+A span measures one operation (a database query, an HTTP request, a
+template...) of a L<Sentry::Tracing::Transaction>, the root span. Spans are
+sent with their transaction when it finishes; see
+L<span operations|https://develop.sentry.dev/sdk/telemetry/traces/span-operations/>
+for the usual values of C<op>.
+
+The integrations create spans for the calls they instrument as children of
+the active span (L<Sentry::SDK/"get_current_span">). Start a span of your
+own with L</start_child>; a span is not made the active one by starting it
+(see C<set_span> in L<Sentry::Scope>).
+
+=head1 ATTRIBUTES
+
+Accessors: they return the value; with an argument, they set it and return
+the span.
+
+=head2 op
+
+Short code of the kind of operation, e.g. C<db.sql.query>.
+
+=head2 description
+
+What the span does, e.g. the SQL statement. Spans of the same kind of
+operation should have the same description (no ids in it).
+
+=head2 status
+
+The outcome, one of the values of L<Sentry::Tracing::Status>, see
+L</set_http_status>.
+
+=head2 tags
+
+A hash of tags; Sentry expects values of up to 200 characters.
+
+=head2 data
+
+A hash of further data, or C<undef>, see L</set_data>.
+
+=head2 start_timestamp, timestamp
+
+Start and end as epoch seconds with fractions. C<timestamp> stays C<undef>
+until the span has finished.
+
+=head2 trace_id, span_id, parent_span_id
+
+The ids of the trace, of this span and of its parent: their hex values as
+strings or as objects that stringify to them (see L<Sentry::Tracing::Id>).
+
+=head2 sampled
+
+Whether the trace is sampled, inherited from the parent. Unsampled spans
+are never sent; sampled ones may still be dropped (see L</finish>).
+
+=head1 METHODS
+
+=head2 start_child
+
+  my $child = $span->start_child({ op => 'db.sql.query', description => $sql });
+
+Starts a child span now with the given attributes; trace, parent and
+sampling decision are taken from this span, whatever is given. Beyond C<max_spans> per transaction (see
+L<Sentry::SDK/"max_spans">) the child works as usual, but is not sent.
+
+=head2 set_tag
+
+  $span->set_tag(cache_hit => 'true');
+
+Sets a tag. Returns the span.
+
+=head2 set_data
+
+  $span->set_data('db.system' => 'mysql');
+
+Sets an entry of L</data>. Returns the span.
+
+=head2 set_http_status
+
+  $span->set_http_status(404);
+
+Sets the tag C<http.status_code>, the data C<http.response.status_code>
+and the L</status> matching the code (see
+L<Sentry::Tracing::Status/"from_http_code">). Returns the span.
+
+=head2 finish
+
+  $span->finish;
+
+Ends the span now. Finishing it again changes nothing. Spans not finished
+when their transaction finishes are not sent.
+
+=head2 to_trace_parent
+
+  my $sentry_trace = $span->to_trace_parent;    # "<trace_id>-<span_id>-1"
+
+The value of the C<sentry-trace> header that makes this span the parent of
+the receiving service's transaction. The sampling flag is left out if the
+decision is unknown. L<Sentry::SDK/"get_traceparent, get_baggage">
+gives the one of the current trace.
+
+=head1 INTERNAL METHODS
+
+Used by the SDK; not part of the public API, may change without notice.
+
+=head2 get_trace_context, dynamic_sampling_context, TO_JSON
+
+The C<trace> context of events, the dynamic sampling context of the trace
+and the span as sent to Sentry.
+
+=head2 spans, transaction, request
+
+The child spans, the transaction the span belongs to (weakly referenced),
+and request data a transaction is sent with (the SDK takes it from the
+scope instead).
+
+=head1 SEE ALSO
+
+L<Sentry::Tracing::Transaction>, L<Sentry::SDK/"get_current_span">,
+L<Sentry::SDK/"start_transaction">
+
+=cut

@@ -76,3 +76,72 @@ sub _rfc3339 ($epoch) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Envelope - The unit of data a transport sends to Sentry
+
+=head1 SYNOPSIS
+
+  sub send_envelope ($self, $envelope) {
+    my $body = $envelope->serialize;
+    for my $item ($envelope->items->@*) {
+      say $item->type;    # event or transaction
+    }
+    ...
+  }
+
+=head1 DESCRIPTION
+
+An L<envelope|https://develop.sentry.dev/sdk/data-model/envelopes/>: headers
+(event id, DSN, SDK, the dynamic sampling context of the trace) and items
+(L<Sentry::Envelope::Item>). The client creates one per event, with the
+event or transaction as its only item, and passes it to the
+L<Sentry::Transport>; L<Sentry::Transport::Http> adds client reports
+itself. L<Sentry::Transport::Memory> keeps the envelopes for tests.
+
+=head1 ATTRIBUTES
+
+=head2 headers
+
+The envelope headers, a hash reference.
+
+=head2 items
+
+The L<Sentry::Envelope::Item> objects, an array reference.
+
+=head1 METHODS
+
+=head2 serialize
+
+  my $bytes = $envelope->serialize;
+
+The envelope in the format of Sentry's envelope endpoint, with C<sent_at>
+set to now: the headers as a JSON line, followed by each item:
+its header line and its payload.
+
+=head1 INTERNAL METHODS
+
+Used by the SDK; not part of the public API, may change without notice.
+
+=head2 for_event
+
+  my $envelope = Sentry::Envelope->for_event(\%event, $dsn, \%sampling_context);
+
+The envelope of an event or transaction.
+
+=head2 add_item, remove_items
+
+  $envelope->add_item($item);
+  my @removed = $envelope->remove_items(sub ($item) { ... });
+
+Add an item (returning the envelope), and remove the items the callback
+returns true for (returning them), e.g. those of rate-limited categories.
+
+=head1 SEE ALSO
+
+L<Sentry::Transport>, L<Sentry::Envelope::Item>
+
+=cut

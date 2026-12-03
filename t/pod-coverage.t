@@ -18,6 +18,16 @@ pod_coverage_ok('CGI::Application::Plugin::Sentry');
 pod_coverage_ok('Mojolicious::Plugin::SentrySDK')
   if eval { require Mojolicious; 1 };
 pod_coverage_ok('Sentry::Scope');
+pod_coverage_ok($_) for qw(
+  Sentry::Client
+  Sentry::DSN
+  Sentry::Envelope
+  Sentry::Envelope::Item
+  Sentry::Severity
+  Sentry::Tracing::Span
+  Sentry::Tracing::Status
+  Sentry::Tracing::Transaction
+);
 pod_coverage_ok($_)
   for qw(Sentry::Transport Sentry::Transport::Http Sentry::Transport::Memory);
 pod_coverage_ok($_) for qw(

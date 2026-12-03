@@ -595,3 +595,110 @@ sub _extract_sampling_context ($event) {
 
 1;
 
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Client - Turns captured data into events and hands them to the transport
+
+=head1 SYNOPSIS
+
+  my $client = Sentry::SDK->get_client;
+
+  if (my $dbi = $client->get_integration('Sentry::Integration::DBI')) {
+    ...
+  }
+
+  $client->flush(5) or warn 'not everything was sent to Sentry';
+
+=head1 DESCRIPTION
+
+L<Sentry::SDK/"init"> creates the client from the options and puts it on the
+global scope; L<Sentry::SDK/"get_client"> returns it (before C<init>, and
+without DSN and C<transport>, a L<Sentry::Client::NoOp> with the same
+interface). The client applies the options (sampling, L<Sentry::SDK/"ignore_errors">,
+L<Sentry::SDK/"before_send">, limits...) and the data of the scopes to an
+event and passes it to its L<Sentry::Transport>.
+
+Applications capture through L<Sentry::SDK>, which adds the data of the
+scopes in effect; there is no need to create a client.
+
+=head1 METHODS
+
+=head2 is_active
+
+False once the client is closed (see L</close>): it captures nothing then.
+
+=head2 get_integration
+
+  my $integration = $client->get_integration('Sentry::Integration::DBI');
+
+The instance of the given integration class the client uses, C<undef> if it
+uses none.
+
+=head2 flush
+
+  my $all_sent = $client->flush($timeout);
+
+Sends what is pending within C<$timeout> seconds (default:
+L<Sentry::SDK/"shutdown_timeout">) and returns whether all of it was sent,
+see L<Sentry::SDK/"flush">.
+
+=head2 close
+
+  my $all_sent = $client->close($timeout);
+
+Like L</flush>, but the client captures nothing afterwards.
+
+=head1 INTERNAL METHODS
+
+Used by the SDK and its integrations; not part of the public API, may
+change without notice.
+
+=head2 new
+
+  my $client = Sentry::Client->new(_options => \%options);
+
+Creates a client from the options of L<Sentry::SDK/"init">.
+
+=head2 get_options
+
+The normalized options, a hash reference to be treated as read-only.
+
+=head2 transport, integrations, setup_integrations, update_callbacks
+
+The transport and the integrations of the client, installing the
+integrations, and replacing the callback options (L<Sentry::SDK/"before_send">
+etc.) of a persistent process per request.
+
+=head2 should_propagate_trace, org_id, is_tracing_enabled, dynamic_sampling_context
+
+What distributed tracing needs of the options, see
+L<Sentry::SDK/"DISTRIBUTED TRACING">.
+
+=head2 capture_message, capture_exception, capture_event
+
+  my $event_id = $client->capture_message($message, $level, \%hint, $scope);
+  my $event_id = $client->capture_exception($exception, \%hint, $scope);
+  my $event_id = $client->capture_event(\%event, \%hint, $scope);
+
+Capture with the data of C<$scope> only (none if not given) and return the
+event id, or C<undef> if the event was not sent. Use the functions of
+L<Sentry::SDK>, which pass the data of all scopes in effect.
+
+=head2 event_from_message, event_from_exception
+
+The event data of a message or an exception.
+
+=head2 record_lost_event
+
+  $client->record_lost_event($reason, $category, $quantity);
+
+Records data the SDK dropped for the client reports, see
+L<Sentry::Transport/"record_lost_event">.
+
+=head1 SEE ALSO
+
+L<Sentry::SDK>, L<Sentry::Client::NoOp>, L<Sentry::Transport>
+
+=cut

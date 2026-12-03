@@ -68,3 +68,74 @@ sub serialize ($self) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Envelope::Item - One item of an envelope, e.g. an event
+
+=head1 SYNOPSIS
+
+  for my $item ($envelope->items->@*) {
+    next if $item->type ne 'event';
+    say $item->payload->{event_id};
+  }
+
+=head1 DESCRIPTION
+
+An item of a L<Sentry::Envelope>, see
+L<envelope items|https://develop.sentry.dev/sdk/data-model/envelopes/#items>.
+
+=head1 ATTRIBUTES
+
+=head2 type
+
+The item type, e.g. C<event>, C<transaction> or C<client_report>.
+
+=head2 payload
+
+The content: a data structure, serialized as JSON, or a byte string.
+
+=head2 headers
+
+Further item headers, a hash reference (C<type> and C<length> are added on
+serialization).
+
+=head1 METHODS
+
+=head2 category
+
+The L<data category|https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions>
+of the item type, e.g. C<error> for C<event>, which rate limits and client
+reports count by; C<default> for unknown types.
+
+=head2 serialize
+
+  my $bytes = $item->serialize;
+
+The item headers as JSON line, followed by the payload.
+
+=head1 INTERNAL METHODS
+
+Used by the SDK; not part of the public API, may change without notice.
+
+=head2 for_event
+
+The item of an error, message or transaction event.
+
+=head2 quantities
+
+What a discarded item counts as in client reports: a transaction also
+counts its spans.
+
+=head2 INTERNAL_CATEGORY
+
+A constant: the category of SDK-internal items (client reports), which is never rate
+limited nor reported as discarded.
+
+=head1 SEE ALSO
+
+L<Sentry::Envelope>
+
+=cut

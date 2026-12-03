@@ -56,3 +56,66 @@ sub _parse_project_id ($self, $path) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::DSN - The parts of a Sentry DSN
+
+=head1 SYNOPSIS
+
+  my $dsn = Sentry::DSN->parse('https://key@o1.ingest.sentry.io/42');
+
+  $dsn->host;          # o1.ingest.sentry.io
+  $dsn->project_id;    # 42
+  $dsn->user;          # key, the public key
+
+=head1 DESCRIPTION
+
+A L<DSN|https://docs.sentry.io/concepts/key-terms/dsn-explainer/> tells the
+SDK where to send events: C<{protocol}://{public_key}@{host}{path}/{project_id}>.
+L<Sentry::Transport::Http/"new"> takes one.
+
+=head1 METHODS
+
+=head2 parse
+
+  my $dsn = Sentry::DSN->parse($string);
+
+The DSN of the string; the string itself if it is false (C<undef>, empty).
+Does not validate it; L<Sentry::SDK/"init"> does.
+
+=head2 protocol, host, port, host_port
+
+The scheme in lower case (C<https> or C<http>), the host (an IPv6 address
+in brackets), the port (C<undef> if the DSN names none)
+and C<host:port> (the host alone without port).
+
+=head2 user, pass
+
+The public key, and the deprecated secret key if any (URL-unescaped).
+
+=head2 path
+
+The path before the project id, e.g. C</sentry> if Sentry runs below
+C</sentry>, else C<''>.
+
+=head2 project_id
+
+The project id, the number at the end of the path.
+
+=head2 org_id
+
+The organization id of a host like C<o1234.ingest.sentry.io> (sentry.io),
+C<undef> for other hosts.
+
+=head2 to_public_string
+
+The DSN without the secret key.
+
+=head1 SEE ALSO
+
+L<Sentry::SDK/"dsn">
+
+=cut

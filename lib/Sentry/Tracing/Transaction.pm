@@ -213,3 +213,116 @@ sub set_name ($self, $name, $source = 'custom') {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Tracing::Transaction - The root span of a unit of work, sent to Sentry with its spans
+
+=head1 SYNOPSIS
+
+  my $transaction = Sentry::SDK->start_transaction({
+    name => 'nightly import',
+    op   => 'task',
+  });
+  Sentry::SDK->get_current_scope->set_span($transaction);
+
+  my $span = $transaction->start_child({ op => 'db.sql.query' });
+  ...
+  $span->finish;
+
+  $transaction->finish;
+
+=head1 DESCRIPTION
+
+A transaction is a L<Sentry::Tracing::Span> that represents a whole unit of
+work, e.g. a request or a job, and is sent to Sentry with its child spans
+when it finishes. The framework integrations start and finish one per
+request; start your own with L<Sentry::SDK/"start_transaction"> for jobs and
+scripts.
+
+Whether it is sampled is decided when it starts: by an incoming trace's
+sampling decision, else by L<Sentry::SDK/"traces_sample_rate">. Without
+that option (tracing disabled) no transaction is sent, but the
+integrations work as usual. The spans of an unsampled transaction are
+created as usual, but not sent.
+
+=head1 ATTRIBUTES
+
+Those of L<Sentry::Tracing::Span>, and:
+
+=head2 name
+
+The name Sentry groups transactions by, e.g. C<GET /users/:id>. Defaults to
+C<< <unlabeled transaction> >>. See L</set_name>.
+
+=head2 source
+
+How the name was made, see
+L<transaction sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>:
+C<custom>, C<url>, C<route>, C<view>, C<component> or C<task>. Names from
+URLs (C<url>) may be grouped by Sentry and are kept out of the dynamic
+sampling context.
+
+=head2 sampled
+
+Whether the transaction is sampled. A sampled one may still be dropped,
+e.g. by L<Sentry::SDK/"ignore_transactions"> or
+L<Sentry::SDK/"before_send_transaction">. Passing it to
+L<Sentry::SDK/"start_transaction"> forces the decision, also against an
+incoming trace's, while tracing is enabled.
+
+=head1 METHODS
+
+Those of L<Sentry::Tracing::Span>, and:
+
+=head2 set_name
+
+  $transaction->set_name('GET /users/:id', 'route');
+
+Sets L</name> and L</source> (default C<custom>). Returns the transaction.
+L<Sentry::SDK/"set_transaction_name"> renames the transaction of the
+current request.
+
+=head2 finish
+
+  my $event_id = $transaction->finish;
+
+Ends the transaction and sends it with its finished descendant spans, in
+the scopes it was started in (so that their data applies even if it
+finishes in a callback running in other scopes). Unfinished spans are left
+out. Returns the event id if it was sent, else C<undef> or an empty list
+(not sampled, dropped, or already finished).
+
+=head1 INTERNAL METHODS
+
+Used by the SDK; not part of the public API, may change without notice.
+
+=head2 decide_sampling
+
+Makes the sampling decision from the client options and the sampling
+context, see L<Sentry::SDK/"start_transaction">.
+
+=head2 dynamic_sampling_context
+
+The dynamic sampling context of the trace, frozen when first asked for.
+
+=head2 transaction
+
+Returns the transaction itself, as the transaction of the root span.
+
+=head2 sample_rate, sampling_method, max_spans, propagation_context, isolation_scope, scope
+
+Data of the sampling decision, the span limit, the trace, and the scopes it
+is sent in.
+
+=head2 context
+
+Unused.
+
+=head1 SEE ALSO
+
+L<Sentry::SDK/"start_transaction">, L<Sentry::Tracing::Span>
+
+=cut
