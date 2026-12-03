@@ -99,7 +99,11 @@ sub _read ($self, $wait) {
     my $read = sysread $self->_socket, my $chunk, _READ_SIZE;
     if (!defined $read) {
       next if $!{EINTR};
-      logger->error("Reading envelopes failed: $!", __PACKAGE__);
+
+      # The worker ended without reading all acknowledgements: it is gone
+      # all the same
+      logger->error("Reading envelopes failed: $!", __PACKAGE__)
+        if !$!{ECONNRESET};
     }
     if (!$read) {
       $self->_ended_at(Time::HiRes::time);
