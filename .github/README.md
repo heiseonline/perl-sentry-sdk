@@ -115,7 +115,14 @@ Sentry::SDK->init({ dsn => $ENV{SENTRY_DSN} });
 eval { run_import(); 1 } or Sentry::SDK->capture_exception($@);
 ```
 
-<!-- TODO: zero-config variant (Sentry::SDK::Auto via PERL5OPT) and cron check-ins -->
+Exceptions nobody catches are reported as well. Without changing the script, [`Sentry::SDK::Auto`](https://metacpan.org/pod/Sentry::SDK::Auto) initializes the SDK from the `SENTRY_*` environment variables:
+
+```sh
+SENTRY_DSN=... perl -MSentry::SDK::Auto import.pl
+# or for every perl process: export PERL5OPT=-MSentry::SDK::Auto
+```
+
+<!-- TODO: cron check-ins -->
 
 </details>
 

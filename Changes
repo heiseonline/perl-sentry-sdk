@@ -524,6 +524,10 @@ Revision history for Sentry-SDK
     - Sentry::SDK->flush($timeout) waits for events sent in the
       background, Sentry::SDK->close($timeout) additionally disables the
       client. Both are available on Sentry::Client as well.
+    - Sentry::SDK::Auto initializes the SDK from the SENTRY_* environment
+      variables when loaded: `perl -MSentry::SDK::Auto script.pl`, or
+      PERL5OPT=-MSentry::SDK::Auto, reports the uncaught exceptions of
+      scripts without a code change.
     - Sentry::Scope->use_scopes($isolation, $current, $cb) puts given
       scopes in effect for the duration of $cb, e.g. for callbacks of
       non-blocking operations. Mojolicious helper sentry->run_in_scope($cb).
