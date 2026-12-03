@@ -207,4 +207,12 @@ subtest 'uses a client of its own in a forked child' => sub {
   is_deeply [$same == $parent, $sender->_client == $parent], [1, ''];
 };
 
+subtest 'opens a new connection after disconnect' => sub {
+  my $sender = sender('https://sentry.example.com/');
+  my $before = $sender->_client;
+  $sender->disconnect;
+
+  isnt $sender->_client, $before;
+};
+
 done_testing;

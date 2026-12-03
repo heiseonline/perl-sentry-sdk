@@ -783,6 +783,11 @@ Revision history for Sentry-SDK
       reported as error, once per heartbeat interval. Callbacks of timers
       and requests of the application no longer run while the SDK sends
       at exit.
+    - Mojolicious plugin: the manager of a preforking server (prefork,
+      hypnotoad) closes its connection to Sentry before it forks the
+      workers. Each worker kept a copy of the connection opened for events
+      at startup, often for its whole life: workers send in the background
+      on connections of their event loop.
     - SENTRY_DEBUG values can no longer make logging die.
     - A single string as trace_propagation_targets no longer dies.
 

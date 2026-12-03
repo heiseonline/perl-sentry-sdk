@@ -50,6 +50,12 @@ sub _client ($self) {
   return $self->_http;
 }
 
+# The next request opens a new connection
+sub disconnect ($self) {
+  delete $self->{_http};
+  return;
+}
+
 # Returns the requests that were rejected: none, all are sent
 sub send ($self, @requests) {
   for my $request (@requests) {

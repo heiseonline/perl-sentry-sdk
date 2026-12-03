@@ -346,6 +346,14 @@ sub _handle_response ($self, $state, $response, $request) {
   return;
 }
 
+# Closes the connection kept open for the next envelope, e.g. before a
+# server forks its workers. Envelopes sent in the background are pending on
+# connections of the running event loop, which the parent does not run.
+sub disconnect ($self) {
+  $self->_sender->disconnect;
+  return;
+}
+
 # Held back envelopes first, then the client report, then whatever is
 # pending in the background, all within $timeout
 sub flush ($self, $timeout = undef) {
@@ -411,6 +419,16 @@ time C<$deadline> at the latest, if given.
 
 The client reports of all transports of the process sending to the same
 Sentry.
+
+=head2 disconnect
+
+  $transport->disconnect;
+
+Closes the connection that L<HTTP::Tiny> keeps open for the next envelope;
+the next one opens a new connection. For servers forking their workers
+after the SDK sent something, e.g. the Mojolicious plugin with a preforking
+server: each worker would otherwise keep a copy of the parent's
+connection open.
 
 =head2 flush
 

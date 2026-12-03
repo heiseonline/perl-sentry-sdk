@@ -17,6 +17,15 @@ sub register ($self, $app, $conf) {
   Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* })
     if $conf->%* || !Sentry::Scope->get_client->is_active;
 
+  # The manager of a preforking server (prefork, hypnotoad) forks its
+  # workers after this; each would keep a copy of the connection the
+  # manager opened for events at startup
+  $app->hook(
+    before_server_start => sub ($server, @) {
+      guarded(sub { _disconnect() }) if $server->isa('Mojo::Server::Prefork');
+    }
+  );
+
   # around_dispatch also covers hooks, bridges and rendering, not only the
   # action
   $app->hook(
@@ -75,6 +84,14 @@ sub register ($self, $app, $conf) {
         sub { $cb->(Sentry::Scope->get_isolation_scope) });
     }
   );
+}
+
+sub _disconnect () {
+  my $client = Sentry::SDK->get_client;
+  return if !$client->can('transport');
+  my $transport = $client->transport;
+  $transport->disconnect if $transport->can('disconnect');
+  return;
 }
 
 # Each request is a trace of its own. Breadcrumbs and spans recorded

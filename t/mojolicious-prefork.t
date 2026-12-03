@@ -201,6 +201,23 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       };
   };
 
+  # Else each worker would hold a copy of it, open until it sends itself
+  it 'closes the connection of the manager before the workers fork' => sub {
+    my $sentry = Local::FakeSentry->start;
+    my ($pid)  = start_server($sentry, 1);
+    my $closed = sub {
+      my ($manager)
+        = grep { (payload($_)->{message} // '') eq 'manager' }
+        $sentry->received->@*;
+      return $manager && grep { $_ == $manager->{port} } $sentry->closed->@*;
+    };
+    $sentry->wait_until($closed, 5);
+    my $closed_while_running = $closed->() ? 1 : 0;
+    my $stderr               = stop_server($pid, 'QUIT');
+
+    is_deeply [$closed_while_running, $stderr], [1, ''];
+  };
+
   it 'sends what a worker stopped gracefully has pending, once' => sub {
 
     # Answers late: the worker exits while waiting for the response
