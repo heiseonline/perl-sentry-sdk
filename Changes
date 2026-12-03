@@ -555,8 +555,9 @@ Revision history for Sentry-SDK
       integration are skipped without it. Migration: none.
     - Future::AsyncAwait is a new test recommendation: the test of async
       subs resuming in their scopes is skipped without it. Migration: none.
-    - DBIx::Class is a new test recommendation: the tests of its
-      integration are skipped without it. Migration: none.
+    - DBIx::Class and Search::Elasticsearch are new test
+      recommendations: the tests of their integrations are skipped
+      without them. Migration: none.
     - PadWalker is a new recommendation, for the variables of stack trace
       frames (include_local_variables); without it, frames carry none.
       Migration: none.
@@ -795,6 +796,12 @@ Revision history for Sentry-SDK
       db.system, db.name, db.operation, db.mongodb.collection and server
       address. Clients get a monitoring_callback, chaining the
       application's.
+    - Sentry::Integration::Elasticsearch (default): requests of
+      Search::Elasticsearch to a node as spans (op db) and breadcrumbs
+      (category elasticsearch), described by method and path (document
+      ids as * without send_default_pii), never the body; with db.system,
+      db.operation, the index as db.collection.name, server address and
+      the response status (also of failed requests).
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without

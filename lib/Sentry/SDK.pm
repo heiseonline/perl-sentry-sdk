@@ -663,6 +663,10 @@ integration.
 
 Commands of the official L<MongoDB> driver.
 
+=item L<Sentry::Integration::Elasticsearch>
+
+Requests of L<Search::Elasticsearch>.
+
 =item L<Sentry::Integration::Redis>
 
 Commands of L<Redis> and L<Redis::Fast>.

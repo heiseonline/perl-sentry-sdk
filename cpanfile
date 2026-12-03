@@ -62,6 +62,7 @@ on 'test' => sub {
   recommends 'Net::Amazon::S3';
   recommends 'Plack';
   recommends 'Redis';
+  recommends 'Search::Elasticsearch';
   recommends 'Redis::Fast';
   recommends 'SOAP::Lite';
   recommends 'Starman';

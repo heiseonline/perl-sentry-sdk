@@ -1,0 +1,145 @@
+package Sentry::Integration::Elasticsearch;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use Scalar::Util  qw(blessed);
+use Sentry::Scope ();
+use Sentry::Util  qw(parameterize_segment);
+
+# Its wrappers sit between the application and Elasticsearch: croak of the
+# client reports the application's line, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+sub origin ($self) {'auto.db.elasticsearch'}
+
+# The connection classes of Search::Elasticsearch: each request to a node,
+# also each retry on another node, passes their perform_request
+use constant _CONNECTIONS => map {"Search::Elasticsearch::Cxn::$_"}
+  qw(HTTPTiny LWP NetCurl Hijk);
+
+sub install ($self) {
+  for my $class (_CONNECTIONS) {
+    $self->patch(
+      $class, $class,
+      'perform_request',
+      sub ($integration, $orig, $cxn, $params, @args) {
+        return $integration->_request($cxn, $params,
+          sub { $orig->($cxn, $params, @args) });
+      }
+    );
+  }
+  return;
+}
+
+sub _request ($self, $cxn, $params, $code) {
+  my $request
+    = Sentry::Integration::Base::guarded(
+      sub { $self->_describe($cxn, $params) })
+    or return $code->();
+
+  return $self->in_span(
+    $request,
+    sub ($span) { $code->() },
+    sub ($span, $error, $status = undef, @) {
+
+      # Status codes of failed requests are only in the error
+      $status = $error->{vars}{status_code}
+        if blessed $error && ref $error->{vars} eq 'HASH';
+      $span->set_http_status($status)
+        if $span && defined $status && $status =~ /\A\d+\z/;
+      $self->add_query_source($span);
+      $self->add_breadcrumb({
+        type     => 'query',
+        category => 'elasticsearch',
+        message  => $request->{description},
+        data     => { $request->{data}->%* },
+      })
+        if $self->breadcrumbs;
+    }
+  );
+}
+
+# APIs whose next segment is a document id, which may be anything (a user
+# name, a mail address)
+my %BEFORE_ID
+  = map { ($_ => 1) } qw(_create _doc _explain _source _termvectors _update);
+
+sub _without_ids (@path) {
+  return map {
+    $_ > 0 && $BEFORE_ID{ $path[$_ - 1] }
+      ? '*'
+      : parameterize_segment($path[$_])
+  } 0 .. $#path;
+}
+
+# The method and path of the request, the endpoint. The body (the query)
+# is left out: it holds the values searched for. Without send_default_pii,
+# document ids and path segments that look like ids become "*".
+sub _describe ($self, $cxn, $params) {
+  my $method = uc($params->{method} // 'GET');
+  my @path   = grep {length} split m{/}, $params->{path} // '';
+  @path = _without_ids(@path)
+    if !Sentry::Scope->get_client->get_options->{send_default_pii};
+
+  my ($operation) = map {s/\A_//r} grep {/\A_\w/} @path;
+  my $index = @path && $path[0] !~ /\A_/ ? $path[0] : undef;
+  my ($host, $port) = map { $cxn->can($_) ? $cxn->$_ : undef } qw(host port);
+
+  return {
+    op          => 'db',
+    description => "$method /" . join('/', @path),
+    data        => {
+      'db.system'           => 'elasticsearch',
+      'http.request.method' => $method,
+      defined $operation ? ('db.operation'       => $operation)         : (),
+      defined $index     ? ('db.collection.name' => $index)             : (),
+      defined $host      ? ('server.address'     => $host)              : (),
+      defined $port && $port =~ /\A\d+\z/ ? ('server.port' => 0+ $port) : (),
+    },
+  };
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::Elasticsearch - Spans and breadcrumbs for Search::Elasticsearch requests
+
+=head1 DESCRIPTION
+
+Enabled by default. Records every request of L<Search::Elasticsearch> to a
+node as span (op C<db>) and breadcrumb (category C<elasticsearch>),
+described by the method and path, e.g. C<GET /articles/_search>; a retry on
+another node is a span of its own. The body, the query, is never recorded,
+as it holds the values searched for; without
+L<Sentry::SDK/"send_default_pii">, document ids and path segments that
+look like ids are replaced by C<*>. Spans carry C<db.system>
+(C<elasticsearch>), C<db.operation> (the API of the path, e.g. C<search>,
+C<doc>, C<bulk>), C<db.collection.name> (the index), C<server.address>,
+C<server.port>, C<http.request.method> and C<http.response.status_code>.
+The span status follows the response status (e.g. C<not_found> for 404);
+requests failing without response get C<internal_error>.
+
+Requests through the connection classes C<HTTPTiny> (the default), C<LWP>,
+C<NetCurl> and C<Hijk> are recorded; the asynchronous client
+(L<Search::Elasticsearch::Async>) is not.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.db.elasticsearch>
+(see L<Sentry::Integration::Base/"origin">).
+
+=back
+
+=cut
