@@ -26,10 +26,11 @@ use Cwd            qw(abs_path);
 use File::Basename qw(dirname);
 use HTTP::Tiny;
 use JSON::PP;
-use List::Util qw(first);
+use List::Util qw(first sum0);
 use POSIX ();
 use Test::More;
 use Time::HiRes qw(time sleep);
+use Time::Local ();
 
 use constant {
   FRONTEND      => 'http://127.0.0.1:' . ($ENV{E2E_FRONTEND_PORT} // 38080),
@@ -76,7 +77,8 @@ my @compose = (qw(docker compose -p sentry-sdk-e2e -f), "$dir/compose.yaml",
 
 # Not local: compose needs them for "down" in END, too
 $ENV{SENTRY_DSN}         = $dsn;
-$ENV{SENTRY_RELEASE}     = 'sentry-sdk-e2e';
+# Its own release: Sentry counts the sessions of a run by it
+$ENV{SENTRY_RELEASE}     = "sentry-sdk-e2e-$run";
 $ENV{SENTRY_ENVIRONMENT} = 'e2e';
 system(@compose, qw(up -d --build --wait --force-recreate)) == 0
   or BAIL_OUT('docker compose up failed');
@@ -129,6 +131,16 @@ if (EXTENDED) {
     'nightly job';
 }
 
+# A job that fails, then every service stopped as its init system would:
+# gracefully, so that it sends the sessions it still holds
+my $jobs_started = time;
+isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock-sync.pl)), 0,
+  'failing job';
+system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
+  or diag 'hypnotoad did not stop';
+is system(@compose, qw(stop -t 30 frontend hypnotoad account backend modperl)), 0,
+  'services stopped';
+
 # What each request leaves in Sentry, once Sentry has processed it
 my @expected = (
   [frontend => 'transaction', '/orders/'],
@@ -156,7 +168,7 @@ my @expected = (
   [hypnotoad => 'transaction', '/slow'],
   [hypnotoad => 'transaction', '/loyalty/'],
   [frontend => 'transaction', '/checkout'],
-  [backend  => 'transaction', '/prices/'],
+  [backend  => 'transaction', '/prices/1'],
   [backend  => 'transaction', '/stock/'],
   [backend  => 'transaction', '/pay'],
   [backend  => 'error',       '/pay'],
@@ -166,9 +178,11 @@ my @expected = (
   [modperl  => 'transaction', '#crash http://modperl:8080/'],
   [modperl  => 'error',       '#crash http://modperl:8080/'],
   [backend  => 'transaction', '/discounts/'],
+  [account  => 'error',       'stock-sync'],
 );
 my @expected_extended = (
   [frontend => 'transaction', '/search/'],
+  [backend  => 'transaction', '/prices/2'],
   [frontend => 'transaction', '/thumbnails/'],
   [account  => 'transaction', '#statement'],
   [account  => 'transaction', '#staff'],
@@ -189,7 +203,7 @@ subtest 'Sentry processed every event without errors' => sub {
 };
 
 my $order  = $event{'frontend transaction /orders/'};
-my $prices = $event{'backend transaction /prices/'};
+my $prices = $event{'backend transaction /prices/1'};
 my $stock  = $event{'backend transaction /stock/'};
 my ($lwp)  = spans($order, op => 'http.client', description => 'GET http://backend:5000/prices/1');
 my ($mojo) = spans($order, op => 'http.client', description => 'GET http://backend:5000/stock/1');
@@ -199,8 +213,23 @@ subtest 'integrations beyond the common stack' => sub {
   my @events = map { $event{$_} // () } map {"$_->[0] $_->[1] $_->[2]"} @expected_extended;
   plan skip_all => 'not in Sentry' if @events != @expected_extended;
 
-  my @statement = spans($event{'account transaction #statement'}, op => 'db');
-  ok @statement, 'DBIx::Class: spans of its queries through DBI';
+  my @statement = queries($event{'account transaction #statement'});
+  is_deeply [map { $_->{data}{'db.dbix_class.source'} // '' } @statement], [qw(Customer Order)],
+    'DBIx::Class: a span per query, with its result source';
+
+  my $search = $event{'frontend transaction /search/'};
+  my ($missing) = spans($search, op => 'db', description => 'HEAD /products');
+  is $missing && $missing->{status}, 'not_found', 'Elasticsearch: status of a missing index';
+  my @documents = grep { ($_->{data}{'db.system'} // '') eq 'mongodb' } spans($search, op => 'db');
+  ok((grep { ($_->{data}{'db.mongodb.collection'} // '') eq 'reviews' } @documents),
+    'MongoDB: spans of the collection');
+  my ($people) = grep { $_->{description} =~ /\Asearch / }
+    spans($event{'account transaction #staff'}, op => 'db.ldap');
+  is $people && $people->{data}{'db.response.returned_rows'}, 1, 'LDAP: rows of a search';
+
+  my ($tiny) = spans($search, op => 'http.client', description => 'GET http://backend:5000/prices/2');
+  is $event{'backend transaction /prices/2'}{contexts}{trace}{parent_span_id}, $tiny && $tiny->{span_id},
+    'HTTP::Tiny: the call continues in the backend';
 
   my $quote = $event{'account transaction #quote'};
   my ($call) = spans($quote, op => 'http.client');
@@ -214,20 +243,64 @@ subtest 'integrations beyond the common stack' => sub {
     auto.http.http_tiny auto.image.image_magick auto.subprocess.ipc_open3
     auto.subprocess.ipc_cmd auto.template.html_template
     auto.template.libxslt auto.ftp.net_ftp auto.smtp.net_smtp auto.mail.mime_lite
-    auto.rpc.soap_lite
+    auto.rpc.soap_lite auto.db.dbix_class auto.db.elasticsearch auto.db.mongodb
+    auto.db.ldap
   );
-  TODO: {
-    local our $TODO = 'no integration yet';
-    for my $library (qw(mongodb elasticsearch ldap)) {
-      ok((grep {/\Aauto\.[a-z.]*\Q$library\E/} keys %origins), "spans of $library");
-    }
-  }
   TODO: {
     # Mojolicious::Lite loads the plugin, and with it the SDK, only after
     # compiling the application's backticks
     local our $TODO = 'backticks compiled before the SDK is loaded';
     ok $origins{'auto.subprocess.readpipe'}, 'spans with origin auto.subprocess.readpipe';
   }
+};
+
+# A session per request, none of the processes that serve them, and one per
+# run of a job; those with an error event errored or crashed
+subtest 'release health' => sub {
+  my %expected = (total => 1);    # the failing job, which sends no transaction
+  for my $key (keys %count) {
+    my ($type) = $key =~ /\A\S+ (\S+)\z/ or next;
+    $expected{total}     += $count{$key} if $type eq 'transaction';
+    $expected{unhealthy} += $count{$key} if $type eq 'error';
+  }
+  my %status;
+  my $deadline = time + WAIT_SENTRY;
+  while (1) {
+    %status = sessions($ENV{SENTRY_RELEASE});
+    last if sum0(@status{qw(healthy errored crashed abnormal)}) >= $expected{total}
+      || time > $deadline;
+    sleep POLL_SECONDS;
+  }
+  is sum0(@status{qw(healthy errored crashed abnormal)}), $expected{total}, 'one session per transaction'
+    or diag explain \%status;
+  is $status{errored} + $status{crashed}, $expected{unhealthy},
+    'errored or crashed: one per error event' or diag explain \%status;
+  is $status{abnormal}, 0, 'none abnormal';
+
+  my %control = sessions("$ENV{SENTRY_RELEASE}-control");
+  is sum0(@control{qw(healthy errored crashed abnormal)}), 0,
+    'none from hypnotoad controlling the server';
+};
+
+# Check-ins of the jobs, the monitor created from their configuration
+subtest 'cron monitors' => sub {
+  my %expected = ('stock-sync' => 'error', EXTENDED ? ('order-summary' => 'ok') : ());
+  for my $slug (sort keys %expected) {
+    my ($check_in) = grep {
+      ($_->{environment} // '') eq $ENV{SENTRY_ENVIRONMENT}
+        && iso_time($_->{dateCreated}) >= $jobs_started - 5
+    } (eval { api("organizations/$org/monitors/$slug/checkins/") } // [])->@*;
+    is $check_in && $check_in->{status}, $expected{$slug}, "$slug: status of its check-in";
+    ok $check_in && $check_in->{duration}, "$slug: with its duration";
+  }
+};
+
+subtest 'connections to the database' => sub {
+  my @connects = grep { ($_->{description} // '') eq 'connect' }
+    map { spans($_, op => 'db') } values %event;
+  ok @connects, 'spans of connecting';
+  is_deeply [grep { ($_->{data}{'db.user'} // '') ne 'shop' } @connects], [],
+    'with the database user';
 };
 
 subtest 'origin of transactions and spans' => sub {
@@ -239,7 +312,7 @@ subtest 'origin of transactions and spans' => sub {
     modperl   => 'auto.http.cgi_application',    # adopted from mod_perl
   );
   my %span = (
-    'db'              => qr/\Aauto\.db\.dbi\z/,
+    'db'              => qr/\Aauto\.db\.(?:dbi|dbix_class|mongodb|elasticsearch)\z/,
     'db.redis'        => qr/\Aauto\.db\.redis\z/,
     'cache.get'       => qr/\Aauto\.cache\.memcached\z/,
     'cache.put'       => qr/\Aauto\.cache\.memcached\z/,
@@ -267,7 +340,7 @@ subtest 'frontend transaction' => sub {
   is $trace->{op}, 'http.server', 'op';
   is $trace->{status}, 'ok', 'status';
 
-  my @queries = spans($order, op => 'db');
+  my @queries = queries($order);
   # Sentry's API returns SQL reformatted over several lines
   is_deeply [map { $_->{description} =~ s/\s+/ /gr } @queries], [
     'SELECT o.id, o.total, c.id AS customer_id, c.name AS customer FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?',
@@ -361,7 +434,7 @@ subtest 'FastCGI application' => sub {
   is((entry($profile, 'request') // {})->{url}, FRONTEND . '/account/',
     'URL the client requested');
 
-  my ($query) = spans($profile, op => 'db');
+  my ($query) = queries($profile);
   is $query && $query->{description} =~ s/\s+/ /gr,
     'SELECT id, total FROM orders WHERE customer_id = ? ORDER BY id', 'span of the query';
   my ($call) = spans($profile, op => 'http.client', description => 'GET http://web/recommendations/1');
@@ -529,7 +602,7 @@ subtest 'mod_perl application' => sub {
   is $trace->{op},     'http.server', 'op';
   is $trace->{status}, 'ok',          'status';
 
-  my ($query) = spans($report, op => 'db');
+  my ($query) = queries($report);
   is $query && $query->{description} =~ s/\s+/ /gr,
     'SELECT SUM(quantity) FROM order_lines WHERE order_id = ?', 'span of the query';
 
@@ -601,6 +674,25 @@ sub overhead ($span, $transaction) {
     - ($transaction->{endTimestamp} - $transaction->{startTimestamp});
 }
 
+# Sessions of a release by status, as Sentry counts them
+sub sessions ($release) {
+  my $query = $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', interval => '1h',
+    field   => 'sum(session)', groupBy => 'session.status', query => "release:$release",
+  });
+  return (
+    (map { ($_ => 0) } qw(healthy errored crashed abnormal)),
+    map { ($_->{by}{'session.status'} => $_->{totals}{'sum(session)'}) }
+      api("organizations/$org/sessions/?$query")->{groups}->@*,
+  );
+}
+
+# Seconds since the epoch of an ISO 8601 time as Sentry gives it (UTC)
+sub iso_time ($string) {
+  my @time = $string =~ /\A(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/ or return 0;
+  return Time::Local::timegm(@time[5, 4, 3, 2], $time[1] - 1, $time[0]);
+}
+
 sub tag ($event, $key) {
   my $tag = first { $_->{key} eq $key } ($event->{tags} // [])->@*;
   return $tag && $tag->{value};
@@ -608,6 +700,10 @@ sub tag ($event, $key) {
 
 # Deploys hypnotoad again while a request is in flight: the old workers
 # finish it, new ones take over
+# hypnotoad run to deploy again or to stop the server: under a release of
+# its own, so that what it sends stays apart from the requests' sessions
+sub hypnotoad_control () { (-e => "SENTRY_RELEASE=$ENV{SENTRY_RELEASE}-control") }
+
 sub hot_deployment () {
   my $pid = fork // die "fork: $!";
   if (!$pid) {
@@ -615,7 +711,7 @@ sub hot_deployment () {
     POSIX::_exit($ok ? 0 : 1);    # no END blocks: they stop the services
   }
   sleep 0.5;
-  system(@compose, qw(exec -T hypnotoad hypnotoad frontend.pl)) == 0
+  system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad frontend.pl)) == 0
     or diag 'hot deployment failed';
   waitpid $pid, 0;
   is $? >> 8, 0, 'request in flight during the hot deployment';
@@ -627,6 +723,11 @@ sub entry ($event, $type) {
   return undef if !$event;
   my $entry = first { $_->{type} eq $type } $event->{entries}->@*;
   return $entry && $entry->{data};
+}
+
+# Spans of the statements an event ran, without connecting
+sub queries ($event) {
+  return grep { ($_->{description} // '') ne 'connect' } spans($event, op => 'db');
 }
 
 sub spans ($event, %match) {

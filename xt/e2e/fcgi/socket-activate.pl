@@ -37,7 +37,14 @@ start($_) for sort keys %socket;
 
 # systemd's defaults: RestartSec=100ms, at most 5 starts in 10 seconds
 my @starts;
-$SIG{TERM} = sub { kill TERM => keys %child; exit 0 };
+# Like systemd, which stops a unit once its whole control group has ended:
+# the processes, and what they left behind to PID 1 (e.g. the SDK's sender)
+$SIG{TERM} = sub {
+  kill TERM => keys %child;
+  %child = ();
+  1 while wait > 0;
+  exit 0;
+};
 while ((my $pid = wait) > 0) {
   my $i = delete $child{$pid} // next;
   @starts = grep { $_ > time - 10 } @starts, time;

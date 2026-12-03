@@ -151,7 +151,7 @@ get '/search/:term' => sub ($c) {
       reviews => $reviews->count_documents({ product => 0 + $_->{_id} }) }
   } @$hits;
   my $prices = HTTP::Tiny->new(timeout => 5)
-    ->get("$backend/prices/1", { headers => { $c->run_header } });
+    ->get("$backend/prices/2", { headers => { $c->run_header } });
   die "prices: $prices->{status}\n" unless $prices->{success};
   $c->render(json => { products => \@products, prices => decode_json($prices->{content}) });
 };
