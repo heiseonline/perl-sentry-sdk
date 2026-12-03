@@ -77,14 +77,17 @@ sub _operation ($self, $operation, $ldap, $args, $code) {
 use constant { _COMPARE_FALSE => 5, _COMPARE_TRUE => 6 };
 
 sub _set_result ($span, $message) {
-  return if !blessed $message || !$message->can('code');
-  my $code = $message->code // return;
-  $span->set_data('db.response.status_code' => "$code");
-  $span->status('internal_error')
-    if $code && $code != _COMPARE_FALSE && $code != _COMPARE_TRUE;
+  my $code = blessed $message && $message->can('code') ? $message->code : undef;
+  return if !defined $code;
+  $span->status(_failed($code) ? 'internal_error' : 'ok');
+  $span->set_data('db.response.status_code'   => "$code");
   $span->set_data('db.response.returned_rows' => $message->count)
     if $message->can('count') && $message->isa('Net::LDAP::Search');
   return;
+}
+
+sub _failed ($code) {
+  return $code && $code != _COMPARE_FALSE && $code != _COMPARE_TRUE;
 }
 
 # The operation with the DN it works on and, for searches, the base, scope
@@ -181,7 +184,7 @@ Spans carry C<db.system> (C<ldap>), C<db.operation>, C<server.address>,
 C<server.port>, the result code as C<db.response.status_code> and, for
 searches, the number of entries as C<db.response.returned_rows>. Failed
 operations (a result code other than success, compareFalse and
-compareTrue) get the status C<internal_error>.
+compareTrue) get the status C<internal_error>, the others C<ok>.
 
 Operations of connections in asynchronous mode (C<async =E<gt> 1>) are not
 recorded, as they return before the server answered.

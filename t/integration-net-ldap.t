@@ -62,17 +62,17 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       [
         1,
         [
-          ['bind cn=*,dc=example,dc=com', undef],
+          ['bind cn=*,dc=example,dc=com', 'ok'],
           [
               'search ou=people,dc=example,dc=com scope=one'
             . ' (&(uid=?)(mail=*)(cn=?))',
-            undef
+            'ok'
           ],
-          ['add uid=*,ou=people,dc=example,dc=com',         undef],
-          ['modify uid=*,ou=people,dc=example,dc=com',      undef],
-          ['compare uid=*,ou=people,dc=example,dc=com',     undef],
-          ['moddn uid=*,ou=people,dc=example,dc=com',       undef],
-          ['delete uid=*+cn=*,ou=people,dc=example,dc=com', undef],
+          ['add uid=*,ou=people,dc=example,dc=com',         'ok'],
+          ['modify uid=*,ou=people,dc=example,dc=com',      'ok'],
+          ['compare uid=*,ou=people,dc=example,dc=com',     'ok'],
+          ['moddn uid=*,ou=people,dc=example,dc=com',       'ok'],
+          ['delete uid=*+cn=*,ou=people,dc=example,dc=com', 'ok'],
         ]
       ];
   };
@@ -114,8 +114,8 @@ describe 'Sentry::Integration::NetLDAP' => sub {
 
     is_deeply $recorded->(),
       [
-        ['bind cn=admin,dc=example,dc=com',     undef],
-        ['search dc=example,dc=com (uid=jane)', undef],
+        ['bind cn=admin,dc=example,dc=com',     'ok'],
+        ['search dc=example,dc=com (uid=jane)', 'ok'],
       ];
   };
 
@@ -125,6 +125,13 @@ describe 'Sentry::Integration::NetLDAP' => sub {
 
     is_deeply [$result->code, $recorded->()],
       [49, [['bind cn=*,dc=example,dc=com', 'internal_error']]];
+  };
+
+  it 'leaves the status open without a result code' => sub {
+    my $unknown = Sentry::Tracing::Span->new;
+    Sentry::Integration::NetLDAP::_set_result($unknown, undef);
+
+    is_deeply [$unknown->status, $unknown->data], [undef, undef];
   };
 
   it 'adds breadcrumbs' => sub {

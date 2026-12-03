@@ -832,7 +832,8 @@ Revision history for Sentry-SDK
       db.ldap) and breadcrumbs (category ldap), described by operation, DN
       and, for searches, scope and filter; never passwords or entry values,
       without send_default_pii also no filter values or RDN values naming
-      entries; with the result code and the entries found.
+      entries; with the result code and the entries found, status ok or
+      internal_error.
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without
