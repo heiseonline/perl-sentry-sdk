@@ -815,6 +815,10 @@ Revision history for Sentry-SDK
       Remote-User, client certificates) and further client IP headers
       (CF-Connecting-IPv6, Fly-Client-IP, ...) are filtered: they sent the
       user's identity with every error event.
+    - In CGI requests, the proxy for a plain http DSN comes from
+      CGI_HTTP_PROXY instead of HTTP_PROXY, as in HTTP::Tiny, and on
+      Windows no longer from http_proxy: its environment ignores case, so
+      that was the client's Proxy header, which could redirect events.
 
   Fixes
 

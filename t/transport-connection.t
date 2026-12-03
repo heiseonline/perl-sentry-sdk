@@ -11,7 +11,7 @@ use Test::More;
 use constant
   PROXY_VARIABLES =>
   qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
-  qw(no_proxy NO_PROXY REQUEST_METHOD);
+  qw(CGI_HTTP_PROXY no_proxy NO_PROXY REQUEST_METHOD);
 
 # [proxy, warnings] for a Sentry at $url, with only %env in the environment
 sub proxy_for ($url, $env, %options) {
@@ -75,6 +75,18 @@ subtest 'proxy from the environment of the scheme' => sub {
 subtest 'never HTTP_PROXY in CGI requests, where clients set it' => sub {
   is_deeply proxy_for(HTTP, { REQUEST_METHOD => 'GET', HTTP_PROXY => PROXY }),
     [undef, []];
+};
+
+# Win32's %ENV ignores the case of names: http_proxy is HTTP_PROXY there
+subtest 'CGI_HTTP_PROXY in CGI requests, never http_proxy on Windows' => sub {
+  my %cgi  = (REQUEST_METHOD => 'GET');
+  my @unix = map { proxy_for(HTTP, { %cgi, $_ => PROXY })->[0] } qw(http_proxy
+    CGI_HTTP_PROXY);
+  local $^O = 'MSWin32';
+  my @windows = map { proxy_for(HTTP, { %cgi, $_ => PROXY })->[0] }
+    qw(http_proxy
+    CGI_HTTP_PROXY);
+  is_deeply [@unix, @windows], [PROXY, PROXY, undef, PROXY];
 };
 
 subtest 'no_proxy' => sub {

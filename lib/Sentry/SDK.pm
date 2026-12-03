@@ -535,9 +535,11 @@ initializes the SDK, to the application's home.
 The HTTP proxy to send through, as with sentry-python: an https DSN uses
 C<https_proxy>, else C<http_proxy>; a plain http DSN uses C<http_proxy>.
 An empty string means no proxy. Unset, the proxy comes from the environment
-of the DSN's scheme: C<https_proxy> or C<HTTPS_PROXY>, C<http_proxy> (in
-CGI requests not C<HTTP_PROXY>, which clients can set), then C<all_proxy>
-or C<ALL_PROXY>, unless C<no_proxy> or C<NO_PROXY> lists the Sentry host.
+of the DSN's scheme: C<https_proxy> or C<HTTPS_PROXY>, C<http_proxy> or
+C<HTTP_PROXY>, then C<all_proxy> or C<ALL_PROXY>, unless C<no_proxy> or
+C<NO_PROXY> lists the Sentry host. In CGI requests clients can set
+C<HTTP_PROXY>, so C<CGI_HTTP_PROXY> takes its place, as in L<HTTP::Tiny>;
+on Windows, whose environment ignores case, also that of C<http_proxy>.
 Only C<http://> proxies are supported; others are ignored with a warning.
 
 =head3 ca_certs

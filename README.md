@@ -156,9 +156,12 @@ the application's home.
 The HTTP proxy to send through, as with sentry-python: an https DSN uses
 `https_proxy`, else `http_proxy`; a plain http DSN uses `http_proxy`.
 An empty string means no proxy. Unset, the proxy comes from the environment
-of the DSN's scheme: `https_proxy` or `HTTPS_PROXY`, `http_proxy` (in
-CGI requests not `HTTP_PROXY`, which clients can set), then `all_proxy`
-or `ALL_PROXY`, unless `no_proxy` or `NO_PROXY` lists the Sentry host.
+of the DSN's scheme: `https_proxy` or `HTTPS_PROXY`, `http_proxy` or
+`HTTP_PROXY`, then `all_proxy` or `ALL_PROXY`, unless `no_proxy` or
+`NO_PROXY` lists the Sentry host. In CGI requests clients can set
+`HTTP_PROXY`, so `CGI_HTTP_PROXY` takes its place, as in
+[HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny); on Windows, whose
+environment ignores case, also that of `http_proxy`.
 Only `http://` proxies are supported; others are ignored with a warning.
 
 ### ca\_certs

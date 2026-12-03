@@ -56,12 +56,12 @@ sub _proxy_from_env ($self, $scheme) {
 }
 
 # In a CGI request, HTTP_PROXY comes from the client's Proxy header
-# (httpoxy): only the lower case name is safe there
+# (httpoxy). As in HTTP::Tiny, CGI_HTTP_PROXY takes its place, and only the
+# lower case name is safe; on Windows not even that, as %ENV ignores case.
 sub _env_names ($scheme) {
-  my @names = ("${scheme}_proxy");
-  push @names, uc "${scheme}_proxy"
+  return ("${scheme}_proxy", uc "${scheme}_proxy")
     if $scheme ne 'http' || !exists $ENV{REQUEST_METHOD};
-  return @names;
+  return ($^O eq 'MSWin32' ? () : 'http_proxy'), 'CGI_HTTP_PROXY';
 }
 
 sub _bypasses_proxy ($self) {
