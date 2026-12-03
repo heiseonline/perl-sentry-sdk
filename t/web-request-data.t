@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::CpuTime qw(cpu_seconds);
 use Sentry::Web::RequestData;
+use Sentry::Web::RequestData::CGI;
 
 describe 'Sentry::Web::RequestData' => sub {
   describe 'parse_query' => sub {
@@ -31,6 +32,47 @@ describe 'Sentry::Web::RequestData' => sub {
         '<', 0.1;
       is_deeply $cookies, { 'a' . (' ' x 65536) . 'b' => 1, c => 2 };
     };
+  };
+};
+
+describe 'Sentry::Web::RequestData::CGI' => sub {
+  # As in FastCGI loops that reset %ENV after each request, before the
+  # transaction is sent
+  it 'describes the request as it was when the data was created' => sub {
+    my $body = 'user=jane&password=secret';
+    my $data = do {
+      local %ENV = (
+        REQUEST_METHOD  => 'POST',
+        SERVER_NAME     => 'example.com',
+        SERVER_PORT     => 80,
+        SCRIPT_NAME     => '/app.cgi',
+        QUERY_STRING    => 'page=2',
+        HTTP_HOST       => 'example.com',
+        HTTP_USER_AGENT => 'test/1.0',
+        CONTENT_TYPE    => 'application/x-www-form-urlencoded',
+        CONTENT_LENGTH  => length $body,
+      );
+      open my $stdin, '<', \$body or die $!;
+      local *STDIN = $stdin;
+      require CGI;
+      Sentry::Web::RequestData::CGI->new(cgi => CGI->new);
+    };
+    local %ENV = (PATH => '/bin');
+
+    is_deeply $data->full,
+      {
+        method       => 'POST',
+        url          => 'http://example.com/app.cgi',
+        query_string => { page => 2 },
+        headers      => {
+          Host             => 'example.com',
+          'User-Agent'     => 'test/1.0',
+          'Content-Type'   => 'application/x-www-form-urlencoded',
+          'Content-Length' => length $body,
+        },
+        data => { user        => 'jane',        password    => '[Filtered]' },
+        env  => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
+      };
   };
 };
 

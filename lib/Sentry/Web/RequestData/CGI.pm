@@ -1,6 +1,8 @@
 package Sentry::Web::RequestData::CGI;
 use Sentry::Base 'Sentry::Web::RequestData';
 
+use Sentry::Try qw(try_catch);
+
 use constant _FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
 use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
@@ -8,46 +10,76 @@ use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 # A CGI object, or one of a subclass (CGI::Fast)
 has cgi => undef;
 
+# CGI reads the request from %ENV whenever it is asked, and FastCGI loops
+# may reset %ENV once a request is served, before its transaction is sent:
+# what describes the request is read when it begins. CGI has parsed the
+# body into the object; collecting and scrubbing it stay on demand.
+sub new ($class, %args) {
+  my $self = $class->SUPER::new(%args);
+  try_catch(
+    sub { $self->{_request} = _read_request($self->cgi) },
+    sub ($error) { $self->{_read_error} = $error }
+  );
+  return $self;
+}
+
+sub _read_request ($q) {
+  return {
+    method       => scalar $q->request_method,
+    url          => scalar $q->url(-path_info => 1),
+    query_params => {
+      map  { ($_ => _single_or_list([$q->url_param($_)])) }
+      grep {defined} $q->url_param
+    },
+
+    # HTTP_* through the object, whose class may read another environment
+    # than %ENV; CGI has no accessor for the Content-Length
+    headers => {
+      (map { ($_ => scalar $q->http($_)) } $q->http),
+      CONTENT_TYPE   => scalar $q->content_type,
+      CONTENT_LENGTH => $ENV{CONTENT_LENGTH},
+    },
+    content_type => scalar $q->content_type,
+    cookie       => scalar $q->raw_cookie,
+    env => { map { ($_ => $ENV{$_}) } grep { !ref $ENV{$_} } keys %ENV },
+  };
+}
+
+# Collecting the request data fails as reading it did
+sub _request ($self) {
+  return $self->{_request} // die $self->{_read_error};
+}
+
 sub method ($self) {
-  return $self->cgi->request_method;
+  return $self->_request->{method};
 }
 
 sub url ($self) {
-  return $self->cgi->url(-path_info => 1);
+  return $self->_request->{url};
 }
 
 sub query_params ($self) {
-  my $q = $self->cgi;
-  return { map { ($_ => _single_or_list([$q->url_param($_)])) }
-    grep {defined} $q->url_param };
+  return $self->_request->{query_params};
 }
 
-# HTTP_* through the object, whose class may read another environment than
-# %ENV; CGI has no accessor for the Content-Length
 sub headers ($self) {
-  my $q = $self->cgi;
-  return $self->cgi_headers({
-    (map { ($_ => scalar $q->http($_)) } $q->http),
-    CONTENT_TYPE   => scalar $q->content_type,
-    CONTENT_LENGTH => $ENV{CONTENT_LENGTH},
-  });
+  return $self->cgi_headers($self->_request->{headers});
 }
 
 sub cookies ($self) {
-  my $q = $self->cgi;
-  return { map { ($_ => $q->cookie($_)) } $q->cookie };
+  return $self->parse_cookies($self->_request->{cookie});
 }
 
 sub env ($self) {
-  return \%ENV;
+  return $self->_request->{env};
 }
 
 sub body ($self, $scrubber) {
-  my $q      = $self->cgi;
-  my $method = uc($q->request_method // 'GET');
+  my $method = uc($self->method // 'GET');
   return undef if $method eq 'GET' || $method eq 'HEAD';
 
-  my $content_type = $q->content_type // '';
+  my $q            = $self->cgi;
+  my $content_type = $self->_request->{content_type} // '';
 
   # CGI keeps other bodies as a whole in POSTDATA, PUTDATA or PATCHDATA
   return $scrubber->json_body(scalar $q->param("${method}DATA"))

@@ -891,6 +891,12 @@ Revision history for Sentry-SDK
       Variables the web server passes with a request still take precedence,
       also empty ones. Migration: to turn a variable off at runtime, set it
       empty instead of deleting it from %ENV.
+    - CGI::Application in FastCGI loops that restore the process's %ENV
+      after each request: transactions lost method, URL, query string and
+      headers, as they are sent after the request, and CGI reads them from
+      %ENV whenever asked. The request is read when it begins. Cookies
+      (sent with send_default_pii) are taken from the Cookie header as
+      sent, without CGI's URL decoding, as by the other web integrations.
 
     Stability and resources
 

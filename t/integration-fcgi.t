@@ -39,7 +39,7 @@ use constant {
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello renamed)]);
+    $self->run_modes([qw(hello renamed quiet)]);
   }
 
   sub renamed ($self) {
@@ -49,6 +49,8 @@ use constant {
     Sentry::SDK->capture_message('renamed');
     return 'renamed';
   }
+
+  sub quiet ($self) { return "quiet" }
 
   sub hello ($self) {
     Sentry::SDK->set_user({ id => $self->query->param('user') })
@@ -457,6 +459,58 @@ describe 'Sentry::Integration::FCGI' => sub {
       [
         ['event',       'GET My::Page', undef],
         ['transaction', 'GET My::Page', 'custom'],
+      ];
+  };
+
+  # Loops that restore the process's environment after each request: the
+  # transaction is sent at the next Accept, when the request's is gone
+  it 'describes requests of a loop that resets %ENV after each one' => sub {
+    my ($pid, $port) = start_worker(
+      2,
+      sub ($socket, $count) {
+        my %process = %ENV;
+        local $ENV{FCGI_SOCKET_PATH} = undef;
+        CGI::Fast->file_handles({ fcgi_input_file_handle => \*STDIN });
+        $CGI::Fast::Ext_Request
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
+        while ($count-- && (my $q = CGI::Fast->new)) {
+          My::App->new(QUERY => $q)->run;
+        } continue {
+          %ENV = %process;
+        }
+        $CGI::Fast::Ext_Request->Finish;
+      }
+    );
+    # Only a transaction: no event read the request data while it lasted
+    fastcgi_request(
+      $port, %request,
+      QUERY_STRING    => 'rm=quiet',
+      HTTP_USER_AGENT => 'test/1.0'
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    my %quiet = (
+      method       => 'GET',
+      url          => 'http://example.com/app.fcgi',
+      query_string => { rm   => 'quiet' },
+      headers      => { Host => 'example.com', 'User-Agent' => 'test/1.0' },
+    );
+    my %hello = (
+      %quiet,
+      query_string => { user => 'jane' },
+      headers      => { Host => 'example.com' },
+    );
+    is_deeply [map { [$_->{type}, $_->{body}{request}] } sent->@*],
+      [
+        ['transaction', \%quiet],
+        [
+          'event',
+          {
+            %hello, env => { SERVER_NAME => 'example.com', SERVER_PORT => 80 }
+          }
+        ],
+        ['transaction', \%hello],
       ];
   };
 
