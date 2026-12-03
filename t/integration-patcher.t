@@ -112,6 +112,28 @@ describe 'Sentry::Integration::Patcher' => sub {
       is $error, "failed at @{[__FILE__]} line $line.\n";
     };
 
+    # Relocating sets die and warn handlers around each call of XS code
+    it 'relocates messages of XS methods unless told not to' => sub {
+      no strict 'refs';
+      *{"My::Counter::$_"} = \&Scalar::Util::reftype for qw(moved kept);
+      my %handler;
+      for my $method (qw(moved kept)) {
+        patch_around(
+          'My::Counter',
+          $method,
+          sub ($orig, @args) {
+            $handler{$method} = ref $SIG{__DIE__};
+            return $orig->(@args);
+          },
+          '',
+          relocate_messages => $method eq 'moved' ? 1 : 0
+        );
+        My::Counter::->can($method)->([]);
+      }
+
+      is_deeply \%handler, { moved => 'CODE', kept => '' };
+    };
+
     it 'dies for unknown methods' => sub {
       throws_ok {
         patch_around('My::Counter', nope => sub { })

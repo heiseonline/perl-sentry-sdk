@@ -55,8 +55,9 @@ sub run_pending () {
 
 # Installs $wrapper around $package::$method once per owner (e.g. an
 # integration class); wrappers of several owners stack. The wrapper receives
-# the code ref it wraps first.
-sub around ($package, $method, $wrapper, $owner = '') {
+# the code ref it wraps first. %options: relocate_messages (default 1, see
+# below), off for hot XS methods whose messages do not matter.
+sub around ($package, $method, $wrapper, $owner = '', %options) {
   my $name = "${package}::$method";
   return if $Wrapped{"$name $owner"};
 
@@ -69,7 +70,7 @@ sub around ($package, $method, $wrapper, $owner = '') {
   # XS methods may have a prototype (FCGI's are ($)); a wrapper without it
   # makes perl warn about the mismatch
   my $code
-    = B::svref_2object($orig)->XSUB
+    = B::svref_2object($orig)->XSUB && ($options{relocate_messages} // 1)
     ? _relocating_messages($wrapper, $orig)
     : sub { $wrapper->($orig, @_) };
   set_prototype(\&$code, prototype $orig) if defined prototype $orig;

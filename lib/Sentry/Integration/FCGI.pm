@@ -42,10 +42,13 @@ sub install ($self) {
         __PACKAGE__);
       Sentry::Integration::Patcher::around('FCGI', 'Finish', \&_finish,
         __PACKAGE__);
-      Sentry::Integration::Patcher::around('FCGI::Stream', 'PRINT', \&_print,
-        __PACKAGE__);
-      Sentry::Integration::Patcher::around('FCGI::Stream', 'WRITE', \&_write,
-        __PACKAGE__);
+
+      # Every print of the response passes here: no message relocation,
+      # whose cost would be paid per print
+      for my $output ([PRINT => \&_print], [WRITE => \&_write]) {
+        Sentry::Integration::Patcher::around('FCGI::Stream', $output->@*,
+          __PACKAGE__, relocate_messages => 0);
+      }
       $self->activate;
     }
   );
