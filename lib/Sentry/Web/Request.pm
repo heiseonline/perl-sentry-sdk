@@ -102,11 +102,13 @@ sub _headers ($data) {
   );
 }
 
-# Frameworks parse the body, which servers leave to them
+# Frameworks parse the body, which servers leave to them, and may know more
+# of the request (e.g. proxy headers they trust). Where the server's view
+# outlives the framework's, the server describes the request.
 sub _adopt_data ($self, $framework) {
   my $server = $self->data;
   return $self->data(
-    $server
+    $server && $server->outlives_frameworks
     ? Sentry::Web::RequestData::Adopted->new(
       server    => $server,
       framework => $framework
@@ -244,9 +246,10 @@ the response is complete.
 
 L</begin> returns the adapter's L<Sentry::Web::Request::Handle>. An adapter
 running inside another one (e.g. L<CGI::Application> under mod_perl) adopts
-the outer request: it may rename and fail the request, and the body it
-parsed joins the request data of the outer adapter (see
-L<Sentry::Web::RequestData::Adopted>). Finishing and sending stay with the
+the outer request: it may rename and fail the request, and its request data
+replaces that of the outer adapter (frameworks parse the body, servers do
+not), or only adds the body where the server's view outlives the
+framework's (see L<Sentry::Web::RequestData::Adopted>). Finishing and sending stay with the
 outer adapter.
 
 =head1 METHODS

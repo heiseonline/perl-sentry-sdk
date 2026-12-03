@@ -627,8 +627,8 @@ Revision history for Sentry-SDK
       the response, next to the PerlCleanupHandlers of the configuration.
       CGI::Application applications adopt the request instead of starting
       a second transaction; events keep the request data of the server
-      (URL and headers as the client sent them) with the form body the
-      application parsed. mod_perl hides the environment from Perl, so
+      (URL and headers as the client sent them; CGI's %ENV is gone when
+      the transaction ends) with the form body the application parsed. mod_perl hides the environment from Perl, so
       init warns once without a DSN; the examples pass SENTRY_DSN,
       SENTRY_RELEASE and SENTRY_ENVIRONMENT with PerlPassEnv. Prefork MPM
       only; it warns under threaded ones. Tested against Apache 2.4 with

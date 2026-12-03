@@ -14,8 +14,7 @@ sub new ($class, %args) {
 }
 
 # The server knows the request as the client sent it, also once the
-# framework's view is gone: mod_perl restores %ENV, which CGI reads, after
-# the response phase, before the transaction ends
+# framework's view is gone
 sub method       ($self) { $self->server->method }
 sub url          ($self) { $self->server->url }
 sub query_params ($self) { $self->server->query_params }
@@ -37,7 +36,9 @@ Sentry::Web::RequestData::Adopted - Internal: request data of an adopted request
 =head1 DESCRIPTION
 
 Internal, see L<Sentry::Web::RequestData>. When a framework adopts the
-request of a server (e.g. L<CGI::Application> under mod_perl), the server
-describes the request and the framework the body it parsed.
+request of a server whose view outlives the framework's (L<CGI::Application>
+under mod_perl, where C<%ENV> is gone before the transaction ends), the
+server describes the request and the framework the body it parsed. Other
+servers leave the request data to the framework.
 
 =cut

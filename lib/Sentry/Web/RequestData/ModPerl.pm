@@ -51,6 +51,10 @@ sub env ($self) {
   };
 }
 
+# CGI reads %ENV, which mod_perl sets for the response phase only: the
+# transaction ends in the cleanup phase
+sub outlives_frameworks ($self) { return 1 }
+
 # Called once the transaction is finished. Events captured afterwards get no
 # request data rather than touching freed memory.
 sub detach ($self) {

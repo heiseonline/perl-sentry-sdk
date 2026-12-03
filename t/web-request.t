@@ -31,10 +31,10 @@ use Sentry::Web::Request;
   package Local::ServerData;
   use Sentry::Base 'Local::RequestData';
 
-  sub body ($self, $scrubber) {undef}
+  sub body                ($self, $scrubber) {undef}
+  sub outlives_frameworks ($self)            {1}
 
-  # A framework's view once its environment is gone (CGI under mod_perl
-  # after the response phase)
+  # A framework's view, differing from the server's
   package Local::FrameworkData;
   use Sentry::Base 'Sentry::Web::RequestData';
 
@@ -296,7 +296,20 @@ describe 'Sentry::Web::Request' => sub {
     };
   };
 
-  it 'describes adopted requests as the outer adapter saw them' => sub {
+  it 'leaves the request data to the framework adopting the request' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $outer = begin();
+      Sentry::Web::Request->in_scopes(sub ($) {
+        begin(data => Local::FrameworkData->new)->finish(200);
+      });
+      $outer->finish(200);
+    });
+
+    is_deeply events->[0]{request},
+      { url => 'http://localhost/', method => 'GET' };
+  };
+
+  it 'describes adopted requests as a server outliving them saw them' => sub {
     Sentry::Web::Request->in_scopes(sub ($) {
       my $outer = begin(data => Local::ServerData->new);
       Sentry::Web::Request->in_scopes(sub ($) {

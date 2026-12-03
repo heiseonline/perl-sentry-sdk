@@ -174,6 +174,10 @@ sub body ($self, $scrubber) { return undef }
 # sent, see Sentry::DataScrubber
 sub env ($self) { return {} }
 
+# Whether the request data stays valid when that of a framework adopting the
+# request does not (see Sentry::Web::Request/begin)
+sub outlives_frameworks ($self) { return 0 }
+
 1;
 
 =encoding utf8
