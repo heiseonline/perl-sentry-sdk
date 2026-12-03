@@ -10,6 +10,7 @@ BEGIN {
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
+use Scalar::Util qw(weaken);
 
 my $transport;
 my @held;    # whether sending was held at points of interest
@@ -161,6 +162,16 @@ describe 'Plack::Middleware::SentrySDK' => sub {
 
     # in the app, after the body was written, after cleanup
     is_deeply \@held, [1, 1, 0];
+  };
+
+  it 'frees the environment of a served request' => sub {
+    my $env = env(uri => '/', cleanup => 1);
+    $app->($env);
+    $_->($env) for $env->{'psgix.cleanup.handlers'}->@*;
+    weaken(my $freed = $env);
+    undef $env;
+
+    is $freed, undef;
   };
 
   it 'sends once the server closed the body otherwise' => sub {

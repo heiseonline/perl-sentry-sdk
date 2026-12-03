@@ -49,8 +49,8 @@ sub install ($self) {
 # Like mod_perl's phases, Accept and Finish are separate calls: no block can
 # localize the scopes
 sub _start ($fcgi) {
-  my %env  = $fcgi->GetEnvironment->%*;
-  my $data = Sentry::Web::RequestData::Env->new(environment => \%env);
+  my $data
+    = Sentry::Web::RequestData::Env->new(environment => $fcgi->GetEnvironment);
 
   my @previous
     = Sentry::Scope->set_scopes(
@@ -60,7 +60,7 @@ sub _start ($fcgi) {
 
   $state->{request} = Sentry::Web::Request->begin(
     data   => $data,
-    name   => ($env{REQUEST_METHOD} // 'GET') . ' ' . $data->path,
+    name   => ($data->method // 'GET') . ' ' . $data->path,
     source => 'url',
   );
   return;

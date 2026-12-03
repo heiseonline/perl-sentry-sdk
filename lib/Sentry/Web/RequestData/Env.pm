@@ -2,8 +2,18 @@ package Sentry::Web::RequestData::Env;
 use Sentry::Base 'Sentry::Web::RequestData';
 
 # A CGI environment: of a FastCGI request, or of PSGI, whose environment
-# extends the CGI one. A copy, as FastCGI replaces %ENV per request.
+# extends the CGI one
 has environment => sub { {} };
+
+# Copies the plain values: FastCGI replaces its environment per request, and
+# a PSGI environment refers to what refers to the request (e.g. its cleanup
+# handlers), which would never be freed
+sub new ($class, %args) {
+  my $env = $args{environment} // {};
+  return $class->SUPER::new(%args,
+    environment =>
+      { map { ($_ => $env->{$_}) } grep { !ref $env->{$_} } keys $env->%* });
+}
 
 sub method ($self) {
   return $self->environment->{REQUEST_METHOD};
