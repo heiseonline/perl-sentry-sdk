@@ -82,7 +82,7 @@ sub _accept ($orig, $fcgi, @args) {
 
   # Accept finishes the previous request; doing it first lets the client go
   # before the events are sent
-  $fcgi->Finish if $Serving{ refaddr $fcgi } || _adopted();
+  $fcgi->Finish if _serving($fcgi) || _adopted();
 
   my $status = $orig->($fcgi, @args);
   guarded(sub { _start($fcgi) })
@@ -94,18 +94,26 @@ sub _accept ($orig, $fcgi, @args) {
 
 sub _finish ($orig, $fcgi, @args) {
   guarded(sub { _undo_unseen_request($fcgi) }) if $Before_init;
-  return _ending(delete $Serving{ refaddr $fcgi } // _take_adopted(),
-    $orig, $fcgi, @args);
+  return _ending(_take_serving($fcgi) // _take_adopted(), $orig, $fcgi, @args);
 }
 
 # Unlike Finish, of any object: the adopted request is not necessarily its.
-# Children forked during a request destroy their copy of the object.
 sub _destroy ($orig, $fcgi, @args) {
-  my $state = $Serving{ refaddr $fcgi };
-  return $orig->($fcgi, @args) if !$state || $state->{pid} != $$;
-
-  delete $Serving{ refaddr $fcgi };
+  my $state = _take_serving($fcgi) // return $orig->($fcgi, @args);
   return _ending($state, $orig, $fcgi, @args);
+}
+
+# The state of the request the object serves in this process. Children
+# forked during a request inherit it, but its end is the parent's.
+sub _serving ($fcgi) {
+  my $state = $Serving{ refaddr $fcgi };
+  return $state && $state->{pid} == $$ ? $state : undef;
+}
+
+sub _take_serving ($fcgi) {
+  my $state = _serving($fcgi) // return undef;
+  delete $Serving{ refaddr $fcgi };
+  return $state;
 }
 
 sub _ending ($state, $orig, @args) {

@@ -492,6 +492,31 @@ describe 'Sentry::Integration::FCGI' => sub {
       [['transaction', 'GET /app.fcgi']];
   };
 
+  it 'leaves the request to its process if a child finishes it' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        local $SIG{PIPE} = 'IGNORE';    # the client may be gone
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        my $child = fork // die "fork: $!";
+        if (!$child) {
+          $fcgi->Finish;
+          POSIX::_exit(0);
+        }
+        waitpid $child, 0;
+        print "Content-Type: text/plain\r\n\r\nok";
+        $fcgi->Finish;
+      }
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
+      [['transaction', 'GET /app.fcgi']];
+  };
+
   it 'lets a CGI::Application in a CGI::Fast loop adopt the request' => sub {
     my ($pid, $port) = start_worker(1, \&serve_cgi_fast);
     my ($response) = fastcgi_request($port, %request);

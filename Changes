@@ -918,6 +918,11 @@ Revision history for Sentry-SDK
       ended in the object's DESTROY; before, its user, tags and context
       stuck to all following requests of the process, and its transaction
       and held events were never sent.
+    - FastCGI: a child process forked during a request that calls Finish
+      or Accept on its copy of the request object leaves the request to
+      the parent; it ended the parent's request in its own process, so the
+      transaction was sent twice and the child restored the parent's
+      scopes.
     - FastCGI: the request the SDK is initialized in is adopted only if
       %ENV is its environment, else it just gets scopes of its own: it was
       described with the process's environment (HTTP_* variables of the
