@@ -65,8 +65,12 @@ sub caller_frames ($self) {
 
     return _complete_frames(try_catch(
       sub {
-        map { [$_->package, $_->filename, $_->line, $_->subroutine] }
-          $trace->frames;
+        # evaltext tells eval blocks from eval strings; frames of other
+        # classes than Devel::StackTrace's may lack it
+        map { [
+          $_->package, $_->filename, $_->line, $_->subroutine, undef, undef,
+          $_->can('evaltext') ? $_->evaltext : undef
+        ] } $trace->frames;
       },
       sub ($) { () }
     ));

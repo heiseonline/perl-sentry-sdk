@@ -121,6 +121,10 @@ Revision history for Sentry-SDK
       local::lib and Carton (local/lib/perl5) are never in_app, also inside
       the project root. Migration: adapt before_send hooks and fingerprint
       rules reading frames.
+    - Stack traces leave out the frames of eval blocks, which repeated
+      the place of the eval (a second frame at the eval for every
+      `eval { ... }`), as other languages show no frame for a try block.
+      Frames of eval strings and require stay. Migration: none.
     - Files below project_root are application code (in_app). It defaults
       to the working directory at init, in Mojolicious applications to the
       application's home; MOJO_HOME is no longer read by the SDK itself.

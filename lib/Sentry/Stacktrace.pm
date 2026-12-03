@@ -5,9 +5,9 @@ use Hash::Util                 qw(lock_hashref_recurse);
 use Sentry::Stacktrace::Frame  ();
 use Sentry::Stacktrace::Origin ();
 
-# Index in caller() layout: [package, filename, line, subroutine]. Also used
-# by other modules handling caller frames.
-use constant CALLER_SUBROUTINE => 3;
+# Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
+# wantarray, evaltext]. Also used by other modules handling caller frames.
+use constant { CALLER_SUBROUTINE => 3, CALLER_EVALTEXT => 6, };
 
 # The SDK's own frames (and those of helpers wrapping every call) are noise
 use constant _NOISE_MODULES => lock_hashref_recurse({
@@ -38,7 +38,7 @@ sub from_caller ($package, @attributes) {
   my @frames;
   my $level = 1;
   while (my @caller = caller($level++)) {
-    push @frames, [@caller[0 .. CALLER_SUBROUTINE]];
+    push @frames, [@caller[0 .. CALLER_EVALTEXT]];
   }
 
   return $package->new(caller_frames => \@frames, @attributes);
@@ -46,14 +46,20 @@ sub from_caller ($package, @attributes) {
 
 # caller() reports the subroutine that was called at a location, Sentry wants
 # the one containing it: that is the subroutine of the next outer frame.
-# Eval blocks are skipped, their code belongs to the enclosing subroutine. An
-# empty name hides the function (see Sentry::Integration::MojoTemplate).
+# Eval blocks are skipped, their code belongs to the enclosing subroutine:
+# their frame (without evaltext) only repeats the place of the eval, which
+# the next inner frame names again. Eval strings and require have code of
+# their own. An empty name hides the function (see
+# Sentry::Integration::MojoTemplate).
 sub _build_frames ($self) {
   my $origin = $self->origin;
 
   my (@frames, $enclosing);
   for my $caller_frame (reverse $self->caller_frames->@*) {
     my ($module, $filename, $line, $subroutine) = $caller_frame->@*;
+    $subroutine //= '';
+    next
+      if $subroutine eq '(eval)' && !defined $caller_frame->[CALLER_EVALTEXT];
 
     push @frames,
       Sentry::Stacktrace::Frame->new(
@@ -66,7 +72,6 @@ sub _build_frames ($self) {
         include_source_context => $self->include_source_context,
       );
 
-    $subroutine //= '';
     $enclosing = $subroutine eq '' ? undef : $subroutine
       if $subroutine ne '(eval)';
   }

@@ -219,6 +219,20 @@ DUMP
         ];
     };
 
+    # Stack traces leave out the frames of eval blocks, but not of eval strings
+    it 'tells eval blocks from eval strings in a Devel::StackTrace' => sub {
+      my $exception = thrown(sub {
+        eval q{outer_throw('My::Throwable'); 1} or die $@;
+      });
+
+      # The eval string, then the eval block of thrown()
+      my @evals
+        = grep { $_->[Sentry::Stacktrace::CALLER_SUBROUTINE] eq '(eval)' }
+        $exception->caller_frames->@*;
+      is_deeply [map { $_->[Sentry::Stacktrace::CALLER_EVALTEXT] }
+          @evals[0, 1]], [q{outer_throw('My::Throwable'); 1}, undef];
+    };
+
     it 'of a Throwable exception' => sub {
       my $exception = thrown(sub { outer_throw('My::Throwable') });
       is_deeply innermost_frames($exception)->[1],

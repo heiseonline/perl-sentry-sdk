@@ -42,12 +42,27 @@ describe 'Sentry::Stacktrace' => sub {
         ];
     };
 
+    # The frame of an eval block repeats the place of the eval
     it 'attributes code in eval blocks to the enclosing subroutine' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::App', '/app/lib/My/App.pm', 3, 'My::App::inner'],
-          ['My::App', '/app/lib/My/App.pm', 3, '(eval)'],
+          ['My::App', '/app/lib/My/App.pm', 3, '(eval)', 0, undef, undef],
+          ['main',    '/app/script',        9, 'My::App::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [['main', 9, undef], ['My::App', 3, 'My::App::run']];
+    };
+
+    it 'keeps the frames of eval strings' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '(eval 5)',           1, 'My::App::inner'],
+          ['My::App', '/app/lib/My/App.pm', 3, '(eval)', 0, undef, 'inner()'],
           ['main',    '/app/script',        9, 'My::App::run'],
         ],
       );
@@ -56,8 +71,16 @@ describe 'Sentry::Stacktrace' => sub {
         [
           ['main',    9, undef],
           ['My::App', 3, 'My::App::run'],
-          ['My::App', 3, 'My::App::run'],
+          ['My::App', 1, 'My::App::run'],
         ];
+    };
+
+    it 'leaves out the frames of real eval blocks' => sub {
+      my $line;
+      my $stacktrace
+        = eval { $line = __LINE__; Sentry::Stacktrace->from_caller };
+
+      is_deeply [grep { $_->line == $line } $stacktrace->frames->@*], [];
     };
 
     it 'leaves out frames of the SDK and of helpers' => sub {
@@ -104,7 +127,8 @@ describe 'Sentry::Stacktrace' => sub {
     it 'starts at the place the calling subroutine was called' => sub {
       my $innermost = outer_sub()->caller_frames->[0];
 
-      is_deeply $innermost, ['main', __FILE__, $CALL_LINE, 'main::inner_sub'];
+      is_deeply [$innermost->@[0 .. 3]],
+        ['main', __FILE__, $CALL_LINE, 'main::inner_sub'];
     };
   };
 };
