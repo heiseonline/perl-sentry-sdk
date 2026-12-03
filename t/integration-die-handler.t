@@ -122,6 +122,20 @@ describe 'Sentry::Integration::DieHandler' => sub {
       is_deeply \@named_seen, ["boom\n"];
     };
 
+    # Like CGI::Carp's die, which is also called directly (as CORE::GLOBAL::die)
+    it 'does not call the handler before while it runs, as perl' => sub {
+      my @seen;
+      my $handler;
+      $handler = sub ($message) {
+        push @seen, $message;
+        CORE::die "decorated: $message";
+      };
+      install_handler($handler);
+
+      eval { $handler->("boom\n") };
+      is_deeply [\@seen, $@], [["boom\n"], "decorated: boom\n"];
+    };
+
     it 'ignores DEFAULT and IGNORE' => sub {
       install_handler('DEFAULT');
       eval { die "boom\n" };

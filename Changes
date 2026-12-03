@@ -878,6 +878,10 @@ Revision history for Sentry-SDK
       1 MB. File names of frames can be set by code (`#line`), so any
       readable file (e.g. /etc/passwd) could end up in an event. The source
       file cache is bounded to 10 MB.
+    - The die handler no longer calls the handler it was installed in front
+      of while that one runs, as perl does not: CGI::Carp's die, which
+      dies with the message it decorated, stamped it twice and printed
+      its error page (fatalsToBrowser) twice.
 
     Tracing
 

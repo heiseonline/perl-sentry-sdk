@@ -1,6 +1,7 @@
 package Sentry::Integration::DieHandler;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use B                            ();
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
@@ -45,7 +46,11 @@ sub _handler_before ($previous) {
     _on_die($exception, Sentry::Stacktrace->from_caller->caller_frames)
       if defined $exception;
 
+    # perl calls no die handler that is running already, e.g. CGI::Carp's
+    # die dying with the message it decorated: neither does this one, or
+    # the message would be decorated twice
     my $previous_code = signal_handler($previous) or return;
+    return if B::svref_2object($previous_code)->DEPTH;
     return $previous_code->(@_);
   };
 }
