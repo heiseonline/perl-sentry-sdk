@@ -1,5 +1,6 @@
 # Mojolicious service that reads MySQL with DBD::mysql, renders a template
-# and calls the backend with Mojo::UserAgent and LWP::UserAgent
+# and calls the backend with Mojo::UserAgent and LWP::UserAgent, and the
+# mod_perl application with Mojo::UserAgent
 use Mojolicious::Lite -signatures;
 use DBI;
 use LWP::UserAgent;
@@ -7,6 +8,7 @@ use LWP::UserAgent;
 plugin SentrySDK => { traces_sample_rate => 1 };
 
 my $backend = 'http://backend:5000';
+my $modperl = 'http://modperl:8080';
 
 # The test finds the events of its run by this tag
 hook before_dispatch => sub ($c) {
@@ -34,7 +36,7 @@ get '/orders/:id' => sub ($c) {
     { Slice => {} }, $id);
   $c->dbh->do('UPDATE orders SET total = total WHERE id = ?', undef, $id);
 
-  # Blocking, as legacy code in a Mojolicious app often is
+  # Blocking, as older code in Mojolicious applications often is
   my $prices = LWP::UserAgent->new(timeout => 5)->get("$backend/prices/$id", $c->run_header);
   die 'prices: ' . $prices->status_line unless $prices->is_success;
 
@@ -42,6 +44,19 @@ get '/orders/:id' => sub ($c) {
     $c->render(template => 'order', order => $order, lines => $lines,
       prices => Mojo::JSON::decode_json($prices->content), stock => $tx->result->json);
   })->catch(sub ($error) { $c->render(status => 502, text => "stock: $error") });
+};
+
+# Calls the mod_perl application, which calls the backend
+get '/reports/:id' => [id => qr/\d+/] => sub ($c) {
+  $c->ua->get_p("$modperl/registry/report.pl?rm=report&id=" . $c->param('id') => { $c->run_header })->then(sub ($tx) {
+    $c->render(status => $tx->result->is_success ? 200 : 502, text => $tx->result->body);
+  })->catch(sub ($error) { $c->render(status => 502, text => "report: $error") });
+};
+
+get '/report-crash' => sub ($c) {
+  $c->ua->get_p("$modperl/registry/report.pl?rm=crash" => { $c->run_header })->then(sub ($tx) {
+    $c->render(status => $tx->result->is_success ? 200 : 502, text => 'report ' . $tx->result->code);
+  })->catch(sub ($error) { $c->render(status => 502, text => "report: $error") });
 };
 
 get '/checkout' => sub ($c) {

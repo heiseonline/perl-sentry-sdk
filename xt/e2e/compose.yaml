@@ -49,3 +49,25 @@ services:
       test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:5000')"]
       interval: 1s
       retries: 30
+
+  modperl:
+    <<: *perl-service
+    hostname: modperl
+    command: ["apache2", "-f", "/app/modperl/httpd.conf", "-DFOREGROUND"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      memcached:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:8080')"]
+      interval: 1s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+
+  memcached:
+    image: memcached:1.6-alpine

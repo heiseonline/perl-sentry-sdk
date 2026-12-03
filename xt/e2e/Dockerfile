@@ -8,6 +8,8 @@ RUN apt-get update \
     perl libmojolicious-perl libplack-perl starman \
     libdbi-perl libdbd-mysql-perl libdbd-mariadb-perl \
     libwww-perl libio-socket-ssl-perl libnet-ssleay-perl \
+    apache2 libapache2-mod-perl2 libcgi-application-perl \
+    libredis-perl libcache-memcached-perl \
   && rm -rf /var/lib/apt/lists/*
 
 ENV PERL5LIB=/sdk/lib

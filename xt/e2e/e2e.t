@@ -3,11 +3,12 @@ use warnings;
 use feature 'signatures';
 no warnings 'experimental::signatures';
 
-# End-to-end test against a real Sentry: two Perl services in containers
-# (Mojolicious frontend, PSGI backend under Starman), both reading MySQL, the
-# frontend calling the backend over HTTP. Checks through Sentry's API what
-# arrived: transactions, spans, the trace across both services, an error and
-# the absence of processing errors. Needs docker compose and a Sentry project
+# End-to-end test against a real Sentry: three Perl services in containers
+# (Mojolicious frontend, PSGI backend under Starman, CGI::Application under
+# Apache with mod_perl), reading MySQL, Memcached and Redis and calling each
+# other over HTTP. Checks through Sentry's API what arrived: transactions,
+# spans, the trace across the services, errors and the absence of
+# processing errors. Needs docker compose and a Sentry project
 # to send to; run it locally:
 #
 #   SENTRY_E2E_HOST=sentry.example.com \
@@ -49,6 +50,8 @@ use constant {
   TODO_STATUS  => 'http.response.status_code is sent as a string',
   TODO_HEADERS => 'PSGI and CGI request headers keep their CGI names',
   TODO_HOLD    => 'events of a request that died wait for the next request',
+  TODO_CACHE   => 'no integration for Cache::Memcached and Redis yet',
+  TODO_MODPERL => 'mod_perl transactions carry the URL http://localhost/',
 };
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
@@ -95,6 +98,8 @@ sub request ($path) {
 
 is request('/orders/1')->{status}, 200, 'order page';
 is request('/checkout')->{status}, 502, 'checkout fails in the backend';
+is request('/reports/1')->{status}, 200, 'report page';
+is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 
 # What each request leaves in Sentry, once Sentry has processed it
 my @expected = (
@@ -104,6 +109,12 @@ my @expected = (
   [backend  => 'transaction', '/stock/'],
   [backend  => 'transaction', '/pay'],
   [backend  => 'error',       '/pay'],
+  [frontend => 'transaction', '/reports/'],
+  [frontend => 'transaction', '/report-crash'],
+  [modperl  => 'transaction', '#report'],
+  [modperl  => 'transaction', '#crash'],
+  [modperl  => 'error',       '#crash'],
+  [backend  => 'transaction', '/discounts/'],
 );
 my %event = wait_for_events();
 for my $expected (@expected) {
@@ -190,6 +201,58 @@ subtest 'error in the backend' => sub {
   local $TODO = TODO_TRACE;
   my $checkout = $event{'frontend transaction /checkout'} // {};
   is $error->{contexts}{trace}{trace_id}, $checkout->{contexts}{trace}{trace_id},
+    'in the trace of the frontend request';
+};
+
+subtest 'mod_perl application' => sub {
+  my $page   = $event{'frontend transaction /reports/'};
+  my $report = $event{'modperl transaction #report'};
+  plan skip_all => 'not in Sentry' if !$page || !$report;
+  my $trace = $report->{contexts}{trace};
+  is $report->{title}, 'My::Shop::Report#report', 'named after class and run mode';
+  is $trace->{op},     'http.server', 'op';
+  is $trace->{status}, 'ok',          'status';
+
+  my ($query) = spans($report, op => 'db');
+  is $query && $query->{description} =~ s/\s+/ /gr,
+    'SELECT SUM(quantity) FROM order_lines WHERE order_id = ?', 'span of the query';
+
+  {
+    local $TODO = TODO_TRACE;
+    my ($call) = spans($page, op => 'http.client');
+    is $trace->{trace_id}, $page->{contexts}{trace}{trace_id}, 'trace of the frontend';
+    is $trace->{parent_span_id}, $call && $call->{span_id},
+      'parent is the frontend\'s span of the call';
+
+    my ($discounts) = spans($report, op => 'http.client');
+    my $callee = $event{'backend transaction /discounts/'} // {};
+    is $callee->{contexts}{trace}{parent_span_id}, $discounts && $discounts->{span_id},
+      'its call continues in the backend';
+  }
+  {
+    local $TODO = TODO_CACHE;
+    ok scalar(spans($report, op => 'cache.get')), 'span of the Memcached get';
+    ok scalar(spans($report, op => 'db.redis')),  'span of the Redis command';
+  }
+  {
+    local $TODO = TODO_MODPERL;
+    is((entry($report, 'request') // {})->{url},
+      'http://modperl:8080/registry/report.pl', 'URL of the request');
+  }
+};
+
+subtest 'error in mod_perl' => sub {
+  my $error = $event{'modperl error #crash'};
+  my $crash = $event{'modperl transaction #crash'};
+  plan skip_all => 'not in Sentry' if !$error || !$crash;
+  my $exception = (entry($error, 'exception') // {})->{values}[-1];
+  is $exception->{value}, 'report generator failed', 'message';
+  is $exception->{mechanism}{handled}, JSON::PP::false, 'unhandled';
+  is $error->{contexts}{trace}{span_id}, $crash->{contexts}{trace}{span_id},
+    'in the root span of its transaction';
+  local $TODO = TODO_TRACE;
+  my $page = $event{'frontend transaction /report-crash'} // {};
+  is $error->{contexts}{trace}{trace_id}, $page->{contexts}{trace}{trace_id},
     'in the trace of the frontend request';
 };
 
