@@ -22,6 +22,10 @@ use constant _MAX_HEADER => 8_192;
 
 use constant { _HTTP_OK => 200, _HTTP_FOUND => 302 };
 
+# Of non-parsed headers, and the Status header
+use constant _STATUS_LINES =>
+  (qr{\AHTTP/\d(?:\.\d)?[ \t]+(\d{3})\b}, qr/^Status:[ \t]*(\d{3})\b/mi);
+
 # A FastCGI loop (FCGI directly, CGI::Fast, or anything built on FCGI)
 # serves one request from Accept to Finish or the next Accept. Finish is
 # when the client gets the end of the response, so that is when to send.
@@ -121,11 +125,13 @@ sub _read_header ($stream, $output) {
 }
 
 # As CGI defines it: Status, or a redirect to another site, or 200. A
-# Location of the same site is a redirect inside the server, whose status
-# the application does not know.
+# Location of the same site is a redirect inside the server (Apache), or a
+# 302 (nginx): unknown. Non-parsed headers start with the status line.
 sub _http_status ($header) {
-  my ($status) = $header =~ /^Status:[ \t]*(\d{3})\b/mi;
-  return $status if defined $status;
+  for my $status_line (_STATUS_LINES) {
+    my ($status) = $header =~ $status_line;
+    return $status if defined $status;
+  }
   return _HTTP_FOUND if $header =~ m{^Location:[ \t]*[a-z][a-z0-9+.-]*://}mi;
   return $header =~ /^Location:/mi ? undef : _HTTP_OK;
 }
@@ -203,8 +209,9 @@ through L<CGI::Fast>). Every request a FastCGI loop accepts runs in its own
 isolation and current scope and gets a transaction (op C<http.server>,
 named after method and path with ids and tokens replaced by C<*>, source
 C<url>) that ends with the HTTP status of the CGI header the application
-prints (its C<Status> header, 302 for a C<Location> of another site, else
-200). Applications instrumented on their own, such as L<CGI::Application>,
+prints (its C<Status> header or non-parsed status line, 302 for a
+C<Location> of another site, else 200; none for a C<Location> of the same
+site, which depends on the server). Applications instrumented on their own, such as L<CGI::Application>,
 adopt it and give it their name. Events captured during the request are sent once it is
 finished, i.e. when the application calls C<Finish> or accepts the next
 request: the client has the whole response by then. A loop left without

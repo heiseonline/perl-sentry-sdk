@@ -231,7 +231,7 @@ describe 'Sentry::Integration::FCGI' => sub {
 
   it 'ends requests with the status of the CGI header printed' => sub {
     my ($pid, $port) = start_worker(
-      3,
+      4,
       sub ($socket, $count) {
         my $fcgi
           = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
@@ -241,6 +241,10 @@ describe 'Sentry::Integration::FCGI' => sub {
               "\r\nnot found";
           },
           sub { syswrite STDOUT, "xStatus: 503\n\nbusy", 15, 1 },
+          sub {
+            print "HTTP/1.1 403 Forbidden\r\n";
+            print "Content-Type: text/plain\r\n\r\nno";
+          },
           sub { print "Location: /elsewhere\r\n\r\n" },
         );
         while ($count-- && $fcgi->Accept >= 0) {
@@ -249,11 +253,11 @@ describe 'Sentry::Integration::FCGI' => sub {
         $fcgi->Finish;
       }
     );
-    fastcgi_request($port, %request) for 1 .. 3;
+    fastcgi_request($port, %request) for 1 .. 4;
     waitpid $pid, 0;
 
     is_deeply [map { $_->{status} } summaries->@*],
-      ['not_found', 'unavailable', undef];
+      ['not_found', 'unavailable', 'permission_denied', undef];
   };
 
   it 'leaves the scopes of a request whatever the client is by then' => sub {
