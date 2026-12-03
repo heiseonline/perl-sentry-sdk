@@ -659,6 +659,10 @@ Statements of L<DBI>.
 The result sources of L<DBIx::Class> statements, on the spans of the DBI
 integration.
 
+=item L<Sentry::Integration::MongoDB>
+
+Commands of the official L<MongoDB> driver.
+
 =item L<Sentry::Integration::Redis>
 
 Commands of L<Redis> and L<Redis::Fast>.

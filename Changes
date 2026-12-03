@@ -787,6 +787,14 @@ Revision history for Sentry-SDK
       DBIx::Class statements name their result source
       (db.dbix_class.source) and table (db.collection.name), with the
       origin auto.db.dbix_class.
+    - Sentry::Integration::MongoDB (default): commands of the official
+      MongoDB driver as spans (op db) and breadcrumbs (category query),
+      from its command monitoring, like sentry-python's PyMongo
+      integration: the command as JSON, without send_default_pii with
+      values as %s except collection and index names and options; with
+      db.system, db.name, db.operation, db.mongodb.collection and server
+      address. Clients get a monitoring_callback, chaining the
+      application's.
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without

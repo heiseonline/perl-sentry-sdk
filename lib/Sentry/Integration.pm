@@ -10,6 +10,7 @@ use Sentry::Integration::FunctionsToTrace ();
 use Sentry::Integration::ModPerl          ();
 use Sentry::Integration::DBI              ();
 use Sentry::Integration::DBIxClass        ();
+use Sentry::Integration::MongoDB          ();
 use Sentry::Integration::DieHandler       ();
 use Sentry::Integration::Log4perl         ();
 use Sentry::Integration::LwpUserAgent     ();
@@ -38,6 +39,7 @@ my @Default_integrations = (
   Sentry::Integration::DieHandler::,
   Sentry::Integration::DBI::,
   Sentry::Integration::DBIxClass::,
+  Sentry::Integration::MongoDB::,
   Sentry::Integration::Redis::,
   Sentry::Integration::CacheMemcached::,
   Sentry::Integration::MojoUserAgent::,
