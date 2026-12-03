@@ -798,6 +798,9 @@ Revision history for Sentry-SDK
       (crafted headers cost seconds of CPU per event before), and a
       sensitive cookie is filtered up to the next ";": the part of its
       value after a comma was sent.
+    - Sentry's X-Sentry-Rate-Limits header and DBI data sources are
+      parsed in linear time; crafted values made their regexes backtrack
+      quadratically.
 
   Fixes
 

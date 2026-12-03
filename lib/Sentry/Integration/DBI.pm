@@ -2,6 +2,7 @@ package Sentry::Integration::DBI;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use Sentry::Scope ();
+use Sentry::Util  qw(trim);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -90,13 +91,17 @@ sub _record ($self, $dbh, $sql, $bind, $code) {
 # The data source after "dbi:<driver>:" is either just the database (a file
 # for SQLite) or key=value pairs, separated by ";" or (DBD::Pg) by whitespace before a key,
 # which may include a password. A value that looks like a URL or another
-# pair may carry credentials as well and is left out.
+# pair may carry credentials as well and is left out. The separator matches
+# only from the start of a run of spaces, which keeps it linear.
 sub _connection_data ($source) {
   return ()                           if !defined $source;
   return _plain('db.name' => $source) if $source !~ /=/;
 
-  my %pairs = map { /\A\s*([^=]+?)\s*=\s*(.*?)\s*\z/ ? (lc $1 => $2) : () }
-    split /;|\s+(?=\w+\s*=)/, $source;
+  my %pairs;
+  for my $pair (split /;|(?<!\s)\s++(?=\w+\s*=)/, $source) {
+    my ($key, $value) = map { trim($_) } split /=/, $pair, 2;
+    $pairs{ lc $key } = $value if defined $value && length $key;
+  }
   return (
     _plain('db.name'        => _first(\%pairs, qw(dbname database db))),
     _plain('server.address' => _first(\%pairs, qw(host hostname server))),

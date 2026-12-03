@@ -5,7 +5,8 @@ use Sentry::Base -base;
 
 use List::Util qw(max);
 use Time::HiRes;
-use Time::Local qw(timegm);
+use Time::Local  qw(timegm);
+use Sentry::Util qw(trim);
 
 use constant _ALL_CATEGORIES      => '';
 use constant _DEFAULT_RETRY_AFTER => 60;
@@ -42,7 +43,7 @@ sub update ($self, $response, $now = Time::HiRes::time) {
 
 # <retry_after>:<categories>:<scope>:<reason_code>:<namespaces>
 sub _apply_limit ($self, $now, $limit) {
-  my ($retry_after, $categories) = split /:/, $limit =~ s/^\s+|\s+$//gr;
+  my ($retry_after, $categories) = split /:/, trim($limit);
   return unless defined $retry_after && $retry_after =~ /^\d+$/;
 
   my @categories = grep {length} split /;/, $categories // '';
