@@ -40,8 +40,7 @@ after it go through every change by topic.
 9. **Processes that end with `POSIX::_exit` or `exec`** call
    `Sentry::SDK->flush` first.
 10. **More is sent by default.** With a `release`, sessions for release
-    health; with [`PadWalker`](https://metacpan.org/pod/PadWalker)
-    installed, the values of local variables in stack traces; spans and
+    health; the values of local variables in stack traces; spans and
     breadcrumbs of many more modules. See
     [New data sent by default](#new-data-sent-by-default).
 
@@ -56,7 +55,9 @@ after it go through every change by topic.
   required (the one of Perl 5.30 will do: the SDK always verifies
   certificates). [`IO::Socket::SSL`](https://metacpan.org/pod/IO::Socket::SSL)
   and [`Net::SSLeay`](https://metacpan.org/pod/Net::SSLeay) are required
-  for https DSNs. JSON is encoded with
+  for https DSNs. [`PadWalker`](https://metacpan.org/pod/PadWalker) (XS, no
+  dependencies of its own, Debian package `libpadwalker-perl`) is required
+  for the values of local variables in stack traces. JSON is encoded with
   [`Cpanel::JSON::XS`](https://metacpan.org/pod/Cpanel::JSON::XS) if
   installed, else with the core module
   [`JSON::PP`](https://metacpan.org/pod/JSON::PP).
@@ -688,9 +689,8 @@ Sentry::SDK->init({ traces_sample_rate => 0.1, max_spans => 5000 });
   minute, or one per run of a script (not of the commands of a
   Mojolicious application). They are rate limited like other
   data and shown in Sentry's release views.
-- **Local variables** of the frames of exceptions, if
-  [`PadWalker`](https://metacpan.org/pod/PadWalker) is installed (a
-  recommended dependency, so `cpanm --with-recommends` installs it).
+- **Local variables** of the frames of exceptions, with
+  [`PadWalker`](https://metacpan.org/pod/PadWalker), a new dependency.
   Variables named like credentials are filtered, others, e.g. `$email`,
   are sent as they are, also without `send_default_pii`, as in
   sentry-python. Review what your exceptions see before upgrading

@@ -6,6 +6,10 @@ requires 'HTTP::Tiny', '0.076';
 requires 'IO::Socket::SSL', '1.968';
 requires 'Net::SSLeay',     '1.49';
 
+# The values of variables in stack trace frames (include_local_variables).
+# XS like Net::SSLeay, without dependencies of its own
+requires 'PadWalker', '2.0';
+
 requires 'JSON::PP';
 requires 'List::Util';
 requires 'Time::HiRes';
@@ -23,9 +27,6 @@ feature 'cgiapp', 'CGI::Application plugin' => sub {
 feature 'plack', 'PSGI middleware' => sub {
   requires 'Plack';
 };
-
-# The values of variables in stack trace frames (include_local_variables)
-recommends 'PadWalker', '2.0';
 
 suggests 'Cpanel::JSON::XS', '3.0201';
 

@@ -1088,8 +1088,8 @@ send no source code to Sentry.
 Stack trace frames of exceptions carry the values of the lexical (`my`)
 variables in scope where the exception was thrown, like sentry-python's
 option of that name; in a named subroutine, the lexicals of the file only
-if it uses them. Enabled by default if [PadWalker](https://metacpan.org/pod/PadWalker) is installed (a
-recommended dependency); without it, frames carry no variables. Set to 0 to
+if it uses them. Enabled by default; it needs [PadWalker](https://metacpan.org/pod/PadWalker), a dependency of
+the SDK, and frames carry no variables should it fail to load. Set to 0 to
 send none.
 
 Frames taken where an event is captured carry them as well: those of

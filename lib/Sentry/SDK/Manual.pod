@@ -368,7 +368,7 @@ C<event_level> there to send logged errors as events, too.
 
 =head2 Local variables
 
-With L<PadWalker> installed (a recommended dependency of the SDK), the
+With L<PadWalker>, a dependency of the SDK, the
 frames of exceptions carry the values of the lexical variables in scope
 where the exception was thrown, as in sentry-python:
 

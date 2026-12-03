@@ -559,9 +559,10 @@ Revision history for Sentry-SDK
       without them. Migration: none.
     - Syntax::Keyword::Try is a new test recommendation: the test of
       rethrows from its catch blocks is skipped without it. Migration: none.
-    - PadWalker is a new recommendation, for the variables of stack trace
-      frames (include_local_variables); without it, frames carry none.
-      Migration: none.
+    - PadWalker is a new dependency, for the variables of stack trace
+      frames (include_local_variables). Like Net::SSLeay it is XS; Debian
+      and Ubuntu package it as libpadwalker-perl. Should it fail to load,
+      frames carry no variables. Migration: install it with the SDK.
     - HTML::Template, HTML::Template::Pro, XML::LibXSLT and Image::Magick
       are new test recommendations: the tests of their integrations are skipped
       without them. Migration: none.
