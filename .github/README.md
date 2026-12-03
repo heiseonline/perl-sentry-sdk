@@ -141,7 +141,7 @@ Sentry::SDK->add_breadcrumb({ category => 'cart', message => 'item added' });
 | | |
 |---|---|
 | **Errors** | uncaught exceptions, exceptions incl. [`Exception::Class`](https://metacpan.org/pod/Exception::Class) / [`Throwable`](https://metacpan.org/pod/Throwable) / [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception), chained causes, mechanism, source context |
-| **Tracing** | request transactions, spans for DB / cache / HTTP / templates / subprocesses, incoming and outgoing `sentry-trace` and `baggage` (a process started with `SENTRY_TRACE` / `SENTRY_BAGGAGE` continues their trace), `traces_sample_rate` |
+| **Tracing** | request transactions, spans for DB / cache / HTTP / templates / subprocesses, incoming and outgoing `sentry-trace` and `baggage` (a process started with `SENTRY_TRACE` / `SENTRY_BAGGAGE` continues their trace), `traces_sample_rate`, your own transactions and spans ([`Sentry::Tracing::Transaction`](https://metacpan.org/pod/Sentry::Tracing::Transaction), [`Sentry::Tracing::Span`](https://metacpan.org/pod/Sentry::Tracing::Span)) |
 | **Context** | request data, user, tags, contexts, breadcrumbs, release and environment (`SENTRY_RELEASE`, `SENTRY_ENVIRONMENT`) |
 | **Control** | `before_send`, `ignore_errors`, `sample_rate`, rate limits, client reports |
 
