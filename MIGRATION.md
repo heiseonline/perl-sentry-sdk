@@ -37,6 +37,11 @@ after it go through every change by topic.
    to STDERR.
 9. **Processes that end with `POSIX::_exit` or `exec`** call
    `Sentry::SDK->flush` first.
+10. **More is sent by default.** With a `release`, sessions for release
+    health; with [`PadWalker`](https://metacpan.org/pod/PadWalker)
+    installed, the values of local variables in stack traces; spans and
+    breadcrumbs of many more modules. See
+    [New data sent by default](#new-data-sent-by-default).
 
 ## Requirements and dependencies
 
@@ -149,9 +154,9 @@ Sentry::SDK->capture_event($event);
 Sentry::SDK->init({ transport => My::Transport->new(endpoint => $url) });
 ```
 
-Tests of applications capture into
-[`Sentry::Transport::Memory`](https://metacpan.org/pod/Sentry::Transport::Memory)
-instead of mocking the transport.
+Tests of applications capture with
+[`Sentry::Test`](https://metacpan.org/pod/Sentry::Test) instead of
+mocking the transport.
 
 ## Privacy and request data
 
@@ -569,7 +574,8 @@ transactions of applications without the plugin are unwanted.
 
 | | 1.x | 2.0 |
 |---|---|---|
-| SQL statements | op `sql.query` | op `db`, data `db.system`, `db.name`, `server.address`, `server.port` |
+| SQL statements | op `sql.query` | op `db` (`db.lock` for statements on locks), data `db.system`, `db.name`, `server.address`, `server.port`, `db.response.returned_rows` |
+| DBI connections | | span `connect` (op `db`) with `db.user`, never the password |
 | LWP::UserAgent | op `http` | op `http.client` |
 | Mojo templates | op `mojo.template`, named `template "x.html.ep" from DATA section` | op `template.render`, named `x.html.ep` |
 | HTTP spans and breadcrumbs | | `url` (without query), `http.query`, `http.request.method`, `http.response.status_code` |
@@ -669,6 +675,74 @@ Sentry::SDK->init({ dsn => $dsn });
 # More spans per transaction
 Sentry::SDK->init({ traces_sample_rate => 0.1, max_spans => 5000 });
 ```
+
+### New data sent by default
+
+1.x sent errors and transactions. 2.0 also sends, without configuration:
+
+- **Sessions** for [release health](https://metacpan.org/pod/Sentry::SDK#RELEASE-HEALTH),
+  if a `release` is set (`SENTRY_RELEASE`): one per request, counted per
+  minute, or one per run of a script (not of the commands of a
+  Mojolicious application). They are rate limited like other
+  data and shown in Sentry's release views.
+- **Local variables** of the frames of exceptions, if
+  [`PadWalker`](https://metacpan.org/pod/PadWalker) is installed (a
+  recommended dependency, so `cpanm --with-recommends` installs it).
+  Variables named like credentials are filtered, others, e.g. `$email`,
+  are sent as they are, also without `send_default_pii`, as in
+  sentry-python. Review what your exceptions see before upgrading
+  applications handling sensitive data.
+- **Spans and breadcrumbs of more modules**, each once the application
+  loads it: [`DBI`](https://metacpan.org/pod/DBI) connections, commands
+  run with backticks, [`IPC::Open3`](https://metacpan.org/pod/IPC::Open3)
+  and [`IPC::Cmd`](https://metacpan.org/pod/IPC::Cmd),
+  [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny),
+  [`SOAP::Lite`](https://metacpan.org/pod/SOAP::Lite),
+  [`Net::FTP`](https://metacpan.org/pod/Net::FTP),
+  [`Net::SMTP`](https://metacpan.org/pod/Net::SMTP),
+  [`MIME::Lite`](https://metacpan.org/pod/MIME::Lite),
+  [`HTML::Template`](https://metacpan.org/pod/HTML::Template),
+  [`XML::LibXSLT`](https://metacpan.org/pod/XML::LibXSLT),
+  [`Image::Magick`](https://metacpan.org/pod/Image::Magick),
+  [`Net::Amazon::S3`](https://metacpan.org/pod/Net::Amazon::S3),
+  [`DBIx::Class`](https://metacpan.org/pod/DBIx::Class),
+  [`MongoDB`](https://metacpan.org/pod/MongoDB),
+  [`Search::Elasticsearch`](https://metacpan.org/pod/Search::Elasticsearch),
+  [`Net::LDAP`](https://metacpan.org/pod/Net::LDAP),
+  [`Archive::Zip`](https://metacpan.org/pod/Archive::Zip) and others (see
+  [the integrations](https://metacpan.org/pod/Sentry::SDK#INTEGRATIONS)).
+  More spans per transaction may reach `max_spans` sooner.
+
+```perl
+# 2.0: no sessions, no local variables, no spans of commands and HTTP::Tiny
+Sentry::SDK->init({
+  auto_session_tracking   => 0,
+  include_local_variables => 0,
+  disabled_integrations   => [
+    'Sentry::Integration::Subprocess',
+    'Sentry::Integration::HttpTiny',
+  ],
+});
+```
+
+### Commands and `readpipe`
+
+Loading `Sentry::SDK` installs an override of `readpipe`
+(`CORE::GLOBAL::readpipe`), through which backticks and `qx//` are
+recorded. It is installed also when the SDK is never initialized or the
+subprocess integration is disabled, and then only calls perl's
+`readpipe`; return values, `$?`, `$!` and warnings stay as they were,
+except that perl's warning about an undefined command no longer names
+the variable. It
+only applies to code compiled after the SDK was loaded. An override your
+code or tests installed before is called by it; one installed later
+replaces it.
+
+Commands started that way (and with `IPC::Open3` and `IPC::Cmd`) get the
+current trace in the environment variables `SENTRY_TRACE` and
+`SENTRY_BAGGAGE`. A Perl program using this SDK (or a Python one using
+sentry-python) then continues the trace and follows its sampling
+decision instead of its own `traces_sample_rate`.
 
 ## Capturing and hooks
 

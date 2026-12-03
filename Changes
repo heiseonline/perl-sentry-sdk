@@ -1093,7 +1093,10 @@ Revision history for Sentry-SDK
     - Sentry::SDK::Manual: what each integration records and masks, with
       examples; release health, cron monitoring and local variables;
       commands under FastCGI (STDIN) and backticks in Mojolicious::Lite.
-    - MIGRATION.md: every incompatible change of 2.0 with before/after code.
+    - MIGRATION.md: every incompatible change of 2.0 with before/after code,
+      and what 2.0 sends by default that 1.x did not (sessions, local
+      variables, the spans of the new integrations), the readpipe override
+      and the trace passed on to commands.
     - The GitHub README lists every integration, release health, crons,
       logs, metrics, user feedback, attachments and local variables, and
       tests with Sentry::Test.
