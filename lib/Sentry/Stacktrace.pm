@@ -61,14 +61,14 @@ sub _build_frames ($self) {
     next
       if $subroutine eq '(eval)' && !defined $caller_frame->[CALLER_EVALTEXT];
 
-    $module = _stable_name($module);
+    $module = _stable_package($module);
     push @frames,
       Sentry::Stacktrace::Frame->new(
         module                 => $module,
         abs_path               => $origin->abs_path($filename),
         filename               => $origin->filename($filename),
         line                   => $line,
-        function               => _stable_name($enclosing),
+        function               => _stable_function($enclosing),
         in_app                 => $origin->is_in_app($module, $filename),
         include_source_context => $self->include_source_context,
       );
@@ -80,11 +80,21 @@ sub _build_frames ($self) {
   return grep { $self->frame_filter->($_) } @frames;
 }
 
-# Plack::Util compiles a .psgi file into a package named after its encoded
-# absolute path: every deploy directory would group its errors anew
-sub _stable_name ($name) {
-  return
-    defined $name ? $name =~ s/\APlack::Sandbox::\w+/Plack::Sandbox/r : undef;
+# Packages named after the encoded absolute path of a file, which would
+# group the errors of every deploy directory anew: Plack::Util compiles a
+# .psgi file into Plack::Sandbox::<path>, ModPerl::Registry, PerlRun and
+# their subclasses scripts into ModPerl::ROOT::<handler class>::<path>
+use constant _PATH_PACKAGE =>
+  qr/\A(Plack::Sandbox|ModPerl::ROOT::\w+(?:::\w+)*)::\w+\z/;
+
+sub _stable_package ($package) {
+  return defined $package ? $package =~ s/${\_PATH_PACKAGE}/$1/r : undef;
+}
+
+sub _stable_function ($function) {
+  my ($package, $name) = ($function // '') =~ /\A(.+)::(\w+)\z/
+    or return $function;
+  return _stable_package($package) . "::$name";
 }
 
 sub TO_JSON ($self) {

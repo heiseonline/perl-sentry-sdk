@@ -104,6 +104,33 @@ describe 'Sentry::Stacktrace' => sub {
         ];
       };
 
+    # ModPerl::RegistryCooker names it after the handler class and the
+    # encoded path of the script
+    it 'names the package of a Registry script the same in every directory' =>
+      sub {
+        my $root       = 'ModPerl::ROOT::ModPerl::Registry';
+        my $script     = "${root}::srv_release_2d42_htdocs_report_2epl";
+        my $file       = '/srv/release-42/htdocs/report.pl';
+        my $stacktrace = Sentry::Stacktrace->new(
+          origin        => $origin,
+          caller_frames => [
+            [$script, $file, 3, "${script}::helper"],
+            [$script, $file, 9, "${script}::handler"],
+            [
+              'ModPerl::RegistryCooker', '/lib/ModPerl/RegistryCooker.pm',
+              204,                       'ModPerl::RegistryCooker::run'
+            ],
+          ],
+        );
+
+        is_deeply summary($stacktrace),
+        [
+          ['ModPerl::RegistryCooker', 204, undef],
+          [$root,                     9,   'ModPerl::RegistryCooker::run'],
+          [$root,                     3,   "${root}::handler"],
+        ];
+      };
+
     it 'leaves out frames of the SDK and of helpers' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
         origin        => $origin,

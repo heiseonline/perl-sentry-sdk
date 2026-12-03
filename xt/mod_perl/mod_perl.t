@@ -288,11 +288,18 @@ subtest 'a graceful restart keeps the requests traced' => sub {
     ];
 };
 
+# Named after the handler class, not the script's path, which changes with
+# every deploy directory
 subtest 'errors of Registry scripts carry their stack trace' => sub {
   $http->get("$base/registry/dies.pl");
   my ($event) = grep { $_->{type} eq 'event' } summaries(2)->@*;
 
-  ok grep { ($_->{filename} // '') =~ m{dies\.pl\z} } $event->{frames}->@*;
+  is_deeply [map { [$_->{module}, $_->{function}] }
+    grep { ($_->{filename} // '') =~ m{dies\.pl\z} } $event->{frames}->@*],
+    [[
+      'ModPerl::ROOT::ModPerl::Registry',
+      'ModPerl::ROOT::ModPerl::Registry::handler'
+    ]];
 };
 
 subtest 'the server logged no errors of the SDK' => sub {

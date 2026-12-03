@@ -736,6 +736,10 @@ Revision history for Sentry-SDK
       servers) have module and function Plack::Sandbox(::name) instead of
       a package named after the file's encoded path, so that their errors
       keep their issue when the application moves to another directory.
+      Likewise, scripts of ModPerl::Registry, ModPerl::PerlRun and their
+      subclasses have module ModPerl::ROOT::<handler class> (e.g.
+      ModPerl::ROOT::ModPerl::Registry) instead of a package named after
+      the script's encoded path.
     - abs_path of frames is absolute also for files perl names relatively
       (a script started as `perl script.pl`, modules of `use lib 'lib'`):
       they are resolved against the working directory at the time the SDK
