@@ -33,6 +33,7 @@ pod_coverage_ok($_)
 pod_coverage_ok($_) for qw(
   Sentry::Integration::Base
   Sentry::Integration::DBI
+  Sentry::Integration::FunctionsToTrace
   Sentry::Integration::Log4perl
   Sentry::Integration::Logging
   Sentry::Integration::LwpUserAgent

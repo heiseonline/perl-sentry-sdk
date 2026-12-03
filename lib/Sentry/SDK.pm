@@ -513,6 +513,23 @@ Defaults to the C<SENTRY_ENVIRONMENT> environment variable, or C<production> if 
 
 A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This or L</traces_sampler> must be defined to enable tracing.
 
+=head3 functions_to_trace
+
+  Sentry::SDK->init({
+    functions_to_trace => [
+      { qualified_name => 'My::Report::render' },
+      { qualified_name => 'My::Mailer::send', op => 'mail.send' },
+    ],
+  });
+
+Functions to record a span for whenever they are called while a span is
+active, like sentry-python's option of that name: C<qualified_name>, and
+optionally the C<op> (default C<function>) and C<description> (default the
+qualified name) of the span. The span is the active one during the call,
+so spans of what the function does nest in it. Functions are wrapped at
+C<init>, or once their package is loaded as a module. See
+L<Sentry::Integration::FunctionsToTrace>.
+
 =head3 traces_sampler
 
   Sentry::SDK->init({

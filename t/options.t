@@ -135,6 +135,28 @@ describe 'Sentry::Options' => sub {
       [{ %DEFAULTS, %options }, []];
   };
 
+  it 'takes functions to trace with op and description only' => sub {
+    my @functions = (
+      { qualified_name => 'My::Job::run', op         => 'job' },
+      { qualified_name => 'My::Job::run', descripton => 'typo' },
+    );
+
+    is_deeply [
+      map { normalized_with_warnings({ functions_to_trace => [$_] }) }
+        @functions
+      ],
+      [
+        [{ %DEFAULTS, functions_to_trace => [$functions[0]] }, []],
+        [
+          \%DEFAULTS,
+          [
+              '[Sentry] WARNING: Ignoring invalid option functions_to_trace:'
+            . ' unknown keys descripton for My::Job::run'
+          ]
+        ],
+      ];
+  };
+
   it 'wraps single patterns in a list' => sub {
     is_deeply normalized_with_warnings({
       ignore_errors => 'My::Error', trace_propagation_targets => qr/x/ }),
@@ -240,6 +262,7 @@ describe 'Sentry::Options' => sub {
       disabled_integrations       => [{}],
       environment                 => [],
       event_scrubber              => 'scrub',
+      functions_to_trace          => [{ qualified_name => 'run', op => 'x' }],
       http_timeout                => 0,
       in_app_include              => [undef],
       integrations                => ['My::Integration'],
@@ -267,6 +290,8 @@ describe 'Sentry::Options' => sub {
           . 'not a string',
           '[Sentry] WARNING: Ignoring invalid option event_scrubber: '
           . 'not an object with an event method',
+          '[Sentry] WARNING: Ignoring invalid option functions_to_trace: '
+          . 'qualified_name is no Package::function name',
           '[Sentry] WARNING: Ignoring invalid option http_timeout: '
           . 'not a positive number',
           '[Sentry] WARNING: Ignoring invalid option in_app_include: '

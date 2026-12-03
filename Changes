@@ -648,6 +648,9 @@ Revision history for Sentry-SDK
       header with the dynamic sampling context, merged into a baggage
       header of the application, and propagate the trace also without
       active span or with tracing disabled. Malformed headers are ignored.
+    - The option functions_to_trace records spans for the given functions
+      (qualified_name, optionally op and description), also of modules
+      loaded after init, like sentry-python's.
     - The option traces_sampler decides the sample rate per transaction,
       with the sampling context of sentry-python (transaction_context,
       parent_sampled, what start_transaction got) and the method, URL and

@@ -1,21 +1,22 @@
 package Sentry::Integration;
 use Sentry::Base;
 
-use Sentry::Scope                        ();
-use Sentry::Integration::CacheMemcached  ();
-use Sentry::Integration::CGIApplication  ();
-use Sentry::Integration::FCGI            ();
-use Sentry::Integration::ModPerl         ();
-use Sentry::Integration::DBI             ();
-use Sentry::Integration::DieHandler      ();
-use Sentry::Integration::Log4perl        ();
-use Sentry::Integration::LwpUserAgent    ();
-use Sentry::Integration::MojoIOLoop      ();
-use Sentry::Integration::MojoLog         ();
-use Sentry::Integration::MojoTemplate    ();
-use Sentry::Integration::TemplateToolkit ();
-use Sentry::Integration::MojoUserAgent   ();
-use Sentry::Integration::Redis           ();
+use Sentry::Scope                         ();
+use Sentry::Integration::CacheMemcached   ();
+use Sentry::Integration::CGIApplication   ();
+use Sentry::Integration::FCGI             ();
+use Sentry::Integration::FunctionsToTrace ();
+use Sentry::Integration::ModPerl          ();
+use Sentry::Integration::DBI              ();
+use Sentry::Integration::DieHandler       ();
+use Sentry::Integration::Log4perl         ();
+use Sentry::Integration::LwpUserAgent     ();
+use Sentry::Integration::MojoIOLoop       ();
+use Sentry::Integration::MojoLog          ();
+use Sentry::Integration::MojoTemplate     ();
+use Sentry::Integration::TemplateToolkit  ();
+use Sentry::Integration::MojoUserAgent    ();
+use Sentry::Integration::Redis            ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -40,8 +41,8 @@ my @Default_integrations = (
 my %Installed;
 
 # The integrations of the options: the defaults, each replaced by a custom
-# instance of the same class (that is how integrations are configured),
-# without the disabled ones
+# instance of the same class (that is how integrations are configured), and
+# the one tracing functions_to_trace, without the disabled ones
 sub resolve ($package, $options) {
   my $custom = $options->{integrations} // [];
   my %disabled
@@ -52,9 +53,15 @@ sub resolve ($package, $options) {
     ? map { delete $custom_by_class{$_} // $_->new } @Default_integrations
     : ();
 
+  my $functions = $options->{functions_to_trace} // [];
   return [
     grep { !$disabled{ ref $_ } } @defaults,
-    grep { $custom_by_class{ ref $_ } } $custom->@*
+    (grep { $custom_by_class{ ref $_ } } $custom->@*),
+    (
+      $functions->@*
+      ? Sentry::Integration::FunctionsToTrace->new(functions => $functions)
+      : ()
+    )
   ];
 }
 

@@ -37,6 +37,7 @@ my %VALIDATORS = (
   denylist                    => \&_patterns,
   disabled_integrations       => \&_integration_classes,
   dsn                         => \&_dsn,
+  functions_to_trace          => \&_functions,
   event_scrubber              => \&_event_scrubber,
   ignore_errors               => \&_patterns,
   ignore_transactions         => \&_transaction_patterns,
@@ -338,6 +339,29 @@ sub _integrations ($value) {
     if ref $value ne 'ARRAY'
     || any { !blessed $_ || !$_->can('setup_once') } $value->@*;
   return [$value->@*];
+}
+
+use constant _FUNCTION_KEYS => qw(qualified_name op description);
+
+# Like sentry-python: [{ qualified_name => 'Pkg::sub' }], here with an op
+# and description of the span, too
+sub _functions ($value) {
+  die "not a list of hashes\n"
+    if ref $value ne 'ARRAY' || any { ref $_ ne 'HASH' } $value->@*;
+
+  my @functions;
+  for my $function ($value->@*) {
+    my %spec = $function->%*;
+    my $name = delete $spec{qualified_name};
+    die "qualified_name is no Package::function name\n"
+      if ref $name || ($name // '') !~ /\A[[:alpha:]_]\w*(?:::\w+)*::\w+\z/;
+    delete @spec{ _FUNCTION_KEYS() };
+    die "unknown keys @{[ sort keys %spec ]} for $name\n" if %spec;
+    push @functions,
+      { map { defined $function->{$_} ? ($_ => "$function->{$_}") : () }
+        _FUNCTION_KEYS };
+  }
+  return \@functions;
 }
 
 # Class names or instances, as class names
