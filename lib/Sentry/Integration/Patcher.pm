@@ -1,6 +1,7 @@
 package Sentry::Integration::Patcher;
 use Sentry::Base;
 
+use B              ();
 use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 use Scalar::Util   qw(set_prototype);
@@ -58,10 +59,59 @@ sub around ($package, $method, $wrapper, $owner = '') {
 
   # XS methods may have a prototype (FCGI's are ($)); a wrapper without it
   # makes perl warn about the mismatch
-  my $code = sub { $wrapper->($orig, @_) };
+  my $code
+    = B::svref_2object($orig)->XSUB
+    ? _relocating_messages($wrapper, $orig)
+    : sub { $wrapper->($orig, @_) };
   set_prototype(\&$code, prototype $orig) if defined prototype $orig;
   _install($package, $method, $code);
   return;
+}
+
+# C code (e.g. DBI's RaiseError and PrintError) dies and warns "at" the Perl
+# statement running, which with the wrapper is the SDK's call of the
+# original: the shim below. Messages naming the shim's line name the
+# caller's statement again, as without the SDK; those of the SDK's own code
+# and of callbacks of the application (e.g. HandleError) are left alone.
+# Assignments to $SIG{__DIE__} or $SIG{__WARN__} during the call last only
+# as long as the call.
+sub _relocating_messages ($wrapper, $orig) {
+  my $shim_line = __LINE__ + 1;
+  my $shim      = sub { $orig->(@_) };
+  my $shim_at   = qr{
+    \ at\ \Q@{[__FILE__]}\E\ line\ $shim_line
+    (?=(?:,\ <[^>]*>\ (?:line|chunk)\ \d+)?\.\n\z)
+  }x;
+
+  return sub {
+    my (undef, $file, $line) = caller;
+    my $relocate = sub ($message) {
+      return
+        ref $message ? $message : $message =~ s/$shim_at/ at $file line $line/r;
+    };
+
+    my ($previous_die, $previous_warn) = @SIG{qw(__DIE__ __WARN__)};
+    local $SIG{__DIE__} = sub ($message, @) {
+      $message = $relocate->($message);
+      _call_handler($previous_die, $message);
+      die $message;
+    };
+    local $SIG{__WARN__} = sub ($message, @) {
+      $message = $relocate->($message);
+      return _call_handler($previous_warn, $message) // warn $message;
+    };
+    return $wrapper->($shim, @_);
+  };
+}
+
+# Returns undef if there is no handler to call
+sub _call_handler ($handler, @args) {
+  return undef if !$handler || $handler eq 'DEFAULT' || $handler eq 'IGNORE';
+
+  ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no strict 'refs';
+  ref $handler ? $handler->(@args) : &{$handler}(@args);
+  return 1;
 }
 
 # For tests

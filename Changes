@@ -655,6 +655,10 @@ Revision history for Sentry-SDK
     - Wrapped calls (e.g. CGI::Application::run) no longer change where
       carp and croak report an error: the SDK's frames are hidden from
       Carp, so messages name the application's code, as without the SDK.
+      Errors and warnings of C code the SDK wraps (DBI's RaiseError and
+      PrintError, also of statements, and FCGI) name the application's
+      statement again instead of the SDK's, e.g. "DBD::SQLite::db do
+      failed: ... at script.pl line 12."
 
     Privacy
 

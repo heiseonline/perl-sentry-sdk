@@ -160,6 +160,50 @@ describe 'Sentry::Integration::DBI' => sub {
 
     is_deeply $recorded->(), [[], []];
   };
+
+  # DBI reports errors at the Perl statement running when its C code fails,
+  # which would be the SDK's call of the original method
+  describe 'messages of DBI' => sub {
+    my $file = __FILE__;
+
+    it 'name the statement of the application, as without the SDK' => sub {
+      my ($do_line, $execute_line, $warn_line, @warnings);
+      my $sth = $dbh->prepare('SELECT ? + ?');
+      my $do
+        = eval { $do_line = __LINE__; $dbh->do('SELECT * FROM nope') } // $@;
+      my $execute = eval { $execute_line = __LINE__; $sth->execute(1) } // $@;
+      {
+        local $SIG{__WARN__}     = sub ($warning) { push @warnings, $warning };
+        local $dbh->{RaiseError} = 0;
+        local $dbh->{PrintError} = 1;
+        $warn_line = __LINE__ + 1;
+        $dbh->do('SELECT * FROM nope');
+      }
+
+      is_deeply [$do, $execute, \@warnings],
+        [
+            "DBD::SQLite::db do failed: no such table: nope at $file line"
+          . " $do_line.\n",
+          'DBD::SQLite::st execute failed: called with 1 bind variables when'
+          . " 2 are needed at $file line $execute_line.\n",
+          [
+              "DBD::SQLite::db do failed: no such table: nope at $file line"
+            . " $warn_line.\n"
+          ],
+        ];
+    };
+
+    it 'leave those of callbacks of the application alone' => sub {
+      my $handler_line;
+      local $dbh->{HandleError} = sub (@) {
+        $handler_line = __LINE__ + 1;
+        die 'handled';
+      };
+      my $error = eval { $dbh->do('SELECT * FROM nope') } // $@;
+
+      is $error, "handled at $file line $handler_line.\n";
+    };
+  };
 };
 
 runtests;
