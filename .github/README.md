@@ -24,7 +24,7 @@
 - **Errors with context.** Chained exceptions, stack traces with source context, breadcrumbs from SQL and HTTP, and the request that failed.
 - **Tracing.** Transactions and spans for requests, database queries, caches, HTTP calls and templates. Requests continue the trace of incoming `sentry-trace` and `baggage` headers, outgoing requests carry them on.
 - **Correct under concurrency.** Every request gets its own scope, also across [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), timers and non-blocking HTTP callbacks.
-- **Private by default.** Request data leaves out cookies, client IPs and the process environment unless you enable `send_default_pii`. Credentials and session cookies are always filtered.
+- **Private by default.** Request data leaves out cookies, client IPs and the process environment unless you enable `send_default_pii` (or set `SENTRY_SEND_DEFAULT_PII=1`, e.g. for one application of a host). Credentials and session cookies are always filtered.
 - **Never in the way.** Mojolicious apps send in the background of the event loop, CGI::Application apps after the response, scripts with a 2-second limit. An integration that doesn't fit your versions switches itself off instead of breaking your app.
 - **Small footprint.** The core needs Perl core modules plus [`IO::Socket::SSL`](https://metacpan.org/pod/IO::Socket::SSL) for https. [`Mojolicious`](https://metacpan.org/pod/Mojolicious) is optional.
 

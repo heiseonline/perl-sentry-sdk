@@ -129,6 +129,7 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_TRACES_SAMPLE_RATE} = '0.123';
       local $ENV{SENTRY_ENVIRONMENT}        = 'environment from env';
       local $ENV{SENTRY_MAX_BREADCRUMBS}    = '5';
+      local $ENV{SENTRY_SEND_DEFAULT_PII}   = 'true';
 
       Sentry::SDK->init();
 
@@ -139,6 +140,7 @@ describe 'Sentry::SDK' => sub {
           environment        => 'environment from env',
           max_breadcrumbs    => 5,
           release            => 'release from env',
+          send_default_pii   => 1,
           traces_sample_rate => 0.123,
         };
     };
@@ -146,6 +148,7 @@ describe 'Sentry::SDK' => sub {
     it 'ignores empty environment variables' => sub {
       local $ENV{SENTRY_TRACES_SAMPLE_RATE} = '';
       local $ENV{SENTRY_MAX_BREADCRUMBS}    = '';
+      local $ENV{SENTRY_SEND_DEFAULT_PII}   = '';
 
       my $stderr = capture_stderr {
         Sentry::SDK->init({ dsn => 'https://key@example.com/1' })

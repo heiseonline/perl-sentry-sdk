@@ -490,7 +490,12 @@ Revision history for Sentry-SDK
     Options
 
     - send_default_pii, denylist, max_request_body_size and
-      record_sql_params (see above).
+      record_sql_params (see above). send_default_pii defaults to
+      SENTRY_SEND_DEFAULT_PII (true/t/yes/y/on/1 or false/f/no/n/off/0,
+      as sentry-python reads flags; init ignores other values with a
+      warning),
+      so one application of a host can send personal data without a code
+      change.
     - before_send_transaction, before_breadcrumb, ignore_errors (class
       names or message regexes), ignore_transactions and sample_rate (for
       errors and messages).

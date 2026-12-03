@@ -280,7 +280,8 @@ on its own (such as L<CGI::Application>) adopted the request.
 =head2 Setup
 
 mod_perl hides the environment of the server from Perl: C<SENTRY_DSN>,
-C<SENTRY_RELEASE> and C<SENTRY_ENVIRONMENT> reach the SDK only through
+C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT> and the other C<SENTRY_*>
+variables (e.g. C<SENTRY_SEND_DEFAULT_PII>) reach the SDK only through
 C<PerlPassEnv> or C<PerlSetEnv>, as in the L</SYNOPSIS>. Without a DSN,
 C<init> warns once under mod_perl; an empty one (C<dsn =E<gt> ''>) turns the
 SDK off without a warning.

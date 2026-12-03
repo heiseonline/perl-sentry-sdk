@@ -152,6 +152,33 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
+  it 'reads flags from the environment as sentry-python does' => sub {
+    my @flags;
+    my $stderr = capture_stderr {
+      for my $value (qw(1 true YES On t y 0 false No OFF f n maybe)) {
+        local $ENV{SENTRY_SEND_DEFAULT_PII} = $value;
+        push @flags, Sentry::Options->with_env({})->{send_default_pii};
+      }
+    };
+
+    is_deeply [\@flags, $stderr], [[(1) x 6, (0) x 6, undef], ''];
+  };
+
+  it 'reports the invalid environment variables it ignores' => sub {
+    local $ENV{SENTRY_SEND_DEFAULT_PII} = 'maybe';
+    my @stderr = map {
+      my $options = $_;
+      capture_stderr { Sentry::Options->report_invalid_env($options) };
+    } {}, { send_default_pii => 0 };
+
+    is_deeply \@stderr,
+      [
+          q{[Sentry] WARNING: Ignoring SENTRY_SEND_DEFAULT_PII 'maybe': }
+        . qq{not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)\n},
+        '',
+      ];
+  };
+
   it 'validates every documented option' => sub {
     my $result = normalized_with_warnings({
       debug                       => {},

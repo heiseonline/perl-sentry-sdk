@@ -120,14 +120,54 @@ sub _validated ($name, $value) {
 }
 
 # Options the SDK reads from SENTRY_* environment variables if not given
-use constant _ENV_OPTIONS =>
-  qw(dsn environment max_breadcrumbs release traces_sample_rate);
+use constant _ENV_OPTIONS => qw(dsn environment max_breadcrumbs release
+  send_default_pii traces_sample_rate);
 
-# A copy of the options with values from the environment for missing ones
+# Words for flags as sentry-python reads them (env_to_bool). Perl's truth
+# would turn "false" and "off" on.
+my %ENV_FLAGS = (
+  (map { ($_ => 1) } qw(true t yes y on 1)),
+  (map { ($_ => 0) } qw(false f no n off 0)),
+);
+my %ENV_PARSERS = (send_default_pii => \&_env_flag);
+
+# A copy of the options with values from the environment for missing ones.
+# Invalid values are left out quietly: this also runs where nothing is
+# initialized (comparing options, before init); init reports them.
 sub with_env ($package, $options) {
   my %options = $options->%*;
-  $options{$_} //= Sentry::Env::get('SENTRY_' . uc $_) for _ENV_OPTIONS;
+  for my $name (_ENV_OPTIONS) {
+    next if defined $options{$name};
+    my $value = Sentry::Env::get('SENTRY_' . uc $name) // next;
+    my $parse = $ENV_PARSERS{$name};
+    $options{$name}
+      = $parse ? try_catch(sub { $parse->($value) }, sub ($) {undef}) : $value;
+  }
   return \%options;
+}
+
+# Warns about the environment variables with_env ignores for $options
+sub report_invalid_env ($package, $options) {
+  for my $name (sort keys %ENV_PARSERS) {
+    next if defined $options->{$name};
+    my $variable = 'SENTRY_' . uc $name;
+    my $value    = Sentry::Env::get($variable) // next;
+    try_catch(
+      sub { $ENV_PARSERS{$name}->($value) },
+      sub ($error) {
+        chomp $error;
+        logger->warn("Ignoring $variable '$value': $error");
+      }
+    );
+  }
+  return;
+}
+
+# Unlike sentry-python, other words are no flag: whether personal data is
+# sent must not hinge on a typo
+sub _env_flag ($value) {
+  return $ENV_FLAGS{ lc $value }
+    // die "not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)\n";
 }
 
 # For code that runs without an initialized client

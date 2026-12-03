@@ -136,6 +136,20 @@ sub serve (%args) {
   return join '', @body;
 }
 
+# The client of the request of an error
+sub client_of_error () {
+  serve(
+    uri => '/capture',
+    env =>
+      { REMOTE_ADDR => '203.0.113.7', HTTP_X_FORWARDED_FOR => '198.51.100.1', }
+  );
+  my $request = $transport->events->[0]{request};
+  return {
+    env       => $request->{env},
+    forwarded => $request->{headers}{'X-Forwarded-For'},
+  };
+}
+
 describe 'Plack::Middleware::SentrySDK' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
@@ -252,6 +266,35 @@ describe 'Plack::Middleware::SentrySDK' => sub {
         ['transaction', 'GET My::Page', 'custom'],
       ];
     };
+
+  describe 'personal data' => sub {
+
+    it 'is sent with SENTRY_SEND_DEFAULT_PII' => sub {
+      local $ENV{SENTRY_SEND_DEFAULT_PII} = 'on';
+      Sentry::SDK->init({ transport => $transport });
+
+      is_deeply client_of_error(),
+        {
+          env => {
+            REMOTE_ADDR => '203.0.113.7',
+            SERVER_NAME => 'example.com',
+            SERVER_PORT => 80,
+          },
+          forwarded => '198.51.100.1',
+        };
+    };
+
+    it 'is not sent otherwise' => sub {
+      local $ENV{SENTRY_SEND_DEFAULT_PII} = 'off';
+      Sentry::SDK->init({ transport => $transport });
+
+      is_deeply client_of_error(),
+        {
+          env       => { SERVER_NAME => 'example.com', SERVER_PORT => 80 },
+          forwarded => '[Filtered]',
+        };
+    };
+  };
 
   # E.g. by the application and again by the configuration of the server
   it 'records a request once when mounted twice' => sub {

@@ -18,6 +18,7 @@ our $VERSION = version->declare('1.3.9');
 # therefore uses Sentry::Scope, never Sentry::SDK.
 
 sub init ($package, $given_options = {}) {
+  Sentry::Options->report_invalid_env($given_options // {});
   my %options = Sentry::Options->with_env($given_options // {})->%*;
   $options{default_integrations} //= 1;
   $options{_metadata} = {
@@ -449,6 +450,12 @@ headers whose names contain e.g. C<password>, C<secret>, C<token> or
 C<session>) are always replaced by C<[Filtered]>. Of the process environment
 only C<SERVER_NAME> and C<SERVER_PORT> (and C<REMOTE_ADDR> with this option)
 are sent.
+
+Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
+the words of sentry-python: C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and
+C<false>, C<f>, C<no>, C<n>, C<off> or C<0> (any case); C<init> ignores
+other values with a warning. So one application of a
+host can send personal data without changing its code.
 
 =head3 denylist
 
