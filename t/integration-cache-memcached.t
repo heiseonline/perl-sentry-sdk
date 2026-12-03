@@ -199,7 +199,14 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
   it 'leaves out the server when the key chooses it' => sub {
     $memd->set_servers([$server->address, '127.0.0.1:9']);
-    $memd->get('a');
+    {
+      # Cache::Memcached warns when the refused connection shows only on
+      # sending, as on macOS
+      local $SIG{__WARN__} = sub ($warning) {
+        warn $warning if $warning !~ m{Cache/Memcached\.pm line};
+      };
+      $memd->get('a');
+    }
 
     is_deeply $span->spans->[0]->data,
       { 'cache.key' => ['a'], 'cache.hit' => false };
