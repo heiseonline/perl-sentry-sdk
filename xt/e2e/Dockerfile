@@ -11,6 +11,7 @@ RUN apt-get update \
     apache2 libapache2-mod-perl2 libcgi-application-perl \
     libredis-perl libcache-memcached-perl \
     libcgi-fast-perl libfcgi-perl libtemplate-perl \
+    libcgi-application-plugin-tt-perl \
     cpanminus make \
   && rm -rf /var/lib/apt/lists/*
 # Template Toolkit for Mojolicious, which Debian does not package

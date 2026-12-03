@@ -45,7 +45,10 @@ plan skip_all => 'docker compose not found or its daemon not running'
 my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
   or BAIL_OUT('SENTRY_E2E_ORG_PROJECT must be <org>/<project>');
 
-# Known gaps of the SDK are checked with a local $TODO until their fix lands
+# Known gaps of the SDK, each checked here as TODO until its fix lands
+use constant {
+  TODO_SCOPE_NAME => 'the transaction name set on the scope does not apply',
+};
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
 my $json = JSON::PP->new->utf8;
@@ -95,6 +98,14 @@ is request('/account/?rm=redeem&code=SPRING')->{status}, 500,
   'voucher fails in the frontend';
 is request('/account/?rm=recycle')->{status}, 200,
   'run mode that ends its FastCGI process';
+is request('/account/?rm=catalog&id=1')->{status}, 200, 'catalog';
+is request('/account/?rm=catalog&id=2')->{status}, 500, 'catalog fails';
+is request('/account/?rm=invoice&id=1')->{status}, 500, 'broken template';
+is request('/account/?rm=nonsense')->{status}, 404, 'unknown run mode';
+is request('/registry/summary.pl?rm=crash')->{status}, 500,
+  'another script fails the same way';
+is request('/previous/registry/report.pl?rm=crash')->{status}, 500,
+  'the same script fails in another directory';
 is request('/checkout')->{status}, 502, 'checkout fails in the backend';
 is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
@@ -111,6 +122,14 @@ my @expected = (
   [frontend => 'transaction', '/vouchers/'],
   [frontend => 'error',       '/vouchers/'],
   [account  => 'transaction', '#recycle'],
+  [account  => 'transaction', '#invoice'],
+  [account  => 'error',       '#invoice'],
+  [account  => 'transaction', '#AUTOLOAD'],
+  [modperl  => 'error',       '/registry/summary.pl'],
+  [modperl  => 'error',       '/previous/registry/report.pl'],
+  [account  => 'transaction', 'Books'],
+  [account  => 'transaction', 'Music'],
+  [account  => 'error',       'Music'],
   [frontend => 'transaction', '/checkout'],
   [backend  => 'transaction', '/prices/'],
   [backend  => 'transaction', '/stock/'],
@@ -119,8 +138,8 @@ my @expected = (
   [frontend => 'transaction', '/reports/'],
   [frontend => 'transaction', '/report-crash'],
   [modperl  => 'transaction', '#report'],
-  [modperl  => 'transaction', '#crash'],
-  [modperl  => 'error',       '#crash'],
+  [modperl  => 'transaction', '#crash http://modperl:8080/'],
+  [modperl  => 'error',       '#crash http://modperl:8080/'],
   [backend  => 'transaction', '/discounts/'],
 );
 my %event = wait_for_events();
@@ -229,6 +248,10 @@ subtest 'FastCGI application' => sub {
   plan skip_all => 'not in Sentry' if !$profile;
   my $trace = $profile->{contexts}{trace};
   is $profile->{title}, 'My::Shop::Account#profile', 'named after class and run mode';
+  # The plugin initializes during a request, whose %ENV is the request's
+  is_deeply [map { tag($profile, $_) } qw(release environment)],
+    [$ENV{SENTRY_RELEASE}, $ENV{SENTRY_ENVIRONMENT}],
+    'release and environment from the environment of the service';
   is $trace->{op},     'http.server', 'op';
   is $trace->{status}, 'ok',          'status';
   ok !$trace->{parent_span_id}, 'starts the trace';
@@ -245,6 +268,58 @@ subtest 'FastCGI application' => sub {
 
   my ($template) = spans($profile, op => 'template.render');
   is $template && $template->{description}, 'profile.tt', 'span of the template';
+};
+
+# Applications name the transaction after what the request turned out to
+# serve, through the scope, as with the other SDKs
+subtest 'transaction named by the application' => sub {
+  my $books = $event{'account transaction Books'};
+  my $music = $event{'account transaction Music'};
+  my $error = $event{'account error Music'};
+  plan skip_all => 'not in Sentry' if !$books || !$music || !$error;
+  {
+    local $TODO = TODO_SCOPE_NAME;
+    is $books->{title}, 'GET Books', 'name';
+    is tag($error, 'transaction'), 'GET Music', 'error: transaction';
+  }
+  is tag($books, 'product_kind'), 'Books', 'tag set with the name';
+  is $music->{contexts}{trace}{status}, 'internal_error', 'status of the failed one';
+  is tag($error, 'product_kind'), 'Music', 'error: tag';
+  is $error->{contexts}{trace}{span_id}, $music->{contexts}{trace}{span_id},
+    'error: in the root span of its transaction';
+};
+
+subtest 'Template Toolkit error through CGI::Application::Plugin::TT' => sub {
+  my $error = $event{'account error #invoice'};
+  my $tx    = $event{'account transaction #invoice'};
+  plan skip_all => 'not in Sentry' if !$error || !$tx;
+  my $exception = (entry($error, 'exception') // {})->{values}[-1];
+  like $exception->{value}, qr/invoice\.tt/, 'message names the template';
+  my @functions = map { $_->{function} // '' } ($exception->{stacktrace}{frames} // [])->@*;
+  ok((grep { $_ eq 'My::Shop::Account::invoice' } @functions), 'the run mode is in the stack trace')
+    or diag explain \@functions;
+  my ($template) = spans($tx, op => 'template.render', description => 'invoice.tt');
+  is $template && $template->{status}, 'internal_error', 'span of the failed render';
+};
+
+subtest 'unknown run mode' => sub {
+  my $tx = $event{'account transaction #AUTOLOAD'};
+  plan skip_all => 'not in Sentry' if !$tx;
+  is $tx->{title}, 'My::Shop::Account#AUTOLOAD', 'named after the fallback';
+  is $tx->{contexts}{'cgiapp.requested_run_mode'} // $tx->{contexts}{cgiapp}{requested_run_mode},
+    'nonsense', 'requested run mode in the context'
+    or diag explain $tx->{contexts};
+};
+
+# Grouping: a script's frames count by file name, not by the directory it is
+# deployed to or the package mod_perl compiles it into
+subtest 'grouping of script errors' => sub {
+  my $report   = $event{'modperl error #crash http://modperl:8080/'};
+  my $summary  = $event{'modperl error /registry/summary.pl'};
+  my $previous = $event{'modperl error /previous/registry/report.pl'};
+  plan skip_all => 'not in Sentry' if !$report || !$summary || !$previous;
+  isnt $summary->{groupID}, $report->{groupID}, 'another script: another issue';
+  is $previous->{groupID}, $report->{groupID}, 'another directory: the same issue';
 };
 
 subtest 'error across Mojolicious and FastCGI' => sub {
@@ -340,8 +415,8 @@ subtest 'mod_perl application' => sub {
 };
 
 subtest 'error in mod_perl' => sub {
-  my $error = $event{'modperl error #crash'};
-  my $crash = $event{'modperl transaction #crash'};
+  my $error = $event{'modperl error #crash http://modperl:8080/'};
+  my $crash = $event{'modperl transaction #crash http://modperl:8080/'};
   plan skip_all => 'not in Sentry' if !$error || !$crash;
   my $exception = (entry($error, 'exception') // {})->{values}[-1];
   is $exception->{value}, 'report generator failed', 'message';
@@ -361,7 +436,7 @@ sub wait_for_events () {
   my $deadline = time + WAIT_SENTRY;
   my $query    = join '&', "project=$project_id", 'statsPeriod=1h',
     'per_page=100', "query=e2e_run:$run",
-    map {"field=$_"} qw(id event.type transaction server_name);
+    map {"field=$_"} qw(id event.type transaction url server_name product_kind);
   my %found;
   while (1) {
     for my $row (api("organizations/$org/events/?$query")->{data}->@*) {
@@ -369,7 +444,7 @@ sub wait_for_events () {
         my ($service, $type, $path) = $expected->@*;
         next if $row->{'event.type'} ne $type
           || ($row->{server_name} // '') ne $service
-          || index($row->{transaction} // '', $path) < 0;
+          || index(join(' ', map { $_ // '' } $row->@{qw(transaction url product_kind)}), $path) < 0;
         $found{"$service $type $path"} //= $row->{id};
       }
     }
@@ -385,6 +460,11 @@ sub overhead ($span, $transaction) {
   return 9**9 if !$span;    # fails any check
   return ($span->{timestamp} - $span->{start_timestamp})
     - ($transaction->{endTimestamp} - $transaction->{startTimestamp});
+}
+
+sub tag ($event, $key) {
+  my $tag = first { $_->{key} eq $key } ($event->{tags} // [])->@*;
+  return $tag && $tag->{value};
 }
 
 sub entry ($event, $type) {

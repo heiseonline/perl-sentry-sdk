@@ -10,6 +10,7 @@ use feature 'state';
 use parent 'CGI::Application';
 
 use CGI::Application::Plugin::Sentry;
+use CGI::Application::Plugin::TT;
 use DBI;
 use JSON::PP ();
 use LWP::UserAgent;
@@ -20,19 +21,13 @@ use Template;
 
 my $frontend = 'http://web';
 
-# Read once, as applications read their configuration: during a FastCGI
-# request %ENV holds the request's variables, not the service's
-my %sentry = (
-  dsn                => $ENV{SENTRY_DSN},
-  release            => $ENV{SENTRY_RELEASE},
-  environment        => $ENV{SENTRY_ENVIRONMENT},
-  traces_sample_rate => 1,
-);
 my $template = Template->new(INCLUDE_PATH => '/app/fcgi/templates');
 
 sub cgiapp_init {
   my ($self) = @_;
-  $self->param(sentry_options => \%sentry);
+  # DSN, release and environment come from the service's environment
+  $self->param(sentry_options => { traces_sample_rate => 1 });
+  $self->tt_include_path('/app/fcgi/templates');
 }
 
 sub setup {
@@ -43,6 +38,9 @@ sub setup {
     profile  => 'profile',
     redeem   => 'redeem',
     recycle  => 'recycle',
+    catalog  => 'catalog',
+    invoice  => 'invoice',
+    AUTOLOAD => 'not_found',
   );
 }
 
@@ -104,6 +102,33 @@ sub redeem {
   my $voucher = $self->frontend('/vouchers/' . $self->query->param('code'));
   die 'voucher service: ' . $voucher->status_line . "\n" unless $voucher->is_success;
   return 'redeemed';
+}
+
+# Names the transaction after the product kind it served
+sub catalog {
+  my ($self) = @_;
+  my $id   = $self->query->param('id');
+  my $kind = $self->dbh->selectrow_array('SELECT kind FROM products WHERE id = ?', undef, $id)
+    or die "no product $id\n";
+  Sentry::SDK->configure_scope(sub {
+    my ($scope) = @_;
+    $scope->set_tag(product_kind => $kind);
+    $scope->set_transaction_name($self->query->request_method . " $kind");
+  });
+  die "$kind is out of stock\n" if $kind eq 'Music';
+  return $self->render('catalog.tt', { kind => $kind });
+}
+
+# Rendered through CGI::Application::Plugin::TT; the template is broken
+sub invoice {
+  my ($self) = @_;
+  return $self->tt_process('invoice.tt', { id => $self->query->param('id') });
+}
+
+sub not_found {
+  my ($self, $requested) = @_;
+  $self->header_add(-status => 404);
+  return "unknown run mode: $requested";
 }
 
 # As a process does that outgrew its memory limit

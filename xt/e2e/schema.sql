@@ -10,3 +10,5 @@ INSERT INTO order_lines VALUES (1, 1, 2), (1, 2, 1), (2, 2, 4);
 INSERT INTO stock VALUES (1, 5), (2, 0);
 INSERT INTO prices VALUES (1, 2.50), (2, 4.99);
 INSERT INTO discounts VALUES (1, 10), (2, 0);
+CREATE TABLE products (id INT PRIMARY KEY, kind VARCHAR(50) NOT NULL);
+INSERT INTO products VALUES (1, 'Books'), (2, 'Music');
