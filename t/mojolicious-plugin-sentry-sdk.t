@@ -457,6 +457,15 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ['GET /not-found', { source => 'url' }, 'not_found'];
   };
 
+  it 'records no transaction for static files' => sub {
+    $t->get_ok('/favicon.ico')->status_is(HTTP_OK);
+    $t->get_ok('/ping')->status_is(HTTP_OK);
+    Mojo::IOLoop->one_tick while $http->requests->@* < 1;
+
+    is_deeply [map { $_->{body}{transaction} } $http->requests->@*],
+      ['/ping'];
+  };
+
   it 'keeps data set in callbacks in their request' => sub {
     $t->get_ok('/async-user')->status_is(HTTP_OK);
     $t->get_ok('/')->status_is(HTTP_OK);

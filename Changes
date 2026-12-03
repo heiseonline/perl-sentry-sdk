@@ -254,10 +254,10 @@ Revision history for Sentry-SDK
       a client the application initialized itself. Migration: applications
       whose commands must not report pass no dsn there.
     - Mojolicious::Plugin::SentrySDK records a transaction for every
-      request, also for those that reach no action (static files, 404,
-      exceptions in before_dispatch hooks), named after method and path
-      (e.g. "GET /favicon.ico"); routed requests are still named after
-      their route. Migration: drop unwanted transactions with
+      request but those of static files, also for those that reach no
+      action (404, exceptions in before_dispatch hooks), named after method
+      and path (e.g. "GET /not-found"); routed requests are still named
+      after their route. Migration: drop unwanted transactions with
       ignore_transactions or lower traces_sample_rate.
     - CGI::Application transactions are named after the application's
       class and run mode, like the Controller#action of other SDKs (e.g.

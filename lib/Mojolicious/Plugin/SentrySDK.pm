@@ -43,7 +43,12 @@ sub register ($self, $app, $conf) {
   $app->hook(
     after_dispatch => sub ($c) {
       my $request = $c->stash->{'sentry.request'} or return;
-      guarded(sub { $request->finish($c->res->code) });
+      guarded(sub {
+
+        # Static files would outnumber the requests of the application
+        $request->drop_transaction if $c->stash->{'mojo.static'};
+        $request->finish($c->res->code);
+      });
     }
   );
 
@@ -140,8 +145,8 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 =head1 DESCRIPTION
 
 Captures exceptions and records a transaction per request, named after the
-route (e.g. C</users/:id>), or after method and path (e.g. C<GET /favicon.ico>)
-for requests that reach no action, such as static files. It
+route (e.g. C</users/:id>), or after method and path (e.g. C<GET /not-found>)
+for requests that reach no action. Static files get no transaction. It
 initializes the SDK with the given options when it is registered, so
 commands and job queue workers of the application report as well;
 L<Sentry::SDK/"project_root"> defaults to the application's home. Without

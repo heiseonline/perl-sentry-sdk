@@ -17,6 +17,11 @@ sub set_name ($self, @args) {
   return $self;
 }
 
+sub drop_transaction ($self) {
+  $self->request->drop_transaction;
+  return $self;
+}
+
 sub fail ($self) {
   $self->request->fail;
   return $self;
@@ -91,6 +96,10 @@ Those of the request.
 =head2 set_name
 
   $handle->set_name('GET /users/:id', 'route');
+
+=head2 drop_transaction
+
+See L<Sentry::Web::Request/drop_transaction>.
 
 =head2 fail
 

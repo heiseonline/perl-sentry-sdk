@@ -98,6 +98,18 @@ sub set_name ($self, $name, $source = undef) {
   return $self;
 }
 
+# For requests that turn out not to need one, e.g. static files: the
+# transaction is neither finished nor sent
+sub drop_transaction ($self) {
+  my $transaction = $self->transaction or return $self;
+  $self->transaction(undef);
+
+  my $current = Sentry::Scope->get_current_scope;
+  $current->set_span(undef)->set_transaction_name(undef)
+    if ($current->span // 0) == $transaction;
+  return $self;
+}
+
 # A failed request ends with internal_error, whatever its HTTP status
 sub fail ($self) { return $self->failed(1) }
 
@@ -185,6 +197,11 @@ Starts or adopts the request and returns a handle, see L</SYNOPSIS>.
 =head2 set_name
 
   $request->set_name('GET /users/:id', 'route');
+
+=head2 drop_transaction
+
+Drops the transaction of a request that turns out not to need one (e.g. a
+static file): it is neither finished nor sent.
 
 =head2 fail
 
