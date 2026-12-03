@@ -1,6 +1,8 @@
 package Sentry::Normalizer;
 use Sentry::Base -base;
 
+use B               ();
+use List::Util      qw(min);
 use overload        ();
 use Scalar::Util    qw(blessed refaddr);
 use Sentry::Options ();
@@ -15,55 +17,75 @@ has max_value_length => sub { Sentry::Options->default('max_value_length') };
 # depth, breadth and the length of strings are limited, objects become their
 # TO_JSON data or their string. Sentry::JSON encodes the rest.
 sub normalize ($self, $data) {
-  return $self->_normalize($data, $self->depth, {});
+  my %context = (
+    max_breadth      => $self->max_breadth,
+    max_value_length => $self->max_value_length,
+    ancestors        => {},
+  );
+  return _normalize(\%context, $data, $self->depth);
 }
 
-sub _normalize ($self, $value, $depth, $ancestors) {
+# Runs for every value of every event: plain subroutines, no methods
+sub _normalize ($context, $value, $depth) {
   my $type = ref $value;
-  return truncate($value, $self->max_value_length) if !$type;
+  if (!$type) {
+    # A glob itself, e.g. *STDERR in a PSGI environment
+    return
+      ref \$value eq 'GLOB'
+      ? "$value"
+      : truncate($value, $context->{max_value_length});
+  }
+
   return $value if $type eq 'SCALAR';    # booleans for Sentry::JSON
 
-  my $address = refaddr $value;
+  my $ancestors = $context->{ancestors};
+  my $address   = refaddr $value;
   return '[Circular ~]' if $ancestors->{$address};
 
   # Only ancestors make a cycle: siblings may share a reference
   local $ancestors->{$address} = 1;      ## no critic (Variables::ProhibitLocalVars)
 
-  if (blessed $value) {
-    return $value if $value->isa('JSON::PP::Boolean');
-    return _string($value) unless $value->can('TO_JSON');
-
-    my ($data, $failed)
-      = try_catch(sub { (scalar $value->TO_JSON, 0) }, sub ($) { (undef, 1) });
-    return $failed
-      ? _string($value)
-      : $self->_normalize($data, $depth, $ancestors);
-  }
-
-  if ($type eq 'HASH') {
-    return '[Object]' if $depth <= 0;
-
-    my @keys = sort keys $value->%*;
-    my %normalized
-      = map { ($_ => $self->_normalize($value->{$_}, $depth - 1, $ancestors)) }
-      splice @keys, 0, $self->max_breadth;
-    $normalized{'...'} = '[MaxProperties ~]' if @keys;
-    return \%normalized;
-  }
-
-  if ($type eq 'ARRAY') {
-    return '[Array]' if $depth <= 0;
-
-    my @items = $value->@*;
-    my @normalized
-      = map { $self->_normalize($_, $depth - 1, $ancestors) } splice @items, 0,
-      $self->max_breadth;
-    push @normalized, '[MaxProperties ~]' if @items;
-    return \@normalized;
-  }
+  return _object($context, $value, $depth) if blessed $value;
+  return _hash($context, $value, $depth)   if $type eq 'HASH';
+  return _array($context, $value, $depth)  if $type eq 'ARRAY';
 
   # Code, glob and other references
   return "$value";
+}
+
+sub _object ($context, $object, $depth) {
+  return $object          if $object->isa('JSON::PP::Boolean');
+  return _string($object) if !$object->can('TO_JSON');
+
+  my ($data, $failed)
+    = try_catch(sub { (scalar $object->TO_JSON, 0) }, sub ($) { (undef, 1) });
+  return $failed ? _string($object) : _normalize($context, $data, $depth);
+}
+
+sub _hash ($context, $hash, $depth) {
+  return '[Object]' if $depth <= 0 || _is_iterated($hash);
+
+  my @keys       = sort keys $hash->%*;
+  my %normalized = map { ($_ => _normalize($context, $hash->{$_}, $depth - 1)) }
+    splice @keys, 0, $context->{max_breadth};
+  $normalized{'...'} = '[MaxProperties ~]' if @keys;
+  return \%normalized;
+}
+
+sub _array ($context, $array, $depth) {
+  return '[Array]' if $depth <= 0;
+
+  my $last = min($#$array, $context->{max_breadth} - 1);
+  my @normalized
+    = map { _normalize($context, $_, $depth - 1) } @$array[0 .. $last];
+  push @normalized, '[MaxProperties ~]' if $last < $#$array;
+  return \@normalized;
+}
+
+# Listing the keys resets the iterator of `each`: a loop iterating over the
+# hash would start again, endlessly
+sub _is_iterated ($hash) {
+  return B::svref_2object($hash)->RITER != -1;
 }
 
 # An overloaded stringification may die

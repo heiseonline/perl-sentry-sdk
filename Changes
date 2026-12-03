@@ -990,6 +990,9 @@ Revision history for Sentry-SDK
     - Contexts, extra, user, request and breadcrumb data are normalized:
       reference cycles no longer hang the JSON encoder, objects without
       TO_JSON are sent as string, depth and breadth are limited.
+      Globs (e.g. *STDERR as psgi.errors) are sent as string instead of
+      failing the event; a hash a loop iterates over with `each` is left
+      out, as listing its keys would restart the loop.
     - An event processor returning undef drops the event instead of
       breaking the next processor.
     - The DSN path prefix is now respected.

@@ -98,6 +98,22 @@ describe 'Sentry::Normalizer' => sub {
       };
     ok encode_json($normalized);
   };
+
+  it 'stringifies globs' => sub {
+    is encode_json($normalizer->normalize({ errors => *STDERR })),
+      '{"errors":"*main::STDERR"}';
+  };
+
+  it 'leaves a hash alone that a loop iterates over' => sub {
+    my %iterated = map { ($_ => 1) } 1 .. 3;
+    my ($iterations, $normalized) = (0);
+    while (my ($key) = each %iterated) {
+      $normalized = $normalizer->normalize({ iterated => \%iterated });
+      last if ++$iterations > 3;
+    }
+
+    is_deeply [$iterations, $normalized], [3, { iterated => '[Object]' }];
+  };
 };
 
 runtests;
