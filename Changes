@@ -773,6 +773,12 @@ Revision history for Sentry-SDK
       server.port; failures get status internal_error. Never credentials or
       the user; ids and tokens in paths become "*" without
       send_default_pii.
+    - Sentry::Integration::NetSMTP (default): connecting with Net::SMTP and
+      its commands (hello, auth, mail, to, data, quit, ...) as spans (op
+      smtp.client) with server.address and server.port, connecting and
+      each message sent as breadcrumb (category smtp); rejected commands
+      get status internal_error. Never the message or credentials;
+      addresses only with send_default_pii. Covers MIME::Lite's SMTP too.
     - Sentry::Integration::Redis (default): every command of Redis and
       Redis::Fast as span (op db.redis) and breadcrumb (category redis),
       like sentry-python: described by the command and its key, never

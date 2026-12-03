@@ -690,6 +690,10 @@ Calls of L<SOAP::Lite>.
 
 Commands of L<Net::FTP>.
 
+=item L<Sentry::Integration::NetSMTP>
+
+Commands of L<Net::SMTP>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

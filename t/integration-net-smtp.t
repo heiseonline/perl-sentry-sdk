@@ -1,0 +1,136 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Local::LineServer;
+use Local::Options qw(set_options);
+use Net::SMTP;
+use Sentry::Client;
+use Sentry::Integration::NetSMTP;
+use Sentry::Scope;
+use Sentry::Tracing::Span;
+
+# Just enough SMTP for the client; rejects recipients named "reject"
+sub smtp_server () {
+  return Local::LineServer->start(
+    "220 fake ESMTP\r\n",
+    sub ($line, $client, $state) {
+      if ($state->{data}) {
+        return '' if $line ne ".\r\n";
+        $state->{data} = 0;
+        return "250 Queued\r\n";
+      }
+      my ($command, $argument) = $line =~ /\A(\w+) ?([^\r\n]*)/;
+      $command = uc $command;
+
+      return "250-fake\r\n250 8BITMIME\r\n" if $command eq 'EHLO';
+      return "250 OK\r\n" if $command eq 'MAIL' || $command eq 'RSET';
+      return $argument =~ /reject/ ? "550 No such user\r\n" : "250 OK\r\n"
+        if $command eq 'RCPT';
+      if ($command eq 'DATA') {
+        $state->{data} = 1;
+        return "354 Go ahead\r\n";
+      }
+      if ($command eq 'QUIT') {
+        print {$client} "221 Bye\r\n";
+        return undef;
+      }
+      return "502 Not implemented\r\n";
+    }
+  );
+}
+
+sub breadcrumbs () {
+  return [
+    map {
+      my %crumb = %$_;
+      delete $crumb{timestamp};
+      \%crumb;
+    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+  ];
+}
+
+# Spans as [description, status, [children]]
+sub tree ($span) {
+  return [map { [$_->description, $_->status, tree($_)] } $span->spans->@*];
+}
+
+describe 'Sentry::Integration::NetSMTP' => sub {
+  my ($server, $span, $server_data);
+
+  before each => sub {
+    Sentry::Scope->_reset;
+    my $integration = Sentry::Integration::NetSMTP->new;
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(_options => { integrations => [$integration] }));
+    $integration->setup_once(sub { });
+
+    $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+    $server = smtp_server();
+    $server_data
+      = { 'server.address' => '127.0.0.1', 'server.port' => $server->port };
+  };
+
+  my $connect = sub () {
+    return Net::SMTP->new('127.0.0.1', Port => $server->port);
+  };
+
+  my $send = sub (@recipients) {
+    my $smtp = $connect->();
+    return [
+      $smtp->mail('alice@example.com'),            $smtp->to(@recipients),
+      $smtp->data("Subject: Hi\n\nsecret body\n"), $smtp->quit,
+    ];
+  };
+
+  it 'records a message as spans, without addresses or body' => sub {
+    my $results = $send->('bob@example.com');
+
+    is_deeply [
+      $results,
+      [
+        map { [$_->op, $_->description, $_->data, $_->origin] }
+          $span->spans->@*
+      ],
+      tree($span),
+      breadcrumbs()
+      ],
+      [
+        [1, 1, 1, 1],
+        [
+          map { ['smtp.client', $_, $server_data, 'auto.smtp.net_smtp'] }
+          qw(connect mail to data quit)
+        ],
+        [
+          ['connect', 'ok', [['hello', 'ok', []]]],
+          ['mail',    'ok', []],
+          ['to',      'ok', []],
+          ['data',    'ok', [['dataend', 'ok', []]]],
+          ['quit',    'ok', []],
+        ],
+        [
+          map { { category => 'smtp', message => $_, data => $server_data } }
+          qw(connect dataend)
+        ]
+      ];
+  };
+
+  it 'records the addresses with send_default_pii' => sub {
+    set_options(Sentry::Scope->get_client, send_default_pii => 1);
+
+    $send->('bob@example.com', 'carol@example.com', { SkipBad => 1 });
+
+    is_deeply [map { $_->description } $span->spans->@[1, 2]],
+      ['mail alice@example.com', 'to bob@example.com carol@example.com'];
+  };
+
+  it 'records a rejected recipient as failure' => sub {
+    my $results = $send->('reject@example.com');
+
+    is_deeply [$results->[1], tree($span)->[2]],
+      ['0', ['to', 'internal_error', []]];
+  };
+};
+
+runtests;
