@@ -819,6 +819,11 @@ Revision history for Sentry-SDK
       CGI_HTTP_PROXY instead of HTTP_PROXY, as in HTTP::Tiny, and on
       Windows no longer from http_proxy: its environment ignores case, so
       that was the client's Proxy header, which could redirect events.
+    - The response body of Sentry (or of whatever answers in its place) is
+      dropped unread: HTTP::Tiny kept a body of any size in memory, and
+      Mojo::UserAgent asked for gzip and inflated the body to memory or
+      disk, so a hostile endpoint or proxy could exhaust the application
+      hosts.
 
   Fixes
 

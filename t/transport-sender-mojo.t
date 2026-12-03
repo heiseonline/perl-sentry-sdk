@@ -3,7 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
-use Capture::Tiny qw(capture_stderr);
+use Capture::Tiny      qw(capture_stderr);
+use IO::Compress::Gzip qw(gzip);
 use Local::HttpServer;
 use Mock::Mojo::Response;
 use Mock::Mojo::UserAgent;
@@ -284,6 +285,56 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
             %verify
           },
         ];
+    };
+  };
+
+  describe 'never keeps a response body' => sub {
+
+    # [status, body size, whether it asked for compression]
+    my $response_to = sub ($status_line, @headers) {
+      gzip \('0' x 1_000_000) => \my $compressed;
+      my $server
+        = Local::HttpServer->start(join "\r\n", $status_line, @headers,
+          'Content-Length: ' . length $compressed,
+          '', $compressed);
+      my $ua = Sentry::Transport::Sender::Mojo->new(
+        connection => connection(url => $server->url('/api/1')))->_http;
+
+      my $res;
+      $ua->post(
+        $server->url('/api/1/envelope/') => {} => 'envelope' => sub ($, $tx) {
+          $res = $tx->res;
+          Mojo::IOLoop->stop;
+        }
+      );
+      my $timeout = Mojo::IOLoop->timer(5 => sub { Mojo::IOLoop->stop });
+      Mojo::IOLoop->start;
+      Mojo::IOLoop->remove($timeout);
+      $server->stop;
+      return [
+        $res->code,
+        $res->content->is_multipart ? 'multipart' : $res->content->body_size,
+        $server->requests->[0] =~ /^Accept-Encoding:/mi ? 1 : 0
+      ];
+    };
+
+    use constant OK => 'HTTP/1.1 200 OK';
+
+    it 'nor decompresses it' => sub {
+      is_deeply $response_to->(OK, 'Content-Encoding: gzip'), [200, 0, 0];
+    };
+
+    it 'nor parses its parts' => sub {
+      is_deeply $response_to->(OK,
+        'Content-Type: multipart/mixed; boundary=x'), [200, 0, 0];
+    };
+
+    it 'nor that of the response after an informational one' => sub {
+      is_deeply $response_to->(
+        "HTTP/1.1 100 Continue\r\n\r\n" . OK,
+        'Content-Encoding: gzip'
+        ),
+        [200, 0, 0];
     };
   };
 

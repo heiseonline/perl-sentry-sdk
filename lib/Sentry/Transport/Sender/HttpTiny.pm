@@ -23,6 +23,8 @@ has timeout => 2;
 # IO::Socket::SSL's destructor, which does not.
 has _pid => undef;
 
+use constant _MAX_KEPT_BODY => 64 * 1024;
+
 has _http => sub ($self) {
   my $connection = $self->connection;
   my $proxy      = $connection->proxy;
@@ -31,8 +33,12 @@ has _http => sub ($self) {
 
     # A redirect would take the credentials and the event elsewhere
     max_redirect => 0,
-    verify_SSL   => 1,
-    SSL_options  => $connection->ssl_options,
+
+    # HTTP::Tiny keeps the bodies of other than 2xx responses whatever the
+    # data callback (see send); one bigger than Sentry's ever are fails
+    max_size    => _MAX_KEPT_BODY,
+    verify_SSL  => 1,
+    SSL_options => $connection->ssl_options,
 
     # The connection decided; HTTP::Tiny must not read the environment
     proxy       => undef,
@@ -63,8 +69,17 @@ sub send ($self, @requests) {
     $client->timeout(Sentry::Transport::Deadline->new(
       at => min(Time::HiRes::time + $self->timeout, $request->deadline // ())
     ));
-    my $response = $client->post($request->url,
-      { headers => $request->headers, content => $request->body });
+    my $response = $client->post(
+      $request->url,
+      {
+        headers => $request->headers,
+        content => $request->body,
+
+        # Only status and headers count. The body is dropped: kept, the
+        # endpoint could fill the memory until the deadline.
+        data_callback => sub { },
+      }
+    );
     $request->respond(_response($response));
   }
   return;

@@ -66,6 +66,43 @@ subtest 'posts the request' => sub {
   like $request, qr{\r\n\r\ndata\z};
 };
 
+# [response, size of the body kept] of an answer with a big body
+sub kept_body ($status_line) {
+  my $server = Local::HttpServer->start(
+    "$status_line\r\nContent-Length: 1000000\r\n\r\n" . 'x' x 1_000_000);
+  my $url = $server->url('/api/1/envelope/');
+
+  my @kept;
+  my $post = \&HTTP::Tiny::post;
+  no warnings 'redefine';
+  local *HTTP::Tiny::post = sub (@arguments) {
+    my $response = $post->(@arguments);
+    push @kept, length($response->{content} // '');
+    return $response;
+  };
+  my ($response) = post_with(sender($url), $url);
+  return [$response, @kept];
+}
+
+subtest 'never keeps the response body' => sub {
+  is_deeply kept_body('HTTP/1.1 200 OK'),
+    [
+      Sentry::Transport::Response->new(
+        status      => 200,
+        rate_limits => undef,
+        retry_after => undef
+      ),
+      0
+    ];
+};
+
+# HTTP::Tiny ignores the data callback for them
+subtest 'gives up on big bodies of other responses' => sub {
+  my ($response, $kept) = kept_body('HTTP/1.1 429 Too Many Requests')->@*;
+
+  is_deeply [$response->is_network_error, $kept < 100_000], [1, 1];
+};
+
 subtest 'reads rate limits' => sub {
   my $server = Local::HttpServer->start(
     join "\r\n",

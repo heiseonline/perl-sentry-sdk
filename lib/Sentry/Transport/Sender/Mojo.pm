@@ -34,12 +34,14 @@ use constant _CLIENT_API => (
   [
     'Mojo::UserAgent',
     qw(new post connect_timeout request_timeout insecure),
-    qw(ca max_redirects proxy)
+    qw(ca max_redirects proxy on)
   ],
   ['Mojo::UserAgent::Proxy',  qw(http https)],
-  ['Mojo::Transaction::HTTP', qw(res)],
-  ['Mojo::Message::Response', qw(code error headers)],
-  ['Mojo::Headers',           qw(header)],
+  ['Mojo::Transaction::HTTP', qw(req res on)],
+  ['Mojo::Message::Request',  qw(headers)],
+  ['Mojo::Message::Response', qw(code error headers content)],
+  ['Mojo::Headers',           qw(header remove)],
+  ['Mojo::Content::Single',   qw(auto_decompress auto_upgrade unsubscribe)],
 );
 
 has connection => undef;    # Sentry::Transport::Connection
@@ -59,6 +61,7 @@ has _http => sub ($self) {
     max_redirects => 0,
   );
   $ua->proxy->http($proxy)->https($proxy);
+  $ua->on(start => \&_without_response_body);
 
   # Since Mojolicious 9.x, so that IO::Socket::SSL defaults an application
   # changed cannot turn verification off
@@ -66,6 +69,23 @@ has _http => sub ($self) {
     if $ua->can('tls_options');
   return $ua;
 };
+
+# Only status and headers count. Kept, decompressed or parsed into parts,
+# the body would let the endpoint fill the memory or disk (a gzip bomb
+# inflates a thousandfold) and block the loop.
+# A 1xx response is followed by a new one.
+sub _without_response_body ($ua, $tx) {
+  $tx->req->headers->remove('Accept-Encoding');
+  _drop_body($tx);
+  $tx->on(unexpected => \&_drop_body);
+  return;
+}
+
+sub _drop_body ($tx, @) {
+  my $content = $tx->res->content;
+  $content->auto_decompress(0)->auto_upgrade(0)->unsubscribe('read');
+  return;
+}
 
 # Process-wide: requests of all senders count. Belongs to the process $Pid:
 # a forked child starts afresh.
