@@ -289,8 +289,11 @@ Revision history for Sentry-SDK
       server.address, server.port and db.params) instead of `sql.query`,
       `http.client` for both HTTP clients (LWP used `http`),
       `template.render` instead of `mojo.template`. HTTP spans and
-      breadcrumbs carry url, http.request.method and
-      http.response.status_code. Breadcrumbs of SQL
+      breadcrumbs carry url, http.query, http.request.method and
+      http.response.status_code (a number), as in sentry-python: url and
+      the span description ("GET https://example.com/") without query,
+      whose sensitive values http.query has as [Filtered]; Sentry's own
+      scrubber would otherwise filter the whole URL. Breadcrumbs of SQL
       statements have category `query` and the statement as message, those
       of HTTP requests category `http`. Migration: adapt dashboards, alerts
       and before_send hooks that match the old names.

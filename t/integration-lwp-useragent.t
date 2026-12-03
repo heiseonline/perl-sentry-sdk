@@ -8,6 +8,7 @@ use Mock::LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::LwpUserAgent;
+use Sentry::JSON qw(encode_json);
 use Sentry::Tracing::Span;
 
 describe 'Sentry::Integration::LwpUserAgent' => sub {
@@ -99,11 +100,42 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
   };
 
-  it 'filters credentials in recorded URLs' => sub {
-    $http->get('https://user:pass@example.com/?token=abc&page=2');
+  # Sentry's own scrubber would replace the whole URL if its query had an
+  # escaped placeholder
+  it 'records the query apart from the URL, both without credentials' => sub {
+    my $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
 
-    is(Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}{url},
-      'https://example.com/?token=%5BFiltered%5D&page=2');
+    $http->get('https://user:pass@example.com/a?token=abc&page=2#frag');
+
+    my $data = {
+      url                         => 'https://example.com/a',
+      'http.query'                => 'token=[Filtered]&page=2',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => HTTP_CREATED,
+    };
+    is_deeply [
+      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data},
+      $span->spans->[0]->description,
+      $span->spans->[0]->data,
+      ],
+      [$data, 'GET https://example.com/a', $data];
+  };
+
+  # As parsed from the status line
+  it 'records the status code as number' => sub {
+    my $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+    $http->next_status_code('201');
+
+    $http->get('http://example.com/');
+
+    is encode_json([
+      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}
+        {'http.response.status_code'},
+      $span->spans->[0]->data->{'http.response.status_code'}
+      ]),
+      '[201,201]';
   };
 
   it 'records serializable span data' => sub {

@@ -1,6 +1,7 @@
 package Sentry::Integration::Base;
 use Sentry::Base -base;
 
+use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
 use Sentry::Scope                ();
@@ -149,6 +150,18 @@ sub propagate_trace ($self, $span, $url, $set_headers) {
       if Sentry::Scope->get_client->should_propagate_trace($url);
   });
   return;
+}
+
+# The span and breadcrumb data of an outgoing HTTP request, as sentry-python
+# records them: the query apart from the URL, both without credentials
+sub http_request_data ($self, $method, $url) {
+  my ($bare_url, $query)
+    = Sentry::DataScrubber->from_current_client->url_and_query($url);
+  return {
+    url                   => $bare_url,
+    'http.request.method' => $method,
+    defined $query && length $query ? ('http.query' => $query) : (),
+  };
 }
 
 # Breadcrumbs belong to the unit of work (e.g. the request), like those of
@@ -300,6 +313,19 @@ data; failures in it are logged.
 
 Passes the tracing headers for an outgoing request to the callback if
 C<$url> matches L<Sentry::SDK/"trace_propagation_targets">.
+
+=head2 http_request_data
+
+  my $data = $integration->http_request_data($method, $url);
+  my $span_context = {
+    op          => 'http.client',
+    description => "$method $data->{url}",
+    data        => $data,
+  };
+
+For HTTP client integrations: the data of an outgoing request for its span
+and breadcrumb, i.e. C<http.request.method>, C<url> without query, user info
+and fragment, and the filtered query as C<http.query>.
 
 =head2 add_breadcrumb
 

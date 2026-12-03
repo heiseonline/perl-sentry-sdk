@@ -1,8 +1,6 @@
 package Sentry::Integration::LwpUserAgent;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::DataScrubber ();
-
 # simple_request sends exactly one HTTP request; request() calls it for
 # every redirect and authentication round trip
 sub install ($self) {
@@ -16,16 +14,15 @@ sub install ($self) {
       return $orig->($ua, $request, @args)
         if $request->header('x-sentry-auth');
 
-      # Query strings and userinfo may carry credentials
-      my $url = Sentry::DataScrubber->from_current_client->url(
-        $request->uri->as_string);
       my $method = $request->method;
+      my $data
+        = $integration->http_request_data($method, $request->uri->as_string);
 
       return $integration->in_span(
         {
           op          => 'http.client',
-          description => "$method $url",
-          data        => { url => $url, 'http.request.method' => $method },
+          description => "$method $data->{url}",
+          data        => $data,
         },
         sub ($span) {
           $integration->propagate_trace(
@@ -43,9 +40,8 @@ sub install ($self) {
             type     => 'http',
             category => 'http',
             data     => {
-              url                         => $url,
-              'http.request.method'       => $method,
-              'http.response.status_code' => $status,
+              %$data,
+              $status ? ('http.response.status_code' => 0+ $status) : (),
             },
           })
             if $integration->breadcrumbs;

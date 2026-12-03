@@ -1,8 +1,7 @@
 package Sentry::Integration::MojoUserAgent;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::DataScrubber ();
-use Sentry::Scope        ();
+use Sentry::Scope ();
 
 sub install ($self) {
   $self->patch(
@@ -61,15 +60,12 @@ sub _start ($self, $tx) {
   my $req    = $tx->req;
   my $method = $req->method;
 
-  # Query strings and userinfo may carry credentials
-  my $url
-    = Sentry::DataScrubber->from_current_client->url($req->url->to_string);
-
+  my $data   = $self->http_request_data($method, $req->url->to_string);
   my $parent = $self->tracing && Sentry::Scope->get_active_span;
   my $span   = $parent        && $parent->start_child({
     op          => 'http.client',
-    description => "$method $url",
-    data        => { url => $url, 'http.request.method' => $method },
+    description => "$method $data->{url}",
+    data        => $data,
   });
 
   $self->propagate_trace(
@@ -84,11 +80,8 @@ sub _start ($self, $tx) {
     $scope->add_breadcrumb({
       type     => 'http',
       category => 'http',
-      data     => {
-        url                         => $url,
-        'http.request.method'       => $method,
-        'http.response.status_code' => $status,
-      },
+      data     =>
+        { %$data, $status ? ('http.response.status_code' => 0+ $status) : (), },
     })
       if $self->breadcrumbs;
 

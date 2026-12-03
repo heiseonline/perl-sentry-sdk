@@ -186,9 +186,26 @@ sub url ($self, $url) {
     ->to_string;
 }
 
-sub _query_pair ($self, $pair, $name) {
+# The URL without query and fragment, and the filtered query (undef if
+# none) apart, as sentry-python records outgoing requests. Sentry's own
+# scrubber would replace a whole URL whose query has an escaped placeholder.
+sub url_and_query ($self, $url) {
+  my $parsed = Sentry::URL->parse($url);
+  my $query  = $parsed->query;
+  $query = join '&',
+    map { $self->_query_pair($_->@*, _FILTERED) } $parsed->query_pairs
+    if defined $query;
+
+  return (
+    $parsed->clone(userinfo => undef, query => undef, fragment => undef)
+      ->to_string,
+    $query
+  );
+}
+
+sub _query_pair ($self, $pair, $name, $placeholder = _FILTERED_IN_URL) {
   return $pair if !$self->is_sensitive($name);
-  return ($pair =~ s/=.*//sr) . '=' . _FILTERED_IN_URL;
+  return ($pair =~ s/=.*//sr) . "=$placeholder";
 }
 
 sub _scrub ($self, $data) {
@@ -346,5 +363,13 @@ exceeds C<max_request_body_size> or is no valid JSON.
 =head2 url
 
 Removes user info and the fragment and filters sensitive query parameters.
+
+=head2 url_and_query
+
+  my ($url, $query) = $scrubber->url_and_query($url);
+
+The URL without user info, query and fragment, and the query with the
+values of sensitive parameters replaced by C<[Filtered]> (undef if the URL
+has none). For data of outgoing requests (C<url> and C<http.query>).
 
 =cut

@@ -65,6 +65,26 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       ];
   };
 
+  # Relative: the request goes to the application's own server
+  it 'records the query apart from the URL' => sub {
+    Sentry::Scope->get_current_scope->set_span($span);
+
+    $ua->get('/created?token=abc&page=2');
+
+    my $data = {
+      url                         => '/created',
+      'http.query'                => 'token=[Filtered]&page=2',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => HTTP_CREATED,
+    };
+    is_deeply [
+      Sentry::Scope->get_isolation_scope->breadcrumbs->[0]{data},
+      $span->spans->[0]->description,
+      $span->spans->[0]->data,
+      ],
+      [$data, 'GET /created', $data];
+  };
+
   describe 'non-blocking requests' => sub {
     my $request_scope;
     my $span_finished_before_response;
