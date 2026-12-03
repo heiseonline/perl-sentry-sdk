@@ -15,6 +15,7 @@ use IO::Socket::INET;
 use Local::HttpServer;
 use Mock::Sentry::Sender;
 use POSIX        ();
+use Scalar::Util qw(weaken);
 use Sentry::JSON qw(decode_json encode_json);
 use Sentry::DSN;
 use Sentry::SDK;
@@ -40,7 +41,12 @@ use constant {
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello renamed quiet)]);
+    $self->run_modes([qw(hello renamed quiet own_header)]);
+  }
+
+  sub own_header ($self) {
+    $self->header_type('none');
+    return "Status: 404 Not Found\r\nContent-Type: text/plain\r\n\r\nmissing";
   }
 
   sub renamed ($self) {
@@ -564,6 +570,73 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['transaction', 'GET My::Page', 'custom'],
       ];
   };
+
+  # As applications do: `weaken $c` in cgiapp_init, so that the callbacks
+  # do not keep the object alive. Its callbacks see the transaction while it
+  # lives, as the loop's next Accept, which ends the request, comes after.
+  it 'ends the transaction of a CGI::Application while it lives' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      \&serve_cgi_fast,
+      init_in_request => sub ($options) {
+        require CGI::Application::Plugin::Sentry;
+        My::App->add_callback(
+          init => sub ($c, @) {
+            weaken $c;
+            $c->param(
+              sentry_options => {
+                $options->%*,
+                before_send => sub ($event, $hint) {
+                  $event->{tags}{user} = $c->query->param('user');
+                  $event->{tags}{hint} = ref $hint->{cgiapp};
+                  return $event;
+                },
+              }
+            );
+          }
+        );
+      },
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->{type}, $_->{body}{tags}] } sent->@*],
+      [
+        [
+          'event',
+          {
+            user           => 'jane',
+            hint           => 'My::App',
+            runmode        => 'hello',
+            'cgiapp.class' => 'My::App',
+          }
+        ],
+        [
+          'transaction',
+          {
+            user               => 'jane',
+            hint               => 'My::App',
+            runmode            => 'hello',
+            'cgiapp.class'     => 'My::App',
+            'http.status_code' => '200',
+          }
+        ],
+      ];
+  };
+
+  it 'ends a CGI::Application printing its own header with its status' =>
+    sub {
+      my ($pid, $port) = start_worker(1, \&serve_cgi_fast);
+      my ($response)
+      = fastcgi_request($port, %request, QUERY_STRING => 'rm=own_header');
+      waitpid $pid, 0;
+
+      is_deeply [
+        $response =~ /(missing)\z/,
+        map { [$_->@{qw(type name status)}] } summaries->@*
+      ],
+      ['missing', ['transaction', 'My::App#own_header', 'not_found']];
+    };
 
   # Loops that restore the process's environment after each request: the
   # transaction is sent at the next Accept, when the request's is gone

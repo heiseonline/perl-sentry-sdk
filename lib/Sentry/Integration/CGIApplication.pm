@@ -247,6 +247,7 @@ sub _capture_error ($state) {
 # Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
 # error nor the teardown callback. If error_mode died with a run mode's
 # exception, the request ends with that one.
+# Servers answer an exception with 500, as callers catching it usually do.
 # The events are sent before the caller prints its error page: CGI::Application
 # has no hook after the response, and in a persistent process nothing else
 # would send them before the next request.
@@ -257,7 +258,8 @@ sub _end_failed_request ($c, $error) {
       ? _capture_error($state)
       : _capture_unhandled($error);
     my $request = $state->{request} or return _fail_outer_request();
-    $request->fail->finish->release_before_response;
+    $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR)
+      ->release_before_response;
   });
   return;
 }

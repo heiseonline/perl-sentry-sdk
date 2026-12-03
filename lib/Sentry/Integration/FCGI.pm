@@ -123,7 +123,7 @@ sub _ending ($state, $orig, @args) {
 sub _end ($state) {
   delete $Reading_header{ $state->{stdout} } if $state->{stdout};
   my $request = $state->{request} // return;
-  guarded(sub { $request->finish($state->{http_status}) });
+  guarded(sub { $request->finish });
   return;
 }
 
@@ -158,7 +158,6 @@ sub _read_header ($stream, $output) {
   guarded(sub {
     return if !$state->{header}->add_output($output);
     delete $Reading_header{ refaddr $stream };
-    $state->{http_status} = delete($state->{header})->http_status;
   });
   return;
 }
@@ -288,10 +287,11 @@ sub _begin ($environment, $stdout) {
 
   Sentry::Runtime->serves_requests(FASTCGI);
   $state->{request} = Sentry::Web::Request->begin(
-    data   => $data,
-    name   => ($data->method // 'GET') . ' ' . $data->path,
-    source => 'url',
-    origin => 'auto.http.fcgi',
+    data            => $data,
+    name            => ($data->method // 'GET') . ' ' . $data->path,
+    source          => 'url',
+    origin          => 'auto.http.fcgi',
+    response_header => $state->{header},
   );
   return $state;
 }

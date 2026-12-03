@@ -281,10 +281,19 @@ describe 'Plack::Middleware::SentrySDK' => sub {
   it 'leaves exceptions to frameworks instrumented on their own' => sub {
     eval { serve(uri => '/cgiapp') };
 
-    is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
+    is_deeply [
+      map { [
+        $_->{type} // 'event',
+        $_->{exception} && $_->{exception}{values}[-1]{mechanism}{type},
+        $_->{contexts}{trace}->@{qw(status data)},
+      ] } payloads_sent($transport)->@*
+      ],
       [
-        ['event',       'auto.http.cgi_application', undef],
-        ['transaction', undef,                       'internal_error'],
+        ['event', 'auto.http.cgi_application', undef, undef],
+        [
+          'transaction', undef,
+          'internal_error', { 'http.response.status_code' => 500 }
+        ],
       ];
   };
 

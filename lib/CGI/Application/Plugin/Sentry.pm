@@ -117,9 +117,10 @@ references in the options are not compared and keep their first value.
 
 Callbacks need no closure over the application object, though: events
 captured during a request get it in the hint as C<cgiapp>, as weak
-reference. It is missing for events outside of requests and for the
-transaction of a request whose application object is already gone (see
-L</Errors>).
+reference. It is missing for events outside of requests. Closures over
+the application object, also weakened ones, work as well: the transaction
+ends in C<teardown>, while the object lives, also when a server
+integration (FastCGI, mod_perl, CGI, PSGI) ends the request only later.
 
   before_send => sub ($event, $hint) {
     my $c = $hint->{cgiapp} or return $event;
@@ -148,8 +149,9 @@ class). A run mode the application lacks counts as C<AUTOLOAD>, which runs
 it, or as C<E<lt>unknownE<gt>> without one, so that no value of the run mode
 parameter makes names and tags of its own; the one asked for is then in
 the context C<cgiapp> (C<requested_run_mode>). The transaction gets the HTTP status from C<header_props>
-(C<-status>, default 200, or 302 for redirects). With C<header_type('none')> the status is
-unknown and not set.
+(C<-status>, default 200, or 302 for redirects). With C<header_type('none')> it gets
+the status of the CGI header printed under CGI or FastCGI, none
+otherwise.
 
 Request data contains form parameters (C<application/x-www-form-urlencoded>,
 C<multipart/form-data> without uploads) and JSON bodies, filtered by

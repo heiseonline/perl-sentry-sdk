@@ -331,8 +331,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
       }
     );
 
-    is_deeply payloads_sent($transport)->[0]{request}{data},
-      { name => 'jane' };
+    my ($event) = grep { !$_->{type} } payloads_sent($transport)->@*;
+    is_deeply $event->{request}{data}, { name => 'jane' };
   };
 
   it 'reads status and error of the last request of internal redirects' =>

@@ -65,20 +65,21 @@ sub _serving () {
 # The environment is read now: the script may change %ENV, e.g. for
 # programs it runs
 sub _begin () {
-  my $data  = Sentry::Web::RequestData::Env->new(environment => \%ENV);
-  my $state = {
+  my $data   = Sentry::Web::RequestData::Env->new(environment => \%ENV);
+  my $header = Sentry::Web::CGIHeader->new;
+  my $state  = {
     pid     => $$,
-    header  => Sentry::Web::CGIHeader->new,
+    header  => $header,
     request => Sentry::Web::Request->begin(
-      data   => $data,
-      name   => ($data->method // 'GET') . ' ' . $data->path,
-      source => 'url',
-      origin => 'auto.http.cgi',
+      data            => $data,
+      name            => ($data->method // 'GET') . ' ' . $data->path,
+      source          => 'url',
+      origin          => 'auto.http.cgi',
+      response_header => $header,
     ),
   };
 
   # A tied STDOUT is not the server's, whose CGI header tells the status
-  my $header = $state->{header};
   Sentry::Integration::CGI::Output->watch(\*STDOUT,
     sub ($output) { $header->add_output($output) })
     if !tied *STDOUT && defined fileno STDOUT;

@@ -26,9 +26,9 @@ has failed      => 0;
 has cancelled   => 0;
 has finished    => 0;
 
-# The HTTP status a nested adapter saw, for servers that do not know it
-# (FastCGI)
-has nested_http_status => undef;
+# Of servers that read the HTTP status from the CGI header the application
+# prints (CGI, FastCGI): the status a nested adapter falls back to
+has response_header => undef;    # Sentry::Web::CGIHeader
 
 # The request being served in the scopes in effect, if any
 sub current ($class) {
@@ -46,8 +46,8 @@ sub in_scopes ($class, $cb) {
 
 # Starts a request in the isolation scope in effect, which belongs to it, or
 # adopts the one already started there. %args: data, name, source, origin
-# (of the transaction) and hold (hold sending until release, default 1). Returns the adapter's
-# Sentry::Web::Request::Handle.
+# (of the transaction), response_header and hold (hold sending until
+# release, default 1). Returns the adapter's Sentry::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
@@ -61,7 +61,10 @@ sub begin ($class, %args) {
     return Sentry::Web::Request::Handle->new(request => $outer);
   }
 
-  my $self = $class->new(data => $args{data});
+  my $self = $class->new(
+    data            => $args{data},
+    response_header => $args{response_header},
+  );
   Sentry::Runtime->runs_web_application;
 
   # Persistent processes serve many requests, each is a trace of its own
@@ -192,19 +195,31 @@ sub fail ($self) { return $self->failed(1) }
 # application, but the transaction did not end as its status says
 sub cancel ($self) { return $self->cancelled(1) }
 
-# Ends the transaction with the HTTP status of the response, if known. Only
+# Ends the request with the HTTP status of the response, if known. Only
 # the adapter that began the request calls it, through its handle.
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
   $self->finished(1);
-  $http_status //= $self->nested_http_status;
   $self->_end_session;
 
   # With the request's events, after the response, instead of whenever the
   # next log comes: a worker may wait long for its next request
   guarded(sub { Sentry::Scope->get_client->send_buffered });
+  return $self->finish_transaction($http_status);
+}
 
+# An adapter inside another one ends the transaction once its application
+# has answered: before_send and event processors still have the
+# application's objects (e.g. closures over a weakened CGI::Application),
+# which are gone when the outer adapter ends the request. What the outer
+# one learns later (e.g. mod_perl's aborted connection) and spans after
+# that no longer reach the transaction. The CGI header the server has seen
+# is the response, whatever the application meant to send.
+sub finish_transaction ($self, $http_status = undef) {
   my $transaction = $self->transaction or return $self;
+  return $self if defined $transaction->timestamp;
+
+  $http_status = _status_of($self->response_header) // $http_status;
   $transaction->set_http_status($http_status) if $http_status;
   if ($self->failed) {
     $transaction->status(Sentry::Tracing::Status->InternalError);
@@ -213,6 +228,10 @@ sub finish ($self, $http_status = undef) {
   }
   $transaction->finish;
   return $self;
+}
+
+sub _status_of ($header) {
+  return $header && $header->ended ? $header->http_status : undef;
 }
 
 # A failed request crashed by the unhandled error captured, as in
@@ -279,8 +298,12 @@ the outer request: it may rename and fail the request, names itself as the
 transaction's origin, and its request data
 replaces that of the outer adapter (frameworks parse the body, servers do
 not), or only adds the body where the server's view outlives the
-framework's (see L<Sentry::Web::RequestData::Adopted>). Finishing and sending stay with the
-outer adapter.
+framework's (see L<Sentry::Web::RequestData::Adopted>). When it finishes,
+its application has answered: it ends the transaction, while its objects
+are still alive for C<before_send> and event processors. Without an HTTP
+status of its own, the transaction gets the one the outer adapter has seen
+so far (the CGI header printed under CGI or FastCGI). Ending the request
+(its session, sending) stays with the outer adapter.
 
 =head1 METHODS
 
@@ -321,7 +344,15 @@ Marks the request as cancelled by the client.
 
   $request->finish($http_status);
 
-Ends the transaction; adapters call it through their handle.
+Ends the request and its transaction, unless that has ended already;
+adapters call it through their handle.
+
+=head2 finish_transaction
+
+  $request->finish_transaction($http_status);
+
+Ends only the transaction; adapters inside another one call it through
+their handle's C<finish>.
 
 =head2 guarded
 

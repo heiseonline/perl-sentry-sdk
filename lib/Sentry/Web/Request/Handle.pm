@@ -32,16 +32,12 @@ sub cancel ($self) {
   return $self;
 }
 
-# Adopting adapters only leave the request, and their status for servers
-# that do not know it
+# Adopting adapters end only the transaction: the owner ends the request
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
   $self->finished(1);
-  if ($self->owner) {
-    $self->request->finish($http_status);
-  } elsif ($http_status) {
-    $self->request->nested_http_status($http_status);
-  }
+  if   ($self->owner) { $self->request->finish($http_status) }
+  else                { $self->request->finish_transaction($http_status) }
   return $self;
 }
 
@@ -78,8 +74,9 @@ Sentry::Web::Request::Handle - Internal: an adapter's part in a request
 Internal. What L<Sentry::Web::Request/begin> returns to a web adapter. The
 adapter that began the request finishes its transaction and holds sending
 back until L</release>; an adopting adapter (e.g. L<CGI::Application> under
-mod_perl) may rename and fail the request, but leaves finishing and sending
-to the outer one.
+mod_perl) may rename and fail the request and ends its transaction once its
+application has answered, but leaves ending the request and sending to the
+outer one.
 
 The hold lives here, not in the scope: dropping the handle of an abandoned
 request ends it.
@@ -115,6 +112,9 @@ status C<cancelled> unless it failed.
 =head2 finish
 
   $handle->finish($http_status);
+
+The response is complete: the owner ends the request, an adopting adapter
+its transaction (see L<Sentry::Web::Request/finish_transaction>).
 
 =head2 release
 

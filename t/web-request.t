@@ -291,21 +291,25 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   describe 'nested in another request' => sub {
-    my (@held, @scopes);
+    my (%state, @scopes);
 
     before each => sub {
-      @held = @scopes = ();
+      %state  = ();
+      @scopes = ();
       Sentry::Web::Request->in_scopes(sub ($outer_scope) {
         my $outer = begin();
         Sentry::Web::Request->in_scopes(sub ($inner_scope) {
           push @scopes, $inner_scope == $outer_scope;
           my $inner = begin(name => 'GET show', source => 'component');
           $inner->fail->finish(200)->release;
-          push @held, Sentry::Transport::Queue->is_held;
+          %state = (
+            held_after_inner    => Sentry::Transport::Queue->is_held,
+            request_after_inner => !!Sentry::Web::Request->current,
+          );
         });
-        push @held, scalar sent->@*;
+        $state{sent_after_inner} = scalar sent->@*;
         $outer->finish(200)->release;
-        push @held, Sentry::Transport::Queue->is_held;
+        $state{held_after_outer} = Sentry::Transport::Queue->is_held;
       });
     };
 
@@ -313,9 +317,18 @@ describe 'Sentry::Web::Request' => sub {
       is_deeply \@scopes, [1];
     };
 
-    it 'leaves finishing and sending to the outer request' => sub {
-      is_deeply \@held, [!!1, 0, !!0];
-    };
+    # Its callbacks may need the framework's objects, gone when the outer
+    # request ends
+    it 'ends the transaction, leaving the request and sending to the outer' =>
+      sub {
+        is_deeply \%state,
+        {
+          held_after_inner    => !!1,
+          request_after_inner => !!1,
+          sent_after_inner    => 1,
+          held_after_outer    => !!0,
+        };
+      };
 
     it 'renames and fails the outer transaction' => sub {
       is_deeply summaries,
