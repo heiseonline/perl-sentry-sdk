@@ -1,0 +1,77 @@
+package Sentry::Integration::HTMLTemplatePro;
+use Sentry::Base 'Sentry::Integration::HTMLTemplate';
+
+use Scalar::Util qw(reftype);
+
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+sub origin ($self) {'auto.template.html_template_pro'}
+
+use constant _INLINE => '<inline>';
+
+# Unlike HTML::Template, new() only takes the options: output() reads,
+# parses and renders the template in C, and renders loops itself
+sub install ($self) {
+  $self->patch(
+    'HTML::Template::Pro',
+    'HTML::Template::Pro',
+    'output',
+    sub ($integration, $orig, $template, @args) {
+      return $integration->_in_template_span(
+        'template.render',
+        sub { _name_of_template($template) },
+        sub { $orig->($template, @args) }
+      );
+    }
+  );
+
+  return;
+}
+
+# The object is the hash of options
+sub _name_of_template ($template) {
+  my $filename
+    = (reftype $template // '') eq 'HASH' ? $template->{filename} : undef;
+  return defined $filename && !ref $filename ? $filename : _INLINE;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::HTMLTemplatePro - Spans for HTML::Template::Pro
+
+=head1 DESCRIPTION
+
+Enabled by default. Records C<output> of L<HTML::Template::Pro> as span with
+op C<template.render>, named after the template file (C<filename> of
+C<new>), or C<< <inline> >> for templates from text, an array or a file
+handle. HTML::Template::Pro reads, parses and renders the template in
+C<output>, so the span covers all of it. Template content and parameters
+are never recorded; return values and errors are unchanged.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin
+C<auto.template.html_template_pro> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
+
+=cut

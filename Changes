@@ -558,6 +558,9 @@ Revision history for Sentry-SDK
       Migration: none.
     - HTML::Template is a new test recommendation: the tests of its
       integration are skipped without it. Migration: none.
+    - HTML::Template and HTML::Template::Pro are new test
+      recommendations: the tests of their integrations are skipped
+      without them. Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
@@ -927,6 +930,9 @@ Revision history for Sentry-SDK
       file (or "<inline>"), template.parse for new(), which reads and
       parses it, and template.render for output(); rows of TMPL_LOOPs get
       none. Content and parameters are never recorded.
+    - Sentry::Integration::HTMLTemplatePro (default): output() of
+      HTML::Template::Pro, which reads, parses and renders in C, as span
+      template.render named after the template file (or "<inline>").
 
     Sending
 

@@ -698,6 +698,14 @@ Commands of L<Net::SMTP>.
 
 Messages sent with L<MIME::Lite>.
 
+=item L<Sentry::Integration::HTMLTemplate>
+
+Parsing and rendering of L<HTML::Template>.
+
+=item L<Sentry::Integration::HTMLTemplatePro>
+
+Rendering of L<HTML::Template::Pro>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

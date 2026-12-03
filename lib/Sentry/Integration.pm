@@ -25,6 +25,7 @@ use Sentry::Integration::NetFTP           ();
 use Sentry::Integration::NetSMTP          ();
 use Sentry::Integration::MIMELite         ();
 use Sentry::Integration::HTMLTemplate     ();
+use Sentry::Integration::HTMLTemplatePro  ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -51,6 +52,7 @@ my @Default_integrations = (
   Sentry::Integration::NetSMTP::,
   Sentry::Integration::MIMELite::,
   Sentry::Integration::HTMLTemplate::,
+  Sentry::Integration::HTMLTemplatePro::,
 );
 
 my %Installed;
