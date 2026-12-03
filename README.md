@@ -74,8 +74,8 @@ another Sentry SDK (see
 
 - outgoing requests
 
-    [LWP::UserAgent](https://metacpan.org/pod/LWP%3A%3AUserAgent) and [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) requests carry the `sentry-trace`
-    and `baggage` headers (see ["trace\_propagation\_targets"](#trace_propagation_targets)). Entries of other
+    [HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny), [LWP::UserAgent](https://metacpan.org/pod/LWP%3A%3AUserAgent) and [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) requests carry the
+    `sentry-trace` and `baggage` headers (see ["trace\_propagation\_targets"](#trace_propagation_targets)). Entries of other
     vendors in a `baggage` header the application sets are kept.
 
 - incoming requests
@@ -89,7 +89,9 @@ another Sentry SDK (see
 
     A process started with the environment variables `SENTRY_TRACE` and
     `SENTRY_BAGGAGE` (the values of the headers) continues their trace from
-    ["init"](#init) on, e.g. a job run by a traced service.
+    ["init"](#init) on, e.g. a job run by a traced service. Commands run with
+    backticks, [IPC::Open2](https://metacpan.org/pod/IPC%3A%3AOpen2), [IPC::Open3](https://metacpan.org/pod/IPC%3A%3AOpen3) or [IPC::Cmd](https://metacpan.org/pod/IPC%3A%3ACmd) get them from
+    [Sentry::Integration::Subprocess](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ASubprocess).
 
 - other units of work
 
@@ -171,9 +173,9 @@ Mojolicious (its daemons, also preforking ones), they are sent in the
 background of the loop with [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) instead, at most 30 at a
 time; further ones are dropped.
 
-Without sender process, events of a request served by
-[CGI::Application::Plugin::Sentry](https://metacpan.org/pod/CGI%3A%3AApplication%3A%3APlugin%3A%3ASentry) or [Plack::Middleware::SentrySDK](https://metacpan.org/pod/Plack%3A%3AMiddleware%3A%3ASentrySDK) are
-held back and sent when the response is complete, at most
+Without sender process, events of a request (of a CGI script, or served
+by [CGI::Application::Plugin::Sentry](https://metacpan.org/pod/CGI%3A%3AApplication%3A%3APlugin%3A%3ASentry) or [Plack::Middleware::SentrySDK](https://metacpan.org/pod/Plack%3A%3AMiddleware%3A%3ASentrySDK))
+are held back and sent when the response is complete, at most
 ["transport\_queue\_size"](#transport_queue_size) of them. No request is started after
 ["http\_timeout"](#http_timeout) seconds, so a request started just before may take up
 to twice that; the rest follows with the next request. If the request
@@ -195,21 +197,18 @@ short by the timeout of ["flush"](#flush), never suspend sending. A forked child
 keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
 ["send\_client\_reports"](#send_client_reports)).
 
-For tests of an application, capture into [Sentry::Transport::Memory](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AMemory)
-instead of sending (see ["TESTING AN
-APPLICATION" in Sentry::Transport::Memory](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AMemory#TESTING-AN-APPLICATION)):
+For tests of an application, [Sentry::Test](https://metacpan.org/pod/Sentry%3A%3ATest) captures what it sends
+instead:
 
-    use Sentry::SDK;
-    use Sentry::Transport::Memory;
+    use Sentry::Test;
 
-    my $transport = Sentry::Transport::Memory->new;
-    Sentry::SDK->init({ transport => $transport });
+    my $sentry = Sentry::Test->start;
 
     # ... exercise the application, e.g. with Test::Mojo ...
 
-    is $transport->events->[0]{message}, 'something went wrong';
-    is_deeply $transport->discarded_events, [];
-    $transport->clear;
+    is $sentry->last_event->{message}, 'something went wrong';
+    is_deeply $sentry->discarded_events, [];
+    $sentry->clear;
 
 # INTEGRATIONS
 
@@ -239,6 +238,10 @@ Web frameworks and servers:
 
     FastCGI loops of [FCGI](https://metacpan.org/pod/FCGI) and [CGI::Fast](https://metacpan.org/pod/CGI%3A%3AFast) (default).
 
+- [Sentry::Integration::CGI](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ACGI)
+
+    The request of a CGI script (default).
+
 - [Sentry::Integration::ModPerl](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AModPerl)
 
     Every request of a mod\_perl 2 server (default).
@@ -247,7 +250,24 @@ Databases, caches, HTTP clients and templates (all default):
 
 - [Sentry::Integration::DBI](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADBI)
 
-    Statements of [DBI](https://metacpan.org/pod/DBI).
+    Statements and connections of [DBI](https://metacpan.org/pod/DBI).
+
+- [Sentry::Integration::DBIxClass](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADBIxClass)
+
+    The result sources of [DBIx::Class](https://metacpan.org/pod/DBIx%3A%3AClass) statements, on the spans of the DBI
+    integration.
+
+- [Sentry::Integration::MongoDB](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMongoDB)
+
+    Commands of the official [MongoDB](https://metacpan.org/pod/MongoDB) driver.
+
+- [Sentry::Integration::Elasticsearch](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AElasticsearch)
+
+    Requests of [Search::Elasticsearch](https://metacpan.org/pod/Search%3A%3AElasticsearch).
+
+- [Sentry::Integration::NetLDAP](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetLDAP)
+
+    Operations of [Net::LDAP](https://metacpan.org/pod/Net%3A%3ALDAP).
 
 - [Sentry::Integration::Redis](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ARedis)
 
@@ -265,6 +285,10 @@ Databases, caches, HTTP clients and templates (all default):
 
     Requests of [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent).
 
+- [Sentry::Integration::NetApnsSimple](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetApnsSimple)
+
+    Push notifications sent with [Net::APNS::Simple](https://metacpan.org/pod/Net%3A%3AAPNS%3A%3ASimple).
+
 - [Sentry::Integration::MojoTemplate](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMojoTemplate)
 
     Rendering of [Mojo::Template](https://metacpan.org/pod/Mojo%3A%3ATemplate).
@@ -272,6 +296,50 @@ Databases, caches, HTTP clients and templates (all default):
 - [Sentry::Integration::TemplateToolkit](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ATemplateToolkit)
 
     Rendering of [Template](https://metacpan.org/pod/Template) (Template Toolkit).
+
+- [Sentry::Integration::HttpTiny](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AHttpTiny)
+
+    Requests of [HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny), other than the SDK's own.
+
+- [Sentry::Integration::SoapLite](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ASoapLite)
+
+    Calls of [SOAP::Lite](https://metacpan.org/pod/SOAP%3A%3ALite).
+
+- [Sentry::Integration::NetFTP](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetFTP)
+
+    Commands of [Net::FTP](https://metacpan.org/pod/Net%3A%3AFTP).
+
+- [Sentry::Integration::NetSMTP](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetSMTP)
+
+    Commands of [Net::SMTP](https://metacpan.org/pod/Net%3A%3ASMTP).
+
+- [Sentry::Integration::MIMELite](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMIMELite)
+
+    Messages sent with [MIME::Lite](https://metacpan.org/pod/MIME%3A%3ALite).
+
+- [Sentry::Integration::HTMLTemplate](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AHTMLTemplate)
+
+    Parsing and rendering of [HTML::Template](https://metacpan.org/pod/HTML%3A%3ATemplate).
+
+- [Sentry::Integration::HTMLTemplatePro](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AHTMLTemplatePro)
+
+    Rendering of [HTML::Template::Pro](https://metacpan.org/pod/HTML%3A%3ATemplate%3A%3APro).
+
+- [Sentry::Integration::LibXSLT](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALibXSLT)
+
+    Stylesheets of [XML::LibXSLT](https://metacpan.org/pod/XML%3A%3ALibXSLT).
+
+- [Sentry::Integration::ImageMagick](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AImageMagick)
+
+    Reading, writing and processing images with [Image::Magick](https://metacpan.org/pod/Image%3A%3AMagick).
+
+- [Sentry::Integration::NetAmazonS3](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetAmazonS3)
+
+    Operations of [Net::Amazon::S3](https://metacpan.org/pod/Net%3A%3AAmazon%3A%3AS3) and [Net::Amazon::S3::Client](https://metacpan.org/pod/Net%3A%3AAmazon%3A%3AS3%3A%3AClient).
+
+- [Sentry::Integration::ArchiveZip](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AArchiveZip)
+
+    Reading, writing and extracting archives with [Archive::Zip](https://metacpan.org/pod/Archive%3A%3AZip).
 
 Logging (default, see [Sentry::Integration::Logging](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALogging)):
 
@@ -294,11 +362,124 @@ Runtime (default):
     Scopes of callbacks of [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop), [Mojo::Promise](https://metacpan.org/pod/Mojo%3A%3APromise) and non-blocking
     [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) requests, and their errors.
 
+- [Sentry::Integration::AnyEvent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEvent)
+
+    Scopes of callbacks of [AnyEvent](https://metacpan.org/pod/AnyEvent) watchers, condition variables,
+    [AnyEvent::Handle](https://metacpan.org/pod/AnyEvent%3A%3AHandle) and [AnyEvent::DNS](https://metacpan.org/pod/AnyEvent%3A%3ADNS), with any backend.
+
 - [Sentry::Integration::FunctionsToTrace](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AFunctionsToTrace)
 
     Spans for the functions of ["functions\_to\_trace"](#functions_to_trace) (enabled by that option).
 
+- [Sentry::Integration::Subprocess](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ASubprocess)
+
+    Commands run with backticks, `qx//`, [IPC::Open2](https://metacpan.org/pod/IPC%3A%3AOpen2), [IPC::Open3](https://metacpan.org/pod/IPC%3A%3AOpen3) and
+    [IPC::Cmd](https://metacpan.org/pod/IPC%3A%3ACmd) (not `system` and `exec`).
+
 Own integrations are written with [Sentry::Integration::Base](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ABase).
+
+# RELEASE HEALTH
+
+With a ["release"](#release), the SDK sends
+[sessions](https://develop.sentry.dev/sdk/telemetry/sessions/), from which
+Sentry shows the health of a release: how many runs or requests had errors
+or crashed. This needs no configuration (["auto\_session\_tracking"](#auto_session_tracking)).
+
+- web applications
+
+    Each request is a session (request mode), as in sentry-python: an error
+    event captured during the request makes it errored, an exception the
+    request died with (which the integrations capture as unhandled) crashed.
+    Sessions are counted per minute, release and environment and sent as one
+    `sessions` item through the transport (the sender process where there is
+    one): at the end of a request a minute or more after the first pending
+    one, with every ["flush"](#flush), and at exit. Without a thread, a worker that
+    waits for requests keeps them until its next request or its exit. This
+    works with every web integration: Plack (any PSGI server, preforking ones
+    too), Mojolicious (its daemons, also prefork and
+    hypnotoad), mod\_perl, FastCGI and CGI::Application under CGI.
+
+- other programs
+
+    Scripts, cron jobs, workers: the run of the program is one session
+    (application mode, which sentry-python does not start on its own, but
+    other SDKs do for applications), started by ["init"](#init) and ended at exit,
+    as `exited` or, after an uncaught exception, as `crashed`; it counts the errors
+    captured meanwhile. It is sent at exit (or by ["close"](#close)) as a `session`
+    item. A child forked without `exec` does not end the session of its
+    parent. A program that turns out to serve web requests sends no session of
+    its own, only those of the requests: also the parent process of
+    preforking servers, which serves none itself. Applications with
+    [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK) count as web applications from the
+    start: their commands (hypnotoad hot deploys and stops, `routes`,
+    `eval`, job queue workers) send no session.
+
+Error events count when they carry an exception (at any level, as in
+sentry-python), or were captured with ["capture\_event"](#capture_event) at level `error`
+or `fatal`; messages and log records never do. Events dropped by
+["ignore\_errors"](#ignore_errors), event processors or ["before\_send"](#before_send) do not count, those
+dropped by rate limits do, and so do those dropped by ["sample\_rate"](#sample_rate):
+the SDK samples before running event processors and ["before\_send"](#before_send),
+so an error those would drop counts if sampling drops it first. A program
+that is killed (`kill -9`, `POSIX::_exit`) sends no session, nor does a
+request the integration never sees the end of.
+
+Sessions are rate limited and counted in client reports as data category
+`session`.
+
+# CRON MONITORING
+
+[Cron monitors](https://docs.sentry.io/product/crons/) tell when a job
+did not run, failed, or ran too long. A job checks in when it starts
+(`in_progress`) and when it ends (`ok` or `error`, with its duration),
+see [check-ins](https://develop.sentry.dev/sdk/telemetry/check-ins/):
+
+    # e.g. a script run by cron
+    Sentry::SDK->monitor(
+      'nightly-report',
+      sub { build_report() },
+      {
+        schedule       => { type => 'crontab', value => '0 2 * * *' },
+        checkin_margin => 10,           # minutes
+        max_runtime    => 60,           # minutes
+        timezone       => 'Europe/Berlin',
+      }
+    );
+
+The monitor configuration is optional; with it, Sentry creates the
+monitor of the slug, or updates it (upsert). Check-ins carry release,
+environment and the trace of the code running (["DISTRIBUTED TRACING"](#distributed-tracing)),
+pass no hooks (["before\_send"](#before_send) is for errors), and are rate limited and
+counted in client reports as data category `monitor`.
+
+# LOGS
+
+["logger"](#logger) sends [logs](https://develop.sentry.dev/sdk/telemetry/logs/),
+like `sentry_sdk.logger` of sentry-python: each linked to the trace and
+the active span, with attributes, and searchable in Sentry's Logs view.
+Calling it is the decision to send; the logging integrations send what the
+application logs only with ["enable\_logs"](#enable_logs). ["before\_send\_log"](#before_send_log) filters and
+changes them.
+
+Logs are not sent one by one but in batches of up to 100, as the official
+SDKs do. A batch is sent when it is full, when the next log comes 5 seconds
+or more after the first of the batch, when a request ends (the framework
+and server integrations; after the response, like events), at ["flush"](#flush)
+and ["close"](#close), and when the process exits. Without a thread there is no
+timer: a script that idles keeps what it collected until one of these. A
+forked child does not send what its parent collected. Batches take the
+same way to Sentry as events (see ["SENDING"](#sending)); Sentry's rate limits for
+logs apply, discarded logs are counted in the client reports.
+
+# METRICS
+
+["metrics"](#metrics) sends
+[metric values](https://develop.sentry.dev/sdk/telemetry/metrics/):
+counters, gauges and distributions like `sentry_sdk.metrics` of
+sentry-python, linked to the trace and the active span like logs, and shown
+in Sentry's Metrics view. ["before\_send\_metric"](#before_send_metric) filters and changes them.
+They are sent in batches of up to 1000, at the same times as logs (see
+["LOGS"](#logs)); Sentry's rate limits for metrics apply.
 
 # FUNCTIONS
 
@@ -337,19 +518,29 @@ The options by topic:
 - Basics
 
     ["dsn"](#dsn), ["release"](#release), ["environment"](#environment), ["dist"](#dist), ["server\_name"](#server_name),
-    ["debug"](#debug)
+    ["debug"](#debug), ["auto\_session\_tracking"](#auto_session_tracking)
 
 - Errors
 
     ["sample\_rate"](#sample_rate), ["before\_send"](#before_send), ["ignore\_errors"](#ignore_errors), ["attach\_stacktrace"](#attach_stacktrace),
-    ["include\_source\_context"](#include_source_context), ["project\_root"](#project_root), ["in\_app\_include,
-    in\_app\_exclude"](#in_app_include-in_app_exclude), ["before\_breadcrumb"](#before_breadcrumb), ["max\_breadcrumbs"](#max_breadcrumbs)
+    ["include\_source\_context"](#include_source_context), ["include\_local\_variables"](#include_local_variables), ["project\_root"](#project_root),
+    ["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude), ["before\_breadcrumb"](#before_breadcrumb),
+    ["max\_breadcrumbs"](#max_breadcrumbs), ["max\_attachment\_size"](#max_attachment_size)
 
 - Tracing
 
     ["traces\_sample\_rate"](#traces_sample_rate), ["traces\_sampler"](#traces_sampler), ["before\_send\_transaction"](#before_send_transaction),
     ["ignore\_transactions"](#ignore_transactions), ["functions\_to\_trace"](#functions_to_trace), ["max\_spans"](#max_spans),
+    ["enable\_db\_query\_source, db\_query\_source\_threshold\_ms"](#enable_db_query_source-db_query_source_threshold_ms),
     ["trace\_propagation\_targets"](#trace_propagation_targets), ["org\_id"](#org_id), ["strict\_trace\_continuation"](#strict_trace_continuation)
+
+- Logs and metrics
+
+    ["enable\_logs"](#enable_logs), ["before\_send\_log"](#before_send_log), ["before\_send\_metric"](#before_send_metric)
+
+- User feedback
+
+    ["before\_send\_feedback"](#before_send_feedback)
 
 - Privacy
 
@@ -396,6 +587,12 @@ the same release in different deployments apart. Defaults to the
 
 The distribution of the release, e.g. a build number, for releases that
 are built more than once. Unset by default.
+
+### auto\_session\_tracking
+
+Whether the SDK sends sessions for ["RELEASE HEALTH"](#release-health) on its own, of the
+program and of each web request. Default: 1, as in sentry-python. Sessions
+need a ["release"](#release).
 
 ### traces\_sample\_rate
 
@@ -507,6 +704,18 @@ Set to a true value to record the bind values of SQL statements in
 breadcrumbs and spans of the DBI integration. Disabled by default, as bind
 values may contain credentials or personal data. Useful while debugging an
 issue.
+
+### enable\_db\_query\_source, db\_query\_source\_threshold\_ms
+
+    Sentry::SDK->init({ db_query_source_threshold_ms => 50 });
+
+Like sentry-python's options of these names: spans of database queries
+taking longer than `db_query_source_threshold_ms` (default 100) name the
+code of the application that ran them, the innermost frame of application
+code (see ["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude)), as `code.filepath`,
+`code.lineno`, `code.function` and `code.namespace`. Sentry's Queries
+insight shows it with the query. Enabled by default; set
+`enable_db_query_source` to 0 to disable it.
 
 ### trace\_propagation\_targets
 
@@ -740,6 +949,41 @@ records anything. As with ["before\_send"](#before_send),
 `$transaction->{contexts}{trace}{dynamic_sampling_context}` is
 internal and must be kept.
 
+### before\_send\_feedback
+
+    Sentry::SDK->init({
+      before_send_feedback => sub ($event, $hint) {
+        delete $event->{contexts}{feedback}{contact_email};
+        return $event;
+      },
+    });
+
+Like ["before\_send"](#before_send), but for feedback (["capture\_feedback"](#capture_feedback)), which
+`before_send` does not get.
+
+### before\_send\_log
+
+    Sentry::SDK->init({
+      before_send_log => sub ($log, $hint) {
+        return undef if $log->{level} eq 'debug';
+        $log->{attributes}{tenant} = My::App->tenant;
+        return $log;
+      },
+    });
+
+Called for each log (see ["LOGS"](#logs)) before it is buffered for
+sending: return the (modified) log, or `undef` to drop it. The log has the
+fields `timestamp`, `level` (`trace`, `debug`, `info`, `warn`,
+`error`, `fatal`), `severity_number`, `body`, `trace_id`, `span_id`
+(while a span is active) and `attributes`, a hash of plain values; the
+hint is empty.
+
+### before\_send\_metric
+
+Like ["before\_send\_log"](#before_send_log), for metric values: they have the fields
+`timestamp`, `type` (`counter`, `gauge`, `distribution`), `name`,
+`value`, `unit` (if given), `trace_id`, `span_id` and `attributes`.
+
 ### ignore\_errors
 
     Sentry::SDK->init({
@@ -809,6 +1053,20 @@ Messages (["capture\_message"](#capture_message)) get the stack trace of the pla
 captured at. Disabled by default, as in the official SDKs: Sentry groups
 messages by their text then, otherwise by the stack trace.
 
+### enable\_logs
+
+What the application logs with [Mojo::Log](https://metacpan.org/pod/Mojo%3A%3ALog) or [Log::Log4perl](https://metacpan.org/pod/Log%3A%3ALog4perl) is sent as
+Sentry logs as well (see ["LOGS"](#logs)), from the `logs_level` of
+the logging integration on (default `info`, see
+["logs\_level" in Sentry::Integration::Logging](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALogging#logs_level)). Off by default: logs count
+against a quota of their own, and an application may log a lot. Logs sent
+with ["logger"](#logger) do not need it.
+
+### max\_attachment\_size
+
+Attachments ([Sentry::Attachment](https://metacpan.org/pod/Sentry%3A%3AAttachment)) larger than this many bytes are not
+sent, default 20 MiB.
+
 ### include\_source\_context
 
 Stack trace frames carry the surrounding lines of source code. Enabled by
@@ -818,6 +1076,42 @@ shebang line) and templates (`.ep`, `.mt`, `.tt`, `.tt2`, `.tmpl`,
 `.tx`) of up to 1 MB are read; file names in stack traces can be set by
 code (`#line`) and must not make the SDK send arbitrary files. Set to 0 to
 send no source code to Sentry.
+
+### include\_local\_variables
+
+Stack trace frames of exceptions carry the values of the lexical (`my`)
+variables in scope where the exception was thrown, like sentry-python's
+option of that name; in a named subroutine, the lexicals of the file only
+if it uses them. Enabled by default if [PadWalker](https://metacpan.org/pod/PadWalker) is installed (a
+recommended dependency); without it, frames carry no variables. Set to 0 to
+send none.
+
+Frames taken where an event is captured carry them as well: those of
+messages with ["attach\_stacktrace"](#attach_stacktrace), and those of an exception that was
+never thrown where the die handler saw it (["capture\_exception"](#capture_exception) takes the
+stack of its caller then), as in sentry-python. These frames are still live,
+their values are taken right then, within the same limits.
+
+Perl unwinds the frames before an exception can be captured, so the
+values are taken when it is thrown, by the die handler (see
+[Sentry::Integration::DieHandler](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADieHandler)), and copied right away, so that no
+object lives longer because of it. That happens at every `die`, also of
+exceptions caught right away, which bounds the work:
+
+- Up to 5 frames per exception, application code (see
+["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude))
+first, the innermost first; never those of the SDK.
+- Up to 10 variables per frame, and 10 keys or items per structure, 3 levels
+deep, at most 50 values per frame; strings are cut after 1024 characters.
+Objects are sent as their string, without calling `TO_JSON`; tied
+variables and hashes a loop iterates over with `each` are not looked into.
+- Variables are taken for up to 50 stacks (exceptions or captured events)
+per second and process; the frames of further ones carry none. A rethrown exception keeps the
+variables of its first throw.
+
+The values are scrubbed like the other data of the event (see
+["denylist"](#denylist)): `$password` or the `Authorization` key of `%headers` are
+sent as `[Filtered]`.
 
 ### integrations
 
@@ -867,7 +1161,8 @@ The [Sentry::Transport](https://metacpan.org/pod/Sentry%3A%3ATransport) that del
 name of a class, which is loaded and created with `from_options` by
 `init` (if that dies, `init` warns and the SDK stays off). Defaults
 to [Sentry::Transport::Http](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AHttp). With a transport given, the SDK captures
-events also without ["dsn"](#dsn), e.g. into [Sentry::Transport::Memory](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AMemory) in tests.
+events also without ["dsn"](#dsn), e.g. into [Sentry::Transport::Memory](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AMemory); tests of
+an application use [Sentry::Test](https://metacpan.org/pod/Sentry%3A%3ATest), which does that for every `init`.
 
 ### debug
 
@@ -939,6 +1234,45 @@ Another common operation is to capture a bare message. A message is textual info
     Sentry::SDK->capture_event(\%data);
 
 Captures a manually created event and sends it to Sentry.
+
+## capture\_feedback
+
+    my $event_id = Sentry::SDK->capture_feedback({
+      message             => 'The checkout button does nothing',
+      name                => 'Jane Doe',
+      email               => 'jane@example.com',
+      url                 => 'https://example.com/checkout',
+      associated_event_id => Sentry::SDK->last_event_id,
+    });
+
+Sends [feedback](https://develop.sentry.dev/sdk/telemetry/feedbacks/) of a
+user, e.g. from a feedback form, which Sentry shows under User Feedback and
+with the event of `associated_event_id`. Only `message` is required; it
+is cut at 4096 characters. Feedback gets the data of the scopes, their
+attachments, and those of the optional hint:
+
+    Sentry::SDK->capture_feedback({ message => $text },
+      { attachments => [{ bytes => $screenshot, filename => 'screen.png' }] });
+
+It is neither sampled nor passed to ["before\_send"](#before_send), but to
+["before\_send\_feedback"](#before_send_feedback). Returns the event id, `undef` if nothing was
+sent; ["last\_event\_id"](#last_event_id) stays as it is.
+
+## logger
+
+    Sentry::SDK->logger->info('Order %s placed', [$order_id],
+      { 'order.items' => 3 });
+
+The logger sending structured logs to Sentry, see [Sentry::Logs](https://metacpan.org/pod/Sentry%3A%3ALogs) and
+["LOGS"](#logs).
+
+## metrics
+
+    Sentry::SDK->metrics->count('order.placed');
+    Sentry::SDK->metrics->distribution('order.value', $total,
+      { unit => 'euro' });
+
+Sends metrics to Sentry, see [Sentry::Metrics](https://metacpan.org/pod/Sentry%3A%3AMetrics) and ["METRICS"](#metrics).
 
 ## configure\_scope
 
@@ -1153,6 +1487,56 @@ lose them.
 
 Like ["flush"](#flush), but disables the client afterwards: nothing is captured
 anymore until the next ["init"](#init).
+
+## capture\_check\_in
+
+    my $check_in_id = Sentry::SDK->capture_check_in(
+      { monitor_slug => 'nightly-report', status => 'in_progress' },
+      \%monitor_config,
+    );
+    ...;
+    Sentry::SDK->capture_check_in({
+      monitor_slug => 'nightly-report',
+      check_in_id  => $check_in_id,
+      status       => 'ok',           # or 'error'
+      duration     => $seconds,
+    });
+
+Sends a check-in (see ["CRON MONITORING"](#cron-monitoring)) and returns its id (a new
+one unless given), or `undef` if it was not sent, e.g. without DSN. The
+optional monitor configuration, best sent with `in_progress` only, has
+the keys of
+[monitor\_config](https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-upsert-support):
+`schedule` (required: `{ type => 'crontab', value => '0 2 * * *' }`
+or `{ type => 'interval', value => 2, unit => 'hour' }`, units
+`year`, `month`, `week`, `day`, `hour`, `minute`), `checkin_margin`
+and `max_runtime` (minutes), `failure_issue_threshold` and
+`recovery_threshold` (check-ins), `timezone` (e.g. `Europe/Berlin`)
+and `owner` (e.g. `team:backend`); `checkin_margin`, `max_runtime`
+and the thresholds are positive integers. Invalid arguments are not sent:
+the SDK warns, naming the caller, also without DSN, but does not die.
+`trace_id` is set by the SDK.
+
+## monitor
+
+    my $result = Sentry::SDK->monitor($monitor_slug, sub { ... }, \%monitor_config);
+
+Like sentry-python's `monitor`: checks in `in_progress` (with the
+optional monitor configuration, see ["capture\_check\_in"](#capture_check_in)), runs the code,
+then checks in `ok`, or `error` if the code died, with the duration.
+Invalid arguments only cost the check-ins (with a warning): the code runs
+anyway. Returns what the code returns (in the context of the call) and rethrows
+what it died with.
+
+## start\_session, end\_session
+
+    Sentry::SDK->end_session;      # e.g. before a long idle phase
+    Sentry::SDK->start_session;
+
+End the session of the program (as `exited`, unless it crashed) and
+start a new one, ending the current one first. For long running programs
+whose work comes in phases, see ["RELEASE HEALTH"](#release-health); ["init"](#init) starts the
+first one.
 
 # AUTHOR
 

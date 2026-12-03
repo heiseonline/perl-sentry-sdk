@@ -155,9 +155,13 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 
 | | |
 |---|---|
-| **Errors** | uncaught exceptions; strings, [`Exception::Class`](https://metacpan.org/pod/Exception::Class), [`Throwable`](https://metacpan.org/pod/Throwable), [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception) and other objects with their stack traces; chained causes, mechanism, source context; `ignore_errors`, `sample_rate`, `before_send` |
+| **Errors** | uncaught exceptions; strings, [`Exception::Class`](https://metacpan.org/pod/Exception::Class), [`Throwable`](https://metacpan.org/pod/Throwable), [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception) and other objects with their stack traces; chained causes, mechanism, source context, local variables (with [`PadWalker`](https://metacpan.org/pod/PadWalker)); `ignore_errors`, `sample_rate`, `before_send` |
 | **Tracing** | request transactions; spans for databases, caches, HTTP, templates, subprocesses and `functions_to_trace`; your own transactions and spans ([`Sentry::Tracing::Transaction`](https://metacpan.org/pod/Sentry::Tracing::Transaction), [`Sentry::Tracing::Span`](https://metacpan.org/pod/Sentry::Tracing::Span)); `traces_sample_rate`, `traces_sampler`, `ignore_transactions`, `before_send_transaction` |
 | **Distributed tracing** | incoming and outgoing `sentry-trace` and `baggage`, `continue_trace` for job queues, `SENTRY_TRACE` / `SENTRY_BAGGAGE` for child processes, `trace_propagation_targets` |
+| **Release health** | sessions of requests and program runs, crash-free rates per release (with `release` set) |
+| **Crons** | check-ins of cron jobs with `monitor` or `capture_check_in`, monitors created from the code |
+| **Logs and metrics** | structured logs with `Sentry::SDK->logger` (and, with `enable_logs`, what [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) log); counters, gauges and distributions with `Sentry::SDK->metrics`; linked to the trace, sent in batches |
+| **User feedback and attachments** | `capture_feedback` linked to the error a user saw; files attached to the events of a scope |
 | **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), release and environment |
 | **Delivery** | sender process for persistent workers, rate limits, backoff, client reports, gzip for large envelopes, proxies |
 
@@ -165,15 +169,17 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 
 | Area | Integrations |
 |---|---|
-| Web | [`Mojolicious`](https://metacpan.org/pod/Mojolicious::Plugin::SentrySDK), [`CGI::Application`](https://metacpan.org/pod/CGI::Application::Plugin::Sentry), [`Plack`](https://metacpan.org/pod/Plack::Middleware::SentrySDK) / PSGI, [`FCGI`](https://metacpan.org/pod/Sentry::Integration::FCGI) / [`CGI::Fast`](https://metacpan.org/pod/CGI::Fast) (FastCGI), [`mod_perl2`](https://metacpan.org/pod/Sentry::Integration::ModPerl) |
-| Databases and caches | [`DBI`](https://metacpan.org/pod/Sentry::Integration::DBI), [`Redis`](https://metacpan.org/pod/Sentry::Integration::Redis) / [`Redis::Fast`](https://metacpan.org/pod/Redis::Fast), [`Cache::Memcached`](https://metacpan.org/pod/Sentry::Integration::CacheMemcached) |
-| HTTP clients | [`LWP::UserAgent`](https://metacpan.org/pod/Sentry::Integration::LwpUserAgent) (incl. [`LWP::Simple`](https://metacpan.org/pod/LWP::Simple), [`WWW::Mechanize`](https://metacpan.org/pod/WWW::Mechanize)), [`Mojo::UserAgent`](https://metacpan.org/pod/Sentry::Integration::MojoUserAgent) |
-| Templates | [`Mojo::Template`](https://metacpan.org/pod/Sentry::Integration::MojoTemplate), [`Template`](https://metacpan.org/pod/Sentry::Integration::TemplateToolkit) (Template Toolkit) |
+| Web | [`Mojolicious`](https://metacpan.org/pod/Mojolicious::Plugin::SentrySDK), [`CGI::Application`](https://metacpan.org/pod/CGI::Application::Plugin::Sentry), [`Plack`](https://metacpan.org/pod/Plack::Middleware::SentrySDK) / PSGI, [`FCGI`](https://metacpan.org/pod/Sentry::Integration::FCGI) / [`CGI::Fast`](https://metacpan.org/pod/CGI::Fast) (FastCGI), [`mod_perl2`](https://metacpan.org/pod/Sentry::Integration::ModPerl), [CGI scripts](https://metacpan.org/pod/Sentry::Integration::CGI) |
+| Databases and caches | [`DBI`](https://metacpan.org/pod/Sentry::Integration::DBI), [`DBIx::Class`](https://metacpan.org/pod/Sentry::Integration::DBIxClass), [`MongoDB`](https://metacpan.org/pod/Sentry::Integration::MongoDB), [`Search::Elasticsearch`](https://metacpan.org/pod/Sentry::Integration::Elasticsearch), [`Net::LDAP`](https://metacpan.org/pod/Sentry::Integration::NetLDAP), [`Redis`](https://metacpan.org/pod/Sentry::Integration::Redis) / [`Redis::Fast`](https://metacpan.org/pod/Redis::Fast), [`Cache::Memcached`](https://metacpan.org/pod/Sentry::Integration::CacheMemcached) |
+| HTTP and remote services | [`HTTP::Tiny`](https://metacpan.org/pod/Sentry::Integration::HttpTiny), [`LWP::UserAgent`](https://metacpan.org/pod/Sentry::Integration::LwpUserAgent) (incl. [`LWP::Simple`](https://metacpan.org/pod/LWP::Simple), [`WWW::Mechanize`](https://metacpan.org/pod/WWW::Mechanize)), [`Mojo::UserAgent`](https://metacpan.org/pod/Sentry::Integration::MojoUserAgent), [`SOAP::Lite`](https://metacpan.org/pod/Sentry::Integration::SoapLite), [`Net::Amazon::S3`](https://metacpan.org/pod/Sentry::Integration::NetAmazonS3), [`Net::APNS::Simple`](https://metacpan.org/pod/Sentry::Integration::NetApnsSimple) |
+| Mail and file transfer | [`Net::SMTP`](https://metacpan.org/pod/Sentry::Integration::NetSMTP), [`MIME::Lite`](https://metacpan.org/pod/Sentry::Integration::MIMELite), [`Net::FTP`](https://metacpan.org/pod/Sentry::Integration::NetFTP) |
+| Templates | [`Mojo::Template`](https://metacpan.org/pod/Sentry::Integration::MojoTemplate), [`Template`](https://metacpan.org/pod/Sentry::Integration::TemplateToolkit) (Template Toolkit), [`HTML::Template`](https://metacpan.org/pod/Sentry::Integration::HTMLTemplate), [`HTML::Template::Pro`](https://metacpan.org/pod/Sentry::Integration::HTMLTemplatePro), [`XML::LibXSLT`](https://metacpan.org/pod/Sentry::Integration::LibXSLT) |
+| Files and images | [`Image::Magick`](https://metacpan.org/pod/Sentry::Integration::ImageMagick), [`Archive::Zip`](https://metacpan.org/pod/Sentry::Integration::ArchiveZip) |
 | Logging | [`Mojo::Log`](https://metacpan.org/pod/Sentry::Integration::MojoLog), [`Log::Log4perl`](https://metacpan.org/pod/Sentry::Integration::Log4perl) |
-| Async | [`Mojo::IOLoop`](https://metacpan.org/pod/Sentry::Integration::MojoIOLoop), [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), [`Mojo::IOLoop::Subprocess`](https://metacpan.org/pod/Mojo::IOLoop::Subprocess) |
-| Runtime | [uncaught exceptions](https://metacpan.org/pod/Sentry::Integration::DieHandler), [`functions_to_trace`](https://metacpan.org/pod/Sentry::Integration::FunctionsToTrace) |
+| Async | [`Mojo::IOLoop`](https://metacpan.org/pod/Sentry::Integration::MojoIOLoop), [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), [`Mojo::IOLoop::Subprocess`](https://metacpan.org/pod/Mojo::IOLoop::Subprocess), [`AnyEvent`](https://metacpan.org/pod/Sentry::Integration::AnyEvent) |
+| Runtime | [uncaught exceptions](https://metacpan.org/pod/Sentry::Integration::DieHandler), [commands](https://metacpan.org/pod/Sentry::Integration::Subprocess) (backticks, [`IPC::Open3`](https://metacpan.org/pod/IPC::Open3), [`IPC::Cmd`](https://metacpan.org/pod/IPC::Cmd)), [`functions_to_trace`](https://metacpan.org/pod/Sentry::Integration::FunctionsToTrace) |
 
-Integrations switch on automatically when your application loads the module; they never load or install it themselves. Each link leads to the integration's documentation. Turn one off with `disabled_integrations`, or configure it by passing an instance in `integrations`.
+Integrations switch on automatically when your application loads the module; they never load or install it themselves. Each link leads to the integration's documentation; the [manual](https://metacpan.org/pod/Sentry::SDK::Manual#INTEGRATIONS) shows what each one records and masks. Turn one off with `disabled_integrations`, or configure it by passing an instance in `integrations`.
 
 ## How it works
 
@@ -193,10 +199,11 @@ Captured events then pass sampling, `ignore_errors` or `ignore_transactions`, th
 
 - **Never sent:** the process environment (apart from `SERVER_NAME` and `SERVER_PORT`), raw request bodies, SQL bind values (unless `record_sql_params`), files other than Perl code and templates as source context.
 - **Always filtered:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature, also in data your application sets.
-- **Only with `send_default_pii`:** cookies, client IP addresses, the user headers of authenticating proxies, unmasked ids in cache keys.
+- **Only with `send_default_pii`:** cookies, client IP addresses, the user headers of authenticating proxies, unmasked ids in cache keys, paths and S3 keys, values in MongoDB commands and LDAP filters, mail addresses of SMTP.
+- **Sent unless you turn it off:** the values of local variables in stack traces of exceptions (with [`PadWalker`](https://metacpan.org/pod/PadWalker); those named like credentials are filtered), `include_local_variables => 0` sends none.
 - **Your choice:** `denylist` adds names to filter, `max_request_body_size` limits form and JSON bodies, `include_source_context => 0` sends no source code.
 
-To see exactly what would be sent, capture into [`Sentry::Transport::Memory`](https://metacpan.org/pod/Sentry::Transport::Memory) in a test. The filtered names are listed in [`Sentry::DataScrubber`](https://metacpan.org/pod/Sentry::DataScrubber).
+To see exactly what would be sent, capture it with [`Sentry::Test`](https://metacpan.org/pod/Sentry::Test) in a test. The filtered names are listed in [`Sentry::DataScrubber`](https://metacpan.org/pod/Sentry::DataScrubber).
 
 ## Configuration
 
@@ -215,23 +222,23 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `ignore_errors`, `ignore_transactions` | | drop by class, message or name |
 | `trace_propagation_targets` | all URLs | where outgoing requests carry the trace headers |
 | `in_app_include` | | modules that are your application's code |
+| `enable_logs` | off | send what the application logs as Sentry logs |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
 
 ## Testing your application
 
 ```perl
-use Sentry::Transport::Memory;
+use Sentry::Test;
 
-my $transport = Sentry::Transport::Memory->new;
-Sentry::SDK->init({ transport => $transport });
+my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
 
 # ... exercise the application, e.g. with Test::Mojo ...
 
-my ($error) = grep { !$_->{type} } $transport->events->@*;
-is $error->{exception}{values}[-1]{value}, 'Something failed';
+is $sentry->last_event->{exception}{values}[-1]{value}, 'Something failed';
+is scalar $sentry->transactions->@*, 1;
 ```
 
-No DSN needed, nothing leaves the process. See [testing in the manual](https://metacpan.org/pod/Sentry::SDK::Manual#TESTING).
+It captures however the application initializes the SDK (plugin, middleware, `init`), also without DSN; nothing leaves the process. See [testing in the manual](https://metacpan.org/pod/Sentry::SDK::Manual#TESTING).
 
 ## Dependencies and supply chain
 
@@ -240,7 +247,7 @@ Every dependency runs with your application's permissions, so Sentry::SDK keeps 
 | | |
 |---|---|
 | **Required at runtime** | Perl core modules, plus [`IO::Socket::SSL`](https://metacpan.org/pod/IO::Socket::SSL) and [`Net::SSLeay`](https://metacpan.org/pod/Net::SSLeay) for https DSNs |
-| **Optional** | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), used only if your application loads it; [`Cpanel::JSON::XS`](https://metacpan.org/pod/Cpanel::JSON::XS) for faster JSON; [`Plack`](https://metacpan.org/pod/Plack) for the PSGI middleware, [`CGI::Application`](https://metacpan.org/pod/CGI::Application) and [`CGI`](https://metacpan.org/pod/CGI) for its plugin |
+| **Optional** | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), used only if your application loads it; [`Cpanel::JSON::XS`](https://metacpan.org/pod/Cpanel::JSON::XS) for faster JSON; [`PadWalker`](https://metacpan.org/pod/PadWalker) for local variables; [`Plack`](https://metacpan.org/pod/Plack) for the PSGI middleware, [`CGI::Application`](https://metacpan.org/pod/CGI::Application) and [`CGI`](https://metacpan.org/pod/CGI) for its plugin |
 
 Integrations never install the library they instrument. They switch on when your application loads it.
 

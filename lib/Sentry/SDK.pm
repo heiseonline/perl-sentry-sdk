@@ -1624,7 +1624,8 @@ The L<Sentry::Transport> that delivers the envelopes: an instance, or the
 name of a class, which is loaded and created with C<from_options> by
 C<init> (if that dies, C<init> warns and the SDK stays off). Defaults
 to L<Sentry::Transport::Http>. With a transport given, the SDK captures
-events also without L</dsn>, e.g. into L<Sentry::Transport::Memory> in tests.
+events also without L</dsn>, e.g. into L<Sentry::Transport::Memory>; tests of
+an application use L<Sentry::Test>, which does that for every C<init>.
 
 =head3 debug
 
