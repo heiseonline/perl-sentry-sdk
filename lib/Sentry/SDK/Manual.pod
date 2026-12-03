@@ -151,6 +151,15 @@ Sentry (see L</SENDING>). With a process manager such as
 L<FCGI::ProcManager>, initialize in the manager, before it forks. Details:
 L<Sentry::Integration::FCGI>.
 
+L<FCGI> ties C<STDIN> to the request, so it has no file descriptor a child
+process could inherit. L<IPC::Cmd>'s C<run> dies on it, after warning
+C<Could not dup 'STDIN'>, with or without the SDK. Give the child another
+C<STDIN>:
+
+  local *STDIN;
+  open STDIN, '<', '/dev/null' or die "/dev/null: $!\n";
+  my ($ok, $error) = IPC::Cmd::run(command => ['gzip', '-k', $file]);
+
 =head2 mod_perl
 
   # httpd.conf
@@ -243,6 +252,21 @@ and route (C<GET /users/:id>); callbacks of promises, timers and
 non-blocking requests keep the scopes of their request (see
 L<Sentry::Integration::MojoIOLoop>). Details:
 L<Mojolicious::Plugin::SentrySDK>.
+
+In a L<Mojolicious::Lite> application, C<plugin SentrySDK> loads the SDK
+only when the file runs, after perl has compiled the whole file: backticks
+and C<qx//> in its routes then get no span (see
+L<Sentry::Integration::Subprocess/"Backticks and qx//">). Load the SDK
+before them:
+
+  use Mojolicious::Lite -signatures;
+  use Sentry::SDK;    # before the code running commands
+
+  plugin SentrySDK => { traces_sample_rate => 0.2 };
+
+  get '/kernel' => sub ($c) { $c->render(text => `uname -s`) };
+
+or start the application with C<perl -MSentry::SDK app.pl daemon>.
 
 =over
 
@@ -341,6 +365,28 @@ Uncaught exceptions are reported by L<Sentry::Integration::DieHandler>,
 exceptions of requests by the web integrations. Errors the application
 only logs become breadcrumbs (see L<Sentry::Integration::Logging>); set
 C<event_level> there to send logged errors as events, too.
+
+=head2 Local variables
+
+With L<PadWalker> installed (a recommended dependency of the SDK), the
+frames of exceptions carry the values of the lexical variables in scope
+where the exception was thrown, as in sentry-python:
+
+  sub charge ($order, $amount) {
+    my $provider = $order->provider;
+    die "charge failed\n" if $amount <= 0;    # frame vars: $order, $amount, $provider
+  }
+
+Sentry shows them under each frame of the stack trace. Up to 5 frames per
+exception carry them, application code first, with small, cut values
+(see L<Sentry::SDK/"include_local_variables">). Variables named like
+credentials (C<$password>, C<$api_token>, keys like C<Authorization>) are
+sent as C<[Filtered]>, and further names can be added with
+L<Sentry::SDK/"denylist">; other values, e.g. of C<$email>, are sent as
+they are, also without L<Sentry::SDK/"send_default_pii">. Turn them off
+with:
+
+  Sentry::SDK->init({ include_local_variables => 0 });
 
 =head1 SCOPES
 
@@ -493,8 +539,9 @@ separately with L<Sentry::SDK/"sample_rate">.
 
 Services using a Sentry SDK continue each other's traces through the
 C<sentry-trace> and C<baggage> headers, without configuration: the web
-integrations read them from incoming requests, and the L<LWP::UserAgent>
-and L<Mojo::UserAgent> integrations add them to outgoing requests.
+integrations read them from incoming requests, and the L<HTTP::Tiny>,
+L<LWP::UserAgent> and L<Mojo::UserAgent> integrations add them to
+outgoing requests.
 
 By default the headers go to every host the application calls, as in
 sentry-python, also to third-party APIs. They carry ids and sampling
@@ -529,7 +576,9 @@ and the consumer continues the trace in a scope of its own:
   );
 
 A process started by a traced one continues its trace from the
-environment variables C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>:
+environment variables C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>. Commands run
+with backticks, L<IPC::Open3> or L<IPC::Cmd> get them by themselves (see
+L</Commands>); for C<system>, set them:
 
   local $ENV{SENTRY_TRACE}   = Sentry::SDK->get_traceparent;
   local $ENV{SENTRY_BAGGAGE} = Sentry::SDK->get_baggage;
@@ -567,6 +616,299 @@ taken in:
 
 Sentry aggregates the values; keep attribute values to a small set (no
 ids). They are sent in batches like logs. See L<Sentry::SDK/"METRICS">.
+
+=head1 INTEGRATIONS
+
+The integrations of the modules an application uses switch on by
+themselves once the module is loaded, before or after C<init>; they never
+load a module themselves. Nothing has to be configured: the examples
+below are plain application code, and what the comments name is what
+Sentry gets. Spans are recorded within a transaction (of a request, or
+your own), breadcrumbs are attached to the errors that follow. The full
+list is in L<Sentry::SDK/"INTEGRATIONS">; each integration's module
+describes the details.
+
+Turn one off, or configure it, in C<init>:
+
+  Sentry::SDK->init({
+    disabled_integrations => ['Sentry::Integration::Subprocess'],
+
+    # breadcrumbs => 0: spans only; tracing => 0: breadcrumbs only
+    integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)],
+  });
+
+The integrations record what was done, not the data it was done with:
+no mail, template or document content, no request or response bodies, and
+not the passwords of connecting or logging in (DBI, LDAP, FTP, SMTP).
+Without L<Sentry::SDK/"send_default_pii">, ids and tokens in keys and
+paths become C<*> and values in MongoDB commands and LDAP filters
+placeholders; with it, MongoDB commands are sent with all their values.
+User info is removed from URLs; sensitive query parameters and options of
+command lines named like credentials are always C<[Filtered]>. SQL
+statements are sent as the application wrote them, so keep values in bind
+parameters, which are only recorded with
+L<Sentry::SDK/"record_sql_params">.
+
+=head2 Databases
+
+  my $dbh = DBI->connect('dbi:Pg:dbname=shop;host=db;port=5432', $user, $password);
+  # span "connect" (op db), with db.system, db.name, server.address,
+  # server.port and db.user, never the password
+
+  my $rows = $dbh->selectall_arrayref(
+    'SELECT * FROM orders WHERE customer = ?', undef, $id);
+  # span (op db) with the statement, db.response.returned_rows;
+  # breadcrumb (category query); bind values only with record_sql_params
+
+  $dbh->do(q{SELECT GET_LOCK('import', 10)});
+  # op db.lock: waiting for a lock stands out from slow queries
+
+L<Sentry::Integration::DBI> records statements of C<do>, C<execute> and
+the C<select*> methods, and connections. Rows fetched after C<execute>
+count to the statement's span, with the time spent fetching them as
+C<db.fetch.duration_ms>, as many drivers read rows only when they are
+fetched; fetches of statements without span run DBI's code alone.
+Queries slower than
+L<Sentry::SDK/"enable_db_query_source, db_query_source_threshold_ms">
+(100 ms) name the line of application code that ran them, which Sentry's
+Queries insight shows. With L<DBIx::Class>, the spans name the result
+source and its table (L<Sentry::Integration::DBIxClass>).
+
+  my $users = $mongo->get_database('shop')->get_collection('users');
+  $users->find({ email => $email })->all;
+  # span (op db): {"find":"users","filter":{"email":"%s"},...}
+
+The official L<MongoDB> driver (L<Sentry::Integration::MongoDB>):
+commands as JSON, their values replaced by C<%s> without
+C<send_default_pii>, as in sentry-python.
+
+  $es->search(index => 'articles', body => { query => {...} });
+  # span (op db): "GET /articles/_search", never the query
+
+L<Search::Elasticsearch> (L<Sentry::Integration::Elasticsearch>): method
+and path, with document ids as C<*> without C<send_default_pii>.
+
+  $ldap->search(base => 'ou=people,dc=example,dc=com', scope => 'one',
+    filter => "(uid=$uid)");
+  # span (op db.ldap): "search ou=people,dc=example,dc=com scope=one (uid=?)"
+
+L<Net::LDAP> (L<Sentry::Integration::NetLDAP>): operations with their DN
+and filter. Without C<send_default_pii>, filter values become C<?> and the
+values of RDNs naming an entry C<*>; passwords and attribute values are
+never recorded.
+
+L<Redis> and L<Redis::Fast> (L<Sentry::Integration::Redis>) and
+L<Cache::Memcached> (L<Sentry::Integration::CacheMemcached>) record
+commands with their keys, never the values.
+
+=head2 HTTP and remote services
+
+  my $response = HTTP::Tiny->new->get('https://api.example.com/users/42');
+  # span (op http.client): "GET https://api.example.com/users/42";
+  # breadcrumb (category http); sentry-trace and baggage headers
+
+L<HTTP::Tiny> (L<Sentry::Integration::HttpTiny>), L<LWP::UserAgent>
+(L<Sentry::Integration::LwpUserAgent>) and L<Mojo::UserAgent>
+(L<Sentry::Integration::MojoUserAgent>) record requests and pass the trace
+on (see L</"Distributed tracing">). Requests of the SDK itself to Sentry
+are not recorded.
+
+  my $soap = SOAP::Lite->proxy('https://soap.example.com/quotes');
+  $soap->call('getQuote', $symbol);
+  # span (op rpc): "getQuote", with rpc.method and the endpoint;
+  # the HTTP request is its child span
+
+L<SOAP::Lite> (L<Sentry::Integration::SoapLite>): neither parameters nor
+results.
+
+  $s3->bucket('photos')->add_key_filename("users/$id/avatar.png", $file);
+  # span (op http.client): "S3 PutObject", with aws.s3.bucket and
+  # aws.s3.key "users/*/avatar.png" without send_default_pii
+
+L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>
+(L<Sentry::Integration::NetAmazonS3>), named after the S3 operation like
+sentry-python's boto3 integration.
+
+  $apns->prepare($device_token, { aps => { alert => 'Shipped' } }, sub {...})
+    ->notify;
+  # span (op http.client) with the HTTP status and, if rejected,
+  # apns.reason; the device token only with send_default_pii
+
+L<Net::APNS::Simple> (L<Sentry::Integration::NetApnsSimple>): push
+notifications, never their payload.
+
+=head2 Mail and file transfer
+
+  MIME::Lite->new(From => $from, To => $to, Subject => 'Invoice', Data => $text)
+    ->send('smtp', 'mail.example.com');
+  # span (op mail.send): "smtp", with the SMTP commands as child spans
+  # (op smtp.client); breadcrumb (category mail)
+
+L<MIME::Lite> (L<Sentry::Integration::MIMELite>) and L<Net::SMTP>
+(L<Sentry::Integration::NetSMTP>): never the message, its subject or
+credentials; sender and recipients only with C<send_default_pii>.
+
+  my $ftp = Net::FTP->new('ftp.example.com');
+  $ftp->login($user, $password);
+  $ftp->put($file, "/exports/$id/report.csv");
+  # spans (op ftp.client): "login", "put /exports/*/report.csv"
+
+L<Net::FTP> (L<Sentry::Integration::NetFTP>): commands with the remote
+path, never the user name or password.
+
+=head2 Templates, XSLT, images and archives
+
+  my $template = HTML::Template->new(filename => 'invoice.tmpl');
+  $template->param(items => \@items);
+  print $template->output;
+  # spans "invoice.tmpl": template.parse (new), template.render (output)
+
+L<HTML::Template> (also through L<CGI::Application>'s C<load_tmpl>,
+L<Sentry::Integration::HTMLTemplate>), L<HTML::Template::Pro>
+(L<Sentry::Integration::HTMLTemplatePro>), L<XML::LibXSLT>
+(L<Sentry::Integration::LibXSLT>, stylesheets as templates),
+L<Template> (L<Sentry::Integration::TemplateToolkit>) and
+L<Mojo::Template> (L<Sentry::Integration::MojoTemplate>): spans named
+after the template file, never its content or parameters.
+
+  my $image = Image::Magick->new;
+  $image->Read($upload);       # span image.read
+  $image->Resize('800x600');   # span image.process "Resize"
+  $image->Write($thumbnail);   # span image.write
+
+L<Image::Magick> (L<Sentry::Integration::ImageMagick>): reading, writing
+and the expensive operations; a call returning an error gets the status
+C<internal_error>.
+
+  my $zip = Archive::Zip->new;
+  $zip->addTree('export/');
+  $zip->writeToFileNamed('export.zip');
+  # spans file.zip.add and file.zip.write "export.zip", with file.size
+  # and file.zip.member_count; the path only with send_default_pii
+
+L<Archive::Zip> (L<Sentry::Integration::ArchiveZip>): reading, writing,
+extracting and adding whole trees.
+
+=head2 Commands
+
+  my $version = `git describe --tags`;
+  # span (op subprocess): "git describe --tags", with process.exit.code;
+  # breadcrumb (category subprocess)
+
+  my ($ok, $error) = IPC::Cmd::run(command => ['convert', $in, $out]);
+
+L<Sentry::Integration::Subprocess> records backticks, C<qx//>,
+L<IPC::Open2>, L<IPC::Open3> and L<IPC::Cmd>'s C<run>, not C<system>,
+C<exec> or piped C<open>s. The started process gets the trace in
+C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>, so a Perl program using this SDK
+or a Python one using sentry-python continues it. Values of options and variables named like
+credentials (C<--password=...>, C<API_KEY=...>) are C<[Filtered]>; keep
+other secrets out of command lines.
+
+Backticks are recorded through an override of C<readpipe> that the SDK
+installs when it is loaded, and perl only applies it to code compiled
+afterwards: load L<Sentry::SDK> before the code running commands (see
+L</Mojolicious> for L<Mojolicious::Lite>).
+
+=head2 Event loops
+
+Callbacks of L<Mojo::IOLoop>, L<Mojo::Promise>
+(L<Sentry::Integration::MojoIOLoop>) and L<AnyEvent> watchers, condition
+variables and handles (L<Sentry::Integration::AnyEvent>, any backend) run
+in the scopes they were registered in: the user, tags and the span of a
+request reach the events and spans of its callbacks.
+
+  my $cv = AE::cv;
+  Sentry::SDK->with_isolation_scope(sub ($scope) {
+    Sentry::SDK->set_user({ id => $job->user_id });
+    my $w; $w = AE::timer 1, 0, sub {
+      undef $w;
+      eval { $job->finish; 1 } or Sentry::SDK->capture_exception($@);    # has the user
+      $cv->send;
+    };
+  });
+  $cv->recv;
+
+Other callbacks can be bound with L<Sentry::Scope/"bind_scopes">.
+
+=head2 Logging
+
+Log messages of L<Mojo::Log> and L<Log::Log4perl> become breadcrumbs;
+with C<event_level>, logged errors become events, too, and with
+L<Sentry::SDK/"enable_logs"> messages become Sentry logs (see L</LOGS> and
+L<Sentry::Integration::Logging>).
+
+=head1 RELEASE HEALTH
+
+With a release (C<SENTRY_RELEASE> or L<Sentry::SDK/"release">), the SDK
+sends sessions, from which Sentry shows how many runs or requests of a
+release had errors or crashed, and its crash-free rate:
+
+  SENTRY_RELEASE=my-app@1.4.2 perl bin/import.pl
+
+=over
+
+=item web applications
+
+Each request is a session: errored by a captured error, crashed if it
+died. They are counted per minute and sent as aggregates, through the
+sender process where there is one.
+
+=item scripts, cron jobs, workers
+
+The run of the program is one session, from C<init> to exit: C<exited>,
+or C<crashed> after an uncaught exception. Commands of a Mojolicious
+application with the plugin (C<routes>, job workers, hypnotoad deploys)
+send none: its health is that of its requests. A long running worker whose
+work comes in phases can end it and start a new one:
+
+  Sentry::SDK->end_session;      # before waiting for the next batch
+  wait_for_work();
+  Sentry::SDK->start_session;
+
+=back
+
+Sessions need no other configuration, and are not sent without a
+release. Turn them off with
+C<< auto_session_tracking => 0 >>. See L<Sentry::SDK/"RELEASE HEALTH">
+for what counts as an error.
+
+=head1 CRON MONITORING
+
+A cron job tells Sentry when it starts and how it ended, so that Sentry
+alerts when it did not run, failed or ran too long:
+
+  # bin/report.pl, run by cron at 2:00
+  use Sentry::SDK;
+  Sentry::SDK->init;
+
+  Sentry::SDK->monitor(
+    'nightly-report',
+    sub { build_report() },
+    {
+      schedule       => { type => 'crontab', value => '0 2 * * *' },
+      checkin_margin => 10,    # minutes late before it counts as missed
+      max_runtime    => 60,    # minutes
+      timezone       => 'Europe/Berlin',
+    }
+  );
+
+C<monitor> checks in C<in_progress>, runs the code and checks in C<ok>,
+or C<error> if the code died (and rethrows that). With the configuration,
+Sentry creates the monitor of the slug, or updates it; without, it has to
+exist. Where the job is not one block of code, check in by hand:
+
+  my $check_in_id = Sentry::SDK->capture_check_in(
+    { monitor_slug => 'nightly-report', status => 'in_progress' });
+  ...;
+  Sentry::SDK->capture_check_in({
+    monitor_slug => 'nightly-report',
+    check_in_id  => $check_in_id,
+    status       => $failed ? 'error' : 'ok',
+    duration     => $seconds,
+  });
+
+See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
 
 =head1 FILTERING
 
@@ -622,7 +964,8 @@ authorization headers...) are always replaced by C<[Filtered]>, also in the
 data the application sets (C<extra>, C<user>, breadcrumbs, spans); the ids
 and tokens in cache and Redis keys become C<*>. What the application puts
 into events, e.g. with C<set_user>, is sent as it is, apart from that
-filtering.
+filtering, and so are the values of variables in stack traces (see
+L</"Local variables">).
 
 =over
 
@@ -662,6 +1005,11 @@ Bind values of SQL statements are only recorded with this option.
 =item include_source_context
 
 Set to 0 to send no source code lines with stack traces.
+
+=item include_local_variables
+
+Set to 0 to send no values of variables with stack traces (see
+L</"Local variables">).
 
 =back
 
@@ -819,6 +1167,12 @@ SDK never dies because of them.
 See L</"APPLICATION CODE IN STACK TRACES">. Messages with variable parts
 (ids, names) make an issue each: put the variable parts into tags or
 C<extra>, or set a C<fingerprint>.
+
+=item No spans for backticks
+
+Backticks and C<qx//> compiled before L<Sentry::SDK> was loaded are not
+recorded, e.g. in a L<Mojolicious::Lite> file that loads the SDK with
+C<plugin SentrySDK>. Load it first (see L</Mojolicious>).
 
 =item Inspecting the options
 
