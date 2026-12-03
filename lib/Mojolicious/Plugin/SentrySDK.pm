@@ -148,7 +148,8 @@ sub _add_modules ($event, $hint) {
 
 sub _name_transaction ($c) {
   my $request = $c->stash->{'sentry.request'} or return;
-  $request->set_name($c->match->endpoint->to_string || '/', 'route');
+  my $route   = $c->match->endpoint->to_string || '/';
+  $request->set_name($c->req->method . " $route", 'route');
   return;
 }
 
@@ -171,8 +172,9 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 =head1 DESCRIPTION
 
-Captures exceptions and records a transaction per request, named after the
-route (e.g. C</users/:id>), or after method and path (e.g. C<GET /not-found>,
+Captures exceptions and records a transaction per request, named after
+method and route (e.g. C<GET /users/:id>, source C<route>), or after method
+and path (e.g. C<GET /not-found>,
 ids and tokens replaced by C<*>) for requests that reach no action. Static
 files get no transaction. The transaction ends with the HTTP status once the
 response has been written, that of a WebSocket with the handshake. If the

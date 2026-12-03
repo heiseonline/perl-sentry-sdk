@@ -278,7 +278,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my %event = $http->requests->[0]{body}->%*;
 
-    is $event{transaction} => '/dies/nested/:foo';
+    is $event{transaction} => 'GET /dies/nested/:foo';
 
   };
 
@@ -380,7 +380,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my $transaction = $http->requests->[0]{body};
     is_deeply [$transaction->@{qw(transaction tags)}],
-      ['/delayed', { 'http.status_code' => 201 }];
+      ['GET /delayed', { 'http.status_code' => 201 }];
   };
 
   it 'filters credentials and personal data' => sub {
@@ -460,7 +460,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
     is_deeply [$http->requests->[0]{body}->@{qw(transaction transaction_info)}
-    ], ['/never-renders', { source => 'route' }];
+    ], ['GET /never-renders', { source => 'route' }];
   };
 
   it 'names the transactions of unrouted requests after their path' => sub {
@@ -480,7 +480,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     Mojo::IOLoop->one_tick while $http->requests->@* < 1;
 
     is_deeply [map { $_->{body}{transaction} } $http->requests->@*],
-      ['/ping'];
+      ['GET /ping'];
   };
 
   it 'cancels the transaction of a request the client gave up' => sub {
@@ -524,7 +524,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       $http->requests->[0]{body}{contexts}{trace}{data}
         {'http.response.status_code'},
       ],
-      ['', ['transaction', '/echo'], 101];
+      ['', ['transaction', 'GET /echo'], 101];
   };
 
   it 'ends the transaction of a completed response with its status' => sub {

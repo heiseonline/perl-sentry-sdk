@@ -258,6 +258,12 @@ Revision history for Sentry-SDK
       and path (e.g. "GET /not-found"); routed requests are still named
       after their route. Migration: drop unwanted transactions with
       ignore_transactions or lower traces_sample_rate.
+    - Mojolicious transactions are named after method and route (e.g.
+      "GET /users/:id") instead of the route alone, as sentry-javascript
+      names those of Express, so that GET and POST of a route are told
+      apart and all web integrations name requests alike (method and path
+      for Plack, mod_perl and FastCGI). Migration: adapt searches, alerts,
+      dashboards and ignore_transactions patterns that use the names.
     - CGI::Application transactions are named after the application's
       class and run mode, like the Controller#action of other SDKs (e.g.
       "My::Article#show", source component), instead of method and run
