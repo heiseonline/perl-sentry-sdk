@@ -201,20 +201,20 @@ subtest 'frontend transaction' => sub {
 subtest 'caches and templates' => sub {
   my %cases = (
     'frontend transaction /orders/' => [
-      "cache.get receipt:1", "cache.put receipt:1", "db.redis INCR 'order:views:1'",
+      "cache.get receipt:*", "cache.put receipt:*", "db.redis INCR 'order:views:*'",
       "template.render receipt.html.tt",
     ],
     'frontend transaction /recommendations/' => [
-      "cache.get recommendations:1", "cache.put recommendations:1",
-      "db.redis INCR 'recommendations:requests:1'",
+      "cache.get recommendations:*", "cache.put recommendations:*",
+      "db.redis INCR 'recommendations:requests:*'",
     ],
     'account transaction #customer' => [
-      "cache.get customer:1", "cache.put customer:1", "db.redis INCR 'customer:views:1'",
+      "cache.get customer:*", "cache.put customer:*", "db.redis INCR 'customer:views:*'",
       "template.render customer.tt",
     ],
     'account transaction #profile' => [
-      "cache.get recommendations:1", "cache.put recommendations:1",
-      "db.redis INCR 'profile:views:1'", "template.render profile.tt",
+      "cache.get recommendations:*", "cache.put recommendations:*",
+      "db.redis INCR 'profile:views:*'", "template.render profile.tt",
     ],
   );
   for my $case (sort keys %cases) {
@@ -431,7 +431,7 @@ subtest 'mod_perl application' => sub {
   is $callee->{contexts}{trace}{parent_span_id}, $discounts && $discounts->{span_id},
     'its call continues in the backend';
   is_deeply [cache_spans($report)], [
-    "cache.get report:1", "cache.put report:1", "db.redis INCR 'report:views:1'",
+    "cache.get report:*", "cache.put report:*", "db.redis INCR 'report:views:*'",
   ], 'spans of Memcached and Redis';
   is((entry($report, 'request') // {})->{url},
     'http://modperl:8080/registry/report.pl', 'URL of the request');
