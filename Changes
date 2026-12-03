@@ -883,6 +883,11 @@ Revision history for Sentry-SDK
       scopes, tracing, filtering, privacy, sending, testing and
       troubleshooting.
     - MIGRATION.md: every incompatible change of 2.0 with before/after code.
+    - Sentry::SDK documents every option (also dist and
+      SENTRY_TRACES_SAMPLE_RATE) by topic, the integrations, what
+      before_send_transaction gets and returns, and that the default
+      trace_propagation_targets sends the trace headers to third-party
+      hosts, too.
 
   Security
 

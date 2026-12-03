@@ -300,7 +300,14 @@ Sentry::SDK - sentry.io integration
 =head1 DESCRIPTION
 
 Captures errors and messages and records performance data (transactions)
-and sends them to L<Sentry|https://sentry.io>.
+and sends them to L<Sentry|https://sentry.io>, following the behavior of
+Sentry's official SDKs.
+
+This is the reference of the API and the options. L<Sentry::SDK::Manual>
+shows how to set the SDK up for each kind of application (scripts, CGI,
+FastCGI, mod_perl, PSGI, Mojolicious) and how to use it. Upgrading from
+1.x: see the migration guide,
+L<MIGRATION.md|https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRATION.md>.
 
 =head1 SCOPES
 
@@ -377,7 +384,7 @@ L</init> on, e.g. a job run by a traced service.
 =item other units of work
 
 Messages of a job queue and the like continue a trace with
-L</continue_trace>; L</get_traceparent> and L</get_baggage> give the
+L</continue_trace>; L</"get_traceparent, get_baggage"> give the
 values to pass on, e.g. in HTML meta tags for a browser SDK.
 
 =back
@@ -427,19 +434,26 @@ once its worker has ended and it has sent what it got, within
 L</shutdown_timeout>; a child the worker forked without C<exec> keeps it
 until that child ends or sends an event itself. It is started detached,
 so it is no child of the worker: the application's C<wait> never sees it,
-and it leaves no zombie, also with C<$SIG{CHLD}> ignored. Under taint mode
-it runs with C<PATH> set to F</usr/bin:/bin>. C<ps> shows it as C<sentry
-sender of> the worker's pid. The sender sends one envelope
-after the other, keeping the connection to Sentry open, and applies the
-rate limits and client reports itself. At most L</transport_queue_size>
-envelopes wait for it; further ones are dropped (C<queue_overflow>). If it
-ends unexpectedly, the envelopes it got are lost (C<network_error>), those
-it did not get yet are sent by the worker itself, as are the following
-ones until another sender starts with the next event, at most every 30
-seconds. When Sentry is slow (e.g. at exit), events are sent before
-transactions. If it cannot start at all (e.g. no C<fork>, or the new perl cannot load the SDK),
-the process sends without it, as described next. L</background_sender>
-turns it off.
+and it leaves no zombie, also with C<$SIG{CHLD}> ignored. Under taint
+mode it runs with C<PATH> set to F</usr/bin:/bin>. C<ps> shows it as
+S<C<sentry sender of>> the worker's pid.
+
+The sender sends one envelope after the other, keeping the connection to
+Sentry open, and applies the rate limits and client reports itself. At
+most L</transport_queue_size> envelopes wait for it; further ones are
+dropped (C<queue_overflow>). If it ends unexpectedly, the envelopes it got
+are lost (C<network_error>), those it did not get yet are sent by the
+worker itself, as are the following ones until another sender starts with
+the next event, at most every 30 seconds. When Sentry is slow (e.g. at
+exit), events are sent before transactions. If it cannot start at all
+(e.g. no C<fork>, or the new perl cannot load the SDK), the process sends
+without it, as described next. L</background_sender> turns it off.
+
+As it ignores C<TERM>, a service manager that signals the whole process
+group or cgroup (systemd's default C<KillMode=control-group>) cannot stop
+it early: it ends on its own once its worker is gone, at most
+L</shutdown_timeout> seconds later. With a slow or unreachable Sentry, a
+restart of the service may take that much longer.
 
 Everywhere else, i.e. in scripts, under CGI and on Windows, starting a
 process would cost more than it saves: events are sent with L<HTTP::Tiny>,
@@ -489,13 +503,123 @@ APPLICATION">):
   is_deeply $transport->discarded_events, [];
   $transport->clear;
 
+=head1 INTEGRATIONS
+
+Integrations instrument other modules. The default ones are enabled by
+L</init> and become active once the application loads the module they
+instrument, before or after C<init>; they never load it themselves. An
+integration that does not fit the installed version of its module warns
+once and switches itself off. See L</integrations>,
+L</disabled_integrations> and L</default_integrations> to configure them.
+
+Web frameworks and servers:
+
+=over
+
+=item L<Mojolicious::Plugin::SentrySDK>
+
+Plugin for L<Mojolicious> applications.
+
+=item L<CGI::Application::Plugin::Sentry>, L<Sentry::Integration::CGIApplication>
+
+Every L<CGI::Application> (default; the plugin adds initialization from
+the application's parameters).
+
+=item L<Plack::Middleware::SentrySDK>
+
+Middleware for PSGI applications.
+
+=item L<Sentry::Integration::FCGI>
+
+FastCGI loops of L<FCGI> and L<CGI::Fast> (default).
+
+=item L<Sentry::Integration::ModPerl>
+
+Every request of a mod_perl 2 server (default).
+
+=back
+
+Databases, caches, HTTP clients and templates (all default):
+
+=over
+
+=item L<Sentry::Integration::DBI>
+
+Statements of L<DBI>.
+
+=item L<Sentry::Integration::Redis>
+
+Commands of L<Redis> and L<Redis::Fast>.
+
+=item L<Sentry::Integration::CacheMemcached>
+
+Operations of L<Cache::Memcached>.
+
+=item L<Sentry::Integration::LwpUserAgent>
+
+Requests of L<LWP::UserAgent> (and L<LWP::Simple>, L<WWW::Mechanize>).
+
+=item L<Sentry::Integration::MojoUserAgent>
+
+Requests of L<Mojo::UserAgent>.
+
+=item L<Sentry::Integration::MojoTemplate>
+
+Rendering of L<Mojo::Template>.
+
+=item L<Sentry::Integration::TemplateToolkit>
+
+Rendering of L<Template> (Template Toolkit).
+
+=back
+
+Logging (default, see L<Sentry::Integration::Logging>):
+
+=over
+
+=item L<Sentry::Integration::MojoLog>
+
+Messages of L<Mojo::Log>.
+
+=item L<Sentry::Integration::Log4perl>
+
+Messages of L<Log::Log4perl>.
+
+=back
+
+Runtime (default):
+
+=over
+
+=item L<Sentry::Integration::DieHandler>
+
+Stack traces of string exceptions, and exceptions that end the program.
+
+=item L<Sentry::Integration::MojoIOLoop>
+
+Scopes of callbacks of L<Mojo::IOLoop>, L<Mojo::Promise> and non-blocking
+L<Mojo::UserAgent> requests, and their errors.
+
+=item L<Sentry::Integration::FunctionsToTrace>
+
+Spans for the functions of L</functions_to_trace> (enabled by that option).
+
+=back
+
+Own integrations are written with L<Sentry::Integration::Base>.
+
 =head1 FUNCTIONS
 
 =head2 init
 
   Sentry::SDK->init(\%options);
 
-Initializes the Sentry SDK in your app. The following options are provided:
+Initializes the SDK: creates the client from the options below and sets
+up the integrations. Call it once, as early as possible: at the start of a
+script, in the startup file of a server (before it forks its workers), or
+let a framework plugin do it (L<Mojolicious::Plugin::SentrySDK>,
+L<CGI::Application::Plugin::Sentry>, L<Plack::Middleware::SentrySDK>).
+L<Sentry::SDK::Manual> shows the setup for each kind of application.
 
 Calling C<init> again replaces the client; the previous one is flushed
 and closed.
@@ -516,23 +640,85 @@ loaded in production must not die over its configuration, unlike
 sentry-python, which raises an error. The client keeps the options it
 uses, see L<Sentry::Client/"get_options">.
 
+The options by topic:
+
+=over
+
+=item Basics
+
+L</dsn>, L</release>, L</environment>, L</dist>, L</server_name>,
+L</debug>
+
+=item Errors
+
+L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
+L</include_source_context>, L</project_root>, L</"in_app_include,
+in_app_exclude">, L</before_breadcrumb>, L</max_breadcrumbs>
+
+=item Tracing
+
+L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
+L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
+L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>
+
+=item Privacy
+
+L</send_default_pii>, L</denylist>, L</event_scrubber>,
+L</max_request_body_size>, L</record_sql_params>
+
+=item Limits of event data
+
+L</max_value_length>, L</"normalize_depth and normalize_max_breadth">
+
+=item Integrations
+
+L</integrations>, L</default_integrations>, L</disabled_integrations>
+
+=item Sending
+
+L</transport>, L</background_sender>, L</http_timeout>,
+L</shutdown_timeout>, L</transport_queue_size>,
+L</transport_compression_level>, L</send_client_reports>,
+L</"http_proxy, https_proxy">, L</ca_certs>
+
+=back
+
 =head3 dsn
 
-The DSN tells the SDK where to send the events. If this value is not provided, the SDK will try to read it from the C<SENTRY_DSN> environment variable. If that variable also does not exist, the SDK will just not send any events.
+  Sentry::SDK->init({ dsn => 'https://<key>@<org>.ingest.sentry.io/<project>' });
+
+Where to send the events, as shown in the project's settings in Sentry
+(I<Client Keys (DSN)>). Defaults to the C<SENTRY_DSN> environment variable.
+Without a DSN (and without L</transport>) the SDK captures and sends
+nothing; an empty string turns it off on purpose, without a warning.
 
 =head3 release
 
-Sets the release. Defaults to the C<SENTRY_RELEASE> environment variable.
+The version of the application, e.g. a version number or a commit id, so
+that Sentry can tell in which release an error appeared and when it was
+fixed. Defaults to the C<SENTRY_RELEASE> environment variable.
 
 =head3 environment
 
-Sets the environment, a freeform string. A release can be associated with more than one environment to separate them in the UI (think staging vs prod or similar).
+A free-form name such as C<production> or C<staging>, to tell events of
+the same release in different deployments apart. Defaults to the
+C<SENTRY_ENVIRONMENT> environment variable, else C<production>.
 
-Defaults to the C<SENTRY_ENVIRONMENT> environment variable, or C<production> if it is not set.
+=head3 dist
+
+The distribution of the release, e.g. a build number, for releases that
+are built more than once. Unset by default.
 
 =head3 traces_sample_rate
 
-A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This or L</traces_sampler> must be defined to enable tracing.
+  Sentry::SDK->init({ traces_sample_rate => 0.2 });
+
+A number between 0 and 1: the share of transactions that is sent (0.2:
+one in five). Setting it, or L</traces_sampler>, enables tracing; unset,
+no transaction is sent, but traces are still passed on (see
+L</DISTRIBUTED TRACING>). Defaults to the C<SENTRY_TRACES_SAMPLE_RATE>
+environment variable. A transaction continuing an incoming trace follows
+the caller's decision instead.
 
 =head3 functions_to_trace
 
@@ -623,7 +809,7 @@ request data the SDK collects is scrubbed anyway, by those options.
 
 =head3 max_request_body_size
 
-How much of a request body (form parameters) to send: C<never>, C<small>
+How much of a request body (form parameters, JSON) to send: C<never>, C<small>
 (up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>.
 Bodies above the limit are left out entirely.
 
@@ -647,8 +833,21 @@ one of the given targets. A
 string is either a host (C<api.example.com>, case-insensitive) or a URL
 prefix (C<https://example.com/api>). A prefix matches URLs with the same
 scheme, host and port whose path is the prefix's path or below it
-(C</api/v1>, not C</apis>). A regex is matched against the whole URL. By
-default, the header is added to all requests.
+(C</api/v1>, not C</apis>). A regex is matched against the whole URL. An
+empty list (C<< [] >>) sends the headers nowhere.
+
+By default the headers are added to all requests, as in sentry-python:
+third-party services the application calls (payment providers, public
+APIs) get them, too. They hold the trace id, the span id and the sampling
+decision, and in C<baggage> the release, environment, organization id,
+public key of the DSN, transaction name (unless made from a URL) and
+sampling values of the service that started the trace; nothing about the
+user or the request.
+List your own services to keep that to them:
+
+  Sentry::SDK->init({
+    trace_propagation_targets => [qr{^https://[^/]*\.example\.com/}],
+  });
 
 Unlike in some other Sentry SDKs, strings are no substrings: as substring,
 C<api.example.com> would also match
@@ -828,7 +1027,30 @@ replaces C<< $event->{contexts}{trace} >> should keep it.
     },
   });
 
-Like L</before_send>, but for transactions.
+Called for transactions immediately before they are sent, after
+L</ignore_transactions> and the event processors, like sentry-python's
+option of that name. Gets the transaction as it would be sent (a hash with
+C<< type => 'transaction' >>, C<transaction> (the name), C<contexts>
+(C<trace> with C<op> and C<status>), C<spans>, C<request>, C<tags> etc.)
+and the hint. Return it, changed or not, or C<undef> to drop it. Spans
+removed from C<spans> are dropped, too. Dropped transactions and spans are
+counted in the client reports (see L</send_client_reports>); a callback
+that dies drops the transaction and is logged.
+
+  before_send_transaction => sub ($transaction, $hint) {
+    # Keep only slow database queries
+    $transaction->{spans} = [
+      grep { $_->{op} ne 'db' || $_->{timestamp} - $_->{start_timestamp} > 0.1 }
+        $transaction->{spans}->@*
+    ];
+    return $transaction;
+  },
+
+To drop transactions by name, L</ignore_transactions> is simpler; to send
+only some, use L</traces_sampler>, which decides before the transaction
+records anything. As with L</before_send>,
+C<< $transaction->{contexts}{trace}{dynamic_sampling_context} >> is
+internal and must be kept.
 
 =head3 ignore_errors
 
@@ -931,9 +1153,8 @@ constructors die on unknown arguments, so a misspelt one is noticed.
   Sentry::SDK->init({ default_integrations => 0 });
 
 Set to a false value to skip the integrations that are enabled by default
-(die handler, see L<Sentry::Integration::DieHandler>; DBI, Redis, Cache::Memcached, Mojo::UserAgent, Mojo::Template,
-Template Toolkit, LWP::UserAgent, Mojo::IOLoop, CGI::Application, mod_perl,
-FastCGI; Mojo::Log and Log::Log4perl, see L<Sentry::Integration::Logging>). Custom C<integrations> are enabled nevertheless.
+(see L</INTEGRATIONS>), including the die handler that reports uncaught
+exceptions. Custom L</integrations> are enabled nevertheless.
 
 Integrations patch code process-wide and only once, but a patched call is
 only recorded while the current client has the integration enabled. An
@@ -1259,5 +1480,9 @@ This library is free software; you can redistribute it and/or modify
 it under the same terms as Perl itself.
 
 =head1 SEE ALSO
+
+L<Sentry::SDK::Manual>,
+L<Sentry's documentation|https://docs.sentry.io>,
+L<Sentry's SDK development guide|https://develop.sentry.dev/sdk/>.
 
 =cut
