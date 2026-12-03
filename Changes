@@ -411,9 +411,10 @@ Revision history for Sentry-SDK
 
     Capturing and hooks
 
-    - before_send is only called for errors and messages, no longer for
-      transactions. Migration: move code handling transactions to the new
-      option before_send_transaction.
+    - New option before_send_transaction for transactions. Without it,
+      before_send still gets transactions as in 1.x; this is deprecated and
+      will be removed in 3.0. Migration: move code handling transactions to
+      before_send_transaction, which also keeps them from before_send.
     - capture_message, capture_exception and capture_event return undef
       when the event was not sent (no DSN, sampled out, dropped by
       ignore_errors, before_send or an event processor, or an error inside

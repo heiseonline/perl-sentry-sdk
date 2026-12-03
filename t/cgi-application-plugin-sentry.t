@@ -44,6 +44,7 @@ sub in_process_scopes () {
     dsn => 'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
     traces_sample_rate => 1,
     before_send        => sub ($event, $hint) {
+      return $event if ($event->{type} // q{}) eq q{transaction};
       push @hints, $hint;
       push @hinted_apps,
         [ref $hint->{cgiapp}, Scalar::Util::isweak($hint->{cgiapp})];
@@ -204,6 +205,7 @@ sub in_process_scopes () {
     $OPTIONS = {
       %My::Application::OPTIONS,
       before_send => sub ($event, $hint) {
+        return $event if ($event->{type} // q{}) eq q{transaction};
         push @SENT_BY, $request;
         return $event;
       },

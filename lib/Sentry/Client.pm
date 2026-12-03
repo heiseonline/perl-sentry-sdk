@@ -967,6 +967,10 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
     // return $self->_discard(EVENT_PROCESSOR, 'an event processor', $event);
 
   my $callback_name = _BEFORE_SEND_OF_TYPE->{$type} // 'before_send';
+
+  # Deprecated 1.x behaviour, see before_send in Sentry::SDK
+  $callback_name = 'before_send'
+    if $is_transaction && !$options->{before_send_transaction};
   if (my $callback = $options->{$callback_name}) {
     my $spans = _span_count($prepared);
     my ($result, $failed)

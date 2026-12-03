@@ -409,12 +409,35 @@ describe 'Sentry::Client' => sub {
         };
     };
 
-    it 'is not called for transactions' => sub {
-      set_options($client, before_send => sub { die 'must not be called' });
+    it 'is not called for transactions with before_send_transaction' => sub {
+      set_options(
+        $client,
+        before_send             => sub { die 'must not be called' },
+        before_send_transaction => sub ($event, $) {$event}
+      );
 
       $client->capture_event({ type => 'transaction', transaction => 'tx' });
 
       $transport->expect_to_have_sent_once;
+    };
+
+    # Deprecated, as in 1.x
+    it 'gets transactions without before_send_transaction' => sub {
+      my @seen;
+      set_options(
+        $client,
+        before_send => sub ($event, $) {
+          push @seen, $event->{transaction};
+          return $event->{transaction} eq 'drop' ? undef : $event;
+        }
+      );
+
+      $client->capture_event({ type => 'transaction', transaction => $_ })
+        for qw(keep drop);
+
+      is_deeply [\@seen,
+        [map { $_->{transaction} } $transport->events_sent->@*]],
+        [[qw(keep drop)], ['keep']];
     };
   };
 

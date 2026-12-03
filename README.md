@@ -911,6 +911,12 @@ it's the final place where you can edit their data. Return the (modified)
 event, or `undef` to drop it. For exceptions,
 `$hint->{original_exception}` holds the captured exception.
 
+Without ["before\_send\_transaction"](#before_send_transaction), `before_send` also gets transactions
+(`type => 'transaction'`), as in 1.x. This is deprecated and will be
+removed in 3.0: set `before_send_transaction` to handle transactions
+there, and `before_send` gets errors and messages only, as in the other
+Sentry SDKs.
+
 `$event->{contexts}{trace}{dynamic_sampling_context}` is internal: the
 SDK moves it into the envelope header after the callback. A callback that
 replaces `$event->{contexts}{trace}` should keep it.

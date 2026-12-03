@@ -18,8 +18,10 @@ after it go through every change by topic.
    [`Sentry::SDK`](https://metacpan.org/pod/Sentry::SDK) functions, see
    [Scopes](#scopes). Own integrations are written differently, see
    [Own integrations](#own-integrations).
-3. **Transactions no longer go through `before_send`.** Move code that
-   handles them to `before_send_transaction`.
+3. **Transactions go through `before_send` only without
+   `before_send_transaction`.** This 1.x behaviour is deprecated and goes
+   away in 3.0: move code that handles transactions to
+   `before_send_transaction`.
 4. **Request data is private by default.** Cookies, client IPs and the
    process environment are no longer sent; set `send_default_pii => 1` if
    you need cookies and IPs. The DBI integration records bind values only
@@ -747,7 +749,9 @@ decision instead of its own `traces_sample_rate`.
 
 ## Capturing and hooks
 
-- `before_send` is only called for errors and messages:
+- `before_send` gets transactions only as long as `before_send_transaction`
+  is not set (deprecated, removed in 3.0). Once it is set, `before_send` is
+  only called for errors and messages:
 
   ```perl
   # 1.x
