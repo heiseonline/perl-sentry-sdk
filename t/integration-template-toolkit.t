@@ -31,6 +31,10 @@ my %templates    = (
   'stop.tt'   => 'x[% STOP %]y',
   'layout.tt' => '<body>[% content %]</body>',
   'empty.tt'  => '',
+  'blocks.tt' => '[% BLOCK row %]<[% component.name %]>[% END %]'
+    . '[% FOREACH i IN [1, 2] %][% INCLUDE row %][% END %]'
+    . '[% PROCESS "lib.tt" %][% INCLUDE shared %][% INCLUDE "lib.tt/shared" %]',
+  'lib.tt' => '[% BLOCK shared %]s[% END %]',
 );
 
 mkdir "$include_path/parts" or die "$include_path/parts: $!";
@@ -122,7 +126,6 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         [
           ['template.render', 'page.tt',         undef, 'transaction'],
           ['template.render', 'parts/header.tt', undef, 'page.tt'],
-          ['template.render', 'title',           undef, 'parts/header.tt'],
         ],
         'ok',
       ];
@@ -140,13 +143,70 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         [
           ['template.render', '<inline>',        undef, 'transaction'],
           ['template.render', 'parts/header.tt', undef, '<inline>'],
-          ['template.render', 'title',           undef, 'parts/header.tt'],
           ['template.render', 'layout.tt',       undef, '<inline>'],
         ],
         1,
       ];
     is $output, '<h1>Hi</h1><body>inline 2</body>';
   };
+
+  it 'records template files, but no BLOCKs' => sub {
+    my $output;
+
+    is_deeply recorded_spans(sub {
+      tt(EXPOSE_BLOCKS => 1)->process('blocks.tt', {}, \$output);
+      }),
+      [
+        [
+          ['template.render', 'blocks.tt', undef, 'transaction'],
+          ['template.render', 'lib.tt',    undef, 'blocks.tt'],
+        ],
+        1,
+      ];
+    is $output, '<row><row>ss';
+  };
+
+  it 'records no BLOCKs of the configuration' => sub {
+    my $output;
+
+    is_deeply recorded_spans(sub {
+      tt(
+        BLOCKS => {
+          head  => '<h1>[% 1 + 1 %]</h1>',
+          frame => '<body>[% content %]</body>',
+          foot  => sub {'<hr>'},
+        },
+        PRE_PROCESS  => 'head',
+        WRAPPER      => 'frame',
+        POST_PROCESS => ['foot', 'layout.tt'],
+      )->process('empty.tt', {}, \$output);
+      }),
+      [
+        [
+          ['template.render', 'empty.tt',  undef, 'transaction'],
+          ['template.render', 'layout.tt', undef, 'empty.tt'],
+        ],
+        1,
+      ];
+    is $output, '<h1>2</h1><body></body><hr><body></body>';
+  };
+
+  it 'records the outer template only with included_templates disabled' =>
+    sub {
+      Sentry::SDK->init({
+        transport          => $transport,
+        traces_sample_rate => 1,
+        integrations       =>
+        [Sentry::Integration::TemplateToolkit->new(included_templates => 0)],
+      });
+      my $output;
+
+      is_deeply recorded_spans(sub {
+        tt->process('page.tt', { text => 'body' }, \$output);
+      }),
+      [[['template.render', 'page.tt', undef, 'transaction']], 1];
+      is $output, '<h1>Hi</h1><p>body</p>';
+    };
 
   it 'marks failing templates and leaves the error to the caller' => sub {
     my $tt = tt;
@@ -215,7 +275,6 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
             'template.render', 'parts/header.tt, layout.tt',
             undef,             'variants.tt'
           ],
-          ['template.render', 'title',     undef, 'parts/header.tt, layout.tt'],
           ['template.render', 'layout.tt', undef, 'variants.tt'],
         ],
         1,
@@ -237,7 +296,6 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         [
           ['template.render', 'nests.tt',        undef, 'transaction'],
           ['template.render', 'parts/header.tt', undef, 'nests.tt'],
-          ['template.render', 'title',           undef, 'parts/header.tt'],
         ],
         1,
       ];
@@ -278,7 +336,6 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
           [
             ['template.render', 'page.tt',         undef, 'transaction'],
             ['template.render', 'parts/header.tt', undef, 'page.tt'],
-            ['template.render', 'title',           undef, 'parts/header.tt'],
           ],
         ];
     };

@@ -3,6 +3,9 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Scalar::Util  qw(blessed);
 use Sentry::Scope ();
+use Sentry::Try   qw(try_catch);
+
+has included_templates => 1;
 
 use constant _INLINE => '<inline>';
 
@@ -51,10 +54,19 @@ sub install ($self) {
         && ref $templates
         && ref $templates ne 'ARRAY';
       local $Service_records_document = 0;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->($context, $templates, @args) if $recorded;
+      return $orig->($context, $templates, @args)
+        if $recorded
+        || !$integration->included_templates
+        || !$integration->_is_recording;
 
-      return $integration->_render(_description($templates),
-        sub ($) { $orig->($context, $templates, @args) });
+      my ($files, $resolved) = _resolve($context, $templates);
+      return $orig->($context, $templates, @args) if $files && !$files->@*;
+
+      # A template that cannot be loaded fails again in $orig, in its span
+      return $integration->_render(
+        $files ? _description($files) : _description($templates),
+        sub ($) { $orig->($context, $resolved // $templates, @args) }
+      );
     }
   );
 
@@ -64,7 +76,7 @@ sub install ($self) {
 # Renders in a span of the template, so that spans and errors of the code it
 # calls (nested templates, plugins, database queries) belong to it
 sub _render ($self, $description, $code) {
-  return $code->(undef) if !$self->tracing || !Sentry::Scope->get_active_span;
+  return $code->(undef) if !$self->_is_recording;
 
   return Sentry::Scope->with_scope(sub ($scope) {
     return $self->in_span(
@@ -80,6 +92,42 @@ sub _render ($self, $description, $code) {
       },
     );
   });
+}
+
+sub _is_recording ($self) {
+  return $self->tracing && Sentry::Scope->get_active_span;
+}
+
+# Compiles $templates as Template::Context->process would, and returns the
+# compiled template files (BLOCKs get no span, like partials elsewhere) and
+# what to render instead of $templates, so that they are not loaded twice.
+# BLOCKs stay as they were given: passed compiled, a BLOCK would lose its
+# name, which `component.name` shows. Returns nothing if a template cannot be loaded.
+sub _resolve ($context, $templates) {
+  my $list     = ref $templates eq 'ARRAY';
+  my @given    = $list ? $templates->@* : $templates;
+  my @compiled = try_catch(
+    sub {
+      map { $context->template($_) } @given;
+    },
+    sub ($) { () }
+  ) or return;
+
+  my (@files, @resolved);
+  for my $i (keys @given) {
+    my $is_block = _is_block($given[$i], $compiled[$i]);
+    push @files,    $compiled[$i] if !$is_block;
+    push @resolved, $is_block ? $given[$i] : $compiled[$i];
+  }
+
+  return (\@files, $list ? \@resolved : $resolved[0]);
+}
+
+# BLOCKs are code; those of the BLOCKS configuration given as text compile
+# to documents without a name
+sub _is_block ($given, $compiled) {
+  return ref $compiled eq 'CODE'
+    || (!ref $given && _description($compiled) eq _INLINE);
 }
 
 sub _is_stop ($error) {
@@ -121,17 +169,19 @@ templates as spans with op C<template.render>, named after the template
 template text and file handles. Template content is never recorded.
 
 Every C<< Template->process >> (precisely: L<Template::Service>C<< ->process >>)
-gets a span, which includes loading and compiling the template. Templates it
-renders in turn (C<INCLUDE>, C<PROCESS>, C<WRAPPER>, and the C<PRE_PROCESS>,
-C<POST_PROCESS> and C<WRAPPER> templates of the configuration) get child
-spans, also C<BLOCK>s; C<MACRO>s do not. This covers
-L<CGI::Application::Plugin::TT> and other code rendering through
-L<Template> or L<Template::Service>.
-
-Each of these spans counts against L<Sentry::SDK/"max_spans">: a loop
-including a template or block for each of 1000 rows uses up the default
-limit, and later spans of the transaction (e.g. database queries) are
-dropped. Raise C<max_spans> for such pages.
+gets a span, which includes loading and compiling the template. Template
+files it renders in turn (C<INCLUDE>, C<PROCESS>, C<WRAPPER>, and the
+C<PRE_PROCESS>, C<POST_PROCESS> and C<WRAPPER> templates of the
+configuration) get child spans. C<BLOCK>s do not, wherever they are defined
+(in the template, in another one, or in the C<BLOCKS> configuration), nor do
+C<MACRO>s: like partials elsewhere, a span marks a file, and a loop
+rendering a block for each of 1000 rows does not use up
+L<Sentry::SDK/"max_spans">. A loop including a template file for each row
+still does; disable L</"included_templates"> for such pages, or raise
+C<max_spans>. Loading and compiling an included file counts towards the
+template including it: whether a name is a file is known only once it is
+loaded. This covers L<CGI::Application::Plugin::TT> and other code
+rendering through L<Template> or L<Template::Service>.
 
 A template that fails gets status C<internal_error>, also if a C<TRY>
 around it catches the error. C<[% STOP %]> is no failure. Return values and
@@ -139,7 +189,17 @@ errors of Template Toolkit are unchanged.
 
 =head1 ATTRIBUTES
 
-See L<Sentry::Integration::Base/"ATTRIBUTES">.
+See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
+
+=head2 included_templates
+
+Record the template files a template renders as child spans. Default: 1.
+With 0, only the templates rendered by C<< Template->process >> get spans:
+
+  Sentry::SDK->init({
+    integrations =>
+      [Sentry::Integration::TemplateToolkit->new(included_templates => 0)],
+  });
 
 =head1 METHODS
 

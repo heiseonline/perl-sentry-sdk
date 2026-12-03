@@ -665,9 +665,12 @@ Revision history for Sentry-SDK
       Template->process (Template::Service) gets a span with op
       template.render, named after the template (or "<inline>" for
       template text and file handles, never their content), and the
-      templates and blocks it renders in turn (INCLUDE, PROCESS, WRAPPER,
+      template files it renders in turn (INCLUDE, PROCESS, WRAPPER,
       PRE_PROCESS, POST_PROCESS) get child spans, which count against
-      max_spans. Failing templates get status internal_error, also when a
+      max_spans. BLOCKs get none, like partials elsewhere, so that a loop
+      over 1000 rows does not use up max_spans;
+      Sentry::Integration::TemplateToolkit->new(included_templates => 0)
+      records Template->process only. Failing templates get status internal_error, also when a
       TRY catches the error; return values and errors of Template Toolkit
       are unchanged.
 
