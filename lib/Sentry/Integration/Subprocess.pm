@@ -349,8 +349,13 @@ They are recorded through an override of C<readpipe> (C<CORE::GLOBAL::readpipe>)
 which perl compiles into the code that is compiled after it was installed,
 i.e. after L<Sentry::SDK> was loaded: load it before the code running
 commands, e.g. as the first module of the script or in the startup file of
-the server. An override installed before by other code (e.g. a mock in
-tests) is called by this one; one installed later replaces it.
+the server. A L<Mojolicious::Lite> file loading the SDK with
+C<plugin SentrySDK> loads it too late: perl compiled the routes before the
+plugin ran. Add C<use Sentry::SDK;> above them, or start it with
+C<perl -MSentry::SDK app.pl daemon>.
+
+An override installed before by other code (e.g. a mock in tests) is
+called by this one; one installed later replaces it.
 
 =head2 Not recorded
 

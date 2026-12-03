@@ -350,4 +350,13 @@ Initialize the SDK before the loop. With a process manager forking the
 workers (e.g. L<FCGI::ProcManager>), initialize it in the manager: the
 children inherit the client, which is safe (see L<Sentry::SDK/"SENDING">).
 
+L<FCGI> ties C<STDIN> to the request, so it has no file descriptor a
+child process could inherit: L<IPC::Cmd>'s C<run> dies on it, after
+warning C<Could not dup 'STDIN'>, with or without the SDK. Give the child
+another C<STDIN>:
+
+  local *STDIN;
+  open STDIN, '<', '/dev/null' or die "/dev/null: $!\n";
+  my ($ok, $error) = IPC::Cmd::run(command => ['gzip', '-k', $file]);
+
 =cut
