@@ -17,6 +17,10 @@ use constant {
 use constant _MECHANISM =>
   { type => 'auto.http.cgi_application', handled => 0 };
 
+# Its wrappers sit between the application and the code it calls: croak and
+# confess report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
 # Set by CGI::Application::Plugin::Sentry, which initializes the SDK at the
 # first request: until then there is no client to have this integration
 my $Before_request;

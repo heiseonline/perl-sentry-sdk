@@ -15,6 +15,10 @@ use Time::HiRes                  qw(time);
 use Sentry::Try                  qw(try_catch);
 use sort 'stable';
 
+# with_isolation_scope and use_scopes wrap calls of the application: croak
+# and confess report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
 # https://develop.sentry.dev/sdk/telemetry/scopes/
 
 has breadcrumbs            => sub { [] };

@@ -41,6 +41,15 @@ sub import ($class, $base = undef) {
   return;
 }
 
+# For packages whose subroutines wrap the application's calls: Carp skips
+# their frames, so croak and confess report the application's code as
+# without the SDK
+sub hide_from_carp ($package) {
+  ## no critic (Variables::ProhibitPackageVars)
+  $Carp::Internal{$package}++;
+  return;
+}
+
 sub new ($class, @args) {
   return bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
 }
@@ -92,6 +101,9 @@ Sentry::Base - Internal: base class and pragmas of the SDK's modules
 Internal. Enables C<strict>, C<warnings> and the features C<signatures>
 (without the experimental warning of perls before 5.36), C<state> and
 C<unicode_strings> and, with C<-base> or a base class, makes the caller a class with a constructor and C<has>.
+
+C<hide_from_carp($package)> makes L<Carp> skip the frames of a package
+whose subroutines wrap calls of the application.
 
 C<has> creates accessors: without argument they return the value, with one
 they set it and return the object. A default is a constant or a code ref,

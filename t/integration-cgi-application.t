@@ -117,6 +117,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       ];
   };
 
+  it 'leaves the location of errors to the application' => sub {
+    my $error
+      = eval { run_app('My::Plain', QUERY_STRING => 'rm=missing'); '' } // $@;
+
+    like $error,
+      qr/No such run mode.* at \S*integration-cgi-application\.t line/;
+  };
+
   it 'leaves applications alone when it is not enabled' => sub {
     Sentry::SDK->init({
       transport            => $transport,
