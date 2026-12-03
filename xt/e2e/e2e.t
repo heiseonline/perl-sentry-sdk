@@ -45,11 +45,6 @@ plan skip_all => 'docker compose not found or its daemon not running'
 my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
   or BAIL_OUT('SENTRY_E2E_ORG_PROJECT must be <org>/<project>');
 
-# Known gaps of the SDK, each checked here as TODO until its fix lands
-use constant {
-  TODO_SCOPE_NAME => 'the transaction name set on the scope does not apply',
-};
-our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
 my $json = JSON::PP->new->utf8;
 
@@ -277,11 +272,8 @@ subtest 'transaction named by the application' => sub {
   my $music = $event{'account transaction Music'};
   my $error = $event{'account error Music'};
   plan skip_all => 'not in Sentry' if !$books || !$music || !$error;
-  {
-    local $TODO = TODO_SCOPE_NAME;
-    is $books->{title}, 'GET Books', 'name';
-    is tag($error, 'transaction'), 'GET Music', 'error: transaction';
-  }
+  is $books->{title}, 'GET Books', 'name';
+  is tag($error, 'transaction'), 'GET Music', 'error: transaction';
   is tag($books, 'product_kind'), 'Books', 'tag set with the name';
   is $music->{contexts}{trace}{status}, 'internal_error', 'status of the failed one';
   is tag($error, 'product_kind'), 'Music', 'error: tag';
