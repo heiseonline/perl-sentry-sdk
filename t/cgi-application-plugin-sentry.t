@@ -852,6 +852,37 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
   };
 
+  describe 'sending after run() died' => sub {
+    my $sender;
+
+    before each => sub {
+      $sender = Mock::Sentry::Sender->new;
+      Sentry::Client->stubs(
+        transport => Sentry::Transport::Http->new(
+          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+          _sender      => $sender,
+          _loop_sender => $sender,
+        )
+      );
+    };
+
+    it 'waits until the caller has answered' => sub {
+      eval { run_app('My::Application', QUERY_STRING => 'rm=dies'); 1 }
+        and fail 'run must die';
+      my $sent_when_dying = $sender->requests->@*;
+      Sentry::SDK->flush;
+
+      is_deeply [
+        $sent_when_dying,
+        [
+          map { $_->{envelope}{items}[0]{header}{type} }
+            $sender->requests->@*
+        ],
+        ],
+        [0, ['event', 'transaction']];
+    };
+  };
+
   describe 'without a DSN' => sub {
     it 'serves the request' => sub {
       is run_app('My::ApplicationWithoutDsn'),

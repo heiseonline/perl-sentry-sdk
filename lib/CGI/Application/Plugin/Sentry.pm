@@ -154,7 +154,9 @@ ends only after that: under CGI when the process exits, under FastCGI or
 mod_perl when the next request is accepted or the handler returns. (With
 C<CGI_APP_RETURN_ONLY> or as PSGI application, the caller even outputs the
 response after that.) An application calling C<exit> in C<teardown> sends
-them at exit. See
+them at exit. If C<run> dies, whoever catches the exception still has to
+answer (e.g. print an error page), so the events wait for the next request,
+L<Sentry::SDK/flush> or the exit. See
 L<Sentry::SDK/"SENDING">.
 
 =head2 Errors

@@ -152,7 +152,7 @@ sub _end_failed_request ($c, $error) {
   guarded(sub {
     _capture_unhandled($error) if !$state->{error};
     my $request = $state->{request} or return;
-    $request->fail->finish;
+    $request->fail->finish->release_later;
   });
   return;
 }

@@ -39,7 +39,10 @@ Revision history for Sentry-SDK
       Pending events are sent at a normal exit within the new option
       shutdown_timeout (default 2, as in sentry-python), which is also the
       default timeout of flush and close now. A forked child never sends
-      events of its parent. The Mojolicious plugin sends in the background
+      events of its parent. If run() dies, the events are not sent while
+      the exception unwinds, but with the next request, flush or at exit,
+      so that the error page is not delayed. The Mojolicious plugin sends
+      in the background
       from the first request of a worker on. Migration: applications
       ending a process with POSIX::_exit or exec must call
       Sentry::SDK->flush first.
