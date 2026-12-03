@@ -6,41 +6,68 @@ use Sentry::Stacktrace ();
 
 has fix_stacktrace => 1;
 
+# Set while Mojo::Template->render records a template: the process call it
+# makes on that template must not get a second span
+our $Rendering;    ## no critic (Variables::ProhibitPackageVars)
+
 sub install ($self) {
+
+  # Its span also covers parsing
   $self->patch(
     'Mojo::Template',
     'Mojo::Template',
     'render',
     sub ($integration, $orig, $mojo_template, @args) {
-      my $namespace = $mojo_template->namespace;
+      local $Rendering = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
+      return $integration->_in_template_span($mojo_template,
+        sub { $orig->($mojo_template, @args) });
+    }
+  );
 
-      # Errors raised while rendering belong to the template's span
-      return Sentry::Scope->with_scope(sub ($scope) {
-        return $integration->in_span(
-          {
-            op          => 'template.render',
-            description => $mojo_template->name,
-            data => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
-          },
-          sub ($span) {
-            $scope->set_span($span) if $span;
-            my $output = $orig->($mojo_template, @args);
+  # What renders templates compiled before, e.g. those the renderer cached
+  $self->patch(
+    'Mojo::Template',
+    'Mojo::Template',
+    'process',
+    sub ($integration, $orig, $mojo_template, @args) {
+      my $recorded = $Rendering && $Rendering == $mojo_template;
+      local $Rendering = undef;    ## no critic (Variables::ProhibitLocalVars)
+      return $orig->($mojo_template, @args) if $recorded;
 
-            # Mojo::Template returns exceptions instead of throwing them
-            Sentry::Integration::Base::guarded(
-              sub { _fix_template_stack_frames($namespace, $output) })
-              if $integration->fix_stacktrace
-              && ref $output
-              && $output->isa('Mojo::Exception');
-
-            return $output;
-          },
-        );
-      });
+      return $integration->_in_template_span($mojo_template,
+        sub { $orig->($mojo_template, @args) });
     }
   );
 
   return;
+}
+
+sub _in_template_span ($self, $mojo_template, $render) {
+  my $namespace = $mojo_template->namespace;
+
+  # Errors raised while rendering belong to the template's span
+  return Sentry::Scope->with_scope(sub ($scope) {
+    return $self->in_span(
+      {
+        op          => 'template.render',
+        description => $mojo_template->name,
+        data        => { compiled => $mojo_template->compiled ? 'yes' : 'no' },
+      },
+      sub ($span) {
+        $scope->set_span($span) if $span;
+        my $output = $render->();
+
+        # Mojo::Template returns exceptions instead of throwing them
+        Sentry::Integration::Base::guarded(
+          sub { _fix_template_stack_frames($namespace, $output) })
+          if $self->fix_stacktrace
+          && ref $output
+          && $output->isa('Mojo::Exception');
+
+        return $output;
+      },
+    );
+  });
 }
 
 # What the wrapper uses of templates and their exceptions
@@ -77,8 +104,9 @@ Sentry::Integration::MojoTemplate - Spans for Mojo::Template
 =head1 DESCRIPTION
 
 Enabled by default. Records rendering of L<Mojo::Template> templates as span
-(op C<template.render>). Errors raised while rendering are captured with the
-template's span.
+(op C<template.render>), also when they are rendered again after they were
+compiled, e.g. from the cache of L<Mojolicious::Renderer>. Errors raised
+while rendering are captured with the template's span.
 
 =head1 ATTRIBUTES
 

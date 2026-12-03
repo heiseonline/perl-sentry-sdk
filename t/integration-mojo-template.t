@@ -3,8 +3,11 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
+use File::Temp qw(tempdir);
 use Mojo::Exception;
+use Mojo::Util qw(md5_sum);
 use Mojo::Template;
+use Mojolicious;
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
@@ -13,7 +16,32 @@ use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
 use Test::Exception;
 
+my $template_dir = tempdir(CLEANUP => 1);
+{
+  open my $fh, '>', "$template_dir/page.html.ep" or die $!;
+  print {$fh} 'page <%= 1 + 1 %>';
+  close $fh or die $!;
+}
+
 my $HELPER_DIE_LINE;
+
+# What the renderer renders, as [span description, compiled, output]
+sub rendered_by_app (@renderings) {
+  my $app = Mojolicious->new;
+  $app->log->level('fatal');
+  $app->renderer->paths([$template_dir])->classes(['main']);
+  my $c = $app->build_controller;
+
+  my $span = Sentry::Tracing::Span->new;
+  Sentry::Scope->get_current_scope->set_span($span);
+  my @output = map { $c->render_to_string(@$_) } @renderings;
+
+  my @spans = $span->spans->@*;
+  return [
+    map { [$spans[$_]{description}, $spans[$_]{data}{compiled}, "$output[$_]"
+    ] } keys @output
+  ];
+}
 sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
 
 describe 'Sentry::Integration::MojoTemplate' => sub {
@@ -48,6 +76,22 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     is $tmpl_span{description}, 'tmpl foo';
     is $tmpl_span{op},          'template.render';
     is_deeply $tmpl_span{data}, { compiled => 'no' };
+  };
+
+  it 'records templates of the renderer, also cached ones' => sub {
+    is_deeply rendered_by_app(
+      (['page',  format => 'html']) x 2,
+      (['order', format => 'html']) x 2,
+      (['inline' => '<%= 3 %>']) x 2,
+      ),
+      [
+        ['template "page.html.ep"',                       'no',  "page 2\n"],
+        ['template "page.html.ep"',                       'yes', "page 2\n"],
+        ['template "order.html.ep" from DATA section',    'no',  "order 4\n"],
+        ['template "order.html.ep" from DATA section',    'yes', "order 4\n"],
+        ['inline template "' . md5_sum('<%= 3 %>') . '"', 'no',  "3\n"],
+        ['inline template "' . md5_sum('<%= 3 %>') . '"', 'yes', "3\n"],
+      ];
   };
 
   it 'propagates exceptions and finishes the span' => sub {
@@ -122,3 +166,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 };
 
 runtests;
+
+__DATA__
+@@ order.html.ep
+order <%= 2 * 2 %>

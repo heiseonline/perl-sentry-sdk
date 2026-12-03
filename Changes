@@ -825,6 +825,9 @@ Revision history for Sentry-SDK
       transaction also end when the request dies.
     - HTTP status 499 maps to the span status cancelled.
     - LWP::UserAgent spans no longer contain stringified objects.
+    - Mojo templates rendered again from the renderer's cache (every
+      render after the first of a process) get spans, and their exceptions
+      the fixed stack frames; before, only the first render was recorded.
     - Envelopes no longer contain the made-up sample_rates item header.
 
     Other
