@@ -5,6 +5,7 @@ use Scalar::Util                  qw(blessed refaddr weaken);
 use Sentry::Integration::Patcher  ();
 use Sentry::Runtime               qw(FASTCGI);
 use Sentry::Scope                 ();
+use Sentry::Web::CGIHeader        ();
 use Sentry::Web::Request          qw(guarded);
 use Sentry::Web::RequestData::Env ();
 
@@ -26,15 +27,6 @@ my $Before_init;
 # Per output stream of a request (refaddr), until the end of its CGI
 # header: the request's state
 my %Reading_header;
-
-# Beyond that, the output is no CGI header the integration understands
-use constant _MAX_HEADER => 8_192;
-
-use constant { _HTTP_OK => 200, _HTTP_FOUND => 302 };
-
-# Of non-parsed headers, and the Status header
-use constant _STATUS_LINES =>
-  (qr{\AHTTP/\d(?:\.\d)?[ \t]+(\d{3})\b}, qr/^Status:[ \t]*(\d{3})\b/mi);
 
 # A FastCGI loop (FCGI directly, CGI::Fast, or anything built on FCGI)
 # serves one request from Accept to Finish or the next Accept. Finish is
@@ -164,28 +156,11 @@ sub _write ($orig, $stream, @args) {
 sub _read_header ($stream, $output) {
   my $state = $Reading_header{ refaddr $stream } // return;
   guarded(sub {
-    my $header = $state->{header} .= $output;
-    if ($header =~ /\A(.*?)\r?\n\r?\n/s) {
-      $state->{http_status} = _http_status($1);
-    } elsif (length $header <= _MAX_HEADER) {
-      return;
-    }
+    return if !$state->{header}->add_output($output);
     delete $Reading_header{ refaddr $stream };
-    delete $state->{header};
+    $state->{http_status} = delete($state->{header})->http_status;
   });
   return;
-}
-
-# As CGI defines it: Status, or a redirect to another site, or 200. A
-# Location of the same site is a redirect inside the server (Apache), or a
-# 302 (nginx): unknown. Non-parsed headers start with the status line.
-sub _http_status ($header) {
-  for my $status_line (_STATUS_LINES) {
-    my ($status) = $header =~ $status_line;
-    return $status if defined $status;
-  }
-  return _HTTP_FOUND if $header =~ m{^Location:[ \t]*[a-z][a-z0-9+.-]*://}mi;
-  return $header =~ /^Location:/mi ? undef : _HTTP_OK;
 }
 
 # A loop left without Finish (e.g. by last or exit) leaves its request
@@ -304,7 +279,7 @@ sub _begin ($environment, $stdout) {
 
   if (my $stream = tied *$stdout) {
     $state->{stdout}                    = refaddr $stream;
-    $state->{header}                    = '';
+    $state->{header}                    = Sentry::Web::CGIHeader->new;
     $Reading_header{ $state->{stdout} } = $state;
   }
 
