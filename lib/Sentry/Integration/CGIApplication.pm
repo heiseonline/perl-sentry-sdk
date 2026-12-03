@@ -129,7 +129,7 @@ sub _prerun ($c, $rm) {
       name   => _transaction_name($c, $rm),
       source => 'component',
     );
-    _tag_run_mode($c, $rm);
+    _describe_run_mode($c, $rm);
 
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c));
@@ -144,18 +144,33 @@ sub _after_prerun ($c, @) {
   my $request = $state->{request};
   guarded(sub {
     $request->set_name(_transaction_name($c, $mode), 'component');
-    _tag_run_mode($c, $mode);
+    _describe_run_mode($c, $mode);
   }) if $request && length $mode;
   return;
 }
 
 sub _transaction_name ($c, $rm) {
-  return ref($c) . "#$rm";
+  return ref($c) . '#' . _run_mode($c, $rm);
 }
 
-sub _tag_run_mode ($c, $rm) {
-  Sentry::Scope->get_isolation_scope->set_tags(
-    { runmode => $rm, 'cgiapp.class' => ref $c });
+# A run mode the application lacks runs its AUTOLOAD mode, or fails. Any
+# value of the run mode parameter would be a transaction name and tag of
+# its own; the one asked for is in the context cgiapp, as other SDKs keep
+# raw values out of names and tags.
+use constant _UNKNOWN_RUN_MODE => '<unknown>';
+
+sub _run_mode ($c, $rm) {
+  my %modes = $c->run_modes;
+  return $rm if exists $modes{$rm};
+  return exists $modes{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+}
+
+sub _describe_run_mode ($c, $rm) {
+  my $isolation = Sentry::Scope->get_isolation_scope;
+  my $mode      = _run_mode($c, $rm);
+  $isolation->set_tags({ runmode => $mode, 'cgiapp.class' => ref $c });
+  $isolation->set_context(
+    cgiapp => $mode eq $rm ? undef : { requested_run_mode => $rm });
   return;
 }
 

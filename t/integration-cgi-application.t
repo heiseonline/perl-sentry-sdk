@@ -32,6 +32,20 @@ my $transport;
 
 {
 
+  # Serves every run mode it lacks
+  package My::Autoloading;
+  use Sentry::Base 'My::Plain';
+
+  sub setup ($self) {
+    $self->start_mode('hello');
+    $self->run_modes(hello => 'hello', AUTOLOAD => 'fallback');
+  }
+
+  sub fallback ($self, $rm) { return "no $rm" }
+}
+
+{
+
   # As authentication plugins send to a login page
   package My::Redirecting;
   use Sentry::Base 'My::Plain';
@@ -119,6 +133,26 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     is_deeply [map { [$_->{transaction}, $_->{tags}{runmode}] }
         $transport->events->@*],
       [['My::Redirecting#hello', 'hello'], ['My::Redirecting#hello', 'hello']];
+  };
+
+  it 'names a request for a run mode the application lacks AUTOLOAD' => sub {
+    my $response = run_app('My::Autoloading', QUERY_STRING => 'rm=x1234');
+    run_app('My::Autoloading', QUERY_STRING => 'rm=hello');
+
+    is_deeply [
+      $response =~ /(no x1234)\z/,
+      map { [$_->{transaction}, $_->{tags}{runmode}, $_->{contexts}{cgiapp}] }
+        $transport->events->@*
+      ],
+      [
+        'no x1234',
+        [
+          'My::Autoloading#AUTOLOAD', 'AUTOLOAD',
+          { requested_run_mode => 'x1234' }
+        ],
+        ['My::Autoloading#hello', 'hello', undef],
+        ['My::Autoloading#hello', 'hello', undef],
+      ];
   };
 
   it 'captures exceptions of run modes' => sub {

@@ -307,7 +307,10 @@ Revision history for Sentry-SDK
       "My::Article#show", source component; a run mode chosen with
       prerun_mode, e.g. a login page, names it), instead of method and run
       mode ("GET show"): run modes of the same name in different
-      applications are no longer merged. Migration: adapt searches,
+      applications are no longer merged. A run mode the application lacks
+      names it AUTOLOAD (<unknown> without one), also in the runmode tag,
+      so that values of the run mode parameter make no names of their own;
+      the context cgiapp has the requested_run_mode. Migration: adapt searches,
       alerts and dashboards that use the transaction names.
     - Applications that call Sentry::SDK->init and run CGI::Application
       subclasses without the plugin now send their transactions and
