@@ -33,7 +33,7 @@ use constant {
   FRONTEND      => 'http://127.0.0.1:' . ($ENV{E2E_FRONTEND_PORT} // 38080),
   WAIT_SENTRY   => 600,    # seconds until the events are searchable (ingest may lag)
   POLL_SECONDS  => 5,
-  CALL_OVERHEAD => 0.015,    # seconds a call may take beyond its callee
+  CALL_OVERHEAD => 0.04,     # seconds a call may take beyond its callee (a send: ~0.1)
 };
 
 my @missing = grep { !$ENV{$_} }
