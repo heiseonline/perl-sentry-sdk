@@ -1,15 +1,18 @@
 # CGI::Application under FastCGI, without the SDK's plugin: the FCGI
-# integration covers it. Reads MySQL, renders with Template Toolkit and calls
-# the Mojolicious frontend with LWP::UserAgent.
+# integration covers it. Reads MySQL, Memcached and Redis, renders with
+# Template Toolkit and calls the Mojolicious frontend with LWP::UserAgent.
 package My::Shop::Account;
 
 use strict;
 use warnings;
+use feature 'state';
 use parent 'CGI::Application';
 
 use DBI;
 use JSON::PP ();
 use LWP::UserAgent;
+use My::Shop::Cache;
+use Redis;
 use Template;
 
 my $frontend = 'http://web';
@@ -32,6 +35,9 @@ sub cgiapp_prerun {
   Sentry::SDK->set_tag(e2e_run => $run) if $run;
 }
 
+sub cache { state $cache = My::Shop::Cache->new('account') }
+sub redis { state $redis = Redis->new(server => 'redis:6379') }
+
 sub dbh {
   DBI->connect_cached('dbi:mysql:database=shop;host=mysql', 'shop', 'shop', { RaiseError => 1 });
 }
@@ -51,8 +57,11 @@ sub render {
 sub customer {
   my ($self) = @_;
   my $id       = $self->query->param('id');
-  my $customer = $self->dbh->selectrow_hashref('SELECT id, name FROM customers WHERE id = ?', undef, $id)
-    or die "no customer $id\n";
+  my $customer = $self->cache->get_or_create("customer:$id", 60, sub {
+    $self->dbh->selectrow_hashref('SELECT id, name FROM customers WHERE id = ?', undef, $id)
+      or die "no customer $id\n";
+  });
+  $self->redis->incr("customer:views:$id");
   my $loyalty = $self->frontend("/loyalty/$id");
   die 'loyalty: ' . $loyalty->status_line . "\n" unless $loyalty->is_success;
   return $self->render('customer.tt',
@@ -64,10 +73,13 @@ sub profile {
   my $id     = $self->query->param('id');
   my $orders = $self->dbh->selectall_arrayref(
     'SELECT id, total FROM orders WHERE customer_id = ? ORDER BY id', { Slice => {} }, $id);
-  my $recommendations = $self->frontend("/recommendations/$id");
-  die 'recommendations: ' . $recommendations->status_line . "\n" unless $recommendations->is_success;
-  return $self->render('profile.tt',
-    { orders => $orders, recommendations => JSON::PP::decode_json($recommendations->content) });
+  $self->redis->incr("profile:views:$id");
+  my $recommendations = $self->cache->get_or_create("recommendations:$id", 60, sub {
+    my $response = $self->frontend("/recommendations/$id");
+    die 'recommendations: ' . $response->status_line . "\n" unless $response->is_success;
+    JSON::PP::decode_json($response->content);
+  });
+  return $self->render('profile.tt', { orders => $orders, recommendations => $recommendations });
 }
 
 sub redeem {

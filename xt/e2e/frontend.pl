@@ -1,13 +1,18 @@
 # Mojolicious service, run by prefork behind nginx. Reads MySQL with
-# DBD::mysql and Redis, renders a template, calls the backend with
-# Mojo::UserAgent and LWP::UserAgent, and the FastCGI and mod_perl
-# applications with Mojo::UserAgent. The FastCGI application calls it back.
+# DBD::mysql, Memcached and Redis, renders Mojolicious and Template Toolkit
+# templates, calls the backend with Mojo::UserAgent and LWP::UserAgent, and
+# the FastCGI and mod_perl applications with Mojo::UserAgent. The FastCGI
+# application calls it back.
 use Mojolicious::Lite -signatures;
+use lib '/app/lib';
 use DBI;
 use LWP::UserAgent;
+use My::Shop::Cache;
 use Redis;
 
 plugin SentrySDK => { traces_sample_rate => 1 };
+plugin 'TtRenderer';
+app->renderer->paths(['/app/templates']);
 
 my $backend = 'http://backend:5000';
 my $modperl = 'http://modperl:8080';
@@ -22,6 +27,10 @@ hook before_dispatch => sub ($c) {
 helper dbh => sub {
   DBI->connect_cached('dbi:mysql:database=shop;host=mysql', 'shop', 'shop', { RaiseError => 1 });
 };
+
+# Per worker: prefork forks before the first request
+helper cache => sub ($c) { state $cache = My::Shop::Cache->new('frontend') };
+helper redis => sub ($c) { state $redis = Redis->new(server => 'redis:6379') };
 
 helper run_header => sub ($c) { ('X-E2E-Run' => $c->req->headers->header('X-E2E-Run') // '') };
 
@@ -38,6 +47,10 @@ get '/orders/:id' => sub ($c) {
   my $lines = $c->dbh->selectall_arrayref('SELECT sku, quantity FROM order_lines WHERE order_id = ? ORDER BY sku',
     { Slice => {} }, $id);
   $c->dbh->do('UPDATE orders SET total = total WHERE id = ?', undef, $id);
+  my $views   = $c->redis->incr("order:views:$id");
+  my $receipt = $c->cache->get_or_create("receipt:$id", 60, sub {
+    $c->render_to_string(template => 'receipt', handler => 'tt', order => $order, lines => $lines) . '';
+  });
 
   # Blocking, as older code in Mojolicious applications often is
   my $prices = LWP::UserAgent->new(timeout => 5)->get("$backend/prices/$id", $c->run_header);
@@ -48,7 +61,7 @@ get '/orders/:id' => sub ($c) {
     die 'account: ' . $account->[0]->result->code . "\n" unless $account->[0]->result->is_success;
     $c->render(template => 'order', order => $order, lines => $lines,
       prices => Mojo::JSON::decode_json($prices->content), stock => $stock->[0]->result->json,
-      account => $account->[0]->result->body);
+      account => $account->[0]->result->body, receipt => $receipt, views => $views);
   })->catch(sub ($error) { $c->render(status => 502, text => "order: $error") });
 };
 
@@ -56,14 +69,18 @@ get '/orders/:id' => sub ($c) {
 get '/loyalty/:id' => sub ($c) {
   my $id     = $c->param('id');
   my $orders = $c->dbh->selectrow_array('SELECT COUNT(*) FROM orders WHERE customer_id = ?', undef, $id);
-  my $visits = Redis->new(server => 'redis:6379')->incr("loyalty:visits:$id");
+  my $visits = $c->redis->incr("loyalty:visits:$id");
   $c->render(json => { orders => $orders, visits => $visits });
 };
 
 get '/recommendations/:id' => sub ($c) {
-  my $skus = $c->dbh->selectcol_arrayref(
-    'SELECT DISTINCT l.sku FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.customer_id <> ? ORDER BY l.sku',
-    undef, $c->param('id'));
+  my $id = $c->param('id');
+  $c->redis->incr("recommendations:requests:$id");
+  my $skus = $c->cache->get_or_create("recommendations:$id", 60, sub {
+    $c->dbh->selectcol_arrayref(
+      'SELECT DISTINCT l.sku FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.customer_id <> ? ORDER BY l.sku',
+      undef, $id);
+  });
   $c->render(json => { skus => $skus });
 };
 
@@ -100,5 +117,6 @@ __DATA__
     <%= $stock->{ $line->{sku} } ? 'in stock' : 'sold out' %></li>
 % }
 </ul>
-<p>Total <%= $order->{total} %></p>
+<p>Total <%= $order->{total} %>, viewed <%= $views %> times</p>
+%== $receipt
 %== $account

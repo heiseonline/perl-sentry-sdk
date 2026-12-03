@@ -3,7 +3,7 @@
 # mode may ask the process to exit after its request.
 use strict;
 use warnings;
-use lib '/app/fcgi/lib';
+use lib '/app/lib', '/app/fcgi/lib';
 
 use CGI::Fast;
 use My::Shop::Account;

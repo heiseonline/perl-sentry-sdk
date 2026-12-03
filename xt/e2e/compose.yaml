@@ -58,6 +58,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      memcached:
+        condition: service_started
     healthcheck:
       test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:3000')"]
       interval: 1s
@@ -72,6 +74,13 @@ services:
       - ${E2E_SDK_LIB:-../../lib}:/sdk/lib:ro
       - .:/app:ro
       - fcgi-sockets:/run/fcgi
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      memcached:
+        condition: service_started
     healthcheck:
       test: ["CMD", "sh", "-c", "test -S /run/fcgi/account-01.socket && test -S /run/fcgi/account-02.socket"]
       interval: 1s

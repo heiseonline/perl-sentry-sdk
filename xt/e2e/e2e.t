@@ -47,9 +47,9 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
-  TODO_CACHE     => 'no integration for Cache::Memcached and Redis yet',
   TODO_BLOCKS    => 'Starman answers only after the events are sent',
   TODO_CANCELLED => 'behind nginx, Mojolicious transactions end as cancelled',
+  TODO_EP_NAME   => 'spans of Mojolicious templates are named after Mojo::Template',
 };
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
@@ -178,6 +178,37 @@ subtest 'frontend transaction' => sub {
   # Behind nginx, not the address Mojolicious listens on
   is((entry($order, 'request') // {})->{url}, FRONTEND . '/orders/1',
     'URL the client requested');
+};
+
+# Each service reads Memcached and Redis and renders with Template Toolkit,
+# as most applications do
+subtest 'caches and templates' => sub {
+  my %cases = (
+    'frontend transaction /orders/' => [
+      "cache.get receipt:1", "cache.put receipt:1", "db.redis INCR 'order:views:1'",
+      "template.render receipt.html.tt",
+    ],
+    'frontend transaction /recommendations/' => [
+      "cache.get recommendations:1", "cache.put recommendations:1",
+      "db.redis INCR 'recommendations:requests:1'",
+    ],
+    'account transaction #customer' => [
+      "cache.get customer:1", "cache.put customer:1", "db.redis INCR 'customer:views:1'",
+      "template.render customer.tt",
+    ],
+    'account transaction #profile' => [
+      "cache.get recommendations:1", "cache.put recommendations:1",
+      "db.redis INCR 'profile:views:1'", "template.render profile.tt",
+    ],
+  );
+  for my $case (sort keys %cases) {
+    my $event = $event{$case} or next;
+    is_deeply [cache_spans($event)], $cases{$case}, $case;
+  }
+
+  local $TODO = TODO_EP_NAME;
+  is_deeply [sort map { $_->{description} } spans($order, op => 'template.render')],
+    ['order.html.ep', 'receipt.html.tt'], 'Mojolicious and Template Toolkit templates';
 };
 
 subtest 'Mojolicious and FastCGI call each other' => sub {
@@ -309,11 +340,9 @@ subtest 'mod_perl application' => sub {
   my $callee = $event{'backend transaction /discounts/'} // {};
   is $callee->{contexts}{trace}{parent_span_id}, $discounts && $discounts->{span_id},
     'its call continues in the backend';
-  {
-    local $TODO = TODO_CACHE;
-    ok scalar(spans($report, op => 'cache.get')), 'span of the Memcached get';
-    ok scalar(spans($report, op => 'db.redis')),  'span of the Redis command';
-  }
+  is_deeply [cache_spans($report)], [
+    "cache.get report:1", "cache.put report:1", "db.redis INCR 'report:views:1'",
+  ], 'spans of Memcached and Redis';
   is((entry($report, 'request') // {})->{url},
     'http://modperl:8080/registry/report.pl', 'URL of the request');
 };
@@ -370,6 +399,14 @@ sub spans ($event, %match) {
     my $span = $_;
     !grep { ($span->{$_} // '') ne $match{$_} } keys %match
   } (entry($event, 'spans') // [])->@*;
+}
+
+# "op description" of the cache, Redis and Template Toolkit spans, sorted
+sub cache_spans ($event) {
+  return sort map {"$_->{op} $_->{description}"}
+    grep { $_->{op} =~ /\A(?:cache\.|db\.redis\z)/
+      || $_->{op} eq 'template.render' && $_->{description} =~ /\.tt\z/ }
+    (entry($event, 'spans') // [])->@*;
 }
 
 sub request_headers ($event) {
