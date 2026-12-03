@@ -3,10 +3,11 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Sentry::JSON qw(encode_json);
+use Local::CpuTime qw(cpu_seconds);
+use Sentry::JSON   qw(encode_json);
 use Test::More;
 use Sentry::Util qw(
-  uuid4 truncate merge random random_hex signal_handler
+  uuid4 truncate trim merge random random_hex signal_handler
 );
 
 subtest 'uuid4()' => sub {
@@ -108,6 +109,16 @@ subtest 'truncate() keeps numbers' => sub {
   my @numbers = (1234567890, 0.123456789);
   is encode_json([map { truncate($_, 5) } @numbers]),
     '[1234567890,0.123456789]';
+};
+
+subtest 'trim()' => sub {
+  is_deeply [map { trim($_) } " \t a b \n", 'a', " \n ", ''],
+    ['a b', 'a', '', ''];
+};
+
+subtest 'trim() takes linear time on inner spaces' => sub {
+  my $string = 'x' . (' ' x 65536) . 'y';
+  cmp_ok cpu_seconds(sub { trim(" $string ") }), '<', 0.1;
 };
 
 subtest 'merge()' => sub {

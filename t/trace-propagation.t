@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Capture::Tiny  qw(capture_stderr);
+use Local::CpuTime qw(cpu_seconds);
 use Sentry::Client;
 use Sentry::SDK;
 use Sentry::Tracing::Baggage qw(sentry_entries with_sentry_entries);
@@ -77,6 +78,29 @@ describe 'Sentry::Tracing::Baggage' => sub {
 
     it 'returns nothing for no header' => sub {
       is_deeply [sentry_entries(undef), sentry_entries('')], [{}, {}];
+    };
+
+    it 'parses members in linear time' => sub {
+      my $member = 'sentry-a=x' . (' ' x 8100) . 'y';
+      my $entries;
+      cmp_ok cpu_seconds(sub { $entries = sentry_entries($member) }), '<',
+        0.1;
+      is_deeply $entries, { a => 'x' . (' ' x 8100) . 'y' };
+    };
+
+    # https://www.w3.org/TR/baggage/#limits
+    it 'reads at most 180 members' => sub {
+      my $header = join ',', map {"sentry-m$_=$_"} 1 .. 181;
+      is_deeply sentry_entries($header), { map { ("m$_" => $_) } 1 .. 180 };
+    };
+
+    it 'reads only the members within the first 8192 bytes' => sub {
+      my $first = 'sentry-first=' . ('x' x 8157);
+      is_deeply [
+        sentry_entries("$first,sentry-second=12345678"),
+        sentry_entries("$first,sentry-second=1234567"),
+        ],
+        [{ first => 'x' x 8157 }, { first => 'x' x 8157, second => '1234567' }];
     };
   };
 

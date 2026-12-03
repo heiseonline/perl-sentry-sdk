@@ -1,13 +1,18 @@
 package Sentry::Tracing::Baggage;
 use Sentry::Base;
 
-use Exporter qw(import);
+use Exporter     qw(import);
+use Sentry::Util qw(trim);
 
 our @EXPORT_OK = qw(sentry_entries with_sentry_entries);
 
 # https://www.w3.org/TR/baggage/ carries the dynamic sampling context as
 # entries prefixed with "sentry-"
 use constant _PREFIX => 'sentry-';
+
+# https://www.w3.org/TR/baggage/#limits: members beyond them are dropped
+use constant _MAX_BYTES   => 8192;
+use constant _MAX_MEMBERS => 180;
 
 # The sentry- entries of a baggage header, decoded and without prefix
 sub sentry_entries ($header) {
@@ -33,13 +38,22 @@ sub with_sentry_entries ($header, $context) {
 }
 
 sub _members ($header) {
-  return grep {length} map {s/\A\s+|\s+\z//gr} split /,/, $header // '';
+  $header //= '';
+  if (length $header > _MAX_BYTES) {
+    my $last_comma = rindex substr($header, 0, _MAX_BYTES + 1), ',';
+    $header = $last_comma < 0 ? '' : substr $header, 0, $last_comma;
+  }
+  my @members = grep {length} map { trim($_) } split /,/, $header;
+  return @members > _MAX_MEMBERS ? @members[0 .. _MAX_MEMBERS - 1] : @members;
 }
 
-# Properties (";prop") belong to the value of other vendors only
+# Properties (";prop") belong to the value of other vendors only. split,
+# not a regex: a lazy value followed by optional spaces backtracks
+# quadratically on inner spaces.
 sub _key_value ($member) {
-  my ($key, $value) = $member =~ /\A([^=\s]+)\s*=\s*([^;]*?)\s*(?:;.*)?\z/s
-    or return;
+  my ($pair) = split /;/, $member, 2;
+  my ($key, $value) = map { trim($_) } split /=/, $pair // '', 2;
+  return if !defined $value || !length $key || $key =~ /\s/;
   return ($key, $value);
 }
 

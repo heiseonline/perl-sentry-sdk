@@ -789,6 +789,12 @@ Revision history for Sentry-SDK
       preforking servers (which stops let workers send their pending
       events, systemd) and behind a reverse proxy.
 
+  Security
+
+    - Incoming baggage headers are parsed in linear time and limited to
+      the first 8192 bytes and 180 members (the W3C limits): crafted
+      headers could cost a worker a minute of CPU per request.
+
   Fixes
 
     Events that were lost

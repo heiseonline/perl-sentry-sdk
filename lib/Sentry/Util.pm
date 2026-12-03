@@ -5,7 +5,7 @@ use B              ();
 use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 
-our @EXPORT_OK = qw(uuid4 truncate merge random random_hex
+our @EXPORT_OK = qw(uuid4 truncate trim merge random random_hex
   reject_unknown_attributes without_empty signal_handler at_exit is_exiting);
 
 use constant _URANDOM     => '/dev/urandom';
@@ -101,6 +101,13 @@ sub truncate ($string, $max = 0) {
   return $string if length $string <= $max;
   return substr($string, 0, $max) if $max <= length _ELLIPSIS;
   return substr($string, 0, $max - length _ELLIPSIS) . _ELLIPSIS;
+}
+
+# Two anchored substitutions, which take linear time: an alternation like
+# s/\A\s+|\s+\z//g tries \s+\z at every space, quadratic in the length
+# of a run of inner spaces, and runs on attacker data (headers)
+sub trim ($string) {
+  return $string =~ s/\A\s+//r =~ s/\s+\z//r;
 }
 
 sub _is_number ($value) {
