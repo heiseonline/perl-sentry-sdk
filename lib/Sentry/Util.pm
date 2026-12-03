@@ -6,7 +6,7 @@ use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 
 our @EXPORT_OK = qw(uuid4 truncate merge random random_hex
-  reject_unknown_attributes without_empty signal_handler);
+  reject_unknown_attributes without_empty signal_handler at_exit is_exiting);
 
 use constant _URANDOM     => '/dev/urandom';
 use constant _BYTE_VALUES => 256;
@@ -141,6 +141,21 @@ sub signal_handler ($handler) {
   ## no critic (TestingAndDebugging::ProhibitNoStrict)
   no strict 'refs';
   return defined &{$handler} ? \&{$handler} : undef;
+}
+
+# Whether the SDK is sending what is pending at exit (see Sentry::SDK's END
+# block): the application has ended, its callbacks must not run anymore
+## no critic (Variables::ProhibitPackageVars)
+our $Exiting = 0;
+## use critic
+
+sub at_exit ($cb) {
+  local $Exiting = 1;    ## no critic (Variables::ProhibitLocalVars)
+  return $cb->();
+}
+
+sub is_exiting () {
+  return $Exiting;
 }
 
 sub merge ($target, $source, $key) {

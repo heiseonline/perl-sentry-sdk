@@ -777,6 +777,12 @@ Revision history for Sentry-SDK
       stripping an appended stack trace backtracked quadratically on
       crafted messages (e.g. containing user input). Exception values are
       cut at 65,536 characters first, also with max_value_length 0.
+    - A prefork worker of Mojolicious stopped while events were still
+      being sent no longer runs its timers again at exit, where the SDK
+      waits for Sentry: the heartbeat of the stopped worker died and was
+      reported as error, once per heartbeat interval. Callbacks of timers
+      and requests of the application no longer run while the SDK sends
+      at exit.
     - SENTRY_DEBUG values can no longer make logging die.
     - A single string as trace_propagation_targets no longer dies.
 

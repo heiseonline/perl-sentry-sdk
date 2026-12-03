@@ -1,0 +1,255 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+use Local::NeedsMojolicious;
+
+use Config;
+use Fcntl      qw(F_GETFD F_SETFD FD_CLOEXEC);
+use File::Temp qw(tempdir);
+use HTTP::Tiny;
+use IO::Socket::INET;
+use List::Util qw(uniq);
+use Local::FakeSentry;
+use POSIX ();
+use Time::HiRes;
+
+# A real Mojo::Server::Prefork: the SDK is initialized in the manager, the
+# workers fork from it and are stopped by it. Slow: each test starts and
+# stops a server.
+
+plan skip_all => 'Preforking needs a real fork' if $Config{d_pseudofork};
+
+use constant { _STARTUP_TIMEOUT => 20, _STOP_TIMEOUT => 20, };
+
+my $Dir = tempdir(CLEANUP => 1);
+
+# Each process tags its events, so that the test knows who captured what
+my $APP = <<'APP';
+use Mojolicious::Lite -signatures;
+use Sentry::SDK;
+use Time::HiRes;
+
+plugin SentrySDK => {
+  dsn                => $ENV{SENTRY_TEST_DSN},
+  traces_sample_rate => 1,
+  shutdown_timeout   => 5,
+};
+Sentry::SDK->get_global_scope->add_event_processor(sub ($event, $hint) {
+  $event->{tags}{process} = "$$";
+  return $event;
+});
+
+# In the manager, before the workers fork
+Sentry::SDK->capture_message('manager');
+
+# In each worker: its loop is the one of the manager
+Mojo::IOLoop->next_tick(sub { Sentry::SDK->capture_message('worker') });
+
+get '/die' => sub ($c) { die "boom\n" };
+# Tells the test that the worker has the request
+get '/slow' => sub ($c) {
+  open my $fh, '>', $ENV{SENTRY_TEST_SLOW} or die $!;
+  close $fh;
+  Mojo::IOLoop->timer(1 => sub { $c->render(text => 'slow') });
+};
+
+# Blocks the worker, so that it misses its heartbeats
+get '/block' => sub ($c) {
+  my $until = Time::HiRes::time + 4;
+  Time::HiRes::sleep(0.1) while Time::HiRes::time < $until;
+  $c->render(text => 'blocked');
+};
+
+app->log->level('fatal');
+app->start;
+APP
+
+sub slurp ($file) {
+  open my $fh, '<', $file or return '';
+  local $/;
+  return scalar <$fh>;
+}
+
+# The workers that started so far
+sub workers ($sentry) {
+  return
+    scalar uniq map { payload($_)->{tags}{process} }
+    grep { (payload($_)->{message} // '') eq 'worker' } $sentry->received->@*;
+}
+
+# Returns the pid of the manager and the server's URL once $workers workers
+# have started. The server gets the socket of the test: a port picked
+# before would be free for any other test until the server took it.
+sub start_server ($sentry, $workers, @options) {
+  my $app = "$Dir/app.pl";
+  open my $fh, '>', $app or die $!;
+  print {$fh} $APP;
+  close $fh;
+  unlink "$Dir/server.err", "$Dir/slow";
+
+  my $listen = IO::Socket::INET->new(
+    LocalAddr => '127.0.0.1',
+    LocalPort => 0,
+    Listen    => 16,
+    ReuseAddr => 1
+  ) or die "Cannot listen: $!";
+  my $pid = fork // die "Cannot fork: $!";
+  if (!$pid) {
+    POSIX::setpgid(0, 0);
+    fcntl $listen, F_SETFD, fcntl($listen, F_GETFD, 0) & ~FD_CLOEXEC
+      or POSIX::_exit(1);
+    open STDOUT, '>', '/dev/null'       or POSIX::_exit(1);
+    open STDERR, '>', "$Dir/server.err" or POSIX::_exit(1);
+    local $ENV{SENTRY_TEST_DSN}  = $sentry->dsn;
+    local $ENV{SENTRY_TEST_SLOW} = "$Dir/slow";
+    exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'prefork', '-l',
+      'http://127.0.0.1?fd=' . fileno($listen), '-P', "$Dir/prefork.pid", '-I',
+      1, '-G', 10, '-w', $workers, @options
+      or POSIX::_exit(1);
+  }
+  my $url = 'http://127.0.0.1:' . $listen->sockport;
+  close $listen;
+
+  $sentry->wait_until(sub { workers($sentry) >= $workers }, _STARTUP_TIMEOUT);
+  if (workers($sentry) < $workers) {
+    kill 'KILL', -$pid;
+    waitpid $pid, 0;
+    die 'The server did not start: ', slurp("$Dir/server.err");
+  }
+  return ($pid, $url);
+}
+
+sub get ($url) {
+  return HTTP::Tiny->new(timeout => 10)->get($url)->{status};
+}
+
+# Signals the manager and waits for the server to stop, killing all of it
+# if it takes too long. Returns what it wrote to STDERR.
+sub stop_server ($pid, $signal) {
+  kill $signal, $pid;
+  my $until = Time::HiRes::time + _STOP_TIMEOUT;
+  while (waitpid($pid, POSIX::WNOHANG()) == 0) {
+    if (Time::HiRes::time > $until) {
+      kill 'KILL', -$pid;
+      waitpid $pid, 0;
+      die "The server did not stop on $signal\n";
+    }
+    Time::HiRes::sleep(0.1);
+  }
+  kill 'KILL', -$pid;    # workers left behind
+  return slurp("$Dir/server.err");
+}
+
+# A request in a child process; returns a sub waiting for its status
+sub request_in_background ($url) {
+  my $pid = fork // die "Cannot fork: $!";
+  POSIX::_exit(get($url) == 200         ? 0    : 1) if !$pid;
+  return sub { waitpid $pid, 0; $? == 0 ? 'ok' : 'failed' };
+}
+
+sub payload ($record) { $record->{envelope}{items}[0]{payload} }
+
+sub describe_record ($record) {
+  my $payload = payload($record);
+  my $item    = $record->{envelope}{items}[0]{header}{type};
+  return [$item, $payload->{transaction}] if $item eq 'transaction';
+  return [$item,
+    $payload->{message}
+      // ($payload->{exception}{values}[-1]{value} // '') =~ s/\n\z//r];
+}
+
+sub of_requests ($received) {
+  return [sort { "@$a" cmp "@$b" }
+    map { describe_record($_) }
+    grep { (payload($_)->{transaction} // '') =~ /\AGET / } $received->@*];
+}
+
+# How many processes used a connection, or a trace outside of requests
+sub processes_by ($received, $key) {
+  my %processes;
+  $processes{ $key->($_) }{ payload($_)->{tags}{process} }++
+    for grep { defined payload($_)->{tags}{process} } $received->@*;
+  return [uniq sort map { scalar keys $_->%* } values %processes];
+}
+
+describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
+  it 'keeps the manager and the workers apart' => sub {
+    my $sentry = Local::FakeSentry->start;
+    my ($pid, $url) = start_server($sentry, 2);
+    get("$url/die") for 1 .. 4;
+    my $stderr   = stop_server($pid, 'QUIT');
+    my $received = $sentry->received;
+
+    my @outside = grep { !defined payload($_)->{transaction} } $received->@*;
+    is_deeply {
+      messages => [sort map { payload($_)->{message} // () } @outside],
+      processes_per_connection =>
+        processes_by($received, sub { $_[0]{port} }),
+      processes_per_trace => processes_by(
+        [grep { defined payload($_)->{message} } @outside],
+        sub { payload($_[0])->{contexts}{trace}{trace_id} }
+      ),
+      requests => scalar of_requests($received)->@*,
+      stderr   => $stderr,
+      },
+      {
+        messages                 => ['manager', 'worker', 'worker'],
+        processes_per_connection => [1],
+        processes_per_trace      => [1],
+        requests                 => 8,
+        stderr                   => '',
+      };
+  };
+
+  it 'sends what a worker stopped gracefully has pending, once' => sub {
+
+    # Answers late: the worker exits while waiting for the response
+    my $sentry = Local::FakeSentry->start(
+      delay => sub ($envelope) {
+        ($envelope->{items}[0]{payload}{transaction} // '') eq 'GET /slow'
+          ? 1.5
+          : 0;
+      }
+    );
+    my ($pid, $url) = start_server($sentry, 1);
+    my $response = request_in_background("$url/slow");
+    $sentry->wait_until(sub { -e "$Dir/slow" });
+    my $stderr = stop_server($pid, 'QUIT');
+
+    is_deeply [
+      $response->(),
+      of_requests($sentry->received),
+      [grep { payload($_)->{exception} } $sentry->received->@*], $stderr
+      ],
+      ['ok', [['transaction', 'GET /slow']], [], ''];
+  };
+
+  it 'sends the events of a worker that reached its accepts limit' => sub {
+    my $sentry = Local::FakeSentry->start;
+    my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+    my @statuses = map { get("$url/die") } 1 .. 2;
+    my $stderr   = stop_server($pid, 'QUIT');
+
+    is_deeply [\@statuses, of_requests($sentry->received), $stderr],
+      [
+        [500, 500],
+        [(['event', 'boom']) x 2, (['transaction', 'GET /die']) x 2], ''
+      ];
+  };
+
+  it 'sends the events of a worker stopped for missing heartbeats' => sub {
+    my $sentry = Local::FakeSentry->start;
+    my ($pid, $url) = start_server($sentry, 1, '-H', 2);
+    my $status = get("$url/block");
+
+    # The manager replaces it, without being told to stop
+    $sentry->wait_until(sub { workers($sentry) == 2 });
+    my $stderr = stop_server($pid, 'QUIT');
+
+    is_deeply [$status, workers($sentry), of_requests($sentry->received),
+      $stderr],
+      [200, 2, [['transaction', 'GET /block']], ''];
+  };
+};
+
+runtests;

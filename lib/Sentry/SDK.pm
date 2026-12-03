@@ -10,6 +10,7 @@ use Sentry::Options              ();
 use Sentry::Scope                ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
 use Sentry::Try                  qw(try_catch);
+use Sentry::Util                 qw(at_exit);
 
 our $VERSION = version->declare('1.3.9');
 
@@ -218,7 +219,7 @@ END {
     try_catch(
       sub {
         logger->warn('Not all events were sent before exit')
-          if !$client->flush;
+          if !at_exit(sub { $client->flush });
       },
       sub ($error) {
         logger->error("Sending the pending events at exit failed: $error");
@@ -1001,7 +1002,9 @@ whether all of them were sent. This happens automatically when the process
 exits normally.
 
 C<flush> runs the event loop to wait for background requests, i.e. other
-events of the loop are processed meanwhile. It can't wait while the loop is
+events of the loop are processed meanwhile; at exit, callbacks of timers
+and requests of the application no longer run (see
+L<Sentry::Integration::MojoIOLoop>). It can't wait while the loop is
 running (inside a callback) and returns false immediately if events are
 pending then. A forked child does not wait for events of its parent. Events
 are sent in the background only once the loop has iterated in the current

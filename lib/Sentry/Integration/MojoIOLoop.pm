@@ -6,6 +6,7 @@ use Scalar::Util                 qw(blessed);
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               ();
 use Sentry::Scope                ();
+use Sentry::Util                 qw(is_exiting);
 
 has async_context  => 1;
 has capture_errors => 1;
@@ -119,10 +120,22 @@ sub _with_bound_callbacks ($integration, $orig, $invocant, @args) {
 }
 
 sub _with_bound_loop_callbacks ($integration, $orig, $invocant, @args) {
+  return $orig->($invocant, @args) if _is_request_to_sentry(@args);
+
   my $loop = $invocant->isa('Mojo::IOLoop') ? $invocant : 'Mojo::IOLoop';
   return $orig->(
     $invocant, map { $integration->_bind_loop_callback($loop, $_) } @args
   );
+}
+
+# The SDK's own requests (see Sentry::Transport::Sender::Mojo): no scopes to
+# carry, no errors to capture, and their callbacks must also run while it
+# sends at exit
+sub _is_request_to_sentry ($tx = undef, @) {
+  return
+       blessed $tx
+    && $tx->isa('Mojo::Transaction')
+    && $tx->req->headers->header('x-sentry-auth') ? 1 : 0;
 }
 
 sub _bind ($self, $cb) {
@@ -137,7 +150,19 @@ sub _bind_loop_callback ($self, $loop, $cb) {
     _watch_errors($loop);
     $cb = _noting_failure($cb);
   }
-  return $self->_bind($cb);
+  return _not_after_exit($self->_bind($cb));
+}
+
+# The SDK runs the loop at exit to finish sending, after the application
+# stopped it: callbacks of the application must not run then, they would
+# find it torn down (e.g. the heartbeat of a stopped prefork worker). The
+# timeouts Mojo::UserAgent sets for the SDK's requests do not run either:
+# shutdown_timeout bounds the wait.
+sub _not_after_exit ($cb) {
+  return sub {
+    return if is_exiting();
+    return $cb->(@_);
+  };
 }
 
 # The loop ignores what its callbacks return
@@ -284,6 +309,13 @@ C<auto.function.mojo_reactor>, in the scopes the callback ran in.
 Exceptions of promise callbacks reject the promise and are not captured
 here. Errors nobody else subscribed to stay fatal (see
 L<Mojo::Reactor/"error">).
+
+When the process exits with events still being sent in the background
+(e.g. a prefork worker stopped gracefully), the SDK runs the stopped loop
+until Sentry has answered (see L<Sentry::SDK/"flush">). The callbacks of
+timers and requests above (and with them those of promises, which settle
+through timers) do not run then: the application has ended. Events of
+streams and other event emitters still do.
 
 Runs of L<Mojo::IOLoop::Subprocess> are recorded as span (op C<subprocess>)
 of the active span. The span ends when the parent callback gets the
