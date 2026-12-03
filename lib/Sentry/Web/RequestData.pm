@@ -63,7 +63,8 @@ sub _basic ($self, $scrubber) {
 }
 
 # Header names as sentry-python's WSGI integration writes them
-# (User-Agent), whatever case the client sent (HTTP/2: lowercase only)
+# (User-Agent), whatever case the client sent (HTTP/2: lowercase only).
+# Names differing in case only become one list, in the order of the names.
 sub _normalized_headers ($self) {
   my $headers = $self->headers;
   my %normalized;

@@ -53,7 +53,8 @@ sub install ($self) {
         = CGI::Application->add_callback(init => \&_add_request_callbacks);
 
       # Class callbacks of CGI::Application run last, after cgiapp_prerun
-      # and those of plugins, which may choose another run mode
+      # and the callbacks of the application's classes, which may choose
+      # another run mode; not after those added to CGI::Application later
       state $renaming
         = CGI::Application->add_callback(prerun => \&_after_prerun);
       $self->activate;
