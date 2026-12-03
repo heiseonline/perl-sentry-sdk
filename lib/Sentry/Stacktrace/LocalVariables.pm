@@ -50,10 +50,13 @@ has _normalizer => sub {
 };
 
 # An optional dependency. Searching it sets $! (perl's exit status if the
-# program dies) and $@.
+# program dies) and $@, and a missing one would reach the application's die
+# handler.
 sub is_available ($package) {
   state $available = do {
-    local ($!, $@);    ## no critic (Variables::RequireInitializationForLocalVars)
+    ## no critic (Variables::RequireInitializationForLocalVars)
+    local ($!, $@, $SIG{__DIE__});
+    ## use critic
     my $loaded = eval { require PadWalker; PadWalker->VERSION('2.0'); 1 };
     !!$loaded;
   };
