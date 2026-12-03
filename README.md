@@ -246,6 +246,11 @@ Web frameworks and servers:
 
     Every request of a mod\_perl 2 server (default).
 
+- [Sentry::Integration::NetServer](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetServer)
+
+    The parent of a preforking [Net::Server](https://metacpan.org/pod/Net%3A%3AServer), e.g. Starman's master
+    (default): sends its logs and metrics while it runs.
+
 Databases, caches, HTTP clients and templates (all default):
 
 - [Sentry::Integration::DBI](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADBI)

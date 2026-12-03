@@ -37,6 +37,7 @@ use Sentry::Integration::NetAmazonS3      ();
 use Sentry::Integration::AnyEvent         ();
 use Sentry::Integration::ArchiveZip       ();
 use Sentry::Integration::NetApnsSimple    ();
+use Sentry::Integration::NetServer        ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -57,6 +58,7 @@ my @Default_integrations = (
   Sentry::Integration::MojoIOLoop::,
   Sentry::Integration::CGIApplication::,
   Sentry::Integration::ModPerl::,
+  Sentry::Integration::NetServer::,
   Sentry::Integration::FCGI::,
   Sentry::Integration::CGI::,
   Sentry::Integration::MojoLog::,

@@ -675,6 +675,11 @@ The request of a CGI script (default).
 
 Every request of a mod_perl 2 server (default).
 
+=item L<Sentry::Integration::NetServer>
+
+The parent of a preforking L<Net::Server>, e.g. Starman's master
+(default): sends its logs and metrics while it runs.
+
 =back
 
 Databases, caches, HTTP clients and templates (all default):

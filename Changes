@@ -946,6 +946,13 @@ Revision history for Sentry-SDK
       DSN; the examples pass SENTRY_DSN, SENTRY_RELEASE and SENTRY_ENVIRONMENT
       with PerlPassEnv. Prefork MPM only; it warns under threaded ones. Tested
       against Apache 2.4 with mod_perl 2.0.12 (Debian 12) in CI.
+    - Sentry::Integration::NetServer (default): the parent of a
+      preforking Net::Server (Net::Server::PreFork, PreForkSimple, e.g. the
+      master of Starman with the application preloaded) serves no requests
+      either; it sends its logs and metrics from its loop once they are
+      due (idle_loop_hook: Starman every second, Net::Server::PreFork
+      every check_for_waiting seconds), not only at exit, and closes its
+      connection before each fork (pre_fork_hook).
     - Sentry::Integration::CGIApplication (default): every
       CGI::Application of the process gets a transaction per request and
       its exceptions captured as soon as Sentry::SDK->init has run, also
