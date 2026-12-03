@@ -7,6 +7,7 @@ BEGIN {
     or Test::More::plan(skip_all => 'PadWalker is not installed');
 }
 
+use Carp ();
 use Exception::Class ('My::TracedError');
 use File::Spec   ();
 use Sentry::JSON qw(decode_json encode_json);
@@ -50,6 +51,9 @@ sub fails ($argument) {
 }
 
 sub calls_fails { my $count = 2; fails('given') }
+
+sub croaks    { my $croaking   = 1; Carp::croak('croaked') }
+sub confesses { my $confessing = 1; Carp::confess('confessed') }
 
 # Subroutines of a file with a lexical of its own, like a cache
 {
@@ -295,6 +299,60 @@ describe 'Local variables of stack frames' => sub {
     is_deeply [map { $_ && $_->{'$depth'} } variables_of($@)->@*],
       [0 .. 4, (undef) x 5];
   };
+
+  it 'are not taken for exceptions the SDK croaks with' => sub {
+
+    package Sentry::Fake {
+      sub croaks { my $internal = 1; Carp::croak("internal") }
+    }
+    eval { Sentry::Fake::croaks() };
+
+    is(Sentry::Stacktrace::Registry->variables_for($@), undef);
+  };
+
+  it 'are those of the caller of croak and confess' => sub {
+    is_deeply [
+      map {
+        eval { $_->() };
+        variables_of($@)->[0]
+      } \&croaks,
+      \&confesses
+      ],
+      [{ '$croaking' => 1 }, { '$confessing' => 1 }];
+  };
+
+  # CGI::Carp makes every die compiled after it a call of its own die
+  # (CORE::GLOBAL::die), which throws, and replaces the warn handler: in a
+  # process of its own
+  for my $import ('', 'qw(fatalsToBrowser)') {
+    it "are those of the thrower under CGI::Carp $import" => sub {
+      my $code = <<~"PERL";
+        use CGI::Carp $import;
+        use Sentry::JSON qw(encode_json);
+        use Sentry::SDK;
+        use Sentry::Transport::Memory;
+        my \$transport = Sentry::Transport::Memory->new;
+        Sentry::SDK->init({ transport => \$transport });
+        sub fails { my (\$argument) = \@_; my \$local = 'inner'; die "failed\\n" }
+        sub calls_fails { my \$count = 2; fails('given') }
+        eval { calls_fails() };
+        Sentry::SDK->capture_exception(\$@);
+        my \$frames = \$transport->events->[0]{exception}{values}[-1]{stacktrace}{frames};
+        print encode_json([map { \$_->{vars} } grep { (\$_->{function} // '') =~ /fails/ } reverse \@\$frames]);
+        PERL
+      open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC), '-e',
+        $code
+        or die "Cannot run perl: $!";
+      my $output = do { local $/ = undef; readline $child };
+      close $child;
+
+      is_deeply [decode_json($output || '[]'), $?],
+        [
+          [{ '$argument' => 'given', '$local' => 'inner' }, { '$count' => 2 }],
+          0
+        ];
+    };
+  }
 
   it 'are taken for exceptions caught by Try::Tiny' => sub {
     my $error;

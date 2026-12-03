@@ -36,7 +36,7 @@ use constant {
 };
 
 # What a frame's package and file tell
-use constant { _SDK => 0, _LIB => 1, _IN_APP => 2, };
+use constant { _SDK => 0, _HELPER => 1, _LIB => 2, _IN_APP => 3 };
 
 has origin => sub { Sentry::Stacktrace::Origin->new };
 
@@ -117,7 +117,7 @@ sub _capture ($self, $frames, $skip_sdk_callers) {
     next if $is_eval;
 
     my $code = $self->_code_of($package, $file);
-    next if $code == _SDK;
+    next if $code == _SDK || $code == _HELPER;
     push @{ $code == _IN_APP ? \@in_app : \@others },
       { index => $index, level => $level };
   }
@@ -129,10 +129,13 @@ sub _capture ($self, $frames, $skip_sdk_callers) {
 }
 
 # The innermost frame not of the SDK: the thrower, or the application's call
-# of the SDK
+# of the SDK. Helpers throwing for their caller (croak, CGI::Carp's die,
+# which CGI::Carp makes every die of code compiled after it) are passed.
 sub _first_frame_to_take ($self, $frames, $skip_sdk_callers) {
   for my $index (0 .. $frames->$#*) {
-    return $index if $self->_code_of($frames->[$index]->@[0, 1]) != _SDK;
+    my $code = $self->_code_of($frames->[$index]->@[0, 1]);
+    next          if $code == _HELPER;
+    return $index if $code != _SDK;
     return undef  if !$skip_sdk_callers;
   }
   return undef;
@@ -188,9 +191,10 @@ sub _code_of ($self, $package, $file) {
   %$known = () if keys %$known >= _MAX_REMEMBERED_CODE;
   return
     $known->{"$package\0$file"}
-    //= Sentry::Stacktrace->is_sdk_package($package) ? _SDK
-    : $self->origin->is_in_app($package, $file)      ? _IN_APP
-    :                                                  _LIB;
+    //= Sentry::Stacktrace->is_helper_package($package) ? _HELPER
+    : Sentry::Stacktrace->is_sdk_package($package)      ? _SDK
+    : $self->origin->is_in_app($package, $file)         ? _IN_APP
+    :                                                     _LIB;
 }
 
 # A PadWalker level of capture's caller, which is two more here. In scope are

@@ -20,8 +20,11 @@ use constant {
 use constant _SDK_MODULES => qw(Mojolicious::Plugin::SentrySDK
   CGI::Application::Plugin::Sentry Plack::Middleware::SentrySDK
   Plack::Middleware::SentrySDK::Body);
-use constant _NOISE_MODULES => lock_hashref_recurse({
-  map { ($_ => 1) } _SDK_MODULES, qw(Class::MOP Carp CGI::Carp Try::Tiny) });
+use constant _HELPER_MODULES => qw(Class::MOP Carp CGI::Carp Try::Tiny);
+use constant _NOISE_MODULES =>
+  lock_hashref_recurse({ map { ($_ => 1) } _SDK_MODULES, _HELPER_MODULES });
+use constant _HELPERS =>
+  lock_hashref_recurse({ map { ($_ => 1) } _HELPER_MODULES });
 use constant _SDK_FILE =>
   qr{\A(?:Sentry/|${\ join '|', map { s{::}{/}gr . '\.pm\z' } _SDK_MODULES})};
 
@@ -29,6 +32,12 @@ use constant _SDK_FILE =>
 # of a frame of the current stack
 sub is_sdk_package ($package, $name) {
   return exists _NOISE_MODULES->{$name} || $name =~ /\ASentry::/;
+}
+
+# Of those, the helpers: an exception thrown in one (croak, CGI::Carp's
+# die) is the application's, thrown where the helper was called
+sub is_helper_package ($package, $name) {
+  return exists _HELPERS->{$name};
 }
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
