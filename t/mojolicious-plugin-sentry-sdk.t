@@ -37,11 +37,16 @@ use Test::Mojo;
       before_dispatch => sub ($c) {
         my $path = $c->req->url->path->to_string;
         die 'hook boom' if $path eq '/hook-dies';
+        Sentry::SDK->get_isolation_scope->set_transaction_name('GET My::Page')
+          if $path eq '/renamed-in-hook';
         Sentry::SDK->add_breadcrumb({ category => 'hook', message => $path });
       }
     );
 
     $self->routes->get('/')->to('foo#index');
+    $self->routes->get('/renamed')->to('foo#renamed');
+    $self->routes->get('/renamed-in-hook')->to('foo#index');
+    $self->routes->get('/renamed-dies')->to('foo#renamed_dies');
     $self->routes->get('/delayed')->to('foo#delayed');
     $self->routes->post('/login')->to('foo#index');
     $self->routes->get('/sets-user')->to('foo#sets_user');
@@ -89,6 +94,19 @@ use Test::Mojo;
     Sentry::SDK->capture_message('hello');
 
     $self->render(text => 'Hello World!');
+  }
+
+  sub renamed ($self) {
+    Sentry::SDK->configure_scope(sub ($scope) {
+      $scope->set_transaction_name('GET My::Page');
+    });
+    Sentry::SDK->capture_message('hello');
+    $self->render(text => 'renamed');
+  }
+
+  sub renamed_dies ($self) {
+    Sentry::SDK->get_current_scope->set_transaction_name('GET My::Page');
+    die 'boom';
   }
 
   sub adds_breadcrumb ($self) {
@@ -211,6 +229,15 @@ use Test::Mojo;
     $self->plugin('SentrySDK', {});
     $self->routes->get('/')->to(cb => sub ($c) { $c->render(text => 'ok') });
   }
+}
+
+sub named ($requests) {
+  return [
+    map { [
+      $_->{envelope}{items}[0]{header}{type},
+      $_->{body}->@{qw(transaction transaction_info)}
+    ] } $requests->@*
+  ];
 }
 
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
@@ -554,6 +581,27 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     is_deeply [$http->requests->[0]{body}->@{qw(transaction transaction_info)}
     ], ['GET /never-renders', { source => 'route' }];
+  };
+
+  describe 'requests the application renamed' => sub {
+
+    for my $case (
+      ['in an action', '/renamed',         HTTP_OK],
+      ['in a hook',    '/renamed-in-hook', HTTP_OK],
+      ['before dying', '/renamed-dies',    HTTP_INTERNAL_SERVER_ERROR],
+    ) {
+      my ($where, $path, $status) = $case->@*;
+      it "carry the name given $where" => sub {
+        $t->get_ok($path)->status_is($status);
+        Mojo::IOLoop->one_tick while $http->requests->@* < 2;
+
+        is_deeply named($http->requests),
+          [
+            ['event',       'GET My::Page', undef],
+            ['transaction', 'GET My::Page', { source => 'custom' }],
+          ];
+      };
+    }
   };
 
   it 'names the transactions of unrouted requests after their path' => sub {

@@ -231,11 +231,17 @@ Revision history for Sentry-SDK
       scope hold at that moment from events of the scope, so inside
       with_scope it removes everything the event would get. Migration:
       rename; copy nested values before changing them in a clone.
-    - Spans and transaction names set with configure_scope land on the
-      isolation scope, but the framework plugins set the request's
-      transaction on the current scope, which takes precedence. Migration:
-      set them with Sentry::SDK->get_current_scope->set_span or
-      ->set_transaction_name.
+    - Spans set with configure_scope land on the isolation scope, but the
+      framework plugins set the request's transaction on the current
+      scope, which takes precedence. Migration: set them with
+      Sentry::SDK->get_current_scope->set_span.
+    - Scope->set_transaction_name renames the transaction of the scope's
+      span (on the isolation scope in effect: of the current scope's, i.e.
+      the request's), with source custom, which the framework plugins keep.
+      Transactions are no longer named after a scope they do not belong
+      to, e.g. after a name set before they were started. Migration: set
+      the name once the transaction runs, or give it to start_transaction.
+      Transaction->set_name takes a source, custom by default.
     - Transactions are sent in the scopes they were started in, not in
       those in effect when they finish.
     - Breadcrumbs of all scopes are merged in timestamp order. Breadcrumbs

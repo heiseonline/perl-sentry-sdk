@@ -62,6 +62,54 @@ my $transport;
 
 {
 
+  # Groups its requests by page, renaming them the ways an application can
+  package My::Renaming;
+  use Sentry::Base 'My::Plain';
+
+  my %rename = (
+    configure_scope => sub ($name) {
+      Sentry::SDK->configure_scope(sub ($scope) {
+        $scope->set_transaction_name($name);
+      });
+    },
+    current_scope => sub ($name) {
+      Sentry::SDK->get_current_scope->set_transaction_name($name);
+    },
+    span => sub ($name) {
+      Sentry::SDK->get_current_span->transaction->set_name($name);
+    },
+  );
+
+  sub setup ($self) {
+    $self->start_mode('page');
+    $self->run_modes([qw(page dies)]);
+  }
+
+  # Before the integration names the request after the run mode prerun
+  # chose
+  sub cgiapp_prerun ($self, $rm) {
+    _rename($self) if $self->query->param('in_prerun');
+  }
+
+  sub page ($self) {
+    _rename($self) if !$self->query->param('in_prerun');
+    Sentry::SDK->capture_message('page');
+    return 'page';
+  }
+
+  sub dies ($self) {
+    _rename($self);
+    die "oops\n";
+  }
+
+  sub _rename ($self) {
+    my $via = $self->query->param('via') // return;
+    $rename{$via}->($self->query->request_method . ' My::Page');
+  }
+}
+
+{
+
   package My::DyingSetup;
   use Sentry::Base 'My::Plain';
 
@@ -103,6 +151,13 @@ sub summaries () {
       mechanism => _exception($_)->{mechanism}{type},
       status    => $_->{contexts}{trace}{status},
     } } $transport->events->@*
+  ];
+}
+
+sub named () {
+  return [
+    map { [$_->{type} // 'event', $_->@{qw(transaction transaction_info)}] }
+      $transport->events->@*
   ];
 }
 
@@ -160,6 +215,55 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         ['My::Autoloading#hello', 'hello', undef],
         ['My::Autoloading#hello', 'hello', undef],
       ];
+  };
+
+  describe 'requests the application renamed' => sub {
+    for my $via (qw(configure_scope current_scope span)) {
+      it "carry the name, set with $via" => sub {
+        run_app('My::Renaming', QUERY_STRING => "via=$via");
+
+        is_deeply named,
+          [
+            ['event',       'GET My::Page', undef],
+            ['transaction', 'GET My::Page', { source => 'custom' }],
+          ];
+      };
+    }
+
+    it 'keep the name the application gave before the run mode' => sub {
+      run_app('My::Renaming',
+        QUERY_STRING => 'via=configure_scope&in_prerun=1');
+
+      is_deeply named,
+        [
+          ['event',       'GET My::Page', undef],
+          ['transaction', 'GET My::Page', { source => 'custom' }],
+        ];
+    };
+
+    it 'carry the name to the error of the request' => sub {
+      eval {
+        run_app('My::Renaming',
+          QUERY_STRING => 'rm=dies&via=configure_scope');
+        1;
+      } and fail 'run must die';
+
+      is_deeply named,
+        [
+          ['event',       'GET My::Page', undef],
+          ['transaction', 'GET My::Page', { source => 'custom' }],
+        ];
+    };
+
+    it 'are named after the run mode otherwise' => sub {
+      run_app('My::Renaming');
+
+      is_deeply named,
+        [
+          ['event',       'My::Renaming#page', undef],
+          ['transaction', 'My::Renaming#page', { source => 'component' }],
+        ];
+    };
   };
 
   it 'reports where an object without a stack trace was thrown' => sub {

@@ -79,7 +79,7 @@ sub begin ($class, %args) {
     source => $args{source},
   });
   $self->transaction($transaction);
-  $current->set_transaction_name($transaction->name)->set_span($transaction);
+  $current->set_span($transaction);
 
   # The hold stays with the adapter: the scope and the transaction refer to
   # each other until the transaction ends, and an abandoned request must not
@@ -117,17 +117,14 @@ sub _adopt_data ($self, $framework) {
   );
 }
 
-# Names the transaction once the application knows what the request is
+# Names the transaction once the integration knows what the request is
 # about (e.g. its route). $source: how the name was made, see
 # https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations
+# A name the application gave (source custom) is the one it groups by.
 sub set_name ($self, $name, $source = undef) {
   my $transaction = $self->transaction or return $self;
-  $name = _parameterize($name, $source);
-  $transaction->name($name)->source($source);
-
-  my $current = Sentry::Scope->get_current_scope;
-  $current->set_transaction_name($name)
-    if ($current->span // 0) == $transaction;
+  return $self if ($transaction->source // '') eq 'custom';
+  $transaction->set_name(_parameterize($name, $source), $source);
   return $self;
 }
 
@@ -138,8 +135,7 @@ sub drop_transaction ($self) {
   $self->transaction(undef);
 
   my $current = Sentry::Scope->get_current_scope;
-  $current->set_span(undef)->set_transaction_name(undef)
-    if ($current->span // 0) == $transaction;
+  $current->set_span(undef) if ($current->span // 0) == $transaction;
   return $self;
 }
 
@@ -270,6 +266,9 @@ Starts or adopts the request and returns a handle, see L</SYNOPSIS>.
 =head2 set_name
 
   $request->set_name('GET /users/:id', 'route');
+
+Names the transaction, unless the application renamed it (source
+C<custom>, see L<Sentry::Scope/"set_transaction_name">).
 
 =head2 drop_transaction
 

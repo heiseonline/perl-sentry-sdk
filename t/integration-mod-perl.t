@@ -64,6 +64,18 @@ sub summaries () {
 
   sub hello ($self) {'hello'}
 
+  # Groups its requests by page
+  package My::App::Renaming;
+  use Sentry::Base 'My::App';
+
+  sub hello ($self) {
+    Sentry::SDK->configure_scope(sub ($scope) {
+      $scope->set_transaction_name('GET My::Page');
+    });
+    Sentry::SDK->capture_message('hello');
+    return 'hello';
+  }
+
   package My::App::DyingSetup;
   use Sentry::Base 'CGI::Application';
 
@@ -245,6 +257,24 @@ describe 'Sentry::Integration::ModPerl' => sub {
           headers      => { Host => 'example.com', 'User-Agent' => 'test' },
         }
       ]];
+  };
+
+  it 'keeps the name a CGI::Application gave the request' => sub {
+    serve(
+      request(unparsed_uri => '/cgi-bin/app.pl'),
+      sub ($r) {
+        local %ENV
+          = (%ENV, CGI_APP_RETURN_ONLY => 1, REQUEST_METHOD => 'GET');
+        CGI::initialize_globals();
+        capture { My::App::Renaming->new->run };
+      }
+    );
+
+    is_deeply [map { [$_->@{qw(type name source message)}] } summaries->@*],
+      [
+        ['event',       'GET My::Page', undef,    'hello'],
+        ['transaction', 'GET My::Page', 'custom', undef],
+      ];
   };
 
   for my $class (qw(My::App::DyingSetup My::App::DyingModeParam)) {

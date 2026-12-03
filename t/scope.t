@@ -25,6 +25,10 @@ sub trace_ids (@scopes) {
   return [map { $_->propagation_context->trace_id->to_string } @scopes];
 }
 
+sub naming ($transaction) {
+  return [$transaction->name, $transaction->source];
+}
+
 describe 'Sentry::Scope' => sub {
   my $scope;
   my $span;
@@ -63,6 +67,26 @@ describe 'Sentry::Scope' => sub {
       $scope->set_span(Sentry::Tracing::Span->new);
 
       ok !exists $scope->apply_to_event({})->{request};
+    };
+
+    it 'names events after the transaction of the span' => sub {
+      $tx->set_name('job', 'task');
+
+      is $scope->apply_to_event({})->{transaction}, 'job';
+    };
+
+    it 'keeps the name the event has' => sub {
+      $tx->set_name('job', 'task');
+
+      is $scope->apply_to_event({ transaction => 'mine' })->{transaction},
+        'mine';
+    };
+
+    it 'leaves the name of transactions to them' => sub {
+      $scope->transaction_name('other');
+
+      is $scope->apply_to_event({
+        type => 'transaction', transaction => 'job' })->{transaction}, 'job';
     };
 
     it 'keeps the request of the event' => sub {
@@ -241,6 +265,65 @@ describe 'Sentry::Scope' => sub {
 
       is $event->{foo}, 'bar';
     };
+  };
+
+  describe 'set_transaction_name()' => sub {
+    it 'renames the transaction of its span, with source custom' => sub {
+      $scope->set_transaction_name('GET My::Page');
+
+      is_deeply [naming($tx), $scope->apply_to_event({})->{transaction}],
+        [['GET My::Page', 'custom'], 'GET My::Page'];
+    };
+
+    it 'takes the source given' => sub {
+      $scope->set_transaction_name('checkout', 'view');
+
+      is_deeply naming($tx), ['checkout', 'view'];
+    };
+
+    it
+      'renames the transaction of the current scope on the isolation scope' =>
+      sub {
+        Sentry::Scope->with_isolation_scope(sub ($isolation) {
+          Sentry::Scope->get_current_scope->set_span($span);
+          $isolation->set_transaction_name('GET My::Page');
+        });
+
+        is_deeply naming($tx), ['GET My::Page', 'custom'];
+      };
+
+    it
+      'names errors after the transaction, whichever scope renamed it last' =>
+      sub {
+        my @names = Sentry::Scope->with_isolation_scope(sub ($isolation) {
+          my $current = Sentry::Scope->get_current_scope->set_span($span);
+          $current->set_transaction_name('current');
+          $isolation->set_transaction_name('isolation');
+          return map { $_->apply_to_event({})->{transaction} } $current,
+          $isolation;
+        });
+
+        is_deeply [naming($tx), @names],
+        [['isolation', 'custom'], 'isolation', 'isolation'];
+      };
+
+    it 'leaves the transactions of other scopes alone' => sub {
+      Sentry::Scope->with_isolation_scope(sub ($) {
+        Sentry::Scope->get_current_scope->set_span($span);
+        Sentry::Scope->new->set_transaction_name('elsewhere');
+      });
+
+      is_deeply naming($tx), ['<unlabeled transaction>', undef];
+    };
+
+    it 'removes the name of the scope with undef, not the transaction\'s' =>
+      sub {
+        $tx->set_name('job', 'task');
+        $scope->set_transaction_name(undef);
+
+        is_deeply [naming($tx), $scope->transaction_name],
+        [['job', 'task'], undef];
+      };
   };
 
   describe 'clone()' => sub {

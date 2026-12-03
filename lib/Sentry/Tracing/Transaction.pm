@@ -206,8 +206,10 @@ sub transaction ($self, @) {
   return $self;
 }
 
-sub set_name ($self, $name) {
-  $self->name($name);
+# Renamed by the application unless a source says otherwise. Integrations
+# keep a custom name.
+sub set_name ($self, $name, $source = 'custom') {
+  return $self->name($name)->source($source);
 }
 
 1;

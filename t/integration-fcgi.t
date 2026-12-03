@@ -38,7 +38,15 @@ use constant {
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello)]);
+    $self->run_modes([qw(hello renamed)]);
+  }
+
+  sub renamed ($self) {
+    Sentry::SDK->configure_scope(sub ($scope) {
+      $scope->set_transaction_name('GET My::Page');
+    });
+    Sentry::SDK->capture_message('renamed');
+    return 'renamed';
   }
 
   sub hello ($self) {
@@ -134,6 +142,19 @@ sub fastcgi_request ($port, %params) {
     $response .= substr $content, 0, $length if $type == FCGI_STDOUT;
   }
   die "no end of the request\n";
+}
+
+# My::App in a CGI::Fast loop
+sub serve_cgi_fast ($socket, $count) {
+  local $ENV{FCGI_SOCKET_PATH} = undef;
+  CGI::Fast->file_handles({ fcgi_input_file_handle => \*STDIN });
+  $CGI::Fast::Ext_Request
+    = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
+  while ($count-- && (my $q = CGI::Fast->new)) {
+    My::App->new(QUERY => $q)->run;
+  }
+  $CGI::Fast::Ext_Request->Finish;
+  return;
 }
 
 sub summaries () {
@@ -348,19 +369,7 @@ describe 'Sentry::Integration::FCGI' => sub {
   };
 
   it 'lets a CGI::Application in a CGI::Fast loop adopt the request' => sub {
-    my ($pid, $port) = start_worker(
-      1,
-      sub ($socket, $count) {
-        local $ENV{FCGI_SOCKET_PATH} = undef;
-        CGI::Fast->file_handles({ fcgi_input_file_handle => \*STDIN });
-        $CGI::Fast::Ext_Request
-          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
-        while ($count-- && (my $q = CGI::Fast->new)) {
-          My::App->new(QUERY => $q)->run;
-        }
-        $CGI::Fast::Ext_Request->Finish;
-      }
-    );
+    my ($pid, $port) = start_worker(1, \&serve_cgi_fast);
     my ($response) = fastcgi_request($port, %request);
     waitpid $pid, 0;
 
@@ -374,6 +383,18 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['transaction', 'My::App#hello', 'component', 'ok',  { id => 'jane' }],
       ];
   };
+  it 'keeps the name a CGI::Application in a CGI::Fast loop gave' => sub {
+    my ($pid, $port) = start_worker(1, \&serve_cgi_fast);
+    fastcgi_request($port, %request, QUERY_STRING => 'rm=renamed');
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
+      [
+        ['event',       'GET My::Page', undef],
+        ['transaction', 'GET My::Page', 'custom'],
+      ];
+  };
+
   # The plugin initializes the SDK in the first request, which the loop
   # accepted before: it is served like the following ones
   it 'sends the events of the request that initialized the SDK after it' =>

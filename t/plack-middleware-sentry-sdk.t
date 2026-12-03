@@ -57,13 +57,17 @@ sub summaries () {
 our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
   my $path = $env->{PATH_INFO};
   push @held, Sentry::Transport::Queue->is_held;
-  die "app died\n" if $path eq '/dies';
-  if ($path eq '/cgiapp') {
+  Sentry::SDK->configure_scope(sub ($scope) {
+    $scope->set_transaction_name('GET My::Page');
+  }) if $path =~ m{\A/renamed};
+  die "app died\n" if $path eq '/dies' || $path eq '/renamed-dies';
+  if ($path eq '/cgiapp' || $path eq '/renamed-cgiapp') {
     local $ENV{CGI_APP_RETURN_ONLY} = 1;
     My::App->new(QUERY => CGI->new({}))->run;
   }
-  Sentry::SDK->set_user({ id => $1 })   if $env->{QUERY_STRING} =~ /user=(\w+)/;
-  Sentry::SDK->capture_message('hello') if $path eq '/capture';
+  Sentry::SDK->set_user({ id => $1 }) if $env->{QUERY_STRING} =~ /user=(\w+)/;
+  Sentry::SDK->capture_message('hello')
+    if $path eq '/capture' || $path eq '/renamed';
   return sub ($responder) {
     my $writer = $responder->([200, ['Content-Type' => 'text/plain']]);
     $writer->write('streamed');
@@ -179,6 +183,19 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ];
   };
 
+  it 'gives the transaction and errors the name the application gave' => sub {
+    serve(uri => '/renamed');
+    eval { serve(uri => '/renamed-dies'); 1 } and fail 'serve must die';
+
+    is_deeply [map { [$_->@{qw(type name source message)}] } summaries->@*],
+      [
+        ['event',       'GET My::Page', undef,    'hello'],
+        ['transaction', 'GET My::Page', 'custom', undef],
+        ['event',       'GET My::Page', undef,    'app died'],
+        ['transaction', 'GET My::Page', 'custom', undef],
+      ];
+  };
+
   # Transactions get only the headers that describe the request
   it 'names the headers as HTTP does' => sub {
     serve(
@@ -224,6 +241,17 @@ describe 'Plack::Middleware::SentrySDK' => sub {
         ['transaction', undef,                       'internal_error'],
       ];
   };
+
+  it 'keeps the name the application gave before a framework took over' =>
+    sub {
+      eval { serve(uri => '/renamed-cgiapp') };
+
+      is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
+      [
+        ['event',       'GET My::Page', undef],
+        ['transaction', 'GET My::Page', 'custom'],
+      ];
+    };
 
   # E.g. by the application and again by the configuration of the server
   it 'records a request once when mounted twice' => sub {

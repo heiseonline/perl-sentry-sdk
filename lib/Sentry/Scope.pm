@@ -177,9 +177,23 @@ sub set_level ($self, $level) {
   return $self;
 }
 
-sub set_transaction_name ($self, $name) {
+# The name is the transaction's: renaming only what events of this scope
+# get would leave the transaction, and the source Sentry groups it by,
+# behind. Integrations keep a name with source custom.
+sub set_transaction_name ($self, $name, $source = 'custom') {
   $self->transaction_name($name);
+  my $transaction = defined $name && $self->_transaction;
+  $transaction->set_name($name, $source) if $transaction;
   return $self;
+}
+
+# The transaction of this scope's span. What is set on the isolation scope
+# in effect belongs to the whole unit of work, e.g. the request, whose
+# transaction is the active span's, as for its events.
+sub _transaction ($self) {
+  my $span
+    = $self == $Isolation_scope ? Sentry::Scope->get_active_span : $self->span;
+  return $span && $span->transaction;
 }
 
 sub get_span ($self) {
@@ -507,8 +521,20 @@ sub apply_to_event ($self, $event, $hint = undef) {
   merge($event, $self, 'user')     if $self->user;
   merge($event, $self, 'contexts') if $self->contexts;
 
-  $event->{level}       = $self->level            if $self->level;
-  $event->{transaction} = $self->transaction_name if $self->transaction_name;
+  $event->{level} = $self->level if $self->level;
+
+  # Transactions carry their own name, renamed by set_transaction_name;
+  # other events get it (unless named already), or the one set without a
+  # transaction. The name of the scope may be stale: set on another scope
+  # than the one renaming the transaction later.
+  if (($event->{type} // '') ne 'transaction') {
+    my $transaction = $self->span && $self->span->transaction;
+    if ($transaction) {
+      $event->{transaction} //= $transaction->name;
+    } elsif (defined $self->transaction_name) {
+      $event->{transaction} = $self->transaction_name;
+    }
+  }
 
   # A request set on the span by the application, else the one served
   if ($self->span) {
@@ -721,12 +747,26 @@ events get the data of all scopes in effect.
 
 =head1 METHODS
 
-=head2 set_tag, set_tags, set_extra, set_extras, set_context, set_user, set_level, set_fingerprint, set_transaction_name, set_span, set_client
+=head2 set_tag, set_tags, set_extra, set_extras, set_context, set_user, set_level, set_fingerprint, set_span, set_client
 
   $scope->set_tag(tenant => 'acme')->set_user({ id => 42 });
 
 Set data of the scope and return it. C<set_context> with C<undef> removes
 the context.
+
+=head2 set_transaction_name
+
+  $scope->set_transaction_name($name, $source);
+
+Names the events captured in the scope (errors, messages) and renames the
+transaction of its span, with C<$source> (default C<custom>). The
+isolation scope in effect renames the transaction of the current scope:
+the request's, while serving one. Events of a transaction get its name,
+other events the name of the scope; transactions keep their own name
+otherwise. The framework integrations keep a C<custom> name. A name set
+before the request began (e.g. in C<setup> of a L<CGI::Application> served
+as plain CGI) does not apply: each request starts unnamed. With C<undef>,
+removes the name of the scope.
 
 =head2 get_span
 

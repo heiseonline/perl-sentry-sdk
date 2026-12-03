@@ -105,10 +105,13 @@ describe 'Sentry::Tracing::Transaction' => sub {
     };
   };
 
-  it 'set_name()' => sub {
+  it 'set_name() renames it, with source custom unless given' => sub {
+    my $renamed = Sentry::Tracing::Transaction->new;
     $tx->set_name('bla');
+    $renamed->set_name('GET /users/:id', 'route');
 
-    is $tx->name, 'bla';
+    is_deeply [map { [$_->name, $_->source] } $tx, $renamed],
+      [['bla', 'custom'], ['GET /users/:id', 'route']];
   };
 };
 
