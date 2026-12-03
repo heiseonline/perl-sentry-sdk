@@ -3,6 +3,7 @@ use Sentry::Base;
 
 use B              ();
 use Exporter       qw(import);
+use List::Util     qw(any);
 use Sentry::Logger qw(logger);
 use Scalar::Util   qw(set_prototype);
 use Sub::Util      qw(set_subname);
@@ -20,6 +21,12 @@ my %Loading;     # module file => 1 while the hook loads it itself
 my %Original;    # "Package::method" => original code ref
 my %Wrapped;     # "Package::method owner" => 1
 my $Hook_installed;
+
+# Packages whose code calls their own wrapped methods (e.g. Redis' AUTOLOADed
+# commands calling the patched __std_cmd): croak in them names the
+# application's line, as without the wrapper, if the wrapper trusts them.
+# Only the wrapped packages themselves, not their subclasses.
+our @CARP_NOT;
 
 # Runs $cb once $module is loaded: right away if it already is, otherwise
 # after the application requires it. Integrations must neither load modules
@@ -57,6 +64,7 @@ sub around ($package, $method, $wrapper, $owner = '') {
     or die "Cannot patch $name: no such method\n";
   $Original{$name} //= $orig;
   $Wrapped{"$name $owner"} = 1;
+  push @CARP_NOT, $package unless any { $_ eq $package } @CARP_NOT;
 
   # XS methods may have a prototype (FCGI's are ($)); a wrapper without it
   # makes perl warn about the mismatch

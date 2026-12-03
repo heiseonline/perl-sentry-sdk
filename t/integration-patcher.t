@@ -22,6 +22,23 @@ use Test::Exception;
   }
 }
 
+{
+
+  # Like Redis: its commands call a dispatcher, which croaks
+  package My::Client;
+  use Sentry::Base -base;
+  use Carp qw(croak);
+
+  sub command   ($self) { return $self->_dispatch }
+  sub _dispatch ($self) { croak 'failed' }
+
+  # Wrappers of the SDK live in packages hidden from Carp
+  package My::Integration;
+  use Sentry::Base;
+  Sentry::Base::hide_from_carp(__PACKAGE__);
+  sub wrapper ($orig, @args) { return $orig->(@args) }
+}
+
 describe 'Sentry::Integration::Patcher' => sub {
   after each => sub { restore_all() };
 
@@ -84,6 +101,15 @@ describe 'Sentry::Integration::Patcher' => sub {
       };
 
       is_deeply [$stderr, prototype \&My::Counter::with_prototype], ['', '$'];
+    };
+
+    it 'keeps croak of modules calling their own wrapped methods' => sub {
+      patch_around('My::Client', '_dispatch', \&My::Integration::wrapper);
+
+      my $line  = __LINE__ + 1;
+      my $error = eval { My::Client->new->command } // $@;
+
+      is $error, "failed at @{[__FILE__]} line $line.\n";
     };
 
     it 'dies for unknown methods' => sub {
