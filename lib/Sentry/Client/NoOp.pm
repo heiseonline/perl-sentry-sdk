@@ -14,7 +14,7 @@ sub is_active ($self) {0}
 # Not cached: web servers may pass SENTRY_* variables with a FastCGI request.
 sub get_options ($self) {
   my $from_env = Sentry::Options->with_env({});
-  return Sentry::Options->normalize(
+  return Sentry::Options->new(
     { max_breadcrumbs => $from_env->{max_breadcrumbs} });
 }
 

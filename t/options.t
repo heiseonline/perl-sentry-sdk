@@ -3,19 +3,21 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
-use Cwd qw(getcwd);
+use Cwd            qw(getcwd);
+use Local::Options qw(unset_options);
 use Sentry::Options;
 use Sentry::Transport::Memory;
 use Sys::Hostname 'hostname';
 
 sub normalized_with_warnings ($options) {
   my $normalized;
-  my $stderr
-    = capture_stderr { $normalized = Sentry::Options->normalize($options) };
+  my $stderr = capture_stderr { $normalized = Sentry::Options->new($options) };
   return [$normalized, [split /\n/, $stderr]];
 }
 
 my %DEFAULTS = (
+  unset_options(),
+  default_integrations        => 1,
   attach_stacktrace           => 0,
   http_timeout                => 2,
   ignore_errors               => [],
@@ -36,10 +38,60 @@ my %DEFAULTS = (
 );
 
 describe 'Sentry::Options' => sub {
-  it 'fills in defaults and keeps unknown options' => sub {
+  it 'fills in defaults' => sub {
     is_deeply normalized_with_warnings({
-      dsn => 'https://key@example.com/1', custom => [1] }),
-      [{ %DEFAULTS, dsn => 'https://key@example.com/1', custom => [1] }, []];
+      dsn => 'https://key@example.com/1' }),
+      [{ %DEFAULTS, dsn => 'https://key@example.com/1' }, []];
+  };
+
+  # Like sentry-python, which raises a TypeError; but per CGI request once
+  # would be too often
+  it 'drops unknown options and warns once per process' => sub {
+    my @results
+      = map { normalized_with_warnings({ custom_option => [1] }) } 1 .. 2;
+
+    is_deeply \@results,
+      [
+        [
+          \%DEFAULTS,
+          ['[Sentry] WARNING: Ignoring unknown option custom_option']
+        ],
+        [\%DEFAULTS, []],
+      ];
+  };
+
+  it 'treats an empty DSN as none, without warning' => sub {
+    is_deeply normalized_with_warnings({ dsn => '' }), [\%DEFAULTS, []];
+  };
+
+  it 'is immutable and dies on unknown names' => sub {
+    my $options = Sentry::Options->new({ release => '1' });
+    my @errors  = map {
+      my $code = $_;
+      eval { $code->(); 1 } ? undef : $@ =~ s/ at .*//sr;
+    } sub { $options->{release} = '2' }, sub { $options->{relase} };
+
+    is_deeply [$options->{release}, @errors],
+      [
+        '1',
+        'Modification of a read-only value attempted',
+        q{Attempt to access disallowed key 'relase' in a restricted hash}
+      ];
+  };
+
+  it 'makes changed copies with the options validated again' => sub {
+    my $options = Sentry::Options->new({ release => '1' });
+    my $changed;
+    my $stderr = capture_stderr {
+      $changed = $options->with({ release => '2', max_spans => -1 })
+    };
+
+    is_deeply [$options, $changed, $stderr],
+      [
+        { %DEFAULTS, release => '1' },
+        { %DEFAULTS, release => '2' },
+        "[Sentry] WARNING: Ignoring invalid option max_spans: not a non-negative integer\n",
+      ];
   };
 
   it 'leaves server_name empty if the host name is unknown' => sub {
@@ -98,7 +150,7 @@ describe 'Sentry::Options' => sub {
 
   it 'turns transaction names into regexes matching the end' => sub {
     my $patterns
-      = Sentry::Options->normalize(
+      = Sentry::Options->new(
         { ignore_transactions => ['/health', qr/^GET \/static/] })
       ->{ignore_transactions};
 

@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
+use Local::Options qw(set_options);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::JSON qw(decode_json encode_json false true);
 use URI;
@@ -88,7 +89,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'attaches the stack of the capturing code as current thread' => sub {
-      $client->_options->{attach_stacktrace} = 1;
+      set_options($client, attach_stacktrace => 1);
       my $capture_line = __LINE__ + 1;
       $client->capture_message('hello');
 
@@ -122,7 +123,7 @@ describe 'Sentry::Client' => sub {
 
     # Like sentry-python, which leaves out None
     it 'sends no fields without a value' => sub {
-      $client->_options->{traces_sample_rate} = 1;    # trace of the span
+      set_options($client, traces_sample_rate => 1);    # trace of the span
       my $scope = Sentry::Scope->new(client => $client);
       my $span  = Sentry::Tracing::Span->new(op => 'task');
       $scope->set_span($span);
@@ -289,7 +290,7 @@ describe 'Sentry::Client' => sub {
       };
 
     it 'sends no source context without include_source_context' => sub {
-      $client->_options->{include_source_context} = 0;
+      set_options($client, include_source_context => 0);
       $client->capture_exception("boom\n");
 
       my $innermost
@@ -309,8 +310,11 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'applies in_app_include and in_app_exclude' => sub {
-      $client->_options->@{qw(in_app_include in_app_exclude)}
-        = (['Test::Spec'], ['main']);
+      set_options(
+        $client,
+        in_app_include => ['Test::Spec'],
+        in_app_exclude => ['main']
+      );
       $client->capture_exception("boom\n");
       my %in_app = map { ($_->{module} // 'script' => $_->{in_app}) }
         sent_exceptions($transport)->[0]{stacktrace}{frames}->@*;
@@ -319,7 +323,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'locates application files by the project root' => sub {
-      $client->_options->{project_root} = '/srv/app';
+      set_options($client, project_root => '/srv/app');
       my %options = $client->_stacktrace_options;
 
       is $options{origin}->project_root, '/srv/app';
@@ -349,10 +353,13 @@ describe 'Sentry::Client' => sub {
 
   describe 'before_send' => sub {
     it 'before_send alters the event object' => sub {
-      $client->_options->{before_send} = sub ($event, $hint) {
-        $event->{dist} = 'abc';
-        return $event;
-      };
+      set_options(
+        $client,
+        before_send => sub ($event, $hint) {
+          $event->{dist} = 'abc';
+          return $event;
+        }
+      );
 
       $client->capture_message('katze');
       $transport->expect_to_have_sent_once;
@@ -360,9 +367,12 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'discards the event without error and returns undef' => sub {
-      $client->_options->{before_send} = sub ($event, $hint) {
-        return undef;
-      };
+      set_options(
+        $client,
+        before_send => sub ($event, $hint) {
+          return undef;
+        }
+      );
 
       my $event_id;
       my $stderr
@@ -373,10 +383,13 @@ describe 'Sentry::Client' => sub {
 
     it 'gets the original exception in the hint' => sub {
       my $hint;
-      $client->_options->{before_send} = sub ($event, $given_hint) {
-        $hint = $given_hint;
-        return $event;
-      };
+      set_options(
+        $client,
+        before_send => sub ($event, $given_hint) {
+          $hint = $given_hint;
+          return $event;
+        }
+      );
       my $exception = My::Error->new;
 
       $client->capture_exception($exception, { capture_context => undef });
@@ -386,7 +399,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'is not called for transactions' => sub {
-      $client->_options->{before_send} = sub { die 'must not be called' };
+      set_options($client, before_send => sub { die 'must not be called' });
 
       $client->capture_event({ type => 'transaction', transaction => 'tx' });
 
@@ -397,11 +410,13 @@ describe 'Sentry::Client' => sub {
   # Like sentry-python's EventScrubber: the data the application sets
   describe 'scrubbing' => sub {
     my $sent = sub ($event, %options) {
-      $client->_options->{$_} = $options{$_} for keys %options;
       my $seen;
-      $client->_options->{before_send}
-        = $client->_options->{before_send_transaction}
-        = sub ($event, $) { $seen = $event };
+      my $keep = sub ($event, $) { $seen = $event };
+      set_options(
+        $client, %options,
+        before_send             => $keep,
+        before_send_transaction => $keep
+      );
       $client->capture_event($event);
       return $seen;
     };
@@ -540,11 +555,14 @@ describe 'Sentry::Client' => sub {
 
   describe 'before_send_transaction' => sub {
     before each => sub {
-      $client->_options->{before_send_transaction} = sub ($event, $hint) {
-        return undef if $event->{transaction} eq 'drop';
-        $event->{tags}{seen} = 1;
-        return $event;
-      };
+      set_options(
+        $client,
+        before_send_transaction => sub ($event, $hint) {
+          return undef if $event->{transaction} eq 'drop';
+          $event->{tags}{seen} = 1;
+          return $event;
+        }
+      );
     };
 
     it 'alters and drops transactions' => sub {
@@ -589,8 +607,8 @@ describe 'Sentry::Client' => sub {
 
   describe 'ignore_errors' => sub {
     before each => sub {
-      $client->_options->{ignore_errors}
-        = ['My::Error', 'HASH', qr/^ignore me/];
+      set_options($client,
+        ignore_errors => ['My::Error', 'HASH', qr/^ignore me/]);
     };
 
     it 'drops exceptions of the given classes and their subclasses' => sub {
@@ -640,7 +658,7 @@ describe 'Sentry::Client' => sub {
 
   describe 'ignore_transactions' => sub {
     it 'drops transactions with a matching name' => sub {
-      $client->_options->{ignore_transactions} = [qr{/health\z}];
+      set_options($client, ignore_transactions => [qr{/health\z}]);
 
       $client->capture_event({ type => 'transaction', transaction => $_ })
         for 'GET /health', 'GET /users';
@@ -652,7 +670,7 @@ describe 'Sentry::Client' => sub {
 
   describe 'sample_rate' => sub {
     it 'drops errors but not transactions' => sub {
-      $client->_options->{sample_rate} = 0;
+      set_options($client, sample_rate => 0);
 
       is_deeply [
         $client->capture_message('dropped'),
@@ -681,7 +699,7 @@ describe 'Sentry::Client' => sub {
 
   describe 'failures' => sub {
     it 'of callbacks are logged with their name and drop the event' => sub {
-      $client->_options->{before_send} = sub { die "broken\n" };
+      set_options($client, before_send => sub { die "broken\n" });
       my $scope = Sentry::Scope->new;
       $scope->add_event_processor(sub { die "processor broken\n" });
 
@@ -731,12 +749,12 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'count events dropped by sampling and ignore options' => sub {
-      $client->_options->{sample_rate}         = 0;
-      $client->_options->{ignore_transactions} = [qr/health/];
+      set_options($client, sample_rate         => 0);
+      set_options($client, ignore_transactions => [qr/health/]);
       $client->capture_message('sampled out');
       $client->capture_event($transaction->('/health'));
-      $client->_options->{sample_rate}   = 1;
-      $client->_options->{ignore_errors} = [qr/ignored/];
+      set_options($client, sample_rate   => 1);
+      set_options($client, ignore_errors => [qr/ignored/]);
       $client->capture_exception("ignored\n");
 
       is_deeply $transport->discarded_events,
@@ -752,9 +770,9 @@ describe 'Sentry::Client' => sub {
       my $scope = Sentry::Scope->new;
       $scope->add_event_processor(sub {undef});
       $client->capture_message('processed', undef, undef, $scope);
-      $client->_options->{before_send} = sub {undef};
+      set_options($client, before_send => sub {undef});
       $client->capture_message('dropped');
-      $client->_options->{before_send_transaction} = sub {undef};
+      set_options($client, before_send_transaction => sub {undef});
       $client->capture_event($transaction->());
 
       is_deeply $transport->discarded_events,
@@ -767,10 +785,13 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'count spans removed by before_send_transaction' => sub {
-      $client->_options->{before_send_transaction} = sub ($event, $) {
-        shift $event->{spans}->@*;
-        return $event;
-      };
+      set_options(
+        $client,
+        before_send_transaction => sub ($event, $) {
+          shift $event->{spans}->@*;
+          return $event;
+        }
+      );
       $client->capture_event($transaction->('tx', 3));
 
       is_deeply [scalar $transport->events_sent->@*,
@@ -779,7 +800,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'count failures of callbacks and of the SDK' => sub {
-      $client->_options->{before_send} = sub { die "broken\n" };
+      set_options($client, before_send => sub { die "broken\n" });
       capture_stderr { $client->capture_message('x') };
       no warnings 'redefine';
       local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
@@ -796,7 +817,7 @@ describe 'Sentry::Client' => sub {
 
   describe 'default data' => sub {
     it 'adds server_name and the runtime and os contexts' => sub {
-      $client->_options->{server_name} = 'web1';
+      set_options($client, server_name => 'web1');
       my ($os_name, undef, $os_version) = POSIX::uname();
 
       $client->capture_message('hello');
@@ -832,7 +853,7 @@ describe 'Sentry::Client' => sub {
 
   describe 'normalization' => sub {
     it 'makes data of the application serializable' => sub {
-      $client->_options->{normalize_depth} = 2;
+      set_options($client, normalize_depth => 2);
       my $object = My::Error->new;
       my %extra  = (object => $object, deep => { a => { b => 1 } });
       $extra{node}{self} = $extra{node} = {};
@@ -855,7 +876,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'cuts strings of breadcrumbs, spans and request data' => sub {
-      $client->_options->{max_value_length} = 5;
+      set_options($client, max_value_length => 5);
       my $span  = Sentry::Tracing::Span->new(description => 'SELECT 1, 2');
       my $scope = Sentry::Scope->new;
       $scope->add_breadcrumb({
@@ -910,10 +931,13 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'turns tags set by before_send into strings' => sub {
-      $client->_options->{before_send} = sub ($event, $hint) {
-        $event->{tags} = { count => 3 };
-        return $event;
-      };
+      set_options(
+        $client,
+        before_send => sub ($event, $hint) {
+          $event->{tags} = { count => 3 };
+          return $event;
+        }
+      );
 
       $client->capture_message('foo');
 
@@ -922,7 +946,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'truncates exception values' => sub {
-      $client->_options->{max_value_length} = 5;
+      set_options($client, max_value_length => 5);
       my $event
         = { exception => { values => [{ type => 'X', value => 'too long' }] } };
 

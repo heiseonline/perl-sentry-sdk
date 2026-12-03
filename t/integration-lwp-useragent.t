@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Options qw(set_options);
 use HTTP::Status ':constants';
 use Scalar::Util 'looks_like_number';
 use Mock::LWP::UserAgent;
@@ -69,10 +70,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
 
     it 'adds the header only for matching URLs' => sub {
-      Sentry::Scope->get_client->_options->{trace_propagation_targets} = [
-        'api.example.com',     'https://example.com/api',
-        'https://example.org', qr{^https://internal\.}
-      ];
+      set_options(
+        Sentry::Scope->get_client,
+        trace_propagation_targets => [
+          'api.example.com',     'https://example.com/api',
+          'https://example.org', qr{^https://internal\.}
+        ]
+      );
 
       is_deeply [
         map { $sentry_trace_header_for->($_) } 'http://api.example.com/x',
@@ -256,8 +260,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
 
     it 'adds no headers for other URLs' => sub {
-      Sentry::Scope->get_client->_options->{trace_propagation_targets}
-        = ['api.example.com'];
+      set_options(Sentry::Scope->get_client,
+        trace_propagation_targets => ['api.example.com']);
 
       $http->get('http://example.com/', baggage => 'other=1');
 

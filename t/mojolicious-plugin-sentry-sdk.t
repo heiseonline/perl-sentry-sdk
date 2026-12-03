@@ -1,6 +1,8 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
+
+use Local::Options qw(set_options);
 use Local::NeedsMojolicious;
 
 use Capture::Tiny 'capture_stderr';
@@ -457,7 +459,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $t->app->sessions->cookie_name('my_app');
     $t->app->hook(
       before_server_start => sub {
-        Sentry::SDK->get_client->_options->{send_default_pii} = 1;
+        set_options(Sentry::SDK->get_client, send_default_pii => 1);
       }
     );
 
@@ -486,8 +488,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my $request_data = sub ($send_default_pii = 1) {
       $t->app->hook(
         before_server_start => sub {
-          Sentry::SDK->get_client->_options->{send_default_pii}
-            = $send_default_pii;
+          set_options(Sentry::SDK->get_client,
+            send_default_pii => $send_default_pii);
         }
       );
       $t->get_ok('/dies' => \%FORWARDED)

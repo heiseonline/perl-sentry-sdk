@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Options qw(set_options);
 use Capture::Tiny 'capture_stderr';
 use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
@@ -876,7 +877,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'passes max_spans to the transaction' => sub {
-      Sentry::Scope->get_client->get_options->{max_spans} = 5;
+      set_options(Sentry::Scope->get_client, max_spans => 5);
 
       is start({})->max_spans, 5;
     };

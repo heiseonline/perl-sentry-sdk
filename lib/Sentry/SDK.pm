@@ -19,21 +19,25 @@ our $VERSION = version->declare('1.3.9');
 
 sub init ($package, $given_options = {}) {
   Sentry::Options->report_invalid_env($given_options // {});
-  my %options = Sentry::Options->with_env($given_options // {})->%*;
-  $options{default_integrations} //= 1;
-  $options{_metadata} = {
-    ($options{_metadata} // {})->%*,
-    sdk => {
-      name     => 'sentry.perl',
-      packages => [{ name => 'cpan:Sentry-SDK', version => "$VERSION" }],
-      version  => "$VERSION",
+  my %given   = Sentry::Options->with_env($given_options // {})->%*;
+  my $options = Sentry::Options->new({
+    %given,
+    _metadata => {
+      ($given{_metadata} // {})->%*,
+      sdk => {
+        name     => 'sentry.perl',
+        packages => [{ name => 'cpan:Sentry-SDK', version => "$VERSION" }],
+        version  => "$VERSION",
+      },
     },
-  };
+  });
 
-  logger->enable if $options{debug};
+  logger->enable if $options->{debug};
 
-  my $client = $options{dsn}
-    || $options{transport} ? Sentry::Client->new(_options => \%options) : undef;
+  my $client
+    = $options->{dsn} || $options->{transport}
+    ? Sentry::Client->new(_options => $options)
+    : undef;
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
@@ -51,7 +55,7 @@ sub init ($package, $given_options = {}) {
   $client->setup_integrations if $client;
 
   # An empty DSN turns the SDK off on purpose
-  _report_missing_dsn() if !$client && !defined $options{dsn};
+  _report_missing_dsn() if !$client && !defined $given{dsn};
 
   # Events still queued in the previous client would be lost otherwise
   $previous->close if $previous;
@@ -466,6 +470,12 @@ from C<%ENV> does not unset it, setting it empty does.
 Without a DSN, C<init> says so in a CGI or FastCGI request (once per
 process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
 option turns the SDK off without that message.
+
+Invalid values are replaced by the default and unknown options are
+ignored, each with a warning (unknown ones once per process): a library
+loaded in production must not die over its configuration, unlike
+sentry-python, which raises an error. The client keeps the options it
+uses, see L<Sentry::Client/"get_options">.
 
 =head3 dsn
 
@@ -1014,7 +1024,9 @@ The scopes in effect, see L</SCOPES> and L<Sentry::Scope>.
 
 The client of the current scope, else of the isolation scope, else of the
 global scope, where L</init> puts it. Never C<undef>: before L</init> and
-without DSN it is a L<Sentry::Client::NoOp>, which sends nothing.
+without DSN it is a L<Sentry::Client::NoOp>, which sends nothing. Its
+options are readable with C<< Sentry::SDK->get_client->get_options >> (see
+L<Sentry::Options>).
 
 =head2 get_current_span
 

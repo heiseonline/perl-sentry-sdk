@@ -62,8 +62,10 @@ has integrations => sub ($self) {
 };
 
 sub new ($class, @args) {
-  my $self = $class->SUPER::new(@args);
-  $self->_options(Sentry::Options->normalize($self->_options));
+  my $self    = $class->SUPER::new(@args);
+  my $options = $self->_options;
+  $self->_options(Sentry::Options->new($options))
+    if !(blessed $options && $options->isa('Sentry::Options'));
   $self->_warn_about_plain_http;
   return $self;
 }
@@ -104,8 +106,9 @@ sub _is_private_address ($host) {
 # Persistent processes recreate closures over request objects per request.
 # Replacing just them keeps the client, its transport and its integrations.
 sub update_callbacks ($self, $options) {
-  $self->_options(
-    { $self->_options->%*, Sentry::Options->callbacks($options)->%* });
+  $self->_options($self->_options->with(
+    { map { ($_ => $options->{$_}) } Sentry::Options->callback_names }
+  ));
   return;
 }
 
@@ -450,7 +453,7 @@ sub _apply_integrations_metadata ($self, $event) {
 sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my %prepared = (
     $event->%*,
-    sdk       => $self->_options->{_metadata}{sdk},
+    sdk       => ($self->_options->{_metadata} // {})->{sdk},
     platform  => 'perl',
     event_id  => $event->{event_id}  // ($hint // {})->{event_id} // uuid4(),
     timestamp => $event->{timestamp} // time,
@@ -632,6 +635,13 @@ scopes in effect; there is no need to create a client.
 
 False once the client is closed (see L</close>): it captures nothing then.
 
+=head2 get_options
+
+  my $release = $client->get_options->{release};
+
+The options the client uses, an immutable L<Sentry::Options>: validated,
+with defaults and the C<SENTRY_*> environment variables applied.
+
 =head2 get_integration
 
   my $integration = $client->get_integration('Sentry::Integration::DBI');
@@ -663,10 +673,6 @@ change without notice.
   my $client = Sentry::Client->new(_options => \%options);
 
 Creates a client from the options of L<Sentry::SDK/"init">.
-
-=head2 get_options
-
-The normalized options, a hash reference to be treated as read-only.
 
 =head2 transport, integrations, setup_integrations, update_callbacks
 

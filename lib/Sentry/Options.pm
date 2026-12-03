@@ -2,6 +2,7 @@ package Sentry::Options;
 use Sentry::Base;
 
 use Cwd            ();
+use Hash::Util     qw(lock_hashref);
 use List::Util     qw(any);
 use Scalar::Util   qw(blessed looks_like_number);
 use Sentry::Env    ();
@@ -52,6 +53,7 @@ my %VALIDATORS = (
   transport                   => \&_transport,
   transport_compression_level => \&_compression_level,
   transport_queue_size        => \&_positive_integer,
+  _metadata                   => \&_hash,
 );
 
 use constant _BODY_SIZES => qw(never small medium always);
@@ -68,6 +70,7 @@ use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
 
 my %DEFAULTS = (
   attach_stacktrace           => sub {0},
+  default_integrations        => sub {1},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_source_context      => sub {1},
   ignore_errors               => sub { [] },
@@ -86,25 +89,55 @@ my %DEFAULTS = (
   transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
 );
 
-# Returns a normalized copy; options it doesn't know are passed through
-sub normalize ($package, $options) {
-  my %normalized = $options->%*;
+# The validated options with defaults, every known option present (undef
+# if unset). Locked: they are shared by all code of the client, and a
+# misspelled name in the SDK dies instead of reading undef.
+sub new ($class, $given = {}) {
+  _warn_about_unknown($given);
 
+  my %options;
   for my $name (sort keys %VALIDATORS) {
-    my $value = _validated($name, delete $normalized{$name});
-    if (defined $value) {
-      $normalized{$name} = $value;
-    } elsif (my $default = $DEFAULTS{$name}) {
-      $normalized{$name} = $default->();
-    }
+    my $value   = _validated($name, $given->{$name});
+    my $default = $DEFAULTS{$name};
+    $options{$name} = $value // ($default && $default->());
   }
 
-  return \%normalized;
+  my $self = bless \%options, ref $class || $class;
+  lock_hashref($self);
+  return $self;
 }
 
-# The normalized callback options (before_send etc.), undef where missing
-sub callbacks ($package, $options) {
-  return { map { ($_ => _validated($_, $options->{$_})) } _CALLBACKS };
+# A copy with some options changed, e.g. the callbacks of a request; only
+# those are validated again, as this runs per request
+sub with ($self, $changes) {
+  _warn_about_unknown($changes);
+  my %options = $self->%*;
+  for my $name (grep { exists $VALIDATORS{$_} } keys $changes->%*) {
+    my $default = $DEFAULTS{$name};
+    $options{$name} = _validated($name, $changes->{$name})
+      // ($default && $default->());
+  }
+
+  my $changed = bless \%options, ref $self;
+  lock_hashref($changed);
+  return $changed;
+}
+
+sub callback_names ($package) {
+  return _CALLBACKS;
+}
+
+# Like sentry-python, which raises a TypeError, but a library loaded in
+# production must not die: a misspelled option is reported once per process
+{
+  my %warned;
+
+  sub _warn_about_unknown ($given) {
+    logger->warn("Ignoring unknown option $_")
+      for grep { !exists $VALIDATORS{$_} && !$warned{$_}++ }
+      sort keys $given->%*;
+    return;
+  }
 }
 
 sub _validated ($name, $value) {
@@ -242,6 +275,11 @@ sub _string ($value) {
   return $value;
 }
 
+sub _hash ($value) {
+  die "not a hash reference\n" if ref $value ne 'HASH';
+  return $value;
+}
+
 sub _org_id ($value) {
   die "not a number\n" if ref $value || $value !~ /\A[0-9]+\z/;
   return "$value";
@@ -260,7 +298,9 @@ sub _strings ($value) {
   return [$strings->@*];
 }
 
+# An empty DSN turns the SDK off on purpose
 sub _dsn ($value) {
+  return undef if !ref $value && $value eq '';
   my $dsn = Sentry::DSN->parse(_string($value));
   die "not a DSN (https://<key>\@<host>/<project id>)\n"
     if !$dsn
@@ -324,13 +364,46 @@ sub _suffix_regex ($pattern) {
 
 =head1 NAME
 
-Sentry::Options - Internal: validation and defaults of the options
+Sentry::Options - The validated options of a client
+
+=head1 SYNOPSIS
+
+  my $options = Sentry::SDK->get_client->get_options;
+  my $release = $options->{release};
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. Validates
-and normalizes the options of L<Sentry::SDK/"init">, fills in defaults and
-reads the C<SENTRY_*> environment variables. The options are documented in
-L<Sentry::SDK/"init">.
+The options of L<Sentry::SDK/"init"> as the client uses them: validated,
+with defaults filled in and C<SENTRY_*> environment variables applied. The
+options are documented in L<Sentry::SDK/"init">.
+
+The object is a hash reference holding every option, C<undef> if unset. It
+is immutable: changing a value dies, and so does reading an option that
+does not exist, so a misspelled name is noticed instead of reading as
+unset. Lists and hashes in it are shared, not copied: leave them alone.
+
+=head1 INTERNAL METHODS
+
+Used by the SDK; not part of the public API, may change without notice.
+
+=head2 new
+
+  my $options = Sentry::Options->new(\%options);
+
+Validates the options: an invalid value is replaced by the default with a
+warning, an unknown option is dropped with a warning (once per process and
+name).
+
+=head2 with
+
+  my $changed = $options->with({ before_send => $callback });
+
+A copy with the given options changed; only those are validated.
+
+=head2 callback_names, default, with_env, report_invalid_env
+
+The names of the callback options, the default of an option, the options
+with the C<SENTRY_*> environment variables applied, and warnings about
+invalid ones.
 
 =cut

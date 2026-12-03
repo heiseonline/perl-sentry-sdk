@@ -6,7 +6,8 @@ use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Exception::Class ('My::SDK::Exception');
 use Capture::Tiny 'capture_stderr';
-use Cwd ();
+use Cwd            ();
+use Local::Options qw(unset_options);
 use Sentry::Logger 'logger';
 use Sentry::Scope;
 use Sentry::SDK;
@@ -18,6 +19,7 @@ use version;
 
 sub default_options () {
   return (
+    unset_options(),
     _metadata => {
       sdk => {
         name     => 'sentry.perl',

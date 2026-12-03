@@ -429,10 +429,16 @@ Revision history for Sentry-SDK
     Options and API
 
     - Options are validated at init: invalid values are replaced by the
-      default with a warning, single patterns become lists. get_options
-      returns the normalized options including defaults. init no longer
-      modifies the hash it is given. Migration: fix values reported as
-      invalid on STDERR.
+      default with a warning, single patterns become lists, unknown options
+      are dropped with a warning (once per process; sentry-python raises an
+      error). get_options of the client is public and returns an immutable
+      Sentry::Options holding every option, defaults included: changing a
+      value or reading an unknown name dies, so misspellings show. init no
+      longer modifies the hash it is given. Migration: fix values and names
+      reported on STDERR; code that changed the hash of get_options passes
+      the options to init instead; own transports taking options of their
+      own get them from their constructor (transport => My::Transport->new(...))
+      instead of from_options.
     - Sentry::Client->from_config and Sentry::Client->scope are gone; they
       were unused.
     - Scope->add_breadcrumb no longer modifies the given hash and returns
