@@ -614,6 +614,16 @@ server: each worker would otherwise keep a copy of the parent's
 connection open. A sender process of this process ends after sending what
 it got; the next envelope starts a new one.
 
+=head2 closes_at, close_idle
+
+  my $epoch = $transport->closes_at;
+  $transport->close_idle;
+
+When the connection kept open for the next envelope is due to be closed,
+30 seconds after its last request, or undef if none is kept; C<close_idle>
+closes it once that time has come. Sending does so itself; a process
+waiting for envelopes, like the sender process, calls C<close_idle> then.
+
 =head2 flush
 
   my $all_sent = $transport->flush($timeout);
