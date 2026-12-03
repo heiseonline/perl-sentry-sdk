@@ -22,13 +22,13 @@ use Time::HiRes                ();
 # objects alive (and their destructors, e.g. releasing locks, from running)
 # as long as the exception is remembered.
 
-# Data bags are limited to a breadth of 10 like in sentry-python, but less
-# deep. Objects are their string, not their TO_JSON data, as sentry-python
-# takes their repr().
+# Data bags are limited to a depth of 5 and a breadth of 10 like in
+# sentry-python. Objects are their string, not their TO_JSON data, as
+# sentry-python takes their repr().
 use constant {
   _MAX_FRAMES          => 5,
   _MAX_PER_SECOND      => 50,
-  _DEPTH               => 3,
+  _DEPTH               => 5,
   _MAX_BREADTH         => 10,
   _MAX_VALUES          => 50,
   _MAX_VALUE_LENGTH    => 1024,

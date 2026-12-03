@@ -231,7 +231,7 @@ describe 'Local variables of stack frames' => sub {
   it 'are limited in depth, breadth and length, objects as strings' => sub {
     my $object = bless {}, 'My::Object';
     eval {
-      my $deep  = { a => { b => { c => { d => 1 } } } };
+      my $deep  = { a => { b => { c => { d => { e => 1 } } } } };
       my @wide  = (1 .. 12);
       my $long  = 'x' x 2000;
       my $thing = $object;
@@ -242,8 +242,9 @@ describe 'Local variables of stack frames' => sub {
     is_deeply [@$variables{qw($deep @wide $thing)},
       length $variables->{'$long'}],
       [
-        { a => { b => '[Object]' } }, [1 .. 10, '[MaxProperties ~]'],
-        "$object",                    1024,
+        { a => { b => { c => { d => q([Object]) } } } },
+        [1 .. 10, '[MaxProperties ~]'],
+        "$object", 1024,
       ];
   };
 
