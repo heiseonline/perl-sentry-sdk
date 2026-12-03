@@ -8,8 +8,7 @@ use Sentry::Scope ();
 use Sentry::URL   ();
 use Sentry::Try   qw(try_catch);
 
-use constant _FILTERED        => '[Filtered]';
-use constant _FILTERED_IN_URL => '%5BFiltered%5D';
+use constant _FILTERED => '[Filtered]';
 
 # Matched against the name in lower case without separators, so that
 # "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
@@ -174,8 +173,9 @@ sub _fits ($self, $length) {
 
 # Removes credentials (user:password@) and the fragment and filters sensitive
 # query parameters. Servers never receive fragments, but they may hold tokens
-# (OAuth implicit flow).
-# Unchanged pairs keep their escaping.
+# (OAuth implicit flow). Unchanged pairs keep their escaping; the placeholder
+# stays unescaped, as Sentry's own scrubber replaces a whole value holding
+# an escaped one (e.g. the Referer header).
 sub url ($self, $url) {
   my $parsed = Sentry::URL->parse($url);
   my $query  = $parsed->query;
@@ -187,13 +187,11 @@ sub url ($self, $url) {
 }
 
 # The URL without query and fragment, and the filtered query (undef if
-# none) apart, as sentry-python records outgoing requests. Sentry's own
-# scrubber would replace a whole URL whose query has an escaped placeholder.
+# none) apart, as sentry-python records outgoing requests
 sub url_and_query ($self, $url) {
   my $parsed = Sentry::URL->parse($url);
   my $query  = $parsed->query;
-  $query = join '&',
-    map { $self->_query_pair($_->@*, _FILTERED) } $parsed->query_pairs
+  $query = join '&', map { $self->_query_pair($_->@*) } $parsed->query_pairs
     if defined $query;
 
   return (
@@ -203,9 +201,9 @@ sub url_and_query ($self, $url) {
   );
 }
 
-sub _query_pair ($self, $pair, $name, $placeholder = _FILTERED_IN_URL) {
+sub _query_pair ($self, $pair, $name) {
   return $pair if !$self->is_sensitive($name);
-  return ($pair =~ s/=.*//sr) . "=$placeholder";
+  return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
 }
 
 sub _scrub ($self, $data) {
@@ -362,7 +360,8 @@ exceeds C<max_request_body_size> or is no valid JSON.
 
 =head2 url
 
-Removes user info and the fragment and filters sensitive query parameters.
+Removes user info and the fragment and replaces the values of sensitive
+query parameters by C<[Filtered]>, unescaped.
 
 =head2 url_and_query
 

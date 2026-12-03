@@ -161,11 +161,11 @@ describe 'Sentry::DataScrubber' => sub {
         'X-Forwarded-Uri'  => '/login?password=abc',
         }),
         {
-          Referer => 'https://example.com/reset?token=%5BFiltered%5D&a=1',
-          Origin  => 'https://example.com',
-          'X-Original-URL'   => '/login?password=%5BFiltered%5D',
-          HTTP_X_REWRITE_URL => '/login?password=%5BFiltered%5D',
-          'X-Forwarded-Uri'  => '/login?password=%5BFiltered%5D',
+          Referer          => 'https://example.com/reset?token=[Filtered]&a=1',
+          Origin           => 'https://example.com',
+          'X-Original-URL' => '/login?password=[Filtered]',
+          HTTP_X_REWRITE_URL => '/login?password=[Filtered]',
+          'X-Forwarded-Uri'  => '/login?password=[Filtered]',
         };
     };
 
@@ -275,7 +275,7 @@ describe 'Sentry::DataScrubber' => sub {
   describe 'url()' => sub {
     it 'removes credentials and filters sensitive query parameters' => sub {
       is $scrubber->url('https://user:pass@example.com/p?token=abc&page=2'),
-        'https://example.com/p?token=%5BFiltered%5D&page=2';
+        'https://example.com/p?token=[Filtered]&page=2';
     };
 
     it 'removes the fragment' => sub {
