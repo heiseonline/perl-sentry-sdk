@@ -45,7 +45,6 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
-  TODO_TRACE   => 'incoming sentry-trace and baggage are not continued yet',
   TODO_CACHE   => 'no integration for Cache::Memcached and Redis yet',
   TODO_MODPERL => 'mod_perl transactions carry the URL http://localhost/',
 };
@@ -158,7 +157,6 @@ subtest 'frontend transaction' => sub {
 };
 
 subtest 'backend transactions continue the trace of the calls' => sub {
-  local $TODO = TODO_TRACE;
   for ([$prices, $lwp, 'LWP::UserAgent'], [$stock, $mojo, 'Mojo::UserAgent']) {
     my ($callee, $client, $name) = @$_;
     ok $callee && $client, "$name: call and callee in Sentry" or next;
@@ -191,7 +189,6 @@ subtest 'error in the backend' => sub {
     'in the trace of its transaction';
   is $error->{contexts}{trace}{span_id}, $pay->{contexts}{trace}{span_id},
     'in the root span of its transaction';
-  local $TODO = TODO_TRACE;
   my $checkout = $event{'frontend transaction /checkout'} // {};
   is $error->{contexts}{trace}{trace_id}, $checkout->{contexts}{trace}{trace_id},
     'in the trace of the frontend request';
@@ -210,18 +207,15 @@ subtest 'mod_perl application' => sub {
   is $query && $query->{description} =~ s/\s+/ /gr,
     'SELECT SUM(quantity) FROM order_lines WHERE order_id = ?', 'span of the query';
 
-  {
-    local $TODO = TODO_TRACE;
-    my ($call) = spans($page, op => 'http.client');
-    is $trace->{trace_id}, $page->{contexts}{trace}{trace_id}, 'trace of the frontend';
-    is $trace->{parent_span_id}, $call && $call->{span_id},
-      'parent is the frontend\'s span of the call';
+  my ($call) = spans($page, op => 'http.client');
+  is $trace->{trace_id}, $page->{contexts}{trace}{trace_id}, 'trace of the frontend';
+  is $trace->{parent_span_id}, $call && $call->{span_id},
+    'parent is the frontend\'s span of the call';
 
-    my ($discounts) = spans($report, op => 'http.client');
-    my $callee = $event{'backend transaction /discounts/'} // {};
-    is $callee->{contexts}{trace}{parent_span_id}, $discounts && $discounts->{span_id},
-      'its call continues in the backend';
-  }
+  my ($discounts) = spans($report, op => 'http.client');
+  my $callee = $event{'backend transaction /discounts/'} // {};
+  is $callee->{contexts}{trace}{parent_span_id}, $discounts && $discounts->{span_id},
+    'its call continues in the backend';
   {
     local $TODO = TODO_CACHE;
     ok scalar(spans($report, op => 'cache.get')), 'span of the Memcached get';
@@ -243,7 +237,6 @@ subtest 'error in mod_perl' => sub {
   is $exception->{mechanism}{handled}, JSON::PP::false, 'unhandled';
   is $error->{contexts}{trace}{span_id}, $crash->{contexts}{trace}{span_id},
     'in the root span of its transaction';
-  local $TODO = TODO_TRACE;
   my $page = $event{'frontend transaction /report-crash'} // {};
   is $error->{contexts}{trace}{trace_id}, $page->{contexts}{trace}{trace_id},
     'in the trace of the frontend request';
