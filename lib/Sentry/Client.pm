@@ -53,13 +53,9 @@ has transport => sub ($self) {
   return
     ref $transport ? $transport : $transport->from_options($self->_options);
 };
-has _closed      => 0;
-has integrations => sub ($self) {
-  Sentry::Integration->resolve(
-    $self->_options->{integrations}         // [],
-    $self->_options->{default_integrations} // 1
-  );
-};
+has _closed => 0;
+has integrations =>
+  sub ($self) { Sentry::Integration->resolve($self->_options) };
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
@@ -149,7 +145,7 @@ sub dynamic_sampling_context ($self, %trace) {
 }
 
 sub setup_integrations ($self) {
-  Sentry::Integration->setup($self->integrations);
+  Sentry::Integration->setup($self->integrations, $self);
 }
 
 has _integrations_by_class => sub ($self) {

@@ -35,6 +35,7 @@ my %VALIDATORS = (
   ca_certs                    => \&_readable_file,
   http_timeout                => \&_positive_number,
   denylist                    => \&_patterns,
+  disabled_integrations       => \&_integration_classes,
   dsn                         => \&_dsn,
   event_scrubber              => \&_event_scrubber,
   ignore_errors               => \&_patterns,
@@ -333,6 +334,14 @@ sub _integrations ($value) {
   return [$value->@*];
 }
 
+# Class names or instances, as class names
+sub _integration_classes ($value) {
+  die "not a list of integration classes or objects\n"
+    if ref $value ne 'ARRAY'
+    || any { ref $_ ? !blessed $_ : !_is_class_name($_) } $value->@*;
+  return [map { blessed $_ // $_ } $value->@*];
+}
+
 # A class name or an instance
 sub _transport ($value) {
   my $class = blessed $value // _loaded_class($value);
@@ -340,9 +349,12 @@ sub _transport ($value) {
   return $value;
 }
 
+sub _is_class_name ($name) {
+  return !ref $name && $name =~ /\A[[:alpha:]_]\w*(?:::\w+)*\z/;
+}
+
 sub _loaded_class ($name) {
-  die "not a class name\n"
-    if ref $name || $name !~ /\A[[:alpha:]_]\w*(?:::\w+)*\z/;
+  die "not a class name\n" if !_is_class_name($name);
   require(($name =~ s{::}{/}gr) . '.pm') unless $name->can('new');
   return $name;
 }

@@ -1,6 +1,7 @@
 package Sentry::Integration::Base;
 use Sentry::Base -base;
 
+use Carp                         qw(croak);
 use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
@@ -16,6 +17,28 @@ has breadcrumbs => 1;
 has tracing     => 1;
 
 sub name ($self) { ref $self || $self }
+
+# A misspelt argument would silently do nothing. Integrations are created
+# by the application's call of init, so this dies there, not in production
+# traffic.
+sub new ($class, @args) {
+  my $self    = $class->SUPER::new(@args);
+  my @unknown = sort grep { !$self->can($_) } keys $self->%*;
+  croak "$class: unknown arguments @unknown" if @unknown;
+  return $self;
+}
+
+# Called at every init for the client that uses the integration, after
+# setup_once: for what belongs to a client rather than to the process
+sub setup ($self, $client) {
+  return;
+}
+
+# Why the SDK has no DSN, if this integration knows (e.g. that the server
+# hides the environment): init then warns with it
+sub missing_dsn_hint ($self) {
+  return undef;
+}
 
 # Integrations patch process-wide code once. Whether and how a patched call
 # is recorded is decided per call by the integration instance of the current
@@ -282,9 +305,34 @@ process and integration class.
 
 =head2 setup_once
 
-Called by the SDK. Integrations that do not use L</"patch"> may override it
+Called by the SDK once per process and integration class. Integrations that do not use L</"patch"> may override it
 instead of L</"install">; they are then responsible for checking whether
 they are enabled.
+
+=head2 new
+
+  my $integration = My::Integration::Foo->new(breadcrumbs => 0);
+
+Dies on arguments that are no attribute or method of the integration, so
+that a misspelt one does not silently do nothing.
+
+=head2 setup
+
+  sub setup ($self, $client) { ... }
+
+Override for what belongs to a client rather than to the process: called
+for every client using the integration, at each L<Sentry::SDK/"init">,
+after L</"setup_once">.
+
+=head2 missing_dsn_hint
+
+  sub missing_dsn_hint ($self) {
+    return under_my_server() ? 'pass SENTRY_DSN with ...' : undef;
+  }
+
+Override if the integration knows why the SDK may have no DSN, e.g. a
+server that hides the environment variables: L<Sentry::SDK/"init"> without
+DSN then warns with the returned text (once per process).
 
 =head2 name
 

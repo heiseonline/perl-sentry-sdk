@@ -39,27 +39,44 @@ my @Default_integrations = (
 
 my %Installed;
 
-# The integrations a client uses: the defaults, each replaced by a custom
-# instance of the same class (that is how integrations are configured)
-sub resolve ($package, $custom = [], $with_defaults = 1) {
+# The integrations of the options: the defaults, each replaced by a custom
+# instance of the same class (that is how integrations are configured),
+# without the disabled ones
+sub resolve ($package, $options) {
+  my $custom = $options->{integrations} // [];
+  my %disabled
+    = map { ($_ => 1) } ($options->{disabled_integrations} // [])->@*;
   my %custom_by_class = map { (ref $_ => $_) } $custom->@*;
   my @defaults
-    = $with_defaults
+    = ($options->{default_integrations} // 1)
     ? map { delete $custom_by_class{$_} // $_->new } @Default_integrations
     : ();
 
-  return [@defaults, grep { $custom_by_class{ ref $_ } } $custom->@*];
+  return [
+    grep { !$disabled{ ref $_ } } @defaults,
+    grep { $custom_by_class{ ref $_ } } $custom->@*
+  ];
 }
 
-# Patches are process-wide and installed once per integration class.
-# Which options apply is decided per call by the current client.
-sub setup ($package, $integrations) {
+# Patches are process-wide and installed once per integration class (which
+# options apply is decided per call by the current client); setup runs for
+# every client
+sub setup ($package, $integrations, $client = undef) {
   for my $integration ($integrations->@*) {
-    next if $Installed{ ref $integration }++;
-
-    $integration->setup_once(Sentry::Scope->can('add_global_event_processor'));
+    $integration->setup_once(Sentry::Scope->can('add_global_event_processor'))
+      if !$Installed{ ref $integration }++;
+    $integration->setup($client) if $client;
   }
   return;
+}
+
+# Why the SDK got no DSN, if an integration of the options knows, e.g. that
+# the server hides the environment
+sub missing_dsn_hint ($package, $options) {
+  my ($hint)
+    = grep {defined}
+    map { $_->missing_dsn_hint } $package->resolve($options)->@*;
+  return $hint;
 }
 
 # For tests
@@ -79,10 +96,12 @@ Sentry::Integration - Internal: the integrations a client uses
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Holds the
-list of default integrations, combines it with the C<integrations> option
-and installs each integration class once per process. The options are
-documented in L<Sentry::SDK/"integrations"> and
-L<Sentry::SDK/"default_integrations">; integrations are written with
+list of default integrations, combines it with the C<integrations>,
+C<default_integrations> and C<disabled_integrations> options, installs each
+integration class once per process and sets the integrations up for each
+client. The options are
+documented in L<Sentry::SDK/"integrations">, L<Sentry::SDK/"default_integrations"> and
+L<Sentry::SDK/"disabled_integrations">; integrations are written with
 L<Sentry::Integration::Base>.
 
 =cut

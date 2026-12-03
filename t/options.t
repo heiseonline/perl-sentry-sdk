@@ -237,6 +237,7 @@ describe 'Sentry::Options' => sub {
       background_sender           => [],
       debug                       => {},
       dsn                         => 'sentry.example.com',
+      disabled_integrations       => [{}],
       environment                 => [],
       event_scrubber              => 'scrub',
       http_timeout                => 0,
@@ -258,6 +259,8 @@ describe 'Sentry::Options' => sub {
             '[Sentry] WARNING: Ignoring invalid option background_sender: '
           . 'not a boolean',
           '[Sentry] WARNING: Ignoring invalid option debug: not a boolean',
+          '[Sentry] WARNING: Ignoring invalid option disabled_integrations: '
+          . 'not a list of integration classes or objects',
           '[Sentry] WARNING: Ignoring invalid option dsn: '
           . 'not a DSN (https://<key>@<host>/<project id>)',
           '[Sentry] WARNING: Ignoring invalid option environment: '

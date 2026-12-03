@@ -16,10 +16,6 @@ use constant _AMBIGUOUS_INTERPRETER =>
   . ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or'
   . ' initialize the SDK in a <Perl> section';
 use constant _MECHANISM => { type => 'auto.http.mod_perl', handled => 0 };
-use constant _NO_DSN =>
-  'Sentry::SDK sends nothing: it has no DSN. mod_perl hides the environment'
-  . ' from Perl, pass SENTRY_DSN with "PerlPassEnv SENTRY_DSN"';
-
 # The modules of mod_perl's API the integration calls; part of mod_perl,
 # loaded only when running under it
 use constant _API_MODULES => qw(
@@ -34,14 +30,11 @@ sub _under_mod_perl2 () {
 }
 
 # A SENTRY_DSN set for the server only reaches Perl through PerlPassEnv or
-# PerlSetEnv; without, init silently sends nothing. Once per process:
-# children forked after an init in the startup file inherit the flag.
-my $Warned_without_dsn;
-
-sub warn_without_dsn ($class) {
-  return 0              if !_under_mod_perl2();
-  logger->warn(_NO_DSN) if !$Warned_without_dsn++;
-  return 1;
+# PerlSetEnv; without, init would silently send nothing
+sub missing_dsn_hint ($self) {
+  return undef if !_under_mod_perl2();
+  return 'mod_perl hides the environment from Perl, pass SENTRY_DSN with'
+    . ' "PerlPassEnv SENTRY_DSN"';
 }
 
 # Every request of the server gets its own scopes and transaction, whatever
@@ -358,10 +351,5 @@ the integration warns at startup.
   PerlPostReadRequestHandler Sentry::Integration::ModPerl
 
 The handler, for virtual hosts that have to name it (see L</Setup>).
-
-=head2 warn_without_dsn
-
-Internal, for C<Sentry::SDK-E<gt>init>: warns once under mod_perl that the
-SDK has no DSN. Returns whether it runs under mod_perl.
 
 =cut

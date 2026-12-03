@@ -449,6 +449,15 @@ Revision history for Sentry-SDK
       the options to init instead; own transports taking options of their
       own get them from their constructor (transport => My::Transport->new(...))
       instead of from_options.
+    - Integration constructors die on unknown arguments, which were
+      ignored. Integrations get a per-client hook, setup($client), called at
+      every init after the once-per-process setup_once, and may explain a
+      missing DSN (missing_dsn_hint; the mod_perl integration uses it
+      instead of being special-cased by init).
+      Sentry::Integration::ModPerl->warn_without_dsn is gone (internal).
+      Migration: fix the arguments reported; own integrations whose
+      constructor takes arguments without accessor must declare them with
+      `has`.
     - Sentry::Client->from_config and Sentry::Client->scope are gone; they
       were unused.
     - Scope->add_breadcrumb no longer modifies the given hash and returns
@@ -562,6 +571,8 @@ Revision history for Sentry-SDK
       foreign URLs containing them.
     - in_app_include and in_app_exclude (module name prefixes).
     - The documented option default_integrations is honored. (#34, #31)
+    - disabled_integrations (class names or instances) turns single
+      integrations off, default ones included, as in sentry-python.
     - org_id and strict_trace_continuation decide whether traces of other
       Sentry organizations are continued (see "Distributed tracing").
 

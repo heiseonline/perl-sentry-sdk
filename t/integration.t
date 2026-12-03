@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
 use LWP::UserAgent;
+use Sentry::Client;
 use Sentry::Integration;
 use Sentry::Integration::Base;
 use Sentry::Integration::Patcher ();
@@ -14,11 +15,25 @@ use Sentry::SDK;
   package My::Integration;
   use Sentry::Base 'Sentry::Integration::Base';
 
-  has calls => 0;
+  has calls   => 0;
+  has clients => sub { [] };
 
   sub setup_once ($self, @) {
     $self->calls($self->calls + 1);
   }
+
+  sub setup ($self, $client) {
+    push $self->clients->@*, $client;
+  }
+}
+
+{
+
+  package My::Hinting;
+  use Sentry::Base 'Sentry::Integration::Base';
+
+  sub setup_once       ($self, @) { }
+  sub missing_dsn_hint ($self)    {'set it in the panel'}
 }
 
 {
@@ -112,6 +127,62 @@ describe 'An integration whose preconditions fail' => sub {
     });
 
     is_deeply [My::Library->fetch, My::Fragile->is_disabled], ['wrapped', 0];
+  };
+};
+
+describe 'disabled_integrations' => sub {
+  it 'leaves out the given default and custom integrations' => sub {
+    my $custom = My::Integration->new;
+    my $client = Sentry::Client->new(
+      _options => {
+        integrations          => [$custom],
+        disabled_integrations => ['Sentry::Integration::DBI', $custom],
+      }
+    );
+    my %classes = map { (ref $_ => 1) } $client->integrations->@*;
+
+    is_deeply [
+      @classes{qw(Sentry::Integration::DBI My::Integration)},
+      $classes{'Sentry::Integration::Redis'}
+      ],
+      [undef, undef, 1];
+  };
+};
+
+describe 'An integration' => sub {
+  before each => sub {
+    Sentry::Integration->reset_installed;
+  };
+
+  it 'is installed once per process and set up for every client' => sub {
+    my $integration = My::Integration->new;
+    my @options     = (
+      dsn                  => 'https://key@example.com/1',
+      default_integrations => 0,
+      integrations         => [$integration],
+    );
+    Sentry::SDK->init({@options}) for 1 .. 2;
+
+    is_deeply [$integration->calls, scalar $integration->clients->@*], [1, 2];
+  };
+
+  it 'dies on unknown arguments' => sub {
+    my $error
+      = eval { My::Integration->new(breadcrumb => 0, cals => 1); 1 }
+      ? undef
+      : $@;
+
+    like $error,
+      qr/\AMy::Integration: unknown arguments breadcrumb cals at \Q${\ __FILE__}\E/;
+  };
+
+  it 'explains a missing DSN, which init then warns about once' => sub {
+    my @options
+      = (default_integrations => 0, integrations => [My::Hinting->new]);
+    my $stderr = capture_stderr { Sentry::SDK->init({@options}) for 1 .. 2 };
+
+    is $stderr, "[Sentry] WARNING: Sentry::SDK sends nothing: it has no DSN."
+      . " set it in the panel\n";
   };
 };
 

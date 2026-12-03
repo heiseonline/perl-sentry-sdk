@@ -2,15 +2,15 @@ package Sentry::SDK;
 use Sentry::Base -base;
 
 use version 0.77;
-use Sentry::Client               ();
-use Sentry::Env                  ();
-use Sentry::Integration::ModPerl ();
-use Sentry::Logger               qw(logger);
-use Sentry::Options              ();
-use Sentry::Scope                ();
-use Sentry::Tracing::Baggage     qw(with_sentry_entries);
-use Sentry::Try                  qw(try_catch);
-use Sentry::Util                 qw(at_exit);
+use Sentry::Client           ();
+use Sentry::Env              ();
+use Sentry::Integration      ();
+use Sentry::Logger           qw(logger);
+use Sentry::Options          ();
+use Sentry::Scope            ();
+use Sentry::Tracing::Baggage qw(with_sentry_entries);
+use Sentry::Try              qw(try_catch);
+use Sentry::Util             qw(at_exit);
 
 our $VERSION = version->declare('1.3.9');
 
@@ -55,26 +55,34 @@ sub init ($package, $given_options = {}) {
   $client->setup_integrations if $client;
 
   # An empty DSN turns the SDK off on purpose
-  _report_missing_dsn() if !$client && !defined $given{dsn};
+  _report_missing_dsn($options) if !$client && !defined $given{dsn};
 
   # Events still queued in the previous client would be lost otherwise
   $previous->close if $previous;
   return;
 }
 
-use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN'
-  . ' (option dsn or environment variable SENTRY_DSN)';
+use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
 
 # Without a DSN outside of web requests is common (development, tests,
-# commands); in a CGI or FastCGI request, the DSN was meant to be there. Once
-# per process: CGI::Application applications initialize per request.
+# commands); in a CGI or FastCGI request, or where an integration knows why
+# it is missing, the DSN was meant to be there. Once per process:
+# CGI::Application applications initialize per request, and children forked
+# after an init in a startup file inherit the flag.
 {
   my $warned;
 
-  sub _report_missing_dsn () {
-    return if Sentry::Integration::ModPerl->warn_without_dsn;
-    return logger->log(_NO_DSN) if !exists $ENV{GATEWAY_INTERFACE};
-    logger->warn(_NO_DSN)       if !$warned++;
+  sub _report_missing_dsn ($options) {
+    my $hint = Sentry::Integration->missing_dsn_hint($options);
+    my $message
+      = _NO_DSN
+      . (
+        defined $hint
+        ? ". $hint"
+        : ' (option dsn or environment variable SENTRY_DSN)');
+    return logger->log($message)
+      if !defined $hint && !exists $ENV{GATEWAY_INTERFACE};
+    logger->warn($message) if !$warned++;
     return;
   }
 }
@@ -844,7 +852,8 @@ default integration class replaces the default instance.
   });
 
 Integrations instrument a module once it is loaded, regardless of whether it
-is loaded before or after C<init>. They never load modules themselves.
+is loaded before or after C<init>. They never load modules themselves. Their
+constructors die on unknown arguments, so a misspelt one is noticed.
 
 =head3 default_integrations
 
@@ -858,6 +867,15 @@ FastCGI; Mojo::Log and Log::Log4perl, see L<Sentry::Integration::Logging>). Cust
 Integrations patch code process-wide and only once, but a patched call is
 only recorded while the current client has the integration enabled. An
 C<init> with other integration options therefore takes effect.
+
+=head3 disabled_integrations
+
+  Sentry::SDK->init({
+    disabled_integrations => ['Sentry::Integration::Redis'],
+  });
+
+Integrations not to use, as class names or instances, like sentry-python's
+option of that name: e.g. one default integration, keeping the others.
 
 =head3 transport
 
