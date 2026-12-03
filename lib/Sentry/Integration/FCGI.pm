@@ -55,11 +55,23 @@ sub _finish ($orig, $fcgi, @args) {
   guarded(sub { $state->{request}->finish }) if $state;
 
   my @result = $orig->($fcgi, @args);
-  if ($state) {
-    Sentry::Scope->set_scopes($state->{previous}->@*);
-    guarded(sub { $state->{request}->release });
-  }
+  _leave($state) if $state;
   return wantarray ? @result : $result[0];
+}
+
+sub _leave ($state) {
+  Sentry::Scope->set_scopes($state->{previous}->@*);
+  guarded(sub { $state->{request}->release });
+  return;
+}
+
+# A loop left without Finish (e.g. by last or exit) leaves its request
+# unfinished; the process ends its response anyway
+END {
+  for my $state (delete @Serving{ keys %Serving }) {
+    guarded(sub { $state->{request}->finish });
+    _leave($state);
+  }
 }
 
 # Like mod_perl's phases, Accept and Finish are separate calls: no block can
@@ -110,7 +122,8 @@ named after method and path, source C<url>). Applications instrumented on
 their own, such as L<CGI::Application>, adopt it and give it their name
 and HTTP status. Events captured during the request are sent once it is
 finished, i.e. when the application calls C<Finish> or accepts the next
-request: the client has the whole response by then.
+request: the client has the whole response by then. A loop left without
+either finishes its last request when the process exits.
 
 The request data of events contains method, URL, query string, headers and
 cookies; the body only once an application instrumented on its own (such

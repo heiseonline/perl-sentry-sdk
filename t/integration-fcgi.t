@@ -253,6 +253,24 @@ describe 'Sentry::Integration::FCGI' => sub {
     is scalar <$fh>, 1;
   };
 
+  it 'sends the last request of a loop left without Finish' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        print "Content-Type: text/plain\r\n\r\nok";
+        exit;
+      }
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
+      [['transaction', 'GET /app.fcgi']];
+  };
+
   it 'lets a CGI::Application in a CGI::Fast loop adopt the request' => sub {
     my ($pid, $port) = start_worker(
       1,
