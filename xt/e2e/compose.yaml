@@ -56,7 +56,11 @@ services:
   frontend:
     <<: *perl-service
     hostname: frontend
-    command: ["perl", "frontend.pl", "prefork", "-w", "2", "-p", "-l", "http://*:3000", "-m", "production"]
+    # As deployments often run it: behind the proxy, but without -p, so Mojolicious
+    # ignores X-Forwarded-*; one --listen per address
+    command: ["perl", "frontend.pl", "prefork", "--mode", "production", "--workers", "2",
+      "--pid-file", "/tmp/frontend.pid",
+      "--listen", "http://frontend:3000", "--listen", "http://127.0.0.1:3000"]
     depends_on:
       mysql:
         condition: service_healthy
