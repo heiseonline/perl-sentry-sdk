@@ -47,7 +47,6 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
-  TODO_CANCELLED => 'behind nginx, Mojolicious transactions end as cancelled',
   TODO_PLUGIN_INIT =>
     'the request that initializes the SDK through the plugin waits for the send',
 };
@@ -148,10 +147,7 @@ subtest 'frontend transaction' => sub {
   plan skip_all => 'not in Sentry' if !$order;
   my $trace = $order->{contexts}{trace};
   is $trace->{op}, 'http.server', 'op';
-  {
-    local $TODO = TODO_CANCELLED;
-    is $trace->{status}, 'ok', 'status';
-  }
+  is $trace->{status}, 'ok', 'status';
 
   my @queries = spans($order, op => 'db');
   # Sentry's API returns SQL reformatted over several lines
