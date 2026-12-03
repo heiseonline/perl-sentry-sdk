@@ -118,6 +118,20 @@ is request('/checkout')->{status}, 502, 'checkout fails in the backend';
 is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 
+# Plain CGI: what the client receives must not depend on the SDK
+my %cgi_status = (
+  'hello.pl' => 200, 'missing.pl' => 404, 'crash.pl' => 500, 'late.pl' => 200, 'download.pl' => 200,
+);
+for my $script (sort keys %cgi_status) {
+  my $with    = request("/cgi-bin/$script");
+  my $without = request("/plain-cgi-bin/$script");
+  is $with->{status}, $cgi_status{$script}, "CGI $script: status";
+  is_deeply [@$with{qw(status content)}, $with->{headers}{'content-type'}],
+    [@$without{qw(status content)}, $without->{headers}{'content-type'}],
+    "CGI $script: the same response as without the SDK";
+}
+is request('/cgi-bin/shop.pl')->{status}, 200, 'CGI::Application as CGI script';
+
 # With the profile "extended": the integrations beyond the common stack
 if (EXTENDED) {
   is request('/search/books')->{status}, 200, 'search';
@@ -138,7 +152,7 @@ isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock
   'failing job';
 system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
   or diag 'hypnotoad did not stop';
-is system(@compose, qw(stop -t 30 frontend hypnotoad account backend modperl)), 0,
+is system(@compose, qw(stop -t 30 frontend hypnotoad account backend modperl cgi)), 0,
   'services stopped';
 
 # What each request leaves in Sentry, once Sentry has processed it
@@ -179,6 +193,14 @@ my @expected = (
   [modperl  => 'error',       '#crash http://modperl:8080/'],
   [backend  => 'transaction', '/discounts/'],
   [account  => 'error',       'stock-sync'],
+  [cgi      => 'transaction', '/cgi-bin/hello.pl'],
+  [cgi      => 'transaction', '/cgi-bin/missing.pl'],
+  [cgi      => 'transaction', '/cgi-bin/crash.pl'],
+  [cgi      => 'error',       '/cgi-bin/crash.pl'],
+  [cgi      => 'transaction', '/cgi-bin/late.pl'],
+  [cgi      => 'error',       '/cgi-bin/late.pl'],
+  [cgi      => 'transaction', '/cgi-bin/download.pl'],
+  [cgi      => 'transaction', '#front'],
 );
 my @expected_extended = (
   [frontend => 'transaction', '/search/'],
@@ -295,6 +317,22 @@ subtest 'cron monitors' => sub {
   }
 };
 
+subtest 'plain CGI' => sub {
+  my %status = (
+    'hello.pl' => 'ok', 'missing.pl' => 'not_found', 'crash.pl' => 'internal_error',
+    'late.pl'  => 'internal_error', 'download.pl' => 'ok',
+  );
+  for my $script (sort keys %status) {
+    my $transaction = $event{"cgi transaction /cgi-bin/$script"} or next;
+    is $transaction->{contexts}{trace}{status}, $status{$script}, "$script: status";
+    is $count{"cgi transaction /cgi-bin/$script"}, 1, "$script: one transaction";
+    is((entry($transaction, 'request') // {})->{url}, FRONTEND . "/cgi-bin/$script",
+      "$script: URL of the request");
+  }
+  my $crash = $event{'cgi error /cgi-bin/crash.pl'};
+  is $crash && tag($crash, 'handled'), 'no', 'crash.pl: unhandled';
+};
+
 subtest 'connections to the database' => sub {
   my @connects = grep { ($_->{description} // '') eq 'connect' }
     map { spans($_, op => 'db') } values %event;
@@ -310,6 +348,7 @@ subtest 'origin of transactions and spans' => sub {
     account   => 'auto.http.cgi_application',    # adopted from FCGI
     backend   => 'auto.http.plack',
     modperl   => 'auto.http.cgi_application',    # adopted from mod_perl
+    cgi       => 'auto.http.cgi',
   );
   my %span = (
     'db'              => qr/\Aauto\.db\.(?:dbi|dbix_class|mongodb|elasticsearch)\z/,
@@ -323,7 +362,10 @@ subtest 'origin of transactions and spans' => sub {
   for my $name (sort grep {/ transaction /} keys %event) {
     my ($service) = split ' ', $name;
     my $origin = $event{$name}{contexts}{trace}{origin} // '';
-    my $expected = $name =~ / order-summary\z/ ? 'manual' : $transaction{$service};
+    my $expected = {
+      'account transaction order-summary' => 'manual',
+      'cgi transaction #front'            => 'auto.http.cgi_application',    # adopted from CGI
+    }->{$name} // $transaction{$service};
     push @wrong, "$name: $origin" if $origin ne $expected;
     for my $span ((entry($event{$name}, 'spans') // [])->@*) {
       my $origin = $span->{origin} // '';

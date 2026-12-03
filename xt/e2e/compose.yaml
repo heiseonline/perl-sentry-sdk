@@ -48,6 +48,8 @@ services:
         condition: service_healthy
       hypnotoad:
         condition: service_healthy
+      cgi:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
       interval: 1s
@@ -124,6 +126,17 @@ services:
     command: ["starman", "--workers", "2", "--listen", "0.0.0.0:5000", "backend.psgi"]
     healthcheck:
       test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:5000')"]
+      interval: 1s
+      retries: 30
+
+  # Plain CGI scripts under Apache's mod_cgid
+  cgi:
+    <<: *perl-service
+    hostname: cgi
+    stop_signal: SIGWINCH
+    command: ["apache2", "-f", "/app/cgi/httpd.conf", "-DFOREGROUND"]
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:8081')"]
       interval: 1s
       retries: 30
 
