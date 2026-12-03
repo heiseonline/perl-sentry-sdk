@@ -640,7 +640,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'works without a DSN' => sub {
-    local $ENV{SENTRY_DSN};
+    Sentry::SDK->init({});    # no client of an earlier application to keep
     my @warnings;
     local $SIG{__WARN__} = sub { push @warnings, @_ };
 

@@ -1,5 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
+use Local::Hermetic;
 use Sentry::Base;
 
 use Local::HttpServer;
