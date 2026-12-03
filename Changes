@@ -545,6 +545,8 @@ Revision history for Sentry-SDK
     - AnyEvent and EV are new test recommendations: the tests of the
       AnyEvent integration run with the pure-Perl loop and with EV, and are
       skipped without them. Migration: none.
+    - Archive::Zip is a new test recommendation for the tests of its
+      integration. Migration: none.
     - Redis, Redis::Fast and Cache::Memcached are new test
       recommendations: the tests of their integrations run with those
       installed, against a fake server. Migration: none.
@@ -934,6 +936,12 @@ Revision history for Sentry-SDK
       watchers (timer, io, idle, signal, child, also via AE::), condvars,
       AnyEvent::Handle reads and setters and DNS requests run in the
       scopes they were registered in, with any backend.
+    - Sentry::Integration::ArchiveZip (default): reading, writing,
+      extracting and adding directory trees with Archive::Zip as spans
+      (ops file.zip.read, file.zip.write, file.zip.extract, file.zip.add)
+      named after the file, with file.size and file.zip.member_count; the
+      path (file.path) only with send_default_pii. Status codes other than
+      AZ_OK mark the span internal_error.
     - Sentry::Integration::TemplateToolkit (default): Template Toolkit
       rendering shows up in traces instead of as an unexplained gap, e.g.
       in CGI::Application applications using CGI::Application::Plugin::TT.

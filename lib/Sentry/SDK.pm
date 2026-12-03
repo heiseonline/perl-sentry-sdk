@@ -735,6 +735,10 @@ Reading, writing and processing images with L<Image::Magick>.
 
 Operations of L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>.
 
+=item L<Sentry::Integration::ArchiveZip>
+
+Reading, writing and extracting archives with L<Archive::Zip>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):
