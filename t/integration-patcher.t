@@ -7,7 +7,6 @@ use Sentry::Integration::Patcher qw(restore_all when_loaded);
 # Test::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
 use Capture::Tiny 'capture_stderr';
-use Test::Exception;
 
 {
 
@@ -149,10 +148,10 @@ describe 'Sentry::Integration::Patcher' => sub {
     };
 
     it 'dies for unknown methods' => sub {
-      throws_ok {
-        patch_around('My::Counter', nope => sub { })
-      }
-      qr/no such method/;
+      eval {
+        patch_around('My::Counter', nope => sub { });
+      };
+      like $@, qr/no such method/;
     };
   };
 
@@ -196,7 +195,8 @@ describe 'Sentry::Integration::Patcher' => sub {
       my $ran = 0;
       when_loaded('Lazy::Broken' => sub { $ran++ });
 
-      throws_ok { require Lazy::Broken } qr/Lazy::Broken is broken/;
+      eval { require Lazy::Broken };
+      like $@, qr/Lazy::Broken is broken/;
       is $ran, 0;
     };
 
@@ -204,9 +204,11 @@ describe 'Sentry::Integration::Patcher' => sub {
       when_loaded('Lazy::Failing' => sub { die 'callback failed' });
       $INC{'Lazy/Failing.pm'} = __FILE__;
 
+      my $lived;
       my $stderr = capture_stderr {
-        lives_ok { Sentry::Integration::Patcher::run_pending() };
+        $lived = eval { Sentry::Integration::Patcher::run_pending(); 1 };
       };
+      ok $lived;
       like $stderr, qr/Instrumenting Lazy\/Failing\.pm failed/;
     };
   };

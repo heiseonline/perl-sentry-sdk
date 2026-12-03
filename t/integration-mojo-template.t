@@ -13,7 +13,6 @@ use Sentry::Integration::MojoTemplate;
 use Sentry::Stacktrace;
 use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
-use Test::Exception;
 
 my $template_dir = tempdir(CLEANUP => 1);
 {
@@ -132,9 +131,10 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     no warnings 'redefine';
     local *Mojo::Template::parse = sub { die "parse failed\n" };
 
-    throws_ok { Mojo::Template->new->render('foo') } qr/^parse failed$/;
-    is_deeply [map { defined $_->timestamp, $_->status } $span->spans->@*],
-      [1, 'internal_error'];
+    eval { Mojo::Template->new->render('foo') };
+    is_deeply [$@,
+      map { defined $_->timestamp, $_->status } $span->spans->@*],
+      ["parse failed\n", 1, 'internal_error'];
   };
 
   # Mojo::Template returns the exception of a failed template instead of

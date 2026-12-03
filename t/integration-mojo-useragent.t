@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
-use HTTP::Status qw(:constants);
+use Local::HttpStatus qw(HTTP_CREATED);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
 use Mojolicious;

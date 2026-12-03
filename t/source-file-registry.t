@@ -5,7 +5,6 @@ use Local::Spec;
 use Mock::Sentry::Cache;
 use File::Temp qw(tempdir);
 use Sentry::SourceFileRegistry;
-use Test::Exception;
 
 sub write_file ($path, $bytes) {
   open my $fh, '>:raw', $path or die "$path: $!";

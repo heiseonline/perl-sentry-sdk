@@ -36,6 +36,16 @@
                }
             }
          }
+      },
+      "plack" : {
+         "description" : "PSGI middleware",
+         "prereqs" : {
+            "runtime" : {
+               "requires" : {
+                  "Plack" : "0"
+               }
+            }
+         }
       }
    },
    "prereqs" : {
@@ -70,7 +80,7 @@
             "HTTP::Tiny" : "0.076",
             "IO::Socket::SSL" : "1.968",
             "JSON::PP" : "0",
-            "List::Util" : "1.44",
+            "List::Util" : "0",
             "Net::SSLeay" : "1.49",
             "Time::HiRes" : "0",
             "perl" : "5.030"
@@ -81,21 +91,27 @@
       },
       "test" : {
          "recommends" : {
-            "Mojolicious" : "8"
+            "CGI::Application::Plugin::TT" : "0",
+            "CGI::Fast" : "0",
+            "CGI::PSGI" : "0",
+            "Cache::Memcached" : "0",
+            "FCGI" : "0",
+            "Log::Log4perl" : "0",
+            "Mojolicious" : "8",
+            "Plack" : "0",
+            "Redis" : "0",
+            "Redis::Fast" : "0",
+            "Starman" : "0",
+            "Template" : "0"
          },
          "requires" : {
             "CGI" : "0",
             "CGI::Application" : "0",
             "Capture::Tiny" : "0",
             "DBD::SQLite" : "0",
-            "Devel::Cycle" : "0",
             "Devel::StackTrace" : "0",
             "Exception::Class" : "0",
-            "HTTP::Status" : "0",
-            "Import::Into" : "0",
             "LWP::UserAgent" : "0",
-            "PadWalker" : "0",
-            "Test::Exception" : "0",
             "Test::Spec" : "0",
             "Try::Tiny" : "0",
             "URI" : "0"

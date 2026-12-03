@@ -4,13 +4,12 @@ use Local::Spec;
 
 use CGI;
 use Capture::Tiny qw(capture);
-use Devel::Cycle  qw(find_cycle);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
 use File::Temp   ();
 use POSIX        ();
 use Sentry::JSON qw(false);
-use Scalar::Util qw(refaddr);
+use Scalar::Util qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::DSN;
 use Sentry::SDK;
@@ -350,7 +349,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
   };
 
-  it 'cleans itself up' => sub {
+  it 'leaves the application object to be freed after the request' => sub {
     my $app = My::Application->new;
     {
       local $ENV{REQUEST_METHOD}      = 'GET';
@@ -358,8 +357,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       $app->run;
     }
 
-    my ($cycle_out, $cycle_err) = capture { find_cycle($app) };
-    is_deeply [$cycle_out, $cycle_err], ['', ''];
+    weaken(my $weak_app = $app);
+    undef $app;
+    is $weak_app, undef;
   };
 
   describe 'initialization' => sub {

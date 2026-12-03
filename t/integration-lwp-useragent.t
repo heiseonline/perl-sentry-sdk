@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Options qw(set_options);
-use HTTP::Status ':constants';
+use Local::Options    qw(set_options);
+use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
 use Scalar::Util 'looks_like_number';
 use Mock::LWP::UserAgent;
 use Sentry::Client;

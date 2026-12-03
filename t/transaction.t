@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Devel::Cycle qw(find_cycle);
 use Mock::Sentry::Client;
+use Scalar::Util qw(weaken);
 use Sentry::Scope;
 use Sentry::Tracing::Transaction;
 
@@ -18,15 +18,18 @@ describe 'Sentry::Tracing::Transaction' => sub {
     $tx = Sentry::Tracing::Transaction->new;
   };
 
-  it 'has no reference cycles with child spans' => sub {
-    my $child = $tx->start_child({ op => 'child' });
-    $child->start_child({ op => 'grandchild' });
-    $child->transaction;
-    $tx->transaction;
+  it 'is freed with its child spans' => sub {
+    my $child      = $tx->start_child({ op => 'child' });
+    my $grandchild = $child->start_child({ op => 'grandchild' });
+    my $belongs    = $grandchild->transaction == $tx;
 
-    my $cycles = 0;
-    find_cycle($tx, sub { $cycles++ });
-    is_deeply [$cycles, $child->transaction == $tx], [0, 1];
+    weaken(my $weak_tx         = $tx);
+    weaken(my $weak_child      = $child);
+    weaken(my $weak_grandchild = $grandchild);
+    undef $_ for $tx, $child, $grandchild;
+
+    is_deeply [$belongs, $weak_tx, $weak_child, $weak_grandchild],
+      [1, undef, undef, undef];
   };
 
   describe 'finish()' => sub {

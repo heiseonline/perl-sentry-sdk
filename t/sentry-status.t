@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use HTTP::Status qw(:constants);
+use Local::HttpStatus qw(HTTP_NOT_FOUND HTTP_OK HTTP_SERVICE_UNAVAILABLE);
 use Sentry::Tracing::Status;
 use Test::More;
 

@@ -13,7 +13,6 @@ use Sentry::Severity;
 use Sentry::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
 use Sentry::Tracing::Transaction;
-use Test::Exception;
 
 sub scope_state ($scope) {
   return {

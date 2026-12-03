@@ -2,7 +2,7 @@ package Mock::LWP::UserAgent;
 use Sentry::Base 'LWP::UserAgent';
 
 use HTTP::Response;
-use HTTP::Status ':constants';
+use Local::HttpStatus qw(HTTP_OK);
 
 has next_status_code => HTTP_OK;
 has requests         => sub { [] };

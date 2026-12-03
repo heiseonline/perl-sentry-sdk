@@ -7,7 +7,7 @@ requires 'IO::Socket::SSL', '1.968';
 requires 'Net::SSLeay',     '1.49';
 
 requires 'JSON::PP';
-requires 'List::Util', '1.44';
+requires 'List::Util';
 requires 'Time::HiRes';
 requires 'perl', '5.030';
 
@@ -31,15 +31,10 @@ on 'test' => sub {
   requires 'DBD::SQLite';
   requires 'CGI';
   requires 'CGI::Application';
-  requires 'Devel::Cycle';
   requires 'Devel::StackTrace';
   requires 'Exception::Class';
-  requires 'Import::Into';
-  requires 'PadWalker';
-  requires 'HTTP::Status';
   requires 'LWP::UserAgent';
   requires 'URI';
-  requires 'Test::Exception';
   requires 'Test::Spec';
   requires 'Try::Tiny';
 

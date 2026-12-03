@@ -6,7 +6,7 @@ use Local::Options qw(set_options);
 use Local::NeedsMojolicious;
 
 use Capture::Tiny 'capture_stderr';
-use HTTP::Status qw(:constants);
+use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
 use IO::Socket::IP;
 use Mock::Sentry::Sender;

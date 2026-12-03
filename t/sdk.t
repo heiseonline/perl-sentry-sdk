@@ -14,7 +14,6 @@ use Sentry::SDK;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
 use Sys::Hostname 'hostname';
-use Test::Exception;
 use version;
 
 sub default_options () {
@@ -184,7 +183,7 @@ describe 'Sentry::SDK' => sub {
 
       isa_ok client, 'Sentry::Client::NoOp';
 
-      lives_ok { Sentry::SDK->capture_message('foo') };
+      ok eval { Sentry::SDK->capture_message('foo'); 1 };
     };
 
     it 'stays off, warning once, if its transport cannot be created' => sub {

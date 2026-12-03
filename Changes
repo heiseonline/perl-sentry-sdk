@@ -528,7 +528,11 @@ Revision history for Sentry-SDK
     - Perl::Critic, Test::Pod and Test::Pod::Coverage are no longer test
       requirements, only developer ones: installing the SDK no longer pulls
       in Perl::Critic, PPI and their dependencies. Migration: none.
-    - Import::Into (pure Perl) is a new test requirement. Migration: none.
+    - Devel::Cycle, PadWalker and Test::Exception are no longer test
+      requirements: the tests check that objects are freed with weak
+      references and catch exceptions with eval. List::Util needs no
+      minimum version any more, the one of perl 5.30 has all the SDK uses.
+      Migration: none.
     - CGI::Fast, FCGI, Plack and Starman are new test recommendations: the
       tests of the FastCGI integration and the PSGI middleware (Starman:
       under a preforking server) are skipped without them. Migration:
