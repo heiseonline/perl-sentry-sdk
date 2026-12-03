@@ -21,7 +21,8 @@ my %VALIDATORS = (
   (map { ($_ => \&_code) } _CALLBACKS),
   (
     map { ($_ => \&_flag) }
-      qw(attach_stacktrace background_sender debug default_integrations
+      qw(attach_stacktrace auto_session_tracking background_sender debug
+      default_integrations
       include_source_context
       record_sql_params send_client_reports send_default_pii
       strict_trace_continuation)
@@ -73,6 +74,7 @@ use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
 
 my %DEFAULTS = (
   attach_stacktrace           => sub {0},
+  auto_session_tracking       => sub {1},
   default_integrations        => sub {1},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_source_context      => sub {1},

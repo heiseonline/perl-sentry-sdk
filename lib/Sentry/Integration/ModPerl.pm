@@ -49,6 +49,9 @@ sub setup_once ($self, $add_global_event_processor) {
   my $problem = _load_api();
   return $self->disable($problem) if defined $problem;
 
+  # Also the parent process of the workers, which serves no request
+  Sentry::Runtime->runs_web_application;
+
   logger->warn('Sentry::Integration::ModPerl supports only the prefork MPM;'
       . ' threaded MPMs are untested')
     if Apache2::MPM->is_threaded;

@@ -191,6 +191,27 @@ describe 'Sentry::Integration::FCGI' => sub {
     unlink "$dir/sent";
   };
 
+  # Also the manager of a process pool, which serves no request: its
+  # release health is that of the requests. In a process of its own, as
+  # the integration is installed once per process.
+  it 'tells that the process runs a web application' => sub {
+    my $code = <<~'PERL';
+      use FCGI;
+      use Sentry::Runtime;
+      use Sentry::SDK;
+      use Sentry::Transport::Memory;
+      my $before = Sentry::Runtime->is_web_application;
+      Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+      print $before ? 1 : 0, Sentry::Runtime->is_web_application ? 1 : 0;
+      PERL
+    open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $code
+      or die "Cannot run perl: $!";
+    my $output = do { local $/ = undef; readline $child };
+    close $child;
+
+    is_deeply [$output, $?], ['01', 0];
+  };
+
   it 'gives each request of an FCGI loop a transaction, sent after it' =>
     sub {
       my ($pid, $port) = start_worker(

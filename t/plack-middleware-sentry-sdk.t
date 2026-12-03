@@ -161,6 +161,30 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     Sentry::Transport::Queue->reset_all;
   };
 
+  # Requests are the release health of a server, not its processes
+  it 'counts the requests as sessions' => sub {
+    Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
+    serve(uri => '/');
+    serve(uri => '/capture');
+    eval { serve(uri => '/dies') };
+    Sentry::SDK->close;
+
+    is_deeply [
+      map {
+        my $payload = decode_json(encode_json($_->payload));
+        delete $_->{started} for $payload->{aggregates}->@*;
+        [$_->type, $payload];
+      } grep { $_->type =~ /\Asessions?\z/ }
+      map { $_->items->@* } $transport->envelopes->@*
+      ],
+      [[
+        sessions => {
+          attrs      => { release => 'app@1.0', environment => 'production' },
+          aggregates => [{ exited => 2, crashed => 1 }],
+        }
+      ]];
+  };
+
   it 'gives every request a transaction and its scopes' => sub {
     serve(uri => '/capture?user=jane');
     serve(uri => '/missing');

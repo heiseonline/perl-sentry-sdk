@@ -24,6 +24,7 @@ sub register ($self, $app, $conf) {
   # manager opened for events at startup
   $app->hook(
     before_server_start => sub ($server, @) {
+      Sentry::Runtime->runs_web_application;
       guarded(sub { _disconnect() }) if $server->isa('Mojo::Server::Prefork');
     }
   );

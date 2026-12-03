@@ -71,6 +71,10 @@ sub install ($self) {
           __PACKAGE__, relocate_messages => 0);
       }
       $self->activate;
+
+      # Also the manager of a process pool (e.g. FCGI::ProcManager), which
+      # serves no request itself
+      Sentry::Runtime->runs_web_application;
       guarded(\&_adopt_accepted);
     }
   );

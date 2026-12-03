@@ -11,7 +11,9 @@ use IO::Select;
 use IO::Socket::IP;
 use Mock::Sentry::Sender;
 use Mojo::JSON qw(false);
+use Mojo::Server::Daemon;
 use Mojolicious::Plugin::SentrySDK;
+use Sentry::Runtime;
 use Sentry::SDK;
 use Mojo::IOLoop;
 use Mojo::Promise;
@@ -455,6 +457,20 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ];
   };
 
+  # Also the manager of a preforking server, which serves no request: its
+  # release health is that of the requests
+  it 'tells that the process runs a web application once a server starts' =>
+    sub {
+      Sentry::Runtime->reset;
+      my $before = Sentry::Runtime->is_web_application;
+      $t->app->plugins->emit_hook(
+        before_server_start => Mojo::Server::Daemon->new(app => $t->app),
+        $t->app
+      );
+
+      is_deeply [$before, Sentry::Runtime->is_web_application], ['', 1];
+    };
+
   it 'filters the session cookie, whatever its name' => sub {
     $t->app->sessions->cookie_name('my_app');
     $t->app->hook(
@@ -868,7 +884,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'keeps a client the application initialized itself' => sub {
     my $code = <<~'PERL';
       use Mojolicious::Lite;
-      Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own' });
+      Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own',
+        auto_session_tracking => 0 });
       plugin 'SentrySDK';
       print Sentry::SDK->get_client->get_options->{release} // 'none';
       PERL

@@ -21,6 +21,9 @@ use Sentry::Stacktrace::Origin          ();
 use Sentry::Stacktrace::Registry        ();
 use Sentry::Envelope                    ();
 use Sentry::Envelope::Item              ();
+use Sentry::Runtime                     ();
+use Sentry::Session                     qw(APPLICATION);
+use Sentry::Session::Flusher            ();
 use Sentry::Transport::ClientReports
   qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
 use Sentry::Transport::Http ();
@@ -29,6 +32,9 @@ use Time::HiRes             qw(time);
 use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
+
+# Relay accepts at most 100 items per envelope
+use constant _MAX_ITEMS_PER_ENVELOPE => 100;
 
 # Loopback and private networks: a DSN pointing there is a local or
 # in-house relay. Only IP literals count, a host name may resolve anywhere.
@@ -57,6 +63,8 @@ has transport => sub ($self) {
 has _closed => 0;
 has integrations =>
   sub ($self) { Sentry::Integration->resolve($self->_options) };
+has _session_flusher     => sub { Sentry::Session::Flusher->new };
+has _application_session => undef;
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
@@ -185,7 +193,7 @@ sub capture_message (
 ) {
   my $event = $self->event_from_message($message, $level, $hint);
 
-  return $self->_capture_event($event, $hint, $scope);
+  return $self->_capture_event($event, $hint, $scope, message => 1);
 }
 
 sub capture_event ($self, $event, $hint = undef, $scope = undef) {
@@ -275,14 +283,17 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
   return $self->_capture_event($event, $hint, $scope);
 }
 
-# Returns the event id, or undef if the event was not sent
-sub _capture_event ($self, $event, $hint = undef, $scope = undef) {
+# Returns the event id, or undef if the event was not sent. %how: message
+# (captured by capture_message)
+sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
   return undef if $self->_closed;
 
   # A copy: event processors add to the hint (e.g. the CGI::Application
   # object), the caller's hash must stay as it is
   return try_catch(
-    sub { $self->_process_event($event, { ($hint // {})->%* }, $scope) },
+    sub {
+      $self->_process_event($event, { ($hint // {})->%* }, $scope, %how);
+    },
     sub ($error) {
       logger->error("Capturing the event failed: $error");
       $self->_record_discard(INTERNAL_SDK_ERROR, $event);
@@ -315,15 +326,117 @@ sub _record_discard ($self, $reason, $event) {
 # shutdown_timeout, as in sentry-python). Returns whether all was sent. See
 # Sentry::SDK->flush.
 sub flush ($self, $timeout = undef) {
+  $self->_send_sessions;
   return $self->transport->flush($timeout
       // $self->_options->{shutdown_timeout});
 }
 
-# Like flush, but the client captures nothing afterwards
+# Like flush, but the client captures nothing afterwards: the session of
+# the program ends
 sub close ($self, $timeout = undef) {
+  $self->end_application_session;
   my $flushed = $self->flush($timeout);
   $self->_closed(1);
   return $flushed;
+}
+
+# A release health session on $scope, the isolation scope of the program
+# (mode application) or a request (mode request). Sessions belong to a
+# release: undef without one.
+sub start_session ($self, $scope, $mode = APPLICATION) {
+  return undef if $self->_closed;
+  my $options = $self->_options;
+  return undef if !defined $options->{release};
+
+  my $session = Sentry::Session->start(
+    mode        => $mode,
+    release     => $options->{release},
+    environment => $options->{environment} // 'production',
+    user        => $scope->user,
+  );
+  if ($mode eq APPLICATION) {
+    $self->end_application_session;
+    $self->_application_session($session);
+  }
+  $scope->session($session);
+  return $session;
+}
+
+# Initializing again with the same release and environment (e.g. by a
+# framework plugin after the application) continues the session of the
+# program. Otherwise the previous client ends it when it is closed: the
+# attributes of a session must not change.
+sub continue_application_session ($self, $scope, $previous) {
+  my $session = $previous->isa(__PACKAGE__) && $previous->_application_session;
+  my $options = $self->_options;
+  if ( $session
+    && !$session->is_ended
+    && $session->belongs_to_this_process
+    && defined $options->{release}
+    && $session->release eq $options->{release}
+    && $session->environment eq ($options->{environment} // 'production')) {
+    $previous->_application_session(undef);
+    $self->_application_session($session);
+    $scope->session($session);
+    return $session;
+  }
+
+  $scope->session(undef);
+  return $self->start_session($scope);
+}
+
+sub end_session ($self, $session, $status = undef) {
+  $session->end($status);
+  $self->capture_session($session);
+  return;
+}
+
+# Ends the session of the program, see Sentry::SDK->end_session
+sub end_application_session ($self, $status = undef) {
+  my $session = $self->_application_session // return;
+  $self->_application_session(undef);
+  $self->end_session($session, $status);
+  return;
+}
+
+# Ended sessions wait to be sent with others, at most a minute
+sub capture_session ($self, $session) {
+  return if $self->_closed || !$session->belongs_to_this_process;
+
+  # A program serving requests has no session of its own, see
+  # https://develop.sentry.dev/sdk/telemetry/sessions/#server-mode
+  return logger->log('Not sending the session of a web application')
+    if $session->mode eq APPLICATION && Sentry::Runtime->is_web_application;
+
+  # At exit, e.g. a request a FastCGI loop left unfinished, which an END
+  # block running after the flush of Sentry::SDK ends
+  my $flusher = $self->_session_flusher;
+  $flusher->add($session);
+  $self->_send_sessions if $flusher->is_due || ${^GLOBAL_PHASE} eq 'END';
+  return;
+}
+
+sub _send_sessions ($self) {
+  my @items = $self->_session_flusher->take_items or return;
+  $self->_send_items(@items);
+  return;
+}
+
+sub _send_items ($self, @items) {
+  my $sdk = ($self->_options->{_metadata} // {})->{sdk};
+  while (my @batch = splice @items, 0, _MAX_ITEMS_PER_ENVELOPE) {
+    $self->transport->send_envelope(
+      Sentry::Envelope->for_items($self->_dsn, $sdk, @batch));
+  }
+  return;
+}
+
+# Spec of release health: errors dropped by sampling or rate limits count,
+# those dropped by ignore_errors, event processors and before_send don't
+sub _count_for_session ($event, $scope, %how) {
+  my $session = $scope && $scope->session or return;
+  $session->record_event($event, %how);
+  return;
 }
 
 # The parts of the event filled with arbitrary data by the application or
@@ -490,7 +603,7 @@ sub _event_scrubber ($self) {
   return $scrubber // Sentry::DataScrubber->from_options($self->_options);
 }
 
-sub _process_event ($self, $event, $hint, $scope) {
+sub _process_event ($self, $event, $hint, $scope, %how) {
   my $options        = $self->_options;
   my $is_transaction = ($event->{type} // '') eq 'transaction';
 
@@ -500,10 +613,12 @@ sub _process_event ($self, $event, $hint, $scope) {
     return $self->_discard(EVENT_PROCESSOR, 'ignore_transactions', $event)
       if $self->_is_ignored_transaction($event);
   } else {
-    return $self->_discard(SAMPLE_RATE, 'sample_rate', $event)
-      if random() >= $options->{sample_rate};
     return $self->_discard(EVENT_PROCESSOR, 'ignore_errors', $event)
       if $self->_is_ignored_error($event, $hint);
+    if (random() >= $options->{sample_rate}) {
+      _count_for_session($event, $scope, %how);
+      return $self->_discard(SAMPLE_RATE, 'sample_rate', $event);
+    }
   }
 
   my $prepared = $self->_prepare_event($event, $scope, $hint)
@@ -529,6 +644,8 @@ sub _process_event ($self, $event, $hint, $scope) {
   # After the callbacks, which often set tags
   $prepared->{tags} = _normalize_tags($prepared->{tags})
     if ref $prepared->{tags} eq 'HASH';
+
+  _count_for_session($prepared, $scope, %how) if !$is_transaction;
 
   $self->_send_event(_extract_sampling_context($prepared));
 
@@ -704,6 +821,18 @@ L<Sentry::SDK/"DISTRIBUTED TRACING">.
 Capture with the data of C<$scope> only (none if not given) and return the
 event id, or C<undef> if the event was not sent. Use the functions of
 L<Sentry::SDK>, which pass the data of all scopes in effect.
+
+=head2 start_session, continue_application_session, end_session, end_application_session, capture_session
+
+  my $session = $client->start_session($isolation_scope, $mode);
+  $client->end_session($session, $status);
+
+The sessions of L<Sentry::SDK/"RELEASE HEALTH"> (L<Sentry::Session>): of
+the program (mode C<application>, one per client, continued by the client
+of the next L<Sentry::SDK/"init">) or of a request (mode C<request>, see
+L<Sentry::Web::Request>). Ended sessions wait to be sent together: by
+L</flush>, or when one ends a minute or more after the first of them.
+C<start_session> returns C<undef> without release.
 
 =head2 event_from_message, event_from_exception
 

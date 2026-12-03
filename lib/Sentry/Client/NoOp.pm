@@ -42,6 +42,16 @@ sub capture_event ($self, @) {undef}
 
 sub record_lost_event ($self, @) {return}
 
+sub start_session ($self, @) {undef}
+
+sub continue_application_session ($self, @) {undef}
+
+sub end_session ($self, @) {return}
+
+sub end_application_session ($self, @) {return}
+
+sub capture_session ($self, @) {return}
+
 sub flush ($self, $timeout = undef) {1}
 
 sub close ($self, $timeout = undef) {1}

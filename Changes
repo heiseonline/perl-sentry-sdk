@@ -639,6 +639,14 @@ Revision history for Sentry-SDK
       plugin, in a hook when a server starts), also without DSN; nothing is
       sent, nothing in the background.
 
+    Release health and crons
+
+    - Release health (#11): with a release, the SDK sends sessions like
+      sentry-python (option auto_session_tracking, default on). Each web
+      request is a session, counted per minute and sent as aggregates;
+      scripts and workers have one session per run, crashed by an uncaught
+      exception. Sentry::SDK->start_session and end_session.
+
     Events and tracing
 
     - Every event carries the runtime and os contexts and server_name.

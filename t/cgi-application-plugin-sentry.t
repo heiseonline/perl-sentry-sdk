@@ -430,7 +430,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
         package main;
         $ENV{CGI_APP_RETURN_ONLY} = 1;
-        Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own' });
+        Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own',
+          auto_session_tracking => 0 });
         My::App->new->run;
         print Sentry::SDK->get_client->get_options->{release} // 'none';
         PERL

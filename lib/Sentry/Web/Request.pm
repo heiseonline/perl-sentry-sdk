@@ -3,7 +3,9 @@ use Sentry::Base -base;
 
 use Exporter                          qw(import);
 use Sentry::Logger                    qw(logger);
+use Sentry::Runtime                   ();
 use Sentry::Scope                     ();
+use Sentry::Session                   qw(REQUEST);
 use Sentry::Tracing::Status           ();
 use Sentry::Transport::Queue          ();
 use Sentry::Try                       qw(try_catch);
@@ -19,6 +21,7 @@ our @EXPORT_OK = qw(guarded);
 
 has data        => undef;    # Sentry::Web::RequestData
 has transaction => undef;
+has session     => undef;    # of release health
 has failed      => 0;
 has cancelled   => 0;
 has finished    => 0;
@@ -59,6 +62,7 @@ sub begin ($class, %args) {
   }
 
   my $self = $class->new(data => $args{data});
+  Sentry::Runtime->runs_web_application;
 
   # Persistent processes serve many requests, each is a trace of its own
   # or continues the caller's. What the process did before belongs to no
@@ -69,6 +73,7 @@ sub begin ($class, %args) {
   $isolation->continue_trace(_headers($args{data}))->clear_breadcrumbs;
   $isolation->last_event_id(undef);
   $isolation->request($self);
+  $self->session(_start_session($isolation));
   guarded(sub {
     my $request_id = $args{data} && $args{data}->request_id;
     $isolation->set_tag(request_id => $request_id) if defined $request_id;
@@ -97,6 +102,21 @@ sub begin ($class, %args) {
     request => $self,
     owner   => 1,
     ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
+  );
+}
+
+# Like sentry-python's track_session of its WSGI middleware. Without one,
+# the errors of the request would count for the session of the process.
+sub _start_session ($isolation) {
+  my $client = Sentry::Scope->get_client;
+  $isolation->session(undef);
+  return undef if !$client->get_options->{auto_session_tracking};
+  return try_catch(
+    sub { $client->start_session($isolation, REQUEST) },
+    sub ($error) {
+      logger->error("Sentry::SDK failed to start a session: $error");
+      return undef;
+    }
   );
 }
 
@@ -178,6 +198,7 @@ sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
   $self->finished(1);
   $http_status //= $self->nested_http_status;
+  $self->_end_session;
 
   my $transaction = $self->transaction or return $self;
   $transaction->set_http_status($http_status) if $http_status;
@@ -188,6 +209,16 @@ sub finish ($self, $http_status = undef) {
   }
   $transaction->finish;
   return $self;
+}
+
+# A failed request crashed by the unhandled error captured, as in
+# sentry-python: an error dropped by ignore_errors or before_send leaves
+# the session alone, as the protocol says
+sub _end_session ($self) {
+  my $session = $self->session or return;
+  $self->session(undef);
+  guarded(sub { Sentry::Scope->get_client->end_session($session) });
+  return;
 }
 
 # Names made from the path of the URL (source url) would carry ids and

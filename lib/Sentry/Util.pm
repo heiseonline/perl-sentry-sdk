@@ -4,17 +4,20 @@ use Sentry::Base;
 use B              ();
 use Exporter       qw(import);
 use List::Util     qw(any);
+use POSIX          qw(strftime);
 use Sentry::Logger qw(logger);
 
 our @EXPORT_OK
   = qw(uuid4 truncate trim parameterize_segment merge random random_hex
-  reject_unknown_attributes without_empty signal_handler at_exit is_exiting);
+  reject_unknown_attributes without_empty signal_handler at_exit is_exiting
+  rfc3339);
 
-use constant _URANDOM     => '/dev/urandom';
-use constant _BYTE_VALUES => 256;
-use constant _UUID_BYTES  => 16;
-use constant _STAT_RDEV   => 6;
-use constant _ELLIPSIS    => '...';
+use constant _URANDOM                 => '/dev/urandom';
+use constant _BYTE_VALUES             => 256;
+use constant _UUID_BYTES              => 16;
+use constant _STAT_RDEV               => 6;
+use constant _ELLIPSIS                => '...';
+use constant _MILLISECONDS_PER_SECOND => 1000;
 
 # [index, mask, bits] of the bytes holding the version (4) and the variant
 # (RFC 4122) of a UUID
@@ -197,6 +200,14 @@ sub at_exit ($cb) {
 
 sub is_exiting () {
   return $Exiting;
+}
+
+# The time of an epoch as Sentry's timestamps write it, in UTC with
+# milliseconds
+sub rfc3339 ($epoch) {
+  my $milliseconds = int(($epoch - int $epoch) * _MILLISECONDS_PER_SECOND);
+  return strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch)
+    . sprintf('.%03dZ', $milliseconds);
 }
 
 sub merge ($target, $source, $key) {

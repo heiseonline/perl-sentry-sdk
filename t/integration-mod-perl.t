@@ -12,6 +12,7 @@ use APR::Table;
 use CGI;
 use Capture::Tiny  qw(capture capture_stderr);
 use Local::ModPerl qw(serve);
+use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
@@ -100,6 +101,12 @@ describe 'Sentry::Integration::ModPerl' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+  };
+
+  # Also the parent process of the workers, which serves no request: its
+  # release health is that of the requests
+  it 'tells that the process runs a web application' => sub {
+    ok(Sentry::Runtime->is_web_application);
   };
 
   it 'gives every request a transaction and its scopes' => sub {

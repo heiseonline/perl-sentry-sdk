@@ -7,6 +7,7 @@ use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
+use Sentry::Envelope::Item;
 use Sentry::Logger qw(logger);
 use Sentry::SDK;
 use Sentry::Transport::Http;
@@ -305,6 +306,37 @@ describe 'Sentry::Transport::Http' => sub {
       send_event($transport, transaction());
 
       is_deeply sent_types($http), ['event', 'transaction'];
+    };
+
+    it 'applies rate limits to sessions and check-ins' => sub {
+      $http->next_response(response(
+        rate_limits => '3600:session;monitor:key'));
+      send_event($transport, {});
+      $transport->send_envelope(Sentry::Envelope->for_items(
+        $transport->dsn,
+        undef,
+        map { Sentry::Envelope::Item->new(type => $_, payload => {}) }
+          qw(session sessions check_in)
+      ));
+      send_event($transport, {});
+
+      is_deeply [sent_types($http),
+        $transport->client_reports->discarded_events],
+        [
+          ['event', 'event'],
+          [
+            {
+              reason   => 'ratelimit_backoff',
+              category => 'monitor',
+              quantity => 1
+            },
+            {
+              reason   => 'ratelimit_backoff',
+              category => 'session',
+              quantity => 2
+            },
+          ]
+        ];
     };
 
     it 'shares the suspension between transports' => sub {

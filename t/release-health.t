@@ -1,0 +1,339 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Capture::Tiny qw(capture);
+use Sentry::JSON  qw(decode_json encode_json false true);
+use Sentry::Runtime;
+use Sentry::SDK;
+use Sentry::Scope;
+use Sentry::Transport::Memory;
+use Sentry::Transport::Queue;
+use Sentry::Web::Request;
+
+my $transport;
+
+sub init (%options) {
+  Sentry::SDK->init({
+    transport => $transport, release => 'app@1.0', %options });
+}
+
+# The session items, without what differs per run
+sub sessions () {
+  return [
+    map {
+      my $payload = decode_json(encode_json($_->payload));
+      delete $payload->@{qw(sid started timestamp duration)};
+      for my $aggregate (($payload->{aggregates} // [])->@*) {
+        delete $aggregate->{started};
+      }
+      [$_->type, $payload];
+    } grep { $_->type eq 'session' || $_->type eq 'sessions' }
+    map { $_->items->@* } $transport->envelopes->@*
+  ];
+}
+
+sub capture_unhandled ($exception) {
+  Sentry::Scope->get_current_scope->capture_exception($exception,
+    { mechanism => { type => 'test', handled => 0 } });
+  return;
+}
+
+sub application_session (%payload) {
+  return [
+    session => {
+      init   => true,
+      status => 'exited',
+      attrs  => { release => 'app@1.0', environment => 'production' },
+      %payload,
+    }
+  ];
+}
+
+sub request ($cb = sub ($request) { }) {
+  Sentry::Web::Request->in_scopes(sub ($) {
+    my $request
+      = Sentry::Web::Request->begin(name => 'GET /', source => 'url');
+    $cb->($request);
+    $request->finish(200);
+    $request->release;
+  });
+  return;
+}
+
+describe 'Release health' => sub {
+  before each => sub {
+    Sentry::Runtime->reset;
+    Sentry::Scope->_reset;
+    $transport = Sentry::Transport::Memory->new;
+  };
+
+  after each => sub {
+    Sentry::Transport::Queue->reset_all;
+  };
+
+  describe 'of a program' => sub {
+    it 'is one session, sent when the client closes' => sub {
+      init();
+      Sentry::SDK->capture_exception("handled\n");
+      Sentry::SDK->capture_message('a message', 'error');
+      Sentry::SDK->set_user({ id => 42 });
+      my $before = sessions;
+      Sentry::SDK->close;
+
+      is_deeply [$before, sessions],
+        [[], [application_session(errors => 1, did => '42')]];
+    };
+
+    it 'crashes with an unhandled exception' => sub {
+      init();
+      capture_unhandled("uncaught\n");
+      Sentry::SDK->close;
+
+      is_deeply sessions,
+        [application_session(errors => 1, status => 'crashed')];
+    };
+
+    it 'counts errors dropped by sampling, but not filtered ones' => sub {
+      init(sample_rate => 0, ignore_errors => ['My::Ignored']);
+      Sentry::SDK->capture_exception("sampled\n");
+      Sentry::SDK->capture_exception(bless {}, 'My::Ignored');
+      Sentry::SDK->close;
+      my $sampled = sessions;
+
+      $transport->clear;
+      init(before_send => sub ($event, $hint) {undef});
+      Sentry::SDK->capture_exception("filtered\n");
+      Sentry::SDK->close;
+
+      is_deeply [$sampled, sessions],
+        [[application_session(errors => 1)], [application_session()]];
+    };
+
+    it 'continues when initialized again with the same release' => sub {
+      init();
+      Sentry::SDK->capture_exception("before\n");
+      init(debug => 0);
+      Sentry::SDK->capture_exception("after\n");
+      Sentry::SDK->close;
+
+      is_deeply sessions, [application_session(errors => 2)];
+    };
+
+    # The attributes of a session must not change
+    it 'starts another one when initialized with another release' => sub {
+      init();
+      Sentry::SDK->capture_exception("before\n");
+      init(release => 'app@1.1');
+      Sentry::SDK->capture_exception("after\n");
+      Sentry::SDK->close;
+
+      is_deeply sessions,
+        [
+          application_session(errors => 1),
+          application_session(
+            errors => 1,
+            attrs  => { release => 'app@1.1', environment => 'production' }
+          )
+        ];
+    };
+
+    it 'ends when initialized again without release' => sub {
+      init();
+      init(release => undef);
+      Sentry::SDK->capture_exception("after\n");
+      my $session = Sentry::Scope->get_isolation_scope->session;
+      Sentry::SDK->close;
+
+      is_deeply [$session, sessions], [undef, [application_session()]];
+    };
+
+    it 'does not count log records' => sub {
+      init();
+      Sentry::SDK->capture_event(
+        { level => 'error', logentry => { message => 'logged' } });
+      Sentry::SDK->capture_event({ level => 'error', message => 'an event' });
+      Sentry::SDK->close;
+
+      is_deeply sessions, [application_session(errors => 1)];
+    };
+
+    it 'can be ended and started again' => sub {
+      init();
+      Sentry::SDK->end_session;
+      Sentry::SDK->start_session;
+      Sentry::SDK->capture_exception("in the second\n");
+      Sentry::SDK->close;
+
+      is_deeply sessions,
+        [application_session(), application_session(errors => 1)];
+    };
+
+    it 'needs a release and auto_session_tracking' => sub {
+      init(release => undef);
+      Sentry::SDK->close;
+      init(auto_session_tracking => 0);
+      Sentry::SDK->close;
+
+      is_deeply sessions, [];
+    };
+
+    it 'is not sent for a web application' => sub {
+      init();
+      Sentry::Runtime->runs_web_application;
+      Sentry::SDK->close;
+
+      is_deeply sessions, [];
+    };
+  };
+
+  describe 'of requests' => sub {
+    it 'counts them per minute, sent with the next flush' => sub {
+      init();
+      request();
+      request(sub ($) { Sentry::SDK->capture_exception("handled\n") });
+      request(sub ($request) {
+        capture_unhandled("unhandled\n");
+        $request->fail;
+      });
+      request(sub ($request) {
+        $request->fail;
+      });    # error ignored
+      request(sub ($) { Sentry::SDK->capture_message('only a message') });
+      my $before = sessions;
+      Sentry::SDK->flush;
+
+      is_deeply [$before, sessions],
+        [
+          [],
+          [[
+            sessions => {
+              attrs => { release => 'app@1.0', environment => 'production' },
+              aggregates => [{ exited => 3, errored => 1, crashed => 1 }],
+            }
+          ]]
+        ];
+    };
+
+    it 'sends them at the end of a request at most every minute' => sub {
+      init();
+      Sentry::SDK->get_client->_session_flusher->interval(0);
+      request();
+      my $after_one = scalar sessions->@*;
+      request();
+
+      is_deeply [$after_one, scalar sessions->@*], [1, 2];
+    };
+
+    it 'keeps errors outside of requests out of them' => sub {
+      init();
+      request(sub ($) {
+        Sentry::SDK->with_scope(sub ($) {
+          Sentry::SDK->capture_exception("in a block\n");
+        });
+      });
+      Sentry::SDK->capture_exception("between requests\n");
+      request();
+      Sentry::SDK->close;
+
+      is_deeply sessions,
+        [[
+          sessions => {
+            attrs      => { release => 'app@1.0', environment => 'production' },
+            aggregates => [{ exited => 1, errored => 1 }],
+          }
+        ]];
+    };
+
+    # E.g. by a script of ModPerl::Registry
+    it 'keeps the session of a request the SDK is initialized in' => sub {
+      init();
+      request(sub ($) {
+        init();
+        Sentry::SDK->capture_exception("after init\n");
+      });
+      Sentry::SDK->close;
+
+      is_deeply sessions,
+        [[
+          sessions => {
+            attrs      => { release => 'app@1.0', environment => 'production' },
+            aggregates => [{ errored => 1 }],
+          }
+        ]];
+    };
+
+    it 'are not tracked with auto_session_tracking off' => sub {
+      init(auto_session_tracking => 0);
+      request();
+      Sentry::SDK->close;
+
+      is_deeply sessions, [];
+    };
+  };
+
+  # Each program runs in a process of its own
+  describe 'at exit' => sub {
+    my $run = sub ($code) {
+      my $program = <<~"PERL";
+        my \$transport;
+        END {
+          require Sentry::JSON;
+          print Sentry::JSON::encode_json([\$_->type, \$_->payload->{status}]), "\\n"
+            for grep { \$_->type =~ /\\Asessions?\\z/ }
+            map { \$_->items->\@* } \$transport->envelopes->\@*;
+        }
+        use Sentry::SDK;
+        use Sentry::Transport::Memory;
+        \$transport = Sentry::Transport::Memory->new;
+        Sentry::SDK->init({ transport => \$transport, release => 'app\@1.0' });
+        $code
+        PERL
+      my ($stdout, undef, $exit_code) = capture {
+        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+        $? >> 8;
+      };
+      return [$exit_code, [map { decode_json($_) } split /\n/, $stdout]];
+    };
+
+    it 'ends the session of a program as exited' => sub {
+      is_deeply $run->('exit 3'), [3, [['session', 'exited']]];
+    };
+
+    it 'ends it as crashed with an uncaught exception' => sub {
+      is_deeply $run->('die "uncaught\n"'), [255, [['session', 'crashed']]];
+    };
+
+    # E.g. a FastCGI loop left without Finish, whose END block runs after
+    # the one of Sentry::SDK
+    it 'sends the sessions of requests ending after the flush' => sub {
+      my $program = <<~'PERL';
+        our ($transport, $request);
+        END {
+          print scalar(grep { $_->type eq 'sessions' }
+            map { $_->items->@* } $transport->envelopes->@*), "\n";
+        }
+        END { $request->finish(200) }
+        use Sentry::SDK;
+        use Sentry::Transport::Memory;
+        use Sentry::Web::Request;
+        $transport = Sentry::Transport::Memory->new;
+        Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
+        $request = Sentry::Web::Request->begin(name => 'GET /');
+        PERL
+      my ($stdout) = capture {
+        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+      };
+
+      is $stdout, "1\n";
+    };
+
+    it 'leaves the session to the process that started it' => sub {
+      is_deeply $run->(
+        'my $pid = fork // die; exit 0 if !$pid; waitpid $pid, 0'),
+        [0, [['session', 'exited']]];
+    };
+  };
+};
+
+runtests;

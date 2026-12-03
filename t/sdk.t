@@ -29,6 +29,7 @@ sub default_options () {
     },
     default_integrations        => 1,
     attach_stacktrace           => 0,
+    auto_session_tracking       => 1,
     http_timeout                => 2,
     ignore_errors               => [],
     ignore_transactions         => [],
@@ -72,12 +73,14 @@ describe 'Sentry::SDK' => sub {
     before each => sub {
       $Sentry::SDK::VERSION = version->declare('v1.1.1');
 
+      # Its session would be sent by the next init, to example.com
       Sentry::SDK->init({
-        release            => 'my release',
-        dsn                => 'https://key@example.com/1',
-        traces_sample_rate => 0.5,
-        environment        => 'my env',
-        debug              => 1,
+        release               => 'my release',
+        dsn                   => 'https://key@example.com/1',
+        traces_sample_rate    => 0.5,
+        environment           => 'my env',
+        debug                 => 1,
+        auto_session_tracking => 0,
       });
     };
 
@@ -89,11 +92,12 @@ describe 'Sentry::SDK' => sub {
       is_deeply client->get_options,
         {
           default_options(),
-          debug              => 1,
-          dsn                => 'https://key@example.com/1',
-          environment        => 'my env',
-          release            => 'my release',
-          traces_sample_rate => 0.5,
+          auto_session_tracking => !!0,
+          debug                 => 1,
+          dsn                   => 'https://key@example.com/1',
+          environment           => 'my env',
+          release               => 'my release',
+          traces_sample_rate    => 0.5,
         };
     };
 

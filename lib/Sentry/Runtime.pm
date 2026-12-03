@@ -18,14 +18,28 @@ use constant {
 };
 
 my %Servers = map { ($_ => 1) } FASTCGI, MOD_PERL, MOJO, PSGI;
-my ($Pid, $Server) = (0);
+my ($Pid, $Server, $Web) = (0);
 
 # Called by the integrations once the process serves a request of $server,
 # one of the constants
 sub serves_requests ($class, $server) {
   croak "Unknown server $server" if !$Servers{$server};
   ($Pid, $Server) = ($$, $server);
+  $Web = 1;
   return;
+}
+
+# Called by the web integrations when a request begins, and when they learn
+# that the process runs a server, whose workers it may fork (e.g. a
+# preforking server's manager). Unlike the server, forked children inherit
+# it: the release health of such programs is that of their requests.
+sub runs_web_application ($class) {
+  $Web = 1;
+  return;
+}
+
+sub is_web_application ($class) {
+  return !!$Web;
 }
 
 # The server whose requests this process serves, undef for short processes
@@ -36,7 +50,7 @@ sub server ($class) {
 
 # For tests
 sub reset ($class) {
-  ($Pid, $Server) = (0, undef);
+  ($Pid, $Server, $Web) = (0, undef, undef);
   return;
 }
 
@@ -65,6 +79,13 @@ L<Sentry::SDK/"SENDING">).
 
 The constant of the server (C<FASTCGI>, C<MOD_PERL>, C<MOJO>, C<PSGI>)
 whose requests this process serves, C<undef> if none.
+
+=head2 runs_web_application, is_web_application
+
+Called by the web integrations when a request begins or a server starts,
+and whether one did in this process or the parent it was forked from: its
+release health is that of its requests then (see
+L<Sentry::SDK/"RELEASE HEALTH">).
 
 =head2 reset
 

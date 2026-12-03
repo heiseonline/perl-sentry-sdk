@@ -21,6 +21,9 @@ use constant _MECHANISM => { type => 'auto.http.plack', handled => 0 };
 sub prepare_app ($self) {
   my %options = map { ($_ => $self->{$_}) } grep { $_ ne 'app' } keys $self->%*;
   Sentry::SDK->init(\%options) if %options;
+
+  # Also the parent process of preforking servers, which serves no request
+  Sentry::Runtime->runs_web_application;
   return;
 }
 

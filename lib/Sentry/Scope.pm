@@ -42,6 +42,10 @@ has _trace_pid => undef;
 # scope by the web integrations. Events get its request data.
 has request => undef;
 
+# The release health session (Sentry::Session) the errors of this scope
+# count for, set on the isolation scope: of the program or the request
+has session => undef;
+
 # Breadcrumbs of the global and isolation scope that clear_breadcrumbs hid
 # from the events of this scope, by address. Holding them keeps the address
 # from being reused by a new breadcrumb.
@@ -140,6 +144,7 @@ sub set_span ($self, $span) {
 
 sub set_user ($self, $user) {
   $self->user($user);
+  $self->session->set_user($user) if $self->session;
   return $self;
 }
 
@@ -451,6 +456,7 @@ sub _merged ($self, $client) {
     level               => $last->('level'),
     propagation_context => $Isolation_scope->propagation_context,
     request             => $last->('request'),
+    session             => $last->('session'),
     span                => $last->('span'),
     tags                => $combined->('tags'),
     transaction_name    => $last->('transaction_name'),
@@ -606,6 +612,7 @@ sub clone ($self) {
     level                  => $self->level,
     propagation_context    => $self->propagation_context,
     request                => $self->request,
+    session                => $self->session,
     span                   => $self->span,
     tags                   => { $self->tags->%* },
     transaction_name       => $self->transaction_name,
@@ -742,7 +749,8 @@ agent callbacks.
 
 Plain data accessors: C<breadcrumbs>, C<client>, C<contexts>,
 C<error_event_processors>, C<event_processors>, C<extra>, C<fingerprint>,
-C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<span>, C<tags>,
+C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
+(of L<Sentry::SDK/"RELEASE HEALTH">), C<span>, C<tags>,
 C<transaction_name> and C<user>. They hold the data of this scope only;
 events get the data of all scopes in effect.
 

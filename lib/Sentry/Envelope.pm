@@ -2,12 +2,10 @@ package Sentry::Envelope;
 use Sentry::Base -base;
 
 use List::Util             qw(any);
-use POSIX                  qw(strftime);
 use Sentry::JSON           qw(decode_json encode_json);
 use Sentry::Envelope::Item ();
+use Sentry::Util           qw(rfc3339);
 use Time::HiRes;
-
-use constant _MILLISECONDS_PER_SECOND => 1000;
 
 # https://develop.sentry.dev/sdk/data-model/envelopes/
 
@@ -15,18 +13,31 @@ has headers => sub { {} };
 has items   => sub { [] };
 
 sub for_event ($package, $event, $dsn, $sampling_context = undef) {
-  my $sdk = $event->{sdk} // {};
-
-  my %headers = (event_id => $event->{event_id});
-  $headers{dsn} = $dsn->to_public_string if $dsn;
-  $headers{sdk} = { name => $sdk->{name}, version => "$sdk->{version}" }
-    if $sdk->{name} && defined $sdk->{version};
+  my %headers = (event_id => $event->{event_id}, _headers($dsn, $event->{sdk}));
   if (my $trace = _dynamic_sampling_context($event, $dsn, $sampling_context)) {
     $headers{trace} = $trace;
   }
 
   return $package->new(headers => \%headers)
     ->add_item(Sentry::Envelope::Item->for_event($event));
+}
+
+# An envelope of other items than events, e.g. sessions. $sdk: name and
+# version.
+sub for_items ($package, $dsn, $sdk, @items) {
+  my $self = $package->new(headers => { _headers($dsn, $sdk) });
+  $self->add_item($_) for @items;
+  return $self;
+}
+
+sub _headers ($dsn, $sdk) {
+  $sdk //= {};
+  return (
+    $dsn ? (dsn => $dsn->to_public_string) : (),
+    $sdk->{name} && defined $sdk->{version}
+    ? (sdk => { name => $sdk->{name}, version => "$sdk->{version}" })
+    : (),
+  );
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
@@ -98,15 +109,9 @@ sub parse ($package, $bytes) {
 
 # sent_at is the time of sending, so that Sentry can correct clock drift
 sub serialize ($self) {
-  my $headers = { $self->headers->%*, sent_at => _rfc3339(Time::HiRes::time) };
+  my $headers = { $self->headers->%*, sent_at => rfc3339(Time::HiRes::time) };
   return join "\n", encode_json($headers),
     map { $_->serialize } $self->items->@*;
-}
-
-sub _rfc3339 ($epoch) {
-  my $milliseconds = int(($epoch - int $epoch) * _MILLISECONDS_PER_SECOND);
-  return strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch)
-    . sprintf('.%03dZ', $milliseconds);
 }
 
 1;
@@ -174,6 +179,12 @@ Used by the SDK; not part of the public API, may change without notice.
   my $envelope = Sentry::Envelope->for_event(\%event, $dsn, \%sampling_context);
 
 The envelope of an event or transaction.
+
+=head2 for_items
+
+  my $envelope = Sentry::Envelope->for_items($dsn, \%sdk, @items);
+
+An envelope of other items than events, e.g. sessions or check-ins.
 
 =head2 has_event
 

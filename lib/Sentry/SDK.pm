@@ -7,6 +7,7 @@ use Sentry::Env              ();
 use Sentry::Integration      ();
 use Sentry::Logger           qw(logger);
 use Sentry::Options          ();
+use Sentry::Runtime          ();
 use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
@@ -50,6 +51,19 @@ sub init ($package, $given_options = {}) {
     if defined $trace;
 
   $client->setup_integrations if $client;
+
+  # The session of the program. A program serving requests has none, also
+  # if found out only later (see Sentry::Client->capture_session); one
+  # initialized during a request (e.g. under mod_perl) would replace the
+  # session of the request.
+  if ( $client
+    && $options->{auto_session_tracking}
+    && !Sentry::Runtime->is_web_application) {
+    my $isolation = Sentry::Scope->get_isolation_scope;
+    $previous
+      ? $client->continue_application_session($isolation, $previous)
+      : $client->start_session($isolation);
+  }
 
   # An empty DSN turns the SDK off on purpose
   _report_missing_dsn($options)
@@ -246,6 +260,20 @@ sub get_baggage ($package) {
   return with_sentry_entries(undef, $sampling_context);
 }
 
+# The session of the program, see "RELEASE HEALTH". A web application has
+# none: it would replace the session of the request.
+sub start_session ($package) {
+  return logger->log('A web application has no session of its own')
+    if Sentry::Runtime->is_web_application;
+  Sentry::Scope->get_client->start_session(Sentry::Scope->get_isolation_scope);
+  return;
+}
+
+sub end_session ($package) {
+  Sentry::Scope->get_client->end_application_session;
+  return;
+}
+
 sub flush ($package, $timeout = undef) {
   return Sentry::Scope->get_client->flush($timeout);
 }
@@ -265,8 +293,10 @@ END {
     local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
     try_catch(
       sub {
-        logger->warn('Not all events were sent before exit')
-          if !at_exit(sub { $client->flush });
+        logger->warn('Not all events were sent before exit') if !at_exit(sub {
+          $client->end_application_session;
+          $client->flush;
+        });
       },
       sub ($error) {
         logger->error("Sending the pending events at exit failed: $error");
@@ -604,6 +634,56 @@ Spans for the functions of L</functions_to_trace> (enabled by that option).
 
 Own integrations are written with L<Sentry::Integration::Base>.
 
+=head1 RELEASE HEALTH
+
+With a L</release>, the SDK sends
+L<sessions|https://develop.sentry.dev/sdk/telemetry/sessions/>, from which
+Sentry shows the health of a release: how many runs or requests had errors
+or crashed. This needs no configuration (L</auto_session_tracking>).
+
+=over
+
+=item web applications
+
+Each request is a session (request mode), as in sentry-python: an error
+event captured during the request makes it errored, an exception the
+request died with (which the integrations capture as unhandled) crashed.
+Sessions are counted per minute, release and environment and sent as one
+C<sessions> item through the transport (the sender process where there is
+one): at the end of a request a minute or more after the first pending
+one, with every L</flush>, and at exit. Without a thread, a worker that
+waits for requests keeps them until its next request or its exit. This
+works with every web integration: Plack (any PSGI server, preforking ones
+too), Mojolicious (its daemons, also prefork and
+hypnotoad), mod_perl, FastCGI and CGI::Application under CGI.
+
+=item other programs
+
+Scripts, cron jobs, workers: the run of the program is one session
+(application mode, which sentry-python does not start on its own, but
+other SDKs do for applications), started by L</init> and ended at exit,
+as C<exited> or, after an uncaught exception, as C<crashed>; it counts the errors
+captured meanwhile. It is sent at exit (or by L</close>) as a C<session>
+item. A child forked without C<exec> does not end the session of its
+parent. A program that turns out to serve web requests sends no session of
+its own, only those of the requests: also the parent process of
+preforking servers, which serves none itself.
+
+=back
+
+Error events count when they carry an exception (at any level, as in
+sentry-python), or were captured with L</capture_event> at level C<error>
+or C<fatal>; messages and log records never do. Events dropped by
+L</ignore_errors>, event processors or L</before_send> do not count, those
+dropped by rate limits do, and so do those dropped by L</sample_rate>:
+the SDK samples before running event processors and L</before_send>,
+so an error those would drop counts if sampling drops it first. A program
+that is killed (C<kill -9>, C<POSIX::_exit>) sends no session, nor does a
+request the integration never sees the end of.
+
+Sessions are rate limited and counted in client reports as data category
+C<session>.
+
 =head1 FUNCTIONS
 
 =head2 init
@@ -704,6 +784,12 @@ C<SENTRY_ENVIRONMENT> environment variable, else C<production>.
 
 The distribution of the release, e.g. a build number, for releases that
 are built more than once. Unset by default.
+
+=head3 auto_session_tracking
+
+Whether the SDK sends sessions for L</"RELEASE HEALTH"> on its own, of the
+program and of each web request. Default: 1, as in sentry-python. Sessions
+need a L</release>.
 
 =head3 traces_sample_rate
 
@@ -1461,6 +1547,16 @@ lose them.
 
 Like L</flush>, but disables the client afterwards: nothing is captured
 anymore until the next L</init>.
+
+=head2 start_session, end_session
+
+  Sentry::SDK->end_session;      # e.g. before a long idle phase
+  Sentry::SDK->start_session;
+
+End the session of the program (as C<exited>, unless it crashed) and
+start a new one, ending the current one first. For long running programs
+whose work comes in phases, see L</"RELEASE HEALTH">; L</init> starts the
+first one.
 
 =head1 AUTHOR
 
