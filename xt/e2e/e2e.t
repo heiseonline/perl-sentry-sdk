@@ -29,9 +29,10 @@ use Test::More;
 use Time::HiRes qw(time sleep);
 
 use constant {
-  FRONTEND     => 'http://127.0.0.1:' . ($ENV{E2E_FRONTEND_PORT} // 38080),
-  WAIT_SENTRY  => 600,    # seconds until the events are searchable (ingest may lag)
-  POLL_SECONDS => 5,
+  FRONTEND      => 'http://127.0.0.1:' . ($ENV{E2E_FRONTEND_PORT} // 38080),
+  WAIT_SENTRY   => 600,    # seconds until the events are searchable (ingest may lag)
+  POLL_SECONDS  => 5,
+  CALL_OVERHEAD => 0.015,    # seconds a call may take beyond its callee
 };
 
 my @missing = grep { !$ENV{$_} }
@@ -45,7 +46,8 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
-  TODO_CACHE => 'no integration for Cache::Memcached and Redis yet',
+  TODO_CACHE  => 'no integration for Cache::Memcached and Redis yet',
+  TODO_BLOCKS => 'Starman answers only after the events are sent',
 };
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
@@ -163,6 +165,12 @@ subtest 'backend transactions continue the trace of the calls' => sub {
     is $trace->{trace_id}, $order->{contexts}{trace}{trace_id}, "$name: trace id";
     is $trace->{parent_span_id}, $client->{span_id},
       "$name: parent is the span of the call";
+
+    # Sending to Sentry must not delay the response
+    local $TODO = TODO_BLOCKS;
+    my $overhead = ($client->{timestamp} - $client->{start_timestamp})
+      - ($callee->{endTimestamp} - $callee->{startTimestamp});
+    cmp_ok $overhead, '<', CALL_OVERHEAD, "$name: call barely longer than the callee";
   }
 };
 
