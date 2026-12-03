@@ -54,7 +54,7 @@ sub summaries () {
   sub dies ($self) { die "run mode died\n" }
 }
 
-my $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
+our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
   my $path = $env->{PATH_INFO};
   push @held, Sentry::Transport::Queue->is_held;
   die "app died\n" if $path eq '/dies';
@@ -222,6 +222,34 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       [
         ['event',       'auto.http.cgi_application', undef],
         ['transaction', undef,                       'internal_error'],
+      ];
+  };
+
+  # E.g. by the application and again by the configuration of the server
+  it 'records a request once when mounted twice' => sub {
+    local $app = Plack::Middleware::SentrySDK->wrap($app);
+    my @cleanup;
+    my @responses = map {
+      serve(
+        uri => $_,
+        env => { 'psgix.cleanup' => 1, 'psgix.cleanup.handlers' => \@cleanup }
+      )
+    } qw(/capture /missing);
+    eval { serve(uri => '/dies') };
+
+    is_deeply [
+      \@responses,
+      scalar @cleanup,
+      map { [$_->@{qw(type name message mechanism status)}] } summaries->@*
+      ],
+      [
+        ['hello', 'nope'],
+        2,
+        ['event',       'GET /capture', 'hello',    undef, undef],
+        ['transaction', 'GET /capture', undef,      undef, 'ok'],
+        ['transaction', 'GET /missing', undef,      undef, 'not_found'],
+        ['event',       'GET /dies',    'app died', 'auto.http.plack', undef],
+        ['transaction', 'GET /dies',    undef,      undef, 'internal_error'],
       ];
   };
 

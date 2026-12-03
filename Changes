@@ -573,8 +573,9 @@ Revision history for Sentry-SDK
       exception is rethrown). String exceptions keep the stack of their
       die also under Plack::Middleware::StackTrace (plackup's development
       default), whose die handler would hide the SDK's. Frameworks
-      inside (Mojolicious, CGI::Application) adopt the request. Plack is
-      not a dependency.
+      inside (Mojolicious, CGI::Application) adopt the request; a second
+      SentrySDK middleware inside passes it through. Plack is not a
+      dependency.
     - Sentry::Integration::FCGI (default): every request a FastCGI loop
       accepts (FCGI, CGI::Fast) gets its own scopes and a transaction
       (named after method and path, ending with the HTTP status of the CGI

@@ -24,6 +24,12 @@ sub prepare_app ($self) {
 }
 
 sub call ($self, $env) {
+
+  # Mounted twice (e.g. by the application and by the server's
+  # configuration), the outer one serves the request
+  return $self->app->($env) if $env->{ +__PACKAGE__ };
+  $env->{ +__PACKAGE__ } = 1;
+
   return Sentry::Web::Request->in_scopes(sub ($) {
     my ($request, $response);
     guarded(sub {
