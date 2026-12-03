@@ -450,14 +450,15 @@ Revision history for Sentry-SDK
       own get them from their constructor (transport => My::Transport->new(...))
       instead of from_options.
     - Integration constructors die on unknown arguments, which were
-      ignored. Integrations get a per-client hook, setup($client), called at
+      ignored: only attributes count, methods like name or setup do not.
+      Integrations get a per-client hook, setup($client), called at
       every init after the once-per-process setup_once, and may explain a
       missing DSN (missing_dsn_hint; the mod_perl integration uses it
       instead of being special-cased by init).
       Sentry::Integration::ModPerl->warn_without_dsn is gone (internal).
-      Migration: fix the arguments reported; own integrations whose
-      constructor takes arguments without accessor must declare them with
-      `has`.
+      Migration: fix the arguments reported; own integrations taking
+      arguments of their own add them in a class method arguments (see
+      Sentry::Integration::Base).
     - Sentry::Client->from_config and Sentry::Client->scope are gone; they
       were unused.
     - Scope->add_breadcrumb no longer modifies the given hash and returns

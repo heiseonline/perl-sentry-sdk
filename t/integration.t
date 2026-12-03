@@ -12,6 +12,14 @@ use Sentry::SDK;
 
 {
 
+  package My::PlainIntegration;
+  use parent -norequire, 'Sentry::Integration::Base';
+
+  sub arguments ($class) { ($class->SUPER::arguments, 'ttl') }
+}
+
+{
+
   package My::Integration;
   use Sentry::Base 'Sentry::Integration::Base';
 
@@ -166,14 +174,25 @@ describe 'An integration' => sub {
     is_deeply [$integration->calls, scalar $integration->clients->@*], [1, 2];
   };
 
-  it 'dies on unknown arguments' => sub {
-    my $error
-      = eval { My::Integration->new(breadcrumb => 0, cals => 1); 1 }
-      ? undef
-      : $@;
+  it 'dies on arguments that are no attribute, methods included' => sub {
+    my $error = eval {
+      My::Integration->new(
+        breadcrumb => 0,
+        cals       => 1,
+        name       => 'x',
+        setup      => 1
+      );
+      1;
+    } ? undef : $@;
 
     like $error,
-      qr/\AMy::Integration: unknown arguments breadcrumb cals at \Q${\ __FILE__}\E/;
+      qr/\A\QMy::Integration: unknown arguments breadcrumb cals name setup at ${\ __FILE__} line \E\d+\.$/;
+  };
+
+  it 'takes the arguments an integration adds' => sub {
+    my $integration = My::PlainIntegration->new(ttl => 5, tracing => 0);
+
+    is_deeply {%$integration}, { ttl => 5, tracing => 0 };
   };
 
   it 'explains a missing DSN, which init then warns about once' => sub {

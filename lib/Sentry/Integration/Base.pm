@@ -23,9 +23,16 @@ sub name ($self) { ref $self || $self }
 # traffic.
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
-  my @unknown = sort grep { !$self->can($_) } keys $self->%*;
-  croak "$class: unknown arguments @unknown" if @unknown;
+  my $package = ref $self;
+  my %known   = map       { ($_ => 1) } $package->arguments;
+  my @unknown = sort grep { !$known{$_} } keys $self->%*;
+  croak "$package: unknown arguments @unknown" if @unknown;
   return $self;
+}
+
+# Its attributes, not its methods: name or setup are no options
+sub arguments ($class) {
+  return Sentry::Base::attributes($class);
 }
 
 # The origin of the integration's spans, auto.<category>.<name> as in the
@@ -320,8 +327,17 @@ they are enabled.
 
   my $integration = My::Integration::Foo->new(breadcrumbs => 0);
 
-Dies on arguments that are no attribute or method of the integration, so
-that a misspelt one does not silently do nothing.
+Dies on arguments that are not among L</"arguments">, so that a misspelt
+one does not silently do nothing.
+
+=head2 arguments
+
+  sub arguments ($class) { ($class->SUPER::arguments, qw(ttl prefix)) }
+
+The names of the arguments L</"new"> takes: by default the attributes of
+the SDK's integrations (L</"breadcrumbs">, L</"tracing"> and those of the
+integration class). An integration of its own with arguments of its own
+overrides it to add them.
 
 =head2 setup
 

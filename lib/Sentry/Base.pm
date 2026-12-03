@@ -5,6 +5,7 @@ use feature 'signatures';
 no warnings 'experimental::signatures';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
 
 use Carp      qw(croak);
+use mro       ();
 use Sub::Util qw(set_subname);
 
 # Only what the SDK uses; a bundle like ':5.16' would bring `switch`, which
@@ -54,6 +55,19 @@ sub new ($class, @args) {
   return bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
 }
 
+my %Attributes;    # class => { name of an attribute declared with has => 1 }
+
+# The attributes a class and its ancestors declared with `has`: what its
+# constructor may be given (methods are no attributes)
+sub attributes ($class) {
+  my %names;
+  for my $ancestor (mro::get_linear_isa($class)->@*) {
+    @names{ keys(($Attributes{$ancestor} // {})->%*) } = ();
+  }
+  my @sorted = sort keys %names;
+  return @sorted;
+}
+
 sub _attr ($class, $names, $default) {
   croak 'Default has to be a code reference or constant value'
     if ref $default && ref $default ne 'CODE';
@@ -70,6 +84,7 @@ sub _attr ($class, $names, $default) {
       return $self->{$name} = ref $default ? $default->($self) : $default;
     };
 
+    $Attributes{$class}{$name} = 1;
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     *{"${class}::$name"} = set_subname("${class}::$name", $accessor);
   }
@@ -101,6 +116,9 @@ Sentry::Base - Internal: base class and pragmas of the SDK's modules
 Internal. Enables C<strict>, C<warnings> and the features C<signatures>
 (without the experimental warning of perls before 5.36), C<state> and
 C<unicode_strings> and, with C<-base> or a base class, makes the caller a class with a constructor and C<has>.
+
+C<Sentry::Base::attributes($class)> returns the names of the attributes
+the class and its ancestors declared with C<has>, sorted.
 
 C<hide_from_carp($package)> makes L<Carp> skip the frames of a package
 whose subroutines wrap calls of the application.
