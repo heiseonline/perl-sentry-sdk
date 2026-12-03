@@ -109,6 +109,8 @@ describe 'Sentry::Web::Request' => sub {
     my @paths = qw(
       /users/42/posts /files/550e8400-e29b-41d4-a716-446655440000
       /commits/0a1b2c3d4e /reset/k3Jd9sLq0vXa7TbPz2Wy /static/app.js /v2/items
+      /img/0a1b2c3d4e5f.png /confirm/aGVsbG8gd29ybGQgMTIzNDU2Nzg5MA==
+      /news/release-notes-for-2024
     );
     for my $path (@paths) {
       Sentry::Web::Request->in_scopes(sub ($) {
@@ -127,6 +129,9 @@ describe 'Sentry::Web::Request' => sub {
         'GET /reset/*',
         'GET /static/app.js',
         'GET /v2/items',
+        'GET /img/*.png',
+        'GET /confirm/*',
+        'GET /news/release-notes-for-2024',
         '/users/:id/42',
       ];
   };

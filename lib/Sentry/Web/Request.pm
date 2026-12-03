@@ -140,22 +140,32 @@ sub finish ($self, $http_status = undef) {
 # Names made from the path of the URL (source url) would carry ids and
 # tokens: one name per user or document, and secrets sent along. Path
 # segments that look like one become "*", as Sentry's clustering of URL
-# names writes them.
+# names writes them; a file extension stays (e.g. "*.pdf").
 sub _parameterize ($name, $source) {
   return $name if ($source // '') ne 'url';
-  return join '/', map { _is_identifier($_) ? '*' : $_ } split m{/}, $name, -1;
+  return join '/', map { _parameterize_segment($_) } split m{/}, $name, -1;
+}
+
+sub _parameterize_segment ($segment) {
+  my ($stem, $extension)
+    = $segment =~ /\A(.+?)(\.[[:alpha:]][[:alnum:]]{0,4})?\z/s
+    or return $segment;
+  return _is_identifier($stem) ? '*' . ($extension // '') : $segment;
 }
 
 use constant _UUID =>
   qr/\A[[:xdigit:]]{8}-(?:[[:xdigit:]]{4}-){3}[[:xdigit:]]{12}\z/;
-use constant _MIN_HEX_ID => 8;     # e.g. a commit or a short hash
-use constant _MIN_TOKEN  => 20;    # random tokens, e.g. of a password reset
+use constant _MIN_HEX_ID     => 8;     # e.g. a commit or a short hash
+use constant _MIN_TOKEN      => 20;    # random tokens, e.g. of a password reset
+use constant _MIN_SLUG_WORDS => 2;     # e.g. "release-notes-2024"
 
 sub _is_identifier ($segment) {
   return 1 if $segment =~ /\A\d+\z/ || $segment =~ _UUID;
-  return 0 if $segment !~ /\d/;
+  return 0 if $segment                                   !~ /\d/;
   return 1 if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
-  return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%-]+\z/;
+  return 0
+    if _MIN_SLUG_WORDS <= grep {/\A[[:alpha:]]{2,}\z/} split /-/, $segment;
+  return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%=+-]+\z/;
 }
 
 # A failing SDK must not change what the application does
