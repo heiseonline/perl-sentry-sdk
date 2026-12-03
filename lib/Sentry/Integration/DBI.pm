@@ -29,6 +29,16 @@ my @DB_METHODS = qw(
 
 use constant _MS_PER_SECOND => 1000;
 
+# Statements that take or test locks: waiting for one looks like a slow
+# query otherwise. Named locks of MySQL and MariaDB, advisory locks of
+# PostgreSQL, and table locks.
+my $LOCKING = qr/
+    \b(?:GET_LOCK|RELEASE_(?:ALL_)?LOCKS?|IS_(?:FREE|USED)_LOCK
+      |pg_(?:try_)?advisory_(?:xact_)?lock(?:_shared)?
+      |pg_advisory_unlock(?:_shared|_all)?)\s*\(
+  | \A\s*(?:UN)?LOCK\s+TABLES?\b
+/xi;
+
 # How many rows a call of a fetch method of statement handles returned
 my %FETCHED_ROWS = (
   fetch             => \&_row_if_defined,
@@ -255,7 +265,11 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
 
   my $want = wantarray;
   return $self->in_span(
-    { op => 'db', description => $sql, data => \%data },
+    {
+      op          => defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
+      description => $sql,
+      data        => \%data
+    },
     $code,
     sub ($span, $error, @result) {
       $on_result->($span, $want, @result)
@@ -346,7 +360,15 @@ so far. As many drivers (e.g. L<DBD::SQLite>, L<DBD::mysql> with
 C<mysql_use_result>) read rows only when they are fetched, which the span of
 C<execute> does not cover, the time spent in the fetch methods is added as
 C<db.fetch.duration_ms>. Fetches after the transaction has been sent are not
-recorded. Spans carry C<db.system> and, as far as the data source names
+recorded.
+
+Statements taking, releasing or testing locks get the op C<db.lock>
+instead, so that waiting for a lock stands out from slow queries: named
+locks of MySQL and MariaDB (C<GET_LOCK>, C<RELEASE_LOCK>,
+C<RELEASE_ALL_LOCKS>, C<IS_FREE_LOCK>, C<IS_USED_LOCK>), advisory locks of
+PostgreSQL (C<pg_advisory_lock> and its variants) and C<LOCK TABLES> /
+C<UNLOCK TABLES> (C<LOCK TABLE> of PostgreSQL). They still count as queries
+in Sentry's Queries insight. Spans carry C<db.system> and, as far as the data source names
 them, C<db.name>, C<server.address> and C<server.port>; never its
 credentials. Bind values are only recorded with
 L<Sentry::SDK/"record_sql_params">.

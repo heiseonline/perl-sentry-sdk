@@ -211,6 +211,32 @@ describe 'Sentry::Integration::DBI' => sub {
     };
   };
 
+  it 'marks statements on locks' => sub {
+    my @statements = (
+      'SELECT GET_LOCK(?, 10)',
+      "select release_lock('x')",
+      'SELECT RELEASE_ALL_LOCKS()',
+      'SELECT IS_FREE_LOCK(?), IS_USED_LOCK(?)',
+      'SELECT pg_advisory_xact_lock(1)',
+      'SELECT pg_try_advisory_lock_shared(1)',
+      'SELECT pg_advisory_unlock_all()',
+      ' LOCK TABLES users WRITE',
+      'UNLOCK TABLES',
+      'LOCK TABLE users IN ACCESS EXCLUSIVE MODE',
+      'SELECT name FROM users',
+      "SELECT 'GET_LOCK' FROM users",
+      'SELECT name FROM blocks',
+    );
+
+    # Recorded also when they fail, as most do in SQLite
+    for my $sql (@statements) {
+      eval { $dbh->do($sql, undef, ('x') x ($sql =~ tr/?//)) };
+    }
+
+    is_deeply [map { $_->op } $span->spans->@*],
+      [('db.lock') x 10, ('db') x 3];
+  };
+
   describe 'connecting' => sub {
     my $spans = sub {
       [map { [$_->op, $_->description, $_->data, $_->status] }
