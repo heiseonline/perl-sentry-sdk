@@ -82,7 +82,8 @@ my %Active;
 # wrapper is only called while the current client has this integration
 # enabled:
 #   $wrapper->($integration, $orig, @args)
-sub patch ($self, $module, $package, $method, $wrapper) {
+# %options go to Sentry::Integration::Patcher::around.
+sub patch ($self, $module, $package, $method, $wrapper, %options) {
   my $class = ref $self;
 
   Sentry::Integration::Patcher::when_loaded(
@@ -116,7 +117,8 @@ sub patch ($self, $module, $package, $method, $wrapper) {
           };
           return $wrapper->($integration, $call_orig, @_);
         },
-        $class
+        $class,
+        %options
       );
       $self->activate;
     }
@@ -433,6 +435,12 @@ method is missing or L</"incompatibility"> reports a problem, the
 integration is disabled instead. The arguments after C<$orig> are aliased
 to the caller's variables, as in C<@_>; a wrapper of a function that
 assigns to its arguments passes them on as C<@_[2 .. $#_]>.
+
+  $self->patch($module, $package, $method, $wrapper, relocate_messages => 0);
+
+Messages of C code (XS methods) that name the wrapper's line are changed to
+name the caller's, as without the SDK, at some cost per call. Hot XS methods
+whose messages do not matter turn that off with C<relocate_messages =E<gt> 0>.
 
 =head2 incompatibility
 

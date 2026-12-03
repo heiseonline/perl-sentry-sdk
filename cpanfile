@@ -48,11 +48,13 @@ on 'test' => sub {
   recommends 'Future::AsyncAwait';
 
   # Optional integrations, whose tests are skipped without them
+  recommends 'AnyEvent';
   recommends 'CGI::Application::Plugin::TT';
   recommends 'CGI::PSGI';
   recommends 'CGI::Fast';
   recommends 'Cache::Memcached';
   recommends 'DBIx::Class';
+  recommends 'EV';
   recommends 'FCGI';
   recommends 'Image::Magick';
   recommends 'HTML::Template';

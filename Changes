@@ -542,6 +542,9 @@ Revision history for Sentry-SDK
     - Template and CGI::Application::Plugin::TT are new test
       recommendations: the tests of the Template Toolkit integration are
       skipped without them. Migration: none.
+    - AnyEvent and EV are new test recommendations: the tests of the
+      AnyEvent integration run with the pure-Perl loop and with EV, and are
+      skipped without them. Migration: none.
     - Redis, Redis::Fast and Cache::Memcached are new test
       recommendations: the tests of their integrations run with those
       installed, against a fake server. Migration: none.
@@ -927,6 +930,10 @@ Revision history for Sentry-SDK
       warned about before. To turn it off, pass
       Sentry::Integration::MojoIOLoop->new(async_context => 0,
       capture_errors => 0) in the option integrations.
+    - Sentry::Integration::AnyEvent (default): callbacks of AnyEvent
+      watchers (timer, io, idle, signal, child, also via AE::), condvars,
+      AnyEvent::Handle reads and setters and DNS requests run in the
+      scopes they were registered in, with any backend.
     - Sentry::Integration::TemplateToolkit (default): Template Toolkit
       rendering shows up in traces instead of as an unexplained gap, e.g.
       in CGI::Application applications using CGI::Application::Plugin::TT.

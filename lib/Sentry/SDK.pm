@@ -764,6 +764,11 @@ Stack traces of string exceptions, and exceptions that end the program.
 Scopes of callbacks of L<Mojo::IOLoop>, L<Mojo::Promise> and non-blocking
 L<Mojo::UserAgent> requests, and their errors.
 
+=item L<Sentry::Integration::AnyEvent>
+
+Scopes of callbacks of L<AnyEvent> watchers, condition variables,
+L<AnyEvent::Handle> and L<AnyEvent::DNS>, with any backend.
+
 =item L<Sentry::Integration::FunctionsToTrace>
 
 Spans for the functions of L</functions_to_trace> (enabled by that option).

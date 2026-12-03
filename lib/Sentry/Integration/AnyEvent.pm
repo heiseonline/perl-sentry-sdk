@@ -1,0 +1,265 @@
+package Sentry::Integration::AnyEvent;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use Hash::Util::FieldHash        qw(fieldhash);
+use List::Util                   qw(pairmap);
+use Sentry::Integration::Patcher ();
+use Sentry::Scope                ();
+use Sub::Util                    qw(set_subname);
+
+sub origin ($self) {'auto.function.anyevent'}
+
+# The watchers of AnyEvent's main API (AnyEvent->timer(cb => ...)) and of
+# the AE API (AE::timer $after, $interval, $cb), which the backends define
+# when AnyEvent detects them (EV: AE::timer is EV::timer)
+use constant _WATCHERS => qw(io timer signal child idle);
+
+# Callbacks AnyEvent::Handle keeps until data, an error or a timeout comes
+use constant _HANDLE_SETTERS => map {"on_$_"}
+  qw(error eof read drain starttls stoptls timeout rtimeout
+  wtimeout);
+
+# AnyEvent's own packages, which create watchers for the application's
+# callbacks, bound on their way in (e.g. a handle's read watcher, the
+# resolver's socket, the signal pipe). Bound, the watchers would keep the
+# scopes of the first caller, its transaction among them, as long as they
+# live: some for the life of the process.
+use constant _BINDS_ITSELF =>
+  qr/\A(?:AE|AnyEvent(?:::(?:Base|DNS|Handle|Loop|Strict|Debug|Impl::\w+))?)\z/;
+
+# The callbacks of the application behind the bound ones that methods return
+# (AnyEvent::CondVar->cb, the setters of AnyEvent::Handle): they return what
+# the application set, as without the SDK
+fieldhash my %Original;
+
+sub install ($self) {
+  my $bound = \&_with_bound_callbacks;
+  my $kept  = \&_with_kept_callbacks;
+  my $watch = \&_with_bound_watcher;
+
+  # Callbacks other code calls later, from whatever watcher fires then:
+  # postponed ones from the first postponer's timer, condvar callbacks from
+  # send, DNS replies from the resolver's socket, shared by all requests
+  $self->patch(AnyEvent => @$_)
+    for [AnyEvent => 'postpone', $watch], [AE => 'postpone', $watch],
+    ['AnyEvent::CondVar::Base' => 'cb',    $kept],
+    ['AnyEvent::CondVar::Base' => 'begin', $kept];
+  $self->patch('AnyEvent::DNS', 'AnyEvent::DNS', $_, $bound)
+    for qw(request wait_for_slot);
+
+  # A handle reads with one watcher, started by the first read: the
+  # callbacks of later reads run in the scopes they were registered in, not
+  # in those of the first
+  $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', new => \&_new_handle);
+  $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', $_, $kept)
+    for _HANDLE_SETTERS;
+  $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', $_, \&_with_bound_last)
+    for qw(push_read unshift_read);
+
+  Sentry::Integration::Patcher::when_loaded(
+    AnyEvent => sub {
+      $self->_patch_methods;
+
+      # Runs right away if AnyEvent has picked its backend already. Called
+      # in void context: otherwise it returns a guard that unregisters the
+      # callback once it is gone.
+      AnyEvent::post_detect(sub { $self->_patch_backend });
+      return;
+    }
+  );
+  return;
+}
+
+# The wrappers of AnyEvent->timer and friends: picking the backend
+# deletes them, they come back afterwards
+my %Wrapper;
+
+sub _patch_methods ($self) {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  for my $method (_WATCHERS, 'condvar') {
+    my $name = "AnyEvent::$method";
+    _dispatch_to_backend($name, $method);
+    $self->patch(
+      AnyEvent => 'AnyEvent',
+      $method,
+      $method eq 'condvar' ? \&_with_kept_callbacks : \&_with_bound_watcher
+    );
+    $Wrapper{$name} = \&{$name};
+  }
+  return;
+}
+
+# Once the backend is known its AE functions are in place. The default
+# AnyEvent->condvar defines AE::cv on its first call.
+sub _patch_backend ($self) {
+  _restore_wrappers();
+  AnyEvent->condvar;
+
+  # Hot, and C code with EV: its messages need no relocating
+  $self->patch(
+    AnyEvent => 'AE',
+    $_, \&_with_bound_watcher, relocate_messages => 0
+  ) for _WATCHERS;
+  $self->patch(
+    AnyEvent          => 'AE',
+    cv                => \&_with_kept_callbacks,
+    relocate_messages => 0
+  );
+  return;
+}
+
+sub _restore_wrappers () {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  *{$_} = $Wrapper{$_} for grep { !defined &{$_} } keys %Wrapper;
+  return;
+}
+
+# AnyEvent->$method is a stub that picks the backend, then the backend's
+# method or AnyEvent::Base's, some of which replace themselves on their
+# first call (e.g. signal): what is wrapped must look the method up per
+# call, as the stub does
+sub _dispatch_to_backend ($name, $method) {
+  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  *{$name} = set_subname(
+    $name,
+    sub {
+      AnyEvent::detect();
+      goto &{ $AnyEvent::ISA[0]->can($method) };
+    }
+  );
+  return;
+}
+
+sub _with_bound_callbacks ($integration, $orig, @args) {
+  return $orig->(map { _bind($_) } @args);
+}
+
+sub _with_bound_watcher ($integration, $orig, @args) {
+  return $orig->(@args) if _registered_by_anyevent();
+  return $orig->(map { _bind($_) } @args);
+}
+
+# Whether the caller of the wrapped function, past the SDK's wrappers, is
+# one of AnyEvent's own packages
+sub _registered_by_anyevent () {
+  my $level = 0;
+  while (my ($package, $file) = caller $level++) {
+    next
+      if $file eq __FILE__
+      || $file eq $INC{'Sentry/Integration/Base.pm'}
+      || Sentry::Integration::Patcher::is_wrapper_file($file);
+    return $package =~ _BINDS_ITSELF;
+  }
+  return !!0;
+}
+
+sub _with_bound_last ($integration, $orig, @args) {
+  $args[-1] = _bind($args[-1]) if @args > 1;
+  return $orig->(@args);
+}
+
+sub _with_kept_callbacks ($integration, $orig, @args) {
+  my @bound = map { _bind_kept($_) } @args;
+  return
+    wantarray
+    ? map { _original($_) } $orig->(@bound)
+    : _original(scalar $orig->(@bound));
+}
+
+# AnyEvent::Handle->new(on_read => $cb, connect => [...], ...)
+sub _new_handle ($integration, $orig, $class, @args) {
+  return $orig->($class, @args) if @args % 2;
+  return $orig->($class,
+    pairmap { ($a, $a =~ /\Aon_/ ? _bind_kept($b) : $b) } @args);
+}
+
+sub _bind ($cb) {
+  return ref $cb eq 'CODE' ? Sentry::Scope->bind_scopes($cb) : $cb;
+}
+
+sub _bind_kept ($cb) {
+  return $cb if ref $cb ne 'CODE';
+  my $bound = Sentry::Scope->bind_scopes($cb);
+  $Original{$bound} = $cb;
+  return $bound;
+}
+
+sub _original ($value) {
+  return ref $value eq 'CODE' ? $Original{$value} // $value : $value;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::AnyEvent - Scopes of AnyEvent callbacks
+
+=head1 DESCRIPTION
+
+Enabled by default, once L<AnyEvent> is loaded.
+
+Callbacks registered with L<AnyEvent> run in the scopes that were in effect
+when they were registered (see L<Sentry::SDK/"SCOPES">), not in those of
+whatever runs the event loop when they are called. So data set in a
+callback stays in its unit of work (e.g. a request of a server), and events
+and spans captured there get its data and its trace. It works with every
+backend (L<EV>, the pure-Perl L<AnyEvent::Loop> and the others), for:
+
+=over
+
+=item * watchers: C<< AnyEvent->timer >>, C<io>, C<idle>, C<signal>,
+C<child> and their L<AE> counterparts (C<AE::timer> etc.), and
+C<AE::postpone>
+
+=item * condition variables: callbacks given to C<< AnyEvent->condvar >>,
+C<AE::cv>, C<< $cv->cb >> and C<< $cv->begin >>
+
+=item * L<AnyEvent::Handle>: the C<on_*> callbacks of the constructor and
+their setters (C<on_read>, C<on_error>, C<on_eof>, ...), C<push_read> and
+C<unshift_read>
+
+=item * L<AnyEvent::DNS> requests, and with them the callbacks of
+C<tcp_connect> of L<AnyEvent::Socket>, which runs on watchers and the
+resolver
+
+=back
+
+Callbacks are bound when they are registered; their arguments, return
+values and exceptions are unchanged, and methods returning a callback
+(C<< $cv->cb >>, the setters of L<AnyEvent::Handle>) return the one the
+application set. Without an active client, nothing is bound. Watchers that
+AnyEvent's own modules create for callbacks bound on their way in (the
+read watcher of a handle, the socket of the resolver) are not bound: they
+would keep the scopes of whoever came first, for as long as they live.
+
+The callback of C<tcp_server> runs in the scopes C<tcp_server> was called
+in, like its watcher. C<push_write> takes no callbacks. Callbacks given to
+other modules (e.g. L<AnyEvent::HTTP>) run in the scopes of the watcher or
+handle calling them, which are usually those of the call; others can be
+bound with L<Sentry::Scope/"bind_scopes">.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+C<auto.function.anyevent> (see L<Sentry::Integration::Base/"origin">); the
+integration records no spans of its own.
+
+=back
+
+=cut
