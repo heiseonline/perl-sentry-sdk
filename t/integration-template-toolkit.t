@@ -9,7 +9,6 @@ BEGIN {
 
 use CGI;
 use File::Temp qw(tempdir);
-use Import::Into;
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -322,7 +321,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
   describe 'with CGI::Application::Plugin::TT' => sub {
     eval {
       require CGI::Application::Plugin::TT;
-      CGI::Application::Plugin::TT->import::into('My::TTApp');
+
+      package My::TTApp { CGI::Application::Plugin::TT->import }
       1;
     } or return;
 
