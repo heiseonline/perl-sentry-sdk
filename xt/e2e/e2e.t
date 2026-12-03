@@ -47,12 +47,6 @@ plan skip_all => 'docker compose not found or its daemon not running'
 my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
   or BAIL_OUT('SENTRY_E2E_ORG_PROJECT must be <org>/<project>');
 
-# Known gaps of the SDK, each checked here as TODO until its fix lands
-use constant {
-  TODO_EP_STATUS => 'spans of failed Mojolicious templates have no status',
-};
-our $TODO;
-
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
 my $json = JSON::PP->new->utf8;
 
@@ -340,7 +334,6 @@ subtest 'error in a Mojolicious template' => sub {
     or diag explain [map { [@$_{qw(function filename lineNo)}] } @$frames];
   my ($template) = spans($tx, op => 'template.render', description => 'coupon.html.ep');
   ok $template, 'span of the template';
-  local $TODO = TODO_EP_STATUS;
   is $template && $template->{status}, 'internal_error', 'span of the failed render';
 };
 
