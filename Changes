@@ -555,7 +555,7 @@ Revision history for Sentry-SDK
       integration are skipped without it. Migration: none.
     - Future::AsyncAwait is a new test recommendation: the test of async
       subs resuming in their scopes is skipped without it. Migration: none.
-    - DBIx::Class and Search::Elasticsearch are new test
+    - DBIx::Class, Search::Elasticsearch and Net::LDAP are new test
       recommendations: the tests of their integrations are skipped
       without them. Migration: none.
     - PadWalker is a new recommendation, for the variables of stack trace
@@ -802,6 +802,12 @@ Revision history for Sentry-SDK
       ids as * without send_default_pii), never the body; with db.system,
       db.operation, the index as db.collection.name, server address and
       the response status (also of failed requests).
+    - Sentry::Integration::NetLDAP (default): bind, search, add, modify,
+      delete, moddn, compare and start_tls of Net::LDAP as spans (op
+      db.ldap) and breadcrumbs (category ldap), described by operation, DN
+      and, for searches, scope and filter; never passwords or entry values,
+      without send_default_pii also no filter values or RDN values naming
+      entries; with the result code and the entries found.
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without

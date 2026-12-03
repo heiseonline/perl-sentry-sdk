@@ -60,11 +60,12 @@ on 'test' => sub {
   recommends 'Log::Log4perl';
   recommends 'MIME::Lite';
   recommends 'Net::Amazon::S3';
+  recommends 'Net::LDAP';
   recommends 'Plack';
   recommends 'Redis';
-  recommends 'Search::Elasticsearch';
   recommends 'Redis::Fast';
   recommends 'SOAP::Lite';
+  recommends 'Search::Elasticsearch';
   recommends 'Starman';
   recommends 'Template';
   recommends 'XML::LibXSLT';

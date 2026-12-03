@@ -5,7 +5,7 @@ use IO::Select       ();
 use IO::Socket::INET ();
 use POSIX            ();
 
-# A key-value server speaking just enough of the Redis or the memcached
+# A server speaking just enough of the Redis, the memcached or the LDAP
 # protocol for the clients' tests, in a child process: no real server needed.
 # Values live in the child, shared by all connections.
 
@@ -13,6 +13,15 @@ has [qw(port _pid)];
 
 sub redis     ($class) { $class->_start(\&_redis) }
 sub memcached ($class) { $class->_start(\&_memcached) }
+
+# Needs Net::LDAP, whose ASN.1 definitions it speaks
+our ($LDAPRequest, $LDAPResponse);
+
+sub ldap ($class) {
+  require Net::LDAP::ASN;
+  Net::LDAP::ASN->import(qw(LDAPRequest LDAPResponse));
+  return $class->_start(\&_ldap);
+}
 
 sub address ($self) { '127.0.0.1:' . $self->port }
 
@@ -186,6 +195,68 @@ sub _memcached ($buffer, $store) {
     return "OK\r\n";
   }
   return "ERROR\r\n";
+}
+
+# LDAP: binds succeed but with the password "wrong", searches find one
+# entry, compare is true, all else succeeds
+my %LDAP_RESPONSE = (
+  modifyRequest  => 'modifyResponse',
+  addRequest     => 'addResponse',
+  delRequest     => 'delResponse',
+  modDNRequest   => 'modDNResponse',
+  compareRequest => 'compareResponse',
+);
+use constant {
+  _LDAP_COMPARE_TRUE        => 6,
+  _LDAP_INVALID_CREDENTIALS => 49,
+  _BER_LONG_LENGTH          => 0x80,
+};
+
+sub _ldap ($buffer, $store) {
+  my $length  = _ber_length($$buffer) // return undef;
+  my $request = $LDAPRequest->decode(substr $$buffer, 0, $length, '');
+  my $id      = $request->{messageID};
+  my $respond = sub (%op) {
+    $LDAPResponse->encode(messageID => $id, protocolOp => \%op);
+  };
+  my %ok = (resultCode => 0, matchedDN => '', errorMessage => '');
+
+  if (my $bind = $request->{bindRequest}) {
+    my $wrong = ($bind->{authentication}{simple} // '') eq 'wrong';
+    return $respond->(bindResponse =>
+        { %ok, $wrong ? (resultCode => _LDAP_INVALID_CREDENTIALS) : () });
+  }
+  if ($request->{searchRequest}) {
+    return $respond->(
+      searchResEntry => {
+        objectName => 'uid=jane,ou=people,dc=example,dc=com',
+        attributes => [{ type => 'cn', vals => ['Jane'] }],
+      }
+    ) . $respond->(searchResDone => \%ok);
+  }
+  my ($type) = grep { $request->{$_} } sort keys %LDAP_RESPONSE;
+  return '' if !$type;
+  return $respond->(
+    $LDAP_RESPONSE{$type} => {
+      %ok, $type eq 'compareRequest' ? (resultCode => _LDAP_COMPARE_TRUE) : ()
+    }
+  );
+}
+
+# The length of the BER element at the start, if complete
+sub _ber_length ($bytes) {
+  return undef if length $bytes < 2;
+  my $first = ord substr $bytes, 1, 1;
+  my ($header, $content) = (2, $first);
+  if ($first & _BER_LONG_LENGTH) {
+    my $octets = $first & ~_BER_LONG_LENGTH;
+    return undef if length $bytes < 2 + $octets;
+    $header  = 2 + $octets;
+    $content = 0;
+    $content = $content * 256 + ord substr $bytes, 2 + $_, 1
+      for 0 .. $octets - 1;
+  }
+  return length $bytes >= $header + $content ? $header + $content : undef;
 }
 
 sub DESTROY ($self) {

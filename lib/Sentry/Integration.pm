@@ -12,6 +12,7 @@ use Sentry::Integration::DBI              ();
 use Sentry::Integration::DBIxClass        ();
 use Sentry::Integration::MongoDB          ();
 use Sentry::Integration::Elasticsearch    ();
+use Sentry::Integration::NetLDAP          ();
 use Sentry::Integration::DieHandler       ();
 use Sentry::Integration::Log4perl         ();
 use Sentry::Integration::LwpUserAgent     ();
@@ -42,6 +43,7 @@ my @Default_integrations = (
   Sentry::Integration::DBIxClass::,
   Sentry::Integration::MongoDB::,
   Sentry::Integration::Elasticsearch::,
+  Sentry::Integration::NetLDAP::,
   Sentry::Integration::Redis::,
   Sentry::Integration::CacheMemcached::,
   Sentry::Integration::MojoUserAgent::,

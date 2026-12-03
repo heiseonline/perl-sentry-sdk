@@ -667,6 +667,10 @@ Commands of the official L<MongoDB> driver.
 
 Requests of L<Search::Elasticsearch>.
 
+=item L<Sentry::Integration::NetLDAP>
+
+Operations of L<Net::LDAP>.
+
 =item L<Sentry::Integration::Redis>
 
 Commands of L<Redis> and L<Redis::Fast>.

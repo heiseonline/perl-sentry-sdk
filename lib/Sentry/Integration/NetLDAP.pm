@@ -1,0 +1,206 @@
+package Sentry::Integration::NetLDAP;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use Scalar::Util  qw(blessed);
+use Sentry::Scope ();
+
+# Its wrappers sit between the application and the directory: croak of
+# Net::LDAP reports the application's line, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+sub origin ($self) {'auto.db.ldap'}
+
+# The operations, with whether their first argument may be the DN
+my %OPERATIONS = (
+  add       => 1,
+  bind      => 1,
+  compare   => 1,
+  delete    => 1,
+  moddn     => 1,
+  modify    => 1,
+  search    => 0,
+  start_tls => 0,
+);
+
+# Attributes of RDNs naming the place in the tree rather than an entry,
+# shown also without send_default_pii
+my %STRUCTURAL = map { ($_ => 1) } qw(c dc l o ou st);
+
+sub install ($self) {
+  for my $operation (sort keys %OPERATIONS) {
+    $self->patch(
+      'Net::LDAP',
+      'Net::LDAP',
+      $operation,
+      sub ($integration, $orig, $ldap, @args) {
+        return $integration->_operation($operation, $ldap, \@args,
+          sub { $orig->($ldap, @args) });
+      }
+    );
+  }
+  return;
+}
+
+sub _operation ($self, $operation, $ldap, $args, $code) {
+  my $request
+    = Sentry::Integration::Base::guarded(
+      sub { $self->_describe($operation, $ldap, $args) })
+    or return $code->();
+
+  # Asynchronous operations return before the server answered
+  return $code->() if $ldap->can('async') && $ldap->async;
+
+  # The returned message tells the outcome, also when the application
+  # ignores it (void context)
+  my $want   = wantarray;
+  my @result = $self->in_span(
+    $request,
+    sub ($span) { $code->() },
+    sub ($span, $error, $message = undef, @) {
+      _set_result($span, $message) if $span && !defined $error;
+      $self->add_query_source($span);
+      $self->add_breadcrumb({
+        type     => 'query',
+        category => 'ldap',
+        message  => $request->{description},
+        data     => { $request->{data}->%* },
+      })
+        if $self->breadcrumbs;
+    }
+  );
+  return $want ? @result : $result[0];
+}
+
+# Failed operations return a message with a result code (they die only on
+# programming errors). compare answers with compareFalse (5) or
+# compareTrue (6), which are no failure.
+use constant { _COMPARE_FALSE => 5, _COMPARE_TRUE => 6 };
+
+sub _set_result ($span, $message) {
+  return if !blessed $message || !$message->can('code');
+  my $code = $message->code // return;
+  $span->set_data('db.response.status_code' => "$code");
+  $span->status('internal_error')
+    if $code && $code != _COMPARE_FALSE && $code != _COMPARE_TRUE;
+  $span->set_data('db.response.returned_rows' => $message->count)
+    if $message->can('count') && $message->isa('Net::LDAP::Search');
+  return;
+}
+
+# The operation with the DN it works on and, for searches, the base, scope
+# and filter. Without send_default_pii, the values in filters and of the
+# RDNs naming entries (e.g. uid=jane) are masked. Passwords and the values
+# of entries are never recorded.
+sub _describe ($self, $operation, $ldap, $args) {
+  my @args = $args->@*;
+  my $dn   = $OPERATIONS{$operation} && @args % 2 ? shift @args : undef;
+  my %options;
+  while (my ($name, $value) = splice @args, 0, 2) {
+    $options{ $name =~ s/\A-//r } = $value;
+  }
+  $dn //= $options{dn} // $options{base};
+  $dn = $dn->dn if blessed $dn && $dn->can('dn');
+
+  my $pii   = Sentry::Scope->get_client->get_options->{send_default_pii};
+  my @parts = ($operation);
+  push @parts, $pii ? "$dn" : _masked_dn("$dn") if defined $dn && length $dn;
+  if ($operation eq 'search') {
+    push @parts, "scope=$options{scope}" if defined $options{scope};
+    my $filter = $options{filter};
+    $filter = $filter->as_string
+      if blessed $filter && $filter->can('as_string');
+    push @parts, $pii ? "$filter" : _masked_filter("$filter")
+      if defined $filter;
+  }
+
+  my ($host, $port) = map { $ldap->can($_) ? $ldap->$_ : undef } qw(host port);
+  return {
+    op          => 'db.ldap',
+    description => join(' ', @parts),
+    data        => {
+      'db.system'    => 'ldap',
+      'db.operation' => $operation,
+      defined $host ? ('server.address' => $host) : (),
+      defined $port
+        && $port =~ /\A[0-9]+\z/ ? ('server.port' => 0+ $port) : (),
+    },
+  };
+}
+
+# RDNs are separated by unescaped commas, their attributes by plus signs
+sub _masked_dn ($dn) {
+  return join ',', map { _masked_rdn($_) } split /(?<!\\),/, $dn;
+}
+
+sub _masked_rdn ($rdn) {
+  return join '+', map { _masked_attribute($_) } split /(?<!\\)\+/, $rdn;
+}
+
+sub _masked_attribute ($attribute) {
+  my ($type) = $attribute =~ /\A\s*([^=]+?)\s*=/;
+  return defined $type && !$STRUCTURAL{ lc $type } ? "$type=*" : $attribute;
+}
+
+# Values are escaped (\29 or \) for a parenthesis): what is between an
+# operator and the closing parenthesis is the value. Presence (=*) stays.
+# Net::LDAP takes filters without the outer parentheses as well. What does
+# not parse that way is masked as a whole.
+sub _masked_filter ($filter) {
+  $filter = "($filter)" if $filter !~ /\A\s*\(/;
+  my $masked = $filter =~ s{
+    \( ([^()=~<>]+?) (~=|>=|<=|=) ((?:\\.|[^()\\])*) \)
+  }{ "($1$2" . ($2 eq '=' && $3 eq '*' ? '*' : '?') . ')' }gerx;
+  return $masked =~ /=(?![?*]\))/ ? '?' : $masked;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::NetLDAP - Spans and breadcrumbs for Net::LDAP operations
+
+=head1 DESCRIPTION
+
+Enabled by default. Records the operations C<bind>, C<search>, C<add>,
+C<modify>, C<delete>, C<moddn>, C<compare> and C<start_tls> of L<Net::LDAP>
+as spans (op C<db.ldap>) and breadcrumbs (category C<ldap>). The
+description is the operation with the DN it works on, and for searches the
+base, the scope and the filter, e.g.
+C<search ou=people,dc=example,dc=com scope=one (uid=?)>.
+
+Passwords and the attribute values of entries are never recorded. Without
+L<Sentry::SDK/"send_default_pii">, the values in filters become C<?>
+(presence tests like C<(mail=*)> stay) and the values of RDNs naming an
+entry become C<*> (C<uid=*,ou=people,dc=example,dc=com>); those of
+C<dc>, C<ou>, C<o>, C<c>, C<l> and C<st> stay, as they name the place in the
+tree.
+
+Spans carry C<db.system> (C<ldap>), C<db.operation>, C<server.address>,
+C<server.port>, the result code as C<db.response.status_code> and, for
+searches, the number of entries as C<db.response.returned_rows>. Failed
+operations (a result code other than success, compareFalse and
+compareTrue) get the status C<internal_error>.
+
+Operations of connections in asynchronous mode (C<async =E<gt> 1>) are not
+recorded, as they return before the server answered.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.db.ldap> (see
+L<Sentry::Integration::Base/"origin">).
+
+=back
+
+=cut
