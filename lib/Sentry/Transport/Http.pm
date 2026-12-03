@@ -266,7 +266,8 @@ sub _send_here ($self, @envelopes) {
 
 # A loop sender that dies here is disabled when sending
 sub _sends_in_background ($self) {
-  return eval { $self->_loop_sender->is_usable } ? 1 : 0;
+  my $usable = eval { $self->_loop_sender->is_usable };
+  return !!$usable;
 }
 
 # Sends without holding back, the request ending by $deadline (epoch) at the
@@ -507,11 +508,10 @@ sub flush ($self, $timeout = undef) {
 
   my $remaining = max 0, $deadline - Time::HiRes::time;
   my $flushed   = $self->_loop_sender->flush($remaining);
-  return
-       $drained
+  return !!($drained
     && $handed_over
     && $self->_sender->flush($remaining)
-    && $flushed ? 1 : 0;
+    && $flushed);
 }
 
 1;

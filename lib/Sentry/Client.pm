@@ -116,7 +116,7 @@ sub update_callbacks ($self, $options) {
 }
 
 sub is_active ($self) {
-  return $self->_closed ? 0 : 1;
+  return !$self->_closed;
 }
 
 sub should_propagate_trace ($self, $url) {

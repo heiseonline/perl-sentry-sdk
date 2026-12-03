@@ -51,7 +51,7 @@ sub send ($self, @requests) {
         deadline   => $request->deadline,
         envelope   => $envelope,
         body       => $envelope->{items}[0]{payload},
-        background => $self->in_loop ? 1 : 0,
+        background => !!$self->in_loop,
       };
 
     my $response = $self->next_response;
@@ -69,7 +69,7 @@ sub respond ($self) {
 }
 
 sub flush ($self, $timeout = undef) {
-  return $self->_deferred->@* ? 0 : 1;
+  return !$self->_deferred->@*;
 }
 
 # Takes gzip-compressed envelopes as well

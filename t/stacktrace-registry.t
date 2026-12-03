@@ -131,7 +131,7 @@ describe 'Sentry::Stacktrace::Registry' => sub {
         map { $Registry->is_reported($_) } "boom\n", $exception,
         bless({}, 'My::Error'),                      "other\n"
         ],
-        [1, 1, 0, 0];
+        [!!1, !!1, !!0, !!0];
     };
 
     it 'stay reported when captured before they are thrown' => sub {
@@ -145,7 +145,7 @@ describe 'Sentry::Stacktrace::Registry' => sub {
           "unthrown\n",
         $unthrown
         ],
-        [[1, $original], [1, $original]];
+        [[!!1, $original], [!!1, $original]];
     };
 
     it 'are new ones when thrown again elsewhere' => sub {
@@ -153,7 +153,7 @@ describe 'Sentry::Stacktrace::Registry' => sub {
       $Registry->record($_, $other) for "boom\n", $exception;
 
       is_deeply [map { $Registry->is_reported($_) } "boom\n", $exception],
-        [0, 0];
+        [!!0, !!0];
     };
   };
 
@@ -164,7 +164,7 @@ describe 'Sentry::Stacktrace::Registry' => sub {
 
     is_deeply [map { $Registry->knows($_) } "boom\n",
       'x', $thrown, $captured, $other],
-      [1, 0, 1, 1, 0];
+      [!!1, !!0, !!1, !!1, !!0];
   };
 
   it 'finds the latest message naming its place a text ends with' => sub {
@@ -182,10 +182,10 @@ describe 'Sentry::Stacktrace::Registry' => sub {
   it 'forgets the oldest messages' => sub {
     $Registry->record("message $_\n", [[@Die]]) for 1 .. 20;
     is_deeply [
-      map { defined $Registry->frames_for($_) ? 1 : 0 } "boom\n",
+      map { defined $Registry->frames_for($_) } "boom\n",
       "message 1\n", "message 20\n"
       ],
-      [0, 1, 1];
+      [!!0, !!1, !!1];
   };
 };
 

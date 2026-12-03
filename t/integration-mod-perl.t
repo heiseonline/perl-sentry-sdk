@@ -25,7 +25,7 @@ my @process_scopes
 
 sub in_process_scopes () {
   return Sentry::SDK->get_isolation_scope == $process_scopes[0]
-    && Sentry::SDK->get_current_scope == $process_scopes[1] ? 1 : 0;
+    && Sentry::SDK->get_current_scope == $process_scopes[1];
 }
 
 sub request (%args) {
@@ -121,8 +121,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
       summaries,    $transport->events->[0]{request}
       ],
       [
-        [0],
-        1,
+        [!!0],
+        !!1,
         [
           {
             type      => 'event',
@@ -193,7 +193,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
     serve(request(),
       sub ($r) { $held_in_handler = Sentry::Transport::Queue->is_held });
 
-    is_deeply [$held_in_handler, Sentry::Transport::Queue->is_held], [1, 0];
+    is_deeply [$held_in_handler, Sentry::Transport::Queue->is_held],
+      [!!1, !!0];
   };
 
   it 'captures the error a handler died with' => sub {

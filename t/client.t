@@ -110,9 +110,9 @@ describe 'Sentry::Client' => sub {
         scalar $threads->@*,
         $threads->[0]->@{qw(crashed current)},
         $innermost->@{qw(abs_path lineno)},
-        defined $innermost->{context_line} ? 1 : 0
+        defined $innermost->{context_line}
         ],
-        [1, false, true, $ABS_FILE, $capture_line, 1];
+        [1, false, true, $ABS_FILE, $capture_line, !!1];
     };
 
     # Messages are grouped by their text then; exceptions keep the stack of
@@ -122,12 +122,10 @@ describe 'Sentry::Client' => sub {
       $client->capture_exception(My::Chained->new(message => 'oops'));
 
       is_deeply [
-        exists $transport->events_sent->[0]{threads} ? 1 : 0,
+        exists $transport->events_sent->[0]{threads},
         exists $transport->events_sent->[1]{exception}{values}[0]{stacktrace}
-        ? 1
-        : 0
         ],
-        [0, 1];
+        [!!0, !!1];
     };
 
     # Like sentry-python, which leaves out None
@@ -314,8 +312,8 @@ describe 'Sentry::Client' => sub {
         cause   => My::Chained->new(message => 'root')
       ));
 
-      is_deeply [map { exists $_->{stacktrace} ? 1 : 0 }
-          sent_exceptions($transport)->@*], [0, 1];
+      is_deeply [map { exists $_->{stacktrace} }
+          sent_exceptions($transport)->@*], [!!0, !!1];
     };
 
     it 'applies in_app_include and in_app_exclude' => sub {
@@ -599,12 +597,12 @@ describe 'Sentry::Client' => sub {
       } qw(keep drop);
 
       is_deeply [
-        defined $event_ids[0] ? 1 : 0,
+        defined $event_ids[0],
         $event_ids[1],
         $transport->events_sent->[0]{tags},
         scalar $transport->events_sent->@*
         ],
-        [1, undef, { seen => 1 }, 1];
+        [!!1, undef, { seen => 1 }, 1];
     };
 
     it 'is not called for errors' => sub {
@@ -1053,10 +1051,10 @@ describe 'Sentry::Client' => sub {
         Sentry::Logger::logger()->_last_reported({});
         my $stderr
         = capture_stderr { Sentry::Client->new(_options => { dsn => $dsn }) };
-        $stderr =~ /unencrypted/ ? 1 : 0;
+        !!($stderr =~ /unencrypted/);
       } @dsns;
 
-      is_deeply \@warned, [@warns{@dsns}];
+      is_deeply \@warned, [map { !!$_ } @warns{@dsns}];
     };
 
   describe 'flush()' => sub {

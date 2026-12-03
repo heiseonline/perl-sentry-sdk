@@ -21,7 +21,7 @@ describe 'Sentry::Stacktrace::Origin' => sub {
   describe 'is_in_app()' => sub {
     it 'tells application from library code by location' => sub {
       is_deeply [
-        map { $origin->is_in_app('Any', $_) ? 1 : 0 } '/app/lib/My/App.pm',
+        map { !!$origin->is_in_app('Any', $_) } '/app/lib/My/App.pm',
         '/app/script/app',
         '/perl/lib/5.40/Carp.pm',
         '/perl/lib/5.40/darwin/Encode.pm',
@@ -32,21 +32,19 @@ describe 'Sentry::Stacktrace::Origin' => sub {
         '(eval 12)',
         'template index.html.ep'
         ],
-        [1, 1, 0, 0, 0, 0, 0, 1, 1, 1];
+        [map { !!$_ } 1, 1, 0, 0, 0, 0, 0, 1, 1, 1];
     };
 
     # mod_perl's embedded interpreter names its outermost frame -e
     it 'treats -e as application code only in a perl -e program' => sub {
       is_deeply [
         map {
-          Sentry::Stacktrace::Origin->new(program => $_)
+          !!Sentry::Stacktrace::Origin->new(program => $_)
             ->is_in_app('main', '-e')
-            ? 1
-            : 0
         } '-e',
         '/usr/sbin/apache2'
         ],
-        [1, 0];
+        [!!1, !!0];
     };
 
     it 'treats relative paths into a library directory as library code' =>
@@ -63,7 +61,7 @@ describe 'Sentry::Stacktrace::Origin' => sub {
         $origin->in_app_exclude(['My',      'My::Lib::Vendored']);
 
         is_deeply [
-          map { $origin->is_in_app($_->[0], $_->[1]) ? 1 : 0 }
+          map { !!$origin->is_in_app($_->[0], $_->[1]) }
           ['My::Lib',           '/perl/lib/5.40/My/Lib.pm'],
           ['My::Lib::Deep',     '/perl/lib/5.40/My/Lib/Deep.pm'],
           ['My::Lib::Vendored', '/perl/lib/5.40/My/Lib/Vendored.pm'],
@@ -73,7 +71,7 @@ describe 'Sentry::Stacktrace::Origin' => sub {
           ['Otherwise',         '/perl/lib/5.40/Otherwise.pm'],
           [undef,               '/app/lib/Main.pm'],
         ],
-        [1, 1, 1, 0, 0, 1, 0, 1];
+        [map { !!$_ } 1, 1, 1, 0, 0, 1, 0, 1];
       };
   };
 

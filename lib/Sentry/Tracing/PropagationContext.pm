@@ -124,7 +124,7 @@ sub fix_ids ($self) {
 
 # Whether the trace came from elsewhere
 sub is_continued ($self) {
-  return defined $self->parent_span_id ? 1 : 0;
+  return defined $self->parent_span_id;
 }
 
 # The trace context of events while no span is active or tracing is disabled. Ids as plain strings: events

@@ -9,7 +9,7 @@ use Mojo::Log;
 use Mojolicious;
 use Sentry::Integration::Logging;
 use Sentry::Integration::MojoLog;
-use Sentry::JSON qw(decode_json encode_json);
+use Sentry::JSON qw(decode_json encode_json false true);
 use Sentry::SDK;
 use Sentry::Stacktrace::Registry;
 use Sentry::Transport::Memory;
@@ -51,15 +51,9 @@ sub events () {
 sub summary ($event) {
   my %summary = map { ($_ => $event->{$_}) }
     grep { exists $event->{$_} } qw(level logger logentry);
-  $summary{exception} = [
-    map {
-      +{
-        $_->%{qw(type value)},
-        mechanism =>
-          { $_->{mechanism}->%*, handled => $_->{mechanism}{handled} ? 1 : 0 }
-      }
-    } $event->{exception}{values}->@*
-    ]
+  $summary{exception}
+    = [map { +{ $_->%{qw(type value)}, mechanism => $_->{mechanism} } }
+      $event->{exception}{values}->@*]
     if $event->{exception};
   return \%summary;
 }
@@ -244,7 +238,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
         exception => [{
           type      => 'Error',
           value     => $boom,
-          mechanism => { type => 'logging', handled => 1 }
+          mechanism => { type => 'logging', handled => true }
         }],
       }];
   };
@@ -338,7 +332,7 @@ describe 'Sentry::Integration::MojoLog in a Mojolicious application' => sub {
           exception => [{
             type      => $type,
             value     => $value,
-            mechanism => { type => 'auto.http.mojolicious', handled => 0 }
+            mechanism => { type => 'auto.http.mojolicious', handled => false }
           }],
         }];
     };

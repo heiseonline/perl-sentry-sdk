@@ -51,7 +51,7 @@ sub _is_source ($file) {
   my $start;
   my $read = read $handle, $start, _MAX_SHEBANG_LENGTH;
   close $handle or return 0;
-  return $read && $start =~ /\A#![^\n]*\bperl/ ? 1 : 0;
+  return !!$read && $start =~ /\A#![^\n]*\bperl/;
 }
 
 sub get_context_lines ($self, $file, $line) {

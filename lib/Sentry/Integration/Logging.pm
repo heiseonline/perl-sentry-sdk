@@ -62,8 +62,8 @@ sub new ($class, @args) {
 # ask before they do any work for a message
 sub wants ($self, $severity) {
   my $rank = _RANK->{$severity} // return 0;
-  return _reaches($rank, $self->event_level)
-    || ($self->breadcrumbs && _reaches($rank, $self->level)) ? 1 : 0;
+  return !!(_reaches($rank, $self->event_level)
+    || ($self->breadcrumbs && _reaches($rank, $self->level)));
 }
 
 # Unknown thresholds, like undef, are never reached

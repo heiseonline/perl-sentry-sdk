@@ -36,10 +36,8 @@ sub _summary ($captured) {
         +{
           type      => $_->{type},
           value     => $_->{value},
-          mechanism => {
-            $_->{mechanism}->%*, handled => $_->{mechanism}{handled} ? 1 : 0
-          },
-          frame => $frame
+          mechanism => $_->{mechanism},
+          frame     => $frame
             && join(':', map { $_ // '' } $frame->@{qw(function lineno)}),
         }
       } $event->{exception}{values}->@*

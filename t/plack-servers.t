@@ -40,7 +40,7 @@ builder {
       my $error    = $@;
       open my $fh, '>', $ENV{SENTRY_TEST_QUEUED} or die $!;
       print {$fh} Sentry::Transport::Queue->size, ' ',
-        Sentry::Transport::Queue->is_held;
+        Sentry::Transport::Queue->is_held ? 'held' : 'free';
       close $fh;
       die $error if !$response;
       return $response;
@@ -130,7 +130,7 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
 
         # Nothing queued or held in the worker, and Sentry has both
         is_deeply [$status, $queued, $sent],
-        [500, '0 0', ['event', 'transaction']];
+        [500, '0 free', ['event', 'transaction']];
       };
 
     it "answers before sending ($server->[0])" => sub {

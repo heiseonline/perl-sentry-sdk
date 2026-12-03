@@ -64,12 +64,12 @@ sub mark_reported ($package, $exception) {
 # Whether the exception was captured since it was thrown
 sub is_reported ($package, $exception) {
   my $entry = _entry_for($exception);
-  return $entry && $entry->{reported} ? 1 : 0;
+  return !!($entry && $entry->{reported});
 }
 
 # Whether the exception was thrown or captured recently
 sub knows ($package, $exception) {
-  return _entry_for($exception) ? 1 : 0;
+  return !!_entry_for($exception);
 }
 
 # The recently thrown or captured message $text is or ends with, the

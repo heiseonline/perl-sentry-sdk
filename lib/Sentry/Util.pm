@@ -166,9 +166,9 @@ sub without_empty ($hash) {
 }
 
 sub _has_value ($value) {
-  return 0 if !defined $value;
-  return $value->%* ? 1 : 0 if ref $value eq 'HASH';
-  return $value->@* ? 1 : 0 if ref $value eq 'ARRAY';
+  return 0            if !defined $value;
+  return !!$value->%* if ref $value eq 'HASH';
+  return !!$value->@* if ref $value eq 'ARRAY';
   return 1;
 }
 

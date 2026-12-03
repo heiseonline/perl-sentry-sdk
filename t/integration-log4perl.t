@@ -14,7 +14,7 @@ use Capture::Tiny qw(capture);
 use Log::Log4perl::Appender::TestBuffer;
 use Sentry::Integration::Log4perl;
 use Sentry::Integration::Logging;
-use Sentry::JSON qw(decode_json encode_json);
+use Sentry::JSON qw(decode_json encode_json true);
 use Sentry::SDK;
 use Sentry::Stacktrace::Registry;
 use Sentry::Transport::Memory;
@@ -56,17 +56,9 @@ sub events () {
       my $event   = decode_json(encode_json($_));
       my %summary = map { ($_ => $event->{$_}) }
         grep { exists $event->{$_} } qw(level logger logentry);
-      $summary{exception} = [
-        map {
-          +{
-            $_->%{qw(type value)},
-            mechanism => {
-              $_->{mechanism}->%*,
-              handled => $_->{mechanism}{handled} ? 1 : 0
-            }
-          }
-        } $event->{exception}{values}->@*
-        ]
+      $summary{exception}
+        = [map { +{ $_->%{qw(type value)}, mechanism => $_->{mechanism} } }
+          $event->{exception}{values}->@*]
         if $event->{exception};
       \%summary;
     } $transport->events->@*
@@ -248,7 +240,7 @@ PERL
         exception => [{
           type      => 'Error',
           value     => 'boom',
-          mechanism => { type => 'logging', handled => 1 }
+          mechanism => { type => 'logging', handled => true }
         }],
       }];
   };

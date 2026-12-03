@@ -926,13 +926,13 @@ describe 'Sentry::Scope' => sub {
           for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
             'often', 2) {
             $sample_with->($rate);
-            push @results, start({})->sampled ? 1 : 0;
+            push @results, !!start({})->sampled;
           }
         };
 
         is_deeply [\@results,
           [$stderr =~ /returned no number[^\n]*: (\S+)/g]],
-          [[1, 0, 1, 0, 0, 0, 0, 0], ['undef', 'often', 2]];
+          [[!!1, !!0, !!1, !!0, !!0, !!0, !!0, !!0], ['undef', 'often', 2]];
       };
 
       it 'samples nothing if it dies' => sub {

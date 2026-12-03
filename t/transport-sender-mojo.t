@@ -136,8 +136,8 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       in_loop(sub { send_event($transport) for 1 .. 31 });
     };
 
-    is_deeply [$sent->(), $stderr =~ /Too many envelopes pending/ ? 1 : 0],
-      [[30, 0], 1];
+    is_deeply [$sent->(), !!($stderr =~ /Too many envelopes pending/)],
+      [[30, 0], !!1];
   };
 
   it 'hands its responses to the transport' => sub {
@@ -195,13 +195,13 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       my $stderr = capture_stderr {
         in_loop(sub { send_event($transport) })
       };
-      my $loaded_again = delete $INC{'Mojo/UserAgent.pm'} ? 1 : 0;
+      my $loaded_again = !!delete $INC{'Mojo/UserAgent.pm'};
       $INC{'Mojo/UserAgent.pm'} = $loaded;
       return [$sent->(), $loaded_again, $stderr];
     };
 
     it 'loads it, as part of Mojolicious' => sub {
-      is_deeply $load->('1;'), [[1, 0], 1, ''];
+      is_deeply $load->('1;'), [[1, 0], !!1, ''];
     };
 
     it 'leaves sending to the blocking sender if loading fails' => sub {
@@ -235,10 +235,10 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
     is_deeply [
       $sent->(), $usable,
-      [$stderr =~ /Reading the response failed: drift/g],
-      $stderr =~ /Sending envelope failed: unreadable response/ ? 1 : 0,
+      [$stderr   =~ /Reading the response failed: drift/g],
+      !!($stderr =~ /Sending envelope failed: unreadable response/),
       ],
-      [[1, 0], 0, ['Reading the response failed: drift'], 1];
+      [[1, 0], 0, ['Reading the response failed: drift'], !!1];
   };
 
   describe 'configures its user agent' => sub {
@@ -314,19 +314,19 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       return [
         $res->code,
         $res->content->is_multipart ? 'multipart' : $res->content->body_size,
-        $server->requests->[0] =~ /^Accept-Encoding:/mi ? 1 : 0
+        !!($server->requests->[0] =~ /^Accept-Encoding:/mi)
       ];
     };
 
     use constant OK => 'HTTP/1.1 200 OK';
 
     it 'nor decompresses it' => sub {
-      is_deeply $response_to->(OK, 'Content-Encoding: gzip'), [200, 0, 0];
+      is_deeply $response_to->(OK, 'Content-Encoding: gzip'), [200, 0, !!0];
     };
 
     it 'nor parses its parts' => sub {
       is_deeply $response_to->(OK,
-        'Content-Type: multipart/mixed; boundary=x'), [200, 0, 0];
+        'Content-Type: multipart/mixed; boundary=x'), [200, 0, !!0];
     };
 
     it 'nor that of the response after an informational one' => sub {
@@ -334,7 +334,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         "HTTP/1.1 100 Continue\r\n\r\n" . OK,
         'Content-Encoding: gzip'
         ),
-        [200, 0, 0];
+        [200, 0, !!0];
     };
   };
 
@@ -523,8 +523,8 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     it 'verifies its certificate' => sub {
       my ($received, $stderr) = $send_with->()->@*;
 
-      is_deeply [$received, $stderr =~ /certificate verify failed/i ? 1 : 0],
-        [0, 1];
+      is_deeply [$received, !!($stderr =~ /certificate verify failed/i)],
+        [0, !!1];
     };
 
     it 'trusts the certificates of ca_certs' => sub {

@@ -13,8 +13,8 @@ use Sentry::Util qw(
 subtest 'uuid4()' => sub {
   my @ids = map { uuid4() } 1 .. 2;
 
-  is_deeply [map { /\A[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\z/ ? 1 : 0 }
-      @ids], [1, 1];
+  is_deeply [map { !!/\A[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\z/ } @ids],
+    [!!1, !!1];
   isnt $ids[0], $ids[1];
 };
 
@@ -36,12 +36,11 @@ subtest 'a replaced or closed /dev/urandom handle is reopened' => sub {
   open my $urandom, '<', '/dev/urandom' or die $!;
   open my $null,    '<', '/dev/null'    or die $!;
   my $device = (stat $urandom)[6];
-  my @valid  = map { Sentry::Util::_is_device($_, $device) ? 1 : 0 } $urandom,
-    $null;
+  my @valid  = map { !!Sentry::Util::_is_device($_, $device) } $urandom, $null;
   close $urandom;
 
-  is_deeply [@valid, Sentry::Util::_is_device($urandom, $device) ? 1 : 0],
-    [1, 0, 0];
+  is_deeply [@valid, !!Sentry::Util::_is_device($urandom, $device)],
+    [!!1, !!0, !!0];
 };
 
 subtest 'ids fall back to rand() without /dev/urandom' => sub {
@@ -50,8 +49,8 @@ subtest 'ids fall back to rand() without /dev/urandom' => sub {
 
   my @ids = map { srand 42; random_hex(16) } 1 .. 2;
 
-  is_deeply [$ids[0] =~ /\A[0-9a-f]{16}\z/ ? 1 : 0, $ids[0] eq $ids[1]],
-    [1, 1];
+  is_deeply [!!($ids[0] =~ /\A[0-9a-f]{16}\z/), $ids[0] eq $ids[1]],
+    [!!1, !!1];
 };
 
 sub in_child ($cb) {

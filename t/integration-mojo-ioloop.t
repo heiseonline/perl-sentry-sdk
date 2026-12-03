@@ -394,8 +394,8 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         op          => $span->op,
         description => $span->description,
         status      => $span->status,
-        has_pid     => defined $span->data->{'process.pid'} ? 1 : 0,
-        finished    => defined $span->timestamp             ? 1 : 0,
+        has_pid     => defined $span->data->{'process.pid'},
+        finished    => defined $span->timestamp,
       };
     };
 

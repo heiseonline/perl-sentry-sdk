@@ -35,7 +35,7 @@ sub hold ($class) {
 
 sub is_held ($class) {
   _detect_fork();
-  return $Holds > 0 ? 1 : 0;
+  return $Holds > 0;
 }
 
 sub size ($class) {
@@ -62,7 +62,7 @@ sub release_hold ($class, $pid, %args) {
 
   my $budget = _first_transport_timeout();
   $class->drain(defined $budget ? Time::HiRes::time + $budget : undef,
-    $args{before_response} ? 1 : 0);
+    !!$args{before_response});
 
   # What the sender process's socket did not take at once
   Sentry::Transport::SenderProcess->pump_all;
@@ -91,7 +91,7 @@ sub drain ($class, $until = undef, $bound = 1) {
       sub ($error) { logger->error("Sending a held envelope failed: $error") }
     );
   }
-  return @Queued ? 0 : 1;
+  return !@Queued;
 }
 
 # For tests: forgets everything this process holds

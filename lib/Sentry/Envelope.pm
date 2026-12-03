@@ -57,7 +57,7 @@ sub add_item ($self, $item) {
 
 # Errors and messages matter more than transactions when time runs out
 sub has_event ($self) {
-  return (any { $_->type eq 'event' } $self->items->@*) ? 1 : 0;
+  return !!any { $_->type eq 'event' } $self->items->@*;
 }
 
 # Removes the items $predicate returns true for and returns them

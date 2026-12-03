@@ -335,7 +335,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     serve(uri => '/', cleanup => 1);
 
     # in the app, after the body was written, after cleanup
-    is_deeply \@held, [1, 1, 0];
+    is_deeply \@held, [!!1, !!1, !!0];
   };
 
   it 'frees the environment of a served request' => sub {
@@ -352,7 +352,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     serve(uri => '/');
 
     # in the app, before closing the body, after
-    is_deeply \@held, [1, 1, 0, 0];
+    is_deeply \@held, [!!1, !!1, !!0, !!0];
   };
 
   it 'adds Content-Length where the server would answer chunked' => sub {
@@ -388,7 +388,8 @@ describe 'Plack::Middleware::SentrySDK' => sub {
   };
 
   it 'sends once a streaming application closed its writer' => sub {
-    is_deeply [serve(uri => '/stream'), \@held], ['streamed', [1, 1, 0, 0]];
+    is_deeply [serve(uri => '/stream'), \@held],
+      ['streamed', [!!1, !!1, !!0, !!0]];
   };
 
   # plackup enables it in development; its die handler replaces the SDK's
@@ -440,11 +441,9 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     it 'sends before rethrowing if the server has no cleanup phase' => sub {
       eval { serve(uri => '/dies'); 1 } and fail 'the request must die';
 
-      is_deeply [
-        $sent->(),
-        [map { defined $_->{deadline} ? 1 : 0 } $sender->requests->@*]
-        ],
-        [['event', 'transaction'], [1, 1]];
+      is_deeply [$sent->(),
+        [map { defined $_->{deadline} } $sender->requests->@*]],
+        [['event', 'transaction'], [!!1, !!1]];
     };
 
     it 'sends in the cleanup phase of servers that have one' => sub {

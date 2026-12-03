@@ -196,7 +196,7 @@ sub _check_api ($checked, @api) {
     1;
   };
   __PACKAGE__->disable($@) if !$fits;
-  return $fits ? 1 : 0;
+  return !!$fits;
 }
 
 # After a failure the blocking sender takes over for good

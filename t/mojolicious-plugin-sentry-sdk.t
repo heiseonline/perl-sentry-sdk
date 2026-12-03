@@ -400,10 +400,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my $event = $http->requests->[0]{body};
     is_deeply [
-      $event->{exception}{values}[0]{value} =~ /hook boom/ ? 1 : 0,
+      !!($event->{exception}{values}[0]{value} =~ /hook boom/),
       $event->{request}{method}
       ],
-      [1, 'GET'];
+      [!!1, 'GET'];
   };
 
   it 'links the errors of each request' => sub {
@@ -440,12 +440,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my $request = $http->requests->[0]{body}{request};
     is_deeply [
-      $request->{url} =~ m{^http://127\.0\.0\.1:\d+/login$} ? 1 : 0,
+      !!($request->{url} =~ m{^http://127\.0\.0\.1:\d+/login$}),
       $request->@{qw(query_string data cookies env)},
       $request->{headers}->@{qw(Authorization Cookie)},
       ],
       [
-        1,
+        !!1,
         { token => '[Filtered]', page     => 2 },
         { user  => 'jane',       password => '[Filtered]' },
         undef,
@@ -575,8 +575,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     $t->get_ok('/promise-rejects')->status_is(HTTP_INTERNAL_SERVER_ERROR);
 
-    is $http->requests->[0]{body}{exception}{values}[0]{value}
-      =~ /promise boom/ ? 1 : 0, 1;
+    like $http->requests->[0]{body}{exception}{values}[0]{value},
+      qr/promise boom/;
   };
 
   it 'finishes the transaction of requests that are never rendered' => sub {

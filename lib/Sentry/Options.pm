@@ -210,7 +210,7 @@ sub _env_flag ($value) {
 # Like sentry-python's has_tracing_enabled
 sub is_tracing_enabled ($package, $options) {
   return defined $options->{traces_sample_rate}
-    || defined $options->{traces_sampler} ? 1 : 0;
+    || defined $options->{traces_sampler};
 }
 
 # For code that runs without an initialized client
@@ -231,7 +231,7 @@ sub _code ($value) {
 
 sub _flag ($value) {
   die "not a boolean\n" if ref $value && !_is_boolean($value);
-  return $value ? 1 : 0;
+  return !!$value;
 }
 
 # JSON booleans from configuration files

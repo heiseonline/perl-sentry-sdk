@@ -59,9 +59,9 @@ describe 'Sentry::DataScrubber' => sub {
       denylist => ['customer_id', qr/\Ainternal-/i]);
 
     it 'adds names in any notation and regexes' => sub {
-      is_deeply [map { $denylisting->is_sensitive($_) ? 1 : 0 }
+      is_deeply [map { !!$denylisting->is_sensitive($_) }
           qw(customer_id CustomerId CUSTOMER-ID X-Customer-Id Internal-Note note)
-      ], [1, 1, 1, 0, 1, 0];
+      ], [!!1, !!1, !!1, !!0, !!1, !!0];
     };
 
     it 'is taken from the client options' => sub {

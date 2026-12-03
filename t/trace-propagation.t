@@ -372,11 +372,10 @@ describe 'Continuing a trace' => sub {
     };
 
     is_deeply [
-      "$transaction->{trace_id}" ne TRACE_ID ? 1 : 0,
-      $transaction->parent_span_id,
+      "$transaction->{trace_id}" ne TRACE_ID, $transaction->parent_span_id,
       $stderr
       ],
-      [1, undef, ''];
+      [!!1, undef, ''];
   };
 
   it 'takes precedence over the span of the enclosing code' => sub {

@@ -93,7 +93,7 @@ sub _detect_fork () {
 }
 
 sub is_supported ($class) {
-  return $^O ne 'MSWin32' && $Config{d_fork} ? 1 : 0;
+  return $^O ne 'MSWin32' && !!$Config{d_fork};
 }
 
 # The sender of this process for $config, made (not started) if missing
@@ -163,7 +163,7 @@ sub _may_start ($self) {
 
 sub is_running ($self) {
   $self->_poll;
-  return $self->_socket ? 1 : 0;
+  return !!$self->_socket;
 }
 
 # What the caller has to record as lost: [reason, envelope]
@@ -201,7 +201,7 @@ sub flush ($self, $deadline) {
     IO::Select->select($select, $self->_out->@* ? $select : undef, undef,
       $left);
   }
-  return $self->_flushed >= $flush ? 1 : 0;
+  return $self->_flushed >= $flush;
 }
 
 # The sender ends once it has sent what it got (e.g. before a server forks

@@ -166,7 +166,7 @@ describe 'Sentry::Transport::Http' => sub {
               }],
             },
             body       => { event_id => 'abc', message => 'hi' },
-            background => 0,
+            background => !!0,
           }
         ];
     };
@@ -196,11 +196,13 @@ describe 'Sentry::Transport::Http' => sub {
 
       is_deeply [
         scalar $http->requests->@*,
-        $stderr =~ /Sentry rejected envelope: 503/ ? 1 : 0,
+        !!($stderr =~ /Sentry rejected envelope: 503/),
         $transport->client_reports->discarded_events
         ],
-        [2, 1,
-          [{ reason => 'send_error', category => 'error', quantity => 2 }]];
+        [
+          2, !!1,
+          [{ reason => 'send_error', category => 'error', quantity => 2 }]
+        ];
     };
 
     it 'tolerates a single network error' => sub {
@@ -211,9 +213,9 @@ describe 'Sentry::Transport::Http' => sub {
 
       is_deeply [
         scalar $http->requests->@*,
-        $stderr =~ /Sending envelope failed: refused\n\z/ ? 1 : 0
+        !!($stderr =~ /Sending envelope failed: refused\n\z/)
         ],
-        [2, 1];
+        [2, !!1];
     };
 
     it 'drops events after repeated network errors and counts them' => sub {
@@ -226,11 +228,12 @@ describe 'Sentry::Transport::Http' => sub {
 
       is_deeply [
         scalar $http->requests->@*,
-        $stderr =~ /failed: refused, dropping events for 2s/ ? 1 : 0,
+        !!($stderr =~ /failed: refused, dropping events for 2s/),
         $transport->client_reports->discarded_events
         ],
         [
-          2, 1,
+          2,
+          !!1,
           [
             { reason => 'network_error', category => 'error', quantity => 2 },
             { reason => 'network_error', category => 'span',  quantity => 1 },
@@ -264,8 +267,8 @@ describe 'Sentry::Transport::Http' => sub {
         send_event($transport, transaction());
       };
 
-      is_deeply [sent_types($http), $stderr =~ /Rate limited/ ? 1 : 0],
-        [['event'], 1];
+      is_deeply [sent_types($http), !!($stderr =~ /Rate limited/)],
+        [['event'], !!1];
     };
 
     it 'reads Retry-After as HTTP-date' => sub {
@@ -454,12 +457,12 @@ describe 'Sentry::Transport::Http' => sub {
 
       is_deeply [
         $sent->(),
-        $stderr =~ /Too many envelopes held back, dropping envelope/ ? 1 : 0,
+        !!($stderr =~ /Too many envelopes held back, dropping envelope/),
         $transport->client_reports->discarded_events
         ],
         [
           2,
-          1,
+          !!1,
           [{ reason => 'queue_overflow', category => 'error', quantity => 1 }]
         ];
     };
@@ -598,7 +601,7 @@ describe 'Sentry::Transport::Http' => sub {
       send_event($transport, {});
       $http->respond;
 
-      is_deeply [map { $_->{background} } $http->requests->@*], [1, 0];
+      is_deeply [map { $_->{background} } $http->requests->@*], [!!1, !!0];
     };
 
     it 'goes on sending after network errors in the background' => sub {
@@ -630,11 +633,11 @@ describe 'Sentry::Transport::Http' => sub {
       };
 
       is_deeply [
-        $stderr =~ /Too many envelopes pending, dropping event abc/ ? 1 : 0,
+        !!($stderr =~ /Too many envelopes pending, dropping event abc/),
         $transport->client_reports->discarded_events
         ],
         [
-          1,
+          !!1,
           [{ reason => 'queue_overflow', category => 'error', quantity => 1 }]
         ];
     };

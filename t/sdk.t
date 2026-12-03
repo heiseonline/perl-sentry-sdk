@@ -449,7 +449,7 @@ describe 'Sentry::SDK' => sub {
 
       is_deeply [$transport->flushes, $previous->is_active,
         client != $previous],
-        [[2], 0, 1];
+        [[2], !!0, !!1];
     };
   };
 

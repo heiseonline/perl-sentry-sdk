@@ -104,12 +104,14 @@ describe 'Sentry::Envelope' => sub {
       my $json       = encode_json({ message => "\x{263a}\nline" });
 
       is_deeply [
-        Sentry::JSON::decode_json($header)->{sent_at}
-          =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/ ? 1 : 0,
+        !!(
+          Sentry::JSON::decode_json($header)->{sent_at}
+          =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
+        ),
         substr($serialized, length $header),
         ],
         [
-          1,
+          !!1,
           "\n"
           . encode_json({ type => 'event', length => length $json }) . "\n"
           . $json . "\n"

@@ -134,7 +134,8 @@ describe 'An integration whose preconditions fail' => sub {
       integrations         => [$integration],
     });
 
-    is_deeply [My::Library->fetch, My::Fragile->is_disabled], ['wrapped', 0];
+    is_deeply [My::Library->fetch, My::Fragile->is_disabled],
+      ['wrapped', !!0];
   };
 };
 

@@ -212,10 +212,10 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       return $manager && grep { $_ == $manager->{port} } $sentry->closed->@*;
     };
     $sentry->wait_until($closed, 5);
-    my $closed_while_running = $closed->() ? 1 : 0;
+    my $closed_while_running = !!$closed->();
     my $stderr               = stop_server($pid, 'QUIT');
 
-    is_deeply [$closed_while_running, $stderr], [1, ''];
+    is_deeply [$closed_while_running, $stderr], [!!1, ''];
   };
 
   it 'sends what a worker stopped gracefully has pending, once' => sub {

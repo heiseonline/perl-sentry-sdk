@@ -91,7 +91,7 @@ subtest 'data nested too deep becomes null' => sub {
   $inner = $inner->[0] = [] for 1 .. 600;
 
   my $json = encode_json($deep);
-  is_deeply [scalar(() = $json =~ /\[/g), $json =~ /null/ ? 1 : 0], [500, 1];
+  is_deeply [scalar(() = $json =~ /\[/g), !!($json =~ /null/)], [500, !!1];
 };
 
 subtest 'NaN becomes a string' => sub {
@@ -106,7 +106,7 @@ subtest 'decoding' => sub {
 };
 
 subtest 'booleans' => sub {
-  is_deeply [map { $_ ? 1 : 0 } true, false], [1, 0];
+  is_deeply [map { !!$_ } true, false], [!!1, !!0];
   is encode_json([true, false]), '[true,false]';
 };
 

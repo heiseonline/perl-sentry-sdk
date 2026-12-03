@@ -253,13 +253,13 @@ describe 'Sentry::Web::Request' => sub {
       push @held, Sentry::Transport::Queue->is_held;
     });
 
-    is_deeply \@held, [1, 0];
+    is_deeply \@held, [!!1, !!0];
   };
 
   it 'stops holding sending back when its adapter abandons it' => sub {
     Sentry::Web::Request->in_scopes(sub ($) { begin(); return });
 
-    is(Sentry::Transport::Queue->is_held, 0);
+    ok !Sentry::Transport::Queue->is_held;
   };
 
   it 'can leave sending alone' => sub {
@@ -270,7 +270,7 @@ describe 'Sentry::Web::Request' => sub {
       $request->finish(200);
     });
 
-    is $held, 0;
+    ok !$held;
   };
 
   describe 'nested in another request' => sub {
@@ -297,7 +297,7 @@ describe 'Sentry::Web::Request' => sub {
     };
 
     it 'leaves finishing and sending to the outer request' => sub {
-      is_deeply \@held, [1, 0, 0];
+      is_deeply \@held, [!!1, 0, !!0];
     };
 
     it 'renames and fails the outer transaction' => sub {

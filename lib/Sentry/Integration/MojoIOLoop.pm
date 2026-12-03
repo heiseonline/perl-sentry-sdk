@@ -135,10 +135,9 @@ sub _with_bound_loop_callbacks ($integration, $orig, $invocant, @args) {
 # carry, no errors to capture, and their callbacks must also run while it
 # sends at exit
 sub _is_request_to_sentry ($tx = undef, @) {
-  return
-       blessed $tx
+  return !!(blessed $tx
     && $tx->isa('Mojo::Transaction')
-    && $tx->req->headers->header('x-sentry-auth') ? 1 : 0;
+    && $tx->req->headers->header('x-sentry-auth'));
 }
 
 sub _bind ($self, $cb) {

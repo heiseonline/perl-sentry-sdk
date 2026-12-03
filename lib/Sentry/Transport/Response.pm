@@ -30,23 +30,23 @@ sub _scrub ($error) {
 
 sub is_success ($self) {
   my $status = $self->status // return 0;
-  return $status >= _HTTP_OK && $status < _HTTP_MULTIPLE_CHOICES ? 1 : 0;
+  return $status >= _HTTP_OK && $status < _HTTP_MULTIPLE_CHOICES;
 }
 
 sub is_network_error ($self) {
-  return defined $self->status ? 0 : 1;
+  return !defined $self->status;
 }
 
 sub is_rate_limited ($self) {
-  return ($self->status // 0) == _HTTP_TOO_MANY_REQUESTS ? 1 : 0;
+  return ($self->status // 0) == _HTTP_TOO_MANY_REQUESTS;
 }
 
 sub is_too_large ($self) {
-  return ($self->status // 0) == _HTTP_PAYLOAD_TOO_LARGE ? 1 : 0;
+  return ($self->status // 0) == _HTTP_PAYLOAD_TOO_LARGE;
 }
 
 sub is_server_error ($self) {
-  return ($self->status // 0) >= _HTTP_SERVER_ERROR ? 1 : 0;
+  return ($self->status // 0) >= _HTTP_SERVER_ERROR;
 }
 
 # For log messages

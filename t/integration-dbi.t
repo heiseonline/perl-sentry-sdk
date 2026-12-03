@@ -96,10 +96,10 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     is_deeply [
-      $error =~ /no such table/ ? 1 : 0,
+      !!($error =~ /no such table/),
       map { [$_->status, defined $_->timestamp] } $span->spans->@*
       ],
-      [1, ['internal_error', 1]];
+      [!!1, ['internal_error', 1]];
   };
 
   it 'leaves $@ of an earlier eval alone' => sub {

@@ -108,9 +108,9 @@ describe 'Sentry::Options' => sub {
       before_breadcrumb           => $callback,
       before_send                 => $callback,
       before_send_transaction     => $callback,
-      attach_stacktrace           => 1,
-      background_sender           => 0,
-      include_source_context      => 0,
+      attach_stacktrace           => !!1,
+      background_sender           => !!0,
+      include_source_context      => !!0,
       ignore_errors               => ['My::Error', qr/boom/],
       max_breadcrumbs             => 0,
       max_spans                   => 10,
@@ -179,12 +179,12 @@ describe 'Sentry::Options' => sub {
     is_deeply [
       map {
         my $name = $_;
-        [map { $name =~ $_ ? 1 : 0 } $patterns->@*]
+        [map { !!($name =~ $_) } $patterns->@*]
       } 'GET /health',
       '/health/deep',
       'GET /static/app.js'
       ],
-      [[1, 0], [0, 0], [0, 1]];
+      [[!!1, !!0], [!!0, !!0], [!!0, !!1]];
   };
 
   it 'falls back to the default for invalid values and warns' => sub {

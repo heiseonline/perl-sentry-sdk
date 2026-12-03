@@ -81,13 +81,13 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
     it 'failing require' => sub {
       eval { require Does::Not::Exist };
-      is_deeply [ref $@, $@ =~ /^Can't locate Does\/Not\/Exist\.pm/ ? 1 : 0],
-        ['', 1];
+      is_deeply [ref $@, !!($@ =~ /^Can't locate Does\/Not\/Exist\.pm/)],
+        ['', !!1];
     };
 
     it 'croak' => sub {
       eval { croak 'carped' };
-      is_deeply [ref $@, $@ =~ /^carped at / ? 1 : 0], ['', 1];
+      is_deeply [ref $@, !!($@ =~ /^carped at /)], ['', !!1];
     };
 
     it 'die inside a string eval' => sub {

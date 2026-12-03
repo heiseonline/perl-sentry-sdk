@@ -164,10 +164,10 @@ for my $client (@clients) {
         = grep { !m{/Redis(?:/Fast)?\.pm } } $error =~ /\bat (\S+ line \d+)/g;
 
       is_deeply [
-        $error =~ /\A\[incr\] ERR value is not an integer/ ? 1 : 0,
+        !!($error =~ /\A\[incr\] ERR value is not an integer/),
         $at, [map { $_->status } $span->spans->@*]
         ],
-        [1, "@{[__FILE__]} line $line", [undef, 'internal_error']];
+        [!!1, "@{[__FILE__]} line $line", [undef, 'internal_error']];
     };
 
     it 'records MULTI and EXEC' => sub {
@@ -184,7 +184,7 @@ for my $client (@clients) {
         my @replies;
         $redis->set('other', 'text', sub (@reply) { push @replies, \@reply });
         $redis->incr('other', sub (@reply) { push @replies, \@reply });
-        my $before = [map { defined $_->timestamp ? 1 : 0 } $span->spans->@*];
+        my $before = [map { defined $_->timestamp } $span->spans->@*];
         $redis->wait_all_responses;
 
         is_deeply [
@@ -193,15 +193,15 @@ for my $client (@clients) {
             map { [$_->description, $_->status, defined $_->timestamp] }
               $span->spans->@*
           ],
-          [map { [$_->[0], defined $_->[1] ? 1 : 0] } @replies],
+          [map { [$_->[0], defined $_->[1]] } @replies],
           ],
           [
-            [0, 0],
+            [!!0, !!0],
             [
               [q{SET 'other' [Filtered]}, undef,            1],
               [q{INCR 'other'},           'internal_error', 1],
             ],
-            [['OK', 0], [undef, 1]],
+            [['OK', !!0], [undef, !!1]],
           ];
       };
 

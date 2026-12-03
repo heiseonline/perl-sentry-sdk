@@ -140,7 +140,7 @@ describe 'Sentry::Integration::Patcher' => sub {
             return $orig->(@args);
           },
           '',
-          relocate_messages => $method eq 'moved' ? 1 : 0
+          relocate_messages => $method eq 'moved'
         );
         My::Counter::->can($method)->([]);
       }

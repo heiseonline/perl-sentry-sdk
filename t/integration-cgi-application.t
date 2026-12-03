@@ -390,17 +390,18 @@ describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
       = $serve->('psgix.cleanup' => 1, 'psgix.cleanup.handlers' => \@cleanup,);
     $_->({}) for @cleanup;
 
-    is_deeply [$served, Sentry::Transport::Queue->is_held], [['psgi', 1], 0];
+    is_deeply [$served, Sentry::Transport::Queue->is_held],
+      [['psgi', !!1], !!0];
   };
 
   it 'sends at once without cleanup phase' => sub {
     return pass 'needs CGI::PSGI' if !$Has_cgi_psgi;
-    is_deeply $serve->(), ['psgi', 0];
+    is_deeply $serve->(), ['psgi', !!0];
   };
 
   it 'serves no requests of a server when run once' => sub {
     return pass 'needs CGI::PSGI' if !$Has_cgi_psgi;
-    is_deeply $serve->('psgi.run_once' => 1), [undef, 0];
+    is_deeply $serve->('psgi.run_once' => 1), [undef, !!0];
   };
 };
 

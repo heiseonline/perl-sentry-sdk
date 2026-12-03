@@ -19,7 +19,7 @@ has lost_events => sub { [] };
 sub get_options ($self) { return $self->options }
 
 sub is_tracing_enabled ($self) {
-  return defined $self->options->{traces_sample_rate} ? 1 : 0;
+  return defined $self->options->{traces_sample_rate};
 }
 
 sub org_id ($self) {undef}

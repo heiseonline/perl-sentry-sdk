@@ -79,7 +79,7 @@ sub instrument_for_plugin ($class, $cb) {
 sub _is_active () {
   return 0 if __PACKAGE__->is_disabled;
   return 1 if $Before_request;
-  return Sentry::Scope->get_client->get_integration(__PACKAGE__) ? 1 : 0;
+  return !!Sentry::Scope->get_client->get_integration(__PACKAGE__);
 }
 
 # Exceptions in cgiapp_init or setup

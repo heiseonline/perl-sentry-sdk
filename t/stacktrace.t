@@ -179,11 +179,11 @@ describe 'Sentry::Stacktrace' => sub {
         ],
       );
 
-      is_deeply [map { [$_->filename, $_->abs_path, $_->in_app ? 1 : 0] }
+      is_deeply [map { [$_->filename, $_->abs_path, !!$_->in_app] }
           $stacktrace->frames->@*],
         [
-          ['lib/My/App.pm', '/app/lib/My/App.pm',   1],
-          ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', 0]
+          ['lib/My/App.pm', '/app/lib/My/App.pm',   !!1],
+          ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', !!0]
         ];
     };
   };

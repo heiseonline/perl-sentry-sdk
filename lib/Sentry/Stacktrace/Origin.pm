@@ -33,8 +33,8 @@ has in_app_exclude => sub { [] };
 sub is_in_app ($self, $module, $filename) {
   return 1 if _has_module_prefix($module, $self->in_app_include);
   return 0 if _has_module_prefix($module, $self->in_app_exclude);
-  return $self->program eq '-e' ? 1 : 0 if $filename eq '-e';
-  return 0 if defined $self->_library_dir_of($filename);
+  return $self->program eq '-e' if $filename eq '-e';
+  return 0                      if defined $self->_library_dir_of($filename);
 
   # Relative names are either relative to an application lib directory or no
   # file at all (string eval, templates)

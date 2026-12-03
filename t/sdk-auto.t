@@ -69,9 +69,9 @@ my ($exit_code, $stderr, $events) = run_script('use Does::Not::Exist;')->@*;
 my $missing = qr/\ACan't locate Does\/Not\/Exist\.pm/;
 is_deeply [
   $exit_code,
-  map { [$_->{mechanism}, $_->{value} =~ $missing ? 1 : 0] } $events->@*
+  map { [$_->{mechanism}, !!($_->{value} =~ $missing)] } $events->@*
   ],
-  [POSIX::ENOENT(), ['auto.perl.uncaught_exception', 1]],
+  [POSIX::ENOENT(), ['auto.perl.uncaught_exception', !!1]],
   'compile error of the script: the missing module';
 
 done_testing;

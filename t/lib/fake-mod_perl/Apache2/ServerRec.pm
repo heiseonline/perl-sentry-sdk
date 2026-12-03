@@ -16,7 +16,7 @@ sub get_handlers ($self, $phase) {
 }
 
 sub is_perl_option_enabled ($self, $option) {
-  return $self->options->{$option} ? 1 : 0;
+  return !!$self->options->{$option};
 }
 
 1;

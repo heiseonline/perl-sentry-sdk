@@ -8,7 +8,7 @@ use IO::Socket::INET ();
 use Local::HttpServer;
 use Mock::Sentry::Sender;
 use POSIX        ();
-use Sentry::JSON qw(decode_json);
+use Sentry::JSON qw(decode_json false);
 use Test::More;
 
 # An exception no eval catches ends the program, e.g. of a CGI or cron
@@ -70,8 +70,9 @@ sub uncaught ($type, $value, $frame) {
     exceptions => [{
       type      => $type,
       value     => $value,
-      mechanism => { type => 'auto.perl.uncaught_exception', handled => 0 },
-      frame     => $frame,
+      mechanism =>
+        { type => 'auto.perl.uncaught_exception', handled => false },
+      frame => $frame,
     }],
   };
 }
@@ -351,7 +352,10 @@ PERL
     ],
     [
       255,
-      ['run mode died', { type => 'auto.http.cgi_application', handled => 0 }]
+      [
+        'run mode died',
+        { type => 'auto.http.cgi_application', handled => false }
+      ]
     ],
     'CGI::Application run mode under CGI';
 
@@ -431,7 +435,10 @@ PERL
       ],
       [
         255,
-        ['timer died', { type => 'auto.function.mojo_reactor', handled => 0 }]
+        [
+          'timer died',
+          { type => 'auto.function.mojo_reactor', handled => false }
+        ]
       ],
       'exception of a timer, which the loop rethrows';
 
@@ -452,7 +459,7 @@ PERL
         $not_captured->{events}->@*],
       [[
         'Mojo::Reactor::Poll: Timer failed: timer died',
-        { type => 'auto.perl.uncaught_exception', handled => 0 }
+        { type => 'auto.perl.uncaught_exception', handled => false }
       ]],
       'exception of a timer, not captured by the Mojo::IOLoop integration';
 
@@ -499,12 +506,14 @@ PERL
           my $exception = $_->{exception}{values}[-1];
           [
             $exception->{mechanism}{type},
-            $exception->{value}
-              =~ /\A(?:startup failed|Can't create listen socket)/ ? 1 : 0
+            !!(
+              $exception->{value}
+              =~ /\A(?:startup failed|Can't create listen socket)/
+            )
           ]
         } sent_at_exit($startup{$case})->@*
         ],
-        [['auto.perl.uncaught_exception', 1]], "die $case";
+        [['auto.perl.uncaught_exception', !!1]], "die $case";
     }
 
     my $command = run_program(<<'PERL');
@@ -521,7 +530,7 @@ PERL
         255,
         [
           'in a command',
-          { type => 'auto.perl.uncaught_exception', handled => 0 }
+          { type => 'auto.perl.uncaught_exception', handled => false }
         ]
       ],
       'command';

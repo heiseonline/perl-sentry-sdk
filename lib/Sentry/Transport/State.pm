@@ -38,7 +38,7 @@ sub for_url ($class, $url) {
 
 # False for the state of a parent process in a forked child
 sub is_current ($self) {
-  return $self->pid == $$ ? 1 : 0;
+  return $self->pid == $$;
 }
 
 # For tests: forgets everything this process learned

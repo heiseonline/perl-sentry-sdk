@@ -31,7 +31,7 @@ my @process_scopes
 
 sub in_process_scopes () {
   return Sentry::SDK->get_isolation_scope == $process_scopes[0]
-    && Sentry::SDK->get_current_scope == $process_scopes[1] ? 1 : 0;
+    && Sentry::SDK->get_current_scope == $process_scopes[1];
 }
 
 {
@@ -960,14 +960,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       my $out = run_app('My::Application');
 
       is_deeply [
-        $out =~ /abc\z/ ? 1 : 0,
+        !!($out =~ /abc\z/),
         [
           map { $_->{envelope}{items}[0]{header}{type} }
             $sender->requests->@*
         ],
         \@torn_down_when_sending
         ],
-        [1, ['event', 'transaction'], [1, 1]];
+        [!!1, ['event', 'transaction'], [1, 1]];
     };
   };
 

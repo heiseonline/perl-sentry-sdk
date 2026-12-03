@@ -126,7 +126,7 @@ sub disable ($self, $reason) {
 }
 
 sub is_disabled ($self) {
-  return $Disabled{ ref $self || $self } ? 1 : 0;
+  return !!$Disabled{ ref $self || $self };
 }
 
 # For integrations instrumenting without `patch`: call it once they have
@@ -139,7 +139,7 @@ sub activate ($self) {
 # Whether the integration instruments anything in this process, as sent
 # in sdk.integrations
 sub is_active ($self) {
-  return $Active{ ref $self || $self } && !$self->is_disabled ? 1 : 0;
+  return !!$Active{ ref $self || $self } && !$self->is_disabled;
 }
 
 # For tests

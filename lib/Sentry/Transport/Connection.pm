@@ -18,7 +18,7 @@ has [qw(url http_proxy https_proxy ca_certs)];
 has _url => sub ($self) { Sentry::URL->parse($self->url) };
 
 sub is_https ($self) {
-  return $self->_url->protocol eq 'https' ? 1 : 0;
+  return $self->_url->protocol eq 'https';
 }
 
 # The URL of the HTTP proxy for the requests, if any. Like sentry-python, an

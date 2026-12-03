@@ -66,7 +66,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     my $sentry_trace_header_for = sub ($url) {
       Sentry::Scope->get_current_scope->set_span(Sentry::Tracing::Span->new);
       $http->get($url);
-      return defined $http->requests->[-1]->header('Sentry-Trace') ? 1 : 0;
+      return defined $http->requests->[-1]->header('Sentry-Trace');
     };
 
     it 'adds the header only for matching URLs' => sub {
@@ -94,13 +94,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
         'https://example.org@example.net/',
         'https://user@example.org.example.net/'
         ],
-        [1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+        [(!!1) x 6, (!!0) x 8];
     };
 
     it 'adds no header without a client' => sub {
       Sentry::Scope->get_global_scope->set_client(undef);
 
-      is $sentry_trace_header_for->('http://api.example.com/x'), 0;
+      ok !$sentry_trace_header_for->('http://api.example.com/x');
     };
   };
 

@@ -85,10 +85,8 @@ describe 'Sentry::Transport::SenderProcess' => sub {
         = ($$ => 'my worker', sender()->_child => "sentry sender of $$");
 
       # Only whether: some systems show the environment after the name
-      is_deeply [
-        map { index(`ps -o command= -p $_`, $names{$_}) == 0 ? 1 : 0 }
-        sort keys %names
-      ], [1, 1];
+      is_deeply [map { index(`ps -o command= -p $_`, $names{$_}) == 0 }
+          sort keys %names], [!!1, !!1];
     };
 
     it 'tells when flush runs out of time' => sub {
@@ -98,7 +96,8 @@ describe 'Sentry::Transport::SenderProcess' => sub {
       Sentry::SDK->capture_message('slow');
       my ($flushing, $flushed) = timed(sub { Sentry::SDK->flush(0.3) });
 
-      is_deeply [$flushed, $flushing < 0.8, sent($sentry)], [0, 1, ['slow']];
+      is_deeply [$flushed, $flushing < 0.8, sent($sentry)],
+        [!!0, !!1, ['slow']];
     };
 
     it 'starts a sender of its own in a forked child' => sub {
@@ -171,7 +170,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
         is_deeply [discarded(), sent($sentry)->[-1], $sender->is_running],
         [
           [{ reason => 'network_error', category => 'error', quantity => 1 }],
-          'after', 0
+          'after', !!0
         ];
       };
 
@@ -308,17 +307,16 @@ describe 'Sentry::Transport::SenderProcess' => sub {
           Sentry::SDK->init({
             dsn => 'http://key@127.0.0.1:9/1', background_sender => $on, });
           my $transport = Sentry::SDK->get_client->transport;
-          $used{$server}{ $on // 'default' }
-          = $transport->_sender_process(1) ? 1 : 0;
+          $used{$server}{ $on // 'default' } = !!$transport->_sender_process(1);
           Sentry::Transport::SenderProcess->reset_all;
         }
       }
 
       is_deeply \%used,
       {
-        mod_perl => { default => 0, 1 => 1 },
-        mojo     => { default => 0, 1 => 1 },
-        psgi     => { default => 1, 1 => 1 },
+        mod_perl => { default => !!0, 1 => !!1 },
+        mojo     => { default => !!0, 1 => !!1 },
+        psgi     => { default => !!1, 1 => !!1 },
       };
     };
 
