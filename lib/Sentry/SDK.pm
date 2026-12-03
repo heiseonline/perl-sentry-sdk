@@ -8,6 +8,7 @@ use Sentry::CheckIn          ();
 use Sentry::Client           ();
 use Sentry::Env              ();
 use Sentry::Integration      ();
+use Sentry::Integration::CGI ();
 use Sentry::Logger           qw(logger);
 use Sentry::Options          ();
 use Sentry::Runtime          ();
@@ -374,6 +375,8 @@ END {
     local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
     try_catch(
       sub {
+        # The request of a CGI process ends with it: sent with the rest
+        Sentry::Integration::CGI->end_request;
         logger->warn('Not all events were sent before exit') if !at_exit(sub {
           $client->end_application_session;
           $client->flush;
@@ -573,9 +576,9 @@ Mojolicious (its daemons, also preforking ones), they are sent in the
 background of the loop with L<Mojo::UserAgent> instead, at most 30 at a
 time; further ones are dropped.
 
-Without sender process, events of a request served by
-L<CGI::Application::Plugin::Sentry> or L<Plack::Middleware::SentrySDK> are
-held back and sent when the response is complete, at most
+Without sender process, events of a request (of a CGI script, or served
+by L<CGI::Application::Plugin::Sentry> or L<Plack::Middleware::SentrySDK>)
+are held back and sent when the response is complete, at most
 L</transport_queue_size> of them. No request is started after
 L</http_timeout> seconds, so a request started just before may take up
 to twice that; the rest follows with the next request. If the request
@@ -639,6 +642,10 @@ Middleware for PSGI applications.
 =item L<Sentry::Integration::FCGI>
 
 FastCGI loops of L<FCGI> and L<CGI::Fast> (default).
+
+=item L<Sentry::Integration::CGI>
+
+The request of a CGI script (default).
 
 =item L<Sentry::Integration::ModPerl>
 

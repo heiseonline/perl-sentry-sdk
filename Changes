@@ -877,6 +877,14 @@ Revision history for Sentry-SDK
       it their name. So is the request in which the SDK is initialized
       (e.g. by CGI::Application::Plugin::Sentry in the first request of a
       process), if it prints to STDOUT as CGI::Fast does.
+    - Sentry::Integration::CGI (default): a CGI script's process is one
+      request from init on: its events get the request data of the CGI
+      environment (read at init), it gets a transaction (named after method
+      and path, ending at exit with the HTTP status of the CGI header the
+      script prints, read by a PerlIO layer on STDOUT that passes the output
+      on unchanged; internal_error if it dies), and events are sent at exit
+      within http_timeout. CGI::Application, Plack::Handler::CGI with the
+      middleware and FCGI loops run as CGI adopt the request.
     - Sentry::Integration::ModPerl (default): under mod_perl 2, every request
       of the server gets its own scopes and a transaction (named after method
       and path, ending with its HTTP status, cancelled if the client went

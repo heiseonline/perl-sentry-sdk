@@ -94,12 +94,13 @@ L</"Distributed tracing">.
   ...
 
 Exceptions that end the script are reported, also with
-C<use CGI::Carp qw(fatalsToBrowser)>, whose error page still shows. Plain
-CGI scripts get no transaction and no request data in their events; for
-those, write the application with L<CGI::Application> (see below), or as a
-PSGI application run by L<Plack::Handler::CGI> with
-L<Plack::Middleware::SentrySDK>. Without a DSN, C<init> warns in a CGI
-request, as that is a misconfiguration there.
+C<use CGI::Carp qw(fatalsToBrowser)>, whose error page still shows. From
+C<init> on, the script is one request (see L<Sentry::Integration::CGI>):
+its events carry the request data, and it gets a transaction named after
+method and path, which ends with the HTTP status the script printed when
+the process exits. Initialize the SDK before the script changes C<%ENV>.
+Without a DSN, C<init> warns in a CGI request, as that is a
+misconfiguration there.
 
 =head2 CGI::Application
 

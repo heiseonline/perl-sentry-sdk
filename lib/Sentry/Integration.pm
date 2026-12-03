@@ -4,6 +4,7 @@ use Sentry::Base;
 use Sentry::Logger                        qw(logger);
 use Sentry::Scope                         ();
 use Sentry::Integration::CacheMemcached   ();
+use Sentry::Integration::CGI              ();
 use Sentry::Integration::CGIApplication   ();
 use Sentry::Integration::FCGI             ();
 use Sentry::Integration::FunctionsToTrace ();
@@ -57,6 +58,7 @@ my @Default_integrations = (
   Sentry::Integration::CGIApplication::,
   Sentry::Integration::ModPerl::,
   Sentry::Integration::FCGI::,
+  Sentry::Integration::CGI::,
   Sentry::Integration::MojoLog::,
   Sentry::Integration::Log4perl::,
   Sentry::Integration::Subprocess::,

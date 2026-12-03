@@ -161,13 +161,14 @@ an event or a sampled transaction needs it.
 
 In a FastCGI loop or under a PSGI server (also with C<psgi_app> or
 C<run_as_psgi> without L<Plack::Middleware::SentrySDK>), events are handed
-to a sender process at once (see L<Sentry::SDK/"SENDING">).
-Without one, events captured during C<run> are held back. When C<run> has
+to a sender process at once (see L<Sentry::SDK/"SENDING">). Under CGI, the
+script's process is the request (see L<Sentry::Integration::CGI>): its
+events are sent when it exits.
+Elsewhere, events captured during C<run> are held back. When C<run> has
 printed the response, STDOUT is flushed and the events are sent, so that
 the client has the whole page while Sentry is waited for. The request
-itself still ends only after that: under CGI when the process exits, under
-FastCGI or mod_perl when the next request is accepted or the handler
-returns. (With C<CGI_APP_RETURN_ONLY> the caller even outputs the response
+itself still ends only after that: under FastCGI or mod_perl when the next
+request is accepted or the handler returns. (With C<CGI_APP_RETURN_ONLY> the caller even outputs the response
 after that; as PSGI application too, unless the server has a cleanup phase
 (C<psgix.cleanup>), which sends them.) An application calling C<exit> in C<teardown> sends
 them at exit. If C<run> dies, the events are sent before the exception

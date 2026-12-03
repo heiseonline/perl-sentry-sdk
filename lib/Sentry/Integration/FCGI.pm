@@ -188,6 +188,9 @@ END {
 # Like mod_perl's phases, Accept and Finish are separate calls: no block can
 # localize the scopes
 sub _start ($fcgi) {
+  # Run as CGI script, the process is the request: the CGI integration's
+  return if !$fcgi->IsFastCGI && Sentry::Web::Request->current;
+
   my (undef, $stdout) = $fcgi->GetHandles;
   my $state = $Serving{ refaddr $fcgi }
     = _begin($fcgi->GetEnvironment, $stdout);
