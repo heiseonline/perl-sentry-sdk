@@ -687,6 +687,10 @@ Revision history for Sentry-SDK
       servers) have module and function Plack::Sandbox(::name) instead of
       a package named after the file's encoded path, so that their errors
       keep their issue when the application moves to another directory.
+    - abs_path of frames is absolute also for files perl names relatively
+      (a script started as `perl script.pl`, modules of `use lib 'lib'`):
+      they are resolved against the working directory at the time the SDK
+      was loaded, so that source context is found after a chdir, too.
     - Source context of UTF-8 files is no longer garbled; undecodable bytes
       (e.g. Latin-1) are replaced by U+FFFD. (#33)
     - Source context is only read from Perl files and templates of up to

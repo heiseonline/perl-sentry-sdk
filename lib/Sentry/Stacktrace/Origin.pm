@@ -13,6 +13,11 @@ use List::Util qw(any first);
 # process
 my $Library_dirs;
 
+# Perl names files relative to the working directory it had when it loaded
+# them ($0, relative @INC entries). The one at loading the SDK is the
+# closest to that, also after the application changed it.
+my $Start_dir = Cwd::getcwd();
+
 has project_root   => sub { Cwd::getcwd() };
 has library_dirs   => sub { $Library_dirs //= [_detect_library_dirs()] };
 has in_app_include => sub { [] };
@@ -29,6 +34,14 @@ sub is_in_app ($self, $module, $filename) {
   return 1 if !File::Spec->file_name_is_absolute($filename);
 
   return _is_below(_path($filename), $self->_root);
+}
+
+# Relative names of existing files are made absolute; others (string eval,
+# -e, templates) are no file at all
+sub abs_path ($self, $filename) {
+  return $filename if File::Spec->file_name_is_absolute($filename);
+  my $path = _abs($filename);
+  return -f $path ? $path : $filename;
 }
 
 # Library files are named like their module (Mojo/Exception.pm), application
@@ -83,7 +96,7 @@ sub _root ($self) {
 }
 
 sub _abs ($file) {
-  return File::Spec->rel2abs($file);
+  return File::Spec->rel2abs($file, $Start_dir);
 }
 
 sub _path ($file) {

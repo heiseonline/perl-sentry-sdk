@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Config qw(%Config);
-use Cwd    qw(getcwd);
+use Config     qw(%Config);
+use Cwd        qw(getcwd);
+use File::Spec ();
 use Sentry::Stacktrace::Origin;
 
 describe 'Sentry::Stacktrace::Origin' => sub {
@@ -85,6 +86,23 @@ describe 'Sentry::Stacktrace::Origin' => sub {
     it 'handles the root directory as project root' => sub {
       $origin->project_root('/');
       is_deeply [map { $origin->filename($_) } '/srv/app.pl'], ['srv/app.pl'];
+    };
+  };
+
+  describe 'abs_path()' => sub {
+
+    # Perl names the script ($0) and modules of relative @INC entries
+    # relative to the directory it started in
+    it 'makes relative names absolute, also after a chdir' => sub {
+      my $start = getcwd();
+      my $file  = File::Spec->abs2rel(__FILE__);
+      chdir File::Spec->rootdir or die "chdir: $!";
+      my @paths = map { $origin->abs_path($_) } $file, '(eval 5)', '-e',
+        '/app/script';
+      chdir $start or die "chdir back: $!";
+
+      is_deeply \@paths,
+        [File::Spec->rel2abs($file), '(eval 5)', '-e', '/app/script'];
     };
   };
 

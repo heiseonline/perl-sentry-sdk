@@ -12,6 +12,10 @@ use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
+use File::Spec ();
+
+# Frames name files absolutely, also when perl got them relatively
+my $ABS_FILE = File::Spec->rel2abs(__FILE__);
 
 {
 
@@ -90,7 +94,7 @@ describe 'Sentry::Client' => sub {
         $innermost->@{qw(abs_path lineno)},
         defined $innermost->{context_line} ? 1 : 0
         ],
-        [1, false, true, __FILE__, $capture_line, 1];
+        [1, false, true, $ABS_FILE, $capture_line, 1];
     };
 
     # Messages are grouped by their text then; exceptions keep the stack of
@@ -251,7 +255,7 @@ describe 'Sentry::Client' => sub {
         = sent_exceptions($transport)->[0]{stacktrace}{frames}[-1];
 
         is_deeply [$innermost->@{qw(abs_path lineno)}],
-        [__FILE__, $capture_line];
+        [$ABS_FILE, $capture_line];
       };
 
     it 'sends no source context without include_source_context' => sub {
@@ -261,7 +265,7 @@ describe 'Sentry::Client' => sub {
       my $innermost
         = sent_exceptions($transport)->[0]{stacktrace}{frames}[-1];
       is_deeply [$innermost->{abs_path}, exists $innermost->{context_line}],
-        [__FILE__, ''];
+        [$ABS_FILE, ''];
     };
 
     it 'sends no stack trace for causes without one' => sub {

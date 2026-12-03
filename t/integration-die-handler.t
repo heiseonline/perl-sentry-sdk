@@ -10,6 +10,10 @@ use Sentry::Client;
 use Sentry::Integration::DieHandler;
 use Sentry::Stacktrace::Registry;
 use Try::Tiny;
+use File::Spec ();
+
+# Frames name files absolutely, also when perl got them relatively
+my $ABS_FILE = File::Spec->rel2abs(__FILE__);
 
 my ($DIE_LINE, $NEWLINE_DIE_LINE, $CALL_LINE, $CAPTURE_LINE);
 
@@ -123,8 +127,8 @@ describe 'Sentry::Integration::DieHandler' => sub {
       is_deeply [map { [$_->@{qw(abs_path lineno function)}] }
           @frames[-2, -1]],
         [
-          [__FILE__, $CALL_LINE, 'main::calls_throws_string'],
-          [__FILE__, $DIE_LINE,  'main::throws_string'],
+          [$ABS_FILE, $CALL_LINE, 'main::calls_throws_string'],
+          [$ABS_FILE, $DIE_LINE,  'main::throws_string'],
         ];
     };
 
@@ -171,7 +175,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       my $innermost = captured_frames("unknown\n")->[-1];
 
       is_deeply [$innermost->@{qw(abs_path lineno function)}],
-        [__FILE__, $CAPTURE_LINE, 'main::captured_frames'];
+        [$ABS_FILE, $CAPTURE_LINE, 'main::captured_frames'];
     };
   };
 };

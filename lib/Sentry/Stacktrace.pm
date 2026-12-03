@@ -65,7 +65,7 @@ sub _build_frames ($self) {
     push @frames,
       Sentry::Stacktrace::Frame->new(
         module                 => $module,
-        abs_path               => $filename,
+        abs_path               => $origin->abs_path($filename),
         filename               => $origin->filename($filename),
         line                   => $line,
         function               => _stable_name($enclosing),
