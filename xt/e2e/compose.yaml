@@ -145,5 +145,50 @@ services:
   memcached:
     image: memcached:1.6-alpine
 
+  # Backends of the integrations beyond the common stack: started only with
+  # the profile "extended" (E2E_EXTENDED=1), the applications connect to
+  # them on first use
+  mongo:
+    image: mongo:7
+    profiles: [extended]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 })"]
+      interval: 2s
+      retries: 60
+
+  elasticsearch:
+    image: elasticsearch:8.15.3
+    profiles: [extended]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s"]
+      interval: 2s
+      retries: 90
+
+  ldap:
+    build: ldap
+    image: sentry-sdk-e2e-ldap
+    profiles: [extended]
+    healthcheck:
+      test: ["CMD", "ldapsearch", "-x", "-H", "ldap://127.0.0.1", "-b", "dc=example,dc=com", "uid=jane"]
+      interval: 1s
+      retries: 30
+
+  ftp:
+    image: python:3.12-alpine
+    profiles: [extended]
+    command: ["sh", "-c", "pip install -q pyftpdlib && mkdir -p /srv/ftp && exec python -m pyftpdlib -p 21 -w -d /srv/ftp -u shop -P shop -r 30000-30009"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 21))"]
+      interval: 2s
+      retries: 60
+
+  mail:
+    image: axllent/mailpit:v1.21
+    profiles: [extended]
+
 volumes:
   fcgi-sockets:

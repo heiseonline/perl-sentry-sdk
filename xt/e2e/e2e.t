@@ -36,6 +36,7 @@ use constant {
   WAIT_SENTRY   => 600,    # seconds until the events are searchable (ingest may lag)
   POLL_SECONDS  => 5,
   CALL_OVERHEAD => 0.04,     # seconds a call may take beyond its callee (a send: ~0.1)
+  EXTENDED      => !!$ENV{E2E_EXTENDED},    # backends beyond the common stack
 };
 
 my @missing = grep { !$ENV{$_} }
@@ -70,7 +71,8 @@ my $dsn        = api("projects/$org/$project/keys/")->[0]{dsn}{public}
 # Every event of this run carries the tag e2e_run
 my $run = sprintf 'e2e-%d-%d', time, $$;
 my $dir = abs_path(dirname(__FILE__));
-my @compose = (qw(docker compose -p sentry-sdk-e2e -f), "$dir/compose.yaml");
+my @compose = (qw(docker compose -p sentry-sdk-e2e -f), "$dir/compose.yaml",
+  EXTENDED ? qw(--profile extended) : ());
 
 # Not local: compose needs them for "down" in END, too
 $ENV{SENTRY_DSN}         = $dsn;
@@ -114,6 +116,19 @@ is request('/checkout')->{status}, 502, 'checkout fails in the backend';
 is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 
+# With the profile "extended": the integrations beyond the common stack
+if (EXTENDED) {
+  is request('/search/books')->{status}, 200, 'search';
+  my $thumbnail = request('/thumbnails/1');
+  is $thumbnail->{status}, 200, 'thumbnail';
+  is $thumbnail->{headers}{'x-stock'}, '1,2,3 on Linux', 'thumbnail: output of the programs';
+  is request('/account/?rm=statement&id=1')->{status}, 200, 'statement';
+  is request('/account/?rm=staff&uid=jane')->{status}, 200, 'staff';
+  is request('/account/?rm=quote&id=1')->{status}, 200, 'quote';
+  is system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/order-summary.pl)), 0,
+    'nightly job';
+}
+
 # What each request leaves in Sentry, once Sentry has processed it
 my @expected = (
   [frontend => 'transaction', '/orders/'],
@@ -152,6 +167,16 @@ my @expected = (
   [modperl  => 'error',       '#crash http://modperl:8080/'],
   [backend  => 'transaction', '/discounts/'],
 );
+my @expected_extended = (
+  [frontend => 'transaction', '/search/'],
+  [frontend => 'transaction', '/thumbnails/'],
+  [account  => 'transaction', '#statement'],
+  [account  => 'transaction', '#staff'],
+  [account  => 'transaction', '#quote'],
+  [backend  => 'transaction', '/soap/tax'],
+  [account  => 'transaction', 'order-summary'],
+);
+push @expected, @expected_extended if EXTENDED;
 my %count;    # events per "service type path" and per "service type"
 my %event = wait_for_events();
 for my $expected (@expected) {
@@ -169,6 +194,42 @@ my $stock  = $event{'backend transaction /stock/'};
 my ($lwp)  = spans($order, op => 'http.client', description => 'GET http://backend:5000/prices/1');
 my ($mojo) = spans($order, op => 'http.client', description => 'GET http://backend:5000/stock/1');
 
+subtest 'integrations beyond the common stack' => sub {
+  plan skip_all => 'set E2E_EXTENDED=1 to run them' if !EXTENDED;
+  my @events = map { $event{$_} // () } map {"$_->[0] $_->[1] $_->[2]"} @expected_extended;
+  plan skip_all => 'not in Sentry' if @events != @expected_extended;
+
+  my @statement = spans($event{'account transaction #statement'}, op => 'db');
+  ok @statement, 'DBIx::Class: spans of its queries through DBI';
+
+  my $quote = $event{'account transaction #quote'};
+  my ($call) = spans($quote, op => 'http.client');
+  is $event{'backend transaction /soap/tax'}{contexts}{trace}{parent_span_id}, $call && $call->{span_id},
+    'SOAP::Lite: the call continues in the backend';
+
+  # Each integration names itself as origin of its spans
+  my %origins;
+  $origins{ $_->{origin} // '' } = 1 for map { (entry($_, 'spans') // [])->@* } @events;
+  ok $origins{$_}, "spans with origin $_" for qw(
+    auto.http.http_tiny auto.image.image_magick auto.subprocess.ipc_open3
+    auto.subprocess.ipc_cmd auto.template.html_template
+    auto.template.libxslt auto.ftp.net_ftp auto.smtp.net_smtp auto.mail.mime_lite
+    auto.rpc.soap_lite
+  );
+  TODO: {
+    local our $TODO = 'no integration yet';
+    for my $library (qw(mongodb elasticsearch ldap)) {
+      ok((grep {/\Aauto\.[a-z.]*\Q$library\E/} keys %origins), "spans of $library");
+    }
+  }
+  TODO: {
+    # Mojolicious::Lite loads the plugin, and with it the SDK, only after
+    # compiling the application's backticks
+    local our $TODO = 'backticks compiled before the SDK is loaded';
+    ok $origins{'auto.subprocess.readpipe'}, 'spans with origin auto.subprocess.readpipe';
+  }
+};
+
 subtest 'origin of transactions and spans' => sub {
   my %transaction = (
     frontend  => 'auto.http.mojolicious',
@@ -182,14 +243,15 @@ subtest 'origin of transactions and spans' => sub {
     'db.redis'        => qr/\Aauto\.db\.redis\z/,
     'cache.get'       => qr/\Aauto\.cache\.memcached\z/,
     'cache.put'       => qr/\Aauto\.cache\.memcached\z/,
-    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent)\z/,
-    'template.render' => qr/\Aauto\.template\.(?:mojo_template|template_toolkit)\z/,
+    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny)\z/,
+    'template.render' => qr/\Aauto\.template\.(?:mojo_template|template_toolkit|html_template|libxslt)\z/,
   );
   my @wrong;
   for my $name (sort grep {/ transaction /} keys %event) {
     my ($service) = split ' ', $name;
     my $origin = $event{$name}{contexts}{trace}{origin} // '';
-    push @wrong, "$name: $origin" if $origin ne $transaction{$service};
+    my $expected = $name =~ / order-summary\z/ ? 'manual' : $transaction{$service};
+    push @wrong, "$name: $origin" if $origin ne $expected;
     for my $span ((entry($event{$name}, 'spans') // [])->@*) {
       my $origin = $span->{origin} // '';
       push @wrong, "$name: $span->{op} $origin"

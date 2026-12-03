@@ -1,7 +1,9 @@
 # CGI::Application under FastCGI that initializes the SDK through its plugin
 # at the first request, as applications sharing a base class do. Reads
 # MySQL, Memcached and Redis, renders with Template Toolkit and calls the
-# Mojolicious frontend with LWP::UserAgent.
+# Mojolicious frontend with LWP::UserAgent. With the profile "extended" also
+# DBIx::Class, XML::LibXSLT, IPC::Cmd, Net::FTP, MIME::Lite, Net::LDAP,
+# HTML::Template and SOAP::Lite.
 package My::Shop::Account;
 
 use strict;
@@ -12,14 +14,25 @@ use parent 'CGI::Application';
 use CGI::Application::Plugin::Sentry;
 use CGI::Application::Plugin::TT;
 use DBI;
+use Encode ();
+use File::Temp ();
+use IPC::Cmd ();
 use JSON::PP ();
 use LWP::UserAgent;
+use MIME::Lite;
 use My::Shop::Cache;
 use My::Shop::Response;
+use My::Shop::Schema;
+use Net::FTP;
+use Net::LDAP;
+use Net::LDAP::Util ();
 use Redis;
 use Scalar::Util qw(blessed);
+use SOAP::Lite;
 use Sentry::SDK;
 use Template;
+use XML::LibXML;
+use XML::LibXSLT;
 
 my $frontend = 'http://web';
 
@@ -30,6 +43,7 @@ sub cgiapp_init {
   # DSN, release and environment come from the service's environment
   $self->param(sentry_options => { traces_sample_rate => 1 });
   $self->tt_include_path('/app/fcgi/templates');
+  $self->tmpl_path('/app/fcgi/templates');
   $self->error_mode('error_page');
 }
 
@@ -37,15 +51,18 @@ sub setup {
   my ($self) = @_;
   $self->mode_param('rm');
   $self->run_modes(
-    customer => 'customer',
-    profile  => 'profile',
-    redeem   => 'redeem',
-    recycle  => 'recycle',
-    catalog  => 'catalog',
-    invoice  => 'invoice',
-    order    => 'order',
-    history  => 'history',
-    AUTOLOAD => 'not_found',
+    customer  => 'customer',
+    profile   => 'profile',
+    redeem    => 'redeem',
+    recycle   => 'recycle',
+    catalog   => 'catalog',
+    invoice   => 'invoice',
+    order     => 'order',
+    history   => 'history',
+    statement => 'statement',
+    staff     => 'staff',
+    quote     => 'quote',
+    AUTOLOAD  => 'not_found',
   );
 }
 
@@ -128,6 +145,82 @@ sub catalog {
 sub invoice {
   my ($self) = @_;
   return $self->tt_process('invoice.tt', { id => $self->query->param('id') });
+}
+
+# Beyond the common stack, with the profile "extended"
+
+# A customer's statement: read through DBIx::Class, transformed with XSLT,
+# compressed by gzip, uploaded by FTP and mailed
+sub statement {
+  my ($self) = @_;
+  my $id       = $self->query->param('id');
+  my $customer = My::Shop::Schema->connect_shop->resultset('Customer')->find($id)
+    or die My::Shop::Response::NotFound->new(what => "customer $id");
+  my $xml = XML::LibXML::Document->new('1.0', 'UTF-8');
+  my $root = $xml->createElement('statement');
+  $root->setAttribute(customer => $customer->name);
+  for my $order ($customer->orders->search({}, { order_by => 'id' })->all) {
+    my $element = $xml->createElement('order');
+    $element->setAttribute($_ => $order->$_) for qw(id total);
+    $root->appendChild($element);
+  }
+  $xml->setDocumentElement($root);
+  state $stylesheet = XML::LibXSLT->new->parse_stylesheet_file('/app/fcgi/templates/statement.xsl');
+  my $html = $stylesheet->output_as_chars($stylesheet->transform($xml));
+
+  my $file = File::Temp->new(SUFFIX => '.html');
+  print {$file} Encode::encode('UTF-8', $html);
+  close $file;
+  # IPC::Open3 duplicates STDIN, which FCGI ties to the request
+  local *STDIN;
+  open STDIN, '<', '/dev/null' or die "/dev/null: $!\n";
+  my ($ok, $error) = IPC::Cmd::run(command => ['gzip', '-kf', $file->filename]);
+  die "gzip: $error\n" unless $ok;
+  my $ftp = Net::FTP->new('ftp', Passive => 1, Timeout => 5) or die "ftp: $@\n";
+  $ftp->login('shop', 'shop') or die 'ftp: ' . $ftp->message;
+  $ftp->binary;
+  $ftp->put($file->filename . '.gz', "statement-$id.html.gz") or die 'ftp: ' . $ftp->message;
+  $ftp->quit;
+  unlink $file->filename . '.gz';
+
+  MIME::Lite->new(
+    From    => 'shop@example.com',
+    To      => 'customer@example.com',
+    Subject => 'Your statement',
+    Type    => 'text/html; charset=UTF-8',
+    Data    => Encode::encode('UTF-8', $html),
+  )->send('smtp', 'mail', Port => 1025, Timeout => 5) or die "mail failed\n";
+  return $html;
+}
+
+# A member of staff from the directory, rendered with HTML::Template
+sub staff {
+  my ($self) = @_;
+  my $uid  = $self->query->param('uid');
+  my $ldap = Net::LDAP->new('ldap', timeout => 5) or die "ldap: $@\n";
+  $ldap->bind;
+  my $result = $ldap->search(base => 'ou=people,dc=example,dc=com',
+    filter => '(uid=' . Net::LDAP::Util::escape_filter_value($uid) . ')');
+  die 'ldap: ' . $result->error . "\n" if $result->code;
+  my $person = $result->shift_entry
+    or die My::Shop::Response::NotFound->new(what => "staff $uid");
+  my $template = $self->load_tmpl('staff.html');
+  $template->param(name => $person->get_value('cn'), mail => $person->get_value('mail'),
+    department => $person->get_value('departmentNumber'));
+  return $template->output;
+}
+
+# A quote with the tax rate from the partner's SOAP service
+sub quote {
+  my ($self) = @_;
+  my $id    = $self->query->param('id');
+  my $total = $self->dbh->selectrow_array('SELECT total FROM orders WHERE id = ?', undef, $id)
+    // die My::Shop::Response::NotFound->new(what => "order $id");
+  my $soap = SOAP::Lite->new(proxy => 'http://backend:5000/soap/tax', ns => 'urn:Example/Tax');
+  # Its transport is an LWP::UserAgent
+  $soap->transport->default_header('X-E2E-Run' => $self->query->http('X-E2E-Run') // '');
+  my $rate = $soap->call(rate => SOAP::Data->name(country => 'DE'))->result;
+  return sprintf 'order %d: %.2f incl. %d%% tax', $id, $total * (1 + $rate / 100), $rate;
 }
 
 # Answers what a run mode dies with on purpose; anything else fails the

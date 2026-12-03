@@ -12,6 +12,9 @@ RUN apt-get update \
     libredis-perl libcache-memcached-perl \
     libcgi-fast-perl libfcgi-perl libtemplate-perl \
     libcgi-application-plugin-tt-perl \
+    libdbix-class-perl libmongodb-perl libsearch-elasticsearch-perl \
+    libnet-ldap-perl libsoap-lite-perl libhtml-template-perl \
+    libxml-libxslt-perl libimage-magick-perl libmime-lite-perl \
     cpanminus make \
   && rm -rf /var/lib/apt/lists/*
 # Template Toolkit for Mojolicious, which Debian does not package

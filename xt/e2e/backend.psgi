@@ -1,4 +1,4 @@
-# PSGI service that reads MySQL with DBD::MariaDB
+# PSGI service that reads MySQL with DBD::MariaDB and answers SOAP requests
 use strict;
 use warnings;
 use DBI;
@@ -18,6 +18,20 @@ sub by_sku {
   return [200, ['Content-Type' => 'application/json'], [encode_json({ map { $_->[0] => 0 + $_->[1] } @$rows })]];
 }
 
+# A SOAP service as older partner systems offer them: the rate of a country
+sub tax_rate {
+  my ($env) = @_;
+  $env->{'psgi.input'}->read(my $request, $env->{CONTENT_LENGTH} // 0);
+  my ($country) = $request =~ m{<country[^>]*>(\w+)</country>};
+  my $rate = { DE => 19, AT => 20 }->{ $country // '' } // 0;
+  return [200, ['Content-Type' => 'text/xml; charset=utf-8'], [<<"XML"]];
+<?xml version="1.0" encoding="UTF-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+<soap:Body><rateResponse xmlns="urn:Example/Tax"><rate>$rate</rate></rateResponse></soap:Body>
+</soap:Envelope>
+XML
+}
+
 my $app = sub {
   my ($env) = @_;
   Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN}) if $env->{HTTP_X_E2E_RUN};
@@ -27,6 +41,7 @@ my $app = sub {
   return by_sku(prices => 'price',    $1) if $path =~ m{\A/prices/(\d+)\z};
   return by_sku(discounts => 'percent', $1) if $path =~ m{\A/discounts/(\d+)\z};
   die "card declined\n" if $path eq '/pay';
+  return tax_rate($env) if $path eq '/soap/tax';
   return [404, ['Content-Type' => 'text/plain'], ['not found']];
 };
 

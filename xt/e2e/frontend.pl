@@ -2,13 +2,20 @@
 # DBD::mysql, Memcached and Redis, renders Mojolicious and Template Toolkit
 # templates, calls the backend with Mojo::UserAgent and LWP::UserAgent, and
 # the FastCGI and mod_perl applications with Mojo::UserAgent. The FastCGI
-# application calls it back.
+# application calls it back. With the profile "extended" also Elasticsearch,
+# MongoDB, HTTP::Tiny, Image::Magick and programs it runs.
 use Mojolicious::Lite -signatures;
 use lib '/app/lib';
 use DBI;
+use HTTP::Tiny;
+use IPC::Open3 qw(open3);
+use Image::Magick;
 use LWP::UserAgent;
+use Mojo::JSON qw(decode_json);
+use MongoDB;
 use My::Shop::Cache;
 use Redis;
+use Search::Elasticsearch;
 
 plugin SentrySDK => { traces_sample_rate => 1 };
 plugin 'TtRenderer';
@@ -120,6 +127,49 @@ get '/checkout' => sub ($c) {
   $c->backend('/pay')->then(sub ($tx) {
     $c->render(status => $tx->result->is_success ? 200 : 502, text => 'payment ' . $tx->result->code);
   })->catch(sub ($error) { $c->render(status => 502, text => "payment: $error") });
+};
+
+# Beyond the common stack, with the profile "extended": the search index in
+# Elasticsearch, reviews in MongoDB, prices through HTTP::Tiny
+helper elasticsearch => sub ($c) {
+  state $es = Search::Elasticsearch->new(nodes => 'elasticsearch:9200', client => '8_0::Direct');
+};
+helper mongo => sub ($c) { state $mongo = MongoDB->connect('mongodb://mongo:27017') };
+
+get '/search/:term' => sub ($c) {
+  my $es = $c->elasticsearch;
+  if (!$es->indices->exists(index => 'products')) {
+    $es->index(index => 'products', id => $_->[0], body => { name => $_->[1] }, refresh => 'true')
+      for [1, 'Books'], [2, 'Music'];
+  }
+  my $hits = $es->search(index => 'products',
+    body => { query => { match => { name => $c->param('term') } } })->{hits}{hits};
+  my $reviews = $c->mongo->ns('shop.reviews');
+  $reviews->update_one({ product => 1 }, { '$setOnInsert' => { stars => 5 } }, { upsert => 1 });
+  my @products = map {
+    { id => $_->{_id}, name => $_->{_source}{name},
+      reviews => $reviews->count_documents({ product => 0 + $_->{_id} }) }
+  } @$hits;
+  my $prices = HTTP::Tiny->new(timeout => 5)
+    ->get("$backend/prices/1", { headers => { $c->run_header } });
+  die "prices: $prices->{status}\n" unless $prices->{success};
+  $c->render(json => { products => \@products, prices => decode_json($prices->{content}) });
+};
+
+# Thumbnails with Image::Magick, their stock note from programs it runs
+get '/thumbnails/:id' => [id => qr/\d+/] => sub ($c) {
+  my $image = Image::Magick->new(size => '64x64');
+  $image->Read('xc:white');
+  $image->Annotate(text => $c->param('id'), pointsize => 20, x => 20, y => 40);
+  $image->Resize(geometry => '32x32');
+  chomp(my $kernel = `uname -s`);
+  my $pid = open3(my $in, my $out, undef, 'sort', '-n');
+  print $in "$_\n" for 3, 1, 2;
+  close $in;
+  my @sorted = map { chomp; $_ } <$out>;
+  waitpid $pid, 0;
+  $c->res->headers->header('X-Stock' => join(',', @sorted) . " on $kernel");
+  $c->render(data => ($image->ImageToBlob(magick => 'png'))[0], format => 'png');
 };
 
 app->start;

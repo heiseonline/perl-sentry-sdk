@@ -1,0 +1,19 @@
+dn: ou=people,dc=example,dc=com
+objectClass: organizationalUnit
+ou: people
+
+dn: uid=jane,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: jane
+cn: Jane Doe
+sn: Doe
+mail: jane@example.com
+departmentNumber: support
+
+dn: uid=john,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: john
+cn: John Roe
+sn: Roe
+mail: john@example.com
+departmentNumber: warehouse
