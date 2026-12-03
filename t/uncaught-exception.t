@@ -298,6 +298,28 @@ PERL
     ["in a request\nfailed: 1\n", 'auto.perl.uncaught_exception'],
     'fails the request it happens in';
 
+  # E.g. logged by the application, which reports it
+  my $reported = run_program(<<'PERL');
+use Sentry::SDK;
+use Sentry::Web::Request;
+use Sentry::Web::RequestData::Env;
+our $request;
+END { print STDERR 'failed: ', $request->failed, "\n" }
+Sentry::Web::Request->in_scopes(sub {
+  $request = Sentry::Web::Request->begin(
+    data => Sentry::Web::RequestData::Env->new(environment => {}));
+  eval { die "reported\n" };
+  Sentry::SDK->capture_exception($@);
+  die $@;
+});
+PERL
+  is_deeply [
+    $reported->{stderr},
+    map { $_->{exceptions}[0]{mechanism}{type} } $reported->{events}->@*
+    ],
+    ["reported\nfailed: 1\n", 'generic'],
+    'fails the request of an exception reported before';
+
   my $cgi_application = <<'PERL';
 package My::App;
 use parent 'CGI::Application';

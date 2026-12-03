@@ -124,15 +124,16 @@ sub _capture_uncaught ($exception) {
   return
        if !$integration
     || !$integration->capture_uncaught
-    || $integration->is_disabled
-    || Sentry::Stacktrace::Registry->is_reported($exception);
+    || $integration->is_disabled;
 
-  Sentry::Scope->get_current_scope->capture_exception($exception,
-    { mechanism => { _UNCAUGHT_MECHANISM->%* } });
-
-  # The request will not finish as its status says
+  # The request will not finish as its status says, also if the exception
+  # was reported before (e.g. by a log message)
   my $request = Sentry::Web::Request->current;
   $request->fail if $request;
+
+  Sentry::Scope->get_current_scope->capture_exception($exception,
+    { mechanism => { _UNCAUGHT_MECHANISM->%* } })
+    if !Sentry::Stacktrace::Registry->is_reported($exception);
   return;
 }
 
