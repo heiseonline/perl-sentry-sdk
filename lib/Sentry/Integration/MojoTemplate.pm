@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use File::Basename     qw(basename);
 use File::Spec         ();
+use Scalar::Util       qw(blessed);
 use Sentry::Scope      ();
 use Sentry::Stacktrace ();
 
@@ -63,7 +64,13 @@ sub _in_template_span ($self, $mojo_template, $render) {
       },
       sub ($span) {
         $scope->set_span($span) if $span;
-        return $self->_fix_exception($mojo_template, $render->());
+        my $output = $self->_fix_exception($mojo_template, $render->());
+
+        # A failed template returns its exception instead of dying
+        Sentry::Integration::Base::guarded(
+          sub { $span->status('internal_error') })
+          if $span && _is_exception($output);
+        return $output;
       },
     );
   });
@@ -73,8 +80,12 @@ sub _in_template_span ($self, $mojo_template, $render) {
 sub _fix_exception ($self, $mojo_template, $output) {
   Sentry::Integration::Base::guarded(
     sub { _fix_template_stack_frames($mojo_template->namespace, $output) })
-    if $self->fix_stacktrace && ref $output && $output->isa('Mojo::Exception');
+    if $self->fix_stacktrace && _is_exception($output);
   return $output;
+}
+
+sub _is_exception ($output) {
+  return blessed $output && $output->isa('Mojo::Exception');
 }
 
 # The template name only, as for other template engines. Mojolicious names

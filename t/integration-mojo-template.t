@@ -137,6 +137,29 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       [1, 'internal_error'];
   };
 
+  # Mojo::Template returns the exception of a failed template instead of
+  # dying, also for cached templates (process)
+  it 'marks the span of a failed template as failed' => sub {
+    my $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+    my $app = Mojolicious->new;
+    $app->log->level('fatal');
+    $app->renderer->classes(['main']);
+    my $c = $app->build_controller;
+
+    eval { $c->render_to_string($_, format => 'html') }
+      for qw(fails fails order);
+    Mojo::Template->new(name => 'inline fails')->render('% die "failed\n";');
+
+    is_deeply [map { [$_->{description}, $_->{status}] } $span->spans->@*],
+      [
+        ['fails.html.ep', 'internal_error'],
+        ['fails.html.ep', 'internal_error'],
+        ['order.html.ep', undef],
+        ['inline fails',  'internal_error'],
+      ];
+  };
+
   # As Mojolicious names its templates, also those of a DATA section
   for my $name ('template "foo.html.ep"',
     'template "foo.html.ep" from DATA section') {

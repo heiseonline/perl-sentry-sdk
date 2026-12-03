@@ -889,6 +889,9 @@ Revision history for Sentry-SDK
     Tracing
 
     - Fixed the sentry-trace header for unsampled spans.
+    - Spans of Mojolicious templates that fail have status internal_error;
+      Mojo::Template returns the exception instead of dying, which left the
+      span without status.
     - Incoming sentry-trace, baggage and X-Request-ID headers repeated
       with names differing in case only (or as CGI variable and header)
       are read in the order of their names; hash order picked one at
