@@ -7,6 +7,7 @@ use Sentry::Integration::Patcher qw(restore_all when_loaded);
 # Test::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
 use Capture::Tiny 'capture_stderr';
+use List::Util ();
 
 {
 
@@ -145,6 +146,28 @@ describe 'Sentry::Integration::Patcher' => sub {
       }
 
       is_deeply \%handler, { moved => 'CODE', kept => '' };
+    };
+
+    it 'relocates messages of wrapped calls inside wrapped calls' => sub {
+      no strict 'refs';
+      *{"My::Counter::$_"} = \&List::Util::first for qw(outer inner);
+      patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
+        for qw(outer inner);
+      my (@handled, @warned);
+      local $SIG{__DIE__}  = sub ($message) { push @handled, $message };
+      local $SIG{__WARN__} = sub ($message) { push @warned,  $message };
+      my $error = eval {
+        My::Counter::outer(
+          sub {
+            My::Counter::inner(sub { warn "careful\n"; die "inner\n" }, 1);
+          },
+          1
+        );
+        1;
+      } ? undef : $@;
+
+      is_deeply [$error, \@handled, \@warned],
+        ["inner\n", ["inner\n"], ["careful\n"]];
     };
 
     it 'dies for unknown methods' => sub {

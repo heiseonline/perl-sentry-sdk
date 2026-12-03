@@ -127,31 +127,57 @@ sub location_pattern ($file, $line) {
   }x;
 }
 
+# The relocation in effect and the handlers found before it, for the
+# handlers below. Dynamically scoped per call rather than closures made per
+# call: wrapped methods may be called per row (DBI's fetch).
+## no critic (Variables::ProhibitPackageVars)
+our ($Location, $Call_file, $Call_line, $Previous_die, $Previous_warn);
+## use critic
+
 # Calls $code->(@args) in the caller's context with the location
 # $location (see location_pattern) in its warnings and errors replaced by
 # $file and $line. Without signature: @args stay aliased to the caller's
 # variables, which functions like IPC::Open3::open3 assign to.
 sub call_with_messages_at {    ## no critic (Subroutines::RequireArgUnpacking)
-  my ($location, $file, $line, $code) = (shift, shift, shift, shift);
-  my $relocate = sub ($message) {
-    return
-      ref $message ? $message : $message =~ s/$location/ at $file line $line/r;
-  };
+  ## no critic (Variables::ProhibitLocalVars)
+  local ($Location, $Call_file, $Call_line) = (shift, shift, shift);
+  my $code = shift;
 
-  my ($previous_die, $previous_warn) = @SIG{qw(__DIE__ __WARN__)};
-  local $SIG{__DIE__} = sub ($message, @) {
-    $message = $relocate->($message);
-    if (my $handler = signal_handler($previous_die)) {
-      $handler->($message);
-    }
-    die $message;
-  };
-  local $SIG{__WARN__} = sub ($message, @) {
-    $message = $relocate->($message);
-    my $handler = signal_handler($previous_warn);
-    return $handler ? $handler->($message) : warn $message;
-  };
+  # A relocating call inside another one finds the handlers below in
+  # place: the application's are those the outer call found
+  local ($Previous_die, $Previous_warn) = (
+    _foreign($SIG{__DIE__},  \&_relocating_die)  // $Previous_die,
+    _foreign($SIG{__WARN__}, \&_relocating_warn) // $Previous_warn,
+  );
+  local $SIG{__DIE__}  = \&_relocating_die;
+  local $SIG{__WARN__} = \&_relocating_warn;
+  ## use critic
   return $code->(@_);
+}
+
+sub _foreign ($handler, $own) {
+  return ref $handler && $handler == $own ? undef : $handler;
+}
+
+# Outside of a call (a handler the application saved and reinstalled), the
+# message stays as it is
+sub _relocated ($message) {
+  return $message if ref $message || !defined $Location;
+  return $message =~ s/$Location/ at $Call_file line $Call_line/r;
+}
+
+sub _relocating_die ($message, @) {
+  $message = _relocated($message);
+  if (my $handler = signal_handler($Previous_die)) {
+    $handler->($message);
+  }
+  die $message;
+}
+
+sub _relocating_warn ($message, @) {
+  $message = _relocated($message);
+  my $handler = signal_handler($Previous_warn);
+  return $handler ? $handler->($message) : warn $message;
 }
 
 # For tests
