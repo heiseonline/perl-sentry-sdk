@@ -31,7 +31,6 @@ use Time::HiRes qw(time sleep);
 use constant {
   FRONTEND     => 'http://127.0.0.1:' . ($ENV{E2E_FRONTEND_PORT} // 38080),
   WAIT_SENTRY  => 600,    # seconds until the events are searchable (ingest may lag)
-  WAIT_HELD    => 30,     # seconds more for events a known gap may hold back
   POLL_SECONDS => 5,
 };
 
@@ -47,9 +46,6 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
   TODO_TRACE   => 'incoming sentry-trace and baggage are not continued yet',
-  TODO_STATUS  => 'http.response.status_code is sent as a string',
-  TODO_HEADERS => 'PSGI and CGI request headers keep their CGI names',
-  TODO_HOLD    => 'events of a request that died wait for the next request',
   TODO_CACHE   => 'no integration for Cache::Memcached and Redis yet',
   TODO_MODPERL => 'mod_perl transactions carry the URL http://localhost/',
 };
@@ -119,7 +115,6 @@ my @expected = (
 my %event = wait_for_events();
 for my $expected (@expected) {
   my ($service, $type, $path) = $expected->@*;
-  local $TODO = held($expected);
   ok $event{"$service $type $path"}, "$service sent the $type of $path";
 }
 
@@ -151,7 +146,6 @@ subtest 'frontend transaction' => sub {
 
   for my $client (grep {defined} $lwp, $mojo) {
     is $client->{status}, 'ok', "$client->{description}: status";
-    local $TODO = TODO_STATUS;
     # Encoded, because is() would take the string "200" for 200
     is $json->encode([$client->{data}{'http.response.status_code'}]), '[200]',
       "$client->{description}: status code as number";
@@ -182,7 +176,6 @@ subtest 'backend transaction' => sub {
   like $query->{data}{'db.system'}, qr/\A(?:mysql|mariadb)\z/, 'db.system';
 
   my %headers = map { $_->[0] => $_->[1] } request_headers($stock);
-  local $TODO = TODO_HEADERS;
   ok exists $headers{'User-Agent'}, 'header names as sent over HTTP'
     or diag explain [sort keys %headers];
 };
@@ -258,16 +251,10 @@ subtest 'error in mod_perl' => sub {
 
 done_testing;
 
-# The TODO reason if a known gap holds $expected back
-sub held ($expected) {
-  return $expected->[2] eq '/pay' ? TODO_HOLD : undef;
-}
-
 # The full events of @expected found until WAIT_SENTRY, by "service type
-# path". Held events get WAIT_HELD more once all others are there.
+# path"
 sub wait_for_events () {
   my $deadline = time + WAIT_SENTRY;
-  my $required = grep { !held($_) } @expected;
   my $query    = join '&', "project=$project_id", 'statsPeriod=1h',
     'per_page=100', "query=e2e_run:$run",
     map {"field=$_"} qw(id event.type transaction server_name);
@@ -283,9 +270,6 @@ sub wait_for_events () {
       }
     }
     last if keys %found == @expected || time > $deadline;
-    my $found_required = grep { !held($_) && $found{ join ' ', $_->@* } } @expected;
-    $deadline = time + WAIT_HELD
-      if $found_required == $required && $deadline > time + WAIT_HELD;
     sleep POLL_SECONDS;
   }
   return map { ($_ => api("projects/$org/$project/events/$found{$_}/")) }
