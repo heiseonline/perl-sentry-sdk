@@ -35,6 +35,7 @@ use Sentry::Integration::ImageMagick      ();
 use Sentry::Integration::NetAmazonS3      ();
 use Sentry::Integration::AnyEvent         ();
 use Sentry::Integration::ArchiveZip       ();
+use Sentry::Integration::NetApnsSimple    ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -71,6 +72,7 @@ my @Default_integrations = (
   Sentry::Integration::NetAmazonS3::,
   Sentry::Integration::AnyEvent::,
   Sentry::Integration::ArchiveZip::,
+  Sentry::Integration::NetApnsSimple::,
 );
 
 my %Installed;

@@ -1,0 +1,238 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  eval { require Net::APNS::Simple; require Protocol::HTTP2::Server; 1 }
+    or plan skip_all => 'Net::APNS::Simple not installed';
+}
+
+use IO::Select       ();
+use IO::Socket::INET ();
+use Local::Options   qw(set_options);
+use POSIX            qw(_exit);
+use Scalar::Util     qw(looks_like_number);
+use Sentry::Client;
+use Sentry::Integration::NetApnsSimple;
+use Sentry::Scope;
+use Sentry::Tracing::Span;
+
+# APNs over HTTP/2 without TLS, in a child process: tokens starting with
+# "bad" are rejected
+sub start_fake_apns () {
+  my $listener = IO::Socket::INET->new(
+    LocalAddr => '127.0.0.1',
+    LocalPort => 0,
+    Listen    => 5,
+    ReuseAddr => 1,
+  ) or die "Cannot listen: $!";
+
+  my $pid = fork // die "Cannot fork: $!";
+  return ($listener->sockport, $pid) if $pid;
+
+  local $SIG{ALRM} = sub { _exit(0) };
+  alarm 60;
+  while (my $connection = $listener->accept) {
+    my $server;
+    $server = Protocol::HTTP2::Server->new(
+      on_request => sub ($stream_id, $headers, $data) {
+        my %header = @$headers;
+        my $bad    = $header{':path'} =~ m{/bad};
+        $server->response(
+          ':status' => $bad ? 400 : 200,
+          stream_id => $stream_id,
+          headers   => ['apns-id' => "id-$stream_id"],
+          $bad ? (data => '{"reason":"BadDeviceToken"}') : (),
+        );
+      }
+    );
+    while (1) {
+      while (my $frame = $server->next_frame) { syswrite $connection, $frame }
+      sysread $connection, my $data, 65_536 or last;
+      $server->feed($data);
+    }
+    close $connection;
+  }
+  _exit(0);
+}
+
+# Net::APNS::Simple talking to the fake: without TLS, on the local port
+{
+
+  package Local::APNS;
+  our @ISA = ('Net::APNS::Simple');
+  our $Port;
+
+  sub _socket ($self) {
+    return $self->{_socket} //= do {
+      my $socket = Local::Socket->new(PeerAddr => "127.0.0.1:$Port")
+        or die "Cannot connect: $!\n";
+      $socket->blocking(0);
+      $socket;
+    };
+  }
+
+  package Local::Socket;
+  our @ISA = ('IO::Socket::INET');
+
+  # notify closes with IO::Socket::SSL's arguments
+  sub close ($self, @) { $self->SUPER::close }
+}
+
+my $integration;
+
+sub with_client (%options) {
+  Sentry::Scope->_reset;
+  $integration = Sentry::Integration::NetApnsSimple->new;
+  my $client = Sentry::Client->new(
+    _options => { integrations => [$integration], %options });
+  Sentry::Scope->get_global_scope->set_client($client);
+  return;
+}
+with_client();
+$integration->setup_once(sub { });
+
+# Spans as [op, description, data, status, origin]
+sub spans ($span) {
+  return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
+      $span->spans->@*];
+}
+
+sub breadcrumbs () {
+  return [
+    map {
+      my %crumb = %$_;
+      ok looks_like_number delete $crumb{timestamp};
+      \%crumb
+    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+  ];
+}
+
+my $url = 'https://api.push.apple.com/3/device/*';
+
+sub request_data (%data) {
+  return { url => $url, 'http.request.method' => 'POST', %data };
+}
+
+describe 'Sentry::Integration::NetApnsSimple' => sub {
+  my ($pid, $span, $apns);
+
+  before all => sub { ($Local::APNS::Port, $pid) = start_fake_apns() };
+  after all => sub { kill TERM => $pid; waitpid $pid, 0 };
+
+  before each => sub {
+    with_client();
+    $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+    $apns = Local::APNS->new(bundle_id => 'com.example.app');
+  };
+
+  it 'records each notification with the status of its response' => sub {
+    my @responses;
+    my $record = sub ($headers, $body) { push @responses, [$headers, $body] };
+    $apns->prepare('good-token', { aps => { alert => 'Hi' } }, $record)
+      ->prepare('bad-token', { aps => { alert => 'Hi' } }, $record);
+    $apns->notify;
+
+    my $ok       = request_data('http.response.status_code' => 200);
+    my $rejected = request_data(
+      'http.response.status_code' => 400,
+      'apns.reason'               => 'BadDeviceToken'
+    );
+    is_deeply [\@responses, spans($span), breadcrumbs()],
+      [
+        [
+          [[':status' => 200, 'apns-id' => 'id-1'], undef],
+          [
+            [':status' => 400, 'apns-id' => 'id-3'],
+            '{"reason":"BadDeviceToken"}'
+          ],
+        ],
+        [
+          ['http.client', "POST $url", $ok, 'ok', 'auto.http.net_apns_simple'],
+          [
+            'http.client', "POST $url",
+            $rejected,     'invalid_argument',
+            'auto.http.net_apns_simple'
+          ],
+        ],
+        [
+          map { { type => 'http', category => 'http', data => $_ } } $ok,
+          $rejected
+        ],
+      ];
+  };
+
+  it 'names the device token with send_default_pii only' => sub {
+    with_client(send_default_pii => 1);
+    Sentry::Scope->get_current_scope->set_span($span);
+    $apns->development(1);
+    $apns->prepare('good-token', {})->notify;
+
+    is $span->spans->[0]->description,
+      'POST https://api.sandbox.push.apple.com/3/device/good-token';
+  };
+
+  it 'adds no headers' => sub {
+    my %sent;
+    my $request = Protocol::HTTP2::Client->can('request');
+    no warnings 'redefine';
+    local *Protocol::HTTP2::Client::request = sub ($client, %args) {
+      %sent = %args;
+      return $client->$request(%args);
+    };
+    $apns->prepare('good-token', {})->notify;
+
+    is_deeply $sent{headers},
+      ['apns-topic' => 'com.example.app', 'apns-priority' => 10];
+  };
+
+  it 'finishes the spans when the connection fails' => sub {
+    my $closed = IO::Socket::INET->new(LocalAddr => '127.0.0.1', Listen => 1)
+      or die $!;
+    my $port = $Local::APNS::Port;
+    $Local::APNS::Port = $closed->sockport;
+    close $closed;
+    $apns->prepare('good-token', {});
+    my $notified = eval { $apns->notify; 1 };
+    my $error    = $@;
+    $Local::APNS::Port = $port;
+
+    # A later notify leaves the finished span alone
+    $apns->notify;
+
+    like $error, qr/\ACannot connect: /;
+    is_deeply [$notified, spans($span)],
+      [
+        undef,
+        [[
+          'http.client',  "POST $url",
+          request_data(), 'internal_error',
+          'auto.http.net_apns_simple'
+        ]]
+      ];
+  };
+
+  it 'leaves out notifications whose prepare died' => sub {
+    my $unencodable = { aps => { alert => \*STDOUT } };
+    ok !eval { $apns->prepare('bad-token', $unencodable); 1 };
+    $apns->prepare('good-token', {})->notify;
+
+    is_deeply spans($span),
+      [[
+        'http.client',                                    "POST $url",
+        request_data('http.response.status_code' => 200), 'ok',
+        'auto.http.net_apns_simple'
+      ]];
+  };
+
+  it 'records nothing without a client' => sub {
+    Sentry::Scope->get_global_scope->set_client(undef);
+    my @responses;
+    $apns->prepare('good-token', {}, sub (@response) { push @responses, 1 })
+      ->notify;
+    is_deeply [\@responses, $span->spans], [[1], []];
+  };
+};
+
+runtests;

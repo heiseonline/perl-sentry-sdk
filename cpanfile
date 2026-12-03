@@ -64,6 +64,7 @@ on 'test' => sub {
   recommends 'MIME::Lite';
   recommends 'Net::Amazon::S3';
   recommends 'Net::LDAP';
+  recommends 'Net::APNS::Simple';
   recommends 'Plack';
   recommends 'Redis';
   recommends 'Redis::Fast';

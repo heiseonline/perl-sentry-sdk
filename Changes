@@ -545,8 +545,8 @@ Revision history for Sentry-SDK
     - AnyEvent and EV are new test recommendations: the tests of the
       AnyEvent integration run with the pure-Perl loop and with EV, and are
       skipped without them. Migration: none.
-    - Archive::Zip is a new test recommendation for the tests of its
-      integration. Migration: none.
+    - Archive::Zip and Net::APNS::Simple are new test recommendations for
+      the tests of their integrations. Migration: none.
     - Redis, Redis::Fast and Cache::Memcached are new test
       recommendations: the tests of their integrations run with those
       installed, against a fake server. Migration: none.
@@ -942,6 +942,11 @@ Revision history for Sentry-SDK
       named after the file, with file.size and file.zip.member_count; the
       path (file.path) only with send_default_pii. Status codes other than
       AZ_OK mark the span internal_error.
+    - Sentry::Integration::NetApnsSimple (default): every push notification
+      Net::APNS::Simple sends as span (op http.client) and breadcrumb, from
+      request to response, with its HTTP status and the reason APNs gives
+      for a rejection (apns.reason). The device token is only part of the
+      URL with send_default_pii, the payload never; no trace headers.
     - Sentry::Integration::TemplateToolkit (default): Template Toolkit
       rendering shows up in traces instead of as an unexplained gap, e.g.
       in CGI::Application applications using CGI::Application::Plugin::TT.

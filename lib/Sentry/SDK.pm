@@ -687,6 +687,10 @@ Requests of L<LWP::UserAgent> (and L<LWP::Simple>, L<WWW::Mechanize>).
 
 Requests of L<Mojo::UserAgent>.
 
+=item L<Sentry::Integration::NetApnsSimple>
+
+Push notifications sent with L<Net::APNS::Simple>.
+
 =item L<Sentry::Integration::MojoTemplate>
 
 Rendering of L<Mojo::Template>.
