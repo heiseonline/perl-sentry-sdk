@@ -2,6 +2,7 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
+use Scalar::Util                    qw(weaken);
 use Sentry::Scope                   ();
 use Sentry::SDK                     ();
 use Sentry::Transport::Sender::Mojo ();
@@ -101,17 +102,37 @@ sub _start_request ($c, $isolation) {
   # connection closed, also for requests that are never rendered. The
   # closure must not hold the controller: the controller holds the request
   # via its stash and the closure via its tx, so every request would leak.
-  my $stream = _stream($c->tx);
+  my $lost = _watch_client($c->tx);
   $c->tx->on(
     finish => sub ($tx, @) {
       guarded(sub {
         return                        if $request->finished;
-        _cancel($isolation, $request) if $stream && !$stream->handle;
+        _cancel($isolation, $request) if $lost->();
         $request->finish($tx->res->code);
       });
     }
   );
   return;
+}
+
+# Whether the connection closed before the response had been produced
+# completely, with the servers built on Mojo::IOLoop (daemon, prefork,
+# hypnotoad); CGI and PSGI have no connection to watch. Proxies such as nginx
+# close as soon as they have the whole response, often before the daemon's
+# last write cycle (every response before Mojolicious 9.52, streamed ones
+# since), so a closed connection alone does not tell. The daemon finishes the
+# transaction on close, which is why the check runs before its handlers.
+sub _watch_client ($tx) {
+  my $id     = $tx->connection                      // return sub {0};
+  my $stream = Mojo::IOLoop->singleton->stream($id) // return sub {0};
+
+  my $lost;
+  weaken(my $weak = $tx);
+  my $check  = sub (@) { $lost //= !($weak && $weak->is_finished) };
+  my @events = qw(close error);
+  unshift $stream->subscribers($_)->@*, $check for @events;
+  $tx->on(finish => sub (@) { $stream->unsubscribe($_ => $check) for @events });
+  return sub {$lost};
 }
 
 sub _after_dispatch ($c, $request) {
@@ -123,14 +144,6 @@ sub _after_dispatch ($c, $request) {
   # hours
   $request->finish($c->res->code) if $c->tx->is_websocket;
   return;
-}
-
-# The connection of the servers built on Mojo::IOLoop (daemon, prefork,
-# hypnotoad); none for CGI and PSGI. A stream closed before the transaction
-# has finished lost its client.
-sub _stream ($tx) {
-  my $id = $tx->connection // return undef;
-  return Mojo::IOLoop->singleton->stream($id);
 }
 
 sub _cancel ($isolation, $request) {
@@ -180,9 +193,10 @@ and path (e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for
 requests that reach no action. Static files get no transaction. The
 transaction ends with the HTTP status once the response has been written,
 that of a WebSocket with the handshake. If the connection closes before
-(with the daemon, prefork or hypnotoad servers), e.g. because the client
-went away, it ends as C<cancelled>, with a breadcrumb in the request's
-scope.
+the response has been produced completely (with the daemon, prefork or
+hypnotoad servers), e.g. because the client went away, it ends as
+C<cancelled>, with a breadcrumb in the request's scope. A proxy closing the
+connection right after the last byte does not cancel it.
 
 It initializes the SDK with the given options when it is registered, so
 commands and job queue workers of the application report as well, with

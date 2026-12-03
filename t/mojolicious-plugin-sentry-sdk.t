@@ -5,6 +5,8 @@ use Local::NeedsMojolicious;
 
 use Capture::Tiny 'capture_stderr';
 use HTTP::Status qw(:constants);
+use IO::Select;
+use IO::Socket::IP;
 use Mock::Sentry::Sender;
 use Mojo::JSON qw(false);
 use Mojolicious::Plugin::SentrySDK;
@@ -46,6 +48,8 @@ use Test::Mojo;
     $self->routes->get('/promise-rejects')->to('foo#promise_rejects');
     $self->routes->get('/never-renders')->to('foo#never_renders');
     $self->routes->get('/slow')->to('foo#slow');
+    $self->routes->get('/streamed')->to('foo#streamed');
+    $self->routes->get('/large')->to('foo#large');
     $self->routes->get('/async-user')->to('foo#async_user');
     $self->routes->get('/helper-scope')->to('foo#helper_scope');
     $self->routes->get('/interleaved/:id')->to('foo#interleaved');
@@ -155,6 +159,14 @@ use Test::Mojo;
       }
     );
   }
+
+  sub streamed ($self) {
+    $self->res->headers->content_length(4);
+    $self->write('pong');
+    $self->finish;
+  }
+
+  sub large ($self) { $self->render(text => 'x' x 2**24) }
 
   sub never_renders ($self) {
     $self->render_later;
@@ -520,6 +532,70 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         ['/slow', 'The connection closed before the response was complete']
       ];
   };
+
+  it 'cancels the transaction of a response the client stopped reading' =>
+    sub {
+      my $url = $t->ua->server->nb_url;
+      Mojo::IOLoop->client(
+        { address => $url->host, port => $url->port },
+        sub ($loop, $error, $stream) {
+          $stream->on(read => sub ($stream, @) { $stream->close });
+          $stream->write(
+            "GET /large HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
+        }
+      );
+      Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+      my $transaction = $http->requests->[0]{body};
+      is_deeply [
+        $transaction->{contexts}{trace}{status},
+        $transaction->{contexts}{trace}{data}
+      ],
+      ['cancelled', { 'http.response.status_code' => HTTP_OK }];
+    };
+
+  # Like nginx, which closes the connection to the application as soon as it
+  # has the bytes the Content-Length announced. Before Mojolicious 9.52 every
+  # response, since then only a streamed one, takes the daemon another write
+  # cycle to finish, after which the connection is gone.
+  for my $path ('/ping', '/streamed') {
+    it
+      "ends the transaction of $path closed after its last byte with its status"
+      => sub {
+        my $url = $t->ua->server->nb_url;
+        my $client
+        = IO::Socket::IP->new(PeerHost => $url->host, PeerPort => $url->port,)
+        or die "Cannot connect: $@";
+        my $response = '';
+        $t->app->hook(
+          after_dispatch => sub ($c) {
+            Mojo::IOLoop->stream($c->tx->connection)->on(
+              write => sub ($stream, $bytes) {
+
+                # Loopback connections may take a moment to deliver
+                my $written = length($response) + length $bytes;
+                $client->sysread($response, 65536, length $response)
+                while length $response < $written
+                && IO::Select->new($client)->can_read(1);
+                my ($length) = $response =~ /^Content-Length: (\d+)/mi;
+                my ($body)   = $response =~ /\x0d\x0a\x0d\x0a(.*)\z/s;
+                $client->close if defined $body && length $body == $length;
+              }
+            );
+          }
+        );
+        $client->syswrite("GET $path HTTP/1.0\x0d\x0a\x0d\x0a");
+        Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+        my $transaction = $http->requests->[0]{body};
+        is_deeply [
+          $response =~ /(pong)\z/,
+          $transaction->{contexts}{trace}{status},
+          $transaction->{contexts}{trace}{data}
+        ],
+        ['pong', 'ok', { 'http.response.status_code' => HTTP_OK }];
+      };
+  }
 
   it 'ends the transaction of a WebSocket with the handshake' => sub {
     my $stderr = capture_stderr {

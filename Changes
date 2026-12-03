@@ -240,8 +240,9 @@ Revision history for Sentry-SDK
       captured in the reply.exception helper, which covers rejected
       promises and explicit calls. Transactions are finished once the
       response has been written, or when the connection ends for requests
-      that are never rendered; requests whose client closed the
-      connection before end as cancelled. WebSocket transactions end with
+      that are never rendered; requests whose connection closed before
+      the response was complete end as cancelled (not those of a proxy
+      closing right after the last byte). WebSocket transactions end with
       the handshake. Callbacks of promises, timers and non-blocking user
       agent requests run in the scopes of their request
       (see the new Mojo::IOLoop integration); the new helper
