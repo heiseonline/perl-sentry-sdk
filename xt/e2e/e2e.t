@@ -242,8 +242,8 @@ subtest 'integrations beyond the common stack' => sub {
   my $search = $event{'frontend transaction /search/'};
   my ($missing) = spans($search, op => 'db', description => 'HEAD /products');
   is $missing && $missing->{status}, 'not_found', 'Elasticsearch: status of a missing index';
-  my @documents = grep { ($_->{data}{'db.system'} // '') eq 'mongodb' } spans($search, op => 'db');
-  ok((grep { ($_->{data}{'db.mongodb.collection'} // '') eq 'reviews' } @documents),
+  my @documents = grep { ($_->{data}{'db.system.name'} // '') eq 'mongodb' } spans($search, op => 'db');
+  ok((grep { ($_->{data}{'db.collection.name'} // '') eq 'reviews' } @documents),
     'MongoDB: spans of the collection');
   my ($people) = grep { $_->{description} =~ /\Asearch / }
     spans($event{'account transaction #staff'}, op => 'db.ldap');
@@ -389,8 +389,8 @@ subtest 'frontend transaction' => sub {
     'SELECT sku, quantity FROM order_lines WHERE order_id = ? ORDER BY sku',
     'UPDATE orders SET total = total WHERE id = ?',
   ], 'a span per query, with the query as description';
-  is_deeply [map { $_->{data}{'db.system'} } @queries], [('mysql') x 3],
-    'db.system';
+  is_deeply [map { $_->{data}{'db.system.name'} } @queries], [('mysql') x 3],
+    'db.system.name';
 
   for my $client (grep {defined} $lwp, $mojo) {
     is $client->{status}, 'ok', "$client->{description}: status";
@@ -612,7 +612,7 @@ subtest 'backend transaction' => sub {
   plan skip_all => 'not in Sentry' if !$stock;
   my ($query) = spans($stock, op => 'db');
   ok $query, 'span of the query' or return;
-  like $query->{data}{'db.system'}, qr/\A(?:mysql|mariadb)\z/, 'db.system';
+  like $query->{data}{'db.system.name'}, qr/\A(?:mysql|mariadb)\z/, 'db.system.name';
 
   my %headers = map { $_->[0] => $_->[1] } request_headers($stock);
   ok exists $headers{'User-Agent'}, 'header names as sent over HTTP'

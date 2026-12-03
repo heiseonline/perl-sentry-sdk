@@ -189,7 +189,7 @@ sub _connect ($self, $drh, $source, $user, $code) {
       op          => 'db',
       description => 'connect',
       data        => {
-        'db.system' => _system(_attribute($drh, 'Name')),
+        _driver_data(_attribute($drh, 'Name')),
         _connection_data($source),
         (defined $user && length $user ? ('db.user' => $user) : ()),
       },
@@ -274,8 +274,10 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
 
   my $context = $Context // {};
   my %data    = (
-    'db.system' => _system(_attribute($dbh, 'Driver', 'Name')),
-    _connection_data(_attribute($dbh, 'Name')), @params,
+    _driver_data(_attribute($dbh, 'Driver', 'Name')),
+    defined $sql ? ('db.query.text' => $sql) : (),
+    _connection_data(_attribute($dbh, 'Name')),
+    @params,
     ($context->{data} // {})->%*,
   );
 
@@ -303,9 +305,14 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
   );
 }
 
-sub _system ($driver) {
+# Like sentry-python's SQLAlchemy integration: the database and the
+# module talking to it
+sub _driver_data ($driver) {
   $driver //= '';
-  return $DB_SYSTEM{$driver} // lc $driver;
+  return (
+    'db.system.name' => $DB_SYSTEM{$driver} // lc $driver,
+    length $driver ? ('db.driver.name' => "DBD::$driver") : (),
+  );
 }
 
 # The data source after "dbi:<driver>:" is either just the database (a file
@@ -314,8 +321,8 @@ sub _system ($driver) {
 # pair may carry credentials as well and is left out. The separator matches
 # only from the start of a run of spaces, which keeps it linear.
 sub _connection_data ($source) {
-  return ()                           if !defined $source;
-  return _plain('db.name' => $source) if $source !~ /=/;
+  return ()                                if !defined $source;
+  return _plain('db.namespace' => $source) if $source !~ /=/;
 
   my %pairs;
   for my $pair (split /;|(?<!\s)\s++(?=\w+\s*=)/, $source) {
@@ -323,7 +330,7 @@ sub _connection_data ($source) {
     $pairs{ lc $key } = $value if defined $value && length $key;
   }
   return (
-    _plain('db.name'        => _first(\%pairs, qw(dbname database db))),
+    _plain('db.namespace'   => _first(\%pairs, qw(dbname database db))),
     _plain('server.address' => _first(\%pairs, qw(host hostname server))),
     _port(_first(\%pairs, qw(port))),
   );
@@ -387,9 +394,11 @@ locks of MySQL and MariaDB (C<GET_LOCK>, C<RELEASE_LOCK>,
 C<RELEASE_ALL_LOCKS>, C<IS_FREE_LOCK>, C<IS_USED_LOCK>), advisory locks of
 PostgreSQL (C<pg_advisory_lock> and its variants) and C<LOCK TABLES> /
 C<UNLOCK TABLES> (C<LOCK TABLE> of PostgreSQL). They still count as queries
-in Sentry's Queries insight. Spans carry C<db.system> and, as far as the data source names
-them, C<db.name>, C<server.address> and C<server.port>; never its
-credentials. Bind values are only recorded with
+in Sentry's Queries insight. Spans carry the attributes sentry-python's
+SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>),
+C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text> (the statement)
+and, as far as the data source names them, C<db.namespace> (the
+database), C<server.address> and C<server.port>; never its credentials. Bind values are only recorded with
 L<Sentry::SDK/"record_sql_params">.
 
   Sentry::SDK->init({

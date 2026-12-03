@@ -574,8 +574,9 @@ transactions of applications without the plugin are unwanted.
 
 | | 1.x | 2.0 |
 |---|---|---|
-| SQL statements | op `sql.query` | op `db` (`db.lock` for statements on locks), data `db.system`, `db.name`, `server.address`, `server.port`, `db.response.returned_rows` |
+| SQL statements | op `sql.query`, data `args` (the bind values) | op `db` (`db.lock` for statements on locks), data `db.system.name`, `db.driver.name`, `db.namespace`, `db.query.text`, `server.address`, `server.port`, `db.response.returned_rows`; bind values only with `record_sql_params`, as `db.params` |
 | DBI connections | | span `connect` (op `db`) with `db.user`, never the password |
+| Database spans of all integrations | | the attribute names sentry-python 3 sends (`db.system.name`, `db.operation.name`, `db.collection.name`, `db.namespace`, `db.query.text`), not the deprecated `db.system`, `db.operation`, `db.name` |
 | LWP::UserAgent | op `http` | op `http.client` |
 | Mojo templates | op `mojo.template`, named `template "x.html.ep" from DATA section` | op `template.render`, named `x.html.ep` |
 | HTTP spans and breadcrumbs | | `url` (without query), `http.query`, `http.request.method`, `http.response.status_code` |

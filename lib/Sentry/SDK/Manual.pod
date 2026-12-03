@@ -652,8 +652,9 @@ L<Sentry::SDK/"record_sql_params">.
 =head2 Databases
 
   my $dbh = DBI->connect('dbi:Pg:dbname=shop;host=db;port=5432', $user, $password);
-  # span "connect" (op db), with db.system, db.name, server.address,
-  # server.port and db.user, never the password
+  # span "connect" (op db), with db.system.name, db.driver.name,
+  # db.namespace, server.address, server.port and db.user, never the
+  # password
 
   my $rows = $dbh->selectall_arrayref(
     'SELECT * FROM orders WHERE customer = ?', undef, $id);

@@ -98,8 +98,8 @@ describe 'Sentry::Integration::NetLDAP' => sub {
 
     is_deeply $span->spans->[0]->data,
       {
-        'db.system'                 => 'ldap',
-        'db.operation'              => 'search',
+        'db.system.name'            => 'ldap',
+        'db.operation.name'         => 'search',
         'server.address'            => '127.0.0.1',
         'server.port'               => $server->port,
         'db.response.status_code'   => '0',

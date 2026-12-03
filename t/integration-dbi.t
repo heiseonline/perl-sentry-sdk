@@ -51,7 +51,15 @@ describe 'Sentry::Integration::DBI' => sub {
     is_deeply $recorded->(),
       [
         [$INSERT],
-        [['db', $INSERT, { 'db.system' => 'sqlite', 'db.name' => ':memory:' }]]
+        [[
+          'db', $INSERT,
+          {
+            'db.system.name' => 'sqlite',
+            'db.driver.name' => 'DBD::SQLite',
+            'db.namespace'   => ':memory:',
+            'db.query.text'  => $INSERT,
+          }
+        ]]
       ];
   };
 
@@ -66,9 +74,11 @@ describe 'Sentry::Integration::DBI' => sub {
       [
         { 'db.params' => ['jane', 'secret'] },
         {
-          'db.system' => 'sqlite',
-          'db.name'   => ':memory:',
-          'db.params' => ['jane', 'secret']
+          'db.system.name' => 'sqlite',
+          'db.driver.name' => 'DBD::SQLite',
+          'db.namespace'   => ':memory:',
+          'db.query.text'  => $INSERT,
+          'db.params'      => ['jane', 'secret']
         },
       ];
   };
@@ -290,9 +300,10 @@ describe 'Sentry::Integration::DBI' => sub {
           'db',
           'connect',
           {
-            'db.system' => 'sqlite',
-            'db.name'   => ':memory:',
-            'db.user'   => 'app'
+            'db.system.name' => 'sqlite',
+            'db.driver.name' => 'DBD::SQLite',
+            'db.namespace'   => ':memory:',
+            'db.user'        => 'app'
           },
           undef
         ]];
@@ -309,8 +320,13 @@ describe 'Sentry::Integration::DBI' => sub {
         [
           !!1,
           [[
-            'db', 'connect',
-            { 'db.system' => 'sqlite', 'db.name' => '/nonexistent/dir/x.db' },
+            'db',
+            'connect',
+            {
+              'db.system.name' => 'sqlite',
+              'db.driver.name' => 'DBD::SQLite',
+              'db.namespace'   => '/nonexistent/dir/x.db'
+            },
             'internal_error'
           ]]
         ];
@@ -337,17 +353,17 @@ describe 'Sentry::Integration::DBI' => sub {
       ],
       [
         {
-          'db.name'        => 'app',
+          'db.namespace'   => 'app',
           'server.address' => 'db.example.com',
           'server.port'    => 5432
         },
-        { 'db.name' => 'app', 'server.address' => 'db.example.com' },
-        { 'db.name' => '/var/lib/app.db' },
-        { 'db.name' => '/var/lib/my app.db' },
-        { 'db.name' => 'app', 'server.address' => 'db.example.com' },
+        { 'db.namespace' => 'app', 'server.address' => 'db.example.com' },
+        { 'db.namespace' => '/var/lib/app.db' },
+        { 'db.namespace' => '/var/lib/my app.db' },
+        { 'db.namespace' => 'app', 'server.address' => 'db.example.com' },
         {},
         {},
-        { 'db.name' => 'app' },
+        { 'db.namespace' => 'app' },
         {},
         {},
       ];
@@ -362,7 +378,7 @@ describe 'Sentry::Integration::DBI' => sub {
       '<', 0.1;
     is_deeply \%data,
       {
-        'db.name'        => 'x' . (' ' x 16384) . 'y',
+        'db.namespace'   => 'x' . (' ' x 16384) . 'y',
         'server.address' => 'db' . (' ' x 16384) . 'z'
       };
   };

@@ -70,7 +70,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
     $server->requests;
 
     my %data = (
-      'db.system'                 => 'elasticsearch',
+      'db.system.name'            => 'elasticsearch',
       'db.collection.name'        => 'articles',
       'server.address'            => '127.0.0.1',
       'server.port'               => $server->port,
@@ -81,13 +81,21 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
         [
           'db',
           'GET /articles/_search',
-          { %data, 'db.operation' => 'search', 'http.request.method' => 'GET' },
+          {
+            %data,
+            'db.operation.name'   => 'search',
+            'http.request.method' => 'GET'
+          },
           'ok'
         ],
         [
           'db',
           'GET /articles/_doc/*',
-          { %data, 'db.operation' => 'doc', 'http.request.method' => 'GET' },
+          {
+            %data,
+            'db.operation.name'   => 'doc',
+            'http.request.method' => 'GET'
+          },
           'ok'
         ],
         [
@@ -96,7 +104,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
           {
             %data,
             'db.collection.name'  => 'users',
-            'db.operation'        => 'source',
+            'db.operation.name'   => 'source',
             'http.request.method' => 'GET'
           },
           'ok'

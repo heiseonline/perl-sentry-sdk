@@ -250,7 +250,7 @@ Sets a tag. Returns the span.
 
 =head2 set_data
 
-  $span->set_data('db.system' => 'mysql');
+  $span->set_data('db.system.name' => 'mysql');
 
 Sets an entry of L</data>. Returns the span.
 

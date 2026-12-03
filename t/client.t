@@ -598,13 +598,13 @@ describe 'Sentry::Client' => sub {
       my $event = $sent->({
         type        => 'transaction',
         transaction => 'tx',
-        spans       => [{ op => 'db', data => { %data, 'db.system' => 'x' } }],
-        contexts    => { trace => { op => 'http', data => {%data} } },
+        spans => [{ op => 'db', data => { %data, 'db.system.name' => 'x' } }],
+        contexts => { trace => { op => 'http', data => {%data} } },
       });
 
       is_deeply [$event->{spans}[0]{data}, $event->{contexts}{trace}],
         [
-          { %scrubbed, 'db.system' => 'x' },
+          { %scrubbed, 'db.system.name' => 'x' },
           { op => 'http', data => {%scrubbed} }
         ];
     };

@@ -241,17 +241,19 @@ sub _describe ($self, $client, $redis, $name, $args) {
   my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
 
+  my $query   = _safe_command($name, $args);
   my %command = (
     name => $name,
     args => $args,
     db   => {
       op          => 'db.redis',
-      description => _safe_command($name, $args),
+      description => $query,
       data        => {
-        'db.system'      => 'redis',
-        'db.driver.name' => $client,
-        'db.operation'   => $name,
-        'db.name'        => "$database",
+        'db.system.name'    => 'redis',
+        'db.driver.name'    => $client,
+        'db.operation.name' => $name,
+        'db.namespace'      => "$database",
+        'db.query.text'     => $query,
         defined $host
         ? ('server.address' => $host, 'server.port' => $port)
         : (),
@@ -262,10 +264,13 @@ sub _describe ($self, $client, $redis, $name, $args) {
   my $op       = $CACHE_OP{$name};
   my @keys     = !$op ? () : $MULTI_KEY{$name} ? $args->@* : $args->[0];
   my $prefixes = $self->cache_prefixes;
-  $command{cache} = cache_span_context($op, \@keys,
+  $command{cache} = cache_span_context(
+    $op, \@keys,
+    'db.query.text' => $query,
     defined $host
     ? ('network.peer.address' => $host, 'network.peer.port' => $port)
-    : ())
+    : ()
+    )
     if any {
       my $key = $_;
       defined $key && any { index($key, $_) == 0 } $prefixes->@*
@@ -344,9 +349,12 @@ C<[Filtered]>, as are the arguments of C<AUTH>. Without
 L<Sentry::SDK/send_default_pii>, the parts of the key that look like ids or
 tokens (e.g. session ids) are replaced by C<*>. Commands with a
 subcommand count it to the command, e.g. C<OBJECT ENCODING 'user:*'>.
-Spans carry C<db.system> (C<redis>), C<db.driver.name> (the client class),
-C<db.operation> (the command), C<db.name> (the database index) and
-C<server.address> and C<server.port> of TCP connections. Failed commands
+Spans carry the attributes sentry-python sends: C<db.system.name>
+(C<redis>), C<db.driver.name> (the client class), C<db.operation.name> (the
+command), C<db.namespace> (the database index), C<db.query.text> (the
+description) and C<server.address> and C<server.port> of TCP connections;
+cache spans C<db.query.text> as well. Breadcrumbs carry C<db.operation>, as
+in sentry-python. Failed commands
 get the status C<internal_error>.
 
 Commands with a callback (pipelining) are recorded as well: their spans end

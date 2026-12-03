@@ -121,8 +121,8 @@ sub _describe ($self, $operation, $ldap, $args) {
     op          => 'db.ldap',
     description => join(' ', @parts),
     data        => {
-      'db.system'    => 'ldap',
-      'db.operation' => $operation,
+      'db.system.name'    => 'ldap',
+      'db.operation.name' => $operation,
       defined $host ? ('server.address' => $host) : (),
       defined $port
         && $port =~ /\A[0-9]+\z/ ? ('server.port' => 0+ $port) : (),
@@ -180,7 +180,7 @@ entry become C<*> (C<uid=*,ou=people,dc=example,dc=com>); those of
 C<dc>, C<ou>, C<o>, C<c>, C<l> and C<st> stay, as they name the place in the
 tree.
 
-Spans carry C<db.system> (C<ldap>), C<db.operation>, C<server.address>,
+Spans carry C<db.system.name> (C<ldap>), C<db.operation.name>, C<server.address>,
 C<server.port>, the result code as C<db.response.status_code> and, for
 searches, the number of entries as C<db.response.returned_rows>. Failed
 operations (a result code other than success, compareFalse and

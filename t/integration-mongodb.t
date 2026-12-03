@@ -81,12 +81,15 @@ describe 'Sentry::Integration::MongoDB' => sub {
         '{"find":"users","filter":{"name":"%s","age":"%s"},"limit":1,'
         . '"lsid":"%s"}',
         {
-          'db.system'             => 'mongodb',
-          'db.name'               => 'app',
-          'db.operation'          => 'find',
-          'db.mongodb.collection' => 'users',
-          'server.address'        => 'db.example.com',
-          'server.port'           => 27017,
+          'db.system.name' => 'mongodb',
+          'db.driver.name' => 'MongoDB',
+          'db.query.text'  => '{"find":"users","filter":{"name":"%s",'
+          . '"age":"%s"},"limit":1,"lsid":"%s"}',
+          'db.namespace'       => 'app',
+          'db.operation.name'  => 'find',
+          'db.collection.name' => 'users',
+          'server.address'     => 'db.example.com',
+          'server.port'        => 27017,
         },
         'ok',
         'auto.db.mongodb'
@@ -148,27 +151,47 @@ describe 'Sentry::Integration::MongoDB' => sub {
     $run->(doc(find        => '2024'));
 
     my %data = (
-      'db.system'      => 'mongodb',
-      'db.name'        => 'app',
+      'db.system.name' => 'mongodb',
+      'db.driver.name' => 'MongoDB',
+      'db.namespace'   => 'app',
       'server.address' => 'db.example.com',
       'server.port'    => 27017,
     );
     is_deeply [map { $_->data } $span->spans->@*],
       [
-        { %data, 'db.operation' => 'ping' },
-        { %data, 'db.operation' => 'aggregate' },
-        { %data, 'db.operation' => 'endSessions' },
         {
           %data,
-          'db.operation'          => 'getMore',
-          'db.mongodb.collection' => 'users'
+          'db.operation.name' => 'ping',
+          'db.query.text'     => '{"ping":"%s"}'
         },
         {
           %data,
-          'db.operation'          => 'killCursors',
-          'db.mongodb.collection' => 'users'
+          'db.operation.name' => 'aggregate',
+          'db.query.text' => '{"aggregate":1,"pipeline":[{"$currentOp":{}}]}'
         },
-        { %data, 'db.operation' => 'find', 'db.mongodb.collection' => '2024', },
+        {
+          %data,
+          'db.operation.name' => 'endSessions',
+          'db.query.text'     => '{"endSessions":"%s"}'
+        },
+        {
+          %data,
+          'db.operation.name'  => 'getMore',
+          'db.collection.name' => 'users',
+          'db.query.text'      => '{"getMore":"%s","collection":"%s"}'
+        },
+        {
+          %data,
+          'db.operation.name'  => 'killCursors',
+          'db.collection.name' => 'users',
+          'db.query.text'      => '{"killCursors":"%s","cursors":"%s"}'
+        },
+        {
+          %data,
+          'db.operation.name'  => 'find',
+          'db.collection.name' => '2024',
+          'db.query.text'      => '{"find":"2024"}'
+        },
       ];
   };
 

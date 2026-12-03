@@ -360,8 +360,10 @@ Revision history for Sentry-SDK
     Integrations and tracing
 
     - Span operations and data follow Sentry's conventions, so Sentry's
-      Queries and Requests views work: `db` (with data db.system, db.name,
-      server.address, server.port and db.params) instead of `sql.query`,
+      Queries and Requests views work: `db` instead of `sql.query`, with
+      the data sentry-python 3 sends (db.system.name, db.driver.name,
+      db.namespace, db.query.text, server.address, server.port; not the
+      deprecated db.system, db.name, db.operation, which Sentry renames);
       `http.client` for both HTTP clients (LWP used `http`),
       `template.render` instead of `mojo.template`, named after the
       template (`order.html.ep`; `<inline>` for inline templates, only the
@@ -796,7 +798,7 @@ Revision history for Sentry-SDK
       that implement select* in C.
     - The DBI integration records connections made (connect,
       connect_cached on a miss, Apache::DBI) as span "connect" (op db),
-      with db.system, db.name, server address and the user passed
+      with db.system.name, db.namespace, server address and the user passed
       (db.user), never the password.
     - DBI query spans carry the rows returned (db.response.returned_rows)
       and, for statement handles, the time spent fetching them
@@ -818,17 +820,18 @@ Revision history for Sentry-SDK
       from its command monitoring, like sentry-python's PyMongo
       integration: the command as JSON, without send_default_pii with
       values as %s except collection and index names and options; with
-      db.system, db.name, db.operation, db.mongodb.collection and server
-      address. Not the commands of the driver itself (handshake,
-      heartbeats, authentication); commands of user management, which the
-      driver redacts, by name only. Clients get a monitoring_callback,
-      chaining the application's. Status ok or internal_error.
+      db.system.name, db.namespace, db.operation.name, db.collection.name,
+      db.query.text and server address. Not the commands of the driver
+      itself (handshake, heartbeats, authentication); commands of user
+      management, which the driver redacts, by name only. Clients get a
+      monitoring_callback, chaining the application's. Status ok or
+      internal_error.
     - Sentry::Integration::Elasticsearch (default): requests of
       Search::Elasticsearch to a node as spans (op db) and breadcrumbs
       (category elasticsearch), described by method and path (document
-      ids as * without send_default_pii), never the body; with db.system,
-      db.operation, the index as db.collection.name, server address and
-      the response status (also of failed requests).
+      ids as * without send_default_pii), never the body; with
+      db.system.name, db.operation.name, the index as db.collection.name,
+      server address and the response status (also of failed requests).
     - Sentry::Integration::NetLDAP (default): bind, search, add, modify,
       delete, moddn, compare and start_tls of Net::LDAP as spans (op
       db.ldap) and breadcrumbs (category ldap), described by operation, DN
@@ -867,9 +870,9 @@ Revision history for Sentry-SDK
     - Sentry::Integration::Redis (default): every command of Redis and
       Redis::Fast as span (op db.redis) and breadcrumb (category redis),
       like sentry-python: described by the command and its key, never
-      values or AUTH credentials, with db.system, db.driver.name,
-      db.operation, the database index as db.name and server.address and
-      server.port. Commands with a callback (pipelining) get spans that end
+      values or AUTH credentials, with db.system.name, db.driver.name,
+      db.operation.name, the database index as db.namespace, db.query.text
+      and server.address and server.port. Commands with a callback (pipelining) get spans that end
       when their reply is read. With the option cache_prefixes, commands
       on matching keys also get a span for Sentry's Caches insight around
       it: cache.get (GET, MGET; cache.hit, cache.item_size), cache.put

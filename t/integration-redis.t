@@ -49,12 +49,13 @@ for my $client (@clients) {
 
     my $db = sub ($description, %data) {
       return {
-        'db.system'      => 'redis',
-        'db.driver.name' => $client,
-        'db.operation'   => $description =~ s/ .*//r,
-        'db.name'        => '0',
-        'server.address' => $host,
-        'server.port'    => $port,
+        'db.system.name'    => 'redis',
+        'db.driver.name'    => $client,
+        'db.operation.name' => $description =~ s/ .*//r,
+        'db.query.text'     => $description,
+        'db.namespace'      => '0',
+        'server.address'    => $host,
+        'server.port'       => $port,
         %data,
       };
     };
@@ -77,8 +78,13 @@ for my $client (@clients) {
       is_deeply [tree($span), breadcrumbs()],
         [
           [
-            ['db.redis', q{SET 'user:*' [Filtered]}, $db->('SET'), undef, []],
-            ['db.redis', q{GET 'user:*'},            $db->('GET'), undef, []],
+            [
+              'db.redis',
+              q{SET 'user:*' [Filtered]},
+              $db->(q{SET 'user:*' [Filtered]}),
+              undef, []
+            ],
+            ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:*'}), undef, []],
           ],
           [
             {
@@ -109,14 +115,15 @@ for my $client (@clients) {
       $redis->select(3);
       $redis->get('user:1');
 
-      is_deeply [map { $_->data->{'db.name'} } $span->spans->@*], ['0', '3'];
+      is_deeply [map { $_->data->{'db.namespace'} } $span->spans->@*],
+        ['0', '3'];
     };
 
     it 'records commands of several words' => sub {
       $redis->client_setname('worker');
       eval { $redis->object('encoding', 'user:1') };
 
-      is_deeply [map { [$_->description, $_->data->{'db.operation'}] }
+      is_deeply [map { [$_->description, $_->data->{'db.operation.name'}] }
           $span->spans->@*],
         [
           [q{CLIENT SETNAME 'worker'},  'CLIENT SETNAME'],
@@ -244,76 +251,113 @@ for my $client (@clients) {
         $redis->del('cache:c');
         $redis->get('other');
 
-        my $cache = sub ($op, $keys, %data) {
+        my $cache = sub ($op, $keys, $query, %data) {
           return [
             $op,
             join(', ', @$keys),
-            { 'cache.key' => $keys, %$peer, %data }, undef,
+            {
+              'cache.key'     => $keys,
+              'db.query.text' => $query,
+              %$peer, %data
+            },
+            undef,
           ];
         };
         is_deeply tree($span),
           [
             [
               $cache->(
-                'cache.put', ['cache:a'],
+                'cache.put', ['cache:a'], q{SET 'cache:a' [Filtered]},
                 'cache.write'     => true,
                 'cache.item_size' => 5
               )->@*,
               [[
-                'db.redis',   q{SET 'cache:a' [Filtered]},
-                $db->('SET'), undef, []
+                'db.redis',
+                q{SET 'cache:a' [Filtered]},
+                $db->(q{SET 'cache:a' [Filtered]}),
+                undef, []
               ]]
             ],
             [
               $cache->(
                 'cache.put', ['cache:b'],
+                q{SETEX 'cache:b' [Filtered] [Filtered]},
                 'cache.write'     => true,
                 'cache.item_size' => 2
               )->@*,
               [[
-                'db.redis',     q{SETEX 'cache:b' [Filtered] [Filtered]},
-                $db->('SETEX'), undef, []
+                'db.redis',
+                q{SETEX 'cache:b' [Filtered] [Filtered]},
+                $db->(q{SETEX 'cache:b' [Filtered] [Filtered]}),
+                undef, []
               ]]
             ],
             [
               $cache->(
-                'cache.get', ['cache:a'],
-                'cache.hit'       => true,
-                'cache.item_size' => 5
-              )->@*,
-              [['db.redis', q{GET 'cache:a'}, $db->('GET'), undef, []]]
-            ],
-            [
-              $cache->('cache.get', ['cache:c'], 'cache.hit' => false)->@*,
-              [['db.redis', q{GET 'cache:c'}, $db->('GET'), undef, []]]
-            ],
-            [
-              $cache->(
-                'cache.get', ['cache:a', 'cache:c'],
+                'cache.get', ['cache:a'], q{GET 'cache:a'},
                 'cache.hit'       => true,
                 'cache.item_size' => 5
               )->@*,
               [[
-                'db.redis',    q{MGET 'cache:a' [Filtered]},
-                $db->('MGET'), undef, []
+                'db.redis',
+                q{GET 'cache:a'},
+                $db->(q{GET 'cache:a'}),
+                undef, []
+              ]]
+            ],
+            [
+              $cache->(
+                'cache.get',      ['cache:c'],
+                q{GET 'cache:c'}, 'cache.hit' => false
+              )->@*,
+              [[
+                'db.redis',
+                q{GET 'cache:c'},
+                $db->(q{GET 'cache:c'}),
+                undef, []
+              ]]
+            ],
+            [
+              $cache->(
+                'cache.get', ['cache:a', 'cache:c'],
+                q{MGET 'cache:a' [Filtered]},
+                'cache.hit'       => true,
+                'cache.item_size' => 5
+              )->@*,
+              [[
+                'db.redis',
+                q{MGET 'cache:a' [Filtered]},
+                $db->(q{MGET 'cache:a' [Filtered]}),
+                undef, []
               ]]
             ],
             [
               $cache->(
                 'cache.remove',
                 ['cache:a', 'cache:c'],
+                q{DEL 'cache:a' [Filtered]},
                 'cache.write' => true
               )->@*,
               [[
-                'db.redis',   q{DEL 'cache:a' [Filtered]},
-                $db->('DEL'), undef, []
+                'db.redis',
+                q{DEL 'cache:a' [Filtered]},
+                $db->(q{DEL 'cache:a' [Filtered]}),
+                undef, []
               ]]
             ],
             [
-              $cache->('cache.remove', ['cache:c'], 'cache.write' => false)->@*,
-              [['db.redis', q{DEL 'cache:c'}, $db->('DEL'), undef, []]]
+              $cache->(
+                'cache.remove',   ['cache:c'],
+                q{DEL 'cache:c'}, 'cache.write' => false
+              )->@*,
+              [[
+                'db.redis',
+                q{DEL 'cache:c'},
+                $db->(q{DEL 'cache:c'}),
+                undef, []
+              ]]
             ],
-            ['db.redis', q{GET 'other'}, $db->('GET'), undef, []],
+            ['db.redis', q{GET 'other'}, $db->(q{GET 'other'}), undef, []],
           ];
       };
 
@@ -333,7 +377,12 @@ for my $client (@clients) {
         is_deeply [map { [$_->op, $_->data, $_->status] } $span->spans->@*],
           [
             map { [
-              'cache.get', { 'cache.key' => ['cache:fail'], %$peer },
+              'cache.get',
+              {
+                'cache.key'     => ['cache:fail'],
+                'db.query.text' => q{GET 'cache:fail'},
+                %$peer
+              },
               'internal_error'
             ] } 1 .. 2
           ];

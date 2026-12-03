@@ -120,12 +120,14 @@ sub _started ($self, $spans, $event) {
   # The driver redacts commands of user management to an empty one
   my $description = @command ? _json_command(\@command) : $name;
   my %data        = (
-    'db.system'    => 'mongodb',
-    'db.operation' => $name,
-    defined $event->{databaseName} ? ('db.name' => $event->{databaseName})
-    : (),
-    defined $collection ? ('db.mongodb.collection' => $collection) : (),
-    defined $host       ? ('server.address' => $host, 'server.port' => 0+ $port)
+    'db.system.name'    => 'mongodb',
+    'db.driver.name'    => 'MongoDB',
+    'db.operation.name' => $name,
+    'db.query.text'     => $description,
+    defined $event->{databaseName}
+    ? ('db.namespace' => $event->{databaseName})
+    : (), defined $collection ? ('db.collection.name' => $collection) : (),
+    defined $host ? ('server.address' => $host, 'server.port' => 0+ $port)
     : (),
   );
 
@@ -277,10 +279,12 @@ C<update>, C<$match> stages), and inserted C<documents> keep their field
 names. Commands of the driver itself are not recorded: the handshake and
 the heartbeats of server monitoring (C<hello>, C<isMaster>) and
 authentication. Commands of user management, which the driver redacts,
-are described by their name only. Spans carry C<db.system> (C<mongodb>),
-C<db.name>, C<db.operation> (the command), C<db.mongodb.collection> (if
-the command names one), C<server.address> and C<server.port>. Failed
-commands get the status C<internal_error>, the others C<ok>.
+are described by their name only. Spans and breadcrumbs carry the attributes sentry-python
+sends: C<db.system.name> (C<mongodb>), C<db.driver.name> (C<MongoDB>),
+C<db.namespace> (the database), C<db.operation.name> (the command),
+C<db.collection.name> (if the command names one), C<db.query.text> (the
+description), C<server.address> and C<server.port>. Failed commands get the
+status C<internal_error>, the others C<ok>.
 
 It relies on internals of the driver: C<BUILD> of
 L<MongoDB::MongoClient> and the hash key its C<monitoring_callback> is

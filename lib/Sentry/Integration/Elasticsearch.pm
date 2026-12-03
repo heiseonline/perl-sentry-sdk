@@ -88,9 +88,9 @@ sub _describe ($self, $cxn, $params) {
     op          => 'db',
     description => "$method /" . join('/', @path),
     data        => {
-      'db.system'           => 'elasticsearch',
+      'db.system.name'      => 'elasticsearch',
       'http.request.method' => $method,
-      defined $operation ? ('db.operation'       => $operation)         : (),
+      defined $operation ? ('db.operation.name'  => $operation)         : (),
       defined $index     ? ('db.collection.name' => $index)             : (),
       defined $host      ? ('server.address'     => $host)              : (),
       defined $port && $port =~ /\A\d+\z/ ? ('server.port' => 0+ $port) : (),
@@ -114,8 +114,8 @@ described by the method and path, e.g. C<GET /articles/_search>; a retry on
 another node is a span of its own. The body, the query, is never recorded,
 as it holds the values searched for; without
 L<Sentry::SDK/"send_default_pii">, document ids and path segments that
-look like ids are replaced by C<*>. Spans carry C<db.system>
-(C<elasticsearch>), C<db.operation> (the API of the path, e.g. C<search>,
+look like ids are replaced by C<*>. Spans carry C<db.system.name>
+(C<elasticsearch>), C<db.operation.name> (the API of the path, e.g. C<search>,
 C<doc>, C<bulk>), C<db.collection.name> (the index), C<server.address>,
 C<server.port>, C<http.request.method> and C<http.response.status_code>.
 The span status follows the response status (e.g. C<not_found> for 404);
