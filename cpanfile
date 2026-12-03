@@ -49,6 +49,7 @@ on 'test' => sub {
   # Optional integrations, whose tests are skipped without them
   recommends 'CGI::Application::Plugin::TT';
   recommends 'CGI::Fast';
+  recommends 'Cache::Memcached';
   recommends 'FCGI';
   recommends 'Plack';
   recommends 'Redis';

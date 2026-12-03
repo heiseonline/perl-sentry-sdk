@@ -715,10 +715,9 @@ is loaded before or after C<init>. They never load modules themselves.
   Sentry::SDK->init({ default_integrations => 0 });
 
 Set to a false value to skip the integrations that are enabled by default
-(die handler, DBI, Redis, Mojo::UserAgent, Mojo::Template, Template
-Toolkit, LWP::UserAgent, Mojo::IOLoop, CGI::Application, mod_perl, FastCGI).
-Custom
-C<integrations> are enabled nevertheless.
+(die handler, DBI, Redis, Cache::Memcached, Mojo::UserAgent, Mojo::Template,
+Template Toolkit, LWP::UserAgent, Mojo::IOLoop, CGI::Application, mod_perl,
+FastCGI). Custom C<integrations> are enabled nevertheless.
 
 Integrations patch code process-wide and only once, but a patched call is
 only recorded while the current client has the integration enabled. An

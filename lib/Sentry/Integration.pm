@@ -2,6 +2,7 @@ package Sentry::Integration;
 use Sentry::Base;
 
 use Sentry::Scope                        ();
+use Sentry::Integration::CacheMemcached  ();
 use Sentry::Integration::CGIApplication  ();
 use Sentry::Integration::FCGI            ();
 use Sentry::Integration::ModPerl         ();
@@ -21,6 +22,7 @@ my @Default_integrations = (
   Sentry::Integration::DieHandler::,
   Sentry::Integration::DBI::,
   Sentry::Integration::Redis::,
+  Sentry::Integration::CacheMemcached::,
   Sentry::Integration::MojoUserAgent::,
   Sentry::Integration::MojoTemplate::,
   Sentry::Integration::TemplateToolkit::,
