@@ -11,8 +11,8 @@ sub unset_options () {
   return
     map { ($_ => undef) }
     qw(_metadata attach_stacktrace background_sender before_breadcrumb before_send
-    before_send_feedback before_send_transaction ca_certs debug default_integrations denylist disabled_integrations dist
-    dsn environment event_scrubber functions_to_trace http_proxy http_timeout https_proxy ignore_errors
+    before_send_feedback before_send_log before_send_transaction ca_certs debug default_integrations denylist disabled_integrations dist
+    dsn enable_logs environment event_scrubber functions_to_trace http_proxy http_timeout https_proxy ignore_errors
     ignore_transactions in_app_exclude in_app_include include_source_context
     integrations max_attachment_size max_breadcrumbs max_request_body_size max_spans
     max_value_length normalize_depth normalize_max_breadth org_id project_root

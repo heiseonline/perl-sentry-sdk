@@ -30,6 +30,7 @@ sub default_options () {
     default_integrations        => 1,
     attach_stacktrace           => 0,
     auto_session_tracking       => 1,
+    enable_logs                 => 0,
     http_timeout                => 2,
     ignore_errors               => [],
     ignore_transactions         => [],

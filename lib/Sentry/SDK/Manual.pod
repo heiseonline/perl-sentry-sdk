@@ -539,6 +539,21 @@ For a browser SDK on the page, render the values as
 C<< <meta name="sentry-trace"> >> and C<< <meta name="baggage"> >> tags.
 See L<Sentry::SDK/"DISTRIBUTED TRACING">.
 
+=head1 LOGS
+
+Sentry's logs are searchable by their attributes and linked to the trace
+and span they were written in:
+
+  my $log = Sentry::SDK->logger;
+  $log->info('Order %s placed', [$order->id], { 'order.items' => 3 });
+  $log->warn('Payment provider slow', { provider => 'acme' });
+
+To send what the application already logs with L<Mojo::Log> or
+L<Log::Log4perl>, turn on L<Sentry::SDK/"enable_logs">; the logging
+integrations then send messages from C<info> on (their C<logs_level>).
+Logs are sent in batches, at the latest when a request ends and when the
+process exits. See L<Sentry::SDK/"LOGS">.
+
 =head1 FILTERING
 
   Sentry::SDK->init({

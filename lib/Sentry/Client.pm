@@ -1,16 +1,18 @@
 package Sentry::Client;
 use Sentry::Base -base;
 
-use Sentry::JSON         qw(false true);
-use List::Util           qw(any);
-use Sentry::Attachment   ();
-use POSIX                ();
-use Scalar::Util         qw(blessed reftype);
-use Socket               qw(AF_INET AF_INET6 inet_ntop inet_pton);
-use Sentry::DataScrubber ();
-use Sentry::DSN          ();
-use Sentry::Exception    ();
-use Sentry::Scope        ();
+use Sentry::JSON           qw(false true);
+use List::Util             qw(any);
+use Sentry::Attachment     ();
+use Sentry::Attributes     qw(typed_attributes);
+use Sentry::Client::Buffer ();
+use POSIX                  ();
+use Scalar::Util           qw(blessed reftype);
+use Socket                 qw(AF_INET AF_INET6 inet_ntop inet_pton);
+use Sentry::DataScrubber   ();
+use Sentry::DSN            ();
+use Sentry::Exception      ();
+use Sentry::Scope          ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
 use Sentry::Logger                      qw(logger);
@@ -67,6 +69,20 @@ has integrations =>
   sub ($self) { Sentry::Integration->resolve($self->_options) };
 has _session_flusher     => sub { Sentry::Session::Flusher->new };
 has _application_session => undef;
+
+# The most items of a type an envelope carries, as in sentry-python
+use constant _BATCH_SIZES => { log => 100 };
+
+has _buffers => sub {
+  return {
+    map { (
+      $_ => Sentry::Client::Buffer->new(
+        item_type  => $_,
+        flush_size => _BATCH_SIZES->{$_}
+      )
+    ) } keys _BATCH_SIZES->%*
+  };
+};
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
@@ -370,6 +386,142 @@ sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
   );
 }
 
+# Logs, see https://develop.sentry.dev/sdk/telemetry/logs/. Unlike events,
+# they take only the trace, the span and the user of $scope.
+
+use constant _SEVERITY_NUMBERS =>
+  { trace => 1, debug => 5, info => 9, warn => 13, error => 17, fatal => 21 };
+
+sub capture_log ($self, $log, $scope = undef) {
+  return if $self->_closed;
+
+  my $level  = $log->{level} // '';
+  my $number = _SEVERITY_NUMBERS->{$level};
+  return logger->warn("Dropping a log of unknown level '$level'") if !$number;
+  return logger->warn('Dropping a log without body') if !defined $log->{body};
+
+  $self->_buffer(
+    log => {
+      timestamp       => $log->{timestamp} // time,
+      level           => $level,
+      severity_number => $number,
+      body            => "$log->{body}",
+      $self->_trace_fields($scope),
+      attributes =>
+        { $self->_default_attributes($scope), ($log->{attributes} // {})->%* },
+    }
+  );
+  return;
+}
+
+# Without scope, the trace of the unit of work
+sub _trace_fields ($self, $scope) {
+  my ($trace_id, $span_id)
+    = ($scope // Sentry::Scope->get_isolation_scope)->trace_ids;
+  return (trace_id => $trace_id, defined $span_id ? (span_id => $span_id) : ());
+}
+
+# Like sentry-python, the user only with send_default_pii
+sub _default_attributes ($self, $scope) {
+  my $options = $self->_options;
+  my $sdk     = $self->_sdk // {};
+  my $user    = ($options->{send_default_pii} && $scope && $scope->user) || {};
+  my %attributes = (
+    'sentry.sdk.name'    => $sdk->{name},
+    'sentry.sdk.version' => $sdk->{version},
+    'sentry.environment' => $options->{environment} // 'production',
+    'sentry.release'     => $options->{release},
+    'server.address'     => $options->{server_name},
+    'user.id'            => defined $user->{id} ? "$user->{id}" : undef,
+    'user.name'          => $user->{username},
+    'user.email'         => $user->{email},
+  );
+  return
+    map { ($_ => $attributes{$_}) }
+    grep { defined $attributes{$_} } keys %attributes;
+}
+
+sub _sdk ($self) {
+  return ($self->_options->{_metadata} // {})->{sdk};
+}
+
+use constant _TELEMETRY_HOOK => { log => 'before_send_log' };
+
+# The hook sees attributes as they were given; they are typed after it
+# A hook logging through the SDK would log again and again: what it logs
+# is dropped, as in sentry-python
+sub _buffer ($self, $type, $telemetry) {
+  return if $self->{_in_telemetry_hook};
+  my $hook_name = _TELEMETRY_HOOK->{$type};
+  if (my $hook = $self->_options->{$hook_name}) {
+    local $self->{_in_telemetry_hook} = 1;    ## no critic (Variables::ProhibitLocalVars)
+    my ($result, $failed) = _call_hook($hook_name, $hook, $telemetry, {}, 'it');
+    return $self->_discard_telemetry(CALLBACK_ERROR, $type, $telemetry)
+      if $failed;
+    return $self->_discard_telemetry(BEFORE_SEND, $type, $telemetry)
+      if ref $result ne 'HASH';
+    if (defined $result->{attributes} && ref $result->{attributes} ne 'HASH') {
+      logger->error(
+        "$hook_name returned attributes that are no hash, dropping it");
+      return $self->_discard_telemetry(CALLBACK_ERROR, $type, $telemetry);
+    }
+    $telemetry = $result;
+  }
+
+  my $item   = _serialized($telemetry);
+  my $buffer = $self->_buffers->{$type};
+  $self->_send_buffer($buffer) if $buffer->add($item);
+  return;
+}
+
+sub _discard_telemetry ($self, $reason, $type, $telemetry) {
+  logger->log("A $type was discarded by " . _TELEMETRY_HOOK->{$type});
+  my $item
+    = Sentry::Envelope::Item->for_batch($type, [_serialized($telemetry)]);
+  $self->_record_lost_item($reason, $item);
+  return;
+}
+
+sub _record_lost_item ($self, $reason, $item) {
+  try_catch(
+    sub { $self->transport->record_lost_item($reason, $item) },
+    sub ($error) { logger->error("Recording a discard failed: $error") }
+  );
+  return;
+}
+
+# A hook may have broken the attributes of what it then dropped
+sub _serialized ($telemetry) {
+  my $attributes = $telemetry->{attributes};
+  return { $telemetry->%*,
+    attributes =>
+      typed_attributes(ref $attributes eq 'HASH' ? $attributes : {}), };
+}
+
+sub _send_buffer ($self, $buffer) {
+  my @items = $buffer->take or return;
+  my $item  = Sentry::Envelope::Item->for_batch($buffer->item_type, \@items);
+  try_catch(
+    sub {
+      $self->transport->send_envelope(
+        Sentry::Envelope->for_items($self->_dsn, $self->_sdk, $item));
+    },
+    sub ($error) {
+      logger->error(
+        "Sending a batch of @{[ $buffer->item_type ]} failed: $error");
+      $self->_record_lost_item(INTERNAL_SDK_ERROR, $item);
+    }
+  );
+  return;
+}
+
+# Sends the logs collected, e.g. when a request has ended
+sub send_buffered ($self) {
+  my $buffers = $self->_buffers;
+  $self->_send_buffer($buffers->{$_}) for sort keys $buffers->%*;
+  return;
+}
+
 # Returns the event id, or undef if the event was not sent. %how: message
 # (captured by capture_message)
 sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
@@ -414,6 +566,7 @@ sub _record_discard ($self, $reason, $event) {
 # Sentry::SDK->flush.
 sub flush ($self, $timeout = undef) {
   $self->_send_sessions;
+  $self->send_buffered;
   return $self->transport->flush($timeout
       // $self->_options->{shutdown_timeout});
 }
@@ -795,11 +948,11 @@ sub _span_count ($event) {
 
 # Errors of the application's code must name it, or they look like SDK
 # bugs. Returns the result and whether the hook failed.
-sub _call_hook ($name, $hook, $event, $hint) {
+sub _call_hook ($name, $hook, $data, $hint, $what = 'the event') {
   return try_catch(
-    sub { (scalar $hook->($event, $hint), 0) },
+    sub { (scalar $hook->($data, $hint), 0) },
     sub ($error) {
-      logger->error("$name failed, dropping the event: $error");
+      logger->error("$name failed, dropping $what: $error");
       return (undef, 1);
     }
   );
@@ -999,6 +1152,21 @@ L<Sentry::SDK/"capture_check_in">.
   my $event_id = $client->capture_feedback(\%feedback, \%hint, $scope);
 
 Captures feedback, see L<Sentry::SDK/"capture_feedback">.
+
+=head2 capture_log
+
+  $client->capture_log(
+    { level => 'info', body => 'Order placed', attributes => \%attributes },
+    $scope);
+
+Adds the default attributes and the trace of C<$scope> (else of the
+isolation scope), passes the log to L<Sentry::SDK/"before_send_log"> and
+buffers it for sending in a batch. Use L<Sentry::SDK/"logger">.
+
+=head2 send_buffered
+
+Sends the logs buffered so far, e.g. when a request has ended.
+L</flush> does it, too.
 
 =head2 event_from_message, event_from_exception
 

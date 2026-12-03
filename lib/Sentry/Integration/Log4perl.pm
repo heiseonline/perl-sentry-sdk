@@ -5,6 +5,9 @@ use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
 use Sentry::Severity             ();
 
+# The origin of its Sentry logs
+sub origin ($self) {'auto.log.log4perl'}
+
 use constant _SEVERITY => {
   TRACE => Sentry::Severity->Debug,
   DEBUG => Sentry::Severity->Debug,
@@ -149,6 +152,10 @@ custom levels to the one of the standard level below them.
 See L<Sentry::Integration::Logging/"ATTRIBUTES">.
 
 =head1 METHODS
+
+=head2 origin
+
+The C<sentry.origin> of its Sentry logs, C<auto.log.log4perl>.
 
 =head2 setup_once
 

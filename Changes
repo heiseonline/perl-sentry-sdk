@@ -734,6 +734,14 @@ Revision history for Sentry-SDK
       url, associated_event_id }) sends a feedback event (envelope item
       feedback), filtered by the new option before_send_feedback instead
       of before_send and never sampled.
+    - Structured logs: Sentry::SDK->logger->info('Order %s', [$id],
+      \%attributes) etc. (trace to fatal), sent in batches of up to 100
+      with trace and span id and the default attributes of the protocol;
+      new option before_send_log. With the new option enable_logs (off by
+      default) the Mojo::Log and Log4perl integrations send what the
+      application logs from their new attribute logs_level (default info)
+      on. A batch is sent when it is full, 5 seconds after its first log
+      (with the next one), when a request ends, at flush and at exit.
 
     Exceptions
 

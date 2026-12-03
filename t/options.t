@@ -20,6 +20,7 @@ my %DEFAULTS = (
   default_integrations        => 1,
   attach_stacktrace           => 0,
   auto_session_tracking       => 1,
+  enable_logs                 => 0,
   http_timeout                => 2,
   ignore_errors               => [],
   ignore_transactions         => [],
@@ -268,6 +269,8 @@ describe 'Sentry::Options' => sub {
       debug                       => {},
       dsn                         => 'sentry.example.com',
       disabled_integrations       => [{}],
+      before_send_log             => 'drop',
+      enable_logs                 => [],
       environment                 => [],
       event_scrubber              => 'scrub',
       functions_to_trace          => [{ qualified_name => 'run', op => 'x' }],
@@ -290,11 +293,15 @@ describe 'Sentry::Options' => sub {
         [
             '[Sentry] WARNING: Ignoring invalid option background_sender: '
           . 'not a boolean',
+          '[Sentry] WARNING: Ignoring invalid option before_send_log: '
+          . 'not a code reference',
           '[Sentry] WARNING: Ignoring invalid option debug: not a boolean',
           '[Sentry] WARNING: Ignoring invalid option disabled_integrations: '
           . 'not a list of integration classes or objects',
           '[Sentry] WARNING: Ignoring invalid option dsn: '
           . 'not a DSN (https://<key>@<host>/<project id>)',
+          '[Sentry] WARNING: Ignoring invalid option enable_logs: '
+          . 'not a boolean',
           '[Sentry] WARNING: Ignoring invalid option environment: '
           . 'not a string',
           '[Sentry] WARNING: Ignoring invalid option event_scrubber: '

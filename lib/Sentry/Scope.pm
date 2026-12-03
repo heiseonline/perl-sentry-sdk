@@ -373,6 +373,15 @@ sub trace_id ($class) {
   return $trace->get_trace_context->{trace_id};
 }
 
+# The ids logs are linked by: the trace, and the span if one
+# is active
+sub trace_ids ($self) {
+  my $client = $self->client // Sentry::Scope->get_client;
+  my $span   = $client->is_tracing_enabled ? $self->span : undef;
+  my $trace  = $span // $self->propagation_context;
+  return ("@{[ $trace->trace_id ]}", $span ? "@{[ $span->span_id ]}" : undef);
+}
+
 # The sentry-trace header and the dynamic sampling context for an
 # outgoing request: of $span (e.g. the span of the request) or the active
 # span, or of the propagation context of the isolation scope
@@ -411,15 +420,27 @@ sub capture_feedback ($self, $feedback, $hint = undef) {
   return $self->_capture(capture_feedback => $feedback, $hint);
 }
 
+# Logs with what they take of the scopes in effect
+sub capture_log ($self, $log) {
+  $self->_call_client(\&_telemetry_scope, capture_log => $log);
+  return;
+}
+
 # Returns what the client returns, i.e. the event id unless the event was
-# dropped. Capturing must never break the application. Scalar context: a
-# client returning an empty list (e.g. a mock) means no event id.
+# dropped
 sub _capture ($self, $method, @args) {
+  return $self->_call_client(\&_merged, $method, @args);
+}
+
+# Calls the client with the scope $merge makes. Capturing must never break
+# the application. Scalar context: a client returning an empty list (e.g. a
+# mock) means no event id.
+sub _call_client ($self, $merge, $method, @args) {
   my $client = Sentry::Scope->get_client;
   return undef if !$client->is_active;
 
   return scalar try_catch(
-    sub { $client->$method(@args, $self->_merged($client)) },
+    sub { $client->$method(@args, $self->$merge($client)) },
     sub ($error) {
       logger->error("Calling $method on the client failed: $error");
       return undef;
@@ -487,6 +508,18 @@ sub _merged ($self, $client) {
     tags                => $combined->('tags'),
     transaction_name    => $last->('transaction_name'),
     user                => $last->('user'),
+  );
+}
+
+# Logs may come by the thousand: only what they take of the scopes, the
+# trace and the user
+sub _telemetry_scope ($self, $client) {
+  my @scopes = reverse _uniq_by_address($Global_scope, $Isolation_scope, $self);
+  return Sentry::Scope->new(
+    client              => $client,
+    propagation_context => $Isolation_scope->propagation_context,
+    span                => (first {defined} map { $_->span } @scopes),
+    user                => (first {defined} map { $_->user } @scopes),
   );
 }
 
@@ -885,6 +918,14 @@ context or breadcrumb), the span and the client are shared.
 Captures with this scope as current scope. L<Sentry::SDK/"capture_exception">
 etc. call them on the current scope.
 
+=head2 capture_log
+
+  $scope->capture_log({ level => 'info', body => 'Order placed' });
+
+Captures a log with the trace, span and user of the scopes in
+effect, this one as current scope; see L<Sentry::Client/"capture_log"> for
+the fields. L<Sentry::SDK/"logger"> calls it on the current scope.
+
 =head2 add_attachment
 
   $scope->add_attachment({ path => '/var/log/myapp/last-job.log' });
@@ -898,6 +939,13 @@ scope is in effect. Dies on wrong arguments. Returns the scope.
 =head2 clear_attachments
 
 Removes the attachments of the scope. Returns the scope.
+
+=head2 trace_ids
+
+  my ($trace_id, $span_id) = $scope->trace_ids;
+
+Internal: the ids logs are linked by, the trace and the active
+span (C<undef> without tracing or span).
 
 =head2 start_transaction
 

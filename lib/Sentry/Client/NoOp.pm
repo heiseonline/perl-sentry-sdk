@@ -44,6 +44,10 @@ sub capture_event ($self, @) {undef}
 
 sub capture_feedback ($self, @) {undef}
 
+sub capture_log ($self, @) {return}
+
+sub send_buffered ($self) {return}
+
 sub record_lost_event ($self, @) {return}
 
 sub start_session ($self, @) {undef}

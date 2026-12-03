@@ -77,6 +77,24 @@ sub crumb ($level, $message, $category = 'main') {
   };
 }
 
+# The Sentry logs sent, flushed first: level, body and the attributes the
+# integration sets
+sub sentry_logs () {
+  Sentry::SDK->flush;
+  return [
+    map {
+      my $attributes = $_->{attributes};
+      [
+        $_->@{qw(level body)},
+        $attributes->{'logger.name'}{value},
+        $attributes->{'sentry.origin'}{value}
+      ]
+    } map { decode_json(encode_json($_->payload))->{items}->@* }
+    grep { $_->type eq 'log' }
+    map  { $_->items->@* } $transport->envelopes->@*
+  ];
+}
+
 sub message_event ($level, $message, $logger = 'main') {
   return {
     level    => $level,
@@ -273,6 +291,25 @@ describe 'Sentry::Integration::MojoLog' => sub {
 
     is_deeply [events(), breadcrumbs()],
       [[message_event(error => 'failed')], [crumb(error => 'failed')]];
+  };
+
+  it 'sends Sentry logs from logs_level on, with enable_logs only' => sub {
+    new_log->error('not sent');
+    my $without = sentry_logs;
+    init(sdk => { enable_logs => 1 }, logs_level => 'warning');
+    my $log = new_log(level => 'debug');
+    $log->info('below');
+    $log->warn('slow', 'request');
+    $log->error('failed');
+
+    is_deeply [$without, sentry_logs],
+      [
+        [],
+        [
+          [warn  => 'slow request', 'main', 'auto.log.mojo_log'],
+          [error => 'failed',       'main', 'auto.log.mojo_log'],
+        ]
+      ];
   };
 
   it 'records nothing if not enabled' => sub {

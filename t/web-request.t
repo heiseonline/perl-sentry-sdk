@@ -109,6 +109,22 @@ describe 'Sentry::Web::Request' => sub {
       }];
   };
 
+  it 'sends the logs of the request when it ends, not later' => sub {
+    my $sent_before_finish;
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      Sentry::SDK->logger->info('in the request');
+      $sent_before_finish = scalar $transport->envelopes->@*;
+      $request->finish(200);
+    });
+
+    is_deeply [
+      $sent_before_finish,
+      [map { [map { $_->type } $_->items->@*] } $transport->envelopes->@*]
+      ],
+      [0, [['log'], ['transaction']]];
+  };
+
   it 'gives errors the request data and the transaction name' => sub {
     Sentry::Web::Request->in_scopes(sub ($) {
       my $request = begin();

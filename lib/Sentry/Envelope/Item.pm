@@ -27,6 +27,15 @@ use constant _CATEGORY_OF_TYPE => lock_hashref_recurse({
   transaction      => 'transaction',
 });
 
+# Items carrying a batch of logs: their content type, and the
+# category counting their size in client reports
+use constant _BATCHES => lock_hashref_recurse({
+  log => {
+    content_type  => 'application/vnd.sentry.items.log+json',
+    byte_category => 'log_byte',
+  },
+});
+
 has type => sub { die 'type is required' };
 
 # A data structure (serialized as JSON) or a byte string, e.g. an attachment
@@ -44,6 +53,21 @@ sub for_event ($class, $event) {
   );
 }
 
+# The item of a batch of logs, see
+# https://develop.sentry.dev/sdk/telemetry/logs/#log-envelope-item
+sub for_batch ($class, $type, $items) {
+  die "No batch item type $type\n" if !exists _BATCHES->{$type};
+  my $batch = _BATCHES->{$type};
+  return $class->new(
+    type    => $type,
+    headers => {
+      content_type => $batch->{content_type},
+      item_count   => scalar $items->@*
+    },
+    payload => { version => 2, items => $items },
+  );
+}
+
 sub category ($self) {
   my $type = $self->type;
   return
@@ -51,14 +75,21 @@ sub category ($self) {
 }
 
 # What a discarded item counts as in client reports: Sentry extracts a span
-# of each transaction in addition to its child spans, attachments their
-# size
+# of each transaction in addition to its child spans, batches count their
+# logs and their size, attachments their size
 sub quantities ($self) {
   my $type     = $self->type;
   my $category = $self->category;
   if ($type eq 'transaction') {
     my $spans = _data($self->payload)->{spans};
     return ($category => 1, span => 1 + (ref $spans eq 'ARRAY' ? @$spans : 0));
+  }
+  if (exists _BATCHES->{$type}) {
+    my $batch = _BATCHES->{$type};
+    return (
+      $category               => $self->headers->{item_count} // 0,
+      $batch->{byte_category} => length $self->_bytes,
+    );
   }
 
   # Empty attachments count, too
@@ -144,10 +175,17 @@ Used by the SDK; not part of the public API, may change without notice.
 
 The item of an error, message, transaction or feedback event.
 
+=head2 for_batch
+
+  my $item = Sentry::Envelope::Item->for_batch(log => \@logs);
+
+The item of a batch of logs (C<log>).
+
 =head2 quantities
 
 What a discarded item counts as in client reports: a transaction also
-counts its spans, an attachment its size in bytes.
+counts its spans, a batch its logs and their size in bytes, an
+attachment its size in bytes.
 
 =head2 INTERNAL_CATEGORY
 

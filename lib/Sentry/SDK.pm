@@ -9,7 +9,8 @@ use Sentry::Client           ();
 use Sentry::Env              ();
 use Sentry::Integration      ();
 use Sentry::Integration::CGI ();
-use Sentry::Logger           qw(logger);
+use Sentry::Logger           ();
+use Sentry::Logs             ();
 use Sentry::Options          ();
 use Sentry::Runtime          ();
 use Sentry::Scope            ();
@@ -37,7 +38,7 @@ sub init ($package, $given_options = {}) {
     },
   });
 
-  logger->enable if $options->{debug};
+  Sentry::Logger::logger()->enable if $options->{debug};
 
   my $client
     = $options->{dsn} || $options->{transport} ? _new_client($options) : undef;
@@ -92,7 +93,7 @@ sub init ($package, $given_options = {}) {
       sub ($error) {
         my $transport = $options->{transport};
         chomp(my $message = "Sentry::SDK sends nothing: $error");
-        logger->warn($message)
+        Sentry::Logger::logger()->warn($message)
           if !$warned{ ref $transport || $transport // '' }++;
         return undef;
       }
@@ -118,9 +119,9 @@ use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
         defined $hint
         ? ". $hint"
         : ' (option dsn or environment variable SENTRY_DSN)');
-    return logger->log($message)
+    return Sentry::Logger::logger()->log($message)
       if !defined $hint && !exists $ENV{GATEWAY_INTERFACE};
-    logger->warn($message) if !$warned++;
+    Sentry::Logger::logger()->warn($message) if !$warned++;
     return;
   }
 }
@@ -172,6 +173,12 @@ sub capture_exception ($package, $exception, $capture_context = undef) {
 # Not the last event: feedback refers to one
 sub capture_feedback ($package, $feedback, $hint = undef) {
   return Sentry::Scope->get_current_scope->capture_feedback($feedback, $hint);
+}
+
+# The SDK's own diagnostics are Sentry::Logger::logger
+sub logger ($package) {
+  state $logger = Sentry::Logs->new;
+  return $logger;
 }
 
 sub last_event_id ($package) {
@@ -287,7 +294,7 @@ sub capture_check_in ($package, $check_in, $monitor_config = undef) {
 # Naming the caller of Sentry::SDK
 sub _invalid_check_in ($reason) {
   chomp(my $message = Carp::shortmess($reason =~ s/\n\z//r));
-  logger->warn("Not sending the check-in: $message");
+  Sentry::Logger::logger()->warn("Not sending the check-in: $message");
   return undef;
 }
 
@@ -304,7 +311,8 @@ sub _capture_check_in (%arguments) {
   return try_catch(
     sub { Sentry::Scope->get_client->capture_check_in($check_in) },
     sub ($error) {
-      logger->error("Capturing the check-in failed: $error");
+      Sentry::Logger::logger()
+        ->error("Capturing the check-in failed: $error");
       return undef;
     }
   );
@@ -350,7 +358,8 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
 # The session of the program, see "RELEASE HEALTH". A web application has
 # none: it would replace the session of the request.
 sub start_session ($package) {
-  return logger->log('A web application has no session of its own')
+  return Sentry::Logger::logger()
+    ->log('A web application has no session of its own')
     if Sentry::Runtime->is_web_application;
   Sentry::Scope->get_client->start_session(Sentry::Scope->get_isolation_scope);
   return;
@@ -382,13 +391,15 @@ END {
       sub {
         # The request of a CGI process ends with it: sent with the rest
         Sentry::Integration::CGI->end_request;
-        logger->warn('Not all events were sent before exit') if !at_exit(sub {
-          $client->end_application_session;
-          $client->flush;
-        });
+        Sentry::Logger::logger()->warn('Not all events were sent before exit')
+          if !at_exit(sub {
+            $client->end_application_session;
+            $client->flush;
+          });
       },
       sub ($error) {
-        logger->error("Sending the pending events at exit failed: $error");
+        Sentry::Logger::logger()
+          ->error("Sending the pending events at exit failed: $error");
       }
     );
   }
@@ -880,6 +891,25 @@ environment and the trace of the code running (L</"DISTRIBUTED TRACING">),
 pass no hooks (L</before_send> is for errors), and are rate limited and
 counted in client reports as data category C<monitor>.
 
+=head1 LOGS
+
+L</logger> sends L<logs|https://develop.sentry.dev/sdk/telemetry/logs/>,
+like C<sentry_sdk.logger> of sentry-python: each linked to the trace and
+the active span, with attributes, and searchable in Sentry's Logs view.
+Calling it is the decision to send; the logging integrations send what the
+application logs only with L</enable_logs>. L</before_send_log> filters and
+changes them.
+
+Logs are not sent one by one but in batches of up to 100, as the official
+SDKs do. A batch is sent when it is full, when the next log comes 5 seconds
+or more after the first of the batch, when a request ends (the framework
+and server integrations; after the response, like events), at L</flush>
+and L</close>, and when the process exits. Without a thread there is no
+timer: a script that idles keeps what it collected until one of these. A
+forked child does not send what its parent collected. Batches take the
+same way to Sentry as events (see L</SENDING>); Sentry's rate limits for
+logs apply, discarded logs are counted in the client reports.
+
 =head1 FUNCTIONS
 
 =head2 init
@@ -933,6 +963,10 @@ L</max_attachment_size>
 L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
 L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
 L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>
+
+=item Logs
+
+L</enable_logs>, L</before_send_log>
 
 =item User feedback
 
@@ -1359,6 +1393,23 @@ internal and must be kept.
 Like L</before_send>, but for feedback (L</capture_feedback>), which
 C<before_send> does not get.
 
+=head3 before_send_log
+
+  Sentry::SDK->init({
+    before_send_log => sub ($log, $hint) {
+      return undef if $log->{level} eq 'debug';
+      $log->{attributes}{tenant} = My::App->tenant;
+      return $log;
+    },
+  });
+
+Called for each log (see L</LOGS>) before it is buffered for
+sending: return the (modified) log, or C<undef> to drop it. The log has the
+fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
+C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
+(while a span is active) and C<attributes>, a hash of plain values; the
+hint is empty.
+
 =head3 ignore_errors
 
   Sentry::SDK->init({
@@ -1427,6 +1478,15 @@ as the result of their C<TO_JSON> method or as string.
 Messages (L</capture_message>) get the stack trace of the place they were
 captured at. Disabled by default, as in the official SDKs: Sentry groups
 messages by their text then, otherwise by the stack trace.
+
+=head3 enable_logs
+
+What the application logs with L<Mojo::Log> or L<Log::Log4perl> is sent as
+Sentry logs as well (see L</LOGS>), from the C<logs_level> of
+the logging integration on (default C<info>, see
+L<Sentry::Integration::Logging/"logs_level">). Off by default: logs count
+against a quota of their own, and an application may log a lot. Logs sent
+with L</logger> do not need it.
 
 =head3 max_attachment_size
 
@@ -1633,6 +1693,14 @@ attachments, and those of the optional hint:
 It is neither sampled nor passed to L</before_send>, but to
 L</before_send_feedback>. Returns the event id, C<undef> if nothing was
 sent; L</last_event_id> stays as it is.
+
+=head2 logger
+
+  Sentry::SDK->logger->info('Order %s placed', [$order_id],
+    { 'order.items' => 3 });
+
+The logger sending structured logs to Sentry, see L<Sentry::Logs> and
+L</LOGS>.
 
 =head2 configure_scope
 

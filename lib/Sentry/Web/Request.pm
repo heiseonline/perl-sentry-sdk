@@ -200,6 +200,10 @@ sub finish ($self, $http_status = undef) {
   $http_status //= $self->nested_http_status;
   $self->_end_session;
 
+  # With the request's events, after the response, instead of whenever the
+  # next log comes: a worker may wait long for its next request
+  guarded(sub { Sentry::Scope->get_client->send_buffered });
+
   my $transaction = $self->transaction or return $self;
   $transaction->set_http_status($http_status) if $http_status;
   if ($self->failed) {

@@ -24,6 +24,7 @@ pod_coverage_ok($_) for qw(
   Sentry::DSN
   Sentry::Envelope
   Sentry::Envelope::Item
+  Sentry::Logs
   Sentry::Severity
   Sentry::Tracing::Span
   Sentry::Tracing::Status

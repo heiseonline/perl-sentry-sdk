@@ -22,8 +22,10 @@ use Sentry::Transport::Memory;
 my $transport;
 
 sub init (%options) {
+  my $sdk_options = delete $options{sdk} // {};
   $transport = Sentry::Transport::Memory->new;
   Sentry::SDK->init({
+    $sdk_options->%*,
     transport    => $transport,
     integrations =>
       [Sentry::Integration::Log4perl->new(event_level => 'error', %options)],
@@ -82,6 +84,24 @@ sub crumb ($level, $message, $category = 'My.App') {
     category => $category,
     message  => $message
   };
+}
+
+# The Sentry logs sent, flushed first: level, body and the attributes the
+# integration sets
+sub sentry_logs () {
+  Sentry::SDK->flush;
+  return [
+    map {
+      my $attributes = $_->{attributes};
+      [
+        $_->@{qw(level body)},
+        $attributes->{'logger.name'}{value},
+        $attributes->{'sentry.origin'}{value}
+      ]
+    } map { decode_json(encode_json($_->payload))->{items}->@* }
+    grep { $_->type eq 'log' }
+    map  { $_->items->@* } $transport->envelopes->@*
+  ];
 }
 
 sub message_event ($level, $message, $logger = 'My.App') {
@@ -283,6 +303,26 @@ PERL
     $log->error($@);
 
     is_deeply [map { $_->{exception}[0]{type} } events()->@*], ['HASH'];
+  };
+
+  it 'sends Sentry logs from logs_level on, with enable_logs only' => sub {
+    my $log = Log::Log4perl->get_logger('My::App');
+    $log->error('not sent');
+    my $without = sentry_logs;
+    init(sdk => { enable_logs => 1 });
+    configure_log4perl('DEBUG');
+    $log->debug('below');
+    $log->info('started');
+    eval { $log->logdie('dying') };
+
+    is_deeply [$without, sentry_logs],
+      [
+        [],
+        [
+          [info  => 'started', 'My.App', 'auto.log.log4perl'],
+          [fatal => 'dying',   'My.App', 'auto.log.log4perl'],
+        ]
+      ];
   };
 
   it 'records nothing if not enabled' => sub {

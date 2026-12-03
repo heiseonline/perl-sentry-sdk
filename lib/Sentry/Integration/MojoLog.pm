@@ -4,6 +4,9 @@ use Sentry::Base 'Sentry::Integration::Logging';
 use Sentry::Integration::Patcher ();
 use Sentry::Severity             ();
 
+# The origin of its Sentry logs
+sub origin ($self) {'auto.log.mojo_log'}
+
 use constant _SEVERITY => {
   trace => Sentry::Severity->Debug,
   debug => Sentry::Severity->Debug,
@@ -104,6 +107,10 @@ L<Sentry::Integration::Log4perl>) are not recorded here.
 See L<Sentry::Integration::Logging/"ATTRIBUTES">.
 
 =head1 METHODS
+
+=head2 origin
+
+The C<sentry.origin> of its Sentry logs, C<auto.log.mojo_log>.
 
 =head2 install
 

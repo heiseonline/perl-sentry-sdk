@@ -13,6 +13,11 @@ has level => Sentry::Severity->Info;
 # Like sentry-python 3: messages are breadcrumbs, errors reach Sentry as
 # the exceptions the die handler and the frameworks capture
 has event_level => undef;
+# Sentry logs from this severity on, with the option enable_logs
+has logs_level => Sentry::Severity->Info;
+
+# enable_logs of the client, asked for each message logged
+has _logs_enabled => !!0;
 
 use constant _RANK => {
   Sentry::Severity->Debug   => 1,
@@ -25,6 +30,15 @@ use constant _RANK => {
 use constant _SEVERITIES => sort { _RANK->{$a} <=> _RANK->{$b} } keys _RANK->%*;
 
 use constant _MECHANISM => { type => 'logging', handled => 1 };
+
+# The levels of Sentry logs
+use constant _LOG_LEVEL => {
+  Sentry::Severity->Debug   => 'debug',
+  Sentry::Severity->Info    => 'info',
+  Sentry::Severity->Warning => 'warn',
+  Sentry::Severity->Error   => 'error',
+  Sentry::Severity->Fatal   => 'fatal',
+};
 
 # Logger name patterns => regex, for all logging integrations, like
 # sentry-python's ignore_logger
@@ -49,7 +63,7 @@ sub unignore_logger ($class, $pattern) {
 # nothing
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
-  for my $option (qw(level event_level)) {
+  for my $option (qw(level event_level logs_level)) {
     my $threshold = $self->$option;
     logger->warn(
       qq{$class: $option "$threshold" is no severity (@{[_SEVERITIES]}), recording none}
@@ -58,12 +72,24 @@ sub new ($class, @args) {
   return $self;
 }
 
+sub setup ($self, $client) {
+  $self->_logs_enabled(!!$client->get_options->{enable_logs});
+  return;
+}
+
 # Whether a message of $severity would be recorded: logging integrations
 # ask before they do any work for a message
 sub wants ($self, $severity) {
   my $rank = _RANK->{$severity} // return 0;
   return !!(_reaches($rank, $self->event_level)
-    || ($self->breadcrumbs && _reaches($rank, $self->level)));
+    || ($self->breadcrumbs && _reaches($rank, $self->level))
+    || $self->_sends_log($rank));
+}
+
+# Like the official SDKs, what the application logs becomes Sentry logs
+# only if it opted in: they count against a quota
+sub _sends_log ($self, $rank) {
+  return !!($self->_logs_enabled && _reaches($rank, $self->logs_level));
 }
 
 # Unknown thresholds, like undef, are never reached
@@ -99,6 +125,19 @@ sub record ($self, $logger, $severity, $parts, $separator, $breadcrumb_only = 0)
       message  => $message,
     })
       if $self->breadcrumbs && _reaches($rank, $self->level);
+    $self->_send_log($logger, $severity, $message)
+      if $self->_sends_log($rank);
+  });
+  return;
+}
+
+# https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes
+sub _send_log ($self, $logger, $severity, $message) {
+  Sentry::Scope->get_current_scope->capture_log({
+    level      => _LOG_LEVEL->{$severity},
+    body       => $message,
+    attributes =>
+      { 'logger.name' => $logger, 'sentry.origin' => $self->origin },
   });
   return;
 }
@@ -191,7 +230,9 @@ The logging integrations (L<Sentry::Integration::MojoLog>,
 L<Sentry::Integration::Log4perl>) record what the application logs, like
 sentry-python's logging integration: messages from L</"level"> on as
 breadcrumbs (type C<log>, category the logger's name), messages from
-L</"event_level"> on as events (C<logger> and C<logentry> set). The event
+L</"event_level"> on as events (C<logger> and C<logentry> set), and with
+L<Sentry::SDK/"enable_logs"> messages from L</"logs_level"> on as Sentry
+logs. The event
 of a message comes before its breadcrumb, so it does not contain it.
 
 Only messages at a level the logger's configuration enables are recorded;
@@ -240,6 +281,16 @@ handler and the framework integrations capture, log messages are the
 breadcrumbs leading to them. Set it to C<error> to send logged errors as
 well.
 
+=head2 logs_level
+
+The severity from which on messages are sent as Sentry logs (see
+L<Sentry::SDK/LOGS>) with the option
+L<Sentry::SDK/"enable_logs">, default C<info>, like the C<level> of
+sentry-python's logging integration. undef sends none. The logs have the
+level of the message (C<warn> for C<warning>), the message as body and the
+attributes C<logger.name> (the category of the breadcrumbs) and
+C<sentry.origin> (the integration's L<Sentry::Integration::Base/"origin">).
+
 =head1 METHODS
 
 =head2 new
@@ -263,6 +314,11 @@ category.
   Sentry::Integration::Logging->unignore_logger('My::Noisy');
 
 Undoes L</"ignore_logger"> of the same pattern.
+
+=head2 setup
+
+Takes L<Sentry::SDK/"enable_logs"> from the options of the client, see
+L<Sentry::Integration::Base/"setup">.
 
 =head2 wants
 
