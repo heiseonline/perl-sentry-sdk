@@ -38,12 +38,10 @@ sub register ($self, $app, $conf) {
     }
   );
 
-  # Static files would outnumber the requests of the application
   $app->hook(
     after_dispatch => sub ($c) {
       my $request = $c->stash->{'sentry.request'} or return;
-      guarded(sub { $request->drop_transaction })
-        if $c->stash->{'mojo.static'};
+      guarded(sub { _after_dispatch($c, $request) });
     }
   );
 
@@ -103,13 +101,25 @@ sub _start_request ($c, $isolation) {
   # via its stash and the closure via its tx, so every request would leak.
   my $stream = _stream($c->tx);
   $c->tx->on(
-    finish => sub ($tx) {
+    finish => sub ($tx, @) {
       guarded(sub {
+        return                        if $request->finished;
         _cancel($isolation, $request) if $stream && !$stream->handle;
         $request->finish($tx->res->code);
       });
     }
   );
+  return;
+}
+
+sub _after_dispatch ($c, $request) {
+
+  # Static files would outnumber the requests of the application
+  return $request->drop_transaction if $c->stash->{'mojo.static'};
+
+  # The request ends with the handshake; the WebSocket may stay open for
+  # hours
+  $request->finish($c->res->code) if $c->tx->is_websocket;
   return;
 }
 
@@ -125,7 +135,7 @@ sub _cancel ($isolation, $request) {
   $isolation->add_breadcrumb({
     category => 'http',
     level    => 'info',
-    message  => 'The client closed the connection',
+    message  => 'The connection closed before the response was complete',
   });
   $request->cancel;
   return;
@@ -163,12 +173,12 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 Captures exceptions and records a transaction per request, named after the
 route (e.g. C</users/:id>), or after method and path (e.g. C<GET /not-found>,
-ids and tokens replaced by C<*>) for requests that reach no action. Static files get no transaction. The
-transaction ends with the HTTP status once the response has been written;
-if the client closes the connection before (with the daemon, prefork or
-hypnotoad servers), it ends as C<cancelled>, with a breadcrumb in the
-request's scope. It
-initializes the SDK with the given options when it is registered, so
+ids and tokens replaced by C<*>) for requests that reach no action. Static
+files get no transaction. The transaction ends with the HTTP status once the
+response has been written, that of a WebSocket with the handshake. If the
+connection closes before (with the daemon, prefork or hypnotoad servers),
+e.g. because the client went away, it ends as C<cancelled>, with a
+breadcrumb in the request's scope. It initializes the SDK with the given options when it is registered, so
 commands and job queue workers of the application report as well;
 L<Sentry::SDK/"project_root"> defaults to the application's home. Without
 options it keeps a client the application initialized itself.

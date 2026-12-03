@@ -222,8 +222,9 @@ Revision history for Sentry-SDK
       promises and explicit calls. Transactions are finished once the
       response has been written, or when the connection ends for requests
       that are never rendered; requests whose client closed the
-      connection before end as cancelled. Callbacks of promises, timers and
-      non-blocking user agent requests run in the scopes of their request
+      connection before end as cancelled. WebSocket transactions end with
+      the handshake. Callbacks of promises, timers and non-blocking user
+      agent requests run in the scopes of their request
       (see the new Mojo::IOLoop integration); the new helper
       sentry->run_in_scope enters them for other callbacks. Migration: code
       that read breadcrumbs or scope data of the process scopes after a

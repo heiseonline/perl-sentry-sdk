@@ -49,6 +49,11 @@ use Test::Mojo;
     $self->routes->get('/async-user')->to('foo#async_user');
     $self->routes->get('/helper-scope')->to('foo#helper_scope');
     $self->routes->get('/interleaved/:id')->to('foo#interleaved');
+    $self->routes->websocket('/echo')->to(
+      cb => sub ($c) {
+        $c->on(message => sub ($c, $message) { $c->send("echo $message") });
+      }
+    );
 
     # Requests to the application itself; Mojolicious 9 does this already
     Scalar::Util::weaken($self->ua->server->app($self)->{app});
@@ -143,7 +148,12 @@ use Test::Mojo;
   sub slow ($self) {
     $self->render_later;
     Mojo::IOLoop->timer(
-      0.2 => sub { $self->render(text => 'slow') if $self->tx });
+      0.2 => sub {
+        return $self->render(text => 'slow') if $self->tx;
+        $self->sentry->run_in_scope(
+          sub ($scope) { Sentry::SDK->capture_message('too late') });
+      }
+    );
   }
 
   sub never_renders ($self) {
@@ -485,13 +495,36 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     );
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-    # until the application has rendered for nobody
+    # until the application has noticed
     Mojo::IOLoop->timer(0.3 => sub { Mojo::IOLoop->stop });
     Mojo::IOLoop->start;
 
-    is_deeply [map { $_->{body}{type} // 'event' } $http->requests->@*],
-      ['transaction'];
-    is $http->requests->[0]{body}{contexts}{trace}{status}, 'cancelled';
+    my ($transaction, $event) = map { $_->{body} } $http->requests->@*;
+    is_deeply [
+      $transaction->{contexts}{trace}{status}, $event->{message},
+      [map { $_->{message} } $event->{breadcrumbs}->@*],
+      ],
+      [
+        'cancelled', 'too late',
+        ['/slow', 'The connection closed before the response was complete']
+      ];
+  };
+
+  it 'ends the transaction of a WebSocket with the handshake' => sub {
+    my $stderr = capture_stderr {
+      $t->websocket_ok('/echo')
+        ->send_ok('hi')
+        ->message_ok->message_is('echo hi')->finish_ok;
+      Mojo::IOLoop->one_tick while !$http->requests->@*;
+    };
+
+    is_deeply [
+      $stderr,
+      [map { $_->{body}->@{qw(type transaction)} } $http->requests->@*],
+      $http->requests->[0]{body}{contexts}{trace}{data}
+        {'http.response.status_code'},
+      ],
+      ['', ['transaction', '/echo'], 101];
   };
 
   it 'ends the transaction of a completed response with its status' => sub {
