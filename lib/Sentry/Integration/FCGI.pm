@@ -39,16 +39,20 @@ sub install ($self) {
       return if $self->is_disabled;
 
       my $problem = Sentry::Integration::Base::missing_api(
-        ['FCGI',         qw(Accept Finish GetEnvironment GetHandles)],
+        ['FCGI',         qw(Accept Finish DESTROY GetEnvironment GetHandles)],
         ['FCGI::Stream', qw(PRINT WRITE)],
       );
       return $self->disable($problem) if defined $problem;
 
       # Only starting a request depends on the client: a request started
-      # ends, and leaves the scopes it set, whatever the client is by then
+      # ends, and leaves the scopes it set, whatever the client is by then.
+      # A request object dropped without Finish ends the response in its
+      # DESTROY, which calls no Finish of Perl.
       Sentry::Integration::Patcher::around('FCGI', 'Accept', \&_accept,
         __PACKAGE__);
       Sentry::Integration::Patcher::around('FCGI', 'Finish', \&_finish,
+        __PACKAGE__);
+      Sentry::Integration::Patcher::around('FCGI', 'DESTROY', \&_destroy,
         __PACKAGE__);
 
       # Every print of the response passes here: no message relocation,
@@ -79,17 +83,32 @@ sub _accept ($orig, $fcgi, @args) {
 }
 
 sub _finish ($orig, $fcgi, @args) {
-  my $state = delete $Serving{ refaddr $fcgi } // _take_adopted();
+  return _ending(delete $Serving{ refaddr $fcgi } // _take_adopted(),
+    $orig, $fcgi, @args);
+}
+
+# Unlike Finish, of any object: the adopted request is not necessarily its.
+# Children forked during a request destroy their copy of the object.
+sub _destroy ($orig, $fcgi, @args) {
+  my $state = $Serving{ refaddr $fcgi };
+  return $orig->($fcgi, @args) if !$state || $state->{pid} != $$;
+
+  delete $Serving{ refaddr $fcgi };
+  return _ending($state, $orig, $fcgi, @args);
+}
+
+sub _ending ($state, $orig, @args) {
   _end($state) if $state;
 
-  my @result = $orig->($fcgi, @args);
+  my @result = $orig->(@args);
   _leave($state) if $state;
   return wantarray ? @result : $result[0];
 }
 
 sub _end ($state) {
   delete $Reading_header{ $state->{stdout} } if $state->{stdout};
-  guarded(sub { $state->{request}->finish($state->{http_status}) });
+  my $request = $state->{request} // return;
+  guarded(sub { $request->finish($state->{http_status}) });
   return;
 }
 
@@ -99,7 +118,8 @@ sub _leave ($state) {
   Sentry::Scope->set_scopes($state->{previous}->@*)
     if !$state->{adopted}
     || refaddr(Sentry::Scope->get_isolation_scope) == $state->{isolation};
-  guarded(sub { $state->{request}->release });
+  my $request = $state->{request} // return;
+  guarded(sub { $request->release });
   return;
 }
 
@@ -183,13 +203,20 @@ sub _start ($fcgi) {
 # when the loop had accepted it already: the request is served like the
 # following ones, with sending held until it is finished. FCGI ties the
 # output handle while it serves a request; that of CGI::Fast and of
-# FCGI::Request's defaults is STDOUT, their environment %ENV.
+# FCGI::Request's defaults is STDOUT, their environment %ENV. A request
+# with an environment of its own (%ENV is the process's, without
+# REQUEST_METHOD) cannot be traced, but gets scopes of its own all the
+# same: what it sets must not stick to the process's, which the following
+# requests start from.
 sub _adopt_accepted () {
   my $stream = tied *STDOUT;
   return if !blessed $stream || !$stream->isa('FCGI::Stream');
   return if _adopted()       || Sentry::Web::Request->current;
 
-  $Adopted              = _begin(\%ENV, \*STDOUT);
+  $Adopted
+    = exists $ENV{REQUEST_METHOD}
+    ? _begin(\%ENV, \*STDOUT)
+    : { previous => [_set_own_scopes()], pid => $$ };
   $Adopted->{adopted}   = 1;
   $Adopted->{isolation} = refaddr(Sentry::Scope->get_isolation_scope);
   return;
@@ -207,14 +234,17 @@ sub _take_adopted () {
   return $state;
 }
 
+# Returns the scopes to restore
+sub _set_own_scopes () {
+  return Sentry::Scope->set_scopes(
+    Sentry::Scope->get_isolation_scope->clone->request(undef),
+    Sentry::Scope->get_current_scope->clone);
+}
+
 sub _begin ($environment, $stdout) {
   my $data = Sentry::Web::RequestData::Env->new(environment => $environment);
 
-  my @previous
-    = Sentry::Scope->set_scopes(
-      Sentry::Scope->get_isolation_scope->clone->request(undef),
-      Sentry::Scope->get_current_scope->clone);
-  my $state = { previous => \@previous, pid => $$ };
+  my $state = { previous => [_set_own_scopes()], pid => $$ };
 
   if (my $stream = tied *$stdout) {
     $state->{stdout}                    = refaddr $stream;
@@ -260,14 +290,19 @@ prints (its C<Status> header or non-parsed status line, 302 for a
 C<Location> of another site, else 200; none for a C<Location> of the same
 site, which depends on the server). Applications instrumented on their own, such as L<CGI::Application>,
 adopt it and give it their name. Events captured during the request are sent once it is
-finished, i.e. when the application calls C<Finish> or accepts the next
-request: the client has the whole response by then. A loop left without
-either finishes its last request when the process exits.
+finished, i.e. when the application calls C<Finish>, accepts the next
+request or drops the request object: the client has the whole response by
+then. A loop left without either finishes its last request when the
+process exits.
 
 The SDK may also be initialized during a request, as
 L<CGI::Application::Plugin::Sentry> does in the first one of a process:
 that request is served the same way if its output handle is C<STDOUT> and
-its environment C<%ENV>, the defaults of L<CGI::Fast> and L<FCGI>.
+its environment C<%ENV>, the defaults of L<CGI::Fast> and L<FCGI>. With an
+environment of its own, it is not traced, but still gets scopes of its own,
+so that what it sets (e.g. the user) does not stick to the following
+requests. With other output handles, the SDK cannot tell that request from
+the process: initialize it before the loop.
 
 The request data of events contains method, URL, query string, headers and
 cookies; the body only once an application instrumented on its own (such

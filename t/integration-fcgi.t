@@ -347,6 +347,69 @@ describe 'Sentry::Integration::FCGI' => sub {
       ['ok', ['transaction', 'GET /app.fcgi']];
     };
 
+  it 'ends requests whose object the loop drops without Finish' => sub {
+    my ($pid, $port) = start_worker(
+      2,
+      sub ($socket, $count) {
+        while ($count--) {
+          my $fcgi
+            = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+          last                                    if $fcgi->Accept < 0;
+          Sentry::SDK->set_user({ id => 'jane' }) if $env{QUERY_STRING};
+          Sentry::SDK->capture_message('in request');
+          print "Content-Type: text/plain\r\n\r\nok";
+        }
+      }
+    );
+    fastcgi_request($port, %request);
+    fastcgi_request($port, %request, QUERY_STRING => '');
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type user)}] } summaries->@*],
+      [
+        ['event',       { id => 'jane' }],
+        ['transaction', { id => 'jane' }],
+        ['event',       undef],
+        ['transaction', undef],
+      ];
+  };
+
+  # The SDK initialized in the first request, which has an environment of
+  # its own: it can be told apart from the process, but not be traced
+  it 'keeps a request with its own environment apart if it cannot trace it' =>
+    sub {
+      my ($pid, $port) = start_worker(
+        2,
+        sub ($socket, $count) {
+          my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+          while ($count-- && $fcgi->Accept >= 0) {
+            Sentry::SDK->init({ traces_sample_rate => 1 })
+            if !Sentry::SDK->get_client->is_active;
+            Sentry::SDK->set_user({ id => 'jane' }) if $env{QUERY_STRING};
+            Sentry::SDK->capture_message('in request');
+            print "Content-Type: text/plain\r\n\r\nok";
+          }
+          $fcgi->Finish;
+        },
+        init_in_request => sub ($options) {
+          my $init = \&Sentry::SDK::init;
+          no warnings 'redefine';
+          *Sentry::SDK::init = sub ($class, $) { $class->$init($options) };
+        },
+      );
+      fastcgi_request($port, %request);
+      fastcgi_request($port, %request, QUERY_STRING => '');
+      waitpid $pid, 0;
+
+      is_deeply [map { [$_->@{qw(type user url)}] } summaries->@*],
+      [
+        ['event',       { id => 'jane' }, undef],
+        ['event',       undef,            'http://example.com/app.fcgi'],
+        ['transaction', undef,            'http://example.com/app.fcgi'],
+      ];
+    };
+
   it 'leaves the request to the process serving it' => sub {
     my ($pid, $port) = start_worker(
       1,

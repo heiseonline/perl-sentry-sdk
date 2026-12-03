@@ -824,6 +824,15 @@ Revision history for Sentry-SDK
       Mojo::UserAgent asked for gzip and inflated the body to memory or
       disk, so a hostile endpoint or proxy could exhaust the application
       hosts.
+    - FastCGI: a request whose object the loop drops without Finish is
+      ended in the object's DESTROY; before, its user, tags and context
+      stuck to all following requests of the process, and its transaction
+      and held events were never sent.
+    - FastCGI: the request the SDK is initialized in is adopted only if
+      %ENV is its environment, else it just gets scopes of its own: it was
+      described with the process's environment (HTTP_* variables of the
+      process as headers), and what it set stuck to the following
+      requests.
 
   Fixes
 
