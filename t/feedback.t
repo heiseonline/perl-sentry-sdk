@@ -1,0 +1,184 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Capture::Tiny qw(capture_stderr);
+use Sentry::JSON  qw(decode_json);
+use Sentry::SDK;
+use Sentry::Scope;
+use Sentry::Transport::Memory;
+
+my $transport;
+
+sub init (%options) {
+  $transport = Sentry::Transport::Memory->new;
+  Sentry::SDK->init({ transport => $transport, %options });
+  return;
+}
+
+# The envelopes as Sentry gets them, without what varies
+sub sent () {
+  return [
+    map {
+      my ($header, @lines) = split /\n/, $_->serialize;
+      my %header = decode_json($header)->%*;
+      delete @header{qw(sent_at trace sdk)};
+      [\%header, map { decode_json($_) } @lines];
+    } $transport->envelopes->@*
+  ];
+}
+
+describe 'Sentry::SDK->capture_feedback' => sub {
+  before each => sub {
+    Sentry::Scope->_reset;
+    init();
+  };
+
+  it 'sends a feedback event with the data of the scopes' => sub {
+    Sentry::SDK->set_tag(page => 'checkout');
+    my $error_id = Sentry::SDK->capture_message('failed');
+    $transport->clear;
+
+    my $event_id = Sentry::SDK->capture_feedback({
+      message             => 'The button does nothing',
+      name                => 'Jane',
+      email               => 'jane@example.com',
+      url                 => 'https://example.com/checkout',
+      associated_event_id => $error_id,
+    });
+    my ($envelope) = sent->@*;
+    my $event = $envelope->[2];
+
+    is_deeply [
+      $envelope->[0], { type => $envelope->[1]{type} },
+      $event->{type}, $event->{level},
+      $event->{tags}, $event->{contexts}{feedback},
+      Sentry::SDK->last_event_id,
+      ],
+      [
+        { event_id => $event_id },
+        { type     => 'feedback' },
+        'feedback',
+        'info',
+        { page => 'checkout' },
+        {
+          message             => 'The button does nothing',
+          name                => 'Jane',
+          contact_email       => 'jane@example.com',
+          url                 => 'https://example.com/checkout',
+          associated_event_id => $error_id,
+        },
+        $error_id,
+      ];
+  };
+
+  it
+    'is neither sampled nor filtered by before_send, but by before_send_feedback'
+    => sub {
+      my @called;
+      init(
+        sample_rate       => 0,
+        attach_stacktrace => 1,
+        before_send => sub ($event, $) { push @called, 'before_send'; $event },
+        before_send_feedback => sub ($event, $hint) {
+          push @called, 'before_send_feedback';
+          return $event->{contexts}{feedback}{message} eq 'drop'
+          ? undef
+          : $event;
+        },
+      );
+      my @ids
+      = map { Sentry::SDK->capture_feedback({ message => $_ }) } qw(keep drop);
+
+      is_deeply [
+        \@called, !!defined $ids[0],
+        $ids[1],
+        !!exists $transport->envelopes->[0]->items->[0]->payload->{threads},
+        $transport->discarded_events
+      ],
+      [
+        [qw(before_send_feedback before_send_feedback)],
+        !!1, undef, !!0,
+        [{ reason => 'before_send', category => 'feedback', quantity => 1 }],
+      ];
+    };
+
+  it 'does not count as an error of the session' => sub {
+    init(
+      release              => '1.0',
+      before_send_feedback => sub ($event, $) {
+        $event->{level} = 'error';
+        return $event;
+      }
+    );
+    Sentry::SDK->capture_feedback({ message => 'Broken' });
+    my $session = Sentry::Scope->get_isolation_scope->session;
+
+    is_deeply [$session->status, $session->errors,
+      scalar $transport->envelopes->@*],
+      ['ok', 0, 1];
+  };
+
+  it 'sends attachments of the hint and the scope' => sub {
+    Sentry::SDK->configure_scope(sub ($scope) {
+      $scope->add_attachment({ bytes => 'state', filename => 'state.txt' });
+    });
+    Sentry::SDK->capture_feedback({ message => 'see screenshot' },
+      { attachments => [{ bytes => 'png', filename => 'screen.png' }] });
+
+    is_deeply [map { [$_->type, $_->headers] }
+        $transport->envelopes->[0]->items->@*],
+      [
+        [feedback => {}],
+        [
+          attachment =>
+          { filename => 'screen.png', content_type => 'image/png' }
+        ],
+        [
+          attachment =>
+          { filename => 'state.txt', content_type => 'text/plain' }
+        ],
+      ];
+  };
+
+  it 'drops feedback without message, reports what it fixes' => sub {
+    my (@ids, $stderr);
+    $stderr = capture_stderr {
+      @ids = map { Sentry::SDK->capture_feedback($_) } { name => 'Jane' },
+        { message => " \n" };
+      Sentry::SDK->capture_feedback({
+        message             => 'x' x 5000,
+        mood                => 'bad',
+        associated_event_id => 'not-an-id',
+      });
+      Sentry::SDK->capture_feedback({
+        message             => 'linked',
+        associated_event_id => '9EC79C33-ec99-42ab-8353-589fcb2e04dc',
+      });
+    };
+    my @feedback
+      = map { $_->payload->{contexts}{feedback} }
+      grep  { $_->type eq 'feedback' }
+      map   { $_->items->@* } $transport->envelopes->@*;
+
+    is_deeply [
+      \@ids,
+      [map { [length $_->{message}, $_->{associated_event_id}] } @feedback],
+      [split /\n/, $stderr]
+      ],
+      [
+        [undef,         undef],
+        [[4096, undef], [6, '9ec79c33ec9942ab8353589fcb2e04dc']],
+        [
+          '[Sentry] WARNING: Dropping feedback without message',
+          '[Sentry] WARNING: Ignoring unknown feedback fields mood',
+          '[Sentry] WARNING: Cutting the feedback message at 4096 characters, '
+          . 'Sentry rejects longer ones',
+          q{[Sentry] WARNING: Ignoring associated_event_id 'not-an-id': }
+          . 'no event id',
+        ]
+      ];
+  };
+};
+
+runtests;

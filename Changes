@@ -726,10 +726,14 @@ Revision history for Sentry-SDK
       transactions of the trace.
     - Attachments: Scope->add_attachment({ path | bytes, filename,
       content_type, attachment_type }) and clear_attachments; sent with the
-      error and message events of the scope (not transactions),
+      error, message and feedback events of the scope (not transactions),
       read when sent, in before_send's hint as `attachments`; larger than
       the new option max_attachment_size (default 20 MiB) or unreadable,
       they are left out with a warning.
+    - User feedback: Sentry::SDK->capture_feedback({ message, name, email,
+      url, associated_event_id }) sends a feedback event (envelope item
+      feedback), filtered by the new option before_send_feedback instead
+      of before_send and never sampled.
 
     Exceptions
 

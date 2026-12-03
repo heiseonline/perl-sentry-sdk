@@ -406,6 +406,11 @@ sub capture_event ($self, $event, $hint = undef) {
     : $self->_remember_event_id($event_id);
 }
 
+# Feedback is no event the user could refer to in feedback
+sub capture_feedback ($self, $feedback, $hint = undef) {
+  return $self->_capture(capture_feedback => $feedback, $hint);
+}
+
 # Returns what the client returns, i.e. the event id unless the event was
 # dropped. Capturing must never break the application. Scalar context: a
 # client returning an empty list (e.g. a mock) means no event id.
@@ -873,7 +878,7 @@ A shallow copy of the scope: its lists and hashes (tags, contexts,
 breadcrumbs etc.) are copied one level deep, their values (e.g. a single
 context or breadcrumb), the span and the client are shared.
 
-=head2 capture_message, capture_exception, capture_event
+=head2 capture_message, capture_exception, capture_event, capture_feedback
 
   $scope->capture_exception($exception, \%hint);
 
@@ -887,8 +892,8 @@ etc. call them on the current scope.
     bytes => $dump, filename => 'state.json'));
 
 Adds an attachment (a L<Sentry::Attachment> or the arguments of one), which
-is sent with the error and message events captured while the scope is
-in effect. Dies on wrong arguments. Returns the scope.
+is sent with the error, message and feedback events captured while the
+scope is in effect. Dies on wrong arguments. Returns the scope.
 
 =head2 clear_attachments
 

@@ -286,12 +286,14 @@ has local_variables => sub ($self) {
   return Sentry::Stacktrace::LocalVariables->new(origin => $self->_origin);
 };
 
+use constant _WITHOUT_STACKTRACE => { transaction => 1, feedback => 1 };
+
 # Like sentry-python with attach_stacktrace: messages get the stack of the
 # place they were captured at, as current thread. Sentry groups them by it.
 sub _attach_stacktrace ($self, $event) {
   return
        if !$self->_options->{attach_stacktrace}
-    || ($event->{type} // '') eq 'transaction'
+    || _WITHOUT_STACKTRACE->{ $event->{type} // '' }
     || any { defined $event->{$_} } qw(exception stacktrace threads);
 
   my $stacktrace = $self->_current_stacktrace;
@@ -310,6 +312,62 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
   my $event = $self->event_from_exception($exception, $hint);
 
   return $self->_capture_event($event, $hint, $scope);
+}
+
+# https://develop.sentry.dev/sdk/telemetry/feedbacks/
+use constant _FEEDBACK_FIELDS => {
+  associated_event_id => 'associated_event_id',
+  email               => 'contact_email',
+  message             => 'message',
+  name                => 'name',
+  url                 => 'url',
+};
+
+# Sentry rejects longer messages
+use constant _MAX_FEEDBACK_LENGTH => 4096;
+
+# Returns the event id, or undef if the feedback was not sent
+sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
+  my %feedback = $feedback->%*;
+  if (my @unknown = sort grep { !_FEEDBACK_FIELDS->{$_} } keys %feedback) {
+    logger->warn("Ignoring unknown feedback fields @unknown");
+    delete @feedback{@unknown};
+  }
+  if (!defined $feedback{message} || $feedback{message} !~ /\S/) {
+    logger->warn('Dropping feedback without message');
+    return undef;
+  }
+  if (length $feedback{message} > _MAX_FEEDBACK_LENGTH) {
+    logger->warn('Cutting the feedback message at '
+        . _MAX_FEEDBACK_LENGTH
+        . ' characters, Sentry rejects longer ones');
+    $feedback{message} = truncate("$feedback{message}", _MAX_FEEDBACK_LENGTH);
+  }
+  if (defined $feedback{associated_event_id}) {
+    my $id = $feedback{associated_event_id} =~ tr/-//dr;
+    if ($id =~ /\A[0-9a-fA-F]{32}\z/) {
+      $feedback{associated_event_id} = lc $id;
+    } else {
+      logger->warn(
+        "Ignoring associated_event_id '$feedback{associated_event_id}': no event id"
+      );
+      delete $feedback{associated_event_id};
+    }
+  }
+
+  return $self->_capture_event(
+    {
+      type     => 'feedback',
+      level    => Sentry::Severity->Info,
+      contexts => {
+        feedback => {
+          map  { (_FEEDBACK_FIELDS->{$_} => "$feedback{$_}") }
+          grep { defined $feedback{$_} } keys %feedback
+        }
+      },
+    },
+    $hint, $scope
+  );
 }
 
 # Returns the event id, or undef if the event was not sent. %how: message
@@ -645,8 +703,8 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   return $scrubber ? $scrubber->event($normalized) : $normalized;
 }
 
-# Those given in the hint, then the scope's. One with wrong arguments must
-# not cost the event.
+# Those given in the hint (e.g. to capture_feedback), then the scope's. One
+# with wrong arguments must not cost the event.
 sub _collect_attachments ($self, $hint, $scope) {
   $hint->{attachments} = [
     grep {defined} map { _attachment($_) } ($hint->{attachments} // [])->@*,
@@ -672,16 +730,24 @@ sub _event_scrubber ($self) {
   return $scrubber // Sentry::DataScrubber->from_options($self->_options);
 }
 
+use constant _BEFORE_SEND_OF_TYPE => {
+  ''          => 'before_send',
+  feedback    => 'before_send_feedback',
+  transaction => 'before_send_transaction',
+};
+
 sub _process_event ($self, $event, $hint, $scope, %how) {
   my $options        = $self->_options;
-  my $is_transaction = ($event->{type} // '') eq 'transaction';
+  my $type           = $event->{type} // '';
+  my $is_transaction = $type eq 'transaction';
+  my $is_feedback    = $type eq 'feedback';
 
   # Like sentry-python: ignored errors and transactions count as dropped by
-  # an event processor
+  # an event processor. Feedback is neither sampled nor filtered.
   if ($is_transaction) {
     return $self->_discard(EVENT_PROCESSOR, 'ignore_transactions', $event)
       if $self->_is_ignored_transaction($event);
-  } else {
+  } elsif (!$is_feedback) {
     return $self->_discard(EVENT_PROCESSOR, 'ignore_errors', $event)
       if $self->_is_ignored_error($event, $hint);
     if (random() >= $options->{sample_rate}) {
@@ -693,8 +759,7 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   my $prepared = $self->_prepare_event($event, $scope, $hint)
     // return $self->_discard(EVENT_PROCESSOR, 'an event processor', $event);
 
-  my $callback_name
-    = $is_transaction ? 'before_send_transaction' : 'before_send';
+  my $callback_name = _BEFORE_SEND_OF_TYPE->{$type} // 'before_send';
   if (my $callback = $options->{$callback_name}) {
     my $spans = _span_count($prepared);
     my ($result, $failed)
@@ -714,7 +779,8 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   $prepared->{tags} = _normalize_tags($prepared->{tags})
     if ref $prepared->{tags} eq 'HASH';
 
-  _count_for_session($prepared, $scope, %how) if !$is_transaction;
+  _count_for_session($prepared, $scope, %how)
+    if !$is_transaction && !$is_feedback;
 
   $self->_send_event(_extract_sampling_context($prepared),
     $hint->{attachments});
@@ -927,6 +993,12 @@ C<start_session> returns C<undef> without release.
 
 Sends a L<Sentry::CheckIn> with release and environment of the client, see
 L<Sentry::SDK/"capture_check_in">.
+
+=head2 capture_feedback
+
+  my $event_id = $client->capture_feedback(\%feedback, \%hint, $scope);
+
+Captures feedback, see L<Sentry::SDK/"capture_feedback">.
 
 =head2 event_from_message, event_from_exception
 

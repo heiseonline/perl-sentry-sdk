@@ -169,6 +169,11 @@ sub capture_exception ($package, $exception, $capture_context = undef) {
     _capture_context($capture_context));
 }
 
+# Not the last event: feedback refers to one
+sub capture_feedback ($package, $feedback, $hint = undef) {
+  return Sentry::Scope->get_current_scope->capture_feedback($feedback, $hint);
+}
+
 sub last_event_id ($package) {
   return Sentry::Scope->get_isolation_scope->last_event_id;
 }
@@ -929,6 +934,10 @@ L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
 L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
 L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>
 
+=item User feedback
+
+L</before_send_feedback>
+
 =item Privacy
 
 L</send_default_pii>, L</denylist>, L</event_scrubber>,
@@ -1338,6 +1347,18 @@ records anything. As with L</before_send>,
 C<< $transaction->{contexts}{trace}{dynamic_sampling_context} >> is
 internal and must be kept.
 
+=head3 before_send_feedback
+
+  Sentry::SDK->init({
+    before_send_feedback => sub ($event, $hint) {
+      delete $event->{contexts}{feedback}{contact_email};
+      return $event;
+    },
+  });
+
+Like L</before_send>, but for feedback (L</capture_feedback>), which
+C<before_send> does not get.
+
 =head3 ignore_errors
 
   Sentry::SDK->init({
@@ -1589,6 +1610,29 @@ Another common operation is to capture a bare message. A message is textual info
   Sentry::SDK->capture_event(\%data);
 
 Captures a manually created event and sends it to Sentry.
+
+=head2 capture_feedback
+
+  my $event_id = Sentry::SDK->capture_feedback({
+    message             => 'The checkout button does nothing',
+    name                => 'Jane Doe',
+    email               => 'jane@example.com',
+    url                 => 'https://example.com/checkout',
+    associated_event_id => Sentry::SDK->last_event_id,
+  });
+
+Sends L<feedback|https://develop.sentry.dev/sdk/telemetry/feedbacks/> of a
+user, e.g. from a feedback form, which Sentry shows under User Feedback and
+with the event of C<associated_event_id>. Only C<message> is required; it
+is cut at 4096 characters. Feedback gets the data of the scopes, their
+attachments, and those of the optional hint:
+
+  Sentry::SDK->capture_feedback({ message => $text },
+    { attachments => [{ bytes => $screenshot, filename => 'screen.png' }] });
+
+It is neither sampled nor passed to L</before_send>, but to
+L</before_send_feedback>. Returns the event id, C<undef> if nothing was
+sent; L</last_event_id> stays as it is.
 
 =head2 configure_scope
 

@@ -42,6 +42,8 @@ sub capture_exception ($self, @) {undef}
 
 sub capture_event ($self, @) {undef}
 
+sub capture_feedback ($self, @) {undef}
+
 sub record_lost_event ($self, @) {return}
 
 sub start_session ($self, @) {undef}

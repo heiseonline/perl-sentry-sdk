@@ -35,10 +35,11 @@ has payload => sub { {} };
 # Additional item headers, e.g. filename and content_type of an attachment
 has headers => sub { {} };
 
-# The item of an error, message or transaction event
+# The item of an error, message, transaction or feedback event
 sub for_event ($class, $event) {
+  my $type = $event->{type} // '';
   return $class->new(
-    type => ($event->{type} // '') eq 'transaction' ? 'transaction' : 'event',
+    type    => $type eq 'transaction' || $type eq 'feedback' ? $type : 'event',
     payload => $event,
   );
 }
@@ -141,7 +142,7 @@ Used by the SDK; not part of the public API, may change without notice.
 
 =head2 for_event
 
-The item of an error, message or transaction event.
+The item of an error, message, transaction or feedback event.
 
 =head2 quantities
 

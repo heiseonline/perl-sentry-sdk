@@ -14,8 +14,8 @@ use Sentry::Try    qw(try_catch);
 # Options are validated once at init: the code reading them runs inside
 # instrumented calls of the application and must not die on bad values.
 # A validator returns the normalized value or dies with the reason.
-use constant _CALLBACKS =>
-  qw(before_breadcrumb before_send before_send_transaction traces_sampler);
+use constant _CALLBACKS => qw(before_breadcrumb before_send
+  before_send_feedback before_send_transaction traces_sampler);
 
 my %VALIDATORS = (
   (map { ($_ => \&_code) } _CALLBACKS),

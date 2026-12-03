@@ -393,6 +393,26 @@ until something fails; transactions carry none. Larger than
 L<Sentry::SDK/"max_attachment_size"> (20 MiB) or unreadable, a file is
 left out with a warning. See L<Sentry::Attachment>.
 
+=head1 USER FEEDBACK
+
+A feedback form can send what users report, linked to the error they saw:
+
+  # On the error page: the id of the error, e.g. in a hidden field
+  my $event_id = Sentry::SDK->last_event_id;
+
+  # In the handler of the form
+  Sentry::SDK->capture_feedback({
+    message             => $form->{message},
+    name                => $form->{name},
+    email               => $form->{email},
+    associated_event_id => $form->{event_id},
+  });
+
+Sentry shows it under User Feedback and with the error. Feedback is never
+sampled and does not pass C<before_send>; filter or change it with
+L<Sentry::SDK/"before_send_feedback">. See
+L<Sentry::SDK/"capture_feedback">.
+
 =head1 TRACING
 
 Tracing is enabled by L<Sentry::SDK/"traces_sample_rate"> or

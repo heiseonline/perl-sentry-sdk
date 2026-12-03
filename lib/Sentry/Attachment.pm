@@ -139,7 +139,7 @@ Sentry::Attachment - A file sent along with error events
 An L<attachment|https://develop.sentry.dev/sdk/telemetry/attachments/>:
 a file or data sent in the envelope of an event, which Sentry shows with
 the event. Attachments are added to a scope (L<Sentry::Scope/"add_attachment">)
-and sent with every error and message event captured while the
+and sent with every error, message and feedback event captured while the
 scope is in effect, not with transactions. Before L<Sentry::SDK/"before_send">,
 the attachments of an event are in the hint, C<attachments>: the callback may
 remove or add some.

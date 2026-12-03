@@ -182,8 +182,8 @@ Used by the SDK; not part of the public API, may change without notice.
   my $envelope = Sentry::Envelope->for_event(\%event, $dsn,
     \%sampling_context, @attachment_items);
 
-The envelope of an event or transaction, with further items of it
-(attachments).
+The envelope of an event, transaction or feedback, with further items of
+it (attachments).
 
 =head2 for_items
 
