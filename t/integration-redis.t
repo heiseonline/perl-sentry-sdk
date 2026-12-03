@@ -77,20 +77,20 @@ for my $client (@clients) {
       is_deeply [tree($span), breadcrumbs()],
         [
           [
-            ['db.redis', q{SET 'user:1' [Filtered]}, $db->('SET'), undef, []],
-            ['db.redis', q{GET 'user:1'},            $db->('GET'), undef, []],
+            ['db.redis', q{SET 'user:*' [Filtered]}, $db->('SET'), undef, []],
+            ['db.redis', q{GET 'user:*'},            $db->('GET'), undef, []],
           ],
           [
             {
               type     => 'query',
               category => 'redis',
-              message  => q{SET 'user:1' [Filtered]},
+              message  => q{SET 'user:*' [Filtered]},
               data     => { 'db.operation' => 'SET' },
             },
             {
               type     => 'query',
               category => 'redis',
-              message  => q{GET 'user:1'},
+              message  => q{GET 'user:*'},
               data     => { 'db.operation' => 'GET' },
             },
           ]
@@ -120,7 +120,7 @@ for my $client (@clients) {
           $span->spans->@*],
         [
           [q{CLIENT SETNAME 'worker'},  'CLIENT SETNAME'],
-          [q{OBJECT ENCODING 'user:1'}, 'OBJECT ENCODING'],
+          [q{OBJECT ENCODING 'user:*'}, 'OBJECT ENCODING'],
         ];
     };
 
@@ -365,7 +365,7 @@ for my $client (@clients) {
       $redis->get('user:1');
 
       is_deeply [tree($span), [map { $_->{message} } breadcrumbs()->@*]],
-        [[], [q{GET 'user:1'}]];
+        [[], [q{GET 'user:*'}]];
     };
 
     it 'is inactive when the client does not use it' => sub {

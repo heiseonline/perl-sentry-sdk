@@ -88,14 +88,15 @@ A number between 0 and 1, controlling the percentage chance a given transaction 
 ### send\_default\_pii
 
 Set to a true value to send personal data with request data: cookies, the
-`Cookie` header, forwarding headers with client IPs, the headers with
-which authenticating proxies pass on the user (e.g. `X-Forwarded-User`,
-`X-Amzn-Oidc-Data`) and `REMOTE_ADDR`.
-Disabled by default. Credentials (authorization headers, and parameters or
-headers whose names contain e.g. `password`, `secret`, `token` or
-`session`) are always replaced by `[Filtered]`. Of the process environment
-only `SERVER_NAME` and `SERVER_PORT` (and `REMOTE_ADDR` with this option)
-are sent.
+`Cookie` header, forwarding headers with client IPs, the headers with which
+authenticating proxies pass on the user (e.g. `X-Forwarded-User`,
+`X-Amzn-Oidc-Data`) and `REMOTE_ADDR`; and the ids and tokens in the keys
+of cache and Redis spans and breadcrumbs (e.g. session ids), which are `*`
+without. Disabled by default. Credentials (authorization headers, and
+parameters or headers whose names contain e.g. `password`, `secret`,
+`token` or `session`) are always replaced by `[Filtered]`. Of the process
+environment only `SERVER_NAME` and `SERVER_PORT` (and `REMOTE_ADDR` with
+this option) are sent.
 
 ### denylist
 

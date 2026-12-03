@@ -446,12 +446,13 @@ A number between 0 and 1, controlling the percentage chance a given transaction 
 Set to a true value to send personal data with request data: cookies, the
 C<Cookie> header, forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
-C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>.
-Disabled by default. Credentials (authorization headers, and parameters or
-headers whose names contain e.g. C<password>, C<secret>, C<token> or
-C<session>) are always replaced by C<[Filtered]>. Of the process environment
-only C<SERVER_NAME> and C<SERVER_PORT> (and C<REMOTE_ADDR> with this option)
-are sent.
+C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
+of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
+without. Disabled by default. Credentials (authorization headers, and
+parameters or headers whose names contain e.g. C<password>, C<secret>,
+C<token> or C<session>) are always replaced by C<[Filtered]>. Of the
+process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
+C<REMOTE_ADDR> with this option) are sent.
 
 Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
 the words of sentry-python: C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and

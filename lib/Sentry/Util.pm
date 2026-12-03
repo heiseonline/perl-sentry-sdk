@@ -3,9 +3,11 @@ use Sentry::Base;
 
 use B              ();
 use Exporter       qw(import);
+use List::Util     qw(any);
 use Sentry::Logger qw(logger);
 
-our @EXPORT_OK = qw(uuid4 truncate trim merge random random_hex
+our @EXPORT_OK
+  = qw(uuid4 truncate trim parameterize_segment merge random random_hex
   reject_unknown_attributes without_empty signal_handler at_exit is_exiting);
 
 use constant _URANDOM     => '/dev/urandom';
@@ -108,6 +110,38 @@ sub truncate ($string, $max = 0) {
 # of a run of inner spaces, and runs on attacker data (headers)
 sub trim ($string) {
   return $string =~ s/\A\s+//r =~ s/\s+\z//r;
+}
+
+# Path segments or key parts that look like an id or token become "*", as
+# Sentry's clustering of URL names writes them; a file extension stays
+# (e.g. "*.pdf")
+sub parameterize_segment ($segment) {
+  my ($stem, $extension) = $segment =~ /\A(.+?)(\.[a-z][a-z0-9]{0,4})?\z/s
+    or return $segment;
+  return '*' . ($extension // '') if _is_identifier($stem);
+  return _is_identifier($segment) ? '*' : $segment;
+}
+
+use constant _UUID =>
+  qr/\A[[:xdigit:]]{8}-(?:[[:xdigit:]]{4}-){3}[[:xdigit:]]{12}\z/;
+use constant _MIN_HEX_ID     => 8;     # e.g. a commit or a short hash
+use constant _MIN_TOKEN      => 20;    # random tokens, e.g. of a password reset
+use constant _MIN_SLUG_WORDS => 2;     # e.g. "release-notes-2024"
+
+sub _is_identifier ($segment) {
+  return 1 if $segment =~ /\A\d+\z/ || $segment =~ _UUID;
+  return 0 if $segment                                   !~ /\d/;
+  return 1 if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
+  return 0 if _is_slug($segment);
+  return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%=+-]+\z/;
+}
+
+# Words and numbers, e.g. "release-notes-2024"; random tokens mix cases
+# and digits within a piece
+sub _is_slug ($segment) {
+  my @pieces = split /-/, $segment, -1;
+  return 0 if any { !/\A(?:[a-z]+|\d+)\z/ } @pieces;
+  return _MIN_SLUG_WORDS <= grep {/\A[a-z]{2,}\z/} @pieces;
 }
 
 sub _is_number ($value) {

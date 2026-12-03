@@ -1,19 +1,33 @@
 package Sentry::Integration::CacheSpan;
 use Sentry::Base;
 
-use Exporter   qw(import);
-use List::Util qw(any);
+use Exporter      qw(import);
+use List::Util    qw(any);
+use Sentry::Scope ();
+use Sentry::Util  qw(parameterize_segment);
 
-our @EXPORT_OK = qw(byte_size cache_span_context host_and_port);
+our @EXPORT_OK = qw(byte_size cache_span_context host_and_port shown_key);
 
 # Spans of cache operations as Sentry's Caches insight reads them, see
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/caches/
 sub cache_span_context ($op, $keys, %data) {
+  my @keys = map { shown_key($_) } $keys->@*;
   return {
     op          => $op,
-    description => join(', ', $keys->@*),
-    data        => { ($keys->@* ? ('cache.key' => [$keys->@*]) : ()), %data },
+    description => join(', ', @keys),
+    data        => { (@keys ? ('cache.key' => \@keys) : ()), %data },
   };
+}
+
+# Keys often hold ids and tokens, e.g. session stores the session id: a
+# credential like the session cookie. Unlike sentry-python, the parts of a
+# key that look like one become "*" without send_default_pii, as in the
+# names of URL transactions.
+sub shown_key ($key) {
+  return $key
+    if !defined $key
+    || Sentry::Scope->get_client->get_options->{send_default_pii};
+  return join '', map { parameterize_segment($_) } split m{([:/])}, $key, -1;
 }
 
 # The size of the values as stored, in bytes. Unknown (undef) if one is a
@@ -53,6 +67,13 @@ Internal helpers of L<Sentry::Integration::Redis> and
 L<Sentry::Integration::CacheMemcached>. Not meant to be used directly.
 
 =head1 FUNCTIONS
+
+=head2 shown_key
+
+  my $shown = shown_key('session:3f9a1c2e7b5d4a6f');    # "session:*"
+
+The key as recorded: without C<send_default_pii>, its C<:>- or
+C</>-separated parts that look like ids or tokens replaced by C<*>.
 
 =head2 cache_span_context
 

@@ -837,6 +837,10 @@ Revision history for Sentry-SDK
       ModPerl::Registry script) gets its scopes and transaction too, if
       mod_perl tells it (GlobalRequest): what it set, such as the user,
       stuck to all following requests of the child.
+    - Without send_default_pii, the parts of cache and Redis keys that look
+      like ids or tokens become "*" in spans and breadcrumbs: session stores
+      key by the session id, which was sent with every error event, a
+      credential like the filtered session cookie.
 
   Fixes
 

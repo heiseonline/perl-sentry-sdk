@@ -4,7 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Integration::CacheSpan
-  qw(byte_size cache_span_context host_and_port);
+  qw(byte_size cache_span_context host_and_port shown_key);
 use Sentry::Integration::Patcher ();
 use Sentry::JSON                 qw(false true);
 use Sentry::Scope                ();
@@ -268,12 +268,13 @@ sub _describe ($self, $client, $redis, $name, $args) {
   return \%command;
 }
 
-# As shown in Sentry: the key, but neither values nor credentials
+# As shown in Sentry: the key (see shown_key), but neither values nor
+# credentials
 sub _safe_command ($name, $args) {
   my $shown = min(scalar $args->@*, _MAX_ARGS);
   return join ' ', $name, map {
     $_ == 0 && !$SECRET_ARGS{$name}
-      ? "'" . ($args->[0] // '') . "'"
+      ? "'" . (shown_key($args->[0]) // '') . "'"
       : _FILTERED
   } 0 .. $shown - 1;
 }
@@ -332,8 +333,10 @@ Enabled by default. Records every command sent by L<Redis> or
 L<Redis::Fast> as span (op C<db.redis>) and breadcrumb (category C<redis>),
 like sentry-python. The description is the command with its first
 argument, usually the key; further arguments, i.e. values, are replaced by
-C<[Filtered]>, as are the arguments of C<AUTH>. Commands with a
-subcommand count it to the command, e.g. C<OBJECT ENCODING 'user:1'>.
+C<[Filtered]>, as are the arguments of C<AUTH>. Without
+L<Sentry::SDK/send_default_pii>, the parts of the key that look like ids or
+tokens (e.g. session ids) are replaced by C<*>. Commands with a
+subcommand count it to the command, e.g. C<OBJECT ENCODING 'user:*'>.
 Spans carry C<db.system> (C<redis>), C<db.driver.name> (the client class),
 C<db.operation> (the command), C<db.name> (the database index) and
 C<server.address> and C<server.port> of TCP connections. Failed commands
