@@ -76,6 +76,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'attaches the stack of the capturing code as current thread' => sub {
+      $client->_options->{attach_stacktrace} = 1;
       my $capture_line = __LINE__ + 1;
       $client->capture_message('hello');
 
@@ -92,8 +93,9 @@ describe 'Sentry::Client' => sub {
         [1, false, true, __FILE__, $capture_line, 1];
     };
 
-    it 'attaches no stack trace without attach_stacktrace' => sub {
-      $client->_options->{attach_stacktrace} = 0;
+    # Messages are grouped by their text then; exceptions keep the stack of
+    # the capturing code, which other languages' exceptions carry anyway
+    it 'attaches no stack trace to messages by default' => sub {
       $client->capture_message('hello');
       $client->capture_exception(My::Chained->new(message => 'oops'));
 
@@ -103,7 +105,7 @@ describe 'Sentry::Client' => sub {
         ? 1
         : 0
         ],
-        [0, 0];
+        [0, 1];
     };
 
     it 'attaches no stack trace to transactions' => sub {

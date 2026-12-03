@@ -187,15 +187,14 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
 }
 
 sub _exception_value ($self, $exception, $is_captured) {
-  # Without a known stack the best we have is the capturing call site
-  my $frames     = $exception->caller_frames;
-  my $stacktrace = $frames ? Sentry::Stacktrace->new(
-    caller_frames => $frames,
-    $self->_stacktrace_options
-    )
-    : $is_captured && $self->_options->{attach_stacktrace}
-    ? Sentry::Stacktrace->from_caller($self->_stacktrace_options)
-    : undef;
+  # Without a known stack the best we have is the capturing call site, which
+  # an exception of other languages would have in its traceback, too
+  my @options = $self->_stacktrace_options;
+  my $frames  = $exception->caller_frames;
+  my $stacktrace
+    = $frames      ? Sentry::Stacktrace->new(caller_frames => $frames, @options)
+    : $is_captured ? Sentry::Stacktrace->from_caller(@options)
+    :                undef;
 
   my $module = $exception->module;
   return {
@@ -217,8 +216,8 @@ sub _stacktrace_options ($self) {
   );
 }
 
-# Like sentry-python: messages get the stack of the place they were captured
-# at, as current thread. Sentry groups them by it.
+# Like sentry-python with attach_stacktrace: messages get the stack of the
+# place they were captured at, as current thread. Sentry groups them by it.
 sub _attach_stacktrace ($self, $event) {
   return
        if !$self->_options->{attach_stacktrace}

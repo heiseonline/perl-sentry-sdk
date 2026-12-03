@@ -130,10 +130,6 @@ Revision history for Sentry-SDK
       reference type (e.g. HASH) and a dump limited to three levels,
       scrubbed like request data. Nested objects are dumped as their class
       name only.
-    - Messages carry the stack trace of the place they were captured at,
-      as sentry-python does with the new option attach_stacktrace (default
-      on). Sentry groups messages by it. Migration: set attach_stacktrace =>
-      0 to keep the old grouping.
     - max_value_length defaults to 8192 instead of 250 characters and
       applies to all strings of an event, ellipsis included: also exception
       values, breadcrumbs (SQL statements), spans, request data, contexts
@@ -427,8 +423,10 @@ Revision history for Sentry-SDK
       max_spans, server_name, normalize_depth and normalize_max_breadth.
     - project_root, ca_certs, http_proxy, https_proxy and http_timeout
       (see above).
-    - attach_stacktrace (see above) and include_source_context (default
-      on; 0 sends no source code).
+    - attach_stacktrace: messages carry the stack trace of the place they
+      were captured at, and Sentry groups them by it instead of their text.
+      Off by default, as in the official SDKs.
+    - include_source_context (default on; 0 sends no source code).
     - trace_propagation_targets: hosts, URL prefixes or regexes the URL of
       an outgoing request must match to get a sentry-trace header (default:
       all). Unlike in sentry-python and sentry-javascript, strings are no

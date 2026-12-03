@@ -576,10 +576,8 @@ as the result of their C<TO_JSON> method or as string.
 =head3 attach_stacktrace
 
 Messages (L</capture_message>) get the stack trace of the place they were
-captured at, and so do exceptions that carry no stack trace of their own and
-were not seen by the die handler integration. Enabled by default. Sentry
-groups such events by their stack trace; set to 0 to send messages without
-one.
+captured at. Disabled by default, as in the official SDKs: Sentry groups
+messages by their text then, otherwise by the stack trace.
 
 =head3 include_source_context
 
@@ -669,7 +667,7 @@ Stack traces are taken from the exception if it carries one: Mojo::Exception,
 Exception::Class, Throwable with StackTrace::Auto and others providing a
 L<Devel::StackTrace> via C<trace> or C<stack_trace>. String exceptions get the
 stack trace recorded by the die handler integration, others the one of the
-C<capture_exception> call (see L</attach_stacktrace>). Exceptions found via
+C<capture_exception> call. Exceptions found via
 C<cause>, C<previous> or C<previous_exception> are reported as chained
 exceptions.
 

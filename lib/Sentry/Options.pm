@@ -63,7 +63,7 @@ use constant _DEFAULT_SHUTDOWN_TIMEOUT      => 2;
 use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
 
 my %DEFAULTS = (
-  attach_stacktrace           => sub {1},
+  attach_stacktrace           => sub {0},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_source_context      => sub {1},
   ignore_errors               => sub { [] },

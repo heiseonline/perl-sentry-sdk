@@ -16,7 +16,7 @@ sub normalized_with_warnings ($options) {
 }
 
 my %DEFAULTS = (
-  attach_stacktrace           => 1,
+  attach_stacktrace           => 0,
   http_timeout                => 2,
   ignore_errors               => [],
   ignore_transactions         => [],
@@ -56,7 +56,7 @@ describe 'Sentry::Options' => sub {
       before_breadcrumb           => $callback,
       before_send                 => $callback,
       before_send_transaction     => $callback,
-      attach_stacktrace           => 0,
+      attach_stacktrace           => 1,
       include_source_context      => 0,
       ignore_errors               => ['My::Error', qr/boom/],
       max_breadcrumbs             => 0,
