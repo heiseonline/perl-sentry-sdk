@@ -1,0 +1,51 @@
+# Services for xt/e2e/e2e.t, which starts and stops them. SENTRY_DSN,
+# SENTRY_RELEASE and SENTRY_ENVIRONMENT come from the test.
+x-perl-service: &perl-service
+  build: .
+  image: sentry-sdk-e2e-perl
+  volumes:
+    - ${E2E_SDK_LIB:-../../lib}:/sdk/lib:ro
+    - .:/app:ro
+  environment:
+    SENTRY_DSN: ${SENTRY_DSN:?}
+    SENTRY_RELEASE: ${SENTRY_RELEASE:?}
+    SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-e2e}
+  depends_on:
+    mysql:
+      condition: service_healthy
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: shop
+      MYSQL_USER: shop
+      MYSQL_PASSWORD: shop
+    volumes:
+      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      # The schema exists only once the entrypoint has restarted the server
+      test: ["CMD", "mysql", "-h127.0.0.1", "-ushop", "-pshop", "shop", "-e", "SELECT 1 FROM prices LIMIT 1"]
+      interval: 2s
+      retries: 60
+
+  frontend:
+    <<: *perl-service
+    hostname: frontend
+    command: ["perl", "frontend.pl", "daemon", "-l", "http://*:3000", "-m", "production"]
+    ports:
+      - "127.0.0.1:${E2E_FRONTEND_PORT:-38080}:3000"
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:3000')"]
+      interval: 1s
+      retries: 30
+
+  backend:
+    <<: *perl-service
+    hostname: backend
+    command: ["starman", "--workers", "2", "--listen", "0.0.0.0:5000", "backend.psgi"]
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:5000')"]
+      interval: 1s
+      retries: 30

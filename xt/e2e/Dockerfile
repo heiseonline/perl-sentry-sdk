@@ -1,0 +1,14 @@
+# The application services of xt/e2e: Debian 12's Perl 5.36 with the
+# distribution's packages, as a typical server installs them. The SDK is
+# mounted from the checkout, not installed.
+FROM debian:bookworm
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    perl libmojolicious-perl libplack-perl starman \
+    libdbi-perl libdbd-mysql-perl libdbd-mariadb-perl \
+    libwww-perl libio-socket-ssl-perl libnet-ssleay-perl \
+  && rm -rf /var/lib/apt/lists/*
+
+ENV PERL5LIB=/sdk/lib
+WORKDIR /app

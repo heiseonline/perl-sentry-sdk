@@ -1,0 +1,35 @@
+# PSGI service that reads MySQL with DBD::MariaDB
+use strict;
+use warnings;
+use DBI;
+use JSON::PP qw(encode_json);
+use Plack::Builder;
+
+sub dbh {
+  return DBI->connect_cached('dbi:MariaDB:database=shop;host=mysql', 'shop', 'shop', { RaiseError => 1 });
+}
+
+# sku => value of the lines of an order
+sub by_sku {
+  my ($table, $column, $order_id) = @_;
+  my $rows = dbh()->selectall_arrayref(
+    "SELECT t.sku, t.$column FROM $table t JOIN order_lines l ON l.sku = t.sku WHERE l.order_id = ?",
+    undef, $order_id);
+  return [200, ['Content-Type' => 'application/json'], [encode_json({ map { $_->[0] => 0 + $_->[1] } @$rows })]];
+}
+
+my $app = sub {
+  my ($env) = @_;
+  Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN}) if $env->{HTTP_X_E2E_RUN};
+
+  my $path = $env->{PATH_INFO};
+  return by_sku(stock  => 'quantity', $1) if $path =~ m{\A/stock/(\d+)\z};
+  return by_sku(prices => 'price',    $1) if $path =~ m{\A/prices/(\d+)\z};
+  die "card declined\n" if $path eq '/pay';
+  return [404, ['Content-Type' => 'text/plain'], ['not found']];
+};
+
+builder {
+  enable 'SentrySDK', traces_sample_rate => 1;
+  $app;
+};

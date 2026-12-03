@@ -1,0 +1,10 @@
+CREATE TABLE customers (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL);
+CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT NOT NULL, total DECIMAL(10, 2) NOT NULL);
+CREATE TABLE order_lines (order_id INT NOT NULL, sku INT NOT NULL, quantity INT NOT NULL);
+CREATE TABLE stock (sku INT PRIMARY KEY, quantity INT NOT NULL);
+CREATE TABLE prices (sku INT PRIMARY KEY, price DECIMAL(10, 2) NOT NULL);
+INSERT INTO customers VALUES (1, 'Jane Doe'), (2, 'John Roe');
+INSERT INTO orders VALUES (1, 1, 9.99), (2, 2, 19.99);
+INSERT INTO order_lines VALUES (1, 1, 2), (1, 2, 1), (2, 2, 4);
+INSERT INTO stock VALUES (1, 5), (2, 0);
+INSERT INTO prices VALUES (1, 2.50), (2, 4.99);
