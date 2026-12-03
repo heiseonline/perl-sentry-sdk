@@ -16,7 +16,7 @@ delete @ENV{qw(MOD_PERL MOD_PERL_API_VERSION GATEWAY_INTERFACE)};
 
 # Servers of the tests listen on the loopback interface
 sub _local ($host) {
-  return $host =~ /\A(?:127\.|localhost\z|\[?::1\]?\z)/i;
+  return $host =~ /\A(?:127(?:\.\d{1,3}){3}|localhost|\[?::1\]?)\z/i;
 }
 
 # The hosts a client socket connects to, if it is one: by name or address,
