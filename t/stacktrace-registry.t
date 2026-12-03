@@ -114,6 +114,49 @@ describe 'Sentry::Stacktrace::Registry' => sub {
     is_deeply $Registry->frames_for($exception), $other;
   };
 
+  describe 'reported exceptions' => sub {
+    my $exception;
+
+    before each => sub {
+      $exception = bless {}, 'My::Error';
+      $Registry->record($exception, $original);
+      $Registry->mark_reported($_) for "boom\n", $exception;
+    };
+
+    it 'stay reported when rethrown' => sub {
+      my $rethrow = [['My', 'My.pm', 9, '__ANON__'], [@In_outer]];
+      $Registry->record($_, $rethrow) for "boom\n", $exception;
+
+      is_deeply [
+        map { $Registry->is_reported($_) } "boom\n", $exception,
+        bless({}, 'My::Error'),                      "other\n"
+        ],
+        [1, 1, 0, 0];
+    };
+
+    it 'stay reported when captured before they are thrown' => sub {
+      $Registry->clear;
+      my $unthrown = bless {}, 'My::Error';
+      $Registry->mark_reported($_)     for "unthrown\n", $unthrown;
+      $Registry->record($_, $original) for "unthrown\n", $unthrown;
+
+      is_deeply [
+        map { [$Registry->is_reported($_), $Registry->frames_for($_)] }
+          "unthrown\n",
+        $unthrown
+        ],
+        [[1, $original], [1, $original]];
+    };
+
+    it 'are new ones when thrown again elsewhere' => sub {
+      my $other = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
+      $Registry->record($_, $other) for "boom\n", $exception;
+
+      is_deeply [map { $Registry->is_reported($_) } "boom\n", $exception],
+        [0, 0];
+    };
+  };
+
   it 'forgets the oldest messages' => sub {
     $Registry->record("message $_\n", [[@Die]]) for 1 .. 20;
     is_deeply [

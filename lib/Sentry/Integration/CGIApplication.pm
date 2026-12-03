@@ -1,12 +1,13 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                  qw(weaken);
-use Sentry::Integration::Patcher  ();
-use Sentry::Scope                 ();
-use Sentry::Try                   qw(try_catch);
-use Sentry::Web::Request          qw(guarded);
-use Sentry::Web::RequestData::CGI ();
+use Scalar::Util                    qw(weaken);
+use Sentry::Integration::DieHandler ();
+use Sentry::Integration::Patcher    ();
+use Sentry::Scope                   ();
+use Sentry::Try                     qw(try_catch);
+use Sentry::Web::Request            qw(guarded);
+use Sentry::Web::RequestData::CGI   ();
 
 use constant {
   _HTTP_OK                    => 200,
@@ -85,7 +86,7 @@ sub _new ($orig, @args) {
     sub { $orig->(@args) },
     sub ($error) {
       guarded(sub { _capture_unhandled($error); _fail_outer_request() });
-      die $error;
+      Sentry::Integration::DieHandler->rethrow_reported($error);
     }
   );
 }
@@ -99,7 +100,7 @@ sub _run ($orig, $c, @args) {
       sub { $orig->($c, @args) },
       sub ($error) {
         _end_failed_request($c, $error);
-        die $error;
+        Sentry::Integration::DieHandler->rethrow_reported($error);
       }
     );
   });

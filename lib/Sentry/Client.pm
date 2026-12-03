@@ -16,6 +16,7 @@ use Sentry::Normalizer                  ();
 use Sentry::Options                     ();
 use Sentry::Stacktrace                  ();
 use Sentry::Stacktrace::Origin          ();
+use Sentry::Stacktrace::Registry        ();
 use Sentry::Envelope                    ();
 use Sentry::Envelope::Item              ();
 use Sentry::Transport::ClientReports
@@ -259,7 +260,10 @@ sub _attach_stacktrace ($self, $event) {
   return;
 }
 
+# Rethrown, the exception may end the program: it is reported once, as
+# sentry-python's dedupe integration does
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
+  Sentry::Stacktrace::Registry->mark_reported($exception);
   $hint = { original_exception => $exception, ($hint // {})->%* };
   my $event = $self->event_from_exception($exception, $hint);
 

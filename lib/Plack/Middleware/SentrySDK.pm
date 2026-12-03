@@ -50,7 +50,7 @@ sub call ($self, $env) {
       },
       sub ($error) {
         guarded(sub { _fail($env, $request, $error) });
-        die $error;
+        Sentry::Integration::DieHandler->rethrow_reported($error);
       }
     );
 

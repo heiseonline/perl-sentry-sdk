@@ -585,6 +585,15 @@ Revision history for Sentry-SDK
       => ..., handled => 0 }`. The framework plugins capture exceptions as
       unhandled with the types auto.http.mojolicious and
       auto.http.cgi_application, following Sentry's naming.
+    - An exception no eval catches, which ends the program (e.g. of a CGI
+      or cron script, a Mojolicious server failing to start, also a
+      script failing to compile), is captured as unhandled (mechanism
+      auto.perl.uncaught_exception, level error, like sentry-python's
+      excepthook integration) and sent before the process exits; the exit
+      status stays as without the SDK. An exception captured before and
+      rethrown, by the application or a framework integration, is not
+      reported again. Turned off with `integrations =>
+      [Sentry::Integration::DieHandler->new(capture_uncaught => 0)]`.
 
     Integrations
 

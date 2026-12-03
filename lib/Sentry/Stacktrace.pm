@@ -6,8 +6,13 @@ use Sentry::Stacktrace::Frame  ();
 use Sentry::Stacktrace::Origin ();
 
 # Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
-# wantarray, evaltext]. Also used by other modules handling caller frames.
-use constant { CALLER_SUBROUTINE => 3, CALLER_EVALTEXT => 6, };
+# wantarray, evaltext, is_require]. Also used by other modules handling
+# caller frames.
+use constant {
+  CALLER_SUBROUTINE => 3,
+  CALLER_EVALTEXT   => 6,
+  CALLER_IS_REQUIRE => 7,
+};
 
 # The SDK's own frames (and those of helpers wrapping every call) are noise
 use constant _NOISE_MODULES => lock_hashref_recurse({

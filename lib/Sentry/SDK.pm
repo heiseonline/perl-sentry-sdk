@@ -751,7 +751,7 @@ is loaded before or after C<init>. They never load modules themselves.
   Sentry::SDK->init({ default_integrations => 0 });
 
 Set to a false value to skip the integrations that are enabled by default
-(die handler, DBI, Redis, Cache::Memcached, Mojo::UserAgent, Mojo::Template,
+(die handler, see L<Sentry::Integration::DieHandler>; DBI, Redis, Cache::Memcached, Mojo::UserAgent, Mojo::Template,
 Template Toolkit, LWP::UserAgent, Mojo::IOLoop, CGI::Application, mod_perl,
 FastCGI). Custom C<integrations> are enabled nevertheless.
 
@@ -811,6 +811,9 @@ stack trace recorded by the die handler integration, others the one of the
 C<capture_exception> call. Exceptions found via
 C<cause>, C<previous> or C<previous_exception> are reported as chained
 exceptions.
+
+Exceptions nobody catches, which end the program, are captured
+automatically (see L<Sentry::Integration::DieHandler>).
 
 All C<capture_*> functions return the id of the event, or C<undef> if it
 was not sent (no DSN, dropped by sampling, L</ignore_errors>,

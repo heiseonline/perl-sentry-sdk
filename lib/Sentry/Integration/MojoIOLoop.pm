@@ -1,12 +1,13 @@
 package Sentry::Integration::MojoIOLoop;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use List::Util                   qw(none);
-use Scalar::Util                 qw(blessed);
-use Sentry::Integration::Patcher ();
-use Sentry::Logger               ();
-use Sentry::Scope                ();
-use Sentry::Util                 qw(is_exiting);
+use List::Util                      qw(none);
+use Scalar::Util                    qw(blessed);
+use Sentry::Integration::DieHandler ();
+use Sentry::Integration::Patcher    ();
+use Sentry::Logger                  ();
+use Sentry::Scope                   ();
+use Sentry::Util                    qw(is_exiting);
 
 has async_context  => 1;
 has capture_errors => 1;
@@ -195,19 +196,20 @@ sub _on_reactor_error ($reactor, $message) {
   my $failed = $Failed_callback;
   undef $Failed_callback;
 
-  _capture_reactor_error($message, $failed);
+  my $captured = _capture_reactor_error($message, $failed);
 
   # Errors nobody else handles are fatal, as without this subscriber
-  die "@{[blessed $reactor]}: $message"
-    if $reactor->subscribers('error')->@* == 1;
-  return;
+  return if $reactor->subscribers('error')->@* > 1;
+  my $error = "@{[blessed $reactor]}: $message";
+  Sentry::Integration::DieHandler->rethrow_reported($error) if $captured;
+  die $error;
 }
 
 sub _capture_reactor_error ($message, $failed) {
   my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
   # The subscription outlives a disabling
-  return
-       if !$integration
+  return 0
+    if !$integration
     || !$integration->capture_errors
     || $integration->is_disabled;
 
@@ -230,7 +232,7 @@ sub _capture_reactor_error ($message, $failed) {
       }
     );
   });
-  return;
+  return 1;
 }
 
 sub _reports ($message, $error) {

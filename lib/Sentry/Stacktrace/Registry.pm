@@ -2,18 +2,19 @@ package Sentry::Stacktrace::Registry;
 use Sentry::Base;
 
 use Hash::Util::FieldHash qw(fieldhash);
-use List::Util            qw(all);
+use List::Util            qw(all first);
 use Sentry::Stacktrace    ();
 
-# Remembers the call stacks of recently thrown exceptions that carry none
-# themselves. Strings have no identity, so a later capture_exception($@)
-# finds their stack by comparing the message; references (objects without a
+# Remembers the throws of recent exceptions: the call stack, for exceptions
+# that carry none themselves, and whether the exception was reported to
+# Sentry since. Strings have no identity, so a later capture_exception($@)
+# finds their throw by comparing the message; references (objects without a
 # stack trace, e.g. Template::Exception, or plain hashes) by identity.
 #
 # The same exception is thrown again on a rethrow (`die $@`), which must keep
-# the stack of the place where it was raised, but also by another throw
+# the throw of the place where it was raised, but also by another throw
 # (`die "failed\n"` at two places, an exception object kept in a constant),
-# which must replace it.
+# which is a new one.
 
 use constant _MAX_ENTRIES => 20;
 
@@ -24,31 +25,55 @@ fieldhash my %By_reference;
 
 # Frames in caller() layout, innermost (the die) first
 sub record ($package, $exception, $frames) {
-  if (ref $exception) {
-    my $existing = $By_reference{$exception};
-    $By_reference{$exception} = $frames
-      if !$existing || !_is_rethrow($existing, $frames);
-    return;
-  }
-
-  my $message    = $exception;
-  my ($existing) = grep { $_->{message} eq $message } @Entries;
-  @Entries = grep { $_ != ($existing // 0) } @Entries;
-
-  push @Entries,
-    $existing && _is_rethrow($existing->{frames}, $frames)
+  my $existing = _entry_for($exception);
+  my $entry
+    = $existing
+    && (!$existing->{frames} || _is_rethrow($existing->{frames}, $frames))
     ? $existing
-    : { message => $message, frames => $frames };
-  shift @Entries while @Entries > _MAX_ENTRIES;
-
+    : {};
+  $entry->{frames} //= $frames;
+  _store($exception, $entry);
   return;
 }
 
 sub frames_for ($package, $exception) {
-  return $By_reference{$exception} if ref $exception;
-
-  my ($entry) = grep { $_->{message} eq $exception } @Entries;
+  my $entry = _entry_for($exception);
   return $entry && $entry->{frames};
+}
+
+# The exception was captured: rethrowing it must not report it again. One
+# captured before it is thrown (`capture_exception($e); die $e`) has no
+# throw yet; its first throw is this one.
+sub mark_reported ($package, $exception) {
+  my $entry = _entry_for($exception);
+  _store($exception, $entry = {}) if !$entry;
+  $entry->{reported} = 1;
+  return;
+}
+
+# Whether the exception was captured since it was thrown
+sub is_reported ($package, $exception) {
+  my $entry = _entry_for($exception);
+  return $entry && $entry->{reported} ? 1 : 0;
+}
+
+# The latest message last, the oldest one is forgotten
+sub _store ($exception, $entry) {
+  return $By_reference{$exception} = $entry if ref $exception;
+
+  $entry->{message} = $exception;
+  @Entries = ((grep { $_->{message} ne $exception } @Entries), $entry);
+  shift @Entries while @Entries > _MAX_ENTRIES;
+  return;
+}
+
+sub _entry_for ($exception) {
+  return
+    ref $exception ? $By_reference{$exception} : _entry_for_message($exception);
+}
+
+sub _entry_for_message ($message) {
+  return first { $_->{message} eq $message } @Entries;
 }
 
 sub clear ($package) {
