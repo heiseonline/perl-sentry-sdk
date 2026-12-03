@@ -52,6 +52,7 @@ on 'test' => sub {
   recommends 'CGI::PSGI';
   recommends 'CGI::Fast';
   recommends 'Cache::Memcached';
+  recommends 'DBIx::Class';
   recommends 'FCGI';
   recommends 'Image::Magick';
   recommends 'HTML::Template';

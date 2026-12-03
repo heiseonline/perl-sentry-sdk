@@ -555,6 +555,8 @@ Revision history for Sentry-SDK
       integration are skipped without it. Migration: none.
     - Future::AsyncAwait is a new test recommendation: the test of async
       subs resuming in their scopes is skipped without it. Migration: none.
+    - DBIx::Class is a new test recommendation: the tests of its
+      integration are skipped without it. Migration: none.
     - PadWalker is a new recommendation, for the variables of stack trace
       frames (include_local_variables); without it, frames carry none.
       Migration: none.
@@ -781,6 +783,10 @@ Revision history for Sentry-SDK
       (new option, default 100) name the application code that ran them
       (code.filepath, code.lineno, code.function, code.namespace), like
       sentry-python; enable_db_query_source => 0 (new option) disables it.
+    - Sentry::Integration::DBIxClass (default): the DBI spans of
+      DBIx::Class statements name their result source
+      (db.dbix_class.source) and table (db.collection.name), with the
+      origin auto.db.dbix_class.
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without

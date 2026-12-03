@@ -80,6 +80,11 @@ my %SELECTED_ROWS = (
 # it is reset however the statement ends.
 our $In_statement;    ## no critic (Variables::ProhibitPackageVars)
 
+# Set by integrations of modules that run statements through DBI (e.g.
+# DBIx::Class) while one of theirs runs: the origin of its span and further
+# data
+our $Context;         ## no critic (Variables::ProhibitPackageVars)
+
 # Set during a fetch, so that fetch methods calling others count once
 our $In_fetch;        ## no critic (Variables::ProhibitPackageVars)
 
@@ -258,9 +263,11 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
   my @params = Sentry::Scope->get_client->get_options->{record_sql_params}
     && $bind->@* ? ('db.params' => [$bind->@*]) : ();
 
-  my %data = (
+  my $context = $Context // {};
+  my %data    = (
     'db.system' => _system(_attribute($dbh, 'Driver', 'Name')),
     _connection_data(_attribute($dbh, 'Name')), @params,
+    ($context->{data} // {})->%*,
   );
 
   my $want = wantarray;
@@ -268,7 +275,8 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     {
       op          => defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
       description => $sql,
-      data        => \%data
+      data        => \%data,
+      defined $context->{origin} ? (origin => $context->{origin}) : (),
     },
     $code,
     sub ($span, $error, @result) {

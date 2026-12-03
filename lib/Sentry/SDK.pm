@@ -654,6 +654,11 @@ Databases, caches, HTTP clients and templates (all default):
 
 Statements of L<DBI>.
 
+=item L<Sentry::Integration::DBIxClass>
+
+The result sources of L<DBIx::Class> statements, on the spans of the DBI
+integration.
+
 =item L<Sentry::Integration::Redis>
 
 Commands of L<Redis> and L<Redis::Fast>.
