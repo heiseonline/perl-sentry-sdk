@@ -682,6 +682,10 @@ Rendering of L<Template> (Template Toolkit).
 
 Requests of L<HTTP::Tiny>, other than the SDK's own.
 
+=item L<Sentry::Integration::SoapLite>
+
+Calls of L<SOAP::Lite>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

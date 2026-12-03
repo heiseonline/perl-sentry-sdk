@@ -545,6 +545,8 @@ Revision history for Sentry-SDK
     - Redis, Redis::Fast and Cache::Memcached are new test
       recommendations: the tests of their integrations run with those
       installed, against a fake server. Migration: none.
+    - SOAP::Lite is a new test recommendation: the tests of its
+      integration are skipped without it. Migration: none.
     - Log::Log4perl is a new test recommendation: the tests of its
       integration are skipped without it. Migration: none.
     - Future::AsyncAwait is a new test recommendation: the test of async
@@ -760,6 +762,10 @@ Revision history for Sentry-SDK
       response (status 599) has status internal_error. The trace headers go
       to each request of the chain matching trace_propagation_targets, in a
       copy of the options. The SDK's own requests are not recorded.
+    - Sentry::Integration::SoapLite (default): calls of SOAP::Lite as span
+      (op rpc, named after the method, with rpc.system soap, rpc.method and
+      the endpoint without credentials), status internal_error on faults;
+      the HTTP request is its child span.
     - Sentry::Integration::Redis (default): every command of Redis and
       Redis::Fast as span (op db.redis) and breadcrumb (category redis),
       like sentry-python: described by the command and its key, never

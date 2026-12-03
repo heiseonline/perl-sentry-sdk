@@ -57,6 +57,7 @@ on 'test' => sub {
   recommends 'Plack';
   recommends 'Redis';
   recommends 'Redis::Fast';
+  recommends 'SOAP::Lite';
   recommends 'Starman';
   recommends 'Template';
 };
