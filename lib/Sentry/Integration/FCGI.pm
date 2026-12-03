@@ -2,6 +2,7 @@ package Sentry::Integration::FCGI;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                  qw(refaddr);
+use Sentry::Integration::Patcher  ();
 use Sentry::Scope                 ();
 use Sentry::Web::Request          qw(guarded);
 use Sentry::Web::RequestData::Env ();
@@ -16,34 +17,49 @@ my %Serving;
 # serves one request from Accept to Finish or the next Accept. Finish is
 # when the client gets the end of the response, so that is when to send.
 sub install ($self) {
-  $self->patch(
-    'FCGI', 'FCGI', 'Accept',
-    sub ($integration, $orig, $fcgi, @args) {
+  Sentry::Integration::Patcher::when_loaded(
+    FCGI => sub {
+      return if $self->is_disabled;
 
-      # Accept finishes the previous request; doing it first lets the
-      # client go before the events are sent
-      $fcgi->Finish if $Serving{ refaddr $fcgi };
+      my $problem = Sentry::Integration::Base::missing_api(
+        ['FCGI', qw(Accept Finish GetEnvironment)]);
+      return $self->disable($problem) if defined $problem;
 
-      my $status = $orig->($fcgi, @args);
-      guarded(sub { _start($fcgi) }) if $status >= 0;
-      return $status;
-    }
-  );
-  $self->patch(
-    'FCGI', 'FCGI', 'Finish',
-    sub ($integration, $orig, $fcgi, @args) {
-      my $state = delete $Serving{ refaddr $fcgi };
-      guarded(sub { $state->{request}->finish }) if $state;
-
-      my @result = $orig->($fcgi, @args);
-      if ($state) {
-        Sentry::Scope->set_scopes($state->{previous}->@*);
-        guarded(sub { $state->{request}->release });
-      }
-      return wantarray ? @result : $result[0];
+      # Only starting a request depends on the client: a request started
+      # ends, and leaves the scopes it set, whatever the client is by then
+      Sentry::Integration::Patcher::around('FCGI', 'Accept', \&_accept,
+        __PACKAGE__);
+      Sentry::Integration::Patcher::around('FCGI', 'Finish', \&_finish,
+        __PACKAGE__);
     }
   );
   return;
+}
+
+sub _accept ($orig, $fcgi, @args) {
+
+  # Accept finishes the previous request; doing it first lets the client go
+  # before the events are sent
+  $fcgi->Finish if $Serving{ refaddr $fcgi };
+
+  my $status = $orig->($fcgi, @args);
+  guarded(sub { _start($fcgi) })
+    if $status >= 0
+    && !__PACKAGE__->is_disabled
+    && Sentry::Scope->get_client->get_integration(__PACKAGE__);
+  return $status;
+}
+
+sub _finish ($orig, $fcgi, @args) {
+  my $state = delete $Serving{ refaddr $fcgi };
+  guarded(sub { $state->{request}->finish }) if $state;
+
+  my @result = $orig->($fcgi, @args);
+  if ($state) {
+    Sentry::Scope->set_scopes($state->{previous}->@*);
+    guarded(sub { $state->{request}->release });
+  }
+  return wantarray ? @result : $result[0];
 }
 
 # Like mod_perl's phases, Accept and Finish are separate calls: no block can

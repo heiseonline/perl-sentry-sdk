@@ -229,6 +229,30 @@ describe 'Sentry::Integration::FCGI' => sub {
       ];
     };
 
+  it 'leaves the scopes of a request whatever the client is by then' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        my $process_scope = Sentry::SDK->get_isolation_scope;
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        Sentry::SDK->init({});
+        print "Content-Type: text/plain\r\n\r\nok";
+        $fcgi->Finish;
+        open my $fh, '>', "$dir/left" or die $!;
+        print {$fh} Sentry::SDK->get_isolation_scope == $process_scope
+          ? 1
+          : 0;
+      }
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    open my $fh, '<', "$dir/left" or die $!;
+    is scalar <$fh>, 1;
+  };
+
   it 'lets a CGI::Application in a CGI::Fast loop adopt the request' => sub {
     my ($pid, $port) = start_worker(
       1,
