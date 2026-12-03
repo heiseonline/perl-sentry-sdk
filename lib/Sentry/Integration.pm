@@ -18,6 +18,7 @@ use Sentry::Integration::MojoTemplate     ();
 use Sentry::Integration::TemplateToolkit  ();
 use Sentry::Integration::MojoUserAgent    ();
 use Sentry::Integration::Redis            ();
+use Sentry::Integration::Subprocess       ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -37,6 +38,7 @@ my @Default_integrations = (
   Sentry::Integration::FCGI::,
   Sentry::Integration::MojoLog::,
   Sentry::Integration::Log4perl::,
+  Sentry::Integration::Subprocess::,
 );
 
 my %Installed;

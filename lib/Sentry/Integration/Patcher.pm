@@ -14,7 +14,8 @@ use Sentry::Util   qw(signal_handler);
 # croak report the application's frames, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-our @EXPORT_OK = qw(around restore_all when_loaded);
+our @EXPORT_OK
+  = qw(around call_with_messages_at location_pattern restore_all when_loaded);
 
 my %Pending;     # module file => [callbacks]
 my %Loading;     # module file => 1 while the hook loads it itself
@@ -109,34 +110,48 @@ sub is_wrapper_file ($file) {
 sub _relocating_messages ($wrapper, $orig) {
   my $shim_line = __LINE__ + 1;
   my $shim      = sub { $orig->(@_) };
-  my $shim_at   = qr{
-    \ at\ \Q@{[__FILE__]}\E\ line\ $shim_line
-    (?=(?:,\ <[^>]*>\ (?:line|chunk)\ \d+)?\.\n\z)
-  }x;
+  my $shim_at   = location_pattern(__FILE__, $shim_line);
 
   # Called by the sub of _in_package
   return sub {
     my (undef, $file, $line) = caller 1;
-    my $relocate = sub ($message) {
-      return
-        ref $message ? $message : $message =~ s/$shim_at/ at $file line $line/r;
-    };
-
-    my ($previous_die, $previous_warn) = @SIG{qw(__DIE__ __WARN__)};
-    local $SIG{__DIE__} = sub ($message, @) {
-      $message = $relocate->($message);
-      if (my $handler = signal_handler($previous_die)) {
-        $handler->($message);
-      }
-      die $message;
-    };
-    local $SIG{__WARN__} = sub ($message, @) {
-      $message = $relocate->($message);
-      my $handler = signal_handler($previous_warn);
-      return $handler ? $handler->($message) : warn $message;
-    };
-    return $wrapper->($shim, @_);
+    return call_with_messages_at($shim_at, $file, $line, $wrapper, $shim, @_);
   };
+}
+
+# Matches " at $file line $line" at the end of a message, as perl appends it
+sub location_pattern ($file, $line) {
+  return qr{
+    \ at\ \Q$file\E\ line\ $line
+    (?=(?:,\ <[^>]*>\ (?:line|chunk)\ \d+)?\.\n\z)
+  }x;
+}
+
+# Calls $code->(@args) in the caller's context with the location
+# $location (see location_pattern) in its warnings and errors replaced by
+# $file and $line. Without signature: @args stay aliased to the caller's
+# variables, which functions like IPC::Open3::open3 assign to.
+sub call_with_messages_at {    ## no critic (Subroutines::RequireArgUnpacking)
+  my ($location, $file, $line, $code) = (shift, shift, shift, shift);
+  my $relocate = sub ($message) {
+    return
+      ref $message ? $message : $message =~ s/$location/ at $file line $line/r;
+  };
+
+  my ($previous_die, $previous_warn) = @SIG{qw(__DIE__ __WARN__)};
+  local $SIG{__DIE__} = sub ($message, @) {
+    $message = $relocate->($message);
+    if (my $handler = signal_handler($previous_die)) {
+      $handler->($message);
+    }
+    die $message;
+  };
+  local $SIG{__WARN__} = sub ($message, @) {
+    $message = $relocate->($message);
+    my $handler = signal_handler($previous_warn);
+    return $handler ? $handler->($message) : warn $message;
+  };
+  return $code->(@_);
 }
 
 # For tests
@@ -223,6 +238,22 @@ application loaded it (via an C<@INC> hook). Never loads the module.
 Whether a frame of C<caller()> belongs to a wrapper, although its package
 is the wrapped one: wrappers are called from code compiled in that package,
 so that Carp reports errors where it would without them.
+
+=head2 location_pattern
+
+  my $at = location_pattern(__FILE__, __LINE__ + 1);
+
+A pattern matching the location perl appends to warnings and errors raised
+at that line.
+
+=head2 call_with_messages_at
+
+  call_with_messages_at($at, $file, $line, $code, @args);
+
+Calls C<< $code->(@args) >> in the caller's context; warnings and errors
+naming the location C<$at> name C<$file> and C<$line> instead, e.g. the
+application's statement that called a wrapper. Handlers of C<__WARN__> and
+C<__DIE__> get the relocated messages.
 
 =head2 run_pending
 

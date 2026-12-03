@@ -711,6 +711,11 @@ L<Mojo::UserAgent> requests, and their errors.
 
 Spans for the functions of L</functions_to_trace> (enabled by that option).
 
+=item L<Sentry::Integration::Subprocess>
+
+Commands run with backticks, C<qx//>, L<IPC::Open2>, L<IPC::Open3> and
+L<IPC::Cmd> (not C<system> and C<exec>).
+
 =back
 
 Own integrations are written with L<Sentry::Integration::Base>.

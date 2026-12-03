@@ -1,0 +1,398 @@
+package Sentry::Integration::Subprocess;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use Exporter                     qw(import);
+use Sentry::DataScrubber         ();
+use Sentry::Integration::Patcher qw(call_with_messages_at location_pattern);
+use Sentry::Scope                ();
+use Sentry::Tracing::Baggage     qw(with_sentry_entries);
+use Sentry::Util                 qw(is_sdk_io);
+
+# Its wrappers sit between the application and the code it calls: carp and
+# croak report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+our @EXPORT_OK = qw(command_description);
+
+use constant {
+  _FILTERED    => '[Filtered]',
+  _OP          => 'subprocess',
+  _ORIGIN      => 'auto.subprocess',
+  _EXIT_SHIFT  => 8,
+  _SIGNAL_MASK => 127,
+  _NOT_STARTED => -1,
+  _OPTION      => qr/\A-{1,2}([A-Za-z][\w.-]*)\z/,
+  _ASSIGNMENT  => qr/\A(-{0,2}([A-Za-z_][\w.-]*)=)(.*)\z/s,
+  _URL         => qr{\A[A-Za-z][A-Za-z0-9+.-]*://\S+\z},
+  _HEADER      => qr/\A([A-Za-z][\w-]*):\s/,
+
+  # A word of a command line: unquoted, escaped and quoted characters up to
+  # unquoted white space
+  _WORD => qr/(?:[^\s'"\\]|\\.|'[^']*'?|"(?:[^"\\]|\\.)*"?)+/s,
+
+  # Options of user and password (curl, wget and others)
+  _USER => { u => 1, user => 1 },
+
+  # Headers carrying credentials that is_sensitive does not recognize
+  _PII_HEADERS  => { cookie => 1, 'set-cookie' => 1 },
+  _OPEN3_FORKED => '-',
+
+  # Of caller's list: $^H, ${^WARNING_BITS} and %^H follow each other
+  _CALLER_FILE      => 1,
+  _CALLER_LINE      => 2,
+  _CALLER_HINTS     => 8,
+  _CALLER_HINT_HASH => 10,
+};
+
+sub origin ($self) { _ORIGIN . '.ipc_open3' }
+
+# Set while a command runs that is recorded as a whole (IPC::Cmd): the
+# process it starts through IPC::Open3 gets no second span
+our $In_command;    ## no critic (Variables::ProhibitPackageVars)
+
+# An override of readpipe that was there before this one, which this one
+# calls instead of perl's
+my $Previous_readpipe;
+
+# Backticks and qx// are compiled into calls of the override: it must exist
+# before the application's code is compiled, i.e. when the SDK is loaded,
+# not only at init. Without client or integration it only calls readpipe.
+_override_readpipe();
+
+sub _override_readpipe () {
+  my $current
+    = defined &CORE::GLOBAL::readpipe ? \&CORE::GLOBAL::readpipe : undef;
+  return if $current && $current == \&_readpipe;
+
+  $Previous_readpipe = $current;
+  no warnings qw(prototype redefine);    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  *CORE::GLOBAL::readpipe = \&_readpipe;
+  return;
+}
+
+# Installed once, when loaded: installed again, it would call an override
+# the application installed later, which may call this one
+sub setup_once ($self, $add_global_event_processor) {
+  $self->activate;
+  return $self->SUPER::setup_once($add_global_event_processor);
+}
+
+sub install ($self) {
+
+  # open2 and open3 both start the process here, whenever the application
+  # imported them
+  $self->patch(
+    'IPC::Open3', 'IPC::Open3', '_open3',
+
+    # Without signature: open3 assigns the handles it creates to its
+    # arguments, the caller's variables
+    sub {
+      my ($integration, $orig, undef, undef, undef, undef, @command) = @_;
+      my $args = \@_;
+      my $open = sub { $orig->($args->@[2 .. $args->$#*]) };
+      return $open->()
+        if $In_command || !@command || ($command[0] // '') eq _OPEN3_FORKED;
+
+      return $integration->_record(
+        _ORIGIN . '.ipc_open3',
+        \@command, $open, sub ($pid = undef) { (pid => $pid) },
+      );
+    }
+  );
+
+  # The ways IPC::Cmd's run runs a command, up to its end
+  for my $method (qw(_ipc_run _open3_run _system_run)) {
+    $self->patch(
+      'IPC::Cmd',
+      'IPC::Cmd',
+      $method,
+      sub ($integration, $orig, @args) {
+        my (undef, $command) = @args;
+        return $integration->_record(
+          _ORIGIN . '.ipc_cmd',
+          ref $command eq 'ARRAY' ? $command : [$command],
+          sub { $orig->(@args) },
+          sub (@) { (status => $?) },
+        );
+      }
+    );
+  }
+
+  return;
+}
+
+# perl's readpipe, compiled with the lexical pragmas of the caller: its
+# warnings (e.g. "Can't exec" only under `use warnings`) and the I/O layers
+# of the open pragma, which decode the output
+my %Readpipe;    # caller's pragmas => readpipe
+my $Readpipe_line = __LINE__ + 1;
+my $Readpipe_at   = location_pattern(__FILE__, $Readpipe_line);
+
+sub _core_readpipe ($hints, $warning_bits, $hint_hash) {
+  my %hint_hash = ($hint_hash // {})->%*;
+  my $key       = join "\0", $hints, $warning_bits // '',
+    map {"$_=$hint_hash{$_}"} sort keys %hint_hash;
+
+  # shift instead of a named argument: perl names the variable in its
+  # warning about an undefined command, which must not be the SDK's
+  return $Readpipe{$key} //= eval <<~"PERL" // die $@;    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+    BEGIN { \$^H = \$hints; %^H = %hint_hash; \${^WARNING_BITS} = \$warning_bits }
+    #line $Readpipe_line "${\ __FILE__}"
+    sub { CORE::readpipe(shift) }
+    PERL
+}
+
+sub _readpipe : prototype(_) {    ## no critic (Subroutines::RequireArgUnpacking)
+  my ($errno, $child_error) = (0+ $!, $?);
+  my @frame = caller 0;
+  my ($file, $line) = @frame[_CALLER_FILE, _CALLER_LINE];
+  my $readpipe = $Previous_readpipe
+    // _core_readpipe(@frame[_CALLER_HINTS .. _CALLER_HINT_HASH]);
+
+  # The command sees $! and $? as the application left them
+  my $run = sub {
+    ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+    return call_with_messages_at($Readpipe_at, $file, $line, $readpipe, @_);
+  };
+
+  my $integration = _current() or return $run->(@_);
+  my $command     = shift;
+  return $integration->_record(
+    _ORIGIN . '.readpipe',
+    [$command],
+    sub { $run->($command) },
+    sub (@) { (status => $?) },
+  );
+}
+
+# Not while perl destroys everything at exit: the SDK's objects may be gone
+sub _current () {
+  return undef if is_sdk_io() || ${^GLOBAL_PHASE} eq 'DESTRUCT';
+  my $integration = Sentry::Integration::Base::guarded(
+    sub { Sentry::Scope->get_client->get_integration(__PACKAGE__) });
+  return $integration && !$integration->is_disabled ? $integration : undef;
+}
+
+# Runs $start (a command) in a span of op subprocess and records a
+# breadcrumb. $outcome->(@result) tells what is known when $start returned:
+# the process id, or the wait status.
+sub _record ($self, $origin, $command, $start, $outcome) {
+  return $start->() if $In_command;
+
+  my $description
+    = Sentry::Integration::Base::guarded(sub { command_description($command) });
+
+  return $self->in_span(
+    { op => _OP, description => $description, origin => $origin },
+    sub ($span) {
+      my $env = $self->_trace_env($span);
+      local @ENV{ keys $env->%* } = values $env->%*;
+      local $In_command = 1;                           ## no critic (Variables::ProhibitLocalVars)
+      return $start->();
+    },
+    sub ($span, $error, @result) {
+      my %outcome = defined $error ? () : $outcome->(@result);
+      my $data    = _data(%outcome);
+      if ($span) {
+        $span->set_data($_ => $data->{$_}) for sort keys $data->%*;
+        $span->status(_failed(%outcome) ? 'internal_error' : 'ok')
+          if exists $outcome{status};
+      }
+
+      $self->add_breadcrumb({
+        type     => _OP,
+        category => _OP,
+        message  => $description,
+        $data->%* ? (data => $data) : (),
+      })
+        if $self->breadcrumbs;
+    },
+  );
+}
+
+sub _data (%outcome) {
+  my $status = $outcome{status};
+  return {
+    defined $outcome{pid} ? ('process.pid' => 0+ $outcome{pid}) : (),
+    defined $status && $status != _NOT_STARTED && !($status & _SIGNAL_MASK)
+    ? ('process.exit.code' => $status >> _EXIT_SHIFT)
+    : (),
+  };
+}
+
+sub _failed (%outcome) {
+  return !!$outcome{status};
+}
+
+# The trace of the span for the process, in the variables a process using
+# a Sentry SDK continues it from (as SENTRY_TRACE and SENTRY_BAGGAGE in
+# sentry-python and this SDK)
+sub _trace_env ($self, $span) {
+  return Sentry::Integration::Base::guarded(sub {
+    my ($trace_parent, $sampling_context)
+      = Sentry::Scope->trace_propagation($span);
+    return {
+      SENTRY_TRACE   => $trace_parent,
+      SENTRY_BAGGAGE => with_sentry_entries(undef, $sampling_context),
+    };
+  }) // {};
+}
+
+# The command as text, credentials filtered: values of options and
+# assignments named like one (--password=x, --token x, API_KEY=x), of
+# --user/-u and of header arguments (Authorization: ..., Cookie: ...), and
+# user info and sensitive query parameters of URLs. Best effort: what a
+# program makes of its arguments is up to it (e.g. mysql -psecret).
+sub command_description ($command) {
+  my $scrubber = Sentry::DataScrubber->from_current_client;
+  my $line     = $command->@* == 1 && !ref $command->[0];
+  my @words
+    = $line
+    ? ($command->[0] // '') =~ /(\s+|${\ _WORD}|.)/gs
+    : map { ref $_ eq 'ARRAY' ? command_description($_) : $_ // '' }
+    $command->@*;
+
+  my $previous = '';
+  my @shown;
+  for my $word (@words) {
+    if ($word !~ /\S/) {
+      push @shown, $word;
+      next;
+    }
+    my $value = $line ? _unquoted($word) : $word;
+    push @shown, _shown_word($scrubber, $value, $previous) // $word;
+    $previous = $value;
+  }
+  return join $line ? '' : ' ', @shown;
+}
+
+sub _unquoted ($word) {
+  return $word
+    =~ s/'([^']*)'?|"((?:[^"\\]|\\.)*)"?|\\(.)/$1 \/\/ $2 \/\/ $3/gesr;
+}
+
+# The word to show instead of $value, or undef to show it as it is
+sub _shown_word ($scrubber, $value, $previous) {
+  my ($option) = $previous =~ _OPTION;
+  if (defined $option && $value !~ /\A-/) {
+    return _FILTERED if $scrubber->is_sensitive($option);
+    return $value =~ s/:.*/:${\ _FILTERED}/sr
+      if _USER->{$option} && $value =~ /:/;
+  }
+  if (my ($header) = $value =~ _HEADER) {
+    return "$header: " . _FILTERED
+      if $scrubber->is_sensitive($header) || _PII_HEADERS->{ lc $header };
+  }
+  if (my ($assigned, $name, $assigned_value) = $value =~ _ASSIGNMENT) {
+    return $assigned . _FILTERED if $scrubber->is_sensitive($name);
+    return $assigned . ($assigned_value =~ s/:.*/:${\ _FILTERED}/sr)
+      if _USER->{$name} && $assigned_value =~ /:/;
+  }
+  return $scrubber->url($value) if $value =~ _URL;
+  return undef;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::Subprocess - Spans and breadcrumbs for commands the application runs
+
+=head1 DESCRIPTION
+
+Enabled by default. Records the commands the application runs as spans
+(op C<subprocess>) and breadcrumbs (category C<subprocess>), like
+sentry-python's stdlib integration:
+
+=over
+
+=item * backticks, C<qx//> and C<readpipe>: the span lasts until the
+command has ended, with its exit code (C<process.exit.code>) and status
+C<internal_error> if it failed;
+
+=item * L<IPC::Open2>'s C<open2> and L<IPC::Open3>'s C<open3>: the span
+covers starting the process, with its id (C<process.pid>); the application
+waits for it itself;
+
+=item * L<IPC::Cmd>'s C<run> (with L<IPC::Run>, L<IPC::Open3> or
+C<system>, whichever it uses): the span lasts until the command has ended,
+with its exit code.
+
+=back
+
+The description is the command, with the values of options and
+assignments named like credentials (C<--password=...>, C<--token ...>,
+C<API_KEY=...>, see L<Sentry::SDK/"denylist">), the password of
+C<-u>/C<--user user:password>, header arguments like
+C<Authorization: ...> and C<Cookie: ...>, and user info and sensitive
+query parameters of URLs replaced by C<[Filtered]>, whatever
+L<Sentry::SDK/"send_default_pii"> says. This is best effort: what a program
+makes of its arguments is up to it (C<mysql -psecret> is not recognized),
+so keep secrets out of command lines (they are visible in the process list
+as well).
+
+The started process gets the trace in the environment variables
+C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>, which this SDK (see
+L<Sentry::SDK/"init">) and sentry-python continue it from, so that its
+events and transactions belong to the trace of the span.
+
+Return values, C<$?>, C<$!>, the calling context, errors and warnings
+(with the location of the application's statement) are as without the SDK,
+except that perl's warning about an undefined command no longer names the
+variable that held it.
+
+=head2 Backticks and qx//
+
+They are recorded through an override of C<readpipe> (C<CORE::GLOBAL::readpipe>),
+which perl compiles into the code that is compiled after it was installed,
+i.e. after L<Sentry::SDK> was loaded: load it before the code running
+commands, e.g. as the first module of the script or in the startup file of
+the server. An override installed before by other code (e.g. a mock in
+tests) is called by this one; one installed later replaces it.
+
+=head2 Not recorded
+
+C<system> and C<exec> are not: an override of them (C<CORE::GLOBAL::system>,
+C<CORE::GLOBAL::exec>) makes perl reject the form with indirect object,
+C<system { $program } @args>, in all code compiled after it, which would
+break applications and modules using it. Neither are piped C<open>s
+(C<open my $fh, '-|', @command>), C<fork>, and C<IPC::Cmd>'s C<run_forked>.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=head2 setup_once
+
+See L<Sentry::Integration::Base/"setup_once">.
+
+=head1 FUNCTIONS
+
+=head2 command_description
+
+  my $text = command_description(['curl', '--token', $token, $url]);
+
+Internal: the description of a command, a list of the program and its
+arguments or a command line, with credentials filtered.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origins C<auto.subprocess.readpipe>
+(backticks, C<qx//>), C<auto.subprocess.ipc_open3> (C<open2>, C<open3>)
+and C<auto.subprocess.ipc_cmd> (see L<Sentry::Integration::Base/"origin">).
+
+=back
+
+=cut

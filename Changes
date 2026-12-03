@@ -878,6 +878,16 @@ Revision history for Sentry-SDK
       SDK's own requests to Sentry are never recorded by integrations.
     - Patched calls get their arguments aliased, as without the SDK:
       functions assigning to them (e.g. IPC::Open3's handles) keep working.
+    - Sentry::Integration::Subprocess (default): commands run with
+      backticks, qx// and readpipe, IPC::Open2/IPC::Open3 and IPC::Cmd's run
+      as spans (op subprocess, with process.exit.code or process.pid) and
+      breadcrumbs (category subprocess), like sentry-python's stdlib
+      integration; credentials in the command line are filtered. The
+      process gets the trace in SENTRY_TRACE and SENTRY_BAGGAGE. Backticks
+      are recorded through an override of readpipe, installed when the SDK
+      is loaded, which keeps warnings, errors, I/O layers, $? and $! as
+      without it and calls an earlier override. system and exec are not
+      recorded: an override of them breaks `system { $program } @args`.
 
     Sending
 

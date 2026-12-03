@@ -83,9 +83,13 @@ describe 'Sentry::Transport::SenderProcess' => sub {
       my %names
         = ($$ => 'my worker', sender()->_child => "sentry sender of $$");
 
-      # Only whether: some systems show the environment after the name
-      is_deeply [map { index(`ps -o command= -p $_`, $names{$_}) == 0 }
-          sort keys %names], [!!1, !!1];
+      # Only whether: some systems show the environment after the name.
+      # Unrecorded, the breadcrumb would end up in the events of later tests.
+      is_deeply [
+        map { index(CORE::readpipe("ps -o command= -p $_"), $names{$_}) == 0 }
+        sort keys %names
+        ],
+        [!!1, !!1];
     };
 
     it 'tells when flush runs out of time' => sub {
