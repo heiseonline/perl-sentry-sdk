@@ -54,6 +54,7 @@ on 'test' => sub {
   recommends 'Cache::Memcached';
   recommends 'FCGI';
   recommends 'Log::Log4perl';
+  recommends 'MIME::Lite';
   recommends 'Plack';
   recommends 'Redis';
   recommends 'Redis::Fast';

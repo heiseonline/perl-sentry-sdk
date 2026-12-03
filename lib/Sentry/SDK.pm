@@ -694,6 +694,10 @@ Commands of L<Net::FTP>.
 
 Commands of L<Net::SMTP>.
 
+=item L<Sentry::Integration::MIMELite>
+
+Messages sent with L<MIME::Lite>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

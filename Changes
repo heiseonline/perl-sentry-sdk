@@ -547,6 +547,8 @@ Revision history for Sentry-SDK
       installed, against a fake server. Migration: none.
     - SOAP::Lite is a new test recommendation: the tests of its
       integration are skipped without it. Migration: none.
+    - MIME::Lite is a new test recommendation: the tests of its
+      integration are skipped without it. Migration: none.
     - Log::Log4perl is a new test recommendation: the tests of its
       integration are skipped without it. Migration: none.
     - Future::AsyncAwait is a new test recommendation: the test of async
@@ -779,6 +781,11 @@ Revision history for Sentry-SDK
       each message sent as breadcrumb (category smtp); rejected commands
       get status internal_error. Never the message or credentials;
       addresses only with send_default_pii. Covers MIME::Lite's SMTP too.
+    - Sentry::Integration::MIMELite (default): every message sent with
+      MIME::Lite as span (op mail.send, named after the transport: smtp,
+      sendmail, ...) with the SMTP commands as children, and breadcrumb
+      (category mail); never the message, its addresses or the transport's
+      arguments.
     - Sentry::Integration::Redis (default): every command of Redis and
       Redis::Fast as span (op db.redis) and breadcrumb (category redis),
       like sentry-python: described by the command and its key, never
