@@ -58,6 +58,70 @@ sub calls_fails { my $count = 2; fails('given') }
   sub ignores_cache { my $value = 1;           die "failed\n" }
 }
 
+our $Report;
+
+sub reports ($argument) {
+  my ($local, $password) = ('inner', 'secret');
+  $Report->();
+  return;
+}
+
+sub calls_reports { my $count = 2; reports('given') }
+
+# The variables of the innermost frames of the event's stack trace: of
+# $report, reports and calls_reports
+sub captured_variables ($event_stacktrace, $report) {
+  $Transport->clear;
+  local $Report = $report;
+  calls_reports();
+  my $event = decode_json(encode_json($Transport->events->[0]));
+  return [map { $_->{vars} }
+      (reverse $event_stacktrace->($event)->{frames}->@*)[0 .. 2]];
+}
+
+describe 'Local variables of the place an event is captured at' => sub {
+  # Not a lexical, which would be in scope in the frames of the tests
+  our @At_capture = (
+    {},    # the code capturing
+    {
+      '$argument' => 'given',
+      '$local'    => 'inner',
+      '$password' => '[Filtered]'
+    },
+    { '$count' => 2 },
+  );
+
+  it 'are those of a message with attach_stacktrace' => sub {
+    init(attach_stacktrace => 1);
+
+    is_deeply captured_variables(
+      sub ($event) { $event->{threads}{values}[0]{stacktrace} },
+      sub { Sentry::SDK->capture_message('hello') }
+      ),
+      \@At_capture;
+  };
+
+  it 'are those of an exception without a known throw' => sub {
+    init();
+
+    is_deeply captured_variables(
+      sub ($event) { $event->{exception}{values}[-1]{stacktrace} },
+      sub { Sentry::SDK->capture_exception(bless {}, 'My::NeverThrown') }
+      ),
+      \@At_capture;
+  };
+
+  it 'are not taken without include_local_variables' => sub {
+    init(attach_stacktrace => 1, include_local_variables => 0);
+
+    is_deeply captured_variables(
+      sub ($event) { $event->{threads}{values}[0]{stacktrace} },
+      sub { Sentry::SDK->capture_message('hello') }
+      ),
+      [(undef) x 3];
+  };
+};
+
 describe 'Local variables of stack frames' => sub {
   before each => sub { init() };
 
@@ -268,6 +332,22 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
 
     is_deeply [map { [sort grep {/_depth\z/} keys $_->[2]->%*] } @$captured],
       [(['$app_depth']) x 4, []];
+  };
+
+  it 'takes those of the application calling the SDK' => sub {
+
+    package Sentry::Fake {
+      sub captures ($frames, $code) { my $internal = 1; $code->($frames->()) }
+    }
+    my $application = 'app';
+    my @captured    = map {
+      my $method = $_;
+      my $takes  = sub ($stack) { $local_variables->$method($stack) };
+      Sentry::Fake::captures($frames, $takes);
+    } qw(capture capture_from_caller);
+
+    is_deeply [map { $_ && [sort keys $_->[0][2]->%*] } @captured],
+      [undef, [qw($application $frames $local_variables $method $takes)]];
   };
 
   it 'takes up to 50 stacks per second' => sub {

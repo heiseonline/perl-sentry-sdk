@@ -1,9 +1,11 @@
 package Sentry::Stacktrace::LocalVariables;
 use Sentry::Base -base;
 
+use Sentry::Logger             qw(logger);
 use Sentry::Normalizer         ();
 use Sentry::Stacktrace         ();
 use Sentry::Stacktrace::Origin ();
+use Sentry::Try                qw(try_catch);
 use Time::HiRes                ();
 
 # The values of the lexical variables of the frames of a stack, as Sentry's
@@ -11,8 +13,10 @@ use Time::HiRes                ();
 # capture it, so they are taken where it is thrown: by the die handler, at
 # every die, also of exceptions caught right away. That bounds the work: a
 # few frames, application code first, a limited amount of data each, and
-# a limited number of dies per second, like sentry-javascript's
-# LocalVariables integration.
+# a limited number of stacks per second, like sentry-javascript's
+# LocalVariables integration. Stacks of the place an event is captured at
+# (messages with attach_stacktrace, exceptions thrown nowhere the die
+# handler saw) are taken there, as sentry-python does.
 #
 # The values are serialized at once. References to the variables would keep
 # objects alive (and their destructors, e.g. releasing locks, from running)
@@ -57,17 +61,40 @@ sub is_available ($package) {
 }
 
 # The variables of $frames, the current stack in caller() layout (see
-# Sentry::Stacktrace->from_caller) seen from a caller of this:
-# [[file, line, {name => value}], ...], innermost first, for the frames
-# chosen. Undef if this cannot tell or too many were taken lately.
+# Sentry::Stacktrace->from_caller) seen from a caller of this, where an
+# exception is thrown: [[file, line, {name => value}], ...], innermost
+# first, for the frames chosen. Undef if this cannot tell, too many were
+# taken lately or the SDK threw it: its own exceptions, e.g. of optional
+# modules it tries to load, must not use up what the application's may take.
 sub capture ($self, $frames) {
-  return undef if !$self->is_available || !$frames->@*;
+  return $self->_guarded_capture($frames, skip_sdk_callers => !!0);
+}
 
-  # The SDK's own exceptions, e.g. of optional modules it tries to load,
-  # must not use up what the application's may take
-  my $thrower = $frames->[0];
-  return undef
-    if $self->_code_of($thrower->@[0, 1]) == _SDK || $self->_is_exhausted;
+# Like capture, for $frames of the place where the SDK was called to capture
+# an event: from the application's call on, the SDK's frames leading there
+# are no throw of its own
+sub capture_from_caller ($self, $frames) {
+  return $self->_guarded_capture($frames, skip_sdk_callers => !!1);
+}
+
+# An optional extra: failing, it must not cost the stack trace
+sub _guarded_capture ($self, $frames, %options) {
+  return try_catch(
+    sub { $self->_capture($frames, $options{skip_sdk_callers}) },
+    sub ($error) {
+      logger->error("Taking the local variables failed: $error");
+      return undef;
+    }
+  );
+}
+
+sub _capture ($self, $frames, $skip_sdk_callers) {
+  return undef if !$self->is_available;
+
+  my $first = $self->_first_frame_to_take($frames, $skip_sdk_callers)
+    // return undef;
+  return undef if $self->_is_exhausted;
+  $frames = [$frames->@[$first .. $frames->$#*]];
 
   my $level = _pad_level_of($frames->[0]) // return undef;
 
@@ -96,6 +123,16 @@ sub capture ($self, $frames) {
     = sort { $a->{level} <=> $b->{level} } splice @{ [@in_app, @others] }, 0,
     _MAX_FRAMES;
   return [map { $self->_frame_variables($frames, $_) } @chosen];
+}
+
+# The innermost frame not of the SDK: the thrower, or the application's call
+# of the SDK
+sub _first_frame_to_take ($self, $frames, $skip_sdk_callers) {
+  for my $index (0 .. $frames->$#*) {
+    return $index if $self->_code_of($frames->[$index]->@[0, 1]) != _SDK;
+    return undef  if !$skip_sdk_callers;
+  }
+  return undef;
 }
 
 sub _frame_variables ($self, $frames, $chosen) {

@@ -1422,6 +1422,12 @@ if it uses them. Enabled by default if L<PadWalker> is installed (a
 recommended dependency); without it, frames carry no variables. Set to 0 to
 send none.
 
+Frames taken where an event is captured carry them as well: those of
+messages with L</attach_stacktrace>, and those of an exception that was
+never thrown where the die handler saw it (L</capture_exception> takes the
+stack of its caller then), as in sentry-python. These frames are still live,
+their values are taken right then, within the same limits.
+
 Perl unwinds the frames before an exception can be captured, so the
 values are taken when it is thrown, by the die handler (see
 L<Sentry::Integration::DieHandler>), and copied right away, so that no
@@ -1444,8 +1450,8 @@ variables and hashes a loop iterates over with C<each> are not looked into.
 
 =item *
 
-Variables are taken for up to 50 exceptions per second and process; the
-frames of further ones carry none. A rethrown exception keeps the
+Variables are taken for up to 50 stacks (exceptions or captured events)
+per second and process; the frames of further ones carry none. A rethrown exception keeps the
 variables of its first throw.
 
 =back

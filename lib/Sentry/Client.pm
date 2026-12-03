@@ -229,24 +229,38 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
 }
 
 sub _exception_value ($self, $exception, $is_captured) {
-  # Without a known stack the best we have is the capturing call site, which
-  # an exception of other languages would have in its traceback, too
-  my @options = (
-    $self->stacktrace_options, local_variables => $exception->local_variables,
-  );
-  my $frames = $exception->caller_frames;
-  my $stacktrace
-    = $frames      ? Sentry::Stacktrace->new(caller_frames => $frames, @options)
-    : $is_captured ? Sentry::Stacktrace->from_caller(@options)
-    :                undef;
-
-  my $module = $exception->module;
+  my $stacktrace = $self->_stacktrace_of($exception, $is_captured);
+  my $module     = $exception->module;
   return {
     type  => $exception->type,
     value => $exception->value,
     defined $module                        ? (module     => $module)     : (),
     $stacktrace && $stacktrace->frames->@* ? (stacktrace => $stacktrace) : (),
   };
+}
+
+# Without a known stack the best we have is the capturing call site, which
+# an exception of other languages would have in its traceback, too
+sub _stacktrace_of ($self, $exception, $is_captured) {
+  my $frames = $exception->caller_frames
+    or return $is_captured ? $self->_current_stacktrace : undef;
+
+  return Sentry::Stacktrace->new(
+    caller_frames   => $frames,
+    local_variables => $exception->local_variables,
+    $self->stacktrace_options,
+  );
+}
+
+# The frames are live: their variables are taken here, like sentry-python
+# does for the current stack
+sub _current_stacktrace ($self) {
+  my $stacktrace = Sentry::Stacktrace->from_caller($self->stacktrace_options);
+  my $local_variables = $self->local_variables;
+  $stacktrace->local_variables(
+    $local_variables->capture_from_caller($stacktrace->caller_frames))
+    if $local_variables;
+  return $stacktrace;
 }
 
 sub stacktrace_options ($self) {
@@ -279,7 +293,7 @@ sub _attach_stacktrace ($self, $event) {
     || ($event->{type} // '') eq 'transaction'
     || any { defined $event->{$_} } qw(exception stacktrace threads);
 
-  my $stacktrace = Sentry::Stacktrace->from_caller($self->stacktrace_options);
+  my $stacktrace = $self->_current_stacktrace;
   return if !$stacktrace->frames->@*;
 
   $event->{threads} = { values =>

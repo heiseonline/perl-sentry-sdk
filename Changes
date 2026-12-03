@@ -754,8 +754,10 @@ Revision history for Sentry-SDK
       the exception was thrown (new option include_local_variables, on by
       default like in sentry-python, if PadWalker is installed). They are
       taken by the die handler and copied at once; limited to 5 frames,
-      application code first, small values and 50 exceptions per second,
+      application code first, small values and 50 stacks per second,
       as this runs at every die. Scrubbed like the other event data.
+      Messages with attach_stacktrace and exceptions without a known throw
+      carry those of the place they were captured at, as in sentry-python.
 
     Integrations
 
