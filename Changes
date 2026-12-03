@@ -770,7 +770,8 @@ Revision history for Sentry-SDK
       that implement select* in C.
     - The DBI integration records connections made (connect,
       connect_cached on a miss, Apache::DBI) as span "connect" (op db),
-      with db.system, db.name and server address, never user or password.
+      with db.system, db.name, server address and the user passed
+      (db.user), never the password.
     - DBI query spans carry the rows returned (db.response.returned_rows)
       and, for statement handles, the time spent fetching them
       (db.fetch.duration_ms), which the span of execute does not cover.

@@ -287,8 +287,14 @@ describe 'Sentry::Integration::DBI' => sub {
 
       is_deeply $spans->(),
         [[
-          'db',                                                 'connect',
-          { 'db.system' => 'sqlite', 'db.name' => ':memory:' }, undef
+          'db',
+          'connect',
+          {
+            'db.system' => 'sqlite',
+            'db.name'   => ':memory:',
+            'db.user'   => 'app'
+          },
+          undef
         ]];
     };
 

@@ -173,7 +173,7 @@ sub install ($self) {
     'DBI::dr',
     'connect',
     sub ($integration, $orig, $drh, $source, @args) {
-      return $integration->_connect($drh, $source,
+      return $integration->_connect($drh, $source, $args[0],
         sub { $orig->($drh, $source, @args) });
     }
   );
@@ -182,8 +182,8 @@ sub install ($self) {
 }
 
 # Like sentry-python's Django integration: a span "connect", with the data
-# source of the statements' spans but never the user name or credentials
-sub _connect ($self, $drh, $source, $code) {
+# source of the statements' spans and the user, but never the password
+sub _connect ($self, $drh, $source, $user, $code) {
   return $self->in_span(
     {
       op          => 'db',
@@ -191,6 +191,7 @@ sub _connect ($self, $drh, $source, $code) {
       data        => {
         'db.system' => _system(_attribute($drh, 'Name')),
         _connection_data($source),
+        (defined $user && length $user ? ('db.user' => $user) : ()),
       },
     },
     $code,
@@ -368,7 +369,8 @@ Enabled by default. Records statements run via C<do>, the C<select*>
 methods and C<execute> as spans (op C<db>) and breadcrumbs (category
 C<query>). Connections made (by C<connect>, C<connect_cached> when it
 connects, or L<Apache::DBI>) get a span C<connect> (op C<db>) with the data
-of the data source, like sentry-python's Django integration.
+of the data source and the user name passed (C<db.user>, never the
+password), like sentry-python's Django integration.
 
 Spans of queries carry the number of rows returned
 (C<db.response.returned_rows>): of the C<select*> methods (unless called in
