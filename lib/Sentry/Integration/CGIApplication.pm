@@ -119,7 +119,7 @@ sub _prerun ($c, $rm) {
 
     $state->{request} = Sentry::Web::Request->begin(
       data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
-      name   => ($c->query->request_method // 'GET') . " $rm",
+      name   => ref($c) . "#$rm",
       source => 'component',
     );
 
@@ -235,7 +235,7 @@ integration is not among the client's integrations.
 
 Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
-its transaction is renamed after the run mode and no second one is
+its transaction is renamed after the class and run mode and no second one is
 started.
 
 =head1 METHODS

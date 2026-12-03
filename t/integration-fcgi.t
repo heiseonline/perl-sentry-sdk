@@ -276,8 +276,8 @@ describe 'Sentry::Integration::FCGI' => sub {
       ],
       [
         'hello',
-        ['event',       'GET hello', undef,       undef, { id => 'jane' }],
-        ['transaction', 'GET hello', 'component', 'ok',  { id => 'jane' }],
+        ['event',       'My::App#hello', undef,       undef, { id => 'jane' }],
+        ['transaction', 'My::App#hello', 'component', 'ok',  { id => 'jane' }],
       ];
   };
 };

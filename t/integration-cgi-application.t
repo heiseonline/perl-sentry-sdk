@@ -89,14 +89,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       [
         {
           type      => 'event',
-          name      => 'GET hello',
+          name      => 'My::Plain#hello',
           message   => 'hello',
           mechanism => undef,
           status    => undef,
         },
         {
           type      => 'transaction',
-          name      => 'GET hello',
+          name      => 'My::Plain#hello',
           message   => undef,
           mechanism => undef,
           status    => 'ok',

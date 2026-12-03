@@ -258,6 +258,12 @@ Revision history for Sentry-SDK
       (e.g. "GET /favicon.ico"); routed requests are still named after
       their route. Migration: drop unwanted transactions with
       ignore_transactions or lower traces_sample_rate.
+    - CGI::Application transactions are named after the application's
+      class and run mode, like the Controller#action of other SDKs (e.g.
+      "My::Article#show", source component), instead of method and run
+      mode ("GET show"): run modes of the same name in different
+      applications are no longer merged. Migration: adapt searches,
+      alerts and dashboards that use the transaction names.
     - Applications that call Sentry::SDK->init and run CGI::Application
       subclasses without the plugin now send their transactions and
       exceptions (see Sentry::Integration::CGIApplication below).

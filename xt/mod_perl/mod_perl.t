@@ -146,9 +146,9 @@ subtest 'a CGI::Application without the plugin adopts the request' => sub {
     ] } summaries(3)->@*
     ],
     [
-      ['transaction', 'GET show',  'component', undef,                 'ok'],
-      ['event',       'GET fails', undef, 'auto.http.cgi_application', undef],
-      ['transaction', 'GET fails', 'component', undef, 'internal_error'],
+      ['transaction', 'My::App#show', 'component', undef,            'ok'],
+      ['event', 'My::App#fails', undef, 'auto.http.cgi_application', undef],
+      ['transaction', 'My::App#fails', 'component', undef, 'internal_error'],
     ];
 };
 

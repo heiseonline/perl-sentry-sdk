@@ -205,7 +205,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     );
 
     is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
-      [['transaction', 'GET hello', 'component']];
+      [['transaction', 'My::App#hello', 'component']];
   };
 
   for my $class (qw(My::App::DyingSetup My::App::DyingModeParam)) {
