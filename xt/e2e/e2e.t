@@ -169,6 +169,36 @@ my $stock  = $event{'backend transaction /stock/'};
 my ($lwp)  = spans($order, op => 'http.client', description => 'GET http://backend:5000/prices/1');
 my ($mojo) = spans($order, op => 'http.client', description => 'GET http://backend:5000/stock/1');
 
+subtest 'origin of transactions and spans' => sub {
+  my %transaction = (
+    frontend  => 'auto.http.mojolicious',
+    hypnotoad => 'auto.http.mojolicious',
+    account   => 'auto.http.fcgi',
+    backend   => 'auto.http.plack',
+    modperl   => 'auto.http.mod_perl',
+  );
+  my %span = (
+    'db'              => qr/\Aauto\.db\.dbi\z/,
+    'db.redis'        => qr/\Aauto\.db\.redis\z/,
+    'cache.get'       => qr/\Aauto\.cache\.memcached\z/,
+    'cache.put'       => qr/\Aauto\.cache\.memcached\z/,
+    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent)\z/,
+    'template.render' => qr/\Aauto\.template\.(?:mojo_template|template_toolkit)\z/,
+  );
+  my @wrong;
+  for my $name (sort grep {/ transaction /} keys %event) {
+    my ($service) = split ' ', $name;
+    my $origin = $event{$name}{contexts}{trace}{origin} // '';
+    push @wrong, "$name: $origin" if $origin ne $transaction{$service};
+    for my $span ((entry($event{$name}, 'spans') // [])->@*) {
+      my $origin = $span->{origin} // '';
+      push @wrong, "$name: $span->{op} $origin"
+        if $origin !~ ($span{ $span->{op} } // qr/\Aauto\./);
+    }
+  }
+  is_deeply \@wrong, [], 'origin of each integration';
+};
+
 subtest 'frontend transaction' => sub {
   plan skip_all => 'not in Sentry' if !$order;
   my $trace = $order->{contexts}{trace};
