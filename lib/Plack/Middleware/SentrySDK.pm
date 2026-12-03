@@ -73,7 +73,8 @@ sub _fail ($env, $request, $error) {
     { mechanism => { _MECHANISM->%* } })
     if !$request->failed;
   $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR);
-  return _release_after_response($env, $request) // $request->release;
+  return _release_after_response($env, $request)
+    // $request->release_before_response;
 }
 
 # The transaction ends with the status once the application has answered.
@@ -147,8 +148,9 @@ C<psgix.cleanup>, otherwise when it closes the response body. For streaming
 responses without C<psgix.cleanup>, they are sent when the application
 closes the writer, which may delay the end of the response. If the
 application dies and the server has no cleanup phase, they are sent before
-the exception is rethrown: the server's error page waits for Sentry as
-described in L<Sentry::SDK/"SENDING">.
+the exception is rethrown: the server's error page waits for Sentry at
+most C<http_timeout> seconds in all; what does not fit is sent later (see
+L<Sentry::SDK/"SENDING">).
 
 The request data of events contains method, URL, query string, headers and
 cookies. The middleware never reads the input stream, which belongs to the

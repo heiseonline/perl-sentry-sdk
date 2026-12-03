@@ -42,8 +42,8 @@ Revision history for Sentry-SDK
       events of its parent. If run() dies, the events are sent before the
       exception leaves run(): a persistent process would otherwise keep
       them until its next request, or lose them when it is stopped. The
-      error page then waits for sending, which is limited as described
-      above. The Mojolicious plugin sends in the background from the
+      error page then waits for sending, at most http_timeout in all (no
+      request outlasts it; the rest follows later). The Mojolicious plugin sends in the background from the
       first request of a worker on. Migration: applications
       ending a process with POSIX::_exit or exec must call
       Sentry::SDK->flush first.

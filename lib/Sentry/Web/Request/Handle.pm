@@ -48,9 +48,20 @@ sub finish ($self, $http_status = undef) {
 # Sends what was held back during the request. Call it when the response
 # is complete.
 sub release ($self) {
+  return $self->_release;
+}
+
+# For a request that died where nothing runs after the response (no cleanup
+# phase): the events are sent before the error page, all within the
+# transport's http_timeout, or they would stay until the next request
+sub release_before_response ($self) {
+  return $self->_release(before_response => 1);
+}
+
+sub _release ($self, %args) {
   my $hold = $self->_hold or return $self;
   $self->_hold(undef);
-  $hold->release;
+  $hold->release(%args);
   return $self;
 }
 
@@ -108,5 +119,11 @@ status C<cancelled> unless it failed.
 =head2 release
 
 Sends the events held back during the request.
+
+=head2 release_before_response
+
+Sends them for a request that died while the client still waits for the
+error page: within the transport's C<http_timeout> as a whole, the rest
+later.
 
 =cut

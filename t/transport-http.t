@@ -480,6 +480,25 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply [$on_release, $sent->(), $flushed], [2, 3, 1];
     };
 
+    # The error page of a request that died waits for it
+    it 'ends every request within http_timeout before the response' => sub {
+      my $now = 1_000;
+      no warnings 'redefine';
+      local *Time::HiRes::time = sub () {$now};
+      $http->clock(\$now);
+      $transport->http_timeout(0.2);
+      $http->delay(0.15);
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {}) for 1 .. 3;
+      $hold->release(before_response => 1);
+
+      is_deeply [
+        [map { $_->{deadline} } $http->requests->@*],
+        Sentry::Transport::Queue->size
+        ],
+        [[1_000.2, 1_000.2], 1];
+    };
+
     it 'drains the queue on flush also without DSN' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});

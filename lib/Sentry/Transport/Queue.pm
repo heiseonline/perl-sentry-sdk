@@ -50,16 +50,18 @@ sub add ($class, $transport, $envelope, $limit) {
   return 1;
 }
 
-# Called by Sentry::Transport::Queue::Hold
-sub release_hold ($class, $pid) {
+# Called by Sentry::Transport::Queue::Hold. Waiting for Sentry after the
+# response is fine, but not for long: no request starts after the timeout of
+# one request. Before the response (with before_response, e.g. the error
+# page of a request that died waits), the requests also end by then. What is
+# left goes with the next release, flush or at exit.
+sub release_hold ($class, $pid, %args) {
   return if $pid != $$ || $Pid != $$ || $Holds == 0;
   return if --$Holds;
 
-  # Waiting for Sentry after the response is fine, but not for long: what is
-  # left after the timeout of one request goes with the next release, flush
-  # or at exit
   my $budget = _first_transport_timeout();
-  $class->drain(defined $budget ? Time::HiRes::time + $budget : undef, 0);
+  $class->drain(defined $budget ? Time::HiRes::time + $budget : undef,
+    $args{before_response} ? 1 : 0);
   return;
 }
 

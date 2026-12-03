@@ -324,11 +324,16 @@ describe 'Plack::Middleware::SentrySDK' => sub {
           $sender->requests->@*];
     };
 
-    # A persistent server would otherwise keep them until its next request
+    # A persistent server would otherwise keep them until its next request.
+    # The error page waits: every request ends by the deadline.
     it 'sends before rethrowing if the server has no cleanup phase' => sub {
       eval { serve(uri => '/dies'); 1 } and fail 'the request must die';
 
-      is_deeply $sent->(), ['event', 'transaction'];
+      is_deeply [
+        $sent->(),
+        [map { defined $_->{deadline} ? 1 : 0 } $sender->requests->@*]
+        ],
+        [['event', 'transaction'], [1, 1]];
     };
 
     it 'sends in the cleanup phase of servers that have one' => sub {

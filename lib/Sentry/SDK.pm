@@ -334,11 +334,13 @@ ones are dropped.
 
 During a request of L<CGI::Application::Plugin::Sentry>, events are held
 back and sent when C<run> has printed and flushed the response, at most
-L</transport_queue_size> of them; if C<run> dies, before the exception
-leaves it, so that a persistent process does not keep them until its next
-request. No request is started after
+L</transport_queue_size> of them. No request is started after
 L</http_timeout> seconds, so a request started just before may take up
-to twice that; the rest follows with the next request. Pending
+to twice that; the rest follows with the next request. If C<run> dies,
+they are sent before the exception leaves it, so that a persistent
+process does not keep them until its next request; the error page waits
+for that at most L</http_timeout> seconds in all, as it does with the
+Plack middleware on servers without cleanup phase. Pending
 events are sent at a normal exit of the process (also of a prefork worker
 stopped gracefully), within L</shutdown_timeout>. Exits that skip C<END>
 blocks (C<POSIX::_exit>, C<exec>, C<kill -9>) lose them. A forked child

@@ -12,11 +12,12 @@ sub new ($class, @args) {
   return $self;
 }
 
-# Sends what was held back once no other hold is left. Idempotent.
-sub release ($self) {
+# Sends what was held back once no other hold is left. Idempotent. %args:
+# before_response (see Sentry::Transport::Queue/release_hold).
+sub release ($self, %args) {
   return if $self->_released;
   $self->_released(1);
-  Sentry::Transport::Queue->release_hold($self->pid);
+  Sentry::Transport::Queue->release_hold($self->pid, %args);
   return;
 }
 
