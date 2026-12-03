@@ -49,6 +49,11 @@ sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
 
+    # The framework handles the request, as sentry-python's Django
+    # integration names itself although the WSGI middleware started it
+    $outer->transaction->origin($args{origin})
+      if defined $args{origin} && $outer->transaction;
+
     $outer->_adopt_data($args{data}) if $args{data};
     return Sentry::Web::Request::Handle->new(request => $outer);
   }
@@ -235,7 +240,8 @@ the response is complete.
 
 L</begin> returns the adapter's L<Sentry::Web::Request::Handle>. An adapter
 running inside another one (e.g. L<CGI::Application> under mod_perl) adopts
-the outer request: it may rename and fail the request, and its request data
+the outer request: it may rename and fail the request, names itself as the
+transaction's origin, and its request data
 replaces that of the outer adapter (frameworks parse the body, servers do
 not), or only adds the body where the server's view outlives the
 framework's (see L<Sentry::Web::RequestData::Adopted>). Finishing and sending stay with the

@@ -173,9 +173,9 @@ subtest 'origin of transactions and spans' => sub {
   my %transaction = (
     frontend  => 'auto.http.mojolicious',
     hypnotoad => 'auto.http.mojolicious',
-    account   => 'auto.http.fcgi',
+    account   => 'auto.http.cgi_application',    # adopted from FCGI
     backend   => 'auto.http.plack',
-    modperl   => 'auto.http.mod_perl',
+    modperl   => 'auto.http.cgi_application',    # adopted from mod_perl
   );
   my %span = (
     'db'              => qr/\Aauto\.db\.dbi\z/,

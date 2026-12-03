@@ -673,6 +673,9 @@ Revision history for Sentry-SDK
     - Spans and transactions carry their origin: manual for the
       application's, auto.<category>.<name> for those of integrations (e.g.
       auto.db.dbi, auto.http.mojolicious), so that Sentry tells them apart.
+      A framework adopting the request of a server integration names
+      itself (e.g. auto.http.cgi_application under FastCGI or mod_perl),
+      as sentry-python's Django integration under its WSGI middleware.
     - Envelopes carry the dynamic sampling context (trace header) of the
       trace an event belongs to, as Sentry's dynamic sampling needs it:
       the one the trace came with, else made once from the transaction

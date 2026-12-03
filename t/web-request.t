@@ -312,6 +312,19 @@ describe 'Sentry::Web::Request' => sub {
     };
   };
 
+  it 'names the framework adopting the request as origin' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $outer = begin(origin => 'auto.http.fcgi');
+      Sentry::Web::Request->in_scopes(sub ($) {
+        begin(origin => 'auto.http.cgi_application')->finish(200);
+      });
+      $outer->finish(200);
+    });
+
+    is_deeply [map { $_->{contexts}{trace}{origin} } events->@*],
+      ['auto.http.cgi_application'];
+  };
+
   it 'leaves the request data to the framework adopting the request' => sub {
     Sentry::Web::Request->in_scopes(sub ($) {
       my $outer = begin();
