@@ -1053,6 +1053,18 @@ breadcrumbs and spans of the DBI integration. Disabled by default, as bind
 values may contain credentials or personal data. Useful while debugging an
 issue.
 
+=head3 enable_db_query_source, db_query_source_threshold_ms
+
+  Sentry::SDK->init({ db_query_source_threshold_ms => 50 });
+
+Like sentry-python's options of these names: spans of database queries
+taking longer than C<db_query_source_threshold_ms> (default 100) name the
+code of the application that ran them, the innermost frame of application
+code (see L</"in_app_include, in_app_exclude">), as C<code.filepath>,
+C<code.lineno>, C<code.function> and C<code.namespace>. Sentry's Queries
+insight shows it with the query. Enabled by default; set
+C<enable_db_query_source> to 0 to disable it.
+
 =head3 trace_propagation_targets
 
   Sentry::SDK->init({

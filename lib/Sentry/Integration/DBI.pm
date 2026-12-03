@@ -272,6 +272,7 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     },
     $code,
     sub ($span, $error, @result) {
+      $self->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
       return unless $self->breadcrumbs;

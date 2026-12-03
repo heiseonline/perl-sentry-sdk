@@ -22,7 +22,7 @@ my %VALIDATORS = (
   (
     map { ($_ => \&_flag) }
       qw(attach_stacktrace auto_session_tracking background_sender debug
-      default_integrations
+      default_integrations enable_db_query_source
       include_local_variables include_source_context
       record_sql_params send_client_reports send_default_pii
       strict_trace_continuation)
@@ -58,11 +58,15 @@ my %VALIDATORS = (
   transport_compression_level => \&_compression_level,
   transport_queue_size        => \&_positive_integer,
   _metadata                   => \&_hash,
+
+  # Like sentry-python's
+  db_query_source_threshold_ms => \&_non_negative_number,
 );
 
 use constant _BODY_SIZES => qw(never small medium always);
 
 use constant _DEFAULT_COMPRESSION_LEVEL     => 6;
+use constant _DEFAULT_DB_QUERY_SOURCE_MS    => 100;
 use constant _DEFAULT_HTTP_TIMEOUT          => 2;
 use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
 use constant _DEFAULT_MAX_SPANS             => 1000;
@@ -76,6 +80,7 @@ my %DEFAULTS = (
   attach_stacktrace           => sub {0},
   auto_session_tracking       => sub {1},
   default_integrations        => sub {1},
+  enable_db_query_source      => sub {1},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_local_variables     => sub {1},
   include_source_context      => sub {1},
@@ -93,6 +98,9 @@ my %DEFAULTS = (
   server_name                 => \&_hostname,
   transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
   transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
+
+  # Like sentry-python's
+  db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
 );
 
 # The validated options with defaults, every known option present (undef

@@ -232,8 +232,7 @@ sub _exception_value ($self, $exception, $is_captured) {
   # Without a known stack the best we have is the capturing call site, which
   # an exception of other languages would have in its traceback, too
   my @options = (
-    $self->_stacktrace_options,
-    local_variables => $exception->local_variables,
+    $self->stacktrace_options, local_variables => $exception->local_variables,
   );
   my $frames = $exception->caller_frames;
   my $stacktrace
@@ -250,7 +249,7 @@ sub _exception_value ($self, $exception, $is_captured) {
   };
 }
 
-sub _stacktrace_options ($self) {
+sub stacktrace_options ($self) {
   return (
     origin                 => $self->_origin,
     include_source_context => $self->_options->{include_source_context},
@@ -280,7 +279,7 @@ sub _attach_stacktrace ($self, $event) {
     || ($event->{type} // '') eq 'transaction'
     || any { defined $event->{$_} } qw(exception stacktrace threads);
 
-  my $stacktrace = Sentry::Stacktrace->from_caller($self->_stacktrace_options);
+  my $stacktrace = Sentry::Stacktrace->from_caller($self->stacktrace_options);
   return if !$stacktrace->frames->@*;
 
   $event->{threads} = { values =>
@@ -881,6 +880,13 @@ L<Sentry::SDK/"capture_check_in">.
 =head2 event_from_message, event_from_exception
 
 The event data of a message or an exception.
+
+=head2 stacktrace_options
+
+  my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options);
+
+The arguments of L<Sentry::Stacktrace> that the options (C<project_root>,
+C<in_app_include>, C<in_app_exclude>, C<include_source_context>) imply.
 
 =head2 record_lost_event
 

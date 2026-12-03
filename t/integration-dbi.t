@@ -5,6 +5,7 @@ use Local::Spec;
 use DBI;
 use Local::CpuTime qw(cpu_seconds);
 use Sentry::Client;
+use Sentry::Options;
 use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Tracing::Span;
@@ -235,6 +236,43 @@ describe 'Sentry::Integration::DBI' => sub {
 
     is_deeply [map { $_->op } $span->spans->@*],
       [('db.lock') x 10, ('db') x 3];
+  };
+
+  describe 'query source' => sub {
+    my $source = sub (%options) {
+      Sentry::Scope->get_global_scope->set_client(
+        Sentry::Client->new(_options => Sentry::Options->new(\%options)));
+      my $line = __LINE__ + 1;
+      $dbh->selectall_arrayref('SELECT name FROM users');
+      my %data = $span->spans->[0]->data->%*;
+      return { map { ($_ => $data{$_}) } grep {/^code\./} keys %data }, $line;
+    };
+
+    it 'names the code that ran slow queries' => sub {
+      my ($data, $line) = $source->(db_query_source_threshold_ms => 0);
+
+      is_deeply $data,
+        {
+          'code.filepath' => 't/integration-dbi.t',
+          'code.lineno'   => $line,
+          'code.function' => 'main::__ANON__',
+        };
+    };
+
+    it 'leaves fast queries alone' => sub {
+      my ($data) = $source->();
+
+      is_deeply $data, {};
+    };
+
+    it 'can be disabled' => sub {
+      my ($data) = $source->(
+        db_query_source_threshold_ms => 0,
+        enable_db_query_source       => 0
+      );
+
+      is_deeply $data, {};
+    };
   };
 
   describe 'connecting' => sub {

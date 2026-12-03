@@ -331,7 +331,7 @@ describe 'Sentry::Client' => sub {
 
     it 'locates application files by the project root' => sub {
       set_options($client, project_root => '/srv/app');
-      my %options = $client->_stacktrace_options;
+      my %options = $client->stacktrace_options;
 
       is $options{origin}->project_root, '/srv/app';
     };

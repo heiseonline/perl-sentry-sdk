@@ -777,6 +777,10 @@ Revision history for Sentry-SDK
     - DBI statements on locks (GET_LOCK, RELEASE_LOCK, IS_FREE_LOCK and
       the like of MySQL, advisory locks of PostgreSQL, LOCK/UNLOCK TABLES)
       get the op db.lock, so that waiting for a lock stands out.
+    - Spans of database queries slower than db_query_source_threshold_ms
+      (new option, default 100) name the application code that ran them
+      (code.filepath, code.lineno, code.function, code.namespace), like
+      sentry-python; enable_db_query_source => 0 (new option) disables it.
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without

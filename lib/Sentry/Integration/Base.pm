@@ -5,10 +5,13 @@ use Carp                         qw(croak);
 use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
+use List::Util                   qw(first);
 use Sentry::Scope                ();
+use Sentry::Stacktrace           ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
 use Sentry::Try                  qw(try_catch);
 use Sentry::Util                 qw(is_sdk_io);
+use Time::HiRes                  qw(time);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -222,6 +225,35 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
   ($@, $!, $?) = ($errsv, $errno, $child_error);
   die $error unless $ok;
   return $want ? @result : $result[0];
+}
+
+use constant _MS_PER_SECOND => 1000;
+
+# Like sentry-python's enable_db_query_source: a slow query names the code
+# of the application that ran it, which Sentry's Queries insight shows.
+# Called before the span finishes, inside the call of the application.
+sub add_query_source ($self, $span) {
+  return if !$span;
+  my $client  = Sentry::Scope->get_client;
+  my $options = $client->get_options;
+  return
+    if !$options->{enable_db_query_source}
+    || (time - $span->start_timestamp) * _MS_PER_SECOND
+    <= ($options->{db_query_source_threshold_ms} // 0);
+
+  my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,
+    include_source_context => 0);
+  my $frame = first { $_->in_app } reverse $stacktrace->frames->@* or return;
+
+  my %source = (
+    'code.filepath'  => $frame->filename,
+    'code.lineno'    => $frame->line,
+    'code.function'  => $frame->function,
+    'code.namespace' => $frame->module,
+  );
+  $span->set_data($_ => $source{$_})
+    for grep { defined $source{$_} } sort keys %source;
+  return;
 }
 
 # Adds the trace headers for $url to an outgoing request: $header->($name)
@@ -464,6 +496,19 @@ data; failures in it are logged.
 Like L</"in_span">, but the span is a child of C<$parent> instead of the
 current span; without C<$parent> there is no span. For nested spans of one
 call, e.g. a C<cache.get> span around the C<db.redis> span of the command.
+
+=head2 add_query_source
+
+  $integration->in_span(\%span_context, $code, sub ($span, @) {
+    $integration->add_query_source($span);
+  });
+
+For database integrations, like sentry-python's: if the query took longer
+than L<Sentry::SDK/"db_query_source_threshold_ms">, adds the innermost
+frame of the application's code (see L<Sentry::SDK/"in_app_include, in_app_exclude">)
+to the span, as C<code.filepath>, C<code.lineno>, C<code.function> and
+C<code.namespace>. Call it from the code finishing the span, while the
+application's call is still on the stack.
 
 =head2 propagate_trace
 

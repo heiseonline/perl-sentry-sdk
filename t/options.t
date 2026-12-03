@@ -37,6 +37,9 @@ my %DEFAULTS = (
   server_name                 => hostname(),
   transport_compression_level => 6,
   transport_queue_size        => 100,
+
+  db_query_source_threshold_ms => 100,
+  enable_db_query_source       => 1,
 );
 
 describe 'Sentry::Options' => sub {
