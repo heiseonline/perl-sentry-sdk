@@ -201,6 +201,17 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     );
   };
 
+  it 'initializes the SDK when it is registered' => sub {
+    Sentry::SDK->init({});
+    my $app = MyApp->new;
+
+    is_deeply [
+      Sentry::SDK->get_client->is_active,
+      Sentry::SDK->get_client->get_options->{project_root},
+      ],
+      [1, $app->home->to_string];
+  };
+
   it 'does not crash the application' => sub {
     $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
   };

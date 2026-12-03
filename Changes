@@ -247,6 +247,11 @@ Revision history for Sentry-SDK
       runtime and server_name and the breadcrumbs prerun and postrun are
       gone; server_name is sent as event attribute. Migration: adapt
       searches and alerts that use the tags.
+    - Mojolicious::Plugin::SentrySDK initializes the SDK when it is
+      registered instead of in before_server_start, so commands, job queue
+      workers and code run at startup report as well, also under
+      Mojo::Server::CGI before Mojolicious 9.16. Migration: applications
+      whose commands must not report pass no dsn there.
     - Mojolicious::Plugin::SentrySDK records a transaction for every
       request, also for those that reach no action (static files, 404,
       exceptions in before_dispatch hooks), named after method and path

@@ -9,11 +9,10 @@ use Sentry::Web::Request            qw(guarded);
 use Sentry::Web::RequestData::Mojo  ();
 
 sub register ($self, $app, $conf) {
-  $app->hook(
-    before_server_start => sub ($server, $app) {
-      Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* });
-    }
-  );
+  # Right away, not when a server starts: commands, job queue workers and
+  # code run at startup report as well. Preforking servers fork after this,
+  # which the transport handles.
+  Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* });
 
   # around_dispatch also covers hooks, bridges and rendering, not only the
   # action
@@ -141,7 +140,8 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 Captures exceptions and records a transaction per request, named after the
 route (e.g. C</users/:id>), or after method and path (e.g. C<GET /favicon.ico>)
 for requests that reach no action, such as static files. It
-initializes the SDK with the given options when the server starts;
+initializes the SDK with the given options when it is registered, so
+commands and job queue workers of the application report as well;
 L<Sentry::SDK/"project_root"> defaults to the application's home.
 
 Every request runs in its own isolation and current scope (see
@@ -174,15 +174,12 @@ the one this plugin uses to capture exceptions.
 
 =head2 Tests
 
-The SDK is initialized in L<Mojolicious/"before_server_start">, which
-L<Test::Mojo> triggers as well. Pass no C<dsn> in the test configuration, or
+The SDK is initialized when the plugin is registered, i.e. when
+L<Test::Mojo> creates the application as well. Pass no C<dsn> in the test configuration, or
 your tests send events and transactions to Sentry. To check what the
 application reports, pass a L<Sentry::Transport::Memory> as option
 C<transport> instead (see L<Sentry::Transport::Memory/"TESTING AN
 APPLICATION">).
-
-L<Mojo::Server::CGI> emits this hook only since Mojolicious 9.16. With older
-versions call L<Sentry::SDK/"init"> yourself when running as CGI.
 
 =head1 HELPERS
 
