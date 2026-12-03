@@ -43,11 +43,12 @@ sub _new ($class, $value) {
 
 =head1 NAME
 
-Sentry::Tracing::Id - Base class of trace and span ids (internal)
+Sentry::Tracing::Id - Internal: base class of trace and span ids
 
 =head1 DESCRIPTION
 
-Immutable id, which stringifies to its lowercase hex representation, also in
+Internal; not part of the public API, may change without notice. An
+immutable id, which stringifies to its lowercase hex representation, also in
 JSON. See L<Sentry::Tracing::TraceId> and L<Sentry::Tracing::SpanId>.
 
 =head1 METHODS

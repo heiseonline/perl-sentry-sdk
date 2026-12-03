@@ -748,12 +748,25 @@ events get the data of all scopes in effect.
 
 =head1 METHODS
 
-=head2 set_tag, set_tags, set_extra, set_extras, set_context, set_user, set_level, set_fingerprint, set_span, set_client
+=head2 set_tag, set_tags, set_extra, set_extras, set_context, set_user, set_level, set_fingerprint, set_span
 
   $scope->set_tag(tenant => 'acme')->set_user({ id => 42 });
 
 Set data of the scope and return it. C<set_context> with C<undef> removes
 the context.
+
+=head2 set_client
+
+  Sentry::SDK->with_scope(sub ($scope) {
+    $scope->set_client(Sentry::Client::NoOp->new);
+    ...;    # captures nothing
+  });
+
+Sets the client of the scope, which takes precedence over those of the
+scopes below it (see L<Sentry::SDK/"get_client">), and returns the scope.
+Clients are created by L<Sentry::SDK/"init"> only (C<< Sentry::Client->new >>
+is internal): this is for putting an existing client, or a
+L<Sentry::Client::NoOp> to capture nothing, on a scope.
 
 =head2 set_transaction_name
 

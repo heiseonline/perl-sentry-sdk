@@ -10,10 +10,10 @@ use constant _HEX_LENGTH => 32;
 
 =head1 NAME
 
-Sentry::Tracing::TraceId - Trace id (internal)
+Sentry::Tracing::TraceId - Internal: trace id
 
 =head1 DESCRIPTION
 
-A trace id of 16 random bytes, see L<Sentry::Tracing::Id>.
+Internal; not part of the public API, may change without notice. A trace id of 16 random bytes, see L<Sentry::Tracing::Id>.
 
 =cut

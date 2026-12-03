@@ -10,10 +10,10 @@ use constant _HEX_LENGTH => 16;
 
 =head1 NAME
 
-Sentry::Tracing::SpanId - Span id (internal)
+Sentry::Tracing::SpanId - Internal: span id
 
 =head1 DESCRIPTION
 
-A span id of 8 random bytes, see L<Sentry::Tracing::Id>.
+Internal; not part of the public API, may change without notice. A span id of 8 random bytes, see L<Sentry::Tracing::Id>.
 
 =cut
