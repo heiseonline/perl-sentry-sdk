@@ -128,11 +128,17 @@ sub missing_api (@api) {
 # $on_finish->($span, $error, @result) records breadcrumbs and response data.
 # Failures of the SDK are logged and never reach the application.
 sub in_span ($self, $span_context, $code, $on_finish = undef) {
+  my $parent = guarded(sub { Sentry::Scope->get_active_span });
+  return $self->in_child_span($parent, $span_context, $code, $on_finish);
+}
+
+# Like in_span, with the span a child of $parent (if any) instead of the
+# current span, e.g. to nest spans of one call
+sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
   my $want = wantarray;
 
-  my $span = guarded(sub {
+  my $span = $parent && guarded(sub {
     return unless $self->tracing;
-    my $parent = Sentry::Scope->get_active_span or return;
     return $parent->start_child($span_context);
   });
 
@@ -346,6 +352,15 @@ is undef otherwise). The span is finished in any case, with status
 C<internal_error> if C<$code> dies; the exception is rethrown.
 C<< $on_finish->($span, $error, @result) >> records breadcrumbs and response
 data; failures in it are logged.
+
+=head2 in_child_span
+
+  my @result = $integration->in_child_span($parent, \%span_context, $code,
+    $on_finish);
+
+Like L</"in_span">, but the span is a child of C<$parent> instead of the
+current span; without C<$parent> there is no span. For nested spans of one
+call, e.g. a C<cache.get> span around the C<db.redis> span of the command.
 
 =head2 propagate_trace
 

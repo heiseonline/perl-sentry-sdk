@@ -445,6 +445,9 @@ Revision history for Sentry-SDK
     - Template and CGI::Application::Plugin::TT are new test
       recommendations: the tests of the Template Toolkit integration are
       skipped without them. Migration: none.
+    - Redis and Redis::Fast are new test recommendations: the tests of the
+      Redis integration run with those installed, against a fake server.
+      Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
@@ -570,6 +573,17 @@ Revision history for Sentry-SDK
       the application runs as without it.
     - The DBI integration records do, select* and execute, also for drivers
       that implement select* in C.
+    - Sentry::Integration::Redis (default): every command of Redis and
+      Redis::Fast as span (op db.redis) and breadcrumb (category redis),
+      like sentry-python: described by the command and its key, never
+      values or AUTH credentials, with db.system, db.driver.name,
+      db.operation, the database index as db.name and server.address and
+      server.port. Commands with a callback (pipelining) get spans that end
+      when their reply is read. With the option cache_prefixes, commands
+      on matching keys also get a span for Sentry's Caches insight around
+      it: cache.get (GET, MGET; cache.hit, cache.item_size), cache.put
+      (SET, SETEX; cache.write, cache.item_size) and cache.remove (DEL,
+      UNLINK; cache.write), with cache.key and network.peer.address/port.
     - Plack::Middleware::SentrySDK: a transaction per PSGI request, its
       own scopes, exceptions captured as unhandled (auto.http.plack), and
       events sent after the server has written the response (in its

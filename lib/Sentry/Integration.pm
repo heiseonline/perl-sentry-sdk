@@ -12,6 +12,7 @@ use Sentry::Integration::MojoIOLoop      ();
 use Sentry::Integration::MojoTemplate    ();
 use Sentry::Integration::TemplateToolkit ();
 use Sentry::Integration::MojoUserAgent   ();
+use Sentry::Integration::Redis           ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -19,6 +20,7 @@ use warnings FATAL => 'bareword';
 my @Default_integrations = (
   Sentry::Integration::DieHandler::,
   Sentry::Integration::DBI::,
+  Sentry::Integration::Redis::,
   Sentry::Integration::MojoUserAgent::,
   Sentry::Integration::MojoTemplate::,
   Sentry::Integration::TemplateToolkit::,
