@@ -45,11 +45,7 @@ plan skip_all => 'docker compose not found or its daemon not running'
 my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
   or BAIL_OUT('SENTRY_E2E_ORG_PROJECT must be <org>/<project>');
 
-# Known gaps of the SDK, each checked here as TODO until its fix lands
-use constant {
-  TODO_PLUGIN_INIT =>
-    'the request that initializes the SDK through the plugin waits for the send',
-};
+# Known gaps of the SDK are checked with a local $TODO until their fix lands
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
 my $json = JSON::PP->new->utf8;
@@ -215,12 +211,9 @@ subtest 'Mojolicious and FastCGI call each other' => sub {
   is $trace->{trace_id}, $order->{contexts}{trace}{trace_id}, 'FastCGI: trace id';
   is $trace->{parent_span_id}, $call && $call->{span_id},
     'FastCGI: parent is the span of the call';
-  {
-    # The first request of its FastCGI process
-    local $TODO = TODO_PLUGIN_INIT;
-    cmp_ok overhead($call, $customer), '<', CALL_OVERHEAD,
-      'FastCGI: call barely longer than the callee';
-  }
+  # The first request of its FastCGI process, which initializes the SDK
+  cmp_ok overhead($call, $customer), '<', CALL_OVERHEAD,
+    'FastCGI: call barely longer than the callee';
 
   my ($back) = spans($customer, op => 'http.client', description => 'GET http://web/loyalty/1');
   is $loyalty->{contexts}{trace}{trace_id}, $trace->{trace_id}, 'back in Mojolicious: trace id';
