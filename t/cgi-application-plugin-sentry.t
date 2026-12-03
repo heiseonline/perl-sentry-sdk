@@ -320,7 +320,16 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         events->[0]{tags}, in_process_scopes,
         map { $_->tags } @process_scopes,
         ],
-        [{ bla => 'blubb', runmode => 'mode1' }, 1, {}, {}];
+        [
+          {
+            bla            => 'blubb',
+            runmode        => 'mode1',
+            'cgiapp.class' => 'My::Application'
+          },
+          1,
+          {},
+          {}
+        ];
     };
 
     it 'passes the application in the hint' => sub {
@@ -578,14 +587,23 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [
           {
             message => 'remembers',
-            user => { id  => 'remembered' },
-            tags => { bla => 'blubb', remembered => 1, runmode => 'remembers' },
+            user    => { id => 'remembered' },
+            tags    => {
+              bla            => 'blubb',
+              remembered     => 1,
+              runmode        => 'remembers',
+              'cgiapp.class' => 'My::Application',
+            },
             breadcrumbs => ['remembered'],
           },
           {
-            message     => 'hello',
-            user        => undef,
-            tags        => { bla => 'blubb', runmode => 'mode1' },
+            message => 'hello',
+            user    => undef,
+            tags    => {
+              bla            => 'blubb',
+              runmode        => 'mode1',
+              'cgiapp.class' => 'My::Application',
+            },
             breadcrumbs => [],
           },
           undef,

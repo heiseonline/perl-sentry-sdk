@@ -457,6 +457,10 @@ Revision history for Sentry-SDK
       so errors of the same request are linked. Copies of a scope stay in
       its trace; Scope->set_new_propagation_context starts a new one (the
       Mojolicious plugin does so for every request).
+    - Events and transactions of web requests carry the tag request_id
+      if the request has an X-Request-ID header, so that they can be
+      matched with the logs of proxies and the application.
+      CGI::Application requests also get the tag cgiapp.class.
     - Transactions of the framework plugins carry how their name was made
       (transaction_info.source: route for Mojolicious routes, url for
       paths, component for CGI::Application run modes), so that Sentry

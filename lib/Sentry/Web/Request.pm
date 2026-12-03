@@ -68,6 +68,10 @@ sub begin ($class, %args) {
   $isolation->set_new_propagation_context->clear_breadcrumbs;
   $isolation->last_event_id(undef);
   $isolation->request($self);
+  guarded(sub {
+    my $request_id = $args{data} && $args{data}->request_id;
+    $isolation->set_tag(request_id => $request_id) if defined $request_id;
+  });
 
   my $transaction = $current->start_transaction({
     name   => $args{name} // '<unlabeled transaction>',

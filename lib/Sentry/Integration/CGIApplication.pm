@@ -125,7 +125,7 @@ sub _prerun ($c, $rm) {
 
     my $isolation = Sentry::Scope->get_isolation_scope;
     $isolation->add_event_processor(_app_hint_processor($c));
-    $isolation->set_tags({ runmode => $rm });
+    $isolation->set_tags({ runmode => $rm, 'cgiapp.class' => ref $c });
   });
 }
 

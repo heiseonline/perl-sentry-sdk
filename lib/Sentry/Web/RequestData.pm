@@ -75,6 +75,16 @@ sub _collect ($self, $build) {
   );
 }
 
+# The id a proxy or load balancer gave the request (X-Request-ID), which
+# links the event to the logs of the request
+sub request_id ($self) {
+  my $headers = $self->headers;
+  my ($name) = grep { _header_name($_) eq 'x-request-id' } keys $headers->%*;
+  return undef if !defined $name;
+  my $id = $headers->{$name};
+  return ref $id eq 'ARRAY' ? $id->[0] : $id;
+}
+
 # Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
 sub _header_name ($name) {
   return lc($name =~ s/\AHTTP_//r) =~ tr/_/-/r;
@@ -171,6 +181,10 @@ string and a few headers (L</reduced>).
 =head2 for_event
 
   my $request = $data->for_event($event);
+
+=head2 request_id
+
+The value of the C<X-Request-ID> header, if any.
 
 =head2 parse_query, parse_cookies
 

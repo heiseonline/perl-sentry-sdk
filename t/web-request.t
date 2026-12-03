@@ -117,6 +117,20 @@ describe 'Sentry::Web::Request' => sub {
       };
   };
 
+  it 'tags events with the id of the request' => sub {
+    no warnings 'redefine';
+    local *Local::RequestData::headers
+      = sub ($self) { { 'X-Request-ID' => 'abc-123' } };
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      Sentry::SDK->capture_message('oops');
+      $request->finish(200);
+    });
+
+    is_deeply [map { $_->{tags}{request_id} } events->@*],
+      ['abc-123', 'abc-123'];
+  };
+
   it 'starts a trace of its own without the breadcrumbs of the process' =>
     sub {
       Sentry::SDK->add_breadcrumb({ message => 'process' });
