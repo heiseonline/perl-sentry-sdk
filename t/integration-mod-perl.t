@@ -59,6 +59,19 @@ sub summaries () {
   }
 
   sub hello ($self) {'hello'}
+
+  package My::App::DyingSetup;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) { die "no setup\n" }
+
+  package My::App::DyingModeParam;
+  use Sentry::Base 'My::App';
+
+  sub setup ($self) {
+    $self->SUPER::setup;
+    $self->mode_param(sub { die "no run mode\n" });
+  }
 }
 
 describe 'Sentry::Integration::ModPerl' => sub {
@@ -194,6 +207,25 @@ describe 'Sentry::Integration::ModPerl' => sub {
     is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
       [['transaction', 'GET hello', 'component']];
   };
+
+  for my $class (qw(My::App::DyingSetup My::App::DyingModeParam)) {
+    it "captures the error of $class once" => sub {
+      local %ENV = (%ENV, CGI_APP_RETURN_ONLY => 1, REQUEST_METHOD => 'GET');
+      serve(
+        request(unparsed_uri => '/cgi-bin/app.pl'),
+        sub ($r) {
+          CGI::initialize_globals();
+          capture { $class->new->run };
+        }
+      );
+
+      is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
+        [
+          ['event',       'auto.http.cgi_application', undef],
+          ['transaction', undef,                       'internal_error'],
+        ];
+    };
+  }
 
   it 'does nothing without a client' => sub {
     Sentry::SDK->init({});

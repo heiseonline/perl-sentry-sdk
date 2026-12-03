@@ -77,7 +77,7 @@ sub _new ($orig, @args) {
   return try_catch(
     sub { $orig->(@args) },
     sub ($error) {
-      guarded(sub { _capture_unhandled($error) });
+      guarded(sub { _capture_unhandled($error); _fail_outer_request() });
       die $error;
     }
   );
@@ -155,9 +155,17 @@ sub _end_failed_request ($c, $error) {
   my $state = delete $c->{ +__PACKAGE__ } // {};
   guarded(sub {
     _capture_unhandled($error) if !$state->{error};
-    my $request = $state->{request} or return;
+    my $request = $state->{request} or return _fail_outer_request();
     $request->fail->finish->release_later;
   });
+  return;
+}
+
+# Before its request began, the application may die in the request of a
+# server integration, which must not capture the error again
+sub _fail_outer_request () {
+  my $request = Sentry::Web::Request->current or return;
+  $request->fail;
   return;
 }
 
