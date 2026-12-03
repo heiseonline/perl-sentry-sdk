@@ -442,6 +442,9 @@ Revision history for Sentry-SDK
       tests of the FastCGI integration and the PSGI middleware (Starman:
       under a preforking server) are skipped without them. Migration:
       none.
+    - Template and CGI::Application::Plugin::TT are new test
+      recommendations: the tests of the Template Toolkit integration are
+      skipped without them. Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
@@ -635,6 +638,17 @@ Revision history for Sentry-SDK
       warned about before. To turn it off, pass
       Sentry::Integration::MojoIOLoop->new(async_context => 0,
       capture_errors => 0) in the option integrations.
+    - Sentry::Integration::TemplateToolkit (default): Template Toolkit
+      rendering shows up in traces instead of as an unexplained gap, e.g.
+      in CGI::Application applications using CGI::Application::Plugin::TT.
+      Template->process (Template::Service) gets a span with op
+      template.render, named after the template (or "<inline>" for
+      template text and file handles, never their content), and the
+      templates and blocks it renders in turn (INCLUDE, PROCESS, WRAPPER,
+      PRE_PROCESS, POST_PROCESS) get child spans, which count against
+      max_spans. Failing templates get status internal_error, also when a
+      TRY catches the error; return values and errors of Template Toolkit
+      are unchanged.
 
     Sending
 

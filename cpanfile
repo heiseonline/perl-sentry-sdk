@@ -47,10 +47,12 @@ on 'test' => sub {
   recommends 'Mojolicious', '8';
 
   # Optional integrations, whose tests are skipped without them
+  recommends 'CGI::Application::Plugin::TT';
   recommends 'CGI::Fast';
   recommends 'FCGI';
   recommends 'Plack';
   recommends 'Starman';
+  recommends 'Template';
 };
 
 # The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact
