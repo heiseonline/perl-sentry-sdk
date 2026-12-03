@@ -11,7 +11,7 @@
 
 [Quick start](#quick-start) · [What you get](#what-you-get) · [Integrations](#integrations) · [Privacy](#privacy-by-default) · [Manual](https://metacpan.org/pod/Sentry::SDK::Manual) · [Upgrading from 1.x](../MIGRATION.md) · [API reference](https://metacpan.org/pod/Sentry::SDK)
 
-<!-- SCREENSHOT (to be provided): an error in Sentry with stack trace, source context and breadcrumbs; light and dark variant via <picture> -->
+<img src="images/error.png" width="860" alt="An unhandled exception in Sentry: the stack trace of a Perl module with source context and the local variables of the frame, a password among them filtered">
 
 </div>
 
@@ -151,7 +151,7 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 
 ## What you get
 
-<!-- SCREENSHOT (to be provided): trace waterfall of one request with DB, HTTP and template spans -->
+<img src="images/trace.png" alt="The trace of one request in Sentry: database, Redis, cache and template spans, and HTTP calls to two other services with their own spans">
 
 | | |
 |---|---|
