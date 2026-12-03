@@ -506,6 +506,21 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         ];
     };
 
+    # Work done for the parent, unlike a prefork worker
+    it 'stay in the trace of the parent outside of requests' => sub {
+      my $trace = sub {
+        Sentry::Scope->get_isolation_scope->propagation_context->trace_id
+          ->to_string;
+      };
+
+      my @child;
+      Mojo::IOLoop::Subprocess->new->run(sub ($) { return $trace->() },
+        sub ($subprocess, $error, @results) { @child = ($error, @results) });
+      run_loop_until(sub {@child});
+
+      is_deeply \@child, ['', $trace->()];
+    };
+
     it 'do not send what the parent holds back' => sub {
       my $sender = Mock::Sentry::Sender->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(

@@ -848,6 +848,10 @@ Revision history for Sentry-SDK
       longer repeat the ids and sampling decisions of their parent. An
       srand() of the application is kept. If /dev/urandom exists but cannot
       be read, a warning says so.
+    - Forked processes (e.g. prefork workers of Mojolicious, Starman or
+      Apache) start a trace of their own for errors outside of requests
+      instead of joining the trace of their parent and siblings. A trace the
+      parent continued (SENTRY_TRACE) goes on in the child.
     - The Mojolicious plugin no longer carries a span of the process scopes
       into requests.
     - Errors captured while a child span is active keep the request data.

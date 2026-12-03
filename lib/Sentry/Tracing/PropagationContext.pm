@@ -115,6 +115,13 @@ sub _format_sample_rand ($rand) {
   return sprintf '%.6f', $rand;
 }
 
+# The ids are made on first use: before a fork, so that the child has the
+# same ones
+sub fix_ids ($self) {
+  $self->$_ for qw(trace_id span_id sample_rand);
+  return $self;
+}
+
 # Whether the trace came from elsewhere
 sub is_continued ($self) {
   return defined $self->parent_span_id ? 1 : 0;
@@ -207,6 +214,11 @@ Continues the trace of incoming headers (C<sentry_trace>, C<baggage>), see
 L</SYNOPSIS>; C<org_id> and C<strict> (C<strict_trace_continuation>)
 decide whether a trace of another organization is continued. Returns undef
 if there is no valid trace to continue.
+
+=head2 fix_ids
+
+Makes the ids now instead of on first use, e.g. before a fork, so that the
+child has the same ones. Returns the context.
 
 =head2 is_continued
 

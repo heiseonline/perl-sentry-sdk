@@ -104,7 +104,10 @@ sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
   local $Forking_pid = $$;    ## no critic (Variables::ProhibitLocalVars)
   return $orig->(
     $subprocess,
-    _in_child($child),
+    _in_child(
+      $child,
+      Sentry::Scope->get_isolation_scope->propagation_context->fix_ids
+    ),
     $integration->_bind_loop_callback(
       $subprocess->ioloop, $integration->_subprocess_span($parent)
     )
@@ -212,11 +215,14 @@ sub _reports ($message, $error) {
 }
 
 # The child is a copy of the process. It ends with POSIX::_exit, which skips
-# END blocks and with them the flush at exit.
-sub _in_child ($child) {
+# END blocks and with them the flush at exit. It works for the parent, so it
+# stays in the parent's trace, also outside of requests, where a forked
+# process would start one of its own.
+sub _in_child ($child, $trace) {
   return sub (@args) {
     local $In_child_callback = 1;    ## no critic (Variables::ProhibitLocalVars)
-    return Sentry::Scope->with_isolation_scope(sub ($) {
+    return Sentry::Scope->with_isolation_scope(sub ($isolation) {
+      $isolation->propagation_context($trace);
       my @result;
       my $ok    = eval { @result = $child->(@args); 1 };
       my $error = $@;

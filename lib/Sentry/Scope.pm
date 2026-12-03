@@ -34,11 +34,9 @@ has tags                   => sub { {} };
 has transaction_name       => undef;
 has user                   => undef;
 
-# The trace of a unit of work (e.g. a request), see
-# Sentry::Tracing::PropagationContext. Read from the isolation scope;
-# integrations call continue_trace or set_new_propagation_context where a
-# new unit of work begins.
-has propagation_context => sub { Sentry::Tracing::PropagationContext->new };
+# Set on the isolation scope of the process (outside of units of work): the
+# process its trace belongs to
+has _trace_pid => undef;
 
 # The request being served (see Sentry::Web::Request), set on the isolation
 # scope by the web integrations. Events get its request data.
@@ -52,7 +50,7 @@ has _hidden_breadcrumbs => sub { {} };
 ## no critic (Variables::ProhibitPackageVars)
 # The scopes in effect. Switched with `local`: leaving a block restores
 # them, however it is left, and nested blocks need no bookkeeping.
-our $Isolation_scope = Sentry::Scope->new;
+our $Isolation_scope = Sentry::Scope->new(_trace_pid => $$);
 our $Current_scope   = Sentry::Scope->new;
 ## use critic
 my $Global_scope = Sentry::Scope->new;
@@ -125,7 +123,7 @@ sub set_scopes ($class, $isolation, $current) {
 # For tests
 sub _reset ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   $Global_scope    = Sentry::Scope->new;
-  $Isolation_scope = Sentry::Scope->new;
+  $Isolation_scope = Sentry::Scope->new(_trace_pid => $$);
   $Current_scope   = Sentry::Scope->new;
   return;
 }
@@ -254,6 +252,30 @@ sub clear_breadcrumbs ($self) {
     $Isolation_scope
   });
   return $self;
+}
+
+# The trace of a unit of work (e.g. a request), see
+# Sentry::Tracing::PropagationContext. Read from the isolation scope;
+# integrations call continue_trace or set_new_propagation_context where a
+# new unit of work begins. A forked child (e.g. a prefork worker) is a unit
+# of work of its own: outside of requests, its events must not join the
+# trace of its parent and siblings. A trace the parent continued (e.g. from
+# SENTRY_TRACE) goes on in the child.
+sub propagation_context ($self, @value) {
+  if (@value) {
+    $self->{propagation_context} = $value[0];
+    $self->_trace_pid($$) if defined $self->_trace_pid;
+    return $self;
+  }
+
+  my $context = $self->{propagation_context};
+  my $pid     = $self->_trace_pid;
+  if (defined $pid && $pid != $$) {
+    $self->_trace_pid($$);
+    undef $context if $context && !$context->is_continued;
+  }
+  return $self->{propagation_context} = $context
+    // Sentry::Tracing::PropagationContext->new;
 }
 
 sub set_new_propagation_context ($self) {
@@ -734,6 +756,14 @@ event processors.
 Event processors get every event captured in the scope and return it,
 changed or not, or C<undef> to drop it. Error processors only get events
 with an exception and run first.
+
+=head2 propagation_context
+
+The trace of the scope's unit of work, for the SDK's integrations. The
+isolation scope of the process, outside of requests and other units of
+work, has a trace per process: a forked child (e.g. a prefork worker)
+starts its own, unless the parent continued one (e.g. from
+C<SENTRY_TRACE>).
 
 =head2 set_new_propagation_context
 
