@@ -878,6 +878,10 @@ Revision history for Sentry-SDK
     - Mojolicious::Plugin::SentrySDK documents deployment with the
       preforking servers (which stops let workers send their pending
       events, systemd) and behind a reverse proxy.
+    - Sentry::SDK::Manual: setup for scripts, CGI, CGI::Application,
+      FastCGI, mod_perl, Plack and Mojolicious, and recipes for capturing,
+      scopes, tracing, filtering, privacy, sending, testing and
+      troubleshooting.
 
   Security
 
