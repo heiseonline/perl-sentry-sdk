@@ -385,6 +385,24 @@ describe 'Continuing a trace' => sub {
     is $scope->propagation_context->trace_id->to_string, TRACE_ID;
   };
 
+  # Hash order differs between hashes: it must not pick the parent
+  it 'reads headers differing in case only in the order of their names' =>
+    sub {
+      init();
+      my %headers = (
+        'Sentry-Trace' => TRACE_ID . '-' . SPAN_ID,
+        'sentry-trace' => ('a' x 32) . '-' . SPAN_ID,
+      );
+      my %seen;
+      for (1 .. 20) {
+        my %copy  = map { ($_ => $headers{$_}) } reverse sort keys %headers;
+        my $scope = Sentry::Scope->new->continue_trace(\%copy);
+        $seen{ $scope->propagation_context->trace_id->to_string }++;
+      }
+
+      is_deeply [keys %seen], [TRACE_ID];
+    };
+
   it 'leaves the name of an unnamed transaction out' => sub {
     init(traces_sample_rate => 1);
 

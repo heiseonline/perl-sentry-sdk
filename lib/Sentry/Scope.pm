@@ -266,18 +266,23 @@ sub set_new_propagation_context ($self) {
 # are case-insensitive and may be given as CGI variables (HTTP_BAGGAGE).
 # Other variables of a CGI environment (e.g. SENTRY_TRACE) are no headers.
 sub continue_trace ($self, $headers) {
+  # Names differing in case only (or CGI's and HTTP's) give one list, in
+  # the order of the names: never a choice by hash order
   my %incoming;
-  for my $name (keys $headers->%*) {
+  for my $name (sort keys $headers->%*) {
     my $normalized = lc $name;
     $normalized =~ tr/_/-/ if $normalized =~ s/\Ahttp_//;
-    $incoming{$normalized} = $headers->{$name}
-      if $normalized eq 'sentry-trace' || $normalized eq 'baggage';
+    next if $normalized ne 'sentry-trace' && $normalized ne 'baggage';
+    my $value = $headers->{$name};
+    push $incoming{$normalized}->@*,
+      grep {defined} ref $value eq 'ARRAY' ? $value->@* : $value;
   }
 
+  # A trace has one parent, but baggage may be split into several headers
   my $client = Sentry::Scope->get_client;
   $self->propagation_context(
     Sentry::Tracing::PropagationContext->from_incoming(
-      sentry_trace => _single($incoming{'sentry-trace'}),
+      sentry_trace => ($incoming{'sentry-trace'} // [])->[0],
       baggage      => _joined($incoming{baggage}),
       org_id       => $client->org_id,
       strict       => $client->get_options->{strict_trace_continuation},
@@ -286,14 +291,8 @@ sub continue_trace ($self, $headers) {
   return $self;
 }
 
-# Repeated headers come as lists. A trace has one parent, but baggage
-# may be split into several headers.
-sub _single ($value) {
-  return ref $value eq 'ARRAY' ? $value->[0] : $value;
-}
-
-sub _joined ($value) {
-  return ref $value eq 'ARRAY' ? join(',', $value->@*) : $value;
+sub _joined ($values) {
+  return $values && $values->@* ? join(',', $values->@*) : undef;
 }
 
 # What events and outgoing requests carry of the trace: the span while

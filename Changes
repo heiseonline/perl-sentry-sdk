@@ -831,6 +831,10 @@ Revision history for Sentry-SDK
     Tracing
 
     - Fixed the sentry-trace header for unsampled spans.
+    - Incoming sentry-trace, baggage and X-Request-ID headers repeated
+      with names differing in case only (or as CGI variable and header)
+      are read in the order of their names; hash order picked one at
+      random.
     - No sentry-trace header without a DSN.
     - Fixed span start timestamps defaulting to the module load time.
     - Finishing a span or transaction again no longer moves its end or

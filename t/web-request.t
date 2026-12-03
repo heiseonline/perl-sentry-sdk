@@ -191,6 +191,22 @@ describe 'Sentry::Web::Request' => sub {
       ['abc-123', 'abc-123'];
   };
 
+  # Hash order differs between hashes: it must not pick the id
+  it 'takes the first id of names differing in case only' => sub {
+    no warnings 'redefine';
+    local *Local::RequestData::headers = sub ($self) {
+      my %headers = ('X-Request-ID' => 'first', 'x-request-id' => 'second');
+      return { map { ($_ => $headers{$_}) } reverse sort keys %headers };
+    };
+    for (1 .. 20) {
+      Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+    }
+
+    is_deeply [
+      sort keys { map { ($_->{tags}{request_id} => 1) } events->@* }->%*
+    ], ['first'];
+  };
+
   it 'starts a trace of its own without the breadcrumbs of the process' =>
     sub {
       Sentry::SDK->add_breadcrumb({ message => 'process' });

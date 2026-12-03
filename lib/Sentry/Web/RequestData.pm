@@ -58,14 +58,18 @@ sub _basic ($self, $scrubber) {
     url          => $scrubber->url($self->url),
     method       => $self->method,
     query_string => $scrubber->params($self->query_params),
-    headers      => $scrubber->headers($self->_normalized_headers),
+    headers      => $scrubber->headers($self->normalized_headers),
   };
 }
 
 # Header names as sentry-python's WSGI integration writes them
 # (User-Agent), whatever case the client sent (HTTP/2: lowercase only).
 # Names differing in case only become one list, in the order of the names.
-sub _normalized_headers ($self) {
+sub normalized_headers ($self) {
+  return $self->{_normalized_headers} //= $self->_normalize_headers;
+}
+
+sub _normalize_headers ($self) {
   my $headers = $self->headers;
   my %normalized;
   for my $name (sort keys $headers->%*) {
@@ -97,10 +101,7 @@ sub _collect ($self, $build) {
 # The id a proxy or load balancer gave the request (X-Request-ID), which
 # links the event to the logs of the request
 sub request_id ($self) {
-  my $headers = $self->headers;
-  my ($name) = grep { lc eq 'x-request-id' } keys $headers->%*;
-  return undef if !defined $name;
-  my $id = $headers->{$name};
+  my $id = $self->normalized_headers->{'X-Request-Id'};
   return ref $id eq 'ARRAY' ? $id->[0] : $id;
 }
 
@@ -220,6 +221,11 @@ string and a few headers (L</reduced>).
 =head2 for_event
 
   my $request = $data->for_event($event);
+
+=head2 normalized_headers
+
+The headers named as in HTTP (C<User-Agent>); names differing in case only
+become one list, in the order of the names.
 
 =head2 request_id
 

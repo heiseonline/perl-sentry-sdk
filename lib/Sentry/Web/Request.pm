@@ -94,7 +94,7 @@ sub begin ($class, %args) {
 sub _headers ($data) {
   return {} if !$data;
   return try_catch(
-    sub { $data->headers },
+    sub { $data->normalized_headers },
     sub ($error) {
       logger->error("Sentry::SDK failed to read the request headers: $error");
       return {};
