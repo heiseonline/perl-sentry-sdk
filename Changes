@@ -634,6 +634,11 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - Transactions named after the path of the request (source url: the
+      Plack middleware, mod_perl, FastCGI, unrouted Mojolicious requests)
+      have ids and tokens in the path replaced by "*" (numbers, UUIDs,
+      hexadecimal ids, long random tokens), so that they neither carry
+      secrets nor create a name per user or document.
     - Breadcrumbs and spans of outgoing HTTP requests no longer contain
       credentials in the URL.
     - Debug output of the transport no longer contains the sent events

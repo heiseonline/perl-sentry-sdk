@@ -117,7 +117,7 @@ Plack::Middleware::SentrySDK - Sentry for PSGI applications
 
 Every request runs in its own isolation and current scope (see
 L<Sentry::SDK/"SCOPES">) and gets a transaction (op C<http.server>, named
-after method and path, source C<url>, ending with the HTTP status of the
+after method and path with ids and tokens replaced by C<*>, source C<url>, ending with the HTTP status of the
 response). Exceptions of the application are captured as unhandled
 (mechanism C<auto.http.plack>) and rethrown; the transaction then ends with
 C<internal_error>. Frameworks instrumented on their own

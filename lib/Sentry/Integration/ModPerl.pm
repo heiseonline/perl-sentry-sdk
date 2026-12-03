@@ -211,7 +211,7 @@ L<CGI::Application> (see L<Sentry::Integration::CGIApplication>), adopt
 the request: the transaction is renamed after their run mode.
 
 The transaction is named after method and path (C<GET /perl/hello.pl>,
-source C<url>) and ends with the HTTP status of the response; after an
+source C<url>; ids and tokens in the path become C<*>) and ends with the HTTP status of the response; after an
 internal redirect (e.g. C<$r-E<gt>internal_redirect>, C<ErrorDocument>),
 with that of its target. If the
 client closed the connection before the response was complete, it ends

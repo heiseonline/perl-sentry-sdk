@@ -68,7 +68,8 @@ sub begin ($class, %args) {
   });
 
   my $transaction = $current->start_transaction({
-    name   => $args{name} // '<unlabeled transaction>',
+    name =>
+      _parameterize($args{name} // '<unlabeled transaction>', $args{source}),
     op     => 'http.server',
     source => $args{source},
   });
@@ -90,6 +91,7 @@ sub begin ($class, %args) {
 # https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations
 sub set_name ($self, $name, $source = undef) {
   my $transaction = $self->transaction or return $self;
+  $name = _parameterize($name, $source);
   $transaction->name($name)->source($source);
 
   my $current = Sentry::Scope->get_current_scope;
@@ -133,6 +135,27 @@ sub finish ($self, $http_status = undef) {
   }
   $transaction->finish;
   return $self;
+}
+
+# Names made from the path of the URL (source url) would carry ids and
+# tokens: one name per user or document, and secrets sent along. Path
+# segments that look like one become "*", as Sentry's clustering of URL
+# names writes them.
+sub _parameterize ($name, $source) {
+  return $name if ($source // '') ne 'url';
+  return join '/', map { _is_identifier($_) ? '*' : $_ } split m{/}, $name, -1;
+}
+
+use constant _UUID =>
+  qr/\A[[:xdigit:]]{8}-(?:[[:xdigit:]]{4}-){3}[[:xdigit:]]{12}\z/;
+use constant _MIN_HEX_ID => 8;     # e.g. a commit or a short hash
+use constant _MIN_TOKEN  => 20;    # random tokens, e.g. of a password reset
+
+sub _is_identifier ($segment) {
+  return 1 if $segment =~ /\A\d+\z/ || $segment =~ _UUID;
+  return 0 if $segment !~ /\d/;
+  return 1 if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
+  return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%-]+\z/;
 }
 
 # A failing SDK must not change what the application does

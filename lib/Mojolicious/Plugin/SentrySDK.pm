@@ -162,8 +162,8 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 =head1 DESCRIPTION
 
 Captures exceptions and records a transaction per request, named after the
-route (e.g. C</users/:id>), or after method and path (e.g. C<GET /not-found>)
-for requests that reach no action. Static files get no transaction. The
+route (e.g. C</users/:id>), or after method and path (e.g. C<GET /not-found>,
+ids and tokens replaced by C<*>) for requests that reach no action. Static files get no transaction. The
 transaction ends with the HTTP status once the response has been written;
 if the client closes the connection before (with the daemon, prefork or
 hypnotoad servers), it ends as C<cancelled>, with a breadcrumb in the

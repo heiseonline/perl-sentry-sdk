@@ -118,7 +118,8 @@ Sentry::Integration::FCGI - Requests of FastCGI processes
 A default integration, active once the application loads L<FCGI> (also
 through L<CGI::Fast>). Every request a FastCGI loop accepts runs in its own
 isolation and current scope and gets a transaction (op C<http.server>,
-named after method and path, source C<url>). Applications instrumented on
+named after method and path with ids and tokens replaced by C<*>, source
+C<url>). Applications instrumented on
 their own, such as L<CGI::Application>, adopt it and give it their name
 and HTTP status. Events captured during the request are sent once it is
 finished, i.e. when the application calls C<Finish> or accepts the next

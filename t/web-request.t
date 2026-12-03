@@ -102,7 +102,33 @@ describe 'Sentry::Web::Request' => sub {
     });
 
     is_deeply [events->[0]{request}, events->[0]{transaction}],
-      [$full_request, 'POST /users/1'];
+      [$full_request, 'POST /users/*'];
+  };
+
+  it 'leaves ids and tokens out of names made from the path' => sub {
+    my @paths = qw(
+      /users/42/posts /files/550e8400-e29b-41d4-a716-446655440000
+      /commits/0a1b2c3d4e /reset/k3Jd9sLq0vXa7TbPz2Wy /static/app.js /v2/items
+    );
+    for my $path (@paths) {
+      Sentry::Web::Request->in_scopes(sub ($) {
+        begin(name => "GET $path")->finish(200);
+      });
+    }
+    Sentry::Web::Request->in_scopes(sub ($) {
+      begin()->set_name('/users/:id/42', 'route')->finish(200);
+    });
+
+    is_deeply [map { $_->{transaction} } events->@*],
+      [
+        'GET /users/*/posts',
+        'GET /files/*',
+        'GET /commits/*',
+        'GET /reset/*',
+        'GET /static/app.js',
+        'GET /v2/items',
+        '/users/:id/42',
+      ];
   };
 
   it 'gives transactions only what describes the request' => sub {
