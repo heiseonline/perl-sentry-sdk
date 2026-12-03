@@ -10,7 +10,7 @@ use Sentry::Logger qw(logger);
 our @EXPORT_OK
   = qw(uuid4 truncate trim parameterize_segment merge random random_hex
   reject_unknown_attributes without_empty signal_handler at_exit is_exiting
-  rfc3339);
+  rfc3339 as_sdk_io is_sdk_io);
 
 use constant _URANDOM                 => '/dev/urandom';
 use constant _BYTE_VALUES             => 256;
@@ -208,6 +208,21 @@ sub rfc3339 ($epoch) {
   my $milliseconds = int(($epoch - int $epoch) * _MILLISECONDS_PER_SECOND);
   return strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch)
     . sprintf('.%03dZ', $milliseconds);
+}
+
+# Set while the SDK talks to Sentry itself: integrations recording HTTP
+# requests leave that I/O alone
+## no critic (Variables::ProhibitPackageVars)
+our $Sdk_io = 0;
+## use critic
+
+sub as_sdk_io ($cb) {
+  local $Sdk_io = 1;    ## no critic (Variables::ProhibitLocalVars)
+  return $cb->();
+}
+
+sub is_sdk_io () {
+  return $Sdk_io;
 }
 
 sub merge ($target, $source, $key) {

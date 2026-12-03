@@ -8,6 +8,7 @@ use HTTP::Tiny 0.076            ();
 use List::Util                  qw(min);
 use Sentry::Transport::Deadline ();
 use Sentry::Transport::Response ();
+use Sentry::Util                qw(as_sdk_io);
 use Time::HiRes;
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
@@ -69,17 +70,19 @@ sub send ($self, @requests) {
     $client->timeout(Sentry::Transport::Deadline->new(
       at => min(Time::HiRes::time + $self->timeout, $request->deadline // ())
     ));
-    my $response = $client->post(
-      $request->url,
-      {
-        headers => $request->headers,
-        content => $request->body,
+    my $response = as_sdk_io(sub {
+      $client->post(
+        $request->url,
+        {
+          headers => $request->headers,
+          content => $request->body,
 
-        # Only status and headers count. The body is dropped: kept, the
-        # endpoint could fill the memory until the deadline.
-        data_callback => sub { },
-      }
-    );
+          # Only status and headers count. The body is dropped: kept, the
+          # endpoint could fill the memory until the deadline.
+          data_callback => sub { },
+        }
+      );
+    });
     $request->respond(_response($response));
   }
   return;

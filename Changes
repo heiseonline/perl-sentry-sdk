@@ -874,6 +874,8 @@ Revision history for Sentry-SDK
       ("Failed: $@", an exception object) is reported as that exception;
       one captured before, e.g. by the Mojolicious plugin, which
       Mojolicious logs as well, is no second event.
+    - Instrumented calls leave $! and $? as the call set them, and the
+      SDK's own requests to Sentry are never recorded by integrations.
 
     Sending
 

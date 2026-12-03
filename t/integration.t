@@ -3,12 +3,14 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
+use Errno         ();
 use LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Integration;
 use Sentry::Integration::Base;
 use Sentry::Integration::Patcher ();
 use Sentry::SDK;
+use Sentry::Util qw(as_sdk_io);
 
 {
 
@@ -221,6 +223,42 @@ describe 'An integration' => sub {
 
     is $stderr, "[Sentry] WARNING: Sentry::SDK sends nothing: it has no DSN."
       . " set it in the panel\n";
+  };
+};
+
+describe 'in_span()' => sub {
+  it "keeps the code's \$! and \$?, whatever the SDK does afterwards" => sub {
+    my $integration = My::Integration->new;
+    my @status      = do {
+      $integration->in_span(
+        { op => 'test' },
+        sub ($) { ($!, $?) = (Errno::ENOENT(), 256) },
+        sub (@) { ($!, $?) = (0, 0) }
+      );
+      (0+ $!, $?);
+    };
+
+    is_deeply \@status, [Errno::ENOENT(), 256];
+  };
+};
+
+describe "The SDK's own I/O" => sub {
+  before each => sub {
+    Sentry::Integration::Patcher::restore_all();
+    Sentry::Integration->reset_installed;
+    Sentry::Integration::Base->_reset_disabled;
+  };
+
+  it 'is left alone by patched methods' => sub {
+    local $My::Library::VERSION = 2;
+    Sentry::SDK->init({
+      dsn                  => 'https://key@example.com/1',
+      default_integrations => 0,
+      integrations         => [My::Fragile->new],
+    });
+
+    is_deeply [My::Library->fetch, as_sdk_io(sub { My::Library->fetch })],
+      ['wrapped', 'original'];
   };
 };
 

@@ -8,6 +8,7 @@ use Sentry::Logger               qw(logger);
 use Sentry::Scope                ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
 use Sentry::Try                  qw(try_catch);
+use Sentry::Util                 qw(is_sdk_io);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -94,6 +95,7 @@ sub patch ($self, $module, $package, $method, $wrapper) {
         sub ($orig, @args) {
           my $integration
             = !$Disabled{$class}
+            && !is_sdk_io()
             && Sentry::Scope->get_client->get_integration($class)
             or return $orig->(@args);
           return $wrapper->($integration, $orig, @args);
@@ -193,14 +195,19 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
   };
   my $error = $ok ? undef : $@;
 
+  # What the code left in $! and $? (e.g. a failed connect, the status of a
+  # command) is what the application checks, not what the SDK leaves
+  my ($errno, $child_error) = (0+ $!, $?);
+
   guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
   guarded(sub {
     $span->status('internal_error') if defined $error && !$span->status;
     $span->finish;
   }) if $span;
 
+  ## no critic (Variables::RequireLocalizedPunctuationVars)
+  ($@, $!, $?) = ($errsv, $errno, $child_error);
   die $error unless $ok;
-  $@ = $errsv;    ## no critic (Variables::RequireLocalizedPunctuationVars)
   return $want ? @result : $result[0];
 }
 
@@ -296,7 +303,8 @@ L<Sentry::SDK/"init"> apply.
 
 Code of the SDK must never change what the application does: errors in a
 wrapper are logged, exceptions of the original method pass through
-unchanged, and the calling context (list, scalar, void) is kept.
+unchanged, and the calling context (list, scalar, void) is kept, as are
+C<$!> and C<$?>. Integrations leave the SDK's own requests to Sentry alone.
 
 =head1 ATTRIBUTES
 
