@@ -54,10 +54,11 @@ sub call ($self, $env) {
 }
 
 # The server answers with an error page of its own, which must not wait for
-# Sentry
+# Sentry. Frameworks instrumented on their own failed the request already.
 sub _fail ($env, $request, $error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { _MECHANISM->%* } });
+    { mechanism => { _MECHANISM->%* } })
+    if !$request->failed;
   $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR);
   return _release_after_response($env, $request) // $request->release_later;
 }

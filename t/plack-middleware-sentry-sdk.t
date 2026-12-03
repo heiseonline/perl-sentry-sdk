@@ -7,6 +7,7 @@ BEGIN {
     or Test::More::plan(skip_all => 'Plack is not installed');
 }
 
+use CGI ();
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
@@ -32,10 +33,27 @@ sub summaries () {
   ];
 }
 
+{
+
+  package My::App;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('dies');
+    $self->run_modes([qw(dies)]);
+  }
+
+  sub dies ($self) { die "run mode died\n" }
+}
+
 my $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
   my $path = $env->{PATH_INFO};
   push @held, Sentry::Transport::Queue->is_held;
-  die "app died\n"                      if $path eq '/dies';
+  die "app died\n" if $path eq '/dies';
+  if ($path eq '/cgiapp') {
+    local $ENV{CGI_APP_RETURN_ONLY} = 1;
+    My::App->new(QUERY => CGI->new({}))->run;
+  }
   Sentry::SDK->set_user({ id => $1 })   if $env->{QUERY_STRING} =~ /user=(\w+)/;
   Sentry::SDK->capture_message('hello') if $path eq '/capture';
   return sub ($responder) {
@@ -154,6 +172,16 @@ describe 'Plack::Middleware::SentrySDK' => sub {
         "app died\n",
         ['event',       'app died', 'auto.http.plack', undef],
         ['transaction', undef,      undef,             'internal_error'],
+      ];
+  };
+
+  it 'leaves exceptions to frameworks instrumented on their own' => sub {
+    eval { serve(uri => '/cgiapp') };
+
+    is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
+      [
+        ['event',       'auto.http.cgi_application', undef],
+        ['transaction', undef,                       'internal_error'],
       ];
   };
 
