@@ -10,7 +10,7 @@ no warnings 'experimental::signatures';
 # under Apache with mod_perl, reading MySQL, Memcached and Redis and calling
 # each other over HTTP. Checks through Sentry's API what arrived: transactions,
 # spans, the trace across the services, errors and the absence of
-# processing errors. Needs docker compose and a Sentry project
+# processing errors, logs, metrics, feedback and attachments. Needs docker compose and a Sentry project
 # to send to; run it locally:
 #
 #   SENTRY_E2E_HOST=sentry.example.com \
@@ -37,8 +37,11 @@ use constant {
   WAIT_SENTRY   => 600,    # seconds until the events are searchable (ingest may lag)
   POLL_SECONDS  => 5,
   CALL_OVERHEAD => 0.04,     # seconds a call may take beyond its callee (a send: ~0.1)
+  SENT_WITHIN   => 3,        # seconds until Sentry received what a request ended with
   EXTENDED      => !!$ENV{E2E_EXTENDED},    # backends beyond the common stack
 };
+# When Sentry received a log, when it was logged (nanoseconds)
+use constant LOG_TIMESTAMPS => qw(observed_timestamp timestamp_precise);
 
 my @missing = grep { !$ENV{$_} }
   qw(SENTRY_E2E_HOST SENTRY_E2E_ORG_PROJECT SENTRY_E2E_AUTH_TOKEN);
@@ -117,6 +120,11 @@ is request('/hot/loyalty/1')->{status}, 200, 'served after the hot deployment';
 is request('/checkout')->{status}, 502, 'checkout fails in the backend';
 is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
+is request('/cart/1')->{status}, 200, 'cart';
+is request('/payments/2')->{status}, 500, 'payment fails';
+my $support = request('/account/?rm=feedback&id=1');
+is $support->{status}, 200, 'support form';
+my $support_ids = eval { $json->decode($support->{content}) } // {};
 
 # Plain CGI: what the client receives must not depend on the SDK
 my %cgi_status = (
@@ -191,8 +199,14 @@ my @expected = (
   [modperl  => 'transaction', '#report'],
   [modperl  => 'transaction', '#crash http://modperl:8080/'],
   [modperl  => 'error',       '#crash http://modperl:8080/'],
-  [backend  => 'transaction', '/discounts/'],
+  [backend  => 'transaction', '/discounts/1'],
+  [frontend => 'transaction', '/payments/'],
+  [frontend => 'error',       '/payments/'],
+  [backend  => 'transaction', '/discounts/2'],
   [account  => 'error',       'stock-sync'],
+  [frontend => 'transaction', '/cart/'],
+  [account  => 'transaction', '#feedback'],
+  [account  => 'error',       '#feedback'],
   [cgi      => 'transaction', '/cgi-bin/hello.pl'],
   [cgi      => 'transaction', '/cgi-bin/missing.pl'],
   [cgi      => 'transaction', '/cgi-bin/crash.pl'],
@@ -331,6 +345,110 @@ subtest 'plain CGI' => sub {
   }
   my $crash = $event{'cgi error /cgi-bin/crash.pl'};
   is $crash && tag($crash, 'handled'), 'no', 'crash.pl: unhandled';
+};
+
+subtest 'logs and metrics of a request' => sub {
+  my $cart  = $event{'frontend transaction /cart/'} or return fail 'no cart transaction';
+  my $trace = $cart->{contexts}{trace}{trace_id};
+  my @logs  = explore(logs => "trace:$trace", 2,
+    'message', 'severity', 'logger.name', 'sentry.origin', 'tags[cart.value,number]',
+    LOG_TIMESTAMPS);
+  is_deeply [map { without_timestamps($_) } sort { $a->{message} cmp $b->{message} } @logs], [
+    { message => 'Cart 1 checked out', severity => 'info', 'logger.name' => 'main',
+      'sentry.origin' => 'auto.log.mojo_log', 'tags[cart.value,number]' => undef },
+    { message => 'Cart 1 has 3 items', severity => 'info', 'logger.name' => undef,
+      'sentry.origin' => undef, 'tags[cart.value,number]' => 59.97 },
+  ], 'Mojo::Log and the logger of the SDK';
+  ok !grep({ !sent_within($_) } @logs), 'sent when the request ended'
+    or diag explain \@logs;
+
+  is_deeply [sort { $a->{'metric.name'} cmp $b->{'metric.name'} }
+      explore(tracemetrics => "trace:$trace", 2, qw(metric.name metric.type value))], [
+    { 'metric.name' => 'cart.checkout', 'metric.type' => 'counter',      value => 1 },
+    { 'metric.name' => 'cart.value',    'metric.type' => 'distribution', value => 59.97 },
+  ], 'metrics';
+
+  my $order_trace = $order->{contexts}{trace}{trace_id};
+  is_deeply [sort { $a->{'tags[table,string]'} cmp $b->{'tags[table,string]'} }
+      explore(tracemetrics => "trace:$order_trace metric.name:order.lines", 2,
+      'metric.name', 'metric.type', 'tags[table,string]')], [
+    { 'metric.name' => 'order.lines', 'metric.type' => 'gauge', 'tags[table,string]' => 'prices' },
+    { 'metric.name' => 'order.lines', 'metric.type' => 'gauge', 'tags[table,string]' => 'stock' },
+  ], 'metrics of the PSGI backend';
+};
+
+subtest 'feedback on an error, with attachments' => sub {
+  my $error = $event{'account error #feedback'} or return fail 'no error of the support form';
+  is $error->{id}, $support_ids->{event}, 'error of the id capture_exception returned';
+  is_deeply [attachments($error->{id}, 1)], [['order.json', 'application/json']],
+    'error with the attachment of the scope';
+
+  my $feedback = feedback_event() or return fail "no feedback of $run";
+  is $feedback->{id}, $support_ids->{feedback}, 'feedback of the id capture_feedback returned';
+  is_deeply $feedback->{contexts}{feedback}, {
+    message => 'I was charged twice for order 1', name => 'Jane Doe',
+    contact_email => 'jane@example.com', associated_event_id => $error->{id}, type => 'default',
+  }, 'feedback context';
+  is tag($feedback, 'has_linked_error'), 'true', 'linked to the error';
+  is $feedback->{contexts}{trace}{trace_id}, $error->{contexts}{trace}{trace_id},
+    'in the trace of the error';
+  is_deeply [attachments($feedback->{id}, 2)],
+    [['order.json', 'application/json'], ['screen.png', 'image/png']],
+    'feedback with the attachments of the scope and of the hint';
+
+  my $trace = $error->{contexts}{trace}{trace_id};
+  my @logs  = explore(logs => "trace:$trace", 1,
+    'message', 'severity', 'tags[order.id,number]', LOG_TIMESTAMPS);
+  is_deeply [map { without_timestamps($_) } @logs],
+    [{ message => 'Order 1 charged twice', severity => 'warn', 'tags[order.id,number]' => 1 }],
+    'log of the FastCGI application';
+  ok !grep({ !sent_within($_) } @logs), 'sent when the request ended'
+    or diag explain \@logs;
+  is_deeply [explore(tracemetrics => "trace:$trace", 1, qw(metric.name metric.type value))],
+    [{ 'metric.name' => 'support.feedback', 'metric.type' => 'counter', value => 1 }],
+    'metric of the FastCGI application';
+};
+
+# The prefork manager logs before it forks its workers, which must not send
+# that again. The manager serves no request: it sends at exit.
+subtest 'logs of the prefork server' => sub {
+  my @logs = explore(logs =>
+    "release:$ENV{SENTRY_RELEASE} server.address:frontend logger.name:[Mojo::Server::Prefork,Mojo::Server::Daemon]",
+    11, qw(message logger.name));
+  is_deeply [sort map { (my $message = "$_->{'logger.name'}: $_->{message}") =~ s/\d+/N/g; $message } @logs], [
+    'Mojo::Server::Daemon: Listening at "http://N.N.N.N:N"',
+    'Mojo::Server::Daemon: Listening at "http://frontend:N"',
+    'Mojo::Server::Prefork: Creating process id file "/tmp/frontend.pid"',
+    'Mojo::Server::Prefork: Manager N started',
+    'Mojo::Server::Prefork: Manager N stopped',
+    ('Mojo::Server::Prefork: Stopping worker N gracefully (N seconds)') x 2,
+    ('Mojo::Server::Prefork: Worker N started') x 2,
+    ('Mojo::Server::Prefork: Worker N stopped') x 2,
+  ], 'each once';
+};
+
+subtest 'error raised in a module of the application' => sub {
+  my $payment = $event{'frontend error /payments/'} or return fail 'no error of the payment';
+  is_deeply [map { $_->{category} } ((entry($payment, 'breadcrumbs') // {})->{values} // [])->@*],
+    [qw(query query query My::Shop::Checkout http My::Shop::Checkout)],
+    'breadcrumbs of the queries, the logs and the call'
+    or diag explain entry($payment, 'breadcrumbs');
+  my ($frame) = grep { ($_->{function} // '') eq 'My::Shop::Checkout::charge' } frames($payment);
+  my %vars  = (($frame // {})->{vars} // {})->%*;
+  my $self  = delete $vars{'$self'};
+  my $items = delete(($vars{'$order'} // {})->{items});
+  is_deeply \%vars, {
+    '$order' => { id => 2, customer_id => 2, total => 19.99 },
+    '$amount' => '19.99', '$password' => '[Filtered]', '@skus' => [2],
+  }, 'local variables, the password filtered' or diag explain $frame;
+  like $self, qr/\AMy::Shop::Checkout=HASH\(0x[0-9a-f]+\)\z/, 'object as string';
+  TODO: {
+    local $TODO = 'cut at depth 3, sentry-python keeps 5 levels';
+    is_deeply $items, [{ sku => 2, quantity => 4 }], 'nested data';
+  }
+  is_deeply $payment->{user} && { $payment->{user}->%{qw(id username)} },
+    { id => 2, username => 'John Roe' }, 'user';
+  is tag($payment, 'payment_provider'), 'acme-pay', 'tag';
 };
 
 subtest 'connections to the database' => sub {
@@ -654,7 +772,7 @@ subtest 'mod_perl application' => sub {
     'parent is the frontend\'s span of the call';
 
   my ($discounts) = spans($report, op => 'http.client');
-  my $callee = $event{'backend transaction /discounts/'} // {};
+  my $callee = $event{'backend transaction /discounts/1'} // {};
   is $callee->{contexts}{trace}{parent_span_id}, $discounts && $discounts->{span_id},
     'its call continues in the backend';
   is_deeply [cache_spans($report)], [
@@ -716,6 +834,64 @@ sub overhead ($span, $transaction) {
     - ($transaction->{endTimestamp} - $transaction->{startTimestamp});
 }
 
+# Rows of a dataset of the Explore views (logs, tracemetrics): Sentry
+# stores them later than the events, so it waits for at least $min
+sub explore ($dataset, $query, $min, @fields) {
+  my $parameters = $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', per_page => 100,
+    dataset => $dataset, query => $query, field => \@fields,
+  });
+  my $deadline = time + WAIT_SENTRY;
+  while (1) {
+    my @rows = map {
+      my $row = $_;
+      +{ map { ($_ => $row->{$_}) } @fields }
+    } api("organizations/$org/events/?$parameters")->{data}->@*;
+    return @rows if @rows >= $min || time > $deadline;
+    sleep POLL_SECONDS;
+  }
+}
+
+sub without_timestamps ($log) {
+  my %log = $log->%*;
+  delete @log{+LOG_TIMESTAMPS};
+  return \%log;
+}
+
+# Whether Sentry received the log soon after it was logged, i.e. it was not
+# kept until the process exited
+sub sent_within ($log) {
+  my ($observed, $logged) = $log->@{+LOG_TIMESTAMPS};
+  return defined $observed && defined $logged
+    && ($observed - $logged) / 1e9 <= SENT_WITHIN;
+}
+
+# "name mimetype" of the attachments of an event, once Sentry has stored $min
+sub attachments ($event_id, $min) {
+  my $deadline = time + WAIT_SENTRY;
+  while (1) {
+    my @attachments = api("projects/$org/$project/events/$event_id/attachments/")->@*;
+    return sort { $a->[0] cmp $b->[0] } map { [$_->{name}, $_->{mimetype}] } @attachments
+      if @attachments >= $min || time > $deadline;
+    sleep POLL_SECONDS;
+  }
+}
+
+# The feedback of the run, which Sentry keeps as an issue of its own
+sub feedback_event () {
+  my $query = $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h',
+    query   => "issue.category:feedback e2e_run:$run",
+  });
+  my $deadline = time + WAIT_SENTRY;
+  until (time > $deadline) {
+    my ($issue) = api("organizations/$org/issues/?$query")->@*;
+    return api("organizations/$org/issues/$issue->{id}/events/latest/") if $issue;
+    sleep POLL_SECONDS;
+  }
+  return undef;
+}
+
 # Sessions of a release by status, as Sentry counts them
 sub sessions ($release) {
   my $query = $http->www_form_urlencode({
@@ -740,12 +916,12 @@ sub tag ($event, $key) {
   return $tag && $tag->{value};
 }
 
-# Deploys hypnotoad again while a request is in flight: the old workers
-# finish it, new ones take over
 # hypnotoad run to deploy again or to stop the server: under a release of
 # its own, so that what it sends stays apart from the requests' sessions
 sub hypnotoad_control () { (-e => "SENTRY_RELEASE=$ENV{SENTRY_RELEASE}-control") }
 
+# Deploys hypnotoad again while a request is in flight: the old workers
+# finish it, new ones take over
 sub hot_deployment () {
   my $pid = fork // die "fork: $!";
   if (!$pid) {
@@ -770,6 +946,11 @@ sub entry ($event, $type) {
 # Spans of the statements an event ran, without connecting
 sub queries ($event) {
   return grep { ($_->{description} // '') ne 'connect' } spans($event, op => 'db');
+}
+
+sub frames ($event) {
+  my $exception = entry($event, 'exception') or return;
+  return ($exception->{values}[-1]{stacktrace}{frames} // [])->@*;
 }
 
 sub spans ($event, %match) {

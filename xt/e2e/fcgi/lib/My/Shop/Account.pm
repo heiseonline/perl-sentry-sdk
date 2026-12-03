@@ -3,7 +3,8 @@
 # MySQL, Memcached and Redis, renders with Template Toolkit and calls the
 # Mojolicious frontend with LWP::UserAgent. With the profile "extended" also
 # DBIx::Class, XML::LibXSLT, IPC::Cmd, Net::FTP, MIME::Lite, Net::LDAP,
-# HTML::Template and SOAP::Lite.
+# HTML::Template and SOAP::Lite. Sends logs, metrics, feedback and
+# attachments.
 package My::Shop::Account;
 
 use strict;
@@ -62,6 +63,7 @@ sub setup {
     statement => 'statement',
     staff     => 'staff',
     quote     => 'quote',
+    feedback  => 'feedback',
     AUTOLOAD  => 'not_found',
   );
 }
@@ -244,6 +246,27 @@ sub history {
   my ($self) = @_;
   die My::Shop::Response::Redirect->new(
     url => '/account/?rm=profile&id=' . $self->query->param('id'));
+}
+
+# A support form: the error the customer ran into, with the order attached,
+# and their feedback on it with a screenshot
+sub feedback {
+  my ($self) = @_;
+  my $id = $self->query->param('id');
+  Sentry::SDK->configure_scope(sub {
+    $_[0]->add_attachment({ bytes => JSON::PP::encode_json({ order => 0 + $id }),
+      filename => 'order.json', content_type => 'application/json' });
+  });
+  eval { die "order $id was charged twice\n" };
+  my $event_id = Sentry::SDK->capture_exception($@);
+  my $feedback_id = Sentry::SDK->capture_feedback(
+    { message => "I was charged twice for order $id", name => 'Jane Doe',
+      email => 'jane@example.com', associated_event_id => $event_id },
+    { attachments => [{ bytes => "\x89PNG", filename => 'screen.png', content_type => 'image/png' }] });
+  Sentry::SDK->logger->warn('Order %s charged twice', [$id], { 'order.id' => 0 + $id });
+  Sentry::SDK->metrics->count('support.feedback');
+  $self->header_add(-type => 'application/json');
+  return JSON::PP::encode_json({ event => $event_id, feedback => $feedback_id });
 }
 
 sub not_found {

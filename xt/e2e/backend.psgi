@@ -1,4 +1,5 @@
-# PSGI service that reads MySQL with DBD::MariaDB and answers SOAP requests
+# PSGI service that reads MySQL with DBD::MariaDB, answers SOAP requests
+# and sends a metric
 use strict;
 use warnings;
 use DBI;
@@ -15,6 +16,7 @@ sub by_sku {
   my $rows = dbh()->selectall_arrayref(
     "SELECT t.sku, t.$column FROM $table t JOIN order_lines l ON l.sku = t.sku WHERE l.order_id = ?",
     undef, $order_id);
+  Sentry::SDK->metrics->gauge('order.lines', scalar @$rows, { attributes => { table => $table } });
   return [200, ['Content-Type' => 'application/json'], [encode_json({ map { $_->[0] => 0 + $_->[1] } @$rows })]];
 }
 

@@ -14,10 +14,12 @@ use LWP::UserAgent;
 use Mojo::JSON qw(decode_json);
 use MongoDB;
 use My::Shop::Cache;
+use My::Shop::Checkout;
 use Redis;
 use Search::Elasticsearch;
 
-plugin SentrySDK => { traces_sample_rate => 1 };
+# Mojo::Log goes to Sentry Logs as well, the prefork manager's too
+plugin SentrySDK => { traces_sample_rate => 1, enable_logs => 1 };
 plugin 'TtRenderer';
 app->renderer->paths(['/app/templates']);
 
@@ -121,6 +123,24 @@ get '/report-crash' => sub ($c) {
   $c->ua->get_p("$modperl/registry/report.pl?rm=crash" => { $c->run_header })->then(sub ($tx) {
     $c->render(status => $tx->result->is_success ? 200 : 502, text => 'report ' . $tx->result->code);
   })->catch(sub ($error) { $c->render(status => 502, text => "report: $error") });
+};
+
+# Logs and metrics, sent when the request has ended
+get '/cart/:id' => [id => qr/\d+/] => sub ($c) {
+  my $id = $c->param('id');
+  $c->log->info("Cart $id checked out");
+  Sentry::SDK->logger->info('Cart %s has %d items', [$id, 3], { 'cart.value' => 59.97 });
+  Sentry::SDK->metrics->count('cart.checkout');
+  Sentry::SDK->metrics->distribution('cart.value', 59.97, { unit => 'euro' });
+  $c->render(text => 'checked out');
+};
+
+# Fails a few calls deep in the application's code, after queries, a call
+# to the backend and logs: an error with breadcrumbs, user and tags
+get '/payments/:id' => [id => qr/\d+/] => sub ($c) {
+  My::Shop::Checkout->new(dbh => $c->dbh, log => $c->log, backend => $backend,
+    headers => [$c->run_header])->pay($c->param('id'));
+  $c->render(text => 'paid');
 };
 
 get '/checkout' => sub ($c) {
