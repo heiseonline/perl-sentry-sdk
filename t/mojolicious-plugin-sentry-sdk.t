@@ -383,8 +383,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ['GET /delayed', { 'http.status_code' => 201 }];
   };
 
+  # The environment holds only what a CGI one would, not the process's
   it 'filters credentials and personal data' => sub {
-    local $ENV{SERVER_NAME} = 'example.com';
+    local $ENV{SERVER_NAME} = 'example.org';
     local $ENV{DB_PASSWORD} = 'secret';
 
     $t->post_ok('/login?token=abc&page=2' =>
@@ -402,7 +403,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         { token => '[Filtered]', page     => 2 },
         { user  => 'jane',       password => '[Filtered]' },
         undef,
-        { SERVER_NAME => 'example.com' },
+        {
+          SERVER_NAME => '127.0.0.1',
+          SERVER_PORT => $t->ua->server->url->port
+        },
         '[Filtered]',
         '[Filtered]',
       ];
@@ -420,8 +424,15 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ->status_is(HTTP_OK);
 
     my $request = $http->requests->[0]{body}{request};
-    is_deeply [$request->{cookies}, $request->{headers}{Cookie}],
-      [{ my_app => '[Filtered]', lang => 'de' }, 'my_app=[Filtered]; lang=de'];
+    is_deeply [
+      $request->{cookies}, $request->{headers}{Cookie},
+      $request->{env}{REMOTE_ADDR}
+      ],
+      [
+        { my_app => '[Filtered]', lang => 'de' },
+        'my_app=[Filtered]; lang=de',
+        '127.0.0.1'
+      ];
   };
 
   it 'does not leak controllers' => sub {

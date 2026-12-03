@@ -86,6 +86,8 @@ sub _start_request ($c, $isolation) {
   my $request = Sentry::Web::Request->begin(
     data => Sentry::Web::RequestData::Mojo->new(
       req            => $req,
+      local_port     => $c->tx->local_port,
+      remote_address => $c->tx->remote_address,
       session_cookie => $c->app->sessions->cookie_name,
     ),
     name   => $req->method . ' ' . $req->url->path->to_abs_string,

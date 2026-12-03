@@ -7,6 +7,9 @@ use Mojo::Parameters;
 # holds nothing that holds the scope.
 has req => undef;
 
+# Of the connection; the request does not know them
+has [qw(local_port remote_address)];
+
 sub method ($self) {
   return $self->req->method;
 }
@@ -27,8 +30,16 @@ sub cookies ($self) {
   return { map { ($_->name, $_->value) } $self->req->cookies->@* };
 }
 
+# What a CGI environment would have, as other integrations send it. The
+# process environment is no request's, e.g. under the daemon or PSGI.
 sub env ($self) {
-  return \%ENV;
+  my $url  = $self->req->url;
+  my $port = $self->local_port;    # a string, as in CGI environments
+  return {
+    SERVER_NAME => $url->to_abs->host,
+    SERVER_PORT => $port && "$port",
+    REMOTE_ADDR => $self->remote_address,
+  };
 }
 
 sub body ($self, $scrubber) {
