@@ -26,6 +26,21 @@ use Sentry::Web::Request;
   }
   sub body ($self, $scrubber) { $scrubber->body({ name => 'jane' }) }
   sub env  ($self)            { { SERVER_NAME => 'example.com' } }
+
+  # A server's view: no body
+  package Local::ServerData;
+  use Sentry::Base 'Local::RequestData';
+
+  sub body ($self, $scrubber) {undef}
+
+  # A framework's view once its environment is gone (CGI under mod_perl
+  # after the response phase)
+  package Local::FrameworkData;
+  use Sentry::Base 'Sentry::Web::RequestData';
+
+  sub method ($self)            {'GET'}
+  sub url    ($self)            {'http://localhost/'}
+  sub body   ($self, $scrubber) { $scrubber->body({ name => 'jane' }) }
 }
 
 my $transport;
@@ -279,6 +294,29 @@ describe 'Sentry::Web::Request' => sub {
           op          => 'http.server',
         }];
     };
+  };
+
+  it 'describes adopted requests as the outer adapter saw them' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $outer = begin(data => Local::ServerData->new);
+      Sentry::Web::Request->in_scopes(sub ($) {
+        my $inner = begin(data => Local::FrameworkData->new);
+        Sentry::SDK->capture_message('oops');
+        $inner->finish(200);
+      });
+      $outer->finish(200);
+    });
+
+    is_deeply [map { $_->{request} } events->@*],
+      [
+        $full_request,
+        {
+          url          => 'https://example.com/users/1',
+          method       => 'POST',
+          query_string => { page => 2,             token => '[Filtered]' },
+          headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+        }
+      ];
   };
 };
 

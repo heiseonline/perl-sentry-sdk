@@ -591,8 +591,9 @@ Revision history for Sentry-SDK
       redirects; events are sent in a cleanup of the request's pool after
       the response, next to the PerlCleanupHandlers of the configuration.
       CGI::Application applications adopt the request instead of starting
-      a second transaction; events then get the request data of the
-      application, form bodies included. Prefork MPM only; it warns under
+      a second transaction; events keep the request data of the server
+      (URL and headers as the client sent them) with the form body the
+      application parsed. Prefork MPM only; it warns under
       threaded ones. Tested against Apache 2.4 with mod_perl 2.0.12
       (Debian 12) in CI.
     - Sentry::Integration::CGIApplication (default): every

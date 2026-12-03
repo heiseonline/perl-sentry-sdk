@@ -1,14 +1,15 @@
 package Sentry::Web::Request;
 use Sentry::Base -base;
 
-use Exporter                     qw(import);
-use List::Util                   qw(any);
-use Sentry::Logger               qw(logger);
-use Sentry::Scope                ();
-use Sentry::Tracing::Status      ();
-use Sentry::Transport::Queue     ();
-use Sentry::Try                  qw(try_catch);
-use Sentry::Web::Request::Handle ();
+use Exporter                          qw(import);
+use List::Util                        qw(any);
+use Sentry::Logger                    qw(logger);
+use Sentry::Scope                     ();
+use Sentry::Tracing::Status           ();
+use Sentry::Transport::Queue          ();
+use Sentry::Try                       qw(try_catch);
+use Sentry::Web::Request::Handle      ();
+use Sentry::Web::RequestData::Adopted ();
 
 # Its wrappers sit between the application and the code it calls: croak
 # reports the application's frames, as without the SDK
@@ -48,8 +49,7 @@ sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
 
-    # Frameworks parse the body, which servers leave to them
-    $outer->data($args{data}) if $args{data};
+    $outer->_adopt_data($args{data}) if $args{data};
     return Sentry::Web::Request::Handle->new(request => $outer);
   }
 
@@ -99,6 +99,19 @@ sub _headers ($data) {
       logger->error("Sentry::SDK failed to read the request headers: $error");
       return {};
     }
+  );
+}
+
+# Frameworks parse the body, which servers leave to them
+sub _adopt_data ($self, $framework) {
+  my $server = $self->data;
+  return $self->data(
+    $server
+    ? Sentry::Web::RequestData::Adopted->new(
+      server    => $server,
+      framework => $framework
+      )
+    : $framework
   );
 }
 
@@ -231,9 +244,10 @@ the response is complete.
 
 L</begin> returns the adapter's L<Sentry::Web::Request::Handle>. An adapter
 running inside another one (e.g. L<CGI::Application> under mod_perl) adopts
-the outer request: it may rename and fail the request, and its request data
-replaces that of the outer adapter (frameworks parse the body, servers do
-not). Finishing and sending stay with the outer adapter.
+the outer request: it may rename and fail the request, and the body it
+parsed joins the request data of the outer adapter (see
+L<Sentry::Web::RequestData::Adopted>). Finishing and sending stay with the
+outer adapter.
 
 =head1 METHODS
 

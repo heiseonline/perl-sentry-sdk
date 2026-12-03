@@ -64,7 +64,7 @@ write_from_template(
 ) for qw(httpd.conf httpd-parents.conf);
 start_apache($_) for qw(httpd httpd-parents);
 
-my $http = HTTP::Tiny->new(timeout => 10, keep_alive => 0);
+my $http = HTTP::Tiny->new(agent => 'test', timeout => 10, keep_alive => 0);
 my $base = "http://127.0.0.1:$port";
 my $seen = 0;
 
@@ -82,8 +82,12 @@ subtest 'a Registry script gets a transaction named after its path' => sub {
       mechanism => undef,
       user      => undef,
       release   => 'mod_perl-test',
-      url       => "http://127.0.0.1:$port/registry/hello.pl",
-      frames    => [],
+      request   => {
+        url     => "$base/registry/hello.pl",
+        method  => 'GET',
+        headers => { Host => "127.0.0.1:$port", 'User-Agent' => 'test' },
+      },
+      frames => [],
     }];
 };
 
@@ -150,15 +154,25 @@ subtest 'a PerlRun script gets a transaction' => sub {
 subtest 'a CGI::Application without the plugin adopts the request' => sub {
   $http->get("$base/registry/app.pl");
   $http->get("$base/registry/app.pl?rm=fails");
+  my @summaries = summaries(3)->@*;
 
   is_deeply [
-    map { [$_->{type}, $_->{name}, $_->{source}, $_->{mechanism}, $_->{status}
-    ] } summaries(3)->@*
+    (
+      map { [
+        $_->{type}, $_->{name}, $_->{source}, $_->{mechanism}, $_->{status}
+      ] } @summaries
+    ),
+    $summaries[0]{request},
     ],
     [
       ['transaction', 'My::App#show', 'component', undef,            'ok'],
       ['event', 'My::App#fails', undef, 'auto.http.cgi_application', undef],
       ['transaction', 'My::App#fails', 'component', undef, 'internal_error'],
+      {
+        url     => "$base/registry/app.pl",
+        method  => 'GET',
+        headers => { Host => "127.0.0.1:$port", 'User-Agent' => 'test' },
+      },
     ];
 };
 
@@ -221,7 +235,8 @@ subtest 'a virtual host initializing its own interpreter in <Perl>' => sub {
     [wait_for_lines($cleanup_log)],
     ],
     [
-      "hello\n", [['transaction', 'GET /perlrun/hello.pl', 'vhost-test']],
+      "hello\n",
+      [['transaction', 'GET /perlrun/hello.pl', 'vhost-test']],
       ['/perlrun/hello.pl traced']
     ];
 };
@@ -319,7 +334,7 @@ sub summaries ($count) {
         mechanism => $exception->{mechanism}{type},
         user      => $event->{user},
         release   => $event->{release},
-        url       => $event->{request}{url},
+        request   => $event->{request},
         frames    => $exception->{stacktrace}{frames} // [],
       }
     } @new

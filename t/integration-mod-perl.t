@@ -197,17 +197,33 @@ describe 'Sentry::Integration::ModPerl' => sub {
     };
 
   it 'lets CGI::Application adopt the request' => sub {
-    local %ENV = (%ENV, CGI_APP_RETURN_ONLY => 1, REQUEST_METHOD => 'GET');
     serve(
-      request(unparsed_uri => '/cgi-bin/app.pl'),
+      request(
+        unparsed_uri => '/cgi-bin/app.pl?page=2',
+        headers      => [[Host => 'example.com'], ['User-Agent' => 'test']],
+      ),
       sub ($r) {
+
+        # As mod_perl sets it for the response phase only
+        local %ENV
+          = (%ENV, CGI_APP_RETURN_ONLY => 1, REQUEST_METHOD => 'GET');
         CGI::initialize_globals();
         capture { My::App->new->run };
       }
     );
 
-    is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
-      [['transaction', 'My::App#hello', 'component']];
+    is_deeply [map { [$_->@{qw(type transaction request)}] }
+        $transport->events->@*],
+      [[
+        'transaction',
+        'My::App#hello',
+        {
+          url          => 'http://example.com/cgi-bin/app.pl',
+          method       => 'GET',
+          query_string => { page => 2 },
+          headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+        }
+      ]];
   };
 
   for my $class (qw(My::App::DyingSetup My::App::DyingModeParam)) {
