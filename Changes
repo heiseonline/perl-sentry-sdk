@@ -130,6 +130,21 @@ Revision history for Sentry-SDK
       local::lib and Carton (local/lib/perl5) are never in_app, also inside
       the project root. Migration: adapt before_send hooks and fingerprint
       rules reading frames.
+    - Frames of scripts have no module: code of package main, of .psgi
+      files loaded by Plack (package Plack::Sandbox::<encoded path>), of
+      scripts of ModPerl::Registry, ModPerl::PerlRun and their subclasses
+      (ModPerl::ROOT::<handler class>::<encoded path>) and of CGI::Compile
+      (Plack's CGI wrappers). Sentry groups frames of Perl by module where
+      there is one, else by the file's base name, never by line: a module
+      shared by all scripts merged their errors into one issue, one named
+      after the path opened new issues in every deploy directory (scripts
+      of the same base name in different directories still share issues
+      of the same call path). Their functions name Plack::Sandbox,
+      ModPerl::ROOT::<handler class> or CGI::Compile::ROOT instead of the
+      path package. Frames of Mojolicious templates are
+      named like the template (`x.html.ep` instead of `template
+      "x.html.ep"`, also from a DATA section). Migration: none; errors of
+      scripts open new issues once.
     - Stack traces leave out the frames of eval blocks, which repeated
       the place of the eval (a second frame at the eval for every
       `eval { ... }`), as other languages show no frame for a try block.
@@ -797,14 +812,6 @@ Revision history for Sentry-SDK
       place (e.g. `die "failed\n"` in two subroutines) is reported with its
       own stack trace instead of the one of the first throw. Rethrows keep
       the original stack trace, also from Try::Tiny catch blocks.
-    - Frames of a .psgi file loaded by Plack (plackup, Starman and other
-      servers) have module and function Plack::Sandbox(::name) instead of
-      a package named after the file's encoded path, so that their errors
-      keep their issue when the application moves to another directory.
-      Likewise, scripts of ModPerl::Registry, ModPerl::PerlRun and their
-      subclasses have module ModPerl::ROOT::<handler class> (e.g.
-      ModPerl::ROOT::ModPerl::Registry) instead of a package named after
-      the script's encoded path.
     - abs_path of frames is absolute also for files perl names relatively
       (a script started as `perl script.pl`, modules of `use lib 'lib'`):
       they are resolved against the working directory at the time the SDK

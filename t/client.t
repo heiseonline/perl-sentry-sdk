@@ -312,10 +312,10 @@ describe 'Sentry::Client' => sub {
       $client->_options->@{qw(in_app_include in_app_exclude)}
         = (['Test::Spec'], ['main']);
       $client->capture_exception("boom\n");
-      my %in_app = map { ($_->{module} => $_->{in_app}) }
+      my %in_app = map { ($_->{module} // 'script' => $_->{in_app}) }
         sent_exceptions($transport)->[0]{stacktrace}{frames}->@*;
 
-      is_deeply [@in_app{qw(main Test::Spec)}], [false, true];
+      is_deeply [@in_app{qw(script Test::Spec)}], [false, true];
     };
 
     it 'locates application files by the project root' => sub {

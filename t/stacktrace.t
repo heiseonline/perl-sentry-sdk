@@ -36,7 +36,7 @@ describe 'Sentry::Stacktrace' => sub {
 
       is_deeply summary($stacktrace),
         [
-          ['main',    12, undef],
+          [undef,     12, undef],
           ['My::App', 7,  'My::App::outer'],
           ['My::App', 3,  'My::App::inner'],
         ];
@@ -54,7 +54,7 @@ describe 'Sentry::Stacktrace' => sub {
       );
 
       is_deeply summary($stacktrace),
-        [['main', 9, undef], ['My::App', 3, 'My::App::run']];
+        [[undef, 9, undef], ['My::App', 3, 'My::App::run']];
     };
 
     it 'keeps the frames of eval strings' => sub {
@@ -69,7 +69,7 @@ describe 'Sentry::Stacktrace' => sub {
 
       is_deeply summary($stacktrace),
         [
-          ['main',    9, undef],
+          [undef,     9, undef],
           ['My::App', 3, 'My::App::run'],
           ['My::App', 1, 'My::App::run'],
         ];
@@ -83,53 +83,54 @@ describe 'Sentry::Stacktrace' => sub {
       is_deeply [grep { $_->line == $line } $stacktrace->frames->@*], [];
     };
 
-    # Plack::Util names it after the encoded path of the .psgi file
-    it 'names the package of a .psgi file the same in every directory' =>
-      sub {
-        my $sandbox    = 'Plack::Sandbox::_2fsrv_2frelease_2d42_2fapp_2epsgi';
+    # Sentry groups by module where a frame has one, else by the file's
+    # base name. These packages are named after the encoded path of the file
+    # (and the handler class), so no module: issues per script, the same in
+    # every deploy directory.
+    my %generated = (
+      'a .psgi file' => [
+        'Plack::Sandbox::_2fapp_2frelease_2d42_2fapp_2epsgi',
+        '/app/release-42/app.psgi',
+        'Plack::Sandbox',
+      ],
+      'a Registry script' => [
+        'ModPerl::ROOT::ModPerl::Registry::app_release_2d42_report_2epl',
+        '/app/release-42/report.pl',
+        'ModPerl::ROOT::ModPerl::Registry',
+      ],
+      'a script of CGI::Compile' => [
+        'CGI::Compile::ROOT::app_release_2d42_report_2ecgi',
+        '/app/release-42/report.cgi',
+        'CGI::Compile::ROOT',
+      ],
+    );
+    for my $kind (sort keys %generated) {
+      it "gives the frames of $kind no module" => sub {
+        my ($package, $file, $stable) = $generated{$kind}->@*;
         my $stacktrace = Sentry::Stacktrace->new(
           origin        => $origin,
           caller_frames => [
-            [$sandbox, '/srv/release-42/app.psgi', 3,   "${sandbox}::helper"],
-            [$sandbox, '/srv/release-42/app.psgi', 9,   "${sandbox}::__ANON__"],
-            ['Plack::Util', '/lib/Plack/Util.pm',  145, 'Plack::Util::run_app'],
+            [$package,       $file,                 3,   "${package}::helper"],
+            [$package,       $file,                 9,   "${package}::handler"],
+            ['Some::Server', '/lib/Some/Server.pm', 145, 'Some::Server::run'],
           ],
         );
 
-        is_deeply summary($stacktrace),
-        [
-          ['Plack::Util',    145, undef],
-          ['Plack::Sandbox', 9,   'Plack::Util::run_app'],
-          ['Plack::Sandbox', 3,   'Plack::Sandbox::__ANON__'],
-        ];
-      };
-
-    # ModPerl::RegistryCooker names it after the handler class and the
-    # encoded path of the script
-    it 'names the package of a Registry script the same in every directory' =>
-      sub {
-        my $root       = 'ModPerl::ROOT::ModPerl::Registry';
-        my $script     = "${root}::srv_release_2d42_htdocs_report_2epl";
-        my $file       = '/srv/release-42/htdocs/report.pl';
-        my $stacktrace = Sentry::Stacktrace->new(
-          origin        => $origin,
-          caller_frames => [
-            [$script, $file, 3, "${script}::helper"],
-            [$script, $file, 9, "${script}::handler"],
+        is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
+            $stacktrace->frames->@*],
+          [
+            ['Some::Server', '/lib/Some/Server.pm', 145, undef],
             [
-              'ModPerl::RegistryCooker', '/lib/ModPerl/RegistryCooker.pm',
-              204,                       'ModPerl::RegistryCooker::run'
+              undef, 'release-42/' . ($file =~ s{.*/}{}r),
+              9,     'Some::Server::run'
             ],
-          ],
-        );
-
-        is_deeply summary($stacktrace),
-        [
-          ['ModPerl::RegistryCooker', 204, undef],
-          [$root,                     9,   'ModPerl::RegistryCooker::run'],
-          [$root,                     3,   "${root}::handler"],
-        ];
+            [
+              undef, 'release-42/' . ($file =~ s{.*/}{}r),
+              3,     "${stable}::handler"
+            ],
+          ];
       };
+    }
 
     it 'leaves out frames of the SDK and of helpers' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
@@ -147,7 +148,7 @@ describe 'Sentry::Stacktrace' => sub {
       );
 
       is_deeply summary($stacktrace),
-        [['main', 5, undef], ['My::App', 3, 'My::App::handler'],];
+        [[undef, 5, undef], ['My::App', 3, 'My::App::handler'],];
     };
 
     it 'classifies frames by their origin' => sub {

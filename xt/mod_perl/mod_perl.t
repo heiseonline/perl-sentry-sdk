@@ -305,18 +305,16 @@ subtest 'a graceful restart keeps the requests traced' => sub {
     ];
 };
 
-# Named after the handler class, not the script's path, which changes with
-# every deploy directory
+# Without module, as all scripts share the handler class: Sentry groups
+# them by file. The function names the handler class, not the script's
+# path, which changes with every deploy directory.
 subtest 'errors of Registry scripts carry their stack trace' => sub {
   $http->get("$base/registry/dies.pl");
   my ($event) = grep { $_->{type} eq 'event' } summaries(2)->@*;
 
   is_deeply [map { [$_->{module}, $_->{function}] }
     grep { ($_->{filename} // '') =~ m{dies\.pl\z} } $event->{frames}->@*],
-    [[
-      'ModPerl::ROOT::ModPerl::Registry',
-      'ModPerl::ROOT::ModPerl::Registry::handler'
-    ]];
+    [[undef, 'ModPerl::ROOT::ModPerl::Registry::handler']];
 };
 
 subtest 'the server logged no errors of the SDK' => sub {

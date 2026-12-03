@@ -135,9 +135,12 @@ describe 'Sentry::Integration::DieHandler' => sub {
     it 'contains no frames of the SDK' => sub {
       eval { throws_string() };
       is_deeply [
-        grep { "$_->{module} @{[ $_->{function} // '' ]}" =~ /Sentry::/ }
-          captured_frames($@)->@*
-      ], [];
+        grep {
+          join(q{ }, map { $_ // q{} } $_->@{qw(module function)})
+            =~ /Sentry::/
+        } captured_frames($@)->@*
+        ],
+        [];
     };
 
     it 'keeps the original location on rethrow' => sub {

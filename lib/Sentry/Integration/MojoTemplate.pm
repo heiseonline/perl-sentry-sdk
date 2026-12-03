@@ -82,10 +82,18 @@ sub _fix_exception ($self, $mojo_template, $output) {
 # `inline template "<md5 of the text>"`; render_file names it by its path,
 # of which the directories would only show where the application lives.
 sub _description ($name) {
-  my ($template) = $name =~ /\Atemplate "(.*)"(?: from DATA section)?\z/s;
+  my $template = _template_name($name);
   return $template if defined $template;
   return _INLINE   if $name =~ /\Ainline template "/ || $name eq _DEFAULT_NAME;
   return File::Spec->file_name_is_absolute($name) ? basename($name) : $name;
+}
+
+# Of templates Mojolicious renders by name, also those of a DATA section.
+# Frames name them without the quotes (#line directives cannot have them).
+sub _template_name ($name) {
+  my (undef, $template)
+    = $name =~ /\Atemplate ("?)(.*?)\1(?: from DATA section)?\z/s;
+  return $template;
 }
 
 # What the wrapper uses of templates and their exceptions
@@ -99,11 +107,16 @@ sub incompatibility ($self, $module) {
 # The namespace of template code is the same for all templates, and the one
 # of Mojolicious::Plugin::EPRenderer contains a hash value, which would mess up
 # issue grouping. Without module and function, Sentry falls back to the
-# template's filename. In caller() layout a frame names the subroutine called
-# there, so the one compiled from a template shows up in its calling frame.
+# template's file, named like the template (`x.html.ep`, relative to the
+# templates directory) instead of `template "x.html.ep"`. In caller() layout
+# a frame names the subroutine called there, so the one compiled from a
+# template shows up in its calling frame.
 sub _fix_template_stack_frames($namespace, $exc) {
   for my $frame ($exc->frames->@*) {
-    $frame->[0] = '' if $frame->[0] && $frame->[0] eq $namespace && $frame->[1];
+    if ($frame->[0] && $frame->[0] eq $namespace && $frame->[1]) {
+      $frame->[0] = '';
+      $frame->[1] = _template_name($frame->[1]) // $frame->[1];
+    }
 
     my $subroutine = \$frame->[Sentry::Stacktrace::CALLER_SUBROUTINE];
     next              if !$$subroutine || $$subroutine !~ s/^\Q$namespace\E:://;

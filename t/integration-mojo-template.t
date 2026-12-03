@@ -137,29 +137,33 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       [1, 'internal_error'];
   };
 
-  it 'fixes stacktrace' => sub {
-    $integration->fix_stacktrace(1);
-    my $scope = Sentry::Scope->get_current_scope;
-    my $span  = Sentry::Tracing::Span->new();
-    $scope->set_span($span);
+  # As Mojolicious names its templates, also those of a DATA section
+  for my $name ('template "foo.html.ep"',
+    'template "foo.html.ep" from DATA section') {
+    it "fixes the stack trace of $name" => sub {
+      $integration->fix_stacktrace(1);
+      my $scope = Sentry::Scope->get_current_scope;
+      my $span  = Sentry::Tracing::Span->new();
+      $scope->set_span($span);
 
-    my $mt = Mojo::Template->new(
-      name      => 'tmpl foo',
-      namespace => 'Mojo::Template::Sandbox::deadbeef'
-    );
-    my $output = $mt->render("line 1\n<% main::fails_in_helper(); %>\n");
-    my @frames = Sentry::Stacktrace->new(caller_frames => $output->frames)
-      ->frames->@[-2, -1];
+      my $mt = Mojo::Template->new(
+        name      => $name,
+        namespace => 'Mojo::Template::Sandbox::deadbeef'
+      );
+      my $output = $mt->render("line 1\n<% main::fails_in_helper(); %>\n");
+      my @frames = Sentry::Stacktrace->new(caller_frames => $output->frames)
+        ->frames->@[-2, -1];
 
-    # The template frame has neither module nor function, the helper's
-    # function is kept
-    is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
-        @frames],
-      [
-        ['',     'tmpl foo', 2,                undef],
-        ['main', __FILE__,   $HELPER_DIE_LINE, 'main::fails_in_helper'],
-      ];
-  };
+      # The template frame has neither module nor function and is named
+      # like the template file, the helper's function is kept
+      is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
+          @frames],
+        [
+          [undef, 'foo.html.ep', 2,                undef],
+          [undef, __FILE__,      $HELPER_DIE_LINE, 'main::fails_in_helper'],
+        ];
+    };
+  }
 
   it 'strips a namespace with regex metacharacters literally' => sub {
     my $exception = Mojo::Exception->new('x');
@@ -188,11 +192,14 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     );
     my $output = $mt->render('<% die "boom"; %>');
 
-    is ref $output, 'Mojo::Exception';
-    my ($module, $filename, undef, $subroutine) = $output->frames->[0]->@*;
-    is $module,     'Mojo::Template::Sandbox::deadbeef';
-    is $filename,   'tmpl foo';
-    is $subroutine, 'Mojo::Template::__ANON__';
+    is_deeply [ref $output, [$output->frames->[0]->@[0, 1, 3]]],
+      [
+        'Mojo::Exception',
+        [
+          'Mojo::Template::Sandbox::deadbeef', 'tmpl foo',
+          'Mojo::Template::__ANON__'
+        ]
+      ];
   };
 };
 

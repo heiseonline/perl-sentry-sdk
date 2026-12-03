@@ -61,15 +61,15 @@ sub _build_frames ($self) {
     next
       if $subroutine eq '(eval)' && !defined $caller_frame->[CALLER_EVALTEXT];
 
-    $module = _stable_package($module);
+    my $package = _stable_package($module);
     push @frames,
       Sentry::Stacktrace::Frame->new(
-        module                 => $module,
+        module                 => _names_code($module) ? $package : undef,
         abs_path               => $origin->abs_path($filename),
         filename               => $origin->filename($filename),
         line                   => $line,
         function               => _stable_function($enclosing),
-        in_app                 => $origin->is_in_app($module, $filename),
+        in_app                 => $origin->is_in_app($package, $filename),
         include_source_context => $self->include_source_context,
       );
 
@@ -80,12 +80,26 @@ sub _build_frames ($self) {
   return grep { $self->frame_filter->($_) } @frames;
 }
 
-# Packages named after the encoded absolute path of a file, which would
-# group the errors of every deploy directory anew: Plack::Util compiles a
-# .psgi file into Plack::Sandbox::<path>, ModPerl::Registry, PerlRun and
-# their subclasses scripts into ModPerl::ROOT::<handler class>::<path>
+# Packages named after the encoded absolute path of a file: Plack::Util
+# compiles a .psgi file into Plack::Sandbox::<path>, ModPerl::Registry,
+# PerlRun and their subclasses scripts into ModPerl::ROOT::<handler
+# class>::<path>, CGI::Compile (Plack's CGI wrappers) into
+# CGI::Compile::ROOT::<path>
 use constant _PATH_PACKAGE =>
-  qr/\A(Plack::Sandbox|ModPerl::ROOT::\w+(?:::\w+)*)::\w+\z/;
+  qr/\A(Plack::Sandbox|(?:ModPerl|CGI::Compile)::ROOT(?:::\w+)*?)::\w+\z/;
+
+# Sentry groups the frames of platform perl by module where they have one,
+# else by the file's base name, never by line. A package shared by many
+# files (main of every script, those named after a file's path, the
+# template namespaces emptied by the template integrations) would merge the
+# errors of all of them into one issue: their frames name only the file.
+sub _names_code ($package) {
+  return
+       defined $package
+    && length $package
+    && $package ne 'main'
+    && $package !~ _PATH_PACKAGE;
+}
 
 sub _stable_package ($package) {
   return defined $package ? $package =~ s/${\_PATH_PACKAGE}/$1/r : undef;
