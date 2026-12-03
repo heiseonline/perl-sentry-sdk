@@ -8,7 +8,8 @@
 #            needs neither
 #   latest   the newest of everything, optional features, recommended and
 #            suggested modules included: what a fresh installation of a
-#            Mojolicious application gets today
+#            Mojolicious application gets today, plus the test
+#            recommendations, so that the tests of optional integrations run
 #   develop  latest plus the developer tools of the cpanfile: the style tools
 #            at their pinned versions and Minilla
 #
@@ -75,6 +76,7 @@ case $set_name in
     # cpanm --with-recommends/--with-suggests would install those of every
     # dependency
     optional="$(prereqs runtime recommends) $(prereqs runtime suggests)"
+    optional="$optional $(prereqs test recommends)"
     # shellcheck disable=SC2086 # module names contain no whitespace
     install $optional
     if [[ $set_name == develop ]]; then
