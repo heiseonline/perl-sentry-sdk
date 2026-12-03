@@ -18,7 +18,13 @@ my $Library_dirs;
 # closest to that, also after the application changed it.
 my $Start_dir = Cwd::getcwd();
 
+# Code given with perl -e is the application's. Embedding interpreters
+# (mod_perl) name their own outermost frame -e, too: then $0 is the
+# server. Taken at loading, before applications set a process title.
+my $Program = $0;
+
 has project_root   => sub { Cwd::getcwd() };
+has program        => $Program;
 has library_dirs   => sub { $Library_dirs //= [_detect_library_dirs()] };
 has in_app_include => sub { [] };
 has in_app_exclude => sub { [] };
@@ -27,6 +33,7 @@ has in_app_exclude => sub { [] };
 sub is_in_app ($self, $module, $filename) {
   return 1 if _has_module_prefix($module, $self->in_app_include);
   return 0 if _has_module_prefix($module, $self->in_app_exclude);
+  return $self->program eq '-e' ? 1 : 0 if $filename eq '-e';
   return 0 if defined $self->_library_dir_of($filename);
 
   # Relative names are either relative to an application lib directory or no

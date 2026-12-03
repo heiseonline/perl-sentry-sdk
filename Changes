@@ -837,6 +837,9 @@ Revision history for Sentry-SDK
 
     - Stack traces no longer contain frames of the SDK (e.g. of the die
       handler integration).
+    - The outermost frame of mod_perl's embedded interpreter (file -e) is
+      no longer marked as application code; code of a `perl -e` one-liner
+      still is.
     - Exception objects without stack trace of their own (e.g.
       Template::Exception) and unblessed references get the stack of the
       place they were thrown, recorded by the die handler as for strings,

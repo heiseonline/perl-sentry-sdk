@@ -35,6 +35,20 @@ describe 'Sentry::Stacktrace::Origin' => sub {
         [1, 1, 0, 0, 0, 0, 0, 1, 1, 1];
     };
 
+    # mod_perl's embedded interpreter names its outermost frame -e
+    it 'treats -e as application code only in a perl -e program' => sub {
+      is_deeply [
+        map {
+          Sentry::Stacktrace::Origin->new(program => $_)
+            ->is_in_app('main', '-e')
+            ? 1
+            : 0
+        } '-e',
+        '/usr/sbin/apache2'
+        ],
+        [1, 0];
+    };
+
     it 'treats relative paths into a library directory as library code' =>
       sub {
         my $cwd = getcwd();
