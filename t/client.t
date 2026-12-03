@@ -394,6 +394,150 @@ describe 'Sentry::Client' => sub {
     };
   };
 
+  # Like sentry-python's EventScrubber: the data the application sets
+  describe 'scrubbing' => sub {
+    my $sent = sub ($event, %options) {
+      $client->_options->{$_} = $options{$_} for keys %options;
+      my $seen;
+      $client->_options->{before_send}
+        = $client->_options->{before_send_transaction}
+        = sub ($event, $) { $seen = $event };
+      $client->capture_event($event);
+      return $seen;
+    };
+    my %data = (
+      password   => 'hunter2',
+      nested     => { api_key => 'abc', list => [{ token => 'x' }], n => 1 },
+      ip_address => '192.0.2.1',
+    );
+    my %scrubbed = (
+      password => '[Filtered]',
+      nested   => {
+        api_key => '[Filtered]',
+        list    => [{ token => '[Filtered]' }],
+        n       => 1
+      },
+      ip_address => '[Filtered]',
+    );
+
+    it 'filters credentials and personal data before before_send' => sub {
+      my $event = $sent->({
+        message     => 'scrubbed',
+        extra       => {%data},
+        user        => { id    => 1, %data },
+        contexts    => { app   => { secret => 's' } },
+        tags        => { token => 't' },
+        breadcrumbs => [{ message => 'b', data => {%data} }],
+        request     => {
+          url          => 'https://example.com/?token=abc#t',
+          query_string => 'a=1&password=x',
+          headers      =>
+            { Authorization => 'Basic x', 'X-Real-IP' => '192.0.2.1' },
+          cookies => { sessionid => 'abc' },
+          data    => {%data},
+          env     => { SERVER_NAME => 'example.com', SECRET_KEY => 's' },
+        },
+      });
+
+      is_deeply [@$event{qw(extra user contexts tags breadcrumbs request)}],
+        [
+          {%scrubbed},
+          { id => 1, %scrubbed },
+          {
+            app     => { secret => 's' },
+            runtime => $event->{contexts}{runtime},
+            os      => $event->{contexts}{os}
+          },
+          { token => 't' },
+          [{ message => 'b', data => {%scrubbed} }],
+          {
+            url          => 'https://example.com/?token=[Filtered]',
+            query_string => 'a=1&password=[Filtered]',
+            headers      =>
+            { Authorization => '[Filtered]', 'X-Real-IP' => '[Filtered]' },
+            data => {%scrubbed},
+            env  => { SERVER_NAME => 'example.com' },
+          },
+        ];
+    };
+
+    it 'filters headers in any data like those of the request' => sub {
+      my %headers = (
+        cookie => 'sessionid=abc',
+        env    => {
+          HTTP_COOKIE          => 'a=1',
+          HTTP_X_FORWARDED_FOR => '192.0.2.1',
+          HTTP_REFERER         => 'https://example.com/?token=abc',
+        },
+        'X-Forwarded-Email' => 'jane@example.com',
+      );
+      my $event = $sent->({
+        message     => 'scrubbed',
+        extra       => {%headers},
+        breadcrumbs => [{ data => { set_cookie => 'id=1' } }],
+      });
+
+      is_deeply [$event->{extra}, $event->{breadcrumbs}[0]{data}],
+        [
+          {
+            cookie => '[Filtered]',
+            env    => {
+              HTTP_COOKIE          => '[Filtered]',
+              HTTP_X_FORWARDED_FOR => '[Filtered]',
+              HTTP_REFERER         => 'https://example.com/?token=[Filtered]',
+            },
+            'X-Forwarded-Email' => '[Filtered]',
+          },
+          { set_cookie => '[Filtered]' }
+        ];
+    };
+
+    # Forms of Sentry's protocol
+    it 'filters headers and query strings given as pairs' => sub {
+      my $event = $sent->({
+        message => 'scrubbed',
+        request => {
+          headers      => [['Authorization', 'Basic x'], ['Accept', '*/*']],
+          query_string => [['token',         'abc'],     ['a',      '1']],
+        },
+      });
+
+      is_deeply $event->{request},
+        {
+          headers      => [['Authorization', '[Filtered]'], ['Accept', '*/*']],
+          query_string => [['token',         '[Filtered]'], ['a',      '1']],
+        };
+    };
+
+    it 'keeps personal data with send_default_pii' => sub {
+      my $event = $sent->(
+        {
+          message => 'scrubbed',
+          user    => { ip_address => '192.0.2.1', password => 'p' }
+        },
+        send_default_pii => 1
+      );
+
+      is_deeply $event->{user},
+        { ip_address => '192.0.2.1', password => '[Filtered]' };
+    };
+
+    it 'filters the data of spans' => sub {
+      my $event = $sent->({
+        type        => 'transaction',
+        transaction => 'tx',
+        spans       => [{ op => 'db', data => { %data, 'db.system' => 'x' } }],
+        contexts    => { trace => { op => 'http', data => {%data} } },
+      });
+
+      is_deeply [$event->{spans}[0]{data}, $event->{contexts}{trace}],
+        [
+          { %scrubbed, 'db.system' => 'x' },
+          { op => 'http', data => {%scrubbed} }
+        ];
+    };
+  };
+
   describe 'before_send_transaction' => sub {
     before each => sub {
       $client->_options->{before_send_transaction} = sub ($event, $hint) {

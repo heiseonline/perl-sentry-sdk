@@ -104,9 +104,13 @@ this option) are sent.
 
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by `[Filtered]`, in addition to the built-in list (see
-[Sentry::DataScrubber](https://metacpan.org/pod/Sentry%3A%3ADataScrubber)). Strings match names equal to them apart from case
-and separators, regexes are matched against the name. The session cookie of
-[Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK) is filtered automatically.
+[Sentry::DataScrubber](https://metacpan.org/pod/Sentry%3A%3ADataScrubber)):
+in the request data, `extra`, `user` and the data of breadcrumbs and spans,
+also those the application sets; not in contexts and tags, as in
+sentry-python. Strings match names equal to them apart from case and
+separators, regexes are matched against the name. The session cookie of
+[Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK)
+is filtered automatically.
 
 ### max\_request\_body\_size
 

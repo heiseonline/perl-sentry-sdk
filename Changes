@@ -841,6 +841,13 @@ Revision history for Sentry-SDK
       like ids or tokens become "*" in spans and breadcrumbs: session stores
       key by the session id, which was sent with every error event, a
       credential like the filtered session cookie.
+    - Credentials (and, without send_default_pii, keys such as ip_address)
+      are filtered in what the application sets on events too, as with
+      sentry-python's EventScrubber: extra, user, the data of breadcrumbs
+      and spans, and a request set on a transaction; keys named like
+      headers (e.g. HTTP_COOKIE in a copy of %ENV) like those headers.
+      They were sent as they were, although the denylist promised
+      otherwise.
 
   Fixes
 

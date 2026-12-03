@@ -76,8 +76,11 @@ has send_default_pii      => 0;
 has max_request_body_size => 'medium';
 
 sub from_current_client ($package, @sensitive_names) {
-  my $options = Sentry::Scope->get_client->get_options;
+  return $package->from_options(Sentry::Scope->get_client->get_options,
+    @sensitive_names);
+}
 
+sub from_options ($package, $options, @sensitive_names) {
   return $package->new(
     denylist => [($options->{denylist} // [])->@*, @sensitive_names],
     send_default_pii      => $options->{send_default_pii}      // 0,
@@ -92,12 +95,45 @@ has _denylist => sub ($self)
     $self->denylist->@*
   ] };
 
+# Event scrubbing asks for the same few names over and over
 sub is_sensitive ($self, $name) {
+  return $self->{_sensitive}{$name} //= $self->_is_sensitive($name);
+}
+
+sub _is_sensitive ($self, $name) {
   my $words    = _words($name);
   my $squashed = $words =~ tr/_//dr;
 
   return 1 if $squashed =~ _SENSITIVE_SUBSTRINGS || $words =~ _SENSITIVE_WORDS;
-  return any { ref $_ ? $name =~ $_ : $_ eq $squashed } $self->_denylist->@*;
+  return (any { ref $_ ? $name =~ $_ : $_ eq $squashed } $self->_denylist->@*)
+    ? 1
+    : 0;
+}
+
+# Keys of personal data, filtered in the application's event data without
+# send_default_pii, besides the headers: those of sentry-python's
+# DEFAULT_PII_DENYLIST
+use constant _PERSONAL_KEYS =>
+  lock_hashref_recurse({ map { ($_ => 1) } qw(ipaddress remoteaddr) });
+
+# In the application's event data, keys named like headers are scrubbed
+# like them, e.g. the Cookie header in a copy of the environment
+sub _event_value ($self, $name, $value) {
+  return _FILTERED if $self->is_sensitive($name);
+
+  my $header = _header_name($name);
+  my $pii    = $self->send_default_pii;
+  if (exists _COOKIE_HEADERS->{$header}) {
+    return _FILTERED if !$pii;
+    return ref $value ? () : $self->_cookie_header($value);
+  }
+  if (exists _PII_HEADERS->{$header} || exists _URL_HEADERS->{$header}) {
+    return $self->_header_value($header, $value) if !ref $value;
+    return _FILTERED if !$pii && exists _PII_HEADERS->{$header};
+  }
+  return _FILTERED
+    if !$pii && exists _PERSONAL_KEYS->{ _words($name) =~ tr/_//dr };
+  return ();
 }
 
 # "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_"
@@ -110,10 +146,12 @@ sub _words ($name) {
 # Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
 sub headers ($self, $headers) {
   return {
-    map { (
-      $_ => $self->_header_value(lc s/^HTTP_//r =~ tr/_/-/r, $headers->{$_})
-    ) } keys $headers->%*
-  };
+    map { ($_ => $self->_header_value(_header_name($_), $headers->{$_})) }
+      keys $headers->%* };
+}
+
+sub _header_name ($name) {
+  return lc($name =~ s/\AHTTP_//ir) =~ tr/_/-/r;
 }
 
 # Repeated headers may come as list
@@ -222,24 +260,118 @@ sub url_and_query ($self, $url) {
 }
 
 sub _query ($self, $parsed) {
-  return $parsed->map_query_pairs(
-    sub ($pair, $name) {
-      return $pair if !$self->is_sensitive($name);
-      return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
-    }
-  );
+  return $parsed->map_query_pairs($self->_query_pair);
 }
 
-sub _scrub ($self, $data) {
+sub _query_pair ($self) {
+  return sub ($pair, $name) {
+    return $pair if !$self->is_sensitive($name);
+    return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
+  };
+}
+
+# What the application sets on an event, like sentry-python's
+# EventScrubber: request, extra, user, and the data of breadcrumbs and
+# spans; not contexts and tags. The request the SDK collected was scrubbed
+# already, which changes nothing here.
+sub event ($self, $event) {
+  my %scrubbed = $event->%*;
+  for my $key (qw(extra user)) {
+    $scrubbed{$key} = $self->_scrub_event_data($event->{$key})
+      if ref $event->{$key} eq 'HASH';
+  }
+  for my $key (qw(breadcrumbs spans)) {
+    next if ref $event->{$key} ne 'ARRAY';
+    $scrubbed{$key} = [
+      map {
+        ref $_ eq 'HASH' && ref $_->{data} eq 'HASH'
+          ? { $_->%*, data => $self->_scrub_event_data($_->{data}) }
+          : $_
+      } $event->{$key}->@*
+    ];
+  }
+  $scrubbed{request} = $self->_request($event->{request})
+    if ref $event->{request} eq 'HASH';
+
+  # A transaction's own span data is in its trace context
+  my $contexts = $event->{contexts};
+  my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
+  $scrubbed{contexts} = {
+    $contexts->%*,
+    trace => { $trace->%*, data => $self->_scrub_event_data($trace->{data}) }
+    }
+    if ref $trace eq 'HASH' && ref $trace->{data} eq 'HASH';
+  return \%scrubbed;
+}
+
+sub _request ($self, $request) {
+  my %scrubbed = $request->%*;
+  $scrubbed{url} = $self->url($request->{url}) if defined $request->{url};
+  my $headers = $request->{headers};
+  $scrubbed{headers}
+    = ref $headers eq 'HASH'
+    ? $self->headers($headers)
+    : ref $headers eq 'ARRAY' ? $self->_pairs(
+      $headers,
+      sub ($name, $value) { $self->_header_value(_header_name($name), $value) }
+    )
+    : $headers;
+  $scrubbed{env} = $self->env($request->{env}) if ref $request->{env} eq 'HASH';
+  $scrubbed{data} = $self->_scrub_event_data($request->{data})
+    if ref $request->{data};
+
+  my $query = $request->{query_string};
+  $scrubbed{query_string}
+    = ref $query eq 'ARRAY'
+    ? $self->_pairs($query,
+      sub ($name, $value) { $self->is_sensitive($name) ? _FILTERED : $value })
+    : ref $query ? $self->_scrub_event_data($query)
+    : defined $query
+    ? Sentry::URL->new(query => $query)->map_query_pairs($self->_query_pair)
+    : undef;
+
+  my $cookies = $request->{cookies};
+  $scrubbed{cookies}
+    = !defined $cookies || !$self->send_default_pii ? undef
+    : ref $cookies ? $self->_scrub_event_data($cookies)
+    :                $self->_cookie_header($cookies);
+
+  return { map { ($_ => $scrubbed{$_}) }
+    grep { defined $scrubbed{$_} } keys %scrubbed };
+}
+
+# Pairs as array refs, as Sentry's protocol allows for headers and query
+sub _pairs ($self, $pairs, $value_of) {
+  return [
+    map {
+      ref $_ eq 'ARRAY' && $_->@* == 2
+        ? [$_->[0], $value_of->($_->[0], $_->[1])]
+        : $_
+    } $pairs->@*
+  ];
+}
+
+sub _scrub_event_data ($self, $data) {
+  return $self->_scrub($data,
+    sub ($name, $value) { $self->_event_value($name, $value) });
+}
+
+# $scrubbed_value returns the value of a key, or nothing to scrub inside it
+sub _scrub ($self, $data,
+  $scrubbed_value
+    = sub ($name, $) { $self->is_sensitive($name) ? _FILTERED : () }) {
   if (ref $data eq 'HASH') {
-    return {
-      map { ($_ => $self->is_sensitive($_)
-        ? _FILTERED
-        : $self->_scrub($data->{$_})) } keys $data->%*
-    };
+    my %scrubbed;
+    for my $name (keys $data->%*) {
+      my @value = $scrubbed_value->($name, $data->{$name});
+      $scrubbed{$name}
+        = @value ? $value[0] : $self->_scrub($data->{$name}, $scrubbed_value);
+    }
+    return \%scrubbed;
   }
 
-  return [map { $self->_scrub($_) } $data->@*] if ref $data eq 'ARRAY';
+  return [map { $self->_scrub($_, $scrubbed_value) } $data->@*]
+    if ref $data eq 'ARRAY';
   return $data;
 }
 
@@ -267,7 +399,7 @@ Sentry::DataScrubber - Removes credentials and personal data from request data
 =head1 DESCRIPTION
 
 Used by the framework plugins and HTTP client integrations before request
-data leaves the process.
+data leaves the process, and by the client on every event (see L</"event">).
 
 Values of sensitive names (keys, parameters, headers, cookies) are replaced
 by C<[Filtered]>, regardless of C<send_default_pii>. Names are compared in
@@ -357,6 +489,27 @@ L<Sentry::SDK/"max_request_body_size">.
 A scrubber configured with the options of the current client. Further
 sensitive names, e.g. the session cookie of a framework, are added to its
 L</"denylist">.
+
+=head2 from_options
+
+  my $scrubber = Sentry::DataScrubber->from_options($client->get_options);
+
+Like L</"from_current_client">, with the options given.
+
+=head2 event
+
+  my $scrubbed = $scrubber->event($event);
+
+A copy of the event with what the application sets on it scrubbed, like
+the C<EventScrubber> of Sentry's Python SDK: the request (as described
+above; a C<query_string> may be a string), C<extra>, C<user> and the
+C<data> of breadcrumbs and spans (the transaction's own in its trace
+context too), recursively. Keys named like headers are scrubbed like them
+there, e.g. C<HTTP_COOKIE> in a copy of the environment; without
+C<send_default_pii>, keys of personal data (C<ip_address>,
+C<remote_addr>) are filtered as well. Headers and query strings may also
+be lists of pairs. Other contexts and tags are left alone, as in
+Sentry's Python SDK.
 
 =head2 is_sensitive
 

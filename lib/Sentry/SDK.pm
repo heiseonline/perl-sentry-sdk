@@ -466,9 +466,12 @@ host can send personal data without changing its code.
 
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by C<[Filtered]>, in addition to the built-in list (see
-L<Sentry::DataScrubber>). Strings match names equal to them apart from case
-and separators, regexes are matched against the name. The session cookie of
-L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
+L<Sentry::DataScrubber>): in the request data, C<extra>, C<user> and the
+data of breadcrumbs and spans, also those the application sets; not in
+contexts and tags, as in sentry-python. Strings match names equal to them
+apart from case and separators, regexes are matched against the name. The
+session cookie of L<Mojolicious::Plugin::SentrySDK> is filtered
+automatically.
 
 =head3 max_request_body_size
 

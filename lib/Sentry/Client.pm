@@ -1,14 +1,15 @@
 package Sentry::Client;
 use Sentry::Base -base;
 
-use Sentry::JSON      qw(false true);
-use List::Util        qw(any);
-use POSIX             ();
-use Scalar::Util      qw(blessed reftype);
-use Socket            qw(AF_INET AF_INET6 inet_ntop inet_pton);
-use Sentry::DSN       ();
-use Sentry::Exception ();
-use Sentry::Scope     ();
+use Sentry::JSON         qw(false true);
+use List::Util           qw(any);
+use POSIX                ();
+use Scalar::Util         qw(blessed reftype);
+use Socket               qw(AF_INET AF_INET6 inet_ntop inet_pton);
+use Sentry::DataScrubber ();
+use Sentry::DSN          ();
+use Sentry::Exception    ();
+use Sentry::Scope        ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
 use Sentry::Logger                      qw(logger);
@@ -472,7 +473,9 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $result = \%prepared;
   $result = $final_scope->apply_to_event(\%prepared, $hint) if $final_scope;
 
-  return $result && $self->_normalize_event($result);
+  return $result
+    && Sentry::DataScrubber->from_options($self->_options)
+    ->event($self->_normalize_event($result));
 }
 
 sub _process_event ($self, $event, $hint, $scope) {
