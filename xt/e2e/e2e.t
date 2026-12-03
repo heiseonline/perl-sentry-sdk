@@ -47,9 +47,7 @@ my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
 
 # Known gaps of the SDK, each checked here as TODO until its fix lands
 use constant {
-  TODO_BLOCKS    => 'Starman answers only after the events are sent',
   TODO_CANCELLED => 'behind nginx, Mojolicious transactions end as cancelled',
-  TODO_EP_NAME   => 'spans of Mojolicious templates are named after Mojo::Template',
 };
 our $TODO;
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
@@ -206,7 +204,6 @@ subtest 'caches and templates' => sub {
     is_deeply [cache_spans($event)], $cases{$case}, $case;
   }
 
-  local $TODO = TODO_EP_NAME;
   is_deeply [sort map { $_->{description} } spans($order, op => 'template.render')],
     ['order.html.ep', 'receipt.html.tt'], 'Mojolicious and Template Toolkit templates';
 };
@@ -284,7 +281,6 @@ subtest 'backend transactions continue the trace of the calls' => sub {
       "$name: parent is the span of the call";
 
     # Sending to Sentry must not delay the response
-    local $TODO = TODO_BLOCKS;
     my $overhead = ($client->{timestamp} - $client->{start_timestamp})
       - ($callee->{endTimestamp} - $callee->{startTimestamp});
     cmp_ok $overhead, '<', CALL_OVERHEAD, "$name: call barely longer than the callee";
