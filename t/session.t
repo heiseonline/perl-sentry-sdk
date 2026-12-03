@@ -92,6 +92,14 @@ describe 'Sentry::Session' => sub {
       is $session->did, '7';
     };
 
+    # The hash slice of an alias like grep's would add the keys missing in it
+    it 'leaves the user as it is' => sub {
+      my $user = { id => 7 };
+      session()->set_user($user);
+
+      is_deeply $user, { id => 7 };
+    };
+
     it 'nothing once ended' => sub {
       my $session = session()->end;
       $session->record_event(exception(handled => false));

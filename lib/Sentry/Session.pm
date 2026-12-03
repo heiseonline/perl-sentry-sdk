@@ -66,7 +66,8 @@ sub belongs_to_this_process ($self) {
 # Like sentry-python: the user's id, else the name or email address
 sub set_user ($self, $user) {
   return $self if $self->is_ended || ref $user ne 'HASH';
-  my ($did) = grep { defined && length } $user->@{qw(id username email)};
+  my ($did)
+    = grep { defined && length } map { $user->{$_} } qw(id username email);
   $self->did("$did") if defined $did;
   return $self;
 }
