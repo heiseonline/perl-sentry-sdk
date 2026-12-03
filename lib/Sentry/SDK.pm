@@ -35,9 +35,7 @@ sub init ($package, $given_options = {}) {
   logger->enable if $options->{debug};
 
   my $client
-    = $options->{dsn} || $options->{transport}
-    ? Sentry::Client->new(_options => $options)
-    : undef;
+    = $options->{dsn} || $options->{transport} ? _new_client($options) : undef;
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
@@ -55,11 +53,33 @@ sub init ($package, $given_options = {}) {
   $client->setup_integrations if $client;
 
   # An empty DSN turns the SDK off on purpose
-  _report_missing_dsn($options) if !$client && !defined $given{dsn};
+  _report_missing_dsn($options)
+    if !$client && !defined $given{dsn} && !$options->{transport};
 
   # Events still queued in the previous client would be lost otherwise
   $previous->close if $previous;
   return;
+}
+
+# A client whose transport cannot be created would lose every event: the
+# SDK stays off instead, as without DSN. Once per transport class:
+# CGI::Application applications initialize per request, and errors may
+# differ in details like addresses.
+{
+  my %warned;
+
+  sub _new_client ($options) {
+    return try_catch(
+      sub { Sentry::Client->new(_options => $options) },
+      sub ($error) {
+        my $transport = $options->{transport};
+        chomp(my $message = "Sentry::SDK sends nothing: $error");
+        logger->warn($message)
+          if !$warned{ ref $transport || $transport // '' }++;
+        return undef;
+      }
+    );
+  }
 }
 
 use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
@@ -931,7 +951,8 @@ option of that name: e.g. one default integration, keeping the others.
   Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
 
 The L<Sentry::Transport> that delivers the envelopes: an instance, or the
-name of a class, which is loaded and created with C<from_options>. Defaults
+name of a class, which is loaded and created with C<from_options> by
+C<init> (if that dies, C<init> warns and the SDK stays off). Defaults
 to L<Sentry::Transport::Http>. With a transport given, the SDK captures
 events also without L</dsn>, e.g. into L<Sentry::Transport::Memory> in tests.
 

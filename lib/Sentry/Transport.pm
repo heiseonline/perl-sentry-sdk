@@ -91,6 +91,11 @@ Creates the transport for the (normalized) options of the client when the
 option C<transport> is a class name. The default calls C<new> without
 arguments.
 
+L<Sentry::SDK/"init"> calls it: if it dies, the SDK warns and stays off.
+Servers often call C<init> before forking their workers, so a transport
+should open connections or start processes on the first envelope, not
+here.
+
 =head2 send_envelope
 
   $transport->send_envelope($envelope);

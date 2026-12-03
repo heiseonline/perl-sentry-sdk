@@ -186,6 +186,30 @@ describe 'Sentry::SDK' => sub {
 
       lives_ok { Sentry::SDK->capture_message('foo') };
     };
+
+    it 'stays off, warning once, if its transport cannot be created' => sub {
+      logger->active_contexts([]);    # enabled by tests before
+      Sentry::SDK->init({ dsn => 'https://key@example.com/1' });
+      my $stderr = capture_stderr {
+        Sentry::SDK->init({
+          dsn       => 'https://key@example.com/1',
+          transport => 'Broken::Transport'
+        })
+          for 1 .. 2;
+      };
+
+      is_deeply [
+        ref client,
+        [$stderr =~ /^\[Sentry\] WARNING: (.*?) at \S+ line \d+\.$/mg]
+        ],
+        [
+          'Sentry::Client::NoOp',
+          [
+              'Sentry::SDK sends nothing: its transport could not be created: '
+            . 'no queue configured'
+          ]
+        ];
+    };
   };
 
   describe 'message sending' => sub {
@@ -511,5 +535,11 @@ describe 'Sentry::SDK' => sub {
     };
   };
 };
+
+package Broken::Transport {
+  use parent -norequire, 'Sentry::Transport';
+
+  sub from_options { die 'no queue configured' }
+}
 
 runtests;

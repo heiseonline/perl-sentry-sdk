@@ -602,7 +602,11 @@ Revision history for Sentry-SDK
       instance; transports deliver envelopes (send_envelope) and record
       what was discarded (record_lost_event). Sentry::Transport::Memory
       keeps the envelopes, e.g. for tests of applications. With a
-      transport given, events are captured also without DSN.
+      transport given, events are captured also without DSN. init creates
+      the transport (from_options of a class name): one that cannot be
+      created leaves the SDK off with a warning instead of losing every
+      event later. Connections and the sender process are still made on
+      the first event, after a server forked its workers.
     - Sentry::SDK->flush($timeout) waits for events sent in the
       background, Sentry::SDK->close($timeout) additionally disables the
       client. Both are available on Sentry::Client as well.

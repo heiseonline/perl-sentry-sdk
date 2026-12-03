@@ -64,6 +64,12 @@ sub new ($class, @args) {
   $self->_options(Sentry::Options->new($options))
     if !(blessed $options && $options->isa('Sentry::Options'));
   $self->_warn_about_plain_http;
+
+  # A transport that cannot be created fails here, not with every event.
+  # Building it opens nothing: connections and the sender process are
+  # made on the first envelope, after a server forked its workers.
+  try_catch(sub { $self->transport },
+    sub ($error) { die "its transport could not be created: $error" });
   return $self;
 }
 
@@ -674,7 +680,8 @@ change without notice.
 
   my $client = Sentry::Client->new(_options => \%options);
 
-Creates a client from the options of L<Sentry::SDK/"init">.
+Creates a client from the options of L<Sentry::SDK/"init">, with its
+transport; dies if the transport cannot be created.
 
 =head2 transport, integrations, setup_integrations, update_callbacks
 
