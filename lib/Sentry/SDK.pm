@@ -167,6 +167,10 @@ sub set_level ($package, $level) {
   _configure_isolation_scope(set_level => $level);
 }
 
+sub set_transaction_name ($package, $name, $source = 'custom') {
+  _configure_isolation_scope(set_transaction_name => $name, $source);
+}
+
 sub get_current_span ($package) {
   return Sentry::Scope->get_active_span;
 }
@@ -883,6 +887,18 @@ Sets the user on the isolation scope. Mind your privacy obligations.
   Sentry::SDK->set_level(Sentry::Severity->Warning);
 
 Sets the level of all events captured in the isolation scope.
+
+=head2 set_transaction_name
+
+  Sentry::SDK->set_transaction_name('GET ' . ref $page);
+  Sentry::SDK->set_transaction_name('checkout', 'view');
+
+Renames the transaction of the request (or job), with the source C<custom>
+unless given (see L<the sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>),
+and gives errors captured in the isolation scope the same name. The
+framework integrations keep a C<custom> name. Same as
+C<< Sentry::SDK->get_isolation_scope->set_transaction_name >>, see
+L<Sentry::Scope/"set_transaction_name">.
 
 =head2 with_scope
 

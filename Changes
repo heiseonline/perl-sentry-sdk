@@ -522,6 +522,10 @@ Revision history for Sentry-SDK
       set_context, set_user, set_level, with_scope, with_isolation_scope,
       get_global_scope, get_isolation_scope, get_current_scope, get_client,
       get_current_span and last_event_id.
+    - Sentry::SDK->set_transaction_name($name, $source) renames the
+      transaction of the request (or job) and names its errors. Unlike
+      sentry_sdk.set_transaction_name of Python, it sets the name on the
+      isolation scope, as the other Sentry::SDK setters do.
     - The option transport takes a Sentry::Transport class name or
       instance; transports deliver envelopes (send_envelope) and record
       what was discarded (record_lost_event). Sentry::Transport::Memory

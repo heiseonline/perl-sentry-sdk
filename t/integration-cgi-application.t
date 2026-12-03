@@ -75,6 +75,7 @@ my $transport;
     current_scope => sub ($name) {
       Sentry::SDK->get_current_scope->set_transaction_name($name);
     },
+    sdk  => sub ($name) { Sentry::SDK->set_transaction_name($name) },
     span => sub ($name) {
       Sentry::SDK->get_current_span->transaction->set_name($name);
     },
@@ -218,7 +219,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
   };
 
   describe 'requests the application renamed' => sub {
-    for my $via (qw(configure_scope current_scope span)) {
+    for my $via (qw(configure_scope current_scope sdk span)) {
       it "carry the name, set with $via" => sub {
         run_app('My::Renaming', QUERY_STRING => "via=$via");
 
