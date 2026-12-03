@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Capture::Tiny  qw(capture_stderr);
 use Local::CpuTime qw(cpu_seconds);
+use Local::Sent    qw(payloads_sent);
 use Sentry::Client;
 use Sentry::SDK;
 use Sentry::Tracing::Baggage qw(sentry_entries with_sentry_entries);
@@ -483,7 +484,7 @@ describe 'Continuing a trace' => sub {
       my $transaction = $request_with->();
 
       is_deeply [map { $_->{contexts}{trace}{trace_id} }
-          $transport->events->@*], [("$transaction->{trace_id}") x 2];
+          payloads_sent($transport)->@*], [("$transaction->{trace_id}") x 2];
     };
   };
 

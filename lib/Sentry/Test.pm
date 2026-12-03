@@ -29,11 +29,11 @@ sub envelopes ($self) {
 }
 
 sub events ($self) {
-  return $self->_payloads('event');
+  return $self->transport->events;
 }
 
 sub transactions ($self) {
-  return $self->_payloads('transaction');
+  return $self->transport->transactions;
 }
 
 sub last_event ($self) {
@@ -47,11 +47,6 @@ sub discarded_events ($self) {
 sub clear ($self) {
   $self->transport->clear;
   return $self;
-}
-
-sub _payloads ($self, $type) {
-  return [map { $_->payload }
-    grep { $_->type eq $type } map { $_->items->@* } $self->envelopes->@*];
 }
 
 1;

@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Sent qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
@@ -45,7 +46,7 @@ use Sentry::Web::Request;
 
 my $transport;
 
-sub events () { $transport->events }
+sub sent () { payloads_sent($transport) }
 
 # The fields of the events that describe the request
 sub summaries () {
@@ -56,7 +57,7 @@ sub summaries () {
       source      => $_->{transaction_info}{source},
       status      => $_->{contexts}{trace}{status},
       op          => $_->{contexts}{trace}{op},
-    } } events->@*
+    } } sent->@*
   ];
 }
 
@@ -115,7 +116,7 @@ describe 'Sentry::Web::Request' => sub {
       $request->finish(200);
     });
 
-    is_deeply [events->[0]{request}, events->[0]{transaction}],
+    is_deeply [sent->[0]{request}, sent->[0]{transaction}],
       [$full_request, 'POST /users/*'];
   };
 
@@ -136,7 +137,7 @@ describe 'Sentry::Web::Request' => sub {
       begin()->set_name('/users/:id/42', 'route')->finish(200);
     });
 
-    is_deeply [map { $_->{transaction} } events->@*],
+    is_deeply [map { $_->{transaction} } sent->@*],
       [
         'GET /users/*/posts',
         'GET /files/*',
@@ -157,7 +158,7 @@ describe 'Sentry::Web::Request' => sub {
   it 'gives transactions only what describes the request' => sub {
     Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
 
-    is_deeply events->[0]{request},
+    is_deeply sent->[0]{request},
       {
         url          => 'https://example.com/users/1',
         method       => 'POST',
@@ -174,7 +175,7 @@ describe 'Sentry::Web::Request' => sub {
       $request->finish(200);
     });
 
-    is_deeply events->[0]{request}, { url => 'https://example.com/' };
+    is_deeply sent->[0]{request}, { url => 'https://example.com/' };
   };
 
   it 'tags events with the id of the request' => sub {
@@ -187,7 +188,7 @@ describe 'Sentry::Web::Request' => sub {
       $request->finish(200);
     });
 
-    is_deeply [map { $_->{tags}{request_id} } events->@*],
+    is_deeply [map { $_->{tags}{request_id} } sent->@*],
       ['abc-123', 'abc-123'];
   };
 
@@ -203,7 +204,7 @@ describe 'Sentry::Web::Request' => sub {
     }
 
     is_deeply [
-      sort keys { map { ($_->{tags}{request_id} => 1) } events->@* }->%*
+      sort keys { map { ($_->{tags}{request_id} => 1) } sent->@* }->%*
     ], ['first'];
   };
 
@@ -220,8 +221,8 @@ describe 'Sentry::Web::Request' => sub {
       });
 
       is_deeply [
-        events->[0]{breadcrumbs},
-        events->[0]{contexts}{trace}{trace_id} ne $process_trace
+        sent->[0]{breadcrumbs},
+        sent->[0]{contexts}{trace}{trace_id} ne $process_trace
       ],
       [undef, 1];
     };
@@ -286,7 +287,7 @@ describe 'Sentry::Web::Request' => sub {
           $inner->fail->finish(200)->release;
           push @held, Sentry::Transport::Queue->is_held;
         });
-        push @held, scalar events->@*;
+        push @held, scalar sent->@*;
         $outer->finish(200)->release;
         push @held, Sentry::Transport::Queue->is_held;
       });
@@ -321,7 +322,7 @@ describe 'Sentry::Web::Request' => sub {
       $outer->finish(200);
     });
 
-    is_deeply [map { $_->{contexts}{trace}{origin} } events->@*],
+    is_deeply [map { $_->{contexts}{trace}{origin} } sent->@*],
       ['auto.http.cgi_application'];
   };
 
@@ -334,7 +335,7 @@ describe 'Sentry::Web::Request' => sub {
       $outer->finish(200);
     });
 
-    is_deeply events->[0]{request},
+    is_deeply sent->[0]{request},
       { url => 'http://localhost/', method => 'GET' };
   };
 
@@ -349,7 +350,7 @@ describe 'Sentry::Web::Request' => sub {
       $outer->finish(200);
     });
 
-    is_deeply [map { $_->{request} } events->@*],
+    is_deeply [map { $_->{request} } sent->@*],
       [
         $full_request,
         {

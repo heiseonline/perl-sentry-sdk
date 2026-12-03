@@ -39,6 +39,19 @@ describe 'Sentry::Transport::Memory' => sub {
       ];
   };
 
+  it 'tells errors and messages from transactions' => sub {
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+    my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
+    Sentry::SDK->capture_message('hello');
+    $transaction->finish;
+
+    is_deeply [
+      [map { $_->{message} } $transport->events->@*],
+      [map { $_->{transaction} } $transport->transactions->@*],
+      ],
+      [['hello'], ['job']];
+  };
+
   it 'is created from a class name' => sub {
     Sentry::SDK->init({ transport => 'Sentry::Transport::Memory' });
     Sentry::SDK->capture_message('hello');

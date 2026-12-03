@@ -4,6 +4,7 @@ use Local::Spec;
 
 use CGI;
 use Capture::Tiny qw(capture capture_stderr);
+use Local::Sent   qw(payloads_sent);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -158,14 +159,14 @@ sub summaries () {
       message   => $_->{message} // _exception($_)->{value},
       mechanism => _exception($_)->{mechanism}{type},
       status    => $_->{contexts}{trace}{status},
-    } } $transport->events->@*
+    } } payloads_sent($transport)->@*
   ];
 }
 
 sub named () {
   return [
     map { [$_->{type} // 'event', $_->@{qw(transaction transaction_info)}] }
-      $transport->events->@*
+      payloads_sent($transport)->@*
   ];
 }
 
@@ -201,7 +202,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     run_app('My::Redirecting', QUERY_STRING => 'rm=dies');
 
     is_deeply [map { [$_->{transaction}, $_->{tags}{runmode}] }
-        $transport->events->@*],
+        payloads_sent($transport)->@*],
       [['My::Redirecting#hello', 'hello'], ['My::Redirecting#hello', 'hello']];
   };
 
@@ -212,7 +213,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     is_deeply [
       $response =~ /(no x1234)\z/,
       map { [$_->{transaction}, $_->{tags}{runmode}, $_->{contexts}{cgiapp}] }
-        $transport->events->@*
+        payloads_sent($transport)->@*
       ],
       [
         'no x1234',
@@ -278,7 +279,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     eval { run_app('My::Plain', QUERY_STRING => 'rm=throws'); 1 }
       and fail 'run must die';
 
-    my ($event) = grep { $_->{exception} } $transport->events->@*;
+    my ($event) = grep { $_->{exception} } payloads_sent($transport)->@*;
     my @frames = _exception($event)->{stacktrace}{frames}->@*;
     is_deeply [map { $_->{function} } @frames[-4 .. -1]],
       [map {"My::Plain::$_"} qw(throws level1 level2 level3)];
@@ -350,8 +351,10 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       default_integrations => 0,
     });
 
-    is_deeply [run_app('My::Plain') =~ /(hello)\z/,
-      scalar $transport->events->@*],
+    is_deeply [
+      run_app('My::Plain') =~ /(hello)\z/,
+      scalar payloads_sent($transport)->@*
+      ],
       ['hello', 1];
   };
 };

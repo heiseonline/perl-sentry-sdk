@@ -7,7 +7,8 @@ BEGIN {
     or Test::More::plan(skip_all => 'Plack is not installed');
 }
 
-use CGI ();
+use CGI         ();
+use Local::Sent qw(payloads_sent);
 use Mock::Sentry::Sender;
 use Sentry::DSN;
 use Sentry::JSON qw(decode_json encode_json);
@@ -33,7 +34,7 @@ sub summaries () {
       ? $_->{exception}{values}[-1]{mechanism}{type}
       : undef,
       user => $_->{user},
-    } } $transport->events->@*
+    } } payloads_sent($transport)->@*
   ];
 }
 
@@ -143,7 +144,7 @@ sub client_of_error () {
     env =>
       { REMOTE_ADDR => '203.0.113.7', HTTP_X_FORWARDED_FOR => '198.51.100.1', }
   );
-  my $request = $transport->events->[0]{request};
+  my $request = payloads_sent($transport)->[0]{request};
   return {
     env       => $request->{env},
     forwarded => $request->{headers}{'X-Forwarded-For'},
@@ -224,8 +225,8 @@ describe 'Plack::Middleware::SentrySDK' => sub {
   it 'marks the transaction as made by the middleware' => sub {
     serve(uri => '/missing');
 
-    is_deeply [map { $_->{contexts}{trace}{origin} } $transport->events->@*],
-      ['auto.http.plack'];
+    is_deeply [map { $_->{contexts}{trace}{origin} }
+        payloads_sent($transport)->@*], ['auto.http.plack'];
   };
 
   it 'gives the transaction and errors the name the application gave' => sub {
@@ -259,7 +260,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       'Content-Type'   => 'text/plain',
       'Content-Length' => 0,
     );
-    is_deeply [map { $_->{request}{headers} } $transport->events->@*],
+    is_deeply [map { $_->{request}{headers} } payloads_sent($transport)->@*],
       [{ %described, 'X-Forwarded-Proto' => 'https' }, \%described];
   };
 
@@ -429,7 +430,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
 
       my ($event)
       = map { decode_json(encode_json($_)) }
-      grep { $_->{exception} } $transport->events->@*;
+      grep { $_->{exception} } payloads_sent($transport)->@*;
       # The outer object has no stack of its own: the capture's is used
       my ($inner, $outer) = $event->{exception}{values}->@*;
       is_deeply [

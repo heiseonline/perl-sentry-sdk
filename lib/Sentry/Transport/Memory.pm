@@ -15,11 +15,13 @@ sub send_envelope ($self, $envelope) {
   return;
 }
 
-# The events and transactions of all envelopes, in the order they were sent
+# Errors and messages, as Sentry tells them from transactions
 sub events ($self) {
-  return [map { $_->payload }
-    grep { $_->type eq 'event' || $_->type eq 'transaction' }
-    map { $_->items->@* } $self->envelopes->@*];
+  return $self->_payloads('event');
+}
+
+sub transactions ($self) {
+  return $self->_payloads('transaction');
 }
 
 sub discarded_events ($self) {
@@ -30,6 +32,12 @@ sub clear ($self) {
   $self->envelopes([]);
   $self->client_reports(Sentry::Transport::ClientReports->new);
   return $self;
+}
+
+# In the order they were sent
+sub _payloads ($self, $type) {
+  return [map { $_->payload }
+    grep { $_->type eq $type } map { $_->items->@* } $self->envelopes->@*];
 }
 
 1;
@@ -60,8 +68,8 @@ envelopes. No DSN is needed when a transport is passed.
 
 Use L<Sentry::Test>: it captures into this transport whenever and however
 the application initializes the SDK. Events are kept as they would be
-sent, after L<Sentry::SDK/"before_send"> and the event processors;
-transactions have C<< type => 'transaction' >>. What was dropped instead
+sent, after L<Sentry::SDK/"before_send"> and the event processors.
+What was dropped instead
 (sampling, C<before_send>, C<ignore_errors>...) shows up in
 L</discarded_events>.
 
@@ -87,7 +95,13 @@ Keeps the envelope.
 
   my $events = $transport->events;
 
-The payloads of the event and transaction items of all envelopes.
+The payloads of the event items of all envelopes: errors and messages.
+
+=head2 transactions
+
+  my $transactions = $transport->transactions;
+
+The payloads of the transaction items of all envelopes.
 
 =head2 discarded_events
 

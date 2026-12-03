@@ -12,6 +12,7 @@ use APR::Table;
 use CGI;
 use Capture::Tiny  qw(capture capture_stderr);
 use Local::ModPerl qw(serve);
+use Local::Sent    qw(payloads_sent);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -50,7 +51,7 @@ sub summaries () {
       ? $_->{exception}{values}[-1]{mechanism}{type}
       : undef,
       user => $_->{user},
-    } } $transport->events->@*
+    } } payloads_sent($transport)->@*
   ];
 }
 
@@ -125,7 +126,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
     is_deeply [
       \@in_request, in_process_scopes,
-      summaries,    $transport->events->[0]{request}
+      summaries,    payloads_sent($transport)->[0]{request}
       ],
       [
         [!!0],
@@ -173,7 +174,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
       sub ($r) { Sentry::SDK->capture_message('lowercase') }
     );
 
-    is_deeply $transport->events->[0]{request}{headers},
+    is_deeply payloads_sent($transport)->[0]{request}{headers},
       {
         Host         => 'example.com',
         'User-Agent' => 'test',
@@ -184,7 +185,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
   it 'gives errors of requests without cookies the request data' => sub {
     serve(request(), sub ($r) { Sentry::SDK->capture_message('no cookies') });
 
-    is_deeply $transport->events->[0]{request}{url}, 'http://example.com/';
+    is_deeply payloads_sent($transport)->[0]{request}{url},
+      'http://example.com/';
   };
 
   it 'keeps the data of requests apart' => sub {
@@ -235,7 +237,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
     sub {
       serve(request(is_initial_req => 0), sub ($r) { });
 
-      is_deeply [scalar $transport->events->@*, in_process_scopes], [0, 1];
+      is_deeply [scalar payloads_sent($transport)->@*, in_process_scopes],
+      [0, 1];
     };
 
   it 'lets CGI::Application adopt the request' => sub {
@@ -255,7 +258,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     );
 
     is_deeply [map { [$_->@{qw(type transaction request)}] }
-        $transport->events->@*],
+        payloads_sent($transport)->@*],
       [[
         'transaction',
         'My::App#hello',
@@ -328,7 +331,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
       }
     );
 
-    is_deeply $transport->events->[0]{request}{data}, { name => 'jane' };
+    is_deeply payloads_sent($transport)->[0]{request}{data},
+      { name => 'jane' };
   };
 
   it 'reads status and error of the last request of internal redirects' =>
@@ -384,7 +388,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     my $r = request();
     serve($r, sub ($r) { Sentry::Integration::ModPerl::handler($r) });
 
-    is scalar $transport->events->@*, 1;
+    is scalar payloads_sent($transport)->@*, 1;
   };
 
   describe 'registering' => sub {

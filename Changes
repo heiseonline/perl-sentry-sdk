@@ -637,7 +637,9 @@ Revision history for Sentry-SDK
     - The option transport takes a Sentry::Transport class name or
       instance; transports deliver envelopes (send_envelope) and record
       what was discarded (record_lost_event). Sentry::Transport::Memory
-      keeps the envelopes, e.g. for tests of applications. With a
+      keeps the envelopes, e.g. for tests of applications; like
+      Sentry::Test, its events are errors and messages, its transactions
+      the transactions. With a
       transport given, events are captured also without DSN. init creates
       the transport (from_options of a class name): one that cannot be
       created leaves the SDK off with a warning instead of losing every

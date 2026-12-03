@@ -64,7 +64,7 @@ sub spans_of ($transaction) {
 }
 
 sub transactions () {
-  return [grep { ($_->{type} // '') eq 'transaction' } $transport->events->@*];
+  return $transport->transactions;
 }
 
 sub recorded_spans ($code) {
@@ -316,7 +316,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       [1, '<h1>Hi</h1><p>body</p>'];
 
     Sentry::SDK->flush;
-    is_deeply $transport->events, [];
+    is_deeply [$transport->events, $transport->transactions], [[], []];
   };
 
   describe 'with CGI::Application::Plugin::TT' => sub {
@@ -343,7 +343,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
     it 'reports the error of a failing template' => sub {
       run_app(QUERY_STRING => 'rm=fails');
 
-      my ($event) = grep { !$_->{type} } $transport->events->@*;
+      my ($event) = $transport->events->@*;
       my $exception = $event->{exception}{values}[-1];
       is_deeply [$exception->@{qw(type value)},
         map { spans_of($_) } transactions->@*],
