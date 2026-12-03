@@ -1,0 +1,69 @@
+# A second Apache for mod_perl.t: virtual hosts with a Perl interpreter of
+# their own (PerlOptions +Parent). The main server does not load the SDK;
+# the virtual hosts initialize it themselves.
+ServerRoot "@DIR@"
+ServerName localhost
+Listen 127.0.0.1:@PARENTS_MAIN_PORT@
+PidFile "@DIR@/httpd-parents.pid"
+ErrorLog "@DIR@/error-parents.log"
+LogLevel warn
+@USER@
+
+LoadModule mpm_prefork_module @MODULES@/mod_mpm_prefork.so
+LoadModule authz_core_module @MODULES@/mod_authz_core.so
+LoadModule perl_module @MODULES@/mod_perl.so
+
+StartServers 1
+MinSpareServers 1
+MaxSpareServers 1
+MaxRequestWorkers 1
+
+DocumentRoot "@HERE@/htdocs"
+<Directory "@HERE@/htdocs">
+  Require all granted
+</Directory>
+
+PerlSwitches -I@HERE@/lib
+
+<Location /perlrun>
+  SetHandler perl-script
+  PerlResponseHandler ModPerl::PerlRun
+  PerlOptions +ParseHeaders
+  Options +ExecCGI
+</Location>
+
+# An interpreter of its own, initialized in a <Perl> section; a location
+# with a cleanup handler of its own
+Listen 127.0.0.1:@PARENT_PORT@
+<VirtualHost 127.0.0.1:@PARENT_PORT@>
+  PerlOptions +Parent
+  PerlSwitches -I@LIB@ -I@HERE@/lib
+  PerlModule My::Cleanup
+  <Perl>
+    require "@DIR@/vhost-startup.pl";
+  </Perl>
+  <Location /perlrun>
+    SetHandler perl-script
+    PerlResponseHandler ModPerl::PerlRun
+    PerlOptions +ParseHeaders
+    PerlCleanupHandler My::Cleanup::cleanup
+    PerlSetVar CleanupLog "@DIR@/cleanup.log"
+    Options +ExecCGI
+  </Location>
+</VirtualHost>
+
+# An interpreter of its own, initialized after the configuration: mod_perl
+# does not tell the SDK which host that is, so the host names the handler
+Listen 127.0.0.1:@EXPLICIT_PORT@
+<VirtualHost 127.0.0.1:@EXPLICIT_PORT@>
+  PerlOptions +Parent
+  PerlSwitches -I@LIB@ -I@HERE@/lib
+  PerlPostConfigRequire "@DIR@/vhost-startup.pl"
+  PerlPostReadRequestHandler Sentry::Integration::ModPerl
+  <Location /perlrun>
+    SetHandler perl-script
+    PerlResponseHandler ModPerl::PerlRun
+    PerlOptions +ParseHeaders
+    Options +ExecCGI
+  </Location>
+</VirtualHost>

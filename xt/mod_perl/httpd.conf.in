@@ -56,39 +56,3 @@ Listen 127.0.0.1:@PLAIN_PORT@
     Options +ExecCGI
   </Location>
 </VirtualHost>
-
-# An interpreter of its own, initialized in a <Perl> section; a location
-# with a cleanup handler of its own
-Listen 127.0.0.1:@PARENT_PORT@
-<VirtualHost 127.0.0.1:@PARENT_PORT@>
-  PerlOptions +Parent
-  PerlSwitches -I@LIB@ -I@HERE@/lib
-  PerlModule My::Cleanup
-  <Perl>
-    require "@DIR@/vhost-startup.pl";
-  </Perl>
-  <Location /perlrun>
-    SetHandler perl-script
-    PerlResponseHandler ModPerl::PerlRun
-    PerlOptions +ParseHeaders
-    PerlCleanupHandler My::Cleanup::cleanup
-    PerlSetVar CleanupLog "@DIR@/cleanup.log"
-    Options +ExecCGI
-  </Location>
-</VirtualHost>
-
-# An interpreter of its own, initialized after the configuration: the SDK
-# cannot tell which host that is, so it says
-Listen 127.0.0.1:@EXPLICIT_PORT@
-<VirtualHost 127.0.0.1:@EXPLICIT_PORT@>
-  PerlOptions +Parent
-  PerlSwitches -I@LIB@ -I@HERE@/lib
-  PerlPostConfigRequire "@DIR@/vhost-startup.pl"
-  PerlPostReadRequestHandler Sentry::Integration::ModPerl
-  <Location /perlrun>
-    SetHandler perl-script
-    PerlResponseHandler ModPerl::PerlRun
-    PerlOptions +ParseHeaders
-    Options +ExecCGI
-  </Location>
-</VirtualHost>

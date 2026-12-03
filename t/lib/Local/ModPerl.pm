@@ -9,7 +9,7 @@ our @EXPORT_OK = qw(serve);
 # $handler is the response handler; when it dies, the request ends with 500
 # and the error in the notes, as mod_perl does.
 sub serve ($r, $handler) {
-  $_->($r)
+  _run($_, $r)
     for (Apache2::ServerUtil->server->handlers->{PerlPostReadRequestHandler}
       // [])->@*;
 
@@ -21,6 +21,12 @@ sub serve ($r, $handler) {
   $_->($r) for ($r->handlers->{PerlCleanupHandler} // [])->@*;
   $r->pool->destroy;
   return $r;
+}
+
+# Handlers given by name are packages with a handler sub, as for mod_perl
+sub _run ($handler, $r) {
+  return $handler->($r) if ref $handler;
+  return $handler->can('handler')->($r);
 }
 
 1;

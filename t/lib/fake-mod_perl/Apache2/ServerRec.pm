@@ -11,6 +11,10 @@ sub push_handlers ($self, $phase, $handler) {
   return 1;
 }
 
+sub get_handlers ($self, $phase) {
+  return $self->handlers->{$phase};
+}
+
 sub is_perl_option_enabled ($self, $option) {
   return $self->options->{$option} ? 1 : 0;
 }

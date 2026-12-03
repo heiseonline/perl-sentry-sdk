@@ -306,8 +306,27 @@ describe 'Sentry::Integration::ModPerl' => sub {
       ];
     }
 
-    it 'serves the virtual hosts of its interpreter' => sub {
-      is_deeply registered(servers()), [1, 1, 0];
+    it 'serves the main server and its virtual hosts' => sub {
+      my ($main, $plain) = servers();
+      $plain->next(undef);
+
+      is_deeply registered($main, $plain), [1, 1];
+    };
+
+    it 'leaves servers of other interpreters alone, and says so' => sub {
+      my $registered;
+      my $stderr = capture_stderr { $registered = registered(servers()) };
+
+      is_deeply [$registered, $stderr =~ /(PerlPostReadRequestHandler)/],
+        [[0, 0, 0], 'PerlPostReadRequestHandler'];
+    };
+
+    it 'stays quiet if a server names its handler' => sub {
+      my @servers = servers();
+      $servers[2]->push_handlers(
+        PerlPostReadRequestHandler => 'Sentry::Integration::ModPerl');
+
+      is capture_stderr { registered(@servers) }, '';
     };
 
     it 'serves the host of the <Perl> section it is set up in' => sub {
@@ -319,7 +338,9 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
     it 'warns that threaded MPMs are not supported' => sub {
       local $Apache2::MPM::Threaded = 1;
-      my $stderr = capture_stderr { registered(servers()) };
+      my ($main) = servers();
+      $main->next(undef);
+      my $stderr = capture_stderr { registered($main) };
 
       like $stderr, qr/supports only the prefork MPM/;
     };

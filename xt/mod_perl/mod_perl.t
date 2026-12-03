@@ -45,22 +45,24 @@ chmod 0666, $cleanup_log or die "$cleanup_log: $!";
 my $json = JSON::PP->new->canonical;
 
 my ($sink_port, $sink_file, $sink_pid) = start_sink();
-my ($port, $plain_port, $parent_port, $explicit_port) = free_ports(4);
+my ($port, $plain_port, $parents_main_port, $parent_port, $explicit_port)
+  = free_ports(5);
 write_from_template("$here/$_.in" => "$dir/$_", SINK_PORT => $sink_port)
   for qw(startup.pl vhost-startup.pl);
 write_from_template(
-  "$here/httpd.conf.in" => "$dir/httpd.conf",
-  DIR                   => $dir,
-  HERE                  => $here,
-  LIB                   => $lib,
-  MODULES               => MODULES,
-  PORT                  => $port,
-  PLAIN_PORT            => $plain_port,
-  PARENT_PORT           => $parent_port,
-  EXPLICIT_PORT         => $explicit_port,
-  USER                  => $> == 0 ? "User www-data\nGroup www-data" : '',
-);
-start_apache();
+  "$here/$_.in"     => "$dir/$_",
+  DIR               => $dir,
+  HERE              => $here,
+  LIB               => $lib,
+  MODULES           => MODULES,
+  PORT              => $port,
+  PLAIN_PORT        => $plain_port,
+  PARENTS_MAIN_PORT => $parents_main_port,
+  PARENT_PORT       => $parent_port,
+  EXPLICIT_PORT     => $explicit_port,
+  USER              => $> == 0 ? "User www-data\nGroup www-data" : '',
+) for qw(httpd.conf httpd-parents.conf);
+start_apache($_) for qw(httpd httpd-parents);
 
 my $http = HTTP::Tiny->new(timeout => 10, keep_alive => 0);
 my $base = "http://127.0.0.1:$port";
@@ -224,6 +226,13 @@ subtest 'a virtual host initializing its own interpreter in <Perl>' => sub {
     ];
 };
 
+subtest 'the main server of virtual hosts with their own Perl answers' => sub {
+  my $res
+    = $http->get("http://127.0.0.1:$parents_main_port/perlrun/hello.pl");
+
+  is $res->{content}, "hello\n";
+};
+
 subtest 'a virtual host naming the handler in its configuration' => sub {
   $http->get("http://127.0.0.1:$explicit_port/perlrun/hello.pl?capture");
 
@@ -242,8 +251,10 @@ subtest 'a request the client aborted is cancelled' => sub {
 };
 
 subtest 'a graceful restart keeps the requests traced' => sub {
-  system(APACHE, '-f', "$dir/httpd.conf", '-k', 'graceful') == 0
-    or die 'graceful restart failed';
+  for my $name (qw(httpd httpd-parents)) {
+    system(APACHE, '-f', "$dir/$name.conf", '-k', 'graceful') == 0
+      or die 'graceful restart failed';
+  }
   sleep 1;
   my $deadline = time + 10;
   sleep 0.1
@@ -270,12 +281,12 @@ subtest 'errors of Registry scripts carry their stack trace' => sub {
 };
 
 subtest 'the server logged no errors of the SDK' => sub {
-  my @errors
-    = grep {/Sentry|Integration failed/} read_lines("$dir/error.log");
+  my @errors = grep {/Sentry|Integration failed|failed to resolve handler/}
+    map { read_lines(error_log($_)) } qw(httpd httpd-parents);
   is_deeply \@errors, [];
 };
 
-stop_apache();
+stop_apache($_) for qw(httpd httpd-parents);
 kill 'TERM', $sink_pid;
 waitpid $sink_pid, 0;
 done_testing;
@@ -393,25 +404,31 @@ sub start_sink () {
   POSIX::_exit(0);
 }
 
-sub start_apache () {
-  system(APACHE, '-f', "$dir/httpd.conf", '-k', 'start') == 0
-    or
-    BAIL_OUT('apache did not start: ' . join '', read_lines("$dir/error.log"));
+# $name: of the configuration, httpd or httpd-parents
+sub start_apache ($name) {
+  my $log = error_log($name);
+  my ($listen)
+    = map { /\AListen (\S+)/ ? $1 : () } read_lines("$dir/$name.conf");
+  system(APACHE, '-f', "$dir/$name.conf", '-k', 'start') == 0
+    or BAIL_OUT('apache did not start: ' . join '', read_lines($log));
 
   # Started once it answers
   my $deadline = time + 10;
-  until (IO::Socket::INET->new("127.0.0.1:$port")) {
-    BAIL_OUT('apache does not answer: ' . join "\n",
-      read_lines("$dir/error.log"))
+  until (IO::Socket::INET->new($listen)) {
+    BAIL_OUT('apache does not answer: ' . join "\n", read_lines($log))
       if time > $deadline;
     sleep 0.1;
   }
   return;
 }
 
-sub stop_apache () {
-  system(APACHE, '-f', "$dir/httpd.conf", '-k', 'stop');
+sub stop_apache ($name) {
+  system(APACHE, '-f', "$dir/$name.conf", '-k', 'stop');
   my $deadline = time + 10;
-  sleep 0.1 while -e "$dir/httpd.pid" && time < $deadline;
+  sleep 0.1 while -e "$dir/$name.pid" && time < $deadline;
   return;
+}
+
+sub error_log ($name) {
+  return "$dir/" . ($name =~ s/httpd/error/r) . '.log';
 }

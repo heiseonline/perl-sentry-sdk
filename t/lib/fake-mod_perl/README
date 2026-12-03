@@ -10,6 +10,8 @@ Apache2::PerlSections->server          in a <Perl> section, the server it
                                        configures
 $s->push_handlers($phase => $cb)       adds a handler of a phase for all
                                        requests of the server
+$s->get_handlers($phase)               the handlers of a phase, as
+                                       configured or pushed
 $s->next, is_virtual                   the next server (virtual host) of
                                        the chain, whether it is one
 $s->is_perl_option_enabled($option)    PerlOptions of the server, e.g.

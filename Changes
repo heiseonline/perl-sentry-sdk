@@ -522,7 +522,9 @@ Revision history for Sentry-SDK
       startup file is all it takes, also for virtual hosts sharing the
       main interpreter; virtual hosts with an interpreter of their own
       (PerlOptions +Parent) initialize in a <Perl> section or name the
-      handler (PerlPostReadRequestHandler Sentry::Integration::ModPerl).
+      handler (PerlPostReadRequestHandler Sentry::Integration::ModPerl);
+      where the SDK cannot tell which servers an initialization serves, it
+      registers nothing and warns instead of breaking foreign servers.
       Errors a handler died with are captured, also behind internal
       redirects; events are sent in a cleanup of the request's pool after
       the response, next to the PerlCleanupHandlers of the configuration.

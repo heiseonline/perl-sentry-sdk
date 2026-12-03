@@ -1,6 +1,7 @@
 package Sentry::Integration::ModPerl;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use List::Util                        qw(any);
 use Sentry::Logger                    qw(logger);
 use Sentry::Scope                     ();
 use Sentry::Try                       qw(try_catch);
@@ -8,14 +9,19 @@ use Sentry::Web::Request              qw(guarded);
 use Sentry::Web::RequestData::ModPerl ();
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
+use constant _AMBIGUOUS_INTERPRETER =>
+  'Sentry::Integration::ModPerl does not know which servers this Perl'
+  . ' interpreter serves, as virtual hosts have PerlOptions +Parent: add'
+  . ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or'
+  . ' initialize the SDK in a <Perl> section';
 use constant _MECHANISM => { type => 'auto.http.mod_perl', handled => 0 };
 
 # The modules of mod_perl's API the integration calls; part of mod_perl,
 # loaded only when running under it
 use constant _API_MODULES => qw(
   Apache2::Const Apache2::ServerUtil Apache2::RequestRec Apache2::RequestUtil
-  Apache2::Connection Apache2::URI Apache2::ServerRec Apache2::MPM APR::Table
-  APR::Pool
+  Apache2::Connection Apache2::URI Apache2::ServerRec Apache2::MPM
+  Apache2::PerlSections APR::Table APR::Pool
 );
 
 sub _under_mod_perl2 () {
@@ -39,31 +45,53 @@ sub setup_once ($self, $add_global_event_processor) {
       . ' threaded MPMs are untested')
     if Apache2::MPM->is_threaded;
 
-  # Started at most once per request (see _post_read_request)
-  $_->push_handlers(PerlPostReadRequestHandler => \&_post_read_request)
-    for _servers();
+  # By name, which each interpreter resolves itself: virtual hosts with an
+  # interpreter of their own may inherit the handler. Started at most once
+  # per request (see _post_read_request).
+  $_->push_handlers(PerlPostReadRequestHandler => __PACKAGE__) for _servers();
   return;
 }
 
 # The servers of this Perl interpreter. In a <Perl> section, the one it
-# configures (Apache2::ServerUtil->server is always the main server); the
+# configures (Apache2::ServerUtil->server is always the main server; mod_perl
+# sets the section's server without loading Apache2::PerlSections); the
 # virtual hosts defined later inherit its handlers. Afterwards, e.g. in a
-# PerlPostConfigRequire file, the main server and every virtual host but
-# those with a Perl interpreter of their own (PerlOptions +Parent), which no
-# longer inherit from the main server.
+# PerlPostConfigRequire file, the main server and every virtual host, which
+# no longer inherit from the main server; unless virtual hosts have a Perl
+# interpreter of their own (PerlOptions +Parent): mod_perl does not tell
+# which interpreter runs the file, and a handler pushed from another
+# interpreter fails every request of the server.
 sub _servers () {
-  my $section
-    = $INC{'Apache2/PerlSections.pm'} && Apache2::PerlSections->server;
+  my $section = Apache2::PerlSections->server;
   return $section if $section;
 
   my @servers;
   my $server = Apache2::ServerUtil->server;
   while ($server) {
-    push @servers, $server
-      if !$server->is_virtual || !$server->is_perl_option_enabled('Parent');
+    if ($server->is_virtual && $server->is_perl_option_enabled('Parent')) {
+      logger->warn(_AMBIGUOUS_INTERPRETER) if !_configured();
+      return ();
+    }
+    push @servers, $server;
     $server = $server->next;
   }
   return @servers;
+}
+
+# Whether a server names the handler in its configuration
+sub _configured () {
+  my $server = Apache2::ServerUtil->server;
+  while ($server) {
+    my $handlers = $server->get_handlers('PerlPostReadRequestHandler');
+    return 1 if any { _is_handler($_) } ($handlers // [])->@*;
+    $server = $server->next;
+  }
+  return 0;
+}
+
+sub _is_handler ($handler) {
+  return $handler == \&handler if ref $handler eq 'CODE';
+  return $handler eq __PACKAGE__ || $handler eq __PACKAGE__ . '::handler';
 }
 
 # For PerlPostReadRequestHandler Sentry::Integration::ModPerl, where the
@@ -82,8 +110,12 @@ sub _load_api () {
 
   return Sentry::Integration::Base::missing_api(
     ['Apache2::ServerUtil', qw(server)],
-    ['Apache2::ServerRec',  qw(next is_virtual is_perl_option_enabled)],
-    ['Apache2::MPM',        qw(is_threaded)],
+    [
+      'Apache2::ServerRec',
+      qw(next is_virtual is_perl_option_enabled get_handlers)
+    ],
+    ['Apache2::MPM',          qw(is_threaded)],
+    ['Apache2::PerlSections', qw(server)],
     [
       'Apache2::RequestRec',
       qw(method unparsed_uri args headers_in status connection notes
@@ -240,17 +272,17 @@ Where the handler goes depends on where C<init> runs:
 
 =over
 
-=item * In a C<PerlPostConfigRequire> or C<PerlRequire> file of the main
-server: on the main server and every virtual host sharing its Perl
-interpreter.
-
 =item * In a C<E<lt>PerlE<gt>> section: on the server, or virtual host, the
 section configures.
 
-=item * In a virtual host with a Perl interpreter of its own
-(C<PerlOptions +Parent>), outside of a C<E<lt>PerlE<gt>> section, e.g. in
-its C<PerlPostConfigRequire> file: mod_perl does not tell which host that
-is. Name the handler in the virtual host:
+=item * In a C<PerlPostConfigRequire> or C<PerlRequire> file: on the main
+server and every virtual host, unless virtual hosts have a Perl
+interpreter of their own (C<PerlOptions +Parent>). mod_perl does not tell
+which interpreter runs the file, and a handler registered from another
+interpreter would fail every request of a server. So the SDK registers no
+handler there and warns at startup, unless a server of the configuration
+names it. Name the handler in each server that initializes the SDK this
+way:
 
   <VirtualHost ...>
     PerlOptions +Parent
