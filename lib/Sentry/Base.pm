@@ -42,8 +42,8 @@ sub import ($class, $base = undef) {
 }
 
 # For packages whose subroutines wrap the application's calls: Carp skips
-# their frames, so croak and confess report the application's code as
-# without the SDK
+# their frames, so carp and croak report the application's code as without
+# the SDK. Full stack traces (confess) still show them.
 sub hide_from_carp ($package) {
   ## no critic (Variables::ProhibitPackageVars)
   $Carp::Internal{$package}++;

@@ -7,8 +7,8 @@ use Scalar::Util   qw(set_prototype);
 use Sub::Util      qw(set_subname);
 use Sentry::Try    qw(try_catch);
 
-# Its wrappers sit between the application and the code it calls: croak and
-# confess report the application's frames, as without the SDK
+# Its wrappers sit between the application and the code it calls: carp and
+# croak report the application's frames, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(around restore_all when_loaded);

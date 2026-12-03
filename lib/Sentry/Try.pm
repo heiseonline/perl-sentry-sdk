@@ -3,8 +3,8 @@ use Sentry::Base;
 
 use Exporter qw(import);
 
-# Its wrappers sit between the application and the code it calls: croak and
-# confess report the application's frames, as without the SDK
+# Its wrappers sit between the application and the code it calls: carp and
+# croak report the application's frames, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(try_catch);

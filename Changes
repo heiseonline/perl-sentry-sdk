@@ -617,7 +617,7 @@ Revision history for Sentry-SDK
     - A single string as trace_propagation_targets no longer dies.
 
     - Wrapped calls (e.g. CGI::Application::run) no longer change where
-      croak and confess report an error: the SDK's frames are hidden from
+      carp and croak report an error: the SDK's frames are hidden from
       Carp, so messages name the application's code, as without the SDK.
 
     Privacy
