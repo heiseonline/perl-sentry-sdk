@@ -83,6 +83,27 @@ describe 'Sentry::Stacktrace' => sub {
       is_deeply [grep { $_->line == $line } $stacktrace->frames->@*], [];
     };
 
+    # Plack::Util names it after the encoded path of the .psgi file
+    it 'names the package of a .psgi file the same in every directory' =>
+      sub {
+        my $sandbox    = 'Plack::Sandbox::_2fsrv_2frelease_2d42_2fapp_2epsgi';
+        my $stacktrace = Sentry::Stacktrace->new(
+          origin        => $origin,
+          caller_frames => [
+            [$sandbox, '/srv/release-42/app.psgi', 3,   "${sandbox}::helper"],
+            [$sandbox, '/srv/release-42/app.psgi', 9,   "${sandbox}::__ANON__"],
+            ['Plack::Util', '/lib/Plack/Util.pm',  145, 'Plack::Util::run_app'],
+          ],
+        );
+
+        is_deeply summary($stacktrace),
+        [
+          ['Plack::Util',    145, undef],
+          ['Plack::Sandbox', 9,   'Plack::Util::run_app'],
+          ['Plack::Sandbox', 3,   'Plack::Sandbox::__ANON__'],
+        ];
+      };
+
     it 'leaves out frames of the SDK and of helpers' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
         origin        => $origin,

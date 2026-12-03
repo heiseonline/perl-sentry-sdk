@@ -683,6 +683,10 @@ Revision history for Sentry-SDK
       place (e.g. `die "failed\n"` in two subroutines) is reported with its
       own stack trace instead of the one of the first throw. Rethrows keep
       the original stack trace, also from Try::Tiny catch blocks.
+    - Frames of a .psgi file loaded by Plack (plackup, Starman and other
+      servers) have module and function Plack::Sandbox(::name) instead of
+      a package named after the file's encoded path, so that their errors
+      keep their issue when the application moves to another directory.
     - Source context of UTF-8 files is no longer garbled; undecodable bytes
       (e.g. Latin-1) are replaced by U+FFFD. (#33)
     - Source context is only read from Perl files and templates of up to

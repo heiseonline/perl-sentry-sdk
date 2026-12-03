@@ -61,13 +61,14 @@ sub _build_frames ($self) {
     next
       if $subroutine eq '(eval)' && !defined $caller_frame->[CALLER_EVALTEXT];
 
+    $module = _stable_name($module);
     push @frames,
       Sentry::Stacktrace::Frame->new(
         module                 => $module,
         abs_path               => $filename,
         filename               => $origin->filename($filename),
         line                   => $line,
-        function               => $enclosing,
+        function               => _stable_name($enclosing),
         in_app                 => $origin->is_in_app($module, $filename),
         include_source_context => $self->include_source_context,
       );
@@ -77,6 +78,13 @@ sub _build_frames ($self) {
   }
 
   return grep { $self->frame_filter->($_) } @frames;
+}
+
+# Plack::Util compiles a .psgi file into a package named after its encoded
+# absolute path: every deploy directory would group its errors anew
+sub _stable_name ($name) {
+  return
+    defined $name ? $name =~ s/\APlack::Sandbox::\w+/Plack::Sandbox/r : undef;
 }
 
 sub TO_JSON ($self) {
