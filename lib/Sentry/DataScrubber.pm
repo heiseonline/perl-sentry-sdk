@@ -192,32 +192,31 @@ sub _fits ($self, $length) {
 # an escaped one (e.g. the Referer header).
 sub url ($self, $url) {
   my $parsed = Sentry::URL->parse($url);
-  my $query  = $parsed->query;
-  $query = join '&', map { $self->_query_pair($_->@*) } $parsed->query_pairs
-    if defined $query;
-
-  return $parsed->clone(userinfo => undef, query => $query, fragment => undef)
-    ->to_string;
+  return $parsed->clone(
+    userinfo => undef,
+    query    => $self->_query($parsed),
+    fragment => undef
+  )->to_string;
 }
 
 # The URL without query and fragment, and the filtered query (undef if
 # none) apart, as sentry-python records outgoing requests
 sub url_and_query ($self, $url) {
   my $parsed = Sentry::URL->parse($url);
-  my $query  = $parsed->query;
-  $query = join '&', map { $self->_query_pair($_->@*) } $parsed->query_pairs
-    if defined $query;
-
   return (
     $parsed->clone(userinfo => undef, query => undef, fragment => undef)
       ->to_string,
-    $query
+    $self->_query($parsed)
   );
 }
 
-sub _query_pair ($self, $pair, $name) {
-  return $pair if !$self->is_sensitive($name);
-  return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
+sub _query ($self, $parsed) {
+  return $parsed->map_query_pairs(
+    sub ($pair, $name) {
+      return $pair if !$self->is_sensitive($name);
+      return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
+    }
+  );
 }
 
 sub _scrub ($self, $data) {

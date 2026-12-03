@@ -77,16 +77,15 @@ subtest 'protocol and host_port' => sub {
     ['a.example', undef];
 };
 
-subtest 'query_pairs' => sub {
-  is_deeply [Sentry::URL->parse('/?a=1&pass%77ord=x&b+c&&d=1=2')->query_pairs
+subtest 'map_query_pairs' => sub {
+  my $names = sub ($pair, $name) {"<$name>"};
+  is_deeply [
+    Sentry::URL->parse('/?a=1&pass%77ord=x;b+c&&d=1=2;')
+      ->map_query_pairs($names),
+    Sentry::URL->parse('/p')->map_query_pairs($names),
+    Sentry::URL->parse('/p?a=1')->map_query_pairs(sub ($pair, $) {$pair}),
     ],
-    [
-      ['a=1',          'a'],
-      ['pass%77ord=x', 'password'],
-      ['b+c',          'b c'],
-      ['',             ''], ['d=1=2', 'd'],
-    ];
-  is_deeply [Sentry::URL->parse('/p')->query_pairs], [];
+    ['<a>&<password>;<b c>&<>&<d>;<>', undef, 'a=1'];
 };
 
 subtest 'unescape' => sub {

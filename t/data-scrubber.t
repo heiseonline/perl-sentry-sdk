@@ -312,6 +312,22 @@ describe 'Sentry::DataScrubber' => sub {
         'https://example.com/cb';
     };
   };
+
+  # CGI.pm writes ";" between query parameters by default
+  it 'filters query parameters separated by semicolons' => sub {
+    is_deeply [
+      $scrubber->url('https://example.com/cb?a=1;token=abc&b=2;;c'),
+      [$scrubber->url_and_query('https://example.com/x?a=1;api_key=abc')],
+      $scrubber->headers(
+        { HTTP_REFERER => 'https://example.com/?view=1;password=abc' }
+      ),
+      ],
+      [
+        'https://example.com/cb?a=1;token=[Filtered]&b=2;;c',
+        ['https://example.com/x', 'a=1;api_key=[Filtered]'],
+        { HTTP_REFERER => 'https://example.com/?view=1;password=[Filtered]' },
+      ];
+  };
 };
 
 runtests;

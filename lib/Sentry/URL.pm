@@ -62,11 +62,19 @@ sub to_string ($self) {
   return $string;
 }
 
-# Query pairs as [raw pair, unescaped name]
-sub query_pairs ($self) {
-  return () if !defined $self->query;
-  return map { [$_, unescape(s/=.*//sr =~ tr/+/ /r)] } split /&/, $self->query,
-    -1;
+# The query with each pair replaced by what $code returns for the pair as
+# it is and its unescaped name. Pairs are separated by "&" or, as CGI.pm
+# writes them, ";"; the separators stay as they are.
+sub map_query_pairs ($self, $code) {
+  my $query = $self->query;
+  return undef if !defined $query;
+
+  # Pairs at even indices, separators between them
+  my @parts = split /([&;])/, $query, -1;
+  for my $pair (@parts[grep { $_ % 2 == 0 } 0 .. $#parts]) {
+    $pair = $code->($pair, unescape($pair =~ s/=.*//sr =~ tr/+/ /r));
+  }
+  return join '', @parts;
 }
 
 sub unescape ($string) {
@@ -114,16 +122,19 @@ The host and, if there is one, the port.
 
 The URL.
 
-=head2 query_pairs
+=head2 map_query_pairs
 
-The C<&>-separated pairs of the query as array refs of the pair as it is
-and its unescaped name.
+  my $query = $url->map_query_pairs(sub ($pair, $name) { ... });
+
+The query with each of its C<&>- or C<;>-separated pairs replaced by what
+the code returns for the pair as it is and its unescaped name; undef
+without query.
 
 =head2 unescape
 
   Sentry::URL::unescape('a+b%21');    # "a+b!"
 
-Decodes percent escapes to bytes. Only L</query_pairs> also decodes C<+>
+Decodes percent escapes to bytes. Only L</map_query_pairs> also decodes C<+>
 to a space.
 
 =cut

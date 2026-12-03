@@ -806,6 +806,10 @@ Revision history for Sentry-SDK
       are encoded as U+FFFD: Cpanel::JSON::XS died on them and the whole
       envelope was dropped, so a client could keep its requests out of
       error monitoring; JSON::PP wrote invalid UTF-8.
+    - Query parameters separated by ";" (CGI.pm's default) are filtered in
+      URLs, URL headers such as Referer and the http.query of outgoing
+      requests; only "&" separated them before, so their credentials were
+      sent.
 
   Fixes
 
