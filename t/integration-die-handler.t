@@ -21,6 +21,18 @@ sub throws_string       { $DIE_LINE         = __LINE__; die 'boom' }
 sub throws_newline      { $NEWLINE_DIE_LINE = __LINE__; die "boom\n" }
 sub calls_throws_string { $CALL_LINE        = __LINE__; throws_string() }
 
+# A library reporting the caller's mistake, the textbook use of Carp
+package My::Lib {
+  use Carp qw(confess croak);
+  our ($CROAK_LINE, $CONFESS_LINE);
+  sub checks    { $CROAK_LINE   = __LINE__; croak 'bad argument' }
+  sub confesses { $CONFESS_LINE = __LINE__; confess 'confessed' }
+}
+
+my ($CALLS_CROAK_LINE, $CALLS_CONFESS_LINE);
+sub calls_croak   { $CALLS_CROAK_LINE   = __LINE__; My::Lib::checks() }
+sub calls_confess { $CALLS_CONFESS_LINE = __LINE__; My::Lib::confesses() }
+
 sub captured_frames ($exception) {
   my $transport = Mock::Sentry::Transport::HTTP->new;
   $CAPTURE_LINE = __LINE__ + 1;
@@ -172,6 +184,42 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
       is $innermost->{lineno}, $other_line;
     };
+
+    # The frames from the one of the eval on: those further out are the
+    # test framework's
+    my $frames_from = sub ($line, $frames) {
+      my @frames
+        = map { [$_->@{qw(module function abs_path lineno)}] } $frames->@*;
+      shift @frames
+        while @frames
+        && !($frames[0][2] eq $ABS_FILE && $frames[0][3] == $line);
+      return \@frames;
+    };
+
+    it "ends the stack where croak was called, without Carp's frames" => sub {
+      my $eval_line = __LINE__ + 1;
+      eval { calls_croak() };
+
+      is_deeply $frames_from->($eval_line, captured_frames($@)),
+        [
+          [undef,     'main::__ANON__',    $ABS_FILE, $eval_line],
+          [undef,     'main::calls_croak', $ABS_FILE, $CALLS_CROAK_LINE],
+          ['My::Lib', 'My::Lib::checks',   $ABS_FILE, $My::Lib::CROAK_LINE],
+        ];
+    };
+
+    it "ends the stack where confess was called, without Carp's frames" =>
+      sub {
+        my $eval_line = __LINE__ + 1;
+        eval { calls_confess() };
+
+        is_deeply $frames_from->($eval_line, captured_frames($@)),
+        [
+          [undef,     'main::__ANON__',      $ABS_FILE, $eval_line],
+          [undef,     'main::calls_confess', $ABS_FILE, $CALLS_CONFESS_LINE],
+          ['My::Lib', 'My::Lib::confesses',  $ABS_FILE, $My::Lib::CONFESS_LINE],
+        ];
+      };
 
     it 'falls back to the capture location without a recorded stack' => sub {
       Sentry::Stacktrace::Registry->clear;

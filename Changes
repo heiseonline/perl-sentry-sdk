@@ -149,6 +149,9 @@ Revision history for Sentry-SDK
       the place of the eval (a second frame at the eval for every
       `eval { ... }`), as other languages show no frame for a try block.
       Frames of eval strings and require stay. Migration: none.
+    - Stack traces of exceptions raised with Carp's croak or confess end
+      at the code calling them, without a frame inside Carp, as for die.
+      Migration: none; such errors open new issues once.
     - Files below project_root are application code (in_app). It defaults
       to the working directory at init, in Mojolicious applications to the
       application's home; MOJO_HOME is no longer read by the SDK itself.

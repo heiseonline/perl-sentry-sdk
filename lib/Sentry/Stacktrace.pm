@@ -14,12 +14,14 @@ use constant {
   CALLER_IS_REQUIRE => 7,
 };
 
-# The SDK's own frames (and those of helpers wrapping every call) are noise
+# The SDK's own frames (and those of helpers wrapping every call) are noise.
+# Carp's would be the innermost frame of every croak and confess: the stack
+# ends where they were called, as it does for die.
 use constant _NOISE_MODULES => lock_hashref_recurse({
   map { ($_ => 1) }
     qw(Mojolicious::Plugin::SentrySDK
     CGI::Application::Plugin::Sentry Plack::Middleware::SentrySDK
-    Plack::Middleware::SentrySDK::Body Class::MOP CGI::Carp Try::Tiny)
+    Plack::Middleware::SentrySDK::Body Class::MOP Carp CGI::Carp Try::Tiny)
 });
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames

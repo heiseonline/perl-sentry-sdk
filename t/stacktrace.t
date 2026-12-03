@@ -158,16 +158,16 @@ describe 'Sentry::Stacktrace' => sub {
           library_dirs => ['/perl/lib']
         ),
         caller_frames => [
-          ['Carp',    '/perl/lib/Carp.pm',  1, 'Carp::croak'],
-          ['My::App', '/app/lib/My/App.pm', 2, 'Carp::croak'],
+          ['JSON::PP', '/perl/lib/JSON/PP.pm', 1, 'JSON::PP::decode'],
+          ['My::App',  '/app/lib/My/App.pm',   2, 'JSON::PP::decode'],
         ],
       );
 
       is_deeply [map { [$_->filename, $_->abs_path, $_->in_app ? 1 : 0] }
           $stacktrace->frames->@*],
         [
-          ['lib/My/App.pm', '/app/lib/My/App.pm', 1],
-          ['Carp.pm',       '/perl/lib/Carp.pm',  0]
+          ['lib/My/App.pm', '/app/lib/My/App.pm',   1],
+          ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', 0]
         ];
     };
   };
