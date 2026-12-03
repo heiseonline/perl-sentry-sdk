@@ -13,6 +13,11 @@ use Sentry::Web::Request            qw(guarded);
 use Sentry::Web::RequestData::Mojo  ();
 
 sub register ($self, $app, $conf) {
+  # The release health of the application is that of its requests, as with
+  # sentry-python's web frameworks: commands serving none (hypnotoad hot
+  # deploys and stops, routes, eval, job workers) would each add a session
+  Sentry::Runtime->runs_web_application;
+
   # Right away, not when a server starts: commands, job queue workers and
   # code run at startup report as well. Preforking servers fork after this,
   # which the transport handles. Without options, a client the application
@@ -25,7 +30,6 @@ sub register ($self, $app, $conf) {
   # manager opened for events at startup
   $app->hook(
     before_server_start => sub ($server, @) {
-      Sentry::Runtime->runs_web_application;
       guarded(sub { _disconnect() }) if $server->isa('Mojo::Server::Prefork');
     }
   );

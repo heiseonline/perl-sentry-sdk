@@ -662,7 +662,9 @@ Revision history for Sentry-SDK
       sentry-python (option auto_session_tracking, default on). Each web
       request is a session, counted per minute and sent as aggregates;
       scripts and workers have one session per run, crashed by an uncaught
-      exception. Sentry::SDK->start_session and end_session.
+      exception. Sentry::SDK->start_session and end_session. Mojolicious
+      applications count as web applications from the plugin on: their
+      commands (hypnotoad deploys and stops, routes, job workers) send none.
     - Cron monitoring: Sentry::SDK->capture_check_in and monitor($slug,
       $cb, \%monitor_config) check in a job like sentry-python's
       capture_checkin and monitor, with monitor upsert (crontab or interval

@@ -15,6 +15,7 @@ use Mojo::Server::Daemon;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
+use Sentry::Transport::Memory;
 use Sentry::Stacktrace::LocalVariables;
 use Mojo::IOLoop;
 use Mojo::Promise;
@@ -478,19 +479,27 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ];
   };
 
-  # Also the manager of a preforking server, which serves no request: its
+  # Also commands serving no request (hypnotoad hot deploys and stops,
+  # routes, job workers) and the manager of a preforking server: the
   # release health is that of the requests
-  it 'tells that the process runs a web application once a server starts' =>
-    sub {
-      Sentry::Runtime->reset;
-      my $before = Sentry::Runtime->is_web_application;
-      $t->app->plugins->emit_hook(
-        before_server_start => Mojo::Server::Daemon->new(app => $t->app),
-        $t->app
-      );
+  it 'sends no session of the program, also without requests' => sub {
+    Sentry::Runtime->reset;
+    my $transport = Sentry::Transport::Memory->new;
+    Mojolicious->new->plugin(
+      SentrySDK => {
+        dsn       => 'https://key@example.com/1',
+        release   => 'app@1.0',
+        transport => $transport,
+      }
+    );
+    my $web = Sentry::Runtime->is_web_application;
+    Sentry::SDK->close;
 
-      is_deeply [$before, Sentry::Runtime->is_web_application], ['', 1];
-    };
+    is_deeply [
+      $web, [map { $_->type } map { $_->items->@* } $transport->envelopes->@*]
+      ],
+      [1, []];
+  };
 
   it 'filters the session cookie, whatever its name' => sub {
     $t->app->sessions->cookie_name('my_app');

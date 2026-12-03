@@ -830,7 +830,10 @@ captured meanwhile. It is sent at exit (or by L</close>) as a C<session>
 item. A child forked without C<exec> does not end the session of its
 parent. A program that turns out to serve web requests sends no session of
 its own, only those of the requests: also the parent process of
-preforking servers, which serves none itself.
+preforking servers, which serves none itself. Applications with
+L<Mojolicious::Plugin::SentrySDK> count as web applications from the
+start: their commands (hypnotoad hot deploys and stops, C<routes>,
+C<eval>, job queue workers) send no session.
 
 =back
 
