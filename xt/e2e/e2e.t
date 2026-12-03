@@ -4,8 +4,9 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 
 # End-to-end test against a real Sentry: Perl services in containers behind
-# nginx (Mojolicious under prefork, CGI::Application under FastCGI with a
-# process per unix socket), a PSGI backend under Starman and CGI::Application
+# nginx (Mojolicious under prefork and under hypnotoad, which the test
+# deploys again, CGI::Application under FastCGI with a process per unix
+# socket), a PSGI backend under Starman and CGI::Application
 # under Apache with mod_perl, reading MySQL, Memcached and Redis and calling
 # each other over HTTP. Checks through Sentry's API what arrived: transactions,
 # spans, the trace across the services, errors and the absence of
@@ -26,6 +27,7 @@ use File::Basename qw(dirname);
 use HTTP::Tiny;
 use JSON::PP;
 use List::Util qw(first);
+use POSIX ();
 use Test::More;
 use Time::HiRes qw(time sleep);
 
@@ -44,6 +46,12 @@ plan skip_all => 'docker compose not found or its daemon not running'
 
 my ($org, $project) = $ENV{SENTRY_E2E_ORG_PROJECT} =~ m{\A([^/]+)/([^/]+)\z}
   or BAIL_OUT('SENTRY_E2E_ORG_PROJECT must be <org>/<project>');
+
+# Known gaps of the SDK, each checked here as TODO until its fix lands
+use constant {
+  TODO_EP_STATUS => 'spans of failed Mojolicious templates have no status',
+};
+our $TODO;
 
 my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
 my $json = JSON::PP->new->utf8;
@@ -101,6 +109,9 @@ is request('/registry/summary.pl?rm=crash')->{status}, 500,
   'another script fails the same way';
 is request('/previous/registry/report.pl?rm=crash')->{status}, 500,
   'the same script fails in another directory';
+is request('/coupons/SPRING')->{status}, 500, 'template fails';
+hot_deployment();
+is request('/hot/loyalty/1')->{status}, 200, 'served after the hot deployment';
 is request('/checkout')->{status}, 502, 'checkout fails in the backend';
 is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
@@ -125,6 +136,10 @@ my @expected = (
   [account  => 'transaction', 'Books'],
   [account  => 'transaction', 'Music'],
   [account  => 'error',       'Music'],
+  [frontend  => 'transaction', '/coupons/'],
+  [frontend  => 'error',       '/coupons/'],
+  [hypnotoad => 'transaction', '/slow'],
+  [hypnotoad => 'transaction', '/loyalty/'],
   [frontend => 'transaction', '/checkout'],
   [backend  => 'transaction', '/prices/'],
   [backend  => 'transaction', '/stock/'],
@@ -137,6 +152,7 @@ my @expected = (
   [modperl  => 'error',       '#crash http://modperl:8080/'],
   [backend  => 'transaction', '/discounts/'],
 );
+my %count;    # events per "service type path" and per "service type"
 my %event = wait_for_events();
 for my $expected (@expected) {
   my ($service, $type, $path) = $expected->@*;
@@ -314,6 +330,28 @@ subtest 'grouping of script errors' => sub {
   is $previous->{groupID}, $report->{groupID}, 'another directory: the same issue';
 };
 
+subtest 'error in a Mojolicious template' => sub {
+  my $error = $event{'frontend error /coupons/'};
+  my $tx    = $event{'frontend transaction /coupons/'};
+  plan skip_all => 'not in Sentry' if !$error || !$tx;
+  my $frames = ((entry($error, 'exception') // {})->{values}[-1]{stacktrace} // {})->{frames} // [];
+  my $frame  = $frames->[-1] // {};
+  is_deeply [@$frame{qw(filename lineNo)}], ['coupon.html.ep', 2], 'top frame is the template line'
+    or diag explain [map { [@$_{qw(function filename lineNo)}] } @$frames];
+  my ($template) = spans($tx, op => 'template.render', description => 'coupon.html.ep');
+  ok $template, 'span of the template';
+  local $TODO = TODO_EP_STATUS;
+  is $template && $template->{status}, 'internal_error', 'span of the failed render';
+};
+
+subtest 'hypnotoad hot deployment' => sub {
+  my $slow = $event{'hypnotoad transaction /slow'};
+  plan skip_all => 'not in Sentry' if !$slow;
+  is $slow->{contexts}{trace}{status}, 'ok', 'request in flight ends ok';
+  is $count{'hypnotoad transaction /slow'}, 1, 'and is sent once';
+  is $count{'hypnotoad error'} // 0, 0, 'no errors from the restart';
+};
+
 subtest 'error across Mojolicious and FastCGI' => sub {
   my $redeem   = $event{'account transaction #redeem'};
   my $error    = $event{'account error #redeem'};
@@ -431,15 +469,19 @@ sub wait_for_events () {
     map {"field=$_"} qw(id event.type transaction url server_name product_kind);
   my %found;
   while (1) {
+    my %ids;
     for my $row (api("organizations/$org/events/?$query")->{data}->@*) {
+      $ids{"$row->{server_name} $row->{'event.type'}"}{ $row->{id} } = 1;
       for my $expected (@expected) {
         my ($service, $type, $path) = $expected->@*;
         next if $row->{'event.type'} ne $type
           || ($row->{server_name} // '') ne $service
           || index(join(' ', map { $_ // '' } $row->@{qw(transaction url product_kind)}), $path) < 0;
         $found{"$service $type $path"} //= $row->{id};
+        $ids{"$service $type $path"}{ $row->{id} } = 1;
       }
     }
+    %count = map { ($_ => scalar keys $ids{$_}->%*) } keys %ids;
     last if keys %found == @expected || time > $deadline;
     sleep POLL_SECONDS;
   }
@@ -457,6 +499,23 @@ sub overhead ($span, $transaction) {
 sub tag ($event, $key) {
   my $tag = first { $_->{key} eq $key } ($event->{tags} // [])->@*;
   return $tag && $tag->{value};
+}
+
+# Deploys hypnotoad again while a request is in flight: the old workers
+# finish it, new ones take over
+sub hot_deployment () {
+  my $pid = fork // die "fork: $!";
+  if (!$pid) {
+    my $ok = request('/hot/slow')->{status} == 200;
+    POSIX::_exit($ok ? 0 : 1);    # no END blocks: they stop the services
+  }
+  sleep 0.5;
+  system(@compose, qw(exec -T hypnotoad hypnotoad frontend.pl)) == 0
+    or diag 'hot deployment failed';
+  waitpid $pid, 0;
+  is $? >> 8, 0, 'request in flight during the hot deployment';
+  sleep 3;    # until the new workers serve
+  return;
 }
 
 sub entry ($event, $type) {

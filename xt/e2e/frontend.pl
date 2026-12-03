@@ -14,6 +14,14 @@ plugin SentrySDK => { traces_sample_rate => 1 };
 plugin 'TtRenderer';
 app->renderer->paths(['/app/templates']);
 
+# For the hypnotoad service; prefork ignores it
+app->config(hypnotoad => {
+  listen   => ['http://*:3000'],
+  workers  => 2,
+  proxy    => 1,
+  pid_file => '/tmp/hypnotoad.pid',
+});
+
 my $backend = 'http://backend:5000';
 my $modperl = 'http://modperl:8080';
 my $web     = 'http://web';
@@ -85,6 +93,15 @@ get '/recommendations/:id' => sub ($c) {
 };
 
 get '/vouchers/:code' => sub ($c) { die "voucher expired\n" };
+
+# A template that fails while it renders
+get '/coupons/:code' => sub ($c) { $c->render(template => 'coupon', coupon => undef) };
+
+# Still running when hypnotoad replaces its workers
+get '/slow' => sub ($c) {
+  $c->render_later;
+  Mojo::IOLoop->timer(2 => sub { $c->render(text => 'done') });
+};
 
 # Calls the mod_perl application, which calls the backend
 get '/reports/:id' => [id => qr/\d+/] => sub ($c) {

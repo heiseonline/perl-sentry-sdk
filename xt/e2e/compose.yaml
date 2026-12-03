@@ -46,6 +46,8 @@ services:
         condition: service_healthy
       modperl:
         condition: service_healthy
+      hypnotoad:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
       interval: 1s
@@ -55,6 +57,24 @@ services:
     <<: *perl-service
     hostname: frontend
     command: ["perl", "frontend.pl", "prefork", "-w", "2", "-p", "-l", "http://*:3000", "-m", "production"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      memcached:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:3000')"]
+      interval: 1s
+      retries: 30
+
+  # The same application under hypnotoad, whose workers a hot deployment
+  # replaces. hypnotoad runs in the background, as it does in production.
+  hypnotoad:
+    <<: *perl-service
+    hostname: hypnotoad
+    command: ["sh", "-c", "hypnotoad frontend.pl && exec sleep infinity"]
     depends_on:
       mysql:
         condition: service_healthy
