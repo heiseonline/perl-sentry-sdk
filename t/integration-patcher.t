@@ -170,6 +170,23 @@ describe 'Sentry::Integration::Patcher' => sub {
         ["inner\n", ["inner\n"], ["careful\n"]];
     };
 
+    it 'runs the original alone for calls it does not record' => sub {
+      no strict 'refs';
+      *{'My::Counter::kind'} = \&Scalar::Util::reftype;
+      my @wrapped;
+      patch_around(
+        'My::Counter',
+        'kind',
+        sub ($orig, $value) { push @wrapped, $value; $orig->($value) },
+        '',
+        records => sub ($value) { ref $value eq 'HASH' }
+      );
+      my @values = ([], {});
+      my @kinds  = map { My::Counter::kind($_) } @values;
+
+      is_deeply [\@kinds, \@wrapped], [['ARRAY', 'HASH'], [$values[1]]];
+    };
+
     it 'dies for unknown methods' => sub {
       eval {
         patch_around('My::Counter', nope => sub { });

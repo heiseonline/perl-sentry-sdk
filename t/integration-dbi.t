@@ -384,6 +384,26 @@ describe 'Sentry::Integration::DBI' => sub {
   describe 'messages of DBI' => sub {
     my $file = __FILE__;
 
+    it 'name the fetch of the application, recorded or not' => sub {
+      my @errors;
+      for my $active ($span, undef) {
+        Sentry::Scope->get_current_scope->set_span($active);
+        my $sth = $dbh->prepare('SELECT name FROM users');
+        $sth->execute;
+        my $line  = __LINE__ + 1;
+        my $error = eval { $sth->fetchall_hashref('nope'); 1 } ? undef : $@;
+        push @errors, $error =~ s/ at \Q$file\E line $line\.\n\z//r;
+      }
+
+      is_deeply \@errors,
+        [
+          (
+              "DBD::SQLite::st fetchall_hashref failed: Field 'nope' does not"
+            . ' exist (not one of name)'
+          ) x 2
+        ];
+    };
+
     it 'name the statement of the application, as without the SDK' => sub {
       my ($do_line, $execute_line, $warn_line, @warnings);
       my $sth = $dbh->prepare('SELECT ? + ?');

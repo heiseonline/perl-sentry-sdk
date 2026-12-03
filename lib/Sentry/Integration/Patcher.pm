@@ -55,7 +55,9 @@ sub run_pending () {
 # Installs $wrapper around $package::$method once per owner (e.g. an
 # integration class); wrappers of several owners stack. The wrapper receives
 # the code ref it wraps first. %options: relocate_messages (default 1, see
-# below), off for hot XS methods whose messages do not matter.
+# below), off for hot XS methods whose messages do not matter; records, a
+# predicate called with the arguments: if false, the original runs in
+# place of the wrapper, as without it (see _in_package).
 sub around ($package, $method, $wrapper, $owner = '', %options) {
   my $name = "${package}::$method";
   return if $Wrapped{"$name $owner"};
@@ -68,10 +70,13 @@ sub around ($package, $method, $wrapper, $owner = '', %options) {
 
   # XS methods may have a prototype (FCGI's are ($)); a wrapper without it
   # makes perl warn about the mismatch
-  my $code = _in_package($package,
-      B::svref_2object($orig)->XSUB && ($options{relocate_messages} // 1)
+  my $code = _in_package(
+    $package,
+    B::svref_2object($orig)->XSUB && ($options{relocate_messages} // 1)
     ? _relocating_messages($wrapper, $orig)
-    : sub { $wrapper->($orig, @_) });
+    : sub { $wrapper->($orig, @_) },
+    $options{records} && ($orig, $options{records})
+  );
   set_prototype(\&$code, prototype $orig) if defined prototype $orig;
   _install($package, $method, $code);
   return;
@@ -84,12 +89,21 @@ sub around ($package, $method, $wrapper, $owner = '', %options) {
 # keeps that: the wrapper's frames are hidden, this module's trusts the
 # package (@CARP_NOT), the application trusts the package as before.
 # Named after this file, so that stack traces leave the frame out.
-sub _in_package ($package, $code) {
-  my $line       = __LINE__;
+# With $records, calls it does not record go to the original by goto,
+# leaving no frame of the SDK: C code reports its messages at the caller's
+# statement without relocation, which costs more than many methods called
+# per row (DBI's fetch). The goto must be the last statement: older perls
+# (5.34) give an XSUB the context of the goto op, void anywhere else.
+sub _in_package ($package, $code, $orig = undef, $records = undef) {
+  my $line = __LINE__;
+  my $body
+    = $records
+    ? 'return $code->(@_) if $records->(@_); goto &$orig'
+    : '$code->(@_)';
   my $in_package = eval <<~"PERL";    ## no critic (BuiltinFunctions::ProhibitStringyEval)
     package $package;
     #line $line "${\ __FILE__}"
-    sub { \$code->(\@_) };
+    sub { $body };
     PERL
   return $in_package // die "Cannot compile a wrapper in $package: $@";
 }
@@ -288,9 +302,12 @@ e.g. from a directory put in front of it after C<init>.
 
 =head2 around
 
-  around($package, $method, sub ($orig, @args) { ... });
+  around($package, $method, sub ($orig, @args) { ... }, $owner, %options);
 
-Wraps a method once.
+Wraps a method once per owner. Options: C<relocate_messages> (default 1)
+makes messages of C code in XS methods name the caller's statement;
+C<records>, a predicate called with the arguments, lets calls it rejects
+run the original alone, at no cost but the predicate.
 
 =head2 restore_all
 

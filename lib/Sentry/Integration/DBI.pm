@@ -153,14 +153,15 @@ sub install ($self) {
   # its span does not cover: drivers like DBD::SQLite or DBD::mysql with
   # mysql_use_result read rows from the database only when fetched. Called
   # per row, so they skip `patch` and its lookup of the client: whether to
-  # record was decided at the execution.
+  # record was decided at the execution. Fetches of statements without span
+  # run the original alone.
   Sentry::Integration::Patcher::when_loaded(
     DBI => sub {
       return if $self->is_disabled;
       for my $method (sort keys %FETCHED_ROWS) {
         Sentry::Integration::Patcher::around('DBI::st', $method,
           _fetch_wrapper($FETCHED_ROWS{$method}),
-          ref $self);
+          ref $self, records => \&_fetch_state);
       }
     }
   );
@@ -199,10 +200,17 @@ sub _connect ($self, $drh, $source, $code) {
   );
 }
 
+# The fetches of an execution with a span still to be sent, but not those
+# fetch methods make themselves
+sub _fetch_state ($sth, @) {
+  return undef if $In_fetch;
+  my $state = $sth->{ +_FETCH_STATE };
+  return $state && $state->{span} && $state;
+}
+
 sub _fetch_wrapper ($rows_of) {
   return sub ($orig, $sth, @args) {
-    my $state = !$In_fetch && $sth->{ +_FETCH_STATE }
-      or return $orig->($sth, @args);
+    my $state = _fetch_state($sth) or return $orig->($sth, @args);
 
     local $In_fetch = 1;    ## no critic (Variables::ProhibitLocalVars)
     my $want   = wantarray;

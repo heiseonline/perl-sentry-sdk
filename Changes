@@ -774,6 +774,7 @@ Revision history for Sentry-SDK
     - DBI query spans carry the rows returned (db.response.returned_rows)
       and, for statement handles, the time spent fetching them
       (db.fetch.duration_ms), which the span of execute does not cover.
+      Fetches of statements without span run DBI's own code alone.
     - DBI statements on locks (GET_LOCK, RELEASE_LOCK, IS_FREE_LOCK and
       the like of MySQL, advisory locks of PostgreSQL, LOCK/UNLOCK TABLES)
       get the op db.lock, so that waiting for a lock stands out.
