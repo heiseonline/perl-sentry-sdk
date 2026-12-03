@@ -155,7 +155,9 @@ sub close ($package, $timeout = undef) {
 # (POSIX::_exit, exec, kill -9) lose it.
 END {
   if (my $client = Sentry::Scope->get_global_scope->client) {
-    local $? = $?;
+    # Restored when the block is left; "local $? = $?" would end the
+    # process with 0, as local resets $? before the copy is taken
+    local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
     try_catch(
       sub {
         logger->warn('Not all events were sent before exit')

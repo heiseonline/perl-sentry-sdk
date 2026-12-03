@@ -34,7 +34,7 @@ sub DESTROY ($self) {
   return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
   local $@ = q{};
   local $! = 0;
-  local $? = $?;
+  local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
   $self->release;
   return;
 }
