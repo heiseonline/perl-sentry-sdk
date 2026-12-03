@@ -482,6 +482,8 @@ Revision history for Sentry-SDK
     - Redis, Redis::Fast and Cache::Memcached are new test
       recommendations: the tests of their integrations run with those
       installed, against a fake server. Migration: none.
+    - Log::Log4perl is a new test recommendation: the tests of its
+      integration are skipped without it. Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
       release of a tool cannot fail the style tests without a code change.
@@ -737,6 +739,16 @@ Revision history for Sentry-SDK
       records Template->process only. Failing templates get status internal_error, also when a
       TRY catches the error; return values and errors of Template Toolkit
       are unchanged.
+    - Sentry::Integration::MojoLog and Sentry::Integration::Log4perl
+      (default): what the application logs with Mojo::Log (e.g. $app->log)
+      or Log::Log4perl becomes breadcrumbs from info on and events from
+      error on, like sentry-python's logging integration (options level
+      and event_level; Sentry::Integration::Logging->ignore_logger). Only
+      what the logger writes counts, with the application's configuration
+      as it is; the output is unchanged. A message carrying an exception
+      ("Failed: $@", an exception object) is reported as that exception;
+      one captured before, e.g. by the Mojolicious plugin, which
+      Mojolicious logs as well, is no second event.
 
     Sending
 

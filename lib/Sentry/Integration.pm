@@ -8,8 +8,10 @@ use Sentry::Integration::FCGI            ();
 use Sentry::Integration::ModPerl         ();
 use Sentry::Integration::DBI             ();
 use Sentry::Integration::DieHandler      ();
+use Sentry::Integration::Log4perl        ();
 use Sentry::Integration::LwpUserAgent    ();
 use Sentry::Integration::MojoIOLoop      ();
+use Sentry::Integration::MojoLog         ();
 use Sentry::Integration::MojoTemplate    ();
 use Sentry::Integration::TemplateToolkit ();
 use Sentry::Integration::MojoUserAgent   ();
@@ -31,6 +33,8 @@ my @Default_integrations = (
   Sentry::Integration::CGIApplication::,
   Sentry::Integration::ModPerl::,
   Sentry::Integration::FCGI::,
+  Sentry::Integration::MojoLog::,
+  Sentry::Integration::Log4perl::,
 );
 
 my %Installed;

@@ -57,6 +57,31 @@ sub is_reported ($package, $exception) {
   return $entry && $entry->{reported} ? 1 : 0;
 }
 
+# Whether the exception was thrown or captured recently
+sub knows ($package, $exception) {
+  return _entry_for($exception) ? 1 : 0;
+}
+
+# The recently thrown or captured message $text is or ends with, the
+# latest one first: log lines like "Request failed: $@" carry the
+# exception. Only messages naming the place perl added (" at FILE line N.")
+# are distinct enough to be found at the end of another text: "timeout\n"
+# would be found in "connect timeout\n".
+sub message_ending ($package, $text) {
+  for my $entry (reverse @Entries) {
+    my $message = $entry->{message};
+    return $message if $text eq $message;
+
+    my $length = length $message;
+    return $message
+      if length $text > $length
+      && substr($text, -$length) eq $message
+      && $message =~ /\A\S.* at .+ line \d+\.\n\z/s
+      && substr($text, -$length - 1, 1) =~ /\s/;
+  }
+  return undef;
+}
+
 # The latest message last, the oldest one is forgotten
 sub _store ($exception, $entry) {
   return $By_reference{$exception} = $entry if ref $exception;

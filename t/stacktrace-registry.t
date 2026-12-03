@@ -157,6 +157,28 @@ describe 'Sentry::Stacktrace::Registry' => sub {
     };
   };
 
+  it 'knows recent exceptions, thrown or captured' => sub {
+    my ($thrown, $captured, $other) = map { bless {}, 'My::Error' } 1 .. 3;
+    $Registry->record($thrown, [[@Die]]);
+    $Registry->mark_reported($captured);
+
+    is_deeply [map { $Registry->knows($_) } "boom\n",
+      'x', $thrown, $captured, $other],
+      [1, 0, 1, 1, 0];
+  };
+
+  it 'finds the latest message naming its place a text ends with' => sub {
+    my $older = "boom at My.pm line 3.\n";
+    my $boom  = "failed: boom at My.pm line 3.\n";
+    $Registry->record($_, [[@Die]]) for $older, $boom;
+
+    is_deeply [
+      map { $Registry->message_ending($_) } "Request failed: $boom",
+      "failed:$older", $older, "boom\n", "x boom\n", "x$older"
+      ],
+      [$boom, undef, $older, "boom\n", undef, undef];
+  };
+
   it 'forgets the oldest messages' => sub {
     $Registry->record("message $_\n", [[@Die]]) for 1 .. 20;
     is_deeply [

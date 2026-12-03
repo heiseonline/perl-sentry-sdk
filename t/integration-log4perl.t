@@ -1,0 +1,279 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  plan skip_all => 'Log::Log4perl is not installed'
+    if !eval { require Log::Log4perl; 1 };
+
+  # Only possible before Log4perl is configured
+  Log::Log4perl::Logger::create_custom_level('NOTICE', 'WARN');
+}
+
+use Capture::Tiny qw(capture);
+use Log::Log4perl::Appender::TestBuffer;
+use Sentry::Integration::Log4perl;
+use Sentry::Integration::Logging;
+use Sentry::JSON qw(decode_json encode_json);
+use Sentry::SDK;
+use Sentry::Stacktrace::Registry;
+use Sentry::Transport::Memory;
+
+my $transport;
+
+sub init (%options) {
+  $transport = Sentry::Transport::Memory->new;
+  Sentry::SDK->init({
+    transport    => $transport,
+    integrations => [Sentry::Integration::Log4perl->new(%options)],
+  });
+  return;
+}
+
+# The application's configuration: what it writes goes to a buffer
+sub configure_log4perl ($root_level = 'INFO', %more) {
+  Log::Log4perl::Appender::TestBuffer->reset;
+  Log::Log4perl->init(\(
+    join "\n",
+    "log4perl.rootLogger = $root_level, Buffer",
+    'log4perl.appender.Buffer = Log::Log4perl::Appender::TestBuffer',
+    'log4perl.appender.Buffer.layout = PatternLayout',
+    'log4perl.appender.Buffer.layout.ConversionPattern = %c %p %m%n',
+    map {"$_ = $more{$_}"} sort keys %more
+  ));
+  return;
+}
+
+sub written () {
+  my $buffer = Log::Log4perl::Appender::TestBuffer->by_name('Buffer');
+  return $buffer ? $buffer->buffer : '';
+}
+
+sub events () {
+  return [
+    map {
+      my $event   = decode_json(encode_json($_));
+      my %summary = map { ($_ => $event->{$_}) }
+        grep { exists $event->{$_} } qw(level logger logentry);
+      $summary{exception} = [
+        map {
+          +{
+            $_->%{qw(type value)},
+            mechanism => {
+              $_->{mechanism}->%*,
+              handled => $_->{mechanism}{handled} ? 1 : 0
+            }
+          }
+        } $event->{exception}{values}->@*
+        ]
+        if $event->{exception};
+      \%summary;
+    } $transport->events->@*
+  ];
+}
+
+sub breadcrumbs () {
+  return [
+    map {
+      my %crumb = %$_;
+      delete $crumb{timestamp};
+      \%crumb
+    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+  ];
+}
+
+sub crumb ($level, $message, $category = 'My.App') {
+  return {
+    type     => 'log',
+    level    => $level,
+    category => $category,
+    message  => $message
+  };
+}
+
+sub message_event ($level, $message, $logger = 'My.App') {
+  return {
+    level    => $level,
+    logger   => $logger,
+    logentry => { message => $message }
+  };
+}
+
+describe 'Sentry::Integration::Log4perl' => sub {
+  before each => sub {
+    Sentry::Stacktrace::Registry->clear;
+    init();
+    configure_log4perl();
+    Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
+  };
+
+  it 'records breadcrumbs from INFO and events from ERROR on' => sub {
+    my $log = Log::Log4perl->get_logger('My::App');
+    $log->debug('details');
+    $log->info('started ', 'twice');
+    $log->warn('slow');
+    $log->error("failed\n");
+    $log->fatal('gone');
+
+    is_deeply [events(), breadcrumbs()],
+      [
+        [message_event(error => 'failed'), message_event(fatal => 'gone')],
+        [
+          crumb(info    => 'started twice'),
+          crumb(warning => 'slow'),
+          crumb(error   => 'failed'),
+          crumb(fatal   => 'gone'),
+        ]
+      ];
+  };
+
+  it 'leaves what the application writes as it is' => sub {
+    my $log = Log::Log4perl->get_logger('My::App');
+    $log->info('started');
+    $log->error('failed');
+
+    is written(), "My.App INFO started\nMy.App ERROR failed\n";
+  };
+
+  it 'records only what the configuration lets the logger write' => sub {
+    configure_log4perl('INFO', 'log4perl.logger.My.App' => 'ERROR');
+    my $log = Log::Log4perl->get_logger('My::App');
+    $log->warn('slow');
+    $log->error('failed');
+    Log::Log4perl->get_logger('Other')->warn('other');
+
+    is_deeply breadcrumbs(),
+      [crumb(error => 'failed'), crumb(warning => 'other', 'Other')];
+  };
+
+  # The SDK patches Log4perl once per process: a process of its own
+  it 'records loggers configured before the first init' => sub {
+    my $program = <<'PERL';
+use Log::Log4perl;
+Log::Log4perl->init(\<<'CONF');
+log4perl.rootLogger = INFO, Null
+log4perl.appender.Null = Log::Log4perl::Appender::TestBuffer
+log4perl.appender.Null.layout = SimpleLayout
+CONF
+my $log = Log::Log4perl->get_logger('My::App');
+Local::EventsAtExit->init;
+$log->error('configured before');
+PERL
+    my ($stdout) = capture {
+      system $^X, (map {"-I$_"} grep { !ref } @INC),
+        '-MLocal::EventsAtExit=manual', '-e', $program;
+    };
+
+    is_deeply [map { decode_json($_)->{level} } split /\n/, $stdout],
+      ['error'];
+  };
+
+  it 'takes the thresholds of its options' => sub {
+    init(level => 'warning', event_level => undef);
+    my $log = Log::Log4perl->get_logger('My::App');
+    $log->info('started');
+    $log->warn('slow');
+    $log->fatal('gone');
+
+    is_deeply [events(), breadcrumbs()],
+      [[], [crumb(warning => 'slow'), crumb(fatal => 'gone')]];
+  };
+
+  it 'evaluates callbacks and filters once' => sub {
+    my $calls = 0;
+    my $log   = Log::Log4perl->get_logger('My::App');
+    $log->info(sub { $calls++; 'lazy' });
+    $log->info({
+      filter => sub { $calls++; "filtered $_[0]" }, value => 'x' });
+
+    is_deeply [$calls, written(), breadcrumbs()],
+      [
+        2,
+        "My.App INFO lazy\nMy.App INFO filtered x\n",
+        [crumb(info => 'lazy'), crumb(info => 'filtered x')]
+      ];
+  };
+
+  it 'records all ways of logging' => sub {
+    Log::Log4perl->import(':easy');
+    my $log = Log::Log4perl->get_logger('My::App');
+    $log->log($Log::Log4perl::INFO, 'by log');
+    eval { $log->logdie('by logdie') };
+    main::INFO('by easy mode');
+
+    is_deeply breadcrumbs(),
+      [
+        crumb(info  => 'by log'),
+        crumb(fatal => 'by logdie'),
+        crumb(info  => 'by easy mode', 'main'),
+      ];
+  };
+
+  it 'reports an exception the message carries once' => sub {
+    my $log = Log::Log4perl->get_logger('My::App');
+    eval { die "boom\n" };
+    $log->error('Request failed: ', $@);
+    $log->error('Again: ',          $@);
+
+    is_deeply events(),
+      [{
+        message_event(error => 'Request failed: boom')->%*,
+        exception => [{
+          type      => 'Error',
+          value     => 'boom',
+          mechanism => { type => 'logging', handled => 1 }
+        }],
+      }];
+  };
+
+  describe 'with ignored loggers' => sub {
+    before each => sub {
+      Sentry::Integration::Logging->ignore_logger('My.Noisy*');
+    };
+    after each => sub {
+      Sentry::Integration::Logging->unignore_logger('My.Noisy*');
+    };
+
+    it 'records none of them' => sub {
+      Log::Log4perl->get_logger('My::Noisy::Part')->error('noise');
+      Log::Log4perl->get_logger('My::App')->error('kept');
+
+      is_deeply [events(), breadcrumbs()],
+        [[message_event(error => 'kept')], [crumb(error => 'kept')]];
+    };
+  };
+
+  it 'leaves $! and $? as they are' => sub {
+    my $log = Log::Log4perl->get_logger('My::App');
+    local ($!, $?) = (2, 512);
+    $log->error('cannot open');
+
+    is_deeply [$! +0, $?, scalar $transport->events->@*], [2, 512, 1];
+  };
+
+  it 'records custom levels as the standard level below them' => sub {
+    configure_log4perl();
+    Log::Log4perl->get_logger('My::App')->notice('noticed');
+
+    is_deeply breadcrumbs(), [crumb(info => 'noticed')];
+  };
+
+  it 'reports a thrown reference the message carries' => sub {
+    my $log = Log::Log4perl->get_logger('My::App');
+    eval { die { code => 42 } };
+    $log->error($@);
+
+    is_deeply [map { $_->{exception}[0]{type} } events()->@*], ['HASH'];
+  };
+
+  it 'records nothing if not enabled' => sub {
+    $transport = Sentry::Transport::Memory->new;
+    Sentry::SDK->init({ transport => $transport, default_integrations => 0 });
+    Log::Log4perl->get_logger('My::App')->error('failed');
+
+    is_deeply [events(), breadcrumbs(), written()],
+      [[], [], "My.App ERROR failed\n"];
+  };
+};
+
+runtests;
