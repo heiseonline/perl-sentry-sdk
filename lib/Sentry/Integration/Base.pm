@@ -453,7 +453,7 @@ the second argument, like the C<header> methods of L<HTTP::Headers> and
 L<Mojo::Headers>. Entries of other vendors in an existing C<baggage> header
 are kept. C<$span> is the span of the request, if any; without one, the
 headers continue the active span or the trace of the isolation scope (see
-L<Sentry::SDK/"get_traceparent">).
+L<Sentry::SDK/"get_traceparent, get_baggage">).
 
 =head2 http_request_data
 

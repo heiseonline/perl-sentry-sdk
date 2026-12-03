@@ -217,8 +217,8 @@ request (C<method>, C<url>, C<query_params>, C<headers>, C<cookies>, C<body>,
 C<env>); this class scrubs the data and collects it only when an event needs
 it.
 
-Errors get all of it (L</full>), transactions only method, URL, query
-string and a few headers (L</reduced>).
+Errors get all of it, transactions only method, URL, query string and a
+few headers (see L</"full, reduced">).
 
 =head1 METHODS
 

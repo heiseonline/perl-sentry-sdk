@@ -75,7 +75,7 @@ L<Mojolicious::Plugin::SentrySDK>:
   $t->get_ok('/fails')->status_is(500);
 
   my ($error) = grep { !$_->{type} } $transport->events->@*;
-  is $error->{exception}{values}[-1]{value}, "Something failed\n";
+  is $error->{exception}{values}[-1]{value}, "Something failed";
   is_deeply $transport->discarded_events, [];
 
   $transport->clear;    # before the next test
