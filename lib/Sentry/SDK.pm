@@ -499,8 +499,8 @@ L<trace propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation
 
 =item outgoing requests
 
-L<LWP::UserAgent> and L<Mojo::UserAgent> requests carry the C<sentry-trace>
-and C<baggage> headers (see L</trace_propagation_targets>). Entries of other
+L<HTTP::Tiny>, L<LWP::UserAgent> and L<Mojo::UserAgent> requests carry the
+C<sentry-trace> and C<baggage> headers (see L</trace_propagation_targets>). Entries of other
 vendors in a C<baggage> header the application sets are kept.
 
 =item incoming requests
@@ -514,7 +514,9 @@ trace of its own.
 
 A process started with the environment variables C<SENTRY_TRACE> and
 C<SENTRY_BAGGAGE> (the values of the headers) continues their trace from
-L</init> on, e.g. a job run by a traced service.
+L</init> on, e.g. a job run by a traced service. Commands run with
+backticks, L<IPC::Open2>, L<IPC::Open3> or L<IPC::Cmd> get them from
+L<Sentry::Integration::Subprocess>.
 
 =item other units of work
 
@@ -681,7 +683,7 @@ Databases, caches, HTTP clients and templates (all default):
 
 =item L<Sentry::Integration::DBI>
 
-Statements of L<DBI>.
+Statements and connections of L<DBI>.
 
 =item L<Sentry::Integration::DBIxClass>
 
@@ -965,19 +967,20 @@ The options by topic:
 =item Basics
 
 L</dsn>, L</release>, L</environment>, L</dist>, L</server_name>,
-L</debug>
+L</debug>, L</auto_session_tracking>
 
 =item Errors
 
 L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
-L</include_source_context>, L</project_root>, L</"in_app_include,
-in_app_exclude">, L</before_breadcrumb>, L</max_breadcrumbs>,
-L</max_attachment_size>
+L</include_source_context>, L</include_local_variables>, L</project_root>,
+L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
+L</max_breadcrumbs>, L</max_attachment_size>
 
 =item Tracing
 
 L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
 L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
+L</"enable_db_query_source, db_query_source_threshold_ms">,
 L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>
 
 =item Logs and metrics
@@ -1550,7 +1553,8 @@ exceptions caught right away, which bounds the work:
 
 =item *
 
-Up to 5 frames per exception, application code (see L</in_app_include>)
+Up to 5 frames per exception, application code (see
+L</"in_app_include, in_app_exclude">)
 first, the innermost first; never those of the SDK.
 
 =item *

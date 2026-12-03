@@ -541,7 +541,7 @@ call, e.g. a C<cache.get> span around the C<db.redis> span of the command.
   });
 
 For database integrations, like sentry-python's: if the query took longer
-than L<Sentry::SDK/"db_query_source_threshold_ms">, adds the innermost
+than L<Sentry::SDK/"enable_db_query_source, db_query_source_threshold_ms">, adds the innermost
 frame of the application's code (see L<Sentry::SDK/"in_app_include, in_app_exclude">)
 to the span, as C<code.filepath>, C<code.lineno>, C<code.function> and
 C<code.namespace>. Call it from the code finishing the span, while the

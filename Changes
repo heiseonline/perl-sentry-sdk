@@ -1098,7 +1098,8 @@ Revision history for Sentry-SDK
       SENTRY_TRACES_SAMPLE_RATE) by topic, the integrations, what
       before_send_transaction gets and returns, and that the default
       trace_propagation_targets sends the trace headers to third-party
-      hosts, too.
+      hosts, too. The options of release health, local variables and query
+      sources are listed by topic as well.
 
   Security
 
