@@ -548,8 +548,10 @@ active, like sentry-python's option of that name: C<qualified_name>, and
 optionally the C<op> (default C<function>) and C<description> (default the
 qualified name) of the span. The span is the active one during the call,
 so spans of what the function does nest in it. Functions are wrapped at
-C<init>, or once their package is loaded as a module. See
-L<Sentry::Integration::FunctionsToTrace>.
+C<init>, or once their package is loaded as a module; code references
+taken before C<init> and packages defined later in files of another name
+are not traced, so call C<init> early (see
+L<Sentry::Integration::FunctionsToTrace>).
 
 =head3 traces_sampler
 

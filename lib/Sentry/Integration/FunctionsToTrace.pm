@@ -20,19 +20,30 @@ sub setup_once ($self, $add_global_event_processor) {
   return;
 }
 
+# Functions waiting for their module: one callback each, however often
+# init runs (CGI applications initialize per request)
+my %Pending;
+
 # Per client: a later init may name further functions. Each is wrapped once
 # per process; the wrapper asks the current client whether to trace it.
 sub setup ($self, $client) {
   for my $name (sort keys $self->_by_name->%*) {
     my ($package, $function) = $name =~ /\A(.+)::(\w+)\z/;
-    my $wrap = sub { $self->_wrap($package, $function) };
 
     # Packages of the script itself or of another module's file never show
     # up in %INC under their name: they count as loaded once they have
     # functions
-    _has_functions($package)
-      ? $wrap->()
-      : Sentry::Integration::Patcher::when_loaded($package, $wrap);
+    if (_has_functions($package)) {
+      $self->_wrap($package, $function);
+    } elsif (!$Pending{$name}++) {
+      Sentry::Integration::Patcher::when_loaded(
+        $package,
+        sub {
+          delete $Pending{$name};
+          $self->_wrap($package, $function);
+        }
+      );
+    }
   }
   return;
 }
@@ -47,10 +58,16 @@ sub _is_defined ($name) {
   return defined &{$name};
 }
 
+# Names that are no function, warned about once per process
+my %Missing;
+
 sub _wrap ($self, $package, $function) {
   my $name = "${package}::$function";
-  return logger->warn("functions_to_trace: $name is no function")
-    if !_is_defined($name);
+  if (!_is_defined($name)) {
+    logger->warn("functions_to_trace: $name is no function")
+      if !$Missing{$name}++;
+    return;
+  }
 
   Sentry::Integration::Patcher::around(
     $package, $function,
@@ -108,6 +125,21 @@ set; it needs no configuration of its own.
 A function is wrapped at L<Sentry::SDK/"init"> if it is defined then,
 otherwise once its package is loaded as a module (C<My::Module::run> once
 C<My/Module.pm> is loaded). Calls outside of transactions cost one lookup.
+
+Not traced are therefore:
+
+=over
+
+=item * functions of a package defined after C<init> in a file of another
+name (e.g. C<My::Helpers> in F<My/App.pm>, loaded after C<init>): load the
+file before calling C<init>;
+
+=item * calls through code references taken before C<init> (e.g.
+C<< \&My::Jobs::run >> stored in a dispatch table, or a callback
+registered with a framework): call C<init> before such code runs, e.g. at
+the top of the script or the startup file.
+
+=back
 
 The span (op C<function> unless given, the qualified name as description,
 origin C<manual>) is the active span during the call, so that the spans of

@@ -113,6 +113,19 @@ describe 'functions_to_trace' => sub {
       [['function', 'Lazy::Module::hello', 'manual', undef, []]];
   };
 
+  it 'waits for a module with one callback, however often init runs' => sub {
+
+    # The callback never runs: no other test may name Later::Module
+    my @modules;
+    no warnings 'redefine';
+    local *Sentry::Integration::Patcher::when_loaded = sub ($module, $cb) {
+      push @modules, $module;
+    };
+    init({ qualified_name => 'Later::Module::run' }) for 1 .. 3;
+
+    is_deeply \@modules, ['Later::Module'];
+  };
+
   it 'stops tracing with a client without the option' => sub {
     init();
     my $transaction = in_transaction(sub { My::Jobs->inner(1) });
@@ -120,9 +133,10 @@ describe 'functions_to_trace' => sub {
     is_deeply tree($transaction), [];
   };
 
-  it 'warns about names that are no function' => sub {
-    my $stderr
-      = capture_stderr { init({ qualified_name => 'My::Jobs::gone' }) };
+  it 'warns once about names that are no function' => sub {
+    my $stderr = capture_stderr {
+      init({ qualified_name => 'My::Jobs::gone' }) for 1 .. 2;
+    };
 
     is $stderr,
       "[Sentry] WARNING: functions_to_trace: My::Jobs::gone is no function\n";
