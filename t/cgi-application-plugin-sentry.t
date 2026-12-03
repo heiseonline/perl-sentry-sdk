@@ -310,7 +310,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           query_string => { a => 'b', d => 'e' },
           data         => undef,
           cookies      => undef,
-          headers      => { HTTP_HOST => 'example.com' },
+          headers      => { Host => 'example.com', 'Content-Length' => 0 },
           env          => {},
         };
     };
@@ -767,9 +767,11 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           { user  => 'jane',       password => '[Filtered]' },
           undef,
           {
-            HTTP_HOST          => 'example.com',
-            HTTP_AUTHORIZATION => '[Filtered]',
-            HTTP_COOKIE        => '[Filtered]',
+            Host             => 'example.com',
+            Authorization    => '[Filtered]',
+            Cookie           => '[Filtered]',
+            'Content-Type'   => 'application/x-www-form-urlencoded',
+            'Content-Length' => 25,
           },
           { SERVER_NAME => 'example.com' },
         ];

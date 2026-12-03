@@ -46,7 +46,7 @@ sub reduced ($self) {
       $basic->%*,
       headers => {
         map  { ($_ => $headers->{$_}) }
-        grep { _TRANSACTION_HEADERS->{ _header_name($_) } } keys $headers->%*
+        grep { _TRANSACTION_HEADERS->{ lc $_ } } keys $headers->%*
       },
     };
   });
@@ -79,15 +79,28 @@ sub _collect ($self, $build) {
 # links the event to the logs of the request
 sub request_id ($self) {
   my $headers = $self->headers;
-  my ($name) = grep { _header_name($_) eq 'x-request-id' } keys $headers->%*;
+  my ($name) = grep { lc eq 'x-request-id' } keys $headers->%*;
   return undef if !defined $name;
   my $id = $headers->{$name};
   return ref $id eq 'ARRAY' ? $id->[0] : $id;
 }
 
-# Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
-sub _header_name ($name) {
-  return lc($name =~ s/\AHTTP_//r) =~ tr/_/-/r;
+# HTTP_CONTENT_TYPE and HTTP_CONTENT_LENGTH would clash with the real ones
+use constant _CGI_HEADER =>
+  qr/\A(?|HTTP_(?!CONTENT_(?:TYPE|LENGTH)\z)(\w+)|(CONTENT_(?:TYPE|LENGTH)))\z/;
+
+# For subclasses: the headers of a CGI environment, named as in HTTP
+# (HTTP_USER_AGENT becomes User-Agent), as sentry-python's WSGI integration
+# names them
+sub cgi_headers ($class, $environment) {
+  my %headers;
+  for my $variable (keys $environment->%*) {
+    my ($name) = $variable =~ _CGI_HEADER or next;
+    next if !defined $environment->{$variable};
+    $headers{ join '-', map { ucfirst lc } split /_/, $name }
+      = $environment->{$variable};
+  }
+  return \%headers;
 }
 
 # For subclasses: a query string or Cookie header as hash. Repeated names
@@ -185,6 +198,13 @@ string and a few headers (L</reduced>).
 =head2 request_id
 
 The value of the C<X-Request-ID> header, if any.
+
+=head2 cgi_headers
+
+  my $headers = $class->cgi_headers(\%ENV);
+
+For subclasses: the headers of a CGI environment (C<HTTP_*>,
+C<CONTENT_TYPE>, C<CONTENT_LENGTH>), named as in HTTP (C<User-Agent>).
 
 =head2 parse_query, parse_cookies
 

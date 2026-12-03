@@ -91,6 +91,12 @@ Revision history for Sentry-SDK
       "medium" = 10 KB). The CGI::Application plugin also sends JSON bodies,
       decoded and filtered; other bodies are never sent. Migration:
       before_send hooks reading the old fields must be adapted.
+    - Request headers are named as in HTTP (User-Agent, Content-Type)
+      instead of after their CGI variable (HTTP_USER_AGENT), like
+      sentry-python names those of WSGI, so that Sentry shows and filters
+      them as those of the other SDKs; Content-Type and Content-Length are
+      included. Migration: before_send hooks reading headers of
+      CGI::Application requests must use the HTTP names.
     - Transactions carry only the request data that describes the request:
       method, URL, query string and the headers Accept, Content-Length,
       Content-Type, Host, Referer, User-Agent and X-Request-ID. Errors

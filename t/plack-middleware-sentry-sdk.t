@@ -84,7 +84,7 @@ sub env (%args) {
     'psgi.url_scheme' => 'http',
     $args{cleanup}
     ? ('psgix.cleanup' => 1, 'psgix.cleanup.handlers' => [])
-    : (),
+    : (), ($args{env} // {})->%*,
   };
 }
 
@@ -162,6 +162,28 @@ describe 'Plack::Middleware::SentrySDK' => sub {
           user      => undef,
         },
       ];
+  };
+
+  # Transactions get only the headers that describe the request
+  it 'names the headers as HTTP does' => sub {
+    serve(
+      uri => '/capture',
+      env => {
+        HTTP_USER_AGENT        => 'test',
+        HTTP_X_FORWARDED_PROTO => 'https',
+        CONTENT_TYPE           => 'text/plain',
+        CONTENT_LENGTH         => 0,
+      }
+    );
+
+    my %described = (
+      Host             => 'example.com',
+      'User-Agent'     => 'test',
+      'Content-Type'   => 'text/plain',
+      'Content-Length' => 0,
+    );
+    is_deeply [map { $_->{request}{headers} } $transport->events->@*],
+      [{ %described, 'X-Forwarded-Proto' => 'https' }, \%described];
   };
 
   it 'captures exceptions and rethrows them' => sub {

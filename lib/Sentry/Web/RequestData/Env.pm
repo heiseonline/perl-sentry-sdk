@@ -42,9 +42,7 @@ sub query_params ($self) {
 }
 
 sub headers ($self) {
-  my $env = $self->environment;
-  return { map { ($_ => $env->{$_}) }
-    grep { /\AHTTP_/ || /\ACONTENT_(?:TYPE|LENGTH)\z/ } keys $env->%* };
+  return $self->cgi_headers($self->environment);
 }
 
 sub cookies ($self) {

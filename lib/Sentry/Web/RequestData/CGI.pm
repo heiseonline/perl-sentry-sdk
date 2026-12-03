@@ -22,9 +22,15 @@ sub query_params ($self) {
     grep {defined} $q->url_param };
 }
 
+# HTTP_* through the object, whose class may read another environment than
+# %ENV; CGI has no accessor for the Content-Length
 sub headers ($self) {
   my $q = $self->cgi;
-  return { map { ($_ => $q->http($_)) } $q->http };
+  return $self->cgi_headers({
+    (map { ($_ => scalar $q->http($_)) } $q->http),
+    CONTENT_TYPE   => scalar $q->content_type,
+    CONTENT_LENGTH => $ENV{CONTENT_LENGTH},
+  });
 }
 
 sub cookies ($self) {
