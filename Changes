@@ -1102,6 +1102,8 @@ Revision history for Sentry-SDK
       Booleans and references to scalars become "true" or "false" instead
       of JSON booleans; tags set to undef are left out.
     - Events name the SDK's CPAN distribution in sdk.packages.
+    - Sentry::Client->capture_message without level sends level info; it
+      sent none, as the caller's undef replaced the default.
     - Errors of before_send and before_send_transaction are logged with
       the callback's name, errors of event processors as such; the event
       is dropped.

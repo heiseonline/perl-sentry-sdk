@@ -89,6 +89,14 @@ describe 'Sentry::Client' => sub {
       is $event{message} => 'hello';
     };
 
+    it 'sends level info unless given' => sub {
+      $client->capture_message('default');
+      $client->capture_message('given', 'warning');
+
+      is_deeply [map { $_->{level} } $transport->events_sent->@*],
+        ['info', 'warning'];
+    };
+
     it 'attaches the stack of the capturing code as current thread' => sub {
       set_options($client, attach_stacktrace => 1);
       my $capture_line = __LINE__ + 1;
@@ -137,8 +145,8 @@ describe 'Sentry::Client' => sub {
         [sort keys $span->start_child({ op => 'db' })->TO_JSON->%*],
         ],
         [
-          [qw(contexts environment event_id message platform server_name
-            timestamp)],
+          [qw(contexts environment event_id level message platform
+            server_name timestamp)],
           [qw(op origin span_id trace_id)],
           [qw(op origin parent_span_id span_id start_timestamp trace_id)],
         ];

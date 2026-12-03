@@ -14,6 +14,7 @@ use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
 use Sentry::Logger                      qw(logger);
 use Sentry::Normalizer                  ();
+use Sentry::Severity                    ();
 use Sentry::Options                     ();
 use Sentry::Stacktrace                  ();
 use Sentry::Stacktrace::Origin          ();
@@ -158,14 +159,11 @@ sub get_integration ($self, $class) {
   return $self->_integrations_by_class->{$class};
 }
 
-sub event_from_message (
-  $self, $message,
-  $level = Sentry::Severity->Info,
-  $hint = undef
-) {
+# Callers pass undef for the default level, too
+sub event_from_message ($self, $message, $level = undef, $hint = undef) {
   my %event = (
     event_id => $hint && $hint->{event_id},
-    level    => $level,
+    level    => $level // Sentry::Severity->Info,
     message  => $message,
   );
 
