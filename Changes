@@ -754,6 +754,12 @@ Revision history for Sentry-SDK
       the application runs as without it.
     - The DBI integration records do, select* and execute, also for drivers
       that implement select* in C.
+    - Sentry::Integration::HttpTiny (default): requests the application
+      sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
+      LWP::UserAgent's; a redirect chain is one span, a request without
+      response (status 599) has status internal_error. The trace headers go
+      to each request of the chain matching trace_propagation_targets, in a
+      copy of the options. The SDK's own requests are not recorded.
     - Sentry::Integration::Redis (default): every command of Redis and
       Redis::Fast as span (op db.redis) and breadcrumb (category redis),
       like sentry-python: described by the command and its key, never

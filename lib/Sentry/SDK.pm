@@ -678,6 +678,10 @@ Rendering of L<Mojo::Template>.
 
 Rendering of L<Template> (Template Toolkit).
 
+=item L<Sentry::Integration::HttpTiny>
+
+Requests of L<HTTP::Tiny>, other than the SDK's own.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):
