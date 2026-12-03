@@ -161,4 +161,52 @@ describe 'Sentry::Envelope::Item' => sub {
   };
 };
 
+# As the sender process gets it
+describe 'Sentry::Envelope->parse' => sub {
+  my $original
+    = Sentry::Envelope->new(headers => { event_id => 'abc' })
+    ->add_item(Sentry::Envelope::Item->new(
+      type    => 'transaction',
+      payload => { timestamp => 1733212345.5, spans => [{}, {}] },
+    ))
+    ->add_item(Sentry::Envelope::Item->new(
+      type    => 'attachment',
+      headers => { filename => 'a.txt' },
+      payload => "line\nline",
+    ))
+    ->add_item(Sentry::Envelope::Item->new(
+      type    => 'client_report',
+      payload => { discarded_events => [] },
+    ));
+  my $bytes  = $original->serialize;
+  my $parsed = Sentry::Envelope->parse($bytes);
+  my $strip  = sub ($serialized) { $serialized =~ s/"sent_at":"[^"]+"//r };
+
+  it 'keeps the payloads as bytes, sent exactly as they came' => sub {
+    is_deeply [
+      $parsed->headers,
+      [map { [$_->type, $_->headers, $_->payload] } $parsed->items->@*],
+      $strip->($parsed->serialize),
+      ],
+      [
+        { event_id => 'abc' },
+        [
+          [transaction   => {}, '{"spans":[{},{}],"timestamp":1733212345.5}'],
+          [attachment    => { filename => 'a.txt' }, "line\nline"],
+          [client_report => {}, { discarded_events => [] }],
+        ],
+        $strip->($bytes)
+      ];
+  };
+
+  it 'counts the spans of a transaction it keeps as bytes' => sub {
+    is_deeply { $parsed->items->[0]->quantities },
+      { transaction => 1, span => 3 };
+  };
+
+  it 'dies on truncated input' => sub {
+    ok !eval { Sentry::Envelope->parse(substr $bytes, 0, -20); 1 };
+  };
+};
+
 runtests;

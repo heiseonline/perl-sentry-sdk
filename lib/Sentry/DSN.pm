@@ -21,6 +21,11 @@ sub parse ($package, $url) {
   return $url && Sentry::DSN->new(_url => Sentry::URL->parse($url));
 }
 
+# With the secret key, if any: for the SDK's own processes
+sub to_string ($self) {
+  return $self->_url->to_string;
+}
+
 # The secret key is deprecated and must not be sent along with events
 sub to_public_string ($self) {
   my $userinfo = $self->_url->userinfo;

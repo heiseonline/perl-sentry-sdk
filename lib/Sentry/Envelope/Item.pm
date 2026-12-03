@@ -2,7 +2,8 @@ package Sentry::Envelope::Item;
 use Sentry::Base -base;
 
 use Hash::Util   qw(lock_hashref_recurse);
-use Sentry::JSON qw(encode_json);
+use Sentry::JSON qw(decode_json encode_json);
+use Sentry::Try  qw(try_catch);
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
 use constant INTERNAL_CATEGORY => 'internal';
@@ -54,8 +55,16 @@ sub quantities ($self) {
   my $category = $self->category;
   return ($category => 1) if $self->type ne 'transaction';
 
-  my $spans = ref $self->payload eq 'HASH' && $self->payload->{spans};
+  my $spans = _data($self->payload)->{spans};
   return ($category => 1, span => 1 + (ref $spans eq 'ARRAY' ? @$spans : 0));
+}
+
+# A parsed envelope (Sentry::Envelope->parse) keeps the bytes
+sub _data ($payload) {
+  return $payload if ref $payload eq 'HASH';
+  return {}       if ref $payload;
+  my $data = try_catch(sub { decode_json($payload) }, sub ($) {undef});
+  return ref $data eq 'HASH' ? $data : {};
 }
 
 sub serialize ($self) {

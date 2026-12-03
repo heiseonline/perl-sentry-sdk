@@ -1,7 +1,7 @@
 package Sentry::Envelope;
 use Sentry::Base -base;
 
-use Sentry::JSON           qw(encode_json);
+use Sentry::JSON           qw(decode_json encode_json);
 use POSIX                  qw(strftime);
 use Sentry::Envelope::Item ();
 use Time::HiRes;
@@ -60,6 +60,34 @@ sub remove_items ($self, $predicate) {
   push @{ $predicate->($_) ? \@removed : \@kept }, $_ for $self->items->@*;
   $self->items(\@kept);
   return @removed;
+}
+
+# The envelope of bytes made by serialize, e.g. in the sender process.
+# Payloads stay bytes, so that they are sent exactly as serialized; only
+# client reports are decoded, the transport reads them. Dies on malformed
+# input.
+sub parse ($package, $bytes) {
+  my ($header, $rest) = split /\n/, $bytes, 2;
+  my $headers = decode_json($header);
+  delete $headers->{sent_at};
+
+  my $self = $package->new(headers => $headers);
+  while (defined $rest && length $rest) {
+    (my $item_header, $rest) = split /\n/, $rest, 2;
+    my %headers = decode_json($item_header)->%*;
+    my ($type, $length) = delete @headers{qw(type length)};
+    die "envelope item without length\n" if !defined $length;
+    die "envelope item truncated\n"      if length($rest // '') < $length;
+
+    my $payload = substr $rest, 0, $length, '';
+    $rest =~ s/\A\n//;
+    $self->add_item(Sentry::Envelope::Item->new(
+      type    => $type,
+      headers => \%headers,
+      payload => $type eq 'client_report' ? decode_json($payload) : $payload,
+    ));
+  }
+  return $self;
 }
 
 # sent_at is the time of sending, so that Sentry can correct clock drift
