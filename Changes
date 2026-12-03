@@ -561,6 +561,8 @@ Revision history for Sentry-SDK
     - HTML::Template and HTML::Template::Pro are new test
     - HTML::Template, HTML::Template::Pro and XML::LibXSLT are new test
       recommendations: the tests of their integrations are skipped
+    - HTML::Template, HTML::Template::Pro, XML::LibXSLT and Image::Magick
+      are new test recommendations: the tests of their integrations are skipped
       without them. Migration: none.
     - For developers: Perl::Tidy, Perl::Critic, PPI, App::perlimports and
       their test modules are pinned to exact versions, so that a new
@@ -939,6 +941,14 @@ Revision history for Sentry-SDK
       "<inline>"), template.parse for parse_stylesheet(_file) and
       template.render for transform, transform_file and
       transform_into_chars. Documents and parameters are never recorded.
+    - Sentry::Integration::ImageMagick (default): Image::Magick
+      (PerlMagick) as spans under the method name called, any alias:
+      image.read (Read, Ping, BlobToImage), image.write (Write,
+      ImageToBlob) and image.process (every Mogrify operation such as
+      Resize, Crop or Composite, and Montage, Flatten, Layers and the like).
+      Read and Write show the file names, masked like cache keys without
+      send_default_pii; blobs and other arguments are never recorded. A
+      returned error (Exception 400 and up) sets status internal_error.
 
     Sending
 

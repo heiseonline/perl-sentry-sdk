@@ -710,6 +710,10 @@ Rendering of L<HTML::Template::Pro>.
 
 Stylesheets of L<XML::LibXSLT>.
 
+=item L<Sentry::Integration::ImageMagick>
+
+Reading, writing and processing images with L<Image::Magick>.
+
 =back
 
 Logging (default, see L<Sentry::Integration::Logging>):

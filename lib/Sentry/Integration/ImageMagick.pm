@@ -1,0 +1,200 @@
+package Sentry::Integration::ImageMagick;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use B                              ();
+use List::Util                     qw(any);
+use mro                            ();
+use Sentry::Integration::CacheSpan qw(shown_key);
+use Sentry::Integration::Patcher   ();
+use Sentry::Scope                  ();
+
+# Its wrappers sit between the application and Image::Magick: croak
+# reports the application's line, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+sub origin ($self) {'auto.image.image_magick'}
+
+# The methods recorded, by their op. Sentry has no ops for image
+# processing; these follow its category.action scheme. Each method has
+# aliases (ReadImage, read, readimage), and Mogrify one per operation
+# (Resize, Crop, Blur, ...): all are recorded under the name called.
+use constant _OPS => {
+  image_read    => [qw(Read Ping BlobToImage)],
+  image_write   => [qw(Write ImageToBlob)],
+  image_process => [qw(
+    Mogrify Montage Morph Mosaic Append Average Coalesce
+    Compare CompareLayers Flatten Fx Layers Smush EvaluateImages ChannelFx
+  )],
+};
+
+# Methods whose arguments name files; those of the others may be blobs
+use constant _FILE_METHODS => { map { ($_ => 1) } qw(Read Ping Write) };
+
+# Image::Magick reports errors as return values: "Exception <code>: ...",
+# codes from 400 on are errors, those below warnings
+use constant _ERROR_CODE => 400;
+
+sub install ($self) {
+  Sentry::Integration::Patcher::when_loaded(
+    'Image::Magick' => sub {
+      my %method_of = _methods_by_xsub();
+
+      # Packaged PerlMagick may define the methods in a class it inherits
+      # from (e.g. Image::Magick::Q16)
+      my %names = map { ($_ => 1) }
+        map { _names_in($_) } mro::get_linear_isa('Image::Magick')->@*;
+      for my $name (sort keys %names) {
+        my $method = $method_of{ _xsub(Image::Magick->can($name)) } or next;
+        $self->_patch_alias($name, $method);
+      }
+    }
+  );
+
+  return;
+}
+
+sub _names_in ($package) {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  return keys %{"${package}::"};
+}
+
+# The aliases of an XS method share its C function
+sub _methods_by_xsub () {
+  my %method_of;
+  for my $op (keys _OPS->%*) {
+    for my $method (_OPS->{$op}->@*) {
+      my $xsub = _xsub(Image::Magick->can($method)) or next;
+      $method_of{$xsub} = [$method, $op =~ tr/_/./r];
+    }
+  }
+  return %method_of;
+}
+
+sub _xsub ($code) {
+  return $code ? B::svref_2object($code)->XSUB : 0;
+}
+
+sub _patch_alias ($self, $name, $method) {
+  my ($canonical, $op) = $method->@*;
+
+  $self->patch(
+    'Image::Magick',
+    'Image::Magick',
+    $name,
+    sub ($integration, $orig, @args) {
+      return $orig->(@args)
+        if !$integration->tracing || !Sentry::Scope->get_active_span;
+
+      return $integration->in_span(
+        {
+          op          => $op,
+          description => Sentry::Integration::Base::guarded(
+            sub { _description($name, $canonical, @args[1 .. $#args]) }
+          ),
+        },
+        sub ($) { $orig->(@args) },
+        sub ($span, $error, @result) {
+          $span->status('internal_error') if $span && _failed(@result);
+        },
+      );
+    }
+  );
+  return;
+}
+
+# The method as called, with the files read or written (masked like cache
+# keys without send_default_pii) or the operation Mogrify applies. Never
+# blobs or other arguments.
+sub _description ($name, $method, @args) {
+  my @details = _details($name, $method, @args);
+  return @details ? "$name " . join(', ', @details) : $name;
+}
+
+sub _details ($name, $method, @args) {
+  return map { shown_key($_) } _files(@args) if _FILE_METHODS->{$method};
+  return $args[0] if $name =~ /\Amogrify(?:image)?\z/i && _is_name($args[0]);
+  return;
+}
+
+# Files are given as list or as filename option
+sub _files (@args) {
+  if (!(@args % 2)) {
+    my %option = map { (lc $args[$_] => $args[$_ + 1]) }
+      grep { !($_ % 2) && _is_name($args[$_]) } keys @args;
+    return $option{filename} if _is_name($option{filename});
+  }
+  return grep { _is_name($_) } @args;
+}
+
+sub _is_name ($value) {
+  return defined $value && !ref $value && length $value;
+}
+
+sub _failed (@result) {
+  return
+    any { _is_name($_) && /\AException ([0-9]+)/ && $1 >= _ERROR_CODE } @result;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::ImageMagick - Spans for Image::Magick
+
+=head1 DESCRIPTION
+
+Enabled by default. Records the expensive methods of L<Image::Magick>
+(PerlMagick) as spans, named after the method as called (any alias, e.g.
+C<Read>, C<ReadImage> or C<read>):
+
+=over
+
+=item * C<image.read>: C<Read> and C<Ping>, with the files read, and
+C<BlobToImage>.
+
+=item * C<image.write>: C<Write>, with the file written, and
+C<ImageToBlob>.
+
+=item * C<image.process>: every operation of C<Mogrify> (C<Resize>,
+C<Crop>, C<Composite>, C<Annotate>, C<Blur>, ...; C<Mogrify> itself with
+the operation's name, and C<MogrifyRegion>), C<Montage>, C<Morph>,
+C<Mosaic>, C<Append>, C<Average>, C<Coalesce>, C<Compare>,
+C<CompareLayers>, C<Flatten>, C<Fx>, C<Layers>, C<Smush>,
+C<EvaluateImages> and C<ChannelFx>.
+
+=back
+
+Attribute access (C<Get>, C<Set>), C<Clone> and analysis methods get no
+span. File names are masked like cache keys: without
+L<Sentry::SDK/"send_default_pii">, parts looking like ids or tokens become
+C<*>. Blobs, geometry and other arguments are never recorded.
+
+Image::Magick reports errors as return value (C<Exception 4xx: ...>): a
+call returning an error (code 400 or higher, not a warning) gets status
+C<internal_error>. Return values are unchanged. Outside of a span, calls
+are not recorded.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">.
+
+=head1 METHODS
+
+=head2 install
+
+See L<Sentry::Integration::Base/"install">.
+
+=head1 SPAN ORIGIN
+
+=over
+
+=item origin
+
+The spans of this integration have the origin C<auto.image.image_magick>
+(see L<Sentry::Integration::Base/"origin">).
+
+=back
+
+=cut
