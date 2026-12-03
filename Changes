@@ -616,6 +616,9 @@ Revision history for Sentry-SDK
       rethrown, by the application or a framework integration, is not
       reported again. Turned off with `integrations =>
       [Sentry::Integration::DieHandler->new(capture_uncaught => 0)]`.
+      The value is the message without the `[<time>] <script>: ` stamp
+      CGI::Carp puts in front of each line, which would make every event
+      a title of its own; the server's error log still gets it.
 
     Integrations
 

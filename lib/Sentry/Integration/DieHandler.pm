@@ -2,6 +2,7 @@ package Sentry::Integration::DieHandler;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use B                            ();
+use List::Util                   qw(any);
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
@@ -61,6 +62,7 @@ sub _on_die ($exception, $frames) {
   local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
   my $ends_program = !$Program_ends && _ends_program();
   Sentry::Integration::Base::guarded(sub {
+    $exception = _without_cgi_carp_stamp($exception) if $ends_program;
     Sentry::Stacktrace::Registry->record($exception, $frames);
 
     # Also when the application rethrows it once more
@@ -70,6 +72,28 @@ sub _on_die ($exception, $frames) {
     _capture_uncaught($exception) if $ends_program;
   });
   return;
+}
+
+# CGI::Carp's die prefixes every line of an exception no eval catches with
+# "[<localtime>] <script>: " for the server's error log. The time would make
+# the exception's value, and so the issue's title, differ on every event:
+# the stamp is removed if each line carries exactly the one CGI::Carp makes.
+use constant _LOCALTIME => qr/\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}/;
+
+sub _without_cgi_carp_stamp ($exception) {
+  return $exception
+    if ref $exception || !$INC{'CGI/Carp.pm'} || !defined &CGI::Carp::stamp;
+
+  # Names the script as when CGI::Carp called it: the outermost caller's file
+  my $stamp = CGI::Carp::stamp();
+  my $prefix
+    = $stamp =~ /\A\[[^\]]*\] (.*)\z/s
+    ? qr/\[${\_LOCALTIME}\] \Q$1\E/
+    : qr/\Q$stamp\E/;
+
+  my @lines = split /^/m, $exception;
+  return $exception if !@lines || any { !/\A$prefix/ } @lines;
+  return join '', map {s/\A$prefix//r} @lines;
 }
 
 # $^S is undef while perl compiles, also inside an eval; then only the
@@ -196,6 +220,13 @@ missing module of a script loaded with L<Sentry::SDK::Auto> or with C<init>
 in a C<BEGIN> block. Only the first error counts: the messages perl adds
 while it gives up (C<BEGIN failed--compilation aborted>) are not reported
 on their own.
+
+=item *
+
+L<CGI::Carp> stamps each line of the message with the time and the
+script's name for the server's error log. The exception is reported without
+the stamp, which would make every event's title differ; the log still gets
+it.
 
 =item *
 

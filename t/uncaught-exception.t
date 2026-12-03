@@ -28,7 +28,9 @@ sub run_program ($code, %options) {
   return {
     exit_code => $exit_code,
     stderr    => $stderr,
-    events    => [map { decode_json($_) } split /\n/, $stdout],
+    # Lines of the program's own output (e.g. CGI::Carp's error page) are
+    # no events
+    events => [map { decode_json($_) } grep {/\A\{/} split /\n/, $stdout],
   };
 }
 
@@ -150,6 +152,56 @@ PERL
       events    => [uncaught('Error', 'with handler', ':3')],
     },
     'with a die handler of the application';
+};
+
+# CGI::Carp stamps each line of the message with the time for the server's
+# error log, which the value of the event must not contain: the issue's
+# title would differ on every event
+subtest 'CGI::Carp' => sub {
+  my $without_time = sub ($result) {
+    return {
+      $result->%*,
+      stderr => $result->{stderr} =~ s/^\[\w{3} [^\]]+\] /[time] /gmr
+    };
+  };
+  my %programs = (
+    'die' => [
+      q{use CGI::Carp; sub fails { die "request failed\n" } fails()},
+      uncaught('Error', 'request failed', 'main::fails:1')
+    ],
+    'lines' => [
+      q{use CGI::Carp; die "first\nsecond\n"},
+      uncaught('Error', "first\nsecond", ':1')
+    ],
+    'croak' => [
+      q{use CGI::Carp; sub fails { CGI::Carp::croak('croaked') } fails()},
+      uncaught('Error', 'croaked at -e line 1.', 'main::fails:1')
+    ],
+    'set_progname' => [
+      q{use CGI::Carp; BEGIN { CGI::Carp::set_progname('my.cgi') }}
+        . q{ die "named\n"},
+      uncaught('Error', 'named', ':1')
+    ],
+    'fatalsToBrowser' => [
+      <<'PERL', uncaught('Error', 'to browser', ':4')
+use CGI::Carp qw(fatalsToBrowser);
+# As Sentry::SDK::Auto does; without the SDK, there is nothing to call
+BEGIN { Sentry::Integration::DieHandler->to_front if $INC{'Sentry/SDK.pm'} }
+die "to browser\n";
+PERL
+    ],
+  );
+
+  for my $name (sort keys %programs) {
+    my ($code, $event) = $programs{$name}->@*;
+    is_deeply $without_time->(run_program($code)),
+      { $without_time->(without_sdk($code))->%*, events => [$event] }, $name;
+  }
+
+  is_deeply run_program(
+    q{use CGI::Carp; die "[Mon Jan  1 00:00:00 2024] x: y\n"})->{events},
+    [uncaught('Error', '[Mon Jan  1 00:00:00 2024] x: y', ':1')],
+    'a stamp of another script stays';
 };
 
 subtest 'not captured' => sub {
