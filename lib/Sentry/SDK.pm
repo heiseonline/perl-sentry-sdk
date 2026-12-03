@@ -35,19 +35,21 @@ sub init ($package, $given_options = {}) {
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
-  $client->setup_integrations if $client;
-
-  # An empty DSN turns the SDK off on purpose
-  _report_missing_dsn() if !$client && !defined $options{dsn};
 
   # A process started by a traced one, e.g. a job runner, continues its
-  # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/)
+  # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/).
+  # Before the integrations: one may enter the scopes of a request.
   my $trace = Sentry::Env::get('SENTRY_TRACE');
   Sentry::Scope->get_isolation_scope->continue_trace({
     'sentry-trace' => $trace,
     baggage        => Sentry::Env::get('SENTRY_BAGGAGE')
   })
     if defined $trace;
+
+  $client->setup_integrations if $client;
+
+  # An empty DSN turns the SDK off on purpose
+  _report_missing_dsn() if !$client && !defined $options{dsn};
 
   # Events still queued in the previous client would be lost otherwise
   $previous->close if $previous;

@@ -59,7 +59,7 @@ sub sent () {
 
 # Serves $count requests with $serve in a forked worker, which sends to a
 # mock that records the time of sending
-sub start_worker ($count, $serve) {
+sub start_worker ($count, $serve, %options) {
   my $listen = IO::Socket::INET->new(
     Listen    => 5,
     LocalAddr => '127.0.0.1',
@@ -88,14 +88,16 @@ sub start_worker ($count, $serve) {
     close $fh;
     return @result;
   };
-  Sentry::SDK->init({
+  my %sdk_options = (
     traces_sample_rate => 1,
     transport          => Sentry::Transport::Http->new(
       dsn          => Sentry::DSN->parse('https://key@example.com/1'),
       _sender      => $sender,
       _loop_sender => $sender,
     ),
-  });
+  );
+  if ($options{init_in_request}) { $options{init_in_request}->(\%sdk_options) }
+  else                           { Sentry::SDK->init(\%sdk_options) }
 
   my $socket = FCGI::OpenSocket("127.0.0.1:$port", 5);
   $serve->($socket, $count);
@@ -372,6 +374,44 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['transaction', 'My::App#hello', 'component', 'ok',  { id => 'jane' }],
       ];
   };
+  # The plugin initializes the SDK in the first request, which the loop
+  # accepted before: it is served like the following ones
+  it 'sends the events of the request that initialized the SDK after it' =>
+    sub {
+      my ($pid, $port) = start_worker(
+        1,
+        sub ($socket, $count) {
+          local $ENV{FCGI_SOCKET_PATH} = undef;
+          CGI::Fast->file_handles({ fcgi_input_file_handle => \*STDIN });
+          $CGI::Fast::Ext_Request
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \%ENV, $socket);
+          while ($count-- && (my $q = CGI::Fast->new)) {
+            My::App->new(QUERY => $q)->run;
+          }
+          $CGI::Fast::Ext_Request->Finish;
+        },
+        init_in_request => sub ($options) {
+          require CGI::Application::Plugin::Sentry;
+          My::App->add_callback(
+            init => sub ($c, @) { $c->param(sentry_options => $options) });
+        },
+      );
+      my ($response, $end) = fastcgi_request($port, %request);
+      waitpid $pid, 0;
+
+      is_deeply [
+        $response =~ /(hello)\z/,
+        (sent->[0]{time} >= $end ? 'after the response' : 'before'),
+        map { [$_->@{qw(type name status user)}] } summaries->@*
+      ],
+      [
+        'hello',
+        'after the response',
+        ['event',       'My::App#hello', undef, { id => 'jane' }],
+        ['transaction', 'My::App#hello', 'ok',  { id => 'jane' }],
+      ];
+    };
+
   # As in a service whose SENTRY_* variables are set for the process
   # (systemd, docker): the web server passes none of them with the request,
   # and the plugin initializes the SDK only in the first request, when FCGI

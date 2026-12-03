@@ -635,7 +635,9 @@ Revision history for Sentry-SDK
       redirect to another site, else 200); events are sent once the
       request is finished, when the client has the response.
       CGI::Application applications in the loop adopt the request and give
-      it their name.
+      it their name. So is the request in which the SDK is initialized
+      (e.g. by CGI::Application::Plugin::Sentry in the first request of a
+      process), if it prints to STDOUT as CGI::Fast does.
     - Sentry::Integration::ModPerl (default): under mod_perl 2, every request
       of the server gets its own scopes and a transaction (named after method
       and path, ending with its HTTP status, cancelled if the client went

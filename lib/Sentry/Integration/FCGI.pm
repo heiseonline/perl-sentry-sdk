@@ -1,7 +1,7 @@
 package Sentry::Integration::FCGI;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                  qw(refaddr weaken);
+use Scalar::Util                  qw(blessed refaddr weaken);
 use Sentry::Integration::Patcher  ();
 use Sentry::Scope                 ();
 use Sentry::Web::Request          qw(guarded);
@@ -12,6 +12,10 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 # The request being served per FCGI request object: its scopes, and those to
 # restore when it ends
 my %Serving;
+
+# A request accepted before the integration was installed (see
+# _adopt_accepted), until Accept or Finish tells its request object
+my $Adopted;
 
 # Per output stream of a request (refaddr), until the end of its CGI
 # header: the request's state
@@ -54,6 +58,7 @@ sub install ($self) {
           __PACKAGE__, relocate_messages => 0);
       }
       $self->activate;
+      guarded(\&_adopt_accepted);
     }
   );
   return;
@@ -63,7 +68,7 @@ sub _accept ($orig, $fcgi, @args) {
 
   # Accept finishes the previous request; doing it first lets the client go
   # before the events are sent
-  $fcgi->Finish if $Serving{ refaddr $fcgi };
+  $fcgi->Finish if $Serving{ refaddr $fcgi } || _adopted();
 
   my $status = $orig->($fcgi, @args);
   guarded(sub { _start($fcgi) })
@@ -74,7 +79,7 @@ sub _accept ($orig, $fcgi, @args) {
 }
 
 sub _finish ($orig, $fcgi, @args) {
-  my $state = delete $Serving{ refaddr $fcgi };
+  my $state = delete $Serving{ refaddr $fcgi } // _take_adopted();
   _end($state) if $state;
 
   my @result = $orig->($fcgi, @args);
@@ -88,8 +93,12 @@ sub _end ($state) {
   return;
 }
 
+# An adopted request may have been started in the block of an application
+# (CGI::Application's run), which restored the scopes when it ended
 sub _leave ($state) {
-  Sentry::Scope->set_scopes($state->{previous}->@*);
+  Sentry::Scope->set_scopes($state->{previous}->@*)
+    if !$state->{adopted}
+    || refaddr(Sentry::Scope->get_isolation_scope) == $state->{isolation};
   guarded(sub { $state->{request}->release });
   return;
 }
@@ -152,23 +161,61 @@ END {
     _end($state);
     _leave($state);
   }
+  if (my $state = _take_adopted()) {
+    _end($state);
+    _leave($state);
+  }
 }
 
 # Like mod_perl's phases, Accept and Finish are separate calls: no block can
 # localize the scopes
 sub _start ($fcgi) {
-  my $data
-    = Sentry::Web::RequestData::Env->new(environment => $fcgi->GetEnvironment);
+  my (undef, $stdout) = $fcgi->GetHandles;
+  my $state = $Serving{ refaddr $fcgi }
+    = _begin($fcgi->GetEnvironment, $stdout);
+  $state->{fcgi} = $fcgi;
+  weaken $state->{fcgi};
+  return;
+}
+
+# The SDK initialized during a request, e.g. by
+# CGI::Application::Plugin::Sentry in the first request of the process,
+# when the loop had accepted it already: the request is served like the
+# following ones, with sending held until it is finished. FCGI ties the
+# output handle while it serves a request; that of CGI::Fast and of
+# FCGI::Request's defaults is STDOUT, their environment %ENV.
+sub _adopt_accepted () {
+  my $stream = tied *STDOUT;
+  return if !blessed $stream || !$stream->isa('FCGI::Stream');
+  return if _adopted()       || Sentry::Web::Request->current;
+
+  $Adopted              = _begin(\%ENV, \*STDOUT);
+  $Adopted->{adopted}   = 1;
+  $Adopted->{isolation} = refaddr(Sentry::Scope->get_isolation_scope);
+  return;
+}
+
+# That of a parent process is not this one's to serve
+sub _adopted () {
+  undef $Adopted if $Adopted && $Adopted->{pid} != $$;
+  return $Adopted;
+}
+
+sub _take_adopted () {
+  my $state = _adopted();
+  undef $Adopted;
+  return $state;
+}
+
+sub _begin ($environment, $stdout) {
+  my $data = Sentry::Web::RequestData::Env->new(environment => $environment);
 
   my @previous
     = Sentry::Scope->set_scopes(
       Sentry::Scope->get_isolation_scope->clone->request(undef),
       Sentry::Scope->get_current_scope->clone);
-  my $state = $Serving{ refaddr $fcgi }
-    = { previous => \@previous, fcgi => $fcgi, pid => $$ };
-  weaken $state->{fcgi};
+  my $state = { previous => \@previous, pid => $$ };
 
-  my (undef, $stdout) = $fcgi->GetHandles;
   if (my $stream = tied *$stdout) {
     $state->{stdout}                    = refaddr $stream;
     $state->{header}                    = '';
@@ -180,7 +227,7 @@ sub _start ($fcgi) {
     name   => ($data->method // 'GET') . ' ' . $data->path,
     source => 'url',
   );
-  return;
+  return $state;
 }
 
 1;
@@ -216,6 +263,11 @@ adopt it and give it their name. Events captured during the request are sent onc
 finished, i.e. when the application calls C<Finish> or accepts the next
 request: the client has the whole response by then. A loop left without
 either finishes its last request when the process exits.
+
+The SDK may also be initialized during a request, as
+L<CGI::Application::Plugin::Sentry> does in the first one of a process:
+that request is served the same way if its output handle is C<STDOUT> and
+its environment C<%ENV>, the defaults of L<CGI::Fast> and L<FCGI>.
 
 The request data of events contains method, URL, query string, headers and
 cookies; the body only once an application instrumented on its own (such
