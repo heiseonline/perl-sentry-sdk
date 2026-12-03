@@ -358,9 +358,10 @@ Revision history for Sentry-SDK
       The same message is printed at most once per minute, unless debug
       output is enabled. Migration: none; redirect STDERR if needed.
     - init warns about DSNs with http://: events, request data and source
-      code would travel unencrypted. Hosts given as IP address of a loopback
-      or private network (10/8, 172.16/12, 192.168/16, fc00::/7, fe80::/10)
-      and localhost are exempt, as relays there are local. Migration: use an
+      code would travel unencrypted. Hosts given as IP address of a loopback,
+      private or link-local network (10/8, 172.16/12, 192.168/16,
+      169.254/16, fc00::/7, fe80::/10, also with zone id or as IPv4-mapped
+      IPv6 address) and localhost are exempt, as relays there are local. Migration: use an
       https DSN.
 
     Dependencies

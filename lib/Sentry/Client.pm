@@ -1,14 +1,14 @@
 package Sentry::Client;
 use Sentry::Base -base;
 
-use Sentry::JSON                        qw(false true);
-use List::Util                          qw(any);
-use POSIX                               ();
-use Scalar::Util                        qw(blessed reftype);
-use Socket                              qw(AF_INET AF_INET6 inet_pton);
-use Sentry::DSN                         ();
-use Sentry::Exception                   ();
-use Sentry::Scope                       ();
+use Sentry::JSON      qw(false true);
+use List::Util        qw(any);
+use POSIX             ();
+use Scalar::Util      qw(blessed reftype);
+use Socket            qw(AF_INET AF_INET6 inet_ntop inet_pton);
+use Sentry::DSN       ();
+use Sentry::Exception ();
+use Sentry::Scope     ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
 use Sentry::Logger                      qw(logger);
@@ -34,10 +34,15 @@ use constant _PRIVATE_NETWORKS => (
   [AF_INET,  '172.16.0.0',  12],
   [AF_INET,  '192.168.0.0', 16],
   [AF_INET,  '127.0.0.0',   8],
+  [AF_INET,  '169.254.0.0', 16],
   [AF_INET6, '::1',         128],
   [AF_INET6, 'fc00::',      7],
   [AF_INET6, 'fe80::',      10],
 );
+
+use constant
+  _IPV4_MAPPED_PREFIX => substr inet_pton(AF_INET6, '::ffff:0.0.0.0'),
+  0, 12;
 
 has _dsn      => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options  => sub { {} };
@@ -74,7 +79,16 @@ sub _warn_about_plain_http ($self) {
   return;
 }
 
+# The zone of a link-local IPv6 address (fe80::1%eth0, in URLs %25eth0)
+# does not change the network, nor does writing an IPv4 address as
+# IPv4-mapped IPv6 one (::ffff:10.0.0.1)
 sub _is_private_address ($host) {
+  $host =~ s/%.*\z//s;
+  my $ipv6   = inet_pton(AF_INET6, $host);
+  my $length = length _IPV4_MAPPED_PREFIX;
+  return _is_private_address(inet_ntop(AF_INET, substr $ipv6, $length))
+    if defined $ipv6 && substr($ipv6, 0, $length) eq _IPV4_MAPPED_PREFIX;
+
   for my $network (_PRIVATE_NETWORKS) {
     my ($family, $address, $prefix_length) = $network->@*;
     my $packed = inet_pton($family, $host) // next;
