@@ -275,6 +275,10 @@ sub _query_pair ($self) {
 # spans; not contexts and tags. The request the SDK collected was scrubbed
 # already, which changes nothing here.
 sub event ($self, $event) {
+
+  # The answers of is_sensitive of one event: a scrubber given as option
+  # lives as long as the process, and keys may be ids
+  $self->{_sensitive} = {};
   my %scrubbed = $event->%*;
   for my $key (qw(extra user)) {
     $scrubbed{$key} = $self->_scrub_event_data($event->{$key})

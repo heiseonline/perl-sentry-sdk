@@ -527,6 +527,21 @@ apart from case and separators, regexes are matched against the name. The
 session cookie of L<Mojolicious::Plugin::SentrySDK> is filtered
 automatically.
 
+=head3 event_scrubber
+
+  Sentry::SDK->init({
+    event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
+  });
+
+What scrubs the data the application sets on events (C<extra>, C<user>,
+the data of breadcrumbs and spans, a request set on an event) before
+L</before_send>, like sentry-python's option of that name: an object with
+an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
+event and returns the scrubbed copy. Defaults to a L<Sentry::DataScrubber>
+with L</denylist>, L</send_default_pii> and L</max_request_body_size>. A
+false value other than C<undef> (e.g. C<0>) turns this scrubbing off; the
+request data the SDK collects is scrubbed anyway, by those options.
+
 =head3 max_request_body_size
 
 How much of a request body (form parameters) to send: C<never>, C<small>

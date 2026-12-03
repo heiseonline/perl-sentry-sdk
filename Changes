@@ -132,6 +132,16 @@ Revision history for Sentry-SDK
       parsed only when an error needs them. Migration:
       before_send_transaction hooks reading other request fields must be
       adapted.
+    - Credentials (and, without send_default_pii, keys such as ip_address)
+      are filtered in what the application sets on events too, as with
+      sentry-python's EventScrubber: extra, user, the data of breadcrumbs
+      and spans, and a request set on an event; keys named like headers
+      (e.g. HTTP_COOKIE in a copy of %ENV) like those headers. 1.x sent
+      them unfiltered, although the denylist read as if it covered every
+      key. The new option event_scrubber replaces the scrubber (e.g. a
+      Sentry::DataScrubber with another denylist) or, set to 0, turns this
+      off. Migration: add names to denylist, or pass an event_scrubber,
+      if data the application sets is filtered that must not be.
     - The DBI integration records bind values only with the new option
       record_sql_params. Migration: set record_sql_params => 1 to keep the
       old behavior.
@@ -527,7 +537,7 @@ Revision history for Sentry-SDK
 
     Options
 
-    - send_default_pii, denylist, max_request_body_size and
+    - send_default_pii, denylist, event_scrubber, max_request_body_size and
       record_sql_params (see above). send_default_pii defaults to
       SENTRY_SEND_DEFAULT_PII (true/t/yes/y/on/1 or false/f/no/n/off/0,
       as sentry-python reads flags; init ignores other values with a
@@ -881,13 +891,6 @@ Revision history for Sentry-SDK
       like ids or tokens become "*" in spans and breadcrumbs: session stores
       key by the session id, which was sent with every error event, a
       credential like the filtered session cookie.
-    - Credentials (and, without send_default_pii, keys such as ip_address)
-      are filtered in what the application sets on events too, as with
-      sentry-python's EventScrubber: extra, user, the data of breadcrumbs
-      and spans, and a request set on a transaction; keys named like
-      headers (e.g. HTTP_COOKIE in a copy of %ENV) like those headers.
-      They were sent as they were, although the denylist promised
-      otherwise.
 
   Fixes
 

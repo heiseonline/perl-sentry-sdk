@@ -476,9 +476,17 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $result = \%prepared;
   $result = $final_scope->apply_to_event(\%prepared, $hint) if $final_scope;
 
-  return $result
-    && Sentry::DataScrubber->from_options($self->_options)
-    ->event($self->_normalize_event($result));
+  return undef if !$result;
+  my $normalized = $self->_normalize_event($result);
+  my $scrubber   = $self->_event_scrubber;
+  return $scrubber ? $scrubber->event($normalized) : $normalized;
+}
+
+# The application's scrubber, none if it turned scrubbing off, else one of
+# the options. Not kept: tests and update_callbacks replace the options.
+sub _event_scrubber ($self) {
+  my $scrubber = $self->_options->{event_scrubber};
+  return $scrubber // Sentry::DataScrubber->from_options($self->_options);
 }
 
 sub _process_event ($self, $event, $hint, $scope) {

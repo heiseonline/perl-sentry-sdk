@@ -36,6 +36,7 @@ my %VALIDATORS = (
   http_timeout                => \&_positive_number,
   denylist                    => \&_patterns,
   dsn                         => \&_dsn,
+  event_scrubber              => \&_event_scrubber,
   ignore_errors               => \&_patterns,
   ignore_transactions         => \&_transaction_patterns,
   integrations                => \&_integrations,
@@ -308,6 +309,14 @@ sub _dsn ($value) {
     || !$dsn->host
     || !$dsn->user
     || !defined $dsn->project_id;
+  return $value;
+}
+
+# An object scrubbing events, or false for none
+sub _event_scrubber ($value) {
+  return 0 if !$value;
+  die "not an object with an event method\n"
+    if !blessed $value || !$value->can('event');
   return $value;
 }
 

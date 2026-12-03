@@ -10,6 +10,7 @@ use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
+use Sentry::DataScrubber;
 use Sentry::Scope;
 use Sentry::Severity;
 use Sentry::Tracing::Span;
@@ -535,6 +536,25 @@ describe 'Sentry::Client' => sub {
 
       is_deeply $event->{user},
         { ip_address => '192.0.2.1', password => '[Filtered]' };
+    };
+
+    it 'scrubs with the event_scrubber given instead' => sub {
+      my $scrubber = Sentry::DataScrubber->new(denylist => ['customer']);
+      my $event    = $sent->(
+        { message => 'scrubbed', extra => { customer => 'c', %data } },
+        event_scrubber => $scrubber
+      );
+
+      is_deeply $event->{extra}, { %scrubbed, customer => '[Filtered]' };
+    };
+
+    it 'scrubs nothing with a false event_scrubber' => sub {
+      my $event = $sent->(
+        { message => 'scrubbed', extra => {%data}, user => {%data} },
+        event_scrubber => 0
+      );
+
+      is_deeply [$event->{extra}, $event->{user}], [{%data}, {%data}];
     };
 
     it 'filters the data of spans' => sub {

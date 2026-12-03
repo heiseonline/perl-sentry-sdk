@@ -238,6 +238,7 @@ describe 'Sentry::Options' => sub {
       debug                       => {},
       dsn                         => 'sentry.example.com',
       environment                 => [],
+      event_scrubber              => 'scrub',
       http_timeout                => 0,
       in_app_include              => [undef],
       integrations                => ['My::Integration'],
@@ -261,6 +262,8 @@ describe 'Sentry::Options' => sub {
           . 'not a DSN (https://<key>@<host>/<project id>)',
           '[Sentry] WARNING: Ignoring invalid option environment: '
           . 'not a string',
+          '[Sentry] WARNING: Ignoring invalid option event_scrubber: '
+          . 'not an object with an event method',
           '[Sentry] WARNING: Ignoring invalid option http_timeout: '
           . 'not a positive number',
           '[Sentry] WARNING: Ignoring invalid option in_app_include: '
