@@ -1,21 +1,26 @@
 package Sentry::Integration;
 use Sentry::Base;
 
-use Sentry::Scope                      ();
-use Sentry::Integration::DBI           ();
-use Sentry::Integration::DieHandler    ();
-use Sentry::Integration::LwpUserAgent  ();
-use Sentry::Integration::MojoIOLoop    ();
-use Sentry::Integration::MojoTemplate  ();
-use Sentry::Integration::MojoUserAgent ();
+use Sentry::Scope                       ();
+use Sentry::Integration::CGIApplication ();
+use Sentry::Integration::DBI            ();
+use Sentry::Integration::DieHandler     ();
+use Sentry::Integration::LwpUserAgent   ();
+use Sentry::Integration::MojoIOLoop     ();
+use Sentry::Integration::MojoTemplate   ();
+use Sentry::Integration::MojoUserAgent  ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
 use warnings FATAL => 'bareword';
 my @Default_integrations = (
-  Sentry::Integration::DieHandler::,    Sentry::Integration::DBI::,
-  Sentry::Integration::MojoUserAgent::, Sentry::Integration::MojoTemplate::,
-  Sentry::Integration::LwpUserAgent::,  Sentry::Integration::MojoIOLoop::,
+  Sentry::Integration::DieHandler::,
+  Sentry::Integration::DBI::,
+  Sentry::Integration::MojoUserAgent::,
+  Sentry::Integration::MojoTemplate::,
+  Sentry::Integration::LwpUserAgent::,
+  Sentry::Integration::MojoIOLoop::,
+  Sentry::Integration::CGIApplication::,
 );
 
 my %Installed;

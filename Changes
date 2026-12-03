@@ -250,6 +250,11 @@ Revision history for Sentry-SDK
       (e.g. "GET /favicon.ico"); routed requests are still named after
       their route. Migration: drop unwanted transactions with
       ignore_transactions or lower traces_sample_rate.
+    - Applications that call Sentry::SDK->init and run CGI::Application
+      subclasses without the plugin now send their transactions and
+      exceptions (see Sentry::Integration::CGIApplication below).
+      Migration: lower traces_sample_rate if the transactions are
+      unwanted.
 
     Integrations and tracing
 
@@ -473,6 +478,14 @@ Revision history for Sentry-SDK
       the application runs as without it.
     - The DBI integration records do, select* and execute, also for drivers
       that implement select* in C.
+    - Sentry::Integration::CGIApplication (default): every
+      CGI::Application of the process gets a transaction per request and
+      its exceptions captured as soon as Sentry::SDK->init has run, also
+      applications that do not load CGI::Application::Plugin::Sentry
+      (e.g. a mod_perl application initialized from its startup file).
+      Exceptions in cgiapp_init and setup are captured, too. The plugin
+      now only adds the initialization from sentry_options; loading it in
+      several applications instruments them once.
     - Sentry::Integration::MojoIOLoop (default): callbacks of Mojo::Promise
       (then, catch, finally, await), Mojo::IOLoop timers (timer, recurring,
       next_tick) and non-blocking Mojo::UserAgent requests run in the

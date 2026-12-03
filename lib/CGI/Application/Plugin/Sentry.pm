@@ -1,127 +1,17 @@
 package CGI::Application::Plugin::Sentry;
 use Sentry::Base;
 
-use CGI::Application              ();
-use Data::Dumper                  ();
-use Scalar::Util                  qw(weaken);
-use Sentry::Integration::Patcher  ();
-use Sentry::Options               ();
-use Sentry::Scope                 ();
-use Sentry::SDK                   ();
-use Sentry::Try                   qw(try_catch);
-use Sentry::Web::Request          qw(guarded);
-use Sentry::Web::RequestData::CGI ();
+use Data::Dumper                        ();
+use Sentry::Integration::CGIApplication ();
+use Sentry::Options                     ();
+use Sentry::Scope                       ();
+use Sentry::SDK                         ();
 
-use constant {
-  _HTTP_OK                    => 200,
-  _HTTP_FOUND                 => 302,
-  _HTTP_INTERNAL_SERVER_ERROR => 500,
-};
-
-# Registered at load time, as applications often load plugins without
-# calling import (`use ... qw()`). Callbacks of the object run before those of
-# any class, so the request is started before cgiapp_prerun.
-CGI::Application->add_callback(init => \&_add_request_callbacks);
-
-# CGI::Application has no hook around a request, but run() is one. Wrapping
-# it restores the scopes of the process however the request ends. Installed
-# once: Patcher::restore_all() removes it for good.
-Sentry::Integration::Patcher::around('CGI::Application', 'run', \&_run,
-  __PACKAGE__);
-
-sub _run ($orig, $c, @args) {
-  my $response = Sentry::Web::Request->in_scopes(sub ($) {
-    return try_catch(
-      sub { $orig->($c, @args) },
-      sub ($error) {
-        _end_failed_request($c, $error);
-        die $error;
-      }
-    );
-  });
-
-  # The client gets the response printed so far while the events are sent.
-  # (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
-  STDOUT->printflush;
-  my $state = delete $c->{ +__PACKAGE__ };
-  $state->{request}->release if $state;
-  return $response;
-}
-
-sub _add_request_callbacks ($c, @) {
-  $c->add_callback(prerun   => \&_prerun);
-  $c->add_callback(error    => \&_error);
-  $c->add_callback(teardown => \&_teardown);
-  return;
-}
-
-sub _prerun ($c, $rm) {
-  guarded(sub {
-    _init_once($c->param('sentry_options'));
-
-    my $request = Sentry::Web::Request->begin(
-      data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
-      name   => ($c->query->request_method // 'GET') . " $rm",
-      source => 'component',
-    );
-    $c->{ +__PACKAGE__ } = { request => $request, error => 0 };
-
-    my $isolation = Sentry::Scope->get_isolation_scope;
-    $isolation->add_event_processor(_app_hint_processor($c));
-    $isolation->set_tags({ runmode => $rm });
-  });
-}
-
-# Weak references: the application holds the request, and its destruction
-# ends it, also if before_send keeps the hint.
-sub _app_hint_processor ($app) {
-  weaken($app);
-  return sub ($event, $hint) {
-    weaken($hint->{cgiapp} = $app) if $app && !$hint->{cgiapp};
-    return $event;
-  };
-}
-
-# Runs before error_mode, which may still turn the error into a response.
-# Without error_mode, run() dies right afterwards.
-sub _error ($c, $error) {
-  guarded(sub {
-    _capture_unhandled($error);
-    my $state = $c->{ +__PACKAGE__ } or return;
-    $state->{error} = 1;
-  });
-}
-
-# Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
-# error nor the teardown callback. Those of run modes were captured already.
-sub _end_failed_request ($c, $error) {
-  my $state = delete $c->{ +__PACKAGE__ };
-  guarded(sub {
-    _capture_unhandled($error) if !$state || !$state->{error};
-    return                     if !$state;
-    $state->{request}->fail->finish;
-  });
-  return;
-}
-
-sub _capture_unhandled ($error) {
-  Sentry::Scope->get_current_scope->capture_exception($error,
-    { mechanism => { type => 'auto.http.cgi_application', handled => 0 } });
-  return;
-}
-
-# An error_mode that answers with a status of its own below 500 (e.g. 404 for
-# a "not found" exception) handled the error; otherwise the request failed
-sub _teardown ($c) {
-  my $state = $c->{ +__PACKAGE__ } or return;
-  guarded(sub {
-    my ($http_status, $set_by_application) = _http_status($c);
-    $state->{request}->fail
-      if $state->{error}
-      && !($set_by_application && $http_status < _HTTP_INTERNAL_SERVER_ERROR);
-    $state->{request}->finish($http_status);
-  });
-}
+# At load time, as applications often load plugins without calling import
+# (`use ... qw()`). The integration instruments every application of the
+# process; the plugin adds the initialization from sentry_options.
+Sentry::Integration::CGIApplication->instrument_for_plugin(
+  sub ($c) { _init_once($c->param('sentry_options')) });
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
 # The environment counts, too: FastCGI servers may pass SENTRY_* variables
@@ -162,20 +52,6 @@ sub _dump ($data) {
   return Data::Dumper::Dumper($data);
 }
 
-# The HTTP status and whether the application set it; nothing if the
-# application prints its headers itself
-sub _http_status ($c) {
-  my $type = $c->header_type;
-  return () if $type eq 'none';
-
-  my %props    = $c->header_props;
-  my ($status) = map { $props{$_} } grep {/\A-?status\z/i} keys %props;
-  my ($code)   = ($status // '') =~ /\A\s*(\d{3})/;
-  return ($code, 1) if defined $code;
-
-  return ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK, 0);
-}
-
 1;
 
 =encoding utf8
@@ -202,11 +78,16 @@ CGI::Application::Plugin::Sentry - Sentry plugin for CGI::Application
 
 Reports exceptions of run modes and records a transaction per request.
 
-Loading the plugin (with or without import list) enables it for all
-C<CGI::Application> applications of the process. It adds its callbacks to
-every application object while it is created, after C<cgiapp_init>. As
-callbacks of the object, they run before those of all classes, e.g. before
-C<cgiapp_prerun>.
+The work is done by L<Sentry::Integration::CGIApplication>, which
+instruments every C<CGI::Application> of the process as soon as the SDK is
+initialized, without the plugin. The plugin adds the initialization from
+the application parameter C<sentry_options>; loading it (with or without
+import list) enables the integration even before that. Loading it in
+several applications instruments them once.
+
+The integration adds its callbacks to every application object while it is
+created, after C<cgiapp_init>. As callbacks of the object, they run before
+those of all classes, e.g. before C<cgiapp_prerun>.
 
 =head2 Initialization
 
@@ -289,8 +170,10 @@ status of that HTTP status like any other response.
 Exceptions outside of run modes that end C<run> (e.g. in C<cgiapp_prerun>
 or C<teardown>) are captured the same way, and the transaction ends with
 C<internal_error>. An exception of C<error_mode> is not captured if the
-exception of the run mode it handled was. Exceptions outside of C<run>
-(e.g. in C<new> or C<cgiapp_init>) are not captured.
+exception of the run mode it handled was. Exceptions while the application object is created (in C<cgiapp_init> or
+C<setup>) are captured as well, once the SDK has been initialized: the
+plugin does that at the first request, so only an initialization before
+(e.g. at process start) covers the first object.
 
 =head1 SEE ALSO
 
