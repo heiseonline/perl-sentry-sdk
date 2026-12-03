@@ -414,8 +414,6 @@ No change needed for these, unless code relied on the old behavior:
 - Transactions are sent in the scopes they were started in, not in those
   in effect when they finish.
 - Breadcrumbs of all scopes are merged in timestamp order.
-- The id of the last event is kept per isolation scope, i.e. per request
-  (`Sentry::SDK->last_event_id`).
 - Calling `init` again flushes and closes the previous client.
 
 ### Own integrations
@@ -424,7 +422,7 @@ No change needed for these, unless code relied on the old behavior:
 $get_current_hub)` and patched methods themselves. 2.0 integrations
 declare their wrappers in `install` with `patch`, which waits until the
 module is loaded and calls the wrapper only while the current client has
-the integration enabled. Constructors die on unknown arguments: declare
+the integration enabled. The attribute `initialized` is gone. Constructors die on unknown arguments: declare
 arguments of your own with `has` of `Sentry::Base`, or add their names in
 a class method `arguments`.
 

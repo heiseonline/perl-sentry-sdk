@@ -223,12 +223,14 @@ Revision history for Sentry-SDK
       given to the callback to keep data in the block.
     - Sentry::Hub is removed. Migration (1.x -> 2.0):
         Sentry::Hub->get_current_hub      -> not needed, use Sentry::SDK
+        Sentry::Hub->init(\%attributes)   -> Sentry::SDK->init(\%options)
         $hub->client                      -> Sentry::SDK->get_client (never
                                              undef: Sentry::Client::NoOp
                                              before init and without DSN)
         $hub->bind_client($client)        -> Sentry::SDK->get_global_scope
                                                ->set_client($client)
-        $hub->get_current_scope           -> Sentry::SDK->get_current_scope,
+        $hub->get_current_scope,
+          $hub->get_scope                 -> Sentry::SDK->get_current_scope,
                                              or get_isolation_scope for
                                              request-wide data
         $hub->configure_scope($cb)        -> Sentry::SDK->configure_scope($cb)
@@ -236,28 +238,20 @@ Revision history for Sentry-SDK
                                              with_isolation_scope($cb) around
                                              a request or job
         $hub->with_scope($cb)             -> Sentry::SDK->with_scope($cb)
-        $hub->run_in_scope($scope, $cb)   -> Sentry::Scope->use_scopes(
-                                               $isolation, $current, $cb);
-                                             Mojolicious:
-                                             $c->sentry->run_in_scope($cb)
+        $hub->run($cb)                    -> call the code directly
         $hub->scopes, $hub->reset         -> gone (no scope stack)
         $hub->capture_message/
           capture_exception/capture_event -> Sentry::SDK->capture_* (or
                                              ->get_current_scope->capture_*
                                              to pass a hint)
         $hub->add_breadcrumb              -> Sentry::SDK->add_breadcrumb
-        $hub->last_event_id               -> Sentry::SDK->last_event_id
         $hub->start_transaction           -> Sentry::SDK->start_transaction
         $hub->sample                      -> gone (start_transaction samples)
-        $hub->should_propagate_trace($u)  -> Sentry::SDK->get_client
-                                               ->should_propagate_trace($u)
-      Custom integrations: patch wrappers get ($integration, $orig, @args)
-      instead of ($integration, $hub, $orig, @args); in_span and
-      propagate_trace take no hub; $hub->add_breadcrumb becomes
-      $integration->add_breadcrumb; setup_once gets no hub getter. The
-      callback of propagate_trace reads and sets a header like the header
-      methods of HTTP::Headers and Mojo::Headers ($cb->($name),
-      $cb->($name, $value)), as it also merges the baggage header.
+      Custom integrations: setup_once gets no hub getter, the attribute
+      initialized is gone; integrations patch in install with
+      $self->patch, whose wrappers get ($integration, $orig, @args), and
+      $get_current_hub->()->add_breadcrumb becomes
+      $integration->add_breadcrumb (see MIGRATION.md).
     - Sentry::Hub::Scope is now Sentry::Scope. Its clone copies one level
       deep instead of deeply: values such as a single context or breadcrumb
       are shared with the original, as are the span and the client.
@@ -281,9 +275,6 @@ Revision history for Sentry-SDK
     - Breadcrumbs of all scopes are merged in timestamp order. Breadcrumbs
       with a timestamp that is not a number (an RFC 3339 string) stay
       behind their predecessor of the same scope.
-    - last_event_id is kept per isolation scope, i.e. per request; the
-      framework plugins start each request without one. Migration: none,
-      unless code read it outside of the request that sent the event.
     - init flushes and closes the previous client when called again.
 
     Framework plugins
@@ -424,8 +415,7 @@ Revision history for Sentry-SDK
     - capture_message, capture_exception and capture_event return undef
       when the event was not sent (no DSN, sampled out, dropped by
       ignore_errors, before_send or an event processor, or an error inside
-      the SDK). last_event_id only changes for sent errors and messages,
-      never for transactions. Migration: check the returned id for
+      the SDK). Migration: check the returned id for
       definedness before showing it.
     - capture_message, capture_exception and capture_event never throw.
       Errors inside the client (e.g. a dying before_send) are logged.
@@ -455,9 +445,7 @@ Revision history for Sentry-SDK
       ignored: only attributes count, methods like name or setup do not.
       Integrations get a per-client hook, setup($client), called at
       every init after the once-per-process setup_once, and may explain a
-      missing DSN (missing_dsn_hint; the mod_perl integration uses it
-      instead of being special-cased by init).
-      Sentry::Integration::ModPerl->warn_without_dsn is gone (internal).
+      missing DSN (missing_dsn_hint).
       Migration: fix the arguments reported; own integrations taking
       arguments of their own add them in a class method arguments (see
       Sentry::Integration::Base).
@@ -496,8 +484,8 @@ Revision history for Sentry-SDK
       169.254/16, fc00::/7, fe80::/10, also with zone id or as IPv4-mapped
       IPv6 address) and localhost are exempt, as relays there are local. Migration: use an
       https DSN.
-    - init without a DSN warns in CGI and FastCGI requests (once per
-      process; under mod_perl as before) and says so with debug output
+    - init without a DSN warns in CGI, FastCGI and mod_perl requests (once
+      per process) and says so with debug output
       otherwise. Migration: none; dsn => '' turns the SDK off silently.
 
     Dependencies
@@ -539,6 +527,9 @@ Revision history for Sentry-SDK
       tests of the FastCGI integration and the PSGI middleware (Starman:
       under a preforking server) are skipped without them. Migration:
       none.
+    - CGI::PSGI is a new test recommendation: the tests of
+      CGI::Application run as PSGI application are skipped without it.
+      Migration: none.
     - Template and CGI::Application::Plugin::TT are new test
       recommendations: the tests of the Template Toolkit integration are
       skipped without them. Migration: none.
