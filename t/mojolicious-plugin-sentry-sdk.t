@@ -447,6 +447,76 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ];
   };
 
+  describe 'behind a reverse proxy' => sub {
+    my %FORWARDED = (
+      'X-Forwarded-Proto' => 'https',
+      'X-Forwarded-For'   => '198.51.100.1, 203.0.113.7',
+    );
+
+    # The request data of an error, as the server sees the request
+    my $request_data = sub ($send_default_pii = 1) {
+      $t->app->hook(
+        before_server_start => sub {
+          Sentry::SDK->get_client->_options->{send_default_pii}
+            = $send_default_pii;
+        }
+      );
+      $t->get_ok('/dies' => \%FORWARDED)
+        ->status_is(HTTP_INTERNAL_SERVER_ERROR);
+      my $request = $http->requests->[0]{body}{request};
+      return {
+        url         => $request->{url} =~ s/:\d+\//:port\//r,
+        remote_addr => $request->{env}{REMOTE_ADDR},
+        forwarded   => $request->{headers}{'X-Forwarded-For'},
+      };
+    };
+
+    it 'takes scheme and client from X-Forwarded-* like Mojolicious' => sub {
+      local $ENV{MOJO_REVERSE_PROXY} = 1;
+
+      is_deeply $request_data->(),
+        {
+          url         => 'https://127.0.0.1:port/dies',
+          remote_addr => '203.0.113.7',
+          forwarded   => '198.51.100.1, 203.0.113.7',
+        };
+    };
+
+    it 'ignores X-Forwarded-* without' => sub {
+      is_deeply $request_data->(),
+        {
+          url         => 'http://127.0.0.1:port/dies',
+          remote_addr => '127.0.0.1',
+          forwarded   => '198.51.100.1, 203.0.113.7',
+        };
+    };
+
+    it 'sends no client address without send_default_pii' => sub {
+      local $ENV{MOJO_REVERSE_PROXY} = 1;
+
+      is_deeply $request_data->(0),
+        {
+          url         => 'https://127.0.0.1:port/dies',
+          remote_addr => undef,
+          forwarded   => '[Filtered]',
+        };
+    };
+
+    # Newer Mojolicious: the last address no trusted proxy added
+    it 'trusts the proxies Mojolicious trusts' => sub {
+      return pass 'trusted_proxies needs a newer Mojolicious'
+        if !Mojo::Server->can('trusted_proxies');
+      local $ENV{MOJO_TRUSTED_PROXIES} = '127.0.0.1, 203.0.113.0/24';
+
+      is_deeply $request_data->(),
+        {
+          url         => 'https://127.0.0.1:port/dies',
+          remote_addr => '198.51.100.1',
+          forwarded   => '198.51.100.1, 203.0.113.7',
+        };
+    };
+  };
+
   it 'does not leak controllers' => sub {
     my $controller;
     $t->app->hook(after_dispatch => sub ($c) { weaken($controller = $c) });
