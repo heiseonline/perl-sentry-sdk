@@ -159,8 +159,10 @@ response after that.) An application calling C<exit> in C<teardown> sends
 them at exit. If C<run> dies, the events are sent before the exception
 leaves it, within C<http_timeout> in all: whoever catches it still has to
 answer (e.g. print an error page), and a persistent process would keep them
-until its next request. What does not fit goes with the next request,
-L<Sentry::SDK/flush> or the exit. See L<Sentry::SDK/"SENDING">.
+until its next request. A request to Sentry still running then is cut off
+(and counted as lost in the client reports); events not yet sent go with
+the next request, L<Sentry::SDK/flush> or the exit. See
+L<Sentry::SDK/"SENDING">.
 
 =head2 Errors
 

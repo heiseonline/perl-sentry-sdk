@@ -30,22 +30,23 @@ Revision history for Sentry-SDK
       inside a running loop does not lose them. If Mojolicious lacks the
       API this relies on or sending fails there, the SDK warns once and
       sends everything with HTTP::Tiny. Migration: none.
-    - Events captured during a CGI::Application request are held back and
-      sent when run() has printed the response and flushed STDOUT, so that
-      the client has the page while the request waits for Sentry; at most
-      transport_queue_size (new option, default 100, as in sentry-python)
-      per request, further ones are dropped, and no request is started
-      after http_timeout seconds (the rest follows with the next request).
-      Pending events are sent at a normal exit within the new option
-      shutdown_timeout (default 2, as in sentry-python), which is also the
-      default timeout of flush and close now. A forked child never sends
-      events of its parent. If run() dies, the events are sent before the
-      exception leaves run(): a persistent process would otherwise keep
-      them until its next request, or lose them when it is stopped. The
-      error page then waits for sending, at most http_timeout in all (no
-      request outlasts it; the rest follows later). The Mojolicious plugin sends in the background from the
-      first request of a worker on. Migration: applications
-      ending a process with POSIX::_exit or exec must call
+    - Events captured during a CGI::Application request are held back and sent
+      when run() has printed the response and flushed STDOUT, so that the
+      client has the page while the request waits for Sentry; at most
+      transport_queue_size (new option, default 100, as in sentry-python) per
+      request, further ones are dropped, and no request is started after
+      http_timeout seconds (the rest follows with the next request). Pending
+      events are sent at a normal exit within the new option shutdown_timeout
+      (default 2, as in sentry-python), which is also the default timeout of
+      flush and close now. A forked child never sends events of its parent. If
+      run() dies, the events are sent before the exception leaves run(): a
+      persistent process would otherwise keep them until its next request, or
+      lose them when it is stopped. The error page then waits for sending, at
+      most http_timeout in all: a request still running then is cut off and
+      counted as lost in the client reports, envelopes not yet sent follow
+      with the next request, flush or the exit. The Mojolicious plugin sends
+      in the background from the first request of a worker on. Migration:
+      applications ending a process with POSIX::_exit or exec must call
       Sentry::SDK->flush first.
     - Both ways of sending take the same path to Sentry. Certificates are
       always verified, also with MOJO_INSECURE, against the new option
@@ -69,28 +70,27 @@ Revision history for Sentry-SDK
 
     Privacy and request data
 
-    - Request data no longer contains the process environment, cookies,
-      client IP headers or credentials. env only holds SERVER_NAME and
-      SERVER_PORT, as in sentry-python's WSGI integration; Mojolicious
-      takes the port from the request's connection instead of the process
-      environment, which belongs to no request, and sends no SERVER_NAME,
-      as it only knows the Host header the client sent. Cookies, the
-      Cookie header and client IP headers (and REMOTE_ADDR) are only sent
-      with the new option send_default_pii.
-      Authorization headers and any header, cookie, query or body parameter
-      whose name looks like a password, secret, token, key, session, CSRF
-      token, one-time code, signature or connection URL are always replaced
-      by [Filtered], also inside the Cookie header, as is the session cookie
-      of Mojolicious applications. Ambiguous names are matched word by word,
-      so e.g. `author` or `session_count` are kept (see Sentry::DataScrubber
-      for the list; the new option denylist adds names). URLs are sent
-      without fragment, also those in the Referer, Origin, X-Original-URL,
-      X-Rewrite-URL, X-Original-URI, X-Forwarded-Uri and X-Forwarded-Url
-      headers; sensitive query parameters in them read [Filtered],
-      unescaped, which Sentry's own scrubber keeps (it would drop a whole
-      header holding %5BFiltered%5D). Migration: set send_default_pii => 1 if you need cookies or
-      client IPs; read environment values you need into tags or contexts
-      yourself.
+    - Request data no longer contains the process environment, cookies, client
+      IP headers or credentials. env only holds SERVER_NAME and SERVER_PORT,
+      as in sentry-python's WSGI integration; Mojolicious takes the port from
+      the request's connection instead of the process environment, which
+      belongs to no request, and sends no SERVER_NAME, as it only knows the
+      Host header the client sent. Cookies, the Cookie header and client IP
+      headers (and REMOTE_ADDR) are only sent with the new option
+      send_default_pii. Authorization headers and any header, cookie, query or
+      body parameter whose name looks like a password, secret, token, key,
+      session, CSRF token, one-time code, signature or connection URL are
+      always replaced by [Filtered], also inside the Cookie header, as is the
+      session cookie of Mojolicious applications. Ambiguous names are matched
+      word by word, so e.g. `author` or `session_count` are kept (see
+      Sentry::DataScrubber for the list; the new option denylist adds names).
+      URLs are sent without fragment, also those in the Referer, Origin,
+      X-Original-URL, X-Rewrite-URL, X-Original-URI, X-Forwarded-Uri and
+      X-Forwarded-Url headers; sensitive query parameters in them read
+      [Filtered], unescaped, which Sentry's own scrubber keeps (it would drop
+      a whole header holding %5BFiltered%5D). Migration: set send_default_pii
+      => 1 if you need cookies or client IPs; read environment values you need
+      into tags or contexts yourself.
     - Request data of both framework plugins: the URL is sent without query
       string, the query parameters as query_string and the form parameters
       as data (limited by the new option max_request_body_size, default
@@ -611,28 +611,27 @@ Revision history for Sentry-SDK
       request is finished, when the client has the response.
       CGI::Application applications in the loop adopt the request and give
       it their name.
-    - Sentry::Integration::ModPerl (default): under mod_perl 2, every
-      request of the server gets its own scopes and a transaction (named
-      after method and path, ending with its HTTP status, cancelled if the
-      client went away), whatever handles it: ModPerl::Registry and
-      PerlRun scripts or handlers of any kind. Sentry::SDK->init in the
-      startup file is all it takes, also for virtual hosts sharing the
-      main interpreter; virtual hosts with an interpreter of their own
-      (PerlOptions +Parent) initialize in a <Perl> section or name the
-      handler (PerlPostReadRequestHandler Sentry::Integration::ModPerl);
-      where the SDK cannot tell which servers an initialization serves, it
-      registers nothing and warns instead of breaking foreign servers.
-      Errors a handler died with are captured, also behind internal
-      redirects; events are sent in a cleanup of the request's pool after
-      the response, next to the PerlCleanupHandlers of the configuration.
-      CGI::Application applications adopt the request instead of starting
-      a second transaction; events keep the request data of the server
-      (URL and headers as the client sent them; CGI's %ENV is gone when
-      the transaction ends) with the form body the application parsed. mod_perl hides the environment from Perl, so
-      init warns once without a DSN; the examples pass SENTRY_DSN,
-      SENTRY_RELEASE and SENTRY_ENVIRONMENT with PerlPassEnv. Prefork MPM
-      only; it warns under threaded ones. Tested against Apache 2.4 with
-      mod_perl 2.0.12 (Debian 12) in CI.
+    - Sentry::Integration::ModPerl (default): under mod_perl 2, every request
+      of the server gets its own scopes and a transaction (named after method
+      and path, ending with its HTTP status, cancelled if the client went
+      away), whatever handles it: ModPerl::Registry and PerlRun scripts or
+      handlers of any kind. Sentry::SDK->init in the startup file is all it
+      takes, also for virtual hosts sharing the main interpreter; virtual
+      hosts with an interpreter of their own (PerlOptions +Parent) initialize
+      in a <Perl> section or name the handler (PerlPostReadRequestHandler
+      Sentry::Integration::ModPerl); where the SDK cannot tell which servers
+      an initialization serves, it registers nothing and warns instead of
+      breaking foreign servers. Errors a handler died with are captured, also
+      behind internal redirects; events are sent in a cleanup of the request's
+      pool after the response, next to the PerlCleanupHandlers of the
+      configuration. CGI::Application applications adopt the request instead
+      of starting a second transaction; events keep the request data of the
+      server (URL and headers as the client sent them; CGI's %ENV is gone when
+      the transaction ends) with the form body the application parsed.
+      mod_perl hides the environment from Perl, so init warns once without a
+      DSN; the examples pass SENTRY_DSN, SENTRY_RELEASE and SENTRY_ENVIRONMENT
+      with PerlPassEnv. Prefork MPM only; it warns under threaded ones. Tested
+      against Apache 2.4 with mod_perl 2.0.12 (Debian 12) in CI.
     - Sentry::Integration::CGIApplication (default): every
       CGI::Application of the process gets a transaction per request and
       its exceptions captured as soon as Sentry::SDK->init has run, also

@@ -149,8 +149,8 @@ responses without C<psgix.cleanup>, they are sent when the application
 closes the writer, which may delay the end of the response. If the
 application dies and the server has no cleanup phase, they are sent before
 the exception is rethrown: the server's error page waits for Sentry at
-most C<http_timeout> seconds in all; what does not fit is sent later (see
-L<Sentry::SDK/"SENDING">).
+most C<http_timeout> seconds in all. A request to Sentry still running then
+is cut off; events not yet sent follow later (see L<Sentry::SDK/"SENDING">).
 
 The request data of events contains method, URL, query string, headers and
 cookies. The middleware never reads the input stream, which belongs to the
