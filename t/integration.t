@@ -54,6 +54,19 @@ use Sentry::Util qw(as_sdk_io);
   our $VERSION = 1;
 
   sub fetch ($class) { return 'original' }
+
+  sub fill { $_[1] = 'filled'; return }
+}
+
+{
+
+  package My::Passing;
+  use Sentry::Base 'Sentry::Integration::Base';
+
+  sub install ($self) {
+    $self->patch('My::Library', 'My::Library', 'fill',
+      sub { my (undef, $orig) = @_; return $orig->(@_[2 .. $#_]) });
+  }
 }
 
 {
@@ -239,6 +252,25 @@ describe 'in_span()' => sub {
     };
 
     is_deeply \@status, [Errno::ENOENT(), 256];
+  };
+};
+
+describe 'A patched function' => sub {
+  before each => sub {
+    Sentry::Integration::Patcher::restore_all();
+    Sentry::Integration->reset_installed;
+  };
+
+  it "can assign to the caller's arguments" => sub {
+    Sentry::SDK->init({
+      dsn                  => 'https://key@example.com/1',
+      default_integrations => 0,
+      integrations         => [My::Passing->new],
+    });
+
+    My::Library->fill(my $value);
+
+    is $value, 'filled';
   };
 };
 

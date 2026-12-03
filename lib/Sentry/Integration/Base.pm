@@ -92,13 +92,17 @@ sub patch ($self, $module, $package, $method, $wrapper) {
 
       Sentry::Integration::Patcher::around(
         $package, $method,
-        sub ($orig, @args) {
+        # Without signature: the arguments stay aliased to the caller's
+        # variables, which some functions assign to (e.g. IPC::Open3's
+        # handles)
+        sub {
+          my $orig = shift;
           my $integration
             = !$Disabled{$class}
             && !is_sdk_io()
             && Sentry::Scope->get_client->get_integration($class)
-            or return $orig->(@args);
-          return $wrapper->($integration, $orig, @args);
+            or return $orig->(@_);
+          return $wrapper->($integration, $orig, @_);
         },
         $class
       );
@@ -385,7 +389,9 @@ The name of the integration, its class name.
 Wraps C<$package::$method> once C<$module> is loaded, whether that happens
 before or after C<init>. The module is never loaded by the SDK. If the
 method is missing or L</"incompatibility"> reports a problem, the
-integration is disabled instead.
+integration is disabled instead. The arguments after C<$orig> are aliased
+to the caller's variables, as in C<@_>; a wrapper of a function that
+assigns to its arguments passes them on as C<@_[2 .. $#_]>.
 
 =head2 incompatibility
 
