@@ -534,7 +534,9 @@ Revision history for Sentry-SDK
       events sent after the server has written the response (in its
       psgix.cleanup phase, else when it closes the body; if the
       application dies on a server without psgix.cleanup, before the
-      exception is rethrown). Frameworks
+      exception is rethrown). String exceptions keep the stack of their
+      die also under Plack::Middleware::StackTrace (plackup's development
+      default), whose die handler would hide the SDK's. Frameworks
       inside (Mojolicious, CGI::Application) adopt the request. Plack is
       not a dependency.
     - Sentry::Integration::FCGI (default): every request a FastCGI loop

@@ -3,6 +3,7 @@ use Sentry::Base 'Plack::Middleware';
 
 use Plack::Middleware::SentrySDK::Body ();
 use Plack::Util                        ();
+use Sentry::Integration::DieHandler    ();
 use Sentry::Scope                      ();
 use Sentry::SDK                        ();
 use Sentry::Try                        qw(try_catch);
@@ -35,8 +36,12 @@ sub call ($self, $env) {
     });
     return $self->app->($env) if !$request;
 
+    # Servers like plackup in development wrap the application in a die
+    # handler of their own
     $response = try_catch(
-      sub { $self->app->($env) },
+      sub {
+        Sentry::Integration::DieHandler->in_front(sub { $self->app->($env) });
+      },
       sub ($error) {
         guarded(sub { _fail($env, $request, $error) });
         die $error;

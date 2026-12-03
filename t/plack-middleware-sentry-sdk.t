@@ -10,6 +10,7 @@ BEGIN {
 use CGI ();
 use Mock::Sentry::Sender;
 use Sentry::DSN;
+use Sentry::JSON qw(decode_json encode_json);
 use Sentry::SDK;
 use Sentry::Transport::Http;
 use Sentry::Transport::Memory;
@@ -37,6 +38,10 @@ sub summaries () {
 }
 
 {
+
+  package My::Error;
+  use Sentry::Base -base;
+  has [qw(message cause)];
 
   package My::App;
   use Sentry::Base 'CGI::Application';
@@ -70,6 +75,16 @@ my $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
     if $path eq '/missing';
   return [200, ['Content-Type' => 'text/plain'], ['hello']];
 });
+
+my $INNER_LINE;
+
+sub inner_failure () { $INNER_LINE = __LINE__; die "inner\n" }
+
+sub chained_failure ($env) {
+  eval { inner_failure(); 1 } and return [200, [], []];
+  my $cause = $@;
+  die My::Error->new(message => 'outer', cause => $cause);
+}
 
 sub env (%args) {
   my ($path, $query) = split /\?/, $args{uri} // '/', 2;
@@ -237,6 +252,29 @@ describe 'Plack::Middleware::SentrySDK' => sub {
   it 'sends once a streaming application closed its writer' => sub {
     is_deeply [serve(uri => '/stream'), \@held], ['streamed', [1, 1, 0, 0]];
   };
+
+  # plackup enables it in development; its die handler replaces the SDK's
+  it
+    'reports where strings were thrown under Plack::Middleware::StackTrace' =>
+    sub {
+      require Plack::Middleware::StackTrace;
+      my $traced
+      = Plack::Middleware::StackTrace->wrap(
+        Plack::Middleware::SentrySDK->wrap(\&chained_failure),
+        no_print_errors => 1);
+      $traced->(env(uri => '/'));
+
+      my ($event)
+      = map { decode_json(encode_json($_)) }
+      grep { $_->{exception} } $transport->events->@*;
+      # The outer object has no stack of its own: the capture's is used
+      my ($inner, $outer) = $event->{exception}{values}->@*;
+      is_deeply [
+        $inner->{value}, $inner->{stacktrace}{frames}[-1]{lineno},
+        $outer->{value}, scalar $outer->{stacktrace}{frames}->@* > 0
+      ],
+      ['inner', $INNER_LINE, 'outer', 1];
+    };
 
   describe 'when the application dies' => sub {
     my $sender;
