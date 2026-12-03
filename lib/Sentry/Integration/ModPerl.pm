@@ -38,8 +38,9 @@ sub _under_mod_perl2 () {
 my $Warned_without_dsn;
 
 sub warn_without_dsn ($class) {
-  logger->warn(_NO_DSN) if _under_mod_perl2() && !$Warned_without_dsn++;
-  return;
+  return 0              if !_under_mod_perl2();
+  logger->warn(_NO_DSN) if !$Warned_without_dsn++;
+  return 1;
 }
 
 # Every request of the server gets its own scopes and transaction, whatever
@@ -335,6 +336,6 @@ The handler, for virtual hosts that have to name it (see L</Setup>).
 =head2 warn_without_dsn
 
 Internal, for C<Sentry::SDK-E<gt>init>: warns once under mod_perl that the
-SDK has no DSN.
+SDK has no DSN. Returns whether it runs under mod_perl.
 
 =cut

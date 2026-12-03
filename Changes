@@ -410,6 +410,9 @@ Revision history for Sentry-SDK
       169.254/16, fc00::/7, fe80::/10, also with zone id or as IPv4-mapped
       IPv6 address) and localhost are exempt, as relays there are local. Migration: use an
       https DSN.
+    - init without a DSN warns in CGI and FastCGI requests (once per
+      process; under mod_perl as before) and says so with debug output
+      otherwise. Migration: none; dsn => '' turns the SDK off silently.
 
     Dependencies
 
@@ -726,6 +729,13 @@ Revision history for Sentry-SDK
     - An event processor returning undef drops the event instead of
       breaking the next processor.
     - The DSN path prefix is now respected.
+    - FastCGI applications that initialize the SDK in a request (e.g.
+      CGI::Application::Plugin::Sentry) read the SENTRY_* and proxy
+      variables of the process, as it was when the SDK was loaded, instead
+      of losing them: FCGI replaces %ENV with the request's parameters.
+      Variables the web server passes with a request still take precedence,
+      also empty ones. Migration: to turn a variable off at runtime, set it
+      empty instead of deleting it from %ENV.
 
     Stability and resources
 

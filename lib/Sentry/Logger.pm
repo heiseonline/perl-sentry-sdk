@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use Exporter    qw(import);
 use List::Util  qw(any);
+use Sentry::Env ();
 use Time::HiRes ();
 
 our @EXPORT_OK = qw(logger);
@@ -10,9 +11,10 @@ our @EXPORT_OK = qw(logger);
 use constant _REPEAT_INTERVAL => 60;
 use constant _PRUNE_THRESHOLD => 100;
 
-has context         => 'Sentry';
-has active_contexts => sub { _contexts_from_env($ENV{SENTRY_DEBUG}) };
-has _last_reported  => sub { {} };    # line => epoch
+has context => 'Sentry';
+has active_contexts =>
+  sub { _contexts_from_env(Sentry::Env::get('SENTRY_DEBUG')) };
+has _last_reported => sub { {} };    # line => epoch
 
 # SENTRY_DEBUG=1 enables all contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::*
 # only matching ones. Contexts are matched as substrings with `*` as wildcard,

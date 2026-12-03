@@ -11,7 +11,7 @@ has integrations => sub { [] };
 sub is_active ($self) {0}
 
 # Breadcrumbs collected before init are limited like those after it.
-# Not cached: FastCGI servers may set SENTRY_* variables per request.
+# Not cached: web servers may pass SENTRY_* variables with a FastCGI request.
 sub get_options ($self) {
   my $from_env = Sentry::Options->with_env({});
   return Sentry::Options->normalize(

@@ -4,6 +4,7 @@ use Sentry::Base;
 use Cwd            ();
 use List::Util     qw(any);
 use Scalar::Util   qw(blessed looks_like_number);
+use Sentry::Env    ();
 use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
@@ -125,15 +126,8 @@ use constant _ENV_OPTIONS =>
 # A copy of the options with values from the environment for missing ones
 sub with_env ($package, $options) {
   my %options = $options->%*;
-  $options{$_} //= _from_env('SENTRY_' . uc $_) for _ENV_OPTIONS;
+  $options{$_} //= Sentry::Env::get('SENTRY_' . uc $_) for _ENV_OPTIONS;
   return \%options;
-}
-
-# Deployments often define variables they don't use as empty strings; that
-# must not trigger warnings about invalid options
-sub _from_env ($name) {
-  my $value = $ENV{$name};
-  return defined $value && length $value ? $value : undef;
 }
 
 # For code that runs without an initialized client

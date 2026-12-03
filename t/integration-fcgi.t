@@ -372,6 +372,56 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['transaction', 'My::App#hello', 'component', 'ok',  { id => 'jane' }],
       ];
   };
+  # As in a service whose SENTRY_* variables are set for the process
+  # (systemd, docker): the web server passes none of them with the request,
+  # and the plugin initializes the SDK only in the first request, when FCGI
+  # has replaced %ENV with the request's parameters
+  it 'reads SENTRY_* variables from the process, not from the request' =>
+    sub {
+      my $port = do {
+        my $listen = IO::Socket::INET->new(
+          Listen    => 5,
+          LocalAddr => '127.0.0.1',
+          ReuseAddr => 1
+        ) or die "listen: $!";
+        $listen->sockport;
+      };
+      my $code = <<~'PERL';
+        package My::EnvApp;
+        use parent 'CGI::Application';
+        use CGI::Application::Plugin::Sentry;
+        use POSIX ();
+        sub cgiapp_init { $_[0]->param(sentry_options => {}) }
+        sub setup { $_[0]->run_modes(start => 'options') }
+        sub options {
+          my $options = Sentry::SDK->get_client->get_options;
+          return join ',', map { $options->{$_} // 'none' }
+            qw(dsn release environment);
+        }
+        package main;
+        require CGI::Fast;
+        My::EnvApp->new(QUERY => CGI::Fast->new)->run;
+        $CGI::Fast::Ext_Request->Finish;
+        POSIX::_exit(0);    # no client reports to the DSN at exit
+        PERL
+      my $pid = fork // die "fork: $!";
+      if (!$pid) {
+        local %ENV = (
+          %ENV,
+          FCGI_SOCKET_PATH   => "127.0.0.1:$port",
+          SENTRY_DSN         => 'http://key@127.0.0.1:9/1',
+          SENTRY_RELEASE     => 'from-process',
+          SENTRY_ENVIRONMENT => 'staging',
+        );
+        exec($^X, (map {"-I$_"} grep { !ref } @INC), q{-e}, $code)
+        or die "exec: $!";
+      }
+      my ($response) = fastcgi_request($port, %request);
+      waitpid $pid, 0;
+
+      is_deeply [$response =~ /\r?\n\r?\n(.*)\z/s],
+      ['http://key@127.0.0.1:9/1,from-process,staging'];
+    };
 };
 
 runtests;

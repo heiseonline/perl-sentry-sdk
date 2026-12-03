@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use version 0.77;
 use Sentry::Client               ();
+use Sentry::Env                  ();
 use Sentry::Integration::ModPerl ();
 use Sentry::Logger               qw(logger);
 use Sentry::Options              ();
@@ -37,18 +38,37 @@ sub init ($package, $given_options = {}) {
   $client->setup_integrations if $client;
 
   # An empty DSN turns the SDK off on purpose
-  Sentry::Integration::ModPerl->warn_without_dsn
-    if !$client && !defined $options{dsn};
+  _report_missing_dsn() if !$client && !defined $options{dsn};
 
   # A process started by a traced one, e.g. a job runner, continues its
   # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/)
+  my $trace = Sentry::Env::get('SENTRY_TRACE');
   Sentry::Scope->get_isolation_scope->continue_trace({
-    'sentry-trace' => $ENV{SENTRY_TRACE}, baggage => $ENV{SENTRY_BAGGAGE}, })
-    if defined $ENV{SENTRY_TRACE};
+    'sentry-trace' => $trace,
+    baggage        => Sentry::Env::get('SENTRY_BAGGAGE')
+  })
+    if defined $trace;
 
   # Events still queued in the previous client would be lost otherwise
   $previous->close if $previous;
   return;
+}
+
+use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN'
+  . ' (option dsn or environment variable SENTRY_DSN)';
+
+# Without a DSN outside of web requests is common (development, tests,
+# commands); in a CGI or FastCGI request, the DSN was meant to be there. Once
+# per process: CGI::Application applications initialize per request.
+{
+  my $warned;
+
+  sub _report_missing_dsn () {
+    return if Sentry::Integration::ModPerl->warn_without_dsn;
+    return logger->log(_NO_DSN) if !exists $ENV{GATEWAY_INTERFACE};
+    logger->warn(_NO_DSN)       if !$warned++;
+    return;
+  }
 }
 
 sub get_client ($package) {
@@ -384,6 +404,16 @@ Initializes the Sentry SDK in your app. The following options are provided:
 
 Calling C<init> again replaces the client; the previous one is flushed
 and closed.
+
+Options not given are read from C<SENTRY_*> environment variables where
+noted; empty ones count as unset. Variables missing from C<%ENV>, e.g. in a
+FastCGI request, whose parameters replace C<%ENV>, are taken from the
+environment of the process as it was when the SDK was loaded: deleting one
+from C<%ENV> does not unset it, setting it empty does.
+
+Without a DSN, C<init> says so in a CGI or FastCGI request (once per
+process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
+option turns the SDK off without that message.
 
 =head3 dsn
 

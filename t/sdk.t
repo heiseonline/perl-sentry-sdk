@@ -155,6 +155,25 @@ describe 'Sentry::SDK' => sub {
         ['', { default_options(), dsn => 'https://key@example.com/1' }];
     };
 
+    # Without a DSN outside of requests is common, e.g. in development
+    it 'warns once in a CGI request that it has no DSN' => sub {
+      logger->active_contexts([]);    # enabled by tests before
+      my $outside   = capture_stderr { Sentry::SDK->init({}) };
+      my $debugging = capture_stderr { Sentry::SDK->init({ debug => 1 }) };
+      logger->active_contexts([]);
+      local $ENV{GATEWAY_INTERFACE} = 'CGI/1.1';
+      my $in_request = capture_stderr { Sentry::SDK->init({}) for 1 .. 2 };
+      my $turned_off = capture_stderr { Sentry::SDK->init({ dsn => '' }) };
+
+      is_deeply [
+        $outside,
+        [$debugging  =~ /^\[Sentry\] (Sentry::SDK sends nothing)/mg],
+        [$in_request =~ /^\[Sentry\] WARNING: (Sentry::SDK sends nothing)/mg],
+        $turned_off,
+        ],
+        ['', ['Sentry::SDK sends nothing'], ['Sentry::SDK sends nothing'], ''];
+    };
+
     it 'disables SDK if DSN is empty' => sub {
       Sentry::SDK->init({ dsn => '' });
 

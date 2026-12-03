@@ -14,8 +14,8 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
   sub ($c) { _init_once($c->param('sentry_options')) });
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
-# The environment counts, too: FastCGI servers may pass SENTRY_* variables
-# per request. Data::Dumper doesn't tell code references apart: callbacks
+# The environment counts, too: web servers may pass SENTRY_* variables with
+# a FastCGI request. Data::Dumper doesn't tell code references apart: callbacks
 # recreated per request (closures over the application object) only replace
 # those of the client.
 {
@@ -96,7 +96,10 @@ L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
 mod_perl) initialize it again only when the options change, including the
 C<SENTRY_*> environment variables the SDK reads (C<SENTRY_DSN>,
 C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>, C<SENTRY_TRACES_SAMPLE_RATE>,
-C<SENTRY_MAX_BREADCRUMBS>), which FastCGI servers may set per request.
+C<SENTRY_MAX_BREADCRUMBS>). Under FastCGI they are read from the environment
+of the process, as it was when the SDK was loaded; variables the web server
+passes with a request (e.g. nginx's C<fastcgi_param>, mod_fcgid's C<SetEnv>)
+take precedence. Load the SDK before the first request, e.g. with C<use>.
 
 Applications without C<sentry_options> keep the SDK as another application
 of the process initialized it, or initialize it from the environment

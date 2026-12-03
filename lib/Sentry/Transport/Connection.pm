@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use IO::Socket::SSL ();
 use List::Util      qw(any);
+use Sentry::Env     ();
 use Sentry::Logger  qw(logger);
 use Sentry::URL     ();
 
@@ -46,8 +47,7 @@ sub _proxy_from_env ($self, $scheme) {
   return undef if $scheme ne $self->_url->protocol;
 
   for my $name (_env_names($scheme), _env_names('all')) {
-    my $value = $ENV{$name};
-    next if !defined $value || $value eq '';
+    my $value = Sentry::Env::get($name) // next;
 
     my $proxy = _valid_proxy($value, "environment variable $name");
     return $proxy if defined $proxy;
@@ -65,8 +65,9 @@ sub _env_names ($scheme) {
 }
 
 sub _bypasses_proxy ($self) {
-  my $no_proxy = $ENV{no_proxy} // $ENV{NO_PROXY} // return 0;
-  my $host     = lc($self->_url->host // '') =~ s/\A\[|\]\z//gr;
+  my $no_proxy = Sentry::Env::get('no_proxy') // Sentry::Env::get('NO_PROXY')
+    // return 0;
+  my $host = lc($self->_url->host // '') =~ s/\A\[|\]\z//gr;
 
   return any {
     my $entry = lc($_) =~ s/\A\.//r =~ s/:\d+\z//r =~ s/\A\[|\]\z//gr;
