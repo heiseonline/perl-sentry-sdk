@@ -271,6 +271,49 @@ describe 'Sentry::Integration::FCGI' => sub {
       [['transaction', 'GET /app.fcgi']];
   };
 
+  it 'sends the last request of a loop that dropped its request object' =>
+    sub {
+      my ($pid, $port) = start_worker(
+        1,
+        sub ($socket, $count) {
+          {
+            my $fcgi
+            = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+            $fcgi->Accept;
+            print "Content-Type: text/plain\r\n\r\nok";
+          }
+          exit;
+        }
+      );
+      my ($response) = fastcgi_request($port, %request);
+      waitpid $pid, 0;
+
+      is_deeply [$response =~ /(ok)\z/,
+      map { [$_->@{qw(type name)}] } summaries->@*],
+      ['ok', ['transaction', 'GET /app.fcgi']];
+    };
+
+  it 'leaves the request to the process serving it' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        my $child = fork // die "fork: $!";
+        exit if !$child;
+        waitpid $child, 0;
+        print "Content-Type: text/plain\r\n\r\nok";
+        $fcgi->Finish;
+      }
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
+      [['transaction', 'GET /app.fcgi']];
+  };
+
   it 'lets a CGI::Application in a CGI::Fast loop adopt the request' => sub {
     my ($pid, $port) = start_worker(
       1,

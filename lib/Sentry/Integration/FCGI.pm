@@ -1,7 +1,7 @@
 package Sentry::Integration::FCGI;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                  qw(refaddr);
+use Scalar::Util                  qw(refaddr weaken);
 use Sentry::Integration::Patcher  ();
 use Sentry::Scope                 ();
 use Sentry::Web::Request          qw(guarded);
@@ -66,9 +66,18 @@ sub _leave ($state) {
 }
 
 # A loop left without Finish (e.g. by last or exit) leaves its request
-# unfinished; the process ends its response anyway
+# unfinished. Finish lets the client go first; without the request object,
+# its DESTROY ended the response. Whether this runs before or after the
+# flush at exit (Sentry::SDK) does not matter: releasing the request sends.
+# Children forked during a request inherit it, but do not serve it.
 END {
-  for my $state (delete @Serving{ keys %Serving }) {
+  local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
+  for my $key (grep { $Serving{$_}{pid} == $$ } keys %Serving) {
+    if (my $fcgi = $Serving{$key}{fcgi}) {
+      guarded(sub { $fcgi->Finish });
+      next;
+    }
+    my $state = delete $Serving{$key};
     guarded(sub { $state->{request}->finish });
     _leave($state);
   }
@@ -84,7 +93,9 @@ sub _start ($fcgi) {
     = Sentry::Scope->set_scopes(
       Sentry::Scope->get_isolation_scope->clone->request(undef),
       Sentry::Scope->get_current_scope->clone);
-  my $state = $Serving{ refaddr $fcgi } = { previous => \@previous };
+  my $state = $Serving{ refaddr $fcgi }
+    = { previous => \@previous, fcgi => $fcgi, pid => $$ };
+  weaken $state->{fcgi};
 
   $state->{request} = Sentry::Web::Request->begin(
     data   => $data,
