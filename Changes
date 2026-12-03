@@ -559,11 +559,6 @@ Revision history for Sentry-SDK
     - PadWalker is a new recommendation, for the variables of stack trace
       frames (include_local_variables); without it, frames carry none.
       Migration: none.
-    - HTML::Template is a new test recommendation: the tests of its
-      integration are skipped without it. Migration: none.
-    - HTML::Template and HTML::Template::Pro are new test
-    - HTML::Template, HTML::Template::Pro and XML::LibXSLT are new test
-      recommendations: the tests of their integrations are skipped
     - HTML::Template, HTML::Template::Pro, XML::LibXSLT and Image::Magick
       are new test recommendations: the tests of their integrations are skipped
       without them. Migration: none.
