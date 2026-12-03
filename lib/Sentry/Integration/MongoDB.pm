@@ -100,7 +100,7 @@ sub _on_event ($self, $spans, $event) {
     $self->_started($spans, $event);
   } elsif ($type eq 'command_succeeded' || $type eq 'command_failed') {
     my $span = delete $spans->{ $event->{requestId} // '' } or return;
-    $span->status('internal_error') if $type eq 'command_failed';
+    $span->status($type eq 'command_failed' ? 'internal_error' : 'ok');
     $self->add_query_source($span);
     $span->finish;
   }
@@ -280,7 +280,7 @@ authentication. Commands of user management, which the driver redacts,
 are described by their name only. Spans carry C<db.system> (C<mongodb>),
 C<db.name>, C<db.operation> (the command), C<db.mongodb.collection> (if
 the command names one), C<server.address> and C<server.port>. Failed
-commands get the status C<internal_error>.
+commands get the status C<internal_error>, the others C<ok>.
 
 It relies on internals of the driver: C<BUILD> of
 L<MongoDB::MongoClient> and the hash key its C<monitoring_callback> is

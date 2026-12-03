@@ -88,7 +88,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
           'server.address'        => 'db.example.com',
           'server.port'           => 27017,
         },
-        undef,
+        'ok',
         'auto.db.mongodb'
       ]];
   };

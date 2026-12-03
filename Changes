@@ -822,7 +822,7 @@ Revision history for Sentry-SDK
       address. Not the commands of the driver itself (handshake,
       heartbeats, authentication); commands of user management, which the
       driver redacts, by name only. Clients get a monitoring_callback,
-      chaining the application's.
+      chaining the application's. Status ok or internal_error.
     - Sentry::Integration::Elasticsearch (default): requests of
       Search::Elasticsearch to a node as spans (op db) and breadcrumbs
       (category elasticsearch), described by method and path (document
