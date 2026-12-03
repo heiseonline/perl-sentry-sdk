@@ -15,6 +15,9 @@ use constant _AMBIGUOUS_INTERPRETER =>
   . ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or'
   . ' initialize the SDK in a <Perl> section';
 use constant _MECHANISM => { type => 'auto.http.mod_perl', handled => 0 };
+use constant _NO_DSN =>
+  'Sentry::SDK sends nothing: it has no DSN. mod_perl hides the environment'
+  . ' from Perl, pass SENTRY_DSN with "PerlPassEnv SENTRY_DSN"';
 
 # The modules of mod_perl's API the integration calls; part of mod_perl,
 # loaded only when running under it
@@ -27,6 +30,16 @@ use constant _API_MODULES => qw(
 sub _under_mod_perl2 () {
   return ($ENV{MOD_PERL_API_VERSION} // 0) == 2
     || ($ENV{MOD_PERL} // '') =~ m{\Amod_perl/2\b};
+}
+
+# A SENTRY_DSN set for the server only reaches Perl through PerlPassEnv or
+# PerlSetEnv; without, init silently sends nothing. Once per process:
+# children forked after an init in the startup file inherit the flag.
+my $Warned_without_dsn;
+
+sub warn_without_dsn ($class) {
+  logger->warn(_NO_DSN) if _under_mod_perl2() && !$Warned_without_dsn++;
+  return;
 }
 
 # Every request of the server gets its own scopes and transaction, whatever
@@ -227,11 +240,14 @@ Sentry::Integration::ModPerl - Requests of a mod_perl 2 server
 =head1 SYNOPSIS
 
   # httpd.conf
+  PerlPassEnv SENTRY_DSN
+  PerlPassEnv SENTRY_RELEASE
+  PerlPassEnv SENTRY_ENVIRONMENT
   PerlPostConfigRequire /path/to/startup.pl
 
   # startup.pl
   use Sentry::SDK;
-  Sentry::SDK->init({ dsn => '...', traces_sample_rate => 0.1 });
+  Sentry::SDK->init({ dsn => $ENV{SENTRY_DSN}, traces_sample_rate => 0.1 });
 
 =head1 DESCRIPTION
 
@@ -261,6 +277,11 @@ L<Sentry::DataScrubber>); the body only once an application instrumented
 on its own (such as L<CGI::Application>) adopted the request.
 
 =head2 Setup
+
+mod_perl hides the environment of the server from Perl: C<SENTRY_DSN>,
+C<SENTRY_RELEASE> and C<SENTRY_ENVIRONMENT> reach the SDK only through
+C<PerlPassEnv> or C<PerlSetEnv>, as in the L</SYNOPSIS>. Without a DSN,
+C<init> warns once under mod_perl.
 
 C<Sentry::SDK-E<gt>init> pushes a C<PerlPostReadRequestHandler>, which
 starts the request and registers a cleanup of the request's pool that ends
@@ -309,5 +330,10 @@ the integration warns at startup.
   PerlPostReadRequestHandler Sentry::Integration::ModPerl
 
 The handler, for virtual hosts that have to name it (see L</Setup>).
+
+=head2 warn_without_dsn
+
+Internal, for C<Sentry::SDK-E<gt>init>: warns once under mod_perl that the
+SDK has no DSN.
 
 =cut

@@ -85,8 +85,16 @@ Every request gets a transaction; events are sent after the server has written t
 <details>
 <summary><b>mod_perl 2</b></summary>
 
+```apache
+# httpd.conf: mod_perl hides the environment from Perl unless passed
+PerlPassEnv SENTRY_DSN
+PerlPassEnv SENTRY_RELEASE
+PerlPassEnv SENTRY_ENVIRONMENT
+PerlPostConfigRequire /path/to/startup.pl
+```
+
 ```perl
-# startup.pl, loaded with PerlPostConfigRequire
+# startup.pl
 use Sentry::SDK;
 
 Sentry::SDK->init({ dsn => $ENV{SENTRY_DSN}, traces_sample_rate => 0.2 });

@@ -2,12 +2,13 @@ package Sentry::SDK;
 use Sentry::Base -base;
 
 use version 0.77;
-use Sentry::Client           ();
-use Sentry::Logger           qw(logger);
-use Sentry::Options          ();
-use Sentry::Scope            ();
-use Sentry::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Try              qw(try_catch);
+use Sentry::Client               ();
+use Sentry::Integration::ModPerl ();
+use Sentry::Logger               qw(logger);
+use Sentry::Options              ();
+use Sentry::Scope                ();
+use Sentry::Tracing::Baggage     qw(with_sentry_entries);
+use Sentry::Try                  qw(try_catch);
 
 our $VERSION = version->declare('1.3.9');
 
@@ -33,7 +34,8 @@ sub init ($package, $given_options = {}) {
   my $global   = Sentry::Scope->get_global_scope;
   my $previous = $global->client;
   $global->set_client($client);
-  $client->setup_integrations if $client;
+  $client->setup_integrations                    if $client;
+  Sentry::Integration::ModPerl->warn_without_dsn if !$client;
 
   # A process started by a traced one, e.g. a job runner, continues its
   # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/)
