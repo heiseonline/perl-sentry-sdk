@@ -307,9 +307,8 @@ The SDK is initialized when the plugin is registered, i.e. when
 L<Test::Mojo> creates the application as well. Pass C<< dsn => '' >> in
 the test configuration, or your tests send events and transactions to
 Sentry: without a C<dsn> option, C<SENTRY_DSN> is read. To check what the
-application reports, pass a L<Sentry::Transport::Memory> as option
-C<transport> instead (see L<Sentry::Transport::Memory/"TESTING AN
-APPLICATION">).
+application reports, start L<Sentry::Test> in the test: it captures instead
+of sending, whatever the configuration says.
 
 =head1 HELPERS
 

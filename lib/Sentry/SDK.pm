@@ -18,8 +18,7 @@ our $VERSION = version->declare('1.3.9');
 # therefore uses Sentry::Scope, never Sentry::SDK.
 
 sub init ($package, $given_options = {}) {
-  Sentry::Options->report_invalid_env($given_options // {});
-  my %given   = Sentry::Options->with_env($given_options // {})->%*;
+  my %given   = Sentry::Options->for_init($given_options // {})->%*;
   my $options = Sentry::Options->new({
     %given,
     _metadata => {
@@ -487,21 +486,18 @@ short by the timeout of L</flush>, never suspend sending. A forked child
 keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
 L</send_client_reports>).
 
-For tests of an application, capture into L<Sentry::Transport::Memory>
-instead of sending (see L<Sentry::Transport::Memory/"TESTING AN
-APPLICATION">):
+For tests of an application, L<Sentry::Test> captures what it sends
+instead:
 
-  use Sentry::SDK;
-  use Sentry::Transport::Memory;
+  use Sentry::Test;
 
-  my $transport = Sentry::Transport::Memory->new;
-  Sentry::SDK->init({ transport => $transport });
+  my $sentry = Sentry::Test->start;
 
   # ... exercise the application, e.g. with Test::Mojo ...
 
-  is $transport->events->[0]{message}, 'something went wrong';
-  is_deeply $transport->discarded_events, [];
-  $transport->clear;
+  is $sentry->last_event->{message}, 'something went wrong';
+  is_deeply $sentry->discarded_events, [];
+  $sentry->clear;
 
 =head1 INTEGRATIONS
 

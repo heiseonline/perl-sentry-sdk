@@ -183,6 +183,36 @@ sub with_env ($package, $options) {
   return \%options;
 }
 
+# Sentry::Test captures what an application sends however and whenever it
+# initializes the SDK: these options win over those of every init, and it
+# initializes again with the options the application gave last.
+{
+  my %forced;
+  my $last_given = {};
+
+  sub force ($package, $options) {
+    %forced = $options->%*;
+    return;
+  }
+
+  sub last_given ($package) {
+    return $last_given;
+  }
+
+  sub with_forced ($package, $options) {
+    return { $options->%*, %forced };
+  }
+
+  # The options of an init: given, forced, and from the environment. A copy
+  # of those given: the caller may change its hash later.
+  sub for_init ($package, $given) {
+    $last_given = { $given->%* };
+    my $options = $package->with_forced($given);
+    $package->report_invalid_env($options);
+    return $package->with_env($options);
+  }
+}
+
 # Warns about the environment variables with_env ignores for $options
 sub report_invalid_env ($package, $options) {
   for my $name (sort keys %ENV_PARSERS) {
@@ -450,6 +480,24 @@ name).
   my $changed = $options->with({ before_send => $callback });
 
 A copy with the given options changed; only those are validated.
+
+=head2 for_init
+
+  my $options = Sentry::Options->for_init(\%given);
+
+The options given to L<Sentry::SDK/"init"> with the forced ones (see
+L</force>) and the C<SENTRY_*> environment variables applied; warns about
+invalid environment variables.
+
+=head2 force, with_forced, last_given
+
+  Sentry::Options->force({ transport => $transport });
+  my $options = Sentry::Options->with_forced(\%options);
+  Sentry::SDK->init(Sentry::Options->last_given);
+
+Options that win over those given to every later init or callback update,
+for L<Sentry::Test>; the given options with them applied; and the options
+given to the last init (before forcing).
 
 =head2 callback_names, default, with_env, report_invalid_env
 

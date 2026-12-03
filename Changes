@@ -626,6 +626,12 @@ Revision history for Sentry-SDK
     - CGI::Application plugin: the hint of events captured during a
       request contains the application object as `cgiapp`, so before_send
       needs no closure over it.
+    - Sentry::Test captures what an application sends, for its tests:
+      Sentry::Test->start, then events, transactions, last_event,
+      envelopes, discarded_events, clear and Sentry::Test->stop. It captures however and whenever the
+      application initializes the SDK (before or after start, through a
+      plugin, in a hook when a server starts), also without DSN; nothing is
+      sent, nothing in the background.
 
     Events and tracing
 

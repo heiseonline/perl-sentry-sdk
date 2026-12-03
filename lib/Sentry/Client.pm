@@ -109,8 +109,9 @@ sub _is_private_address ($host) {
 # Persistent processes recreate closures over request objects per request.
 # Replacing just them keeps the client, its transport and its integrations.
 sub update_callbacks ($self, $options) {
+  my $given = Sentry::Options->with_forced($options);
   $self->_options($self->_options->with(
-    { map { ($_ => $options->{$_}) } Sentry::Options->callback_names }
+    { map { ($_ => $given->{$_}) } Sentry::Options->callback_names }
   ));
   return;
 }
