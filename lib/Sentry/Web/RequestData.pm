@@ -4,7 +4,7 @@ use Sentry::Base -base;
 use Sentry::DataScrubber ();
 use Sentry::Logger       qw(logger);
 use Sentry::Try          qw(try_catch);
-use Sentry::Util         qw(without_empty);
+use Sentry::Util         qw(trim without_empty);
 
 # Headers transactions carry: enough to tell requests apart, nothing about
 # the user
@@ -32,9 +32,12 @@ sub full ($self) {
   return $self->{_full} //= $self->_collect(sub ($scrubber) {
     return {
       $self->_basic($scrubber)->%*,
-      data    => $self->body($scrubber),
-      cookies => $scrubber->cookies($self->cookies),
-      env     => $scrubber->env($self->env),
+      data => $self->body($scrubber),
+      # Parsed only if sent
+      cookies => $scrubber->send_default_pii
+      ? $scrubber->cookies($self->cookies)
+      : undef,
+      env => $scrubber->env($self->env),
     };
   });
 }
@@ -135,7 +138,8 @@ sub parse_query ($class, $query) {
 
 sub parse_cookies ($class, $header) {
   my %cookies;
-  for my $cookie (split /\s*;\s*/, $header // '') {
+  # split and trim: a split at /\s*;\s*/ is quadratic on inner spaces
+  for my $cookie (map { trim($_) } split /;/, $header // '') {
     my ($name, $value) = split /=/, $cookie, 2;
     _add(\%cookies, $name, $value // '') if defined $name && length $name;
   }
