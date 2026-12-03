@@ -53,14 +53,16 @@ sub call ($self, $env) {
   });
 }
 
-# The server answers with an error page of its own, which must not wait for
-# Sentry. Frameworks instrumented on their own failed the request already.
+# Frameworks instrumented on their own failed the request already. Without
+# a cleanup phase the events are sent before the server answers with its
+# error page: held back until another request, they would come late or be
+# lost with the process.
 sub _fail ($env, $request, $error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
     { mechanism => { _MECHANISM->%* } })
     if !$request->failed;
   $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR);
-  return _release_after_response($env, $request) // $request->release_later;
+  return _release_after_response($env, $request) // $request->release;
 }
 
 # The transaction ends with the status once the application has answered.
@@ -132,7 +134,10 @@ Events captured during the request are held back and sent once the server
 has written the response: in its cleanup phase if it supports
 C<psgix.cleanup>, otherwise when it closes the response body. For streaming
 responses without C<psgix.cleanup>, they are sent when the application
-closes the writer, which may delay the end of the response.
+closes the writer, which may delay the end of the response. If the
+application dies and the server has no cleanup phase, they are sent before
+the exception is rethrown: the server's error page waits for Sentry as
+described in L<Sentry::SDK/"SENDING">.
 
 The request data of events contains method, URL, query string, headers and
 cookies. The middleware never reads the input stream, which belongs to the

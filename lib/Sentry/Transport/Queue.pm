@@ -50,12 +50,10 @@ sub add ($class, $transport, $envelope, $limit) {
   return 1;
 }
 
-# Called by Sentry::Transport::Queue::Hold. Without $drain, what was held
-# stays queued for the next release, flush or the exit: the response is not
-# out yet (e.g. the server prints the error page of a request that died).
-sub release_hold ($class, $pid, $drain = 1) {
+# Called by Sentry::Transport::Queue::Hold
+sub release_hold ($class, $pid) {
   return if $pid != $$ || $Pid != $$ || $Holds == 0;
-  return if --$Holds || !$drain;
+  return if --$Holds;
 
   # Waiting for Sentry after the response is fine, but not for long: what is
   # left after the timeout of one request goes with the next release, flush

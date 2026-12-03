@@ -8,7 +8,10 @@ BEGIN {
 }
 
 use CGI ();
+use Mock::Sentry::Sender;
+use Sentry::DSN;
 use Sentry::SDK;
+use Sentry::Transport::Http;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
 use Scalar::Util qw(weaken);
@@ -211,6 +214,43 @@ describe 'Plack::Middleware::SentrySDK' => sub {
 
   it 'sends once a streaming application closed its writer' => sub {
     is_deeply [serve(uri => '/stream'), \@held], ['streamed', [1, 1, 0, 0]];
+  };
+
+  describe 'when the application dies' => sub {
+    my $sender;
+
+    before each => sub {
+      $sender = Mock::Sentry::Sender->new;
+      Sentry::SDK->init({
+        transport => Sentry::Transport::Http->new(
+          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+          _sender      => $sender,
+          _loop_sender => $sender,
+        ),
+        traces_sample_rate => 1,
+      });
+    };
+
+    my $sent = sub () {
+      return [map { $_->{envelope}{items}[0]{header}{type} }
+          $sender->requests->@*];
+    };
+
+    # A persistent server would otherwise keep them until its next request
+    it 'sends before rethrowing if the server has no cleanup phase' => sub {
+      eval { serve(uri => '/dies'); 1 } and fail 'the request must die';
+
+      is_deeply $sent->(), ['event', 'transaction'];
+    };
+
+    it 'sends in the cleanup phase of servers that have one' => sub {
+      my $env = env(uri => '/dies', cleanup => 1);
+      eval { $app->($env); 1 } and fail 'the request must die';
+      my $sent_when_dying = $sent->();
+      $_->($env) for $env->{'psgix.cleanup.handlers'}->@*;
+
+      is_deeply [$sent_when_dying, $sent->()], [[], ['event', 'transaction']];
+    };
   };
 };
 

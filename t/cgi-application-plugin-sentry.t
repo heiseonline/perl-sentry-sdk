@@ -887,20 +887,12 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       );
     };
 
-    it 'waits until the caller has answered' => sub {
+    it 'sends before the exception leaves run' => sub {
       eval { run_app('My::Application', QUERY_STRING => 'rm=dies'); 1 }
         and fail 'run must die';
-      my $sent_when_dying = $sender->requests->@*;
-      Sentry::SDK->flush;
 
-      is_deeply [
-        $sent_when_dying,
-        [
-          map { $_->{envelope}{items}[0]{header}{type} }
-            $sender->requests->@*
-        ],
-        ],
-        [0, ['event', 'transaction']];
+      is_deeply [map { $_->{envelope}{items}[0]{header}{type} }
+          $sender->requests->@*], ['event', 'transaction'];
     };
   };
 

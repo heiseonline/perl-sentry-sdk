@@ -39,11 +39,12 @@ Revision history for Sentry-SDK
       Pending events are sent at a normal exit within the new option
       shutdown_timeout (default 2, as in sentry-python), which is also the
       default timeout of flush and close now. A forked child never sends
-      events of its parent. If run() dies, the events are not sent while
-      the exception unwinds, but with the next request, flush or at exit,
-      so that the error page is not delayed. The Mojolicious plugin sends
-      in the background
-      from the first request of a worker on. Migration: applications
+      events of its parent. If run() dies, the events are sent before the
+      exception leaves run(): a persistent process would otherwise keep
+      them until its next request, or lose them when it is stopped. The
+      error page then waits for sending, which is limited as described
+      above. The Mojolicious plugin sends in the background from the
+      first request of a worker on. Migration: applications
       ending a process with POSIX::_exit or exec must call
       Sentry::SDK->flush first.
     - Both ways of sending take the same path to Sentry. Certificates are
@@ -506,7 +507,9 @@ Revision history for Sentry-SDK
     - Plack::Middleware::SentrySDK: a transaction per PSGI request, its
       own scopes, exceptions captured as unhandled (auto.http.plack), and
       events sent after the server has written the response (in its
-      psgix.cleanup phase, else when it closes the body). Frameworks
+      psgix.cleanup phase, else when it closes the body; if the
+      application dies on a server without psgix.cleanup, before the
+      exception is rethrown). Frameworks
       inside (Mojolicious, CGI::Application) adopt the request. Plack is
       not a dependency.
     - Sentry::Integration::FCGI (default): every request a FastCGI loop

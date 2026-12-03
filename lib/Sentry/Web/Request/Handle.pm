@@ -54,16 +54,6 @@ sub release ($self) {
   return $self;
 }
 
-# For a request that ends with an exception: whoever catches it still has to
-# answer (e.g. print the error page), which must not wait for Sentry. The
-# events go with the next release, flush or at exit.
-sub release_later ($self) {
-  my $hold = $self->_hold or return $self;
-  $self->_hold(undef);
-  $hold->release_later;
-  return $self;
-}
-
 1;
 
 =encoding utf8
@@ -118,10 +108,5 @@ status C<cancelled> unless it failed.
 =head2 release
 
 Sends the events held back during the request.
-
-=head2 release_later
-
-Ends the hold without sending, for requests ending with an exception: the
-events go with the next release, flush or at exit.
 
 =cut

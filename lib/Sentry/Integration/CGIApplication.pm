@@ -151,12 +151,15 @@ sub _error ($c, $error) {
 
 # Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
 # error nor the teardown callback. Those of run modes were captured already.
+# The events are sent before the caller prints its error page: CGI::Application
+# has no hook after the response, and in a persistent process nothing else
+# would send them before the next request.
 sub _end_failed_request ($c, $error) {
   my $state = delete $c->{ +__PACKAGE__ } // {};
   guarded(sub {
     _capture_unhandled($error) if !$state->{error};
     my $request = $state->{request} or return _fail_outer_request();
-    $request->fail->finish->release_later;
+    $request->fail->finish->release;
   });
   return;
 }

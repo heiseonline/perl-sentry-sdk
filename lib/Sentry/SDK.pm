@@ -248,7 +248,9 @@ ones are dropped.
 
 During a request of L<CGI::Application::Plugin::Sentry>, events are held
 back and sent when C<run> has printed and flushed the response, at most
-L</transport_queue_size> of them. No request is started after
+L</transport_queue_size> of them; if C<run> dies, before the exception
+leaves it, so that a persistent process does not keep them until its next
+request. No request is started after
 L</http_timeout> seconds, so a request started just before may take up
 to twice that; the rest follows with the next request. Pending
 events are sent at a normal exit of the process (also of a prefork worker
