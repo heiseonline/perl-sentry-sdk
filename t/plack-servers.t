@@ -15,13 +15,16 @@ use POSIX ();
 use Time::HiRes;
 
 use constant _STARTUP_TIMEOUT => 20;
+use constant OK               => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
 
 # Real PSGI servers without a cleanup phase (psgix.cleanup), also preforking
 # ones: the events of a request that died must leave its worker before the
 # next request, which may never come
 my @SERVERS = (
   ['HTTP::Server::PSGI'],
-  eval { require Starman; 1 } ? (['Starman', '--workers', 2]) : (),
+  # One worker: the requests of a test all reach the worker a first request
+  # warmed up
+  eval { require Starman; 1 } ? (['Starman', '--workers', 1]) : (),
 );
 
 my $Dir = tempdir(CLEANUP => 1);
@@ -104,6 +107,13 @@ sub _slurp ($file) {
   return scalar <$fh>;
 }
 
+# The worker loads the application with its first request
+sub warm_up ($port) {
+  HTTP::Tiny->new->get("http://127.0.0.1:$port/hello")->{success}
+    or die "The warm-up request failed\n";
+  return;
+}
+
 sub envelope_types ($requests) {
   return [map { /"type":"(\w+)"/ ? $1 : 'unknown' } $requests->@*];
 }
@@ -112,10 +122,9 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
   for my $server (@SERVERS) {
     it "sends the events of a failed request in its worker ($server->[0])" =>
       sub {
-        my $sentry = Local::HttpServer->start(
-          ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") x 2);
-        my $port = free_port();
-        my $pid  = start_server($server, $port, $sentry);
+        my $sentry = Local::HttpServer->start((OK) x 2);
+        my $port   = free_port();
+        my $pid    = start_server($server, $port, $sentry);
 
         # The server must go also if the test dies
         my ($status, $queued, $sent) = eval {
@@ -134,14 +143,13 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
       };
 
     it "answers before sending ($server->[0])" => sub {
-
-      # Answers after 1 second
-      my $sentry = Local::HttpServer->start(
-        ["HTTP/1.1 200 OK\r\n", "Content-Length: 0\r\n", "\r\n"]);
+      my $sentry
+        = Local::HttpServer->start(OK, Local::HttpServer->slow_ok(3));
       my $port = free_port();
       my $pid  = start_server($server, $port, $sentry);
 
       my ($response, $seconds, $sent) = eval {
+        warm_up($port);
         my $start    = Time::HiRes::time;
         my $response = HTTP::Tiny->new->get("http://127.0.0.1:$port/hello");
         my $seconds  = Time::HiRes::time - $start;
@@ -152,18 +160,20 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
       waitpid $pid, 0;
       die $error if $error;
 
-      is_deeply [$response->@{qw(status content)}, $seconds < 0.5, $sent],
-        [200, 'hello', 1, ['transaction']];
+      # Sending first would take 3 seconds
+      is_deeply [$response->@{qw(status content)}, $seconds < 1.5, $sent],
+        [200, 'hello', 1, [('transaction') x 2]];
     };
 
     # Each worker hands its events to a sender process of its own
     it "serves the next request while sending ($server->[0])" => sub {
-      my $sentry = Local::HttpServer->start(
-        (["HTTP/1.1 200 OK\r\n", "Content-Length: 0\r\n", "\r\n"]) x 3);
+      my $sentry
+        = Local::HttpServer->start(OK, (Local::HttpServer->slow_ok(1.5)) x 3);
       my $port = free_port();
       my $pid  = start_server($server, $port, $sentry);
 
       my ($statuses, $seconds, $sent) = eval {
+        warm_up($port);
         my $http  = HTTP::Tiny->new(keep_alive => 0);
         my $start = Time::HiRes::time;
         my @statuses
@@ -176,8 +186,10 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
       waitpid $pid, 0;
       die $error if $error;
 
-      is_deeply [$statuses, $seconds < 2, $sent],
-        [[200, 200, 200], 1, [('transaction') x 3]];
+      # Sending in the worker would delay the second and third request by
+      # 1.5 seconds each
+      is_deeply [$statuses, $seconds < 2.5, $sent],
+        [[200, 200, 200], 1, [('transaction') x 4]];
     };
   }
 };

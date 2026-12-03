@@ -125,6 +125,15 @@ sub _serve ($server, $writer, @responses) {
   return;
 }
 
+# An empty 200 response taking $seconds (in steps of half a second)
+sub slow_ok ($class, $seconds) {
+  return [
+    "HTTP/1.1 200 OK\r\n",
+    (map {"X-Slow: $_\r\n"} 1 .. $seconds / _PAUSE - 1),
+    "Content-Length: 0\r\n\r\n"
+  ];
+}
+
 sub url ($self, $path = '/') {
   return $self->scheme . '://127.0.0.1:' . $self->port . $path;
 }

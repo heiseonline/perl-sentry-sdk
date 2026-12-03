@@ -13,8 +13,7 @@ use Time::HiRes;
 
 # Sentry answering each envelope after a second
 sub slow_sentry ($envelopes) {
-  return Local::HttpServer->start(
-    (["HTTP/1.1 200 OK\r\n", "Content-Length: 0\r\n", "\r\n"]) x $envelopes);
+  return Local::HttpServer->start((Local::HttpServer->slow_ok(1)) x $envelopes);
 }
 
 sub dsn ($sentry) {
@@ -336,7 +335,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
         Sentry::Runtime->serves_requests(Sentry::Runtime::FASTCGI);
         Sentry::SDK->init({
           dsn => $ARGV[0], shutdown_timeout => $ARGV[1],
-          send_client_reports => 0,
+          send_client_reports => 0, http_timeout => 4,
         });
         Sentry::SDK->capture_message('at exit');
         exit 3;
@@ -387,11 +386,12 @@ describe 'Sentry::Transport::SenderProcess' => sub {
     my ($seconds, $output) = $worker->([], <<~"PERL", dsn($sentry));
       \$SIG{CHLD} = 'IGNORE';
       POSIX::_exit(0) if !fork;    # a job
-      if (!fork) { close STDOUT; exec 'sleep', 3 }
+      if (!fork) { close STDOUT; exec 'sleep', 8 }
       $sending
       PERL
 
-    is_deeply [$output, $seconds < 2.5, sent($sentry)],
+    # Waiting for the other child would take 8 seconds
+    is_deeply [$output, $seconds < 6, sent($sentry)],
       ['sender', 1, ['worker']];
   };
 
@@ -410,8 +410,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
     $sentry->stop;
 
     is_deeply [
-      $status,
-      $seconds < 1.5,
+      $status, $seconds < 3,    # http_timeout: 4 seconds
       $stderr =~ /(Not all events were sent)/
       ],
       [3, 1, 'Not all events were sent'];

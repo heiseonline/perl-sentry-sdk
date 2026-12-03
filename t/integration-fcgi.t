@@ -641,8 +641,8 @@ describe 'Sentry::Integration::FCGI' => sub {
   # Each worker hands its events to a sender process of its own: neither the
   # response nor the next request waits for Sentry
   it 'serves the next request while a sender process sends' => sub {
-    my $sentry = Local::HttpServer->start(
-      (["HTTP/1.1 200 OK\r\n", "Content-Length: 0\r\n", "\r\n"]) x 3);
+    my $sentry
+      = Local::HttpServer->start((Local::HttpServer->slow_ok(1.5)) x 3);
     my $listen = IO::Socket::INET->new(
       Listen    => 5,
       LocalAddr => '127.0.0.1',
@@ -664,15 +664,16 @@ describe 'Sentry::Integration::FCGI' => sub {
       POSIX::_exit(0);
     }
 
-    my $start = time;
-    my @responses
-      = map { (fastcgi_request($port, %request))[0] =~ /(hello)\z/ } 1 .. 3;
+    # The first request waits for the worker to start
+    my $hello = sub { (fastcgi_request($port, %request))[0] =~ /(hello)\z/ };
+    my @responses = $hello->();
+    my $start     = time;
+    push @responses, map { $hello->() } 1 .. 2;
     my $seconds = time - $start;
     waitpid $pid, 0;
 
     is_deeply [
-      \@responses,
-      $seconds < 2,
+      \@responses, $seconds < 2,    # sending in the worker: 3 seconds
       [map {/"message":"(\w+)"/} $sentry->requests->@*]
       ],
       [[qw(hello hello hello)], 1, [qw(hello hello hello)]];

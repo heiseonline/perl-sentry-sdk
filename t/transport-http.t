@@ -520,11 +520,11 @@ describe 'Sentry::Transport::Http' => sub {
     it 'lets flush limit every request by its timeout' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});
-      my $before = Time::HiRes::time;
+      no warnings 'redefine';
+      local *Time::HiRes::time = sub () {1_000};
       $transport->flush(1);
-      my $deadline = $http->requests->[0]{deadline} - $before;
 
-      is_deeply [$deadline >= 1 && $deadline < 1.1], [1];
+      is $http->requests->[0]{deadline}, 1_001;
     };
 
     it 'leaves held envelopes of the parent to the parent' => sub {

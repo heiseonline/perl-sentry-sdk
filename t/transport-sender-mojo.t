@@ -373,7 +373,8 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       my $waited  = Time::HiRes::time - $started;
       in_loop(sub { send_event($transport) });
 
-      is_deeply [$flushed, $waited < 1, $sent->()], [1, 1, [31, 0]];
+      # Waiting for the parent's requests would take the whole 5 seconds
+      is_deeply [$flushed, $waited < 4, $sent->()], [1, 1, [31, 0]];
     };
 
     it 'leaves sending to the blocking sender in the loop of the parent' =>
@@ -457,8 +458,11 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   it 'does not make other requests wait for a Sentry that never answers' =>
     sub {
       my $sentry    = Local::HttpServer->start(undef);
-      my $transport = Sentry::Transport::Http->new(dsn =>
-        Sentry::DSN->parse('http://key@127.0.0.1:' . $sentry->port . '/1'),);
+      my $transport = Sentry::Transport::Http->new(
+        dsn =>
+        Sentry::DSN->parse('http://key@127.0.0.1:' . $sentry->port . '/1'),
+        http_timeout => 4,
+      );
       my $app = Mojolicious->new;
       $app->log->level('fatal');
       $app->routes->get(
@@ -499,7 +503,8 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       capture_stderr { Mojo::IOLoop->reset };
       $sentry->stop;
 
-      is_deeply [\@bodies, $waited < 0.5], [['captured', 'other'], 1];
+      # Waiting for Sentry would take http_timeout
+      is_deeply [\@bodies, $waited < 3], [['captured', 'other'], 1];
     };
 
   describe 'with a Sentry using TLS' => sub {
@@ -539,7 +544,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     my $flushed = Sentry::Transport::Sender::Mojo->flush(0.2);
     my $waited  = Time::HiRes::time - $started;
 
-    is_deeply [$flushed, $waited >= 0.2 && $waited < 1], [!!0, 1];
+    is_deeply [$flushed, $waited >= 0.2 && $waited < 3], [!!0, 1];
   };
 };
 

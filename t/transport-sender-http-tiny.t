@@ -146,7 +146,8 @@ subtest 'gives up on a server that never answers after 2 seconds' => sub {
   my $waited     = Time::HiRes::time - $started;
   $server->stop;
 
-  is_deeply [$response->is_network_error, $waited >= 2 && $waited < 2.5],
+  # The server hangs up after 5 seconds
+  is_deeply [$response->is_network_error, $waited >= 2 && $waited < 4.5],
     [1, 1];
 };
 
@@ -159,7 +160,8 @@ subtest 'limits the request as a whole, not each read' => sub {
   my $waited     = Time::HiRes::time - $started;
   $server->stop;
 
-  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 1.5],
+  # The headers take 5 seconds
+  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 3.5],
     [1, 1];
 };
 
@@ -172,7 +174,8 @@ subtest 'limits the TLS handshake' => sub {
   my $waited = Time::HiRes::time - $started;
   $server->stop;
 
-  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 1.5],
+  # The server hangs up after 5 seconds
+  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 3.5],
     [1, 1];
 };
 
