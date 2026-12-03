@@ -1,6 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
+use Local::IntegrationLogs qw(integration_logs);
 
 BEGIN {
   plan skip_all => 'Log::Log4perl is not installed'
@@ -84,24 +85,6 @@ sub crumb ($level, $message, $category = 'My.App') {
     category => $category,
     message  => $message
   };
-}
-
-# The Sentry logs sent, flushed first: level, body and the attributes the
-# integration sets
-sub sentry_logs () {
-  Sentry::SDK->flush;
-  return [
-    map {
-      my $attributes = $_->{attributes};
-      [
-        $_->@{qw(level body)},
-        $attributes->{'logger.name'}{value},
-        $attributes->{'sentry.origin'}{value}
-      ]
-    } map { decode_json(encode_json($_->payload))->{items}->@* }
-    grep { $_->type eq 'log' }
-    map  { $_->items->@* } $transport->envelopes->@*
-  ];
 }
 
 sub message_event ($level, $message, $logger = 'My.App') {
@@ -308,14 +291,14 @@ PERL
   it 'sends Sentry logs from logs_level on, with enable_logs only' => sub {
     my $log = Log::Log4perl->get_logger('My::App');
     $log->error('not sent');
-    my $without = sentry_logs;
+    my $without = integration_logs($transport);
     init(sdk => { enable_logs => 1 });
     configure_log4perl('DEBUG');
     $log->debug('below');
     $log->info('started');
     eval { $log->logdie('dying') };
 
-    is_deeply [$without, sentry_logs],
+    is_deeply [$without, integration_logs($transport)],
       [
         [],
         [
