@@ -236,10 +236,11 @@ read watcher of a handle, the socket of the resolver) are not bound: they
 would keep the scopes of whoever came first, for as long as they live.
 
 The callback of C<tcp_server> runs in the scopes C<tcp_server> was called
-in, like its watcher. C<push_write> takes no callbacks. Callbacks given to
-other modules (e.g. L<AnyEvent::HTTP>) run in the scopes of the watcher or
-handle calling them, which are usually those of the call; others can be
-bound with L<Sentry::Scope/"bind_scopes">.
+in, like its watcher. C<push_write> takes no callbacks. The callback of
+L<AnyEvent::HTTP>'s C<http_request> runs in the scopes of the request (see
+L<Sentry::Integration::AnyEventHTTP>). Callbacks given to other modules run
+in the scopes of the watcher or handle calling them, which are usually
+those of the call; others can be bound with L<Sentry::Scope/"bind_scopes">.
 
 =head1 ATTRIBUTES
 

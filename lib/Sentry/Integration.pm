@@ -35,6 +35,7 @@ use Sentry::Integration::LibXSLT          ();
 use Sentry::Integration::ImageMagick      ();
 use Sentry::Integration::NetAmazonS3      ();
 use Sentry::Integration::AnyEvent         ();
+use Sentry::Integration::AnyEventHTTP     ();
 use Sentry::Integration::ArchiveZip       ();
 use Sentry::Integration::NetApnsSimple    ();
 use Sentry::Integration::NetServer        ();
@@ -75,6 +76,7 @@ my @Default_integrations = (
   Sentry::Integration::ImageMagick::,
   Sentry::Integration::NetAmazonS3::,
   Sentry::Integration::AnyEvent::,
+  Sentry::Integration::AnyEventHTTP::,
   Sentry::Integration::ArchiveZip::,
   Sentry::Integration::NetApnsSimple::,
 );

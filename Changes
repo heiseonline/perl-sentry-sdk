@@ -1005,6 +1005,16 @@ Revision history for Sentry-SDK
       response (status 599) has status internal_error. The trace headers go
       to each request of the chain matching trace_propagation_targets, in a
       copy of the options. The SDK's own requests are not recorded.
+    - Sentry::Integration::AnyEventHTTP (default): requests of
+      AnyEvent::HTTP (http_request, http_get, http_post, http_head) as span
+      (op http.client, with http.response_content_length) and breadcrumb,
+      like HTTP::Tiny's; sentry-python's aiohttp client integration does
+      the same. The span ends when the response arrives, the callback runs
+      in the scopes of the request. A redirect chain is one span, a request
+      without complete response (status 595 to 597, 599) has status
+      internal_error, a cancelled one (guard dropped, on_header or on_body
+      returning false) status cancelled. Trace headers as with HTTP::Tiny.
+      Copies of http_request imported before init are instrumented, too.
     - Sentry::Integration::SoapLite (default): calls of SOAP::Lite as span
       (op rpc, named after the method, with rpc.system soap, rpc.method and
       the endpoint without credentials), status internal_error on faults;

@@ -53,6 +53,7 @@ on 'test' => sub {
 
   # Optional integrations, whose tests are skipped without them
   recommends 'AnyEvent';
+  recommends 'AnyEvent::HTTP';
   recommends 'Archive::Zip';
   recommends 'CGI::Application::Plugin::TT';
   recommends 'CGI::PSGI';

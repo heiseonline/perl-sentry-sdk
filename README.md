@@ -60,8 +60,9 @@ left, also by an exception.
 Callbacks of non-blocking code run after the block that registered them has
 been left. Callbacks of [Mojo::Promise](https://metacpan.org/pod/Mojo%3A%3APromise), [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) timers and
 non-blocking [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) requests take the scopes along (see
-[Sentry::Integration::MojoIOLoop](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMojoIOLoop)); for others use
-["bind\_scopes" in Sentry::Scope](https://metacpan.org/pod/Sentry%3A%3AScope#bind_scopes).
+[Sentry::Integration::MojoIOLoop](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMojoIOLoop)), as do those of [AnyEvent](https://metacpan.org/pod/AnyEvent) (see
+[Sentry::Integration::AnyEvent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEvent)) and [AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP) requests; for
+others use ["bind\_scopes" in Sentry::Scope](https://metacpan.org/pod/Sentry%3A%3AScope#bind_scopes).
 
 # DISTRIBUTED TRACING
 
@@ -74,9 +75,10 @@ another Sentry SDK (see
 
 - outgoing requests
 
-    [HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny), [LWP::UserAgent](https://metacpan.org/pod/LWP%3A%3AUserAgent) and [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) requests carry the
-    `sentry-trace` and `baggage` headers (see ["trace\_propagation\_targets"](#trace_propagation_targets)). Entries of other
-    vendors in a `baggage` header the application sets are kept.
+    [HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny), [LWP::UserAgent](https://metacpan.org/pod/LWP%3A%3AUserAgent), [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) and [AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP)
+    requests carry the `sentry-trace` and `baggage` headers (see
+    ["trace\_propagation\_targets"](#trace_propagation_targets)). Entries of other vendors in a `baggage`
+    header the application sets are kept.
 
 - incoming requests
 
@@ -289,6 +291,10 @@ Databases, caches, HTTP clients and templates (all default):
 - [Sentry::Integration::MojoUserAgent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMojoUserAgent)
 
     Requests of [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent).
+
+- [Sentry::Integration::AnyEventHTTP](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEventHTTP)
+
+    Requests of [AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP).
 
 - [Sentry::Integration::NetApnsSimple](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetApnsSimple)
 

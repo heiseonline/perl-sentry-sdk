@@ -1,0 +1,364 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+# The pure-Perl loop unless a test running this one picks another backend
+BEGIN {
+  $ENV{PERL_ANYEVENT_MODEL} //= 'Perl';
+
+  # Its checks wrap callbacks themselves
+  delete $ENV{PERL_ANYEVENT_STRICT};
+}
+
+BEGIN {
+  eval { require AnyEvent::HTTP; 1 }
+    or plan skip_all => 'AnyEvent::HTTP not installed';
+}
+
+# Imported before the integration is installed: the copies must be wrapped
+use AnyEvent;
+use AnyEvent::HTTP;
+use Local::HttpServer;
+use Local::Options qw(set_options);
+use Scalar::Util   qw(weaken);
+use Sentry::Client;
+use Sentry::Integration::AnyEventHTTP;
+use Sentry::Scope;
+use Sentry::Tracing::Span;
+
+# The proxy of the developer's machine must not get in the way
+delete @ENV{
+  qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
+  qw(no_proxy NO_PROXY)
+};
+AnyEvent::HTTP::set_proxy(undef);
+
+use constant OK => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+  . "Connection: close\r\n\r\nok";
+
+sub breadcrumbs () {
+  return [
+    map {
+      my %crumb = %$_;
+      delete $crumb{timestamp};
+      \%crumb;
+    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+  ];
+}
+
+# Spans as [op, description, data, status, origin]
+sub spans ($span) {
+  return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
+      $span->spans->@*];
+}
+
+sub header ($request, $name) {
+  return $request =~ /^\Q$name\E: ([^\r]*)\r$/mi ? $1 : undef;
+}
+
+# Runs the loop until $cv is sent, at most 5 seconds
+sub wait_for ($cv) {
+  my $timeout = AE::timer 5, 0, sub { $cv->croak('timeout') };
+  return $cv->recv;
+}
+
+# Sends a request and returns the status, once the callback ran
+sub fetch ($method, $url, @options) {
+  my $done = AE::cv;
+  http_request
+    $method => $url,
+    @options, sub ($body, $headers) {
+      $done->send($headers->{Status});
+    };
+  return wait_for($done);
+}
+
+sub redirect_to ($url) {
+  return "HTTP/1.1 302 Found\r\nLocation: $url\r\n"
+    . "Content-Length: 0\r\nConnection: close\r\n\r\n";
+}
+
+# The tag "unit" of the isolation scope in effect, e.g. in a callback
+sub unit () { Sentry::Scope->get_isolation_scope->tags->{unit} // 'process' }
+
+sub in_unit ($name, $code) {
+  return Sentry::Scope->with_isolation_scope(sub ($scope) {
+    $scope->set_tag(unit => $name);
+    return $code->();
+  });
+}
+
+describe 'Sentry::Integration::AnyEventHTTP' => sub {
+  my $integration;
+  my $span;
+
+  before each => sub {
+    Sentry::Scope->_reset;
+    $integration = Sentry::Integration::AnyEventHTTP->new;
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        dsn                => 'https://public@o42.ingest.example.com/1',
+        release            => '1.0',
+        traces_sample_rate => 1,
+        integrations       => [$integration],
+      }
+    ));
+    $integration->setup_once(sub { });
+
+    $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+  };
+
+  it 'records a request as span and breadcrumb' => sub {
+    my $server = Local::HttpServer->start("HTTP/1.1 404 Not Found\r\n"
+        . "Content-Length: 9\r\nConnection: close\r\n\r\nnot found");
+    my $url = $server->url('/a');
+    $url =~ s{://}{://user:secret@};
+
+    # Held until the response arrived, the guard cancels nothing
+    my $done  = AE::cv;
+    my $guard = http_get "$url?token=abc&page=2#frag",
+      sub ($body, $headers) { $done->send([$body, $headers->{Status}]) };
+    my $response = wait_for($done);
+    undef $guard;
+    $server->requests;
+
+    my $data = {
+      url                         => $server->url('/a'),
+      'http.query'                => 'token=[Filtered]&page=2',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => 404,
+    };
+    is_deeply [$response, spans($span), breadcrumbs()],
+      [
+        ['not found', 404],
+        [[
+          'http.client',
+          'GET ' . $server->url('/a'),
+          { $data->%*, 'http.response_content_length' => 9 },
+          'not_found', 'auto.http.anyevent_http'
+        ]],
+        [{ type => 'http', category => 'http', data => $data }]
+      ];
+  };
+
+  it 'records a request that got no response as internal error' => sub {
+    my $server = Local::HttpServer->start(OK);
+    my $url    = $server->url('/');
+    $server->stop;
+
+    my $status = fetch(POST => $url, body => 'x');
+
+    my $data = { url => $url, 'http.request.method' => 'POST' };
+    is_deeply [$status, spans($span), breadcrumbs()],
+      [
+        595,
+        [[
+          'http.client', "POST $url",
+          $data,         'internal_error',
+          'auto.http.anyevent_http'
+        ]],
+        [{ type => 'http', category => 'http', data => $data }]
+      ];
+  };
+
+  it 'records a URL AnyEvent::HTTP rejects, called back right away' => sub {
+    my @status;
+    my @result = http_get 'ftp://127.0.0.1/file',
+      sub ($body, $headers) { push @status, $headers->{Status}; 'returned' };
+
+    my $data
+      = { url => 'ftp://127.0.0.1/file', 'http.request.method' => 'GET' };
+    is_deeply [\@status, \@result, spans($span), breadcrumbs()],
+      [
+        [599],
+        ['returned'],
+        [[
+          'http.client', 'GET ftp://127.0.0.1/file',
+          $data,         'internal_error',
+          'auto.http.anyevent_http'
+        ]],
+        [{ type => 'http', category => 'http', data => $data }]
+      ];
+  };
+
+  it 'records a redirect chain as one request' => sub {
+    my $target = Local::HttpServer->start(OK);
+    my $server = Local::HttpServer->start(redirect_to($target->url('/b')));
+
+    my $status = fetch(GET => $server->url('/a'));
+
+    is_deeply [
+      $status,
+      [map { $_->[1], $_->[3] } spans($span)->@*],
+      scalar $server->requests->@*,
+      scalar $target->requests->@*
+      ],
+      [200, ['GET ' . $server->url('/a'), 'ok'], 1, 1];
+  };
+
+  describe 'cancelled requests' => sub {
+    my $data;
+    my $expected = sub ($url) {
+      $data = { url => $url, 'http.request.method' => 'GET' };
+      return [
+        [[
+          'http.client', "GET $url",
+          $data,         'cancelled',
+          'auto.http.anyevent_http'
+        ]],
+        [{ type => 'http', category => 'http', data => $data }],
+      ];
+    };
+
+    it 'records a request whose guard was dropped as cancelled' => sub {
+      my $server = Local::HttpServer->start(undef);
+      my $url    = $server->url('/');
+      my $called = 0;
+      my $guard  = http_get $url, sub (@) { $called++ };
+
+      # While the server waits with the response
+      my $sent  = AE::cv;
+      my $timer = AE::timer 0.3, 0, sub { $sent->send };
+      wait_for($sent);
+      undef $guard;
+      $server->stop;
+
+      is_deeply [spans($span), breadcrumbs(), $called],
+        [$expected->($url)->@*, 0];
+    };
+
+    it 'records a request cancelled by on_header as cancelled' => sub {
+      my $server = Local::HttpServer->start(OK);
+      my $url    = $server->url('/');
+
+      my $status = fetch(GET => $url, on_header => sub (@) {0});
+      $server->requests;
+
+      is_deeply [$status, spans($span), breadcrumbs()],
+        [598, $expected->($url)->@*];
+    };
+
+  };
+
+  # Once cancelled, AnyEvent::HTTP itself keeps the callback
+  it 'frees an answered request with its callback and scopes' => sub {
+    my $server = Local::HttpServer->start(OK);
+    my $done   = AE::cv;
+    my @weak;
+    in_unit(
+      request => sub {
+        my $cb = sub (@) { $done->send };
+        weaken($weak[0] = $cb);
+        weaken($weak[1] = Sentry::Scope->get_isolation_scope);
+        http_get $server->url('/'), $cb;
+      }
+    );
+    wait_for($done);
+    $server->requests;
+
+    is_deeply \@weak, [undef, undef];
+  };
+
+  describe 'trace propagation' => sub {
+    it 'adds the headers to a copy of the headers' => sub {
+      my $server  = Local::HttpServer->start(OK);
+      my $headers = { Baggage => 'other=1', 'X-Custom' => 'kept' };
+
+      fetch(GET => $server->url('/'), headers => $headers);
+
+      my ($request) = $server->requests->@*;
+      my ($child)   = $span->spans->@*;
+      is_deeply [
+        header($request, 'sentry-trace'),
+        header($request, 'baggage') =~ /\A(other=1),sentry-/ ? $1 : undef,
+        header($request, 'x-custom'),
+        $headers
+        ],
+        [
+          join('-', $span->trace_id, $child->span_id),
+          'other=1', 'kept', { Baggage => 'other=1', 'X-Custom' => 'kept' }
+        ];
+    };
+
+    it 'adds them only to requests to matching URLs of a redirect chain' =>
+      sub {
+        my $target = Local::HttpServer->start(OK);
+        my $server = Local::HttpServer->start(redirect_to($target->url('/b')));
+        set_options(Sentry::Scope->get_client,
+          trace_propagation_targets => [$server->url('/')]);
+
+        fetch(GET => $server->url('/a'));
+
+        is_deeply [
+          map { defined header($_->requests->[0], 'sentry-trace') } $server,
+          $target
+        ],
+        [!!1, !!0];
+      };
+  };
+
+  describe 'scopes' => sub {
+    it 'keeps the parent span for requests in the callback' => sub {
+      my $server = Local::HttpServer->start(OK, OK);
+      my $done   = AE::cv;
+      http_get $server->url('/first'), sub (@) {
+        http_get $server->url('/second'), sub (@) { $done->send };
+      };
+      wait_for($done);
+      $server->requests;
+
+      is_deeply [map { [$_->description, $_->parent_span_id] }
+          $span->spans->@*],
+        [
+          ['GET ' . $server->url('/first'),  $span->span_id],
+          ['GET ' . $server->url('/second'), $span->span_id],
+        ];
+    };
+
+    it 'keeps concurrent requests apart' => sub {
+      my $server = Local::HttpServer->start(OK, OK);
+      my $done   = AE::cv;
+      my %seen;
+      for my $name (qw(first second)) {
+        $done->begin;
+        in_unit(
+          $name => sub {
+            http_get $server->url("/$name"), sub (@) {
+              $seen{$name}
+                = [unit, [map { $_->{data}{url} } breadcrumbs()->@*]];
+              $done->end;
+            };
+          }
+        );
+      }
+      wait_for($done);
+      $server->requests;
+
+      is_deeply [\%seen, breadcrumbs()],
+        [
+          {
+            first  => ['first',  [$server->url('/first')]],
+            second => ['second', [$server->url('/second')]],
+          },
+          []
+        ];
+    };
+  };
+
+  it 'records nothing without the integration' => sub {
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(_options => { default_integrations => 0 }));
+    my $server = Local::HttpServer->start(OK);
+
+    fetch(GET => $server->url('/'));
+
+    is_deeply [
+      spans($span), breadcrumbs(),
+      header($server->requests->[0], 'sentry-trace')
+      ],
+      [[], [], undef];
+  };
+};
+
+runtests;

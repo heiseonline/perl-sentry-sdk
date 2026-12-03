@@ -463,6 +463,11 @@ Messages of C code (XS methods) that name the wrapper's line are changed to
 name the caller's, as without the SDK, at some cost per call. Hot XS methods
 whose messages do not matter turn that off with C<relocate_messages =E<gt> 0>.
 
+  $self->patch($module, $package, $function, $wrapper, imported => 1);
+
+For functions the module exports: copies packages imported before the
+wrapper was installed (e.g. before C<init>) are wrapped, too.
+
 =head2 incompatibility
 
   sub incompatibility ($self, $module) {

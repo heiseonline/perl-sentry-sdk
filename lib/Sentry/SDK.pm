@@ -483,8 +483,9 @@ left, also by an exception.
 Callbacks of non-blocking code run after the block that registered them has
 been left. Callbacks of L<Mojo::Promise>, L<Mojo::IOLoop> timers and
 non-blocking L<Mojo::UserAgent> requests take the scopes along (see
-L<Sentry::Integration::MojoIOLoop>); for others use
-L<Sentry::Scope/"bind_scopes">.
+L<Sentry::Integration::MojoIOLoop>), as do those of L<AnyEvent> (see
+L<Sentry::Integration::AnyEvent>) and L<AnyEvent::HTTP> requests; for
+others use L<Sentry::Scope/"bind_scopes">.
 
 =head1 DISTRIBUTED TRACING
 
@@ -499,9 +500,10 @@ L<trace propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation
 
 =item outgoing requests
 
-L<HTTP::Tiny>, L<LWP::UserAgent> and L<Mojo::UserAgent> requests carry the
-C<sentry-trace> and C<baggage> headers (see L</trace_propagation_targets>). Entries of other
-vendors in a C<baggage> header the application sets are kept.
+L<HTTP::Tiny>, L<LWP::UserAgent>, L<Mojo::UserAgent> and L<AnyEvent::HTTP>
+requests carry the C<sentry-trace> and C<baggage> headers (see
+L</trace_propagation_targets>). Entries of other vendors in a C<baggage>
+header the application sets are kept.
 
 =item incoming requests
 
@@ -722,6 +724,10 @@ Requests of L<LWP::UserAgent> (and L<LWP::Simple>, L<WWW::Mechanize>).
 =item L<Sentry::Integration::MojoUserAgent>
 
 Requests of L<Mojo::UserAgent>.
+
+=item L<Sentry::Integration::AnyEventHTTP>
+
+Requests of L<AnyEvent::HTTP>.
 
 =item L<Sentry::Integration::NetApnsSimple>
 

@@ -21,6 +21,7 @@ my %Pending;     # module file => [callbacks]
 my %Loading;     # module file => 1 while the hook loads it itself
 my %Original;    # "Package::method" => original code ref
 my %Wrapped;     # "Package::method owner" => 1
+my %Imported;    # "Package::function" => original, copies of wrapped ones
 my $Hook_installed;
 
 # The wrapped packages: Carp looks through the wrapper's frames to the
@@ -57,7 +58,8 @@ sub run_pending () {
 # the code ref it wraps first. %options: relocate_messages (default 1, see
 # below), off for hot XS methods whose messages do not matter; records, a
 # predicate called with the arguments: if false, the original runs in
-# place of the wrapper, as without it (see _in_package).
+# place of the wrapper, as without it (see _in_package); imported, for
+# exported functions (see _redirect_imports).
 sub around ($package, $method, $wrapper, $owner = '', %options) {
   my $name = "${package}::$method";
   return if $Wrapped{"$name $owner"};
@@ -79,6 +81,40 @@ sub around ($package, $method, $wrapper, $owner = '', %options) {
   );
   set_prototype(\&$code, prototype $orig) if defined prototype $orig;
   _install($package, $method, $code);
+  _redirect_imports($orig, $code) if $options{imported};
+  return;
+}
+
+# Exporter copies a function into the packages importing it: those that
+# imported it before it was wrapped would keep calling the original. Walks
+# all packages, once per wrapped function.
+sub _redirect_imports ($orig, $code) {
+  my @packages = ('main');
+  my %seen;
+  while (defined(my $package = shift @packages)) {
+    my $stash = do {
+      no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+      \%{"${package}::"};
+    };
+    next if $seen{$stash}++;
+
+    for my $name (keys $stash->%*) {
+      if ($name =~ /\A(.+)::\z/) {
+        push @packages, $package eq 'main' ? $1 : "${package}::$1";
+        next;
+      }
+
+      # Since perl 5.22 a stash may hold a sub without glob
+      my $entry = $stash->{$name};
+      my $imported
+        = ref \$entry eq 'GLOB' ? *{$entry}{CODE}
+        : ref $entry eq 'CODE'  ? $entry
+        :                         undef;
+      next if !$imported || $imported != $orig;
+      $Imported{"${package}::$name"} //= $orig;
+      _redefine("${package}::$name", $code);
+    }
+  }
   return;
 }
 
@@ -200,8 +236,17 @@ sub restore_all () {
     my ($package, $method) = $name =~ /^(.+)::(\w+)$/;
     _install($package, $method, delete $Original{$name});
   }
+  _redefine($_, delete $Imported{$_}) for keys %Imported;
   %Pending = ();
   %Wrapped = ();
+  return;
+}
+
+# Without renaming $code, unlike _install
+sub _redefine ($name, $code) {
+  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  *{$name} = $code;
   return;
 }
 
@@ -307,7 +352,9 @@ e.g. from a directory put in front of it after C<init>.
 Wraps a method once per owner. Options: C<relocate_messages> (default 1)
 makes messages of C code in XS methods name the caller's statement;
 C<records>, a predicate called with the arguments, lets calls it rejects
-run the original alone, at no cost but the predicate.
+run the original alone, at no cost but the predicate; C<imported>, for
+functions modules export (e.g. C<http_request> of L<AnyEvent::HTTP>),
+wraps the copies packages imported before, too.
 
 =head2 restore_all
 

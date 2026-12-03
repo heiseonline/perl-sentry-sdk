@@ -108,6 +108,38 @@ describe 'Sentry::Integration::Patcher' => sub {
       is_deeply [$stderr, prototype \&My::Counter::with_prototype], ['', '$'];
     };
 
+    it 'wraps the copies imported before, if asked to' => sub {
+      no strict 'refs';
+      *{'My::Exporter::greet'}         = sub {'hello'};
+      *{'My::Importer::greet'}         = \&My::Exporter::greet;
+      *{'My::Importer::Nested::greet'} = \&My::Exporter::greet;
+      *{'My::Other::greet'}            = sub {'other'};
+      patch_around(
+        'My::Exporter',
+        greet => sub ($orig, @args) { 'wrapped ' . $orig->(@args) },
+        '', imported => 1
+      );
+
+      is_deeply [map { "${_}::greet"->() }
+          qw(My::Exporter My::Importer My::Importer::Nested My::Other)],
+        ['wrapped hello', 'wrapped hello', 'wrapped hello', 'other'];
+    };
+
+    it 'restores the copies it wrapped' => sub {
+      no strict 'refs';
+      *{'My::Exporter::part'} = sub {'part'};
+      *{'My::Importer::part'} = \&My::Exporter::part;
+      patch_around(
+        'My::Exporter',
+        part => sub ($orig, @) {'wrapped'},
+        '', imported => 1
+      );
+      restore_all();
+
+      is_deeply [map { "${_}::part"->() } qw(My::Exporter My::Importer)],
+        [qw(part part)];
+    };
+
     it 'keeps croak of modules calling their own wrapped methods' => sub {
       patch_around('My::Client', '_dispatch', \&My::Integration::wrapper);
 

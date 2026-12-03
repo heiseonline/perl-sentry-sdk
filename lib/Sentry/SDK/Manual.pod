@@ -540,8 +540,8 @@ separately with L<Sentry::SDK/"sample_rate">.
 Services using a Sentry SDK continue each other's traces through the
 C<sentry-trace> and C<baggage> headers, without configuration: the web
 integrations read them from incoming requests, and the L<HTTP::Tiny>,
-L<LWP::UserAgent> and L<Mojo::UserAgent> integrations add them to
-outgoing requests.
+L<LWP::UserAgent>, L<Mojo::UserAgent> and L<AnyEvent::HTTP> integrations
+add them to outgoing requests.
 
 By default the headers go to every host the application calls, as in
 sentry-python, also to third-party APIs. They carry ids and sampling
@@ -709,8 +709,9 @@ commands with their keys, never the values.
   # breadcrumb (category http); sentry-trace and baggage headers
 
 L<HTTP::Tiny> (L<Sentry::Integration::HttpTiny>), L<LWP::UserAgent>
-(L<Sentry::Integration::LwpUserAgent>) and L<Mojo::UserAgent>
-(L<Sentry::Integration::MojoUserAgent>) record requests and pass the trace
+(L<Sentry::Integration::LwpUserAgent>), L<Mojo::UserAgent>
+(L<Sentry::Integration::MojoUserAgent>) and L<AnyEvent::HTTP>
+(L<Sentry::Integration::AnyEventHTTP>) record requests and pass the trace
 on (see L</"Distributed tracing">). Requests of the SDK itself to Sentry
 are not recorded.
 
