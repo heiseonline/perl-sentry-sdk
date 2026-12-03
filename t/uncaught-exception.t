@@ -157,12 +157,13 @@ PERL
 # CGI::Carp stamps each line of the message with the time for the server's
 # error log, which the value of the event must not contain: the issue's
 # title would differ on every event
+# Under fatalsToBrowser, Perl 5.42 makes CGI::Carp stamp the message twice;
+# the SDK in front of it leaves one stamp, which is no difference worth a test
 subtest 'CGI::Carp' => sub {
+  my $stamps       = qr/(?:\[\w{3} [^\]]+\] (?:\S+: (?=\[))?)+/;
   my $without_time = sub ($result) {
-    return {
-      $result->%*,
-      stderr => $result->{stderr} =~ s/^\[\w{3} [^\]]+\] /[time] /gmr
-    };
+    return { $result->%*,
+      stderr => $result->{stderr} =~ s/^$stamps/[time] /gmr };
   };
   my %programs = (
     'die' => [
