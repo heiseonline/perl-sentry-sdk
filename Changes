@@ -771,6 +771,9 @@ Revision history for Sentry-SDK
     - The DBI integration records connections made (connect,
       connect_cached on a miss, Apache::DBI) as span "connect" (op db),
       with db.system, db.name and server address, never user or password.
+    - DBI query spans carry the rows returned (db.response.returned_rows)
+      and, for statement handles, the time spent fetching them
+      (db.fetch.duration_ms), which the span of execute does not cover.
     - Sentry::Integration::HttpTiny (default): requests the application
       sends with HTTP::Tiny as span (op http.client) and breadcrumb, like
       LWP::UserAgent's; a redirect chain is one span, a request without

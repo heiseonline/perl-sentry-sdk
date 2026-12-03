@@ -114,6 +114,103 @@ describe 'Sentry::Integration::DBI' => sub {
     is_deeply [$errsv, scalar $span->spans->@*], ["earlier\n", 2];
   };
 
+  describe 'fetching' => sub {
+    my $returned = sub {
+      [map { $_->data->{'db.response.returned_rows'} } $span->spans->@*];
+    };
+
+    before each => sub {
+      $dbh->do($INSERT, undef, $_, 'secret') for qw(jane john);
+      $span->spans([]);
+    };
+
+    it 'records the rows fetched and the time it took' => sub {
+      my $sth = $dbh->prepare('SELECT name FROM users');
+      $sth->execute;
+      my @names;
+      while (my $row = $sth->fetchrow_arrayref) { push @names, $row->[0] }
+      my $data = $span->spans->[0]->data;
+
+      is_deeply [
+        \@names,
+        $data->{'db.response.returned_rows'},
+        $data->{'db.fetch.duration_ms'} > 0
+        ],
+        [['jane', 'john'], 2, !!1];
+    };
+
+    it 'counts each fetch method once' => sub {
+      my %fetch = (
+        fetch          => sub ($sth) { $sth->fetch while $sth->{Active} },
+        fetchrow_array =>
+          sub ($sth) { 1 while my @row = $sth->fetchrow_array },
+        fetchrow_hashref      => sub ($sth) { 1 while $sth->fetchrow_hashref },
+        fetchall_arrayref     => sub ($sth) { $sth->fetchall_arrayref },
+        fetchall_hashref      => sub ($sth) { $sth->fetchall_hashref('name') },
+        scalar_fetchrow_array =>
+          sub ($sth) { 1 while defined scalar $sth->fetchrow_array },
+        batches => sub ($sth) {
+          1 while ($sth->fetchall_arrayref(undef, 1) // [])->@*;
+        },
+      );
+      for my $name (sort keys %fetch) {
+        my $sth = $dbh->prepare('SELECT name, password FROM users');
+        $sth->execute;
+        $fetch{$name}->($sth);
+      }
+
+      is_deeply $returned->(), [(2) x keys %fetch];
+    };
+
+    it 'counts rows of NULL columns' => sub {
+      $dbh->do('INSERT INTO users VALUES (NULL, NULL)');
+      $span->spans([]);
+      my $sth = $dbh->prepare('SELECT name FROM users');
+      $sth->execute;
+      while ($sth->{Active}) { my $name = $sth->fetchrow_array }
+
+      is_deeply $returned->(), [3];
+    };
+
+    it 'starts counting again with each execution' => sub {
+      my $sth = $dbh->prepare('SELECT name FROM users WHERE name = ?');
+      for my $name (qw(jane nobody)) {
+        $sth->execute($name);
+        $sth->fetchall_arrayref;
+      }
+
+      is_deeply $returned->(), [1, 0];
+    };
+
+    it 'leaves the span of an earlier execution alone' => sub {
+      my $sth = $dbh->prepare('SELECT name FROM users');
+      $sth->execute;
+      $sth->fetch;
+      my $rows = $dbh->selectall_arrayref($sth);
+
+      is_deeply $returned->(), [1, 2];
+    };
+
+    it 'records the rows of the select methods' => sub {
+      my $sql     = 'SELECT name, password FROM users';
+      my @results = (
+        scalar $dbh->selectall_arrayref($sql),
+        scalar $dbh->selectall_hashref($sql, 'name'),
+        scalar $dbh->selectall_hashref($sql, ['name', 'password']),
+        scalar $dbh->selectcol_arrayref($sql),
+        scalar $dbh->selectcol_arrayref($sql, { Columns => [1, 2] }),
+        scalar $dbh->selectrow_arrayref($sql),
+        scalar $dbh->selectrow_hashref("$sql WHERE 0"),
+        [$dbh->selectrow_array($sql)],
+        scalar $dbh->selectrow_array($sql),
+      );
+      $dbh->selectall_arrayref($sql);
+      $dbh->do('DELETE FROM users WHERE 0');
+
+      is_deeply $returned->(), [2, 2, 2, 2, 2, 1, 0, 1, undef, undef, undef];
+    };
+  };
+
   describe 'connecting' => sub {
     my $spans = sub {
       [map { [$_->op, $_->description, $_->data, $_->status] }

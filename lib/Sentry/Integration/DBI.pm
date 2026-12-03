@@ -1,8 +1,12 @@
 package Sentry::Integration::DBI;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::Scope ();
-use Sentry::Util  qw(trim);
+use List::Util                   qw(sum0);
+use Sentry::Integration::Patcher ();
+use Sentry::Scope                ();
+use Scalar::Util                 qw(weaken);
+use Sentry::Util                 qw(trim);
+use Time::HiRes                  qw(time);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -23,10 +27,55 @@ my @DB_METHODS = qw(
   selectrow_array selectrow_arrayref selectrow_hashref
 );
 
+use constant _MS_PER_SECOND => 1000;
+
+# How many rows a call of a fetch method of statement handles returned
+my %FETCHED_ROWS = (
+  fetch             => \&_row_if_defined,
+  fetchrow_arrayref => \&_row_if_defined,
+  fetchrow_hashref  => \&_row_if_defined,
+  fetchrow_array    => \&_rows_of_fetchrow_array,
+  fetchall_arrayref => sub ($sth, $args, $want, @result) {
+    return ref $result[0] eq 'ARRAY' ? scalar $result[0]->@* : 0;
+  },
+  fetchall_hashref => sub ($sth, $args, $want, @result) {
+    return _rows_of_hash($result[0], $args->[0]);
+  },
+);
+
+# How many rows the select* methods of database handles returned
+my %SELECTED_ROWS = (
+  selectall_arrayref => $FETCHED_ROWS{fetchall_arrayref},
+  selectcol_arrayref => sub ($dbh, $args, $want, @result) {
+    my $columns = ref $args->[1] eq 'HASH' && $args->[1]{Columns};
+    my $values  = ref $result[0] eq 'ARRAY' ? scalar $result[0]->@* : 0;
+    return
+      ref $columns eq 'ARRAY'
+      && $columns->@* ? $values / $columns->@* : $values;
+  },
+  selectall_hashref => sub ($dbh, $args, $want, @result) {
+    return _rows_of_hash($result[0], $args->[1]);
+  },
+  selectrow_arrayref => \&_row_if_defined,
+  selectrow_hashref  => \&_row_if_defined,
+
+  # In scalar context, a NULL column is no different from no row
+  selectrow_array => sub ($dbh, $args, $want, @result) {
+    return $want ? !!@result +0 : undef;
+  },
+);
+
 # Set while a statement is recorded, so that e.g. selectall_arrayref
 # calling execute internally results in one span. Dynamically scoped, so that
 # it is reset however the statement ends.
 our $In_statement;    ## no critic (Variables::ProhibitPackageVars)
+
+# Set during a fetch, so that fetch methods calling others count once
+our $In_fetch;        ## no critic (Variables::ProhibitPackageVars)
+
+# Where a statement handle keeps the span of its execution and what has
+# been fetched since; DBI reserves private_* attributes for such uses
+use constant _FETCH_STATE => 'private_sentry_fetch';
 
 sub origin ($self) {'auto.db.dbi'}
 
@@ -39,9 +88,21 @@ sub install ($self) {
       sub ($integration, $orig, $dbh, $statement, $attr = undef, @bind) {
         return $orig->($dbh, $statement, $attr, @bind) if $In_statement;
 
-        my $sql = ref $statement ? $statement->{Statement} : $statement;
-        return $integration->_record($dbh, $sql, \@bind,
-          sub { $orig->($dbh, $statement, $attr, @bind) });
+        my $sql     = ref $statement ? $statement->{Statement} : $statement;
+        my $rows_of = $SELECTED_ROWS{$method};
+        return $integration->_record(
+          $dbh, $sql,
+          \@bind,
+          sub { $orig->($dbh, $statement, $attr, @bind) },
+          $rows_of && sub ($span, $want, @result) {
+
+            # Called in void context, the result is unknown
+            return if !defined $want;
+            my $rows = $rows_of->($dbh, [$statement, $attr], $want, @result);
+            $span->data->{'db.response.returned_rows'} = $rows
+              if defined $rows;
+          }
+        );
       }
     );
   }
@@ -51,10 +112,41 @@ sub install ($self) {
     'DBI::st',
     'execute',
     sub ($integration, $orig, $sth, @bind) {
+      # Also run by selectall_* and the like, which record the fetches
+      # themselves: rows of an earlier execution are no longer counted
+      _set_fetch_state($sth, undef);
       return $orig->($sth, @bind) if $In_statement;
 
-      return $integration->_record($sth->{Database}, $sth->{Statement},
-        \@bind, sub { $orig->($sth, @bind) });
+      return $integration->_record(
+        $sth->{Database},
+        $sth->{Statement},
+        \@bind,
+        sub { $orig->($sth, @bind) },
+        sub ($span, @) {
+          my %state = (span => $span, rows => 0, seconds => 0);
+
+          # The transaction holds the span; a cached statement handle
+          # must not keep it after the transaction has been sent
+          weaken $state{span};
+          _set_fetch_state($sth, \%state);
+        }
+      );
+    }
+  );
+
+  # The rows a statement returned and the time it took to fetch them, which
+  # its span does not cover: drivers like DBD::SQLite or DBD::mysql with
+  # mysql_use_result read rows from the database only when fetched. Called
+  # per row, so they skip `patch` and its lookup of the client: whether to
+  # record was decided at the execution.
+  Sentry::Integration::Patcher::when_loaded(
+    DBI => sub {
+      return if $self->is_disabled;
+      for my $method (sort keys %FETCHED_ROWS) {
+        Sentry::Integration::Patcher::around('DBI::st', $method,
+          _fetch_wrapper($FETCHED_ROWS{$method}),
+          ref $self);
+      }
     }
   );
 
@@ -92,7 +184,63 @@ sub _connect ($self, $drh, $source, $code) {
   );
 }
 
-sub _record ($self, $dbh, $sql, $bind, $code) {
+sub _fetch_wrapper ($rows_of) {
+  return sub ($orig, $sth, @args) {
+    my $state = !$In_fetch && $sth->{ +_FETCH_STATE }
+      or return $orig->($sth, @args);
+
+    local $In_fetch = 1;    ## no critic (Variables::ProhibitLocalVars)
+    my $want   = wantarray;
+    my $start  = time;
+    my @result = $want ? $orig->($sth, @args) : scalar $orig->($sth, @args);
+    _fetched($state, time - $start, $rows_of->($sth, \@args, $want, @result));
+    return $want ? @result : $result[0];
+  };
+}
+
+# Handles of foreign drivers (e.g. proxies) may die on storing attributes:
+# their fetches are not recorded then
+sub _set_fetch_state ($sth, $state) {
+  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+  my $stored = eval { $sth->{ +_FETCH_STATE } = $state; 1 };
+  return !!$stored;
+}
+
+# Data on the span of the execution, which has ended by now: Sentry reads it
+# when the transaction is sent
+sub _fetched ($state, $seconds, $rows) {
+  my $span = $state->{span} or return;
+  $state->{rows}    += $rows;
+  $state->{seconds} += $seconds;
+
+  my $data = $span->data;
+  $data->{'db.response.returned_rows'} = $state->{rows};
+  $data->{'db.fetch.duration_ms'}      = $state->{seconds} * _MS_PER_SECOND;
+  return;
+}
+
+sub _row_if_defined ($handle, $args, $want, @result) {
+  return defined $result[0] ? 1 : 0;
+}
+
+# In scalar context, the value of a column, which may be NULL: the handle is
+# active until a fetch finds no further row
+sub _rows_of_fetchrow_array ($sth, $args, $want, @result) {
+  return @result                              ? 1 : 0 if $want;
+  return defined $result[0] || $sth->{Active} ? 1 : 0;
+}
+
+# fetchall_hashref nests a level of hashes per key field
+sub _rows_of_hash ($hash, $key_fields) {
+  return 0 if ref $hash ne 'HASH';
+  my $depth = ref $key_fields eq 'ARRAY' ? scalar $key_fields->@* : 1;
+  my @level = ($hash);
+  @level = map { values $_->%* } grep { ref eq 'HASH' } @level
+    for 1 .. $depth - 1;
+  return sum0 map { ref eq 'HASH' ? scalar keys $_->%* : 0 } @level;
+}
+
+sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
   local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   # Bind values may be credentials or personal data and, unlike request
@@ -105,10 +253,13 @@ sub _record ($self, $dbh, $sql, $bind, $code) {
     _connection_data(_attribute($dbh, 'Name')), @params,
   );
 
+  my $want = wantarray;
   return $self->in_span(
     { op => 'db', description => $sql, data => \%data },
     $code,
-    sub ($span, $error, @) {
+    sub ($span, $error, @result) {
+      $on_result->($span, $want, @result)
+        if $span && $on_result && !defined $error;
       return unless $self->breadcrumbs;
       $self->add_breadcrumb({
         type     => 'query',
@@ -186,7 +337,16 @@ Enabled by default. Records statements run via C<do>, the C<select*>
 methods and C<execute> as spans (op C<db>) and breadcrumbs (category
 C<query>). Connections made (by C<connect>, C<connect_cached> when it
 connects, or L<Apache::DBI>) get a span C<connect> (op C<db>) with the data
-of the data source, like sentry-python's Django integration. Spans carry C<db.system> and, as far as the data source names
+of the data source, like sentry-python's Django integration.
+
+Spans of queries carry the number of rows returned
+(C<db.response.returned_rows>): of the C<select*> methods (unless called in
+void context), and of statement handles the rows fetched after C<execute>
+so far. As many drivers (e.g. L<DBD::SQLite>, L<DBD::mysql> with
+C<mysql_use_result>) read rows only when they are fetched, which the span of
+C<execute> does not cover, the time spent in the fetch methods is added as
+C<db.fetch.duration_ms>. Fetches after the transaction has been sent are not
+recorded. Spans carry C<db.system> and, as far as the data source names
 them, C<db.name>, C<server.address> and C<server.port>; never its
 credentials. Bind values are only recorded with
 L<Sentry::SDK/"record_sql_params">.
