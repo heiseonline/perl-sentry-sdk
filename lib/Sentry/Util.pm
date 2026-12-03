@@ -133,14 +133,14 @@ sub _has_value ($value) {
 
 # The code a %SIG handler names, as perl calls it: a code ref or the name
 # of a subroutine (which perl qualified when it was assigned). Undef for
-# none, DEFAULT and IGNORE.
+# none, DEFAULT, IGNORE and undefined subroutines, which perl skips.
 sub signal_handler ($handler) {
   return undef    if !$handler || $handler eq 'DEFAULT' || $handler eq 'IGNORE';
   return $handler if ref $handler;
 
   ## no critic (TestingAndDebugging::ProhibitNoStrict)
   no strict 'refs';
-  return \&{$handler};
+  return defined &{$handler} ? \&{$handler} : undef;
 }
 
 sub merge ($target, $source, $key) {

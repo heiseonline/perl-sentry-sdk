@@ -124,9 +124,10 @@ subtest 'signal_handler()' => sub {
 
   is_deeply [
     map { signal_handler($_) } undef,
-    '', 'DEFAULT', 'IGNORE', $code, 'main::named_handler'
+    '', 'DEFAULT', 'IGNORE', $code, 'main::named_handler',
+    'main::no_such_handler'
     ],
-    [undef, undef, undef, undef, $code, $code];
+    [undef, undef, undef, undef, $code, $code, undef];
 };
 
 done_testing;
