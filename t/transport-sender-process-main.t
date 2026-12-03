@@ -10,27 +10,37 @@ use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 use Test::More;
 use Time::HiRes;
 
-# A transport keeping a connection that is due to be closed at closes_at:
-# tells $log when it is closed
+# A transport whose connection is due to be closed $closes_in seconds after
+# the sender started serving: tells $log of each check, and when one closed
 package Local::KeptConnection {
   use Sentry::Base -base;
 
+  has closes_in => undef;
   has closes_at => undef;
   has log       => undef;
 
+  sub start ($self) {
+    $self->closes_at(Time::HiRes::time + $self->closes_in)
+      if defined $self->closes_in;
+    print { $self->log } "started\n";
+    return;
+  }
+
   sub close_idle ($self, $now = Time::HiRes::time) {
-    return if !defined $self->closes_at || $self->closes_at > $now;
-    print { $self->log } Time::HiRes::time, "\n";
-    $self->closes_at(undef);
+    my $due = defined $self->closes_at && $self->closes_at <= $now;
+    printf { $self->log } "%s %.3f\n", $due ? 'closed' : 'checked',
+      $now - ($self->closes_at // $now);
+    $self->closes_at(undef) if $due;
     return;
   }
 
   sub shutdown_timeout ($self) { return 0 }
 }
 
-# Runs a sender process serving $transport until its worker is gone after
-# $seconds; the times its connection was closed at
-sub closed_while_serving ($transport, $seconds) {
+# What a sender process serving $transport did until its worker was gone
+# $seconds after it started: one line per check of the connection, as
+# 'closed' or 'checked' and the seconds past it being due
+sub serve ($transport, $seconds) {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
   pipe my $reader, my $writer or die "pipe: $!";
@@ -40,6 +50,8 @@ sub closed_while_serving ($transport, $seconds) {
   my $pid = fork // die "fork: $!";
   if (!$pid) {
     close $worker;
+    close $reader;
+    $transport->start;
     Sentry::Transport::SenderProcess::Main->new(
       _socket    => $sender,
       _transport => $transport
@@ -48,23 +60,27 @@ sub closed_while_serving ($transport, $seconds) {
   }
   close $sender;
   close $writer;
+  <$reader>;    # started
   Time::HiRes::sleep($seconds);
   close $worker;
+  my @checks = map { chomp; [split / /] } <$reader>;
   waitpid $pid, 0;
-  return [map { chomp; $_ } <$reader>];
+  return \@checks;
 }
 
-subtest 'closes an unused connection when it is due, not later' => sub {
-  my $due = Time::HiRes::time + 0.3;
-  my $closed
-    = closed_while_serving(Local::KeptConnection->new(closes_at => $due), 1.5);
+subtest 'closes an unused connection when it is due' => sub {
+  my $checks = serve(Local::KeptConnection->new(closes_in => 0.2), 0.6);
 
-  is_deeply [scalar @$closed, $closed->[0] >= $due, $closed->[0] < $due + 1],
-    [1, 1, 1];
+  my @closed = grep { $_->[0] eq 'closed' } @$checks;
+
+  # select may wake a little early: one more check then, not a spin
+  is_deeply [scalar @closed, @$checks < 5], [1, 1];
+  cmp_ok $closed[0][1], '<', 0.3, 'not much later';
 };
 
+# Not waking up now and then, nor spinning
 subtest 'waits for envelopes for good without a kept connection' => sub {
-  is_deeply closed_while_serving(Local::KeptConnection->new, 0.3), [];
+  is_deeply serve(Local::KeptConnection->new, 0.3), [];
 };
 
 done_testing;

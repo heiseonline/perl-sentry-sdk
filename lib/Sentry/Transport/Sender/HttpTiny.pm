@@ -65,7 +65,7 @@ sub _client ($self) {
 
 # The next request opens a new connection
 sub disconnect ($self) {
-  delete @$self{qw(_http _used_at)};
+  delete $self->@{qw(_http _used_at)};
   return;
 }
 

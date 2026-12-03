@@ -276,7 +276,7 @@ subtest 'closes a connection unused for idle_timeout seconds' => sub {
   $server->stop;
 };
 
-# Else the request would go out on a socket Sentry may have closed
+# Sentry may close an idle connection while the request goes out on it
 subtest 'opens a new connection for a request after idle_timeout' => sub {
   my $server = Local::HttpServer->start(OK, OK);
   my $url    = $server->url('/api/1/envelope/');
