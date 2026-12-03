@@ -33,6 +33,7 @@ my $payload = {
   numbers   => [1, -2, 0.5, 1700000000.123456, $used_as_number],
   infinite  => [$infinity, -$infinity],
   strings   => ['42', "caf\x{e9}", "\x{1F600}", "a\n\"b\"/", $numeric_string],
+  invalid   => { "\x{D800}" => ["a\x{DFFF}b", "\x{110000}", "\x{7FFFFFFF}"] },
   object    => bless({}, 'My::Id'),
   objects   => [bless({}, 'My::Named'), bless([], 'My::Failing'), version->declare('1.2.3')],
   cycle     => $cycle,
@@ -58,7 +59,9 @@ PERL
 subtest 'encoding does not depend on Cpanel::JSON::XS' => sub {
   my $expected
     = '{"booleans":[true,false,true,false,true,false],"cycle":[null],'
-    . '"infinite":["Inf","-Inf"],"nested":{"a":{},"b":[{}]},'
+    . '"infinite":["Inf","-Inf"],'
+    . qq{"invalid":{"\xef\xbf\xbd":["a\xef\xbf\xbdb","\xef\xbf\xbd","\xef\xbf\xbd"]},}
+    . '"nested":{"a":{},"b":[{}]},'
     . '"numbers":[1,-2,0.5,1700000000.12346,42],"object":"abc",'
     . '"objects":["named","failing","1.2.3"],'
     . qq{"strings":["42","caf\xc3\xa9","\xf0\x9f\x98\x80","a\\n\\"b\\"/","12"],}

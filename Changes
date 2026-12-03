@@ -801,6 +801,11 @@ Revision history for Sentry-SDK
     - Sentry's X-Sentry-Rate-Limits header and DBI data sources are
       parsed in linear time; crafted values made their regexes backtrack
       quadratically.
+    - Strings with lone surrogates or code points beyond U+10FFFF (which
+      Perl's lax UTF-8 decoding makes of client bytes such as %ED%A0%80)
+      are encoded as U+FFFD: Cpanel::JSON::XS died on them and the whole
+      envelope was dropped, so a client could keep its requests out of
+      error monitoring; JSON::PP wrote invalid UTF-8.
 
   Fixes
 

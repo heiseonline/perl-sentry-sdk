@@ -39,8 +39,8 @@ sub encode_json ($data) {
 sub _jsonable ($value, $depth, $ancestors) {
   no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   my $type = ref $value;
-  return _finite($value) if !$type;
-  return undef           if $depth <= 0;
+  return _unicode(_finite($value)) if !$type;
+  return undef                     if $depth <= 0;
 
   my $address = refaddr $value;
   return undef if $ancestors->{$address};
@@ -55,7 +55,8 @@ sub _jsonable ($value, $depth, $ancestors) {
     return $failed ? _string($value) : _jsonable($data, $depth, $ancestors);
   }
 
-  return { map { ($_ => _jsonable($value->{$_}, $depth - 1, $ancestors)) }
+  return {
+    map { (_unicode($_) => _jsonable($value->{$_}, $depth - 1, $ancestors)) }
       keys $value->%* }
     if $type eq 'HASH';
   return [map { _jsonable($_, $depth - 1, $ancestors) } $value->@*]
@@ -66,7 +67,19 @@ sub _jsonable ($value, $depth, $ancestors) {
 
 # An overloaded stringification may die
 sub _string ($object) {
-  return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
+  return _unicode(
+    try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) }));
+}
+
+# Characters that are no Unicode scalar values (lone surrogates, beyond
+# U+10FFFF) become U+FFFD: Cpanel::JSON::XS dies on them, JSON::PP writes
+# invalid UTF-8. Perl's lax utf8::decode makes them of client bytes. Valid
+# strings stay the same scalar, so that numbers stay numbers.
+sub _unicode ($string) {
+  return $string
+    if !utf8::is_utf8($string)
+    || !($string =~ tr/\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}//c);
+  return $string =~ tr/\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}/\x{FFFD}/cr;
 }
 
 # JSON knows no infinity or NaN
