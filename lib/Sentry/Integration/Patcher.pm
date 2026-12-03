@@ -7,6 +7,7 @@ use Sentry::Logger qw(logger);
 use Scalar::Util   qw(set_prototype);
 use Sub::Util      qw(set_subname);
 use Sentry::Try    qw(try_catch);
+use Sentry::Util   qw(signal_handler);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -93,25 +94,18 @@ sub _relocating_messages ($wrapper, $orig) {
     my ($previous_die, $previous_warn) = @SIG{qw(__DIE__ __WARN__)};
     local $SIG{__DIE__} = sub ($message, @) {
       $message = $relocate->($message);
-      _call_handler($previous_die, $message);
+      if (my $handler = signal_handler($previous_die)) {
+        $handler->($message);
+      }
       die $message;
     };
     local $SIG{__WARN__} = sub ($message, @) {
       $message = $relocate->($message);
-      return _call_handler($previous_warn, $message) // warn $message;
+      my $handler = signal_handler($previous_warn);
+      return $handler ? $handler->($message) : warn $message;
     };
     return $wrapper->($shim, @_);
   };
-}
-
-# Returns undef if there is no handler to call
-sub _call_handler ($handler, @args) {
-  return undef if !$handler || $handler eq 'DEFAULT' || $handler eq 'IGNORE';
-
-  ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  no strict 'refs';
-  ref $handler ? $handler->(@args) : &{$handler}(@args);
-  return 1;
 }
 
 # For tests

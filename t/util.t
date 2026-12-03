@@ -6,7 +6,7 @@ use Sentry::Base;
 use Sentry::JSON qw(encode_json);
 use Test::More;
 use Sentry::Util qw(
-  uuid4 truncate merge random random_hex
+  uuid4 truncate merge random random_hex signal_handler
 );
 
 subtest 'uuid4()' => sub {
@@ -115,6 +115,18 @@ subtest 'merge()' => sub {
   my %source = (b => {}, c => {});
   merge(\%target, \%source, 'b');
   is_deeply(\%target, { a => 'a', b => {} });
+};
+
+subtest 'signal_handler()' => sub {
+  my $code = sub { };
+  no warnings 'once';
+  local *main::named_handler = $code;
+
+  is_deeply [
+    map { signal_handler($_) } undef,
+    '', 'DEFAULT', 'IGNORE', $code, 'main::named_handler'
+    ],
+    [undef, undef, undef, undef, $code, $code];
 };
 
 done_testing;

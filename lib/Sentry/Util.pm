@@ -6,7 +6,7 @@ use Exporter       qw(import);
 use Sentry::Logger qw(logger);
 
 our @EXPORT_OK = qw(uuid4 truncate merge random random_hex
-  reject_unknown_attributes without_empty);
+  reject_unknown_attributes without_empty signal_handler);
 
 use constant _URANDOM     => '/dev/urandom';
 use constant _BYTE_VALUES => 256;
@@ -129,6 +129,18 @@ sub _has_value ($value) {
   return $value->%* ? 1 : 0 if ref $value eq 'HASH';
   return $value->@* ? 1 : 0 if ref $value eq 'ARRAY';
   return 1;
+}
+
+# The code a %SIG handler names, as perl calls it: a code ref or the name
+# of a subroutine (which perl qualified when it was assigned). Undef for
+# none, DEFAULT and IGNORE.
+sub signal_handler ($handler) {
+  return undef    if !$handler || $handler eq 'DEFAULT' || $handler eq 'IGNORE';
+  return $handler if ref $handler;
+
+  ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no strict 'refs';
+  return \&{$handler};
 }
 
 sub merge ($target, $source, $key) {

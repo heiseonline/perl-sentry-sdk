@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
+use Sentry::Util                 qw(signal_handler);
 
 # Perl's string exceptions carry no stack trace. Record it when they are
 # thrown, so that capturing them later reports where they were raised.
@@ -28,7 +29,8 @@ sub _handler_before ($previous) {
       Sentry::Stacktrace->from_caller->caller_frames)
       if defined $exception && !ref $exception;
 
-    return _call_handler($previous, @_);
+    my $previous_code = signal_handler($previous) or return;
+    return $previous_code->(@_);
   };
 }
 
@@ -44,14 +46,6 @@ sub in_front ($class, $code) {
 
   local $SIG{__DIE__} = _handler_before($current);
   return $code->();
-}
-
-sub _call_handler ($handler, @args) {
-  return if !$handler || $handler eq 'DEFAULT' || $handler eq 'IGNORE';
-
-  ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  no strict 'refs';
-  return ref $handler ? $handler->(@args) : &{$handler}(@args);
 }
 
 1;
