@@ -474,8 +474,8 @@ an organization when this SDK knows none. Disabled by default.
 
 The application's directory: stack trace frames of files below it are
 application code, and their file names are sent relative to it. Defaults
-to the working directory at C<init>; the Mojolicious plugin defaults it to
-the application's home.
+to the working directory at C<init>; when L<Mojolicious::Plugin::SentrySDK>
+initializes the SDK, to the application's home.
 
 =head3 http_proxy, https_proxy
 

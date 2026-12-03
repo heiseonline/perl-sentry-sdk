@@ -176,16 +176,20 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 Captures exceptions and records a transaction per request, named after
 method and route (e.g. C<GET /users/:id>, source C<route>), or after method
-and path (e.g. C<GET /not-found>,
-ids and tokens replaced by C<*>) for requests that reach no action. Static
-files get no transaction. The transaction ends with the HTTP status once the
-response has been written, that of a WebSocket with the handshake. If the
-connection closes before (with the daemon, prefork or hypnotoad servers),
-e.g. because the client went away, it ends as C<cancelled>, with a
-breadcrumb in the request's scope. It initializes the SDK with the given options when it is registered, so
-commands and job queue workers of the application report as well;
-L<Sentry::SDK/"project_root"> defaults to the application's home. Without
-options it keeps a client the application initialized itself.
+and path (e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for
+requests that reach no action. Static files get no transaction. The
+transaction ends with the HTTP status once the response has been written,
+that of a WebSocket with the handshake. If the connection closes before
+(with the daemon, prefork or hypnotoad servers), e.g. because the client
+went away, it ends as C<cancelled>, with a breadcrumb in the request's
+scope.
+
+It initializes the SDK with the given options when it is registered, so
+commands and job queue workers of the application report as well, with
+L<Sentry::SDK/"project_root"> defaulting to the application's home. Without
+options it keeps a client the application initialized itself, and that
+client's C<project_root> (by default the working directory at C<init>); the
+plugin initializes the SDK only if there is none.
 
 Every request runs in its own isolation and current scope (see
 L<Sentry::SDK/"SCOPES">), cloned from those of the process in
