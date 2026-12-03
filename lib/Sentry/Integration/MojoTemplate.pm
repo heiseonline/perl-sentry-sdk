@@ -50,7 +50,8 @@ sub install ($self) {
 }
 
 sub _in_template_span ($self, $mojo_template, $render) {
-  my $namespace = $mojo_template->namespace;
+  return $self->_fix_exception($mojo_template, $render->())
+    if !$self->tracing || !Sentry::Scope->get_active_span;
 
   # Errors raised while rendering belong to the template's span
   return Sentry::Scope->with_scope(sub ($scope) {
@@ -62,19 +63,18 @@ sub _in_template_span ($self, $mojo_template, $render) {
       },
       sub ($span) {
         $scope->set_span($span) if $span;
-        my $output = $render->();
-
-        # Mojo::Template returns exceptions instead of throwing them
-        Sentry::Integration::Base::guarded(
-          sub { _fix_template_stack_frames($namespace, $output) })
-          if $self->fix_stacktrace
-          && ref $output
-          && $output->isa('Mojo::Exception');
-
-        return $output;
+        return $self->_fix_exception($mojo_template, $render->());
       },
     );
   });
+}
+
+# Mojo::Template returns exceptions instead of throwing them
+sub _fix_exception ($self, $mojo_template, $output) {
+  Sentry::Integration::Base::guarded(
+    sub { _fix_template_stack_frames($mojo_template->namespace, $output) })
+    if $self->fix_stacktrace && ref $output && $output->isa('Mojo::Exception');
+  return $output;
 }
 
 # The template name only, as for other template engines. Mojolicious names

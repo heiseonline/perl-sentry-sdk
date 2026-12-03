@@ -24,7 +24,8 @@ my $template_dir = tempdir(CLEANUP => 1);
 
 my $HELPER_DIE_LINE;
 
-# The spans of what the renderer renders, as [description, compiled, output]
+# The spans of what the renderer renders, as [description, compiled], and
+# the output
 sub rendered_by_app (@renderings) {
   my $app = Mojolicious->new;
   $app->log->level('fatal');
@@ -33,14 +34,17 @@ sub rendered_by_app (@renderings) {
 
   my $span = Sentry::Tracing::Span->new;
   Sentry::Scope->get_current_scope->set_span($span);
-  my @output = map { $c->render_to_string(@$_) } @renderings;
+  my @output = map {
+    my $o = eval { $c->render_to_string(@$_) };
+    $o // $@
+  } @renderings;
 
-  my @spans = $span->spans->@*;
   return [
-    map { [$spans[$_]{description}, $spans[$_]{data}{compiled}, "$output[$_]"
-    ] } keys @output
+    [map { [$_->{description}, $_->{data}{compiled}] } $span->spans->@*],
+    \@output
   ];
 }
+
 sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
 
 describe 'Sentry::Integration::MojoTemplate' => sub {
@@ -84,13 +88,29 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       (['inline' => '<%= 3 %>']) x 2,
       ),
       [
-        ['page.html.ep',  'no',  "page 2\n"],
-        ['page.html.ep',  'yes', "page 2\n"],
-        ['order.html.ep', 'no',  "order 4\n"],
-        ['order.html.ep', 'yes', "order 4\n"],
-        ['<inline>',      'no',  "3\n"],
-        ['<inline>',      'yes', "3\n"],
+        [
+          ['page.html.ep',  'no'],
+          ['page.html.ep',  'yes'],
+          ['order.html.ep', 'no'],
+          ['order.html.ep', 'yes'],
+          ['<inline>',      'no'],
+          ['<inline>',      'yes'],
+        ],
+        ["page 2\n", "page 2\n", "order 4\n", "order 4\n", "3\n", "3\n"],
       ];
+  };
+
+  it 'fixes the stack frames of cached templates too' => sub {
+    my ($spans, $exceptions)
+      = rendered_by_app((['fails', format => 'html']) x 2)->@*;
+
+    is_deeply [
+      $spans,
+      map { [
+        map { $_->[0] } grep { $_->[1] =~ /fails\.html\.ep/ } $_->frames->@*
+      ] } @$exceptions
+      ],
+      [[['fails.html.ep', 'no'], ['fails.html.ep', 'yes']], [''], ['']];
   };
 
   it 'names templates rendered on their own without directories' => sub {
@@ -181,3 +201,5 @@ runtests;
 __DATA__
 @@ order.html.ep
 order <%= 2 * 2 %>
+@@ fails.html.ep
+% die "boom\n";
