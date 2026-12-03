@@ -48,3 +48,19 @@ sub reset_all ($class) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::State - Internal: what the process knows about a Sentry server
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Rate
+limits, backoff and client reports per Sentry URL, shared by all transports
+sending there, so that clients created per request do not forget them. A
+forked child keeps the rate limits and backoff of its parent, but counts
+its own discards.
+
+=cut

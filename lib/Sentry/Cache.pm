@@ -48,3 +48,19 @@ sub exists ($self, $key) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Cache - Internal: a bounded cache for the life of the process
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. The source
+files read for the context lines of stack trace frames are kept here (see
+L<Sentry::SourceFileRegistry>), up to C<max_entries> files and C<max_size>
+bytes; the oldest entries are evicted first.
+L<Sentry::SDK/"include_source_context"> is the public switch.
+
+=cut

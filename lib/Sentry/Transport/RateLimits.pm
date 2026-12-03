@@ -80,3 +80,19 @@ sub _http_date ($value) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::RateLimits - Internal: the rate limits Sentry announced
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Keeps the
+end of the rate limits per data category from the C<X-Sentry-Rate-Limits>
+and C<Retry-After> headers of Sentry's responses, see L<rate
+limiting|https://develop.sentry.dev/sdk/expected-features/rate-limiting/>
+and L<Sentry::SDK/"SENDING">.
+
+=cut

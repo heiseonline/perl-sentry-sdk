@@ -29,3 +29,18 @@ sub TO_JSON ($self) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Stacktrace::Frame - Internal: one frame of a stack trace
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. A frame of
+a L<Sentry::Stacktrace> as sent to Sentry: module, file, line, function,
+whether it is application code and, unless disabled by
+L<Sentry::SDK/"include_source_context">, the surrounding source lines.
+
+=cut

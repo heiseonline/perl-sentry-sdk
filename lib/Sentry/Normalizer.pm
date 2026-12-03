@@ -72,3 +72,21 @@ sub _string ($object) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Normalizer - Internal: limits the data of events
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Copies
+arbitrary data of contexts, extra data, the user, request data,
+breadcrumbs and spans so that it cannot break serialization or bloat the event:
+cycles are broken, depth, breadth and string length are limited, objects
+become their C<TO_JSON> data or their string. See
+L<Sentry::SDK/"normalize_depth and normalize_max_breadth"> and
+L<Sentry::SDK/"max_value_length">.
+
+=cut

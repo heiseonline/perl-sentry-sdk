@@ -123,3 +123,19 @@ sub TO_JSON ($self) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Stacktrace - Internal: the stack trace of an exception or message
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Turns
+frames in C<caller()> layout into the frames of a Sentry stack trace
+(L<Sentry::Stacktrace::Frame>), outermost first, without the frames of the
+SDK itself. See L<Sentry::SDK/"capture_exception"> and
+L<Sentry::SDK/"attach_stacktrace">.
+
+=cut

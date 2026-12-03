@@ -113,3 +113,19 @@ sub _path ($file) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Stacktrace::Origin - Internal: application code or library
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Tells
+whether the file of a stack trace frame belongs to the application or to a
+library and how to name the file: relative to the project root or to its
+library directory. See L<Sentry::SDK/"project_root"> and
+L<Sentry::SDK/"in_app_include, in_app_exclude">.
+
+=cut

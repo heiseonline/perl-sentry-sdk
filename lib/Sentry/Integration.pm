@@ -69,3 +69,20 @@ sub reset_installed ($package) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration - Internal: the integrations a client uses
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Holds the
+list of default integrations, combines it with the C<integrations> option
+and installs each integration class once per process. The options are
+documented in L<Sentry::SDK/"integrations"> and
+L<Sentry::SDK/"default_integrations">; integrations are written with
+L<Sentry::Integration::Base>.
+
+=cut

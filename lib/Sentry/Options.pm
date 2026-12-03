@@ -318,3 +318,18 @@ sub _suffix_regex ($pattern) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Options - Internal: validation and defaults of the options
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Validates
+and normalizes the options of L<Sentry::SDK/"init">, fills in defaults and
+reads the C<SENTRY_*> environment variables. The options are documented in
+L<Sentry::SDK/"init">.
+
+=cut

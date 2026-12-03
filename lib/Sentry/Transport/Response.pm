@@ -55,3 +55,18 @@ sub description ($self) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::Response - Internal: the response to an envelope
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. What
+L<Sentry::Transport::Http> needs to know of a response, whatever HTTP
+client sent the request: status, rate limit headers, or the error of a
+failed request (without the credentials it may quote).
+
+=cut

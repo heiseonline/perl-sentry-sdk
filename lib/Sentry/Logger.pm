@@ -95,3 +95,19 @@ sub logger() {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Logger - Internal: the SDK's diagnostic messages
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Prints the
+debug messages of the SDK to STDERR (never STDOUT, which is the response of
+a CGI request) per context, and warnings and errors, repeated ones at most
+once a minute unless debugging. Enabled with L<Sentry::SDK/"debug"> or
+C<SENTRY_DEBUG>.
+
+=cut

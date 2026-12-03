@@ -164,3 +164,18 @@ sub merge ($target, $source, $key) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Util - Internal: helper functions of the SDK
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. UUIDs,
+random numbers and ids that differ in forked processes, truncation of
+strings, removal of empty values, and other helpers shared by the SDK's
+modules.
+
+=cut

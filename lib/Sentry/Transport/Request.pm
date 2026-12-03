@@ -36,3 +36,18 @@ sub respond ($self, $response) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::Request - Internal: an envelope ready to be posted
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. URL,
+headers and body of an envelope for the senders of
+L<Sentry::Transport::Http>, and the callback that gets the
+L<Sentry::Transport::Response>.
+
+=cut

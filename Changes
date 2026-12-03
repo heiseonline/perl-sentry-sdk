@@ -780,6 +780,10 @@ Revision history for Sentry-SDK
 
     Documentation
 
+    - Every module has POD. Spans, transactions and their status values,
+      Sentry::Severity, Sentry::Client, Sentry::DSN and the envelopes a
+      custom transport gets are documented; the other modules are marked as
+      internal, i.e. they may change without notice.
     - Documentation of CGI::Application::Plugin::Sentry.
     - Mojolicious::Plugin::SentrySDK documents deployment with the
       preforking servers (which stops let workers send their pending

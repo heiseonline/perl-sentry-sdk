@@ -202,3 +202,19 @@ sub _limit_depth ($data, $depth) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Exception - Internal: what Sentry needs to know about a thrown value
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Finds
+type, message, module, stack frames and causes of whatever was thrown
+(strings, L<Mojo::Exception>, L<Exception::Class>, L<Throwable> and other
+objects) by duck typing, for the exception values of an event. See
+L<Sentry::SDK/"capture_exception">.
+
+=cut

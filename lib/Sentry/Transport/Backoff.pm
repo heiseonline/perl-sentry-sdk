@@ -38,3 +38,18 @@ sub success ($self) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::Backoff - Internal: suspends sending after repeated network errors
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Counts
+consecutive failures of requests the application waited for and suspends
+sending from the second one on, for 2 seconds, doubling up to 5 minutes,
+until a request succeeds. See L<Sentry::SDK/"SENDING">.
+
+=cut

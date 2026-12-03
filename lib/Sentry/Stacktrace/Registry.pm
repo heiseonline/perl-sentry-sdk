@@ -133,3 +133,18 @@ sub _call_path ($frames) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Stacktrace::Registry - Internal: where recent exceptions were thrown
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Remembers
+the call stack of recently thrown exceptions that carry none themselves
+(recorded by L<Sentry::Integration::DieHandler>), and whether an exception
+was captured since, so that a rethrown exception is not reported twice.
+
+=cut

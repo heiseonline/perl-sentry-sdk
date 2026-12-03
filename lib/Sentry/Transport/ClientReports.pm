@@ -87,3 +87,19 @@ sub restore_item ($self, $item) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::ClientReports - Internal: counts what the SDK dropped
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Counts
+discarded events, transactions and spans by reason and data category and
+turns them into the client report items of L<Sentry::Transport::Http>. See
+L<Sentry::SDK/"send_client_reports"> and
+L<Sentry::Transport/"record_lost_event">.
+
+=cut

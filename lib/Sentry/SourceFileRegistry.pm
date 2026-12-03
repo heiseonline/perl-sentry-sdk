@@ -59,3 +59,18 @@ sub get_context_lines ($self, $file, $line) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::SourceFileRegistry - Internal: the source lines around a frame of a stack trace
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Reads (and
+caches, see L<Sentry::Cache>) the files named in stack traces for their
+context lines. Only Perl files and templates up to 1 MB are read, as file
+names can be set by code. See L<Sentry::SDK/"include_source_context">.
+
+=cut

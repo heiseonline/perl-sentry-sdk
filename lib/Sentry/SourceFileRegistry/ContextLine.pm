@@ -35,3 +35,17 @@ sub get ($self, $line) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::SourceFileRegistry::ContextLine - Internal: the lines before, at and after a line of a source file
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Splits the
+content of a source file into lines and returns C<line_count> lines of
+context around a line, for L<Sentry::SourceFileRegistry>.
+
+=cut
