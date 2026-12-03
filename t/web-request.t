@@ -110,7 +110,8 @@ describe 'Sentry::Web::Request' => sub {
       /users/42/posts /files/550e8400-e29b-41d4-a716-446655440000
       /commits/0a1b2c3d4e /reset/k3Jd9sLq0vXa7TbPz2Wy /static/app.js /v2/items
       /img/0a1b2c3d4e5f.png /confirm/aGVsbG8gd29ybGQgMTIzNDU2Nzg5MA==
-      /news/release-notes-for-2024
+      /news/release-notes-for-2024 /reset/Xq-ab-k3Jd9mZr2wQe7Lp5Vn8
+      /reset/a1b2c3d4e5f6g7h8i9.abcd /reset/a1b2c3d4e5f6g7h8i9j0.Pass
     );
     for my $path (@paths) {
       Sentry::Web::Request->in_scopes(sub ($) {
@@ -132,6 +133,9 @@ describe 'Sentry::Web::Request' => sub {
         'GET /img/*.png',
         'GET /confirm/*',
         'GET /news/release-notes-for-2024',
+        'GET /reset/*',
+        'GET /reset/*',
+        'GET /reset/*',
         '/users/:id/42',
       ];
   };

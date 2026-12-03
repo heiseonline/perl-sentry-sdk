@@ -2,6 +2,7 @@ package Sentry::Web::Request;
 use Sentry::Base -base;
 
 use Exporter                     qw(import);
+use List::Util                   qw(any);
 use Sentry::Logger               qw(logger);
 use Sentry::Scope                ();
 use Sentry::Tracing::Status      ();
@@ -147,10 +148,10 @@ sub _parameterize ($name, $source) {
 }
 
 sub _parameterize_segment ($segment) {
-  my ($stem, $extension)
-    = $segment =~ /\A(.+?)(\.[[:alpha:]][[:alnum:]]{0,4})?\z/s
+  my ($stem, $extension) = $segment =~ /\A(.+?)(\.[a-z][a-z0-9]{0,4})?\z/s
     or return $segment;
-  return _is_identifier($stem) ? '*' . ($extension // '') : $segment;
+  return '*' . ($extension // '') if _is_identifier($stem);
+  return _is_identifier($segment) ? '*' : $segment;
 }
 
 use constant _UUID =>
@@ -163,9 +164,16 @@ sub _is_identifier ($segment) {
   return 1 if $segment =~ /\A\d+\z/ || $segment =~ _UUID;
   return 0 if $segment                                   !~ /\d/;
   return 1 if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
-  return 0
-    if _MIN_SLUG_WORDS <= grep {/\A[[:alpha:]]{2,}\z/} split /-/, $segment;
+  return 0 if _is_slug($segment);
   return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%=+-]+\z/;
+}
+
+# Words and numbers, e.g. "release-notes-2024"; random tokens mix cases
+# and digits within a piece
+sub _is_slug ($segment) {
+  my @pieces = split /-/, $segment, -1;
+  return 0 if any { !/\A(?:[a-z]+|\d+)\z/ } @pieces;
+  return _MIN_SLUG_WORDS <= grep {/\A[a-z]{2,}\z/} @pieces;
 }
 
 # A failing SDK must not change what the application does
