@@ -499,6 +499,11 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
   return $transaction->isolation_scope($Isolation_scope)->scope($self);
 }
 
+sub _transaction_request ($span) {
+  my $transaction = $span->transaction;
+  return $transaction && $transaction->request;
+}
+
 sub _apply_fingerprint ($self, $event) {
   my $fingerprint = $event->{fingerprint} // [];
   $fingerprint = [$fingerprint] if ref $fingerprint ne 'ARRAY';
@@ -536,13 +541,9 @@ sub apply_to_event ($self, $event, $hint = undef) {
     }
   }
 
-  # A request set on the span by the application, else the one served
-  if ($self->span) {
-    my $transaction = $self->span->transaction;
-    my $request     = $self->span->request
-      // ($transaction && $transaction->request);
-    $event->{request} //= $request if $request;
-  }
+  # A request set on the transaction by the application, else the one served
+  my $request = $self->span && _transaction_request($self->span);
+  $event->{request} //= $request if $request;
   $event->{request} //= $self->request->data->for_event($event)
     if $self->request && $self->request->data;
 

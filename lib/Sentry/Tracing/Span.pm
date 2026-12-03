@@ -57,7 +57,6 @@ has sampled => undef;
 
 has spans       => sub { [] };
 has transaction => undef;
-has request     => undef;
 
 sub start_child ($self, $span_context = {}) {
   my $child_span = Sentry::Tracing::Span->new({
@@ -288,11 +287,10 @@ Used by the SDK; not part of the public API, may change without notice.
 The C<trace> context of events, the dynamic sampling context of the trace
 and the span as sent to Sentry.
 
-=head2 spans, transaction, request
+=head2 spans, transaction
 
-The child spans, the transaction the span belongs to (weakly referenced),
-and request data a transaction is sent with (the SDK takes it from the
-scope instead).
+The child spans and the transaction the span belongs to (weakly
+referenced).
 
 =head1 SEE ALSO
 

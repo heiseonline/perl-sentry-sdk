@@ -464,6 +464,10 @@ Revision history for Sentry-SDK
       the scope. Migration: read the breadcrumb from the scope if you
       relied on the added timestamp.
     - Sentry::Util::around and restore_original are gone (internal).
+    - Sentry::Tracing::Span->request and Sentry::Tracing::Transaction->
+      context are gone: only a transaction's request was ever sent, and
+      context was unused. Migration: set request data on the transaction
+      (Transaction->request) or the scope.
     - SDK objects are no longer Mojo::Base objects but hash-based objects
       of the internal Sentry::Base: Mojo::Base methods such as tap or
       with_roles are gone. Migration: subclasses of SDK classes (e.g. own

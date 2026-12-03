@@ -41,15 +41,17 @@ describe 'Sentry::Scope' => sub {
     splice Sentry::Scope::get_global_event_processors()->@*, 0,
       Sentry::Scope::get_global_event_processors()->@*;
 
-    $tx   = Sentry::Tracing::Transaction->new();
-    $span = Sentry::Tracing::Span->new(
-      { transaction => $tx, request => { url => 'http://example.com' } });
+    $tx    = Sentry::Tracing::Transaction->new();
+    $span  = Sentry::Tracing::Span->new({ transaction => $tx });
     $scope = Sentry::Scope->new({ span => $span });
   };
 
   describe 'apply_to_event()' => sub {
 
-    it 'sets the request payload', sub {
+    it 'sets the request the application set on the transaction', sub {
+      $scope->set_span(Sentry::Tracing::Transaction->new(
+        request => { url => 'http://example.com' }
+      ));
       my $event = $scope->apply_to_event({});
 
       is_deeply $event->{request}, { url => 'http://example.com' };

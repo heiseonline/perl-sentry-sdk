@@ -18,9 +18,12 @@ use constant _UNLABELED => '<unlabeled transaction>';
 has _span_count    => 0;
 has _dropped_spans => 0;                  # beyond max_spans
 has sampled        => undef;
-has context        => undef;
 has name           => sub {_UNLABELED};
 has spans          => sub { [] };
+
+# Request data set by the application, sent instead of the one of the
+# request served
+has request => undef;
 
 # How the name was made (url, route, view, component, task, custom), so that
 # Sentry knows whether it may group names by their URL
@@ -372,9 +375,12 @@ Returns the transaction itself, as the transaction of the root span.
 Data of the sampling decision, the span limit, the trace, and the scopes it
 is sent in.
 
-=head2 context
+=head2 request
 
-Unused.
+  $transaction->request({ url => 'https://example.com/' });
+
+Request data the transaction and the events in it are sent with, instead
+of the request the framework integrations serve.
 
 =head1 SEE ALSO
 
