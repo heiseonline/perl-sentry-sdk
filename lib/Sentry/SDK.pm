@@ -716,7 +716,7 @@ is loaded before or after C<init>. They never load modules themselves.
 
 Set to a false value to skip the integrations that are enabled by default
 (die handler, DBI, Mojo::UserAgent, Mojo::Template, LWP::UserAgent,
-Mojo::IOLoop). Custom
+Mojo::IOLoop, CGI::Application, mod_perl, FastCGI). Custom
 C<integrations> are enabled nevertheless.
 
 Integrations patch code process-wide and only once, but a patched call is
