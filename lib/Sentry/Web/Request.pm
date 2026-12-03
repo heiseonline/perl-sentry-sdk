@@ -46,6 +46,9 @@ sub in_scopes ($class, $cb) {
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
+
+    # Frameworks parse the body, which servers leave to them
+    $outer->data($args{data}) if $args{data};
     return Sentry::Web::Request::Handle->new(request => $outer);
   }
 
@@ -160,8 +163,9 @@ the response is complete.
 
 L</begin> returns the adapter's L<Sentry::Web::Request::Handle>. An adapter
 running inside another one (e.g. L<CGI::Application> under mod_perl) adopts
-the outer request: its handle may rename and fail the request, while
-finishing and sending stay with the outer adapter.
+the outer request: it may rename and fail the request, and its request data
+replaces that of the outer adapter (frameworks parse the body, servers do
+not). Finishing and sending stay with the outer adapter.
 
 =head1 METHODS
 

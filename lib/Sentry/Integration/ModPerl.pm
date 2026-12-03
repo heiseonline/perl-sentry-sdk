@@ -81,7 +81,7 @@ sub _start ($r) {
     )
   ];
 
-  my $data = Sentry::Web::RequestData::ModPerl->new(r => $r);
+  my $data = $state->{data} = Sentry::Web::RequestData::ModPerl->new(r => $r);
   $state->{request} = Sentry::Web::Request->begin(
     data   => $data,
     name   => $r->method . ' ' . (split /\?/, $r->unparsed_uri // '/')[0],
@@ -95,6 +95,7 @@ sub _cleanup ($r) {
   my $request = $state->{request};
 
   guarded(sub { _finish($r, $request) })            if $request;
+  $state->{data}->detach                            if $state->{data};
   Sentry::Scope->set_scopes($state->{previous}->@*) if $state->{previous};
   $r->pnotes(__PACKAGE__, undef);
 
@@ -118,7 +119,6 @@ sub _finish ($r, $request) {
   }
 
   $request->finish($status);
-  $request->data->detach;
   return;
 }
 
@@ -177,7 +177,8 @@ C<auto.http.mod_perl>), unless the application captured the error itself.
 Events captured during the request are held back and sent in the cleanup
 phase, after the response has been sent. The request data of events
 contains method, URL, query string, headers and cookies (see
-L<Sentry::DataScrubber>), but no body.
+L<Sentry::DataScrubber>); the body only once an application instrumented
+on its own (such as L<CGI::Application>) adopted the request.
 
 =head2 Setup
 

@@ -113,7 +113,8 @@ finished, i.e. when the application calls C<Finish> or accepts the next
 request: the client has the whole response by then.
 
 The request data of events contains method, URL, query string, headers and
-cookies, but no body.
+cookies; the body only once an application instrumented on its own (such
+as L<CGI::Application>) adopted the request.
 
 Initialize the SDK before the loop. With a process manager forking the
 workers (e.g. L<FCGI::ProcManager>), initialize it in the manager: the

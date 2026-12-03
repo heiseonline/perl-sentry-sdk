@@ -135,8 +135,9 @@ responses without C<psgix.cleanup>, they are sent when the application
 closes the writer, which may delay the end of the response.
 
 The request data of events contains method, URL, query string, headers and
-cookies, but no body: the middleware never reads the input stream, which
-belongs to the application.
+cookies. The middleware never reads the input stream, which belongs to the
+application: the body is added once a framework instrumented on its own
+adopted the request.
 
 =head1 METHODS
 

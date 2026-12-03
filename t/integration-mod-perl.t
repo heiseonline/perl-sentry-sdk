@@ -238,6 +238,22 @@ describe 'Sentry::Integration::ModPerl' => sub {
     is in_process_scopes, 1;
   };
 
+  it 'gives errors the body CGI::Application read' => sub {
+    local %ENV = (%ENV, CGI_APP_RETURN_ONLY => 1);
+    serve(
+      request(method => 'POST', unparsed_uri => '/cgi-bin/app.pl'),
+      sub ($r) {
+        local $ENV{REQUEST_METHOD} = 'POST';
+        local $ENV{CONTENT_TYPE}   = 'application/x-www-form-urlencoded';
+        my $query = CGI->new({ name => 'jane' });
+        capture { My::App->new(QUERY => $query)->run };
+        Sentry::SDK->capture_message('after the application');
+      }
+    );
+
+    is_deeply $transport->events->[0]{request}{data}, { name => 'jane' };
+  };
+
   it 'does nothing without a client' => sub {
     Sentry::SDK->init({});
     my $in_request;

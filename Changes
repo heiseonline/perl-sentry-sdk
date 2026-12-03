@@ -514,7 +514,8 @@ Revision history for Sentry-SDK
       startup file is all it takes. Errors a handler died with are
       captured, events are sent in the cleanup phase after the response,
       and CGI::Application applications adopt the request instead of
-      starting a second transaction. Tested against Apache 2.4 with
+      starting a second transaction; events then get the request data of
+      the application, form bodies included. Tested against Apache 2.4 with
       mod_perl 2.0.12 (Debian 12) in CI.
     - Sentry::Scope->set_scopes puts scopes in effect without a block, for
       units of work spanning several callbacks of a server.
