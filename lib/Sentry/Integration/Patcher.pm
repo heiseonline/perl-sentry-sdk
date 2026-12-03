@@ -22,10 +22,8 @@ my %Original;    # "Package::method" => original code ref
 my %Wrapped;     # "Package::method owner" => 1
 my $Hook_installed;
 
-# Packages whose code calls their own wrapped methods (e.g. Redis' AUTOLOADed
-# commands calling the patched __std_cmd): croak in them names the
-# application's line, as without the wrapper, if the wrapper trusts them.
-# Only the wrapped packages themselves, not their subclasses.
+# The wrapped packages: Carp looks through the wrapper's frames to the
+# application's (see _in_package)
 our @CARP_NOT;
 
 # Runs $cb once $module is loaded: right away if it already is, otherwise
@@ -69,13 +67,36 @@ sub around ($package, $method, $wrapper, $owner = '', %options) {
 
   # XS methods may have a prototype (FCGI's are ($)); a wrapper without it
   # makes perl warn about the mismatch
-  my $code
-    = B::svref_2object($orig)->XSUB && ($options{relocate_messages} // 1)
+  my $code = _in_package($package,
+      B::svref_2object($orig)->XSUB && ($options{relocate_messages} // 1)
     ? _relocating_messages($wrapper, $orig)
-    : sub { $wrapper->($orig, @_) };
+    : sub { $wrapper->($orig, @_) });
   set_prototype(\&$code, prototype $orig) if defined prototype $orig;
   _install($package, $method, $code);
   return;
+}
+
+# Carp reports croak in a wrapped method where the method was called from a
+# package that does not trust the wrapped one: for applications subclassing
+# it (e.g. My::App of CGI::Application) one level further out, wherever
+# they call the method from. Called from code of the wrapped package, $code
+# keeps that: the wrapper's frames are hidden, this module's trusts the
+# package (@CARP_NOT), the application trusts the package as before.
+# Named after this file, so that stack traces leave the frame out.
+sub _in_package ($package, $code) {
+  my $line       = __LINE__;
+  my $in_package = eval <<~"PERL";    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+    package $package;
+    #line $line "${\ __FILE__}"
+    sub { \$code->(\@_) };
+    PERL
+  return $in_package // die "Cannot compile a wrapper in $package: $@";
+}
+
+# For integrations looking for the application's frame in caller(): the
+# frames of wrappers in the wrapped package are in this file
+sub is_wrapper_file ($file) {
+  return $file eq __FILE__;
 }
 
 # C code (e.g. DBI's RaiseError and PrintError) dies and warns "at" the Perl
@@ -93,8 +114,9 @@ sub _relocating_messages ($wrapper, $orig) {
     (?=(?:,\ <[^>]*>\ (?:line|chunk)\ \d+)?\.\n\z)
   }x;
 
+  # Called by the sub of _in_package
   return sub {
-    my (undef, $file, $line) = caller;
+    my (undef, $file, $line) = caller 1;
     my $relocate = sub ($message) {
       return
         ref $message ? $message : $message =~ s/$shim_at/ at $file line $line/r;
@@ -193,6 +215,14 @@ directly.
 
 Runs the callback right away if the module is loaded, otherwise after the
 application loaded it (via an C<@INC> hook). Never loads the module.
+
+=head2 is_wrapper_file
+
+  next if Sentry::Integration::Patcher::is_wrapper_file($file);
+
+Whether a frame of C<caller()> belongs to a wrapper, although its package
+is the wrapped one: wrappers are called from code compiled in that package,
+so that Carp reports errors where it would without them.
 
 =head2 run_pending
 

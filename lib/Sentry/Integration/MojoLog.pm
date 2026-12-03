@@ -62,9 +62,11 @@ sub _patch_level ($self, $mojo_level) {
 # category of Log::Log4perl's get_logger() is
 sub _caller_package () {
   my $level = 1;
-  my $package;
-  do { $package = caller $level++ }
-    while defined $package && $package =~ /\ASentry::Integration::/;
+  my ($package, $file);
+  do { ($package, $file) = caller $level++ }
+    while defined $package
+    && ($package =~ /\ASentry::Integration::/
+      || Sentry::Integration::Patcher::is_wrapper_file($file));
   return $package // 'main';
 }
 

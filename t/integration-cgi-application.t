@@ -33,6 +33,9 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   sub dies ($self) { die "oops\n" }
 
+  # Carp trusts subclasses: croak in run reports their caller
+  sub serve ($class) { return $class->new->run }
+
   # An exception object without a stack trace of its own, e.g.
   # Template::Exception
   sub throws ($self) { level1() }
@@ -309,6 +312,21 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
     like $error,
       qr/No such run mode.* at \S*integration-cgi-application\.t line/;
+  };
+
+  it 'leaves the location of errors to subclasses calling run' => sub {
+    local %ENV = (
+      %ENV,
+      CGI_APP_RETURN_ONLY => 1,
+      REQUEST_METHOD      => 'GET',
+      QUERY_STRING        => 'rm=missing'
+    );
+    CGI::initialize_globals();
+    my $line  = __LINE__ + 1;
+    my $error = eval { My::Plain->serve; '' } // $@;
+
+    like $error,
+      qr/No such run mode 'missing' at \Q@{[__FILE__]}\E line $line\.$/;
   };
 
   it 'answers whatever flushing STDOUT does' => sub {

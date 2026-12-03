@@ -32,6 +32,11 @@ use Test::Exception;
   sub command   ($self) { return $self->_dispatch }
   sub _dispatch ($self) { croak 'failed' }
 
+  # Applications subclass it: Carp trusts their calls of its methods
+  package My::SubClient;
+  use Sentry::Base 'My::Client';
+  sub serve ($self) { return $self->_dispatch }
+
   # Wrappers of the SDK live in packages hidden from Carp
   package My::Integration;
   use Sentry::Base;
@@ -108,6 +113,15 @@ describe 'Sentry::Integration::Patcher' => sub {
 
       my $line  = __LINE__ + 1;
       my $error = eval { My::Client->new->command } // $@;
+
+      is $error, "failed at @{[__FILE__]} line $line.\n";
+    };
+
+    it 'keeps croak of methods subclasses call' => sub {
+      patch_around('My::Client', '_dispatch', \&My::Integration::wrapper);
+
+      my $line  = __LINE__ + 1;
+      my $error = eval { My::SubClient->new->serve } // $@;
 
       is $error, "failed at @{[__FILE__]} line $line.\n";
     };
