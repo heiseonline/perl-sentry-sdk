@@ -24,15 +24,20 @@ use constant _CATEGORY_OF_TYPE => lock_hashref_recurse({
   sessions         => 'session',
   span             => 'span',
   statsd           => 'metric_bucket',
+  trace_metric     => 'trace_metric',
   transaction      => 'transaction',
 });
 
-# Items carrying a batch of logs: their content type, and the
+# Items carrying a batch of logs or metrics: their content type, and the
 # category counting their size in client reports
 use constant _BATCHES => lock_hashref_recurse({
   log => {
     content_type  => 'application/vnd.sentry.items.log+json',
     byte_category => 'log_byte',
+  },
+  trace_metric => {
+    content_type  => 'application/vnd.sentry.items.trace-metric+json',
+    byte_category => 'trace_metric_byte',
   },
 });
 
@@ -53,7 +58,7 @@ sub for_event ($class, $event) {
   );
 }
 
-# The item of a batch of logs, see
+# The item of a batch of logs or metrics, see
 # https://develop.sentry.dev/sdk/telemetry/logs/#log-envelope-item
 sub for_batch ($class, $type, $items) {
   die "No batch item type $type\n" if !exists _BATCHES->{$type};
@@ -76,7 +81,7 @@ sub category ($self) {
 
 # What a discarded item counts as in client reports: Sentry extracts a span
 # of each transaction in addition to its child spans, batches count their
-# logs and their size, attachments their size
+# logs or metrics and their size, attachments their size
 sub quantities ($self) {
   my $type     = $self->type;
   my $category = $self->category;
@@ -179,12 +184,12 @@ The item of an error, message, transaction or feedback event.
 
   my $item = Sentry::Envelope::Item->for_batch(log => \@logs);
 
-The item of a batch of logs (C<log>).
+The item of a batch of logs (C<log>) or metrics (C<trace_metric>).
 
 =head2 quantities
 
 What a discarded item counts as in client reports: a transaction also
-counts its spans, a batch its logs and their size in bytes, an
+counts its spans, a batch its logs or metrics and their size in bytes, an
 attachment its size in bytes.
 
 =head2 INTERNAL_CATEGORY

@@ -46,6 +46,8 @@ sub capture_feedback ($self, @) {undef}
 
 sub capture_log ($self, @) {return}
 
+sub capture_metric ($self, @) {return}
+
 sub send_buffered ($self) {return}
 
 sub record_lost_event ($self, @) {return}

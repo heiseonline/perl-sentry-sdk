@@ -554,6 +554,20 @@ integrations then send messages from C<info> on (their C<logs_level>).
 Logs are sent in batches, at the latest when a request ends and when the
 process exits. See L<Sentry::SDK/"LOGS">.
 
+=head1 METRICS
+
+Counters, gauges and distributions, linked to the trace and span they were
+taken in:
+
+  my $metrics = Sentry::SDK->metrics;
+  $metrics->count('order.placed');
+  $metrics->gauge('queue.length', $queue->size);
+  $metrics->distribution('order.value', $total,
+    { unit => 'euro', attributes => { country => $order->country } });
+
+Sentry aggregates the values; keep attribute values to a small set (no
+ids). They are sent in batches like logs. See L<Sentry::SDK/"METRICS">.
+
 =head1 FILTERING
 
   Sentry::SDK->init({

@@ -115,6 +115,6 @@ nothing.
 
 =head1 SEE ALSO
 
-L<Sentry::SDK/"logger">
+L<Sentry::SDK/"logger">, L<Sentry::Metrics>
 
 =cut

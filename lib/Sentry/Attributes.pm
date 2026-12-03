@@ -90,14 +90,14 @@ sub _string ($object) {
 
 =head1 NAME
 
-Sentry::Attributes - Internal: typed attributes of logs
+Sentry::Attributes - Internal: typed attributes of logs and metrics
 
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Turns
 plain attribute values into the
 L<typed attributes|https://develop.sentry.dev/sdk/telemetry/attributes/>
-of logs: strings, integers, doubles, booleans (JSON booleans
+of logs and metrics: strings, integers, doubles, booleans (JSON booleans
 and references to scalars, as in events) and lists of one of them. A value
 is typed by how it was made (a string or a number), not by what it looks
 like; other data is sent as text.

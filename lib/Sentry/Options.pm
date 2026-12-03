@@ -15,7 +15,7 @@ use Sentry::Try    qw(try_catch);
 # instrumented calls of the application and must not die on bad values.
 # A validator returns the normalized value or dies with the reason.
 use constant _CALLBACKS => qw(before_breadcrumb before_send
-  before_send_feedback before_send_log
+  before_send_feedback before_send_log before_send_metric
   before_send_transaction traces_sampler);
 
 my %VALIDATORS = (

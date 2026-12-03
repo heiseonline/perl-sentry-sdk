@@ -7,7 +7,7 @@ use Sentry::Attachment     ();
 use Sentry::Attributes     qw(typed_attributes);
 use Sentry::Client::Buffer ();
 use POSIX                  ();
-use Scalar::Util           qw(blessed reftype);
+use Scalar::Util           qw(blessed looks_like_number reftype);
 use Socket                 qw(AF_INET AF_INET6 inet_ntop inet_pton);
 use Sentry::DataScrubber   ();
 use Sentry::DSN            ();
@@ -71,7 +71,7 @@ has _session_flusher     => sub { Sentry::Session::Flusher->new };
 has _application_session => undef;
 
 # The most items of a type an envelope carries, as in sentry-python
-use constant _BATCH_SIZES => { log => 100 };
+use constant _BATCH_SIZES => { log => 100, trace_metric => 1000 };
 
 has _buffers => sub {
   return {
@@ -83,6 +83,10 @@ has _buffers => sub {
     ) } keys _BATCH_SIZES->%*
   };
 };
+
+# sentry.timestamp.sequence of the metrics: their order within a
+# timestamp, counted from the init
+has _metric_sequence => 0;
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
@@ -386,8 +390,9 @@ sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
   );
 }
 
-# Logs, see https://develop.sentry.dev/sdk/telemetry/logs/. Unlike events,
-# they take only the trace, the span and the user of $scope.
+# Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
+# https://develop.sentry.dev/sdk/telemetry/metrics/. Unlike events, they
+# take only the trace, the span and the user of $scope.
 
 use constant _SEVERITY_NUMBERS =>
   { trace => 1, debug => 5, info => 9, warn => 13, error => 17, fatal => 21 };
@@ -412,6 +417,50 @@ sub capture_log ($self, $log, $scope = undef) {
     }
   );
   return;
+}
+
+use constant _METRIC_TYPES =>
+  { map { ($_ => 1) } qw(counter gauge distribution) };
+
+sub capture_metric ($self, $metric, $scope = undef) {
+  return if $self->_closed;
+
+  my ($type, $name, $value) = $metric->@{qw(type name value)};
+  my $problem
+    = !_METRIC_TYPES->{ $type // '' } ? "unknown type '@{[ $type // '' ]}'"
+    : !defined $name || ref $name || !length $name ? 'no name'
+    : !_is_finite_number($value)                   ? 'no finite number as value'
+    :                                                undef;
+  return logger->warn(sprintf q{Dropping the metric '%s': %s}, $name // '',
+    $problem)
+    if defined $problem;
+
+  my $sequence = $self->_metric_sequence;
+  $self->_metric_sequence($sequence + 1);
+  $self->_buffer(
+    trace_metric => {
+      timestamp => $metric->{timestamp} // time,
+      type      => $type,
+      name      => "$name",
+      value     => 0+ $value,
+      defined $metric->{unit} ? (unit => "$metric->{unit}") : (),
+      $self->_trace_fields($scope),
+      attributes => {
+        $self->_default_attributes($scope),
+        'sentry.timestamp.sequence' => $sequence,
+        ($metric->{attributes} // {})->%*
+      },
+    }
+  );
+  return;
+}
+
+sub _is_finite_number ($value) {
+  return
+       defined $value
+    && !ref $value
+    && looks_like_number($value)
+    && $value - $value == 0;
 }
 
 # Without scope, the trace of the unit of work
@@ -445,7 +494,8 @@ sub _sdk ($self) {
   return ($self->_options->{_metadata} // {})->{sdk};
 }
 
-use constant _TELEMETRY_HOOK => { log => 'before_send_log' };
+use constant _TELEMETRY_HOOK =>
+  { log => 'before_send_log', trace_metric => 'before_send_metric' };
 
 # The hook sees attributes as they were given; they are typed after it
 # A hook logging through the SDK would log again and again: what it logs
@@ -515,7 +565,7 @@ sub _send_buffer ($self, $buffer) {
   return;
 }
 
-# Sends the logs collected, e.g. when a request has ended
+# Sends the logs and metrics collected, e.g. when a request has ended
 sub send_buffered ($self) {
   my $buffers = $self->_buffers;
   $self->_send_buffer($buffers->{$_}) for sort keys $buffers->%*;
@@ -1153,19 +1203,24 @@ L<Sentry::SDK/"capture_check_in">.
 
 Captures feedback, see L<Sentry::SDK/"capture_feedback">.
 
-=head2 capture_log
+=head2 capture_log, capture_metric
 
   $client->capture_log(
     { level => 'info', body => 'Order placed', attributes => \%attributes },
     $scope);
+  $client->capture_metric(
+    { type => 'counter', name => 'orders', value => 1, unit => 'order' },
+    $scope);
 
-Adds the default attributes and the trace of C<$scope> (else of the
-isolation scope), passes the log to L<Sentry::SDK/"before_send_log"> and
-buffers it for sending in a batch. Use L<Sentry::SDK/"logger">.
+Add the default attributes and the trace of C<$scope> (else of the
+isolation scope), pass the log or metric value to
+L<Sentry::SDK/"before_send_log"> or L<Sentry::SDK/"before_send_metric"> and
+buffer it for sending in a batch. Use L<Sentry::SDK/"logger"> and
+L<Sentry::SDK/"metrics">.
 
 =head2 send_buffered
 
-Sends the logs buffered so far, e.g. when a request has ended.
+Sends the logs and metrics buffered so far, e.g. when a request has ended.
 L</flush> does it, too.
 
 =head2 event_from_message, event_from_exception

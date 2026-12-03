@@ -11,6 +11,7 @@ use Sentry::Integration      ();
 use Sentry::Integration::CGI ();
 use Sentry::Logger           ();
 use Sentry::Logs             ();
+use Sentry::Metrics          ();
 use Sentry::Options          ();
 use Sentry::Runtime          ();
 use Sentry::Scope            ();
@@ -179,6 +180,11 @@ sub capture_feedback ($package, $feedback, $hint = undef) {
 sub logger ($package) {
   state $logger = Sentry::Logs->new;
   return $logger;
+}
+
+sub metrics ($package) {
+  state $metrics = Sentry::Metrics->new;
+  return $metrics;
 }
 
 sub last_event_id ($package) {
@@ -910,6 +916,16 @@ forked child does not send what its parent collected. Batches take the
 same way to Sentry as events (see L</SENDING>); Sentry's rate limits for
 logs apply, discarded logs are counted in the client reports.
 
+=head1 METRICS
+
+L</metrics> sends
+L<metric values|https://develop.sentry.dev/sdk/telemetry/metrics/>:
+counters, gauges and distributions like C<sentry_sdk.metrics> of
+sentry-python, linked to the trace and the active span like logs, and shown
+in Sentry's Metrics view. L</before_send_metric> filters and changes them.
+They are sent in batches of up to 1000, at the same times as logs (see
+L</LOGS>); Sentry's rate limits for metrics apply.
+
 =head1 FUNCTIONS
 
 =head2 init
@@ -964,9 +980,9 @@ L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
 L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
 L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>
 
-=item Logs
+=item Logs and metrics
 
-L</enable_logs>, L</before_send_log>
+L</enable_logs>, L</before_send_log>, L</before_send_metric>
 
 =item User feedback
 
@@ -1410,6 +1426,12 @@ C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
 (while a span is active) and C<attributes>, a hash of plain values; the
 hint is empty.
 
+=head3 before_send_metric
+
+Like L</before_send_log>, for metric values: they have the fields
+C<timestamp>, C<type> (C<counter>, C<gauge>, C<distribution>), C<name>,
+C<value>, C<unit> (if given), C<trace_id>, C<span_id> and C<attributes>.
+
 =head3 ignore_errors
 
   Sentry::SDK->init({
@@ -1701,6 +1723,14 @@ sent; L</last_event_id> stays as it is.
 
 The logger sending structured logs to Sentry, see L<Sentry::Logs> and
 L</LOGS>.
+
+=head2 metrics
+
+  Sentry::SDK->metrics->count('order.placed');
+  Sentry::SDK->metrics->distribution('order.value', $total,
+    { unit => 'euro' });
+
+Sends metrics to Sentry, see L<Sentry::Metrics> and L</METRICS>.
 
 =head2 configure_scope
 

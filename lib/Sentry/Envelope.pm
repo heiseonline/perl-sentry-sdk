@@ -140,8 +140,8 @@ Sentry::Envelope - The unit of data a transport sends to Sentry
 An L<envelope|https://develop.sentry.dev/sdk/data-model/envelopes/>: headers
 (event id, DSN, SDK, the dynamic sampling context of the trace) and items
 (L<Sentry::Envelope::Item>). The client creates one per event, with the
-event or transaction and its attachments, and one per batch of logs, and
-passes it to the
+event or transaction and its attachments, and one per batch of logs or
+metrics, and passes it to the
 L<Sentry::Transport>; L<Sentry::Transport::Http> adds client reports
 itself. L<Sentry::Transport::Memory> keeps the envelopes for tests.
 

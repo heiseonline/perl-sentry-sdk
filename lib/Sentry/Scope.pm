@@ -373,7 +373,7 @@ sub trace_id ($class) {
   return $trace->get_trace_context->{trace_id};
 }
 
-# The ids logs are linked by: the trace, and the span if one
+# The ids logs and metrics are linked by: the trace, and the span if one
 # is active
 sub trace_ids ($self) {
   my $client = $self->client // Sentry::Scope->get_client;
@@ -420,9 +420,14 @@ sub capture_feedback ($self, $feedback, $hint = undef) {
   return $self->_capture(capture_feedback => $feedback, $hint);
 }
 
-# Logs with what they take of the scopes in effect
+# Logs and metrics with what they take of the scopes in effect
 sub capture_log ($self, $log) {
   $self->_call_client(\&_telemetry_scope, capture_log => $log);
+  return;
+}
+
+sub capture_metric ($self, $metric) {
+  $self->_call_client(\&_telemetry_scope, capture_metric => $metric);
   return;
 }
 
@@ -918,13 +923,15 @@ context or breadcrumb), the span and the client are shared.
 Captures with this scope as current scope. L<Sentry::SDK/"capture_exception">
 etc. call them on the current scope.
 
-=head2 capture_log
+=head2 capture_log, capture_metric
 
   $scope->capture_log({ level => 'info', body => 'Order placed' });
+  $scope->capture_metric({ type => 'counter', name => 'orders', value => 1 });
 
-Captures a log with the trace, span and user of the scopes in
+Capture a log or metric with the trace, span and user of the scopes in
 effect, this one as current scope; see L<Sentry::Client/"capture_log"> for
-the fields. L<Sentry::SDK/"logger"> calls it on the current scope.
+the fields. L<Sentry::SDK/"logger"> and L<Sentry::SDK/"metrics"> call them
+on the current scope.
 
 =head2 add_attachment
 
@@ -944,7 +951,7 @@ Removes the attachments of the scope. Returns the scope.
 
   my ($trace_id, $span_id) = $scope->trace_ids;
 
-Internal: the ids logs are linked by, the trace and the active
+Internal: the ids logs and metrics are linked by, the trace and the active
 span (C<undef> without tracing or span).
 
 =head2 start_transaction

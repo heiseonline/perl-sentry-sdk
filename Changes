@@ -742,6 +742,10 @@ Revision history for Sentry-SDK
       application logs from their new attribute logs_level (default info)
       on. A batch is sent when it is full, 5 seconds after its first log
       (with the next one), when a request ends, at flush and at exit.
+    - Metrics: Sentry::SDK->metrics->count, gauge and distribution, the
+      trace-connected metrics of sentry-python (envelope item
+      trace_metric), sent in batches of up to 1000 like logs; new option
+      before_send_metric.
 
     Exceptions
 
