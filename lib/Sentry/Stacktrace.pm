@@ -13,7 +13,8 @@ use constant CALLER_SUBROUTINE => 3;
 use constant _NOISE_MODULES => lock_hashref_recurse({
   map { ($_ => 1) }
     qw(Mojolicious::Plugin::SentrySDK
-    CGI::Application::Plugin::Sentry Class::MOP CGI::Carp Try::Tiny)
+    CGI::Application::Plugin::Sentry Plack::Middleware::SentrySDK
+    Plack::Middleware::SentrySDK::Body Class::MOP CGI::Carp Try::Tiny)
 });
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
