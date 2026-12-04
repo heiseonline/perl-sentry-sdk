@@ -3,11 +3,16 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash        qw(fieldhash);
 use List::Util                   qw(pairmap);
+use Scalar::Util                 ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
 use Sub::Util                    qw(set_subname);
 
 sub origin ($self) {'auto.function.anyevent'}
+
+# Seconds between two checks for buffered data that is due
+has _send_due_interval => 5;
+has _send_due_timer    => undef;
 
 # The watchers of AnyEvent's main API (AnyEvent->timer(cb => ...)) and of
 # the AE API (AE::timer $after, $interval, $cb), which the backends define
@@ -63,10 +68,36 @@ sub install ($self) {
       # Runs right away if AnyEvent has picked its backend already. Called
       # in void context: otherwise it returns a guard that unregisters the
       # callback once it is gone.
-      AnyEvent::post_detect(sub { $self->_patch_backend });
+      AnyEvent::post_detect(sub {
+        $self->_send_due_while_waiting;
+        $self->_patch_backend;
+      });
       return;
     }
   );
+  return;
+}
+
+# Like the session flusher thread of sentry-python: a process waiting in
+# its loop between requests (Twiggy, daemons) would hold its ended sessions
+# until the next request or exit, which it never reaches when killed or
+# stopped by a SIGTERM it does not handle. Created before the watchers are
+# bound: it belongs to no request.
+sub _send_due_while_waiting ($self) {
+  my $interval = $self->_send_due_interval;
+  my $timer    = AE::timer(
+    $interval,
+    $interval,
+    sub {
+      Sentry::Integration::Base::guarded(
+        sub { Sentry::Scope->get_client->send_due });
+    }
+  );
+
+  # The application's loop ends once its own watchers are gone (EV::run)
+  $timer->keepalive(0)
+    if Scalar::Util::blessed($timer) && $timer->can('keepalive');
+  $self->_send_due_timer($timer);
   return;
 }
 
@@ -241,6 +272,13 @@ L<AnyEvent::HTTP>'s C<http_request> runs in the scopes of the request (see
 L<Sentry::Integration::AnyEventHTTP>). Callbacks given to other modules run
 in the scopes of the watcher or handle calling them, which are usually
 those of the call; others can be bound with L<Sentry::Scope/"bind_scopes">.
+
+While the loop waits, the integration checks every 5 seconds for buffered
+data that is due (see L<Sentry::Client/"send_due">): the ended sessions of
+requests, logs and metrics, which a process waiting for requests (Twiggy)
+would otherwise keep until its next request or its exit. Its timer keeps
+no loop running (C<EV::run> returns once the application's watchers are
+gone).
 
 =head1 ATTRIBUTES
 

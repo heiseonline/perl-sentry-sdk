@@ -35,6 +35,7 @@ sub with_client () {
   return;
 }
 with_client();
+$integration->_send_due_interval(0.1);
 $integration->setup_once(sub { });
 
 # The tag "unit" of the isolation scope in effect, e.g. in a callback
@@ -326,6 +327,30 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
     );
     is $scope, undef;
   };
+
+  it 'sends what is due while the loop waits' => sub {
+    my $checks = 0;
+    no warnings 'redefine';
+    local *Sentry::Client::send_due = sub (@) { $checks++; !!0 };
+    my $done = AE::cv;
+    my $wait = AE::timer 0.35, 0, sub { $done->send };
+    wait_for($done);
+    cmp_ok $checks, '>=', 2;
+  };
+
+  if ($ENV{PERL_ANYEVENT_MODEL} eq 'EV') {
+    # Its loop ends once the application's watchers are gone
+    it 'keeps no EV loop running' => sub {
+      my $started = AE::now;
+      my $last    = AE::timer 0.2, 0, sub { };
+
+      # Stops a loop kept running, without keeping it running itself
+      my $stop = AE::timer 2, 0, sub { EV::break(EV::BREAK_ALL()) };
+      $stop->keepalive(0);
+      EV::run();
+      cmp_ok AE::now - $started, '<', 1;
+    };
+  }
 
   it 'binds nothing without a client' => sub {
     Sentry::Scope->get_global_scope->set_client(undef);

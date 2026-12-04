@@ -850,8 +850,16 @@ Sessions are counted per minute, release and environment and sent as one
 C<sessions> item through the transport (the sender process where there is
 one): at the end of a request a minute or more after the first pending
 one, with every L</flush>, and at exit. Without a thread, a worker that
-waits for requests keeps them until its next request or its exit. This
-works with every web integration: Plack (any PSGI server, preforking ones
+waits for requests keeps them until its next request or its exit; one
+waiting in an L<AnyEvent> loop (Twiggy) sends them once due (see
+L<Sentry::Integration::AnyEvent>). A process ended by a signal it does not
+handle never reaches its exit and loses what it kept: Twiggy has no handler
+for C<TERM>, the signal of systemd and C<docker stop>, so give it one:
+
+  # app.psgi
+  my $stop = AE::signal TERM => sub { exit };
+
+This works with every web integration: Plack (any PSGI server, preforking ones
 too), Mojolicious (its daemons, also prefork and
 hypnotoad), mod_perl, FastCGI and CGI::Application under CGI.
 

@@ -1133,7 +1133,11 @@ Revision history for Sentry-SDK
     - Sentry::Integration::AnyEvent (default): callbacks of AnyEvent
       watchers (timer, io, idle, signal, child, also via AE::), condvars,
       AnyEvent::Handle reads and setters and DNS requests run in the
-      scopes they were registered in, with any backend.
+      scopes they were registered in, with any backend. While the loop
+      waits, ended request sessions, logs and metrics go out once due, so
+      a Twiggy server no longer keeps them until its next request. Twiggy
+      ends on TERM without exit: give it a handler (see RELEASE HEALTH in
+      Sentry::SDK).
     - Sentry::Integration::Subprocess (default): commands run with
       backticks, qx// and readpipe, IPC::Open2/IPC::Open3 and IPC::Cmd's run
       as spans (op subprocess, with process.exit.code or process.pid) and
