@@ -49,7 +49,13 @@ builder {
       return $response;
     };
   };
-  enable 'SentrySDK', dsn => $ENV{SENTRY_TEST_DSN}, traces_sample_rate => 1;
+  enable 'SentrySDK',
+    dsn                => $ENV{SENTRY_TEST_DSN},
+    traces_sample_rate => 1,
+
+    # Sentry answers slowly on purpose, which a busy machine (the test jobs
+    # run tests in parallel) stretches beyond the default 2 seconds
+    http_timeout => 10;
   sub {
     my $env = shift;
     return [200, ['Content-Type' => 'text/plain'], ['hello']]

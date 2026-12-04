@@ -751,6 +751,10 @@ describe 'Sentry::Integration::FCGI' => sub {
         dsn                 => 'http://key@127.0.0.1:' . $sentry->port . '/1',
         send_client_reports => 0,
 
+        # Sentry answers after 1.5 seconds, which a busy machine (the test
+        # jobs run tests in parallel) stretches beyond the default 2
+        http_timeout => 10,
+
         # The worker leaves without END blocks
         shutdown_timeout => 10,
       });
