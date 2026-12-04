@@ -25,6 +25,11 @@ sub flush ($self, $timeout = undef) {
   return 1;
 }
 
+# For backpressure handling (see Sentry::Client::Monitor)
+sub is_healthy ($self) {
+  return !!1;
+}
+
 sub record_lost_event ($self, $reason, $category, $quantity = 1) {
   $self->client_reports->record($reason, $category, $quantity);
   return;
@@ -114,6 +119,16 @@ Sends several envelopes, by default one after the other.
 
 Waits up to C<$timeout> seconds until the envelopes sent in the background
 are delivered and returns whether all were. The default returns true.
+
+=head2 is_healthy
+
+  my $healthy = $transport->is_healthy;
+
+Whether the transport keeps up with sending. While it does not, the SDK
+samples fewer transactions, like sentry-python (see
+L<Sentry::SDK/"enable_backpressure_handling">). It is asked at most every
+10 seconds, when a transaction starts, so it must be cheap and must not
+wait. The default returns true.
 
 =head2 record_lost_event
 

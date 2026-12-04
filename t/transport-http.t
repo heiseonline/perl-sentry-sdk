@@ -605,6 +605,33 @@ describe 'Sentry::Transport::Http' => sub {
     };
   };
 
+  describe 'is_healthy()' => sub {
+    it 'is false while Sentry rate-limits any category' => sub {
+      my $healthy = $transport->is_healthy;
+      $http->next_response(response(rate_limits => '60:log:organization'));
+      send_event($transport, {});
+      my $now = Time::HiRes::time;
+
+      is_deeply [
+        $healthy, $transport->is_healthy($now),
+        $transport->is_healthy($now + 61)
+        ],
+        [!!1, !!0, !!1];
+    };
+
+    it 'is false while sending is suspended after network errors' => sub {
+      $http->next_response(network_error());
+      my @healthy;
+      capture_stderr {
+        push @healthy,
+          map { send_event($transport, {}); $transport->is_healthy } 1 .. 2;
+      };
+
+      is_deeply [@healthy, $transport->is_healthy(Time::HiRes::time + 3)],
+        [!!1, !!0, !!1];
+    };
+  };
+
   describe 'after a fork' => sub {
     it 'keeps the rate limits of the parent' => sub {
       $http->next_response(response(status => 429, retry_after => 3600));

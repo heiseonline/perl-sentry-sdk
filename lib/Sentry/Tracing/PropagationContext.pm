@@ -156,6 +156,15 @@ sub dynamic_sampling_context ($self, $client) {
     sample_rate => $client->get_options->{traces_sample_rate});
 }
 
+# Like sentry-python's start_transaction: a context frozen before (e.g. the
+# incoming one) gets the rate a transaction was sampled with, so that
+# Sentry extrapolates this service's transactions with it
+sub update_sample_rate ($self, $sample_rate) {
+  my $frozen = $self->_dynamic_sampling_context or return;
+  $frozen->{sample_rate} = "$sample_rate";
+  return;
+}
+
 # Frozen once made: a trace has one dynamic sampling context. Made by the
 # client from the given values of the trace (e.g. its transaction's
 # sampling decision) unless the trace came with one.
@@ -240,6 +249,14 @@ The C<sentry-trace> header value.
 The dynamic sampling context of the trace. If the trace came without one,
 the client makes it from the given values when it is first needed, and it
 stays the same from then on.
+
+=head2 update_sample_rate
+
+  $propagation->update_sample_rate(0.25);
+
+Sets the sample rate of a frozen dynamic sampling context, e.g. the
+incoming one, to the rate a transaction was sampled with, as
+sentry-python does unless the transaction followed the incoming decision.
 
 =head2 dynamic_sampling_context
 

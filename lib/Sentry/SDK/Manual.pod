@@ -1185,6 +1185,14 @@ integration that does not fit its module's version) are printed to STDERR
 also without debug output, the same message at most once a minute. The
 SDK never dies because of them.
 
+=item Fewer transactions than sampled
+
+While Sentry rate-limits the project, cannot be reached or does not keep
+up, the SDK samples fewer transactions on its own
+(L<Sentry::SDK/"enable_backpressure_handling">). Debug output then says
+C<Health check negative>, and Sentry's statistics count them as
+C<backpressure>.
+
 =item Errors grouped wrongly
 
 See L</"APPLICATION CODE IN STACK TRACES">. Messages with variable parts

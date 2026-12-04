@@ -10,6 +10,7 @@ use Sentry::Integration::Patcher        ();
 use Sentry::Logger                      qw(logger);
 use Sentry::Severity                    ();
 use Sentry::Tracing::PropagationContext ();
+use Sentry::Tracing::SamplingMethod     ();
 use Sentry::Tracing::Transaction        ();
 use Sentry::Util                        qw(merge);
 use Time::HiRes                         qw(time);
@@ -564,7 +565,8 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
     $parent_sampled = $propagation->parent_sampled;
   }
 
-  my $options     = Sentry::Scope->get_client->get_options;
+  my $client      = Sentry::Scope->get_client;
+  my $options     = $client->get_options;
   my $transaction = Sentry::Tracing::Transaction->new({
     %context, start_timestamp => time, max_spans => $options->{max_spans}, });
 
@@ -573,8 +575,16 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
     {
       parent_sampled => $parent_sampled,
       ($custom_sampling_context // {})->%*,
-    }
+    },
+    $client->downsample_factor
   );
+
+  # Unless it followed the incoming decision: then the incoming rate holds
+  $transaction->propagation_context->update_sample_rate(
+    $transaction->sample_rate)
+    if defined $transaction->sample_rate
+    && $transaction->sampling_method ne
+    Sentry::Tracing::SamplingMethod->Inheritance;
   return $transaction->isolation_scope($Isolation_scope)->scope($self);
 }
 

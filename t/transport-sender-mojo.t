@@ -131,14 +131,22 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     is_deeply $sent->(), [1, 1];
   };
 
-  it 'rejects requests beyond 30 pending' => sub {
-    my $stderr = capture_stderr {
-      in_loop(sub { send_event($transport) for 1 .. 31 });
-    };
+  it 'rejects requests beyond 30 pending, and the transport is unhealthy' =>
+    sub {
+      my @healthy;
+      my $stderr = capture_stderr {
+        in_loop(sub {
+          send_event($transport) for 1 .. 29;
+          push @healthy, $transport->is_healthy;
+          send_event($transport) for 1 .. 2;
+          push @healthy, $transport->is_healthy;
+        });
+      };
 
-    is_deeply [$sent->(), !!($stderr =~ /Too many envelopes pending/)],
-      [[30, 0], !!1];
-  };
+      is_deeply [$sent->(), !!($stderr =~ /Too many envelopes pending/),
+        @healthy],
+      [[30, 0], !!1, !!1, !!0];
+    };
 
   it 'hands its responses to the transport' => sub {
     $http->next_response(response(code => 503));

@@ -32,6 +32,8 @@ sub org_id ($self) {undef}
 
 sub is_tracing_enabled ($self) {0}
 
+sub downsample_factor ($self) {0}
+
 sub dynamic_sampling_context ($self, %trace) {
   return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };
 }

@@ -9,9 +9,10 @@ use Sentry::Options                     ();
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationContext ();
 use Sentry::Tracing::SamplingMethod     ();
-use Sentry::Transport::ClientReports    qw(BUFFER_OVERFLOW SAMPLE_RATE);
-use Sentry::Try                         qw(try_catch);
-use Sentry::Util                        qw(without_empty);
+use Sentry::Transport::ClientReports
+  qw(BACKPRESSURE BUFFER_OVERFLOW SAMPLE_RATE);
+use Sentry::Try  qw(try_catch);
+use Sentry::Util qw(without_empty);
 
 use constant _UNLABELED => '<unlabeled transaction>';
 
@@ -51,6 +52,9 @@ has trace_id => sub ($self) { $self->propagation_context->trace_id };
 # and with which rate, for the dynamic sampling context
 has sample_rate     => undef;
 has sampling_method => undef;
+
+# Why it is not sampled, for the client reports
+has _unsampled_reason => SAMPLE_RATE;
 
 sub finish ($self) {
   return if defined $self->timestamp;
@@ -106,9 +110,9 @@ sub _record_unsampled ($self) {
   my $client = Sentry::Scope->get_client;
   return if !$client->is_tracing_enabled;
 
-  $client->record_lost_event(SAMPLE_RATE, 'transaction');
-  $client->record_lost_event(SAMPLE_RATE,
-    span => 1 + $self->_descendants($self));
+  my $reason = $self->_unsampled_reason;
+  $client->record_lost_event($reason, 'transaction');
+  $client->record_lost_event($reason, span => 1 + $self->_descendants($self));
   return;
 }
 
@@ -116,8 +120,11 @@ sub _record_unsampled ($self) {
 # client and the sampling context (parent_sampled: the decision of an
 # incoming trace). As in sentry-python, traces_sampler takes precedence
 # over the parent's decision, which takes precedence over
-# traces_sample_rate.
-sub decide_sampling ($self, $options, $sampling_context) {
+# traces_sample_rate. Under backpressure, the rate is divided by
+# 2**$downsample_factor (see Sentry::Client::Monitor); a decision forced
+# via the transaction context stays.
+sub decide_sampling ($self, $options, $sampling_context, $downsample_factor = 0)
+{
 
   # Tracing is disabled
   if (!Sentry::Options->is_tracing_enabled($options)) {
@@ -151,9 +158,9 @@ sub decide_sampling ($self, $options, $sampling_context) {
     $sample_rate = $options->{traces_sample_rate};
     $self->sampling_method(Sentry::Tracing::SamplingMethod->Rate);
   }
-  $self->sample_rate($sample_rate);
 
   if (!$sample_rate) {
+    $self->sample_rate($sample_rate);
     logger->log(
       'Discarding transaction because a negative sampling decision was inherited, traces_sampler returned 0 or traces_sample_rate is 0',
       'Tracing'
@@ -162,14 +169,27 @@ sub decide_sampling ($self, $options, $sampling_context) {
     return $self;
   }
 
+  # The rate of the dynamic sampling context, as in sentry-python
+  my $downsampled = $sample_rate / 2**$downsample_factor;
+  $self->sample_rate($downsampled);
+
   # sample_rand is in [0, 1), so a rate of 1 keeps every transaction. Being
   # the same for the whole trace, services with the same rate keep the
   # same traces.
-  $self->sampled($self->propagation_context->sample_rand < $sample_rate);
+  my $sample_rand = $self->propagation_context->sample_rand;
+  $self->sampled($sample_rand < $downsampled);
 
   if (!$self->sampled) {
+
+    # Like sentry-python 3: backpressure only where the rate alone would
+    # have kept it
+    if ($sample_rand < $sample_rate) {
+      logger->log('Discarding transaction because of backpressure', 'Tracing');
+      $self->_unsampled_reason(BACKPRESSURE);
+      return $self;
+    }
     logger->log(
-      "Discarding transaction because it's not included in the random sample (sampling rate = $sample_rate)",
+      "Discarding transaction because it's not included in the random sample (sampling rate = $downsampled)",
       'Tracing',
     );
     return $self;

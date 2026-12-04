@@ -229,6 +229,24 @@ sub client_reports ($self, @) {
   return $self->_state->client_reports;
 }
 
+# Until when (epoch) this process drops envelopes for this Sentry on its
+# own: rate limits of any category, or the backoff after network errors
+sub throttled_until ($self) {
+  return $self->_state->throttled_until;
+}
+
+# Like sentry-python's: unhealthy while envelopes are dropped on their way
+# (rate limits, backoff) or pile up (a full queue of the sender process or
+# of Mojo::IOLoop). Envelopes held back during a request do not count: how
+# many a request captures says nothing about Sentry.
+sub is_healthy ($self, $now = Time::HiRes::time) {
+  return !!1 if !$self->dsn;
+  return !!0 if $self->throttled_until > $now;
+  my $process = $self->_sender_process;
+  return !!0 if $process && !$process->is_healthy($now);
+  return !Sentry::Transport::Sender::Mojo->is_full;
+}
+
 sub send_envelope ($self, $envelope) {
   $self->send_envelopes($envelope);
   return;
@@ -589,6 +607,26 @@ time C<$deadline> at the latest, if given.
 
 The client reports of all transports of the process sending to the same
 Sentry.
+
+=head2 is_healthy
+
+  my $healthy = $transport->is_healthy;
+
+See L<Sentry::Transport/"is_healthy">. False while Sentry rate-limits any
+category, while sending is suspended after network errors (see
+L<Sentry::SDK/"SENDING">), while the sender process reported either of
+them or its queue (L<Sentry::SDK/"transport_queue_size">) or socket is
+full, and while L<Mojo::IOLoop> has as many requests pending as it takes.
+As in sentry-python, a rate limit of any category counts, also one that
+spares transactions. Sending without sender process and event loop, a
+slow Sentry that still answers within L<Sentry::SDK/"http_timeout"> does
+not count; only its network errors do, by the backoff they cause.
+
+=head2 throttled_until
+
+Internal: the epoch until which this process drops envelopes for this
+Sentry on its own, by rate limits or backoff; in the past while it sends.
+The sender process reports it to its worker.
 
 =head2 for_sender_process
 

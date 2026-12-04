@@ -637,6 +637,10 @@ short by the timeout of L</flush>, never suspend sending. A forked child
 keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
 L</send_client_reports>).
 
+While Sentry rate-limits, sending is suspended or envelopes pile up, the
+SDK also samples fewer transactions, so that it adds less to the load on
+its own (see L</enable_backpressure_handling>).
+
 For tests of an application, L<Sentry::Test> captures what it sends
 instead:
 
@@ -1012,7 +1016,8 @@ L</max_breadcrumbs>, L</max_attachment_size>
 L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
 L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
-L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>
+L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>,
+L</enable_backpressure_handling>
 
 =item Logs and metrics
 
@@ -1126,6 +1131,30 @@ else, C<undef> included, samples nothing with a warning, as does an error
 of the callback. Takes precedence over the decision of an incoming trace
 and L</traces_sample_rate>; a transaction started with C<sampled> keeps its
 decision.
+
+=head3 enable_backpressure_handling
+
+  Sentry::SDK->init({ enable_backpressure_handling => 0 });
+
+While the transport is unhealthy, transactions are sampled less, like
+sentry-python's option of that name: with the first transaction and then at
+most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits any category
+(as in sentry-python, also one that spares transactions), sending is
+suspended after network errors (see L</SENDING>), or envelopes
+pile up: the sender process has L</transport_queue_size> of them waiting
+or its socket takes no more, or L<Mojo::IOLoop> has as many requests
+pending as it takes. Each check that finds one of these halves the sample
+rate once more, down to 1/1024 of it; the first check that finds none
+restores it. The rate of L</traces_sample_rate>, of L</traces_sampler>
+and of an incoming trace's decision is lowered alike. The dynamic
+sampling context carries the lowered rate, also an incoming one, unless the
+transaction follows the incoming decision, as in sentry-python; a transaction started with
+C<sampled> keeps its decision. Transactions dropped that way, which the
+rate alone would have kept, are counted as C<backpressure> in the client
+reports (see L</send_client_reports>). Each process, also each worker a
+server forks, judges its own transport. Enabled by default; 0 samples as
+configured whatever the state of the transport. Custom transports report
+their health with L<Sentry::Transport/"is_healthy">.
 
 =head3 send_default_pii
 

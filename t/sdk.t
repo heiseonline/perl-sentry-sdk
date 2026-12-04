@@ -51,6 +51,7 @@ sub default_options () {
     transport_queue_size        => 100,
 
     db_query_source_threshold_ms => 100,
+    enable_backpressure_handling => 1,
     enable_db_query_source       => 1,
   );
 }

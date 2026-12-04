@@ -19,6 +19,11 @@ sub is_suspended ($self, $now = Time::HiRes::time) {
   return $self->_until > $now;
 }
 
+# Epoch; in the past while sending goes on
+sub suspended_until ($self) {
+  return $self->_until;
+}
+
 # Returns the delay in seconds, or undef if sending goes on
 sub failure ($self, $now = Time::HiRes::time) {
   return undef if $self->is_suspended($now);

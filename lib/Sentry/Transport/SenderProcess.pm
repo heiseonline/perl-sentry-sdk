@@ -18,6 +18,7 @@ use Sentry::Transport::SenderProcess::Frame qw(
   frame
   READY
   take_frames
+  THROTTLED
 );
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
 use Time::HiRes;
@@ -71,6 +72,10 @@ has _flushes    => 0;
 has _flushed    => 0;
 has _lost       => sub { [] };    # [reason, envelope]
 
+# Until when (epoch) the sender drops envelopes on its own, as it told. A
+# new sender starts unthrottled and tells once it is not.
+has _throttled_until => 0;
+
 # Why the sender cannot work in this process
 has failed => undef;
 
@@ -80,7 +85,7 @@ has _unsent => sub { [] };
 
 # Per process: a forked child starts senders of its own
 my $Pid = $$;
-my %Senders;                      # configuration => sender
+my %Senders;    # configuration => sender
 
 sub _detect_fork () {
   return if $Pid == $$;
@@ -166,6 +171,19 @@ sub is_running ($self) {
   return !!$self->_socket;
 }
 
+# Like the health of sentry-python's transport: whether the sender keeps
+# up with the envelopes it gets (its queue is not full, the socket takes
+# more) and sends them (no rate limit or backoff, as it told). One that is
+# not running leaves the sending to the caller.
+sub is_healthy ($self, $now = Time::HiRes::time) {
+  $self->_poll;
+  return !!1 if !$self->_socket;
+  return
+       $self->_inflight->@* < $self->queue_size
+    && !$self->_out->@*
+    && $self->_throttled_until <= $now;
+}
+
 # What the caller has to record as lost: [reason, envelope]
 sub take_lost ($self) {
   my @lost = $self->_lost->@*;
@@ -246,7 +264,7 @@ sub _start ($self) {
 
   $self->_socket($mine)->_started_at(Time::HiRes::time);
   $self->_ready(0)->_child(undef)->_in('');
-  $self->_handed(0);
+  $self->_handed(0)->_throttled_until(0);
   $self->_out([frame(CONFIG, encode_json($self->config))])->_offset(0);
   logger->log("Started the sender process for $$", __PACKAGE__);
   return 1;
@@ -341,6 +359,14 @@ sub _fail ($self, $reason) {
   return 0;
 }
 
+# What the sender tells, by message type
+use constant _HEARD => {
+  READY,     sub ($self, $pid) { $self->_ready(1)->_child($pid) },
+  DONE,      sub ($self, $number) { $self->_done($number) },
+  FLUSHED,   sub ($self, $flush) { $self->_flushed($flush) },
+  THROTTLED, sub ($self, $until) { $self->_throttled_until($until) },
+};
+
 # Reads the sender's messages and writes what is pending
 sub _poll ($self) {
   my $socket = $self->_socket or return;
@@ -363,9 +389,8 @@ sub _poll ($self) {
   # Also what it told before it ended
   for my $frame (take_frames(\$self->{_in})) {
     my ($type, $payload) = $frame->@*;
-    if    ($type eq READY)   { $self->_ready(1)->_child($payload) }
-    elsif ($type eq DONE)    { $self->_done($payload) }
-    elsif ($type eq FLUSHED) { $self->_flushed($payload) }
+    my $heard = _HEARD->{$type} or next;
+    $self->$heard($payload);
   }
   return $self->_ended($ended) if defined $ended;
   $self->_write;

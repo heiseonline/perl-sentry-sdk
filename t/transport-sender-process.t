@@ -179,11 +179,12 @@ describe 'Sentry::Transport::SenderProcess' => sub {
 
     # A sender that reads nothing: what the socket's buffers do not take
     # stays unwritten
-    my $stopped_sender = sub ($sentry) {
+    my $stopped_sender = sub ($sentry, %options) {
       Sentry::SDK->init({
         dsn                         => dsn($sentry),
         send_client_reports         => 0,
         transport_compression_level => 0,
+        %options,
       });
       my $transport = Sentry::SDK->get_client->transport;
       my $sender    = $transport->_sender_process(1);
@@ -216,6 +217,75 @@ describe 'Sentry::Transport::SenderProcess' => sub {
 
       is_deeply [$flushed, $sender->_inflight, sent($sentry)],
         [1, [], [qw(first second transaction transaction)]];
+    };
+
+    my $ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+
+    it 'is unhealthy while its queue is full' => sub {
+      my $sentry = Local::HttpServer->start(($ok) x 2);
+      my ($transport, $sender)
+        = $stopped_sender->($sentry, transport_queue_size => 2);
+
+      my @healthy = $transport->is_healthy;
+      $transport->send_envelope($event->('queued'));
+      push @healthy, $transport->is_healthy;
+      $transport->send_envelope($event->('full'));
+      push @healthy, $transport->is_healthy;
+      kill 'CONT', $sender->_child;
+      Sentry::SDK->flush(5);
+
+      is_deeply [@healthy, $transport->is_healthy, sent($sentry)],
+        [!!1, !!1, !!0, !!1, [qw(queued full)]];
+    };
+
+    it 'is unhealthy while its socket takes no more' => sub {
+      my $sentry = Local::HttpServer->start($ok);
+      my ($transport, $sender) = $stopped_sender->($sentry);
+
+      $transport->send_envelope($event->('unwritten', 2**24));
+      my $healthy = $transport->is_healthy;
+      kill 'CONT', $sender->_child;
+      Sentry::SDK->flush(5);
+
+      is_deeply [$healthy, $transport->is_healthy, sent($sentry)],
+        [!!0, !!1, ['unwritten']];
+    };
+
+    it 'is unhealthy while its sender says Sentry rate-limits' => sub {
+      my $sentry
+        = Local::HttpServer->start(
+            "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:log:organization\r\n"
+          . "Content-Length: 0\r\n\r\n");
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      my $transport = Sentry::SDK->get_client->transport;
+
+      Sentry::SDK->capture_message('limited');
+      Sentry::SDK->flush(5);
+      my $now = Time::HiRes::time;
+
+      is_deeply [
+        $transport->is_healthy($now), $transport->is_healthy($now + 61),
+        sent($sentry)
+        ],
+        [!!0, !!1, ['limited']];
+    };
+
+    # Its state is a new one's: it tells once it is throttled itself
+    it 'forgets what a previous sender told about throttling' => sub {
+      my $sentry = Local::HttpServer->start(($ok) x 2);
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      my $transport = Sentry::SDK->get_client->transport;
+      Sentry::SDK->capture_message('first');
+      Sentry::SDK->flush(5);
+      sender()->_throttled_until(Time::HiRes::time + 60);
+      my $throttled = $transport->is_healthy;
+
+      $transport->disconnect;
+      Sentry::SDK->capture_message('second');
+      Sentry::SDK->flush(5);
+
+      is_deeply [$throttled, $transport->is_healthy, sent($sentry)],
+        [!!0, !!1, [qw(first second)]];
     };
 
     it 'sends itself what a killed sender did not get' => sub {

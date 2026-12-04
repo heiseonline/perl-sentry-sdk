@@ -188,6 +188,12 @@ sub is_usable ($package) {
   return 0;
 }
 
+# Whether it rejects further requests
+sub is_full ($package) {
+  _detect_fork();
+  return _pending() >= _MAX_PENDING;
+}
+
 # For the Mojolicious plugin: a request the loop received proves that the
 # loop iterates in this process, so the first events of a prefork worker
 # need not wait for it

@@ -16,6 +16,7 @@ use Sentry::Transport::SenderProcess::Frame qw(
   frame
   READY
   take_frames
+  THROTTLED
 );
 use Sentry::Try qw(try_catch);
 use Time::HiRes;
@@ -34,6 +35,7 @@ has _queue     => sub { [] };    # messages (see _read), oldest first
 has _received  => 0;             # envelopes
 has _in        => '';
 has _ended_at  => undef;         # when the socket ended
+has _throttled => 0;             # until when, as the worker was told
 
 sub run ($class, $worker = undef) {
 
@@ -152,6 +154,7 @@ sub _handle ($self, $message) {
       },
       sub ($error) { logger->error("Sending an envelope failed: $error") }
     ) if !$self->_is_late;
+    $self->_tell_throttling;
     $self->_tell(DONE, $message->{number});
     return;
   }
@@ -160,8 +163,20 @@ sub _handle ($self, $message) {
   # send is not lost when the worker gives up
   if ($type eq FLUSH) {
     $self->_transport->send_client_report($self->_until) if !$self->_is_late;
+    $self->_tell_throttling;
     $self->_tell(FLUSHED, $payload);
   }
+  return;
+}
+
+# Only the worker samples transactions: it sends fewer while this process
+# drops envelopes (see Sentry::Client::Monitor). Told on change only, not
+# with every envelope.
+sub _tell_throttling ($self) {
+  my $until = 0+ sprintf '%.3f', $self->_transport->throttled_until;
+  return if $until == $self->_throttled;
+  $self->_throttled($until);
+  $self->_tell(THROTTLED, $until);
   return;
 }
 

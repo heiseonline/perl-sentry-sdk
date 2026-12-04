@@ -1,6 +1,7 @@
 package Sentry::Transport::State;
 use Sentry::Base -base;
 
+use List::Util                       qw(max);
 use Sentry::Transport::Backoff       ();
 use Sentry::Transport::ClientReports ();
 use Sentry::Transport::RateLimits    ();
@@ -34,6 +35,12 @@ sub for_url ($class, $url) {
   return $state if $state && $state->is_current;
   return $States{$url} = $class->new(
     $state ? (map { ($_ => $state->$_) } qw(backoff rate_limits)) : ());
+}
+
+# Until when (epoch) the process drops envelopes on its own: Sentry
+# rate-limits some category, or could not be reached
+sub throttled_until ($self) {
+  return max $self->rate_limits->ends_at, $self->backoff->suspended_until;
 }
 
 # False for the state of a parent process in a forked child

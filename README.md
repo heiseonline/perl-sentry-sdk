@@ -201,6 +201,10 @@ short by the timeout of ["flush"](#flush), never suspend sending. A forked child
 keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
 ["send\_client\_reports"](#send_client_reports)).
 
+While Sentry rate-limits, sending is suspended or envelopes pile up, the
+SDK also samples fewer transactions, so that it adds less to the load on
+its own (see ["enable\_backpressure\_handling"](#enable_backpressure_handling)).
+
 For tests of an application, [Sentry::Test](https://metacpan.org/pod/Sentry%3A%3ATest) captures what it sends
 instead:
 
@@ -554,7 +558,8 @@ The options by topic:
     ["traces\_sample\_rate"](#traces_sample_rate), ["traces\_sampler"](#traces_sampler), ["before\_send\_transaction"](#before_send_transaction),
     ["ignore\_transactions"](#ignore_transactions), ["functions\_to\_trace"](#functions_to_trace), ["max\_spans"](#max_spans),
     ["enable\_db\_query\_source, db\_query\_source\_threshold\_ms"](#enable_db_query_source-db_query_source_threshold_ms),
-    ["trace\_propagation\_targets"](#trace_propagation_targets), ["org\_id"](#org_id), ["strict\_trace\_continuation"](#strict_trace_continuation)
+    ["trace\_propagation\_targets"](#trace_propagation_targets), ["org\_id"](#org_id), ["strict\_trace\_continuation"](#strict_trace_continuation),
+    ["enable\_backpressure\_handling"](#enable_backpressure_handling)
 
 - Logs and metrics
 
@@ -666,6 +671,30 @@ else, `undef` included, samples nothing with a warning, as does an error
 of the callback. Takes precedence over the decision of an incoming trace
 and ["traces\_sample\_rate"](#traces_sample_rate); a transaction started with `sampled` keeps its
 decision.
+
+### enable\_backpressure\_handling
+
+    Sentry::SDK->init({ enable_backpressure_handling => 0 });
+
+While the transport is unhealthy, transactions are sampled less, like
+sentry-python's option of that name: with the first transaction and then at
+most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits any category
+(as in sentry-python, also one that spares transactions), sending is
+suspended after network errors (see ["SENDING"](#sending)), or envelopes
+pile up: the sender process has ["transport\_queue\_size"](#transport_queue_size) of them waiting
+or its socket takes no more, or [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) has as many requests
+pending as it takes. Each check that finds one of these halves the sample
+rate once more, down to 1/1024 of it; the first check that finds none
+restores it. The rate of ["traces\_sample\_rate"](#traces_sample_rate), of ["traces\_sampler"](#traces_sampler)
+and of an incoming trace's decision is lowered alike. The dynamic
+sampling context carries the lowered rate, also an incoming one, unless the
+transaction follows the incoming decision, as in sentry-python; a transaction started with
+`sampled` keeps its decision. Transactions dropped that way, which the
+rate alone would have kept, are counted as `backpressure` in the client
+reports (see ["send\_client\_reports"](#send_client_reports)). Each process, also each worker a
+server forks, judges its own transport. Enabled by default; 0 samples as
+configured whatever the state of the transport. Custom transports report
+their health with ["is\_healthy" in Sentry::Transport](https://metacpan.org/pod/Sentry%3A%3ATransport#is_healthy).
 
 ### send\_default\_pii
 

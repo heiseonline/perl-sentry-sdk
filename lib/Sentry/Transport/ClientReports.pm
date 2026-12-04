@@ -8,6 +8,7 @@ use Sentry::Envelope::Item ();
 
 # The discard reasons of the protocol the SDK uses
 use constant {
+  BACKPRESSURE       => 'backpressure',
   BEFORE_SEND        => 'before_send',
   BUFFER_OVERFLOW    => 'buffer_overflow',
   CACHE_OVERFLOW     => 'cache_overflow',
@@ -21,7 +22,8 @@ use constant {
   SEND_ERROR         => 'send_error',
 };
 
-our @EXPORT_OK = qw(BEFORE_SEND BUFFER_OVERFLOW CACHE_OVERFLOW CALLBACK_ERROR
+our @EXPORT_OK
+  = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CACHE_OVERFLOW CALLBACK_ERROR
   EVENT_PROCESSOR INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
   RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
 

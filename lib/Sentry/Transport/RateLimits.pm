@@ -26,6 +26,11 @@ sub limited_until ($self, $category) {
   return max map { $self->_until->{$_} // 0 } _ALL_CATEGORIES, $category;
 }
 
+# The end of the last limit, of whichever category
+sub ends_at ($self) {
+  return max 0, values $self->_until->%*;
+}
+
 # Every response may carry rate limits, not only 429.
 # $response: a Sentry::Transport::Response
 sub update ($self, $response, $now = Time::HiRes::time) {

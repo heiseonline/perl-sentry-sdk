@@ -793,6 +793,23 @@ Revision history for Sentry-SDK
     - Envelopes of 30 KB or more are sent gzip-compressed, as in
       sentry-ruby (new option transport_compression_level, default 6; 0
       sends them uncompressed).
+    - Backpressure handling, as in sentry-python (new option
+      enable_backpressure_handling, default on): while Sentry rate-limits
+      any category, sending is suspended after network errors, or
+      envelopes pile up (the sender process's queue or socket is full,
+      Mojo::IOLoop has 30 requests pending), transactions are sampled
+      less. Without a thread, the transport's health is checked when a
+      transaction starts, with the first one and then at most every 10
+      seconds; each negative check halves the sample rate once more (down
+      to 1/1024), the first positive one restores it. The sender process
+      tells its worker until when it drops envelopes whenever that changes,
+      so no message travels per transaction. Transactions only
+      backpressure dropped are counted as backpressure in the client
+      reports. Custom transports report their health with is_healthy.
+    - A transaction that does not follow the incoming sampling decision
+      (traces_sampler, or a sentry-trace header without decision) puts the
+      rate it was sampled with into the trace's incoming dynamic sampling
+      context, as in sentry-python, so that Sentry extrapolates with it.
 
     Documentation
 

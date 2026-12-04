@@ -7,6 +7,7 @@ use Sentry::Attachment               ();
 use Sentry::Attributes               qw(typed_attributes);
 use Sentry::Client::Buffer::Batch    ();
 use Sentry::Client::Buffer::Sessions ();
+use Sentry::Client::Monitor          ();
 use POSIX                            ();
 use Scalar::Util                     qw(blessed looks_like_number reftype);
 use Socket                           qw(AF_INET AF_INET6 inet_ntop inet_pton);
@@ -172,6 +173,19 @@ sub org_id ($self) {
 
 sub is_tracing_enabled ($self) {
   return Sentry::Options->is_tracing_enabled($self->_options);
+}
+
+# Backpressure handling, see Sentry::Client::Monitor
+has _monitor => sub ($self) {
+  return undef if !$self->_options->{enable_backpressure_handling};
+  return Sentry::Client::Monitor->new(transport => $self->transport);
+};
+
+# Transactions are sampled with their rate divided by 2 to the power of it
+sub downsample_factor ($self) {
+  return 0 if !$self->is_tracing_enabled;
+  my $monitor = $self->_monitor or return 0;
+  return $monitor->downsample_factor;
 }
 
 # The dynamic sampling context of a trace this SDK is the head of: what
@@ -1193,6 +1207,13 @@ L<Sentry::SDK/"include_local_variables"> is off or L<PadWalker> is missing.
 
 What distributed tracing needs of the options, see
 L<Sentry::SDK/"DISTRIBUTED TRACING">.
+
+=head2 downsample_factor
+
+While the transport is unhealthy, transactions are sampled with their rate
+divided by 2 to the power of this, see
+L<Sentry::SDK/"enable_backpressure_handling">. 0 while tracing is
+disabled.
 
 =head2 capture_message, capture_exception, capture_event
 

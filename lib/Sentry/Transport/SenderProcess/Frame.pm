@@ -7,19 +7,22 @@ use Exporter qw(import);
 # the length of the payload (32 bit), the payload. Messages travel both
 # ways over one socket.
 
-our @EXPORT_OK = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY);
+our @EXPORT_OK
+  = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY THROTTLED);
 
 # To the sender process: the configuration (first), envelopes, flushes.
 # Back: ready once it runs, each envelope done (sent or dropped) by its
 # number (the first is 1; events go first, see
-# Sentry::Transport::SenderProcess::Main), each flush done.
+# Sentry::Transport::SenderProcess::Main), each flush done, and until when
+# (epoch) it drops envelopes on its own, whenever that changes.
 use constant {
-  CONFIG   => 'C',
-  ENVELOPE => 'E',
-  FLUSH    => 'F',
-  READY    => 'R',
-  DONE     => 'D',
-  FLUSHED  => 'A',
+  CONFIG    => 'C',
+  ENVELOPE  => 'E',
+  FLUSH     => 'F',
+  READY     => 'R',
+  DONE      => 'D',
+  FLUSHED   => 'A',
+  THROTTLED => 'T',
 };
 
 use constant _HEADER_LENGTH => 5;
