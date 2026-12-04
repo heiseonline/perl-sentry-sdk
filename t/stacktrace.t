@@ -57,6 +57,37 @@ describe 'Sentry::Stacktrace' => sub {
         [[undef, 9, undef], ['My::App', 3, 'My::App::run']];
     };
 
+    # As Moose calls them: the method's wrapper calls the modifiers
+    it 'names Moose method modifiers after the method they wrap' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::Order', '/app/lib/My/Order.pm', 5, 'My::Order::total'],
+          [
+            'Class::MOP::Method::Wrapped',
+            '/perl/Class/MOP/Method/Wrapped.pm',
+            92,
+            'Class::MOP::Class:::around'
+          ],
+          [
+            'Class::MOP::Method::Wrapped',
+            '/perl/Class/MOP/Method/Wrapped.pm',
+            100,
+            'My::Order::_wrapped_total'
+          ],
+          ['main', '/app/script', 9, 'My::Order::total'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [
+          [undef,                         9,   undef],
+          ['Class::MOP::Method::Wrapped', 100, 'My::Order::total'],
+          ['Class::MOP::Method::Wrapped', 92,  'My::Order::_wrapped_total'],
+          ['My::Order',                   5,   'My::Order::total (around)'],
+        ];
+    };
+
     it 'keeps the frames of eval strings' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
         origin        => $origin,

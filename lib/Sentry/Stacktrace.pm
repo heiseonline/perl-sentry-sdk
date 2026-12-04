@@ -102,7 +102,7 @@ sub _build_frames ($self) {
       : shift(($variables_at{ _place($_->@[1, 2]) } // [])->@*)
   } $self->caller_frames->@*;
 
-  my (@frames, $enclosing);
+  my (@frames, $enclosing, $outer);
   for my $caller_frame (reverse $self->caller_frames->@*) {
     my $vars = pop @variables;
     my ($module, $filename, $line, $subroutine) = $caller_frame->@*;
@@ -116,13 +116,13 @@ sub _build_frames ($self) {
         abs_path               => $origin->abs_path($filename),
         filename               => $origin->filename($filename),
         line                   => $line,
-        function               => _stable_function($enclosing),
+        function               => _function($enclosing, $outer),
         in_app                 => $origin->is_in_app($package, $filename),
         include_source_context => $self->include_source_context,
         vars                   => $vars,
       );
 
-    $enclosing = $subroutine eq '' ? undef : $subroutine
+    ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
       if $subroutine ne '(eval)';
   }
 
@@ -163,6 +163,18 @@ sub _names_code ($package) {
 
 sub _stable_package ($package) {
   return defined $package ? $package =~ s/${\_PATH_PACKAGE}/$1/r : undef;
+}
+
+# Moose's method modifiers are all named Class::MOP::Class:::around (or
+# before, after); the method they wrap is called through the wrapper
+# Class::_wrapped_method
+sub _function ($function, $outer) {
+  if (($function // '') =~ /\AClass::MOP::Class:::(around|before|after)\z/) {
+    my $modifier = $1;
+    return _stable_function("$1::$2") . " ($modifier)"
+      if ($outer // '') =~ /\A(.+)::_wrapped_(\w+)\z/;
+  }
+  return _stable_function($function);
 }
 
 sub _stable_function ($function) {

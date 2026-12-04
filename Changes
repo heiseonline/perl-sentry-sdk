@@ -1005,6 +1005,8 @@ Revision history for Sentry-SDK
       response (status 599) has status internal_error. The trace headers go
       to each request of the chain matching trace_propagation_targets, in a
       copy of the options. The SDK's own requests are not recorded.
+    - Frames of Moose method modifiers are named after the method they
+      wrap, e.g. My::Order::total (around), not Class::MOP::Class:::around.
     - HTTP client spans (HTTP::Tiny, LWP::UserAgent, Mojo::UserAgent,
       AnyEvent::HTTP) record the size of the response body as
       http.response_content_length.
