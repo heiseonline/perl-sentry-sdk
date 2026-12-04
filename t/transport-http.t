@@ -606,9 +606,10 @@ describe 'Sentry::Transport::Http' => sub {
   };
 
   describe 'is_healthy()' => sub {
-    it 'is false while Sentry rate-limits any category' => sub {
+    it 'is false while Sentry rate-limits transactions' => sub {
       my $healthy = $transport->is_healthy;
-      $http->next_response(response(rate_limits => '60:log:organization'));
+      $http->next_response(
+        response(rate_limits => '60:transaction:organization'));
       send_event($transport, {});
       my $now = Time::HiRes::time;
 
@@ -617,6 +618,15 @@ describe 'Sentry::Transport::Http' => sub {
         $transport->is_healthy($now + 61)
         ],
         [!!1, !!0, !!1];
+    };
+
+    # Sentry still takes traces
+    it 'is true while Sentry rate-limits only other categories' => sub {
+      $http->next_response(
+        response(rate_limits => '60:log;error:organization'));
+      send_event($transport, {});
+
+      ok $transport->is_healthy;
     };
 
     it 'is false while sending is suspended after network errors' => sub {

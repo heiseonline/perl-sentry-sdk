@@ -798,7 +798,9 @@ Revision history for Sentry-SDK
       sends them uncompressed).
     - Backpressure handling, as in sentry-python (new option
       enable_backpressure_handling, default on): while Sentry rate-limits
-      any category, sending is suspended after network errors, or
+      transactions or spans (unlike sentry-python, a limit of only other
+      categories such as logs does not count), sending is suspended after
+      network errors, or
       envelopes pile up (the sender process's queue or socket is full,
       Mojo::IOLoop has 30 requests pending), transactions are sampled
       less. Without a thread, the transport's health is checked when a

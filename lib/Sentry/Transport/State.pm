@@ -37,10 +37,14 @@ sub for_url ($class, $url) {
     $state ? (map { ($_ => $state->$_) } qw(backoff rate_limits)) : ());
 }
 
-# Until when (epoch) the process drops envelopes on its own: Sentry
-# rate-limits some category, or could not be reached
+# Until when (epoch) the process drops traces on its own: Sentry
+# rate-limits transactions or spans (or everything), or could not be
+# reached. Unlike sentry-python, a limit of another category (e.g. logs)
+# does not count: it would sample traces down that Sentry still takes.
 sub throttled_until ($self) {
-  return max $self->rate_limits->ends_at, $self->backoff->suspended_until;
+  my $limits = $self->rate_limits;
+  return max $limits->limited_until('transaction'),
+    $limits->limited_until('span'), $self->backoff->suspended_until;
 }
 
 # False for the state of a parent process in a forked child

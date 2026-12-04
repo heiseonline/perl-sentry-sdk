@@ -229,8 +229,8 @@ sub client_reports ($self, @) {
   return $self->_state->client_reports;
 }
 
-# Until when (epoch) this process drops envelopes for this Sentry on its
-# own: rate limits of any category, or the backoff after network errors
+# Until when (epoch) this process drops traces for this Sentry on its own:
+# rate limits of transactions or spans, or the backoff after network errors
 sub throttled_until ($self) {
   return $self->_state->throttled_until;
 }
@@ -617,15 +617,17 @@ category, while sending is suspended after network errors (see
 L<Sentry::SDK/"SENDING">), while the sender process reported either of
 them or its queue (L<Sentry::SDK/"transport_queue_size">) or socket is
 full, and while L<Mojo::IOLoop> has as many requests pending as it takes.
-As in sentry-python, a rate limit of any category counts, also one that
-spares transactions. Sending without sender process and event loop, a
+Unlike sentry-python, only rate limits of transactions, spans or all
+categories count: a limit of e.g. logs does not sample traces down that
+Sentry still takes. Sending without sender process and event loop, a
 slow Sentry that still answers within L<Sentry::SDK/"http_timeout"> does
 not count; only its network errors do, by the backoff they cause.
 
 =head2 throttled_until
 
-Internal: the epoch until which this process drops envelopes for this
-Sentry on its own, by rate limits or backoff; in the past while it sends.
+Internal: the epoch until which this process drops traces for this
+Sentry on its own, by rate limits of transactions, spans or all categories,
+or by backoff; in the past while it sends.
 The sender process reports it to its worker.
 
 =head2 for_sender_process

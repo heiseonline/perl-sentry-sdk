@@ -1143,8 +1143,10 @@ decision.
 
 While the transport is unhealthy, transactions are sampled less, like
 sentry-python's option of that name: with the first transaction and then at
-most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits any category
-(as in sentry-python, also one that spares transactions), sending is
+most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits
+transactions, spans or everything (unlike sentry-python, not a limit of
+other categories such as logs, which would sample traces down that Sentry
+still takes), sending is
 suspended after network errors (see L</SENDING>), or envelopes
 pile up: the sender process has L</transport_queue_size> of them waiting
 or its socket takes no more, or L<Mojo::IOLoop> has as many requests

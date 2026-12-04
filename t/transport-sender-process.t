@@ -254,7 +254,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
     it 'is unhealthy while its sender says Sentry rate-limits' => sub {
       my $sentry
         = Local::HttpServer->start(
-            "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:log:organization\r\n"
+            "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:span:organization\r\n"
           . "Content-Length: 0\r\n\r\n");
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
       my $transport = Sentry::SDK->get_client->transport;
