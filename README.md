@@ -263,12 +263,12 @@ Databases, caches, HTTP clients and templates (all default):
 
 - [Sentry::Integration::DBI](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADBI)
 
-    Statements and connections of [DBI](https://metacpan.org/pod/DBI).
+    Statements, transactions and connections of [DBI](https://metacpan.org/pod/DBI).
 
 - [Sentry::Integration::DBIxClass](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADBIxClass)
 
     The result sources of [DBIx::Class](https://metacpan.org/pod/DBIx%3A%3AClass) statements, on the spans of the DBI
-    integration.
+    integration, and its transactions (`txn_do`) and savepoints.
 
 - [Sentry::Integration::MongoDB](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMongoDB)
 

@@ -983,6 +983,27 @@ Revision history for Sentry-SDK
       DBIx::Class statements name their result source
       (db.dbix_class.source) and table (db.collection.name), with the
       origin auto.db.dbix_class.
+    - Database transactions show where they begin and end, how long the
+      commit or rollback took and whether it was rolled back: begin_work,
+      commit and rollback of DBI, and turning AutoCommit off and on again
+      (which commits), are spans BEGIN, COMMIT and ROLLBACK (op db, with
+      db.operation.name) and breadcrumbs, like the transaction spans of
+      sentry-python's Django integration and of sentry-java's JDBC
+      integration, but on by default. A failing commit gets the status
+      internal_error; a rollback is no error. No statement is added; storing
+      other attributes costs some 0.2 microseconds more.
+    - DBIx::Class: txn_do is a span (op db.sql.transaction, named after
+      the code if it is a named sub, else txn_do) around its BEGIN,
+      statements and COMMIT or ROLLBACK, with the status internal_error if
+      the code dies; the exception stays the application's, no event is
+      sent for it. txn_begin and txn_scope_guard, which have no code to
+      wrap, show their BEGIN and COMMIT or ROLLBACK. Savepoints of nested
+      transactions are spans like SAVEPOINT savepoint_0, also where the
+      storage sets them without SQL (DBD::Pg).
+    - Exceptions DBIx::Class throws from calls the SDK wraps, and carp and
+      croak of wrapped Perl code (e.g. a failing DBI->connect) name the
+      application's code again ("... at script.pl line 12"), not the
+      SDK's.
     - Sentry::Integration::MongoDB (default): commands of the official
       MongoDB driver as spans (op db) and breadcrumbs (category query),
       from its command monitoring, like sentry-python's PyMongo

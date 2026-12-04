@@ -125,6 +125,117 @@ describe 'Sentry::Integration::DBI' => sub {
     is_deeply [$errsv, scalar $span->spans->@*], ["earlier\n", 2];
   };
 
+  describe 'transactions' => sub {
+    my %sqlite = (
+      'db.system.name' => 'sqlite',
+      'db.driver.name' => 'DBD::SQLite',
+      'db.namespace'   => ':memory:',
+    );
+    my $operation = sub ($sql) {
+      return ['db', $sql, { %sqlite, 'db.operation.name' => $sql }];
+    };
+    my $statement = sub ($sql) {
+      return ['db', $sql, { %sqlite, 'db.query.text' => $sql }];
+    };
+    my $insert = q{INSERT INTO users VALUES ('jane', 'secret')};
+
+    # Of the spans: description, status and whether it finished
+    my $outcome = sub {
+      [map { [$_->description, $_->status, defined $_->timestamp] }
+          $span->spans->@*];
+    };
+
+    # A commit failing: a deferred foreign key violated
+    my $violate_foreign_key = sub {
+      $dbh->do('PRAGMA foreign_keys = ON');
+      $dbh->do('CREATE TABLE teams (id INTEGER PRIMARY KEY)');
+      $dbh->do('CREATE TABLE posts (team INT REFERENCES teams (id)'
+          . ' DEFERRABLE INITIALLY DEFERRED)');
+      $dbh->begin_work;
+      $dbh->do('INSERT INTO posts VALUES (42)');
+      $span->spans([]);
+    };
+
+    it 'records begin_work, commit and rollback as operations' => sub {
+      $dbh->begin_work;
+      $dbh->do($insert);
+      $dbh->commit;
+      $dbh->begin_work;
+      $dbh->rollback;
+
+      is_deeply $recorded->(),
+        [
+          ['BEGIN', $insert, 'COMMIT', 'BEGIN', 'ROLLBACK'],
+          [
+            $operation->('BEGIN'),  $statement->($insert),
+            $operation->('COMMIT'), $operation->('BEGIN'),
+            $operation->('ROLLBACK'),
+          ]
+        ];
+    };
+
+    it 'records turning AutoCommit off and on as BEGIN and COMMIT' => sub {
+      my $was = $dbh->{AutoCommit};
+      $dbh->{AutoCommit} = 0 if $was;
+      $dbh->do($insert);
+      $dbh->rollback;
+      $dbh->{AutoCommit} = 0;
+      $dbh->{AutoCommit} = 1;
+      $dbh->{AutoCommit} = 1;
+      { local $dbh->{AutoCommit} = 0 }
+
+      is_deeply $recorded->()->[1],
+        [
+          $operation->('BEGIN'),    $statement->($insert),
+          $operation->('ROLLBACK'), $operation->('COMMIT'),
+          $operation->('BEGIN'),    $operation->('COMMIT'),
+        ];
+    };
+
+    it 'records nothing new for connections and commits without one' => sub {
+      $span->spans([]);
+      local $SIG{__WARN__} = sub (@) { };
+      my $manual = DBI->connect('dbi:SQLite::memory:', '', '',
+        { AutoCommit => 0, RaiseError => 1, PrintError => 0 });
+      my $automatic = DBI->connect('dbi:SQLite::memory:', '', '',
+        { AutoCommit => 1, RaiseError => 1, PrintError => 0 });
+      $automatic->commit;
+      $automatic->rollback;
+      $manual->commit;
+
+      is_deeply [map { $_->description } $span->spans->@*],
+        ['connect', 'connect', 'COMMIT'];
+    };
+
+    it 'marks a failing commit and rethrows' => sub {
+      $violate_foreign_key->();
+      my $error = eval { $dbh->commit; 1 } ? undef : $@;
+
+      is_deeply [!!($error =~ /FOREIGN KEY constraint failed/), $outcome->()],
+        [!!1, [['COMMIT', 'internal_error', 1]]];
+    };
+
+    it 'marks a commit returning false without RaiseError' => sub {
+      $violate_foreign_key->();
+      local $dbh->{RaiseError} = 0;
+      my $committed = $dbh->commit;
+
+      is_deeply [!!$committed, $outcome->()],
+        [!!0, [['COMMIT', 'internal_error', 1]]];
+    };
+
+    it 'is inactive when the client does not use it' => sub {
+      Sentry::Scope->get_global_scope->set_client(
+        Sentry::Client->new(_options => { default_integrations => 0 }));
+      $dbh->begin_work;
+      $dbh->commit;
+      $dbh->{AutoCommit} = 0;
+      $dbh->{AutoCommit} = 1;
+
+      is_deeply $recorded->(), [[], []];
+    };
+  };
+
   describe 'fetching' => sub {
     my $returned = sub {
       [map { $_->data->{'db.response.returned_rows'} } $span->spans->@*];
@@ -450,6 +561,44 @@ describe 'Sentry::Integration::DBI' => sub {
               "DBD::SQLite::db do failed: no such table: nope at $file line"
             . " $warn_line.\n"
           ],
+        ];
+    };
+
+    it 'name the failing connect of the application' => sub {
+      my $source = 'dbi:SQLite:dbname=/nonexistent/dir/app.db';
+      my ($croak_line, $carp_line, @warnings);
+      my $error = eval {
+        $croak_line = __LINE__ + 1;
+        DBI->connect($source, '', '', { RaiseError => 1, PrintError => 0 });
+      } // $@;
+      {
+        local $SIG{__WARN__} = sub ($warning) { push @warnings, $warning };
+        $carp_line = __LINE__ + 1;
+        DBI->connect($source, '', '', { RaiseError => 0, PrintError => 1 });
+      }
+
+      is_deeply [map {s/.* at (\S+ line \d+)\.\n\z/$1/sr} $error, @warnings],
+        ["$file line $croak_line", "$file line $carp_line"];
+    };
+
+    # Drivers without transactions croak in their STORE written in Perl
+    it 'name the transaction the driver refuses' => sub {
+      my $sponge = DBI->connect('dbi:Sponge:', '', '',
+        { RaiseError => 1, PrintError => 0 });
+      my ($store_line, $begin_line, @errors);
+      eval {
+        $store_line = __LINE__ + 1;
+        $sponge->{AutoCommit} = 0;
+      } or push @errors, $@;
+      eval {
+        $begin_line = __LINE__ + 1;
+        $sponge->begin_work;
+      } or push @errors, $@;
+
+      is_deeply \@errors,
+        [
+          map {"Can't disable AutoCommit at $file line $_.\n"} $store_line,
+          $begin_line
         ];
     };
 

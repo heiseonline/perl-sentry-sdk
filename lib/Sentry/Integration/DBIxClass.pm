@@ -3,10 +3,13 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Scalar::Util             qw(blessed);
 use Sentry::Integration::DBI ();
+use Sentry::Scope            ();
+use Sub::Util                qw(subname);
 
 # The statements of DBIx::Class are recorded by the DBI integration; this
 # one names the result source (table and class) they belong to, which the
-# generated SQL of joins and prefetches hardly shows
+# generated SQL of joins and prefetches hardly shows, and records its
+# transactions
 
 sub origin ($self) {'auto.db.dbix_class'}
 
@@ -14,6 +17,24 @@ sub origin ($self) {'auto.db.dbix_class'}
 # delete) or _insert_bulk (populate); their first argument after the
 # operation names the result source
 my %SOURCE_INDEX = (_execute => 1, _insert_bulk => 0);
+
+# Savepoints of nested transactions (auto_savepoint), which some storages
+# (e.g. that of DBD::Pg) set through methods of the driver rather than SQL;
+# and the savepoint a call without a name means
+my %SAVEPOINT_METHODS = (
+  svp_begin => {
+    operation => 'SAVEPOINT',
+    name      => sub ($storage) { $storage->_svp_generate_name },
+  },
+  svp_release => {
+    operation => 'RELEASE SAVEPOINT',
+    name      => sub ($storage) { $storage->savepoints->[-1] },
+  },
+  svp_rollback => {
+    operation => 'ROLLBACK TO SAVEPOINT',
+    name      => sub ($storage) { $storage->savepoints->[-1] },
+  },
+);
 
 sub install ($self) {
   for my $method (sort keys %SOURCE_INDEX) {
@@ -31,7 +52,66 @@ sub install ($self) {
       }
     );
   }
+
+  # Lexically scoped, unlike txn_begin and txn_scope_guard: a span the
+  # statements of the transaction, its BEGIN and COMMIT or ROLLBACK belong to
+  $self->patch(
+    'DBIx::Class::Storage',
+    'DBIx::Class::Storage',
+    'txn_do',
+    sub ($integration, $orig, $storage, @args) {
+      my $dbh = Sentry::Integration::Base::guarded(sub { $storage->_dbh });
+      return $integration->in_active_span(
+        {
+          op          => 'db.sql.transaction',
+          description => _code_name($args[0]) // 'txn_do',
+          data => { $dbh ? Sentry::Integration::DBI->handle_data($dbh) : () },
+        },
+        sub ($span) { $orig->($storage, @args) }
+      );
+    }
+  );
+
+  for my $method (sort keys %SAVEPOINT_METHODS) {
+    $self->patch(
+      'DBIx::Class::Storage',
+      'DBIx::Class::Storage',
+      $method,
+      sub ($integration, $orig, $storage, @args) {
+        my $code = sub { $orig->($storage, @args) };
+
+        # Recorded like the statements, by the DBI integration
+        my $dbi = Sentry::Scope->get_client->get_integration(
+          'Sentry::Integration::DBI');
+        my $dbh = Sentry::Integration::Base::guarded(sub { $storage->_dbh });
+        return $code->() if !$dbi || !$dbh;
+
+        my $operation = $SAVEPOINT_METHODS{$method}{operation};
+        my $name      = $args[0] // Sentry::Integration::Base::guarded(
+          sub { $SAVEPOINT_METHODS{$method}{name}->($storage) });
+        ## no critic (Variables::ProhibitLocalVars, Variables::ProhibitPackageVars)
+        local $Sentry::Integration::DBI::Context
+          = { origin => $integration->origin };
+        ## use critic
+        return $dbi->record_operation($dbh, $operation, $code,
+          defined $name ? "$operation $name" : $operation);
+      }
+    );
+  }
   return;
+}
+
+# Named code (e.g. txn_do(\&save_order)) tells transactions apart
+sub _code_name ($code) {
+  return undef if ref $code ne 'CODE';
+  my $name = subname($code);
+  return $name =~ /::__ANON__\z/ ? undef : $name;
+}
+
+sub incompatibility ($self, $module) {
+  return undef if $module ne 'DBIx::Class::Storage';
+  return Sentry::Integration::Base::missing_api(
+    map { ['DBIx::Class::Storage', $_] } qw(_svp_generate_name savepoints));
 }
 
 sub _context ($self, $ident) {
@@ -64,7 +144,7 @@ sub _source ($ident) {
 
 =head1 NAME
 
-Sentry::Integration::DBIxClass - Result sources for the spans of DBIx::Class statements
+Sentry::Integration::DBIxClass - Result sources and transactions of DBIx::Class
 
 =head1 DESCRIPTION
 
@@ -78,8 +158,35 @@ joins or prefetches name the source of the result set. Statements DBI
 runs on behalf of such a statement (e.g. fetching an inserted id, or those
 of C<on_connect_do> when it connects) are attributed to its source as well.
 
+Transactions: C<txn_do> is a span (op C<db.sql.transaction>, described by
+the name of the code if it is a named sub, else C<txn_do>, with the data
+of the connection) around the spans of the transaction: its C<BEGIN>,
+statements and C<COMMIT> or C<ROLLBACK> (see
+L<Sentry::Integration::DBI/"Transactions">), nested transactions and
+their savepoints. If the code dies, the span gets the status
+C<internal_error>; the exception stays the application's, no event is
+sent for it, and its return value and context are unchanged.
+
+  $schema->txn_do(\&My::App::Orders::import, $schema, $file);
+  # span "My::App::Orders::import" (op db.sql.transaction) with the
+  # children BEGIN, the statements, COMMIT
+
+C<txn_begin> and C<txn_scope_guard> have no code a span could enclose
+(a guard ends wherever it goes out of scope): they show the C<BEGIN> and
+C<COMMIT> or C<ROLLBACK> spans only. Savepoints of nested transactions
+(C<auto_savepoint>) and of C<svp_begin>, C<svp_release> and
+C<svp_rollback> are spans like C<SAVEPOINT savepoint_0>,
+C<RELEASE SAVEPOINT savepoint_0> and
+C<ROLLBACK TO SAVEPOINT savepoint_0> (op C<db>, with
+C<db.operation.name>), also where the storage sets them through the driver
+rather than SQL (L<DBD::Pg>).
+
+Exceptions DBIx::Class throws name the application's code that called it,
+as without the SDK, not the SDK's wrappers.
+
 It relies on internals of L<DBIx::Class::Storage::DBI> (C<_execute> and
-C<_insert_bulk>); if a release lacks them, it warns and disables itself.
+C<_insert_bulk>) and L<DBIx::Class::Storage> (C<_svp_generate_name>); if
+a release lacks them, it warns and disables itself.
 
 =head1 METHODS
 

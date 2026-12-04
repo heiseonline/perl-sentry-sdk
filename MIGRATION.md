@@ -579,6 +579,7 @@ transactions of applications without the plugin are unwanted.
 |---|---|---|
 | SQL statements | op `sql.query`, data `args` (the bind values) | op `db` (`db.lock` for statements on locks), data `db.system.name`, `db.driver.name`, `db.namespace`, `db.query.text`, `server.address`, `server.port`, `db.response.returned_rows`; bind values only with `record_sql_params`, as `db.params` |
 | DBI connections | | span `connect` (op `db`) with `db.user`, never the password |
+| Database transactions | | spans `BEGIN`, `COMMIT`, `ROLLBACK` (op `db`, `db.operation.name`) of `begin_work`, `commit`, `rollback` and `AutoCommit`; DBIx::Class `txn_do` as span (op `db.sql.transaction`) around them, savepoints as spans `SAVEPOINT …` |
 | Database spans of all integrations | | the attribute names sentry-python 3 sends (`db.system.name`, `db.operation.name`, `db.collection.name`, `db.namespace`, `db.query.text`), not the deprecated `db.system`, `db.operation`, `db.name` |
 | LWP::UserAgent | op `http` | op `http.client` |
 | Mojo templates | op `mojo.template`, named `template "x.html.ep" from DATA section` | op `template.render`, named `x.html.ep` |

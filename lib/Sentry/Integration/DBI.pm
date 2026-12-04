@@ -27,6 +27,10 @@ my @DB_METHODS = qw(
   selectrow_array selectrow_arrayref selectrow_hashref
 );
 
+# Methods beginning or ending a transaction, and the SQL they stand for
+my %TRANSACTION_METHODS
+  = (begin_work => 'BEGIN', commit => 'COMMIT', rollback => 'ROLLBACK');
+
 use constant _MS_PER_SECOND => 1000;
 
 # Statements that take or test locks: waiting for one looks like a slow
@@ -87,6 +91,9 @@ our $Context;         ## no critic (Variables::ProhibitPackageVars)
 
 # Set during a fetch, so that fetch methods calling others count once
 our $In_fetch;        ## no critic (Variables::ProhibitPackageVars)
+
+# Set while DBI->connect connects and sets up the handle
+our $Connecting;      ## no critic (Variables::ProhibitPackageVars)
 
 # Where a statement handle keeps the span of its execution and what has
 # been fetched since; DBI reserves private_* attributes for such uses
@@ -163,6 +170,54 @@ sub install ($self) {
           _fetch_wrapper($FETCHED_ROWS{$method}),
           ref $self, records => \&_fetch_state);
       }
+    }
+  );
+
+  for my $method (sort keys %TRANSACTION_METHODS) {
+    $self->patch(
+      'DBI',
+      'DBI::db',
+      $method,
+      sub ($integration, $orig, $dbh, @args) {
+        my $code = sub { $orig->($dbh, @args) };
+
+        # Ineffective (DBI warns): there is no transaction to end
+        return $code->()
+          if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
+        return $integration->record_operation($dbh,
+          $TRANSACTION_METHODS{$method}, $code);
+      }
+    );
+  }
+
+  # Turning AutoCommit off begins a transaction like begin_work, turning it
+  # on again commits it (see DBI's AutoCommit). Every attribute of every
+  # handle is stored through here: other keys, and what connect sets up, go
+  # to the original without a frame of the SDK.
+  $self->patch(
+    'DBI',
+    'DBI::common',
+    'STORE',
+    sub ($integration, $orig, $handle, $key, $value) {
+      my $code = sub { $orig->($handle, $key, $value) };
+      my $was  = _fetch($handle, 'AutoCommit');
+      return $code->() if !defined $was || !$was == !$value;
+      return $integration->record_operation($handle,
+        $value ? 'COMMIT' : 'BEGIN', $code);
+    },
+    records => sub ($handle, $key, @) {
+      $key eq q{AutoCommit} && !$Connecting && !$In_statement;
+    }
+  );
+
+  # Sets up the attributes passed: a handle starting with AutoCommit off is
+  # no transaction begun yet, and drivers may report it off until set
+  $self->patch(
+    'DBI', 'DBI',
+    'connect',
+    sub ($integration, $orig, @args) {
+      local $Connecting = 1;    ## no critic (Variables::ProhibitLocalVars)
+      return $orig->(@args);
     }
   );
 
@@ -272,36 +327,76 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
   my @params = Sentry::Scope->get_client->get_options->{record_sql_params}
     && $bind->@* ? ('db.params' => [$bind->@*]) : ();
 
-  my $context = $Context // {};
-  my %data    = (
-    _driver_data(_attribute($dbh, 'Driver', 'Name')),
-    defined $sql ? ('db.query.text' => $sql) : (),
-    _connection_data(_attribute($dbh, 'Name')),
-    @params,
-    ($context->{data} // {})->%*,
-  );
-
   my $want = wantarray;
   return $self->in_span(
-    {
-      op          => defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
-      description => $sql,
-      data        => \%data,
-      defined $context->{origin} ? (origin => $context->{origin}) : (),
-    },
+    _span_context(
+      $dbh, defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
+      $sql, { defined $sql ? ('db.query.text' => $sql) : (), @params },
+    ),
     $code,
     sub ($span, $error, @result) {
       $self->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
-      return unless $self->breadcrumbs;
-      $self->add_breadcrumb({
-        type     => 'query',
-        category => 'query',
-        message  => $sql,
-        (@params ? (data => {@params}) : ()),
-      });
+      $self->_add_breadcrumb($sql, @params ? {@params} : ());
     }
+  );
+}
+
+# Like sentry-python's Django integration with db_transaction_spans: what
+# DBI and drivers do through methods rather than SQL of the application,
+# named after the SQL it stands for. Statements and attributes DBI runs and
+# stores meanwhile (e.g. begin_work turning AutoCommit off) are part of it.
+sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
+  return $code->() if $In_statement;
+  local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
+
+  $description //= $operation;
+  my $want = wantarray;
+  return $self->in_span(
+    _span_context(
+      $dbh, 'db', $description, { 'db.operation.name' => $operation }
+    ),
+    $code,
+    sub ($span, $error, @result) {
+      # Without RaiseError, a failure returns false (unseen in void context)
+      $span->status('internal_error')
+        if $span && !defined $error && defined $want && !$result[0];
+      $self->add_query_source($span);
+      $self->_add_breadcrumb($description);
+    }
+  );
+}
+
+sub _span_context ($dbh, $op, $description, $data) {
+  my $context = $Context // {};
+  return {
+    op          => $op,
+    description => $description,
+    data        => {
+      __PACKAGE__->handle_data($dbh), $data->%*,
+      ($context->{data} // {})->%*,
+    },
+    defined $context->{origin} ? (origin => $context->{origin}) : (),
+  };
+}
+
+sub _add_breadcrumb ($self, $message, $data = undef) {
+  return unless $self->breadcrumbs;
+  $self->add_breadcrumb({
+    type     => 'query',
+    category => 'query',
+    message  => $message,
+    $data ? (data => $data) : (),
+  });
+  return;
+}
+
+# The database and server of $dbh, for spans of other integrations as well
+sub handle_data ($class, $dbh) {
+  return (
+    _driver_data(_attribute($dbh, 'Driver', 'Name')),
+    _connection_data(_attribute($dbh, 'Name')),
   );
 }
 
@@ -362,6 +457,13 @@ sub _attribute ($dbh, @path) {
   };
 }
 
+# Like _attribute, for the handle STORE gets: DBI's inner one, whose hash
+# lacks the attributes kept by DBI and drivers
+sub _fetch ($handle, $key) {
+  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+  return eval { $handle->FETCH($key) };
+}
+
 1;
 
 =encoding utf8
@@ -405,6 +507,31 @@ L<Sentry::SDK/"record_sql_params">.
     integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)],
   });
 
+=head2 Transactions
+
+Where a transaction begins and ends, how long its commit or rollback took
+(e.g. syncing to disk, waiting for locks) and whether it was rolled back:
+C<begin_work>, C<commit> and C<rollback> are spans C<BEGIN>, C<COMMIT>
+and C<ROLLBACK> (op C<db>, with C<db.operation.name> and the data of the
+connection) and breadcrumbs, like the transaction spans of sentry-python's
+Django integration (C<db_transaction_spans>) and sentry-java's JDBC
+integration, though on by default. So is turning C<AutoCommit> off
+(C<BEGIN>) and on again, which commits (C<COMMIT>):
+
+  my $was = $dbh->{AutoCommit};
+  $dbh->{AutoCommit} = 0;    # span BEGIN
+  $dbh->do('CALL import_orders()');
+  $dbh->rollback;            # span ROLLBACK
+  $dbh->{AutoCommit} = $was; # span COMMIT (of the transaction begun anew)
+
+A commit or rollback failing gets the status C<internal_error>, also
+when it returns false without C<RaiseError> (unless called in void
+context); a rollback itself is no error. C<commit> and C<rollback> with
+C<AutoCommit> on (ineffective) and the attributes passed to C<connect>
+are not recorded. No statement is added; storing other attributes costs
+some 0.2 microseconds more. Explicit SQL like
+C<< $dbh->do('COMMIT') >> is a statement like any other.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">.
@@ -414,6 +541,27 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 record_operation
+
+  my $result = $integration->record_operation($dbh, 'SAVEPOINT',
+    sub { $storage->_exec_svp_begin($name) }, "SAVEPOINT $name");
+
+Records C<$code>, which does on C<$dbh> what the SQL C<$operation> would
+(e.g. a method of the driver instead of SQL), as a span (op C<db>, the
+description defaulting to C<$operation>, which is its
+C<db.operation.name>) and breadcrumb, and returns its result in the
+caller's context. Statements and operations C<$code> runs are part of it,
+not recorded on their own. For integrations of modules on top of DBI
+(see L<Sentry::Integration::DBIxClass>).
+
+=head2 handle_data
+
+  my %data = Sentry::Integration::DBI->handle_data($dbh);
+
+The data the spans of C<$dbh> carry: C<db.system.name>,
+C<db.driver.name> and, as far as the data source names them,
+C<db.namespace>, C<server.address> and C<server.port>.
 
 =head1 SPAN ORIGIN
 

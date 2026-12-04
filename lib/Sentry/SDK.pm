@@ -705,12 +705,12 @@ Databases, caches, HTTP clients and templates (all default):
 
 =item L<Sentry::Integration::DBI>
 
-Statements and connections of L<DBI>.
+Statements, transactions and connections of L<DBI>.
 
 =item L<Sentry::Integration::DBIxClass>
 
 The result sources of L<DBIx::Class> statements, on the spans of the DBI
-integration.
+integration, and its transactions (C<txn_do>) and savepoints.
 
 =item L<Sentry::Integration::MongoDB>
 

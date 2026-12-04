@@ -694,6 +694,21 @@ L<Sentry::SDK/"enable_db_query_source, db_query_source_threshold_ms">
 Queries insight shows. With L<DBIx::Class>, the spans name the result
 source and its table (L<Sentry::Integration::DBIxClass>).
 
+  $dbh->begin_work;          # span BEGIN (op db)
+  $dbh->do(...);
+  $dbh->commit;              # span COMMIT: how long syncing and locks took
+
+  $schema->txn_do(\&My::App::Orders::import, $schema, $file);
+  # span My::App::Orders::import (op db.sql.transaction), around BEGIN,
+  # the statements, savepoints of nested transactions, COMMIT or ROLLBACK
+
+Transactions show where they begin and end and whether they were rolled
+back: C<begin_work>, C<commit>, C<rollback> and turning C<AutoCommit> off
+and on are spans C<BEGIN>, C<COMMIT> and C<ROLLBACK>
+(L<Sentry::Integration::DBI/"Transactions">); C<txn_do> of DBIx::Class
+is a span around its transaction, with the status C<internal_error> if
+its code dies, which stays the application's exception.
+
   my $users = $mongo->get_database('shop')->get_collection('users');
   $users->find({ email => $email })->all;
   # span (op db): {"find":"users","filter":{"email":"%s"},...}

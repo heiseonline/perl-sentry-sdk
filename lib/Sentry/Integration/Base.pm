@@ -17,6 +17,11 @@ use Time::HiRes                  qw(time);
 # croak report the application's frames, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
+# Likewise for DBIx::Class, which reports its exceptions at the first frame
+# outside of its packages and of those such a frame's package names here
+# (see DBIx::Class::Carp)
+sub _skip_namespace_frames ($class) {'^Sentry::'}    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+
 has breadcrumbs => 1;
 has tracing     => 1;
 
@@ -85,6 +90,10 @@ my %Active;
 # %options go to Sentry::Integration::Patcher::around.
 sub patch ($self, $module, $package, $method, $wrapper, %options) {
   my $class = ref $self;
+
+  # The wrapper is code of the integration: carp and croak of the wrapped
+  # code (e.g. DBI->connect) name the application, as without the SDK
+  Sentry::Base::hide_from_carp($class);
 
   Sentry::Integration::Patcher::when_loaded(
     $module => sub {
