@@ -249,6 +249,10 @@ get '/thumbnails/:id' => [id => qr/\d+/] => sub ($c) {
   $image->Read('xc:white');
   $image->Annotate(text => $c->param('id'), pointsize => 20, x => 20, y => 40);
   $image->Resize(geometry => '32x32');
+  # The watermark is missing: Read returns the error, the thumbnail goes without
+  my $watermark = Image::Magick->new;
+  $image->Composite(image => $watermark, gravity => 'SouthEast')
+    if !$watermark->Read('/app/watermark.png');
   chomp(my $kernel = `uname -s`);
   my $pid = open3(my $in, my $out, undef, 'sort', '-n');
   print $in "$_\n" for 3, 1, 2;

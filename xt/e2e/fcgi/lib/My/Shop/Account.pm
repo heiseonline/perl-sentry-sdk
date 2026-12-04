@@ -3,8 +3,8 @@
 # MySQL, Memcached and Redis, renders with Template Toolkit and calls the
 # Mojolicious frontend with LWP::UserAgent. With the profile "extended" also
 # DBIx::Class, XML::LibXSLT, IPC::Cmd, Net::FTP, MIME::Lite, Net::LDAP,
-# HTML::Template and SOAP::Lite. Sends logs, metrics, feedback and
-# attachments.
+# HTML::Template, SOAP::Lite, Graphics::Magick and Net::Amazon::S3. Sends
+# logs, metrics, feedback and attachments.
 package My::Shop::Account;
 
 use strict;
@@ -21,9 +21,12 @@ use IPC::Cmd ();
 use JSON::PP ();
 use LWP::UserAgent;
 use MIME::Lite;
+use My::Shop::Avatar;
 use My::Shop::Cache;
 use My::Shop::Response;
 use My::Shop::Schema;
+use Net::Amazon::S3;
+use Net::Amazon::S3::Vendor::Generic;
 use Net::FTP;
 use Net::LDAP;
 use Net::LDAP::Util ();
@@ -65,6 +68,7 @@ sub setup {
     quote     => 'quote',
     feedback  => 'feedback',
     login     => 'login',
+    avatar    => 'avatar',
     AUTOLOAD  => 'not_found',
   );
 }
@@ -241,6 +245,42 @@ sub quote {
 
 # Answers what a run mode dies with on purpose; anything else fails the
 # request in the FastCGI loop
+sub storage {
+  state $s3 = Net::Amazon::S3->new(
+    vendor => Net::Amazon::S3::Vendor::Generic->new(
+      host => 'storage:9000', use_https => 0, use_virtual_host => 0,
+      authorization_method => 'Net::Amazon::S3::Signature::V4', default_region => 'us-east-1',
+    ),
+    aws_access_key_id => 'shop', aws_secret_access_key => 'e2e-secret-storage', retry => 0,
+  );
+}
+
+# The customer's avatar from the upload, the default one missing: images,
+# the database and the storage in one request
+sub avatar {
+  my ($self) = @_;
+  my $id = $self->query->param('id');
+  my ($name) = $self->dbh->selectrow_array('SELECT name FROM customers WHERE id = ?', undef, $id);
+
+  my $upload = File::Temp->new(SUFFIX => '.png');
+  my $drawn  = Graphics::Magick->new(size => '64x64');
+  $drawn->Read('xc:white');
+  $drawn->Write(filename => $upload->filename);
+
+  my $avatar = My::Shop::Avatar->new;
+  my $error  = $avatar->Read('/app/fcgi/templates/default-avatar.png');
+  warn "default avatar: $error\n" if $error;
+  $error = $avatar->Read($upload->filename) and die "avatar: $error\n";
+  my $png = $avatar->thumbnail(32);
+
+  my $s3     = storage();
+  my $bucket = $s3->add_bucket({ bucket => 'avatars' }) // $s3->bucket('avatars');
+  $bucket->add_key("customers/$id.png", $png, { content_type => 'image/png' })
+    or die 's3: ' . $s3->errstr;
+  $self->header_add(-type => 'image/png', -charset => '', -x_customer => $name);
+  return $png;
+}
+
 sub error_page {
   my ($self, $error) = @_;
   die $error unless blessed $error && $error->isa('My::Shop::Response');

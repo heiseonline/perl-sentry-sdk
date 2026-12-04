@@ -169,6 +169,9 @@ if (EXTENDED) {
   is request('/account/?rm=staff&uid=jane')->{status}, 200, 'staff';
   is request('/account/?rm=quote&id=1')->{status}, 200, 'quote';
   is request('/invoices/2')->{status}, 200, 'invoice in S3-compatible storage';
+  my $avatar = request('/account/?rm=avatar&id=1');
+  is_deeply [$avatar->@{qw(status)}, $avatar->{headers}{'content-type'}, substr($avatar->{content}, 0, 4)],
+    [200, 'image/png', "\x89PNG"], 'avatar with Graphics::Magick';
   is request('/mirrors/2')->{status}, 500, 'mirror refused by the storage';
   is request('/account/?rm=login&uid=jane&password=e2e-secret-wrong')->{status}, 401,
     'login with a wrong password';
@@ -307,6 +310,7 @@ my @expected_extended = (
   [account  => 'transaction', '#staff'],
   [account  => 'transaction', '#quote'],
   [frontend => 'transaction', '/invoices/'],
+  [account  => 'transaction', '#avatar'],
   [frontend => 'transaction', '/mirrors/'],
   [frontend => 'error',       '/mirrors/'],
   [backend  => 'transaction', '/soap/tax'],
@@ -370,7 +374,7 @@ subtest 'integrations beyond the common stack' => sub {
     auto.subprocess.ipc_cmd auto.template.html_template
     auto.template.libxslt auto.ftp.net_ftp auto.smtp.net_smtp auto.mail.mime_lite
     auto.rpc.soap_lite auto.db.dbix_class auto.db.elasticsearch auto.db.mongodb
-    auto.db.ldap auto.subprocess.readpipe auto.http.net_amazon_s3
+    auto.db.ldap auto.subprocess.readpipe auto.http.net_amazon_s3 auto.image.graphics_magick
   );
 };
 
@@ -682,6 +686,32 @@ subtest 'message with stack trace' => sub {
   my $thread = ((entry($message, 'threads') // {})->{values} // [])->[0] // {};
   is_deeply [map { $_->{function} } grep { $_->{function} } ($thread->{stacktrace}{frames} // [])->@*],
     ['main::check_stock'], 'the stack of its place';
+};
+
+# Graphics::Magick through a subclass, under FastCGI, next to the database
+# and the storage; a failed Read of either module is an error of its span
+subtest 'images with Graphics::Magick and Image::Magick' => sub {
+  plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
+  my $avatar = $event{'account transaction #avatar'} or return fail 'no transaction of the avatar';
+  my @images = map { { $_->%{qw(op description status)} } }
+    sort { $a->{start_timestamp} <=> $b->{start_timestamp} } spans($avatar, origin => 'auto.image.graphics_magick');
+  $_->{description} =~ s{\A(\w+ )/tmp/\S+\.png\z}{$1TEMP} for @images;
+  # Spans that went well have no status
+  is_deeply \@images, [
+    { op => 'image.read',    description => 'Read xc:white',                               status => undef },
+    { op => 'image.write',   description => 'Write TEMP',                                  status => undef },
+    { op => 'image.read',    description => 'Read /app/fcgi/templates/default-avatar.png', status => 'internal_error' },
+    { op => 'image.read',    description => 'Read TEMP',                                   status => undef },
+    { op => 'image.process', description => 'Resize',                                      status => undef },
+    { op => 'image.write',   description => 'ImageToBlob',                                 status => undef },
+  ], 'Graphics::Magick: a span per method of the subclass, a failed Read an error';
+  # Sentry breaks the lines of the statement
+  ok((grep { $_->{description} =~ /\ASELECT name\s+FROM customers\s/ } spans($avatar, op => 'db')), 'with the query');
+  is_deeply [map { $_->{description} } spans($avatar, origin => 'auto.http.net_amazon_s3')],
+    ['S3 CreateBucket', 'S3 PutObject'], 'with the storage';
+
+  my ($watermark) = spans($event{'frontend transaction /thumbnails/'}, description => 'Read /app/watermark.png');
+  is $watermark && $watermark->{status}, 'internal_error', 'Image::Magick: a failed Read an error';
 };
 
 subtest 'credentials stay out of an error' => sub {
