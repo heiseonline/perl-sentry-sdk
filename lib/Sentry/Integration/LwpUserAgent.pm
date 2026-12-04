@@ -16,16 +16,13 @@ sub install ($self) {
       return $orig->($ua, $request, @args)
         if $request->header('x-sentry-auth');
 
-      my $method = $request->method;
-      my $data
-        = $integration->http_request_data($method, $request->uri->as_string);
+      my $method       = $request->method;
+      my $span_context = $integration->http_client_span_context($method,
+        $request->uri->as_string);
+      my $data = $span_context->{data};
 
       return $integration->in_span(
-        {
-          op          => 'http.client',
-          description => "$method $data->{url}",
-          data        => $data,
-        },
+        $span_context,
         sub ($span) {
           $integration->propagate_trace(
             $span,

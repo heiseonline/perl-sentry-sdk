@@ -296,15 +296,41 @@ sub propagate_trace ($self, $span, $url, $header) {
   return;
 }
 
+# What a client library sending its requests over HTTP (e.g. GraphQL::Client)
+# knows about the request it is sending, for the HTTP client integration
+# recording it (see with_http_request_details)
+our $Http_request_details;    ## no critic (Variables::ProhibitPackageVars)
+
+sub with_http_request_details ($self, $details, $code) {
+  local $Http_request_details = $details;    ## no critic (Variables::ProhibitLocalVars)
+  return $code->();
+}
+
 # The span and breadcrumb data of an outgoing HTTP request, as sentry-python
 # records them: the query apart from the URL, both without credentials
 sub http_request_data ($self, $method, $url) {
+  my $details = $Http_request_details // {};
   my ($bare_url, $query)
-    = Sentry::DataScrubber->from_current_client->url_and_query($url);
+    = Sentry::DataScrubber->from_current_client(
+      ($details->{sensitive_query_parameters} // [])->@*)->url_and_query($url);
   return {
     url                   => $bare_url,
     'http.request.method' => $method,
     defined $query && length $query ? ('http.query' => $query) : (),
+    ($details->{data} // {})->%*,
+  };
+}
+
+# The context of the span of an outgoing HTTP request, its data that of the
+# breadcrumb, too
+sub http_client_span_context ($self, $method, $url) {
+  my $data      = $self->http_request_data($method, $url);
+  my $operation = ($Http_request_details // {})->{operation};
+  return {
+    op          => 'http.client',
+    description => "$method $data->{url}"
+      . (defined $operation ? " ($operation)" : ''),
+    data => $data,
   };
 }
 
@@ -584,7 +610,41 @@ L<Sentry::SDK/"get_traceparent, get_baggage">).
 
 For HTTP client integrations: the data of an outgoing request for its span
 and breadcrumb, i.e. C<http.request.method>, C<url> without query, user info
-and fragment, and the filtered query as C<http.query>.
+and fragment, and the filtered query as C<http.query>, with the C<data> of
+L</"with_http_request_details">.
+
+=head2 http_client_span_context
+
+  my $span_context = $integration->http_client_span_context($method, $url);
+  my $data         = $span_context->{data};    # also for the breadcrumb
+
+For HTTP client integrations: the context of the span (op C<http.client>)
+of an outgoing request, with the L</"http_request_data"> as its data. The
+description is the method and the URL, followed by the C<operation> of
+L</"with_http_request_details"> in parentheses, as the JavaScript SDK's
+GraphQL client integration names spans: C<POST
+https://api.example.com/graphql (query GetUser)>.
+
+=head2 with_http_request_details
+
+  my $result = $integration->with_http_request_details(
+    {
+      operation                  => 'query GetUser',
+      data                       => { 'graphql.operation.name' => 'GetUser' },
+      sensitive_query_parameters => ['variables'],
+    },
+    sub { $client->send_over_http(...) }
+  );
+
+For integrations of libraries that send their requests through an HTTP
+client (e.g. L<Sentry::Integration::GraphQLClient>): calls the code in the
+caller's context, and the HTTP client integrations add the details to the
+spans and breadcrumbs of the requests it starts, see
+L</"http_client_span_context">. The values of the
+C<sensitive_query_parameters> in their URLs are filtered. The details apply
+to the requests started while the code runs: also to those that callbacks
+of an event loop it runs (e.g. a blocking Mojo::UserAgent request) start,
+not to those started by callbacks after it returned.
 
 =head2 set_response_length
 

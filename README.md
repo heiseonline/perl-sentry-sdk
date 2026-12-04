@@ -302,6 +302,11 @@ Databases, caches, HTTP clients and templates (all default):
 
     Requests of [AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP).
 
+- [Sentry::Integration::GraphQLClient](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AGraphQLClient)
+
+    Requests of [GraphQL::Client](https://metacpan.org/pod/GraphQL%3A%3AClient): the operation on the span of its HTTP
+    request, a request that failed on the events of the unit of work.
+
 - [Sentry::Integration::NetApnsSimple](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetApnsSimple)
 
     Push notifications sent with [Net::APNS::Simple](https://metacpan.org/pod/Net%3A%3AAPNS%3A%3ASimple).

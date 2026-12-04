@@ -39,6 +39,7 @@ use Sentry::Integration::AnyEventHTTP     ();
 use Sentry::Integration::ArchiveZip       ();
 use Sentry::Integration::NetApnsSimple    ();
 use Sentry::Integration::NetServer        ();
+use Sentry::Integration::GraphQLClient    ();
 
 # Class names as `Package::` barewords: a misspelled or not loaded class is a
 # compile-time error, unlike a quoted string
@@ -79,6 +80,7 @@ my @Default_integrations = (
   Sentry::Integration::AnyEventHTTP::,
   Sentry::Integration::ArchiveZip::,
   Sentry::Integration::NetApnsSimple::,
+  Sentry::Integration::GraphQLClient::,
 );
 
 my %Installed;

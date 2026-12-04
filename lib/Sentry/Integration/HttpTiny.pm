@@ -32,21 +32,18 @@ sub install ($self) {
       my $options = $options[0];
 
       # Wrong arguments croak in HTTP::Tiny, as without the SDK
-      my $data
+      my $span_context
         = (@options ? @options == 1 && ref $options eq 'HASH' : @args == 2)
         && Sentry::Integration::Base::guarded(
-          sub { $integration->http_request_data($method, $url) })
+          sub { $integration->http_client_span_context($method, $url) })
         or return $orig->($http, @args);
+      my $data = $span_context->{data};
 
       # HTTP::Tiny keeps state in the options, and the trace headers go into
       # them: a copy, the application's hash stays as it is
       my $copy = { ($options // {})->%* };
       return $integration->in_span(
-        {
-          op          => 'http.client',
-          description => "$method $data->{url}",
-          data        => $data,
-        },
+        $span_context,
         sub ($span) {
           local $Request = { span => $span, headers => $copy->{headers} };    ## no critic (Variables::ProhibitLocalVars)
           return $orig->($http, $method, $url, $copy);

@@ -62,14 +62,12 @@ sub _start ($self, $tx) {
   my $req    = $tx->req;
   my $method = $req->method;
 
-  my $data   = $self->http_request_data($method, $req->url->to_string);
+  my $span_context
+    = $self->http_client_span_context($method, $req->url->to_string);
+  my $data   = $span_context->{data};
   my $parent = $self->tracing && Sentry::Scope->get_active_span;
-  my $span   = $parent        && $parent->start_child({
-    op          => 'http.client',
-    origin      => $self->origin,
-    description => "$method $data->{url}",
-    data        => $data,
-  });
+  my $span   = $parent
+    && $parent->start_child({ origin => $self->origin, $span_context->%* });
 
   $self->propagate_trace(
     $span,

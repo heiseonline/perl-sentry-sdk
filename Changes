@@ -1046,6 +1046,25 @@ Revision history for Sentry-SDK
       internal_error, a cancelled one (guard dropped, on_header or on_body
       returning false) status cancelled. Trace headers as with HTTP::Tiny.
       Copies of http_request imported before init are instrumented, too.
+    - Sentry::Integration::GraphQLClient (default): requests of
+      GraphQL::Client's execute, like sentry-python's gql integration. The
+      http.client span and breadcrumb of the HTTP request get
+      graphql.operation.type and graphql.operation.name, the span's
+      description the operation after the URL ("POST <url> (query
+      GetUser)"), as the JavaScript SDK's GraphQL client integration does;
+      without operation name the operation is that of the query document,
+      unknown if it has several. A response with errors (also those
+      GraphQL::Client reports for the transport), returned, thrown
+      (unpack) or in a Future, creates no event but a breadcrumb (category
+      graphql); the events captured afterwards in the unit of work, e.g.
+      the application's die after checking the errors, get the GraphQL
+      request as request (api_target graphql), as sentry-python's gql
+      integration adds it to the event of the error it raises. Only the
+      last failed request is kept, until one succeeds or the unit of work
+      ends. The document (also as graphql.document on the span), the
+      variables and the error messages only with send_default_pii;
+      without it, the parameters query and variables of GET requests are
+      filtered from http.query.
     - Sentry::Integration::SoapLite (default): calls of SOAP::Lite as span
       (op rpc, named after the method, with rpc.system soap, rpc.method and
       the endpoint without credentials), status internal_error on faults;

@@ -742,6 +742,22 @@ are not recorded.
 L<SOAP::Lite> (L<Sentry::Integration::SoapLite>): neither parameters nor
 results.
 
+  my $graphql = GraphQL::Client->new(url => 'https://api.example.com/graphql');
+  my $result  = $graphql->execute('query GetUser($id: ID!) { user(id: $id) { name } }',
+    { id => 42 });
+  # span (op http.client): "POST https://api.example.com/graphql (query GetUser)",
+  # with graphql.operation.type and graphql.operation.name;
+  die encode_json($result->{errors}) if $result->{errors};
+  # the event of the die has the GraphQL request as request
+
+L<GraphQL::Client> (L<Sentry::Integration::GraphQLClient>), like
+sentry-python's gql integration: the HTTP client integration records the
+request, this one adds the operation. Errors of the response create no
+event of their own, but a breadcrumb; the events captured afterwards in the
+unit of work (e.g. the request served) get the GraphQL request. The
+document, the variables and the errors only with
+L<Sentry::SDK/"send_default_pii">.
+
   $s3->bucket('photos')->add_key_filename("users/$id/avatar.png", $file);
   # span (op http.client): "S3 PutObject", with aws.s3.bucket and
   # aws.s3.key "users/*/avatar.png" without send_default_pii

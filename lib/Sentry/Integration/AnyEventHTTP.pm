@@ -103,14 +103,11 @@ sub _http_request ($integration, $orig, @args) {
 # trace headers, by which the request is found
 sub _start ($self, $method, $url, $headers) {
   $method = uc $method;
-  my $data   = $self->http_request_data($method, $url);
-  my $parent = $self->tracing && Sentry::Scope->get_active_span;
-  my $span   = $parent        && $parent->start_child({
-    op          => 'http.client',
-    origin      => $self->origin,
-    description => "$method $data->{url}",
-    data        => $data,
-  });
+  my $span_context = $self->http_client_span_context($method, $url);
+  my $data         = $span_context->{data};
+  my $parent       = $self->tracing && Sentry::Scope->get_active_span;
+  my $span         = $parent
+    && $parent->start_child({ origin => $self->origin, $span_context->%* });
 
   # Whatever the application changes in its hash later, the requests of the
   # chain start from the headers it passed

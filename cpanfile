@@ -62,6 +62,8 @@ on 'test' => sub {
   recommends 'DBIx::Class';
   recommends 'EV';
   recommends 'FCGI';
+  recommends 'Future';
+  recommends 'GraphQL::Client';
   recommends 'Image::Magick';
   recommends 'HTML::Template';
   recommends 'HTML::Template::Pro';
