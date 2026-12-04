@@ -69,7 +69,8 @@
             "Test::PerlTidy" : "== 20260110",
             "Test::Pod" : "1.41",
             "Test::Pod::Coverage" : "1.04",
-            "Test::Spellunker" : "v0.2.7"
+            "Test::Spellunker" : "v0.2.7",
+            "Version::Next" : "0"
          }
       },
       "runtime" : {
