@@ -12,7 +12,10 @@ sub origin ($self) {'auto.function.anyevent'}
 
 # Seconds between two checks for buffered data that is due
 has _send_due_interval => 5;
-has _send_due_timer    => undef;
+
+# One per process, as setup_once runs once: not owned by the integration,
+# which goes with its client when the SDK is initialized again
+my $Send_due_timer;
 
 # The watchers of AnyEvent's main API (AnyEvent->timer(cb => ...)) and of
 # the AE API (AE::timer $after, $interval, $cb), which the backends define
@@ -104,7 +107,7 @@ sub _send_due_while_waiting ($self) {
   # The application's loop ends once its own watchers are gone (EV::run)
   $timer->keepalive(0)
     if Scalar::Util::blessed($timer) && $timer->can('keepalive');
-  $self->_send_due_timer($timer);
+  $Send_due_timer = $timer;
   return;
 }
 
