@@ -683,8 +683,10 @@ decision.
 
 While the transport is unhealthy, transactions are sampled less, like
 sentry-python's option of that name: with the first transaction and then at
-most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits any category
-(as in sentry-python, also one that spares transactions), sending is
+most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits
+transactions, spans or everything (unlike sentry-python, not a limit of
+other categories such as logs, which would sample traces down that Sentry
+still takes), sending is
 suspended after network errors (see ["SENDING"](#sending)), or envelopes
 pile up: the sender process has ["transport\_queue\_size"](#transport_queue_size) of them waiting
 or its socket takes no more, or [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) has as many requests
@@ -1163,9 +1165,12 @@ exceptions caught right away, which bounds the work:
 - Up to 5 frames per exception, application code (see
 ["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude))
 first, the innermost first; never those of the SDK.
-- Up to 10 variables per frame, and 10 keys or items per structure, 3 levels
+- Up to 10 variables per frame, and 10 keys or items per structure, 5 levels
 deep, at most 50 values per frame; strings are cut after 1024 characters.
-Objects are sent as their string, without calling `TO_JSON`; tied
+Objects are sent as their string, without calling `TO_JSON`: an object
+overloading `""` as that string, others as `Class=HASH(0x...)`. No
+other overload is called (through `fallback`, stringifying a
+[DBIx::Class::ResultSet](https://metacpan.org/pod/DBIx%3A%3AClass%3A%3AResultSet) would count its rows in the database). Tied
 variables and hashes a loop iterates over with `each` are not looked into.
 - Variables are taken for up to 50 stacks (exceptions or captured events)
 per second and process; the frames of further ones carry none. A rethrown exception keeps the
