@@ -22,6 +22,9 @@ use Mojo::Promise;
 use Scalar::Util 'weaken';
 use Test::Mojo;
 
+# Whether the application has begun /slow, for the client to give up then
+my $slow_started;
+
 {
 
   package MyApp;
@@ -174,6 +177,7 @@ use Test::Mojo;
   }
 
   sub slow ($self) {
+    $slow_started = 1;
     $self->render_later;
     Mojo::IOLoop->timer(
       0.2 => sub {
@@ -674,14 +678,24 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ['GET /ping'];
   };
 
+  # The client gives up once the application has begun, not after a fixed
+  # time: on a slow machine the application could have answered by then
   it 'cancels the transaction of a request the client gave up' => sub {
     my $url = $t->ua->server->nb_url;
+    $slow_started = 0;
     Mojo::IOLoop->client(
       { address => $url->host, port => $url->port },
       sub ($loop, $error, $stream) {
         $stream->write(
           "GET /slow HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
-        Mojo::IOLoop->timer(0.05 => sub { $stream->close });
+        my $poll;
+        $poll = Mojo::IOLoop->recurring(
+          0.001 => sub ($loop) {
+            return if !$slow_started;
+            $loop->remove($poll);
+            $stream->close;
+          }
+        );
       }
     );
     Mojo::IOLoop->one_tick while !$http->requests->@*;

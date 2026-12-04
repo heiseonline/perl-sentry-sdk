@@ -100,4 +100,7 @@ on 'develop' => sub {
   requires 'Test::PerlTidy',      '== 20260110';
   requires 'Test::Pod',           '1.14';
   requires 'Test::Pod::Coverage', '1.04';
+  # Minilla's release (minil prepare) bumps the version with it, an optional
+  # dependency Minilla does not declare
+  requires 'Version::Next',       '0';
 };
