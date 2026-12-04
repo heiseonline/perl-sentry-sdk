@@ -194,6 +194,13 @@ my $idle_since = time;
 my $jobs_started = time;
 isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock-sync.pl)), 0,
   'failing job';
+# Its output, the die message only: the SDK does without PadWalker silently
+my $without_padwalker = do {
+  open my $output, '-|', 'sh', '-c', 'exec "$@" 2>&1', 'sh', @compose, qw(exec -T -e), "E2E_RUN=$run",
+    qw(account perl -I cron/lib -MHidePadWalker cron/price-export.pl) or die "price-export: $!\n";
+  local $/;
+  <$output>;
+};
 sleep $idle_since + IDLE_CONNECTION + 5 - time if $idle_since + IDLE_CONNECTION + 5 > time;
 my %connections_idle = sentry_connections();
 system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
@@ -244,6 +251,7 @@ my @expected = (
   [frontend => 'error',       '/payments/'],
   [backend  => 'transaction', '/discounts/2'],
   [account  => 'error',       'stock-sync'],
+  [account  => 'error',       'price-export'],
   [frontend => 'transaction', '/cart/'],
   [account  => 'transaction', '#feedback'],
   [account  => 'error',       '#feedback'],
@@ -334,7 +342,7 @@ subtest 'integrations beyond the common stack' => sub {
 # A session per request, none of the processes that serve them, and one per
 # run of a job; those with an error event errored or crashed
 subtest 'release health' => sub {
-  my %expected = (total => 1);    # the failing job, which sends no transaction
+  my %expected = (total => 2);    # the failing jobs, which send no transaction
   for my $key (keys %count) {
     my ($type) = $key =~ /\A\S+ (\S+)\z/ or next;
     $expected{total}     += $count{$key} if $type eq 'transaction';
@@ -578,6 +586,17 @@ subtest 'objects in S3-compatible storage' => sub {
   is $error->{contexts}{trace}{trace_id}, $mirror && $mirror->{contexts}{trace}{trace_id}, 'error: in its trace';
   my $raw = $json->encode(api("projects/$org/$project/events/$error->{id}/json/"));
   is_deeply [$raw =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'error: neither secret nor signature';
+};
+
+# A host without PadWalker: the same error, only without local variables
+subtest 'job without PadWalker' => sub {
+  is $without_padwalker, "price export: cannot write /srv/missing/prices.csv: No such file or directory\n",
+    'no word of the SDK on its output';
+  my $error = $event{'account error price-export'} or return fail 'no error of the job';
+  my @frames = frames($error);
+  is_deeply [map { $_->{function} } grep { $_->{function} } @frames], ['main::export_prices'],
+    'its stack trace';
+  is_deeply [grep { $_->{vars} } @frames], [], 'without local variables';
 };
 
 subtest 'credentials stay out of an error' => sub {
