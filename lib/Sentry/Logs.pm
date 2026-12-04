@@ -1,0 +1,120 @@
+package Sentry::Logs;
+use Sentry::Base -base;
+
+use Sentry::Logger qw(logger);
+use Sentry::Scope  ();
+
+# https://develop.sentry.dev/sdk/telemetry/logs/#logger-api
+# Like sentry_sdk.logger: one method per level, fire and forget. The scope
+# and the client have only the generic capture_log.
+
+sub trace ($self, @args) { _log(trace => @args) }
+sub debug ($self, @args) { _log(debug => @args) }
+sub info  ($self, @args) { _log(info  => @args) }
+sub warn  ($self, @args) { _log(warn  => @args) }
+sub error ($self, @args) { _log(error => @args) }
+sub fatal ($self, @args) { _log(fatal => @args) }
+
+# The parameters of a template are a list, attributes a hash: either may
+# be left out. Wrong arguments are reported, logging must not die.
+sub _log ($level, @args) {
+  # Sending a full batch must not change them
+  local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
+  my $template = shift @args;
+  return logger->warn("Sentry::Logs: $level without message")
+    if !defined $template;
+
+  my ($parameters, $given_attributes);
+  for my $arg (@args) {
+    if    (ref $arg eq 'ARRAY') { $parameters = $arg }
+    elsif (ref $arg eq 'HASH')  { $given_attributes = $arg }
+    else { logger->warn("Sentry::Logs: ignoring argument '$arg'") }
+  }
+
+  my %attributes = ($given_attributes // {})->%*;
+  my $body       = $template // '';
+  if ($parameters && $parameters->@*) {
+    # Before formatting: Perls before 5.36 take a number put into a string
+    # for a string from then on
+    $attributes{"sentry.message.parameter.$_"} = $parameters->[$_]
+      for 0 .. $parameters->$#*;
+    $attributes{'sentry.message.template'} = $template;
+    $body = _format($body, $parameters);
+  }
+
+  logger->log("[$level] $body", __PACKAGE__);
+  Sentry::Scope->get_current_scope->capture_log(
+    { level => $level, body => $body, attributes => \%attributes });
+  return;
+}
+
+# A template that does not match its parameters, or parameters that are no
+# numbers for %d, are no reason to warn in the application's log: the
+# parameters are attributes, too
+sub _format ($template, $parameters) {
+  no warnings;    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  return sprintf $template, $parameters->@*;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Logs - Sends structured logs to Sentry
+
+=head1 SYNOPSIS
+
+  my $log = Sentry::SDK->logger;
+
+  $log->info('Cache warmed up');
+  $log->warn('Order %s of %s failed', [$order_id, $customer_id]);
+  $log->error('Payment declined', { 'payment.provider' => 'example' });
+  $log->debug('Took %.1f ms', [$elapsed], { 'cache.hit' => \1 });
+
+=head1 DESCRIPTION
+
+Sends L<logs|https://develop.sentry.dev/sdk/telemetry/logs/> to Sentry, which
+shows them in its Logs view, linked to the trace (and the span, while one is
+active) they were written in. L<Sentry::SDK/"logger"> returns the logger.
+
+Every call sends a log: the call is the decision to send it, as in
+sentry-python. To filter or change logs, use
+L<Sentry::SDK/"before_send_log">. What the application logs with
+L<Mojo::Log> or L<Log::Log4perl> becomes Sentry logs only with
+L<Sentry::SDK/"enable_logs">.
+
+Logs are sent in batches, see L<Sentry::SDK/LOGS>. Each has the
+attributes C<sentry.sdk.name>, C<sentry.sdk.version>, C<sentry.environment>,
+C<sentry.release> (if set) and C<server.address> (the option
+C<server_name>); with L<Sentry::SDK/"send_default_pii">, C<user.id>,
+C<user.name> and C<user.email> of the user of the scope.
+
+With L<Sentry::SDK/"debug">, logs are printed to STDERR as well.
+
+=head1 METHODS
+
+=head2 trace, debug, info, warn, error, fatal
+
+  $log->info($message);
+  $log->info($template, \@parameters);
+  $log->info($template, \%attributes);
+  $log->info($template, \@parameters, \%attributes);
+
+Sends a log of the level. With parameters, the message is the template
+formatted by C<sprintf>, and the template and the parameters are sent as
+the attributes C<sentry.message.template> and
+C<sentry.message.parameter.0>, C<sentry.message.parameter.1> etc., so that
+Sentry can group the logs by template and search them by parameter.
+
+Attributes are strings, numbers, booleans (C<\1> and C<\0>, or JSON
+booleans like C<JSON::PP::true>) and lists of one of them; numbers are sent as
+numbers unless they were used as strings, other data as text. Returns
+nothing.
+
+=head1 SEE ALSO
+
+L<Sentry::SDK/"logger">, L<Sentry::Metrics>
+
+=cut

@@ -1,74 +1,423 @@
 package Sentry::SDK;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
+
+use Carp ();
 
 use version 0.77;
-use Mojo::Util 'dumper';
-use Sentry::Client;
-use Sentry::Hub;
-use Sentry::Logger 'logger';
+use Sentry::CheckIn          ();
+use Sentry::Client           ();
+use Sentry::Env              ();
+use Sentry::Integration      ();
+use Sentry::Integration::CGI ();
+use Sentry::Logger           ();
+use Sentry::Logs             ();
+use Sentry::Metrics          ();
+use Sentry::Options          ();
+use Sentry::Runtime          ();
+use Sentry::Scope            ();
+use Sentry::Tracing::Baggage qw(with_sentry_entries);
+use Sentry::Try              qw(try_catch);
+use Sentry::Util             qw(at_exit uuid4);
+use Time::HiRes              ();
 
 our $VERSION = version->declare('1.3.9');
 
-sub _call_on_hub ($method, @args) {
-  my $hub = Sentry::Hub->get_current_hub();
+# Applications mock these class methods in their tests; code of the SDK
+# therefore uses Sentry::Scope, never Sentry::SDK.
 
-  if (my $cb = $hub->can($method)) {
-    return $cb->($hub, @args);
+sub init ($package, $given_options = {}) {
+  my %given   = Sentry::Options->for_init($given_options // {})->%*;
+  my $options = Sentry::Options->new({
+    %given,
+    _metadata => {
+      ($given{_metadata} // {})->%*,
+      sdk => {
+        name     => 'sentry.perl',
+        packages => [{ name => 'cpan:Sentry-SDK', version => "$VERSION" }],
+        version  => "$VERSION",
+      },
+    },
+  });
+
+  Sentry::Logger::logger()->enable if $options->{debug};
+
+  my $client
+    = $options->{dsn} || $options->{transport} ? _new_client($options) : undef;
+  my $global   = Sentry::Scope->get_global_scope;
+  my $previous = $global->client;
+  $global->set_client($client);
+
+  # A process started by a traced one, e.g. a job runner, continues its
+  # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/).
+  # Before the integrations: one may enter the scopes of a request.
+  my $trace = Sentry::Env::get('SENTRY_TRACE');
+  Sentry::Scope->get_isolation_scope->continue_trace({
+    'sentry-trace' => $trace,
+    baggage        => Sentry::Env::get('SENTRY_BAGGAGE')
+  })
+    if defined $trace;
+
+  $client->setup_integrations if $client;
+
+  # The session of the program. A program serving requests has none, also
+  # if found out only later (see Sentry::Client->capture_session); one
+  # initialized during a request (e.g. under mod_perl) would replace the
+  # session of the request.
+  if ( $client
+    && $options->{auto_session_tracking}
+    && !Sentry::Runtime->is_web_application) {
+    my $isolation = Sentry::Scope->get_isolation_scope;
+    $previous
+      ? $client->continue_application_session($isolation, $previous)
+      : $client->start_session($isolation);
   }
 
-  die
-    "No hub defined or $method was not found on the hub, please open a bug report.";
+  # An empty DSN turns the SDK off on purpose
+  _report_missing_dsn($options)
+    if !$client && !defined $given{dsn} && !$options->{transport};
+
+  # Events still queued in the previous client would be lost otherwise
+  $previous->close if $previous;
+  return;
 }
 
-sub _init_and_bind ($options) {
-  my $hub = Sentry::Hub->get_current_hub();
-  my $client
-    = $options->{dsn} ? Sentry::Client->new(_options => $options) : undef;
-  $hub->bind_client($client);
+# A client whose transport cannot be created would lose every event: the
+# SDK stays off instead, as without DSN. Once per transport class:
+# CGI::Application applications initialize per request, and errors may
+# differ in details like addresses.
+{
+  my %warned;
+
+  sub _new_client ($options) {
+    return try_catch(
+      sub { Sentry::Client->new(_options => $options) },
+      sub ($error) {
+        my $transport = $options->{transport};
+        chomp(my $message = "Sentry::SDK sends nothing: $error");
+        Sentry::Logger::logger()->warn($message)
+          if !$warned{ ref $transport || $transport // '' }++;
+        return undef;
+      }
+    );
+  }
 }
 
-sub init ($package, $options = {}) {
-  $options->{default_integrations} //= [];
-  $options->{dsn}                  //= $ENV{SENTRY_DSN};
-  $options->{traces_sample_rate}   //= $ENV{SENTRY_TRACES_SAMPLE_RATE};
-  $options->{release}              //= $ENV{SENTRY_RELEASE};
-  $options->{environment}          //= $ENV{SENTRY_ENVIRONMENT};
-  $options->{_metadata}            //= {};
-  $options->{_metadata}{sdk}
-    = { name => 'sentry.perl', packages => [], version => $VERSION };
+use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
 
-  logger->active_contexts(['.*']) if $options->{debug} // $ENV{SENTRY_DEBUG};
+# Without a DSN outside of web requests is common (development, tests,
+# commands); in a CGI or FastCGI request, or where an integration knows why
+# it is missing, the DSN was meant to be there. Once per process:
+# CGI::Application applications initialize per request, and children forked
+# after an init in a startup file inherit the flag.
+{
+  my $warned;
 
-  _init_and_bind($options);
+  sub _report_missing_dsn ($options) {
+    my $hint = Sentry::Integration->missing_dsn_hint($options);
+    my $message
+      = _NO_DSN
+      . (
+        defined $hint
+        ? ". $hint"
+        : ' (option dsn or environment variable SENTRY_DSN)');
+    return Sentry::Logger::logger()->log($message)
+      if !defined $hint && !exists $ENV{GATEWAY_INTERFACE};
+    Sentry::Logger::logger()->warn($message) if !$warned++;
+    return;
+  }
 }
 
-sub capture_message ($self, $message, $capture_context = undef) {
-  my $level = ref($capture_context) ? undef : $capture_context;
+sub get_client ($package) {
+  return Sentry::Scope->get_client;
+}
 
-  _call_on_hub('capture_message', $message, $level,
-    { capture_context => ref($capture_context) ? $capture_context : undef, });
+sub get_global_scope ($package) {
+  return Sentry::Scope->get_global_scope;
+}
+
+sub get_isolation_scope ($package) {
+  return Sentry::Scope->get_isolation_scope;
+}
+
+sub get_current_scope ($package) {
+  return Sentry::Scope->get_current_scope;
+}
+
+sub with_scope ($package, $cb) {
+  return Sentry::Scope->with_scope($cb);
+}
+
+sub with_isolation_scope ($package, $cb) {
+  return Sentry::Scope->with_isolation_scope($cb);
+}
+
+sub _capture_context ($capture_context) {
+  return { capture_context => ref $capture_context ? $capture_context : undef };
+}
+
+sub capture_message ($package, $message, $capture_context = undef) {
+  my $level = ref $capture_context ? undef : $capture_context;
+  return Sentry::Scope->get_current_scope->capture_message($message, $level,
+    _capture_context($capture_context));
 }
 
 sub capture_event ($package, $event, $capture_context = undef) {
-  _call_on_hub('capture_event', $event,
-    { capture_context => ref($capture_context) ? $capture_context : undef, });
+  return Sentry::Scope->get_current_scope->capture_event($event,
+    _capture_context($capture_context));
 }
 
 sub capture_exception ($package, $exception, $capture_context = undef) {
-  _call_on_hub('capture_exception', $exception,
-    { capture_context => ref($capture_context) ? $capture_context : undef, });
+  return Sentry::Scope->get_current_scope->capture_exception($exception,
+    _capture_context($capture_context));
 }
 
+# Not the last event: feedback refers to one
+sub capture_feedback ($package, $feedback, $hint = undef) {
+  return Sentry::Scope->get_current_scope->capture_feedback($feedback, $hint);
+}
+
+# The SDK's own diagnostics are Sentry::Logger::logger
+sub logger ($package) {
+  state $logger = Sentry::Logs->new;
+  return $logger;
+}
+
+sub metrics ($package) {
+  state $metrics = Sentry::Metrics->new;
+  return $metrics;
+}
+
+sub last_event_id ($package) {
+  return Sentry::Scope->get_isolation_scope->last_event_id;
+}
+
+# The isolation scope: what applications configure belongs to the whole
+# request (or job), not only to the innermost with_scope block
 sub configure_scope ($package, $cb) {
-  Sentry::Hub->get_current_hub()->configure_scope($cb);
+  $cb->(Sentry::Scope->get_isolation_scope);
+  return;
 }
 
-sub add_breadcrumb ($package, $crumb) {
-  Sentry::Hub->get_current_hub()->add_breadcrumb($crumb);
+sub add_breadcrumb ($package, $crumb, $hint = undef) {
+  Sentry::Scope->get_isolation_scope->add_breadcrumb($crumb, $hint);
+  return;
+}
+
+# Like sentry-python: errors of the whole request get the flags, the active
+# span those evaluated in it
+sub add_feature_flag ($package, $flag, $result) {
+  Sentry::Scope->get_isolation_scope->add_feature_flag($flag, $result);
+  my $span = Sentry::Scope->get_active_span;
+  $span->set_flag($flag, $result) if $span;
+  return;
+}
+
+sub _configure_isolation_scope ($method, @args) {
+  Sentry::Scope->get_isolation_scope->$method(@args);
+  return;
+}
+
+sub set_tag ($package, $key, $value) {
+  _configure_isolation_scope(set_tag => $key, $value);
+}
+
+sub set_tags ($package, $tags) {
+  _configure_isolation_scope(set_tags => $tags);
+}
+
+sub set_extra ($package, $name, $value) {
+  _configure_isolation_scope(set_extra => $name, $value);
+}
+
+sub set_extras ($package, $extras) {
+  _configure_isolation_scope(set_extras => $extras);
+}
+
+sub set_context ($package, $name, $context) {
+  _configure_isolation_scope(set_context => $name, $context);
+}
+
+sub set_user ($package, $user) {
+  _configure_isolation_scope(set_user => $user);
+}
+
+sub set_level ($package, $level) {
+  _configure_isolation_scope(set_level => $level);
+}
+
+sub set_transaction_name ($package, $name, $source = 'custom') {
+  _configure_isolation_scope(set_transaction_name => $name, $source);
+}
+
+sub get_current_span ($package) {
+  return Sentry::Scope->get_active_span;
 }
 
 sub start_transaction ($package, $context, $custom_sampling_context = undef) {
-  return _call_on_hub('start_transaction', $context, $custom_sampling_context);
+  return Sentry::Scope->get_current_scope->start_transaction($context,
+    $custom_sampling_context);
+}
+
+# Like sentry-python's start_span: a child of the active span, else a
+# transaction. The name is the description of a child.
+sub start_span ($package, $context = {}) {
+  my %context = $context->%*;
+  my $name    = delete $context{name};
+  my $parent  = Sentry::Scope->get_active_span;
+  return $parent->start_child({ description => $name, %context }) if $parent;
+  return Sentry::Scope->get_current_scope->start_transaction(
+    { defined $name ? (name => $name) : (), %context });
+}
+
+sub continue_trace ($package, $headers, $cb) {
+  return Sentry::Scope->with_isolation_scope(sub ($scope) {
+
+    # A span of the enclosing code would take precedence over the trace
+    $_->set_span(undef)->set_transaction_name(undef)
+      for $scope, Sentry::Scope->get_current_scope;
+    $scope->continue_trace($headers);
+    return $cb->($scope);
+  });
+}
+
+sub get_traceparent ($package) {
+  return undef if !Sentry::Scope->get_client->is_active;
+  my ($trace_parent) = Sentry::Scope->trace_propagation;
+  return $trace_parent;
+}
+
+sub get_baggage ($package) {
+  return undef if !Sentry::Scope->get_client->is_active;
+  my (undef, $sampling_context) = Sentry::Scope->trace_propagation;
+  return with_sentry_entries(undef, $sampling_context);
+}
+
+# Like sentry-python's capture_checkin; returns the id of the check-in, or
+# undef if it was not sent. Invalid arguments are reported, not thrown: the
+# job with a typo in its monitor configuration must still run.
+sub capture_check_in ($package, $check_in, $monitor_config = undef) {
+  return _invalid_check_in('capture_check_in takes a hash reference')
+    if ref $check_in ne 'HASH';
+  return _invalid_check_in('trace_id is set by the SDK')
+    if exists $check_in->{trace_id};
+  return _invalid_check_in('monitor_config is given twice')
+    if exists $check_in->{monitor_config} && defined $monitor_config;
+  return _capture_check_in($check_in->%*,
+    defined $monitor_config ? (monitor_config => $monitor_config) : ());
+}
+
+# Naming the caller of Sentry::SDK
+sub _invalid_check_in ($reason) {
+  chomp(my $message = Carp::shortmess($reason =~ s/\n\z//r));
+  Sentry::Logger::logger()->warn("Not sending the check-in: $message");
+  return undef;
+}
+
+sub _capture_check_in (%arguments) {
+  # Outside of try_catch, which Carp skips, so would not name the caller
+  my $invalid;
+  my $check_in = try_catch(
+    sub {
+      Sentry::CheckIn->new(%arguments, trace_id => Sentry::Scope->trace_id);
+    },
+    sub ($error) { $invalid = $error; undef }
+  );
+  return _invalid_check_in($invalid) if defined $invalid;
+  return try_catch(
+    sub { Sentry::Scope->get_client->capture_check_in($check_in) },
+    sub ($error) {
+      Sentry::Logger::logger()
+        ->error("Capturing the check-in failed: $error");
+      return undef;
+    }
+  );
+}
+
+# Runs $cb between check-ins in_progress and ok, or error if it dies, like
+# sentry-python's monitor. Returns what $cb returns, rethrows what it dies
+# with. Invalid arguments only cost the check-ins.
+sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
+  Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
+  my %check_in = (monitor_slug => $monitor_slug, check_in_id => uuid4());
+  my $id       = _capture_check_in(
+    %check_in,
+    status => Sentry::CheckIn::IN_PROGRESS,
+    defined $monitor_config ? (monitor_config => $monitor_config) : (),
+  );
+
+  my $started = Time::HiRes::time;
+  my $ended   = sub ($status) {
+    _capture_check_in(
+      %check_in,
+      status   => $status,
+      duration => Time::HiRes::time - $started,
+    ) if defined $id;
+  };
+  return try_catch(
+    sub {
+      my $context = wantarray;
+      my @result;
+      if    ($context)         { @result = $cb->() }
+      elsif (defined $context) { $result[0] = $cb->() }
+      else                     { $cb->() }
+      $ended->(Sentry::CheckIn::OK);
+      return $context ? @result : $result[0];
+    },
+    sub ($error) {
+      $ended->(Sentry::CheckIn::ERROR);
+      die $error;
+    }
+  );
+}
+
+# The session of the program, see "RELEASE HEALTH". A web application has
+# none: it would replace the session of the request.
+sub start_session ($package) {
+  return Sentry::Logger::logger()
+    ->log('A web application has no session of its own')
+    if Sentry::Runtime->is_web_application;
+  Sentry::Scope->get_client->start_session(Sentry::Scope->get_isolation_scope);
+  return;
+}
+
+sub end_session ($package) {
+  Sentry::Scope->get_client->end_application_session;
+  return;
+}
+
+sub flush ($package, $timeout = undef) {
+  return Sentry::Scope->get_client->flush($timeout);
+}
+
+sub close ($package, $timeout = undef) {
+  return Sentry::Scope->get_client->close($timeout);
+}
+
+# Like sentry-python's atexit integration: what is still pending is sent
+# within shutdown_timeout when the process exits normally, also when a
+# prefork worker is stopped gracefully. Exits that skip END blocks
+# (POSIX::_exit, exec, kill -9) lose it.
+END {
+  if (my $client = Sentry::Scope->get_global_scope->client) {
+    # Restored when the block is left; "local $? = $?" would end the
+    # process with 0, as local resets $? before the copy is taken
+    local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
+    try_catch(
+      sub {
+        # The request of a CGI process ends with it: sent with the rest
+        Sentry::Integration::CGI->end_request;
+        Sentry::Logger::logger()->warn('Not all events were sent before exit')
+          if !at_exit(sub {
+            $client->end_application_session;
+            $client->flush;
+          });
+      },
+      sub ($error) {
+        Sentry::Logger::logger()
+          ->error("Sending the pending events at exit failed: $error");
+      }
+    );
+  }
 }
 
 1;
@@ -94,31 +443,969 @@ Sentry::SDK - sentry.io integration
 
 =head1 DESCRIPTION
 
+Captures errors and messages and records performance data (transactions)
+and sends them to L<Sentry|https://sentry.io>, following the behavior of
+Sentry's official SDKs.
+
+This is the reference of the API and the options. L<Sentry::SDK::Manual>
+shows how to set the SDK up for each kind of application (scripts, CGI,
+FastCGI, mod_perl, PSGI, Mojolicious) and how to use it. Upgrading from
+1.x: see the migration guide,
+L<MIGRATION.md|https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRATION.md>.
+
+=head1 SCOPES
+
+Data attached to events (tags, the user, contexts, extra data,
+breadcrumbs, feature flags, the active span) lives in scopes. Like the other
+Sentry SDKs (see
+L<Sentry's scope model|https://develop.sentry.dev/sdk/telemetry/scopes/>),
+this SDK has three of them in effect at any time:
+
+=over
+
+=item global scope
+
+One per process. Data that applies to every event; the client lives here.
+
+=item isolation scope
+
+One per unit of work: a request (the framework plugins clone one for every
+request) or a job (L</with_isolation_scope>). L</"set_tag, set_tags">, L</set_user>,
+L</add_breadcrumb>, L</add_feature_flag>, L</configure_scope> etc. write here.
+It also holds the id of the last event (L</last_event_id>) and the trace
+that errors outside of transactions are linked by.
+
+=item current scope
+
+One per block of code (L</with_scope>). It holds the active span.
+
+=back
+
+An event gets the data of all three, in the order global, isolation,
+current: data of a later scope wins, and data given to the capture call
+wins over all of them. Breadcrumbs of all three are combined in the order
+they were added; feature flags of a later scope count as evaluated after
+those of an earlier one.
+
+Switching scopes uses Perl's C<local>: a block (L</with_scope>,
+L</with_isolation_scope>) restores the previous scopes however it is
+left, also by an exception.
+
+Callbacks of non-blocking code run after the block that registered them has
+been left. Callbacks of L<Mojo::Promise>, L<Mojo::IOLoop> timers and
+non-blocking L<Mojo::UserAgent> requests take the scopes along (see
+L<Sentry::Integration::MojoIOLoop>), as do those of L<AnyEvent> (see
+L<Sentry::Integration::AnyEvent>) and L<AnyEvent::HTTP> requests; for
+others use L<Sentry::Scope/"bind_scopes">.
+
+=head1 DISTRIBUTED TRACING
+
+A service called by another one continues its trace, so that Sentry shows
+one trace across both: the caller's C<http.client> span is the parent of the
+callee's transaction, and the callee follows the caller's sampling decision.
+This works without configuration between services using this SDK or
+another Sentry SDK (see
+L<trace propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation/>):
+
+=over
+
+=item outgoing requests
+
+L<HTTP::Tiny>, L<LWP::UserAgent>, L<Mojo::UserAgent> and L<AnyEvent::HTTP>
+requests carry the C<sentry-trace> and C<baggage> headers (see
+L</trace_propagation_targets>). Entries of other vendors in a C<baggage>
+header the application sets are kept.
+
+=item incoming requests
+
+The framework and server integrations (Mojolicious, Plack, CGI::Application,
+mod_perl, FastCGI) continue the trace of the C<sentry-trace> and C<baggage>
+headers of a request. Malformed headers are ignored: the request starts a
+trace of its own.
+
+=item processes
+
+A process started with the environment variables C<SENTRY_TRACE> and
+C<SENTRY_BAGGAGE> (the values of the headers) continues their trace from
+L</init> on, e.g. a job run by a traced service. Commands run with
+backticks, L<IPC::Open2>, L<IPC::Open3> or L<IPC::Cmd> get them from
+L<Sentry::Integration::Subprocess>.
+
+=item other units of work
+
+Messages of a job queue and the like continue a trace with
+L</continue_trace>; L</"get_traceparent, get_baggage"> give the
+values to pass on, e.g. in HTML meta tags for a browser SDK.
+
+=back
+
+The incoming sampling decision applies even if L</traces_sample_rate> is
+0; without one, the service decides with its own rate. All services of a
+trace decide with the same random number, so services with the same rate
+keep or drop a trace together. With tracing disabled (no
+L</traces_sample_rate>), a service still passes the trace on, and its
+errors are linked to it.
+
+The L<dynamic sampling context|https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/>
+(release, environment, transaction name, sample rate etc. of the service
+that started the trace) is passed on in the C<baggage> header unchanged
+and sent with every event of the trace, so that Sentry samples whole
+traces. Transaction names made from URLs (source C<url>) are left out of
+it, as they may contain ids.
+
+Traces of other Sentry organizations are not continued (see L</org_id>).
+
+=head1 SENDING
+
+Where an application serves many requests in one process, a sender
+process sends its events, like the background thread of sentry-python:
+the SDK hands each envelope to it through a socket and returns at once, so
+neither the response nor the worker waits for Sentry. That is the case
+under L<Plack::Middleware::SentrySDK> (unless the server runs the
+application once, as L<Plack::Handler::CGI> does), also with the
+Mojolicious plugin or L<CGI::Application> served by a PSGI server, and
+with a FastCGI loop (L<Sentry::Integration::FCGI>); each of them tells the SDK when it starts
+serving a request. Under mod_perl (L<Sentry::Integration::ModPerl>) events
+are sent in the cleanup phase after the response instead, unless
+L</background_sender> is 1: a sender per worker costs memory (see below),
+and an Apache runs many workers. The daemons of Mojolicious send in the
+background of their event loop anyway.
+
+Each process gets its own sender on its first event, also each worker a
+preforking server forks; a worker never uses the sender of its parent. The
+sender is a new perl process (started with the perl and C<@INC> of the
+worker) rather than a copy of the worker: it loads only the transport,
+L<HTTP::Tiny> and L<IO::Socket::SSL>, not the worker's memory. That costs
+about 20 to 30 MB resident per worker, much of it shared libraries, whose
+pages all senders share. One sender shared by all workers of a server
+would cost less, but is not implemented. It closes the files of the
+worker, ignores the signals a server sends its process group, and ends
+once its worker has ended and it has sent what it got, within
+L</shutdown_timeout>; a child the worker forked without C<exec> keeps it
+until that child ends or sends an event itself. It is started detached,
+so it is no child of the worker: the application's C<wait> never sees it,
+and it leaves no zombie, also with C<$SIG{CHLD}> ignored. Under taint
+mode it runs with C<PATH> set to F</usr/bin:/bin>. C<ps> shows it as
+S<C<sentry sender of>> the worker's pid.
+
+The sender sends one envelope after the other, keeping the connection to
+Sentry open, and applies the rate limits and client reports itself. At
+most L</transport_queue_size> envelopes wait for it; further ones are
+dropped (C<queue_overflow>). If it ends unexpectedly, the envelopes it got
+are lost (C<network_error>), those it did not get yet are sent by the
+worker itself, as are the following ones until another sender starts with
+the next event, at most every 30 seconds. When Sentry is slow (e.g. at
+exit), events are sent before transactions. If it cannot start at all
+(e.g. no C<fork>, or the new perl cannot load the SDK), the process sends
+without it, as described next. L</background_sender> turns it off.
+
+As it ignores C<TERM>, a service manager that signals the whole process
+group or cgroup (systemd's default C<KillMode=control-group>) cannot stop
+it early: it ends on its own once its worker is gone, at most
+L</shutdown_timeout> seconds later. With a slow or unreachable Sentry, a
+restart of the service may take that much longer.
+
+Everywhere else, i.e. in scripts, under CGI and on Windows, starting a
+process would cost more than it saves: events are sent with L<HTTP::Tiny>,
+and the application waits for the response, at most L</http_timeout>
+seconds. Inside a running L<Mojo::IOLoop> of an application using
+Mojolicious (its daemons, also preforking ones), they are sent in the
+background of the loop with L<Mojo::UserAgent> instead, at most 30 at a
+time; further ones are dropped.
+
+Without sender process, events of a request (of a CGI script, or served
+by L<CGI::Application::Plugin::Sentry> or L<Plack::Middleware::SentrySDK>)
+are held back and sent when the response is complete, at most
+L</transport_queue_size> of them. No request is started after
+L</http_timeout> seconds, so a request started just before may take up
+to twice that; the rest follows with the next request. If the request
+dies, they are sent before the exception leaves the SDK, so that a
+persistent process does not keep them until its next request; the error
+page waits for that at most L</http_timeout> seconds in all. Pending
+events are sent at a normal exit of the process (also of a prefork worker
+stopped gracefully), within L</shutdown_timeout>; with a sender process,
+the exit waits until it has sent them. Exits that skip C<END> blocks
+(C<POSIX::_exit>, C<exec>, C<kill -9>) lose what was not handed over yet.
+A forked child never sends events of its parent.
+
+Failed requests are not retried. While Sentry rate-limits the project
+(C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
+limited categories are dropped. After repeated network errors of requests
+the application waited for, events are dropped for a while (2 seconds,
+doubling up to 5 minutes). Requests in the background, and those cut
+short by the timeout of L</flush>, never suspend sending. A forked child
+keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
+L</send_client_reports>).
+
+While Sentry rate-limits, sending is suspended or envelopes pile up, the
+SDK also samples fewer transactions, so that it adds less to the load on
+its own (see L</enable_backpressure_handling>).
+
+For tests of an application, L<Sentry::Test> captures what it sends
+instead:
+
+  use Sentry::Test;
+
+  my $sentry = Sentry::Test->start;
+
+  # ... exercise the application, e.g. with Test::Mojo ...
+
+  is $sentry->last_event->{message}, 'something went wrong';
+  is_deeply $sentry->discarded_events, [];
+  $sentry->clear;
+
+=head1 INTEGRATIONS
+
+Integrations instrument other modules. The default ones are enabled by
+L</init> and become active once the application loads the module they
+instrument, before or after C<init>; they never load it themselves. An
+integration that does not fit the installed version of its module warns
+once and switches itself off. See L</integrations>,
+L</disabled_integrations> and L</default_integrations> to configure them.
+
+Web frameworks and servers:
+
+=over
+
+=item L<Mojolicious::Plugin::SentrySDK>
+
+Plugin for L<Mojolicious> applications.
+
+=item L<CGI::Application::Plugin::Sentry>, L<Sentry::Integration::CGIApplication>
+
+Every L<CGI::Application> (default; the plugin adds initialization from
+the application's parameters).
+
+=item L<Plack::Middleware::SentrySDK>
+
+Middleware for PSGI applications.
+
+=item L<Sentry::Integration::FCGI>
+
+FastCGI loops of L<FCGI> and L<CGI::Fast> (default).
+
+=item L<Sentry::Integration::CGI>
+
+The request of a CGI script (default).
+
+=item L<Sentry::Integration::ModPerl>
+
+Every request of a mod_perl 2 server (default).
+
+=item L<Sentry::Integration::NetServer>
+
+The parent of a preforking L<Net::Server>, e.g. Starman's master
+(default): sends its logs and metrics while it runs.
+
+=back
+
+Databases, caches, HTTP clients and templates (all default):
+
+=over
+
+=item L<Sentry::Integration::DBI>
+
+Statements, transactions and connections of L<DBI>.
+
+=item L<Sentry::Integration::DBIxClass>
+
+The result sources of L<DBIx::Class> statements, on the spans of the DBI
+integration, and its transactions (C<txn_do>) and savepoints.
+
+=item L<Sentry::Integration::MongoDB>
+
+Commands of the official L<MongoDB> driver.
+
+=item L<Sentry::Integration::Elasticsearch>
+
+Requests of L<Search::Elasticsearch>.
+
+=item L<Sentry::Integration::NetLDAP>
+
+Operations of L<Net::LDAP>.
+
+=item L<Sentry::Integration::Redis>
+
+Commands of L<Redis> and L<Redis::Fast>.
+
+=item L<Sentry::Integration::CacheMemcached>
+
+Operations of L<Cache::Memcached>.
+
+=item L<Sentry::Integration::LwpUserAgent>
+
+Requests of L<LWP::UserAgent> (and L<LWP::Simple>, L<WWW::Mechanize>).
+
+=item L<Sentry::Integration::MojoUserAgent>
+
+Requests of L<Mojo::UserAgent>.
+
+=item L<Sentry::Integration::AnyEventHTTP>
+
+Requests of L<AnyEvent::HTTP>.
+
+=item L<Sentry::Integration::GraphQLClient>
+
+Requests of L<GraphQL::Client>: the operation on the span of its HTTP
+request, a request that failed on the events of the unit of work.
+
+=item L<Sentry::Integration::NetApnsSimple>
+
+Push notifications sent with L<Net::APNS::Simple>.
+
+=item L<Sentry::Integration::MojoTemplate>
+
+Rendering of L<Mojo::Template>.
+
+=item L<Sentry::Integration::TemplateToolkit>
+
+Rendering of L<Template> (Template Toolkit).
+
+=item L<Sentry::Integration::HttpTiny>
+
+Requests of L<HTTP::Tiny>, other than the SDK's own.
+
+=item L<Sentry::Integration::SoapLite>
+
+Calls of L<SOAP::Lite>.
+
+=item L<Sentry::Integration::NetFTP>
+
+Commands of L<Net::FTP>.
+
+=item L<Sentry::Integration::NetSMTP>
+
+Commands of L<Net::SMTP>.
+
+=item L<Sentry::Integration::MIMELite>
+
+Messages sent with L<MIME::Lite>.
+
+=item L<Sentry::Integration::HTMLTemplate>
+
+Parsing and rendering of L<HTML::Template>.
+
+=item L<Sentry::Integration::HTMLTemplatePro>
+
+Rendering of L<HTML::Template::Pro>.
+
+=item L<Sentry::Integration::LibXSLT>
+
+Stylesheets of L<XML::LibXSLT>.
+
+=item L<Sentry::Integration::ImageMagick>
+
+Reading, writing and processing images with L<Image::Magick> and
+C<Graphics::Magick>.
+
+=item L<Sentry::Integration::NetAmazonS3>
+
+Operations of L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>.
+
+=item L<Sentry::Integration::ArchiveZip>
+
+Reading, writing and extracting archives with L<Archive::Zip>.
+
+=back
+
+Logging (default, see L<Sentry::Integration::Logging>):
+
+=over
+
+=item L<Sentry::Integration::MojoLog>
+
+Messages of L<Mojo::Log>.
+
+=item L<Sentry::Integration::Log4perl>
+
+Messages of L<Log::Log4perl>.
+
+=back
+
+Runtime (default):
+
+=over
+
+=item L<Sentry::Integration::DieHandler>
+
+Stack traces of string exceptions, and exceptions that end the program.
+
+=item L<Sentry::Integration::MojoIOLoop>
+
+Scopes of callbacks of L<Mojo::IOLoop>, L<Mojo::Promise> and non-blocking
+L<Mojo::UserAgent> requests, and their errors.
+
+=item L<Sentry::Integration::AnyEvent>
+
+Scopes of callbacks of L<AnyEvent> watchers, condition variables,
+L<AnyEvent::Handle> and L<AnyEvent::DNS>, with any backend.
+
+=item L<Sentry::Integration::FunctionsToTrace>
+
+Spans for the functions of L</functions_to_trace> (enabled by that option).
+
+=item L<Sentry::Integration::Subprocess>
+
+Commands run with backticks, C<qx//>, L<IPC::Open2>, L<IPC::Open3> and
+L<IPC::Cmd> (not C<system> and C<exec>).
+
+=back
+
+Own integrations are written with L<Sentry::Integration::Base>.
+
+=head1 RELEASE HEALTH
+
+With a L</release>, the SDK sends
+L<sessions|https://develop.sentry.dev/sdk/telemetry/sessions/>, from which
+Sentry shows the health of a release: how many runs or requests had errors
+or crashed. This needs no configuration (L</auto_session_tracking>).
+
+=over
+
+=item web applications
+
+Each request is a session (request mode), as in sentry-python: an error
+event captured during the request makes it errored, an exception the
+request died with (which the integrations capture as unhandled) crashed.
+Sessions are counted per minute, release and environment and sent as one
+C<sessions> item through the transport (the sender process where there is
+one): at the end of a request a minute or more after the first pending
+one, with every L</flush>, and at exit. Without a thread, a worker that
+waits for requests keeps them until its next request or its exit; one
+waiting in an L<AnyEvent> loop (Twiggy) sends them once due (see
+L<Sentry::Integration::AnyEvent>). A process ended by a signal it does not
+handle never reaches its exit and loses what it kept: Twiggy has no handler
+for C<TERM>, the signal of systemd and C<docker stop>, so give it one:
+
+  # app.psgi; our: a "my" variable is gone once the file is loaded
+  our $stop = AE::signal TERM => sub { exit };
+
+This works with every web integration: Plack (any PSGI server, preforking ones
+too), Mojolicious (its daemons, also prefork and
+hypnotoad), mod_perl, FastCGI and CGI::Application under CGI.
+
+=item other programs
+
+Scripts, cron jobs, workers: the run of the program is one session
+(application mode, which sentry-python does not start on its own, but
+other SDKs do for applications), started by L</init> and ended at exit,
+as C<exited> or, after an uncaught exception, as C<crashed>; it counts the errors
+captured meanwhile. It is sent at exit (or by L</close>) as a C<session>
+item. A child forked without C<exec> does not end the session of its
+parent. A program that turns out to serve web requests sends no session of
+its own, only those of the requests: also the parent process of
+preforking servers, which serves none itself. Applications with
+L<Mojolicious::Plugin::SentrySDK> count as web applications from the
+start: their commands (hypnotoad hot deploys and stops, C<routes>,
+C<eval>, job queue workers) send no session.
+
+=back
+
+Error events count when they carry an exception (at any level, as in
+sentry-python), or were captured with L</capture_event> at level C<error>
+or C<fatal>; messages and log records never do. Events dropped by
+L</ignore_errors>, event processors or L</before_send> do not count, those
+dropped by rate limits do, and so do those dropped by L</sample_rate>:
+the SDK samples before running event processors and L</before_send>,
+so an error those would drop counts if sampling drops it first. A program
+that is killed (C<kill -9>, C<POSIX::_exit>) sends no session, nor does a
+request the integration never sees the end of.
+
+Sessions are rate limited and counted in client reports as data category
+C<session>.
+
+=head1 CRON MONITORING
+
+L<Cron monitors|https://docs.sentry.io/product/crons/> tell when a job
+did not run, failed, or ran too long. A job checks in when it starts
+(C<in_progress>) and when it ends (C<ok> or C<error>, with its duration),
+see L<check-ins|https://develop.sentry.dev/sdk/telemetry/check-ins/>:
+
+  # e.g. a script run by cron
+  Sentry::SDK->monitor(
+    'nightly-report',
+    sub { build_report() },
+    {
+      schedule       => { type => 'crontab', value => '0 2 * * *' },
+      checkin_margin => 10,           # minutes
+      max_runtime    => 60,           # minutes
+      timezone       => 'Europe/Berlin',
+    }
+  );
+
+The monitor configuration is optional; with it, Sentry creates the
+monitor of the slug, or updates it (upsert). Check-ins carry release,
+environment and the trace of the code running (L</"DISTRIBUTED TRACING">),
+pass no hooks (L</before_send> is for errors), and are rate limited and
+counted in client reports as data category C<monitor>.
+
+=head1 LOGS
+
+L</logger> sends L<logs|https://develop.sentry.dev/sdk/telemetry/logs/>,
+like C<sentry_sdk.logger> of sentry-python: each linked to the trace and
+the active span, with attributes, and searchable in Sentry's Logs view.
+Calling it is the decision to send; the logging integrations send what the
+application logs only with L</enable_logs>. L</before_send_log> filters and
+changes them.
+
+Logs are not sent one by one but in batches of up to 100, as the official
+SDKs do. A batch is sent when it is full, when the next log comes 5 seconds
+or more after the first of the batch, when a request ends (the framework
+and server integrations; after the response, like events), at L</flush>
+and L</close>, and when the process exits. Without a thread there is no
+timer: a script that idles keeps what it collected until one of these. A
+forked child does not send what its parent collected. Batches take the
+same way to Sentry as events (see L</SENDING>); Sentry's rate limits for
+logs apply, discarded logs are counted in the client reports.
+
+=head1 METRICS
+
+L</metrics> sends
+L<metric values|https://develop.sentry.dev/sdk/telemetry/metrics/>:
+counters, gauges and distributions like C<sentry_sdk.metrics> of
+sentry-python, linked to the trace and the active span like logs, and shown
+in Sentry's Metrics view. L</before_send_metric> filters and changes them.
+They are sent in batches of up to 1000, at the same times as logs (see
+L</LOGS>); Sentry's rate limits for metrics apply.
+
 =head1 FUNCTIONS
 
 =head2 init
 
   Sentry::SDK->init(\%options);
 
-Initializes the Sentry SDK in your app. The following options are provided:
+Initializes the SDK: creates the client from the options below and sets
+up the integrations. Call it once, as early as possible: at the start of a
+script, in the startup file of a server (before it forks its workers), or
+let a framework plugin do it (L<Mojolicious::Plugin::SentrySDK>,
+L<CGI::Application::Plugin::Sentry>, L<Plack::Middleware::SentrySDK>).
+L<Sentry::SDK::Manual> shows the setup for each kind of application.
+
+Calling C<init> again replaces the client; the previous one is flushed
+and closed.
+
+Options not given are read from C<SENTRY_*> environment variables where
+noted; empty ones count as unset. Variables missing from C<%ENV>, e.g. in a
+FastCGI request, whose parameters replace C<%ENV>, are taken from the
+environment of the process as it was when the SDK was loaded: deleting one
+from C<%ENV> does not unset it, setting it empty does.
+
+Without a DSN, C<init> says so in a CGI or FastCGI request (once per
+process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
+option turns the SDK off without that message.
+
+Invalid values are replaced by the default and unknown options are
+ignored, each with a warning (unknown ones once per process): a library
+loaded in production must not die over its configuration, unlike
+sentry-python, which raises an error. The client keeps the options it
+uses, see L<Sentry::Client/"get_options">.
+
+The options by topic:
+
+=over
+
+=item Basics
+
+L</dsn>, L</release>, L</environment>, L</dist>, L</server_name>,
+L</debug>, L</auto_session_tracking>
+
+=item Errors
+
+L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
+L</include_source_context>, L</include_local_variables>, L</project_root>,
+L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
+L</max_breadcrumbs>, L</max_attachment_size>
+
+=item Tracing
+
+L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
+L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
+L</"enable_db_query_source, db_query_source_threshold_ms">,
+L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>,
+L</enable_backpressure_handling>
+
+=item Logs and metrics
+
+L</enable_logs>, L</before_send_log>, L</before_send_metric>
+
+=item User feedback
+
+L</before_send_feedback>
+
+=item Privacy
+
+L</send_default_pii>, L</denylist>, L</event_scrubber>,
+L</max_request_body_size>, L</record_sql_params>
+
+=item Limits of event data
+
+L</max_value_length>, L</"normalize_depth and normalize_max_breadth">
+
+=item Integrations
+
+L</integrations>, L</default_integrations>, L</disabled_integrations>
+
+=item Sending
+
+L</transport>, L</background_sender>, L</http_timeout>,
+L</shutdown_timeout>, L</transport_queue_size>,
+L</transport_compression_level>, L</send_client_reports>,
+L</"http_proxy, https_proxy">, L</ca_certs>
+
+=back
 
 =head3 dsn
 
-The DSN tells the SDK where to send the events. If this value is not provided, the SDK will try to read it from the C<SENTRY_DSN> environment variable. If that variable also does not exist, the SDK will just not send any events.
+  Sentry::SDK->init({ dsn => 'https://<key>@<org>.ingest.sentry.io/<project>' });
+
+Where to send the events, as shown in the project's settings in Sentry
+(I<Client Keys (DSN)>). Defaults to the C<SENTRY_DSN> environment variable.
+Without a DSN (and without L</transport>) the SDK captures and sends
+nothing; an empty string turns it off on purpose, without a warning.
 
 =head3 release
 
-Sets the release. Defaults to the C<SENTRY_RELEASE> environment variable.
+The version of the application, e.g. a version number or a commit id, so
+that Sentry can tell in which release an error appeared and when it was
+fixed. Defaults to the C<SENTRY_RELEASE> environment variable.
 
 =head3 environment
 
-Sets the environment. This string is freeform and not set by default. A release can be associated with more than one environment to separate them in the UI (think staging vs prod or similar).
+A free-form name such as C<production> or C<staging>, to tell events of
+the same release in different deployments apart. Defaults to the
+C<SENTRY_ENVIRONMENT> environment variable, else C<production>.
 
-By default the SDK will try to read this value from the C<SENTRY_ENVIRONMENT> environment variable.
+=head3 dist
+
+The distribution of the release, e.g. a build number, for releases that
+are built more than once. Unset by default.
+
+=head3 auto_session_tracking
+
+Whether the SDK sends sessions for L</"RELEASE HEALTH"> on its own, of the
+program and of each web request. Default: 1, as in sentry-python. Sessions
+need a L</release>.
 
 =head3 traces_sample_rate
 
-A number between 0 and 1, controlling the percentage chance a given transaction will be sent to Sentry. (0 represents 0% while 1 represents 100%.) Applies equally to all transactions created in the app. This must be defined to enable tracing.
+  Sentry::SDK->init({ traces_sample_rate => 0.2 });
+
+A number between 0 and 1: the share of transactions that is sent (0.2:
+one in five). Setting it, or L</traces_sampler>, enables tracing; unset,
+no transaction is sent, but traces are still passed on (see
+L</DISTRIBUTED TRACING>). Defaults to the C<SENTRY_TRACES_SAMPLE_RATE>
+environment variable. A transaction continuing an incoming trace follows
+the caller's decision instead.
+
+=head3 functions_to_trace
+
+  Sentry::SDK->init({
+    functions_to_trace => [
+      { qualified_name => 'My::Report::render' },
+      { qualified_name => 'My::Mailer::send', op => 'mail.send' },
+    ],
+  });
+
+Functions to record a span for whenever they are called while a span is
+active, like sentry-python's option of that name: C<qualified_name>, and
+optionally the C<op> (default C<function>) and C<description> (default the
+qualified name) of the span. The span is the active one during the call,
+so spans of what the function does nest in it. Functions are wrapped at
+C<init>, or once their package is loaded as a module; code references
+taken before C<init> and packages defined later in files of another name
+are not traced, so call C<init> early (see
+L<Sentry::Integration::FunctionsToTrace>).
+
+=head3 traces_sampler
+
+  Sentry::SDK->init({
+    traces_sampler => sub ($context) {
+      return 0 if ($context->{request}{url} // '') =~ m{/health\z};
+      return $context->{parent_sampled} // 0.1;
+    },
+  });
+
+Decides per transaction with which rate it is sampled, like sentry-python's
+option of that name, and enables tracing. Called with the sampling context:
+C<transaction_context> (C<name>, C<op>, C<source>, C<origin>, the ids and
+C<parent_sampled>), C<parent_sampled> (the decision of an incoming trace,
+if any), C<request> (C<method>, C<url> and C<headers> of a request the
+framework integrations serve, unscrubbed) and what was passed to
+L</start_transaction>. Returns a rate from 0 to 1 or a boolean; anything
+else, C<undef> included, samples nothing with a warning, as does an error
+of the callback. Takes precedence over the decision of an incoming trace
+and L</traces_sample_rate>; a transaction started with C<sampled> keeps its
+decision.
+
+=head3 enable_backpressure_handling
+
+  Sentry::SDK->init({ enable_backpressure_handling => 0 });
+
+While the transport is unhealthy, transactions are sampled less, like
+sentry-python's option of that name: with the first transaction and then at
+most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits
+transactions, spans or everything (unlike sentry-python, not a limit of
+other categories such as logs, which would sample traces down that Sentry
+still takes), sending is
+suspended after network errors (see L</SENDING>), or envelopes
+pile up: the sender process has L</transport_queue_size> of them waiting
+or its socket takes no more, or L<Mojo::IOLoop> has as many requests
+pending as it takes. Each check that finds one of these halves the sample
+rate once more, down to 1/1024 of it; the first check that finds none
+restores it. The rate of L</traces_sample_rate>, of L</traces_sampler>
+and of an incoming trace's decision is lowered alike. The dynamic
+sampling context carries the lowered rate, also an incoming one, unless the
+transaction follows the incoming decision, as in sentry-python; a transaction started with
+C<sampled> keeps its decision. Transactions dropped that way, which the
+rate alone would have kept, are counted as C<backpressure> in the client
+reports (see L</send_client_reports>). Each process, also each worker a
+server forks, judges its own transport. Enabled by default; 0 samples as
+configured whatever the state of the transport. Custom transports report
+their health with L<Sentry::Transport/"is_healthy">.
+
+=head3 send_default_pii
+
+Set to a true value to send personal data with request data: cookies, the
+C<Cookie> header, forwarding headers with client IPs, the headers with
+which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
+C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
+of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
+without. Disabled by default. Credentials (authorization headers, and
+parameters or headers whose names contain e.g. C<password>, C<secret>,
+C<token> or C<session>) are always replaced by C<[Filtered]>. Of the
+process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
+C<REMOTE_ADDR> with this option) are sent.
+
+Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
+the words of sentry-python: C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and
+C<false>, C<f>, C<no>, C<n>, C<off> or C<0> (any case); C<init> ignores
+other values with a warning. So one application of a
+host can send personal data without changing its code.
+
+=head3 denylist
+
+  Sentry::SDK->init({ denylist => ['customer_id', qr/\Ainternal-/i] });
+
+Further names of parameters, headers, cookies and keys whose values are
+always replaced by C<[Filtered]>, in addition to the built-in list (see
+L<Sentry::DataScrubber>): in the request data, C<extra>, C<user> and the
+data of breadcrumbs and spans, also those the application sets; not in
+contexts and tags, as in sentry-python. Strings match names equal to them
+apart from case and separators, regexes are matched against the name. The
+session cookie of L<Mojolicious::Plugin::SentrySDK> is filtered
+automatically.
+
+=head3 event_scrubber
+
+  Sentry::SDK->init({
+    event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
+  });
+
+What scrubs the data the application sets on events (C<extra>, C<user>,
+the data of breadcrumbs and spans, a request set on an event) before
+L</before_send>, like sentry-python's option of that name: an object with
+an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
+event and returns the scrubbed copy. Defaults to a L<Sentry::DataScrubber>
+with L</denylist>, L</send_default_pii> and L</max_request_body_size>. A
+false value other than C<undef> (e.g. C<0>) turns this scrubbing off; the
+request data the SDK collects is scrubbed anyway, by those options.
+
+=head3 max_request_body_size
+
+How much of a request body (form parameters, JSON) to send: C<never>, C<small>
+(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>.
+Bodies above the limit are left out entirely.
+
+=head3 record_sql_params
+
+Set to a true value to record the bind values of SQL statements in
+breadcrumbs and spans of the DBI integration. Disabled by default, as bind
+values may contain credentials or personal data. Useful while debugging an
+issue.
+
+=head3 enable_db_query_source, db_query_source_threshold_ms
+
+  Sentry::SDK->init({ db_query_source_threshold_ms => 50 });
+
+Like sentry-python's options of these names: spans of database queries
+taking longer than C<db_query_source_threshold_ms> (default 100) name the
+code of the application that ran them, the innermost frame of application
+code (see L</"in_app_include, in_app_exclude">), as C<code.filepath>,
+C<code.lineno>, C<code.function> and C<code.namespace>. Sentry's Queries
+insight shows it with the query. Enabled by default; set
+C<enable_db_query_source> to 0 to disable it.
+
+=head3 trace_propagation_targets
+
+  Sentry::SDK->init({
+    trace_propagation_targets => ['api.example.com', qr{^https://internal\.}],
+  });
+
+The outgoing HTTP integrations add the C<sentry-trace> and C<baggage>
+headers to requests, so that the receiving service can continue the trace
+(see L</DISTRIBUTED TRACING>). This option limits them to URLs matching
+one of the given targets. A
+string is either a host (C<api.example.com>, case-insensitive) or a URL
+prefix (C<https://example.com/api>). A prefix matches URLs with the same
+scheme, host and port whose path is the prefix's path or below it
+(C</api/v1>, not C</apis>). A regex is matched against the whole URL. An
+empty list (C<< [] >>) sends the headers nowhere.
+
+By default the headers are added to all requests, as in sentry-python:
+third-party services the application calls (payment providers, public
+APIs) get them, too. They hold the trace id, the span id and the sampling
+decision, and in C<baggage> the release, environment, organization id,
+public key of the DSN, transaction name (unless made from a URL) and
+sampling values of the service that started the trace; nothing about the
+user or the request.
+List your own services to keep that to them:
+
+  Sentry::SDK->init({
+    trace_propagation_targets => [qr{^https://[^/]*\.example\.com/}],
+  });
+
+Unlike in some other Sentry SDKs, strings are no substrings: as substring,
+C<api.example.com> would also match
+C<https://elsewhere.example/?api.example.com> and send trace ids to a third
+party. Use a regex for other matches.
+
+=head3 org_id
+
+  Sentry::SDK->init({ org_id => '1234' });
+
+The id of the Sentry organization. It defaults to the one in the host of
+a DSN of sentry.io (C<o1234.ingest.sentry.io>); set it for a self-hosted
+Sentry. Incoming traces of another organization are not continued, as
+their ids and sampling decision mean nothing to this one.
+
+=head3 strict_trace_continuation
+
+  Sentry::SDK->init({ strict_trace_continuation => 1 });
+
+Also not continue incoming traces whose organization is unknown, or with
+an organization when this SDK knows none. Disabled by default.
+
+=head3 project_root
+
+  Sentry::SDK->init({ project_root => '/srv/my-app' });
+
+The application's directory: stack trace frames of files below it are
+application code, and their file names are sent relative to it. Defaults
+to the working directory at C<init>; when L<Mojolicious::Plugin::SentrySDK>
+initializes the SDK, to the application's home.
+
+=head3 http_proxy, https_proxy
+
+  Sentry::SDK->init({ https_proxy => 'http://proxy.example.com:3128' });
+
+The HTTP proxy to send through, as with sentry-python: an https DSN uses
+C<https_proxy>, else C<http_proxy>; a plain http DSN uses C<http_proxy>.
+An empty string means no proxy. Unset, the proxy comes from the environment
+of the DSN's scheme: C<https_proxy> or C<HTTPS_PROXY>, C<http_proxy> or
+C<HTTP_PROXY>, then C<all_proxy> or C<ALL_PROXY>, unless C<no_proxy> or
+C<NO_PROXY> lists the Sentry host. In CGI requests clients can set
+C<HTTP_PROXY>, so C<CGI_HTTP_PROXY> takes its place, as in L<HTTP::Tiny>;
+on Windows, whose environment ignores case, also that of C<http_proxy>.
+Only C<http://> proxies are supported; others are ignored with a warning.
+
+=head3 ca_certs
+
+  Sentry::SDK->init({ ca_certs => '/etc/ssl/my-ca.pem' });
+
+A file of the certificates to trust for an https DSN, e.g. of the
+certificate authority of a self-hosted Sentry. Defaults to the certificates
+L<IO::Socket::SSL> uses: C<SSL_CERT_FILE> or C<SSL_CERT_DIR>, else those of
+OpenSSL, else L<Mozilla::CA>. If that is only a directory, sending without
+a running L<Mojo::IOLoop> (with L<HTTP::Tiny>) also trusts a bundle file:
+Mozilla::CA or the system's. Certificates are always verified.
+
+=head3 http_timeout
+
+  Sentry::SDK->init({ http_timeout => 1 });
+
+The seconds an event may take to be sent where the application waits for
+it (with L<HTTP::Tiny>, see L</flush>), from connecting through the TLS
+handshake to the response: default 2. Name resolution is not limited. A
+request taking longer counts as failed, and after repeated failures the SDK
+drops events for a while (see L</SENDING>) instead of letting an
+unreachable Sentry slow down every request. A slow but successful response
+is no failure, as in the official SDKs. Requests in the background of
+L<Mojo::IOLoop> get generous timeouts instead (10 seconds to connect, 30
+for the response), since a handler blocking the loop for a while must not
+make them fail.
+
+=head3 transport_compression_level
+
+  Sentry::SDK->init({ transport_compression_level => 0 });
+
+Envelopes of 30 KB or more are sent gzip-compressed
+(C<Content-Encoding: gzip>) with this level, from 1 (fastest) to 9
+(smallest); the default is zlib's 6. Smaller ones, the usual events, are
+sent as they are, like sentry-ruby does: Sentry mostly runs close to the
+applications, where compressing them would cost CPU time for nothing. 0
+sends every envelope uncompressed.
+
+=head3 send_client_reports
+
+  Sentry::SDK->init({ send_client_reports => 0 });
+
+The SDK tells Sentry how many events, transactions and spans it dropped and
+why (sampling, L</before_send>, rate limits, network errors, full queues
+and others; see
+L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
+so that Sentry's statistics show them. The counts travel with the next
+envelope at most every 30 seconds, and on their own on L</flush> and
+L</close>. Enabled by default; set to 0 to send none.
+
+=head3 shutdown_timeout
+
+  Sentry::SDK->init({ shutdown_timeout => 5 });
+
+The seconds the SDK waits at exit (and by default in L</flush> and
+L</close>) for pending events to be sent, as in sentry-python: default 2. 0
+does not wait; what is pending then is lost, with a warning.
+
+=head3 transport_queue_size
+
+The number of events waiting for the sender process, or held back during a
+request without one (see L</SENDING>), as in sentry-python:
+default 100. Further events are dropped and counted as C<queue_overflow>.
+
+=head3 background_sender
+
+  Sentry::SDK->init({ background_sender => 0 });
+
+Whether a process serving many requests hands its events to a sender
+process of its own instead of waiting for Sentry (see
+L</SENDING>). Unset (the default), it does under PSGI servers
+and FastCGI loops; 1 also under mod_perl, and in the daemons of Mojolicious
+when their event loop cannot send. Like setting
+C<background_worker_threads> to 0 in sentry-ruby, 0 sends every event in
+the process that captured it.
+
+=head3 server_name
+
+The name of the host, sent with every event. Defaults to the host name.
+
+=head3 sample_rate
+
+A number between 0 and 1: the share of error and message events that is
+sent. Defaults to 1 (all). Transactions are sampled with
+L</traces_sample_rate>.
+
+=head3 in_app_include, in_app_exclude
+
+  Sentry::SDK->init({
+    in_app_include => ['My::Shared'],
+    in_app_exclude => ['My::App::Vendored'],
+  });
+
+Stack trace frames are marked as application code (C<in_app>) if their file
+lies below L</project_root> and not in a library directory (perl's own, CPAN,
+local::lib or Carton's C<local/lib/perl5>). These options override that for
+the given module name prefixes: C<My::Shared> matches C<My::Shared> and
+C<My::Shared::Util>, but not C<My::SharedUtil>. C<in_app_include> takes
+precedence.
 
 =head3 before_send
 
@@ -131,13 +1418,239 @@ A number between 0 and 1, controlling the percentage chance a given transaction 
       }
 
       # add a custom tag otherwise
-      $event->tags->{foo} = 'bar';
+      $event->{tags}{foo} = 'bar';
 
       return $event;
-    };
+    },
   });
 
-C<beforeSend> is called immediately before the event is sent to the server, so it’s the final place where you can edit its data. It receives the event object as a parameter, so you can use that to modify the event’s data or drop it completely (by returning C<undef>) based on custom logic and the data available on the event.
+Called for error and message events immediately before they are sent, so
+it's the final place where you can edit their data. Return the (modified)
+event, or C<undef> to drop it. For exceptions,
+C<< $hint->{original_exception} >> holds the captured exception.
+
+Without L</before_send_transaction>, C<before_send> also gets transactions
+(C<< type => 'transaction' >>), as in 1.x. This is deprecated and will be
+removed in 3.0: set C<before_send_transaction> to handle transactions
+there, and C<before_send> gets errors and messages only, as in the other
+Sentry SDKs.
+
+C<< $event->{contexts}{trace}{dynamic_sampling_context} >> is internal: the
+SDK moves it into the envelope header after the callback. A callback that
+replaces C<< $event->{contexts}{trace} >> should keep it.
+
+=head3 before_send_transaction
+
+  Sentry::SDK->init({
+    before_send_transaction => sub ($transaction, $hint) {
+      return undef if $transaction->{transaction} eq '/metrics';
+      return $transaction;
+    },
+  });
+
+Called for transactions immediately before they are sent, after
+L</ignore_transactions> and the event processors, like sentry-python's
+option of that name. Gets the transaction as it would be sent (a hash with
+C<< type => 'transaction' >>, C<transaction> (the name), C<contexts>
+(C<trace> with C<op> and C<status>), C<spans>, C<request>, C<tags> etc.)
+and the hint. Return it, changed or not, or C<undef> to drop it. Spans
+removed from C<spans> are dropped, too. Dropped transactions and spans are
+counted in the client reports (see L</send_client_reports>); a callback
+that dies drops the transaction and is logged.
+
+  before_send_transaction => sub ($transaction, $hint) {
+    # Keep only slow database queries
+    $transaction->{spans} = [
+      grep { $_->{op} ne 'db' || $_->{timestamp} - $_->{start_timestamp} > 0.1 }
+        $transaction->{spans}->@*
+    ];
+    return $transaction;
+  },
+
+To drop transactions by name, L</ignore_transactions> is simpler; to send
+only some, use L</traces_sampler>, which decides before the transaction
+records anything. As with L</before_send>,
+C<< $transaction->{contexts}{trace}{dynamic_sampling_context} >> is
+internal and must be kept.
+
+=head3 before_send_feedback
+
+  Sentry::SDK->init({
+    before_send_feedback => sub ($event, $hint) {
+      delete $event->{contexts}{feedback}{contact_email};
+      return $event;
+    },
+  });
+
+Like L</before_send>, but for feedback (L</capture_feedback>), which
+C<before_send> does not get.
+
+=head3 before_send_log
+
+  Sentry::SDK->init({
+    before_send_log => sub ($log, $hint) {
+      return undef if $log->{level} eq 'debug';
+      $log->{attributes}{tenant} = My::App->tenant;
+      return $log;
+    },
+  });
+
+Called for each log (see L</LOGS>) before it is buffered for
+sending: return the (modified) log, or C<undef> to drop it. The log has the
+fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
+C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
+(while a span is active) and C<attributes>, a hash of plain values; the
+hint is empty.
+
+=head3 before_send_metric
+
+Like L</before_send_log>, for metric values: they have the fields
+C<timestamp>, C<type> (C<counter>, C<gauge>, C<distribution>), C<name>,
+C<value>, C<unit> (if given), C<trace_id>, C<span_id> and C<attributes>.
+
+=head3 ignore_errors
+
+  Sentry::SDK->init({
+    ignore_errors => ['My::NotFound', qr/^Client closed connection/],
+  });
+
+Exceptions to drop: a string is a class name, matching exceptions of that
+class and its subclasses (or, for exceptions that are no objects, the
+reference type, e.g. C<HASH>); a regex is matched against the exception
+message.
+
+=head3 ignore_transactions
+
+  Sentry::SDK->init({
+    ignore_transactions => ['/health', qr{^GET /static/}],
+  });
+
+Transactions to drop by name. As in other Sentry SDKs, strings are regexes
+matching the end of the name (C</health> drops C<GET /health>); pass
+C<qr//> objects for other matches.
+
+=head3 before_breadcrumb
+
+  Sentry::SDK->init({
+    before_breadcrumb => sub ($breadcrumb, $hint) {
+      return undef if ($breadcrumb->{category} // '') eq 'query';
+      return $breadcrumb;
+    },
+  });
+
+Called for every breadcrumb before it is added to the scope, with the hint
+given to L</add_breadcrumb>. Return the (modified) breadcrumb, or C<undef>
+to drop it.
+
+=head3 max_breadcrumbs
+
+The number of breadcrumbs kept per scope and attached to an event (the
+newest of all scopes in effect), default 100 or the value of the
+C<SENTRY_MAX_BREADCRUMBS> environment variable. Breadcrumbs are attached to
+errors and messages, not to transactions.
+
+=head3 max_spans
+
+The maximum number of child spans recorded per transaction, default 1000.
+Further spans work, but are not sent.
+
+=head3 max_value_length
+
+Strings in events are cut after this many characters, default 8192:
+messages, exception values, breadcrumbs (e.g. SQL statements), span
+descriptions and data, request data (e.g. header values), contexts, extra
+data and the user. 0 disables the limit, except for exception values,
+which are always cut at 65,536 characters. Tag values are always limited
+to 200 characters.
+
+=head3 normalize_depth and normalize_max_breadth
+
+Limits for the data of contexts, extra, user, request and breadcrumbs:
+structures deeper than C<normalize_depth> levels (default 10) are replaced by
+C<[Object]> or C<[Array]>, only the first C<normalize_max_breadth> (default
+1000) keys or items are kept. Reference cycles are broken, objects are sent
+as the result of their C<TO_JSON> method or as string.
+
+=head3 attach_stacktrace
+
+Messages (L</capture_message>) get the stack trace of the place they were
+captured at. Disabled by default, as in the official SDKs: Sentry groups
+messages by their text then, otherwise by the stack trace.
+
+=head3 enable_logs
+
+What the application logs with L<Mojo::Log> or L<Log::Log4perl> is sent as
+Sentry logs as well (see L</LOGS>), from the C<logs_level> of
+the logging integration on (default C<info>, see
+L<Sentry::Integration::Logging/"logs_level">). Off by default: logs count
+against a quota of their own, and an application may log a lot. Logs sent
+with L</logger> do not need it.
+
+=head3 max_attachment_size
+
+Attachments (L<Sentry::Attachment>) larger than this many bytes are not
+sent, default 20 MiB.
+
+=head3 include_source_context
+
+Stack trace frames carry the surrounding lines of source code. Enabled by
+default. Only Perl files (C<.pm>, C<.pl>, C<.t>, C<.cgi>, C<.fcgi>,
+C<.psgi>, C<.plx>, and files without extension starting with a C<perl>
+shebang line) and templates (C<.ep>, C<.mt>, C<.tt>, C<.tt2>, C<.tmpl>,
+C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
+code (C<#line>) and must not make the SDK send arbitrary files. Set to 0 to
+send no source code to Sentry.
+
+=head3 include_local_variables
+
+Stack trace frames of exceptions carry the values of the lexical (C<my>)
+variables in scope where the exception was thrown, like sentry-python's
+option of that name; in a named subroutine, the lexicals of the file only
+if it uses them. Enabled by default; it needs L<PadWalker>, a dependency of
+the SDK, and frames carry no variables should it fail to load. Set to 0 to
+send none.
+
+Frames taken where an event is captured carry them as well: those of
+messages with L</attach_stacktrace>, and those of an exception that was
+never thrown where the die handler saw it (L</capture_exception> takes the
+stack of its caller then), as in sentry-python. These frames are still live,
+their values are taken right then, within the same limits.
+
+Perl unwinds the frames before an exception can be captured, so the
+values are taken when it is thrown, by the die handler (see
+L<Sentry::Integration::DieHandler>), and copied right away, so that no
+object lives longer because of it. That happens at every C<die>, also of
+exceptions caught right away, which bounds the work:
+
+=over
+
+=item *
+
+Up to 5 frames per exception, application code (see
+L</"in_app_include, in_app_exclude">)
+first, the innermost first; never those of the SDK.
+
+=item *
+
+Up to 10 variables per frame, and 10 keys or items per structure, 5 levels
+deep, at most 50 values per frame; strings are cut after 1024 characters.
+Objects are sent as their string, without calling C<TO_JSON>: an object
+overloading C<""> as that string, others as C<Class=HASH(0x...)>. No
+other overload is called (through C<fallback>, stringifying a
+L<DBIx::Class::ResultSet> would count its rows in the database). Tied
+variables and hashes a loop iterates over with C<each> are not looked into.
+
+=item *
+
+Variables are taken for up to 50 stacks (exceptions or captured events)
+per second and process; the frames of further ones carry none. A rethrown exception keeps the
+variables of its first throw.
+
+=back
+
+The values are scrubbed like the other data of the event (see
+L</denylist>): C<$password> or the C<Authorization> key of C<%headers> are
+sent as C<[Filtered]>.
 
 =head3 integrations
 
@@ -145,15 +1658,60 @@ C<beforeSend> is called immediately before the event is sent to the server, so i
     integrations => [My::Integration->new],
   });
 
-Enables your custom integration. Optional.
+Adds custom integrations and configures the default ones: an instance of a
+default integration class replaces the default instance.
+
+  Sentry::SDK->init({
+    integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)],
+  });
+
+Integrations instrument a module once it is loaded, regardless of whether it
+is loaded before or after C<init>. They never load modules themselves. Their
+constructors die on unknown arguments, so a misspelt one is noticed.
 
 =head3 default_integrations
 
-This can be used to disable integrations that are added by default. When set to a falsy value, no default integrations are added.
+  Sentry::SDK->init({ default_integrations => 0 });
+
+Set to a false value to skip the integrations that are enabled by default
+(see L</INTEGRATIONS>), including the die handler that reports uncaught
+exceptions. Custom L</integrations> are enabled nevertheless.
+
+Integrations patch code process-wide and only once, but a patched call is
+only recorded while the current client has the integration enabled. An
+C<init> with other integration options therefore takes effect.
+
+=head3 disabled_integrations
+
+  Sentry::SDK->init({
+    disabled_integrations => ['Sentry::Integration::Redis'],
+  });
+
+Integrations not to use, as class names or instances, like sentry-python's
+option of that name: e.g. one default integration, keeping the others. A
+class that is neither an integration of the SDK nor one of
+L</integrations> (e.g. misspelt) is ignored with a warning.
+
+=head3 transport
+
+  Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+
+The L<Sentry::Transport> that delivers the envelopes: an instance, or the
+name of a class, which is loaded and created with C<from_options> by
+C<init> (if that dies, C<init> warns and the SDK stays off). Defaults
+to L<Sentry::Transport::Http>. With a transport given, the SDK captures
+events also without L</dsn>, e.g. into L<Sentry::Transport::Memory>; tests of
+an application use L<Sentry::Test>, which does that for every C<init>.
 
 =head3 debug
 
-Enables debug printing.
+Enables debug printing of all contexts to STDERR.
+
+Debug printing can also be enabled with the C<SENTRY_DEBUG> environment
+variable: C<SENTRY_DEBUG=1> enables all contexts, a comma separated list of
+context names only the matching ones, C<*> works as wildcard
+(e.g. C<SENTRY_DEBUG=Tracing,Sentry::Transport::*>). The C<debug> option
+takes precedence and enables all contexts.
 
 =head2 add_breadcrumb
 
@@ -163,7 +1721,36 @@ Enables debug printing.
     level => Sentry::Severity->Info,
   });
 
+  Sentry::SDK->add_breadcrumb(\%breadcrumb, \%hint);
+
+Adds the breadcrumb to the isolation scope. The optional hint is passed to
+L</before_breadcrumb>.
+
 You can manually add breadcrumbs whenever something interesting happens. For example, you might manually record a breadcrumb if the user authenticates or another state change happens.
+
+=head2 add_feature_flag
+
+  my $enabled = $flags->is_enabled('new-checkout');
+  Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
+
+Records the result of a feature flag evaluation, like
+C<sentry_sdk.feature_flags.add_feature_flag> of sentry-python: call it
+wherever the application evaluates a flag. Sentry shows the flags of an
+error in its Feature Flags section and can tell which flags errors come
+with.
+
+The result is recorded in the isolation scope, which keeps the 100 flags
+evaluated last (see L<Sentry::FeatureFlags>); the errors and messages
+captured in the request or job carry them as C<flags> context
+(transactions do not, as in sentry-python). The active span, if any, gets
+the data C<flag.evaluation.new-checkout>, for the first 10 flags evaluated
+in it (see L<Sentry::Tracing::Span/"set_flag">).
+
+Sentry knows boolean flags only: the result is taken by Perl's truth,
+C<0>, C<''> and C<undef> are false, everything else (also the string
+C<'off'>) is true. Record flags of other types (variants, numbers) as
+tags (L</"set_tag, set_tags">), or a boolean of your own, e.g.
+C<< $variant eq 'b' >>.
 
 =head2 capture_exception
 
@@ -175,6 +1762,29 @@ You can manually add breadcrumbs whenever something interesting happens. For exa
   }
 
 You can pass an error object to capture_exception() to get it captured as event. It's possible to throw strings as errors.
+
+Stack traces are taken from the exception if it carries one: Mojo::Exception,
+Exception::Class, Throwable with StackTrace::Auto and others providing a
+L<Devel::StackTrace> via C<trace> or C<stack_trace>. String exceptions get the
+stack trace recorded by the die handler integration, others the one of the
+C<capture_exception> call. Exceptions found via
+C<cause>, C<previous> or C<previous_exception> are reported as chained
+exceptions.
+
+Exceptions nobody catches, which end the program, are captured
+automatically (see L<Sentry::Integration::DieHandler>).
+
+All C<capture_*> functions return the id of the event, or C<undef> if it
+was not sent (no DSN, dropped by sampling, L</ignore_errors>,
+L</before_send> or an event processor, or an error inside the SDK).
+
+=head2 last_event_id
+
+  my $event_id = Sentry::SDK->last_event_id;
+
+The id of the last error or message event sent in the current isolation
+scope (i.e. by this request; transactions don't count), e.g. to show it to
+the user. C<undef> if none was sent.
 
 =head2 capture_message
 
@@ -188,6 +1798,45 @@ Another common operation is to capture a bare message. A message is textual info
 
 Captures a manually created event and sends it to Sentry.
 
+=head2 capture_feedback
+
+  my $event_id = Sentry::SDK->capture_feedback({
+    message             => 'The checkout button does nothing',
+    name                => 'Jane Doe',
+    email               => 'jane@example.com',
+    url                 => 'https://example.com/checkout',
+    associated_event_id => Sentry::SDK->last_event_id,
+  });
+
+Sends L<feedback|https://develop.sentry.dev/sdk/telemetry/feedbacks/> of a
+user, e.g. from a feedback form, which Sentry shows under User Feedback and
+with the event of C<associated_event_id>. Only C<message> is required; it
+is cut at 4096 characters. Feedback gets the data of the scopes, their
+attachments, and those of the optional hint:
+
+  Sentry::SDK->capture_feedback({ message => $text },
+    { attachments => [{ bytes => $screenshot, filename => 'screen.png' }] });
+
+It is neither sampled nor passed to L</before_send>, but to
+L</before_send_feedback>. Returns the event id, C<undef> if nothing was
+sent; L</last_event_id> stays as it is.
+
+=head2 logger
+
+  Sentry::SDK->logger->info('Order %s placed', [$order_id],
+    { 'order.items' => 3 });
+
+The logger sending structured logs to Sentry, see L<Sentry::Logs> and
+L</LOGS>.
+
+=head2 metrics
+
+  Sentry::SDK->metrics->count('order.placed');
+  Sentry::SDK->metrics->distribution('order.value', $total,
+    { unit => 'euro' });
+
+Sends metrics to Sentry, see L<Sentry::Metrics> and L</METRICS>.
+
 =head2 configure_scope
 
   Sentry::SDK->configure_scope(sub ($scope) {
@@ -195,7 +1844,110 @@ Captures a manually created event and sends it to Sentry.
     $scope->set_user({id => 1, email => "john.doe@example.com"});
   });
 
-When an event is captured and sent to Sentry, event data with extra information will be merged from the current scope. The C<configure_scope> function can be used to reconfigure the current scope. This for instance can be used to add custom tags or to inform sentry about the currently authenticated user. See L<Sentry::Hub::Scope> for further information.
+Passes the isolation scope to the callback, i.e. the data applies to
+the whole request or job, not only to the innermost L</with_scope> block.
+See L</SCOPES> and L<Sentry::Scope>.
+
+=head2 set_tag, set_tags
+
+  Sentry::SDK->set_tag(page_locale => 'de-at');
+  Sentry::SDK->set_tags({ page_locale => 'de-at', tenant => 'acme' });
+
+Sets tags on the isolation scope. Tags are indexed by Sentry and can be
+searched and filtered by.
+
+=head2 set_extra, set_extras
+
+  Sentry::SDK->set_extra(order => { id => 42, items => 3 });
+  Sentry::SDK->set_extras({ order => { id => 42 }, cart => [...] });
+
+Sets additional data on the isolation scope. It is not indexed.
+
+=head2 set_context
+
+  Sentry::SDK->set_context(character => { name => 'Mighty Fighter', level => 19 });
+  Sentry::SDK->set_context(character => undef);    # removes it
+
+Sets (or, with C<undef>, removes) a named context on the isolation scope.
+
+=head2 set_user
+
+  Sentry::SDK->set_user({ id => 42, username => 'jane' });
+
+Sets the user on the isolation scope. Mind your privacy obligations.
+
+=head2 set_level
+
+  Sentry::SDK->set_level(Sentry::Severity->Warning);
+
+Sets the level of all events captured in the isolation scope.
+
+=head2 set_transaction_name
+
+  Sentry::SDK->set_transaction_name('GET ' . ref $page);
+  Sentry::SDK->set_transaction_name('checkout', 'view');
+
+Renames the transaction of the request (or job), with the source C<custom>
+unless given (see L<the sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>),
+and gives errors captured in the isolation scope the same name. The
+framework integrations keep a C<custom> name. Same as
+C<< Sentry::SDK->get_isolation_scope->set_transaction_name >>, see
+L<Sentry::Scope/"set_transaction_name">.
+
+=head2 with_scope
+
+  Sentry::SDK->with_scope(sub ($scope) {
+    $scope->set_tag(batch => $batch_id);
+    Sentry::SDK->capture_message('batch failed');
+  });
+
+Runs the callback with a clone of the current scope as current
+scope, so that changes don't outlive the callback. Returns the callback's
+result and rethrows its exceptions.
+
+Top-level functions such as L</"set_tag, set_tags"> write to the isolation scope, so
+their data outlives the block; change the scope given to the callback
+instead.
+
+C<< $scope->clear_breadcrumbs >> on the given scope also hides the
+breadcrumbs the global and isolation scope hold at that moment from events
+captured in the block: the event gets no breadcrumb added before, but
+those added afterwards to any scope.
+
+=head2 with_isolation_scope
+
+  Sentry::SDK->with_isolation_scope(sub ($scope) {
+    Sentry::SDK->set_user({ id => $job->user_id });
+    $job->run;
+  });
+
+Runs the callback with clones of the isolation and the current scope, e.g.
+for a job of a worker process. The callback gets the isolation scope.
+Returns the callback's result and rethrows its exceptions.
+
+=head2 get_global_scope, get_isolation_scope, get_current_scope
+
+  Sentry::SDK->get_isolation_scope->set_tag(tenant => 'acme');
+
+The scopes in effect, see L</SCOPES> and L<Sentry::Scope>.
+
+=head2 get_client
+
+  my $client = Sentry::SDK->get_client;
+
+The client of the current scope, else of the isolation scope, else of the
+global scope, where L</init> puts it. Never C<undef>: before L</init> and
+without DSN it is a L<Sentry::Client::NoOp>, which sends nothing. Its
+options are readable with C<< Sentry::SDK->get_client->get_options >> (see
+L<Sentry::Options>).
+
+=head2 get_current_span
+
+  my $span = Sentry::SDK->get_current_span;
+  my $child = $span && $span->start_child({ op => 'task' });
+
+The span (or transaction) of the current scope, else of the isolation or
+global scope, if any.
 
 =head2 start_transaction
 
@@ -204,9 +1956,7 @@ When an event is captured and sent to Sentry, event data with extra information 
     op => 'http.server',
   });
 
-  Sentry::SDK->configure_scope(sub ($scope) {
-    $scope->set_span($transaction);
-  });
+  Sentry::SDK->get_current_scope->set_span($transaction);
 
   # ...
 
@@ -214,6 +1964,142 @@ When an event is captured and sent to Sentry, event data with extra information 
   $transaction->finish();
 
 Is needed for recording tracing information. Transactions are usually handled by the respective framework integration. See L<Sentry::Tracing::Transaction>.
+
+A transaction without C<trace_id> joins the trace the isolation scope
+continues (see L</continue_trace>), otherwise it starts a trace of its own.
+It is sampled with the caller's sampling decision if there is one, else
+with L</traces_sample_rate>.
+
+=head2 start_span
+
+  my $span = Sentry::SDK->start_span({ op => 'task', name => 'resize images' });
+  ...;
+  $span->finish;
+
+Starts a span for code of the application, like sentry-python's
+C<start_span>: a child of the active span (see L</get_current_span>), with
+the name as its description, or a transaction of that name if no span is
+active. Takes a hash reference, like L</start_transaction>; further keys are
+those of
+L<Sentry::Tracing::Span/"start_child"> or L</start_transaction>. Its
+C<origin> is C<manual>. The span does not become the active one: to nest
+spans in it, set it with C<< Sentry::SDK->get_current_scope->set_span >>
+inside L</with_scope>.
+
+=head2 continue_trace
+
+  my $result = Sentry::SDK->continue_trace(
+    { 'sentry-trace' => $message->{sentry_trace}, baggage => $message->{baggage} },
+    sub ($scope) {
+      my $transaction = Sentry::SDK->start_transaction(
+        { name => 'process message', op => 'queue.process' });
+      Sentry::SDK->get_current_scope->set_span($transaction);
+      ...;
+      $transaction->finish;
+    }
+  );
+
+Runs the callback in a new isolation scope (see L</with_isolation_scope>)
+that continues the trace of the given C<sentry-trace> and C<baggage>
+header values. Header names are case-insensitive; CGI variable names
+(C<HTTP_SENTRY_TRACE>) work as well, so C<\%ENV> of a CGI request will do.
+Without valid C<sentry-trace> the callback runs in a new trace.
+Transactions started in the callback without C<trace_id> join the trace:
+the caller's span is their parent and its sampling decision theirs. Errors
+captured in the callback belong to the trace, too. Returns the callback's
+result and rethrows its exceptions.
+
+Requests of the framework integrations do this on their own.
+
+=head2 get_traceparent, get_baggage
+
+  my $sentry_trace = Sentry::SDK->get_traceparent;
+  my $baggage      = Sentry::SDK->get_baggage;
+
+The values of the C<sentry-trace> and C<baggage> headers that continue the
+current trace: of the active span while tracing is enabled, else of the
+trace of the isolation scope. For custom clients and messages, or the
+meta tags of a browser SDK (C<< <meta name="sentry-trace"> >> and
+C<< <meta name="baggage"> >>). C<undef> without client.
+
+=head2 flush
+
+  my $all_sent = Sentry::SDK->flush($timeout);
+
+Sends what is pending within C<$timeout> seconds (default:
+L</shutdown_timeout>): the events held back during a request, the client
+reports, and the events sent in the background, by the sender process or
+by L<Mojo::IOLoop>. Returns whether all of them were sent (or dropped, e.g.
+by rate limits, which client reports count). This happens automatically
+when the process exits normally.
+
+C<flush> runs the event loop to wait for background requests, i.e. other
+events of the loop are processed meanwhile; at exit, callbacks of timers
+and requests of the application no longer run (see
+L<Sentry::Integration::MojoIOLoop>). It can't wait while the loop is
+running (inside a callback) and returns false immediately if events are
+pending then. A forked child does not wait for events of its parent. Events
+are sent in the background only once the loop has iterated in the current
+process (or the Mojolicious plugin dispatches a request), so that a child
+forked inside a running loop, which inherits its "running" state, does not
+lose them.
+
+=head2 close
+
+  Sentry::SDK->close($timeout);
+
+Like L</flush>, but disables the client afterwards: nothing is captured
+anymore until the next L</init>.
+
+=head2 capture_check_in
+
+  my $check_in_id = Sentry::SDK->capture_check_in(
+    { monitor_slug => 'nightly-report', status => 'in_progress' },
+    \%monitor_config,
+  );
+  ...;
+  Sentry::SDK->capture_check_in({
+    monitor_slug => 'nightly-report',
+    check_in_id  => $check_in_id,
+    status       => 'ok',           # or 'error'
+    duration     => $seconds,
+  });
+
+Sends a check-in (see L</"CRON MONITORING">) and returns its id (a new
+one unless given), or C<undef> if it was not sent, e.g. without DSN. The
+optional monitor configuration, best sent with C<in_progress> only, has
+the keys of
+L<monitor_config|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-upsert-support>:
+C<schedule> (required: C<< { type => 'crontab', value => '0 2 * * *' } >>
+or C<< { type => 'interval', value => 2, unit => 'hour' } >>, units
+C<year>, C<month>, C<week>, C<day>, C<hour>, C<minute>), C<checkin_margin>
+and C<max_runtime> (minutes), C<failure_issue_threshold> and
+C<recovery_threshold> (check-ins), C<timezone> (e.g. C<Europe/Berlin>)
+and C<owner> (e.g. C<team:backend>); C<checkin_margin>, C<max_runtime>
+and the thresholds are positive integers. Invalid arguments are not sent:
+the SDK warns, naming the caller, also without DSN, but does not die.
+C<trace_id> is set by the SDK.
+
+=head2 monitor
+
+  my $result = Sentry::SDK->monitor($monitor_slug, sub { ... }, \%monitor_config);
+
+Like sentry-python's C<monitor>: checks in C<in_progress> (with the
+optional monitor configuration, see L</capture_check_in>), runs the code,
+then checks in C<ok>, or C<error> if the code died, with the duration.
+Invalid arguments only cost the check-ins (with a warning): the code runs
+anyway. Returns what the code returns (in the context of the call) and rethrows
+what it died with.
+
+=head2 start_session, end_session
+
+  Sentry::SDK->end_session;      # e.g. before a long idle phase
+  Sentry::SDK->start_session;
+
+End the session of the program (as C<exited>, unless it crashed) and
+start a new one, ending the current one first. For long running programs
+whose work comes in phases, see L</"RELEASE HEALTH">; L</init> starts the
+first one.
 
 =head1 AUTHOR
 
@@ -229,5 +2115,9 @@ This library is free software; you can redistribute it and/or modify
 it under the same terms as Perl itself.
 
 =head1 SEE ALSO
+
+L<Sentry::SDK::Manual>,
+L<Sentry's documentation|https://docs.sentry.io>,
+L<Sentry's SDK development guide|https://develop.sentry.dev/sdk/>.
 
 =cut

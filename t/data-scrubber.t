@@ -1,0 +1,370 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Local::CpuTime qw(cpu_seconds);
+use Sentry::Client;
+use Sentry::DataScrubber;
+use Sentry::Scope;
+
+describe 'Sentry::DataScrubber' => sub {
+  my $scrubber;
+  my $pii_scrubber;
+
+  before each => sub {
+    $scrubber     = Sentry::DataScrubber->new;
+    $pii_scrubber = Sentry::DataScrubber->new(send_default_pii => 1);
+  };
+
+  describe 'is_sensitive()' => sub {
+    it 'matches credentials on word boundaries in any notation' => sub {
+      my @names = qw(
+        password Password new_password passwordConfirmation passwd mysql_pwd
+        client_secret auth_token accessToken authenticity_token
+        HTTP_AUTHORIZATION Proxy-Authorization X-Amz-Credential
+        api_key apiKey X-Api-Key x_api_key private_key privateKey
+        csrftoken HTTP_X_CSRF_TOKEN X-XSRF-TOKEN _csrf csrfmiddlewaretoken
+        session sessionid sessionId X-Session-Id laravel_session PHPSESSID
+        JSESSIONID connect.sid bearer jwt X-Amz-Signature sig key
+        accesstoken authtoken clientsecret password1 password2 userPassword
+        pass pw PassWord userPassWord pass_word passcode pass_phrase Passwort
+        kennwort access_key accessKey AWSAccessKeyId subscription_key
+        Ocp-Apim-Subscription-Key signing_key encryption_key client_key
+        license_key session_key oauth_verifier SAMLResponse otp pin user_pin
+        dsn SENTRY_DSN database_url DATABASE_URL webhook_url
+        X-Hub-Signature-256
+      );
+      my @not_sensitive = qw(
+        author authority session_count signature_version X-Amz-SignedHeaders
+        sort_key primary_key keyword page passenger compass pinned
+        signature_256_count
+      );
+
+      is_deeply [grep { !$scrubber->is_sensitive($_) } @names], [],
+        'sensitive';
+      is_deeply [grep { $scrubber->is_sensitive($_) } @not_sensitive], [],
+        'not sensitive';
+    };
+  };
+
+  it 'keeps its tables unchanged' => sub {
+    my $changed = eval { Sentry::DataScrubber->_COOKIE_HEADERS->{x} = 1; 1 };
+
+    is_deeply [$changed, $scrubber->headers({ X => 'y' })],
+      [undef, { X => 'y' }];
+  };
+
+  describe 'denylist' => sub {
+    my $denylisting = Sentry::DataScrubber->new(
+      denylist => ['customer_id', qr/\Ainternal-/i]);
+
+    it 'adds names in any notation and regexes' => sub {
+      is_deeply [map { !!$denylisting->is_sensitive($_) }
+          qw(customer_id CustomerId CUSTOMER-ID X-Customer-Id Internal-Note note)
+      ], [!!1, !!1, !!1, !!0, !!1, !!0];
+    };
+
+    it 'is taken from the client options' => sub {
+      my $global = Sentry::Scope->get_global_scope;
+      $global->set_client(
+        Sentry::Client->new(_options => { denylist => 'customer_id' }));
+
+      my $scrubber = Sentry::DataScrubber->from_current_client('my_cookie');
+      $global->set_client(undef);
+
+      is_deeply $scrubber->params(
+        { customerId => 1, my_cookie => 2, other => 3 }),
+        { customerId => '[Filtered]', my_cookie => '[Filtered]', other => 3 };
+    };
+  };
+
+  describe 'headers()' => sub {
+    # Set by proxies and CDNs, which may authenticate the user
+    my @personal = qw(
+      CF-Connecting-IPv6 Fly-Client-IP X-Azure-ClientIP X-Appengine-User-IP
+      Remote-User HTTP_X_REMOTE_USER X-Forwarded-User X-Forwarded-Email
+      X-Forwarded-Preferred-Username X-Amzn-Oidc-Identity X-Amzn-Oidc-Data
+      X-MS-Client-Principal X-MS-Client-Principal-Name
+      X-MS-Client-Principal-Id X-Goog-Authenticated-User-Email
+      X-Goog-Authenticated-User-Id X-Userinfo X-SSL-Client-Cert
+      X-SSL-Client-S-DN X-Forwarded-Client-Cert
+      X-SSL-Client-DN X-Client-Cert X-ARR-ClientCert X-Amzn-Mtls-Clientcert
+      X-Amzn-Mtls-Clientcert-Subject X-Forwarded-Groups
+      Cf-Access-Authenticated-User-Email
+    );
+    my %headers = (
+      'Content-Type'             => 'text/html',
+      'authorization'            => 'Bearer abc',
+      'COOKIE'                   => 'lang=de; session=abc',
+      'X-Api-Key'                => 'abc',
+      'X-Forwarded-For'          => '192.0.2.1',
+      'HTTP_AUTHORIZATION'       => 'Basic abc',
+      'HTTP_COOKIE'              => 'lang=de;sessionid=abc',
+      'HTTP_X_CSRF_TOKEN'        => 'abc',
+      'HTTP_ACCEPT'              => 'text/html',
+      'Proxy-Authorization'      => 'Basic abc',
+      'HTTP_TRUE_CLIENT_IP'      => '192.0.2.1',
+      'CF-Connecting-IP'         => '192.0.2.1',
+      'X-Client-IP'              => '192.0.2.1',
+      'X-Cluster-Client-IP'      => '192.0.2.1',
+      'Fastly-Client-IP'         => '192.0.2.1',
+      'X-Forwarded'              => 'for=192.0.2.1',
+      'Forwarded-For'            => '192.0.2.1',
+      'X-Real-IP'                => '192.0.2.1',
+      'Forwarded'                => 'for=192.0.2.1',
+      'Client-IP'                => '192.0.2.1',
+      'X-Original-Forwarded-For' => '192.0.2.1',
+      'X-Envoy-External-Address' => '192.0.2.1',
+      'X-ProxyUser-Ip'           => '192.0.2.1',
+      map { ($_ => 'alice@example.com') } @personal,
+    );
+    my %credentials = (
+      'authorization'       => '[Filtered]',
+      'X-Api-Key'           => '[Filtered]',
+      'HTTP_AUTHORIZATION'  => '[Filtered]',
+      'HTTP_X_CSRF_TOKEN'   => '[Filtered]',
+      'Proxy-Authorization' => '[Filtered]',
+    );
+
+    it 'filters credentials and personal data case-insensitively' => sub {
+      is_deeply $scrubber->headers(\%headers),
+        {
+          %credentials,
+          'Content-Type'             => 'text/html',
+          'HTTP_ACCEPT'              => 'text/html',
+          'COOKIE'                   => '[Filtered]',
+          'HTTP_COOKIE'              => '[Filtered]',
+          'X-Forwarded-For'          => '[Filtered]',
+          'HTTP_TRUE_CLIENT_IP'      => '[Filtered]',
+          'CF-Connecting-IP'         => '[Filtered]',
+          'X-Client-IP'              => '[Filtered]',
+          'X-Cluster-Client-IP'      => '[Filtered]',
+          'Fastly-Client-IP'         => '[Filtered]',
+          'X-Forwarded'              => '[Filtered]',
+          'Forwarded-For'            => '[Filtered]',
+          'X-Real-IP'                => '[Filtered]',
+          'Forwarded'                => '[Filtered]',
+          'Client-IP'                => '[Filtered]',
+          'X-Original-Forwarded-For' => '[Filtered]',
+          'X-Envoy-External-Address' => '[Filtered]',
+          'X-ProxyUser-Ip'           => '[Filtered]',
+          map { ($_ => '[Filtered]') } @personal,
+        };
+    };
+
+    it 'keeps personal data but filters credentials with send_default_pii' =>
+      sub {
+        is_deeply $pii_scrubber->headers(\%headers),
+        {
+          %headers, %credentials,
+          'COOKIE'      => 'lang=de; session=[Filtered]',
+          'HTTP_COOKIE' => 'lang=de;sessionid=[Filtered]',
+        };
+      };
+
+    it 'filters sensitive cookies of Set-Cookie' => sub {
+      is_deeply $pii_scrubber->headers({
+        'Set-Cookie' => 'sessionid=abc; Path=/; HttpOnly', }),
+        { 'Set-Cookie' => 'sessionid=[Filtered]; Path=/; HttpOnly' };
+    };
+
+    it 'scrubs URLs in headers' => sub {
+      is_deeply $scrubber->headers({
+        Referer            => 'https://u:p@example.com/reset?token=abc&a=1',
+        Origin             => 'https://example.com',
+        'X-Original-URL'   => '/login?password=abc',
+        HTTP_X_REWRITE_URL => '/login?password=abc#x',
+        'X-Forwarded-Uri'  => '/login?password=abc',
+        }),
+        {
+          Referer          => 'https://example.com/reset?token=[Filtered]&a=1',
+          Origin           => 'https://example.com',
+          'X-Original-URL' => '/login?password=[Filtered]',
+          HTTP_X_REWRITE_URL => '/login?password=[Filtered]',
+          'X-Forwarded-Uri'  => '/login?password=[Filtered]',
+        };
+    };
+
+    it 'scrubs repeated headers' => sub {
+      is_deeply $pii_scrubber->headers(
+        { Cookie => ['lang=de', 'token=abc'], 'X-Api-Key' => ['a', 'b'] }),
+        {
+          Cookie      => ['lang=de',    'token=[Filtered]'],
+          'X-Api-Key' => ['[Filtered]', '[Filtered]']
+        };
+    };
+
+    it 'filters sensitive cookies of joined Cookie headers' => sub {
+      is_deeply $pii_scrubber->headers(
+        { Cookie => 'lang=de, PHPSESSID = abc;csrftoken=x=y' }),
+        { Cookie => 'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]' };
+    };
+
+    it 'filters a sensitive cookie up to the next semicolon' => sub {
+      is_deeply $pii_scrubber->headers({
+        Cookie => [
+          'sessionid=abc,secret; theme=dark',
+          'auth_token="a,secret"; x=1',
+          'lang=de, token=a,b=c; x=1',
+        ],
+        'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+        }),
+        {
+          Cookie => [
+            'sessionid=[Filtered]; theme=dark',
+            'auth_token=[Filtered]; x=1',
+            'lang=de, token=[Filtered]; x=1',
+          ],
+          'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+        };
+    };
+
+    it 'scrubs Cookie headers in linear time' => sub {
+      my $cookie = join ', ', ('a' . (' ' x 8100) . 'b;c=d') x 10;
+      my $scrubbed;
+      cmp_ok cpu_seconds(
+        sub { $scrubbed = $pii_scrubber->headers({ Cookie => $cookie }) }),
+        '<', 0.1;
+      is_deeply $scrubbed, { Cookie => $cookie };
+    };
+  };
+
+  it 'cookies() only with send_default_pii' => sub {
+    is_deeply [
+      $scrubber->cookies({ lang => 'de' }),
+      $pii_scrubber->cookies({ lang => 'de', session_id => 'abc' })
+      ],
+      [undef, { lang => 'de', session_id => '[Filtered]' }];
+  };
+
+  it 'env() uses an allowlist' => sub {
+    my %env = (
+      SERVER_NAME => 'example.com',
+      SERVER_PORT => 443,
+      REMOTE_ADDR => '192.0.2.1',
+      DB_PASSWORD => 'secret',
+      PATH        => '/bin',
+    );
+
+    is_deeply [$scrubber->env(\%env), $pii_scrubber->env(\%env)],
+      [
+        { SERVER_NAME => 'example.com', SERVER_PORT => 443 },
+        {
+          SERVER_NAME => 'example.com',
+          SERVER_PORT => 443,
+          REMOTE_ADDR => '192.0.2.1'
+        }
+      ];
+  };
+
+  it 'params() filters sensitive keys recursively' => sub {
+    is_deeply $scrubber->params({
+      user     => 'jane',
+      author   => 'joe',
+      Password => 'secret',
+      nested   => [{ api_key => 'abc', page => 2 }],
+      }),
+      {
+        user     => 'jane',
+        author   => 'joe',
+        Password => '[Filtered]',
+        nested   => [{ api_key => '[Filtered]', page => 2 }],
+      };
+  };
+
+  describe 'body()' => sub {
+    my %body = (text => 'x' x 2_000, password => 'secret');
+
+    it 'scrubs and limits the size' => sub {
+      is_deeply [
+        Sentry::DataScrubber->new(max_request_body_size => 'medium')
+          ->body(\%body),
+        Sentry::DataScrubber->new(max_request_body_size => 'small')
+          ->body(\%body),
+        Sentry::DataScrubber->new(max_request_body_size => 'never')
+          ->body({ a => 1 }),
+        $scrubber->body({}),
+        ],
+        [{ text => 'x' x 2_000, password => '[Filtered]' }, undef, undef,
+          undef];
+    };
+  };
+
+  describe 'json_body()' => sub {
+    it 'decodes and scrubs JSON' => sub {
+      is_deeply $scrubber->json_body(
+        '{"user":{"name":"jane","password":"secret"},"items":[1,2]}'),
+        {
+          user  => { name => 'jane', password => '[Filtered]' },
+          items => [1, 2]
+        };
+    };
+
+    it 'leaves out empty, invalid and too big bodies' => sub {
+      my $big = '{"text":"' . ('x' x 2_000) . '"}';
+
+      is_deeply [
+        $scrubber->json_body(undef),
+        $scrubber->json_body(''),
+        $scrubber->json_body('password=secret'),
+        Sentry::DataScrubber->new(max_request_body_size => 'small')
+          ->json_body($big),
+        Sentry::DataScrubber->new(max_request_body_size => 'always')
+          ->json_body($big),
+        ],
+        [undef, undef, undef, undef, { text => 'x' x 2_000 }];
+    };
+  };
+
+  it 'key() shows ids and tokens of keys and paths only with send_default_pii'
+    => sub {
+      my @keys = (
+        'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60', 'user:42:profile',
+        'reset/Xk3_aB9-QpZ2r7LmWv8yT4',             'page:about-us',
+        '/reports/7f3a9c1e/q3.pdf',                 undef,
+      );
+
+      is_deeply [
+        [map { $scrubber->key($_) } @keys],
+        [map { $pii_scrubber->key($_) } @keys],
+      ],
+      [
+        [
+          'session:*',         'user:*:profile',
+          'reset/*',           'page:about-us',
+          '/reports/*/q3.pdf', undef,
+        ],
+        \@keys,
+      ];
+    };
+
+  describe 'url()' => sub {
+    it 'removes credentials and filters sensitive query parameters' => sub {
+      is $scrubber->url('https://user:pass@example.com/p?token=abc&page=2'),
+        'https://example.com/p?token=[Filtered]&page=2';
+    };
+
+    it 'removes the fragment' => sub {
+      is $scrubber->url('https://example.com/cb#access_token=abc&state=1'),
+        'https://example.com/cb';
+    };
+  };
+
+  # CGI.pm writes ";" between query parameters by default
+  it 'filters query parameters separated by semicolons' => sub {
+    is_deeply [
+      $scrubber->url('https://example.com/cb?a=1;token=abc&b=2;;c'),
+      [$scrubber->url_and_query('https://example.com/x?a=1;api_key=abc')],
+      $scrubber->headers(
+        { HTTP_REFERER => 'https://example.com/?view=1;password=abc' }
+      ),
+      ],
+      [
+        'https://example.com/cb?a=1;token=[Filtered]&b=2;;c',
+        ['https://example.com/x', 'a=1;api_key=[Filtered]'],
+        { HTTP_REFERER => 'https://example.com/?view=1;password=[Filtered]' },
+      ];
+  };
+};
+
+runtests;

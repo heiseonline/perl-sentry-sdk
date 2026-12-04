@@ -1,8 +1,26 @@
 package Sentry::Tracing::Status;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
-use experimental qw(switch);
-use HTTP::Status qw(:constants);
+use Hash::Util qw(lock_hashref_recurse);
+
+# HTTP status codes; constants of their own spare the dependency on
+# HTTP::Status (HTTP-Message)
+use constant {
+  _HTTP_BAD_REQUEST           => 400,
+  _HTTP_UNAUTHORIZED          => 401,
+  _HTTP_FORBIDDEN             => 403,
+  _HTTP_NOT_FOUND             => 404,
+  _HTTP_CONFLICT              => 409,
+  _HTTP_PRECONDITION_FAILED   => 412,
+  _HTTP_TOO_MANY_REQUESTS     => 429,
+  _HTTP_INTERNAL_SERVER_ERROR => 500,
+  _HTTP_NOT_IMPLEMENTED       => 501,
+  _HTTP_SERVICE_UNAVAILABLE   => 503,
+  _HTTP_GATEWAY_TIMEOUT       => 504,
+};
+
+# nginx: the client closed the connection before the response was sent
+use constant _HTTP_CLIENT_CLOSED_REQUEST => 499;
 
 # The operation completed successfully.
 sub Ok {'ok'}
@@ -55,25 +73,138 @@ sub OutOfRange {'out_of_range'}
 # Unrecoverable data loss or corruption
 sub DataLoss {'data_loss'}
 
+# Codes with a status of their own; others map to their class
+use constant _STATUS_OF_HTTP_CODE => lock_hashref_recurse({
+  _HTTP_UNAUTHORIZED()          => Unauthenticated(),
+  _HTTP_FORBIDDEN()             => PermissionDenied(),
+  _HTTP_NOT_FOUND()             => NotFound(),
+  _HTTP_CONFLICT()              => AlreadyExists(),
+  _HTTP_PRECONDITION_FAILED()   => FailedPrecondition(),
+  _HTTP_TOO_MANY_REQUESTS()     => ResourceExhausted(),
+  _HTTP_CLIENT_CLOSED_REQUEST() => Cancelled(),
+  _HTTP_NOT_IMPLEMENTED()       => Unimplemented(),
+  _HTTP_SERVICE_UNAVAILABLE()   => Unavailable(),
+  _HTTP_GATEWAY_TIMEOUT()       => DeadlineExceeded(),
+});
+
 sub from_http_code ($package, $code) {
-  return Sentry::Tracing::Status->Ok if $code < HTTP_BAD_REQUEST;
-
-  if ($code >= HTTP_BAD_REQUEST && $code < HTTP_INTERNAL_SERVER_ERROR) {
-    if    ($code == HTTP_UNAUTHORIZED)        { return Unauthenticated() }
-    elsif ($code == HTTP_FORBIDDEN)           { return PermissionDenied() }
-    elsif ($code == HTTP_NOT_FOUND)           { return NotFound() }
-    elsif ($code == HTTP_CONFLICT)            { return AlreadyExists() }
-    elsif ($code == HTTP_PRECONDITION_FAILED) { return FailedPrecondition() }
-    elsif ($code == HTTP_TOO_MANY_REQUESTS)   { return ResourceExhausted() }
-    else                                      { return InvalidArgument() }
-  }
-
-  if ($code >= HTTP_INTERNAL_SERVER_ERROR) {
-    if    ($code == HTTP_NOT_IMPLEMENTED)     { return Unimplemented() }
-    elsif ($code == HTTP_SERVICE_UNAVAILABLE) { return Unavailable() }
-    elsif ($code == HTTP_GATEWAY_TIMEOUT)     { return DeadlineExceeded() }
-    else                                      { return InternalError() }
-  }
+  return Ok()                          if $code < _HTTP_BAD_REQUEST;
+  return _STATUS_OF_HTTP_CODE->{$code} if exists _STATUS_OF_HTTP_CODE->{$code};
+  return $code < _HTTP_INTERNAL_SERVER_ERROR
+    ? InvalidArgument()
+    : InternalError();
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Tracing::Status - The status values of spans and transactions
+
+=head1 SYNOPSIS
+
+  $span->status(Sentry::Tracing::Status->DeadlineExceeded);
+
+  my $status = Sentry::Tracing::Status->from_http_code(404);    # 'not_found'
+
+=head1 DESCRIPTION
+
+The values of the C<status> of a L<Sentry::Tracing::Span>, see
+L<span status|https://develop.sentry.dev/sdk/data-model/event-payloads/span/>.
+Each class method returns its string, so a typo dies (no such method)
+instead of sending a status Sentry does not know.
+
+=head1 CONSTANTS
+
+=over
+
+=item Ok
+
+C<ok>: the operation succeeded.
+
+=item Cancelled
+
+C<cancelled>: the operation was cancelled, typically by the caller (HTTP
+499).
+
+=item UnknownError
+
+C<unknown_error>.
+
+=item InvalidArgument
+
+C<invalid_argument>: the caller gave an invalid argument (HTTP 4xx).
+
+=item DeadlineExceeded
+
+C<deadline_exceeded>: the operation timed out (HTTP 504).
+
+=item NotFound
+
+C<not_found> (HTTP 404).
+
+=item AlreadyExists
+
+C<already_exists> (HTTP 409).
+
+=item PermissionDenied
+
+C<permission_denied> (HTTP 403).
+
+=item ResourceExhausted
+
+C<resource_exhausted>, e.g. a rate limit (HTTP 429).
+
+=item FailedPrecondition
+
+C<failed_precondition>: the system is not in the state the operation
+requires (HTTP 412).
+
+=item Aborted
+
+C<aborted>, typically by a concurrency conflict.
+
+=item OutOfRange
+
+C<out_of_range>.
+
+=item Unimplemented
+
+C<unimplemented> (HTTP 501).
+
+=item InternalError
+
+C<internal_error> (HTTP 5xx).
+
+=item Unavailable
+
+C<unavailable> (HTTP 503).
+
+=item DataLoss
+
+C<data_loss>: unrecoverable data loss or corruption.
+
+=item Unauthenticated
+
+C<unauthenticated> (HTTP 401).
+
+=back
+
+=head1 METHODS
+
+=head2 from_http_code
+
+  my $status = Sentry::Tracing::Status->from_http_code($code);
+
+The status of an HTTP response code: C<ok> below 400, the status listed
+above for the codes named there, else C<invalid_argument> for other 4xx and
+C<internal_error> from 500 on.
+L<Sentry::Tracing::Span/"set_http_status"> uses it.
+
+=head1 SEE ALSO
+
+L<Sentry::Tracing::Span>
+
+=cut

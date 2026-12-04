@@ -1,0 +1,525 @@
+package Sentry::Options;
+use Sentry::Base;
+
+use Cwd            ();
+use Hash::Util     qw(lock_hashref);
+use List::Util     qw(any);
+use Scalar::Util   qw(blessed looks_like_number);
+use Sentry::Env    ();
+use Sentry::DSN    ();
+use Sentry::Logger qw(logger);
+use Sys::Hostname  ();
+use Sentry::Try    qw(try_catch);
+
+# Options are validated once at init: the code reading them runs inside
+# instrumented calls of the application and must not die on bad values.
+# A validator returns the normalized value or dies with the reason.
+use constant _CALLBACKS => qw(before_breadcrumb before_send
+  before_send_feedback before_send_log before_send_metric
+  before_send_transaction traces_sampler);
+
+my %VALIDATORS = (
+  (map { ($_ => \&_code) } _CALLBACKS),
+  (
+    map { ($_ => \&_flag) }
+      qw(attach_stacktrace auto_session_tracking background_sender debug
+      default_integrations enable_backpressure_handling
+      enable_db_query_source enable_logs include_local_variables
+      include_source_context record_sql_params send_client_reports
+      send_default_pii strict_trace_continuation)
+  ),
+  (
+    map { ($_ => \&_string) }
+      qw(dist environment project_root release server_name)
+  ),
+  (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
+  (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
+  ca_certs                    => \&_readable_file,
+  http_timeout                => \&_positive_number,
+  denylist                    => \&_patterns,
+  disabled_integrations       => \&_integration_classes,
+  dsn                         => \&_dsn,
+  functions_to_trace          => \&_functions,
+  event_scrubber              => \&_event_scrubber,
+  ignore_errors               => \&_patterns,
+  ignore_transactions         => \&_transaction_patterns,
+  integrations                => \&_integrations,
+  max_attachment_size         => \&_positive_integer,
+  max_breadcrumbs             => \&_count,
+  max_request_body_size       => \&_body_size,
+  max_spans                   => \&_count,
+  max_value_length            => \&_count,
+  normalize_depth             => \&_count,
+  normalize_max_breadth       => \&_count,
+  org_id                      => \&_org_id,
+  sample_rate                 => \&_rate,
+  shutdown_timeout            => \&_non_negative_number,
+  trace_propagation_targets   => \&_patterns,
+  traces_sample_rate          => \&_rate,
+  transport                   => \&_transport,
+  transport_compression_level => \&_compression_level,
+  transport_queue_size        => \&_positive_integer,
+  _metadata                   => \&_hash,
+
+  # Like sentry-python's
+  db_query_source_threshold_ms => \&_non_negative_number,
+);
+
+use constant _BODY_SIZES => qw(never small medium always);
+
+use constant _DEFAULT_COMPRESSION_LEVEL     => 6;
+use constant _DEFAULT_DB_QUERY_SOURCE_MS    => 100;
+use constant _DEFAULT_MAX_ATTACHMENT_SIZE   => 20 * 1024 * 1024;
+use constant _DEFAULT_HTTP_TIMEOUT          => 2;
+use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
+use constant _DEFAULT_MAX_SPANS             => 1000;
+use constant _DEFAULT_MAX_VALUE_LENGTH      => 8192;
+use constant _DEFAULT_NORMALIZE_DEPTH       => 10;
+use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
+use constant _DEFAULT_SHUTDOWN_TIMEOUT      => 2;
+use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
+
+my %DEFAULTS = (
+  attach_stacktrace           => sub {0},
+  auto_session_tracking       => sub {1},
+  default_integrations        => sub {1},
+  enable_db_query_source      => sub {1},
+  http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
+  include_local_variables     => sub {1},
+  include_source_context      => sub {1},
+  enable_logs                 => sub {0},
+  max_attachment_size         => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
+  ignore_errors               => sub { [] },
+  ignore_transactions         => sub { [] },
+  max_breadcrumbs             => \&_DEFAULT_MAX_BREADCRUMBS,
+  max_spans                   => \&_DEFAULT_MAX_SPANS,
+  max_value_length            => \&_DEFAULT_MAX_VALUE_LENGTH,
+  normalize_depth             => \&_DEFAULT_NORMALIZE_DEPTH,
+  normalize_max_breadth       => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
+  project_root                => sub { Cwd::getcwd() },
+  sample_rate                 => sub {1},
+  send_client_reports         => sub {1},
+  shutdown_timeout            => \&_DEFAULT_SHUTDOWN_TIMEOUT,
+  server_name                 => \&_hostname,
+  transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
+  transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
+
+  # Like sentry-python's
+  db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
+  enable_backpressure_handling => sub {1},
+);
+
+# The validated options with defaults, every known option present (undef
+# if unset). Locked: they are shared by all code of the client, and a
+# misspelled name in the SDK dies instead of reading undef.
+sub new ($class, $given = {}) {
+  _warn_about_unknown($given);
+
+  my %options;
+  for my $name (sort keys %VALIDATORS) {
+    my $value   = _validated($name, $given->{$name});
+    my $default = $DEFAULTS{$name};
+    $options{$name} = $value // ($default && $default->());
+  }
+
+  my $self = bless \%options, ref $class || $class;
+  lock_hashref($self);
+  return $self;
+}
+
+# A copy with some options changed, e.g. the callbacks of a request; only
+# those are validated again, as this runs per request
+sub with ($self, $changes) {
+  _warn_about_unknown($changes);
+  my %options = $self->%*;
+  for my $name (grep { exists $VALIDATORS{$_} } keys $changes->%*) {
+    my $default = $DEFAULTS{$name};
+    $options{$name} = _validated($name, $changes->{$name})
+      // ($default && $default->());
+  }
+
+  my $changed = bless \%options, ref $self;
+  lock_hashref($changed);
+  return $changed;
+}
+
+sub callback_names ($package) {
+  return _CALLBACKS;
+}
+
+# Like sentry-python, which raises a TypeError, but a library loaded in
+# production must not die: a misspelled option is reported once per process
+{
+  my %warned;
+
+  sub _warn_about_unknown ($given) {
+    logger->warn("Ignoring unknown option $_")
+      for grep { !exists $VALIDATORS{$_} && !$warned{$_}++ }
+      sort keys $given->%*;
+    return;
+  }
+}
+
+sub _validated ($name, $value) {
+  return undef unless defined $value;
+
+  return try_catch(
+    sub { $VALIDATORS{$name}->($value) },
+    sub ($error) {
+      chomp $error;
+      logger->warn("Ignoring invalid option $name: $error");
+      return undef;
+    }
+  );
+}
+
+# Options the SDK reads from SENTRY_* environment variables if not given
+use constant _ENV_OPTIONS => qw(dsn environment max_breadcrumbs release
+  send_default_pii traces_sample_rate);
+
+# Words for flags as sentry-python reads them (env_to_bool). Perl's truth
+# would turn "false" and "off" on.
+my %ENV_FLAGS = (
+  (map { ($_ => 1) } qw(true t yes y on 1)),
+  (map { ($_ => 0) } qw(false f no n off 0)),
+);
+my %ENV_PARSERS = (send_default_pii => \&_env_flag);
+
+# A copy of the options with values from the environment for missing ones.
+# Invalid values are left out quietly: this also runs where nothing is
+# initialized (comparing options, before init); init reports them.
+sub with_env ($package, $options) {
+  my %options = $options->%*;
+  for my $name (_ENV_OPTIONS) {
+    next if defined $options{$name};
+    my $value = Sentry::Env::get('SENTRY_' . uc $name) // next;
+    my $parse = $ENV_PARSERS{$name};
+    $options{$name}
+      = $parse ? try_catch(sub { $parse->($value) }, sub ($) {undef}) : $value;
+  }
+  return \%options;
+}
+
+# Sentry::Test captures what an application sends however and whenever it
+# initializes the SDK: these options win over those of every init, and it
+# initializes again with the options the application gave last.
+{
+  my %forced;
+  my $last_given = {};
+
+  sub force ($package, $options) {
+    %forced = $options->%*;
+    return;
+  }
+
+  sub last_given ($package) {
+    return $last_given;
+  }
+
+  sub with_forced ($package, $options) {
+    return { $options->%*, %forced };
+  }
+
+  # The options of an init: given, forced, and from the environment. A copy
+  # of those given: the caller may change its hash later.
+  sub for_init ($package, $given) {
+    $last_given = { $given->%* };
+    my $options = $package->with_forced($given);
+    $package->report_invalid_env($options);
+    return $package->with_env($options);
+  }
+}
+
+# Warns about the environment variables with_env ignores for $options
+sub report_invalid_env ($package, $options) {
+  for my $name (sort keys %ENV_PARSERS) {
+    next if defined $options->{$name};
+    my $variable = 'SENTRY_' . uc $name;
+    my $value    = Sentry::Env::get($variable) // next;
+    try_catch(
+      sub { $ENV_PARSERS{$name}->($value) },
+      sub ($error) {
+        chomp $error;
+        logger->warn("Ignoring $variable '$value': $error");
+      }
+    );
+  }
+  return;
+}
+
+# Unlike sentry-python, other words are no flag: whether personal data is
+# sent must not hinge on a typo
+sub _env_flag ($value) {
+  return $ENV_FLAGS{ lc $value }
+    // die "not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)\n";
+}
+
+# Like sentry-python's has_tracing_enabled
+sub is_tracing_enabled ($package, $options) {
+  return defined $options->{traces_sample_rate}
+    || defined $options->{traces_sampler};
+}
+
+# For code that runs without an initialized client
+sub default ($package, $name) {
+  my $default = $DEFAULTS{$name} or die "No default for option $name";
+  return $default->();
+}
+
+# hostname() dies if it finds no name, which must not break init
+sub _hostname () {
+  return eval { Sys::Hostname::hostname() };
+}
+
+sub _code ($value) {
+  die "not a code reference\n" unless ref $value eq 'CODE';
+  return $value;
+}
+
+sub _flag ($value) {
+  die "not a boolean\n" if ref $value && !_is_boolean($value);
+  return !!$value;
+}
+
+# JSON booleans from configuration files
+sub _is_boolean ($value) {
+  return blessed $value && $value->isa('JSON::PP::Boolean');
+}
+
+sub _rate ($value) {
+  die "not a number between 0 and 1\n"
+    if !(looks_like_number($value) && $value >= 0 && $value <= 1);    # NaN
+  return 0+ $value;
+}
+
+# NaN and infinity look like numbers, too; only finite ones equal
+# themselves after subtracting themselves
+sub _positive_number ($value) {
+  die "not a positive number\n"
+    if ref $value
+    || !looks_like_number($value)
+    || !($value > 0 && $value - $value == 0);
+  return 0+ $value;
+}
+
+# gzip's levels; 0 means no compression
+sub _compression_level ($value) {
+  die "not an integer from 0 to 9\n" if ref $value || $value !~ /\A[0-9]\z/;
+  return 0+ $value;
+}
+
+sub _non_negative_number ($value) {
+  die "not a non-negative number\n"
+    if ref $value
+    || !looks_like_number($value)
+    || !($value >= 0 && $value - $value == 0);
+  return 0+ $value;
+}
+
+sub _positive_integer ($value) {
+  die "not a positive integer\n" if ref $value || $value !~ /\A[1-9][0-9]*\z/;
+  return 0+ $value;
+}
+
+sub _count ($value) {
+  die "not a non-negative integer\n" unless $value =~ /\A[0-9]+\z/;
+  return 0+ $value;
+}
+
+sub _string ($value) {
+  die "not a string\n" if ref $value;
+  return $value;
+}
+
+sub _hash ($value) {
+  die "not a hash reference\n" if ref $value ne 'HASH';
+  return $value;
+}
+
+sub _org_id ($value) {
+  die "not a number\n" if ref $value || $value !~ /\A[0-9]+\z/;
+  return "$value";
+}
+
+sub _readable_file ($value) {
+  die "not a readable file\n" if ref $value || !-f $value || !-r _;
+  return $value;
+}
+
+# A single string or a list of them
+sub _strings ($value) {
+  my $strings = ref $value eq 'ARRAY' ? $value : [$value];
+  die "not a string or a list of strings\n"
+    if any { !defined || ref } $strings->@*;
+  return [$strings->@*];
+}
+
+# An empty DSN turns the SDK off on purpose
+sub _dsn ($value) {
+  return undef if !ref $value && $value eq '';
+  my $dsn = Sentry::DSN->parse(_string($value));
+  die "not a DSN (https://<key>\@<host>/<project id>)\n"
+    if !$dsn
+    || ($dsn->protocol // '') !~ /\Ahttps?\z/
+    || !$dsn->host
+    || !$dsn->user
+    || !defined $dsn->project_id;
+  return $value;
+}
+
+# An object scrubbing events, or false for none
+sub _event_scrubber ($value) {
+  return 0 if !$value;
+  die "not an object with an event method\n"
+    if !blessed $value || !$value->can('event');
+  return $value;
+}
+
+sub _body_size ($value) {
+  die 'not one of ' . join(', ', _BODY_SIZES) . "\n"
+    if ref $value || !any { $_ eq $value } _BODY_SIZES;
+  return $value;
+}
+
+sub _integrations ($value) {
+  die "not a list of integration objects\n"
+    if ref $value ne 'ARRAY'
+    || any { !blessed $_ || !$_->can('setup_once') } $value->@*;
+  return [$value->@*];
+}
+
+use constant _FUNCTION_KEYS => qw(qualified_name op description);
+
+# Like sentry-python: [{ qualified_name => 'Pkg::sub' }], here with an op
+# and description of the span, too
+sub _functions ($value) {
+  die "not a list of hashes\n"
+    if ref $value ne 'ARRAY' || any { ref $_ ne 'HASH' } $value->@*;
+
+  my @functions;
+  for my $function ($value->@*) {
+    my %spec = $function->%*;
+    my $name = delete $spec{qualified_name};
+    die "qualified_name is no Package::function name\n"
+      if ref $name || ($name // '') !~ /\A[[:alpha:]_]\w*(?:::\w+)*::\w+\z/;
+    delete @spec{ _FUNCTION_KEYS() };
+    die "unknown keys @{[ sort keys %spec ]} for $name\n" if %spec;
+    push @functions,
+      { map { defined $function->{$_} ? ($_ => "$function->{$_}") : () }
+        _FUNCTION_KEYS };
+  }
+  return \@functions;
+}
+
+# Class names or instances, as class names
+sub _integration_classes ($value) {
+  die "not a list of integration classes or objects\n"
+    if ref $value ne 'ARRAY'
+    || any { ref $_ ? !blessed $_ : !_is_class_name($_) } $value->@*;
+  return [map { blessed $_ // $_ } $value->@*];
+}
+
+# A class name or an instance
+sub _transport ($value) {
+  my $class = blessed $value // _loaded_class($value);
+  die "not a Sentry::Transport\n" unless $class->isa('Sentry::Transport');
+  return $value;
+}
+
+sub _is_class_name ($name) {
+  return !ref $name && $name =~ /\A[[:alpha:]_]\w*(?:::\w+)*\z/;
+}
+
+sub _loaded_class ($name) {
+  die "not a class name\n" if !_is_class_name($name);
+  require(($name =~ s{::}{/}gr) . '.pm') unless $name->can('new');
+  return $name;
+}
+
+# A single string or regex, or a list of them
+sub _patterns ($value) {
+  my $patterns = ref $value eq 'ARRAY' ? $value : [$value];
+  for my $pattern ($patterns->@*) {
+    die "not a string or regex\n"
+      if !defined $pattern || (ref $pattern && ref $pattern ne 'Regexp');
+  }
+  return [$patterns->@*];
+}
+
+# Like sentry-python: strings are regexes matching the end of the name
+sub _transaction_patterns ($value) {
+  return [map { _suffix_regex($_) } _patterns($value)->@*];
+}
+
+sub _suffix_regex ($pattern) {
+  return $pattern if ref $pattern;
+  return eval {qr/$pattern\z/} // die "invalid regex '$pattern'\n";
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Options - The validated options of a client
+
+=head1 SYNOPSIS
+
+  my $options = Sentry::SDK->get_client->get_options;
+  my $release = $options->{release};
+
+=head1 DESCRIPTION
+
+The options of L<Sentry::SDK/"init"> as the client uses them: validated,
+with defaults filled in and C<SENTRY_*> environment variables applied. The
+options are documented in L<Sentry::SDK/"init">.
+
+The object is a hash reference holding every option, C<undef> if unset. It
+is immutable: changing a value dies, and so does reading an option that
+does not exist, so a misspelled name is noticed instead of reading as
+unset. Lists and hashes in it are shared, not copied: leave them alone.
+
+=head1 INTERNAL METHODS
+
+Used by the SDK; not part of the public API, may change without notice.
+
+=head2 new
+
+  my $options = Sentry::Options->new(\%options);
+
+Validates the options: an invalid value is replaced by the default with a
+warning, an unknown option is dropped with a warning (once per process and
+name).
+
+=head2 with
+
+  my $changed = $options->with({ before_send => $callback });
+
+A copy with the given options changed; only those are validated.
+
+=head2 for_init
+
+  my $options = Sentry::Options->for_init(\%given);
+
+The options given to L<Sentry::SDK/"init"> with the forced ones (see
+L</force>) and the C<SENTRY_*> environment variables applied; warns about
+invalid environment variables.
+
+=head2 force, with_forced, last_given
+
+  Sentry::Options->force({ transport => $transport });
+  my $options = Sentry::Options->with_forced(\%options);
+  Sentry::SDK->init(Sentry::Options->last_given);
+
+Options that win over those given to every later init or callback update,
+for L<Sentry::Test>; the given options with them applied; and the options
+given to the last init (before forcing).
+
+=head2 callback_names, default, with_env, report_invalid_env
+
+The names of the callback options, the default of an option, the options
+with the C<SENTRY_*> environment variables applied, and warnings about
+invalid ones.
+
+=cut

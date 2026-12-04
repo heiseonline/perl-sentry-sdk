@@ -1,0 +1,395 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Local::Sent qw(payloads_sent);
+use Sentry::SDK;
+use Sentry::Transport::Memory;
+use Sentry::Transport::Queue;
+use Sentry::Web::Request;
+
+{
+
+  package Local::RequestData;
+  use Sentry::Base 'Sentry::Web::RequestData';
+
+  sub method       ($self) {'POST'}
+  sub url          ($self) {'https://example.com/users/1'}
+  sub query_params ($self) { { page => 2, token => 'secret' } }
+
+  sub headers ($self) {
+    return {
+      Host            => 'example.com',
+      'User-Agent'    => 'test',
+      'X-Custom'      => 'custom',
+      'Authorization' => 'Basic abc',
+    };
+  }
+  sub body ($self, $scrubber) { $scrubber->body({ name => 'jane' }) }
+  sub env  ($self)            { { SERVER_NAME => 'example.com' } }
+
+  # A server's view: no body
+  package Local::ServerData;
+  use Sentry::Base 'Local::RequestData';
+
+  sub body                ($self, $scrubber) {undef}
+  sub outlives_frameworks ($self)            {1}
+
+  # A framework's view, differing from the server's
+  package Local::FrameworkData;
+  use Sentry::Base 'Sentry::Web::RequestData';
+
+  sub method ($self)            {'GET'}
+  sub url    ($self)            {'http://localhost/'}
+  sub body   ($self, $scrubber) { $scrubber->body({ name => 'jane' }) }
+}
+
+my $transport;
+
+sub sent () { payloads_sent($transport) }
+
+# The fields of the events that describe the request
+sub summaries () {
+  return [
+    map { {
+      type        => $_->{type} // 'event',
+      transaction => $_->{transaction},
+      source      => $_->{transaction_info}{source},
+      status      => $_->{contexts}{trace}{status},
+      op          => $_->{contexts}{trace}{op},
+    } } sent->@*
+  ];
+}
+
+sub begin (%args) {
+  return Sentry::Web::Request->begin(
+    data   => Local::RequestData->new,
+    name   => 'POST /users/1',
+    source => 'url',
+    %args
+  );
+}
+
+my $full_request = {
+  url          => 'https://example.com/users/1',
+  method       => 'POST',
+  query_string => { page => 2, token => '[Filtered]' },
+  headers      => {
+    Host          => 'example.com',
+    'User-Agent'  => 'test',
+    'X-Custom'    => 'custom',
+    Authorization => '[Filtered]',
+  },
+  data => { name        => 'jane' },
+  env  => { SERVER_NAME => 'example.com' },
+};
+
+describe 'Sentry::Web::Request' => sub {
+  before each => sub {
+    $transport = Sentry::Transport::Memory->new;
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+  };
+
+  after each => sub {
+    Sentry::Transport::Queue->reset_all;
+  };
+
+  it 'sends the transaction with name, source and HTTP status' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      begin()->set_name('POST /users/:id', 'route')->finish(201);
+    });
+
+    is_deeply summaries,
+      [{
+        type        => 'transaction',
+        transaction => 'POST /users/:id',
+        source      => 'route',
+        status      => 'ok',
+        op          => 'http.server',
+      }];
+  };
+
+  it 'sends the logs of the request when it ends, not later' => sub {
+    my $sent_before_finish;
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      Sentry::SDK->logger->info('in the request');
+      $sent_before_finish = scalar $transport->envelopes->@*;
+      $request->finish(200);
+    });
+
+    is_deeply [
+      $sent_before_finish,
+      [map { [map { $_->type } $_->items->@*] } $transport->envelopes->@*]
+      ],
+      [0, [['log'], ['transaction']]];
+  };
+
+  it 'gives errors the request data and the transaction name' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      Sentry::SDK->capture_message('oops');
+      $request->finish(200);
+    });
+
+    is_deeply [sent->[0]{request}, sent->[0]{transaction}],
+      [$full_request, 'POST /users/*'];
+  };
+
+  it 'leaves ids and tokens out of names made from the path' => sub {
+    my @paths = qw(
+      /users/42/posts /files/550e8400-e29b-41d4-a716-446655440000
+      /commits/0a1b2c3d4e /reset/k3Jd9sLq0vXa7TbPz2Wy /static/app.js /v2/items
+      /img/0a1b2c3d4e5f.png /confirm/aGVsbG8gd29ybGQgMTIzNDU2Nzg5MA==
+      /news/release-notes-for-2024 /reset/Xq-ab-k3Jd9mZr2wQe7Lp5Vn8
+      /reset/a1b2c3d4e5f6g7h8i9.abcd /reset/a1b2c3d4e5f6g7h8i9j0.Pass
+    );
+    for my $path (@paths) {
+      Sentry::Web::Request->in_scopes(sub ($) {
+        begin(name => "GET $path")->finish(200);
+      });
+    }
+    Sentry::Web::Request->in_scopes(sub ($) {
+      begin()->set_name('/users/:id/42', 'route')->finish(200);
+    });
+
+    is_deeply [map { $_->{transaction} } sent->@*],
+      [
+        'GET /users/*/posts',
+        'GET /files/*',
+        'GET /commits/*',
+        'GET /reset/*',
+        'GET /static/app.js',
+        'GET /v2/items',
+        'GET /img/*.png',
+        'GET /confirm/*',
+        'GET /news/release-notes-for-2024',
+        'GET /reset/*',
+        'GET /reset/*',
+        'GET /reset/*',
+        '/users/:id/42',
+      ];
+  };
+
+  it 'gives transactions only what describes the request' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+
+    is_deeply sent->[0]{request},
+      {
+        url          => 'https://example.com/users/1',
+        method       => 'POST',
+        query_string => { page => 2,             token        => '[Filtered]' },
+        headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+      };
+  };
+
+  it 'leaves the request data to the application if it sets it' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      $request->transaction->request({ url => 'https://example.com/' });
+      Sentry::SDK->capture_message('oops');
+      $request->finish(200);
+    });
+
+    is_deeply sent->[0]{request}, { url => 'https://example.com/' };
+  };
+
+  it 'tags events with the id of the request' => sub {
+    no warnings 'redefine';
+    local *Local::RequestData::headers
+      = sub ($self) { { 'X-Request-ID' => 'abc-123' } };
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      Sentry::SDK->capture_message('oops');
+      $request->finish(200);
+    });
+
+    is_deeply [map { $_->{tags}{request_id} } sent->@*],
+      ['abc-123', 'abc-123'];
+  };
+
+  # Hash order differs between hashes: it must not pick the id
+  it 'takes the first id of names differing in case only' => sub {
+    no warnings 'redefine';
+    local *Local::RequestData::headers = sub ($self) {
+      my %headers = ('X-Request-ID' => 'first', 'x-request-id' => 'second');
+      return { map { ($_ => $headers{$_}) } reverse sort keys %headers };
+    };
+    for (1 .. 20) {
+      Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+    }
+
+    is_deeply [
+      sort keys { map { ($_->{tags}{request_id} => 1) } sent->@* }->%*
+    ], ['first'];
+  };
+
+  it 'starts a trace of its own without the breadcrumbs of the process' =>
+    sub {
+      Sentry::SDK->add_breadcrumb({ message => 'process' });
+      my $process_trace
+      = Sentry::SDK->get_isolation_scope->propagation_context->trace_id;
+
+      Sentry::Web::Request->in_scopes(sub ($) {
+        my $request = begin();
+        Sentry::SDK->capture_message('oops');
+        $request->finish(200);
+      });
+
+      is_deeply [
+        sent->[0]{breadcrumbs},
+        sent->[0]{contexts}{trace}{trace_id} ne $process_trace
+      ],
+      [undef, 1];
+    };
+
+  it 'is the current request until it is finished' => sub {
+    my @current;
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      push @current, Sentry::Web::Request->current == $request->request;
+      $request->finish;
+      push @current, Sentry::Web::Request->current;
+    });
+
+    is_deeply [@current, Sentry::Web::Request->current], [1, undef, undef];
+  };
+
+  it 'fails with internal_error whatever the HTTP status' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) { begin()->fail->finish(200) });
+
+    is summaries->[0]{status}, 'internal_error';
+  };
+
+  it 'holds sending until it is released' => sub {
+    my @held;
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      push @held, Sentry::Transport::Queue->is_held;
+      $request->finish(200)->release;
+      push @held, Sentry::Transport::Queue->is_held;
+    });
+
+    is_deeply \@held, [!!1, !!0];
+  };
+
+  it 'stops holding sending back when its adapter abandons it' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) { begin(); return });
+
+    ok !Sentry::Transport::Queue->is_held;
+  };
+
+  it 'can leave sending alone' => sub {
+    my $held;
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $request = begin(hold => 0);
+      $held = Sentry::Transport::Queue->is_held;
+      $request->finish(200);
+    });
+
+    ok !$held;
+  };
+
+  describe 'nested in another request' => sub {
+    my (%state, @scopes);
+
+    before each => sub {
+      %state  = ();
+      @scopes = ();
+      Sentry::Web::Request->in_scopes(sub ($outer_scope) {
+        my $outer = begin();
+        Sentry::Web::Request->in_scopes(sub ($inner_scope) {
+          push @scopes, $inner_scope == $outer_scope;
+          my $inner = begin(name => 'GET show', source => 'component');
+          $inner->fail->finish(200)->release;
+          %state = (
+            held_after_inner    => Sentry::Transport::Queue->is_held,
+            request_after_inner => !!Sentry::Web::Request->current,
+          );
+        });
+        $state{sent_after_inner} = scalar sent->@*;
+        $outer->finish(200)->release;
+        $state{held_after_outer} = Sentry::Transport::Queue->is_held;
+      });
+    };
+
+    it 'runs in the scopes of the outer request' => sub {
+      is_deeply \@scopes, [1];
+    };
+
+    # Its callbacks may need the framework's objects, gone when the outer
+    # request ends
+    it 'ends the transaction, leaving the request and sending to the outer' =>
+      sub {
+        is_deeply \%state,
+        {
+          held_after_inner    => !!1,
+          request_after_inner => !!1,
+          sent_after_inner    => 1,
+          held_after_outer    => !!0,
+        };
+      };
+
+    it 'renames and fails the outer transaction' => sub {
+      is_deeply summaries,
+        [{
+          type        => 'transaction',
+          transaction => 'GET show',
+          source      => 'component',
+          status      => 'internal_error',
+          op          => 'http.server',
+        }];
+    };
+  };
+
+  it 'names the framework adopting the request as origin' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $outer = begin(origin => 'auto.http.fcgi');
+      Sentry::Web::Request->in_scopes(sub ($) {
+        begin(origin => 'auto.http.cgi_application')->finish(200);
+      });
+      $outer->finish(200);
+    });
+
+    is_deeply [map { $_->{contexts}{trace}{origin} } sent->@*],
+      ['auto.http.cgi_application'];
+  };
+
+  it 'leaves the request data to the framework adopting the request' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $outer = begin();
+      Sentry::Web::Request->in_scopes(sub ($) {
+        begin(data => Local::FrameworkData->new)->finish(200);
+      });
+      $outer->finish(200);
+    });
+
+    is_deeply sent->[0]{request},
+      { url => 'http://localhost/', method => 'GET' };
+  };
+
+  it 'describes adopted requests as a server outliving them saw them' => sub {
+    Sentry::Web::Request->in_scopes(sub ($) {
+      my $outer = begin(data => Local::ServerData->new);
+      Sentry::Web::Request->in_scopes(sub ($) {
+        my $inner = begin(data => Local::FrameworkData->new);
+        Sentry::SDK->capture_message('oops');
+        $inner->finish(200);
+      });
+      $outer->finish(200);
+    });
+
+    is_deeply [map { $_->{request} } sent->@*],
+      [
+        $full_request,
+        {
+          url          => 'https://example.com/users/1',
+          method       => 'POST',
+          query_string => { page => 2,             token => '[Filtered]' },
+          headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+        }
+      ];
+  };
+};
+
+runtests;

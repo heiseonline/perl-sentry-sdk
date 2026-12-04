@@ -2,63 +2,222 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
-use Sentry::SDK;
-use Try::Tiny;
+use List::Util                      qw(any);
+use Mojo::IOLoop                    ();
+use Scalar::Util                    qw(weaken);
+use Sentry::Integration::DieHandler ();
+use Sentry::Runtime                 qw(MOJO PSGI);
+use Sentry::Scope                   ();
+use Sentry::SDK                     ();
+use Sentry::Transport::Sender::Mojo ();
+use Sentry::Web::Request            qw(guarded);
+use Sentry::Web::RequestData::Mojo  ();
 
 sub register ($self, $app, $conf) {
+  # The release health of the application is that of its requests, as with
+  # sentry-python's web frameworks: commands serving none (hypnotoad hot
+  # deploys and stops, routes, eval, job workers) would each add a session
+  Sentry::Runtime->runs_web_application;
+
+  # Right away, not when a server starts: commands, job queue workers and
+  # code run at startup report as well. Preforking servers fork after this,
+  # which the transport handles. Without options, a client the application
+  # initialized itself stays.
+  Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* })
+    if $conf->%* || !Sentry::Scope->get_client->is_active;
+
+  # The manager of a preforking server (prefork, hypnotoad) forks its
+  # workers after this; each would keep a copy of the connection the
+  # manager opened for events at startup. It serves no requests: what it
+  # logs is sent while it waits for heartbeats, not only at exit.
   $app->hook(
-    before_server_start => sub ($server, $app) {
-      Sentry::SDK->init($conf);
+    before_server_start => sub ($server, @) {
+      return if !$server->isa('Mojo::Server::Prefork');
+      guarded(sub { Sentry::SDK->get_client->disconnect });
+      $server->on(wait => \&_send_due)
+        if !any { $_ == \&_send_due } $server->subscribers('wait')->@*;
     }
   );
 
+  # around_dispatch also covers hooks, bridges and rendering, not only the
+  # action
   $app->hook(
-    around_action => sub ($next, $c, $action, $last) {
-      return $next->() unless $last;
+    around_dispatch => sub ($next, $c) {
 
-      my $req = $c->req;
-
-      Sentry::Hub->get_current_hub()->with_scope(sub ($scope) {
-        my %cookies = map { ($_->name, $_->value) } ($req->cookies // [])->@*;
-        my $transaction_name = $c->match->endpoint->to_string || '/';
-        $scope->set_transaction_name($transaction_name);
-        my $transaction = Sentry::SDK->start_transaction(
-          {
-            name    => $transaction_name,
-            op      => 'http.server',
-            request => {
-              url          => $req->url->to_abs->to_string,
-              cookies      => \%cookies,
-              method       => $req->method,
-              query_string => $req->url->query->to_hash,
-              headers      => $req->headers->to_hash,
-              env          => \%ENV,
-            },
-          },
-        );
-        $scope->set_span($transaction);
-
-        $scope->add_event_processor(
-          sub ($event, $hint) {
-            my $modules = $event->{modules} //= {};
-            $modules->{Mojolicious} = $Mojolicious::VERSION;
-            return $event;
-          }
-        );
-
-        try {
-          $next->();
-        } catch {
-          Sentry::SDK->capture_exception($_);
-          $c->reply->exception($_)
-        } finally {
-          my $status = $c->res->code;
-          $transaction->set_http_status($status) if $status;
-          $transaction->finish();
-        };
+      # Events are sent in the background of the loop serving the request,
+      # never making it wait
+      guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
+      Sentry::Web::Request->in_scopes(sub ($isolation) {
+        guarded(sub { _start_request($c, $isolation) });
+        $next->();
       });
     }
   );
+
+  # Mojolicious turns the exceptions of actions into Mojo::Exception objects
+  # with a die handler of its own, which hides the SDK's: the variables of
+  # their frames would be lost
+  $app->hook(
+    around_action => sub ($next, $c, $action, $last) {
+      guarded(sub { _name_transaction($c) }) if $last;
+      return Sentry::Integration::DieHandler->in_front($next);
+    }
+  );
+
+  $app->hook(
+    after_dispatch => sub ($c) {
+      my $request = $c->stash->{'sentry.request'} or return;
+      guarded(sub { _after_dispatch($c, $request) });
+    }
+  );
+
+  # Mojolicious renders all exceptions with this helper: exceptions of
+  # actions and hooks, rejected promises, and explicit calls by the app.
+  # It may run after the request scope has been left, so enter it again.
+  my $reply_exception = $app->renderer->helpers->{'reply.exception'};
+  $app->helper(
+    'reply.exception' => sub ($c, $exception = undef, @args) {
+      _in_request_scope(
+        $c,
+        sub {
+          guarded(sub {
+            Sentry::Scope->get_current_scope->capture_exception(
+              $exception,
+              {
+                mechanism => { type => 'auto.http.mojolicious', handled => 0 }
+              }
+            );
+          }) if defined $exception;
+          $reply_exception->($c, $exception, @args);
+        }
+      );
+    }
+  );
+
+  $app->helper(
+    'sentry.run_in_scope' => sub ($c, $cb) {
+      _in_request_scope($c,
+        sub { $cb->(Sentry::Scope->get_isolation_scope) });
+    }
+  );
+}
+
+# Workers fork between two waits: disconnected again, the manager leaves
+# them no connection
+sub _send_due ($server) {
+  guarded(sub {
+    my $client = Sentry::SDK->get_client;
+    $client->disconnect if $client->send_due;
+  });
+  return;
+}
+
+# Each request is a trace of its own. Breadcrumbs and spans recorded
+# outside of requests (e.g. by timers) belong to no request.
+sub _start_request ($c, $isolation) {
+  $c->stash->{'sentry.scopes'} = [$isolation, Sentry::Scope->get_current_scope];
+
+  # Sent in the background, nothing to hold back
+  my $req    = $c->req;
+  my $server = _server($req);
+  Sentry::Runtime->serves_requests($server) if $server;
+  my $request = Sentry::Web::Request->begin(
+    data => Sentry::Web::RequestData::Mojo->new(
+      req            => $req,
+      local_port     => $c->tx->local_port,
+      remote_address => $c->tx->remote_address,
+      session_cookie => $c->app->sessions->cookie_name,
+    ),
+    name   => $req->method . ' ' . $req->url->path->to_abs_string,
+    source => 'url',
+    origin => 'auto.http.mojolicious',
+    hold   => 0,
+  );
+  $c->stash->{'sentry.request'} = $request;
+  $isolation->add_event_processor(\&_add_modules);
+
+  # The transaction ends once the response has been written, or the
+  # connection closed, also for requests that are never rendered. The
+  # closure must not hold the controller: the controller holds the request
+  # via its stash and the closure via its tx, so every request would leak.
+  my $lost = _watch_client($c->tx);
+  $c->tx->on(
+    finish => sub ($tx, @) {
+      guarded(sub {
+        return                        if $request->finished;
+        _cancel($isolation, $request) if $lost->();
+        $request->finish($tx->res->code);
+      });
+    }
+  );
+  return;
+}
+
+# Whether the connection closed before the response had been produced
+# completely, with the servers built on Mojo::IOLoop (daemon, prefork,
+# hypnotoad); CGI and PSGI have no connection to watch. Proxies such as nginx
+# close as soon as they have the whole response, often before the daemon's
+# last write cycle (every response before Mojolicious 9.52, streamed ones
+# since), so a closed connection alone does not tell. The daemon finishes the
+# transaction on close, which is why the check runs before its handlers.
+sub _watch_client ($tx) {
+  my $id     = $tx->connection                      // return sub {0};
+  my $stream = Mojo::IOLoop->singleton->stream($id) // return sub {0};
+
+  my $lost;
+  weaken(my $weak = $tx);
+  my $check  = sub (@) { $lost //= !($weak && $weak->is_finished) };
+  my @events = qw(close error);
+  unshift $stream->subscribers($_)->@*, $check for @events;
+  $tx->on(finish => sub (@) { $stream->unsubscribe($_ => $check) for @events });
+  return sub {$lost};
+}
+
+sub _after_dispatch ($c, $request) {
+
+  # Static files would outnumber the requests of the application
+  return $request->drop_transaction if $c->stash->{'mojo.static'};
+
+  # The request ends with the handshake; the WebSocket may stay open for
+  # hours
+  $request->finish($c->res->code) if $c->tx->is_websocket;
+  return;
+}
+
+# The server if it serves many requests: daemons run the loop, PSGI servers
+# tell; Mojo::Server::CGI does neither
+sub _server ($req) {
+  my $env = $req->env;
+  return $env->{'psgi.run_once'} ? undef : PSGI
+    if exists $env->{'psgi.version'};
+  return Mojo::IOLoop->is_running ? MOJO : undef;
+}
+
+sub _cancel ($isolation, $request) {
+  $isolation->add_breadcrumb({
+    category => 'http',
+    level    => 'info',
+    message  => 'The connection closed before the response was complete',
+  });
+  $request->cancel;
+  return;
+}
+
+sub _add_modules ($event, $hint) {
+  $event->{modules}{Mojolicious} = $Mojolicious::VERSION;
+  return $event;
+}
+
+sub _name_transaction ($c) {
+  my $request = $c->stash->{'sentry.request'} or return;
+  my $route   = $c->match->endpoint->to_string || '/';
+  $request->set_name($c->req->method . " $route", 'route');
+  return;
+}
+
+sub _in_request_scope ($c, $cb) {
+  my $scopes = $c->stash->{'sentry.scopes'};
+  return $scopes ? Sentry::Scope->use_scopes($scopes->@*, $cb) : $cb->();
 }
 
 1;
@@ -71,7 +230,113 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 =head1 SYNOPSIS
 
+  $app->plugin(SentrySDK => { dsn => '...', traces_sample_rate => 0.1 });
+
 =head1 DESCRIPTION
+
+Captures exceptions and records a transaction per request, named after
+method and route (e.g. C<GET /users/:id>, source C<route>), or after method
+and path (e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for
+requests that reach no action. Static files get no transaction. The
+transaction ends with the HTTP status once the response has been written,
+that of a WebSocket with the handshake. If the connection closes before
+the response has been produced completely (with the daemon, prefork or
+hypnotoad servers), e.g. because the client went away, it ends as
+C<cancelled>, with a breadcrumb in the request's scope. A proxy closing the
+connection right after the last byte does not cancel it.
+
+It initializes the SDK with the given options when it is registered, so
+commands and job queue workers of the application report as well, with
+L<Sentry::SDK/"project_root"> defaulting to the application's home. Without
+options it initializes the SDK only if no client is active, and keeps one
+the application initialized itself, with that client's C<project_root> (by
+default the working directory at C<init>).
+
+Every request runs in its own isolation and current scope (see
+L<Sentry::SDK/"SCOPES">), cloned from those of the process in
+L<Mojolicious/"around_dispatch"> and kept until the response has been
+rendered. Breadcrumbs, tags, users and contexts set during the request stay
+in its scopes; breadcrumbs and spans recorded outside of requests are not
+attached to its events.
+
+Callbacks of promises, L<Mojo::IOLoop> timers and non-blocking user agent
+requests run in the scopes of the request that registered them (see
+L<Sentry::Integration::MojoIOLoop>), also after it has left
+C<around_dispatch>. For other callbacks, e.g. of events of the transaction
+or a WebSocket, enter the request's scopes again:
+
+  $c->on(message => sub ($c, $message) {
+    $c->sentry->run_in_scope(sub ($scope) {
+      Sentry::SDK->capture_message("got $message");
+    });
+  });
+
+The request data (URL, headers, form parameters) is collected and scrubbed
+only when an event or a sampled transaction needs it.
+
+=head2 Plugin order
+
+Load this plugin before other plugins: hooks registered earlier run outside
+of the request scope, and a C<reply.exception> helper defined later replaces
+the one this plugin uses to capture exceptions.
+
+=head2 Deployment
+
+With the preforking servers (L<Mojo::Server::Prefork> and
+L<Mojo::Server::Hypnotoad>, e.g. C<./app.pl prefork> or C<hypnotoad
+app.pl>), the plugin initializes the SDK in the manager, and the workers
+fork from it. Before they do, the manager closes the connection it may
+have opened for events captured at startup. As it serves no requests, the
+manager sends its logs and metrics (e.g. of L<Mojo::Log> with
+L<Sentry::SDK/enable_logs>) while it waits for the heartbeats of its
+workers, once they are due (see L<Sentry::Client/send_due>), and closes
+the connection again. Each worker sends its events on connections of its own, in the background of its event loop; outside
+of requests, its events get a trace of its own. The manager never sends
+events of a worker.
+
+A worker stopped gracefully finishes its requests and then sends what is
+still pending, waiting at most L<Sentry::SDK/"shutdown_timeout"> before
+it exits. The manager stops workers gracefully on C<QUIT> (C<hypnotoad
+-s>), on hot deployment (C<hypnotoad> again or C<USR2>), when a worker
+misses its heartbeats or has accepted its maximum of connections
+(C<accepts>), and with C<TTOU>. Callbacks of timers and requests of the
+application no longer run then. On C<INT> and C<TERM> the manager kills
+its workers right away: what they had not sent yet is lost.
+
+systemd stops a service with C<TERM> (to all of its processes, or with
+C<KillMode=process> to the manager only), which kills the workers right
+away, too; it also does so after an C<ExecStop> command has returned. For
+a graceful stop of C<prefork> or C<hypnotoad>, set C<KillSignal=SIGQUIT>
+and a C<TimeoutStopSec> above the server's C<graceful_timeout>.
+
+Behind a reverse proxy, the URL of the request (scheme) and the client
+address in events are what Mojolicious makes of the request: with
+C<--proxy>, C<MOJO_REVERSE_PROXY> or L<Mojo::Server/"reverse_proxy"> it
+takes them from C<X-Forwarded-Proto> and C<X-Forwarded-For>, with
+C<trusted_proxies> (newer Mojolicious) only up to the first address no
+trusted proxy added; without, it ignores both headers. The client address
+and C<X-Forwarded-For> are only sent with
+L<Sentry::SDK/"send_default_pii">. Mojolicious does not read
+C<X-Forwarded-Host>: the host is the one of the C<Host> header the proxy
+passes on.
+
+=head2 Tests
+
+The SDK is initialized when the plugin is registered, i.e. when
+L<Test::Mojo> creates the application as well. Pass C<< dsn => '' >> in
+the test configuration, or your tests send events and transactions to
+Sentry: without a C<dsn> option, C<SENTRY_DSN> is read. To check what the
+application reports, start L<Sentry::Test> in the test: it captures instead
+of sending, whatever the configuration says.
+
+=head1 HELPERS
+
+=head2 sentry->run_in_scope
+
+  $c->sentry->run_in_scope(sub ($scope) { ... });
+
+Runs the callback with the isolation and current scope of the request in
+effect and passes the isolation scope. Returns the callback's result.
 
 =head1 OPTIONS
 

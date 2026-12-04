@@ -1,0 +1,48 @@
+package Sentry::Transport::Queue::Hold;
+use Sentry::Base -base;
+
+# Released by Sentry::Transport::Queue, which loads this module
+
+has pid       => sub {$$};
+has _released => 0;
+
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  $self->pid;
+  return $self;
+}
+
+# Sends what was held back once no other hold is left. Idempotent. %args:
+# before_response (see Sentry::Transport::Queue/release_hold).
+sub release ($self, %args) {
+  return if $self->_released;
+  $self->_released(1);
+  Sentry::Transport::Queue->release_hold($self->pid, %args);
+  return;
+}
+
+# A request ending by an exception still releases its hold. At global
+# destruction the END block has sent what could be sent.
+sub DESTROY ($self) {
+  return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
+  local $@ = q{};
+  local $! = 0;
+  local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
+  $self->release;
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::Queue::Hold - Internal: holds sending until released
+
+=head1 DESCRIPTION
+
+Internal, see L<Sentry::Transport::Queue>. C<release> ends the hold, as
+does destroying the object.
+
+=cut

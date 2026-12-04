@@ -1,0 +1,3 @@
+<table>
+[% FOREACH line IN lines %]  <tr><td>[% line.sku %]</td><td>[% line.quantity %]</td></tr>
+[% END %]</table>

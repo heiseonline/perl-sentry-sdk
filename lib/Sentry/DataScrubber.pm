@@ -1,0 +1,626 @@
+package Sentry::DataScrubber;
+use Sentry::Base -base;
+
+use Hash::Util    qw(lock_hashref_recurse);
+use List::Util    qw(any);
+use Scalar::Util  qw(blessed);
+use Sentry::JSON  qw(decode_json encode_json);
+use Sentry::Scope ();
+use Sentry::URL   ();
+use Sentry::Try   qw(try_catch);
+use Sentry::Util  qw(parameterize_key);
+
+use constant _FILTERED => '[Filtered]';
+
+# Matched against the name in lower case without separators, so that
+# "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
+# words ("accesstoken", "password2"): leaking a credential is worse than
+# filtering "secretary". Credentials are always filtered, whatever
+# send_default_pii says.
+use constant _SENSITIVE_SUBSTRINGS => qr/
+    password|passwd|passphrase|passcode|passwort|kennwort
+  | secret|token|credential|bearer|csrf|xsrf|sessid|sessionid|sessionkey
+  | (?:access|api|client|encryption|license|private|signing|subscription)key
+  | oauthverifier|samlresponse|databaseurl|webhookurl
+/x;
+
+# Matched against the words of a name, joined and enclosed by "_" (see
+# _words), so that e.g. "author" or "session_count" are not mistaken for
+# credentials
+use constant _SENSITIVE_WORDS => qr/
+    _(?:auth|authentication|authorization|dsn|jwt|otp|pass|pin|pw|pwd)_
+  # Too generic in other positions: "session_count", "signature_version".
+  # A number may follow: "X-Hub-Signature-256".
+  | _(?:session|sid|signature|sig)_(?:[0-9]+_)?\z
+  # Only on its own, e.g. API keys in URLs; "sort_key" is no credential
+  | \A_key_\z
+/x;
+
+# Personal data (who is the user), only sent with send_default_pii: the
+# client's address as proxies and CDNs pass it on, and the identity that
+# authenticating proxies (oauth2-proxy, load balancers and gateways of
+# cloud providers, Apache) pass on, client certificates included
+use constant _PII_HEADERS => lock_hashref_recurse({
+  map { ($_ => 1) }
+    qw(cf-connecting-ip cf-connecting-ipv6 client-ip fastly-client-ip
+    fly-client-ip forwarded forwarded-for true-client-ip x-appengine-user-ip
+    x-azure-clientip x-client-ip x-cluster-client-ip x-envoy-external-address
+    x-forwarded x-forwarded-for x-original-forwarded-for x-proxyuser-ip
+    x-real-ip), qw(remote-user x-remote-user x-forwarded-user x-forwarded-email
+    x-forwarded-preferred-username x-amzn-oidc-identity x-amzn-oidc-data
+    x-ms-client-principal x-ms-client-principal-name x-ms-client-principal-id
+    x-goog-authenticated-user-email x-goog-authenticated-user-id x-userinfo
+    x-ssl-client-cert x-ssl-client-s-dn x-ssl-client-dn x-client-cert
+    x-forwarded-client-cert x-arr-clientcert x-amzn-mtls-clientcert
+    x-amzn-mtls-clientcert-leaf x-amzn-mtls-clientcert-subject
+    x-amzn-mtls-clientcert-issuer x-amzn-mtls-clientcert-serial-number
+    x-forwarded-groups cf-access-authenticated-user-email)
+});
+use constant _COOKIE_HEADERS =>
+  lock_hashref_recurse({ map { $_ => 1 } qw(cookie set-cookie) });
+
+# Their query strings may carry credentials, like the request URL itself
+use constant _URL_HEADERS => lock_hashref_recurse({
+  map { $_ => 1 }
+    qw(origin referer x-original-url x-rewrite-url x-original-uri
+    x-forwarded-uri x-forwarded-url)
+});
+
+# Sentry's convention for request.env; REMOTE_ADDR identifies the user
+use constant _ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
+use constant _PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
+
+use constant _MAX_BODY_SIZE =>
+  lock_hashref_recurse({ never => 0, small => 1_000, medium => 10_000 });
+
+has denylist              => sub { [] };
+has send_default_pii      => 0;
+has max_request_body_size => 'medium';
+
+sub from_current_client ($package, @sensitive_names) {
+  return $package->from_options(Sentry::Scope->get_client->get_options,
+    @sensitive_names);
+}
+
+sub from_options ($package, $options, @sensitive_names) {
+  return $package->new(
+    denylist => [($options->{denylist} // [])->@*, @sensitive_names],
+    send_default_pii      => $options->{send_default_pii}      // 0,
+    max_request_body_size => $options->{max_request_body_size} // 'medium',
+  );
+}
+
+# Strings in the notation is_sensitive compares them in
+has _denylist => sub ($self)
+  { [
+    map { ref $_ eq 'Regexp' ? $_ : _words($_) =~ tr/_//dr }
+    $self->denylist->@*
+  ] };
+
+# Event scrubbing asks for the same few names over and over
+sub is_sensitive ($self, $name) {
+  return $self->{_sensitive}{$name} //= $self->_is_sensitive($name);
+}
+
+sub _is_sensitive ($self, $name) {
+  my $words    = _words($name);
+  my $squashed = $words =~ tr/_//dr;
+
+  return 1 if $squashed =~ _SENSITIVE_SUBSTRINGS || $words =~ _SENSITIVE_WORDS;
+  return (any { ref $_ ? $name =~ $_ : $_ eq $squashed } $self->_denylist->@*)
+    ? 1
+    : 0;
+}
+
+# Keys of personal data, filtered in the application's event data without
+# send_default_pii, besides the headers: those of sentry-python's
+# DEFAULT_PII_DENYLIST
+use constant _PERSONAL_KEYS =>
+  lock_hashref_recurse({ map { ($_ => 1) } qw(ipaddress remoteaddr) });
+
+# In the application's event data, keys named like headers are scrubbed
+# like them, e.g. the Cookie header in a copy of the environment
+sub _event_value ($self, $name, $value) {
+  return _FILTERED if $self->is_sensitive($name);
+
+  my $header = _header_name($name);
+  my $pii    = $self->send_default_pii;
+  if (exists _COOKIE_HEADERS->{$header}) {
+    return _FILTERED if !$pii;
+    return ref $value ? () : $self->_cookie_header($value);
+  }
+  if (exists _PII_HEADERS->{$header} || exists _URL_HEADERS->{$header}) {
+    return $self->_header_value($header, $value) if !ref $value;
+    return _FILTERED if !$pii && exists _PII_HEADERS->{$header};
+  }
+  return _FILTERED
+    if !$pii && exists _PERSONAL_KEYS->{ _words($name) =~ tr/_//dr };
+  return ();
+}
+
+# "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_"
+sub _words ($name) {
+  my $words = $name =~ s/([[:lower:][:digit:]])([[:upper:]])/$1_$2/gr
+    =~ s/([[:upper:]]+)([[:upper:]][[:lower:]])/$1_$2/gr;
+  return '_' . join('_', grep {length} split /[^[:alnum:]]+/, lc $words) . '_';
+}
+
+# Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
+sub headers ($self, $headers) {
+  return {
+    map { ($_ => $self->_header_value(_header_name($_), $headers->{$_})) }
+      keys $headers->%* };
+}
+
+sub _header_name ($name) {
+  return lc($name =~ s/\AHTTP_//ir) =~ tr/_/-/r;
+}
+
+# Repeated headers may come as list
+sub _header_value ($self, $name, $value) {
+  return [map { $self->_header_value($name, $_) } $value->@*]
+    if ref $value eq 'ARRAY';
+  return $value    if !defined $value;
+  return _FILTERED if $self->is_sensitive($name);
+
+  if (exists _COOKIE_HEADERS->{$name}) {
+    return $self->send_default_pii ? $self->_cookie_header($value) : _FILTERED;
+  }
+
+  return _FILTERED if exists _PII_HEADERS->{$name} && !$self->send_default_pii;
+  return $self->url($value) if exists _URL_HEADERS->{$name};
+  return $value;
+}
+
+# Filters the values of sensitive cookies, like cookies() does. A value
+# ends at the next ";" only: browsers send commas in values. Commas may also
+# separate cookies (Mojo::Headers->to_hash joins repeated headers with them),
+# so from a sensitive name after a comma on, the rest up to the next ";" is
+# filtered as well. split and index, not a regex: a lazy name followed by
+# optional spaces backtracks quadratically on attacker data.
+sub _cookie_header ($self, $value) {
+  return join ';', map { $self->_cookie_segment($_) } split /;/, $value, -1;
+}
+
+sub _cookie_segment ($self, $segment) {
+  my @kept;
+  for my $part (split /,/, $segment, -1) {
+    my $equals = index $part, '=';
+    if ($equals >= 0 && $self->is_sensitive(substr $part, 0, $equals)) {
+      my ($spaces) = substr($part, $equals + 1) =~ /\A(\s*)/;
+      return join ',', @kept,
+        substr($part, 0, $equals + 1) . $spaces . _FILTERED;
+    }
+    push @kept, $part;
+  }
+  return join ',', @kept;
+}
+
+sub cookies ($self, $cookies) {
+  return undef unless $self->send_default_pii;
+  return $self->params($cookies);
+}
+
+sub env ($self, $env) {
+  my @names
+    = (_ENV_ALLOWLIST, $self->send_default_pii ? _PII_ENV_ALLOWLIST : ());
+  return { map { ($_ => $env->{$_}) } grep { defined $env->{$_} } @names };
+}
+
+# Query string or form parameters, possibly nested (JSON)
+sub params ($self, $params) {
+  return $self->_scrub($params);
+}
+
+# Returns undef if the body is empty or too big to be sent
+sub body ($self, $params) {
+  return undef unless $params && $params->%*;
+
+  my $body = $self->params($params);
+  return $self->_fits(length encode_json($body)) ? $body : undef;
+}
+
+# A raw JSON request body. Returns undef if it is empty, too big or no valid
+# JSON: other SDKs never send raw bodies either, they may hold anything.
+sub json_body ($self, $json) {
+  return undef unless defined $json && length $json;
+  return undef unless $self->_fits(length $json);
+
+  return try_catch(sub { $self->params(decode_json($json)) }, sub ($) {undef});
+}
+
+sub _fits ($self, $length) {
+  my $size = $self->max_request_body_size;
+  return $size eq 'always'
+    || $length
+    <= (exists _MAX_BODY_SIZE->{$size} ? _MAX_BODY_SIZE->{$size} : 0);
+}
+
+# Keys (of caches, objects in buckets) and file paths often hold ids and
+# tokens, e.g. session stores the session id: a credential like the session
+# cookie. Unlike sentry-python, the parts that look like one become "*"
+# without send_default_pii, as in the names of URL transactions.
+sub key ($self, $key) {
+  return $self->send_default_pii ? $key : parameterize_key($key);
+}
+
+# Removes credentials (user:password@) and the fragment and filters sensitive
+# query parameters. Servers never receive fragments, but they may hold tokens
+# (OAuth implicit flow). Unchanged pairs keep their escaping; the placeholder
+# stays unescaped, as Sentry's own scrubber replaces a whole value holding
+# an escaped one (e.g. the Referer header).
+sub url ($self, $url) {
+  my $parsed = Sentry::URL->parse($url);
+  return $parsed->clone(
+    userinfo => undef,
+    query    => $self->_query($parsed),
+    fragment => undef
+  )->to_string;
+}
+
+# The URL without query and fragment, and the filtered query (undef if
+# none) apart, as sentry-python records outgoing requests
+sub url_and_query ($self, $url) {
+  my $parsed = Sentry::URL->parse($url);
+  return (
+    $parsed->clone(userinfo => undef, query => undef, fragment => undef)
+      ->to_string,
+    $self->_query($parsed)
+  );
+}
+
+sub _query ($self, $parsed) {
+  return $parsed->map_query_pairs($self->_query_pair);
+}
+
+sub _query_pair ($self) {
+  return sub ($pair, $name) {
+    return $pair if !$self->is_sensitive($name);
+    return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
+  };
+}
+
+# What the application sets on an event, like sentry-python's
+# EventScrubber: request, extra, user, the data of breadcrumbs and spans,
+# and the variables of stack trace frames; not contexts and tags. The request the SDK collected was scrubbed
+# already, which changes nothing here.
+sub event ($self, $event) {
+
+  # The answers of is_sensitive of one event: a scrubber given as option
+  # lives as long as the process, and keys may be ids
+  $self->{_sensitive} = {};
+  my %scrubbed = $event->%*;
+  for my $key (qw(extra user)) {
+    $scrubbed{$key} = $self->_scrub_event_data($event->{$key})
+      if ref $event->{$key} eq 'HASH';
+  }
+  for my $key (qw(breadcrumbs spans)) {
+    next if ref $event->{$key} ne 'ARRAY';
+    $scrubbed{$key} = [
+      map {
+        ref $_ eq 'HASH' && ref $_->{data} eq 'HASH'
+          ? { $_->%*, data => $self->_scrub_event_data($_->{data}) }
+          : $_
+      } $event->{$key}->@*
+    ];
+  }
+  $scrubbed{request} = $self->_request($event->{request})
+    if ref $event->{request} eq 'HASH';
+  for my $key (qw(exception threads)) {
+    my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
+    next if ref $values ne 'ARRAY';
+    $scrubbed{$key} = {
+      $event->{$key}->%*,
+      values =>
+        [map { $self->_with_scrubbed_frame_variables($_) } $values->@*],
+    };
+  }
+
+  # A transaction's own span data is in its trace context
+  my $contexts = $event->{contexts};
+  my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
+  $scrubbed{contexts} = {
+    $contexts->%*,
+    trace => { $trace->%*, data => $self->_scrub_event_data($trace->{data}) }
+    }
+    if ref $trace eq 'HASH' && ref $trace->{data} eq 'HASH';
+  return \%scrubbed;
+}
+
+# The frames of the SDK's stack traces (Sentry::Stacktrace) are objects
+# made for this event: their variables are replaced in place
+sub _with_scrubbed_frame_variables ($self, $value) {
+  my $stacktrace = ref $value eq 'HASH' && $value->{stacktrace};
+  return $value if !ref $stacktrace;
+
+  if (blessed $stacktrace) {
+    return $value if !$stacktrace->isa('Sentry::Stacktrace');
+    $_->vars($self->_scrub_event_data($_->vars))
+      for grep { defined $_->vars } $stacktrace->frames->@*;
+    return $value;
+  }
+
+  my $frames = ref $stacktrace eq 'HASH' && $stacktrace->{frames};
+  return $value if ref $frames ne 'ARRAY';
+  return {
+    $value->%*,
+    stacktrace => {
+      $stacktrace->%*,
+      frames => [
+        map {
+          ref $_ eq 'HASH' && ref $_->{vars} eq 'HASH'
+            ? { $_->%*, vars => $self->_scrub_event_data($_->{vars}) }
+            : $_
+        } $frames->@*
+      ],
+    },
+  };
+}
+
+sub _request ($self, $request) {
+  my %scrubbed = $request->%*;
+  $scrubbed{url} = $self->url($request->{url}) if defined $request->{url};
+  my $headers = $request->{headers};
+  $scrubbed{headers}
+    = ref $headers eq 'HASH'
+    ? $self->headers($headers)
+    : ref $headers eq 'ARRAY' ? $self->_pairs(
+      $headers,
+      sub ($name, $value) { $self->_header_value(_header_name($name), $value) }
+    )
+    : $headers;
+  $scrubbed{env} = $self->env($request->{env}) if ref $request->{env} eq 'HASH';
+  $scrubbed{data} = $self->_scrub_event_data($request->{data})
+    if ref $request->{data};
+
+  my $query = $request->{query_string};
+  $scrubbed{query_string}
+    = ref $query eq 'ARRAY'
+    ? $self->_pairs($query,
+      sub ($name, $value) { $self->is_sensitive($name) ? _FILTERED : $value })
+    : ref $query ? $self->_scrub_event_data($query)
+    : defined $query
+    ? Sentry::URL->new(query => $query)->map_query_pairs($self->_query_pair)
+    : undef;
+
+  my $cookies = $request->{cookies};
+  $scrubbed{cookies}
+    = !defined $cookies || !$self->send_default_pii ? undef
+    : ref $cookies ? $self->_scrub_event_data($cookies)
+    :                $self->_cookie_header($cookies);
+
+  return { map { ($_ => $scrubbed{$_}) }
+    grep { defined $scrubbed{$_} } keys %scrubbed };
+}
+
+# Pairs as array refs, as Sentry's protocol allows for headers and query
+sub _pairs ($self, $pairs, $value_of) {
+  return [
+    map {
+      ref $_ eq 'ARRAY' && $_->@* == 2
+        ? [$_->[0], $value_of->($_->[0], $_->[1])]
+        : $_
+    } $pairs->@*
+  ];
+}
+
+sub _scrub_event_data ($self, $data) {
+  return $self->_scrub($data,
+    sub ($name, $value) { $self->_event_value($name, $value) });
+}
+
+# $scrubbed_value returns the value of a key, or nothing to scrub inside it
+sub _scrub ($self, $data,
+  $scrubbed_value
+    = sub ($name, $) { $self->is_sensitive($name) ? _FILTERED : () }) {
+  if (ref $data eq 'HASH') {
+    my %scrubbed;
+    for my $name (keys $data->%*) {
+      my @value = $scrubbed_value->($name, $data->{$name});
+      $scrubbed{$name}
+        = @value ? $value[0] : $self->_scrub($data->{$name}, $scrubbed_value);
+    }
+    return \%scrubbed;
+  }
+
+  return [map { $self->_scrub($_, $scrubbed_value) } $data->@*]
+    if ref $data eq 'ARRAY';
+  return $data;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::DataScrubber - Removes credentials and personal data from request data
+
+=head1 SYNOPSIS
+
+  my $scrubber = Sentry::DataScrubber->from_current_client;
+
+  my $request = {
+    url          => $scrubber->url($url),
+    query_string => $scrubber->params(\%query),
+    data         => $scrubber->body(\%form),
+    headers      => $scrubber->headers(\%headers),
+    cookies      => $scrubber->cookies(\%cookies),
+    env          => $scrubber->env(\%ENV),
+  };
+
+=head1 DESCRIPTION
+
+Used by the framework plugins and HTTP client integrations before request
+data leaves the process, and by the client on every event (see L</"event">).
+
+Values of sensitive names (keys, parameters, headers, cookies) are replaced
+by C<[Filtered]>, regardless of C<send_default_pii>. Names are compared in
+lower case, split into words at C<->, C<_>, C<.>, spaces and camel case
+(C<xApiKey> becomes C<x api key>), so that unrelated names like C<author> or
+C<session_count> are kept. A name is sensitive if
+
+=over 4
+
+=item * without separators, it contains C<password>, C<passwd>,
+C<passphrase>, C<passcode>, C<passwort>, C<kennwort>, C<secret>, C<token>,
+C<credential>, C<bearer>, C<csrf>, C<xsrf>, C<sessid>, C<sessionid>,
+C<sessionkey>, C<oauthverifier>, C<samlresponse>, C<databaseurl>,
+C<webhookurl>, or C<key> preceded by C<access>, C<api>, C<client>,
+C<encryption>, C<license>, C<private>, C<signing> or C<subscription>; also
+inside a word (C<accesstoken>, C<PassWord>, C<AWSAccessKeyId>, C<PHPSESSID>;
+but also C<secretary> or C<token_count>),
+
+=item * one of its words is C<pass>, C<pw>, C<pwd>, C<pin>, C<otp>, C<dsn>,
+C<auth>, C<authorization>, C<authentication> or C<jwt>,
+
+=item * its last word is C<session>, C<sid>, C<signature> or C<sig>,
+possibly followed by a number (e.g. C<laravel_session>, C<connect.sid>,
+C<X-Amz-Signature>, C<X-Hub-Signature-256>),
+
+=item * it is just C<key> (API keys in URLs),
+
+=item * or it is on the L</"denylist">.
+
+=back
+
+This follows the default deny list of Sentry's Python SDK and Relay's default
+PII rules, with word boundaries for the ambiguous names.
+
+Without C<send_default_pii> the C<Cookie> and C<Set-Cookie> headers, cookies,
+client IP headers (C<X-Forwarded-For>, C<X-Real-IP>, C<Forwarded>,
+C<Forwarded-For>, C<X-Forwarded>, C<X-Original-Forwarded-For>,
+C<True-Client-IP>, C<CF-Connecting-IP>, C<CF-Connecting-IPv6>, C<Client-IP>,
+C<X-Client-IP>, C<X-Cluster-Client-IP>, C<Fastly-Client-IP>,
+C<Fly-Client-IP>, C<X-Azure-ClientIP>, C<X-Appengine-User-IP>,
+C<X-Envoy-External-Address>, C<X-ProxyUser-Ip>), the headers with which
+authenticating proxies pass on the user (C<Remote-User>, C<X-Remote-User>,
+C<X-Forwarded-User>, C<X-Forwarded-Email>,
+C<X-Forwarded-Preferred-Username>, C<X-Amzn-Oidc-Identity>,
+C<X-Amzn-Oidc-Data>, C<X-MS-Client-Principal>,
+C<X-MS-Client-Principal-Name>, C<X-MS-Client-Principal-Id>,
+C<X-Goog-Authenticated-User-Email>, C<X-Goog-Authenticated-User-Id>,
+C<X-Userinfo>, C<X-Forwarded-Groups>,
+C<Cf-Access-Authenticated-User-Email>, and client certificates:
+C<X-SSL-Client-Cert>, C<X-SSL-Client-S-DN>, C<X-SSL-Client-DN>,
+C<X-Client-Cert>, C<X-Forwarded-Client-Cert>, C<X-ARR-ClientCert>,
+C<X-Amzn-Mtls-Clientcert> and its C<-Leaf>, C<-Subject>, C<-Issuer> and
+C<-Serial-Number> variants) and C<REMOTE_ADDR> are
+left out or filtered as well. With it, sensitive cookies are still
+filtered, also inside the C<Cookie> header.
+
+Headers holding URLs (C<Referer>, C<Origin>, C<X-Original-URL>,
+C<X-Rewrite-URL>, C<X-Original-URI>, C<X-Forwarded-Uri>, C<X-Forwarded-Url>)
+are scrubbed like the request URL, see L</"url">.
+
+=head1 ATTRIBUTES
+
+=head2 denylist
+
+  my $scrubber = Sentry::DataScrubber->new(
+    denylist => ['customer_id', qr/\Ainternal-/i]);
+
+Further sensitive names. A string matches names that are equal to it apart
+from case and separators (C<customer_id> matches C<CustomerId> and
+C<CUSTOMER-ID>, but not C<X-Customer-Id>); a regex is matched against the
+name as it is. See L<Sentry::SDK/"denylist">.
+
+=head2 send_default_pii
+
+=head2 max_request_body_size
+
+See L<Sentry::SDK/"send_default_pii"> and
+L<Sentry::SDK/"max_request_body_size">.
+
+=head1 METHODS
+
+=head2 from_current_client
+
+  my $scrubber = Sentry::DataScrubber->from_current_client;
+  my $scrubber = Sentry::DataScrubber->from_current_client(@names);
+
+A scrubber configured with the options of the current client. Further
+sensitive names, e.g. the session cookie of a framework, are added to its
+L</"denylist">.
+
+=head2 from_options
+
+  my $scrubber = Sentry::DataScrubber->from_options($client->get_options);
+
+Like L</"from_current_client">, with the options given.
+
+=head2 event
+
+  my $scrubbed = $scrubber->event($event);
+
+A copy of the event with what the application sets on it scrubbed, like
+the C<EventScrubber> of Sentry's Python SDK: the request (as described
+above; a C<query_string> may be a string), C<extra>, C<user> and the
+C<data> of breadcrumbs and spans (the transaction's own in its trace
+context too), recursively. Keys named like headers are scrubbed like them
+there, e.g. C<HTTP_COOKIE> in a copy of the environment; without
+C<send_default_pii>, keys of personal data (C<ip_address>,
+C<remote_addr>) are filtered as well. Headers and query strings may also
+be lists of pairs. Other contexts and tags are left alone, as in
+Sentry's Python SDK.
+
+=head2 is_sensitive
+
+  $scrubber->is_sensitive('X-Api-Key'); # true
+
+Whether the value of a name must be filtered, see L</"DESCRIPTION">.
+
+=head2 headers
+
+  my $headers = $scrubber->headers({ Authorization => '...' });
+
+Accepts names in HTTP (C<Content-Type>) and CGI (C<HTTP_CONTENT_TYPE>) form.
+
+=head2 cookies
+
+Returns undef without C<send_default_pii>.
+
+=head2 env
+
+Returns the allowed environment variables only.
+
+=head2 params
+
+Filters query or form parameters, recursively for nested structures.
+
+=head2 body
+
+  my $data = $scrubber->body(\%form_params);
+
+Like L</"params">, but returns undef if the parameters are empty or exceed
+C<max_request_body_size>.
+
+=head2 json_body
+
+  my $data = $scrubber->json_body($raw_json);
+
+Decodes and filters a JSON request body. Returns undef if the body is empty,
+exceeds C<max_request_body_size> or is no valid JSON.
+
+=head2 key
+
+  my $shown = $scrubber->key('session:3f9a1c2e7b5d4a6f');    # "session:*"
+
+A cache key, object key or file path as recorded: without
+L</send_default_pii>, its C<:>- or C</>-separated parts that look like ids
+or tokens replaced by C<*>.
+
+=head2 url
+
+Removes user info and the fragment and replaces the values of sensitive
+query parameters by C<[Filtered]>, unescaped.
+
+=head2 url_and_query
+
+  my ($url, $query) = $scrubber->url_and_query($url);
+
+The URL without user info, query and fragment, and the query with the
+values of sensitive parameters replaced by C<[Filtered]> (undef if the URL
+has none). For data of outgoing requests (C<url> and C<http.query>).
+
+=cut

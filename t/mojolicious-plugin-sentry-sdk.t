@@ -1,19 +1,26 @@
-use Mojo::Base -strict, -signatures;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
 
-use Mojo::File;
-# curfile missing in Mojolicious@^8. The dependency shall not be updated for
-# the time being. For this reason `curfile` is duplicated for now.
-# use lib curfile->sibling('lib')->to_string;
-# See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use Local::Options qw(set_options);
+use Local::NeedsMojolicious;
 
-use HTTP::Status qw(:constants);
-use Mock::Mojo::UserAgent;
-use Mojo::Util 'dumper';
+use Capture::Tiny 'capture_stderr';
+use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
+use IO::Select;
+use IO::Socket::IP;
+use Mock::Sentry::Sender;
+use Mojo::JSON qw(false);
+use Mojo::Server::Daemon;
 use Mojolicious::Plugin::SentrySDK;
+use Sentry::Runtime;
 use Sentry::SDK;
+use Sentry::Transport::Memory;
+use Sentry::Stacktrace::LocalVariables;
+use Mojo::IOLoop;
+use Mojo::Promise;
+use Scalar::Util 'weaken';
 use Test::Mojo;
-use Test::Spec;
 
 {
 
@@ -27,12 +34,57 @@ use Test::Spec;
       'SentrySDK',
       {
         dsn =>
-          'http://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
+          'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
         traces_sample_rate => 1,
       }
     );
 
+    $self->hook(
+      before_dispatch => sub ($c) {
+        my $path = $c->req->url->path->to_string;
+        die 'hook boom' if $path eq '/hook-dies';
+        Sentry::SDK->get_isolation_scope->set_transaction_name('GET My::Page')
+          if $path eq '/renamed-in-hook';
+        Sentry::SDK->add_breadcrumb({ category => 'hook', message => $path });
+      }
+    );
+
     $self->routes->get('/')->to('foo#index');
+    $self->routes->get('/renamed')->to('foo#renamed');
+    $self->routes->get('/renamed-in-hook')->to('foo#index');
+    $self->routes->get('/renamed-dies')->to('foo#renamed_dies');
+    $self->routes->get('/delayed')->to('foo#delayed');
+    $self->routes->post('/login')->to('foo#index');
+    $self->routes->get('/sets-user')->to('foo#sets_user');
+    $self->routes->get('/promise-rejects')->to('foo#promise_rejects');
+    $self->routes->get('/never-renders')->to('foo#never_renders');
+    $self->routes->get('/slow')->to('foo#slow');
+    $self->routes->get('/streamed')->to('foo#streamed');
+    $self->routes->get('/large')->to('foo#large');
+    $self->routes->get('/async-user')->to('foo#async_user');
+    $self->routes->get('/helper-scope')->to('foo#helper_scope');
+    $self->routes->get('/interleaved/:id')->to('foo#interleaved');
+    $self->routes->websocket('/echo')->to(
+      cb => sub ($c) {
+        $c->on(message => sub ($c, $message) { $c->send("echo $message") });
+      }
+    );
+
+    # Requests to the application itself; Mojolicious 9 does this already
+    Scalar::Util::weaken($self->ua->server->app($self)->{app});
+    $self->routes->get('/ping')
+      ->to(cb => sub ($c) { $c->render(text => 'pong') });
+    $self->routes->get('/last-event-id')->to(
+      cb => sub ($c) {
+        $c->render(text => Sentry::SDK->last_event_id // 'none');
+      }
+    );
+    $self->routes->under(
+      '/bridged' => sub ($c) {
+        Sentry::SDK->add_breadcrumb({ category => 'bridge', message => 'x' });
+        return 1;
+      }
+    )->get('/')->to('foo#adds_breadcrumb');
     $self->routes->get('/adds-breadcrumb')->to('foo#adds_breadcrumb');
     my $route = $self->routes->get('/dies')->to(controller => 'foo');
     $route->get('')->to(action => 'dies');
@@ -50,13 +102,151 @@ use Test::Spec;
     $self->render(text => 'Hello World!');
   }
 
+  sub renamed ($self) {
+    Sentry::SDK->configure_scope(sub ($scope) {
+      $scope->set_transaction_name('GET My::Page');
+    });
+    Sentry::SDK->capture_message('hello');
+    $self->render(text => 'renamed');
+  }
+
+  sub renamed_dies ($self) {
+    Sentry::SDK->get_current_scope->set_transaction_name('GET My::Page');
+    die 'boom';
+  }
+
   sub adds_breadcrumb ($self) {
     Sentry::SDK->add_breadcrumb({ category => 'foo', message => 'hello' });
     Sentry::SDK->capture_message('hello');
     $self->render(text => 'breadcrumb added!');
   }
 
-  sub dies { die 'boom' }
+  sub sets_user ($self) {
+    Sentry::SDK->configure_scope(sub ($scope) {
+      $scope->set_user({ id => 'request-user' });
+      $scope->set_context(request_context => { foo => 'bar' });
+    });
+    $self->render(text => 'user set');
+  }
+
+  # Every step runs in another callback; timers make two requests take turns
+  sub interleaved ($self) {
+    my $id    = $self->param('id');
+    my %delay = (a => [0.05, 0], b => [0, 0.1]);
+    Sentry::SDK->set_user({ id => $id });
+    $self->render_later;
+
+    Mojo::IOLoop->timer(
+      $delay{$id}[0] => sub {
+        Sentry::SDK->set_tag(step => "timer $id");
+        Sentry::SDK->add_breadcrumb({ message => "timer $id" });
+
+        $self->ua->get_p('/ping')->then(sub (@) {
+          Sentry::SDK->add_breadcrumb({ message => "promise $id" });
+
+          # Mojo::Promise->timer is missing in Mojolicious 8.0
+          my $timer = Mojo::Promise->new;
+          Mojo::IOLoop->timer($delay{$id}[1] => sub { $timer->resolve });
+          return $timer;
+        })->then(sub (@) {
+          $self->ua->get(
+            '/ping' => sub (@) {
+              Sentry::SDK->set_context(request => { id => $id });
+              Sentry::SDK->capture_message("done $id");
+              $self->render(text => $id);
+            }
+          );
+        })->catch(sub ($error) {
+          $self->reply->exception($error);
+        });
+      }
+    );
+  }
+
+  sub delayed ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0 => sub { $self->render(text => 'later', status => 201) });
+  }
+
+  sub promise_rejects ($self) {
+    return Mojo::Promise->new->reject('promise boom');
+  }
+
+  sub slow ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0.2 => sub {
+        return $self->render(text => 'slow') if $self->tx;
+        $self->sentry->run_in_scope(
+          sub ($scope) { Sentry::SDK->capture_message('too late') });
+      }
+    );
+  }
+
+  sub streamed ($self) {
+    $self->res->headers->content_length(4);
+    $self->write('pong');
+    $self->finish;
+  }
+
+  sub large ($self) { $self->render(text => 'x' x 2**24) }
+
+  sub never_renders ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(0 => sub { $self->tx->res->code(204); $self->finish });
+  }
+
+  # Sets a user in the root scope, like a non-blocking callback would
+  sub async_user ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0 => sub {
+        Sentry::SDK->configure_scope(sub ($scope) {
+          $scope->set_user({ id => 'leaked' });
+        });
+        $self->render(text => 'ok');
+      }
+    );
+  }
+
+  sub helper_scope ($self) {
+    $self->render_later;
+    Mojo::IOLoop->timer(
+      0 => sub {
+        $self->sentry->run_in_scope(sub ($scope) {
+          $scope->set_tag(from => 'callback');
+          Sentry::SDK->capture_message('in callback');
+        });
+        $self->render(text => 'ok');
+      }
+    );
+  }
+
+  sub dies ($self) {
+    my $order_id = 42;
+    die 'boom';
+  }
+}
+
+{
+
+  package MyAppWithoutDsn;
+  use Mojo::Base 'Mojolicious', -signatures;
+
+  sub startup ($self) {
+    $self->plugin('SentrySDK', {});
+    $self->routes->get('/')->to(cb => sub ($c) { $c->render(text => 'ok') });
+  }
+}
+
+sub named ($requests) {
+  return [
+    map { [
+      $_->{envelope}{items}[0]{header}{type},
+      $_->{body}->@{qw(transaction transaction_info)}
+    ] } $requests->@*
+  ];
 }
 
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
@@ -64,16 +254,29 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $http;
 
   before each => sub {
-    $http = Mock::Mojo::UserAgent->new;
+    $http = Mock::Sentry::Sender->new;
 
     $t = Test::Mojo->new('MyApp');
 
     $t->app->hook(
       before_server_start => sub {
-        my $client = Sentry::Hub->get_current_hub->client;
-        $client->_transport->_http($http);
+        my $client = Sentry::SDK->get_client;
+        $client->transport->_sender($http)
+          ->_loop_sender($http)
+          ->background_sender(0);
       }
     );
+  };
+
+  it 'initializes the SDK when it is registered' => sub {
+    Sentry::SDK->init({});
+    my $app = MyApp->new;
+
+    is_deeply [
+      Sentry::SDK->get_client->is_active,
+      Sentry::SDK->get_client->get_options->{project_root},
+      ],
+      [1, $app->home->to_string];
   };
 
   it 'does not crash the application' => sub {
@@ -85,19 +288,42 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     # Notification; Transaction
     is $http->requests->@*, 2;
-    isa_ok($http->requests->[0]{body}, 'HASH');
-    is ref($http->requests->[1]{body}), '';
+    is_deeply [map { $_->{envelope}{items}[0]{header}{type} }
+        $http->requests->@*], ['event', 'transaction'];
 
-    ok exists $http->requests->[0]{body}{exception};
+    is_deeply [
+      $http->requests->[0]{body}{exception}{values}[-1]{mechanism},
+      $http->requests->[0]{body}{level}
+      ],
+      [
+        { type => 'auto.http.mojolicious', handled => false },
+        Sentry::Severity->Error
+      ];
+  };
 
-    is $http->requests->[0]{body}{level}, Sentry::Severity->Error;
+  it 'sends the variables of the frames of an action' => sub {
+    return pass 'PadWalker is not installed'
+      if !Sentry::Stacktrace::LocalVariables->is_available;
+    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    my ($innermost)
+      = reverse $http->requests->[0]{body}{exception}{values}[-1]{stacktrace}
+      {frames}->@*;
+    my %vars = ($innermost->{vars} // {})->%*;
+    $vars{'$self'} =~ s/\(0x\w+\)\z//;
+    is_deeply [$innermost->{function}, \%vars],
+      [
+        'MyApp::Controller::Foo::dies',
+        { '$order_id' => 42, '$self' => 'MyApp::Controller::Foo=HASH' }
+      ];
   };
 
   it 'registers breadcrumbs' => sub {
     # Sentry-Requests are ignored in the MojoUserAgent integration
     my %do_not_track = ('x-sentry-auth' => 1);
     %do_not_track = ();
-    $t->get_ok('/adds-breadcrumb' => \%do_not_track)->status_is(HTTP_OK)
+    $t->get_ok('/adds-breadcrumb' => \%do_not_track)
+      ->status_is(HTTP_OK)
       ->content_is('breadcrumb added!');
 
     # Notification; Transaction
@@ -119,9 +345,601 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my %event = $http->requests->[0]{body}->%*;
 
-    is $event{transaction} => '/dies/nested/:foo';
+    is $event{transaction} => 'GET /dies/nested/:foo';
 
+  };
+
+  it 'sets the status of the transaction of a failed request' => sub {
+    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    my $transaction = $http->requests->[1]{body};
+    is_deeply [
+      $transaction->{contexts}{trace}{status},
+      $transaction->{tags}{'http.status_code'}
+      ],
+      ['internal_error', 500];
+  };
+
+  it 'keeps the exception of the application when capturing fails' => sub {
+    no warnings 'redefine';
+    local *Sentry::Client::capture_exception = sub { die "sdk broken\n" };
+    my $rendered_exception;
+    $t->app->hook(
+      before_render => sub ($c, $args) {
+        $rendered_exception //= $c->stash("exception");
+      }
+    );
+
+    my $stderr = capture_stderr {
+      $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+    };
+
+    like "$rendered_exception", qr/^boom/;
+    like $stderr,               qr/sdk broken/;
+  };
+
+  it 'keeps breadcrumbs of bridges in the request scope' => sub {
+    $t->get_ok('/bridged')->status_is(HTTP_OK);
+
+    my @categories
+      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
+    is_deeply \@categories, ['hook', 'bridge', 'foo'];
+  };
+
+  it 'leaves the scopes of the process untouched' => sub {
+    $t->get_ok('/sets-user')->status_is(HTTP_OK);
+
+    is_deeply [
+      map { [
+        $_->user, $_->contexts,
+        [grep { $_->{category} eq 'hook' } $_->breadcrumbs->@*]
+      ] } Sentry::SDK->get_isolation_scope,
+      Sentry::SDK->get_current_scope
+      ],
+      [[undef, {}, []], [undef, {}, []]];
+  };
+
+  it 'keeps breadcrumbs of hooks in the request scope' => sub {
+    $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
+
+    my @categories
+      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
+    my @root_categories = grep { $_ eq 'hook' || $_ eq 'foo' }
+      map { $_->{category} } Sentry::SDK->get_isolation_scope->breadcrumbs->@*;
+    is_deeply [\@categories, \@root_categories], [['hook', 'foo'], []];
+  };
+
+  it 'does not leak breadcrumbs of the root scope into requests' => sub {
+    Sentry::SDK->add_breadcrumb({ category => 'outside', message => 'x' });
+
+    $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
+
+    my @categories
+      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
+    is_deeply \@categories, ['hook', 'foo'];
+  };
+
+  it 'captures exceptions thrown in hooks' => sub {
+    $t->get_ok('/hook-dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    my $event = $http->requests->[0]{body};
+    is_deeply [
+      !!($event->{exception}{values}[0]{value} =~ /hook boom/),
+      $event->{request}{method}
+      ],
+      [!!1, 'GET'];
+  };
+
+  it 'links the errors of each request' => sub {
+
+    # The test's user agent propagates the trace of its scope
+    Sentry::SDK->continue_trace({}, sub ($) { $t->get_ok('/hook-dies') })
+      for 1 .. 2;
+
+    my @trace_ids
+      = map { $_->{body}{contexts}{trace}{trace_id} // 'none' }
+      grep  { ref $_->{body} eq 'HASH' && !$_->{body}{type} }
+      $http->requests->@*;
+    is_deeply [scalar @trace_ids, $trace_ids[0] ne $trace_ids[1]], [2, 1];
+  };
+
+  it 'finishes the transaction of a delayed response' => sub {
+    $t->get_ok('/delayed')->status_is(HTTP_CREATED)->content_is('later');
+
+    is scalar $http->requests->@*, 1;
+
+    my $transaction = $http->requests->[0]{body};
+    is_deeply [$transaction->@{qw(transaction tags)}],
+      ['GET /delayed', { 'http.status_code' => 201 }];
+  };
+
+  # The environment holds only what a CGI one would, not the process's
+  it 'filters credentials and personal data' => sub {
+    local $ENV{SERVER_NAME} = 'example.org';
+    local $ENV{DB_PASSWORD} = 'secret';
+
+    $t->post_ok('/login?token=abc&page=2' =>
+        { Authorization => 'Basic abc', Cookie => 'session=abc' } => form =>
+        { user          => 'jane', password => 'secret' })->status_is(HTTP_OK);
+
+    my $request = $http->requests->[0]{body}{request};
+    is_deeply [
+      !!($request->{url} =~ m{^http://127\.0\.0\.1:\d+/login$}),
+      $request->@{qw(query_string data cookies env)},
+      $request->{headers}->@{qw(Authorization Cookie)},
+      ],
+      [
+        !!1,
+        { token => '[Filtered]', page     => 2 },
+        { user  => 'jane',       password => '[Filtered]' },
+        undef,
+        { SERVER_PORT => $t->ua->server->url->port },
+        '[Filtered]',
+        '[Filtered]',
+      ];
+  };
+
+  # Also commands serving no request (hypnotoad hot deploys and stops,
+  # routes, job workers) and the manager of a preforking server: the
+  # release health is that of the requests
+  it 'sends no session of the program, also without requests' => sub {
+    Sentry::Runtime->reset;
+    my $transport = Sentry::Transport::Memory->new;
+    Mojolicious->new->plugin(
+      SentrySDK => {
+        dsn       => 'https://key@example.com/1',
+        release   => 'app@1.0',
+        transport => $transport,
+      }
+    );
+    my $web = Sentry::Runtime->is_web_application;
+    Sentry::SDK->close;
+
+    is_deeply [
+      $web, [map { $_->type } map { $_->items->@* } $transport->envelopes->@*]
+      ],
+      [1, []];
+  };
+
+  it 'filters the session cookie, whatever its name' => sub {
+    $t->app->sessions->cookie_name('my_app');
+    $t->app->hook(
+      before_server_start => sub {
+        set_options(Sentry::SDK->get_client, send_default_pii => 1);
+      }
+    );
+
+    $t->get_ok('/' => { Cookie => 'my_app=abc; lang=de' })
+      ->status_is(HTTP_OK);
+
+    my $request = $http->requests->[0]{body}{request};
+    is_deeply [
+      $request->{cookies}, $request->{headers}{Cookie},
+      $request->{env}{REMOTE_ADDR}
+      ],
+      [
+        { my_app => '[Filtered]', lang => 'de' },
+        'my_app=[Filtered]; lang=de',
+        '127.0.0.1'
+      ];
+  };
+
+  describe 'behind a reverse proxy' => sub {
+    my %FORWARDED = (
+      'X-Forwarded-Proto' => 'https',
+      'X-Forwarded-For'   => '198.51.100.1, 203.0.113.7',
+    );
+
+    # The request data of an error, as the server sees the request
+    my $request_data = sub ($send_default_pii = 1) {
+      $t->app->hook(
+        before_server_start => sub {
+          set_options(Sentry::SDK->get_client,
+            send_default_pii => $send_default_pii);
+        }
+      );
+      $t->get_ok('/dies' => \%FORWARDED)
+        ->status_is(HTTP_INTERNAL_SERVER_ERROR);
+      my $request = $http->requests->[0]{body}{request};
+      return {
+        url         => $request->{url} =~ s/:\d+\//:port\//r,
+        remote_addr => $request->{env}{REMOTE_ADDR},
+        forwarded   => $request->{headers}{'X-Forwarded-For'},
+      };
+    };
+
+    it 'takes scheme and client from X-Forwarded-* like Mojolicious' => sub {
+      local $ENV{MOJO_REVERSE_PROXY} = 1;
+
+      is_deeply $request_data->(),
+        {
+          url         => 'https://127.0.0.1:port/dies',
+          remote_addr => '203.0.113.7',
+          forwarded   => '198.51.100.1, 203.0.113.7',
+        };
+    };
+
+    it 'ignores X-Forwarded-* without' => sub {
+      is_deeply $request_data->(),
+        {
+          url         => 'http://127.0.0.1:port/dies',
+          remote_addr => '127.0.0.1',
+          forwarded   => '198.51.100.1, 203.0.113.7',
+        };
+    };
+
+    it 'sends no client address without send_default_pii' => sub {
+      local $ENV{MOJO_REVERSE_PROXY} = 1;
+
+      is_deeply $request_data->(0),
+        {
+          url         => 'https://127.0.0.1:port/dies',
+          remote_addr => undef,
+          forwarded   => '[Filtered]',
+        };
+    };
+
+    # Newer Mojolicious: the last address no trusted proxy added
+    it 'trusts the proxies Mojolicious trusts' => sub {
+      return pass 'trusted_proxies needs a newer Mojolicious'
+        if !Mojo::Server->can('trusted_proxies');
+      local $ENV{MOJO_TRUSTED_PROXIES} = '127.0.0.1, 203.0.113.0/24';
+
+      is_deeply $request_data->(),
+        {
+          url         => 'https://127.0.0.1:port/dies',
+          remote_addr => '198.51.100.1',
+          forwarded   => '198.51.100.1, 203.0.113.7',
+        };
+    };
+  };
+
+  it 'does not leak controllers' => sub {
+    my $controller;
+    $t->app->hook(after_dispatch => sub ($c) { weaken($controller = $c) });
+
+    $t->get_ok('/')->status_is(HTTP_OK);
+    $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    ok !defined $controller;
+  };
+
+  it 'keeps the response when the SDK fails' => sub {
+    no warnings 'redefine';
+    local *Sentry::Tracing::Transaction::finish = sub { die "sdk broken\n" };
+    local *Sentry::Client::capture_message      = sub { die "sdk broken\n" };
+
+    my $stderr = capture_stderr {
+      $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
+    };
+    like $stderr, qr/sdk broken/;
+  };
+
+  it 'captures rejected promises' => sub {
+    return pass 'promise actions need Mojolicious 9'
+      if $Mojolicious::VERSION < 9;
+
+    $t->get_ok('/promise-rejects')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+
+    like $http->requests->[0]{body}{exception}{values}[0]{value},
+      qr/promise boom/;
+  };
+
+  it 'finishes the transaction of requests that are never rendered' => sub {
+    $t->get_ok('/never-renders')->status_is(204);
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    is_deeply [$http->requests->[0]{body}->@{qw(transaction transaction_info)}
+    ], ['GET /never-renders', { source => 'route' }];
+  };
+
+  describe 'requests the application renamed' => sub {
+
+    for my $case (
+      ['in an action', '/renamed',         HTTP_OK],
+      ['in a hook',    '/renamed-in-hook', HTTP_OK],
+      ['before dying', '/renamed-dies',    HTTP_INTERNAL_SERVER_ERROR],
+    ) {
+      my ($where, $path, $status) = $case->@*;
+      it "carry the name given $where" => sub {
+        $t->get_ok($path)->status_is($status);
+        Mojo::IOLoop->one_tick while $http->requests->@* < 2;
+
+        is_deeply named($http->requests),
+          [
+            ['event',       'GET My::Page', undef],
+            ['transaction', 'GET My::Page', { source => 'custom' }],
+          ];
+      };
+    }
+  };
+
+  it 'names the transactions of unrouted requests after their path' => sub {
+    $t->get_ok('/not-found')->status_is(404);
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    is_deeply [
+      $http->requests->[0]{body}->@{qw(transaction transaction_info)},
+      $http->requests->[0]{body}{contexts}{trace}{status},
+      ],
+      ['GET /not-found', { source => 'url' }, 'not_found'];
+  };
+
+  it 'records no transaction for static files' => sub {
+    $t->get_ok('/favicon.ico')->status_is(HTTP_OK);
+    $t->get_ok('/ping')->status_is(HTTP_OK);
+    Mojo::IOLoop->one_tick while $http->requests->@* < 1;
+
+    is_deeply [map { $_->{body}{transaction} } $http->requests->@*],
+      ['GET /ping'];
+  };
+
+  it 'cancels the transaction of a request the client gave up' => sub {
+    my $url = $t->ua->server->nb_url;
+    Mojo::IOLoop->client(
+      { address => $url->host, port => $url->port },
+      sub ($loop, $error, $stream) {
+        $stream->write(
+          "GET /slow HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
+        Mojo::IOLoop->timer(0.05 => sub { $stream->close });
+      }
+    );
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    # until the application has noticed
+    Mojo::IOLoop->timer(0.3 => sub { Mojo::IOLoop->stop });
+    Mojo::IOLoop->start;
+
+    my ($transaction, $event) = map { $_->{body} } $http->requests->@*;
+    is_deeply [
+      $transaction->{contexts}{trace}{status}, $event->{message},
+      [map { $_->{message} } $event->{breadcrumbs}->@*],
+      ],
+      [
+        'cancelled', 'too late',
+        ['/slow', 'The connection closed before the response was complete']
+      ];
+  };
+
+  it 'cancels the transaction of a response the client stopped reading' =>
+    sub {
+      my $url = $t->ua->server->nb_url;
+      Mojo::IOLoop->client(
+        { address => $url->host, port => $url->port },
+        sub ($loop, $error, $stream) {
+          $stream->on(read => sub ($stream, @) { $stream->close });
+          $stream->write(
+            "GET /large HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
+        }
+      );
+      Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+      my $transaction = $http->requests->[0]{body};
+      is_deeply [
+        $transaction->{contexts}{trace}{status},
+        $transaction->{contexts}{trace}{data}
+      ],
+      ['cancelled', { 'http.response.status_code' => HTTP_OK }];
+    };
+
+  # Like nginx, which closes the connection to the application as soon as it
+  # has the bytes the Content-Length announced. Before Mojolicious 9.52 every
+  # response, since then only a streamed one, takes the daemon another write
+  # cycle to finish, after which the connection is gone.
+  for my $path ('/ping', '/streamed') {
+    it
+      "ends the transaction of $path closed after its last byte with its status"
+      => sub {
+        my $url = $t->ua->server->nb_url;
+        my $client
+        = IO::Socket::IP->new(PeerHost => $url->host, PeerPort => $url->port,)
+        or die "Cannot connect: $@";
+        my $response = '';
+        $t->app->hook(
+          after_dispatch => sub ($c) {
+            Mojo::IOLoop->stream($c->tx->connection)->on(
+              write => sub ($stream, $bytes) {
+
+                # Loopback connections may take a moment to deliver
+                my $written = length($response) + length $bytes;
+                $client->sysread($response, 65536, length $response)
+                while length $response < $written
+                && IO::Select->new($client)->can_read(1);
+                my ($length) = $response =~ /^Content-Length: (\d+)/mi;
+                my ($body)   = $response =~ /\x0d\x0a\x0d\x0a(.*)\z/s;
+                $client->close if defined $body && length $body == $length;
+              }
+            );
+          }
+        );
+        $client->syswrite("GET $path HTTP/1.0\x0d\x0a\x0d\x0a");
+        Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+        my $transaction = $http->requests->[0]{body};
+        is_deeply [
+          $response =~ /(pong)\z/,
+          $transaction->{contexts}{trace}{status},
+          $transaction->{contexts}{trace}{data}
+        ],
+        ['pong', 'ok', { 'http.response.status_code' => HTTP_OK }];
+      };
   }
+
+  it 'ends the transaction of a WebSocket with the handshake' => sub {
+    my $stderr = capture_stderr {
+      $t->websocket_ok('/echo')
+        ->send_ok('hi')
+        ->message_ok->message_is('echo hi')->finish_ok;
+      Mojo::IOLoop->one_tick while !$http->requests->@*;
+    };
+
+    is_deeply [
+      $stderr,
+      [map { $_->{body}->@{qw(type transaction)} } $http->requests->@*],
+      $http->requests->[0]{body}{contexts}{trace}{data}
+        {'http.response.status_code'},
+      ],
+      ['', ['transaction', 'GET /echo'], 101];
+  };
+
+  it 'ends the transaction of a completed response with its status' => sub {
+    my $url      = $t->ua->server->nb_url;
+    my $response = '';
+    Mojo::IOLoop->client(
+      { address => $url->host, port => $url->port },
+      sub ($loop, $error, $stream) {
+        $stream->on(read => sub ($stream, $bytes) { $response .= $bytes });
+        $stream->write("GET /ping HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a"
+            . "Connection: close\x0d\x0a\x0d\x0a");
+      }
+    );
+    Mojo::IOLoop->one_tick while !$http->requests->@* || $response !~ /pong/;
+
+    is_deeply [
+      $response =~ /(pong)\z/,
+      $http->requests->[0]{body}{contexts}{trace}{status}
+      ],
+      ['pong', 'ok'];
+  };
+
+  it 'keeps data set in callbacks in their request' => sub {
+    $t->get_ok('/async-user')->status_is(HTTP_OK);
+    $t->get_ok('/')->status_is(HTTP_OK);
+
+    my ($event)
+      = grep { ref $_->{body} && ($_->{body}{message} // '') eq 'hello' }
+      $http->requests->@*;
+    is_deeply [defined $event, exists $event->{body}{user}], [1, ''];
+  };
+
+  it 'keeps the data of concurrent requests apart' => sub {
+    my @bodies;
+    Mojo::Promise->all(map { $t->ua->get_p("/interleaved/$_") } qw(a b))
+      ->then(sub (@txs) {
+        @bodies = map { $_->[0]->res->body } @txs;
+      })->wait;
+    $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
+
+    my %events = map { ($_->{message} => $_) }
+      grep { ref $_ && $_->{message} } map { $_->{body} } $http->requests->@*;
+    my $summary = sub ($event) {
+      return {
+        breadcrumbs => [
+          map { ($_->{category} // '') eq 'http' ? 'http' : $_->{message} }
+            $event->{breadcrumbs}->@*
+        ],
+        contexts => $event->{contexts}{request},
+        tags     => $event->{tags},
+        user     => $event->{user},
+      };
+    };
+
+    is_deeply [
+      \@bodies, map { $summary->($events{$_}) } 'done a',
+      'done b', 'hello'
+      ],
+      [
+        [qw(a b)],
+        map({ {
+            breadcrumbs =>
+            ["/interleaved/$_", "timer $_", 'http', "promise $_", 'http'],
+            contexts => { id   => $_ },
+            tags     => { step => "timer $_" },
+            user     => { id   => $_ },
+        } } qw(a b)),
+        {
+          breadcrumbs => ['/adds-breadcrumb', 'hello'],
+          contexts    => undef,
+          tags        => undef,
+          user        => undef,
+        }
+      ];
+  };
+
+  it 'runs callbacks in the request scope with sentry->run_in_scope' => sub {
+    $t->get_ok('/helper-scope')->status_is(HTTP_OK);
+
+    my $event = $http->requests->[0]{body};
+    is_deeply [
+      $event->@{qw(message)}, $event->{tags}{from},
+      $event->{request}{method}
+      ],
+      ['in callback', 'callback', 'GET'];
+  };
+
+  it 'collects the request data once per request' => sub {
+    my $collected = 0;
+    my $original  = \&Sentry::Web::RequestData::Mojo::body;
+    no warnings 'redefine';
+    local *Sentry::Web::RequestData::Mojo::body
+      = sub { $collected++; $original->(@_) };
+
+    $t->get_ok('/')->status_is(HTTP_OK);
+    Mojo::IOLoop->one_tick while $http->requests->@* < 2;
+
+    my ($transaction)
+      = grep { $_->{envelope}{items}[0]{header}{type} eq 'transaction' }
+      $http->requests->@*;
+    is_deeply [$collected, $transaction->{body}{request}{method}], [1, 'GET'];
+  };
+
+  it 'does not carry a span of the process scopes into requests' => sub {
+    $_->set_span(Sentry::Tracing::Span->new(trace_id => 'stale'))
+      for Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope;
+
+    $t->get_ok('/hook-dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
+    $_->set_span(undef)
+      for Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope;
+
+    my $event = $http->requests->[0]{body};
+    isnt + ($event->{contexts}{trace} // {})->{trace_id}, 'stale';
+  };
+
+  it 'does not carry the last event id of the process into requests' => sub {
+    Sentry::SDK->get_isolation_scope->last_event_id('of the process');
+    $t->get_ok('/last-event-id');
+    Sentry::SDK->get_isolation_scope->last_event_id(undef);
+
+    $t->content_is('none');
+  };
+
+  it 'takes the home of the application as project root' => sub {
+    $t->get_ok('/');
+
+    is(Sentry::SDK->get_client->_options->{project_root},
+      $t->app->home->to_string);
+  };
+
+  # In a new process, as an application initializes the SDK at startup
+  it 'keeps a client the application initialized itself' => sub {
+    my $code = <<~'PERL';
+      use Mojolicious::Lite;
+      Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own',
+        auto_session_tracking => 0 });
+      plugin 'SentrySDK';
+      print Sentry::SDK->get_client->get_options->{release} // 'none';
+      PERL
+    open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
+      '-MSentry::SDK', '-e', $code
+      or die "Cannot run perl: $!";
+    my $release = do { local $/; <$child> };
+    close $child;
+
+    is_deeply [$release, $?], ['own', 0];
+  };
+
+  it 'works without a DSN' => sub {
+    Sentry::SDK->init({});    # no client of an earlier application to keep
+    my @warnings;
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+
+    Test::Mojo->new('MyAppWithoutDsn')
+      ->get_ok('/')
+      ->status_is(HTTP_OK)
+      ->content_is('ok');
+
+    is_deeply \@warnings, [];
+  };
 };
 
 runtests;

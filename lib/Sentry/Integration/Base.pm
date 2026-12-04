@@ -1,11 +1,679 @@
 package Sentry::Integration::Base;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
-has 'name';
-has initialized => 0;
+use Carp                         qw(croak);
+use Sentry::DataScrubber         ();
+use Sentry::Integration::Patcher ();
+use Sentry::Logger               qw(logger);
+use List::Util                   qw(first);
+use Sentry::Scope                ();
+use Sentry::Stacktrace           ();
+use Sentry::Tracing::Baggage     qw(with_sentry_entries);
+use Sentry::Try                  qw(try_catch);
+use Sentry::Util                 qw(is_sdk_io);
+use Time::HiRes                  qw(time);
 
-sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
-  die 'needs to be overridden';
+# Its wrappers sit between the application and the code it calls: carp and
+# croak report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+# Likewise for DBIx::Class, which reports its exceptions at the first frame
+# outside of its packages and of those such a frame's package names here
+# (see DBIx::Class::Carp)
+sub _skip_namespace_frames ($class) {'^Sentry::'}    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+
+has breadcrumbs => 1;
+has tracing     => 1;
+
+sub name ($self) { ref $self || $self }
+
+# A misspelt argument would silently do nothing. Integrations are created
+# by the application's call of init, so this dies there, not in production
+# traffic.
+sub new ($class, @args) {
+  my $self    = $class->SUPER::new(@args);
+  my $package = ref $self;
+  my %known   = map       { ($_ => 1) } $package->arguments;
+  my @unknown = sort grep { !$known{$_} } keys $self->%*;
+  croak "$package: unknown arguments @unknown" if @unknown;
+  return $self;
+}
+
+# Its attributes, not its methods: name or setup are no options
+sub arguments ($class) {
+  return Sentry::Base::attributes($class);
+}
+
+# The origin of the integration's spans, auto.<category>.<name> as in the
+# official SDKs (e.g. auto.db.dbi)
+sub origin ($self) {
+  return 'auto';
+}
+
+# Called at every init for the client that uses the integration, after
+# setup_once: for what belongs to a client rather than to the process
+sub setup ($self, $client) {
+  return;
+}
+
+# Why the SDK has no DSN, if this integration knows (e.g. that the server
+# hides the environment): init then warns with it
+sub missing_dsn_hint ($self) {
+  return undef;
+}
+
+# Integrations patch process-wide code once. Whether and how a patched call
+# is recorded is decided per call by the integration instance of the current
+# client (see `patch`), so later inits with other options take effect.
+sub setup_once ($self, $add_global_event_processor) {
+  $self->install;
+  return;
+}
+
+sub install ($self) {
+  die ref($self) . ' must implement install() or setup_once()';
+}
+
+# Integrations whose preconditions failed, with the reason: their wrappers
+# call the original code only
+my %Disabled;
+
+# Integrations that instrumented something in this process, e.g. once the
+# module they patch was loaded
+my %Active;
+
+# Wraps $package::$method as soon as $module is loaded, if the module
+# provides what the integration relies on (see `incompatibility`). The
+# wrapper is only called while the current client has this integration
+# enabled:
+#   $wrapper->($integration, $orig, @args)
+# %options go to Sentry::Integration::Patcher::around.
+sub patch ($self, $module, $package, $method, $wrapper, %options) {
+  my $class = ref $self;
+
+  # The wrapper is code of the integration: carp and croak of the wrapped
+  # code (e.g. DBI->connect) name the application, as without the SDK
+  Sentry::Base::hide_from_carp($class);
+
+  Sentry::Integration::Patcher::when_loaded(
+    $module => sub {
+      return if $Disabled{$class};
+
+      my $problem = $self->incompatibility($module)
+        // missing_api([$package, $method]);
+      return $self->disable($problem) if defined $problem;
+
+      Sentry::Integration::Patcher::around(
+        $package, $method,
+        # Without signature: the arguments stay aliased to the caller's
+        # variables, which some functions assign to (e.g. IPC::Open3's
+        # handles)
+        sub {
+          my $orig = shift;
+          my $integration
+            = !$Disabled{$class}
+            && !is_sdk_io()
+            && ${^GLOBAL_PHASE} ne 'DESTRUCT'
+            && Sentry::Scope->get_client->get_integration($class)
+            or return $orig->(@_);
+
+          # What the wrapper does first must not change the $! and $? the
+          # original sees
+          my ($errno, $child_error) = (0+ $!, $?);
+          my $call_orig = sub {
+            ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+            goto &$orig;
+          };
+          return $wrapper->($integration, $call_orig, @_);
+        },
+        $class,
+        %options
+      );
+      $self->activate;
+    }
+  );
+
+  return;
+}
+
+# Why the integration cannot work with the loaded $module, if it can't.
+# Integrations relying on more than the patched method (private methods,
+# internals of other classes) check it here.
+sub incompatibility ($self, $module) {
+  return undef;
+}
+
+# Turns the integration off for the process, the application keeps running
+sub disable ($self, $reason) {
+  my $class = ref $self || $self;
+  return if $Disabled{$class};
+
+  chomp $reason;
+  $Disabled{$class} = $reason;
+  logger->warn("$class disabled: $reason");
+  return;
+}
+
+sub is_disabled ($self) {
+  return !!$Disabled{ ref $self || $self };
+}
+
+# For integrations instrumenting without `patch`: call it once they have
+# instrumented something
+sub activate ($self) {
+  $Active{ ref $self || $self } = 1;
+  return;
+}
+
+# Whether the integration instruments anything in this process, as sent
+# in sdk.integrations
+sub is_active ($self) {
+  return !!$Active{ ref $self || $self } && !$self->is_disabled;
+}
+
+# For tests
+sub _reset_disabled ($package) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  %Disabled = ();
+  return;
+}
+
+# A description of the methods missing of [$class, @methods], if any
+sub missing_api (@api) {
+  my @missing;
+  for my $class_methods (@api) {
+    my ($class, @methods) = $class_methods->@*;
+    push @missing, map {"${class}::$_"} grep { !$class->can($_) } @methods;
+  }
+  return @missing ? "missing @missing" : undef;
+}
+
+# Calls $code in the caller's context, inside a child span of the current
+# span if tracing is enabled. The span is finished in any case, with status
+# internal_error if $code dies; the exception is rethrown unchanged.
+# $on_finish->($span, $error, @result) records breadcrumbs and response data.
+# Failures of the SDK are logged and never reach the application.
+sub in_span ($self, $span_context, $code, $on_finish = undef) {
+  my $parent = guarded(sub { Sentry::Scope->get_active_span });
+  return $self->in_child_span($parent, $span_context, $code, $on_finish);
+}
+
+# Like in_span, with the span active while $code runs: spans and errors of
+# what it calls (e.g. the requests of a transport, nested templates) belong
+# to it
+sub in_active_span ($self, $span_context, $code, $on_finish = undef) {
+  my $in_span = sub ($scope = undef) {
+    return $self->in_span(
+      $span_context,
+      sub ($span) {
+        $scope->set_span($span) if $scope && $span;
+        return $code->($span);
+      },
+      $on_finish
+    );
+  };
+
+  # A scope of its own is only needed if there will be a span
+  return $self->tracing && guarded(sub { Sentry::Scope->get_active_span })
+    ? Sentry::Scope->with_scope($in_span)
+    : $in_span->();
+}
+
+# Like in_span, with the span a child of $parent (if any) instead of the
+# current span, e.g. to nest spans of one call
+sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
+  my $want = wantarray;
+
+  my $span = $parent && guarded(sub {
+    return unless $self->tracing;
+    return $parent->start_child({
+      origin => $self->origin, $span_context->%* });
+  });
+
+  # The eval must not change the $@ the code sees or leaves behind: callers
+  # may inspect $@ of an earlier eval after an instrumented call
+  my $errsv = $@;
+  my @result;
+  my $ok = eval {
+    $@ = $errsv;    ## no critic (Variables::RequireLocalizedPunctuationVars)
+    if    ($want)         { @result = $code->($span) }
+    elsif (defined $want) { $result[0] = $code->($span) }
+    else                  { $code->($span) }
+    $errsv = $@;
+    1;
+  };
+  my $error = $ok ? undef : $@;
+
+  # What the code left in $! and $? (e.g. a failed connect, the status of a
+  # command) is what the application checks, not what the SDK leaves
+  my ($errno, $child_error) = (0+ $!, $?);
+
+  guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
+  guarded(sub {
+    $span->status('internal_error') if defined $error && !$span->status;
+    $span->finish;
+  }) if $span;
+
+  ## no critic (Variables::RequireLocalizedPunctuationVars)
+  ($@, $!, $?) = ($errsv, $errno, $child_error);
+  die $error unless $ok;
+  return $want ? @result : $result[0];
+}
+
+use constant _MS_PER_SECOND => 1000;
+
+# Like sentry-python's enable_db_query_source: a slow query names the code
+# of the application that ran it, which Sentry's Queries insight shows.
+# Called before the span finishes, inside the call of the application.
+sub add_query_source ($self, $span) {
+  return if !$span;
+  my $client  = Sentry::Scope->get_client;
+  my $options = $client->get_options;
+  return
+    if !$options->{enable_db_query_source}
+    || (time - $span->start_timestamp) * _MS_PER_SECOND
+    <= ($options->{db_query_source_threshold_ms} // 0);
+
+  my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,
+    include_source_context => 0);
+  my $frame = first { $_->in_app } reverse $stacktrace->frames->@* or return;
+
+  my %source = (
+    'code.filepath'  => $frame->filename,
+    'code.lineno'    => $frame->line,
+    'code.function'  => $frame->function,
+    'code.namespace' => $frame->module,
+  );
+  $span->set_data($_ => $source{$_})
+    for grep { defined $source{$_} } sort keys %source;
+  return;
+}
+
+# Adds the trace headers for $url to an outgoing request: $header->($name)
+# returns a header, $header->($name, $value) sets it, like the header
+# methods of HTTP::Headers and Mojo::Headers. $span is the span of the
+# request, if any.
+sub propagate_trace ($self, $span, $url, $header) {
+  guarded(sub {
+    return if !Sentry::Scope->get_client->should_propagate_trace($url);
+
+    my ($trace_parent, $sampling_context)
+      = Sentry::Scope->trace_propagation($span);
+    $header->('sentry-trace' => $trace_parent);
+    $header->(baggage =>
+        with_sentry_entries(scalar $header->('baggage'), $sampling_context));
+  });
+  return;
+}
+
+# What a client library sending its requests over HTTP (e.g. GraphQL::Client)
+# knows about the request it is sending, for the HTTP client integration
+# recording it (see with_http_request_details)
+our $Http_request_details;    ## no critic (Variables::ProhibitPackageVars)
+
+sub with_http_request_details ($self, $details, $code) {
+  local $Http_request_details = $details;    ## no critic (Variables::ProhibitLocalVars)
+  return $code->();
+}
+
+# The span and breadcrumb data of an outgoing HTTP request, as sentry-python
+# records them: the query apart from the URL, both without credentials
+sub http_request_data ($self, $method, $url) {
+  my $details = $Http_request_details // {};
+  my ($bare_url, $query)
+    = Sentry::DataScrubber->from_current_client(
+      ($details->{sensitive_query_parameters} // [])->@*)->url_and_query($url);
+  return {
+    url                   => $bare_url,
+    'http.request.method' => $method,
+    defined $query && length $query ? ('http.query' => $query) : (),
+    ($details->{data} // {})->%*,
+  };
+}
+
+# The context of the span of an outgoing HTTP request, its data that of the
+# breadcrumb, too
+sub http_client_span_context ($self, $method, $url) {
+  my $data      = $self->http_request_data($method, $url);
+  my $operation = ($Http_request_details // {})->{operation};
+  return {
+    op          => 'http.client',
+    description => "$method $data->{url}"
+      . (defined $operation ? " ($operation)" : ''),
+    data => $data,
+  };
+}
+
+# The size of the response body, from its Content-Length, as the JavaScript
+# SDK records it on http.client spans
+sub set_response_length ($self, $span, $length) {
+  $span->set_data('http.response_content_length' => 0+ $length)
+    if $span && defined $length && $length =~ /\A[0-9]+\z/;
+  return;
+}
+
+# Breadcrumbs belong to the unit of work (e.g. the request), like those of
+# Sentry::SDK->add_breadcrumb
+sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
+  Sentry::Scope->get_isolation_scope->add_breadcrumb($breadcrumb, $hint);
+  return;
+}
+
+# Runs SDK code on behalf of the application: an error is logged, not thrown
+sub guarded ($code) {
+  return try_catch(
+    $code,
+    sub ($error) {
+      logger->error("Integration failed: $error");
+      return undef;
+    }
+  );
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::Base - Base class for integrations
+
+=head1 SYNOPSIS
+
+  package My::Integration::Foo;
+  use parent 'Sentry::Integration::Base';
+  use feature 'signatures';
+
+  sub install ($self) {
+    $self->patch(
+      'Foo', 'Foo', 'fetch',
+      sub ($integration, $orig, $foo, $key) {
+        return $integration->in_span(
+          { op => 'cache.get', description => $key },
+          sub ($span) { $orig->($foo, $key) },
+          sub ($span, $error, @result) {
+            $integration->add_breadcrumb({ category => 'cache', message => $key })
+              if $integration->breadcrumbs;
+          },
+        );
+      }
+    );
+  }
+
+  # Enable or configure it
+  Sentry::SDK->init({ integrations => [My::Integration::Foo->new] });
+
+=head1 DESCRIPTION
+
+Integrations instrument third-party code by wrapping its methods. The
+wrappers are installed once per process and integration class, as soon as
+the instrumented module is loaded. Every call then asks the current client
+for its instance of the integration: without one (no client, or the
+integration is not enabled) the original method runs untouched, otherwise
+the wrapper runs with that instance, so the options of the latest
+L<Sentry::SDK/"init"> apply.
+
+Code of the SDK must never change what the application does: errors in a
+wrapper are logged, exceptions of the original method pass through
+unchanged, and the calling context (list, scalar, void) is kept, as are
+C<$!> and C<$?>. Integrations leave the SDK's own requests to Sentry alone.
+
+=head1 ATTRIBUTES
+
+=head2 breadcrumbs
+
+Record breadcrumbs. Default: 1.
+
+=head2 tracing
+
+Record spans. Default: 1.
+
+=head1 METHODS
+
+=head2 install
+
+  sub install ($self) { ... }
+
+Override to install the wrappers, usually with L</"patch">. Called once per
+process and integration class.
+
+=head2 setup_once
+
+Called by the SDK once per process and integration class. Integrations that do not use L</"patch"> may override it
+instead of L</"install">; they are then responsible for checking whether
+they are enabled.
+
+=head2 new
+
+  my $integration = My::Integration::Foo->new(breadcrumbs => 0);
+
+Dies on arguments that are not among L</"arguments">, so that a misspelt
+one does not silently do nothing.
+
+=head2 arguments
+
+  sub arguments ($class) { ($class->SUPER::arguments, qw(ttl prefix)) }
+
+The names of the arguments L</"new"> takes: by default the attributes of
+the SDK's integrations (L</"breadcrumbs">, L</"tracing"> and those of the
+integration class). An integration of its own with arguments of its own
+overrides it to add them.
+
+=head2 setup
+
+  sub setup ($self, $client) { ... }
+
+Override for what belongs to a client rather than to the process: called
+for every client using the integration, at each L<Sentry::SDK/"init">,
+after L</"setup_once">.
+
+=head2 missing_dsn_hint
+
+  sub missing_dsn_hint ($self) {
+    return under_my_server() ? 'pass SENTRY_DSN with ...' : undef;
+  }
+
+Override if the integration knows why the SDK may have no DSN, e.g. a
+server that hides the environment variables: L<Sentry::SDK/"init"> without
+DSN then warns with the returned text (once per process).
+
+=head2 origin
+
+  sub origin ($self) { 'auto.db.foo' }
+
+The origin of the integration's spans (see
+L<trace origin|https://develop.sentry.dev/sdk/telemetry/traces/trace-origin/>):
+C<auto.E<lt>categoryE<gt>.E<lt>nameE<gt>>. L</"in_span"> sets it. Default:
+C<auto>.
+
+=head2 name
+
+The name of the integration, its class name.
+
+=head2 patch
+
+  $self->patch($module, $package, $method, sub ($integration, $orig, @args) { ... });
+
+Wraps C<$package::$method> once C<$module> is loaded, whether that happens
+before or after C<init>. The module is never loaded by the SDK. If the
+method is missing or L</"incompatibility"> reports a problem, the
+integration is disabled instead. The arguments after C<$orig> are aliased
+to the caller's variables, as in C<@_>; a wrapper of a function that
+assigns to its arguments passes them on as C<@_[2 .. $#_]>.
+
+  $self->patch($module, $package, $method, $wrapper, relocate_messages => 0);
+
+Messages of C code (XS methods) that name the wrapper's line are changed to
+name the caller's, as without the SDK, at some cost per call. Hot XS methods
+whose messages do not matter turn that off with C<relocate_messages =E<gt> 0>.
+
+  $self->patch($module, $package, $function, $wrapper, imported => 1);
+
+For functions the module exports: copies packages imported before the
+wrapper was installed (e.g. before C<init>) are wrapped, too.
+
+=head2 incompatibility
+
+  sub incompatibility ($self, $module) {
+    return missing_api(['Foo::Internal', qw(_fetch)]);
+  }
+
+Override to check what the integration relies on when C<$module> has been
+loaded, beyond the patched method, which is always checked: return why it
+cannot work, or undef. If it cannot, the integration is disabled with one
+warning and the application runs as without it.
+
+=head2 disable
+
+  $integration->disable($reason);
+
+Disables the integration for the process: its wrappers call the original
+code only. Warns once.
+
+=head2 is_disabled
+
+Whether the integration has been disabled.
+
+=head2 activate
+
+  $integration->activate;
+
+For integrations that instrument code without L</patch>: call it once the
+integration instruments something in the process (e.g. a module it hooks
+into was loaded). L</patch> does it itself.
+
+=head2 is_active
+
+Whether the integration instruments something in the process and is not
+disabled. Only active integrations are listed in the C<sdk.integrations> of
+events.
+
+=head2 missing_api
+
+  my $problem = Sentry::Integration::Base::missing_api(
+    ['Foo', qw(fetch store)], ['Foo::Item', qw(key)]);
+
+Describes the methods missing of the given classes, or returns undef.
+
+=head2 in_span
+
+  my @result = $integration->in_span(\%span_context, $code, $on_finish);
+
+Calls C<< $code->($span) >> in the caller's context, inside a child span of
+the current span if L</"tracing"> is enabled and a span is active (C<$span>
+is undef otherwise). The span is finished in any case, with status
+C<internal_error> if C<$code> dies; the exception is rethrown.
+C<< $on_finish->($span, $error, @result) >> records breadcrumbs and response
+data; failures in it are logged.
+
+=head2 in_active_span
+
+  my @result = $integration->in_active_span(\%span_context, $code,
+    $on_finish);
+
+Like L</"in_span">, but the span is the active one while C<$code> runs, in
+a scope of its own: spans and errors of the code it calls belong to it.
+
+=head2 in_child_span
+
+  my @result = $integration->in_child_span($parent, \%span_context, $code,
+    $on_finish);
+
+Like L</"in_span">, but the span is a child of C<$parent> instead of the
+current span; without C<$parent> there is no span. For nested spans of one
+call, e.g. a C<cache.get> span around the C<db.redis> span of the command.
+
+=head2 add_query_source
+
+  $integration->in_span(\%span_context, $code, sub ($span, @) {
+    $integration->add_query_source($span);
+  });
+
+For database integrations, like sentry-python's: if the query took longer
+than L<Sentry::SDK/"enable_db_query_source, db_query_source_threshold_ms">, adds the innermost
+frame of the application's code (see L<Sentry::SDK/"in_app_include, in_app_exclude">)
+to the span, as C<code.filepath>, C<code.lineno>, C<code.function> and
+C<code.namespace>. Call it from the code finishing the span, while the
+application's call is still on the stack.
+
+=head2 propagate_trace
+
+  $integration->propagate_trace($span, $url, sub { $request->header(@_) });
+
+Adds the C<sentry-trace> and C<baggage> headers to an outgoing request if
+C<$url> matches L<Sentry::SDK/"trace_propagation_targets">. The callback
+returns the value of the header named by its first argument, or sets it to
+the second argument, like the C<header> methods of L<HTTP::Headers> and
+L<Mojo::Headers>. Entries of other vendors in an existing C<baggage> header
+are kept. C<$span> is the span of the request, if any; without one, the
+headers continue the active span or the trace of the isolation scope (see
+L<Sentry::SDK/"get_traceparent, get_baggage">).
+
+=head2 http_request_data
+
+  my $data = $integration->http_request_data($method, $url);
+  my $span_context = {
+    op          => 'http.client',
+    description => "$method $data->{url}",
+    data        => $data,
+  };
+
+For HTTP client integrations: the data of an outgoing request for its span
+and breadcrumb, i.e. C<http.request.method>, C<url> without query, user info
+and fragment, and the filtered query as C<http.query>, with the C<data> of
+L</"with_http_request_details">.
+
+=head2 http_client_span_context
+
+  my $span_context = $integration->http_client_span_context($method, $url);
+  my $data         = $span_context->{data};    # also for the breadcrumb
+
+For HTTP client integrations: the context of the span (op C<http.client>)
+of an outgoing request, with the L</"http_request_data"> as its data. The
+description is the method and the URL, followed by the C<operation> of
+L</"with_http_request_details"> in parentheses, as the JavaScript SDK's
+GraphQL client integration names spans: C<POST
+https://api.example.com/graphql (query GetUser)>.
+
+=head2 with_http_request_details
+
+  my $result = $integration->with_http_request_details(
+    {
+      operation                  => 'query GetUser',
+      data                       => { 'graphql.operation.name' => 'GetUser' },
+      sensitive_query_parameters => ['variables'],
+    },
+    sub { $client->send_over_http(...) }
+  );
+
+For integrations of libraries that send their requests through an HTTP
+client (e.g. L<Sentry::Integration::GraphQLClient>): calls the code in the
+caller's context, and the HTTP client integrations add the details to the
+spans and breadcrumbs of the requests it starts, see
+L</"http_client_span_context">. The values of the
+C<sensitive_query_parameters> in their URLs are filtered. The details apply
+to the requests started while the code runs: also to those that callbacks
+of an event loop it runs (e.g. a blocking Mojo::UserAgent request) start,
+not to those started by callbacks after it returned.
+
+=head2 set_response_length
+
+  $integration->set_response_length($span, $content_length);
+
+For HTTP client integrations: sets C<http.response_content_length> of the
+span to the C<Content-Length> of the response, if it is a number of bytes.
+Does nothing without span.
+
+=head2 add_breadcrumb
+
+  $integration->add_breadcrumb(\%breadcrumb, \%hint);
+
+Adds a breadcrumb to the isolation scope, like
+L<Sentry::SDK/"add_breadcrumb">.
+
+=head2 guarded
+
+  Sentry::Integration::Base::guarded(sub { ... });
+
+Runs SDK code on behalf of the application: an error is logged, not thrown.
+
+=cut

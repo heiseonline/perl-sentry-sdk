@@ -1,0 +1,248 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Carp qw(croak);
+use Mock::Sentry::Transport::HTTP;
+use Sentry::JSON qw(decode_json encode_json);
+use Scalar::Util qw(refaddr);
+use Sentry::Client;
+use Sentry::Integration::DieHandler;
+use Sentry::Stacktrace::Registry;
+use Try::Tiny;
+use File::Spec ();
+
+# Frames name files absolutely, also when perl got them relatively
+my $ABS_FILE = File::Spec->rel2abs(__FILE__);
+
+my ($DIE_LINE, $NEWLINE_DIE_LINE, $CALL_LINE, $CAPTURE_LINE);
+
+sub throws_string       { $DIE_LINE         = __LINE__; die 'boom' }
+sub throws_newline      { $NEWLINE_DIE_LINE = __LINE__; die "boom\n" }
+sub calls_throws_string { $CALL_LINE        = __LINE__; throws_string() }
+
+# A library reporting the caller's mistake, the textbook use of Carp
+package My::Lib {
+  use Carp qw(confess croak);
+  our ($CROAK_LINE, $CONFESS_LINE);
+  sub checks    { $CROAK_LINE   = __LINE__; croak 'bad argument' }
+  sub confesses { $CONFESS_LINE = __LINE__; confess 'confessed' }
+}
+
+my ($CALLS_CROAK_LINE, $CALLS_CONFESS_LINE);
+sub calls_croak   { $CALLS_CROAK_LINE   = __LINE__; My::Lib::checks() }
+sub calls_confess { $CALLS_CONFESS_LINE = __LINE__; My::Lib::confesses() }
+
+sub captured_frames ($exception) {
+  my $transport = Mock::Sentry::Transport::HTTP->new;
+  $CAPTURE_LINE = __LINE__ + 1;
+  Sentry::Client->new(transport => $transport)->capture_exception($exception);
+  my $stacktrace
+    = $transport->events_sent->[0]{exception}{values}[0]{stacktrace};
+  return decode_json(encode_json($stacktrace))->{frames};
+}
+
+sub install_handler ($previous = undef) {
+  $SIG{__DIE__} = $previous;
+  Sentry::Stacktrace::Registry->clear;
+  Sentry::Integration::DieHandler->new->setup_once(sub { });
+}
+
+describe 'Sentry::Integration::DieHandler' => sub {
+  after each => sub {
+    $SIG{__DIE__} = undef;
+  };
+
+  describe 'leaves exceptions untouched' => sub {
+    before each => sub { install_handler() };
+
+    it 'string without newline' => sub {
+      eval { throws_string() };
+      is_deeply [ref $@, $@],
+        ['', "boom at ${\ __FILE__ } line $DIE_LINE.\n"];
+    };
+
+    it 'string with newline' => sub {
+      eval { die "boom\n" };
+      is_deeply [ref $@, $@], ['', "boom\n"];
+    };
+
+    it 'objects' => sub {
+      my $exception = bless {}, 'My::Exception';
+      eval { die $exception };
+      is refaddr($@), refaddr($exception);
+    };
+
+    it 'unblessed references' => sub {
+      my $exception = { code => 42 };
+      eval { die $exception };
+      is refaddr($@), refaddr($exception);
+    };
+
+    it 'failing require' => sub {
+      eval { require Does::Not::Exist };
+      is_deeply [ref $@, !!($@ =~ /^Can't locate Does\/Not\/Exist\.pm/)],
+        ['', !!1];
+    };
+
+    it 'croak' => sub {
+      eval { croak 'carped' };
+      is_deeply [ref $@, !!($@ =~ /^carped at /)], ['', !!1];
+    };
+
+    it 'die inside a string eval' => sub {
+      eval 'die "string eval\n"';    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+      is $@, "string eval\n";
+    };
+  };
+
+  describe 'chaining' => sub {
+    it 'calls the handler installed before' => sub {
+      my @seen;
+      install_handler(sub { push @seen, @_ });
+
+      eval { die "boom\n" };
+      is_deeply [\@seen, $@], [["boom\n"], "boom\n"];
+    };
+
+    it 'lets the previous handler replace the exception' => sub {
+      install_handler(sub { die { wrapped => shift } });
+
+      eval { die "boom\n" };
+      is_deeply $@, { wrapped => "boom\n" };
+    };
+
+    it 'calls a handler given by name' => sub {
+      our @named_seen = ();
+      no warnings 'once';
+      *main::named_handler = sub { push @named_seen, @_ };
+      install_handler('main::named_handler');
+
+      eval { die "boom\n" };
+      is_deeply \@named_seen, ["boom\n"];
+    };
+
+    # Like CGI::Carp's die, which is also called directly (as CORE::GLOBAL::die)
+    it 'does not call the handler before while it runs, as perl' => sub {
+      my @seen;
+      my $handler;
+      $handler = sub ($message) {
+        push @seen, $message;
+        CORE::die "decorated: $message";
+      };
+      install_handler($handler);
+
+      eval { $handler->("boom\n") };
+      is_deeply [\@seen, $@], [["boom\n"], "decorated: boom\n"];
+    };
+
+    it 'ignores DEFAULT and IGNORE' => sub {
+      install_handler('DEFAULT');
+      eval { die "boom\n" };
+      is $@, "boom\n";
+    };
+  };
+
+  describe 'stack traces' => sub {
+    before each => sub { install_handler() };
+
+    it 'reports where a string exception was thrown' => sub {
+      eval { calls_throws_string() };
+      my @frames = captured_frames($@)->@*;
+
+      is_deeply [map { [$_->@{qw(abs_path lineno function)}] }
+          @frames[-2, -1]],
+        [
+          [$ABS_FILE, $CALL_LINE, 'main::calls_throws_string'],
+          [$ABS_FILE, $DIE_LINE,  'main::throws_string'],
+        ];
+    };
+
+    it 'contains no frames of the SDK' => sub {
+      eval { throws_string() };
+      is_deeply [
+        grep {
+          join(q{ }, map { $_ // q{} } $_->@{qw(module function)})
+            =~ /Sentry::/
+        } captured_frames($@)->@*
+        ],
+        [];
+    };
+
+    it 'keeps the original location on rethrow' => sub {
+      eval {
+        eval { throws_string() };
+        die $@;
+      };
+      my $innermost = captured_frames($@)->[-1];
+
+      is $innermost->{lineno}, $DIE_LINE;
+    };
+
+    it
+      'keeps the original location on rethrow from a Try::Tiny catch block' =>
+      sub {
+        eval {
+          try { throws_newline() } catch { die $_ };
+        };
+        my $innermost = captured_frames($@)->[-1];
+
+        is $innermost->{lineno}, $NEWLINE_DIE_LINE;
+      };
+
+    it 'reports the latest of two places throwing the same message' => sub {
+      eval { throws_newline() };
+      eval { die "boom\n" };
+      my $other_line = __LINE__ - 1;
+      my $innermost  = captured_frames($@)->[-1];
+
+      is $innermost->{lineno}, $other_line;
+    };
+
+    # The frames from the one of the eval on: those further out are the
+    # test framework's
+    my $frames_from = sub ($line, $frames) {
+      my @frames
+        = map { [$_->@{qw(module function abs_path lineno)}] } $frames->@*;
+      shift @frames
+        while @frames
+        && !($frames[0][2] eq $ABS_FILE && $frames[0][3] == $line);
+      return \@frames;
+    };
+
+    it "ends the stack where croak was called, without Carp's frames" => sub {
+      my $eval_line = __LINE__ + 1;
+      eval { calls_croak() };
+
+      is_deeply $frames_from->($eval_line, captured_frames($@)),
+        [
+          [undef,     'main::__ANON__',    $ABS_FILE, $eval_line],
+          [undef,     'main::calls_croak', $ABS_FILE, $CALLS_CROAK_LINE],
+          ['My::Lib', 'My::Lib::checks',   $ABS_FILE, $My::Lib::CROAK_LINE],
+        ];
+    };
+
+    it "ends the stack where confess was called, without Carp's frames" =>
+      sub {
+        my $eval_line = __LINE__ + 1;
+        eval { calls_confess() };
+
+        is_deeply $frames_from->($eval_line, captured_frames($@)),
+        [
+          [undef,     'main::__ANON__',      $ABS_FILE, $eval_line],
+          [undef,     'main::calls_confess', $ABS_FILE, $CALLS_CONFESS_LINE],
+          ['My::Lib', 'My::Lib::confesses',  $ABS_FILE, $My::Lib::CONFESS_LINE],
+        ];
+      };
+
+    it 'falls back to the capture location without a recorded stack' => sub {
+      Sentry::Stacktrace::Registry->clear;
+      my $innermost = captured_frames("unknown\n")->[-1];
+
+      is_deeply [$innermost->@{qw(abs_path lineno function)}],
+        [$ABS_FILE, $CAPTURE_LINE, 'main::captured_frames'];
+    };
+  };
+};
+
+runtests;

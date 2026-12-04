@@ -1,0 +1,13 @@
+# Loaded in the parent process at startup, as mod_perl applications do
+use strict;
+use warnings;
+
+use Sentry::SDK;
+
+Sentry::SDK->init({
+  dsn                => 'http://key@127.0.0.1:@SINK_PORT@/1',
+  traces_sample_rate => 1,
+  release            => 'mod_perl-test',
+});
+
+1;

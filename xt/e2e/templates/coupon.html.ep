@@ -1,0 +1,2 @@
+<h1>Coupon</h1>
+<p>Worth <%= $coupon->value %></p>

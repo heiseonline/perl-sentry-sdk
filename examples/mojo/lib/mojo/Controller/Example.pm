@@ -9,7 +9,6 @@ sub welcome ($self) {
 
   Mojo::UserAgent->new->get('https://example.com');
   Mojo::UserAgent->new->get('https://google.com');
-  Mojo::UserAgent->new->get('https://heise.de/forum/');
 
   # Render template "example/welcome.html.ep" with message
   $self->render(msg => 'Welcome to the Mojolicious real-time web framework!');

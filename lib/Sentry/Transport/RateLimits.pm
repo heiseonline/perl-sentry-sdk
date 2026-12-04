@@ -1,0 +1,99 @@
+package Sentry::Transport::RateLimits;
+use Sentry::Base -base;
+
+# https://develop.sentry.dev/sdk/expected-features/rate-limiting/
+
+use List::Util qw(max);
+use Time::HiRes;
+use Time::Local  qw(timegm);
+use Sentry::Util qw(trim);
+
+use constant _ALL_CATEGORIES      => '';
+use constant _DEFAULT_RETRY_AFTER => 60;
+
+use constant _MONTH_INDEX => do {
+  my @months = qw(jan feb mar apr may jun jul aug sep oct nov dec);
+  +{ map { ($months[$_] => $_) } 0 .. $#months };
+};
+
+has _until => sub { {} };    # category => epoch
+
+sub is_limited ($self, $category, $now = Time::HiRes::time) {
+  return $self->limited_until($category) > $now;
+}
+
+sub limited_until ($self, $category) {
+  return max map { $self->_until->{$_} // 0 } _ALL_CATEGORIES, $category;
+}
+
+# Every response may carry rate limits, not only 429.
+# $response: a Sentry::Transport::Response
+sub update ($self, $response, $now = Time::HiRes::time) {
+  if (defined(my $limits = $response->rate_limits)) {
+    $self->_apply_limit($now, $_) for split /,/, $limits;
+    return;
+  }
+
+  return unless $response->is_rate_limited;
+
+  $self->_limit(_ALL_CATEGORIES,
+    $now + _retry_after($response->retry_after, $now));
+  return;
+}
+
+# <retry_after>:<categories>:<scope>:<reason_code>:<namespaces>
+sub _apply_limit ($self, $now, $limit) {
+  my ($retry_after, $categories) = split /:/, trim($limit);
+  return unless defined $retry_after && $retry_after =~ /^\d+$/;
+
+  my @categories = grep {length} split /;/, $categories // '';
+  $self->_limit($_, $now + $retry_after)
+    for @categories ? @categories : _ALL_CATEGORIES;
+  return;
+}
+
+sub _limit ($self, $category, $until) {
+  my $current = $self->_until->{$category} // 0;
+  $self->_until->{$category} = $until if $until > $current;
+  return;
+}
+
+# Seconds or an HTTP-date
+sub _retry_after ($value, $now) {
+  return _DEFAULT_RETRY_AFTER unless defined $value;
+  return $value if $value =~ /^\d+$/;
+
+  my $epoch = _http_date($value);
+  return _DEFAULT_RETRY_AFTER unless defined $epoch;
+  return max 0, $epoch - $now;
+}
+
+# IMF-fixdate, the format servers must send (RFC 9110), e.g.
+# "Sun, 06 Nov 1994 08:49:37 GMT"
+sub _http_date ($value) {
+  my ($day, $month, $year, $hour, $minute, $second)
+    = $value =~ /\A\s*\w{3},\s+(\d\d)\s+(\w{3})\s+(\d{4})\s+
+      (\d\d):(\d\d):(\d\d)\s+GMT\s*\z/x
+    or return undef;
+  my $index = _MONTH_INDEX->{ lc $month } // return undef;
+
+  return eval { timegm($second, $minute, $hour, $day, $index, $year) };
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::RateLimits - Internal: the rate limits Sentry announced
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Keeps the
+end of the rate limits per data category from the C<X-Sentry-Rate-Limits>
+and C<Retry-After> headers of Sentry's responses, see L<rate
+limiting|https://develop.sentry.dev/sdk/expected-features/rate-limiting/>
+and L<Sentry::SDK/"SENDING">.
+
+=cut

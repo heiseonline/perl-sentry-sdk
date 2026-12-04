@@ -1,0 +1,12 @@
+# Configuration of perlimports (t/imports.t)
+
+libs                = ["lib", "t/lib"]
+padding             = false
+preserve_duplicates = false
+preserve_require    = true
+preserve_unused     = false
+tidy_whitespace     = false
+
+# False positives:
+# - Time::HiRes: only used in signature defaults, which PPI can't see into
+ignore_modules = ["Time::HiRes"]

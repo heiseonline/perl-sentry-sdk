@@ -8,6 +8,10 @@ exclude = CodeLayout::ProhibitParensWithBuiltins
 [CodeLayout::RequireTidyCode]
 perltidyrc = .perltidyrc
 
+# -1 is the split() limit keeping trailing empty fields, no magic
+[ValuesAndExpressions::ProhibitMagicNumbers]
+allowed_values = -1 0 1 2
+
 [-Subroutines::ProhibitSubroutinePrototypes]
 [-CodeLayout::ProhibitParensWithBuiltins]
 [-CodeLayout::RequireTrailingCommas]
@@ -30,3 +34,21 @@ perltidyrc = .perltidyrc
 [-Subroutines::ProhibitManyArgs]
 [-ValuesAndExpressions::RequireConstantVersion]
 [-TestingAndDebugging::RequireTestLabels]
+
+# Counts characters even of /x regexes with comments, the readable kind
+[-RegularExpressions::ProhibitComplexRegexes]
+# `ref $_` is clearer than `+ref` or a bare `uc` in the middle of an expression
+[-BuiltinFunctions::ProhibitUselessTopic]
+# Flags multi-line signatures (PPI sees prototypes); multi-line strings are rare
+[-ValuesAndExpressions::ProhibitImplicitNewlines]
+# Constants are `use constant`: inlined at compile time, a typo in a name is a
+# compile error under strict, and they work as class methods
+# (`$class->HEX_LENGTH`). Mind that `=>` and hash subscripts quote barewords:
+# write `NAME() => ...`. Readonly gives none of this and is a dependency.
+[-ValuesAndExpressions::ProhibitConstantPragma]
+
+# The SDK's modules get strict and warnings from Sentry::Base
+[TestingAndDebugging::RequireUseStrict]
+equivalent_modules = Sentry::Base
+[TestingAndDebugging::RequireUseWarnings]
+equivalent_modules = Sentry::Base

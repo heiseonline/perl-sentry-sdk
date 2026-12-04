@@ -1,4 +1,7 @@
-use Mojo::Base -strict;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Hermetic;
+use Sentry::Base;
 
 use Test::More;
 
@@ -11,6 +14,36 @@ plan skip_all => 'Test::Pod::Coverage 1.04+ required for this test!'
 
 pod_coverage_ok('Sentry::SDK');
 pod_coverage_ok('CGI::Application::Plugin::Sentry');
-pod_coverage_ok('Mojolicious::Plugin::SentrySDK');
+# Mojolicious is optional
+pod_coverage_ok('Mojolicious::Plugin::SentrySDK')
+  if eval { require Mojolicious; 1 };
+pod_coverage_ok('Sentry::Scope');
+pod_coverage_ok($_) for qw(
+  Sentry::Attachment
+  Sentry::Client
+  Sentry::DSN
+  Sentry::Envelope
+  Sentry::Envelope::Item
+  Sentry::Logs
+  Sentry::Metrics
+  Sentry::Severity
+  Sentry::Tracing::Span
+  Sentry::Tracing::Status
+  Sentry::Tracing::Transaction
+);
+pod_coverage_ok($_)
+  for qw(Sentry::Transport Sentry::Transport::Http Sentry::Transport::Memory);
+pod_coverage_ok($_) for qw(
+  Sentry::Integration::Base
+  Sentry::Integration::DBI
+  Sentry::Integration::FunctionsToTrace
+  Sentry::Integration::Log4perl
+  Sentry::Integration::Logging
+  Sentry::Integration::LwpUserAgent
+  Sentry::Integration::MojoIOLoop
+  Sentry::Integration::MojoLog
+  Sentry::Integration::MojoTemplate
+  Sentry::Integration::MojoUserAgent
+);
 
 done_testing;

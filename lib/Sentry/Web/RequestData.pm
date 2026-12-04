@@ -1,0 +1,257 @@
+package Sentry::Web::RequestData;
+use Sentry::Base -base;
+
+use Sentry::DataScrubber ();
+use Sentry::Logger       qw(logger);
+use Sentry::Try          qw(try_catch);
+use Sentry::Util         qw(trim without_empty);
+
+# Headers transactions carry: enough to tell requests apart, nothing about
+# the user
+use constant _TRANSACTION_HEADERS => {
+  map { ($_ => 1) }
+    qw(accept content-length content-type host referer user-agent
+    x-request-id)
+};
+
+# Cookie name the scrubber must treat as credential (e.g. the session
+# cookie of a framework, whatever the application calls it)
+has session_cookie => undef;
+
+# The request data of $event: errors get all of it, transactions only what
+# describes the request. Most requests send just a transaction, so most
+# never have their body parsed.
+sub for_event ($self, $event) {
+  return ($event->{type} // '') eq 'transaction' ? $self->reduced : $self->full;
+}
+
+# Collecting parses and scrubs the body. Most requests send neither an error
+# nor a sampled transaction, so it happens on demand, once. A failure costs
+# the request data, not the event.
+sub full ($self) {
+  return $self->{_full} //= $self->_collect(sub ($scrubber) {
+    return {
+      $self->_basic($scrubber)->%*,
+      data => $self->body($scrubber),
+      # Parsed only if sent
+      cookies => $scrubber->send_default_pii
+      ? $scrubber->cookies($self->cookies)
+      : undef,
+      env => $scrubber->env($self->env),
+    };
+  });
+}
+
+sub reduced ($self) {
+  return $self->{_reduced} //= $self->_collect(sub ($scrubber) {
+    my $basic   = $self->_basic($scrubber);
+    my $headers = $basic->{headers};
+    return {
+      $basic->%*,
+      headers => {
+        map  { ($_ => $headers->{$_}) }
+        grep { _TRANSACTION_HEADERS->{ lc $_ } } keys $headers->%*
+      },
+    };
+  });
+}
+
+sub _basic ($self, $scrubber) {
+  return $self->{_basic} //= {
+    url          => $scrubber->url($self->url),
+    method       => $self->method,
+    query_string => $scrubber->params($self->query_params),
+    headers      => $scrubber->headers($self->normalized_headers),
+  };
+}
+
+# Header names as sentry-python's WSGI integration writes them
+# (User-Agent), whatever case the client sent (HTTP/2: lowercase only).
+# Names differing in case only become one list, in the order of the names.
+sub normalized_headers ($self) {
+  return $self->{_normalized_headers} //= $self->_normalize_headers;
+}
+
+sub _normalize_headers ($self) {
+  my $headers = $self->headers;
+  my %normalized;
+  for my $name (sort keys $headers->%*) {
+    my $value = $headers->{$name};
+    _add(\%normalized, _header_name($name), $_)
+      for ref $value eq 'ARRAY' ? $value->@* : $value;
+  }
+  return \%normalized;
+}
+
+sub _header_name ($name) {
+  return join '-', map { ucfirst lc } split /-/, $name, -1;
+}
+
+sub _collect ($self, $build) {
+  return try_catch(
+    sub {
+      without_empty($build->(Sentry::DataScrubber->from_current_client(
+        grep {defined} $self->session_cookie
+      )));
+    },
+    sub ($error) {
+      logger->error("Sentry::SDK failed to collect the request data: $error");
+      return {};
+    }
+  );
+}
+
+# The id a proxy or load balancer gave the request (X-Request-ID), which
+# links the event to the logs of the request
+sub request_id ($self) {
+  my $id = $self->normalized_headers->{'X-Request-Id'};
+  return ref $id eq 'ARRAY' ? $id->[0] : $id;
+}
+
+# HTTP_CONTENT_TYPE and HTTP_CONTENT_LENGTH would clash with the real ones
+use constant _CGI_HEADER =>
+  qr/\A(?|HTTP_(?!CONTENT_(?:TYPE|LENGTH)\z)(\w+)|(CONTENT_(?:TYPE|LENGTH)))\z/;
+
+# For subclasses: the headers of a CGI environment, named as in HTTP
+# (HTTP_USER_AGENT becomes User-Agent), as sentry-python's WSGI integration
+# names them
+sub cgi_headers ($class, $environment) {
+  my %headers;
+  for my $variable (keys $environment->%*) {
+    my ($name) = $variable =~ _CGI_HEADER or next;
+    next if !defined $environment->{$variable};
+    $headers{ _header_name($name =~ tr/_/-/r) } = $environment->{$variable};
+  }
+  return \%headers;
+}
+
+# For subclasses: a query string or Cookie header as hash. Repeated names
+# become lists, like those of CGI and Mojolicious.
+sub parse_query ($class, $query) {
+  my %params;
+  for my $pair (split /[&;]/, $query // '') {
+    my ($name, $value) = map { _decode($_) } split /=/, $pair, 2;
+    _add(\%params, $name, $value // '') if length $name;
+  }
+  return \%params;
+}
+
+sub parse_cookies ($class, $header) {
+  my %cookies;
+  # split and trim: a split at /\s*;\s*/ is quadratic on inner spaces
+  for my $cookie (map { trim($_) } split /;/, $header // '') {
+    my ($name, $value) = split /=/, $cookie, 2;
+    _add(\%cookies, $name, $value // '') if defined $name && length $name;
+  }
+  return \%cookies;
+}
+
+# Browsers encode UTF-8; other bytes stay as they are
+sub _decode ($string) {
+  my $decoded = $string =~ tr/+/ /r =~ s/%([0-9A-Fa-f]{2})/chr hex $1/ger;
+  utf8::decode($decoded);
+  return $decoded;
+}
+
+sub _add ($hash, $name, $value) {
+  if (!exists $hash->{$name}) {
+    $hash->{$name} = $value;
+  } elsif (ref $hash->{$name} eq 'ARRAY') {
+    push $hash->{$name}->@*, $value;
+  } else {
+    $hash->{$name} = [$hash->{$name}, $value];
+  }
+  return;
+}
+
+# What subclasses provide. The URL is absolute, without query string.
+
+sub method ($self) { die ref($self) . ' must implement method' }
+sub url    ($self) { die ref($self) . ' must implement url' }
+
+# Hashes of name => value, or => [values] for repeated names; header names
+# in any case
+sub query_params ($self) { return {} }
+sub headers      ($self) { return {} }
+sub cookies      ($self) { return {} }
+
+# Returns the scrubbed body, or undef. Like the official SDKs: form
+# parameters and JSON only, never raw bodies.
+sub body ($self, $scrubber) { return undef }
+
+# Only SERVER_NAME, SERVER_PORT and (with send_default_pii) REMOTE_ADDR are
+# sent, see Sentry::DataScrubber
+sub env ($self) { return {} }
+
+# Whether the request data stays valid when that of a framework adopting the
+# request does not (see Sentry::Web::Request/begin)
+sub outlives_frameworks ($self) { return 0 }
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Web::RequestData - Internal: the request data of events
+
+=head1 SYNOPSIS
+
+  package Sentry::Web::RequestData::Foo;
+  use Sentry::Base 'Sentry::Web::RequestData';
+
+  has 'req';
+
+  sub method ($self) { $self->req->method }
+  sub url ($self)    { $self->req->url_without_query }
+
+  # In the request's isolation scope
+  Sentry::Scope->get_isolation_scope->request(
+    Sentry::Web::Request->new(data => Sentry::Web::RequestData::Foo->new(req => $req)));
+
+=head1 DESCRIPTION
+
+Internal. Turns a request of a web framework or server into the C<request>
+of Sentry events, scrubbed by L<Sentry::DataScrubber>. Subclasses read the
+request (C<method>, C<url>, C<query_params>, C<headers>, C<cookies>, C<body>,
+C<env>); this class scrubs the data and collects it only when an event needs
+it.
+
+Errors get all of it, transactions only method, URL, query string and a
+few headers (see L</"full, reduced">).
+
+=head1 METHODS
+
+=head2 for_event
+
+  my $request = $data->for_event($event);
+
+=head2 normalized_headers
+
+The headers named as in HTTP (C<User-Agent>); names differing in case only
+become one list, in the order of the names.
+
+=head2 request_id
+
+The value of the C<X-Request-ID> header, if any.
+
+=head2 cgi_headers
+
+  my $headers = $class->cgi_headers(\%ENV);
+
+For subclasses: the headers of a CGI environment (C<HTTP_*>,
+C<CONTENT_TYPE>, C<CONTENT_LENGTH>), named as in HTTP (C<User-Agent>).
+
+=head2 parse_query, parse_cookies
+
+  my $params  = $class->parse_query('a=1&a=2&b=%20');
+  my $cookies = $class->parse_cookies('a=1; b=2');
+
+For subclasses: hashes of a query string or Cookie header, repeated names
+as lists.
+
+=head2 full, reduced
+
+The request data, collected once. C<{}> if collecting it failed.
+
+=cut

@@ -1,8 +1,8 @@
-use Mojo::Base -base;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
 
-use Mojo::Util 'dumper';
 use Sentry::SourceFileRegistry::ContextLine;
-use Test::Spec;
 
 my $Source_code = q{line1
 line2

@@ -1,0 +1,340 @@
+package Sentry::Integration::Logging;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use List::Util                   qw(any);
+use Scalar::Util                 qw(blessed);
+use Sentry::Exception            ();
+use Sentry::Logger               qw(logger);
+use Sentry::Scope                ();
+use Sentry::Severity             ();
+use Sentry::Stacktrace::Registry ();
+
+has level => Sentry::Severity->Info;
+# Like sentry-python 3: messages are breadcrumbs, errors reach Sentry as
+# the exceptions the die handler and the frameworks capture
+has event_level => undef;
+# Sentry logs from this severity on, with the option enable_logs
+has logs_level => Sentry::Severity->Info;
+
+# enable_logs of the client, asked for each message logged
+has _logs_enabled => !!0;
+
+use constant _RANK => {
+  Sentry::Severity->Debug   => 1,
+  Sentry::Severity->Info    => 2,
+  Sentry::Severity->Warning => 3,
+  Sentry::Severity->Error   => 4,
+  Sentry::Severity->Fatal   => 5,
+};
+
+use constant _SEVERITIES => sort { _RANK->{$a} <=> _RANK->{$b} } keys _RANK->%*;
+
+use constant _MECHANISM => { type => 'logging', handled => 1 };
+
+# The levels of Sentry logs
+use constant _LOG_LEVEL => {
+  Sentry::Severity->Debug   => 'debug',
+  Sentry::Severity->Info    => 'info',
+  Sentry::Severity->Warning => 'warn',
+  Sentry::Severity->Error   => 'error',
+  Sentry::Severity->Fatal   => 'fatal',
+};
+
+# Logger name patterns => regex, for all logging integrations, like
+# sentry-python's ignore_logger
+my %Ignored;
+
+# Set while a message is recorded: whatever the SDK logs meanwhile (e.g. a
+# before_send logging through the application's logger) is not recorded
+our $Recording = 0;    ## no critic (Variables::ProhibitPackageVars)
+
+sub ignore_logger ($class, $pattern) {
+  my $regex = join '.*', map {quotemeta} split /\*/, $pattern, -1;
+  $Ignored{$pattern} = qr/\A$regex\z/;
+  return;
+}
+
+sub unignore_logger ($class, $pattern) {
+  delete $Ignored{$pattern};
+  return;
+}
+
+# A misspelt threshold (e.g. Mojo::Log's "warn") would silently record
+# nothing
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  for my $option (qw(level event_level logs_level)) {
+    my $threshold = $self->$option;
+    logger->warn(
+      qq{$class: $option "$threshold" is no severity (@{[_SEVERITIES]}), recording none}
+    ) if defined $threshold && !_RANK->{$threshold};
+  }
+  return $self;
+}
+
+sub setup ($self, $client) {
+  $self->_logs_enabled(!!$client->get_options->{enable_logs});
+  return;
+}
+
+# Whether a message of $severity would be recorded: logging integrations
+# ask before they do any work for a message
+sub wants ($self, $severity) {
+  my $rank = _RANK->{$severity} // return 0;
+  return !!(_reaches($rank, $self->event_level)
+    || ($self->breadcrumbs && _reaches($rank, $self->level))
+    || $self->_sends_log($rank));
+}
+
+# Like the official SDKs, what the application logs becomes Sentry logs
+# only if it opted in: they count against a quota
+sub _sends_log ($self, $rank) {
+  return !!($self->_logs_enabled && _reaches($rank, $self->logs_level));
+}
+
+# Unknown thresholds, like undef, are never reached
+sub _reaches ($rank, $threshold) {
+  my $threshold_rank = defined $threshold && _RANK->{$threshold};
+  return $threshold_rank && $rank >= $threshold_rank;
+}
+
+# Records a message the application's logger wrote: an event from
+# event_level on, then a breadcrumb from level on, like sentry-python.
+# $parts are what the application passed the logger, which joins them with
+# $separator. $breadcrumb_only: the logger dies right after the message,
+# and that exception is the event.
+sub record ($self, $logger, $severity, $parts, $separator, $breadcrumb_only = 0)
+{
+  return if $Recording;
+  my $rank = _RANK->{$severity} // return;
+  return if any { $logger =~ $_ } values %Ignored;
+
+  # Capturing must not change what the application checks after logging,
+  # e.g. `open ... or do { $log->error(...); die "...: $!" }`
+  local ($!, $?);          ## no critic (Variables::RequireInitializationForLocalVars)
+  local $Recording = 1;    ## no critic (Variables::ProhibitLocalVars)
+  Sentry::Integration::Base::guarded(sub {
+    my $message = _without_trailing_newlines(join $separator,
+      map { $_ // '' } $parts->@*);
+    $self->_capture($logger, $severity, $message, $parts)
+      if !$breadcrumb_only && _reaches($rank, $self->event_level);
+    $self->add_breadcrumb({
+      type     => 'log',
+      level    => $severity,
+      category => $logger,
+      message  => $message,
+    })
+      if $self->breadcrumbs && _reaches($rank, $self->level);
+    $self->_send_log($logger, $severity, $message)
+      if $self->_sends_log($rank);
+  });
+  return;
+}
+
+# https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes
+sub _send_log ($self, $logger, $severity, $message) {
+  Sentry::Scope->get_current_scope->capture_log({
+    level      => _LOG_LEVEL->{$severity},
+    body       => $message,
+    attributes =>
+      { 'logger.name' => $logger, 'sentry.origin' => $self->origin },
+  });
+  return;
+}
+
+sub _without_trailing_newlines ($message) {
+  return ($message // '') =~ s/\n+\z//r;
+}
+
+# A message carrying an exception is reported as that exception, as
+# sentry-python does for records with exc_info, unless it has been
+# captured already (e.g. by a framework integration, which logs it, too)
+sub _capture ($self, $logger, $severity, $message, $parts) {
+  my ($exception, $reported) = _carried_exception($parts);
+  return if $reported;
+
+  my $client = Sentry::Scope->get_client;
+  my $event
+    = defined $exception
+    ? $client->event_from_exception($exception,
+      { mechanism => { _MECHANISM->%* } })
+    : {};
+  Sentry::Stacktrace::Registry->mark_reported($exception) if defined $exception;
+
+  Sentry::Scope->get_current_scope->capture_event(
+    {
+      $event->%*,
+      level    => $severity,
+      logger   => $logger,
+      logentry => { message => $message },
+    },
+    { defined $exception ? (original_exception => $exception) : () }
+  );
+  return;
+}
+
+# The exception among the parts of a message, and whether it was reported:
+# an object with a stack trace or one thrown recently, or a string ending
+# with the message of an exception thrown recently ("Failed: $@"). Other
+# objects (e.g. a response logged with its error) are no exceptions.
+sub _carried_exception ($parts) {
+  for my $part (grep {defined} $parts->@*) {
+    if (!ref $part) {
+      my $thrown = Sentry::Stacktrace::Registry->message_ending($part) // next;
+      return ($thrown, Sentry::Stacktrace::Registry->is_reported($thrown));
+    }
+    if (!blessed $part) {
+      next if !Sentry::Stacktrace::Registry->knows($part);
+      return ($part, Sentry::Stacktrace::Registry->is_reported($part));
+    }
+
+    # Mojolicious logs a string exception it caught wrapped in a new
+    # Mojo::Exception
+    my $text = $part->can('message') && $part->message;
+    return ($part, 1)
+      if Sentry::Stacktrace::Registry->is_reported($part)
+      || ( defined $text
+        && !ref $text
+        && Sentry::Stacktrace::Registry->is_reported($text));
+    return ($part, 0)
+      if Sentry::Stacktrace::Registry->knows($part)
+      || Sentry::Exception->new(thrown => $part)->caller_frames;
+  }
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::Logging - Base class of the logging integrations
+
+=head1 SYNOPSIS
+
+  # Breadcrumbs from warn on, events from fatal on
+  Sentry::SDK->init({
+    integrations => [
+      Sentry::Integration::MojoLog->new(level => 'warning', event_level => 'fatal'),
+      Sentry::Integration::Log4perl->new(event_level => 'error'),
+    ],
+  });
+
+  # Nothing of these loggers
+  Sentry::Integration::Logging->ignore_logger('My::Noisy::*');
+
+=head1 DESCRIPTION
+
+The logging integrations (L<Sentry::Integration::MojoLog>,
+L<Sentry::Integration::Log4perl>) record what the application logs, like
+sentry-python's logging integration: messages from L</"level"> on as
+breadcrumbs (type C<log>, category the logger's name), messages from
+L</"event_level"> on as events (C<logger> and C<logentry> set), and with
+L<Sentry::SDK/"enable_logs"> messages from L</"logs_level"> on as Sentry
+logs. The event
+of a message comes before its breadcrumb, so it does not contain it.
+
+Only messages at a level the logger's configuration enables are recorded;
+thresholds and filters of single outputs (e.g. Log4perl appenders) are not
+taken into account. What the logger writes, C<$!> and C<$?> stay as they
+are.
+
+Sentry groups the events by their message, which is the text as logged:
+messages with variable parts (ids, names) open an issue each. Log stable
+text, or put the variable parts into an exception, tags or the scope.
+
+A message carrying an exception is reported as that exception (mechanism
+C<logging>), with the message as C<logentry>: an exception object passed
+to the logger, or text ending with the message of an exception thrown
+recently, e.g. C<< $log->error("Request failed: $@") >>. If that exception
+was captured already, e.g. by L<Mojolicious::Plugin::SentrySDK>, which
+Mojolicious logs as well, the message is no event of its own, only a
+breadcrumb; an exception reported by a log message is not reported again
+when it ends the program. Text carries an exception if it is or ends with
+the message of one, and that message names the place perl added (C<at FILE
+line N.>); messages ending with a newline count only as they are, so that
+C<"connect timeout\n"> is not taken for a C<"timeout\n"> thrown before.
+
+Logging and dying in one (Log4perl's C<logdie>, C<logcroak>,
+C<logconfess>, C<error_die>) records the message as breadcrumb only, also
+from L</"event_level"> on: the exception is the event, captured once by
+L<Sentry::Integration::DieHandler> or the framework integration if no
+C<eval> catches it. Not so for C<LOGDIE> of Log4perl's easy mode, which
+cannot be told apart from C<FATAL>, nor with C<:no_extra_logdie_message>,
+which makes C<logdie> exit instead of die.
+
+=head1 ATTRIBUTES
+
+See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
+
+=head2 level
+
+The severity (C<debug>, C<info>, C<warning>, C<error>, C<fatal>) from which
+on messages become breadcrumbs. Default: C<info>. undef records none.
+
+=head2 event_level
+
+The severity from which on messages become events. Default: undef, none,
+as in sentry-python 3: errors reach Sentry as the exceptions the die
+handler and the framework integrations capture, log messages are the
+breadcrumbs leading to them. Set it to C<error> to send logged errors as
+well.
+
+=head2 logs_level
+
+The severity from which on messages are sent as Sentry logs (see
+L<Sentry::SDK/LOGS>) with the option
+L<Sentry::SDK/"enable_logs">, default C<info>, like the C<level> of
+sentry-python's logging integration. undef sends none. The logs have the
+level of the message (C<warn> for C<warning>), the message as body and the
+attributes C<logger.name> (the category of the breadcrumbs) and
+C<sentry.origin> (the integration's L<Sentry::Integration::Base/"origin">).
+
+=head1 METHODS
+
+=head2 new
+
+  my $integration = Sentry::Integration::MojoLog->new(level => 'warning');
+
+Takes the attributes above. A threshold that is no severity is reported
+with a warning and records nothing.
+
+=head2 ignore_logger
+
+  Sentry::Integration::Logging->ignore_logger('My::Noisy');
+  Sentry::Integration::Logging->ignore_logger('My::Noisy::*');
+
+Records no messages of loggers with this name, for all logging
+integrations; C<*> matches any text. Names are those of the breadcrumbs'
+category.
+
+=head2 unignore_logger
+
+  Sentry::Integration::Logging->unignore_logger('My::Noisy');
+
+Undoes L</"ignore_logger"> of the same pattern.
+
+=head2 setup
+
+Takes L<Sentry::SDK/"enable_logs"> from the options of the client, see
+L<Sentry::Integration::Base/"setup">.
+
+=head2 wants
+
+  return $orig->(@args) if !$integration->wants('debug');
+
+For logging integrations: whether a message of the severity would be
+recorded, to do no work for others.
+
+=head2 record
+
+  $integration->record($logger_name, $severity, \@parts, $separator,
+    $breadcrumb_only);
+
+For logging integrations: records a message the logger wrote. C<@parts>
+are what the application passed the logger, which joins them with
+C<$separator>. With C<$breadcrumb_only> (the logger dies after the
+message), it is no event. Failures are logged, never thrown.
+
+=cut

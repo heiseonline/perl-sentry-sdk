@@ -1,0 +1,197 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Sentry::JSON qw(encode_json true);
+use Sentry::Normalizer;
+use Tie::Array ();
+use Tie::Hash  ();
+
+{
+
+  package My::Plain;
+  use Sentry::Base -base;
+
+  package My::Serializable;
+  use Sentry::Base -base;
+  sub TO_JSON { { id => 7, nested => $_[0]{nested} } }
+
+  package My::Broken;
+  use Sentry::Base -base;
+  sub TO_JSON { die 'broken' }
+}
+
+describe 'Sentry::Normalizer' => sub {
+  my $normalizer;
+
+  before each => sub {
+    $normalizer = Sentry::Normalizer->new;
+  };
+
+  it 'keeps plain data and booleans' => sub {
+    is_deeply $normalizer->normalize(
+      { a => [1, 'two', undef, \1, true], b => { c => 'd' } }),
+      { a => [1, 'two', undef, \1, true], b => { c => 'd' } };
+  };
+
+  it 'breaks cycles' => sub {
+    my $data = { name => 'root', list => [] };
+    $data->{self} = $data;
+    push $data->{list}->@*, $data->{list};
+
+    is_deeply $normalizer->normalize($data),
+      { name => 'root', self => '[Circular ~]', list => ['[Circular ~]'] };
+  };
+
+  it 'keeps repeated references that are no cycle' => sub {
+    my $shared = { a => 1 };
+
+    is_deeply $normalizer->normalize([$shared, $shared]),
+      [{ a => 1 }, { a => 1 }];
+  };
+
+  it 'limits the depth' => sub {
+    $normalizer->depth(2);
+
+    is_deeply $normalizer->normalize({
+      a => { b => { c => 1 }, l => [[1]] } }),
+      { a => { b => '[Object]', l => '[Array]' } };
+  };
+
+  it 'limits the breadth' => sub {
+    $normalizer->max_breadth(2);
+
+    is_deeply $normalizer->normalize({ list => [1, 2, 3], c => 3, a => 1 }),
+      { a => 1, c => 3, '...' => '[MaxProperties ~]' };
+    is_deeply $normalizer->normalize([1, 2, 3]), [1, 2, '[MaxProperties ~]'];
+  };
+
+  it 'limits the length of strings, keeping numbers' => sub {
+    $normalizer->max_value_length(5);
+    my $number = 1234567;
+
+    is encode_json($normalizer->normalize(
+      { text => 'abcdefgh', short => 'abcde', number => $number }
+      )),
+      encode_json({ number => 1234567, short => 'abcde', text => 'ab...' });
+  };
+
+  it 'serializes objects with TO_JSON, stringifies others' => sub {
+    my $plain  = My::Plain->new;
+    my $broken = My::Broken->new;
+    my $code   = sub { };
+    my $data   = {
+      plain        => $plain,
+      broken       => $broken,
+      code         => $code,
+      regex        => qr/x/,
+      serializable => My::Serializable->new(nested => My::Plain->new),
+    };
+
+    my $normalized = $normalizer->normalize($data);
+
+    is_deeply $normalized,
+      {
+        plain        => "$plain",
+        broken       => "$broken",
+        code         => "$code",
+        regex        => "${\ qr/x/}",
+        serializable => { id => 7, nested => "$data->{serializable}{nested}" },
+      };
+    ok encode_json($normalized);
+  };
+
+  it 'stringifies globs' => sub {
+    is encode_json($normalizer->normalize({ errors => *STDERR })),
+      '{"errors":"*main::STDERR"}';
+  };
+
+  it 'leaves a hash alone that a loop iterates over' => sub {
+    my %iterated = map { ($_ => 1) } 1 .. 3;
+    my ($iterations, $normalized) = (0);
+    while (my ($key) = each %iterated) {
+      $normalized = $normalizer->normalize({ iterated => \%iterated });
+      last if ++$iterations > 3;
+    }
+
+    is_deeply [$iterations, $normalized], [3, { iterated => '[Object]' }];
+  };
+
+  describe 'with max_nodes' => sub {
+    before each => sub {
+      $normalizer = Sentry::Normalizer->new(max_breadth => 3, max_nodes => 6);
+    };
+
+    it 'enters no container beyond that many values' => sub {
+      is_deeply $normalizer->normalize({
+        a => [1, 2], b => { c => 1 }, c => [3] }),
+        { a => [1, 2], b => { c => 1 }, c => '[Array]' }, 'hash';
+      is_deeply $normalizer->normalize([[1, 2, 3], [4], [5]]),
+        [[1, 2, 3], [4], '[Array]'], 'array';
+    };
+
+    it 'stringifies objects without calling TO_JSON' => sub {
+      my $object = My::Serializable->new;
+      is_deeply $normalizer->normalize([$object]), ["$object"];
+    };
+
+    # Through fallback, "$object" would count a DBIx::Class result set
+    it 'calls no overloads but the stringification of objects' => sub {
+
+      package My::Counted {
+        our $converted = 0;
+        use overload
+          '0+'     => sub { $converted++; 42 },
+          bool     => sub { $converted++; 1 },
+          fallback => 1;
+      }
+
+      package My::Named {
+        use overload '""' => sub {'a name'};
+      }
+      my $counted = bless {}, 'My::Counted';
+
+      is_deeply [
+        $normalizer->normalize([$counted, bless {}, 'My::Named']),
+        $My::Counted::converted
+        ],
+        [[overload::StrVal($counted), 'a name'], 0];
+    };
+
+    it 'leaves tied containers alone' => sub {
+      tie my %hash,  'Tie::StdHash';
+      tie my @array, 'Tie::StdArray';
+      %hash  = (a => 1);
+      @array = (1);
+
+      is_deeply $normalizer->normalize([\%hash, \@array]),
+        ['[Object]', '[Array]'];
+    };
+
+    it 'copies booleans and stringifies other references to scalars' => sub {
+      my $text       = 'text';
+      my $normalized = $normalizer->normalize([\1, \0, \$text]);
+
+      is_deeply [$normalized, $normalized->[0] == \1],
+        [[\1, \0, "${\ \$text}"], ''];
+    };
+
+    it 'takes the first keys of a hash' => sub {
+      my %big = map { ($_ => 1) } 'a' .. 'z';
+
+      is_deeply $normalizer->normalize(\%big),
+        { a => 1, b => 1, c => 1, '...' => '[MaxProperties ~]' };
+    };
+
+    it 'takes any keys of a huge hash' => sub {
+      my %huge       = map { ($_ => 1) } 'aaa' .. 'azz';
+      my $normalized = $normalizer->normalize(\%huge);
+      my @keys       = grep { $_ ne '...' } keys %$normalized;
+
+      is_deeply [scalar @keys, $normalized->{'...'}, scalar keys %huge],
+        [3, '[MaxProperties ~]', 676];
+    };
+  };
+};
+
+runtests;

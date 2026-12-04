@@ -1,0 +1,77 @@
+package Sentry::Transport::State;
+use Sentry::Base -base;
+
+use List::Util                       qw(max);
+use Sentry::Transport::Backoff       ();
+use Sentry::Transport::ClientReports ();
+use Sentry::Transport::RateLimits    ();
+use Time::HiRes;
+
+# What the process knows about a Sentry server, shared by all transports
+# sending there: clients created per request (CGI) must not forget rate
+# limits or discards. A forked child keeps the rate limits and backoff of
+# its parent, but collects discards of its own: the parent reports its own.
+
+has backoff        => sub { Sentry::Transport::Backoff->new };
+has client_reports => sub { Sentry::Transport::ClientReports->new };
+has rate_limits    => sub { Sentry::Transport::RateLimits->new };
+
+# When client reports were sent last
+has reported_at => sub {Time::HiRes::time};
+
+# Set on creation: read lazily, a child would take the state for its own
+has pid => sub {$$};
+
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  $self->pid;
+  return $self;
+}
+
+my %States;    # sentry URL => state of the process
+
+sub for_url ($class, $url) {
+  my $state = $States{$url};
+  return $state if $state && $state->is_current;
+  return $States{$url} = $class->new(
+    $state ? (map { ($_ => $state->$_) } qw(backoff rate_limits)) : ());
+}
+
+# Until when (epoch) the process drops traces on its own: Sentry
+# rate-limits transactions or spans (or everything), or could not be
+# reached. Unlike sentry-python, a limit of another category (e.g. logs)
+# does not count: it would sample traces down that Sentry still takes.
+sub throttled_until ($self) {
+  my $limits = $self->rate_limits;
+  return max $limits->limited_until('transaction'),
+    $limits->limited_until('span'), $self->backoff->suspended_until;
+}
+
+# False for the state of a parent process in a forked child
+sub is_current ($self) {
+  return $self->pid == $$;
+}
+
+# For tests: forgets everything this process learned
+sub reset_all ($class) {
+  %States = ();
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::State - Internal: what the process knows about a Sentry server
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Rate
+limits, backoff and client reports per Sentry URL, shared by all transports
+sending there, so that clients created per request do not forget them. A
+forked child keeps the rate limits and backoff of its parent, but counts
+its own discards.
+
+=cut

@@ -1,37 +1,90 @@
 package Sentry::Logger;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
-use Exporter qw(import);
-use List::Util 'any';
+use Exporter    qw(import);
+use List::Util  qw(any);
+use Sentry::Env ();
+use Time::HiRes ();
 
 our @EXPORT_OK = qw(logger);
 
-has context         => 'Sentry';
-has active_contexts => sub { [split(/,/, $ENV{DEBUG} // '')] };
+use constant _REPEAT_INTERVAL => 60;
+use constant _PRUNE_THRESHOLD => 100;
 
-sub _should_print ($self, $context) {
-  return any { $context =~ $_ } $self->active_contexts->@*;
+has context => 'Sentry';
+has active_contexts =>
+  sub { _contexts_from_env(Sentry::Env::get('SENTRY_DEBUG')) };
+has _last_reported => sub { {} };    # line => epoch
+
+# SENTRY_DEBUG=1 enables all contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::*
+# only matching ones. Contexts are matched as substrings with `*` as wildcard,
+# deliberately no regexes, so no value can make logging die.
+sub _contexts_from_env ($value) {
+  return [] unless $value;
+  return ['*'] if $value eq '1';
+  return [grep {length} split /,/, $value];
 }
 
-sub _print ($self, $message, $context, $error = 0) {
-  return unless $self->_should_print($context);
-  print { $error ? *STDERR : *STDOUT } qq{[$context] $message\n};
+sub _should_print ($self, $context) {
+  return any { $context =~ _glob_to_regex($_) } $self->active_contexts->@*;
+}
+
+sub _glob_to_regex ($glob) {
+  my $regex = join '.*', map {quotemeta} split /\*/, $glob, -1;
+  return qr/$regex/;
+}
+
+# Never STDOUT: under CGI that is the HTTP response body
+sub _print ($self, $line) {
+  chomp $line;
+  print STDERR "$line\n";
+  return;
 }
 
 sub log ($self, $message, $context = $self->context) {
-  $self->_print($message, $context);
+  $self->_print("[$context] $message") if $self->_should_print($context);
+  return;
 }
 
 sub warn ($self, $message, $context = $self->context) {
-  $self->_print($message, $context, 1);
+  $self->_report(WARNING => $message, $context);
 }
 
 sub error ($self, $message, $context = $self->context) {
-  $self->_print($message, $context, 1);
+  $self->_report(ERROR => $message, $context);
+}
+
+# Problems must be visible in production, but an unreachable Sentry must not
+# write a line per event. While debugging, every occurrence is of interest.
+sub _report ($self, $level, $message, $context) {
+  chomp $message;
+  my $line = "[$context] $level: $message";
+  return if !$self->_should_print($context) && $self->_is_repeated($line);
+
+  $self->_print($line);
+  return;
+}
+
+sub _is_repeated ($self, $line) {
+  my $now           = Time::HiRes::time;
+  my $last_reported = $self->_last_reported;
+
+  return 1 if ($last_reported->{$line} // 0) > $now - _REPEAT_INTERVAL;
+
+  # Messages contain variable data (e.g. exception texts), so forget expired
+  # ones to keep memory bounded
+  if (keys $last_reported->%* >= _PRUNE_THRESHOLD) {
+    delete $last_reported->@{
+      grep { $last_reported->{$_} <= $now - _REPEAT_INTERVAL }
+        keys $last_reported->%* };
+  }
+
+  $last_reported->{$line} = $now;
+  return 0;
 }
 
 sub enable ($self) {
-  $self->enabled(1);
+  $self->active_contexts(['*']);
 }
 
 my $Instance;
@@ -42,3 +95,19 @@ sub logger() {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Logger - Internal: the SDK's diagnostic messages
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Prints the
+debug messages of the SDK to STDERR (never STDOUT, which is the response of
+a CGI request) per context, and warnings and errors, repeated ones at most
+once a minute unless debugging. Enabled with L<Sentry::SDK/"debug"> or
+C<SENTRY_DEBUG>.
+
+=cut

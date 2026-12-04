@@ -1,0 +1,44 @@
+# One issue for failed scheduled CI runs: opened on the first failure,
+# commented on further ones, closed by the next success. A workflow of its own
+# because ci.yml is also called by the release, which must not grant it
+# issues: write.
+name: Scheduled CI report
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Report scheduled run
+    if: github.event.workflow_run.event == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # open, comment and close the issue
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      TITLE: Scheduled CI run fails
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          issue=$(gh issue list --state open --author 'app/github-actions' \
+            --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [[ $CONCLUSION != success ]]; then
+            if [[ -n $issue ]]; then
+              gh issue comment "$issue" --body "Still failing ($CONCLUSION): $RUN_URL"
+            else
+              gh issue create --title "$TITLE" --body "$(printf '%s\n\n%s' \
+                "The weekly run against the newest CPAN releases failed ($CONCLUSION): $RUN_URL" \
+                'The next successful scheduled run closes this issue.')"
+            fi
+          elif [[ -n $issue ]]; then
+            gh issue close "$issue" --comment "Passing again: $RUN_URL"
+          fi

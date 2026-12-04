@@ -1,0 +1,105 @@
+package Sentry::Attributes;
+use Sentry::Base;
+
+use B            ();
+use Exporter     qw(import);
+use List::Util   qw(all);
+use overload     ();
+use Scalar::Util qw(blessed);
+use Sentry::JSON qw(encode_json false true);
+use Sentry::Try  qw(try_catch);
+
+our @EXPORT_OK = qw(typed_attributes);
+
+# https://develop.sentry.dev/sdk/telemetry/attributes/
+# Perl does not tell 42 from "42" by type, but by how the value was made:
+# a string (also of digits) is a string, a number a number, whatever the
+# JSON encoder in use would make of it. Perls before 5.36 also take a
+# number that was interpolated into a string for a string.
+
+# The attributes as the protocol sends them: { value => ..., type => ... }.
+# Undefined values are left out.
+sub typed_attributes ($attributes) {
+  return { map { ($_ => _typed($attributes->{$_})) }
+    grep { defined $attributes->{$_} } keys $attributes->%* };
+}
+
+sub _typed ($value) {
+  my $type = _type($value);
+  return { value => _value($value, $type), type => $type } if defined $type;
+
+  # Homogeneous lists of scalars; anything else as text, as it would show
+  # in a message
+  if (ref $value eq 'ARRAY') {
+    my @types = map { _type($_) // '' } $value->@*;
+    return {
+      value => [map { _value($_, $types[0]) } $value->@*],
+      type  => 'array'
+      }
+      if all { $_ ne '' && $_ eq $types[0] } @types;
+    return { value => encode_json($value), type => 'string' };
+  }
+  return { value => encode_json($value), type => 'string' }
+    if ref $value eq 'HASH';
+  return { value => _string($value), type => 'string' };
+}
+
+# The type of a plain value or boolean, undef for others. Integers beyond
+# the signed 64 bits of the protocol and infinity or NaN are text.
+sub _type ($value) {
+  return 'boolean' if _is_boolean($value);
+  return undef     if ref $value || !defined $value;
+
+  my $flags = B::svref_2object(\$value)->FLAGS;
+  return 'string'  if $flags & (B::SVf_POK | B::SVf_IVisUV);
+  return 'double'  if $flags & B::SVf_NOK && $value - $value == 0;
+  return 'integer' if $flags & B::SVf_IOK && !($flags & B::SVf_NOK);
+  return 'string';
+}
+
+# The value in a form every JSON encoder writes as that type
+sub _value ($value, $type) {
+  return (ref $value eq 'SCALAR' ? $$value : $value) ? true : false
+    if $type eq 'boolean';
+  return 0+ $value if $type eq 'integer' || $type eq 'double';
+  return "$value";
+}
+
+# As in the JSON of events: JSON booleans and references to scalars, and
+# the native booleans of Perl 5.36 on
+sub _is_boolean ($value) {
+  return !!(ref $value eq 'SCALAR'
+    || (blessed $value && $value->isa('JSON::PP::Boolean'))
+    || _is_native_boolean($value));
+}
+
+sub _is_native_boolean ($value) {
+  return !!0 if ref $value || !defined $value;
+  my $sv = B::svref_2object(\$value);
+  return !!($sv->can('IsBOOL') && $sv->IsBOOL);
+}
+
+# An overloaded stringification may die
+sub _string ($object) {
+  return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Attributes - Internal: typed attributes of logs and metrics
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Turns
+plain attribute values into the
+L<typed attributes|https://develop.sentry.dev/sdk/telemetry/attributes/>
+of logs and metrics: strings, integers, doubles, booleans (JSON booleans
+and references to scalars, as in events) and lists of one of them. A value
+is typed by how it was made (a string or a number), not by what it looks
+like; other data is sent as text.
+
+=cut

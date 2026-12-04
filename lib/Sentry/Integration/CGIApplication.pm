@@ -1,0 +1,362 @@
+package Sentry::Integration::CGIApplication;
+use Sentry::Base 'Sentry::Integration::Base';
+
+use Scalar::Util                    qw(blessed weaken);
+use Sentry::Integration::DieHandler ();
+use Sentry::Integration::Patcher    ();
+use Sentry::Runtime                 qw(PSGI);
+use Sentry::Scope                   ();
+use Sentry::Stacktrace::Registry    ();
+use Sentry::Try                     qw(try_catch);
+use Sentry::Web::Request            qw(guarded);
+use Sentry::Web::RequestData::CGI   ();
+
+use constant {
+  _HTTP_OK                    => 200,
+  _HTTP_MULTIPLE_CHOICES      => 300,
+  _HTTP_FOUND                 => 302,
+  _HTTP_INTERNAL_SERVER_ERROR => 500,
+};
+
+use constant _MECHANISM =>
+  { type => 'auto.http.cgi_application', handled => 0 };
+
+# Its wrappers sit between the application and the code it calls: carp and
+# croak report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+# Set by CGI::Application::Plugin::Sentry, which initializes the SDK at the
+# first request: until then there is no client to have this integration
+my $Before_request;
+
+# Every CGI::Application subclass of the process is instrumented, whether it
+# loads the plugin or not: applications that cannot be changed get their
+# transactions from Sentry::SDK->init alone (e.g. in a mod_perl startup
+# file).
+sub install ($self) {
+  Sentry::Integration::Patcher::when_loaded(
+    'CGI::Application' => sub {
+      return if $self->is_disabled;
+
+      my $problem = Sentry::Integration::Base::missing_api([
+        'CGI::Application', qw(new run add_callback header_type header_props)
+      ]);
+      return $self->disable($problem) if defined $problem;
+
+      # CGI::Application has no hook around a request, but run() is one.
+      # Wrapping it restores the scopes of the process however the request
+      # ends.
+      Sentry::Integration::Patcher::around('CGI::Application', 'run', \&_run,
+        __PACKAGE__);
+      Sentry::Integration::Patcher::around('CGI::Application', 'new', \&_new,
+        __PACKAGE__);
+
+      # Callbacks of the object run before those of any class, so the
+      # request is started before cgiapp_prerun
+      state $added
+        = CGI::Application->add_callback(init => \&_add_request_callbacks);
+
+      # Class callbacks of CGI::Application run last, after cgiapp_prerun
+      # and the callbacks of the application's classes, which may choose
+      # another run mode; not after those added to CGI::Application later
+      state $renaming
+        = CGI::Application->add_callback(prerun => \&_after_prerun);
+      $self->activate;
+    }
+  );
+  return;
+}
+
+# For CGI::Application::Plugin::Sentry: active without a client, and
+# $cb->($app) runs before each request starts
+sub instrument_for_plugin ($class, $cb) {
+  $Before_request = $cb;
+  require Sentry::Integration;
+  Sentry::Integration->setup([$class->new]);
+  return;
+}
+
+sub _is_active () {
+  return 0 if __PACKAGE__->is_disabled;
+  return 1 if $Before_request;
+  return !!Sentry::Scope->get_client->get_integration(__PACKAGE__);
+}
+
+# Exceptions in cgiapp_init or setup
+sub _new ($orig, @args) {
+  return $orig->(@args) if !_is_active();
+  return try_catch(
+    sub { $orig->(@args) },
+    sub ($error) {
+      guarded(sub { _capture_unhandled($error); _fail_outer_request() });
+      Sentry::Integration::DieHandler->rethrow_reported($error);
+    }
+  );
+}
+
+sub _run ($orig, $c, @args) {
+  return $orig->($c, @args) if !_is_active();
+  $c->{ +__PACKAGE__ } = {};
+
+  my $response = Sentry::Web::Request->in_scopes(sub ($) {
+    return try_catch(
+      sub { $orig->($c, @args) },
+      sub ($error) {
+        _end_failed_request($c, $error);
+        Sentry::Integration::DieHandler->rethrow_reported($error);
+      }
+    );
+  });
+
+  # The client gets the response printed so far while the events are sent.
+  # (A tied STDOUT, as of mod_perl, flushes on print with $| set.)
+  guarded(sub { STDOUT->printflush }) if !$ENV{CGI_APP_RETURN_ONLY};
+  my $state = delete $c->{ +__PACKAGE__ };
+  _release($state) if $state && $state->{request};
+  return $response;
+}
+
+# A PSGI server writes the response after run returned: with a cleanup
+# phase, the events are sent then
+sub _release ($state) {
+  my $request = $state->{request};
+  my $cleanup = $state->{cleanup} or return $request->release;
+  push $cleanup->@*, sub (@) {
+    guarded(sub { $request->release });
+  };
+  return;
+}
+
+# As psgi_app or run_as_psgi run the application, without
+# Plack::Middleware::SentrySDK
+sub _psgi_env ($c) {
+  my $query = $c->query;
+  return undef if !blessed $query || !$query->can('env');
+  my $env = $query->env;
+  return ref $env eq 'HASH' && exists $env->{'psgi.version'} ? $env : undef;
+}
+
+sub _add_request_callbacks ($c, @) {
+  $c->add_callback(prerun   => \&_prerun);
+  $c->add_callback(error    => \&_error);
+  $c->add_callback(postrun  => \&_postrun);
+  $c->add_callback(teardown => \&_teardown);
+  return;
+}
+
+sub _prerun ($c, $rm) {
+  my $state = $c->{ +__PACKAGE__ } or return;
+  guarded(sub {
+    $Before_request->($c) if $Before_request;
+
+    if (my $env = _psgi_env($c)) {
+      Sentry::Runtime->serves_requests(PSGI) if !$env->{'psgi.run_once'};
+      $state->{cleanup} = $env->{'psgix.cleanup.handlers'}
+        if $env->{'psgix.cleanup'};
+    }
+
+    $state->{request} = Sentry::Web::Request->begin(
+      data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
+      name   => _transaction_name($c, $rm),
+      source => 'component',
+      origin => 'auto.http.cgi_application',
+    );
+    _describe_run_mode($c, $rm);
+
+    Sentry::Scope->get_isolation_scope->add_event_processor(
+      _app_hint_processor($c));
+  });
+}
+
+# A run mode set with prerun_mode (e.g. a login page instead of the one
+# asked for) is the one that runs
+sub _after_prerun ($c, @) {
+  my $state   = $c->{ +__PACKAGE__ } or return;
+  my $mode    = $c->prerun_mode;
+  my $request = $state->{request};
+  guarded(sub {
+    $request->set_name(_transaction_name($c, $mode), 'component');
+    _describe_run_mode($c, $mode);
+  }) if $request && length $mode;
+  return;
+}
+
+sub _transaction_name ($c, $rm) {
+  return ref($c) . '#' . _run_mode($c, $rm);
+}
+
+# A run mode the application lacks runs its AUTOLOAD mode, or fails. Any
+# value of the run mode parameter would be a transaction name and tag of
+# its own; the one asked for is in the context cgiapp, as other SDKs keep
+# raw values out of names and tags.
+use constant _UNKNOWN_RUN_MODE => '<unknown>';
+
+sub _run_mode ($c, $rm) {
+  my %modes = $c->run_modes;
+  return $rm if exists $modes{$rm};
+  return exists $modes{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+}
+
+sub _describe_run_mode ($c, $rm) {
+  my $isolation = Sentry::Scope->get_isolation_scope;
+  my $mode      = _run_mode($c, $rm);
+  $isolation->set_tags({ runmode => $mode, 'cgiapp.class' => ref $c });
+  $isolation->set_context(
+    cgiapp => $mode eq $rm ? undef : { requested_run_mode => $rm });
+  return;
+}
+
+# Weak references: the application holds the request, and its destruction
+# ends it, also if before_send keeps the hint.
+sub _app_hint_processor ($app) {
+  weaken($app);
+  return sub ($event, $hint) {
+    weaken($hint->{cgiapp} = $app) if $app && !$hint->{cgiapp};
+    return $event;
+  };
+}
+
+# Runs before error_mode, which may still turn the error into a response:
+# whether it does is known once the response's status is (_teardown).
+# Without error_mode, run() dies right afterwards.
+sub _error ($c, $error) {
+  my $state = $c->{ +__PACKAGE__ } or return;
+  $state->{error}     = $error;
+  $state->{frames}    = Sentry::Stacktrace::Registry->frames_for($error);
+  $state->{variables} = Sentry::Stacktrace::Registry->variables_for($error);
+  guarded(sub { _capture_error($state) if !$c->error_mode });
+}
+
+# error_mode has answered: what dies from here on is a failure of its own
+sub _postrun ($c, @) {
+  my $state = $c->{ +__PACKAGE__ } or return;
+  $state->{answered} = 1;
+  return;
+}
+
+# error_mode may have rethrown the exception (`die $error`)
+sub _capture_error ($state) {
+  return if $state->{captured}++;
+  Sentry::Stacktrace::Registry->restore_throw(
+    $state->@{qw(error frames variables)})
+    if $state->{frames};
+  _capture_unhandled($state->{error});
+  return;
+}
+
+# Exceptions outside of run modes (e.g. in cgiapp_prerun) reach neither the
+# error nor the teardown callback. If error_mode died with a run mode's
+# exception, the request ends with that one.
+# Servers answer an exception with 500, as callers catching it usually do.
+# The events are sent before the caller prints its error page: CGI::Application
+# has no hook after the response, and in a persistent process nothing else
+# would send them before the next request.
+sub _end_failed_request ($c, $error) {
+  my $state = delete $c->{ +__PACKAGE__ } // {};
+  guarded(sub {
+    exists $state->{error} && !$state->{answered}
+      ? _capture_error($state)
+      : _capture_unhandled($error);
+    my $request = $state->{request} or return _fail_outer_request();
+    $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR)
+      ->release_before_response;
+  });
+  return;
+}
+
+# Before its request began, the application may die in the request of a
+# server integration, which must not capture the error again
+sub _fail_outer_request () {
+  my $request = Sentry::Web::Request->current or return;
+  $request->fail;
+  return;
+}
+
+sub _capture_unhandled ($error) {
+  Sentry::Scope->get_current_scope->capture_exception($error,
+    { mechanism => { _MECHANISM->%* } });
+  return;
+}
+
+# An exception error_mode answers with a redirect or a client error (e.g.
+# 404 for a "not found" exception) is how the application answers, not a
+# failure: like sentry-python, only server errors count as failed requests.
+# Error pages with status 200 or of unknown status are failures.
+sub _teardown ($c) {
+  my $state = $c->{ +__PACKAGE__ } or return;
+  guarded(sub {
+    my $http_status = _http_status($c);
+    my $failed      = exists $state->{error} && !_is_answer($http_status);
+    _capture_error($state) if $failed;
+
+    my $request = $state->{request} or return;
+    $request->fail if $failed;
+    $request->finish($http_status);
+  });
+}
+
+sub _is_answer ($http_status) {
+  return
+       defined $http_status
+    && $http_status >= _HTTP_MULTIPLE_CHOICES
+    && $http_status < _HTTP_INTERNAL_SERVER_ERROR;
+}
+
+# Nothing if the application prints its headers itself
+sub _http_status ($c) {
+  my $type = $c->header_type;
+  return undef if $type eq 'none';
+
+  my %props    = $c->header_props;
+  my ($status) = map { $props{$_} } grep {/\A-?status\z/i} keys %props;
+  my ($code)   = ($status // '') =~ /\A\s*(\d{3})/;
+  return $code // ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK);
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::CGIApplication - Requests of every CGI::Application
+
+=head1 SYNOPSIS
+
+  # Once per process, e.g. in a mod_perl startup file: every
+  # CGI::Application subclass is instrumented, no code changes needed
+  Sentry::SDK->init({ dsn => '...', traces_sample_rate => 0.1 });
+
+=head1 DESCRIPTION
+
+A default integration. As soon as L<CGI::Application> is loaded, every
+application of the process, whether it loads
+L<CGI::Application::Plugin::Sentry> or not, gets a transaction per request
+and its exceptions captured, as described in
+L<CGI::Application::Plugin::Sentry>. Exceptions in C<cgiapp_init> and
+C<setup>, i.e. while the application object is created, are captured as
+well.
+
+Without the plugin, the SDK must be initialized before the first request,
+e.g. at the start of the script or in the startup file of a persistent
+server. With it, the plugin initializes the SDK from the application's
+C<sentry_options>, and the applications are instrumented even when this
+integration is not among the client's integrations.
+
+Run as PSGI application (C<psgi_app>, C<run_as_psgi>) by a server that
+serves many requests per process, its requests are those of a server:
+events are sent by a sender process, or in the server's cleanup phase (see
+L<CGI::Application::Plugin::Sentry/Sending>).
+
+Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
+or L<Plack::Middleware::SentrySDK>) the application adopts that request:
+its transaction is renamed after the class and run mode and no second one is
+started.
+
+=head1 METHODS
+
+=head2 instrument_for_plugin
+
+Internal, for L<CGI::Application::Plugin::Sentry>.
+
+=cut

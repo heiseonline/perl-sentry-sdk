@@ -1,4 +1,7 @@
-use Mojo::Base -strict, -signatures;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Hermetic;
+use Sentry::Base;
 
 use Sentry::Severity;
 use Test::More;

@@ -1,0 +1,107 @@
+package Sentry::Transport::ClientReports;
+use Sentry::Base -base;
+
+# https://develop.sentry.dev/sdk/telemetry/client-reports/
+
+use Exporter               qw(import);
+use Sentry::Envelope::Item ();
+
+# The discard reasons of the protocol the SDK uses
+use constant {
+  BACKPRESSURE       => 'backpressure',
+  BEFORE_SEND        => 'before_send',
+  BUFFER_OVERFLOW    => 'buffer_overflow',
+  CACHE_OVERFLOW     => 'cache_overflow',
+  CALLBACK_ERROR     => 'callback_error',
+  EVENT_PROCESSOR    => 'event_processor',
+  INTERNAL_SDK_ERROR => 'internal_sdk_error',
+  NETWORK_ERROR      => 'network_error',
+  QUEUE_OVERFLOW     => 'queue_overflow',
+  RATELIMIT_BACKOFF  => 'ratelimit_backoff',
+  SAMPLE_RATE        => 'sample_rate',
+  SEND_ERROR         => 'send_error',
+};
+
+our @EXPORT_OK
+  = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CACHE_OVERFLOW CALLBACK_ERROR
+  EVENT_PROCESSOR INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
+  RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
+
+has _quantities => sub { {} };    # reason => category => quantity
+
+sub record ($self, $reason, $category, $quantity = 1) {
+  $self->_quantities->{$reason}{$category} += $quantity if $quantity > 0;
+  return $self;
+}
+
+# Reports about reports would never end
+sub record_item ($self, $reason, $item) {
+  my %quantities = $item->quantities;
+  $self->record($reason, $_, $quantities{$_})
+    for grep { $_ ne Sentry::Envelope::Item::INTERNAL_CATEGORY }
+    sort keys %quantities;
+  return $self;
+}
+
+sub record_envelope ($self, $reason, $envelope) {
+  $self->record_item($reason, $_) for $envelope->items->@*;
+  return $self;
+}
+
+sub is_empty ($self) {
+  return !keys $self->_quantities->%*;
+}
+
+# The recorded discards, sorted by reason and category
+sub discarded_events ($self) {
+  my $quantities = $self->_quantities;
+  my @discarded;
+  for my $reason (sort keys $quantities->%*) {
+    push @discarded, map {
+      +{
+        reason   => $reason,
+        category => $_,
+        quantity => $quantities->{$reason}{$_}
+      }
+    } sort keys $quantities->{$reason}->%*;
+  }
+  return \@discarded;
+}
+
+# The report item of the recorded discards, which are forgotten; undef if
+# there are none
+sub take_item ($self, $now = time) {
+  return undef if $self->is_empty;
+
+  my $discarded = $self->discarded_events;
+  $self->_quantities({});
+  return Sentry::Envelope::Item->new(
+    type    => 'client_report',
+    payload => { timestamp => int $now, discarded_events => $discarded },
+  );
+}
+
+# Puts the discards of a report item that could not be sent back
+sub restore_item ($self, $item) {
+  $self->record($_->@{qw(reason category quantity)})
+    for $item->payload->{discarded_events}->@*;
+  return $self;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::ClientReports - Internal: counts what the SDK dropped
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Counts
+discarded events, transactions and spans by reason and data category and
+turns them into the client report items of L<Sentry::Transport::Http>. See
+L<Sentry::SDK/"send_client_reports"> and
+L<Sentry::Transport/"record_lost_event">.
+
+=cut

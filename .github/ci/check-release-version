@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Refuses a version that cannot be released: not X.Y.Z, already tagged,
+# already on CPAN (PAUSE would reject the upload, after the tests) or not
+# newer than the latest CPAN release (PAUSE would not index it).
+set -euo pipefail
+
+version=${1:?usage: $0 VERSION}
+dist=Sentry-SDK
+api=https://fastapi.metacpan.org/v1
+
+fail() {
+  echo "::error::$version: $*"
+  exit 1
+}
+
+# MetaCPAN answers 503 now and then
+metacpan() { curl -fsS --retry 5 --retry-delay 10 --retry-all-errors "$api/$1"; }
+
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'not of the form X.Y.Z'
+
+# Releases up to 1.2.2 were tagged with a leading v. Exit code 2: no such tag
+status=0
+git ls-remote --exit-code --tags origin "refs/tags/$version" "refs/tags/v$version" > /dev/null \
+  || status=$?
+case $status in
+  0) fail 'is already tagged' ;;
+  2) ;;
+  *) fail 'git ls-remote failed' ;;
+esac
+
+# TRIAL releases have the same version field
+released=$(metacpan "release/_search?q=distribution:$dist%20AND%20version:$version&size=0" \
+  | perl -MJSON::PP -0777 -ne '
+    my $total = decode_json($_)->{hits}{total};
+    print ref $total ? $total->{value} : $total') \
+  || fail 'MetaCPAN did not answer'
+((released == 0)) || fail 'is already on CPAN'
+
+latest=$(metacpan "release/$dist" | perl -MJSON::PP -0777 -ne 'print decode_json($_)->{version}') \
+  || fail 'MetaCPAN did not answer'
+perl -Mversion -e 'exit(version->parse($ARGV[0]) > version->parse($ARGV[1]) ? 0 : 1)' \
+  "$version" "$latest" || fail "is not newer than $latest, the latest on CPAN"
+
+echo "$version can be released (latest on CPAN: $latest)"

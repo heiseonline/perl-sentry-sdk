@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# cpanm with retries: CPAN mirrors and MetaCPAN time out now and then, and a
+# red build caused by the network teaches nothing.
+set -uo pipefail
+
+attempts=3
+for ((attempt = 1; ; attempt++)); do
+  cpanm "$@" && exit 0
+  if ((attempt == attempts)); then
+    echo "::error::cpanm failed $attempts times: $*"
+    tail -n 200 ~/.cpanm/build.log
+    exit 1
+  fi
+  echo "::warning::cpanm failed (attempt $attempt of $attempts), retrying"
+  sleep $((attempt * 20))
+done

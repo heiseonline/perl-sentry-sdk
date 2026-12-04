@@ -1,0 +1,231 @@
+package Sentry::Exception;
+use Sentry::Base -base;
+
+use Data::Dumper                 ();
+use Scalar::Util                 qw(blessed refaddr);
+use Sentry::DataScrubber         ();
+use Sentry::Stacktrace::Registry ();
+use Sentry::Try                  qw(try_catch);
+use overload                     ();
+
+# What Sentry needs to know about a thrown value. Perl lets anything be
+# thrown, so everything is found out by duck typing.
+
+use constant _MAX_CHAIN_LENGTH => 5;
+use constant _MAX_DUMP_DEPTH   => 3;
+
+# Far beyond what Sentry keeps of a value; bounds the work spent on a message
+use constant _MAX_MESSAGE_LENGTH => 65_536;
+
+# Accessors of the exception that caused this one
+use constant _CAUSE_ACCESSORS => qw(cause previous previous_exception);
+
+# Accessors of a Devel::StackTrace: StackTrace::Auto (Throwable),
+# Exception::Class
+use constant _STACK_TRACE_ACCESSORS => qw(stack_trace trace);
+
+has 'thrown';
+
+# Name of the accessor this exception was found through as cause of another
+has 'source';
+
+sub type ($self) {
+  return ref $self->thrown || 'Error';
+}
+
+# The package an exception class lives in is the class itself
+sub module ($self) {
+  return blessed $self->thrown;
+}
+
+sub value ($self) {
+  my $thrown = $self->thrown;
+
+  return _strip_stack_trace($thrown // q{}) if !ref $thrown;
+  return _dump_reference($thrown)           if !blessed $thrown;
+  return _strip_stack_trace(_message($thrown));
+}
+
+# Frames in caller() layout, innermost first; undef if unknown
+sub caller_frames ($self) {
+  my $thrown = $self->thrown;
+
+  my $recorded = Sentry::Stacktrace::Registry->frames_for($thrown);
+  return $recorded if !blessed $thrown;
+
+  # Mojo::Exception. Its trace() would overwrite the frames.
+  if ($thrown->can('frames')) {
+    my $frames = _call($thrown, 'frames');
+    return _complete_frames($frames->@*) if ref $frames eq 'ARRAY';
+  }
+
+  for my $accessor (_STACK_TRACE_ACCESSORS) {
+    my $trace = $thrown->can($accessor) && _call($thrown, $accessor);
+    next if !blessed $trace || !$trace->can('frames');
+
+    return _complete_frames(try_catch(
+      sub {
+        # evaltext tells eval blocks from eval strings; frames of other
+        # classes than Devel::StackTrace's may lack it
+        map { [
+          $_->package, $_->filename, $_->line, $_->subroutine, undef, undef,
+          $_->can('evaltext') ? $_->evaltext : undef
+        ] } $trace->frames;
+      },
+      sub ($) { () }
+    ));
+  }
+
+  # Objects without a trace of their own: where the die handler saw them
+  # thrown
+  return $recorded;
+}
+
+# Frames of foreign objects may lack what a Sentry frame needs
+sub _complete_frames (@frames) {
+  my @complete
+    = grep { ref eq 'ARRAY' && defined $_->[1] && ($_->[2] // '') =~ /\A\d+\z/ }
+    @frames;
+  return @complete ? \@complete : undef;
+}
+
+# The variables of the frames where the exception was thrown, see
+# Sentry::Stacktrace::LocalVariables. An object that a framework's die
+# handler made of a message (Mojo::Exception) has those of the message.
+sub local_variables ($self) {
+  my $thrown = $self->thrown;
+  return Sentry::Stacktrace::Registry->variables_for($thrown)
+    // (blessed $thrown
+      ? Sentry::Stacktrace::Registry->variables_for(_message($thrown))
+      : undef);
+}
+
+sub cause ($self) {
+  my $thrown = $self->thrown;
+  return undef if !blessed $thrown;
+
+  for my $accessor (_CAUSE_ACCESSORS) {
+    next if !$thrown->can($accessor);
+
+    my $cause = _call($thrown, $accessor);
+    return __PACKAGE__->new(thrown => $cause, source => $accessor)
+      if defined $cause && (ref $cause || length $cause);
+  }
+
+  return undef;
+}
+
+# This exception followed by its causes, most recent first. Limited, because
+# cause chains may be cyclic or arbitrarily long.
+sub chain ($self) {
+  my @chain = ($self);
+  my %seen  = (_identity($self->thrown) => 1);
+
+  while (@chain < _MAX_CHAIN_LENGTH) {
+    my $cause = $chain[-1]->cause or last;
+    last if $seen{ _identity($cause->thrown) }++;
+    push @chain, $cause;
+  }
+
+  return @chain;
+}
+
+sub _identity ($thrown) {
+  return ref $thrown ? refaddr $thrown : "string:$thrown";
+}
+
+# Methods of foreign objects must not break capturing
+sub _call ($object, $method) {
+  return try_catch(sub { $object->$method }, sub ($) {undef});
+}
+
+# A message method is the most precise; stringification (overloaded or not)
+# describes any object
+sub _message ($object) {
+  my $message = $object->can('message') && _call($object, 'message');
+  return $message if defined $message && !ref $message && $message ne '';
+
+  return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
+}
+
+# Carp::confess/longmess and Devel::StackTrace append the call stack to the
+# message. It is sent as frames anyway, and its arguments would make the
+# message differ on every call.
+#
+# Messages are arbitrary data, so the work must stay linear in their length:
+# they are cut first, and lines are recognized by anchored checks instead of
+# regexes like /.* called at .* line \d+/, which backtrack quadratically.
+sub _strip_stack_trace ($message) {
+  my @kept;
+  my $in_trace = 0;
+  for my $line (split /\n/, substr($message, 0, _MAX_MESSAGE_LENGTH)) {
+    if (_is_trace_start($line)) {
+      $in_trace = 1;
+      next;
+    }
+
+    my $is_call = _is_call($line);
+    next if $is_call && ($in_trace || $line =~ /\A\t/);
+    $in_trace = 0;
+    push @kept, $line;
+  }
+
+  return join("\n", @kept) =~ s/\s+\z//r;
+}
+
+# "Trace begun at FILE line N" of Devel::StackTrace
+sub _is_trace_start ($line) {
+  return rindex($line, 'Trace begun at ', 0) == 0 && $line =~ / line \d+\z/;
+}
+
+# "main::f(ARGS) called at FILE line N", with a tab and a final dot from Carp
+sub _is_call ($line) {
+  return index($line, ' called at ') >= 0 && $line =~ / line \d+\.?\z/;
+}
+
+# Unblessed references (`die { code => 42 }`): the structure is all there is
+# to tell, but it may contain credentials
+sub _dump_reference ($reference) {
+  my $scrubbed = Sentry::DataScrubber->from_current_client->params(
+    _limit_depth($reference, _MAX_DUMP_DEPTH));
+
+  return Data::Dumper->new([$scrubbed])
+    ->Indent(1)
+    ->Sortkeys(1)
+    ->Terse(1)
+    ->Useqq(1)
+    ->Dump;
+}
+
+# Deeply nested structures (e.g. a whole request object) would bloat the
+# event, and the internals of objects are none of Sentry's business. Cuts
+# cycles, too.
+sub _limit_depth ($data, $depth) {
+  my $type = ref $data;
+  return $data if !$type;
+
+  my $is_container = !blessed $data && ($type eq 'HASH' || $type eq 'ARRAY');
+  return "$type(...)" if !$is_container || $depth == 0;
+
+  return [map { _limit_depth($_, $depth - 1) } $data->@*] if $type eq 'ARRAY';
+  return { map { ($_ => _limit_depth($data->{$_}, $depth - 1)) }
+      keys $data->%* };
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Exception - Internal: what Sentry needs to know about a thrown value
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Finds
+type, message, module, stack frames and causes of whatever was thrown
+(strings, L<Mojo::Exception>, L<Exception::Class>, L<Throwable> and other
+objects) by duck typing, for the exception values of an event. See
+L<Sentry::SDK/"capture_exception">.
+
+=cut

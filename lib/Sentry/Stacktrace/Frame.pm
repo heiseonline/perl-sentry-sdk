@@ -1,49 +1,48 @@
 package Sentry::Stacktrace::Frame;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
-use Config qw(%Config);
-use Mojo::File;
-use Mojo::Home;
-use Sentry::SourceFileRegistry;
+use Sentry::JSON               qw(false true);
+use Sentry::SourceFileRegistry ();
 
-has [qw(module filename line subroutine)];
-has _source_file_registry => sub { Sentry::SourceFileRegistry->new };
-has _home                 => sub { Mojo::Home->new->detect };
-
-sub _is_in_app ($self) {
-  return substr($self->filename, 0, 1) ne '/'
-    || ( index($self->filename, $Config{siteprefix}) == -1
-      && index($self->filename, $self->_home) > -1);
-}
-
-sub _map_file_to_context ($self) {
-  return $self->_source_file_registry->get_context_lines($self->filename,
-    $self->line);
-}
-
-sub _relative_filename ($self) {
-  return Mojo::File::path($self->filename)->to_rel($self->_home)->to_string;
-}
+# abs_path is the file as perl knows it, filename its display name
+has [qw(module abs_path filename line function in_app vars)];
+has include_source_context => 1;
+has _source_file_registry  => sub { Sentry::SourceFileRegistry->new };
 
 sub TO_JSON ($self) {
-  return {
-    in_app    => \($self->_is_in_app()),
-    abs_path  => $self->filename,
-    file_name => $self->_relative_filename,
-    lineno    => $self->line,
-    module    => $self->module,
-    function  => $self->subroutine,
-    %{ $self->_map_file_to_context() },
-  };
-}
+  my %frame = (
+    in_app   => $self->in_app ? true : false,
+    abs_path => $self->abs_path,
+    filename => $self->filename,
+    lineno   => $self->line,
+    module   => $self->module,
+    $self->include_source_context
+    ? $self->_source_file_registry->get_context_lines($self->abs_path,
+      $self->line)->%*
+    : (),
+  );
 
-sub from_caller ($package, $module, $filename, $line, $subroutine, @args) {
-  return $package->new({
-    module     => $module,
-    filename   => $filename,
-    line       => $line,
-    subroutine => $subroutine
-  });
+  # Code outside of any subroutine
+  $frame{function} = $self->function if defined $self->function;
+  $frame{vars}     = $self->vars     if defined $self->vars;
+
+  return \%frame;
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Stacktrace::Frame - Internal: one frame of a stack trace
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. A frame of
+a L<Sentry::Stacktrace> as sent to Sentry: module, file, line, function,
+whether it is application code, the values of its variables (see
+L<Sentry::SDK/"include_local_variables">) and, unless disabled by
+L<Sentry::SDK/"include_source_context">, the surrounding source lines.
+
+=cut

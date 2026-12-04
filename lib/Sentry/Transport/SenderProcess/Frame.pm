@@ -1,0 +1,59 @@
+package Sentry::Transport::SenderProcess::Frame;
+use Sentry::Base;
+
+use Exporter qw(import);
+
+# The messages between the transport and its sender process: a type byte,
+# the length of the payload (32 bit), the payload. Messages travel both
+# ways over one socket.
+
+our @EXPORT_OK
+  = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY THROTTLED);
+
+# To the sender process: the configuration (first), envelopes, flushes.
+# Back: ready once it runs, each envelope done (sent or dropped) by its
+# number (the first is 1; events go first, see
+# Sentry::Transport::SenderProcess::Main), each flush done, and until when
+# (epoch) it drops envelopes on its own, whenever that changes.
+use constant {
+  CONFIG    => 'C',
+  ENVELOPE  => 'E',
+  FLUSH     => 'F',
+  READY     => 'R',
+  DONE      => 'D',
+  FLUSHED   => 'A',
+  THROTTLED => 'T',
+};
+
+use constant _HEADER_LENGTH => 5;
+
+sub frame ($type, $payload = '') {
+  return pack 'a1 N/a*', $type, $payload;
+}
+
+# Removes the complete messages from the front of $$buffer and returns them
+# as [type, payload]
+sub take_frames ($buffer) {
+  my @frames;
+  while (length $$buffer >= _HEADER_LENGTH) {
+    my ($type, $length) = unpack 'a1 N', $$buffer;
+    last if length $$buffer < _HEADER_LENGTH + $length;
+    push @frames, [$type, substr $$buffer, _HEADER_LENGTH, $length];
+    substr $$buffer, 0, _HEADER_LENGTH + $length, '';
+  }
+  return @frames;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::SenderProcess::Frame - Internal: messages to and from the sender process
+
+=head1 DESCRIPTION
+
+Internal, see L<Sentry::Transport::SenderProcess>.
+
+=cut

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Releases VERSION to CPAN like `minil release`, which refuses to upload
+# without a terminal to confirm on. Unlike it, this marks TRIAL releases in
+# Changes (for github-release.yml), tests before the upload even where
+# `minil dist` would ignore failures, and pushes the release commit with an
+# annotated tag in one atomic push.
+#
+#   .github/ci/minil-release VERSION [--trial]
+#
+# Needs ~/.pause, a clean checkout of master, push access to origin and
+# minil, cpan-upload and the dependencies in PATH and PERL5LIB.
+set -euo pipefail
+
+usage="usage: $0 VERSION [--trial]"
+version=${1:?$usage}
+trial=${2:-}
+[[ -z $trial || $trial == --trial ]] || { echo "$usage" >&2; exit 2; }
+[[ $# -le 2 ]] || { echo "$usage" >&2; exit 2; }
+dist=Sentry-SDK
+cd "$(dirname "$0")/../.."
+
+# Minilla dates the Changes header by the last commit, not by the release
+SOURCE_DATE_EPOCH=$(date +%s)
+export SOURCE_DATE_EPOCH
+
+# Version declarations, META.json, README.md, Build.PL and the Changes header
+minil prepare "$version"
+# Without a terminal minil only warns about an empty {{$NEXT}} section
+.github/ci/release-notes "$version" > /dev/null \
+  || { echo "Changes has no entries for $version" >&2; exit 1; }
+
+# Idempotent, for a re-run after a failed test
+if [[ -n $trial ]]; then
+  VERSION=$version perl -0pi -e '
+    s/^(\{\{\$NEXT\}\}\h*\R(?:\h*\R)*\Q$ENV{VERSION}\E\h.*?)(?: \(TRIAL RELEASE\))?$/$1 (TRIAL RELEASE)/m
+      or die "No Changes header for $ENV{VERSION}\n"' Changes
+fi
+
+minil test --release
+minil dist --skip-prepare --no-test
+
+tarball=$dist-$version.tar.gz
+if [[ -n $trial ]]; then
+  mv "$tarball" "$dist-$version-TRIAL.tar.gz"
+  tarball=$dist-$version-TRIAL.tar.gz
+fi
+cpan-upload "$tarball"
+rm "$tarball"
+
+git commit --all --quiet --message "Release $version${trial:+ (TRIAL)}"
+git tag --annotate --message "$version" "$version"
+git push --atomic origin HEAD:refs/heads/master "refs/tags/$version"

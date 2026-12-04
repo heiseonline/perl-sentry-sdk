@@ -1,17 +1,123 @@
-use Mojo::Base -strict, -signatures;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Hermetic;
+use Sentry::Base;
 
-use Mojo::Util 'dumper';
+use Local::CpuTime qw(cpu_seconds);
+use Sentry::JSON   qw(encode_json);
 use Test::More;
 use Sentry::Util qw(
-  uuid4 truncate merge around
+  uuid4 truncate trim merge random random_hex signal_handler
 );
 
 subtest 'uuid4()' => sub {
-  ok(uuid4() =~ m{\A [a-z0-9]{32} \z}xms);
+  my @ids = map { uuid4() } 1 .. 2;
+
+  is_deeply [map { !!/\A[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\z/ } @ids],
+    [!!1, !!1];
+  isnt $ids[0], $ids[1];
+};
+
+subtest 'random_hex()' => sub {
+  my @ids = map { random_hex($_) } 16, 16, 3;
+
+  is_deeply [map { /\A[0-9a-f]+\z/ ? length : 0 } @ids], [16, 16, 3];
+  isnt $ids[0], $ids[1];
+};
+
+subtest 'ids are independent of rand()' => sub {
+  my @ids = map { srand 42; [uuid4(), random_hex(16)] } 1 .. 2;
+
+  isnt "@{ $ids[0] }", "@{ $ids[1] }";
+};
+
+subtest 'a replaced or closed /dev/urandom handle is reopened' => sub {
+  plan skip_all => 'no /dev/urandom' if !-c '/dev/urandom';
+  open my $urandom, '<', '/dev/urandom' or die $!;
+  open my $null,    '<', '/dev/null'    or die $!;
+  my $device = (stat $urandom)[6];
+  my @valid  = map { !!Sentry::Util::_is_device($_, $device) } $urandom, $null;
+  close $urandom;
+
+  is_deeply [@valid, !!Sentry::Util::_is_device($urandom, $device)],
+    [!!1, !!0, !!0];
+};
+
+subtest 'ids fall back to rand() without /dev/urandom' => sub {
+  no warnings 'redefine';
+  local *Sentry::Util::_urandom_bytes = sub {undef};
+
+  my @ids = map { srand 42; random_hex(16) } 1 .. 2;
+
+  is_deeply [!!($ids[0] =~ /\A[0-9a-f]{16}\z/), $ids[0] eq $ids[1]],
+    [!!1, !!1];
+};
+
+sub in_child ($cb) {
+  pipe my $reader, my $writer or die $!;
+  my $pid = fork // die $!;
+  if (!$pid) {
+    close $reader;
+    print {$writer} $cb->();
+    close $writer;
+    require POSIX;
+    POSIX::_exit(0);
+  }
+  close $writer;
+  my $result = <$reader>;
+  waitpid $pid, 0;
+  return $result;
+}
+
+subtest 'random() and random_hex() differ between forked processes' => sub {
+  random();
+  my @child = split / /, in_child(sub { join ' ', random(), random_hex(32) });
+
+  isnt $child[0], random();
+  isnt $child[1], random_hex(32);
+};
+
+subtest 'random() keeps an srand() of the application' => sub {
+  my $lib  = $INC{'Sentry/Util.pm'} =~ s{/Sentry/Util\.pm\z}{}r;
+  my $code = q{
+    srand 42;
+    my $expected = rand;
+    srand 42;
+    print random() == $expected ? 'kept' : 'reseeded';
+  };
+
+  # A fresh process: random() has not been called there yet
+  open my $perl, '-|', $^X, "-I$lib", '-MSentry::Util=random', '-e', $code
+    or die $!;
+
+  is do { local $/; <$perl> }, 'kept';
 };
 
 subtest 'truncate()' => sub {
-  is(truncate('abcdef', 2), 'ab...');
+  is_deeply [
+    map { truncate(@$_) } ['abcdef', 5],
+    ['abcdef', 6],
+    ['abcdef', 2],
+    ['abcdef', 0],
+    [undef,    2]
+    ],
+    ['ab...', 'abcdef', 'ab', 'abcdef', undef];
+};
+
+subtest 'truncate() keeps numbers' => sub {
+  my @numbers = (1234567890, 0.123456789);
+  is encode_json([map { truncate($_, 5) } @numbers]),
+    '[1234567890,0.123456789]';
+};
+
+subtest 'trim()' => sub {
+  is_deeply [map { trim($_) } " \t a b \n", 'a', " \n ", ''],
+    ['a b', 'a', '', ''];
+};
+
+subtest 'trim() takes linear time on inner spaces' => sub {
+  my $string = 'x' . (' ' x 65536) . 'y';
+  cmp_ok cpu_seconds(sub { trim(" $string ") }), '<', 0.1;
 };
 
 subtest 'merge()' => sub {
@@ -21,35 +127,17 @@ subtest 'merge()' => sub {
   is_deeply(\%target, { a => 'a', b => {} });
 };
 
-subtest 'around()' => sub {
-  {
+subtest 'signal_handler()' => sub {
+  my $code = sub { };
+  no warnings 'once';
+  local *main::named_handler = $code;
 
-    package MyPackage;
-    use Mojo::Base -base, -signatures;
-
-    has counter => 0;
-
-    sub increment ($self) {
-      $self->counter($self->counter + 1);
-    }
-  }
-
-  my $called = !1;
-
-  around(
-    'MyPackage',
-    increment => sub ($orig, $self) {
-      $called = 1;
-      $orig->($self);
-    }
-  );
-
-  my $object = MyPackage->new;
-  $object->increment();
-  $object->increment();
-
-  is($object->counter, 2);
-  ok($called);
+  is_deeply [
+    map { signal_handler($_) } undef,
+    '', 'DEFAULT', 'IGNORE', $code, 'main::named_handler',
+    'main::no_such_handler'
+    ],
+    [undef, undef, undef, undef, $code, $code, undef];
 };
 
 done_testing;

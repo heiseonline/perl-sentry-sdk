@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# prove, failing when the tests write to stderr: warnings in a passing suite
+# are bugs or noise, and either hides the next real warning.
+set -uo pipefail
+
+stderr=$(mktemp)
+prove "$@" 2> "$stderr"
+status=$?
+
+if [[ -s $stderr ]]; then
+  echo "::error::The tests wrote to stderr"
+  cat "$stderr"
+  ((status)) || status=1
+fi
+exit "$status"

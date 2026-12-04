@@ -1,0 +1,80 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Local::NeedsMojolicious;
+
+use Mojolicious;
+use Sentry::Options;
+use Sentry::Scope;
+use Sentry::SDK;
+use Sentry::Test;
+use Test::Mojo;
+
+# Like applications initializing in startup, through the plugin, or only
+# when a server starts, e.g. to know the port it listens on
+sub app_initializing ($where) {
+  my $app = Mojolicious->new;
+  $app->log->level('fatal');
+  my %options = (
+    dsn                => 'https://key@example.com/1',
+    release            => "app\@$where",
+    traces_sample_rate => 0,
+  );
+  if ($where eq 'startup') {
+    $app->plugin(SentrySDK => \%options);
+  } else {
+    $app->plugin('SentrySDK');
+    $app->hook(before_server_start => sub (@) { Sentry::SDK->init(\%options) });
+  }
+  $app->routes->get('/fails' => sub ($c) { die "Something failed\n" });
+  return $app;
+}
+
+sub summary ($sentry) {
+  return {
+    events => [
+      map { [$_->{release}, $_->{exception}{values}[-1]{value}] }
+        $sentry->events->@*
+    ],
+    transactions => [map { $_->{transaction} } $sentry->transactions->@*],
+  };
+}
+
+describe 'Sentry::Test with Test::Mojo' => sub {
+  before each => sub {
+    Sentry::Options->force({});
+    Sentry::SDK->init({ dsn => '' });
+    Sentry::Scope->_reset;
+  };
+
+  after all => sub {
+    Sentry::Options->force({});
+  };
+
+  it 'captures for an application initializing in a server hook' => sub {
+    my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    my $t      = Test::Mojo->new(app_initializing('server'));
+    $t->get_ok('/fails')->status_is(500);
+
+    is_deeply summary($sentry),
+      {
+        events       => [['app@server', 'Something failed']],
+        transactions => ['GET /fails'],
+      };
+  };
+
+  it 'captures for an application initialized before' => sub {
+    my $t      = Test::Mojo->new(app_initializing('startup'));
+    my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    $t->get_ok('/fails')->status_is(500);
+
+    is_deeply summary($sentry),
+      {
+        events       => [['app@startup', 'Something failed']],
+        transactions => ['GET /fails'],
+      };
+  };
+};
+
+runtests;

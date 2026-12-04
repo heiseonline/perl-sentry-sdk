@@ -1,0 +1,511 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  eval { require GraphQL::Client; 1 }
+    or plan skip_all => 'GraphQL::Client not installed';
+}
+
+use HTTP::Tiny;
+use Local::HttpServer;
+use Mock::Sentry::Transport::HTTP;
+use Sentry::Client;
+use Sentry::Integration::GraphQLClient;
+use Sentry::Integration::HttpTiny;
+use Sentry::JSON qw(encode_json true);
+use Sentry::Scope;
+use Sentry::Tracing::Span;
+
+# For GraphQL::Client with a user agent returning Futures
+my $Has_future = eval { require Future; 1 };
+
+# The proxy of the developer's machine must not get in the way
+delete @ENV{
+  qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
+  qw(no_proxy NO_PROXY)
+};
+
+my @integrations = (
+  Sentry::Integration::GraphQLClient->new,
+  Sentry::Integration::HttpTiny->new
+);
+$_->setup_once(\&Sentry::Scope::add_global_event_processor) for @integrations;
+
+use constant QUERY =>
+  'query GetUser($id: ID!, $password: String) { user(id: $id) { name } }';
+use constant VARIABLES => { id => 1, password => 'secret' };
+use constant ERRORS =>
+  [{ message => 'no such user', path => ['user'], locations => [] }];
+
+# A server answering $count requests with $body as JSON
+sub server ($body, $status = '200 OK', $count = 1) {
+  my $json = encode_json($body);
+  return Local::HttpServer->start(
+    (
+          "HTTP/1.1 $status\r\nContent-Type: application/json\r\n"
+        . 'Content-Length: '
+        . length($json)
+        . "\r\nConnection: close\r\n\r\n$json"
+    ) x $count
+  );
+}
+
+# A transport handing out the given result, like GraphQL::Client::http
+# with a user agent returning Futures
+{
+
+  package Local::FutureTransport;
+  sub new     ($class, %args)             { bless {%args}, $class }
+  sub execute ($self, $request, $options) { $self->{result} }
+}
+
+describe 'Sentry::Integration::GraphQLClient' => sub {
+  my ($transport, $span);
+
+  my $init = sub (%options) {
+    Sentry::Scope->_reset;
+    $transport = Mock::Sentry::Transport::HTTP->new;
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      transport => $transport,
+      _options  => {
+        dsn                => 'https://public@o42.ingest.example.com/1',
+        traces_sample_rate => 1,
+        integrations       => [@integrations],
+        %options,
+      }
+    ));
+    $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+  };
+
+  # Spans as [description, data]
+  my $spans = sub () {
+    return [map { [$_->description, $_->data] } $span->spans->@*];
+  };
+
+  # The parts of the events about the GraphQL request
+  my $events = sub () {
+    return [
+      map {
+        my $exception = $_->{exception}{values}[-1];
+        +{
+          exception => { $exception->%{qw(type value mechanism)} },
+          request   => $_->{request},
+          response  => $_->{contexts}{response},
+        }
+      } $transport->events_sent->@*
+    ];
+  };
+
+  before each => sub { $init->() };
+
+  after each => sub {
+    Sentry::Scope->_reset;
+  };
+
+  it 'adds the operation of the document to the span of the request' => sub {
+    my $server   = server({ data => { user => { name => 'Ada' } } });
+    my $url      = $server->url('/graphql');
+    my $response = GraphQL::Client->new(url => $url)
+      ->execute(QUERY, VARIABLES, { headers => { 'X-Test' => 1 } });
+    my ($request) = $server->requests->@*;
+
+    is_deeply [
+      $response,
+      $spans->(),
+      [
+        map { $_->{data} }
+          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+      ],
+      $request =~ /^X-Test: 1\r$/m ? 'headers passed' : $request,
+      $transport->events_sent,
+      ],
+      [
+        { data => { user => { name => 'Ada' } } },
+        [[
+          "POST $url (query GetUser)",
+          {
+            url                            => $url,
+            'http.request.method'          => 'POST',
+            'http.response.status_code'    => 200,
+            'http.response_content_length' =>
+            length encode_json({ data => { user => { name => 'Ada' } } }),
+            'graphql.operation.name' => 'GetUser',
+            'graphql.operation.type' => 'query',
+          }
+        ]],
+        [{
+          url                         => $url,
+          'http.request.method'       => 'POST',
+          'http.response.status_code' => 200,
+          'graphql.operation.name'    => 'GetUser',
+          'graphql.operation.type'    => 'query',
+        }],
+        'headers passed',
+        [],
+      ];
+  };
+
+  # The data of the span of a request answered with { data => {} }
+  my $span_data = sub ($url, %data) {
+    return {
+      url                            => $url,
+      'http.request.method'          => 'POST',
+      'http.response.status_code'    => 200,
+      'http.response_content_length' => length encode_json({ data => {} }),
+      %data,
+    };
+  };
+
+  it 'takes the operation named in the call' => sub {
+    my $server = server({ data => {} }, '200 OK', 4);
+    my $url    = $server->url('/graphql');
+    my $client = GraphQL::Client->new(url => $url);
+
+    my $document = 'query A { a } mutation B { b }';
+    $client->execute($document, undef, 'B');
+    $client->execute($document);
+    $client->execute('{ a }', {}, 'Unknown');
+    $client->execute('{ a }', {}, '');
+
+    is_deeply $spans->(),
+      [
+        [
+          "POST $url (mutation B)",
+          $span_data->(
+            $url,
+            'graphql.operation.name' => 'B',
+            'graphql.operation.type' => 'mutation'
+          )
+        ],
+        ["POST $url", $span_data->($url)],
+        [
+          "POST $url (Unknown)",
+          $span_data->($url, 'graphql.operation.name' => 'Unknown')
+        ],
+        [
+          "POST $url (query)",
+          $span_data->($url, 'graphql.operation.type' => 'query')
+        ],
+      ];
+  };
+
+  it 'filters the document and variables of GET requests' => sub {
+    my $server = server({ data => {} });
+    my $url    = $server->url('/graphql');
+
+    GraphQL::Client->new(url => "$url?page=1", method => 'GET')
+      ->execute('{ a }', { id => 1 });
+
+    is_deeply $spans->(),
+      [[
+        "GET $url (query)",
+        $span_data->(
+          $url,
+          'http.request.method' => 'GET',
+          'http.query' => 'page=1&query=[Filtered]&variables=[Filtered]',
+          'graphql.operation.type' => 'query',
+        )
+      ]];
+  };
+
+  it 'adds the document with send_default_pii, never the variables' => sub {
+    $init->(send_default_pii => 1);
+    my $server = server({ data => {} });
+    my $url    = $server->url('/graphql');
+
+    GraphQL::Client->new(url => $url)->execute(QUERY, VARIABLES);
+
+    my $data = $span_data->(
+      $url,
+      'graphql.operation.name' => 'GetUser',
+      'graphql.operation.type' => 'query',
+      'graphql.document'       => QUERY,
+    );
+    my %breadcrumb = $data->%*;
+    delete $breadcrumb{'http.response_content_length'};
+    is_deeply [
+      $spans->(),
+      [
+        map { $_->{data} }
+          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+      ]
+      ],
+      [[["POST $url (query GetUser)", $data]], [\%breadcrumb]];
+  };
+
+  describe 'a request whose response has errors' => sub {
+    my ($server, $url);
+    before each => sub {
+      $server = server({ errors => ERRORS, data => undef });
+      $url    = $server->url('/graphql');
+    };
+    after each => sub { $server->stop };
+
+    # Runs $code in the scopes of a unit of work of its own, e.g. a request
+    # the application serves, and returns them
+    my $unit = sub ($code) {
+      return Sentry::Scope->with_isolation_scope(sub ($isolation) {
+        $code->();
+        return [$isolation, Sentry::Scope->get_current_scope];
+      });
+    };
+    my $in_unit = sub ($scopes, $code) {
+      return Sentry::Scope->use_scopes($scopes->@*, $code);
+    };
+    my $capture = sub ($exception) {
+      Sentry::Scope->get_current_scope->capture_exception($exception);
+    };
+    my $graphql_breadcrumbs = sub ($scopes) {
+      return $in_unit->(
+        $scopes,
+        sub {
+          return [
+            map  { my %crumb = $_->%*; delete $crumb{timestamp}; \%crumb }
+            grep { $_->{category} eq 'graphql' }
+              Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+          ];
+        }
+      );
+    };
+    my $breadcrumb = sub (%data) {
+      return {
+        type     => 'error',
+        category => 'graphql',
+        level    => 'error',
+        message  => 'GraphQL errors',
+        data     => {
+          'graphql.operation.name' => 'GetUser',
+          'graphql.operation.type' => 'query',
+          %data,
+        },
+      };
+    };
+    my $graphql_request = sub (%request)
+    { { api_target => 'graphql', method => 'POST', url => $url, %request } };
+    my $app_error = {
+      type      => 'Error',
+      value     => 'app failed',
+      mechanism => { type => 'generic', handled => true },
+    };
+
+    it 'creates no event; errors of its unit of work get the request' => sub {
+      my $response;
+      my $scopes = $unit->(sub {
+        $response = GraphQL::Client->new(url => "$url?token=abc")
+          ->execute(QUERY, VARIABLES);
+      });
+      my $sent_by_call = $transport->events_sent;
+      $in_unit->($scopes, sub { $capture->("app failed\n") });
+      $unit->(sub { $capture->("next request failed\n") });
+
+      is_deeply [
+        $response,                       $sent_by_call,
+        $graphql_breadcrumbs->($scopes), $events->()
+        ],
+        [
+          { errors => ERRORS, data => undef },
+          [],
+          [$breadcrumb->()],
+          [
+            {
+              exception => $app_error,
+              request => $graphql_request->(query_string => 'token=[Filtered]'),
+              response => undef,
+            },
+            {
+              exception => { $app_error->%*, value => 'next request failed' },
+              request   => undef,
+              response  => undef,
+            },
+          ]
+        ];
+    };
+
+    it 'thrown with unpack, gives its exception the request' => sub {
+      my $error;
+      my $scopes = $unit->(sub {
+        $error = eval {
+          GraphQL::Client->new(url => $url, unpack => 1)->execute(QUERY);
+          1;
+        } ? undef : $@;
+      });
+      my $sent_by_call = $transport->events_sent;
+      $in_unit->($scopes, sub { $capture->($error) });
+
+      is_deeply [ref $error, $sent_by_call, $events->()],
+        [
+          'GraphQL::Client::Error',
+          [],
+          [{
+            exception => {
+              type      => 'GraphQL::Client::Error',
+              value     => 'no such user',
+              mechanism => { type => 'generic', handled => true },
+            },
+            request  => $graphql_request->(),
+            response => undef,
+          }]
+        ];
+    };
+
+    it 'keeps what it does not set of the request of the event' => sub {
+      my $scopes = $unit->(sub {
+        GraphQL::Client->new(url => $url)->execute(QUERY);
+      });
+      $in_unit->(
+        $scopes,
+        sub {
+          Sentry::Scope->get_current_scope->capture_event({
+            message => 'app failed',
+            request => {
+              url     => 'https://app.example.com/users',
+              method  => 'GET',
+              headers => { Accept => 'text/html' },
+            },
+          });
+        }
+      );
+
+      is_deeply $transport->events_sent->[0]{request},
+        $graphql_request->(headers => { Accept => 'text/html' });
+    };
+
+    it 'adds document, variables and errors with send_default_pii' => sub {
+      $init->(send_default_pii => 1);
+      my $scopes = $unit->(sub {
+        GraphQL::Client->new(url => $url)->execute(QUERY, VARIABLES);
+      });
+      $in_unit->($scopes, sub { $capture->("app failed\n") });
+
+      is_deeply [$graphql_breadcrumbs->($scopes), $events->()],
+        [
+          [$breadcrumb->('graphql.errors' => ['no such user'])],
+          [{
+            exception => $app_error,
+            request   => $graphql_request->(
+              data => {
+                query         => QUERY,
+                operationName => 'GetUser',
+                variables     => { id => 1, password => '[Filtered]' },
+              }
+            ),
+            response => { type => 'response', data => { errors => ERRORS } },
+          }]
+        ];
+    };
+
+    it 'is forgotten once a later request succeeds' => sub {
+      my $ok     = server({ data => {} });
+      my $scopes = $unit->(sub {
+        GraphQL::Client->new(url => $url)->execute(QUERY);
+        GraphQL::Client->new(url => $ok->url('/graphql'))->execute(QUERY);
+      });
+      $in_unit->($scopes, sub { $capture->("app failed\n") });
+
+      is_deeply $events->(),
+        [{ exception => $app_error, request => undef, response => undef }];
+    };
+
+    it 'includes errors of the transport' => sub {
+      my $failing = server({ errors => ERRORS }, '500 Internal Server Error');
+      my $failing_url = $failing->url('/graphql');
+      my $scopes      = $unit->(sub {
+        GraphQL::Client->new(url => $failing_url)->execute('{ a }');
+      });
+      $in_unit->($scopes, sub { $capture->("app failed\n") });
+
+      is_deeply [
+        $graphql_breadcrumbs->($scopes),
+        [map { $_->{request} } $events->()->@*]
+        ],
+        [
+          [{
+            $breadcrumb->()->%*, data => { 'graphql.operation.type' => 'query' }
+          }],
+          [{ api_target => 'graphql', method => 'POST', url => $failing_url }]
+        ];
+    };
+
+    it 'not when unpacked data has a field named errors' => sub {
+      my $data   = server({ data => { errors => [{ message => 'a field' }] } });
+      my $scopes = $unit->(sub {
+        GraphQL::Client->new(url => $data->url('/graphql'), unpack => 1)
+          ->execute('{ errors { message } }');
+      });
+      $in_unit->($scopes, sub { $capture->("app failed\n") });
+
+      is_deeply [$graphql_breadcrumbs->($scopes), $events->()],
+        [[],
+          [{ exception => $app_error, request => undef, response => undef }]];
+    };
+
+    describe 'with a transport returning Futures' => sub {
+      return if !$Has_future;
+
+      my $execute = sub ($result, %args) {
+        return GraphQL::Client->new(
+          url       => $url,
+          transport =>
+            Local::FutureTransport->new(result => $result, method => 'POST'),
+          %args
+        )->execute(QUERY, VARIABLES);
+      };
+
+      it 'records the errors it is done with in the scopes of the call' =>
+        sub {
+          my $result = Future->new;
+          my $future;
+          my $scopes = $unit->(sub { $future = $execute->($result) });
+          $result->done({ response => { errors => ERRORS } });
+          $in_unit->($scopes, sub { $capture->("app failed\n") });
+
+          is_deeply [$future->get, $graphql_breadcrumbs->($scopes),
+            $events->()],
+          [
+            { errors => ERRORS },
+            [$breadcrumb->()],
+            [{
+              exception => $app_error,
+              request   => $graphql_request->(),
+              response  => undef
+            }]
+          ];
+        };
+
+      it 'records the errors it fails with' => sub {
+        my $future;
+        my $scopes = $unit->(sub {
+          $future = $execute->(
+            Future->done({ response => { errors => ERRORS } }),
+            unpack => 1
+          );
+        });
+        $in_unit->($scopes, sub { $capture->("app failed\n") });
+
+        is_deeply [
+          [$future->failure]->[1],
+          $graphql_breadcrumbs->($scopes),
+          [map { $_->{request} } $events->()->@*]
+          ],
+          ['graphql', [$breadcrumb->()], [$graphql_request->()]];
+      };
+    };
+  };
+
+  it 'leaves wrong calls to GraphQL::Client' => sub {
+    my $call = sub () {
+      my $client = GraphQL::Client->new(url => 'http://127.0.0.1:1/graphql');
+      local $@;
+      return eval { $client->execute; 1 } ? undef : $@;
+    };
+    my $error = $call->();
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(_options => { default_integrations => 0 }));
+
+    is_deeply [$error, $transport->events_sent], [$call->(), []];
+  };
+};
+
+runtests;

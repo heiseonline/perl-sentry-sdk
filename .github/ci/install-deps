@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Installs a dependency set into local/ (use it with PERL5LIB=local/lib/perl5):
+#
+#   minimum  Mojolicious at the minimum version the cpanfile recommends, no
+#            suggested modules: proves that the declared minimum is true
+#            (MOJOLICIOUS_VERSION overrides the version)
+#   core     no Mojolicious and no suggested modules: proves that the SDK
+#            needs neither
+#   latest   the newest of everything, optional features, recommended and
+#            suggested modules included: what a fresh installation of a
+#            Mojolicious application gets today, plus the test
+#            recommendations, so that the tests of optional integrations run
+#   develop  latest plus the developer tools of the cpanfile: the style tools
+#            at their pinned versions and Minilla
+#
+# Dependencies are installed without their tests: CPAN Testers tests them, and
+# their test suites would multiply the run time and the ways to fail.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+set_name=${1:?usage: $0 minimum|core|latest|develop}
+
+# Without --skip-satisfied, cpanm would upgrade named modules in a cached local/
+# on every run. --notest skips the tests, not the test dependencies.
+install() {
+  .github/ci/cpanm-retry --notest --quiet --skip-satisfied \
+    --local-lib-contained local "$@"
+}
+
+# The modules of a cpanfile phase and type, e.g. `prereqs runtime suggests`
+prereqs() {
+  perl -Ilocal/lib/perl5 -MModule::CPANfile -E '
+    my $req = Module::CPANfile->load->prereqs->requirements_for(@ARGV);
+    say for sort $req->required_modules' "$@"
+}
+
+# The version of `recommends "Mojolicious", "8"`; cpanm resolves
+# Mojolicious@8 to the oldest release 8.0
+minimum_version() {
+  perl -Ilocal/lib/perl5 -MModule::CPANfile -E '
+    my $req = Module::CPANfile->load->prereqs->requirements_for(qw(runtime recommends));
+    my $spec = $req->requirements_for_module($ARGV[0])
+      // die "$ARGV[0] is not recommended\n";
+    $spec =~ /\A(?:>=\s*)?(v?[0-9._]+)\z/ or die "$ARGV[0]: no plain minimum: $spec\n";
+    say $1' "$1"
+}
+
+install Module::CPANfile
+
+case $set_name in
+  minimum)
+    mojolicious=${MOJOLICIOUS_VERSION:-$(minimum_version Mojolicious)}
+    install "Mojolicious@$mojolicious"
+    install --installdeps .
+    # A dependency that needs a newer Mojolicious would silently upgrade it
+    perl -Ilocal/lib/perl5 -MMojolicious -e '
+      Mojolicious->VERSION == $ARGV[0]
+        or die "Mojolicious @{[Mojolicious->VERSION]} installed, $ARGV[0] expected\n"' \
+      "$mojolicious"
+    ;;
+  core)
+    install --installdeps .
+    # Nothing may bring it in through the back door
+    perl -Ilocal/lib/perl5 -e '
+      eval { require Mojolicious } or exit;
+      die "Mojolicious $Mojolicious::VERSION is installed in $INC{q(Mojolicious.pm)}, but must not be\n"'
+    ;;
+  latest | develop)
+    # No array for the optional flag: bash 3.2 (macOS) treats an empty one
+    # as unbound under set -u
+    if [[ $set_name == develop ]]; then
+      install --installdeps --with-all-features --with-develop .
+    else
+      install --installdeps --with-all-features .
+    fi
+    # cpanm --with-recommends/--with-suggests would install those of every
+    # dependency
+    optional="$(prereqs runtime recommends) $(prereqs runtime suggests)"
+    optional="$optional $(prereqs test recommends)"
+    # Bindings of C libraries the runner may lack or have in another major
+    # version (Image::Magick 7 needs ImageMagick 7): their tests skip
+    # without them, the rest must not fail with them
+    with_c_libraries="Image::Magick XML::LibXSLT"
+    for module in $with_c_libraries; do
+      optional=$(tr ' ' '\n' <<<"$optional" | grep -vx "$module" | tr '\n' ' ')
+    done
+    # shellcheck disable=SC2086 # module names contain no whitespace
+    install $optional
+    for module in $with_c_libraries; do
+      install "$module" ||
+        echo "::warning::$module not installed, its tests are skipped"
+    done
+    if [[ $set_name == develop ]]; then
+      # Restores a pinned tool that a suggested module has upgraded
+      install --installdeps --with-develop .
+    fi
+    ;;
+  *)
+    echo "unknown dependency set: $set_name" >&2
+    exit 2
+    ;;
+esac
+
+perl -Ilocal/lib/perl5 -e '
+  print "Mojolicious ", (eval { require Mojolicious; Mojolicious->VERSION } // "none"), "\n"'

@@ -1,12 +1,11 @@
 package Sentry::SourceFileRegistry::ContextLine;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
-use List::Util qw(min max uniq);
-use Mojo::Util 'dumper';
+use List::Util qw(max min uniq);
 
 has content    => undef;
 has line_count => 5;
-has _lines     => sub ($self) { [split(/\n/, $self->content // '')] };
+has _lines     => sub ($self) { [split(/\r?\n/, $self->content // '')] };
 
 sub _get_lower_bound ($self, $line) {
   return [] if $line < 0;
@@ -36,3 +35,17 @@ sub get ($self, $line) {
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::SourceFileRegistry::ContextLine - Internal: the lines before, at and after a line of a source file
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Splits the
+content of a source file into lines and returns C<line_count> lines of
+context around a line, for L<Sentry::SourceFileRegistry>.
+
+=cut

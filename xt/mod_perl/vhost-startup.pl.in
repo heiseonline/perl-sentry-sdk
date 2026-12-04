@@ -1,0 +1,13 @@
+# Loaded by the virtual hosts with a Perl interpreter of their own
+use strict;
+use warnings;
+
+use Sentry::SDK;
+
+Sentry::SDK->init({
+  dsn                => 'http://key@127.0.0.1:@SINK_PORT@/1',
+  traces_sample_rate => 1,
+  release            => 'vhost-test',
+});
+
+1;

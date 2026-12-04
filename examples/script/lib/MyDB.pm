@@ -2,7 +2,6 @@ package MyDB;
 use Mojo::Base -base, -signatures;
 
 use DBI;
-use Mojo::Util 'dumper';
 
 has dsn  => 'dbi:SQLite:dbname=/tmp/my.db';
 has _dbh => sub ($self) {
@@ -25,7 +24,6 @@ sub _init ($self) {
   $sth->execute();
 
   $self->_dbh->sqlite_create_function('sleep', 0, sub { sleep 1; });
-  warn dumper $self->_dbh;
 }
 
 sub insert ($self, $value) {

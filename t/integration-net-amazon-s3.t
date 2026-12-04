@@ -1,0 +1,228 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Local::HttpServer;
+use Sentry::Client;
+use Sentry::Integration::LwpUserAgent;
+use Sentry::Integration::NetAmazonS3;
+use Sentry::Scope;
+use Sentry::Tracing::Span;
+
+plan skip_all => 'Net::Amazon::S3 not installed'
+  if !eval { require Net::Amazon::S3; require Net::Amazon::S3::Client; 1 };
+
+my $integration;
+
+my $init = sub (%options) {
+  Sentry::Scope->_reset;
+  $integration = Sentry::Integration::NetAmazonS3->new;
+  Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+    _options => {
+      integrations => [$integration, Sentry::Integration::LwpUserAgent->new],
+      traces_sample_rate => 1,
+      %options,
+    }
+  ));
+};
+$init->();
+$_->new->setup_once(sub { })
+  for qw(Sentry::Integration::NetAmazonS3 Sentry::Integration::LwpUserAgent);
+
+sub response ($status, $body = '', $type = 'text/plain') {
+  return join "\r\n", "HTTP/1.1 $status", 'Connection: close', 'ETag: "1"',
+    "Content-Type: $type", 'Content-Length: ' . length $body, '', $body;
+}
+
+sub error_response ($status, $code) {
+  return response(
+    $status,
+    "<?xml version=\"1.0\"?>\n<Error><Code>$code</Code>"
+      . '<Message>Failed</Message><RequestId>1</RequestId></Error>',
+    'application/xml'
+  );
+}
+
+sub s3 ($server, %options) {
+  return Net::Amazon::S3->new(
+    aws_access_key_id     => 'AKIDEXAMPLE',
+    aws_secret_access_key => 'secret',
+    host                  => '127.0.0.1:' . $server->port,
+    secure                => 0,
+    use_virtual_host      => 0,
+    %options,
+  );
+}
+
+# Spans as [op, description, data, status, [children as [op, status]]]
+sub spans ($span) {
+  return [
+    map { [
+      $_->op, $_->description, $_->data, $_->status,
+      [map { [$_->op, $_->status] } $_->spans->@*]
+    ] } $span->spans->@*
+  ];
+}
+
+sub in_transaction ($code) {
+  my $transaction = Sentry::Tracing::Span->new(sampled => 1);
+  Sentry::Scope->get_current_scope->set_span($transaction);
+  $code->();
+  return $transaction;
+}
+
+my $data = sub ($operation, $method, $path, $status, %more) {
+  return {
+    'aws.service_id'            => 'S3',
+    'aws.operation_name'        => $operation,
+    'aws.s3.bucket'             => 'photos',
+    'http.request.method'       => $method,
+    'http.response.status_code' => $status,
+    %more,
+  };
+};
+
+describe 'Net::Amazon::S3' => sub {
+  before each => sub { $init->() };
+
+  # The results of the operations as without the SDK
+  my $operations = sub () {
+    my $server = Local::HttpServer->start(
+      response('200 OK', 'content'),
+      error_response('404 Not Found', 'NoSuchKey'),
+      response('200 OK'),
+      response(
+        '200 OK', '<CopyObjectResult></CopyObjectResult>',
+        'application/xml'
+      ),
+      error_response('403 Forbidden', 'AccessDenied'),
+    );
+    my $s3     = s3($server);
+    my $bucket = $s3->bucket('photos');
+    my @results;
+    push @results,
+      [
+        $bucket->get_key('users/12345/avatar.png')->{value},
+        $bucket->head_key('missing'),
+        $s3->err,
+        $bucket->add_key('notes.txt', 'text'),
+        $bucket->copy_key('copy.txt', '/photos/notes.txt'),
+        $bucket->delete_key('notes.txt'),
+        $s3->err,
+      ];
+    $server->requests;
+    return ($server, \@results);
+  };
+
+  it 'records the operations of buckets as S3 API calls' => sub {
+    $init->(integrations => [Sentry::Integration::LwpUserAgent->new]);
+    my $without;
+    in_transaction(sub { (undef, $without) = $operations->() });
+    $init->();
+    my ($server, $results);
+    my $transaction
+      = in_transaction(sub { ($server, $results) = $operations->() });
+    $server->requests;
+
+    my $url
+      = sub ($path) { sprintf "http://127.0.0.1:%d$path", $server->port };
+    my @expected = (
+      [
+        'GetObject', 'GET', '/photos/users/*/avatar.png', 200, 'ok',
+        'users/*/avatar.png'
+      ],
+      ['HeadObject', 'HEAD', '/photos/missing',   404, 'not_found', 'missing'],
+      ['PutObject',  'PUT',  '/photos/notes.txt', 200, 'ok', 'notes.txt'],
+      ['CopyObject', 'PUT',  '/photos/copy.txt',  200, 'ok', 'copy.txt'],
+      [
+        'DeleteObject',      'DELETE', '/photos/notes.txt', 403,
+        'permission_denied', 'notes.txt'
+      ],
+    );
+    is_deeply [$results, spans($transaction)], [
+      $without,
+      [
+        map {
+          my ($name, $method, $path, $status, $span_status, $key) = @$_;
+          [
+            'http.client',
+            "S3 $name",
+            {
+              $data->($name, $method, $path, $status)->%*,
+              'aws.request.url' => $url->($path),
+              'aws.s3.key'      => $key,
+            },
+            $span_status,
+            [['http.client', $span_status]]
+          ]
+        } @expected
+      ]
+    ];
+  };
+
+  it 'shows keys as they are with send_default_pii' => sub {
+    $init->(send_default_pii => 1);
+    my $server      = Local::HttpServer->start(response('200 OK', 'content'));
+    my $transaction = in_transaction(
+      sub { s3($server)->bucket('photos')->get_key('users/12345/avatar.png') }
+    );
+    $server->requests;
+
+    is_deeply [map { $_->data->{'aws.s3.key'} } $transaction->spans->@*],
+      ['users/12345/avatar.png'];
+  };
+
+  it 'leaves the signature of the request intact' => sub {
+    my $server = Local::HttpServer->start(response('200 OK', 'content'));
+    in_transaction(sub {
+      s3($server, authorization_method => 'Net::Amazon::S3::Signature::V4')
+        ->bucket('photos')
+        ->get_key('a.txt');
+    });
+    my ($request) = $server->requests->@*;
+
+    my ($signed) = $request =~ /SignedHeaders=([^,\s]+)/;
+    is_deeply [
+      scalar($request =~ /^sentry-trace: /mi),
+      scalar($request =~ /^baggage: /mi),
+      [grep {/\A(?:host|sentry-trace|baggage)\z/} split /;/, $signed // '']
+      ],
+      [1, 1, ['host']];
+  };
+
+  it 'records nothing without transaction' => sub {
+    my $server = Local::HttpServer->start(response('200 OK', 'content'));
+    my $value  = s3($server)->bucket('photos')->get_key('a.txt')->{value};
+    $server->requests;
+
+    is $value, 'content';
+  };
+};
+
+describe 'Net::Amazon::S3::Client' => sub {
+  before each => sub { $init->() };
+
+  it 'records its operations and dies as without the SDK' => sub {
+    my $server = Local::HttpServer->start(
+      response('200 OK', 'content'),
+      error_response('404 Not Found', 'NoSuchKey'),
+    );
+    my $client = Net::Amazon::S3::Client->new(s3 => s3($server));
+    my $object = $client->bucket(name => 'photos')->object(key => 'a.txt');
+    my ($value, $error);
+    my $transaction = in_transaction(sub {
+      $value = $object->get;
+      $error = eval { $object->get; 1 } ? undef : $@;
+    });
+    $server->requests;
+
+    is_deeply [
+      $value,
+      $error =~ /NoSuchKey/ ? 1 : 0,
+      [map { [$_->description, $_->status] } $transaction->spans->@*]
+      ],
+      ['content', 1, [['S3 GetObject', 'ok'], ['S3 GetObject', 'not_found']]];
+  };
+};
+
+runtests;

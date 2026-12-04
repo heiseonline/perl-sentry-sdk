@@ -1,0 +1,154 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  plan skip_all => 'Net::LDAP not installed' if !eval { require Net::LDAP; 1 };
+}
+
+use Local::FakeServer;
+use Sentry::Client;
+use Sentry::Integration::NetLDAP;
+use Sentry::Options;
+use Sentry::Scope;
+use Sentry::Tracing::Span;
+
+Sentry::Integration::NetLDAP->new->setup_once(sub { });
+
+my $server = Local::FakeServer->ldap;
+
+describe 'Sentry::Integration::NetLDAP' => sub {
+  my ($span, $ldap);
+
+  my $init = sub (%options) {
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(_options => Sentry::Options->new(\%options)));
+  };
+
+  before each => sub {
+    Sentry::Scope->_reset;
+    $init->();
+    $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+    $ldap = Net::LDAP->new('127.0.0.1', port => $server->port, timeout => 5)
+      or die "Cannot connect: $@";
+  };
+
+  my $recorded = sub {
+    return [map { [$_->description, $_->status] } $span->spans->@*];
+  };
+
+  it 'records operations, without values or passwords by default' => sub {
+    $ldap->bind('cn=admin,dc=example,dc=com', password => 'secret');
+    my $search = $ldap->search(
+      base   => 'ou=people,dc=example,dc=com',
+      scope  => 'one',
+      filter => '(&(uid=jane)(mail=*)(cn=Ja\29ne*))',
+      attrs  => ['cn'],
+    );
+    $ldap->add('uid=john,ou=people,dc=example,dc=com',
+      attrs => [cn => 'John']);
+    $ldap->modify('uid=john,ou=people,dc=example,dc=com',
+      replace => { cn => 'Johnny' });
+    $ldap->compare(
+      'uid=john,ou=people,dc=example,dc=com',
+      attr  => 'cn',
+      value => 'Johnny'
+    );
+    $ldap->moddn('uid=john,ou=people,dc=example,dc=com', newrdn => 'uid=jo');
+    $ldap->delete('uid=jo+cn=Jo\,hn,ou=people,dc=example,dc=com');
+
+    is_deeply [$search->count, $recorded->()],
+      [
+        1,
+        [
+          ['bind cn=*,dc=example,dc=com', 'ok'],
+          [
+              'search ou=people,dc=example,dc=com scope=one'
+            . ' (&(uid=?)(mail=*)(cn=?))',
+            'ok'
+          ],
+          ['add uid=*,ou=people,dc=example,dc=com',         'ok'],
+          ['modify uid=*,ou=people,dc=example,dc=com',      'ok'],
+          ['compare uid=*,ou=people,dc=example,dc=com',     'ok'],
+          ['moddn uid=*,ou=people,dc=example,dc=com',       'ok'],
+          ['delete uid=*+cn=*,ou=people,dc=example,dc=com', 'ok'],
+        ]
+      ];
+  };
+
+  it 'masks filters without outer parentheses or not parsed' => sub {
+    $ldap->search(base => 'dc=example,dc=com', filter => $_)
+      for 'uid=jane', '&(uid=jane)(cn=J*)';
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      [
+        'search dc=example,dc=com (uid=?)',
+        'search dc=example,dc=com (&(uid=?)(cn=?))'
+      ];
+    is_deeply [
+      map { Sentry::Integration::NetLDAP::_masked_filter($_) } '(uid=jane',
+      '(cn=a)b=c)'
+      ],
+      ['?', '?'];
+  };
+
+  it 'records the server and the result' => sub {
+    $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
+
+    is_deeply $span->spans->[0]->data,
+      {
+        'db.system.name'            => 'ldap',
+        'db.operation.name'         => 'search',
+        'server.address'            => '127.0.0.1',
+        'server.port'               => $server->port,
+        'db.response.status_code'   => '0',
+        'db.response.returned_rows' => 1,
+      };
+  };
+
+  it 'records values with send_default_pii' => sub {
+    $init->(send_default_pii => 1);
+    $ldap->bind('cn=admin,dc=example,dc=com', password => 'secret');
+    $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
+
+    is_deeply $recorded->(),
+      [
+        ['bind cn=admin,dc=example,dc=com',     'ok'],
+        ['search dc=example,dc=com (uid=jane)', 'ok'],
+      ];
+  };
+
+  it 'marks failed operations' => sub {
+    my $result
+      = $ldap->bind('cn=admin,dc=example,dc=com', password => 'wrong');
+
+    is_deeply [$result->code, $recorded->()],
+      [49, [['bind cn=*,dc=example,dc=com', 'internal_error']]];
+  };
+
+  it 'leaves the status open without a result code' => sub {
+    my $unknown = Sentry::Tracing::Span->new;
+    Sentry::Integration::NetLDAP::_set_result($unknown, undef);
+
+    is_deeply [$unknown->status, $unknown->data], [undef, undef];
+  };
+
+  it 'adds breadcrumbs' => sub {
+    $ldap->bind;
+
+    is_deeply [map { [$_->{category}, $_->{message}] }
+        Sentry::Scope->get_isolation_scope->breadcrumbs->@*],
+      [['ldap', 'bind']];
+  };
+
+  it 'leaves asynchronous connections alone' => sub {
+    my $async
+      = Net::LDAP->new('127.0.0.1', port => $server->port, async => 1);
+    $async->bind->sync;
+
+    is_deeply $recorded->(), [];
+  };
+};
+
+runtests;

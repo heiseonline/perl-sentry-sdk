@@ -1,0 +1,72 @@
+package Sentry::Transport::Response;
+use Sentry::Base -base;
+
+use Sentry::Util qw(reject_unknown_attributes);
+
+use constant {
+  _HTTP_OK                => 200,
+  _HTTP_MULTIPLE_CHOICES  => 300,
+  _HTTP_PAYLOAD_TOO_LARGE => 413,
+  _HTTP_TOO_MANY_REQUESTS => 429,
+  _HTTP_SERVER_ERROR      => 500,
+};
+
+# What the transport needs to know of a response to an envelope, whatever
+# HTTP client sent it. Without status the request failed: error says why.
+has [qw(status error rate_limits retry_after)];
+
+sub new ($class, @args) {
+  my $self = reject_unknown_attributes($class->SUPER::new(@args));
+  $self->{error} = _scrub($self->{error}) if defined $self->{error};
+  return $self;
+}
+
+# Errors of HTTP clients may quote the proxy URL or the auth header, and they
+# end up in the log
+sub _scrub ($error) {
+  return $error =~ s{//[^/\s@]*@}{//[Filtered]@}gr
+    =~ s{(sentry_secret=)[^,\s]*}{$1\[Filtered\]}gr;
+}
+
+sub is_success ($self) {
+  my $status = $self->status // return 0;
+  return $status >= _HTTP_OK && $status < _HTTP_MULTIPLE_CHOICES;
+}
+
+sub is_network_error ($self) {
+  return !defined $self->status;
+}
+
+sub is_rate_limited ($self) {
+  return ($self->status // 0) == _HTTP_TOO_MANY_REQUESTS;
+}
+
+sub is_too_large ($self) {
+  return ($self->status // 0) == _HTTP_PAYLOAD_TOO_LARGE;
+}
+
+sub is_server_error ($self) {
+  return ($self->status // 0) >= _HTTP_SERVER_ERROR;
+}
+
+# For log messages
+sub description ($self) {
+  return $self->status // $self->error // 'no response';
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Transport::Response - Internal: the response to an envelope
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. What
+L<Sentry::Transport::Http> needs to know of a response, whatever HTTP
+client sent the request: status, rate limit headers, or the error of a
+failed request (without the credentials it may quote).
+
+=cut

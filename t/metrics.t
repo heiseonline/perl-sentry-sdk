@@ -1,0 +1,182 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Capture::Tiny qw(capture_stderr);
+use Sentry::Envelope::Item;
+use Sentry::JSON qw(decode_json encode_json);
+use Sentry::SDK;
+use Sentry::Scope;
+use Sentry::Transport::Memory;
+use Sys::Hostname qw(hostname);
+
+my $transport;
+
+sub init (%options) {
+  $transport = Sentry::Transport::Memory->new;
+  Sentry::SDK->init({ transport => $transport, %options });
+  return;
+}
+
+# The metrics sent, flushed first
+sub sent_metrics () {
+  Sentry::SDK->flush;
+  return [map { decode_json(encode_json($_->payload))->{items}->@* }
+    grep { $_->type eq 'trace_metric' }
+    map { $_->items->@* } $transport->envelopes->@*];
+}
+
+sub string ($value) { return { type => 'string', value => $value } }
+
+sub trace_id () {
+  return
+    Sentry::Scope->get_isolation_scope->propagation_context->trace_id
+    ->to_string;
+}
+
+describe 'Sentry::SDK->metrics' => sub {
+  before each => sub {
+    Sentry::Scope->_reset;
+    init();
+  };
+
+  it 'sends counters, gauges and distributions with the default attributes' =>
+    sub {
+      my $metrics = Sentry::SDK->metrics;
+      $metrics->count('orders');
+      $metrics->gauge('queue.length', 3, { attributes => { queue => 'mail' } });
+      $metrics->distribution('response.time', 12.5,
+        { unit => 'millisecond', timestamp => 1_700_000_000 });
+
+      my %defaults = (
+        'sentry.sdk.name'    => string('sentry.perl'),
+        'sentry.sdk.version' => string("$Sentry::SDK::VERSION"),
+        'sentry.environment' => string('production'),
+        'server.address'     => string(hostname()),
+      );
+      my $sequence = sub ($number) {
+        return ('sentry.timestamp.sequence' =>
+          { type => 'integer', value => $number });
+      };
+      my @metrics    = sent_metrics->@*;
+      my @timestamps = map { delete $_->{timestamp} } @metrics;
+
+      is_deeply [\@metrics, $timestamps[2]],
+      [
+        [
+          {
+            type       => 'counter',
+            name       => 'orders',
+            value      => 1,
+            trace_id   => trace_id,
+            attributes => { %defaults, $sequence->(0) },
+          },
+          {
+            type       => 'gauge',
+            name       => 'queue.length',
+            value      => 3,
+            trace_id   => trace_id,
+            attributes =>
+            { %defaults, $sequence->(1), queue => string('mail') },
+          },
+          {
+            type       => 'distribution',
+            name       => 'response.time',
+            value      => 12.5,
+            unit       => 'millisecond',
+            trace_id   => trace_id,
+            attributes => { %defaults, $sequence->(2) },
+          },
+        ],
+        1_700_000_000
+      ];
+    };
+
+  it 'drops values that are no finite number and unknown options' => sub {
+    my $stderr = capture_stderr {
+      Sentry::SDK->metrics->gauge('a', 'many');
+      Sentry::SDK->metrics->gauge('b', 9**9**9);
+      Sentry::SDK->metrics->gauge('',  1);
+      Sentry::SDK->metrics->count('c', 1, { tags => {} });
+      Sentry::SDK->metrics->gauge('d');
+      Sentry::SDK->metrics->count('e', 1, {}, 'extra');
+      Sentry::SDK->metrics->gauge('f', 5, 'ms');
+    };
+
+    is_deeply [[map { $_->{name} } sent_metrics->@*], [split /\n/, $stderr]],
+      [
+        ['c', 'e', 'f'],
+        [
+          q{[Sentry] WARNING: Dropping the metric 'a': no finite number as value},
+          q{[Sentry] WARNING: Dropping the metric 'b': no finite number as value},
+          q{[Sentry] WARNING: Dropping the metric '': no name},
+          '[Sentry] WARNING: Sentry::Metrics: ignoring unknown options tags',
+          q{[Sentry] WARNING: Dropping the metric 'd': no finite number as value},
+          '[Sentry] WARNING: Sentry::Metrics: ignoring 1 extra arguments',
+          q{[Sentry] WARNING: Sentry::Metrics: ignoring options 'ms', no hash},
+        ]
+      ];
+  };
+
+  it 'passes metrics to before_send_metric, which may change or drop them' =>
+    sub {
+      my $stderr = capture_stderr {
+        init(
+          before_send_metric => sub ($metric, $hint) {
+            die "broken\n" if $metric->{name} eq 'odd';
+            return undef   if $metric->{name} eq 'secret';
+            $metric->{attributes}{checked} = 'yes';
+            return $metric;
+          }
+        );
+        Sentry::SDK->metrics->count($_) for qw(public secret odd);
+      };
+
+      is_deeply [
+        [map { [$_->{name}, $_->{attributes}{checked}] } sent_metrics->@*],
+        [map { [$_->@{qw(reason category)}] } $transport->discarded_events->@*],
+        $stderr,
+      ],
+      [
+        [[public => string('yes')]],
+        [
+          [before_send    => 'trace_metric'],
+          [before_send    => 'trace_metric_byte'],
+          [callback_error => 'trace_metric'],
+          [callback_error => 'trace_metric_byte'],
+        ],
+        "[Sentry] ERROR: before_send_metric failed, dropping it: broken\n",
+      ];
+    };
+
+  it 'sends batches of 1000 right away' => sub {
+    Sentry::SDK->metrics->count('n') for 1 .. 1001;
+    my $before_flush = scalar $transport->envelopes->@*;
+    my $sent         = scalar sent_metrics->@*;
+
+    is_deeply [$before_flush, $sent, scalar $transport->envelopes->@*],
+      [1, 1001, 2];
+  };
+
+  it 'sends envelope items of the trace_metric type, rate limited as such' =>
+    sub {
+      Sentry::SDK->metrics->count('one');
+      sent_metrics;
+      my ($item) = map { $_->items->@* } $transport->envelopes->@*;
+
+      is_deeply [$item->headers, $item->category, { $item->quantities }],
+      [
+        {
+          content_type => 'application/vnd.sentry.items.trace-metric+json',
+          item_count   => 1
+        },
+        'trace_metric',
+        {
+          trace_metric      => 1,
+          trace_metric_byte => length encode_json($item->payload)
+        }
+      ];
+    };
+};
+
+runtests;

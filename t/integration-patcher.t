@@ -1,0 +1,289 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Sentry::Integration::Patcher qw(restore_all when_loaded);
+
+# Test::Spec exports its own around()
+sub patch_around { Sentry::Integration::Patcher::around(@_) }
+use Capture::Tiny 'capture_stderr';
+use List::Util ();
+
+{
+
+  package My::Counter;
+  use Sentry::Base -base;
+
+  has count => 0;
+
+  sub increment ($self, $by = 1) {
+    $self->count($self->count + $by);
+    return wantarray ? ('list', $self->count) : $self->count;
+  }
+}
+
+{
+
+  # Like Redis: its commands call a dispatcher, which croaks
+  package My::Client;
+  use Sentry::Base -base;
+  use Carp qw(croak);
+
+  sub command   ($self) { return $self->_dispatch }
+  sub _dispatch ($self) { croak 'failed' }
+
+  # Applications subclass it: Carp trusts their calls of its methods
+  package My::SubClient;
+  use Sentry::Base 'My::Client';
+  sub serve ($self) { return $self->_dispatch }
+
+  # Wrappers of the SDK live in packages hidden from Carp
+  package My::Integration;
+  use Sentry::Base;
+  Sentry::Base::hide_from_carp(__PACKAGE__);
+  sub wrapper ($orig, @args) { return $orig->(@args) }
+}
+
+describe 'Sentry::Integration::Patcher' => sub {
+  after each => sub { restore_all() };
+
+  describe 'around()' => sub {
+    it 'wraps a method once and passes the original' => sub {
+      my @calls;
+      for (1 .. 2) {
+        patch_around(
+          'My::Counter',
+          increment => sub ($orig, @args) {
+            push @calls, 'wrapper';
+            return $orig->(@args);
+          }
+        );
+      }
+
+      my $counter = My::Counter->new;
+      $counter->increment(2);
+
+      is_deeply [\@calls, $counter->count], [['wrapper'], 2];
+    };
+
+    it 'stacks the wrappers of different owners, once per owner' => sub {
+      my @calls;
+      for my $owner (qw(inner inner outer)) {
+        patch_around(
+          'My::Counter',
+          increment => sub ($orig, @args) {
+            push @calls, $owner;
+            return $orig->(@args);
+          },
+          $owner
+        );
+      }
+
+      my $counter = My::Counter->new;
+      $counter->increment(2);
+
+      is_deeply [\@calls, $counter->count], [[qw(outer inner)], 2];
+    };
+
+    it 'is undone by restore_all()' => sub {
+      my $original = My::Counter->can('increment');
+      patch_around(
+        'My::Counter',
+        increment => sub ($orig, @args) { $orig->(@args) },
+        $_
+      ) for qw(first second);
+      restore_all();
+
+      is(My::Counter->can('increment'), $original);
+    };
+
+    it 'keeps the prototype of the wrapped sub' => sub {
+      no strict 'refs';
+      *{'My::Counter::with_prototype'} = sub : prototype($) {1};
+      my $stderr = capture_stderr {
+        patch_around('My::Counter', 'with_prototype',
+          sub ($orig, @args) { $orig->(@args) });
+      };
+
+      is_deeply [$stderr, prototype \&My::Counter::with_prototype], ['', '$'];
+    };
+
+    it 'wraps the copies imported before, if asked to' => sub {
+      no strict 'refs';
+      *{'My::Exporter::greet'}         = sub {'hello'};
+      *{'My::Importer::greet'}         = \&My::Exporter::greet;
+      *{'My::Importer::Nested::greet'} = \&My::Exporter::greet;
+      *{'My::Other::greet'}            = sub {'other'};
+      patch_around(
+        'My::Exporter',
+        greet => sub ($orig, @args) { 'wrapped ' . $orig->(@args) },
+        '', imported => 1
+      );
+
+      is_deeply [map { "${_}::greet"->() }
+          qw(My::Exporter My::Importer My::Importer::Nested My::Other)],
+        ['wrapped hello', 'wrapped hello', 'wrapped hello', 'other'];
+    };
+
+    it 'restores the copies it wrapped' => sub {
+      no strict 'refs';
+      *{'My::Exporter::part'} = sub {'part'};
+      *{'My::Importer::part'} = \&My::Exporter::part;
+      patch_around(
+        'My::Exporter',
+        part => sub ($orig, @) {'wrapped'},
+        '', imported => 1
+      );
+      restore_all();
+
+      is_deeply [map { "${_}::part"->() } qw(My::Exporter My::Importer)],
+        [qw(part part)];
+    };
+
+    it 'keeps croak of modules calling their own wrapped methods' => sub {
+      patch_around('My::Client', '_dispatch', \&My::Integration::wrapper);
+
+      my $line  = __LINE__ + 1;
+      my $error = eval { My::Client->new->command } // $@;
+
+      is $error, "failed at @{[__FILE__]} line $line.\n";
+    };
+
+    it 'keeps croak of methods subclasses call' => sub {
+      patch_around('My::Client', '_dispatch', \&My::Integration::wrapper);
+
+      my $line  = __LINE__ + 1;
+      my $error = eval { My::SubClient->new->serve } // $@;
+
+      is $error, "failed at @{[__FILE__]} line $line.\n";
+    };
+
+    # Relocating sets die and warn handlers around each call of XS code
+    it 'relocates messages of XS methods unless told not to' => sub {
+      no strict 'refs';
+      *{"My::Counter::$_"} = \&Scalar::Util::reftype for qw(moved kept);
+      my %handler;
+      for my $method (qw(moved kept)) {
+        patch_around(
+          'My::Counter',
+          $method,
+          sub ($orig, @args) {
+            $handler{$method} = ref $SIG{__DIE__};
+            return $orig->(@args);
+          },
+          '',
+          relocate_messages => $method eq 'moved'
+        );
+        My::Counter::->can($method)->([]);
+      }
+
+      is_deeply \%handler, { moved => 'CODE', kept => '' };
+    };
+
+    it 'relocates messages of wrapped calls inside wrapped calls' => sub {
+      no strict 'refs';
+      *{"My::Counter::$_"} = \&List::Util::first for qw(outer inner);
+      patch_around('My::Counter', $_, sub ($orig, @args) { $orig->(@args) })
+        for qw(outer inner);
+      my (@handled, @warned);
+      local $SIG{__DIE__}  = sub ($message) { push @handled, $message };
+      local $SIG{__WARN__} = sub ($message) { push @warned,  $message };
+      my $error = eval {
+        My::Counter::outer(
+          sub {
+            My::Counter::inner(sub { warn "careful\n"; die "inner\n" }, 1);
+          },
+          1
+        );
+        1;
+      } ? undef : $@;
+
+      is_deeply [$error, \@handled, \@warned],
+        ["inner\n", ["inner\n"], ["careful\n"]];
+    };
+
+    it 'runs the original alone for calls it does not record' => sub {
+      no strict 'refs';
+      *{'My::Counter::kind'} = \&Scalar::Util::reftype;
+      my @wrapped;
+      patch_around(
+        'My::Counter',
+        'kind',
+        sub ($orig, $value) { push @wrapped, $value; $orig->($value) },
+        '',
+        records => sub ($value) { ref $value eq 'HASH' }
+      );
+      my @values = ([], {});
+      my @kinds  = map { My::Counter::kind($_) } @values;
+
+      is_deeply [\@kinds, \@wrapped], [['ARRAY', 'HASH'], [$values[1]]];
+    };
+
+    it 'dies for unknown methods' => sub {
+      eval {
+        patch_around('My::Counter', nope => sub { });
+      };
+      like $@, qr/no such method/;
+    };
+  };
+
+  describe 'when_loaded()' => sub {
+    it 'runs right away for loaded modules' => sub {
+      my $ran = 0;
+      local $INC{'My/Counter.pm'} = __FILE__;
+      when_loaded('My::Counter' => sub { $ran++ });
+
+      is $ran, 1;
+    };
+
+    it 'runs after the application loads the module' => sub {
+      my @events;
+      when_loaded(
+        'Lazy::Module' => sub {
+          push @events, 'patched ' . Lazy::Module->hello;
+        }
+      );
+      push @events, 'before require';
+
+      require Lazy::Module;
+      push @events, 'after require';
+
+      is_deeply [\@events,
+        $INC{'Lazy/Module.pm'} =~ m{t/lib/Lazy/Module.pm$}],
+        [['before require', 'patched hello', 'after require'], 1];
+    };
+
+    it 'catches up with modules loaded past the hook' => sub {
+      my $ran = 0;
+      when_loaded('Lazy::Elsewhere' => sub { $ran++ });
+      $INC{'Lazy/Elsewhere.pm'} = __FILE__;
+      Sentry::Integration::Patcher::run_pending();
+      Sentry::Integration::Patcher::run_pending();
+
+      is $ran, 1;
+    };
+
+    it 'leaves errors of the module to the application' => sub {
+      my $ran = 0;
+      when_loaded('Lazy::Broken' => sub { $ran++ });
+
+      eval { require Lazy::Broken };
+      like $@, qr/Lazy::Broken is broken/;
+      is $ran, 0;
+    };
+
+    it 'never lets a failing callback break the require' => sub {
+      when_loaded('Lazy::Failing' => sub { die 'callback failed' });
+      $INC{'Lazy/Failing.pm'} = __FILE__;
+
+      my $lived;
+      my $stderr = capture_stderr {
+        $lived = eval { Sentry::Integration::Patcher::run_pending(); 1 };
+      };
+      ok $lived;
+      like $stderr, qr/Instrumenting Lazy\/Failing\.pm failed/;
+    };
+  };
+};
+
+runtests;

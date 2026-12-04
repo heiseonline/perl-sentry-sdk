@@ -1,86 +1,56 @@
 package CGI::Application::Plugin::Sentry;
-use Mojo::Base -base, -signatures;
+use Sentry::Base;
 
-use CGI::Application;
-use HTTP::Status ':constants';
-use Mojo::Util 'dumper';
-use Sentry::SDK;
-use Sys::Hostname 'hostname';
+use Data::Dumper                        ();
+use Sentry::Integration::CGIApplication ();
+use Sentry::Options                     ();
+use Sentry::Scope                       ();
+use Sentry::SDK                         ();
 
-CGI::Application->add_callback(
-  init => sub ($c, @args) {
-    my $options = $c->param('sentry_options');
+# At load time, as applications often load plugins without calling import
+# (`use ... qw()`). The integration instruments every application of the
+# process; the plugin adds the initialization from sentry_options.
+Sentry::Integration::CGIApplication->instrument_for_plugin(
+  sub ($c) { _init_once($c->param('sentry_options')) });
+
+# Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
+# The environment counts, too: web servers may pass SENTRY_* variables with
+# a FastCGI request. Data::Dumper doesn't tell code references apart: callbacks
+# recreated per request (closures over the application object) only replace
+# those of the client.
+{
+  my $initialized_with;
+
+  sub _init_once ($options) {
+    # Every application of the process gets the plugin. One without options
+    # must not replace the client of another one, nor one the application
+    # initialized itself, but may use SENTRY_DSN.
+    return
+      if !defined $options
+      && (defined $initialized_with || Sentry::Scope->get_client->is_active);
+    $options //= {};
+
+    my $dump = _dump(Sentry::Options->with_env($options));
+    if (defined $initialized_with && $dump eq $initialized_with) {
+      Sentry::Scope->get_client->update_callbacks($options);
+      return;
+    }
+
     Sentry::SDK->init($options);
-
-    Sentry::Hub->get_current_hub()->reset();
-
-    Sentry::SDK->configure_scope(sub ($scope) {
-      $scope->set_tags({ runtime => "Perl $]", server_name => hostname });
-    });
+    $initialized_with = $dump;
   }
-);
+}
 
-CGI::Application->add_callback(
-  error => sub ($c, $error) {
-    Sentry::SDK->capture_exception($error);
-  }
-);
+sub _dump ($data) {
+  local $Data::Dumper::Indent   = 0;
+  local $Data::Dumper::Sortkeys = 1;
+  local $Data::Dumper::Terse    = 1;
 
-CGI::Application->add_callback(
-  prerun => sub ($c, $rm) {
-    my $request_uri = $c->query->self_url;
+  # The XS version quotes numbers depending on how they were used last
+  local $Data::Dumper::Useperl = 1;
 
-    Sentry::SDK->configure_scope(sub ($scope) {
-      $scope->set_tags({ runtime => "Perl $]", runmode => $rm, });
-    });
-
-    Sentry::Hub->get_current_hub()->push_scope();
-
-    Sentry::SDK->configure_scope(sub ($scope) {
-      $scope->add_breadcrumb({ message => 'prerun' });
-    });
-
-    my $method           = $c->query->request_method;
-    my $transaction_name = "$method $rm";
-    my $transaction      = Sentry::SDK->start_transaction(
-      {
-        name    => $transaction_name,
-        op      => 'http.server',
-        request => {
-          url     => $request_uri,
-          method  => $method,
-          query   => { $c->query->Vars },
-          headers => { map { $_ => $c->query->http($_) } $c->query->http },
-          env     => \%ENV,
-        }
-      },
-    );
-
-    $c->param('__sentry__transaction', $transaction);
-
-    Sentry::SDK->configure_scope(sub ($scope) {
-      $scope->set_transaction_name($transaction_name);
-      $scope->set_span($transaction);
-    });
-  }
-);
-
-CGI::Application->add_callback(
-  postrun => sub ($c, $body_ref) {
-    Sentry::SDK->configure_scope(sub ($scope) {
-      $scope->add_breadcrumb({ message => 'postrun' });
-    });
-
-    my $transaction = $c->param('__sentry__transaction');
-    # Does anyone know how to get the HTTP respnose status code using $c?
-    $transaction->set_http_status(HTTP_OK);
-    $transaction->finish();
-
-    Sentry::Hub->get_current_hub()->pop_scope();
-
-    $c->param('__sentry__transaction', undef);
-  }
-);
+  return Data::Dumper::Dumper($data);
+}
 
 1;
 
@@ -92,14 +62,151 @@ CGI::Application::Plugin::Sentry - Sentry plugin for CGI::Application
 
 =head1 SYNOPSIS
 
+  package My::App;
+  use parent 'CGI::Application';
+
+  use CGI::Application::Plugin::Sentry;
+
+That is all: the DSN, release and environment come from the environment
+variables C<SENTRY_DSN>, C<SENTRY_RELEASE> and C<SENTRY_ENVIRONMENT> (see
+L<Sentry::SDK/"init">). Options of your own go into the application
+parameter C<sentry_options>:
+
+  sub cgiapp_init ($self) {
+    $self->param(sentry_options => {
+      traces_sample_rate => 0.1,
+    });
+  }
+
 =head1 DESCRIPTION
 
-=head1 OPTIONS
+Reports exceptions of run modes and records a transaction per request.
 
-=head1 METHODS
+The work is done by L<Sentry::Integration::CGIApplication>, which
+instruments every C<CGI::Application> of the process as soon as the SDK is
+initialized, without the plugin. The plugin adds the initialization from
+the application parameter C<sentry_options>; loading it (with or without
+import list) enables the integration even before that. Loading it in
+several applications instruments them once.
+
+The integration adds its callbacks to every application object while it is
+created, after C<cgiapp_init>. As callbacks of the object, they run before
+those of all classes, e.g. before C<cgiapp_prerun>.
+
+=head2 Initialization
+
+The SDK is initialized with the application parameter C<sentry_options> (see
+L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
+mod_perl) initialize it again only when the options change, including the
+C<SENTRY_*> environment variables the SDK reads (C<SENTRY_DSN>,
+C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>, C<SENTRY_TRACES_SAMPLE_RATE>,
+C<SENTRY_MAX_BREADCRUMBS>, C<SENTRY_SEND_DEFAULT_PII>). Under FastCGI they
+are read from the environment of the process, as it was when the SDK was
+loaded; variables the web server passes with a request (e.g. nginx's
+C<fastcgi_param>, mod_fcgid's C<SetEnv>) take precedence. Load the SDK before the first request, e.g. with C<use>.
+
+Applications without C<sentry_options> keep the SDK as another application
+of the process initialized it, or initialize it from the environment
+(C<SENTRY_DSN>) if none did. They never initialize it again, also not when
+the environment changes.
+
+Options are compared by value, code references aside: the callbacks C<before_send>,
+C<before_send_transaction> and C<before_breadcrumb> of every request replace
+those of the previous one, so closures created per request work. Other code
+references in the options are not compared and keep their first value.
+
+Callbacks need no closure over the application object, though: events
+captured during a request get it in the hint as C<cgiapp>, as weak
+reference. It is missing for events outside of requests. Closures over
+the application object, also weakened ones, work as well: the transaction
+ends in C<teardown>, while the object lives, also when a server
+integration (FastCGI, mod_perl, CGI, PSGI) ends the request only later.
+
+  before_send => sub ($event, $hint) {
+    my $c = $hint->{cgiapp} or return $event;
+    $event->{tags}{customer} = $c->param('customer');
+    return $event;
+  },
+
+=head2 Requests
+
+Every request runs in its own isolation and current scope (see
+L<Sentry::SDK/"SCOPES">): C<run> is wrapped in
+L<Sentry::SDK/"with_isolation_scope">, which restores the scopes of the
+process however the request ends. Tags, the user, breadcrumbs etc. set
+during the request stay in its scopes; breadcrumbs recorded before the
+request (also in C<cgiapp_init> and C<setup>, which run when the
+application object is created) are not attached to its events. Set request
+specific data such as the user in C<cgiapp_prerun> or later; in a
+persistent process it would be kept for all later requests otherwise. The
+same holds for an application that overrides C<run>: what it does before
+or after calling the inherited C<run> happens in the scopes of the process.
+
+The transaction is named after the application's class and run mode (e.g.
+C<My::Article#show>, source C<component>), the one C<prerun_mode> chose if
+any; events get the tags C<runmode> and C<cgiapp.class> (the application's
+class). A run mode the application lacks counts as C<AUTOLOAD>, which runs
+it, or as C<E<lt>unknownE<gt>> without one, so that no value of the run mode
+parameter makes names and tags of its own; the one asked for is then in
+the context C<cgiapp> (C<requested_run_mode>). The transaction gets the HTTP status from C<header_props>
+(C<-status>, default 200, or 302 for redirects). With C<header_type('none')> it gets
+the status of the CGI header printed under CGI or FastCGI, none
+otherwise.
+
+Request data contains form parameters (C<application/x-www-form-urlencoded>,
+C<multipart/form-data> without uploads) and JSON bodies, filtered by
+L<Sentry::DataScrubber> and limited by C<max_request_body_size>. Other
+bodies are never sent. The request data is collected and scrubbed only when
+an event or a sampled transaction needs it.
+
+=head2 Sending
+
+In a FastCGI loop or under a PSGI server (also with C<psgi_app> or
+C<run_as_psgi> without L<Plack::Middleware::SentrySDK>), events are handed
+to a sender process at once (see L<Sentry::SDK/"SENDING">). Under CGI, the
+script's process is the request (see L<Sentry::Integration::CGI>): its
+events are sent when it exits.
+Elsewhere, events captured during C<run> are held back. When C<run> has
+printed the response, STDOUT is flushed and the events are sent, so that
+the client has the whole page while Sentry is waited for. The request
+itself still ends only after that: under FastCGI or mod_perl when the next
+request is accepted or the handler returns. (With C<CGI_APP_RETURN_ONLY> the caller even outputs the response
+after that; as PSGI application too, unless the server has a cleanup phase
+(C<psgix.cleanup>), which sends them.) An application calling C<exit> in C<teardown> sends
+them at exit. If C<run> dies, the events are sent before the exception
+leaves it, within C<http_timeout> in all: whoever catches it still has to
+answer (e.g. print an error page), and a persistent process would keep them
+until its next request. A request to Sentry still running then is cut off
+(and counted as lost in the client reports); events not yet sent go with
+the next request, L<Sentry::SDK/flush> or the exit. See
+L<Sentry::SDK/"SENDING">.
+
+=head2 Errors
+
+Exceptions of run modes are captured as unhandled (mechanism
+C<auto.http.cgi_application>), with the stack of the place they were
+thrown, and the transaction gets the status C<internal_error>.
+
+An exception C<error_mode> turns into a redirect or a client error (status
+3xx or 4xx, e.g. 404 for a "not found" exception, set via C<header_type> or
+C<header_props>) is how the application answers, not a failure: it is not
+captured, and the transaction gets the status of the response like any
+other. As in sentry-python, only server errors count as failed requests:
+exceptions C<error_mode> answers with status 5xx, with an error page of
+status 200 or with headers of its own (C<header_type('none')>) are
+captured. Whether the request failed is decided once the response's status
+is known, at the end of C<run>.
+
+Exceptions outside of run modes that end C<run> (e.g. in C<cgiapp_prerun>
+or C<teardown>) are captured the same way, and the transaction ends with
+C<internal_error>. If C<error_mode> dies, the exception of the run mode it
+handled is captured instead of its own. Exceptions while the application object is created (in C<cgiapp_init> or
+C<setup>) are captured as well, once the SDK has been initialized: the
+plugin does that at the first request, so only an initialization before
+(e.g. at process start) covers the first object.
 
 =head1 SEE ALSO
 
-L<Sentry::SDK>.
+L<Sentry::SDK>, L<Sentry::DataScrubber>.
 
 =cut

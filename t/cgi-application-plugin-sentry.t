@@ -1,37 +1,67 @@
-use Mojo::Base -strict;
-
-use Mojo::File;
-# curfile missing in Mojolicious@^8. The dependency shall not be updated for
-# the time being. For this reason `curfile` is duplicated for now.
-# use lib curfile->sibling('lib')->to_string;
-# See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
 
 use CGI;
 use Capture::Tiny qw(capture);
-use Devel::Cycle  qw(find_cycle);
-use Mock::Mojo::UserAgent;
-use Mojo::Util 'dumper';
-use Sentry::Hub;
-use Test::Spec;
+use Mock::Sentry::Sender;
+use Mock::Sentry::Transport::HTTP;
+use File::Temp   ();
+use POSIX        ();
+use Sentry::JSON qw(false);
+use Scalar::Util qw(refaddr weaken);
+use Sentry::Client;
+use Sentry::DSN;
+use Sentry::SDK;
+use Sentry::Transport::Http;
+use Sys::Hostname 'hostname';
 
 $CGI::USE_PARAM_SEMICOLONS = 0;
+
+my @hints;
+my @hinted_apps;
+my $transport;
+
+sub events () { $transport->events_sent }
+
+# The isolation and the current scope of the process, outside of requests
+my @process_scopes
+  = (Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope);
+
+sub in_process_scopes () {
+  return Sentry::SDK->get_isolation_scope == $process_scopes[0]
+    && Sentry::SDK->get_current_scope == $process_scopes[1];
+}
 
 {
 
   package My::Application;
-  use Mojo::Base 'CGI::Application', -signatures;
+  use Sentry::Base 'CGI::Application';
 
   use CGI::Application::Plugin::Sentry;
 
+  our %OPTIONS = (
+    dsn => 'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
+    traces_sample_rate => 1,
+    before_send        => sub ($event, $hint) {
+      return $event if ($event->{type} // q{}) eq q{transaction};
+      push @hints, $hint;
+      push @hinted_apps,
+        [ref $hint->{cgiapp}, Scalar::Util::isweak($hint->{cgiapp})];
+      return $event;
+    },
+  );
+
+  # Called at the end of every request, if set
+  our $On_teardown;
+
   sub cgiapp_init ($self) {
-    $self->param(
-      sentry_options => {
-        dsn =>
-          'http://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
-        traces_sample_rate => 1
-      }
-    );
+    $self->param(sentry_options => {%OPTIONS});
+  }
+
+  sub teardown ($self) {
+    $On_teardown->() if $On_teardown;
+    return;
   }
 
   sub cgiapp_prerun ($self, $rm) {
@@ -42,85 +72,937 @@ $CGI::USE_PARAM_SEMICOLONS = 0;
 
   sub setup ($self) {
     $self->start_mode('mode1');
-    $self->run_modes('mode1' => \&mode1);
+    $self->run_modes(
+      [qw(mode1 remembers last_event not_found redirect_away prints_headers
+        dies)]
+    );
   }
 
-  sub mode1 {
+  sub mode1 ($self) {
     Sentry::SDK->capture_message('hello');
-
     return 'abc';
+  }
+
+  # Sets data of all kinds; requests must not inherit it
+  sub remembers ($self) {
+    Sentry::SDK->set_user({ id => 'remembered' });
+    Sentry::SDK->set_tag(remembered => 1);
+    Sentry::SDK->add_breadcrumb({ message => 'remembered' });
+    Sentry::SDK->capture_message('remembers');
+    return '';
+  }
+
+  sub last_event ($self) {
+    return Sentry::SDK->last_event_id // 'none';
+  }
+
+  sub not_found ($self) {
+    $self->header_props(-status => '404 Not Found');
+    return 'nope';
+  }
+
+  sub redirect_away ($self) {
+    $self->header_type('redirect');
+    $self->header_props(-url => 'https://example.com/');
+    return '';
+  }
+
+  sub prints_headers ($self) {
+    $self->header_type('none');
+    return "Status: 204\r\n\r\n";
+  }
+
+  use constant DIES_LINE => __LINE__ + 3;
+
+  sub dies ($self) {
+    die "oops\n";
   }
 }
 
+{
+
+  package My::ApplicationWithErrorMode;
+  use Sentry::Base 'My::Application';
+
+  sub setup ($self) {
+    $self->SUPER::setup;
+    $self->error_mode('error_page');
+  }
+
+  sub error_page ($self, $error) {
+    $self->header_props(-status => 500);
+    return "error: $error";
+  }
+}
+
+{
+
+  # Turns exceptions into error pages: exceptions may be answers
+  package My::ApplicationWithNotFoundErrors;
+  use Sentry::Base 'My::Application';
+
+  sub setup ($self) {
+    $self->SUPER::setup;
+    $self->error_mode('error_page');
+  }
+
+  sub error_page ($self, $error) {
+    $self->header_props(-status => '404 Not Found') if $error =~ /oops/;
+    return "error: $error";
+  }
+}
+
+{
+
+  package My::ApplicationDyingInPrerun;
+  use Sentry::Base 'My::Application';
+
+  sub cgiapp_prerun ($self, $rm) {
+    die "prerun failed\n";
+  }
+}
+
+{
+
+  # Ends the process in teardown, as some CGI scripts do
+  package My::ApplicationExiting;
+  use Sentry::Base 'My::Application';
+
+  our $Sent_before_exit;
+
+  sub teardown ($self) {
+    open my $fh, '>', $Sent_before_exit or die "$Sent_before_exit: $!";
+    print {$fh} Sentry::JSON::encode_json(main::summaries());
+    close $fh or die "$Sent_before_exit: $!";
+    exit 0;
+  }
+}
+
+{
+
+  # Serves several requests with one object, as FastCGI loops may do
+  package My::ApplicationReused;
+  use Sentry::Base 'My::Application';
+
+  sub cgiapp_prerun ($self, $rm) {
+    die "prerun failed\n" if $self->query->param('die_in_prerun');
+    return $self->SUPER::cgiapp_prerun($rm);
+  }
+}
+
+{
+
+  package My::ApplicationWithClosure;
+  use Sentry::Base 'My::Application';
+
+  our $OPTIONS;
+  our @SENT_BY;
+  my $requests = 0;
+
+  # A new closure per request, as in typical applications
+  sub cgiapp_init ($self) {
+    my $request = ++$requests;
+    $OPTIONS = {
+      %My::Application::OPTIONS,
+      before_send => sub ($event, $hint) {
+        return $event if ($event->{type} // q{}) eq q{transaction};
+        push @SENT_BY, $request;
+        return $event;
+      },
+    };
+    $self->param(sentry_options => $OPTIONS);
+  }
+}
+
+{
+
+  package My::ApplicationWithoutOptions;
+  use Sentry::Base 'My::Application';
+
+  sub cgiapp_init ($self) { }
+}
+
+{
+
+  package My::ApplicationWithoutDsn;
+  use Sentry::Base 'My::Application';
+
+  sub cgiapp_init ($self) {
+    $self->param(sentry_options => {});
+  }
+}
+
+sub post_request (%env) {
+  run_app('My::Application', REQUEST_METHOD => 'POST', %env);
+  return events()->[0]{request};
+}
+
+# Returns the output; the application object is gone afterwards
+# What the sent events are about
+sub summaries () {
+  return [
+    map { {
+      type    => $_->{type} // 'event',
+      message => $_->{message}
+        // ($_->{exception} && $_->{exception}{values}[-1]{value}),
+      transaction => $_->{transaction},
+      status      => $_->{contexts}{trace}{status},
+      user        => $_->{user},
+    } } events->@*
+  ];
+}
+
+# Runs a new object of the class, or the given object with a new query
+sub run_app ($class, %env) {
+  my $body = delete $env{body} // '';
+  local %ENV = (
+    %ENV,
+    CGI_APP_RETURN_ONLY => 1,
+    HTTP_HOST           => 'example.com',
+    REQUEST_METHOD      => 'GET',
+    CONTENT_LENGTH      => length $body,
+    %env,
+  );
+  delete local $ENV{SENTRY_DSN};
+  open my $stdin, '<', \$body or die $!;
+  local *STDIN = $stdin;
+
+  # CGI reuses the parameters of the previous request otherwise
+  CGI::initialize_globals();
+
+  my $app = ref $class ? $class->query(CGI->new) && $class : $class->new;
+  my ($out, $err, $result) = capture { $app->run };
+  die $err if $err;
+  return $result;
+}
+
 describe 'CGI::Application::Plugin::Sentry' => sub {
-  my $app;
-  my $http;
-
   before each => sub {
-    $http = Mock::Mojo::UserAgent->new;
-
-    $app = My::Application->new;
-
-    my $client = Sentry::Hub->get_current_hub->client;
-    $client->_transport->_http($http);
+    $transport = Mock::Sentry::Transport::HTTP->new;
+    Sentry::Client->stubs(transport => $transport);
+    @hints       = ();
+    @hinted_apps = ();
   };
 
   describe 'GET mode1' => sub {
     my $out;
-    my $err;
 
     before each => sub {
-      local $ENV{HTTP_HOST}      = 'example.com';
-      local $ENV{HTTPS}          = 'ON';
-      local $ENV{QUERY_STRING}   = 'a=b&d=e';
-      local $ENV{REQUEST_METHOD} = 'GET';
-      local $ENV{REQUEST_URI}    = '/abc/def';
-
-      ($out, $err) = capture {
-        $app->run;
-      };
-
-      die $err if $err;
+      $out = run_app(
+        'My::Application',
+        HTTPS        => 'ON',
+        QUERY_STRING => 'a=b&d=e',
+        REQUEST_URI  => '/abc/def',
+      );
     };
 
-    it 'cleans itself up' => sub {
-      my ($cycle_out, $cycle_err) = capture { find_cycle($app) };
-      warn $cycle_out if $cycle_out;
-      die $cycle_err  if $cycle_err;
-
-      is $cycle_out => '';
-    };
-
-    it 'it returns the unaltered http response' => sub {
+    it 'returns the unaltered http response' => sub {
       is $out, "Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc";
     };
 
-    it 'send an event to the sentry server' => sub {
-      # First: info notification; second: Transaction request
-      is scalar $http->requests->@*, 2;
+    it 'sends the message and the transaction' => sub {
+      is_deeply [map { $_->{type} // $_->{message} } events->@*],
+        ['hello', 'transaction'];
     };
 
-    it 'provided request details' => sub {
-      my $event = $http->requests->[0]{body};
-
-      is_deeply $event->{request}{headers}, { "HTTP_HOST" => "example.com" };
-      is_deeply $event->{request}{query},   { a           => 'b', d => 'e' };
-      is $event->{request}{url}, 'https://example.com/abc/def?a=b&d=e';
+    it 'provides request details' => sub {
+      is_deeply events->[0]{request},
+        {
+          url          => 'https://example.com/abc/def',
+          method       => 'GET',
+          query_string => { a    => 'b',           d                => 'e' },
+          headers      => { Host => 'example.com', 'Content-Length' => 0 },
+        };
     };
 
-    it 'set tags' => sub {
-      my $event = $http->requests->[0]{body};
-
-      is $event->{tags}{bla}, 'blubb';
+    it 'sets tags in the request scope only' => sub {
+      is_deeply [
+        events->[0]{tags}, in_process_scopes,
+        map { $_->tags } @process_scopes,
+        ],
+        [
+          {
+            bla            => 'blubb',
+            runmode        => 'mode1',
+            'cgiapp.class' => 'My::Application'
+          },
+          1,
+          {},
+          {}
+        ];
     };
 
-    it 'send a message to sentry' => sub {
-      my $event = $http->requests->[0]{body};
+    it 'passes the application in the hint' => sub {
+      is_deeply \@hinted_apps, [['My::Application', 1]];
+    };
 
-      is $event->{message}, 'hello';
+    it 'sets server_name instead of tags' => sub {
+      is_deeply [map { $_->{server_name} } events->@*], [hostname, hostname];
+    };
+
+    it 'finishes the transaction with the http status' => sub {
+      my $transaction = events->[1];
+      is_deeply [
+        $transaction->@{qw(transaction transaction_info)},
+        $transaction->{contexts}{trace}{status},
+        $transaction->{tags}{'http.status_code'},
+        ],
+        ['My::Application#mode1', { source => 'component' }, 'ok', 200];
     };
   };
 
+  it 'leaves the application object to be freed after the request' => sub {
+    my $app = My::Application->new;
+    {
+      local $ENV{REQUEST_METHOD}      = 'GET';
+      local $ENV{CGI_APP_RETURN_ONLY} = 1;
+      $app->run;
+    }
+
+    weaken(my $weak_app = $app);
+    undef $app;
+    is $weak_app, undef;
+  };
+
+  describe 'initialization' => sub {
+    it 'happens once as long as the options do not change' => sub {
+
+      run_app('My::Application');
+      my $first = refaddr(Sentry::SDK->get_client);
+      run_app('My::Application');
+      my $second = refaddr(Sentry::SDK->get_client);
+
+      local $My::Application::OPTIONS{release} = '1.2.3';
+      run_app('My::Application');
+      my $third = refaddr(Sentry::SDK->get_client);
+
+      is_deeply [$first == $second, $second == $third], [1, ''];
+    };
+
+    it 'keeps the client but uses the code references of every request' =>
+      sub {
+        local @My::ApplicationWithClosure::SENT_BY;
+
+        run_app('My::ApplicationWithClosure');
+        my $first = refaddr(Sentry::SDK->get_client);
+        run_app('My::ApplicationWithClosure');
+
+        is_deeply [
+          refaddr(Sentry::SDK->get_client),
+          [
+            map { $_ - $My::ApplicationWithClosure::SENT_BY[0] }
+            @My::ApplicationWithClosure::SENT_BY
+          ],
+        ],
+        [$first, [0, 1]];
+      };
+
+    it 'happens again when SENTRY_* variables change' => sub {
+
+      my @clients = map {
+        run_app('My::Application', SENTRY_RELEASE => $_);
+        refaddr(Sentry::SDK->get_client);
+      } qw(1.0 1.0 2.0);
+
+      is_deeply [
+        $clients[0] == $clients[1],
+        $clients[1] == $clients[2],
+        events->[-1]{release}
+        ],
+        [1, '', '2.0'];
+    };
+
+    it 'is left to other applications without options' => sub {
+
+      run_app('My::Application');
+      my $client = refaddr(Sentry::SDK->get_client);
+      run_app('My::ApplicationWithoutOptions');
+
+      is_deeply [refaddr(Sentry::SDK->get_client), scalar events->@*],
+        [$client, 4];
+    };
+
+    # In a new process: the plugin remembers its own initialization
+    it 'keeps a client the application initialized itself' => sub {
+      my $code = <<~'PERL';
+        package My::App;
+        use parent 'CGI::Application';
+        use CGI::Application::Plugin::Sentry;
+        sub setup ($self) { $self->run_modes(start => sub {''}) }
+
+        package main;
+        $ENV{CGI_APP_RETURN_ONLY} = 1;
+        Sentry::SDK->init({ dsn => 'https://key@example.com/1', release => 'own',
+          auto_session_tracking => 0 });
+        My::App->new->run;
+        print Sentry::SDK->get_client->get_options->{release} // 'none';
+        PERL
+      open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
+        '-MSentry::Base', '-MSentry::SDK', '-e', $code
+        or die "Cannot run perl: $!";
+      my $release = do { local $/; <$child> };
+      close $child;
+
+      is_deeply [$release, $?], ['own', 0];
+    };
+
+    it 'keeps a given server_name' => sub {
+      local $My::Application::OPTIONS{server_name} = 'web-1';
+      run_app('My::Application');
+
+      is events->[0]{server_name}, 'web-1';
+    };
+  };
+
+  describe 'http status' => sub {
+    it 'is taken from the headers' => sub {
+      run_app('My::Application', QUERY_STRING => 'rm=not_found');
+      run_app('My::Application', QUERY_STRING => 'rm=redirect_away');
+
+      is_deeply [
+        map { [$_->{tags}{'http.status_code'}, $_->{contexts}{trace}{status}
+        ] } events->@*
+        ],
+        [[404, 'not_found'], [302, 'ok']];
+    };
+
+    it 'is not set when the application prints the headers' => sub {
+      run_app('My::Application', QUERY_STRING => 'rm=prints_headers');
+
+      is_deeply [events->[0]{tags}{'http.status_code'}], [undef];
+    };
+  };
+
+  describe 'request scopes' => sub {
+    it 'send the transaction of a request exiting in teardown' => sub {
+      my $sent = File::Temp->new;
+      local $My::ApplicationExiting::Sent_before_exit = $sent->filename;
+      my $pid = fork // die "fork: $!";
+      if (!$pid) {
+        eval { run_app('My::ApplicationExiting') };
+        POSIX::_exit(1);    # only if it did not exit
+      }
+      waitpid $pid, 0;
+
+      is_deeply [
+        $? >> 8,
+        Sentry::JSON::decode_json(do { local $/ = undef; readline $sent })
+        ],
+        [
+          0,
+          [
+            {
+              type        => 'event',
+              message     => 'hello',
+              transaction => 'My::ApplicationExiting#mode1',
+              status      => undef,
+              user        => undef
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'My::ApplicationExiting#mode1',
+              status      => 'ok',
+              user        => undef
+            },
+          ]
+        ];
+    };
+
+    it 'end each request of an object serving several' => sub {
+      my $app = My::ApplicationReused->new;
+      run_app($app, QUERY_STRING => 'rm=remembers');
+      eval { run_app($app, QUERY_STRING => 'rm=mode1&die_in_prerun=1'); 1 }
+        and fail 'run must die';
+      my $sent_after_failure = events->@*;
+      run_app($app, QUERY_STRING => 'rm=mode1');
+
+      my $remembered = { id => 'remembered' };
+      is_deeply [$sent_after_failure, summaries, in_process_scopes],
+        [
+          4,
+          [
+            {
+              type        => 'event',
+              message     => 'remembers',
+              transaction => 'My::ApplicationReused#remembers',
+              status      => undef,
+              user        => $remembered
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'My::ApplicationReused#remembers',
+              status      => 'ok',
+              user        => $remembered
+            },
+            {
+              type    => 'event',
+              message =>
+              'Error executing class callback in prerun stage: prerun failed',
+              transaction => 'My::ApplicationReused#mode1',
+              status      => undef,
+              user        => undef
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'My::ApplicationReused#mode1',
+              status      => 'internal_error',
+              user        => undef
+            },
+            {
+              type        => 'event',
+              message     => 'hello',
+              transaction => 'My::ApplicationReused#mode1',
+              status      => undef,
+              user        => undef
+            },
+            {
+              type        => 'transaction',
+              message     => undef,
+              transaction => 'My::ApplicationReused#mode1',
+              status      => 'ok',
+              user        => undef
+            },
+          ],
+          1
+        ];
+    };
+
+    it 'keep the data of requests apart' => sub {
+      run_app('My::Application', QUERY_STRING => 'rm=remembers');
+      run_app('My::Application', QUERY_STRING => 'rm=mode1');
+      my @messages = grep { $_->{message} } events->@*;
+
+      is_deeply [
+        (
+          map { {
+            message     => $_->{message},
+            user        => $_->{user},
+            tags        => $_->{tags},
+            breadcrumbs => [map { $_->{message} } $_->{breadcrumbs}->@*],
+          } } @messages
+        ),
+        Sentry::SDK->get_isolation_scope->user,
+        ],
+        [
+          {
+            message => 'remembers',
+            user    => { id => 'remembered' },
+            tags    => {
+              bla            => 'blubb',
+              remembered     => 1,
+              runmode        => 'remembers',
+              'cgiapp.class' => 'My::Application',
+            },
+            breadcrumbs => ['remembered'],
+          },
+          {
+            message => 'hello',
+            user    => undef,
+            tags    => {
+              bla            => 'blubb',
+              runmode        => 'mode1',
+              'cgiapp.class' => 'My::Application',
+            },
+            breadcrumbs => [],
+          },
+          undef,
+        ];
+    };
+
+    it 'do not carry the last event id of the process' => sub {
+      Sentry::SDK->get_isolation_scope->last_event_id('of the process');
+      my $out = run_app('My::Application', QUERY_STRING => 'rm=last_event');
+      Sentry::SDK->get_isolation_scope->last_event_id(undef);
+
+      like $out, qr/\nnone\z/;
+    };
+
+    it 'are left even if finishing the transaction fails' => sub {
+      Sentry::Tracing::Transaction->stubs(finish => sub { die "boom\n" });
+
+      # run_app dies with what the application wrote to STDERR
+      my $stderr = eval { run_app('My::Application'); '' } // $@;
+
+      is_deeply [$stderr =~ /(Sentry::SDK failed: boom)/, in_process_scopes],
+        ['Sentry::SDK failed: boom', 1];
+    };
+  };
+
+  describe 'exceptions' => sub {
+    my $mechanism = { type => 'auto.http.cgi_application', handled => 0 };
+
+    it 'are captured as unhandled with error_mode' => sub {
+      my $out
+        = run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        $out =~ /(error: oops)/,
+        $hints[0]{mechanism},
+        events->[1]{contexts}{trace}{status},
+        events->[1]{tags}{'http.status_code'},
+        in_process_scopes,
+        ],
+        ['error: oops', $mechanism, 'internal_error', 500, 1];
+    };
+
+    it 'are captured as unhandled without error_mode' => sub {
+      eval { run_app('My::Application', QUERY_STRING => 'rm=dies'); 1 }
+        and fail 'run must die';
+
+      is_deeply [
+        scalar events->@*,                    $hints[0]{mechanism},
+        events->[1]{contexts}{trace}{status}, in_process_scopes,
+        ],
+        [2, $mechanism, 'internal_error', 1];
+    };
+
+    # Like sentry-python, which counts only server errors as failures
+    it 'are answers if error_mode answers with a client error' => sub {
+      run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        map { [
+          $_->{type}, $_->{contexts}{trace}{status},
+          $_->{tags}{'http.status_code'}
+        ] } events->@*
+        ],
+        [['transaction', 'not_found', 404]];
+    };
+
+    it 'are answers if error_mode answers with a redirect' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page = sub ($self, $) {
+        $self->header_type('redirect');
+        $self->header_props(-url => 'https://example.com/login');
+        return '';
+      };
+      run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        map { [
+          $_->{type}, $_->{contexts}{trace}{status},
+          $_->{tags}{'http.status_code'}
+        ] } events->@*
+        ],
+        [['transaction', 'ok', 302]];
+    };
+
+    # Decided after error_mode, from where the exception was thrown
+    it 'answered with a server error keep the stack of the run mode' => sub {
+      run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        events->[0]{exception}{values}[-1]{stacktrace}{frames}[-1]
+          ->@{qw(function line)},
+        events->[1]{type},
+        ],
+        ['My::Application::dies', My::Application::DIES_LINE, 'transaction'];
+    };
+
+    it 'are captured once if error_mode dies with them' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page
+        = sub ($self, $error) { die "error page failed\n" };
+      eval {
+        run_app('My::ApplicationWithNotFoundErrors',
+          QUERY_STRING => 'rm=dies');
+        1;
+      } and fail 'run must die';
+
+      is_deeply [
+        map { [
+          $_->{type} // 'event',
+          ($_->{exception} || { values => [{}] })->{values}[-1]{value},
+          $_->{contexts}{trace}{status},
+        ] } events->@*
+        ],
+        [['event', "oops", undef], ['transaction', undef, 'internal_error']];
+    };
+
+    # A common error_mode answers some exceptions and rethrows the rest
+    it 'rethrown by error_mode keep the stack of the run mode' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page
+        = sub ($self, $error) { die $error };
+      eval {
+        run_app('My::ApplicationWithNotFoundErrors',
+          QUERY_STRING => 'rm=dies');
+        1;
+      } and fail 'run must die';
+
+      is_deeply [
+        map {
+          $_->{exception}{values}[-1]{stacktrace}{frames}[-1]
+            ->@{qw(function line)}
+        } grep { !$_->{type} } events->@*
+        ],
+        ['My::Application::dies', My::Application::DIES_LINE];
+    };
+
+    it 'answered do not stand for a later failure' => sub {
+      no warnings qw(once redefine);
+      local *My::ApplicationWithNotFoundErrors::cgiapp_postrun
+        = sub { die "postrun failed\n" };
+      eval {
+        run_app('My::ApplicationWithNotFoundErrors',
+          QUERY_STRING => 'rm=dies');
+        1;
+      } and fail 'run must die';
+
+      is_deeply [
+        map { [
+          $_->{type} // 'event',
+          ($_->{exception} || { values => [{}] })->{values}[-1]{value},
+        ] } events->@*
+        ],
+        [
+          [
+            'event',
+            'Error executing class callback in postrun stage: postrun failed'
+          ],
+          ['transaction', undef]
+        ];
+    };
+
+    it 'fail requests whose error_mode sets no status' => sub {
+      no warnings 'redefine';
+      local *My::ApplicationWithNotFoundErrors::error_page
+        = sub ($self, $error) {"error: $error"};
+      run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
+
+      is_deeply [
+        events->[1]->{contexts}{trace}{status},
+        events->[1]{tags}{'http.status_code'},
+        ],
+        ['internal_error', 200];
+    };
+
+    it 'are sent with their mechanism' => sub {
+      run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
+
+      # A JSON boolean: as which value it compares depends on the JSON module
+      is_deeply events->[0]{exception}{values}[-1]{mechanism},
+        { $mechanism->%*, handled => false };
+    };
+
+    it 'outside of run modes are captured and end the request' => sub {
+      eval { run_app('My::ApplicationDyingInPrerun'); 1 }
+        and fail 'run must die';
+
+      is_deeply [
+        [map { $_->{type} // 'event' } events->@*],
+        events->[0]{exception}{values}[-1]{value},
+        $hints[0]{mechanism},
+        events->[1]{contexts}{trace}{status},
+        events->[1]{transaction},
+        in_process_scopes,
+        ],
+        [
+          ['event', 'transaction'],
+          'Error executing class callback in prerun stage: prerun failed',
+          $mechanism,
+          'internal_error',
+          'My::ApplicationDyingInPrerun#mode1',
+          1
+        ];
+    };
+  };
+
+  describe 'request data' => sub {
+    it 'is only collected when an event or transaction needs it' => sub {
+      my $collected = 0;
+      my $original  = \&Sentry::Web::RequestData::CGI::body;
+      no warnings 'redefine';
+      local *Sentry::Web::RequestData::CGI::body
+        = sub { $collected++; $original->(@_) };
+      local $My::Application::OPTIONS{traces_sample_rate} = 0;
+
+      run_app('My::Application', QUERY_STRING => 'rm=not_found');
+      my $without_events = $collected;
+      run_app('My::Application');
+
+      is_deeply [$without_events, $collected, events->[0]{request}{method}],
+        [0, 1, 'GET'];
+    };
+
+    it 'is left out if collecting it fails' => sub {
+      no warnings 'redefine';
+      local *Sentry::Web::RequestData::CGI::headers
+        = sub { die "broken query\n" };
+
+      # run_app dies with what the application wrote to STDERR
+      my $stderr = eval {
+        run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
+        '';
+      } // $@;
+
+      is_deeply [
+        [map { [$_->{type} // 'event', $_->{request}] } events->@*],
+        $stderr =~ /(failed to collect the request data: broken query)/,
+        ],
+        [
+          [['event', undef], ['transaction', undef]],
+          'failed to collect the request data: broken query'
+        ];
+    };
+
+    it 'filters credentials and personal data' => sub {
+      my $request = post_request(
+        HTTP_AUTHORIZATION => 'Basic abc',
+        HTTP_COOKIE        => 'session=abc',
+        QUERY_STRING       => 'token=abc&page=2',
+        CONTENT_TYPE       => 'application/x-www-form-urlencoded',
+        body               => 'user=jane&password=secret',
+        SERVER_NAME        => 'example.com',
+        DB_PASSWORD        => 'secret',
+      );
+
+      is_deeply [$request->@{qw(query_string data cookies headers env)}],
+        [
+          { token => '[Filtered]', page     => 2 },
+          { user  => 'jane',       password => '[Filtered]' },
+          undef,
+          {
+            Host             => 'example.com',
+            Authorization    => '[Filtered]',
+            Cookie           => '[Filtered]',
+            'Content-Type'   => 'application/x-www-form-urlencoded',
+            'Content-Length' => 25,
+          },
+          { SERVER_NAME => 'example.com' },
+        ];
+    };
+
+    it 'contains scrubbed JSON bodies of POST and PUT' => sub {
+      my %json = (
+        CONTENT_TYPE => 'application/json; charset=utf-8',
+        body         => '{"user":"jane","password":"secret"}',
+      );
+      my $post = post_request(%json);
+      $transport->clear;
+      my $put = post_request(%json, REQUEST_METHOD => 'PUT');
+
+      my $data = { user => 'jane', password => '[Filtered]' };
+      is_deeply [$post->{data}, $put->{data}], [$data, $data];
+    };
+
+    it 'leaves out other bodies' => sub {
+      my $request
+        = post_request(CONTENT_TYPE => 'text/plain', body => 'password=secret');
+
+      is_deeply $request->{data}, undef;
+    };
+
+    it 'leaves out uploads' => sub {
+      my $body = join "\r\n", '--XX',
+        'Content-Disposition: form-data; name="file"; filename="a.txt"',
+        'Content-Type: text/plain', '', 'content', '--XX',
+        'Content-Disposition: form-data; name="name"', '', 'jane', '--XX--', '';
+      my $request = post_request(
+        CONTENT_TYPE => 'multipart/form-data; boundary=XX',
+        body         => $body,
+      );
+
+      is_deeply $request->{data}, { name => 'jane' };
+    };
+  };
+
+  describe 'sending' => sub {
+    my $sender;
+
+    before each => sub {
+      $sender = Mock::Sentry::Sender->new;
+      Sentry::Client->stubs(
+        transport => Sentry::Transport::Http->new(
+          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+          _sender      => $sender,
+          _loop_sender => $sender,
+        )
+      );
+    };
+
+    it 'happens once the printed response is flushed' => sub {
+      my $out = File::Temp->new;
+      my @printed_when_sending;
+      my $send = \&Mock::Sentry::Sender::send;
+      no warnings 'redefine';
+      local *Mock::Sentry::Sender::send = sub ($self, @requests) {
+        push @printed_when_sending, -s $out->filename;
+        return $self->$send(@requests);
+      };
+
+      {
+        open my $stdout, '>', $out->filename or die $!;
+        local *STDOUT = $stdout;
+        local %ENV
+          = (%ENV, HTTP_HOST => 'example.com', REQUEST_METHOD => 'GET');
+        delete local $ENV{CGI_APP_RETURN_ONLY};
+        delete local $ENV{SENTRY_DSN};
+        CGI::initialize_globals();
+        My::Application->new->run;
+      }
+
+      my $printed = -s $out->filename;
+      is_deeply [$printed > 0, \@printed_when_sending],
+        [1, [$printed, $printed]];
+    };
+
+    it 'happens after run() has produced the response' => sub {
+      my ($torn_down, @torn_down_when_sending);
+      local $My::Application::On_teardown = sub { $torn_down = 1 };
+      my $send = \&Mock::Sentry::Sender::send;
+      no warnings 'redefine';
+      local *Mock::Sentry::Sender::send = sub ($self, @requests) {
+        push @torn_down_when_sending, $torn_down;
+        return $self->$send(@requests);
+      };
+
+      my $out = run_app('My::Application');
+
+      is_deeply [
+        !!($out =~ /abc\z/),
+        [
+          map { $_->{envelope}{items}[0]{header}{type} }
+            $sender->requests->@*
+        ],
+        \@torn_down_when_sending
+        ],
+        [!!1, ['event', 'transaction'], [1, 1]];
+    };
+  };
+
+  describe 'sending after run() died' => sub {
+    my $sender;
+
+    before each => sub {
+      $sender = Mock::Sentry::Sender->new;
+      Sentry::Client->stubs(
+        transport => Sentry::Transport::Http->new(
+          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+          _sender      => $sender,
+          _loop_sender => $sender,
+        )
+      );
+    };
+
+    it 'sends before the exception leaves run' => sub {
+      eval { run_app('My::Application', QUERY_STRING => 'rm=dies'); 1 }
+        and fail 'run must die';
+
+      is_deeply [map { $_->{envelope}{items}[0]{header}{type} }
+          $sender->requests->@*], ['event', 'transaction'];
+    };
+  };
+
+  describe 'without a DSN' => sub {
+    it 'serves the request' => sub {
+      is run_app('My::ApplicationWithoutDsn'),
+        "Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc";
+    };
+  };
 };
 
 runtests;

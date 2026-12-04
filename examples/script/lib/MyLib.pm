@@ -20,14 +20,9 @@ sub foo1 ($self, $value) {
 }
 
 sub foo2 ($self, $value, $x = undef) {
-  $self->ua->get('https://www.google.com/?rnd=' . rand());
-  $self->ua->get('https://www.google.com/?rnd=' . rand());
-  $self->ua->get('https://www.google.com/?rnd=' . rand());
-  $self->ua->get('https://www.google.com/?rnd=' . rand());
-
-  my $url = 'https://www.heise.de/select/?rnd=' . rand();
-  $self->ua->get('https://www.heise.de/does-not-exist');
-  my $tx = $self->ua->get($url);
+  $self->ua->get('https://example.com/?page=' . $_) for 1 .. 3;
+  $self->ua->get('https://example.com/does-not-exist');
+  $self->ua->get('https://user:secret@example.org/?api_key=filtered');
 
   Sentry::SDK->add_breadcrumb({
     message  => 'breadcrumb in foo2',
@@ -56,9 +51,7 @@ sub foo3 {
     }
   });
 
-  die 'exception aus ScriptLib.pm';
-  # Mojo::Exception->throw('exception aus ScriptLib.pm');
-  # croak 'exception aus ScriptLib.pm';
+  die 'exception from MyLib.pm';
 }
 
 1;

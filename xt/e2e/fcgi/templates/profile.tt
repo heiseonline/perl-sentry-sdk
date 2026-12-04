@@ -1,0 +1,5 @@
+<h2>Orders</h2>
+<ul>
+[% FOREACH order IN orders %]  <li>Order [% order.id %]: [% order.total %]</li>
+[% END %]</ul>
+<p>You may like: [% recommendations.skus.join(', ') %]</p>

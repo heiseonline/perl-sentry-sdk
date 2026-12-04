@@ -1,0 +1,603 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+use Local::NeedsMojolicious;
+
+use Capture::Tiny      qw(capture_stderr);
+use IO::Compress::Gzip qw(gzip);
+use Local::HttpServer;
+use Mock::Mojo::Response;
+use Mock::Mojo::UserAgent;
+use Mock::Sentry::Sender;
+use Mojo::IOLoop;
+use Mojo::Server::Daemon;
+use Mojo::UserAgent ();
+use Sentry::DSN;
+use Sentry::Envelope;
+use Sentry::Transport::Connection;
+use Sentry::Transport::Http;
+use Sentry::Transport::Sender::Mojo;
+use Sentry::Transport::State;
+use Time::HiRes;
+
+# The proxy of the developer's machine must not get in the way
+delete @ENV{
+  qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
+  qw(no_proxy NO_PROXY)
+};
+
+sub connection (%options) {
+  return Sentry::Transport::Connection->new(
+    url => 'https://sentry.example.com/api/1',
+    %options
+  );
+}
+
+sub send_event ($transport, $event = {}) {
+  return $transport->send_envelope(
+    Sentry::Envelope->for_event($event, $transport->dsn));
+}
+
+sub response (%attributes) {
+  return Mock::Mojo::Response->new(
+    is_error => ($attributes{code} // 200) >= 400,
+    %attributes
+  );
+}
+
+# Runs the callbacks on consecutive ticks of the event loop
+sub on_ticks (@callbacks) {
+  my @result;
+  my $tick;
+  $tick = sub {
+    my $cb = shift @callbacks;
+    @result = $cb->();
+    return Mojo::IOLoop->next_tick($tick) if @callbacks;
+    undef $tick;
+    Mojo::IOLoop->stop;
+  };
+  Mojo::IOLoop->next_tick($tick);
+  Mojo::IOLoop->start;
+  return @result;
+}
+
+# Runs $cb in an event loop the sender has seen iterating
+sub in_loop ($cb) {
+  return on_ticks(sub { Sentry::Transport::Sender::Mojo->is_usable }, $cb);
+}
+
+# A Sentry receiving envelopes
+sub sentry ($received) {
+  my $app = Mojolicious->new;
+  $app->log->level('fatal');
+  $app->routes->post(
+    '/api/1/envelope' => sub ($c) {
+      push $received->@*,
+        Mock::Sentry::Sender::parse_envelope($c->req->body)
+        ->{items}[0]{payload};
+      $c->render(json => { id => 'x' });
+    }
+  );
+  my $daemon = Mojo::Server::Daemon->new(
+    app    => $app,
+    listen => ['http://127.0.0.1'],
+    silent => 1,
+  )->start;
+  return $daemon;
+}
+
+describe 'Sentry::Transport::Sender::Mojo' => sub {
+  my ($http, $blocking, $transport);
+
+  # [requests of the loop sender in the background, of the blocking one]
+  my $sent = sub () {
+    return [scalar $http->requests->@*, scalar $blocking->requests->@*];
+  };
+
+  before each => sub {
+    Sentry::Transport::Sender::Mojo->reset_process_state;
+    Sentry::Transport::State->reset_all;
+    $http      = Mock::Mojo::UserAgent->new(defer => 1);
+    $blocking  = Mock::Sentry::Sender->new;
+    $transport = Sentry::Transport::Http->new(
+      dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+      _sender      => $blocking,
+      _loop_sender => Sentry::Transport::Sender::Mojo->new(
+        _http      => $http,
+        connection => connection()
+      ),
+    );
+  };
+
+  after each => sub {
+    $http->respond;
+  };
+
+  it 'sends in the background of a running loop' => sub {
+    in_loop(sub { send_event($transport) });
+
+    is_deeply $sent->(), [1, 0];
+  };
+
+  it 'leaves sending to the blocking sender outside of the loop' => sub {
+    send_event($transport);
+
+    is_deeply $sent->(), [0, 1];
+  };
+
+  it 'leaves sending to the blocking sender until the loop iterated' => sub {
+    on_ticks(sub { send_event($transport) }, sub { send_event($transport) });
+
+    is_deeply $sent->(), [1, 1];
+  };
+
+  it 'rejects requests beyond 30 pending, and the transport is unhealthy' =>
+    sub {
+      my @healthy;
+      my $stderr = capture_stderr {
+        in_loop(sub {
+          send_event($transport) for 1 .. 29;
+          push @healthy, $transport->is_healthy;
+          send_event($transport) for 1 .. 2;
+          push @healthy, $transport->is_healthy;
+        });
+      };
+
+      is_deeply [$sent->(), !!($stderr =~ /Too many envelopes pending/),
+        @healthy],
+      [[30, 0], !!1, !!1, !!0];
+    };
+
+  it 'hands its responses to the transport' => sub {
+    $http->next_response(response(code => 503));
+    my $stderr = capture_stderr {
+      in_loop(sub { send_event($transport) });
+      $http->respond;
+    };
+
+    like $stderr, qr/Sentry rejected envelope: 503/;
+  };
+
+  describe 'if Mojolicious does not work as expected' => sub {
+    it
+      'warns once about missing API and leaves sending to the blocking sender'
+      => sub {
+        no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+        local *{'Mojo::Headers::header'};
+
+        my $stderr = capture_stderr {
+          in_loop(sub { send_event($transport) for 1 .. 2 });
+        };
+
+        is_deeply [$sent->(), [$stderr =~ /lacks header/g]],
+        [[0, 2], ['lacks header']];
+      };
+
+    it
+      'warns once if posting dies and leaves sending to the blocking sender' =>
+      sub {
+        no warnings 'redefine';
+        local *Mock::Mojo::UserAgent::post = sub { die "broken\n" };
+
+        my $stderr = capture_stderr {
+          in_loop(sub { send_event($transport) for 1 .. 2 });
+        };
+
+        is_deeply [$sent->(), [$stderr =~ /broken/g]], [[0, 2], ['broken']];
+      };
+  };
+
+  describe 'if the application did not load Mojo::UserAgent' => sub {
+    my $load = sub ($source) {
+
+      # Not with delete local: a failed require leaves a read-only entry
+      my $loaded = delete $INC{'Mojo/UserAgent.pm'};
+      local @INC = (
+        sub ($hook, $file) {
+          return if $file ne 'Mojo/UserAgent.pm';
+          open my $fh, '<', \$source or die $!;
+          return $fh;
+        },
+        @INC
+      );
+      my $stderr = capture_stderr {
+        in_loop(sub { send_event($transport) })
+      };
+      my $loaded_again = !!delete $INC{'Mojo/UserAgent.pm'};
+      $INC{'Mojo/UserAgent.pm'} = $loaded;
+      return [$sent->(), $loaded_again, $stderr];
+    };
+
+    it 'loads it, as part of Mojolicious' => sub {
+      is_deeply $load->('1;'), [[1, 0], !!1, ''];
+    };
+
+    it 'leaves sending to the blocking sender if loading fails' => sub {
+      my ($sent, undef, $stderr) = $load->('die "broken\n";')->@*;
+
+      is_deeply [$sent, $stderr =~ /Loading Mojo::UserAgent failed: broken/],
+        [[0, 1], 1];
+    };
+  };
+
+  it 'leaves https to the blocking sender if Mojo cannot do TLS' => sub {
+    no warnings 'redefine';
+    local *Mojo::IOLoop::TLS::can_tls = sub {0};
+    my $stderr = capture_stderr {
+      in_loop(sub { send_event($transport) for 1 .. 2 })
+    };
+
+    is_deeply [$sent->(), [$stderr =~ /IO::Socket::SSL 2.009\+ required/g]],
+      [[0, 2], ['IO::Socket::SSL 2.009+ required']];
+  };
+
+  it 'counts a response it cannot read as failure and gives up' => sub {
+    no warnings 'redefine';
+    local *Mock::Mojo::Response::code = sub { die "drift\n" };
+    my $stderr = capture_stderr {
+      in_loop(sub { send_event($transport) });
+      $http->respond;
+    };
+    my ($usable)
+      = in_loop(sub { Sentry::Transport::Sender::Mojo->is_usable });
+
+    is_deeply [
+      $sent->(), $usable,
+      [$stderr   =~ /Reading the response failed: drift/g],
+      !!($stderr =~ /Sending envelope failed: unreadable response/),
+      ],
+      [[1, 0], 0, ['Reading the response failed: drift'], !!1];
+  };
+
+  describe 'configures its user agent' => sub {
+    local @ENV{
+      qw(MOJO_INSECURE MOJO_MAX_REDIRECTS MOJO_CA_FILE MOJO_INACTIVITY_TIMEOUT)}
+      = (1, 3, '/env-ca.pem', 300);
+
+    my $configured = sub (%options) {
+      my $ua = Sentry::Transport::Sender::Mojo->new(
+        connection => connection(%options))->_http;
+      return {
+        insecure           => $ua->insecure,
+        max_redirects      => $ua->max_redirects,
+        ca                 => $ua->ca,
+        proxy              => [$ua->proxy->http, $ua->proxy->https],
+        max_connections    => $ua->max_connections,
+        inactivity_timeout => $ua->inactivity_timeout,
+        $ua->can('tls_options')
+        ? (verify_mode => $ua->tls_options->{SSL_verify_mode})
+        : (),
+      };
+    };
+    my %verify
+      = Mojo::UserAgent->can('tls_options') ? (verify_mode => 1) : ();
+
+    it 'with the connection, nothing of the environment' => sub {
+      is_deeply [
+        $configured->(),
+        $configured->(
+          ca_certs    => '/ca.pem',
+          https_proxy => 'http://proxy.example.com'
+        )
+        ],
+        [
+          {
+            insecure           => 0,
+            max_redirects      => 0,
+            ca                 => undef,
+            proxy              => [undef, undef],
+            max_connections    => 1,
+            inactivity_timeout => 30,
+            %verify
+          },
+          {
+            insecure           => 0,
+            max_redirects      => 0,
+            ca                 => '/ca.pem',
+            proxy              => [('http://proxy.example.com') x 2],
+            max_connections    => 1,
+            inactivity_timeout => 30,
+            %verify
+          },
+        ];
+    };
+  };
+
+  describe 'never keeps a response body' => sub {
+
+    # [status, body size, whether it asked for compression]
+    my $response_to = sub ($status_line, @headers) {
+      gzip \('0' x 1_000_000) => \my $compressed;
+      my $server
+        = Local::HttpServer->start(join "\r\n", $status_line, @headers,
+          'Content-Length: ' . length $compressed,
+          '', $compressed);
+      my $ua = Sentry::Transport::Sender::Mojo->new(
+        connection => connection(url => $server->url('/api/1')))->_http;
+
+      my $res;
+      $ua->post(
+        $server->url('/api/1/envelope/') => {} => 'envelope' => sub ($, $tx) {
+          $res = $tx->res;
+          Mojo::IOLoop->stop;
+        }
+      );
+      my $timeout = Mojo::IOLoop->timer(5 => sub { Mojo::IOLoop->stop });
+      Mojo::IOLoop->start;
+      Mojo::IOLoop->remove($timeout);
+      $server->stop;
+      return [
+        $res->code,
+        $res->content->is_multipart ? 'multipart' : $res->content->body_size,
+        !!($server->requests->[0] =~ /^Accept-Encoding:/mi)
+      ];
+    };
+
+    use constant OK => 'HTTP/1.1 200 OK';
+
+    it 'nor decompresses it' => sub {
+      is_deeply $response_to->(OK, 'Content-Encoding: gzip'), [200, 0, !!0];
+    };
+
+    it 'nor parses its parts' => sub {
+      is_deeply $response_to->(OK,
+        'Content-Type: multipart/mixed; boundary=x'), [200, 0, !!0];
+    };
+
+    it 'nor that of the response after an informational one' => sub {
+      is_deeply $response_to->(
+        "HTTP/1.1 100 Continue\r\n\r\n" . OK,
+        'Content-Encoding: gzip'
+        ),
+        [200, 0, !!0];
+    };
+  };
+
+  describe 'counting pending requests' => sub {
+    it 'forgets those a reset of the loop dropped' => sub {
+      my $emits_reset;
+      Mojo::IOLoop->singleton->once(reset => sub { $emits_reset = 1 });
+      Mojo::IOLoop->reset;
+      return pass 'Mojolicious emits no reset event' if !$emits_reset;
+
+      in_loop(sub { send_event($transport) for 1 .. 30 });
+      Mojo::IOLoop->reset;
+      in_loop(sub { send_event($transport) });
+
+      is_deeply $sent->(), [31, 0];
+    };
+
+    it 'forgets those that outlived their timeouts' => sub {
+      in_loop(sub { send_event($transport) for 1 .. 30 });
+      my $later = Time::HiRes::time + 100;
+      no warnings 'redefine';
+      local *Time::HiRes::time = sub {$later};
+      in_loop(sub { send_event($transport) });
+
+      is_deeply $sent->(), [31, 0];
+    };
+  };
+
+  describe 'after a fork' => sub {
+    it 'starts with fresh pending requests' => sub {
+      in_loop(sub { send_event($transport) for 1 .. 30 });
+
+      local $$ = $$ + 1;
+      my $started = Time::HiRes::time;
+      my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
+      my $waited  = Time::HiRes::time - $started;
+      in_loop(sub { send_event($transport) });
+
+      # Waiting for the parent's requests would take the whole 5 seconds
+      is_deeply [$flushed, $waited < 4, $sent->()], [1, 1, [31, 0]];
+    };
+
+    it 'leaves sending to the blocking sender in the loop of the parent' =>
+      sub {
+        in_loop(sub {
+          send_event($transport);
+          local $$ = $$ + 1;
+          send_event($transport);
+        });
+
+        is_deeply $sent->(), [1, 1];
+      };
+
+    it 'ignores responses to requests of the parent' => sub {
+      in_loop(sub { send_event($transport) });
+      local $$ = $$ + 1;
+      $http->next_response(response(code => 503));
+      $http->respond;
+      send_event($transport);
+
+      is_deeply $sent->(), [1, 1];
+    };
+  };
+
+  describe 'with a Sentry' => sub {
+    my (@received, $daemon);
+
+    before each => sub {
+      @received  = ();
+      $daemon    = sentry(\@received);
+      $transport = Sentry::Transport::Http->new(
+        dsn => Sentry::DSN->parse(
+          'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
+        ),
+        _sender => $blocking,
+      );
+    };
+
+    it 'flush() waits for pending events' => sub {
+      my ($result)
+        = in_loop(sub { send_event($transport, { message => 'in loop' }) });
+      my $received_before_flush = scalar @received;
+
+      my $flushed = $transport->flush(5);
+
+      is_deeply [$result, $received_before_flush, $flushed, \@received],
+        [undef, 0, 1, [{ message => 'in loop' }]];
+    };
+
+    it 'delivers events although the loop is blocked for a while' => sub {
+      my $stderr = capture_stderr {
+        in_loop(sub {
+          send_event($transport, { message => 'blocked' });
+
+          # A handler making a synchronous call
+          Time::HiRes::sleep(3);
+        });
+        in_loop(sub { send_event($transport, { message => 'afterwards' }) });
+        $transport->flush(5);
+      };
+
+      # Both requests run at once, so either may arrive first
+      my @by_message = sort { $a->{message} cmp $b->{message} } @received;
+      is_deeply [
+        \@by_message, $stderr,
+        $transport->client_reports->discarded_events
+        ],
+        [[{ message => 'afterwards' }, { message => 'blocked' }], '', []];
+    };
+  };
+
+  it 'keeps one connection of those of requests sent at once' => sub {
+    my (%remote_ports, $open);
+    my $app = Mojolicious->new;
+    $app->log->level('fatal');
+    $app->routes->post(
+      '/api/1/envelope' => sub ($c) {
+        my $id = $c->tx->connection;
+        if (!$remote_ports{ $c->tx->remote_port }++) {
+          $open++;
+          Mojo::IOLoop->stream($id)->on(close => sub { $open-- });
+        }
+        $c->render(json => { id => 'x' });
+      }
+    );
+    my $daemon = Mojo::Server::Daemon->new(
+      app    => $app,
+      listen => ['http://127.0.0.1'],
+      silent => 1,
+    )->start;
+    my $transport = Sentry::Transport::Http->new(
+      dsn => Sentry::DSN->parse(
+        'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
+      ),
+      _sender => $blocking,
+    );
+
+    in_loop(sub { send_event($transport) for 1 .. 3 });
+    $transport->flush(5);
+
+    # The closed connections reach the server
+    my $timer = Mojo::IOLoop->timer(0.2 => sub { Mojo::IOLoop->stop });
+    Mojo::IOLoop->start;
+    Mojo::IOLoop->remove($timer);
+
+    is_deeply [scalar keys %remote_ports, $open], [3, 1];
+  };
+
+  it 'sends right away once the application says the loop iterates' => sub {
+    on_ticks(sub {
+      Sentry::Transport::Sender::Mojo->loop_iterates;
+      send_event($transport);
+    });
+
+    is_deeply $sent->(), [1, 0];
+  };
+
+  it 'does not make other requests wait for a Sentry that never answers' =>
+    sub {
+      my $sentry    = Local::HttpServer->start(undef);
+      my $transport = Sentry::Transport::Http->new(
+        dsn =>
+        Sentry::DSN->parse('http://key@127.0.0.1:' . $sentry->port . '/1'),
+        http_timeout => 4,
+      );
+      my $app = Mojolicious->new;
+      $app->log->level('fatal');
+      $app->routes->get(
+        '/capture' => sub ($c) {
+          Sentry::Transport::Sender::Mojo->loop_iterates;
+          send_event($transport, { message => 'hanging' });
+          $c->render(text => 'captured');
+        }
+      );
+      $app->routes->get('/other' => sub ($c) { $c->render(text => 'other') });
+      my $daemon = Mojo::Server::Daemon->new(
+        app    => $app,
+        listen => ['http://127.0.0.1'],
+        silent => 1,
+      )->start;
+      my $url = 'http://127.0.0.1:' . $daemon->ports->[0];
+      my $ua  = Mojo::UserAgent->new;
+
+      my (@bodies, $waited);
+      my $started = Time::HiRes::time;
+      $ua->get(
+        "$url/capture" => sub ($ua, $tx) {
+          push @bodies, $tx->res->body;
+          $ua->get(
+            "$url/other" => sub ($ua, $tx) {
+              push @bodies, $tx->res->body;
+              $waited = Time::HiRes::time - $started;
+              Mojo::IOLoop->stop;
+            }
+          );
+        }
+      );
+      my $timeout = Mojo::IOLoop->timer(5 => sub { Mojo::IOLoop->stop });
+      Mojo::IOLoop->start;
+      Mojo::IOLoop->remove($timeout);
+
+      # Mojolicious 8.0 fails the pending request on reset
+      capture_stderr { Mojo::IOLoop->reset };
+      $sentry->stop;
+
+      # Waiting for Sentry would take http_timeout
+      is_deeply [\@bodies, $waited < 3], [['captured', 'other'], 1];
+    };
+
+  describe 'with a Sentry using TLS' => sub {
+    my $send_with = sub (%options) {
+      my $server = Local::HttpServer->start_tls(
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+      my $transport = Sentry::Transport::Http->new(
+        dsn =>
+          Sentry::DSN->parse('https://key@127.0.0.1:' . $server->port . '/1'),
+        _sender => $blocking,
+        %options
+      );
+      my $stderr = capture_stderr {
+        in_loop(sub { send_event($transport) });
+        $transport->flush(5);
+      };
+      $server->stop;
+      return [scalar $server->requests->@*, $stderr];
+    };
+
+    it 'verifies its certificate' => sub {
+      my ($received, $stderr) = $send_with->()->@*;
+
+      is_deeply [$received, !!($stderr =~ /certificate verify failed/i)],
+        [0, !!1];
+    };
+
+    it 'trusts the certificates of ca_certs' => sub {
+      is_deeply $send_with->(ca_certs => Local::HttpServer->ca_file), [1, ''];
+    };
+  };
+
+  it 'flush() gives up after the timeout' => sub {
+    in_loop(sub { send_event($transport) });
+
+    my $started = Time::HiRes::time;
+    my $flushed = Sentry::Transport::Sender::Mojo->flush(0.2);
+    my $waited  = Time::HiRes::time - $started;
+
+    is_deeply [$flushed, $waited >= 0.2 && $waited < 3], [!!0, 1];
+  };
+};
+
+runtests;

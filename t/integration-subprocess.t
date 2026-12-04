@@ -1,0 +1,339 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Capture::Tiny qw(capture);
+use IPC::Cmd      ();
+use IPC::Open2    qw(open2);
+use IPC::Open3    qw(open3);
+use Sentry::Client;
+use Sentry::Integration::Subprocess qw(command_description);
+use Sentry::Scope;
+use Sentry::Tracing::Span;
+use Sentry::Util qw(as_sdk_io);
+
+my $integration;
+
+my $init = sub (%options) {
+  Sentry::Scope->_reset;
+  $integration = Sentry::Integration::Subprocess->new;
+  Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+    _options => { integrations => [$integration], %options }
+  ));
+};
+$init->();
+Sentry::Integration::Subprocess->new->setup_once(sub { });
+
+# A perl printing what its argument says
+sub perl_command (@code) {
+  return [$^X, '-e', join ';', @code];
+}
+
+sub shell_command ($command) {
+  return join ' ', map {"'$_'"} $command->@*;
+}
+
+# Spans as [op, description, origin, data, status]
+sub spans ($span) {
+  return [map { [$_->op, $_->description, $_->origin, $_->data, $_->status] }
+      $span->spans->@*];
+}
+
+sub breadcrumbs () {
+  return [
+    map {
+      my %crumb = %$_;
+      delete $crumb{timestamp};
+      \%crumb;
+    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+  ];
+}
+
+sub in_transaction ($code) {
+  my $transaction = Sentry::Tracing::Span->new;
+  Sentry::Scope->get_current_scope->set_span($transaction);
+  $code->();
+  return $transaction;
+}
+
+describe 'Backticks' => sub {
+  before each => sub { $init->() };
+
+  it 'are recorded as span until the command has ended' => sub {
+    my $command     = shell_command(perl_command('exit 3'));
+    my $transaction = in_transaction(sub { my $output = `$command` });
+
+    is_deeply spans($transaction),
+      [[
+        'subprocess', $command,
+        'auto.subprocess.readpipe', { 'process.exit.code' => 3 },
+        'internal_error'
+      ]];
+  };
+
+  it 'are recorded as breadcrumb, also without transaction' => sub {
+    my $command = shell_command(perl_command('print 1'));
+    my $output  = qx{$command};
+
+    is_deeply breadcrumbs(),
+      [{
+        type     => 'subprocess',
+        category => 'subprocess',
+        message  => $command,
+        data     => { 'process.exit.code' => 0 },
+      }];
+  };
+
+  it 'give the command the trace of their span' => sub {
+    $init->(traces_sample_rate => 1);
+    my $command = shell_command(
+      perl_command('print "$ENV{SENTRY_TRACE} $ENV{SENTRY_BAGGAGE}"'));
+    my $output;
+    my $transaction = in_transaction(sub { $output = `$command` });
+
+    my ($trace, $baggage) = split / /, $output;
+    is_deeply [
+      $trace,
+      $baggage =~ /\bsentry-trace_id=([0-9a-f]{32})\b/,
+      exists $ENV{SENTRY_TRACE},
+      ],
+      [$transaction->spans->[0]->to_trace_parent, $transaction->trace_id, !!0];
+  };
+
+  it 'keep context, return values and $?' => sub {
+    my $command = shell_command(perl_command('print qq{a\nb\n}; exit 2'));
+    my @list    = `$command`;
+    my $list    = $?;
+    my $scalar  = readpipe $command;
+
+    is_deeply [\@list, $list, $scalar, $?],
+      [["a\n", "b\n"], 512, "a\nb\n", 512];
+  };
+
+  it 'are passed through without the integration' => sub {
+    $init->(default_integrations => 0, integrations => []);
+    my $command     = shell_command(perl_command('print 1'));
+    my $transaction = in_transaction(sub { my $output = `$command` });
+
+    is_deeply [spans($transaction), breadcrumbs()], [[], []];
+  };
+
+  it "are left alone when run by the SDK's own I/O" => sub {
+    my $command = shell_command(perl_command('print 1'));
+    as_sdk_io(sub { my $output = `$command` });
+
+    is_deeply breadcrumbs(), [];
+  };
+};
+
+describe 'IPC::Open3' => sub {
+  before each => sub { $init->() };
+
+  it 'records starting the process, with its id' => sub {
+    my ($pid, $output);
+    my $transaction = in_transaction(sub {
+      $pid    = open3(my $in, my $out, undef, perl_command('print 1')->@*);
+      $output = <$out>;
+      waitpid $pid, 0;
+    });
+
+    is_deeply [$output, spans($transaction)],
+      [
+        1,
+        [[
+          'subprocess', join(' ', perl_command('print 1')->@*),
+          'auto.subprocess.ipc_open3', { 'process.pid' => $pid },
+          undef
+        ]]
+      ];
+  };
+
+  it 'records open2 alike' => sub {
+    my $transaction = in_transaction(sub {
+      my $pid = open2(my $out, my $in, perl_command('print 1')->@*);
+      waitpid $pid, 0;
+    });
+
+    is_deeply [map { $_->[2] } spans($transaction)->@*],
+      ['auto.subprocess.ipc_open3'];
+  };
+
+  it "croaks at the application's call if the program cannot be run" => sub {
+    my $open3 = sub { open3(my $in, my $out, undef, '/nonexistent/program') };
+    my $line  = __LINE__ - 1;
+    my $error = eval { $open3->(); 1 } ? undef : $@;
+
+    like $error,
+      qr/\Aopen3: exec of \/nonexistent\/program failed: .* at \Q${\ __FILE__}\E line $line\.\n\z/;
+  };
+};
+
+describe 'IPC::Cmd' => sub {
+  before each => sub { $init->() };
+
+  it 'records run until the command has ended, as one span' => sub {
+    my $command = perl_command('exit 2');
+    my @result;
+    my $transaction
+      = in_transaction(sub { @result = IPC::Cmd::run(command => $command) });
+
+    is_deeply [!!$result[0], spans($transaction)],
+      [
+        !!0,
+        [[
+          'subprocess', join(' ', $command->@*),
+          'auto.subprocess.ipc_cmd', { 'process.exit.code' => 2 },
+          'internal_error'
+        ]]
+      ];
+  };
+};
+
+describe 'command_description()' => sub {
+  it 'filters credentials of lists and command lines' => sub {
+    is_deeply [
+      command_description([
+        qw(curl --token abc -u me:pw --password=secret API_KEY=x -H),
+        'Authorization: Bearer abc',
+        'https://user:pw@example.com/a?api_key=1&page=2',
+        ['sort', '--user=me:pw'],
+      ]),
+      command_description([
+            q{mysql --password 'x y'  --host db PGPASSWORD=s run}
+          . q{ 'http://u:p@example.org/' -H "Cookie: id=1" -u "me"}
+      ]),
+      command_description(['ls', undef]),
+      ],
+      [
+          'curl --token [Filtered] -u me:[Filtered] --password=[Filtered]'
+        . ' API_KEY=[Filtered] -H Authorization: [Filtered]'
+        . ' https://example.com/a?api_key=[Filtered]&page=2'
+        . ' sort --user=me:[Filtered]',
+        'mysql --password [Filtered]  --host db PGPASSWORD=[Filtered] run'
+        . q{ http://example.org/ -H Cookie: [Filtered] -u "me"},
+        'ls ',
+      ];
+  };
+};
+
+# The application must not notice the SDK: the same perl code, run with and
+# without it, prints and warns the same and dies alike
+describe 'With the SDK loaded first' => sub {
+  my $sdk = join ' ', 'BEGIN {', 'require Sentry::SDK;',
+    'require Sentry::Transport::Memory;',
+    'Sentry::SDK->init({ transport => Sentry::Transport::Memory->new,',
+    'traces_sample_rate => 1 });',
+    'our $tx = Sentry::SDK->start_transaction({ name => "test" });',
+    'Sentry::SDK->configure_scope(sub { $_[0]->set_span($tx) }) }',
+    'END { print STDERR "spans: ",',
+    'join(",", map { $_->origin } $main::tx->spans->@*), "\n" }';
+
+  # [stdout, stderr, exit code, origins of the spans]
+  my $run = sub ($with_sdk, $code, %options) {
+    my ($out, $err, $exit) = capture {
+      system $^X, ($options{switches} // [])->@*,
+        (map {"-I$_"} grep { !ref } @INC), '-e', join "\n",
+        $options{before} // '', $with_sdk ? $sdk : '', '#line 1', $code;
+      $? >> 8;
+    };
+    my ($spans) = $err =~ /^spans: (.*)$/m;
+    $err =~ s/^spans: .*\n//m;
+    return [$out, $err, $exit, $spans];
+  };
+
+  my $alike = sub ($code, $spans, %options) {
+    my ($without, $with) = map { $run->($_, $code, %options) } !!0, !!1;
+    is_deeply $with, [$without->@[0 .. 2], $spans];
+  };
+
+  it 'leaves context, $? and ${^CHILD_ERROR_NATIVE} as they were' => sub {
+    $alike->(<<~'PERL', 'auto.subprocess.readpipe,auto.subprocess.readpipe');
+      my @lines = `printf 'a\nb\n'`;
+      print scalar(@lines), " $? ${^CHILD_ERROR_NATIVE}\n";
+      my $output = `exit 3`;
+      print "$? ${^CHILD_ERROR_NATIVE}\n";
+      PERL
+  };
+
+  it 'leaves $! and the warning of a command that cannot run' => sub {
+    $alike->(<<~'PERL', 'auto.subprocess.readpipe');
+      use warnings;
+      my $output = `/nonexistent/program`;
+      print "$? ", 0+ $!, "\n";
+      PERL
+  };
+
+  it 'decodes the output with the layers of the open pragma' => sub {
+    $alike->(<<~'PERL', 'auto.subprocess.readpipe');
+      use open IN => ':encoding(UTF-8)';
+      my $output = `printf '\\303\\244'`;
+      print length $output, "\n";
+      PERL
+  };
+
+  it 'warns about an undefined command where it is run' => sub {
+    $alike->(<<~'PERL', 'auto.subprocess.readpipe');
+      use warnings;
+      my $output = readpipe undef;
+      PERL
+  };
+
+  it 'dies where the command is run under taint mode' => sub {
+    $alike->(
+      'my $output = `echo 1`; print "not reached\n"',
+      'auto.subprocess.readpipe',
+      switches => ['-T']
+    );
+  };
+
+  it 'calls an override of readpipe installed before, without warning' =>
+    sub {
+      $alike->(
+        'print `false`',
+        'auto.subprocess.readpipe',
+        before => 'BEGIN { no warnings "once";'
+        . ' *CORE::GLOBAL::readpipe = sub { "mocked: $_[0]\n" } }'
+      );
+    };
+
+  it 'is called by an override installed after it' => sub {
+    my $output = $run->(!!1, <<~'PERL');
+      BEGIN {
+        my $sdk = \&CORE::GLOBAL::readpipe;
+        no warnings 'redefine';
+        *CORE::GLOBAL::readpipe = sub :prototype(_) { 'app: ' . $sdk->(@_) };
+      }
+      Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
+      print `echo 1`;
+      PERL
+
+    is_deeply $output, ["app: 1\n", '', 0, 'auto.subprocess.readpipe'];
+  };
+
+  it 'runs commands as without it during global destruction' => sub {
+    $alike->(<<~'PERL', '');
+      use warnings;
+      our $object = bless {};
+      sub DESTROY { print `echo destroyed` }
+      PERL
+  };
+
+  it 'leaves $! as it was to the command' => sub {
+    $alike->(<<~'PERL', 'auto.subprocess.readpipe');
+      $! = 2;
+      print `$^X -e 'print 0+\$!'`, "\n";
+      PERL
+  };
+
+  it 'leaves the handles of open3 to the application' => sub {
+    $alike->(<<~'PERL', 'auto.subprocess.ipc_open3');
+      use IPC::Open3;
+      my $pid = open3(my $in, my $out, undef, 'printf', 'hi');
+      print scalar <$out>;
+      waitpid $pid, 0;
+      print " $?\n";
+      PERL
+  };
+};
+
+runtests;

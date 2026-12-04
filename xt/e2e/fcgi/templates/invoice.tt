@@ -1,0 +1,2 @@
+<h1>Invoice [% id %]</h1>
+[% FOREACH line IN lines %]

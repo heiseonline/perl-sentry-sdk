@@ -1,0 +1,1024 @@
+package Sentry::Scope;
+use Sentry::Base -base;
+
+use List::Util                          qw(first);
+use Sentry::Attachment                  ();
+use Scalar::Util                        qw(looks_like_number refaddr);
+use Sentry::Client::NoOp                ();
+use Sentry::FeatureFlags                ();
+use Sentry::Integration::Patcher        ();
+use Sentry::Logger                      qw(logger);
+use Sentry::Severity                    ();
+use Sentry::Tracing::PropagationContext ();
+use Sentry::Tracing::SamplingMethod     ();
+use Sentry::Tracing::Transaction        ();
+use Sentry::Util                        qw(merge);
+use Time::HiRes                         qw(time);
+use Sentry::Try                         qw(try_catch);
+use sort 'stable';
+
+# with_isolation_scope and use_scopes wrap calls of the application: croak
+# and carp report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+# https://develop.sentry.dev/sdk/telemetry/scopes/
+
+has attachments            => sub { [] };
+has breadcrumbs            => sub { [] };
+has client                 => undef;
+has contexts               => sub { {} };
+has error_event_processors => sub { [] };
+has event_processors       => sub { [] };
+has extra                  => sub { {} };
+has feature_flags          => sub { Sentry::FeatureFlags->new };
+has fingerprint            => sub { [] };
+has last_event_id          => undef;
+has level                  => undef;
+has span                   => undef;
+has tags                   => sub { {} };
+has transaction_name       => undef;
+has user                   => undef;
+
+# Set on the isolation scope of the process (outside of units of work): the
+# process its trace belongs to
+has _trace_pid => undef;
+
+# The request being served (see Sentry::Web::Request), set on the isolation
+# scope by the web integrations. Events get its request data.
+has request => undef;
+
+# The release health session (Sentry::Session) the errors of this scope
+# count for, set on the isolation scope: of the program or the request
+has session => undef;
+
+# Breadcrumbs of the global and isolation scope that clear_breadcrumbs hid
+# from the events of this scope, by address. Holding them keeps the address
+# from being reused by a new breadcrumb.
+has _hidden_breadcrumbs => sub { {} };
+
+## no critic (Variables::ProhibitPackageVars)
+# The scopes in effect. Switched with `local`: leaving a block restores
+# them, however it is left, and nested blocks need no bookkeeping.
+our $Isolation_scope = Sentry::Scope->new(_trace_pid => $$);
+our $Current_scope   = Sentry::Scope->new;
+## use critic
+my $Global_scope = Sentry::Scope->new;
+
+sub get_global_scope    ($class) { return $Global_scope }
+sub get_isolation_scope ($class) { return $Isolation_scope }
+sub get_current_scope   ($class) { return $Current_scope }
+
+# Never undef: callers need no check, and capturing without client costs
+# nothing
+sub get_client ($class) {
+  state $no_op = Sentry::Client::NoOp->new;
+  return $Current_scope->client // $Isolation_scope->client
+    // $Global_scope->client // $no_op;
+}
+
+# The span of the current scope, or of the scopes below it
+sub get_active_span ($class) {
+  return first {defined} map { $_->span } $Current_scope, $Isolation_scope,
+    $Global_scope;
+}
+
+## no critic (Variables::ProhibitLocalVars)
+# Switching the scopes for a block is what local is made for
+
+sub with_scope ($class, $cb) {
+  local $Current_scope = $Current_scope->clone;
+  return $cb->($Current_scope);
+}
+
+# Like other SDKs, clones the current scope as well: data of the current
+# scope must not leak out of the isolated unit of work either
+sub with_isolation_scope ($class, $cb) {
+  local $Isolation_scope = $Isolation_scope->clone;
+  local $Current_scope   = $Current_scope->clone;
+  return $cb->($Isolation_scope);
+}
+
+# Makes the given scopes the ones in effect, e.g. in a callback that runs
+# after the block it was created in has been left
+sub use_scopes ($class, $isolation, $current, $cb) {
+  local $Isolation_scope = $isolation;
+  local $Current_scope   = $current;
+  return $cb->();
+}
+
+# A callback running in the scopes in effect now, whenever it is called.
+# For callbacks of non-blocking code; cheaper than use_scopes per call.
+sub bind_scopes ($class, $cb) {
+  my ($isolation, $current) = ($Isolation_scope, $Current_scope);
+  return sub {
+    local $Isolation_scope = $isolation;
+    local $Current_scope   = $current;
+    return $cb->(@_);
+  };
+}
+## use critic
+
+# For units of work spanning several callbacks of a server (e.g. the phases
+# of a mod_perl request), where no block could localize the scopes: puts
+# the given scopes in effect until the next call and returns the previous
+# ones, to be restored with this method once the unit of work has ended.
+# Inside a block that localized the scopes, leaving the block wins.
+sub set_scopes ($class, $isolation, $current) {
+  my @previous = ($Isolation_scope, $Current_scope);
+  ($Isolation_scope, $Current_scope) = ($isolation, $current);
+  return @previous;
+}
+
+# For tests
+sub _reset ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  $Global_scope    = Sentry::Scope->new;
+  $Isolation_scope = Sentry::Scope->new(_trace_pid => $$);
+  $Current_scope   = Sentry::Scope->new;
+  return;
+}
+
+sub set_client ($self, $client) {
+  $self->client($client);
+  return $self;
+}
+
+sub set_span ($self, $span) {
+  $self->span($span);
+  return $self;
+}
+
+sub set_user ($self, $user) {
+  $self->user($user);
+  $self->session->set_user($user) if $self->session;
+  return $self;
+}
+
+sub set_extra ($self, $name, $value) {
+  $self->extra->{$name} = $value;
+  return $self;
+}
+
+sub set_extras ($self, $extras) {
+  $self->extra({ $self->extra->%*, $extras->%* });
+  return $self;
+}
+
+sub set_tag ($self, $key, $value) {
+  $self->tags->{$key} = $value;
+  return $self;
+}
+
+sub set_tags ($self, $tags) {
+  $self->tags({ $self->tags->%*, $tags->%* });
+  return $self;
+}
+
+sub set_context ($self, $key, $context = undef) {
+  if (not defined $context) {
+    delete $self->contexts->{$key};
+  } else {
+    $self->contexts->{$key} = $context;
+  }
+  return $self;
+}
+
+sub set_level ($self, $level) {
+  $self->level($level);
+  return $self;
+}
+
+# The name is the transaction's: renaming only what events of this scope
+# get would leave the transaction, and the source Sentry groups it by,
+# behind. Integrations keep a name with source custom.
+sub set_transaction_name ($self, $name, $source = 'custom') {
+  $self->transaction_name($name);
+  my $transaction = defined $name && $self->_transaction;
+  $transaction->set_name($name, $source) if $transaction;
+  return $self;
+}
+
+# The transaction of this scope's span. What is set on the isolation scope
+# in effect belongs to the whole unit of work, e.g. the request, whose
+# transaction is the active span's, as for its events.
+sub _transaction ($self) {
+  my $span
+    = $self == $Isolation_scope ? Sentry::Scope->get_active_span : $self->span;
+  return $span && $span->transaction;
+}
+
+sub get_span ($self) {
+  return $self->span;
+}
+
+sub set_fingerprint ($self, $fingerprint) {
+  $self->fingerprint($fingerprint);
+  return $self;
+}
+
+sub add_event_processor ($self, $event_processor) {
+  push $self->event_processors->@*, $event_processor;
+  return $self;
+}
+
+sub add_error_processor ($self, $error_event_processor) {
+  push $self->error_event_processors->@*, $error_event_processor;
+  return $self;
+}
+
+# Arguments of Sentry::Attachment, or one. Dies on wrong arguments.
+sub add_attachment ($self, $attachment) {
+  push $self->attachments->@*, Sentry::Attachment->from($attachment);
+  return $self;
+}
+
+sub clear_attachments ($self) {
+  $self->attachments([]);
+  return $self;
+}
+
+# Keeps the event processors, like other Sentry SDKs: they are set up by
+# integrations, not by the application
+sub clear ($self) {
+  delete $self->@{
+    qw(attachments contexts extra feature_flags fingerprint level
+      propagation_context span tags transaction_name user)
+  };
+  return $self->clear_breadcrumbs;
+}
+
+# Breadcrumbs added directly to a scope (e.g. in configure_scope) get the
+# same treatment as those of Sentry::SDK->add_breadcrumb: before_breadcrumb
+# may have to scrub personal data
+sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
+  my $options = Sentry::Scope->get_client->get_options;
+  $breadcrumb = { timestamp => time, $breadcrumb->%* };
+
+  if (my $before_breadcrumb = $options->{before_breadcrumb}) {
+    $breadcrumb = try_catch(
+      sub { $before_breadcrumb->($breadcrumb, $hint // {}) },
+      sub ($error) {
+        logger->error(
+          "before_breadcrumb failed, dropping the breadcrumb: $error");
+        return undef;
+      }
+    );
+    return $self unless $breadcrumb;
+  }
+
+  my $breadcrumbs = $self->breadcrumbs;
+  push $breadcrumbs->@*, $breadcrumb;
+
+  my $max_breadcrumbs = $options->{max_breadcrumbs};
+  splice $breadcrumbs->@*, 0, $breadcrumbs->@* - $max_breadcrumbs
+    if $breadcrumbs->@* > $max_breadcrumbs;
+
+  return $self;
+}
+
+sub add_feature_flag ($self, $flag, $result) {
+  $self->feature_flags->set($flag, $result);
+  return $self;
+}
+
+# Events get the breadcrumbs of all scopes in effect, so clearing the ones
+# of this scope alone would not do: those the global and isolation scope
+# hold now are hidden from the events of this scope (and its clones), too.
+# Breadcrumbs added later show up again.
+sub clear_breadcrumbs ($self) {
+  $self->breadcrumbs([]);
+  $self->_hidden_breadcrumbs({
+    map { (refaddr $_ => $_) }
+      map { $_->breadcrumbs->@* } grep { $_ != $self } $Global_scope,
+    $Isolation_scope
+  });
+  return $self;
+}
+
+# The trace of a unit of work (e.g. a request), see
+# Sentry::Tracing::PropagationContext. Read from the isolation scope;
+# integrations call continue_trace or set_new_propagation_context where a
+# new unit of work begins. A forked child (e.g. a prefork worker) is a unit
+# of work of its own: outside of requests, its events must not join the
+# trace of its parent and siblings. A trace the parent continued (e.g. from
+# SENTRY_TRACE) goes on in the child.
+sub propagation_context ($self, @value) {
+  if (@value) {
+    $self->{propagation_context} = $value[0];
+    $self->_trace_pid($$) if defined $self->_trace_pid;
+    return $self;
+  }
+
+  my $context = $self->{propagation_context};
+  my $pid     = $self->_trace_pid;
+  if (defined $pid && $pid != $$) {
+    $self->_trace_pid($$);
+    undef $context if $context && !$context->is_continued;
+  }
+  return $self->{propagation_context} = $context
+    // Sentry::Tracing::PropagationContext->new;
+}
+
+sub set_new_propagation_context ($self) {
+  $self->propagation_context(Sentry::Tracing::PropagationContext->new);
+  return $self;
+}
+
+# Continues the trace of incoming sentry-trace and baggage headers, or
+# starts a new one if there is none (or none to continue). Header names
+# are case-insensitive and may be given as CGI variables (HTTP_BAGGAGE).
+# Other variables of a CGI environment (e.g. SENTRY_TRACE) are no headers.
+sub continue_trace ($self, $headers) {
+  # Names differing in case only (or CGI's and HTTP's) give one list, in
+  # the order of the names: never a choice by hash order
+  my %incoming;
+  for my $name (sort keys $headers->%*) {
+    my $normalized = lc $name;
+    $normalized =~ tr/_/-/ if $normalized =~ s/\Ahttp_//;
+    next if $normalized ne 'sentry-trace' && $normalized ne 'baggage';
+    my $value = $headers->{$name};
+    push $incoming{$normalized}->@*,
+      grep {defined} ref $value eq 'ARRAY' ? $value->@* : $value;
+  }
+
+  # A trace has one parent, but baggage may be split into several headers
+  my $client = Sentry::Scope->get_client;
+  $self->propagation_context(
+    Sentry::Tracing::PropagationContext->from_incoming(
+      sentry_trace => ($incoming{'sentry-trace'} // [])->[0],
+      baggage      => _joined($incoming{baggage}),
+      org_id       => $client->org_id,
+      strict       => $client->get_options->{strict_trace_continuation},
+    ) // Sentry::Tracing::PropagationContext->new
+  );
+  return $self;
+}
+
+sub _joined ($values) {
+  return $values && $values->@* ? join(',', $values->@*) : undef;
+}
+
+# What events and outgoing requests carry of the trace: the span while
+# tracing is enabled, else the propagation context. As in sentry-python:
+# the unsampled transactions of disabled tracing would pass on a sampling
+# decision nobody made.
+sub _trace ($client, $span, $propagation_context) {
+  return $span && $client->is_tracing_enabled ? $span : $propagation_context;
+}
+
+sub _trace_context ($self) {
+  my $client = $self->client // Sentry::Scope->get_client;
+  my $trace  = _trace($client, $self->span, $self->propagation_context);
+  return {
+    $trace->get_trace_context->%*,
+    dynamic_sampling_context => $trace->dynamic_sampling_context($client),
+  };
+}
+
+# The trace of the code running now, as trace_propagation tells it
+sub trace_id ($class) {
+  my $trace = _trace($class->get_client, $class->get_active_span,
+    $Isolation_scope->propagation_context);
+  return $trace->get_trace_context->{trace_id};
+}
+
+# The ids logs and metrics are linked by: the trace, and the span if one
+# is active
+sub trace_ids ($self) {
+  my $client = $self->client // Sentry::Scope->get_client;
+  my $span   = $client->is_tracing_enabled ? $self->span : undef;
+  my $trace  = $span // $self->propagation_context;
+  return ("@{[ $trace->trace_id ]}", $span ? "@{[ $span->span_id ]}" : undef);
+}
+
+# The sentry-trace header and the dynamic sampling context for an
+# outgoing request: of $span (e.g. the span of the request) or the active
+# span, or of the propagation context of the isolation scope
+sub trace_propagation ($class, $span = undef) {
+  my $client = $class->get_client;
+  my $trace  = _trace(
+    $client,
+    $span // $class->get_active_span,
+    $Isolation_scope->propagation_context
+  );
+  return ($trace->to_trace_parent, $trace->dynamic_sampling_context($client));
+}
+
+sub capture_message ($self, $message, $level = undef, $hint = undef) {
+  return $self->_remember_event_id($self->_capture(
+    capture_message => $message,
+    $level // Sentry::Severity->Info, $hint
+  ));
+}
+
+sub capture_exception ($self, $exception, $hint = undef) {
+  return $self->_remember_event_id(
+    $self->_capture(capture_exception => $exception, $hint));
+}
+
+# Transactions are no events the user could refer to, e.g. in a feedback form
+sub capture_event ($self, $event, $hint = undef) {
+  my $event_id = $self->_capture(capture_event => $event, $hint);
+  return ($event->{type} // '') eq 'transaction'
+    ? $event_id
+    : $self->_remember_event_id($event_id);
+}
+
+# Feedback is no event the user could refer to in feedback
+sub capture_feedback ($self, $feedback, $hint = undef) {
+  return $self->_capture(capture_feedback => $feedback, $hint);
+}
+
+# Logs and metrics with what they take of the scopes in effect
+sub capture_log ($self, $log) {
+  $self->_call_client(\&_telemetry_scope, capture_log => $log);
+  return;
+}
+
+sub capture_metric ($self, $metric) {
+  $self->_call_client(\&_telemetry_scope, capture_metric => $metric);
+  return;
+}
+
+# Returns what the client returns, i.e. the event id unless the event was
+# dropped
+sub _capture ($self, $method, @args) {
+  return $self->_call_client(\&_merged, $method, @args);
+}
+
+# Calls the client with the scope $merge makes. Capturing must never break
+# the application. Scalar context: a client returning an empty list (e.g. a
+# mock) means no event id.
+sub _call_client ($self, $merge, $method, @args) {
+  my $client = Sentry::Scope->get_client;
+  return undef if !$client->is_active;
+
+  return scalar try_catch(
+    sub { $client->$method(@args, $self->$merge($client)) },
+    sub ($error) {
+      logger->error("Calling $method on the client failed: $error");
+      return undef;
+    }
+  );
+}
+
+sub _remember_event_id ($self, $event_id) {
+  $Isolation_scope->last_event_id($event_id) if defined $event_id;
+  return $event_id;
+}
+
+# Pairs of sort key and breadcrumb. Sentry also accepts RFC 3339 strings as
+# timestamp; such breadcrumbs stay behind their predecessor in the scope.
+sub _timed ($breadcrumbs) {
+  my $time = 0;
+  my @timed;
+  for my $breadcrumb ($breadcrumbs->@*) {
+    $time = $breadcrumb->{timestamp}
+      if looks_like_number($breadcrumb->{timestamp});
+    push @timed, [$time, $breadcrumb];
+  }
+  return @timed;
+}
+
+# The data of the global, the isolation and this scope, in this order of
+# precedence. Breadcrumbs are combined in the order they were added.
+sub _merged ($self, $client) {
+  my @scopes = _uniq_by_address($Global_scope, $Isolation_scope, $self);
+  my %hidden = map { $_->_hidden_breadcrumbs->%* } @scopes;
+  my @breadcrumbs
+    = map { $_->[1] }
+    sort  { $a->[0] <=> $b->[0] }
+    grep  { !$hidden{ refaddr $_->[1] } }
+    map   { _timed($_->breadcrumbs) } @scopes;
+  my $max_breadcrumbs = $client->get_options->{max_breadcrumbs};
+  splice @breadcrumbs, 0, @breadcrumbs - $max_breadcrumbs
+    if @breadcrumbs > $max_breadcrumbs;
+
+  my $last = sub ($attribute) {
+    return first {defined} reverse map { $_->$attribute } @scopes;
+  };
+  my $combined = sub ($attribute) {
+    return { map { $_->$attribute->%* } @scopes };
+  };
+  my $all = sub ($attribute) {
+    return [map { $_->$attribute->@* } @scopes];
+  };
+
+  return Sentry::Scope->new(
+    attachments            => $all->('attachments'),
+    breadcrumbs            => \@breadcrumbs,
+    client                 => $client,
+    contexts               => $combined->('contexts'),
+    error_event_processors => $all->('error_event_processors'),
+    event_processors       => $all->('event_processors'),
+    extra                  => $combined->('extra'),
+    feature_flags          =>
+      Sentry::FeatureFlags->merged(map { $_->feature_flags } @scopes),
+    fingerprint => (first { $_->@* } reverse map { $_->fingerprint } @scopes)
+      // [],
+    level               => $last->('level'),
+    propagation_context => $Isolation_scope->propagation_context,
+    request             => $last->('request'),
+    session             => $last->('session'),
+    span                => $last->('span'),
+    tags                => $combined->('tags'),
+    transaction_name    => $last->('transaction_name'),
+    user                => $last->('user'),
+  );
+}
+
+# Logs may come by the thousand: only what they take of the scopes, the
+# trace and the user
+sub _telemetry_scope ($self, $client) {
+  my @scopes = reverse _uniq_by_address($Global_scope, $Isolation_scope, $self);
+  return Sentry::Scope->new(
+    client              => $client,
+    propagation_context => $Isolation_scope->propagation_context,
+    span                => (first {defined} map { $_->span } @scopes),
+    user                => (first {defined} map { $_->user } @scopes),
+  );
+}
+
+sub _uniq_by_address (@scopes) {
+  my %seen;
+  return grep { !$seen{ refaddr $_ }++ } @scopes;
+}
+
+# A transaction without trace_id joins the trace its isolation scope
+# continues, e.g. of an incoming request. Others start a trace of their
+# own: a process starting one per job must not put all into one trace.
+sub start_transaction ($self, $context, $custom_sampling_context = undef) {
+  Sentry::Integration::Patcher::run_pending();
+
+  my %context        = $context->%*;
+  my $parent_sampled = delete $context{parent_sampled};
+  my $propagation    = delete $context{propagation_context};
+  $propagation //= $Isolation_scope->propagation_context
+    if !defined $context{trace_id}
+    && $Isolation_scope->propagation_context->is_continued;
+  if ($propagation) {
+    %context = (
+      %context,
+      propagation_context => $propagation,
+      trace_id            => $propagation->trace_id,
+      parent_span_id      => $propagation->parent_span_id,
+    );
+    $parent_sampled = $propagation->parent_sampled;
+  }
+
+  my $client      = Sentry::Scope->get_client;
+  my $options     = $client->get_options;
+  my $transaction = Sentry::Tracing::Transaction->new({
+    %context, start_timestamp => time, max_spans => $options->{max_spans}, });
+
+  $transaction->decide_sampling(
+    $options,
+    {
+      parent_sampled => $parent_sampled,
+      ($custom_sampling_context // {})->%*,
+    },
+    $client->downsample_factor
+  );
+
+  # Unless it followed the incoming decision: then the incoming rate holds
+  $transaction->propagation_context->update_sample_rate(
+    $transaction->sample_rate)
+    if defined $transaction->sample_rate
+    && $transaction->sampling_method ne
+    Sentry::Tracing::SamplingMethod->Inheritance;
+  return $transaction->isolation_scope($Isolation_scope)->scope($self);
+}
+
+sub _transaction_request ($span) {
+  my $transaction = $span->transaction;
+  return $transaction && $transaction->request;
+}
+
+sub _apply_fingerprint ($self, $event) {
+  my $fingerprint = $event->{fingerprint} // [];
+  $fingerprint = [$fingerprint] if ref $fingerprint ne 'ARRAY';
+
+  my @merged = ($fingerprint->@*, $self->fingerprint->@*);
+
+  if (@merged) {
+    $event->{fingerprint} = \@merged;
+  } else {
+    delete $event->{fingerprint};
+  }
+}
+
+# Like sentry-python: the scope's values replace those of the event;
+# transactions carry the flags in their spans
+sub _apply_feature_flags ($self, $event) {
+  return
+    if $self->feature_flags->is_empty
+    || ($event->{type} // '') eq 'transaction';
+  $event->{contexts}{flags} = {
+    ($event->{contexts}{flags} // {})->%*,
+    $self->feature_flags->to_context->%*,
+  };
+  return;
+}
+
+# Applies the scope data to the given event object. This also applies the event
+# processors stored in the scope internally. Some implementations might want to
+# set a max breadcrumbs count here.
+sub apply_to_event ($self, $event, $hint = undef) {
+  merge($event, $self, 'extra')    if $self->extra;
+  merge($event, $self, 'tags')     if $self->tags;
+  merge($event, $self, 'user')     if $self->user;
+  merge($event, $self, 'contexts') if $self->contexts;
+
+  $self->_apply_feature_flags($event);
+
+  $event->{level} = $self->level if $self->level;
+
+  # Transactions carry their own name, renamed by set_transaction_name;
+  # other events get it (unless named already), or the one set without a
+  # transaction. The name of the scope may be stale: set on another scope
+  # than the one renaming the transaction later.
+  if (($event->{type} // '') ne 'transaction') {
+    my $transaction = $self->span && $self->span->transaction;
+    if ($transaction) {
+      $event->{transaction} //= $transaction->name;
+    } elsif (defined $self->transaction_name) {
+      $event->{transaction} = $self->transaction_name;
+    }
+  }
+
+  # A request set on the transaction by the application, else the one served
+  my $request = $self->span && _transaction_request($self->span);
+  $event->{request} //= $request if $request;
+  $event->{request} //= $self->request->data->for_event($event)
+    if $self->request && $self->request->data;
+
+  # Errors outside of transactions are linked by the trace of the scope.
+  # Transactions bring their own; making one would freeze the dynamic
+  # sampling context, which the client moves into the envelope.
+  my $contexts = $event->{contexts} // {};
+  $event->{contexts} = { trace => $self->_trace_context, $contexts->%* }
+    if !$contexts->{trace};
+
+  $self->_apply_fingerprint($event);
+
+  # Like sentry-python: transactions show spans, not breadcrumbs. Copies, so
+  # that before_send can't change the breadcrumbs of the scope.
+  $event->{breadcrumbs} = [
+    ($event->{breadcrumbs} // [])->@*,
+    map { +{ $_->%* } } $self->breadcrumbs->@*
+    ]
+    unless ($event->{type} // '') eq 'transaction';
+
+  # Error processors first, like in sentry-python
+  my @event_processors = (
+    (
+      ref $event->{exception} eq 'HASH'
+      ? $self->error_event_processors->@*
+      : ()
+    ),
+    get_global_event_processors()->@*,
+    $self->event_processors->@*,
+  );
+
+  # A processor returning undef drops the event, so does a failing one
+  foreach my $processor (@event_processors) {
+    $event = try_catch(
+      sub { $processor->($event, $hint) },
+      sub ($error) {
+        logger->error(
+          "An event processor failed, dropping the event: $error");
+        return undef;
+      }
+    );
+    return undef if !defined $event;
+  }
+
+  return $event;
+}
+
+# Copies the containers, not their content. A deep copy would also copy the
+# span and the client, with its transport and user agent, on every clone.
+sub clone ($self) {
+  return Sentry::Scope->new(
+    attachments            => [$self->attachments->@*],
+    breadcrumbs            => [$self->breadcrumbs->@*],
+    client                 => $self->client,
+    contexts               => { $self->contexts->%* },
+    error_event_processors => [$self->error_event_processors->@*],
+    event_processors       => [$self->event_processors->@*],
+    extra                  => { $self->extra->%* },
+    feature_flags          => $self->feature_flags->clone,
+    fingerprint            => [$self->fingerprint->@*],
+    last_event_id          => $self->last_event_id,
+    level                  => $self->level,
+    propagation_context    => $self->propagation_context,
+    request                => $self->request,
+    session                => $self->session,
+    span                   => $self->span,
+    tags                   => { $self->tags->%* },
+    transaction_name       => $self->transaction_name,
+    user                   => $self->user && { $self->user->%* },
+    _hidden_breadcrumbs    => { $self->_hidden_breadcrumbs->%* },
+  );
+}
+
+my %CAPTURE_CONTEXT_SETTERS = (
+  contexts => sub ($scope, $contexts) {
+    $scope->set_context($_ => $contexts->{$_}) for keys $contexts->%*;
+  },
+  extra       => sub ($scope, $extra) { $scope->set_extras($extra) },
+  fingerprint =>
+    sub ($scope, $fingerprint) { $scope->set_fingerprint($fingerprint) },
+  level => sub ($scope, $level) { $scope->set_level($level) },
+  tags  => sub ($scope, $tags) { $scope->set_tags($tags) },
+  user  => sub ($scope, $user) { $scope->set_user($user) },
+);
+
+sub update ($self, $capture_context) {
+  for my $key (keys $capture_context->%*) {
+    my $setter = $CAPTURE_CONTEXT_SETTERS{$key};
+
+    # An unknown key must not cost us the whole event
+    if (!$setter) {
+      logger->warn("Ignoring unknown capture context key '$key'");
+      next;
+    }
+
+    $setter->($self, $capture_context->{$key});
+  }
+  return $self;
+}
+
+sub get_global_event_processors () {
+  state $processors = [];
+  return $processors;
+}
+
+sub add_global_event_processor ($processor) {
+  push get_global_event_processors()->@*, $processor;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Scope - Data attached to events, and the scopes in effect
+
+=head1 SYNOPSIS
+
+  Sentry::SDK->configure_scope(sub ($scope) {
+    $scope->set_tag(tenant => 'acme');
+  });
+
+  Sentry::SDK->with_scope(sub ($scope) {
+    $scope->set_context(order => { id => 42 });
+    Sentry::SDK->capture_message('order failed');
+  });
+
+=head1 DESCRIPTION
+
+A scope holds the data that is attached to events. The global, the
+isolation and the current scope are in effect at any time, see
+L<Sentry::SDK/"SCOPES">. Applications usually get scopes from
+L<Sentry::SDK>; the class methods below are the same functions for code
+that must not depend on L<Sentry::SDK> being unmocked.
+
+=head1 CLASS METHODS
+
+=head2 get_global_scope, get_isolation_scope, get_current_scope
+
+  my $scope = Sentry::Scope->get_current_scope;
+
+The scopes in effect.
+
+=head2 get_client
+
+The client of the current, else the isolation, else the global scope;
+L<Sentry::Client::NoOp> if none has one.
+
+=head2 get_active_span
+
+The span of the current, else the isolation, else the global scope.
+
+=head2 with_scope, with_isolation_scope
+
+See L<Sentry::SDK/"with_scope"> and L<Sentry::SDK/"with_isolation_scope">.
+
+=head2 use_scopes
+
+  my ($isolation, $current)
+    = (Sentry::Scope->get_isolation_scope, Sentry::Scope->get_current_scope);
+
+  $loop->on(event => sub {
+    Sentry::Scope->use_scopes($isolation, $current, sub {
+      Sentry::SDK->capture_message('done');
+    });
+  });
+
+Runs the callback with the given scopes in effect, e.g. a callback of
+non-blocking code in the scopes of the code that registered it. Returns the
+callback's result and rethrows its exceptions.
+
+=head2 set_scopes
+
+Internal, for the integrations of servers whose requests span several
+callbacks (mod_perl, FastCGI). Use L</use_scopes>.
+
+=head2 trace_propagation
+
+  my ($sentry_trace, $sampling_context)
+    = Sentry::Scope->trace_propagation($span);
+
+Internal, for HTTP client integrations (see
+L<Sentry::Integration::Base/"propagate_trace">): the C<sentry-trace> value
+and the dynamic sampling context of C<$span> or the active span while
+tracing is enabled, else of the trace of the isolation scope.
+
+=head2 trace_id
+
+The id of the trace of the code running now: of the active span while
+tracing is enabled, else of the isolation scope.
+
+=head2 bind_scopes
+
+  Mojo::IOLoop->singleton->reactor->io(
+    $handle => Sentry::Scope->bind_scopes(sub ($reactor, $writable) { ... }));
+
+Returns a callback that calls the given one with the scopes in effect now,
+whenever and wherever it is called, and passes its arguments and result.
+L<Sentry::Integration::MojoIOLoop> does this for promises, timers and user
+agent callbacks.
+
+=head1 ATTRIBUTES
+
+Plain data accessors: C<attachments>, C<breadcrumbs>, C<client>, C<contexts>,
+C<error_event_processors>, C<event_processors>, C<extra>,
+C<feature_flags> (a L<Sentry::FeatureFlags>), C<fingerprint>,
+C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
+(of L<Sentry::SDK/"RELEASE HEALTH">), C<span>, C<tags>,
+C<transaction_name> and C<user>. They hold the data of this scope only;
+events get the data of all scopes in effect.
+
+=head1 METHODS
+
+=head2 set_tag, set_tags, set_extra, set_extras, set_context, set_user, set_level, set_fingerprint, set_span
+
+  $scope->set_tag(tenant => 'acme')->set_user({ id => 42 });
+
+Set data of the scope and return it. C<set_context> with C<undef> removes
+the context.
+
+=head2 set_client
+
+  Sentry::SDK->with_scope(sub ($scope) {
+    $scope->set_client(Sentry::Client::NoOp->new);
+    ...;    # captures nothing
+  });
+
+Sets the client of the scope, which takes precedence over those of the
+scopes below it (see L<Sentry::SDK/"get_client">), and returns the scope.
+Clients are created by L<Sentry::SDK/"init"> only (C<< Sentry::Client->new >>
+is internal): this is for putting an existing client, or a
+L<Sentry::Client::NoOp> to capture nothing, on a scope.
+
+=head2 set_transaction_name
+
+  $scope->set_transaction_name($name, $source);
+
+Names the events captured in the scope (errors, messages) and renames the
+transaction of its span, with C<$source> (default C<custom>). The
+isolation scope in effect renames the transaction of the current scope:
+the request's, while serving one. Events of a transaction get its name,
+other events the name of the scope; transactions keep their own name
+otherwise. The framework integrations keep a C<custom> name. A name set
+before the request began (e.g. in C<setup> of a L<CGI::Application> served
+as plain CGI) does not apply: each request starts unnamed. With C<undef>,
+removes the name of the scope.
+
+=head2 get_span
+
+The span of this scope.
+
+=head2 add_breadcrumb
+
+  $scope->add_breadcrumb(\%breadcrumb, \%hint);
+
+Like L<Sentry::SDK/"add_breadcrumb">, but adds to this scope.
+
+=head2 add_feature_flag
+
+  $scope->add_feature_flag('new-checkout' => !!1);
+
+Records the result of a feature flag in this scope (see
+L<Sentry::FeatureFlags>) and returns the scope. Unlike
+L<Sentry::SDK/"add_feature_flag">, it leaves the active span alone.
+
+=head2 clear_breadcrumbs
+
+Removes the breadcrumbs of this scope and hides those the global and
+isolation scope hold at that moment from the events of this scope and its
+clones. Breadcrumbs added later show up.
+
+=head2 clear
+
+Resets the data of the scope (including C<clear_breadcrumbs>), keeping the
+event processors.
+
+=head2 add_event_processor, add_error_processor
+
+  $scope->add_event_processor(sub ($event, $hint) { ...; return $event });
+
+Event processors get every event captured in the scope and return it,
+changed or not, or C<undef> to drop it. Error processors only get events
+with an exception and run first.
+
+=head2 propagation_context
+
+The trace of the scope's unit of work, for the SDK's integrations. The
+isolation scope of the process, outside of requests and other units of
+work, has a trace per process: a forked child (e.g. a prefork worker)
+starts its own, unless the parent continued one (e.g. from
+C<SENTRY_TRACE>).
+
+=head2 set_new_propagation_context
+
+Starts a new trace for errors outside of transactions. Integrations call
+it on the isolation scope where a unit of work begins.
+
+=head2 continue_trace
+
+  $isolation_scope->continue_trace(\%headers);
+
+Continues the trace of the C<sentry-trace> and C<baggage> headers, or
+starts a new one if there is no valid one; see
+L<Sentry::SDK/"continue_trace">.
+
+=head2 clone
+
+A shallow copy of the scope: its lists and hashes (tags, contexts,
+breadcrumbs, feature flags etc.) are copied one level deep, their values
+(e.g. a single context or breadcrumb), the span and the client are shared.
+
+=head2 capture_message, capture_exception, capture_event, capture_feedback
+
+  $scope->capture_exception($exception, \%hint);
+
+Captures with this scope as current scope. L<Sentry::SDK/"capture_exception">
+etc. call them on the current scope.
+
+=head2 capture_log, capture_metric
+
+  $scope->capture_log({ level => 'info', body => 'Order placed' });
+  $scope->capture_metric({ type => 'counter', name => 'orders', value => 1 });
+
+Capture a log or metric with the trace, span and user of the scopes in
+effect, this one as current scope; see L<Sentry::Client/"capture_log"> for
+the fields. L<Sentry::SDK/"logger"> and L<Sentry::SDK/"metrics"> call them
+on the current scope.
+
+=head2 add_attachment
+
+  $scope->add_attachment({ path => '/var/log/myapp/last-job.log' });
+  $scope->add_attachment(Sentry::Attachment->new(
+    bytes => $dump, filename => 'state.json'));
+
+Adds an attachment (a L<Sentry::Attachment> or the arguments of one), which
+is sent with the error, message and feedback events captured while the
+scope is in effect. Dies on wrong arguments. Returns the scope.
+
+=head2 clear_attachments
+
+Removes the attachments of the scope. Returns the scope.
+
+=head2 trace_ids
+
+  my ($trace_id, $span_id) = $scope->trace_ids;
+
+Internal: the ids logs and metrics are linked by, the trace and the active
+span (C<undef> without tracing or span).
+
+=head2 start_transaction
+
+See L<Sentry::SDK/"start_transaction">.
+
+=head2 apply_to_event
+
+  my $event = $scope->apply_to_event(\%event, \%hint);
+
+Applies the data of this scope to an event and runs the event processors.
+Used by the client.
+
+=head2 update
+
+  $scope->update({ tags => { a => 1 }, level => 'warning' });
+
+Applies a capture context (see L<Sentry::SDK/"capture_exception">).
+
+=head1 FUNCTIONS
+
+=head2 add_global_event_processor, get_global_event_processors
+
+Event processors for events of all scopes.
+
+=cut

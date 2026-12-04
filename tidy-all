@@ -1,4 +1,9 @@
 #!/bin/sh
+# Tidies what t/tidy.t checks, with the Perl::Tidy version the cpanfile pins.
+# Into local/, as CI does: the pins must not downgrade the tools of other
+# projects.
+set -e
 
-cpanm -nq Perl::Tidy
-perltidy -b -bext='/' -bm=move $(git ls-files *.pm *.t)
+cpanm -nq -L local --installdeps --with-develop .
+git ls-files -- lib t examples | grep -E '\.(pm|pl|t|PL)$' \
+  | PERL5LIB=local/lib/perl5 xargs local/bin/perltidy -b -bext='/' -bm=move

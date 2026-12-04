@@ -1,20 +1,20 @@
 package Sentry::Tracing::Span;
-use Mojo::Base -base, -signatures;
+use Sentry::Base -base;
 
-use HTTP::Status qw(status_message);
-use Readonly;
-use Sentry::Tracing::Status;
-use Sentry::Tracing::Transaction;
-use Sentry::Util qw(uuid4);
-use Time::HiRes  qw(time);
-
-Readonly my $SPAN_ID_LENGTH => 16;
+use Scalar::Util             qw(weaken);
+use Sentry::JSON             qw(false true);
+use Sentry::Tracing::SpanId  ();
+use Sentry::Tracing::Status  ();
+use Sentry::Tracing::TraceId ();
+use Sentry::Util             qw(without_empty);
+use Time::HiRes              qw(time);
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
-# Hexadecimal string representing a uuid4 value. The length is exactly 32
-# characters. Dashes are not allowed. Has to be lowercase
-has span_id => sub { substr(uuid4(), 0, $SPAN_ID_LENGTH) };
+# Like sentry-python: a span records the first flags evaluated in it
+use constant MAX_FLAGS => 10;
+
+has span_id => sub { Sentry::Tracing::SpanId->generate };
 
 # Optional. A map or list of tags for this event. Each tag must be less than 200
 # characters.
@@ -22,7 +22,7 @@ has tags => sub { {} };
 
 # Required. Determines which trace the Span belongs to. The value should be 16
 # random bytes encoded as a hex string (32 characters long).
-has trace_id => sub { uuid4() };
+has trace_id => sub { Sentry::Tracing::TraceId->generate };
 
 # Recommended. Short code identifying the type of operation the span is
 # measuring.
@@ -37,7 +37,7 @@ has description => undef;
 # representing the number of seconds that have elapsed since the Unix epoch. The
 # start_timestamp value must be greater or equal the timestamp value, otherwise
 # the Span is discarded as invalid.
-has start_timestamp => time;
+has start_timestamp => sub {time};
 
 # Required. A timestamp representing when the measuring finished. The format is
 # either a string as defined in RFC 3339 or a numeric (integer or float) value
@@ -50,14 +50,20 @@ has status => undef;
 # Optional. Arbitrary data associated with this Span.
 has data => undef;
 
+# Feature flags evaluated in the span (see set_flag): flag => boolean
+has _flags => sub { {} };
+
 has parent_span_id => undef;
+
+# What created the span: "manual" for the application, auto.<category>.<name>
+# for integrations (e.g. auto.db.dbi), as the official SDKs send it
+has origin => 'manual';
 
 # Was this span chosen to be sent as part of the sample?
 has sampled => undef;
 
 has spans       => sub { [] };
 has transaction => undef;
-has request     => undef;
 
 sub start_child ($self, $span_context = {}) {
   my $child_span = Sentry::Tracing::Span->new({
@@ -68,46 +74,70 @@ sub start_child ($self, $span_context = {}) {
     start_timestamp => time,
   });
 
-  push $self->spans->@*, $child_span;
+  # The transaction holds its spans; a strong reference back would be a cycle
+  my $transaction = $self->transaction;
+  $child_span->transaction($transaction);
+  weaken $child_span->{transaction};
 
-  $child_span->transaction($self->transaction);
+  # Beyond the limit the span is still usable, but not recorded
+  push $self->spans->@*, $child_span
+    if !$transaction || $transaction->_record_span;
 
   return $child_span;
 }
 
+# Ids as plain strings: events are data for before_send and JSON encoders
 sub get_trace_context ($self) {
-  return {
-    data           => $self->data,
-    description    => $self->description,
-    op             => $self->op,
-    parent_span_id => $self->parent_span_id,
-    span_id        => $self->span_id,
-    status         => $self->status,
-    tags           => $self->tags,
-    trace_id       => $self->trace_id,
-  };
+  return without_empty({
+    data        => $self->_data,
+    description => $self->description,
+    op          => $self->op,
+    origin      => $self->origin,
+    status      => $self->status,
+    tags        => $self->tags,
+    $self->_ids,
+  });
+}
+
+# The one of the trace, which its transaction holds
+sub dynamic_sampling_context ($self, $client) {
+  my $transaction = $self->transaction;
+  return $transaction
+    ? $transaction->dynamic_sampling_context($client)
+    : $client->dynamic_sampling_context(trace_id => $self->trace_id);
 }
 
 sub TO_JSON ($self) {
-  return {
-    data            => $self->data,
+  return without_empty({
+    data            => $self->_data,
     description     => $self->description,
     op              => $self->op,
-    parent_span_id  => $self->parent_span_id,
-    span_id         => $self->span_id,
+    origin          => $self->origin,
     start_timestamp => $self->start_timestamp,
     status          => $self->status,
     tags            => $self->tags,
     timestamp       => $self->timestamp,
-    trace_id        => $self->trace_id,
-  };
+    $self->_ids,
+  });
+}
+
+sub _ids ($self) {
+  return (
+    parent_span_id => _string($self->parent_span_id),
+    span_id        => _string($self->span_id),
+    trace_id       => _string($self->trace_id),
+  );
+}
+
+sub _string ($id) {
+  return defined $id ? "$id" : undef;
 }
 
 sub to_trace_parent ($self) {
   my $sampled_string = '';
 
   if (defined $self->sampled) {
-    $sampled_string = $self->sampled ? '-1' : '0';
+    $sampled_string = $self->sampled ? '-1' : '-0';
   }
 
   return $self->trace_id . '-' . $self->span_id . $sampled_string;
@@ -117,18 +147,200 @@ sub set_tag ($self, $key, $value) {
   $self->tags({ $self->tags->%*, $key => $value });
 }
 
+sub set_data ($self, $key, $value) {
+  $self->data({ ($self->data // {})->%*, $key => $value });
+}
+
+# A flag evaluated again takes the new result, also in a full span, where
+# sentry-python drops it: the span would show a result no longer true
+sub set_flag ($self, $flag, $result) {
+  my $flags = $self->_flags;
+  my $key   = "flag.evaluation.$flag";
+  $flags->{$key} = !!$result
+    if exists $flags->{$key} || keys $flags->%* < MAX_FLAGS;
+  return $self;
+}
+
+# Data set with set_data wins over a flag of the same key, as in
+# sentry-python
+sub _data ($self) {
+  my $flags = $self->_flags;
+  return $self->data if !$flags->%*;
+  return {
+    (map { ($_ => $flags->{$_} ? true : false) } keys $flags->%*),
+    ($self->data // {})->%*,
+  };
+}
+
 sub set_http_status ($self, $status) {
   $self->set_tag('http.status_code' => $status);
+  $self->set_data('http.response.status_code' => 0+ $status);
   $self->status(Sentry::Tracing::Status->from_http_code($status));
 }
 
+# Finishing again would move the end and, for transactions, send them twice
 sub finish ($self) {
+  return if defined $self->timestamp;
   $self->timestamp(time);
-}
-
-sub _collect_spans ($self) {
-  my @spans = map { ($_, $_->_collect_spans()->@*) } $self->spans->@*;
-  return \@spans || [];
+  return;
 }
 
 1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Tracing::Span - A timed operation within a transaction
+
+=head1 SYNOPSIS
+
+  my $parent = Sentry::SDK->get_current_span or return;
+
+  my $span = $parent->start_child({
+    op          => 'file.read',
+    description => 'read the price list',
+  });
+  $span->set_data('file.size' => -s $path);
+  ...
+  $span->finish;
+
+=head1 DESCRIPTION
+
+A span measures one operation (a database query, an HTTP request, a
+template...) of a L<Sentry::Tracing::Transaction>, the root span. Spans are
+sent with their transaction when it finishes; see
+L<span operations|https://develop.sentry.dev/sdk/telemetry/traces/span-operations/>
+for the usual values of C<op>.
+
+The integrations create spans for the calls they instrument as children of
+the active span (L<Sentry::SDK/"get_current_span">). Start a span of your
+own with L</start_child>; a span is not made the active one by starting it
+(see C<set_span> in L<Sentry::Scope>).
+
+=head1 ATTRIBUTES
+
+Accessors: they return the value; with an argument, they set it and return
+the span.
+
+=head2 op
+
+Short code of the kind of operation, e.g. C<db.sql.query>.
+
+=head2 description
+
+What the span does, e.g. the SQL statement. Spans of the same kind of
+operation should have the same description (no ids in it).
+
+=head2 status
+
+The outcome, one of the values of L<Sentry::Tracing::Status>, see
+L</set_http_status>.
+
+=head2 tags
+
+A hash of tags; Sentry expects values of up to 200 characters.
+
+=head2 data
+
+A hash of further data, or C<undef>, see L</set_data>.
+
+=head2 start_timestamp, timestamp
+
+Start and end as epoch seconds with fractions. C<timestamp> stays C<undef>
+until the span has finished.
+
+=head2 trace_id, span_id, parent_span_id
+
+The ids of the trace, of this span and of its parent: their hex values as
+strings or as objects that stringify to them (see L<Sentry::Tracing::Id>).
+
+=head2 sampled
+
+Whether the trace is sampled, inherited from the parent. Unsampled spans
+are never sent; sampled ones may still be dropped (see L</finish>).
+
+=head1 CONSTANTS
+
+=head2 MAX_FLAGS
+
+10, the number of feature flags a span records (see L</set_flag>).
+
+=head1 METHODS
+
+=head2 start_child
+
+  my $child = $span->start_child({ op => 'db.sql.query', description => $sql });
+
+Starts a child span now with the given attributes; trace, parent and
+sampling decision are taken from this span, whatever is given. Beyond C<max_spans> per transaction (see
+L<Sentry::SDK/"max_spans">) the child works as usual, but is not sent.
+
+=head2 set_tag
+
+  $span->set_tag(cache_hit => 'true');
+
+Sets a tag. Returns the span.
+
+=head2 set_data
+
+  $span->set_data('db.system.name' => 'mysql');
+
+Sets an entry of L</data>. Returns the span.
+
+=head2 set_flag
+
+  $span->set_flag('new-checkout' => !!1);
+
+Records the result of a feature flag evaluated in the span, sent as data
+C<flag.evaluation.new-checkout> with a boolean value (Perl's truth of
+C<$result>). Like sentry-python, a span records the first L</MAX_FLAGS>
+flags; unlike there, a flag recorded already takes the new result even
+then. Data set with
+L</set_data> under the same key wins. L<Sentry::SDK/"add_feature_flag">
+calls it for the active span. Returns the span.
+
+=head2 set_http_status
+
+  $span->set_http_status(404);
+
+Sets the tag C<http.status_code>, the data C<http.response.status_code>
+and the L</status> matching the code (see
+L<Sentry::Tracing::Status/"from_http_code">). Returns the span.
+
+=head2 finish
+
+  $span->finish;
+
+Ends the span now. Finishing it again changes nothing. Spans not finished
+when their transaction finishes are not sent.
+
+=head2 to_trace_parent
+
+  my $sentry_trace = $span->to_trace_parent;    # "<trace_id>-<span_id>-1"
+
+The value of the C<sentry-trace> header that makes this span the parent of
+the receiving service's transaction. The sampling flag is left out if the
+decision is unknown. L<Sentry::SDK/"get_traceparent, get_baggage">
+gives the one of the current trace.
+
+=head1 INTERNAL METHODS
+
+Used by the SDK; not part of the public API, may change without notice.
+
+=head2 get_trace_context, dynamic_sampling_context, TO_JSON
+
+The C<trace> context of events, the dynamic sampling context of the trace
+and the span as sent to Sentry.
+
+=head2 spans, transaction
+
+The child spans and the transaction the span belongs to (weakly
+referenced).
+
+=head1 SEE ALSO
+
+L<Sentry::Tracing::Transaction>, L<Sentry::SDK/"get_current_span">,
+L<Sentry::SDK/"start_transaction">
+
+=cut

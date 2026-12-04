@@ -1,55 +1,232 @@
-use Mojo::Base -strict, -signatures;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
 
-use Mojo::File;
-# curfile missing in Mojolicious@^8. The dependency shall not be updated for
-# the time being. For this reason `curfile` is duplicated for now.
-# use lib curfile->sibling('lib')->to_string;
-# See https://github.com/mojolicious/mojo/blob/4093223cae00eb516e38f2226749d2963597cca3/lib/Mojo/File.pm#L36
-use lib Mojo::File->new(Cwd::realpath((caller)[1]))->sibling('lib')->to_string;
-
-use Mojo::Exception;
-use Mojo::Home;
-use Mojo::JSON;
 use Sentry::Stacktrace;
-use Test::Exception;
-use Test::Spec;
+use Sentry::Stacktrace::Origin;
 
-{
-
-  package My::Exception;
-  use Mojo::Base -base;
+sub summary ($stacktrace) {
+  return [map { [$_->module, $_->line, $_->function] } $stacktrace->frames->@*];
 }
 
-describe 'Sentry::SDK' => sub {
-  my $stacktrace;
-  my $exception;
+my $CALL_LINE;
+
+sub inner_sub { return Sentry::Stacktrace->from_caller }
+sub outer_sub { $CALL_LINE = __LINE__; return inner_sub() }
+
+describe 'Sentry::Stacktrace' => sub {
+  my $origin;
 
   before each => sub {
-    $exception = Mojo::Exception->new('my exception');
-    $exception->frames([
-      ['My::Module', 'MyModule.pm', 1, 'my_method'],
-      ['My::Module', 'MyModule.pm', 2, 'my_method2'],
-    ]);
-
-    $stacktrace = Sentry::Stacktrace->new(
-      exception    => $exception,
-      frame_filter => sub {1},
-    );
+    $origin = Sentry::Stacktrace::Origin->new(project_root => '/app');
   };
 
-  describe 'prepare_frames()' => sub {
-    it 'filters frames' => sub {
-      is scalar $stacktrace->prepare_frames->@*, 2;
+  describe 'frames' => sub {
+    it 'names the subroutine containing each line, outermost first' => sub {
+
+      # die in My::App::inner, called by My::App::outer, called by the script
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '/app/lib/My/App.pm', 3,  'Some::Handler::__ANON__'],
+          ['My::App', '/app/lib/My/App.pm', 7,  'My::App::inner'],
+          ['main',    '/app/script',        12, 'My::App::outer'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [
+          [undef,     12, undef],
+          ['My::App', 7,  'My::App::outer'],
+          ['My::App', 3,  'My::App::inner'],
+        ];
     };
 
-    it
-      'does not throw if `exception` is an exception object other than Mojo::Exception'
-      => sub {
-        $stacktrace->exception(My::Exception->new);
-        lives_ok { $stacktrace->prepare_frames };
+    # The frame of an eval block repeats the place of the eval
+    it 'attributes code in eval blocks to the enclosing subroutine' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '/app/lib/My/App.pm', 3, 'My::App::inner'],
+          ['My::App', '/app/lib/My/App.pm', 3, '(eval)', 0, undef, undef],
+          ['main',    '/app/script',        9, 'My::App::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [[undef, 9, undef], ['My::App', 3, 'My::App::run']];
+    };
+
+    # As Moose calls them: the method's wrapper calls the modifiers
+    it 'names Moose method modifiers after the method they wrap' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::Order', '/app/lib/My/Order.pm', 5, 'My::Order::total'],
+          [
+            'Class::MOP::Method::Wrapped',
+            '/perl/Class/MOP/Method/Wrapped.pm',
+            92,
+            'Class::MOP::Class:::around'
+          ],
+          [
+            'Class::MOP::Method::Wrapped',
+            '/perl/Class/MOP/Method/Wrapped.pm',
+            100,
+            'My::Order::_wrapped_total'
+          ],
+          ['main', '/app/script', 9, 'My::Order::total'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [
+          [undef,                         9,   undef],
+          ['Class::MOP::Method::Wrapped', 100, 'My::Order::total'],
+          ['Class::MOP::Method::Wrapped', 92,  'My::Order::_wrapped_total'],
+          ['My::Order',                   5,   'My::Order::total (around)'],
+        ];
+    };
+
+    it 'keeps the frames of eval strings' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '(eval 5)',           1, 'My::App::inner'],
+          ['My::App', '/app/lib/My/App.pm', 3, '(eval)', 0, undef, 'inner()'],
+          ['main',    '/app/script',        9, 'My::App::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [
+          [undef,     9, undef],
+          ['My::App', 3, 'My::App::run'],
+          ['My::App', 1, 'My::App::run'],
+        ];
+    };
+
+    it 'leaves out the frames of real eval blocks' => sub {
+      my $line;
+      my $stacktrace
+        = eval { $line = __LINE__; Sentry::Stacktrace->from_caller };
+
+      is_deeply [grep { $_->line == $line } $stacktrace->frames->@*], [];
+    };
+
+    # Sentry groups by module where a frame has one, else by the file's
+    # base name. These packages are named after the encoded path of the file
+    # (and the handler class), so no module: issues per script, the same in
+    # every deploy directory.
+    my %generated = (
+      'a .psgi file' => [
+        'Plack::Sandbox::_2fapp_2frelease_2d42_2fapp_2epsgi',
+        '/app/release-42/app.psgi',
+        'Plack::Sandbox',
+      ],
+      'a Registry script' => [
+        'ModPerl::ROOT::ModPerl::Registry::app_release_2d42_report_2epl',
+        '/app/release-42/report.pl',
+        'ModPerl::ROOT::ModPerl::Registry',
+      ],
+      'a script of CGI::Compile' => [
+        'CGI::Compile::ROOT::app_release_2d42_report_2ecgi',
+        '/app/release-42/report.cgi',
+        'CGI::Compile::ROOT',
+      ],
+    );
+    for my $kind (sort keys %generated) {
+      it "gives the frames of $kind no module" => sub {
+        my ($package, $file, $stable) = $generated{$kind}->@*;
+        my $stacktrace = Sentry::Stacktrace->new(
+          origin        => $origin,
+          caller_frames => [
+            [$package,       $file,                 3,   "${package}::helper"],
+            [$package,       $file,                 9,   "${package}::handler"],
+            ['Some::Server', '/lib/Some/Server.pm', 145, 'Some::Server::run'],
+          ],
+        );
+
+        is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
+            $stacktrace->frames->@*],
+          [
+            ['Some::Server', '/lib/Some/Server.pm', 145, undef],
+            [
+              undef, 'release-42/' . ($file =~ s{.*/}{}r),
+              9,     'Some::Server::run'
+            ],
+            [
+              undef, 'release-42/' . ($file =~ s{.*/}{}r),
+              3,     "${stable}::handler"
+            ],
+          ];
       };
+    }
+
+    it 'leaves out frames of the SDK and of helpers' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['Sentry::Client', '/sdk/Sentry/Client.pm', 1, 'Sentry::Client::x'],
+          ['Try::Tiny',      '/lib/Try/Tiny.pm',      2, 'main::__ANON__'],
+          ['My::App',        '/app/lib/My/App.pm',    3, 'Try::Tiny::try'],
+          [
+            'Mojolicious::Plugin::SentrySDK', '/sdk/SentrySDK.pm',
+            4,                                'My::App::handler'
+          ],
+          ['main', '/app/script', 5, 'Mojolicious::Plugin::SentrySDK::x'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [[undef, 5, undef], ['My::App', 3, 'My::App::handler'],];
+    };
+
+    # As exception objects with a trace of their own may name them: with
+    # the package of the called subroutine instead of the calling code's
+    it 'leaves out frames in files of the SDK whatever their package' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '/app/lib/My/App.pm',         3, 'My::Error::throw'],
+          ['My::App', $INC{'Sentry/Stacktrace.pm'}, 4, 'My::App::go'],
+          ['Some::Framework', '/app/script',        5, 'Some::Framework::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [['Some::Framework', 5, undef], ['My::App', 3, 'My::App::go']];
+    };
+
+    it 'classifies frames by their origin' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin => Sentry::Stacktrace::Origin->new(
+          project_root => '/app',
+          library_dirs => ['/perl/lib']
+        ),
+        caller_frames => [
+          ['JSON::PP', '/perl/lib/JSON/PP.pm', 1, 'JSON::PP::decode'],
+          ['My::App',  '/app/lib/My/App.pm',   2, 'JSON::PP::decode'],
+        ],
+      );
+
+      is_deeply [map { [$_->filename, $_->abs_path, !!$_->in_app] }
+          $stacktrace->frames->@*],
+        [
+          ['lib/My/App.pm', '/app/lib/My/App.pm',   !!1],
+          ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', !!0]
+        ];
+    };
+  };
+
+  describe 'from_caller()' => sub {
+    it 'starts at the place the calling subroutine was called' => sub {
+      my $innermost = outer_sub()->caller_frames->[0];
+
+      is_deeply [$innermost->@[0 .. 3]],
+        ['main', __FILE__, $CALL_LINE, 'main::inner_sub'];
+    };
   };
 };
 
 runtests;
-

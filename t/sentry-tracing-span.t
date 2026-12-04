@@ -1,10 +1,11 @@
-use Mojo::Base -strict, -signatures;
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
 
-use Mojo::Util 'dumper';
 use Sentry::Tracing::Span;
 use Sentry::Tracing::Transaction;
 use Test::More;
-use Test::Spec;
+use Time::HiRes;
 
 describe 'Sentry::Tracing::Span' => sub {
   my $span;
@@ -45,6 +46,15 @@ describe 'Sentry::Tracing::Span' => sub {
     };
   };
 
+  it 'generates random hex ids' => sub {
+    my $other = Sentry::Tracing::Span->new;
+
+    is_deeply [map { /\A[0-9a-f]+\z/ ? length : 0 } $span->span_id,
+      $span->trace_id],
+      [16, 32];
+    isnt $other->trace_id, $span->trace_id;
+  };
+
   it 'set_tag()' => sub {
     $span->set_tag('foo' => 'bar');
     $span->set_tag('bar' => 'baz');
@@ -54,6 +64,11 @@ describe 'Sentry::Tracing::Span' => sub {
   it 'set_http_status()' => sub {
     $span->set_http_status(200);
     is $span->status => 'ok';
+  };
+
+  it 'start_timestamp defaults to the creation time' => sub {
+    my $before = Time::HiRes::time;
+    ok(Sentry::Tracing::Span->new->start_timestamp >= $before);
   };
 
   it 'finish()' => sub {
@@ -77,10 +92,10 @@ describe 'Sentry::Tracing::Span' => sub {
     it 'not sampled' => sub {
       $span->sampled(0);
 
-      is $span->to_trace_parent, 'traceid-spanid0';
+      is $span->to_trace_parent, 'traceid-spanid-0';
     };
 
-    it 'not sampled' => sub {
+    it 'no sampling decision' => sub {
       $span->sampled(undef);
 
       is $span->to_trace_parent, 'traceid-spanid';

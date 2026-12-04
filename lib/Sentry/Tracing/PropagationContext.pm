@@ -1,0 +1,268 @@
+package Sentry::Tracing::PropagationContext;
+use Sentry::Base -base;
+
+use Scalar::Util             qw(looks_like_number);
+use Sentry::Tracing::Baggage qw(sentry_entries);
+use Sentry::Tracing::SpanId  ();
+use Sentry::Tracing::TraceId ();
+use Sentry::Util             qw(random);
+
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/
+
+# The trace of a unit of work (e.g. a request): errors without span are
+# linked by it, transactions continuing it join it, outgoing requests
+# propagate it.
+has trace_id => sub { Sentry::Tracing::TraceId->generate };
+
+# Stands for the unit of work where no span does. Sentry copes with
+# parents it never gets.
+has span_id => sub { Sentry::Tracing::SpanId->generate };
+
+# Of the incoming trace: the caller's span and its sampling decision
+has parent_span_id => undef;
+has parent_sampled => undef;
+
+# Decides the sampling of all transactions of the trace (sample_rand <
+# sample_rate), so that services with the same rate keep or drop a trace
+# together
+has sample_rand => sub { _sample_rand(0, 1) };
+
+# The dynamic sampling context, frozen once it has left the SDK (or came
+# with the trace): every event of the trace must carry the same one
+has _dynamic_sampling_context => undef;
+
+use constant _SAMPLE_RAND_PRECISION => 1_000_000;
+
+# traceid-spanid[-sampled]
+use constant _SENTRY_TRACE =>
+  qr/\A\s*([0-9a-fA-F]{32})-([0-9a-fA-F]{16})(?:-([01]))?\s*\z/;
+
+# The context continuing the trace of incoming sentry-trace and baggage
+# headers, or undef if there is none to continue: no or a malformed
+# sentry-trace, or one of another organization. %args: sentry_trace,
+# baggage, org_id (of this SDK), strict (strict_trace_continuation).
+sub from_incoming ($class, %args) {
+  my ($trace_id, $parent_span_id, $sampled)
+    = ($args{sentry_trace} // '') =~ _SENTRY_TRACE
+    or return undef;
+  $trace_id = Sentry::Tracing::TraceId->parse($trace_id);
+
+  # Baggage of another trace says nothing about this one
+  my $baggage = sentry_entries($args{baggage});
+  $baggage = {} if lc($baggage->{trace_id} // $trace_id) ne $trace_id;
+
+  return undef
+    if !_continues_org($baggage->{org_id}, $args{org_id}, $args{strict});
+
+  my $self = $class->new(
+    trace_id       => $trace_id,
+    parent_span_id => Sentry::Tracing::SpanId->parse($parent_span_id),
+    parent_sampled => defined $sampled ? 0+ $sampled : undef,
+  );
+  my $incoming_rand = _valid_sample_rand($baggage->{sample_rand});
+  $self->sample_rand($incoming_rand
+      // _consistent_sample_rand($baggage->{sample_rate}, $self->parent_sampled)
+  );
+
+  # The head of the trace made the dynamic sampling context; it is passed
+  # on as it is. Heads of older SDKs leave out sample_rand.
+  $self->_dynamic_sampling_context({
+    $baggage->%*,
+    sample_rand => defined $incoming_rand
+    ? $baggage->{sample_rand}
+    : _format_sample_rand($self->sample_rand)
+  })
+    if $baggage->%*;
+  return $self;
+}
+
+# Traces of other organizations are not continued; with strict, neither
+# are those whose organization is unknown on one side
+sub _continues_org ($incoming, $own, $strict) {
+  return !$strict if defined $incoming xor defined $own;
+  return !defined $incoming || $incoming eq $own;
+}
+
+sub _valid_sample_rand ($rand) {
+  return _is_fraction($rand) && $rand < 1 ? 0+ $rand : undef;
+}
+
+# Without an incoming sample_rand, one that the incoming decision would
+# have been made with
+sub _consistent_sample_rand ($rate, $sampled) {
+  return _sample_rand(0, 1) if !defined $sampled || !_is_fraction($rate);
+  return $sampled ? _sample_rand(0, $rate) : _sample_rand($rate, 1);
+}
+
+sub _is_fraction ($value) {
+  return
+    defined $value && looks_like_number($value) && $value >= 0 && $value <= 1;
+}
+
+# Six decimal places, in [$low, $high) and below 1, which other SDKs
+# require. An interval narrower than a step (e.g. a negative decision at
+# rate 1) gets its closest value.
+sub _sample_rand ($low, $high) {
+  my $step   = 1 / _SAMPLE_RAND_PRECISION;
+  my $scaled = $low + random() * ($high - $low);
+  my $rand   = int($scaled * _SAMPLE_RAND_PRECISION) / _SAMPLE_RAND_PRECISION;
+  $rand += $step if $rand < $low;
+  $rand -= $step while $rand >= $high && $rand - $step >= $low;
+  return $rand < 1 ? $rand : 1 - $step;
+}
+
+sub _format_sample_rand ($rand) {
+  return sprintf '%.6f', $rand;
+}
+
+# The ids are made on first use: before a fork, so that the child has the
+# same ones
+sub fix_ids ($self) {
+  $self->$_ for qw(trace_id span_id sample_rand);
+  return $self;
+}
+
+# Whether the trace came from elsewhere
+sub is_continued ($self) {
+  return defined $self->parent_span_id;
+}
+
+# The trace context of events while no span is active or tracing is disabled. Ids as plain strings: events
+# are data for before_send and JSON encoders.
+sub get_trace_context ($self) {
+  return {
+    trace_id => $self->trace_id->to_string,
+    span_id  => $self->span_id->to_string,
+    (
+      $self->is_continued
+      ? (parent_span_id => $self->parent_span_id->to_string)
+      : ()
+    ),
+  };
+}
+
+# The value of the sentry-trace header: the incoming decision is passed on,
+# none means that the receiver decides
+sub to_trace_parent ($self) {
+  my $sampled = $self->parent_sampled;
+  return join '-', $self->trace_id, $self->span_id,
+    defined $sampled ? ($sampled ? 1 : 0) : ();
+}
+
+# Of a trace without transaction: tracing is disabled, or errors are
+# captured outside of transactions
+sub dynamic_sampling_context ($self, $client) {
+  return $self->freeze_dynamic_sampling_context($client,
+    sample_rate => $client->get_options->{traces_sample_rate});
+}
+
+# Like sentry-python's start_transaction: a context frozen before (e.g. the
+# incoming one) gets the rate a transaction was sampled with, so that
+# Sentry extrapolates this service's transactions with it
+sub update_sample_rate ($self, $sample_rate) {
+  my $frozen = $self->_dynamic_sampling_context or return;
+  $frozen->{sample_rate} = "$sample_rate";
+  return;
+}
+
+# Frozen once made: a trace has one dynamic sampling context. Made by the
+# client from the given values of the trace (e.g. its transaction's
+# sampling decision) unless the trace came with one.
+sub freeze_dynamic_sampling_context ($self, $client, %trace) {
+  my $frozen = $self->_dynamic_sampling_context;
+  if (!$frozen) {
+    $frozen = $client->dynamic_sampling_context(
+      trace_id    => $self->trace_id,
+      sample_rand => _format_sample_rand($self->sample_rand),
+      %trace,
+    );
+    $self->_dynamic_sampling_context($frozen);
+  }
+
+  # Events carry it, and before_send must not change it for the others
+  return { $frozen->%* };
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Tracing::PropagationContext - Internal: the trace of a unit of work
+
+=head1 SYNOPSIS
+
+  my $context = Sentry::Tracing::PropagationContext->from_incoming(
+    sentry_trace => $headers->{'sentry-trace'},
+    baggage      => $headers->{baggage},
+  ) // Sentry::Tracing::PropagationContext->new;
+
+=head1 DESCRIPTION
+
+Internal. The
+L<propagation context|https://develop.sentry.dev/sdk/foundations/trace-propagation/>
+of the isolation scope: the trace a unit of work (e.g. a request) belongs
+to, continued from incoming C<sentry-trace> and C<baggage> headers or new.
+Errors outside of transactions carry it, transactions continuing it join
+it, and outgoing requests propagate it while no span is active or tracing
+is disabled. It holds the dynamic sampling context of the trace, which is
+frozen once it is used.
+
+=head1 ATTRIBUTES
+
+C<trace_id>, C<span_id>, C<parent_span_id>, C<parent_sampled> (the
+incoming sampling decision, if any) and C<sample_rand> (a random number in
+[0, 1) the sampling decisions of the trace are based on).
+
+=head1 METHODS
+
+=head2 from_incoming
+
+Continues the trace of incoming headers (C<sentry_trace>, C<baggage>), see
+L</SYNOPSIS>; C<org_id> and C<strict> (C<strict_trace_continuation>)
+decide whether a trace of another organization is continued. Returns undef
+if there is no valid trace to continue.
+
+=head2 fix_ids
+
+Makes the ids now instead of on first use, e.g. before a fork, so that the
+child has the same ones. Returns the context.
+
+=head2 is_continued
+
+Whether the trace came with incoming headers.
+
+=head2 get_trace_context
+
+The trace context for events.
+
+=head2 to_trace_parent
+
+The C<sentry-trace> header value.
+
+=head2 freeze_dynamic_sampling_context
+
+  my $context = $propagation->freeze_dynamic_sampling_context($client,
+    sample_rate => 0.5, sampled => 'true');
+
+The dynamic sampling context of the trace. If the trace came without one,
+the client makes it from the given values when it is first needed, and it
+stays the same from then on.
+
+=head2 update_sample_rate
+
+  $propagation->update_sample_rate(0.25);
+
+Sets the sample rate of a frozen dynamic sampling context, e.g. the
+incoming one, to the rate a transaction was sampled with, as
+sentry-python does unless the transaction followed the incoming decision.
+
+=head2 dynamic_sampling_context
+
+  my $context = $propagation->dynamic_sampling_context($client);
+
+The same for a trace without transaction, with the C<traces_sample_rate>
+of the client as sample rate.
+
+=cut
