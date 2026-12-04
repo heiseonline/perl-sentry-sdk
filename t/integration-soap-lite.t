@@ -93,10 +93,12 @@ describe 'Sentry::Integration::SoapLite' => sub {
             'http.client',
             "POST $url",
             {
-              url                         => $url,
-              'http.query'                => 'token=[Filtered]',
-              'http.request.method'       => 'POST',
-              'http.response.status_code' => 200,
+              url                            => $url,
+              'http.query'                   => 'token=[Filtered]',
+              'http.request.method'          => 'POST',
+              'http.response.status_code'    => 200,
+              'http.response_content_length' =>
+              length(RESULT =~ s/.*\r\n\r\n//sr),
             },
             'ok',
             'auto.http.lwp_useragent',
