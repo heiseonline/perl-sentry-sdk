@@ -112,6 +112,11 @@ sub _serve ($server, $writer, @responses) {
       next;
     }
     my @parts = ref $response ? $response->@* : $response;
+
+    # The connection ends with the response: a client keeping it for the
+    # next request would find it closed, when it has sent that already
+    $parts[0] =~ s{\A(HTTP/1\.[01] [^\r\n]*\r\n)}{$1Connection: close\r\n}
+      if !grep {/^Connection:/mi} @parts;
     while (@parts) {
       print {$client} shift @parts;
       Time::HiRes::sleep(_PAUSE) if @parts;
