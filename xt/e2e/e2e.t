@@ -141,6 +141,7 @@ is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 is request('/cart/1')->{status}, 200, 'cart';
 is request('/payments/2')->{status}, 500, 'payment fails';
 is request('/offers/6')->{status}, 500, 'offer behind feature flags fails';
+is request('/parcels/7')->{status}, 500, 'parcel the carrier knows nothing of';
 my $stock_report = request('/stock-report');
 is $stock_report->{status}, 200, 'stock report';
 is request('/labels/3')->{content}, "SHIP order 3\n", 'label from a program run with backticks';
@@ -308,6 +309,9 @@ my @expected = (
   [frontend => 'transaction', '/labels/'],
   [frontend => 'transaction', '/offers/'],
   [frontend => 'transaction', '/stock-report'],
+  [frontend => 'transaction', '/parcels/'],
+  [frontend => 'error',       '/parcels/'],
+  [backend  => 'transaction', '/graphql'],
   (map { [backend => 'transaction', $_] }
     qw(/transfers/1 /transfers/2 /deliveries/3 /stocktakes/4 /recounts/3/hold /recounts/3/wait)),
   [frontend => 'error',       '/offers/'],
@@ -835,6 +839,33 @@ subtest 'database transactions' => sub {
   my ($commit) = spans($event{'backend transaction /recounts/3/hold'}, description => 'COMMIT');
   cmp_ok $waiting && $waiting->{timestamp}, '>=', $commit && $commit->{start_timestamp},
     'lock: over once the holder commits';
+};
+
+# GraphQL errors are no event of their own: the application's error after
+# them is, with the GraphQL request
+subtest 'GraphQL client' => sub {
+  my $parcel = $event{'frontend transaction /parcels/'} or return fail 'no transaction of the parcel';
+  my ($call) = spans($parcel, op => 'http.client');
+  is_deeply $call && { $call->%{qw(description)}, map { ($_ => $call->{data}{$_}) } qw(graphql.operation.type graphql.operation.name) },
+    { description => 'POST http://backend:5000/graphql (query ShipmentStatus)',
+      'graphql.operation.type' => 'query', 'graphql.operation.name' => 'ShipmentStatus' },
+    'span: the operation, named by the document';
+  is $event{'backend transaction /graphql'}{contexts}{trace}{parent_span_id}, $call && $call->{span_id},
+    'the carrier continues the trace';
+
+  is $count{'frontend error /parcels/'}, 1, 'one event';
+  my $error  = $event{'frontend error /parcels/'} or return fail 'no error of the parcel';
+  my $stored = api("projects/$org/$project/events/$error->{id}/json/");
+  is_deeply { $stored->{request}->%{qw(api_target method url)} },
+    { api_target => 'graphql', method => 'POST', url => 'http://backend:5000/graphql' },
+    'error: the GraphQL request';
+  ok !exists $stored->{request}{data}, 'error: without its document and variables (no PII)';
+  like $stored->{exception}{values}[-1]{value}, qr/"message":"no shipment 7"/, 'error: the application\'s, with the errors';
+  my ($crumb) = grep { ($_->{category} // '') eq 'graphql' } ($stored->{breadcrumbs}{values} // [])->@*;
+  is_deeply $crumb && { $crumb->%{qw(type)}, map { ($_ => $crumb->{data}{$_}) } qw(graphql.operation.type graphql.operation.name) },
+    { type => 'error', 'graphql.operation.type' => 'query', 'graphql.operation.name' => 'ShipmentStatus' },
+    'error: breadcrumb of the failed request';
+  is_deeply [$json->encode($stored) =~ /(e2e-secret-\w+)/g], [], 'error: without the credentials';
 };
 
 subtest 'credentials stay out of an error' => sub {

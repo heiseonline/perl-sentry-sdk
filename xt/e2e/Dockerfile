@@ -19,8 +19,9 @@ RUN apt-get update \
     libgraphics-magick-perl \
     cpanminus make \
   && rm -rf /var/lib/apt/lists/*
-# Template Toolkit for Mojolicious, and Twiggy: Debian packages neither
-RUN cpanm -nq Mojolicious::Plugin::TtRenderer Twiggy && rm -rf /root/.cpanm
+# Template Toolkit for Mojolicious, Twiggy and GraphQL::Client: Debian
+# packages none of them
+RUN cpanm -nq Mojolicious::Plugin::TtRenderer Twiggy GraphQL::Client && rm -rf /root/.cpanm
 
 ENV PERL5LIB=/sdk/lib
 WORKDIR /app

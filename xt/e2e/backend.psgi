@@ -52,6 +52,17 @@ sub return_order {
   catch { die My::Shop::ReturnFailed->new(message => "return of order $id failed\n", cause => $_) };
 }
 
+# The carrier's GraphQL API, which knows no shipment
+sub carrier_graphql {
+  my ($env) = @_;
+  $env->{'psgi.input'}->read(my $body, $env->{CONTENT_LENGTH} // 0);
+  my $id = (JSON::PP::decode_json($body)->{variables} // {})->{id} // '?';
+  return [200, ['Content-Type' => 'application/json'], [encode_json({
+    data   => { shipment => undef },
+    errors => [{ message => "no shipment $id", path => ['shipment'] }],
+  })]];
+}
+
 # Per worker: Starman forks before the first request
 my $warehouse;
 sub warehouse { return $warehouse //= My::Shop::Warehouse->new }
@@ -74,6 +85,7 @@ my $app = sub {
   return [200, ['Content-Type' => 'application/json'], ['{"reserved":true}']]
     if $path =~ m{\A/reservations/\d+\z};
   return tax_rate($env) if $path eq '/soap/tax';
+  return carrier_graphql($env) if $path eq '/graphql';
   return_order($1) if $path =~ m{\A/returns/(\d+)\z};
   # Database transactions
   return warehouse()->transfer(3, 4, 1) ? text(200, 'moved') : text(400, 'not moved')

@@ -8,12 +8,13 @@
 use Mojolicious::Lite -signatures;
 use lib '/app/lib';
 use DBI;
+use GraphQL::Client;
 use HTTP::Tiny;
 use IPC::Open3 qw(open3);
 use Image::Magick;
 use LWP::UserAgent;
 use List::Util qw(first);
-use Mojo::JSON qw(decode_json);
+use Mojo::JSON qw(decode_json encode_json);
 use MongoDB;
 use Net::Amazon::S3;
 use Net::Amazon::S3::Client;
@@ -192,6 +193,20 @@ sub valued_skus ($dbh) {
   my ($count) = $dbh->selectrow_array('SELECT COUNT(*) FROM prices WHERE SLEEP(0.1) = 0');
   return $count;
 }
+
+# The carrier's GraphQL API, asked without an operation name: it answers
+# with errors, which the application ends the request with, as JSON
+get '/parcels/:id' => [id => qr/\d+/] => sub ($c) {
+  my $carrier  = GraphQL::Client->new(url => "$backend/graphql");
+  my $response = $carrier->execute(
+    'query ShipmentStatus($id: ID!) { shipment(id: $id) { status } }',
+    { id => $c->param('id') }, undef,
+    { headers => { $c->run_header, Authorization => "Bearer $ENV{CARRIER_TOKEN}" } },
+  );
+  die encode_json({ parcel => 0 + $c->param('id'), errors => $response->{errors} }) . "\n"
+    if $response->{errors};
+  $c->render(json => $response->{data});
+};
 
 get '/checkout' => sub ($c) {
   $c->backend('/pay')->then(sub ($tx) {
