@@ -765,7 +765,10 @@ Revision history for Sentry-SDK
       send_default_pii, as in sentry-python; include_local_variables => 0
       turns it off. Messages with attach_stacktrace
       and exceptions without a known throw carry those of the place they
-      were captured at, as in sentry-python.
+      were captured at, as in sentry-python. Objects among them are their
+      own stringification ("" overload) or Class=HASH(0x...); no other
+      overload runs, so a DBIx::Class result set in scope is not counted
+      in the database at every die.
 
     Sending
 

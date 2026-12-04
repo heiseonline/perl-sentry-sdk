@@ -69,7 +69,7 @@ sub _normalize ($context, $value, $depth) {
 
 sub _object ($context, $object, $depth, $is_bounded) {
   return $object if $object->isa('JSON::PP::Boolean');
-  return truncate(_string($object), $context->{max_value_length})
+  return truncate(_string($object, $is_bounded), $context->{max_value_length})
     if $is_bounded || !$object->can('TO_JSON');
 
   my ($data, $failed)
@@ -128,8 +128,14 @@ sub _keys ($context, $hash, $is_bounded) {
   return ([sort @keys], 1);
 }
 
-# An overloaded stringification may die
-sub _string ($object) {
+# An overloaded stringification may die. Where the work must be bounded
+# (local variables, taken at every die), only an object's own
+# stringification is called: through fallback, Perl would convert it with
+# its other overloads, e.g. a DBIx::Class result set by counting its rows
+# in the database.
+sub _string ($object, $is_bounded = !!0) {
+  return overload::StrVal($object)
+    if $is_bounded && !overload::Method($object, '""');
   return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
 }
 

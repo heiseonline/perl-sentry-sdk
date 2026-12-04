@@ -24,7 +24,8 @@ use Time::HiRes                ();
 
 # Data bags are limited to a depth of 5 and a breadth of 10 like in
 # sentry-python. Objects are their string, not their TO_JSON data, as
-# sentry-python takes their repr().
+# sentry-python takes their repr(); only their own stringification is
+# called (see Sentry::Normalizer).
 use constant {
   _MAX_FRAMES          => 5,
   _MAX_PER_SECOND      => 50,

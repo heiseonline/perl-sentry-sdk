@@ -135,6 +135,29 @@ describe 'Sentry::Normalizer' => sub {
       is_deeply $normalizer->normalize([$object]), ["$object"];
     };
 
+    # Through fallback, "$object" would count a DBIx::Class result set
+    it 'calls no overloads but the stringification of objects' => sub {
+
+      package My::Counted {
+        our $converted = 0;
+        use overload
+          '0+'     => sub { $converted++; 42 },
+          bool     => sub { $converted++; 1 },
+          fallback => 1;
+      }
+
+      package My::Named {
+        use overload '""' => sub {'a name'};
+      }
+      my $counted = bless {}, 'My::Counted';
+
+      is_deeply [
+        $normalizer->normalize([$counted, bless {}, 'My::Named']),
+        $My::Counted::converted
+        ],
+        [[overload::StrVal($counted), 'a name'], 0];
+    };
+
     it 'leaves tied containers alone' => sub {
       tie my %hash,  'Tie::StdHash';
       tie my @array, 'Tie::StdArray';

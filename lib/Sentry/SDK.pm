@@ -1630,9 +1630,12 @@ first, the innermost first; never those of the SDK.
 
 =item *
 
-Up to 10 variables per frame, and 10 keys or items per structure, 3 levels
+Up to 10 variables per frame, and 10 keys or items per structure, 5 levels
 deep, at most 50 values per frame; strings are cut after 1024 characters.
-Objects are sent as their string, without calling C<TO_JSON>; tied
+Objects are sent as their string, without calling C<TO_JSON>: an object
+overloading C<""> as that string, others as C<Class=HASH(0x...)>. No
+other overload is called (through C<fallback>, stringifying a
+L<DBIx::Class::ResultSet> would count its rows in the database). Tied
 variables and hashes a loop iterates over with C<each> are not looked into.
 
 =item *
