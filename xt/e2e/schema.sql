@@ -12,3 +12,6 @@ INSERT INTO prices VALUES (1, 2.50), (2, 4.99);
 INSERT INTO discounts VALUES (1, 10), (2, 0);
 CREATE TABLE products (id INT PRIMARY KEY, kind VARCHAR(50) NOT NULL);
 INSERT INTO products VALUES (1, 'Books'), (2, 'Music');
+CREATE TABLE stock_moves (id INT AUTO_INCREMENT PRIMARY KEY, sku INT NOT NULL, quantity INT NOT NULL, note VARCHAR(100) NOT NULL);
+CREATE PROCEDURE reserve_stock(IN reserved_sku INT, IN reserved INT) UPDATE stock SET quantity = quantity - reserved WHERE sku = reserved_sku;
+INSERT INTO stock VALUES (3, 10), (4, 0);

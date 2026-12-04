@@ -6,6 +6,8 @@ use DBI;
 use JSON::PP qw(encode_json);
 use Plack::Builder;
 use Try::Tiny;
+use lib '/app/lib';
+use My::Shop::Warehouse;
 
 sub dbh {
   return DBI->connect_cached('dbi:MariaDB:database=shop;host=mysql', 'shop', 'shop', { RaiseError => 1 });
@@ -50,6 +52,15 @@ sub return_order {
   catch { die My::Shop::ReturnFailed->new(message => "return of order $id failed\n", cause => $_) };
 }
 
+# Per worker: Starman forks before the first request
+my $warehouse;
+sub warehouse { return $warehouse //= My::Shop::Warehouse->new }
+
+sub text {
+  my ($status, $text) = @_;
+  return [$status, ['Content-Type' => 'text/plain'], ["$text\n"]];
+}
+
 my $app = sub {
   my ($env) = @_;
   Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN}) if $env->{HTTP_X_E2E_RUN};
@@ -64,6 +75,15 @@ my $app = sub {
     if $path =~ m{\A/reservations/\d+\z};
   return tax_rate($env) if $path eq '/soap/tax';
   return_order($1) if $path =~ m{\A/returns/(\d+)\z};
+  # Database transactions
+  return warehouse()->transfer(3, 4, 1) ? text(200, 'moved') : text(400, 'not moved')
+    if $path eq '/transfers/1';
+  return warehouse()->transfer(3, 99, 1) ? text(200, 'moved') : text(400, 'not moved')
+    if $path eq '/transfers/2';
+  return text(200, warehouse()->receive(3, 5) // 'received') if $path eq '/deliveries/3';
+  return text(200, 'counted ' . warehouse()->stocktake(4)) if $path eq '/stocktakes/4';
+  return text(200, 'recounted ' . warehouse()->recount(3, $2 eq 'hold' ? 3 : 0))
+    if $path =~ m{\A/recounts/(3)/(hold|wait)\z};
   # A shipment is tracked by the carrier, an outside host (an alias of this
   # service), which tells the trace headers it got
   return [302, [Location => "http://partner.example.com:5000/tracking/$1"], []]

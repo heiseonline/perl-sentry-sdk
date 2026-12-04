@@ -210,6 +210,23 @@ my $response = HTTP::Tiny->new->post('http://127.0.0.1:5000/returns/5', { header
 exit($response->{status} == 500 ? 0 : 1);
 PERL
 
+# Database transactions in the backend; two recounts at the same time, the
+# second waiting for the first's lock on the row
+is system(@compose, qw(exec -T backend perl -MHTTP::Tiny -e), <<'PERL', $run), 0, 'database transactions';
+my $http = HTTP::Tiny->new(timeout => 10, default_headers => { 'X-E2E-Run' => $ARGV[0] });
+my %expected = ('/transfers/1' => 200, '/transfers/2' => 400, '/deliveries/3' => 200, '/stocktakes/4' => 200);
+my @failed = grep { $http->get("http://127.0.0.1:5000$_")->{status} != $expected{$_} } sort keys %expected;
+my $pid = fork // die "fork: $!\n";
+if (!$pid) { exit($http->get('http://127.0.0.1:5000/recounts/3/hold')->{success} ? 0 : 1) }
+# Time for the first to lock the row, which it holds for three seconds
+select undef, undef, undef, 1;
+push @failed, 'wait' if !$http->get('http://127.0.0.1:5000/recounts/3/wait')->{success};
+waitpid $pid, 0;
+push @failed, 'hold' if $?;
+print STDERR "failed: @failed\n" if @failed;
+exit !!@failed;
+PERL
+
 # Connections of the processes to Sentry while requests come, and once
 # they have stopped for longer than a kept connection may idle
 my %connections_busy = sentry_connections();
@@ -291,6 +308,8 @@ my @expected = (
   [frontend => 'transaction', '/labels/'],
   [frontend => 'transaction', '/offers/'],
   [frontend => 'transaction', '/stock-report'],
+  (map { [backend => 'transaction', $_] }
+    qw(/transfers/1 /transfers/2 /deliveries/3 /stocktakes/4 /recounts/3/hold /recounts/3/wait)),
   [frontend => 'error',       '/offers/'],
   [frontend => 'transaction', 'shipping-label'],
   [account  => 'transaction', 'shipment-sync'],
@@ -755,6 +774,67 @@ subtest 'locks, fetches and the source of slow statements' => sub {
     { 'code.function' => 'main::valued_skus', 'code.namespace' => undef }, 'slow: its function';
   like $slow && $slow->{data}{'code.filepath'}, qr{frontend\.pl\z}, 'slow: its file';
   like $slow && $slow->{data}{'code.lineno'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
+};
+
+# A span per BEGIN, COMMIT and ROLLBACK, and one over each txn_do with the
+# statements of the transaction below it
+subtest 'database transactions' => sub {
+  is_deeply span_tree($event{'backend transaction /transfers/1'}), [
+    'db.sql.transaction My::Shop::Warehouse::_transfer', [
+      'db BEGIN',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
+      'db UPDATE stock SET quantity = quantity - ? WHERE (sku = ?)',
+      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
+      'db UPDATE stock SET quantity = quantity + ? WHERE (sku = ?)',
+      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
+      'db COMMIT',
+    ],
+  ], 'txn_do: the transaction';
+  # Rolled back, caught by Try::Tiny: no event, and the local variables of
+  # the failing code (a ResultSet) cost no query
+  is_deeply span_tree($event{'backend transaction /transfers/2'}), [
+    'db.sql.transaction My::Shop::Warehouse::_transfer [internal_error]', [
+      'db BEGIN',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
+      'db UPDATE stock SET quantity = quantity - ? WHERE (sku = ?)',
+      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
+      'db ROLLBACK',
+    ],
+  ], 'txn_do: the failing transaction';
+  ok !(grep {/\Abackend error \/transfers\//} keys %count), 'txn_do: no event of the caught error';
+  is_deeply span_tree($event{'backend transaction /deliveries/3'}), [
+    'db BEGIN',
+    'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
+    'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
+    'db UPDATE stock SET quantity = quantity + ? WHERE (sku = ?)',
+    'db COMMIT',
+  ], 'txn_begin, committed in another method';
+  # AutoCommit back on commits the empty transaction after the rollback
+  is_deeply span_tree($event{'backend transaction /stocktakes/4'}), [
+    'db BEGIN',
+    'db CALL reserve_stock(?, ?)',
+    'db CREATE TEMPORARY TABLE counted AS SELECT sku, quantity FROM stock',
+    'db SELECT quantity FROM counted WHERE sku = ?',
+    'db DROP TEMPORARY TABLE counted',
+    'db ROLLBACK',
+    'db COMMIT',
+  ], 'DBI with AutoCommit off, rolled back';
+
+  my $tree = [
+    'db BEGIN',
+    'db SELECT quantity FROM stock WHERE sku = ? FOR UPDATE',
+    'db UPDATE stock SET quantity = ? WHERE sku = ?',
+    'db COMMIT',
+  ];
+  is_deeply span_tree($event{"backend transaction /recounts/3/$_"}), $tree, "lock: the $_ transaction"
+    for qw(hold wait);
+  my ($waiting) = grep { $_->{description} =~ /\bFOR\s+UPDATE\z/ } spans($event{'backend transaction /recounts/3/wait'}, op => 'db');
+  cmp_ok $waiting && $waiting->{timestamp} - $waiting->{start_timestamp}, '>', 1, 'lock: the wait in its statement';
+  my ($commit) = spans($event{'backend transaction /recounts/3/hold'}, description => 'COMMIT');
+  cmp_ok $waiting && $waiting->{timestamp}, '>=', $commit && $commit->{start_timestamp},
+    'lock: over once the holder commits';
 };
 
 subtest 'credentials stay out of an error' => sub {
@@ -1293,6 +1373,23 @@ sub queries ($event) {
 sub frames ($event) {
   my $exception = entry($event, 'exception') or return;
   return ($exception->{values}[-1]{stacktrace}{frames} // [])->@*;
+}
+
+# The spans below the transaction as nested list of "op description
+# [status]", in the order started, without connecting (once per process)
+sub span_tree ($event) {
+  my %children;
+  push $children{ $_->{parent_span_id} }->@*, $_
+    for grep { $_->{description} ne 'connect' } (entry($event, 'spans') // [])->@*;
+  my $tree;
+  $tree = sub ($id) {
+    return [map {
+      my $line = "$_->{op} " . ($_->{description} =~ s/\s+/ /gr) . ($_->{status} ? " [$_->{status}]" : '');
+      my $below = $tree->($_->{span_id});
+      ($line, @$below ? $below : ());
+    } sort { $a->{start_timestamp} <=> $b->{start_timestamp} } ($children{$id} // [])->@*];
+  };
+  return $event ? $tree->($event->{contexts}{trace}{span_id}) : undef;
 }
 
 sub spans ($event, %match) {
