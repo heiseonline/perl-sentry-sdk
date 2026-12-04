@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Checks the tarball a release uploads, without its tests (the test jobs run
+# them from the checkout): every tracked file of lib/ and t/ is in it, and it
+# builds as cpanm builds it.
+#
+#   .github/ci/check-dist Sentry-SDK-X.Y.Z.tar.gz
+set -euo pipefail
+
+tarball=${1:?usage: $0 TARBALL}
+dir=$(mktemp -d)
+tar -xzf "$tarball" -C "$dir"
+root=$(echo "$dir"/*/)
+
+missing=$(comm -23 \
+  <(git ls-files lib t | sort) \
+  <(cd "$root" && find lib t -type f | sort))
+if [[ -n $missing ]]; then
+  echo "::error::Missing from $tarball:"
+  echo "$missing"
+  exit 1
+fi
+
+cd "$root"
+perl Build.PL
+./Build

@@ -1,0 +1,43 @@
+# Perl 5.40 with the dependency set "develop" (latest plus the developer
+# tools of the cpanfile) in local/, for the lint, POD, META and dist jobs and
+# the release. After a change of the cpanfile, the newest cache of the set is
+# restored and only what is missing gets installed.
+name: Developer dependencies
+description: Perl 5.40 and the develop dependency set in local/
+
+inputs:
+  save-cache:
+    description: Whether to save local/ to the cache (the release only restores)
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - id: perl
+      uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+      with:
+        # Its cache of local/ ignores the dependency set; the steps below
+        # key it per set
+        enable-modules-cache: false
+        perl-version: '5.40'
+
+    # For XML::LibXSLT of the latest set
+    - shell: bash
+      run: sudo apt-get install -y --no-install-recommends libxslt1-dev
+
+    - if: inputs.save-cache == 'true' && github.event_name != 'schedule'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: local
+        key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-develop-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
+        restore-keys: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-develop-
+
+    - if: inputs.save-cache != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: local
+        key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-develop-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
+        restore-keys: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-develop-
+
+    - shell: bash
+      run: .github/ci/install-deps develop
