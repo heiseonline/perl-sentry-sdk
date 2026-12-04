@@ -5,6 +5,7 @@ use warnings;
 use DBI;
 use JSON::PP qw(encode_json);
 use Plack::Builder;
+use Try::Tiny;
 
 sub dbh {
   return DBI->connect_cached('dbi:MariaDB:database=shop;host=mysql', 'shop', 'shop', { RaiseError => 1 });
@@ -34,6 +35,21 @@ sub tax_rate {
 XML
 }
 
+# An error of the application, carrying the one it was caused by
+package My::Shop::ReturnFailed {
+  use overload '""' => sub { $_[0]{message} }, fallback => 1;
+  sub new   { my ($class, %args) = @_; return bless {%args}, $class }
+  sub cause { return $_[0]{cause} }
+}
+
+# Fails at the carrier, caught and rethrown as the application's error:
+# one event of both
+sub return_order {
+  my ($id) = @_;
+  try { die "carrier refused the pickup\n" }
+  catch { die My::Shop::ReturnFailed->new(message => "return of order $id failed\n", cause => $_) };
+}
+
 my $app = sub {
   my ($env) = @_;
   Sentry::SDK->set_tag(e2e_run => $env->{HTTP_X_E2E_RUN}) if $env->{HTTP_X_E2E_RUN};
@@ -47,6 +63,7 @@ my $app = sub {
   return [200, ['Content-Type' => 'application/json'], ['{"reserved":true}']]
     if $path =~ m{\A/reservations/\d+\z};
   return tax_rate($env) if $path eq '/soap/tax';
+  return_order($1) if $path =~ m{\A/returns/(\d+)\z};
   # A shipment is tracked by the carrier, an outside host (an alias of this
   # service), which tells the trace headers it got
   return [302, [Location => "http://partner.example.com:5000/tracking/$1"], []]

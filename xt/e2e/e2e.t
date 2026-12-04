@@ -59,12 +59,27 @@ my $http = HTTP::Tiny->new(timeout => 30, verify_SSL => 1);
 my $no_redirects = HTTP::Tiny->new(timeout => 30, max_redirect => 0);
 my $json = JSON::PP->new->utf8;
 
-# Retries what a busy Sentry answers with now and then
 sub api ($path) {
+  return $json->decode(api_response($path)->{content});
+}
+
+# The rows of every page of a listing, which Sentry links by cursor
+sub api_rows ($path) {
+  my (@rows, $cursor);
+  while (1) {
+    my $response = api_response($path . (defined $cursor ? "&cursor=$cursor" : ''));
+    push @rows, $json->decode($response->{content})->{data}->@*;
+    ($cursor) = ($response->{headers}{link} // '') =~ /rel="next"; results="true"; cursor="([^"]+)"/
+      or return @rows;
+  }
+}
+
+# Retries what a busy Sentry answers with now and then
+sub api_response ($path) {
   for my $attempt (1 .. 3) {
     my $response = $http->get("https://$ENV{SENTRY_E2E_HOST}/api/0/$path",
       { headers => { Authorization => "Bearer $ENV{SENTRY_E2E_AUTH_TOKEN}" } });
-    return $json->decode($response->{content}) if $response->{success};
+    return $response if $response->{success};
     die "GET $path: $response->{status} $response->{reason}\n"
       if $attempt == 3 || ($response->{status} != 429 && $response->{status} < 500);
     sleep 2 * $attempt;
@@ -184,6 +199,10 @@ my $response = HTTP::Tiny->new->post('http://127.0.0.1:5000/refunds', { headers 
 } });
 exit($response->{status} == 500 ? 0 : 1);
 PERL
+is system(@compose, qw(exec -T backend perl -MHTTP::Tiny -e), <<'PERL', $run), 0, 'return fails';
+my $response = HTTP::Tiny->new->post('http://127.0.0.1:5000/returns/5', { headers => { 'X-E2E-Run' => $ARGV[0] } });
+exit($response->{status} == 500 ? 0 : 1);
+PERL
 
 # Connections of the processes to Sentry while requests come, and once
 # they have stopped for longer than a kept connection may idle
@@ -201,6 +220,7 @@ my $tracking = do {
   local $/;
   <$output>;
 };
+is system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock-alert.pl)), 0, 'stock alert';
 # Its output, the die message only: the SDK does without PadWalker silently
 my $without_padwalker = do {
   open my $output, '-|', 'sh', '-c', 'exec "$@" 2>&1', 'sh', @compose, qw(exec -T -e), "E2E_RUN=$run",
@@ -259,6 +279,9 @@ my @expected = (
   [backend  => 'transaction', '/discounts/2'],
   [account  => 'error',       'stock-sync'],
   [account  => 'error',       'price-export'],
+  [backend  => 'transaction', '/returns/5'],
+  [backend  => 'error',       '/returns/5'],
+  [account  => 'default',     'stock-alert'],
   [frontend => 'transaction', '/labels/'],
   [frontend => 'transaction', 'shipping-label'],
   [account  => 'transaction', 'shipment-sync'],
@@ -354,7 +377,9 @@ subtest 'integrations beyond the common stack' => sub {
 # A session per request, none of the processes that serve them, and one per
 # run of a job; those with an error event errored or crashed
 subtest 'release health' => sub {
-  my %expected = (total => 2);    # the failing jobs, which send no transaction
+  # The jobs that send no transaction: the failing ones and the stock alert,
+  # whose message (event type default) leaves its session healthy
+  my %expected = (total => 3);
   for my $key (keys %count) {
     my ($type) = $key =~ /\A\S+ (\S+)\z/ or next;
     $expected{total}     += $count{$key} if $type eq 'transaction';
@@ -636,6 +661,27 @@ subtest 'redirect to an outside host' => sub {
     'the backend continues the trace';
   isnt $event{'backend transaction /tracking/4'}{contexts}{trace}{trace_id}, $job->{contexts}{trace}{trace_id},
     'the outside host starts a trace of its own';
+};
+
+# Caught and rethrown with Try::Tiny: one event, the application's error
+# with its cause
+subtest 'error caught and rethrown' => sub {
+  my $error = $event{'backend error /returns/5'} or return fail 'no error of the return';
+  is $count{'backend error /returns/5'}, 1, 'one event';
+  is_deeply [map { { $_->%{qw(type value)} } } (entry($error, 'exception') // {})->{values}->@*], [
+    { type => 'Error', value => 'carrier refused the pickup' },
+    { type => 'My::Shop::ReturnFailed', value => 'return of order 5 failed' },
+  ], 'the error and its cause';
+};
+
+# A message with attach_stacktrace: the stack of where it was captured
+subtest 'message with stack trace' => sub {
+  my $message = $event{'account default stock-alert'} or return fail 'no message of the job';
+  is_deeply { $message->%{qw(title message)} }, { title => 'stock of BOOK-1 low: 2 left', message => 'stock of BOOK-1 low: 2 left' },
+    'the message';
+  my $thread = ((entry($message, 'threads') // {})->{values} // [])->[0] // {};
+  is_deeply [map { $_->{function} } grep { $_->{function} } ($thread->{stacktrace}{frames} // [])->@*],
+    ['main::check_stock'], 'the stack of its place';
 };
 
 subtest 'credentials stay out of an error' => sub {
@@ -1015,7 +1061,7 @@ sub wait_for_events () {
   my %found;
   while (1) {
     my %ids;
-    for my $row (api("organizations/$org/events/?$query")->{data}->@*) {
+    for my $row (api_rows("organizations/$org/events/?$query")) {
       $ids{"$row->{server_name} $row->{'event.type'}"}{ $row->{id} } = 1;
       for my $expected (@expected) {
         my ($service, $type, $path) = $expected->@*;
