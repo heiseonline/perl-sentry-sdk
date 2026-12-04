@@ -20,7 +20,7 @@ use Sentry::Try              qw(try_catch);
 use Sentry::Util             qw(at_exit uuid4);
 use Time::HiRes              ();
 
-our $VERSION = version->declare('1.3.9');
+our $VERSION = version->declare('2.0.0');
 
 # Applications mock these class methods in their tests; code of the SDK
 # therefore uses Sentry::Scope, never Sentry::SDK.
