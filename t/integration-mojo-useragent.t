@@ -82,7 +82,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       $span->spans->[0]->description,
       $span->spans->[0]->data,
       ],
-      [$data, 'GET /created', $data];
+      [$data, 'GET /created', { %$data, 'http.response_content_length' => 2 }];
   };
 
   describe 'non-blocking requests' => sub {

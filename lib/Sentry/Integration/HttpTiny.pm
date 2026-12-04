@@ -116,9 +116,11 @@ sub _record ($self, $span, $data, $response) {
   my $status = ref $response eq 'HASH'
     && !_is_internal_error($response) ? $response->{status} : undef;
 
-  if ($span) {
-    if   ($status) { $span->set_http_status($status) }
-    else           { $span->status('internal_error') }
+  if ($span && $status) {
+    $span->set_http_status($status);
+    $self->set_response_length($span, $response->{headers}{'content-length'});
+  } elsif ($span) {
+    $span->status('internal_error');
   }
 
   $self->add_breadcrumb({

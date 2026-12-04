@@ -126,6 +126,22 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       [$data, 'GET https://example.com/a', $data];
   };
 
+  it 'records the length of the response on the span' => sub {
+    my $span = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($span);
+    push $http->responses->@*,
+      HTTP::Response->new(200, 'OK', ['Content-Length' => 5], 'hello');
+
+    $http->get('http://example.com/');
+
+    is_deeply [
+      $span->spans->[0]->data->{'http.response_content_length'},
+      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}
+        {'http.response_content_length'}
+      ],
+      [5, undef];
+  };
+
   # As parsed from the status line
   it 'records the status code as number' => sub {
     my $span = Sentry::Tracing::Span->new;

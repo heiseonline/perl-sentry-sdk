@@ -181,9 +181,7 @@ sub _record ($self, $request, $headers = undef) {
   if ($span) {
     if ($status) {
       $span->set_http_status($status);
-      my $length = $headers->{'content-length'};
-      $span->set_data('http.response_content_length' => 0+ $length)
-        if defined $length && $length =~ /\A[0-9]+\z/;
+      $self->set_response_length($span, $headers->{'content-length'});
     } else {
       $span->status(_failure($headers));
     }

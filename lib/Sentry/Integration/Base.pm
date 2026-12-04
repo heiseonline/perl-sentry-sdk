@@ -308,6 +308,14 @@ sub http_request_data ($self, $method, $url) {
   };
 }
 
+# The size of the response body, from its Content-Length, as the JavaScript
+# SDK records it on http.client spans
+sub set_response_length ($self, $span, $length) {
+  $span->set_data('http.response_content_length' => 0+ $length)
+    if $span && defined $length && $length =~ /\A[0-9]+\z/;
+  return;
+}
+
 # Breadcrumbs belong to the unit of work (e.g. the request), like those of
 # Sentry::SDK->add_breadcrumb
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
@@ -577,6 +585,14 @@ L<Sentry::SDK/"get_traceparent, get_baggage">).
 For HTTP client integrations: the data of an outgoing request for its span
 and breadcrumb, i.e. C<http.request.method>, C<url> without query, user info
 and fragment, and the filtered query as C<http.query>.
+
+=head2 set_response_length
+
+  $integration->set_response_length($span, $content_length);
+
+For HTTP client integrations: sets C<http.response_content_length> of the
+span to the C<Content-Length> of the response, if it is a number of bytes.
+Does nothing without span.
 
 =head2 add_breadcrumb
 

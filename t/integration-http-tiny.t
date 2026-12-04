@@ -82,9 +82,10 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       [
         404,
         [[
-          'http.client', 'GET ' . $server->url('/a'),
-          $data,         'not_found',
-          'auto.http.http_tiny'
+          'http.client',
+          'GET ' . $server->url('/a'),
+          { %$data, 'http.response_content_length' => 0 },
+          'not_found', 'auto.http.http_tiny'
         ]],
         [{ type => 'http', category => 'http', data => $data }]
       ];

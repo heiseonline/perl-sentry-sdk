@@ -36,7 +36,11 @@ sub install ($self) {
         },
         sub ($span, $error, $response = undef) {
           my $status = $response && $response->code;
-          $span->set_http_status($status) if $span && $status;
+          if ($span && $status) {
+            $span->set_http_status($status);
+            $integration->set_response_length($span,
+              scalar $response->header('Content-Length'));
+          }
 
           $integration->add_breadcrumb({
             type     => 'http',

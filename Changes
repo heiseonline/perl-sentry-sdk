@@ -1005,6 +1005,9 @@ Revision history for Sentry-SDK
       response (status 599) has status internal_error. The trace headers go
       to each request of the chain matching trace_propagation_targets, in a
       copy of the options. The SDK's own requests are not recorded.
+    - HTTP client spans (HTTP::Tiny, LWP::UserAgent, Mojo::UserAgent,
+      AnyEvent::HTTP) record the size of the response body as
+      http.response_content_length.
     - Sentry::Integration::AnyEventHTTP (default): requests of
       AnyEvent::HTTP (http_request, http_get, http_post, http_head) as span
       (op http.client, with http.response_content_length) and breadcrumb,

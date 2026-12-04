@@ -89,8 +89,12 @@ sub _start ($self, $tx) {
       if $self->breadcrumbs;
 
     return unless $span;
-    if    ($status)    { $span->set_http_status($status) }
-    elsif ($tx->error) { $span->status('internal_error') }
+    if ($status) {
+      $span->set_http_status($status);
+      $self->set_response_length($span, $tx->res->headers->content_length);
+    } elsif ($tx->error) {
+      $span->status('internal_error');
+    }
     $span->finish;
   };
 }
