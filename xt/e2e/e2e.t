@@ -140,6 +140,7 @@ is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 is request('/cart/1')->{status}, 200, 'cart';
 is request('/payments/2')->{status}, 500, 'payment fails';
+is request('/offers/6')->{status}, 500, 'offer behind feature flags fails';
 is request('/labels/3')->{content}, "SHIP order 3\n", 'label from a program run with backticks';
 my $support = request('/account/?rm=feedback&id=1');
 is $support->{status}, 200, 'support form';
@@ -286,6 +287,8 @@ my @expected = (
   [backend  => 'error',       '/returns/5'],
   [account  => 'default',     'stock-alert'],
   [frontend => 'transaction', '/labels/'],
+  [frontend => 'transaction', '/offers/'],
+  [frontend => 'error',       '/offers/'],
   [frontend => 'transaction', 'shipping-label'],
   [account  => 'transaction', 'shipment-sync'],
   [backend  => 'transaction', '/shipments/4'],
@@ -712,6 +715,25 @@ subtest 'images with Graphics::Magick and Image::Magick' => sub {
 
   my ($watermark) = spans($event{'frontend transaction /thumbnails/'}, description => 'Read /app/watermark.png');
   is $watermark && $watermark->{status}, 'internal_error', 'Image::Magick: a failed Read an error';
+};
+
+# The error has the flags of its request in the order evaluated, each span
+# those evaluated while it was active
+subtest 'feature flags' => sub {
+  my $error = $event{'frontend error /offers/'} or return fail 'no error of the offer';
+  # As stored: the event's API names the type of every context it does not know "default"
+  my $stored = api("projects/$org/$project/events/$error->{id}/json/");
+  is_deeply $stored->{contexts}{flags}, { type => 'flags', values => [
+    { flag => 'free-shipping', result => JSON::PP::false },
+    { flag => 'new-pricing',   result => JSON::PP::true },
+  ] }, 'error: the flags of its request';
+  my $offer = $event{'frontend transaction /offers/'} or return fail 'no transaction of the offer';
+  my %flags = map { /\Aflag\.evaluation\./ ? ($_ => $offer->{contexts}{trace}{data}{$_}) : () }
+    keys(($offer->{contexts}{trace}{data} // {})->%*);
+  is_deeply \%flags, { 'flag.evaluation.free-shipping' => JSON::PP::false }, 'transaction: its flag';
+  my ($pricing) = spans($offer, description => 'price offer');
+  is_deeply $pricing && { map { /\Aflag\.evaluation\./ ? ($_ => $pricing->{data}{$_}) : () } keys(($pricing->{data} // {})->%*) },
+    { 'flag.evaluation.new-pricing' => JSON::PP::true }, 'span: its flag';
 };
 
 subtest 'credentials stay out of an error' => sub {

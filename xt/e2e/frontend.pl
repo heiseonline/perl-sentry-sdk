@@ -160,6 +160,19 @@ get '/labels/:id' => [id => qr/\d+/] => sub ($c) {
   $c->render(text => $label);
 };
 
+# Offers behind feature flags, one evaluated while pricing: the error has
+# both, each span the ones evaluated in it
+get '/offers/:id' => [id => qr/\d+/] => sub ($c) {
+  Sentry::SDK->add_feature_flag('free-shipping' => !!0);
+  Sentry::SDK->with_scope(sub ($scope) {
+    my $pricing = Sentry::SDK->start_span({ op => 'function', name => 'price offer' });
+    $scope->set_span($pricing);
+    Sentry::SDK->add_feature_flag('new-pricing' => !!1);
+    $pricing->finish;
+  });
+  die 'offer ' . $c->param('id') . " expired\n";
+};
+
 get '/checkout' => sub ($c) {
   $c->backend('/pay')->then(sub ($tx) {
     $c->render(status => $tx->result->is_success ? 200 : 502, text => 'payment ' . $tx->result->code);
