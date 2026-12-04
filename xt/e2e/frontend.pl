@@ -173,6 +173,26 @@ get '/offers/:id' => [id => qr/\d+/] => sub ($c) {
   die 'offer ' . $c->param('id') . " expired\n";
 };
 
+# The stock report: under a named lock, so that only one runs at a time,
+# rows read as fetched (mysql_use_result), and a statement slow enough for
+# Sentry to show where in the code it was run
+get '/stock-report' => sub ($c) {
+  my $dbh = $c->dbh;
+  $dbh->selectrow_array(q{SELECT GET_LOCK('stock-report', 5)});
+  my $sth = $dbh->prepare('SELECT sku, quantity FROM stock ORDER BY sku', { mysql_use_result => 1 });
+  $sth->execute;
+  my @lines;
+  while (my $row = $sth->fetchrow_arrayref) { push @lines, "$row->[0]: $row->[1]" }
+  my $valued = valued_skus($dbh);
+  $dbh->selectrow_array(q{SELECT RELEASE_LOCK('stock-report')});
+  $c->render(text => join("\n", @lines, "valued: $valued") . "\n");
+};
+
+sub valued_skus ($dbh) {
+  my ($count) = $dbh->selectrow_array('SELECT COUNT(*) FROM prices WHERE SLEEP(0.1) = 0');
+  return $count;
+}
+
 get '/checkout' => sub ($c) {
   $c->backend('/pay')->then(sub ($tx) {
     $c->render(status => $tx->result->is_success ? 200 : 502, text => 'payment ' . $tx->result->code);

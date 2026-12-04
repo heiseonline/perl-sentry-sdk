@@ -141,6 +141,8 @@ is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 is request('/cart/1')->{status}, 200, 'cart';
 is request('/payments/2')->{status}, 500, 'payment fails';
 is request('/offers/6')->{status}, 500, 'offer behind feature flags fails';
+my $stock_report = request('/stock-report');
+is $stock_report->{status}, 200, 'stock report';
 is request('/labels/3')->{content}, "SHIP order 3\n", 'label from a program run with backticks';
 my $support = request('/account/?rm=feedback&id=1');
 is $support->{status}, 200, 'support form';
@@ -288,6 +290,7 @@ my @expected = (
   [account  => 'default',     'stock-alert'],
   [frontend => 'transaction', '/labels/'],
   [frontend => 'transaction', '/offers/'],
+  [frontend => 'transaction', '/stock-report'],
   [frontend => 'error',       '/offers/'],
   [frontend => 'transaction', 'shipping-label'],
   [account  => 'transaction', 'shipment-sync'],
@@ -734,6 +737,24 @@ subtest 'feature flags' => sub {
   my ($pricing) = spans($offer, description => 'price offer');
   is_deeply $pricing && { map { /\Aflag\.evaluation\./ ? ($_ => $pricing->{data}{$_}) : () } keys(($pricing->{data} // {})->%*) },
     { 'flag.evaluation.new-pricing' => JSON::PP::true }, 'span: its flag';
+};
+
+# A named lock is no slow query; rows read as fetched count their time; a
+# slow statement tells where in the code it was run
+subtest 'locks, fetches and the source of slow statements' => sub {
+  my $report = $event{'frontend transaction /stock-report'} or return fail 'no transaction of the report';
+  is_deeply [map { $_->{description} } spans($report, op => 'db.lock')],
+    [q{SELECT GET_LOCK('stock-report', 5)}, q{SELECT RELEASE_LOCK('stock-report')}], 'locks: op db.lock';
+  my ($stock) = grep { $_->{description} =~ /\ASELECT sku, quantity\s+FROM stock/ } spans($report, op => 'db');
+  is $stock && $stock->{data}{'db.response.returned_rows'}, scalar(() = $stock_report->{content} =~ /^\d+: /mg),
+    'fetched: the rows';
+  cmp_ok $stock && $stock->{data}{'db.fetch.duration_ms'} // -1, '>=', 0, 'fetched: the time of the fetches';
+  my ($slow) = grep { $_->{description} =~ /SLEEP/ } spans($report, op => 'db');
+  # The function qualified with its package; a script has no module, so no code.namespace
+  is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function code.namespace) },
+    { 'code.function' => 'main::valued_skus', 'code.namespace' => undef }, 'slow: its function';
+  like $slow && $slow->{data}{'code.filepath'}, qr{frontend\.pl\z}, 'slow: its file';
+  like $slow && $slow->{data}{'code.lineno'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
 };
 
 subtest 'credentials stay out of an error' => sub {
