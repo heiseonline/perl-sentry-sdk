@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Releases VERSION to CPAN like `minil release`, which refuses to upload
 # without a terminal to confirm on. Unlike it, this marks TRIAL releases in
-# Changes (for github-release.yml), tests before the upload even where
-# `minil dist` would ignore failures, and pushes the release commit with an
-# annotated tag in one atomic push.
+# Changes (for github-release.yml), leaves the tests to the CI of the commit
+# (cpan-release.yml checks that it passed), and pushes the release commit
+# with an annotated tag in one atomic push.
 #
 #   .github/ci/minil-release VERSION [--trial]
 #
@@ -36,7 +36,7 @@ if [[ -n $trial ]]; then
       or die "No Changes header for $ENV{VERSION}\n"' Changes
 fi
 
-minil test --release
+# The CI tested this commit; minil dist does not test again
 minil dist --skip-prepare --no-test
 
 tarball=$dist-$version.tar.gz

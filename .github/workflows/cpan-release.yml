@@ -1,5 +1,6 @@
-# Releases master to CPAN with Minilla (.github/ci/minil-release), after the
-# full CI and the approval of a reviewer of the environment `cpan`, which alone
+# Releases master to CPAN with Minilla (.github/ci/minil-release), once the
+# CI of the commit has passed, after the approval of a reviewer of the
+# environment `cpan`, which alone
 # holds the PAUSE credentials and the deploy key that may push the release
 # commit and tag. The tag push starts github-release.yml, as after a local
 # release.
@@ -20,6 +21,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # As in ci.yml, whose develop cache the release restores
+  CACHE_VERSION: 1
+
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -29,8 +34,13 @@ jobs:
     name: Check the version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the CI runs of the commit
     env:
       VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Only master is released
         if: github.ref != 'refs/heads/master'
@@ -44,14 +54,20 @@ jobs:
 
       - run: .github/ci/check-release-version "$VERSION"
 
-  ci:
-    name: CI
-    needs: check
-    uses: ./.github/workflows/ci.yml
+      # The CI of the push to master tested this very commit; it is not run
+      # again
+      - name: The CI of the commit has passed
+        run: |
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" \
+            --event push --status success --json databaseId --jq length)
+          if ((passed == 0)); then
+            echo "::error::No passed CI run of $GITHUB_SHA on master (yet): wait for it, or re-run it"
+            exit 1
+          fi
 
   release:
     name: Release to CPAN
-    needs: [check, ci]
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: cpan
@@ -70,15 +86,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+      # The cache of the develop set, which only CI runs of master write
+      # (those of other branches and pull requests are not visible here),
+      # restored but never saved; the installation adds what it lacks
+      - uses: ./.github/actions/develop-deps
         with:
-          # A release builds from fresh dependencies, never from a cached local/
-          enable-modules-cache: false
-          perl-version: '5.40'
-
-      # No cache: a cache written by any branch's CI would supply the code
-      # that runs next to the credentials
-      - run: .github/ci/install-deps develop
+          save-cache: 'false'
 
       # The approval may have waited for hours
       - name: Check the version and that master is still the tested commit

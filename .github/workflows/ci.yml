@@ -12,8 +12,6 @@ on:
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch:
-  # The gate of the CPAN release
-  workflow_call:
 
 permissions:
   contents: read
@@ -95,77 +93,104 @@ jobs:
         with:
           path: local
           key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-${{ matrix.deps }}${{ matrix.mojolicious }}-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
+          # After a change of the cpanfile: the newest cache of the set, and
+          # only what is missing gets installed
+          restore-keys: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-${{ matrix.deps }}${{ matrix.mojolicious }}-
 
       - run: .github/ci/install-deps "$DEPS"
         env:
           DEPS: ${{ matrix.deps }}
           MOJOLICIOUS_VERSION: ${{ matrix.mojolicious }}
 
-      # Lint and POD tests skip themselves here, the lint job runs them
+      # Lint and POD tests skip themselves here, their own jobs run them. In
+      # parallel: the tests take their ports and files from the system.
       - name: prove
-        run: .github/ci/prove-quietly -lr t
+        run: .github/ci/prove-quietly -lr -j4 t
 
-  # Lint and distribution share the developer tools of the cpanfile
-  develop:
-    name: Lint and dist
+  # One job per check, with the developer tools of the cpanfile; a test
+  # skips itself without its tool, so each job first loads it
+  critic:
+    name: Perl::Critic
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/develop-deps
+      - run: perl -e1 -MTest::Perl::Critic
+      - run: .github/ci/prove-quietly -l t/critic.t
+
+  tidy:
+    name: Perl::Tidy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/develop-deps
+      - run: perl -e1 -MTest::PerlTidy
+      - run: .github/ci/prove-quietly -l t/tidy.t
+
+  imports:
+    name: perlimports
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/develop-deps
+      - run: perl -e1 -MApp::perlimports::CLI
+      - run: .github/ci/prove-quietly -l t/imports.t
+
+  pod:
+    name: POD
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/develop-deps
+      - run: perl -e1 -MTest::Pod -MTest::Pod::Coverage
+      - run: .github/ci/prove-quietly -l t/pod.t t/pod-coverage.t
+        env:
+          TEST_POD: 1
+
+  # Minilla's release tests (META, minimum Perl version, POD) in the
+  # distribution as built, without the test suite the test jobs run
+  meta:
+    name: META and minimum Perl
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Minilla lists the contributors from the whole history
           fetch-depth: 0
           persist-credentials: false
-
-      - id: perl
-        uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
-        with:
-          # Its cache of local/ ignores the dependency set (the core set got the
-          # minimum set's Mojolicious); the cache step below keys it per set
-          enable-modules-cache: false
-          perl-version: '5.40'
-
-      # For XML::LibXSLT; Image::Magick needs ImageMagick 7, which Ubuntu
-      # lacks: its tests skip
-      - if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends libxslt1-dev
-
-      - if: github.event_name != 'schedule'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: local
-          key: deps-${{ env.CACHE_VERSION }}-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-develop-${{ hashFiles('cpanfile', '.github/ci/install-deps') }}
-
-      - run: .github/ci/install-deps develop
-
-      # The tests skip themselves without their tools, which must not pass
-      # for success here
-      - name: Check that the lint tools load
-        run: >-
-          perl -e1 -MApp::perlimports::CLI -MTest::Perl::Critic -MTest::PerlTidy
-          -MTest::Pod -MTest::Pod::Coverage
-
-      - name: Lint and POD tests
+      - uses: ./.github/actions/develop-deps
+      - run: local/bin/minil build
+      - run: cd Sentry-SDK-*/ && ../.github/ci/prove-quietly -l xt/minilla
         env:
-          TEST_POD: 1
-        run: >-
-          .github/ci/prove-quietly -l
-          t/critic.t t/tidy.t t/imports.t t/pod.t t/pod-coverage.t
+          RELEASE_TESTING: 1
 
-      # Minilla's release tests (META, minimum Perl version, POD) in the
-      # distribution as built. `minil dist` would ignore their failures.
-      - name: Release tests
-        run: local/bin/minil test --release
-
-      - name: minil dist
-        run: local/bin/minil dist --no-test
-
-      # What cpanm does with the tarball: catches files missing from it. No
-      # retries: they would hide flaky tests
-      - name: Test the tarball
-        run: >-
-          cpanm --test-only --verbose --local-lib-contained local
-          ./Sentry-SDK-*.tar.gz
+  # The tarball a release uploads: no file of lib/ or t/ missing, and it
+  # builds. Its tests are the test jobs'.
+  dist:
+    name: Distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/develop-deps
+      - run: local/bin/minil dist --no-test
+      - run: .github/ci/check-dist Sentry-SDK-*.tar.gz
 
   # A real Apache 2.4 with mod_perl 2 (prefork) of Debian 12, which the unit
   # tests can only fake: the integration hooks into the server's phases
