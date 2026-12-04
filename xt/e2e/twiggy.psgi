@@ -12,6 +12,11 @@ use AnyEvent::HTTP;
 use Plack::Builder;
 use Sentry::SDK;
 
+# Twiggy has no handler for TERM, the signal of systemd and docker stop,
+# which would end perl without END blocks: the SDK sends what it keeps
+# at exit. our: a "my" variable is gone once Plack has loaded the file
+our $stop = AE::signal TERM => sub { exit };
+
 # Waiter n reserves at the backend after (5 - n) / 5 seconds, the later
 # requests first, and answers once the backend has
 sub wait_for ($n, $run, $respond) {

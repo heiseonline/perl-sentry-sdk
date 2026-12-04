@@ -331,10 +331,7 @@ subtest 'integrations beyond the common stack' => sub {
 subtest 'release health' => sub {
   my %expected = (total => 1);    # the failing job, which sends no transaction
   for my $key (keys %count) {
-    my ($service, $type) = $key =~ /\A(\S+) (\S+)\z/ or next;
-    # Twiggy is killed with its sessions still waiting to be sent: it has
-    # no handler for SIGTERM, which ends perl without END blocks
-    next if $service eq 'twiggy';
+    my ($type) = $key =~ /\A\S+ (\S+)\z/ or next;
     $expected{total}     += $count{$key} if $type eq 'transaction';
     $expected{unhealthy} += $count{$key} if $type eq 'error';
   }
