@@ -16,7 +16,7 @@ RUN apt-get update \
     libnet-ldap-perl libsoap-lite-perl libhtml-template-perl \
     libxml-libxslt-perl libimage-magick-perl libmime-lite-perl \
     libpadwalker-perl libanyevent-perl libanyevent-http-perl libnet-amazon-s3-perl \
-    libgraphics-magick-perl \
+    libgraphics-magick-perl libarchive-zip-perl \
     cpanminus make \
   && rm -rf /var/lib/apt/lists/*
 # Template Toolkit for Mojolicious, Twiggy and GraphQL::Client: Debian

@@ -3,7 +3,8 @@
 # MySQL, Memcached and Redis, renders with Template Toolkit and calls the
 # Mojolicious frontend with LWP::UserAgent. With the profile "extended" also
 # DBIx::Class, XML::LibXSLT, IPC::Cmd, Net::FTP, MIME::Lite, Net::LDAP,
-# HTML::Template, SOAP::Lite, Graphics::Magick and Net::Amazon::S3. Sends
+# HTML::Template, SOAP::Lite, Graphics::Magick and Net::Amazon::S3, and
+# packs exports with Archive::Zip. Sends
 # logs, metrics, feedback and attachments.
 package My::Shop::Account;
 
@@ -11,6 +12,8 @@ use strict;
 use warnings;
 use feature 'state';
 use parent 'CGI::Application';
+
+use Archive::Zip qw(:ERROR_CODES);
 
 use CGI::Application::Plugin::Sentry;
 use CGI::Application::Plugin::TT;
@@ -69,6 +72,7 @@ sub setup {
     feedback  => 'feedback',
     login     => 'login',
     avatar    => 'avatar',
+    export    => 'export',
     AUTOLOAD  => 'not_found',
   );
 }
@@ -213,7 +217,8 @@ sub staff {
     or die My::Shop::Response::NotFound->new(what => "staff $uid");
   my $template = $self->load_tmpl('staff.html');
   $template->param(name => $person->get_value('cn'), mail => $person->get_value('mail'),
-    department => $person->get_value('departmentNumber'));
+    department => $person->get_value('departmentNumber'),
+    classes    => [map { { class => $_ } } sort $person->get_value('objectClass')]);
   return $template->output;
 }
 
@@ -279,6 +284,26 @@ sub avatar {
     or die 's3: ' . $s3->errstr;
   $self->header_add(-type => 'image/png', -charset => '', -x_customer => $name);
   return $png;
+}
+
+# The customers and the templates as ZIP archive, written, read back and
+# extracted to check it; last month's archive is missing
+sub export {
+  my ($self) = @_;
+  my $dir = File::Temp->newdir;
+  my $zip = Archive::Zip->new;
+  $zip->addString("id,name\n1,Jane Doe\n2,John Roe\n", 'customers.csv');
+  $zip->addTree('/app/fcgi/templates', 'templates') == AZ_OK or die "zip: templates\n";
+  $zip->writeToFileNamed("$dir/export.zip") == AZ_OK or die "zip: write\n";
+
+  my $check = Archive::Zip->new;
+  $check->read("$dir/export.zip") == AZ_OK or die "zip: read\n";
+  $check->extractTree('templates', "$dir/checked/") == AZ_OK or die "zip: extract\n";
+  warn "last month's export missing\n" if Archive::Zip->new->read('/srv/exports/last-month.zip') != AZ_OK;
+
+  $self->header_add(-type => 'application/zip', -charset => '');
+  open my $fh, '<:raw', "$dir/export.zip" or die "zip: $!\n";
+  return do { local $/; <$fh> };
 }
 
 sub error_page {

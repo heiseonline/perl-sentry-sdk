@@ -145,6 +145,8 @@ is request('/cart/1')->{status}, 200, 'cart';
 is request('/payments/2')->{status}, 500, 'payment fails';
 is request('/offers/6')->{status}, 500, 'offer behind feature flags fails';
 is request('/parcels/7')->{status}, 500, 'parcel the carrier knows nothing of';
+my $export = request('/account/?rm=export');
+is_deeply [$export->{status}, substr($export->{content}, 0, 4)], [200, "PK\x03\x04"], 'export as ZIP archive';
 my $stock_report = request('/stock-report');
 is $stock_report->{status}, 200, 'stock report';
 is request('/labels/3')->{content}, "SHIP order 3\n", 'label from a program run with backticks';
@@ -341,6 +343,7 @@ my @expected = (
   [frontend => 'transaction', '/offers/'],
   [frontend => 'transaction', '/stock-report'],
   [frontend => 'transaction', '/parcels/'],
+  [account  => 'transaction', '#export'],
   [frontend => 'error',       '/parcels/'],
   [backend  => 'transaction', '/graphql'],
   (map { [backend => 'transaction', $_] }
@@ -921,6 +924,33 @@ subtest 'backpressure' => sub {
       cmp_ok $backpressure, '>', 0, "$scenario: the others counted as backpressure";
     }
   }
+};
+
+# A span per operation on a whole archive, none per member added; a read
+# that fails is an error of its span
+subtest 'ZIP archives' => sub {
+  my $export = $event{'account transaction #export'} or return fail 'no transaction of the export';
+  my @operations = sort { $a->{start_timestamp} <=> $b->{start_timestamp} }
+    grep { $_->{op} =~ /\Afile\.zip\./ } (entry($export, 'spans') // [])->@*;
+  is_deeply [map { join ' ', $_->{op}, $_->{description}, $_->{status} // () } @operations], [
+    'file.zip.add templates',
+    'file.zip.write export.zip',
+    'file.zip.read export.zip',
+    'file.zip.extract export.zip',    # the archive extracted from
+    'file.zip.read last-month.zip internal_error',
+  ], 'a span per operation';
+  my ($read) = grep { $_->{description} eq 'export.zip' && $_->{op} eq 'file.zip.read' } @operations;
+  ok $read && $read->{data}{'file.size'} > 0 && $read->{data}{'file.zip.member_count'} > 1,
+    'the size and the members of the archive' or diag explain $read && $read->{data};
+  ok !(grep { exists $_->{data}{'file.path'} } @operations), 'no paths (no PII)';
+
+};
+
+# The rows of a TMPL_LOOP are no templates of their own
+subtest 'template with a loop' => sub {
+  plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
+  is_deeply [map { $_->{description} } spans($event{'account transaction #staff'}, op => 'template.render')],
+    ['staff.html'], 'HTML::Template: one span for a template with a loop';
 };
 
 subtest 'credentials stay out of an error' => sub {
