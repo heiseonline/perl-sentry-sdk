@@ -786,7 +786,8 @@ Stylesheets of L<XML::LibXSLT>.
 
 =item L<Sentry::Integration::ImageMagick>
 
-Reading, writing and processing images with L<Image::Magick>.
+Reading, writing and processing images with L<Image::Magick> and
+C<Graphics::Magick>.
 
 =item L<Sentry::Integration::NetAmazonS3>
 

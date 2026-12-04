@@ -13,6 +13,27 @@ use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test;
 
+# What applications add in a subclass: methods calling PerlMagick's, and
+# overrides calling them as next method
+package Local::Thumbnail {
+  use Sentry::Base;
+  use mro ();
+
+  our @ISA = qw(Image::Magick);
+
+  sub thumbnail ($self, $file) {
+    my $error = $self->Read($file);
+    return $error if $error;
+    my $thumbnail = $self->Clone;
+    $thumbnail->Resize(geometry => '10x10');
+    return $thumbnail->ImageToBlob(magick => 'png');
+  }
+
+  sub Read ($self, @files) {
+    return $self->next::method(@files);
+  }
+}
+
 my $sentry;
 
 # [op, description, status, parent's description] of the spans
@@ -101,6 +122,23 @@ describe 'Sentry::Integration::ImageMagick' => sub {
         span_of('image.read',  'BlobToImage'),
         span_of('image.write', 'Write *.png'),
         span_of('image.write', 'Write *'),
+      ];
+  };
+
+  it 'records the calls of subclasses once, not their own methods' => sub {
+    my $thumbnail = Local::Thumbnail->new;
+
+    is_deeply recorded_spans(sub {
+      my $blob = $thumbnail->thumbnail('rose:');
+      return [length $blob > 0, $thumbnail->Get('columns')];
+      }),
+      [
+        [
+          span_of('image.read',    'Read rose:'),
+          span_of('image.process', 'Resize'),
+          span_of('image.write',   'ImageToBlob'),
+        ],
+        [!!1, 70],
       ];
   };
 

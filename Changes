@@ -1108,6 +1108,10 @@ Revision history for Sentry-SDK
       Read and Write show the file names, masked like cache keys without
       send_default_pii; blobs and other arguments are never recorded. A
       returned error (Exception 400 and up) sets status internal_error.
+      Graphics::Magick, the PerlMagick of GraphicsMagick, is recorded the
+      same way (origin auto.image.graphics_magick), subclasses of either
+      included: applications falling back from one to the other or adding
+      methods in a subclass get the same spans.
 
     Logging, event loops and processes
 

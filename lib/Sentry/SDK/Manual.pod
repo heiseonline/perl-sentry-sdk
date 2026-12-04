@@ -797,9 +797,9 @@ after the template file, never its content or parameters.
   $image->Resize('800x600');   # span image.process "Resize"
   $image->Write($thumbnail);   # span image.write
 
-L<Image::Magick> (L<Sentry::Integration::ImageMagick>): reading, writing
-and the expensive operations; a call returning an error gets the status
-C<internal_error>.
+L<Image::Magick> and C<Graphics::Magick>, subclasses included
+(L<Sentry::Integration::ImageMagick>): reading, writing and the expensive
+operations; a call returning an error gets the status C<internal_error>.
 
   my $zip = Archive::Zip->new;
   $zip->addTree('export/');

@@ -344,7 +344,8 @@ Databases, caches, HTTP clients and templates (all default):
 
 - [Sentry::Integration::ImageMagick](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AImageMagick)
 
-    Reading, writing and processing images with [Image::Magick](https://metacpan.org/pod/Image%3A%3AMagick).
+    Reading, writing and processing images with [Image::Magick](https://metacpan.org/pod/Image%3A%3AMagick) and
+    `Graphics::Magick`.
 
 - [Sentry::Integration::NetAmazonS3](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetAmazonS3)
 

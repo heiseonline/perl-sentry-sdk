@@ -8,21 +8,30 @@ use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
 
-# Its wrappers sit between the application and Image::Magick: croak
-# reports the application's line, as without the SDK
+# Its wrappers sit between the application and PerlMagick: croak reports
+# the application's line, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-sub origin ($self) {'auto.image.image_magick'}
+# The PerlMagick modules, by the origin of their spans. GraphicsMagick's is
+# a fork of ImageMagick's, with the same methods, aliases and errors and
+# fewer operations. Like those of the other integrations, the origin names
+# the module: traces show which of the two ran.
+use constant _ORIGINS => {
+  'Image::Magick'    => 'auto.image.image_magick',
+  'Graphics::Magick' => 'auto.image.graphics_magick',
+};
 
 # The methods recorded, by their op. Sentry has no ops for image
 # processing; these follow its category.action scheme. Each method has
 # aliases (ReadImage, read, readimage), and Mogrify one per operation
 # (Resize, Crop, Blur, ...): all are recorded under the name called.
+# Methods a module lacks (GraphicsMagick has no Fx or Layers, ImageMagick
+# no Transform) are skipped.
 use constant _OPS => {
   image_read    => [qw(Read Ping BlobToImage)],
   image_write   => [qw(Write ImageToBlob)],
   image_process => [qw(
-    Mogrify Montage Morph Mosaic Append Average Coalesce
+    Mogrify Montage Morph Mosaic Append Average Coalesce Transform
     Compare CompareLayers Flatten Fx Layers Smush EvaluateImages ChannelFx
   )],
 };
@@ -30,26 +39,32 @@ use constant _OPS => {
 # Methods whose arguments name files; those of the others may be blobs
 use constant _FILE_METHODS => { map { ($_ => 1) } qw(Read Ping Write) };
 
-# Image::Magick reports errors as return values: "Exception <code>: ...",
+# PerlMagick reports errors as return values: "Exception <code>: ...",
 # codes from 400 on are errors, those below warnings
 use constant _ERROR_CODE => 400;
 
 sub install ($self) {
-  Sentry::Integration::Patcher::when_loaded(
-    'Image::Magick' => sub {
-      my %method_of = _methods_by_xsub();
+  for my $module (sort keys _ORIGINS->%*) {
+    Sentry::Integration::Patcher::when_loaded(
+      $module => sub { $self->_patch_module($module) });
+  }
+  return;
+}
 
-      # Packaged PerlMagick may define the methods in a class it inherits
-      # from (e.g. Image::Magick::Q16)
-      my %names = map { ($_ => 1) }
-        map { _names_in($_) } mro::get_linear_isa('Image::Magick')->@*;
-      for my $name (sort keys %names) {
-        my $method = $method_of{ _xsub(Image::Magick->can($name)) } or next;
-        $self->_patch_alias($name, $method);
-      }
-    }
-  );
+# Subclasses (e.g. adding methods GraphicsMagick lacks) inherit the
+# wrapped methods: each call of a module's method is one span, whether
+# the application or a method of the subclass calls it
+sub _patch_module ($self, $module) {
+  my %method_of = _methods_by_xsub($module);
 
+  # Packaged PerlMagick may define the methods in a class it inherits
+  # from (e.g. Image::Magick::Q16)
+  my %names
+    = map { ($_ => 1) } map { _names_in($_) } mro::get_linear_isa($module)->@*;
+  for my $name (sort keys %names) {
+    my $method = $method_of{ _xsub($module->can($name)) } or next;
+    $self->_patch_alias($module, $name, $method);
+  }
   return;
 }
 
@@ -58,13 +73,15 @@ sub _names_in ($package) {
   return keys %{"${package}::"};
 }
 
-# The aliases of an XS method share its C function
-sub _methods_by_xsub () {
+# The aliases of an XS method share its C function. A method listed may be
+# an alias of another one (GraphicsMagick's Compare is an operation of
+# Mogrify): the one listed first names them.
+sub _methods_by_xsub ($module) {
   my %method_of;
-  for my $op (keys _OPS->%*) {
+  for my $op (sort keys _OPS->%*) {
     for my $method (_OPS->{$op}->@*) {
-      my $xsub = _xsub(Image::Magick->can($method)) or next;
-      $method_of{$xsub} = [$method, $op =~ tr/_/./r];
+      my $xsub = _xsub($module->can($method)) or next;
+      $method_of{$xsub} //= [$method, $op =~ tr/_/./r];
     }
   }
   return %method_of;
@@ -74,13 +91,12 @@ sub _xsub ($code) {
   return $code ? B::svref_2object($code)->XSUB : 0;
 }
 
-sub _patch_alias ($self, $name, $method) {
+sub _patch_alias ($self, $module, $name, $method) {
   my ($canonical, $op) = $method->@*;
+  my $origin = _ORIGINS->{$module};
 
   $self->patch(
-    'Image::Magick',
-    'Image::Magick',
-    $name,
+    $module, $module, $name,
     sub ($integration, $orig, @args) {
       return $orig->(@args)
         if !$integration->tracing || !Sentry::Scope->get_active_span;
@@ -88,6 +104,7 @@ sub _patch_alias ($self, $name, $method) {
       return $integration->in_span(
         {
           op          => $op,
+          origin      => $origin,
           description => Sentry::Integration::Base::guarded(
             sub { _description($name, $canonical, @args[1 .. $#args]) }
           ),
@@ -144,13 +161,15 @@ sub _failed (@result) {
 
 =head1 NAME
 
-Sentry::Integration::ImageMagick - Spans for Image::Magick
+Sentry::Integration::ImageMagick - Spans for Image::Magick and Graphics::Magick
 
 =head1 DESCRIPTION
 
-Enabled by default. Records the expensive methods of L<Image::Magick>
-(PerlMagick) as spans, named after the method as called (any alias, e.g.
-C<Read>, C<ReadImage> or C<read>):
+Enabled by default. Records the expensive methods of PerlMagick as spans:
+L<Image::Magick> of ImageMagick and C<Graphics::Magick> of GraphicsMagick,
+a fork with the same interface. Subclasses inherit the instrumented
+methods; their own methods get no span. Spans are named after the method
+as called (any alias, e.g. C<Read>, C<ReadImage> or C<read>):
 
 =over
 
@@ -165,7 +184,8 @@ C<Crop>, C<Composite>, C<Annotate>, C<Blur>, ...; C<Mogrify> itself with
 the operation's name, and C<MogrifyRegion>), C<Montage>, C<Morph>,
 C<Mosaic>, C<Append>, C<Average>, C<Coalesce>, C<Compare>,
 C<CompareLayers>, C<Flatten>, C<Fx>, C<Layers>, C<Smush>,
-C<EvaluateImages> and C<ChannelFx>.
+C<EvaluateImages> and C<ChannelFx> of Image::Magick, C<Transform> of
+Graphics::Magick, as far as the module has them.
 
 =back
 
@@ -174,10 +194,14 @@ span. File names are masked like cache keys: without
 L<Sentry::SDK/"send_default_pii">, parts looking like ids or tokens become
 C<*>. Blobs, geometry and other arguments are never recorded.
 
-Image::Magick reports errors as return value (C<Exception 4xx: ...>): a
+PerlMagick reports errors as return value (C<Exception 4xx: ...>): a
 call returning an error (code 400 or higher, not a warning) gets status
 C<internal_error>. Return values are unchanged. Outside of a span, calls
 are not recorded.
+
+Graphics::Magick is not on CPAN: GraphicsMagick builds it from its
+sources, distributions package it (e.g. Debian's
+C<libgraphics-magick-perl>).
 
 =head1 ATTRIBUTES
 
@@ -191,13 +215,8 @@ See L<Sentry::Integration::Base/"install">.
 
 =head1 SPAN ORIGIN
 
-=over
-
-=item origin
-
-The spans of this integration have the origin C<auto.image.image_magick>
-(see L<Sentry::Integration::Base/"origin">).
-
-=back
+The spans of Image::Magick have the origin C<auto.image.image_magick>,
+those of Graphics::Magick C<auto.image.graphics_magick> (see
+L<Sentry::Integration::Base/"origin">).
 
 =cut

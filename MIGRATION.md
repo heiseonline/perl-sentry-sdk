@@ -707,6 +707,7 @@ Sentry::SDK->init({ traces_sample_rate => 0.1, max_spans => 5000 });
   [`HTML::Template`](https://metacpan.org/pod/HTML::Template),
   [`XML::LibXSLT`](https://metacpan.org/pod/XML::LibXSLT),
   [`Image::Magick`](https://metacpan.org/pod/Image::Magick),
+  `Graphics::Magick`,
   [`Net::Amazon::S3`](https://metacpan.org/pod/Net::Amazon::S3),
   [`DBIx::Class`](https://metacpan.org/pod/DBIx::Class),
   [`MongoDB`](https://metacpan.org/pod/MongoDB),
