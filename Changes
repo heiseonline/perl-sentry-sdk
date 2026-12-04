@@ -923,7 +923,8 @@ Revision history for Sentry-SDK
       request of the server gets its own scopes and a transaction (named
       after method and path, ending with its HTTP status, cancelled if the
       client went away), whatever handles it: ModPerl::Registry and PerlRun
-      scripts or handlers of any kind; also the request the SDK is
+      scripts or handlers of any kind, not Apache's internal dummy
+      connections (OPTIONS *); also the request the SDK is
       initialized in (e.g. by a ModPerl::Registry script), if mod_perl
       tells it (GlobalRequest). Sentry::SDK->init in the startup file is
       all it takes, also for virtual hosts sharing the main interpreter;

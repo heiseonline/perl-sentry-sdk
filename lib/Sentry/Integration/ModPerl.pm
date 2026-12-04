@@ -152,10 +152,22 @@ sub _load_api () {
 sub _post_read_request ($r, %options) {
   guarded(sub { _start($r, %options) })
     if $r->is_initial_req
+    && !_is_dummy_connection($r)
     && !$r->pnotes(__PACKAGE__)
     && Sentry::Scope->get_client->get_integration(__PACKAGE__)
     && !__PACKAGE__->is_disabled;
   return Apache2::Const::DECLINED();
+}
+
+# Apache's parent wakes its children with requests of its own (at graceful
+# restarts and stops, and when it reaps idle ones): no one's request, so no
+# transaction and no session
+sub _is_dummy_connection ($r) {
+  return
+       $r->method eq 'OPTIONS'
+    && ($r->unparsed_uri // '') eq '*'
+    && (scalar $r->headers_in->get('User-Agent') // '')
+    =~ /\(internal dummy connection\)\z/;
 }
 
 # The phases of a request are separate calls, so no block can localize the
@@ -275,7 +287,10 @@ C<http.server>), whatever handles it: L<ModPerl::Registry> or
 L<ModPerl::PerlRun> scripts, response handlers of any kind. Applications
 need no changes. Applications instrumented on their own, such as
 L<CGI::Application> (see L<Sentry::Integration::CGIApplication>), adopt
-the request: the transaction is renamed after their run mode.
+the request: the transaction is renamed after their run mode. Apache's
+internal dummy connections (C<OPTIONS *>, which the parent sends its
+children at graceful restarts and stops and when it reaps idle ones) are
+no one's requests: they get neither transaction nor session.
 
 The transaction is named after method and path (C<GET /perl/hello.pl>,
 source C<url>; ids and tokens in the path become C<*>) and ends with the HTTP status of the response; after an

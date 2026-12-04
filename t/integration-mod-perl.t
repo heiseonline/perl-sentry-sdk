@@ -233,6 +233,24 @@ describe 'Sentry::Integration::ModPerl' => sub {
     is summaries->[0]{status}, 'cancelled';
   };
 
+  # Apache's parent waking its children
+  it 'leaves out the internal dummy connections of Apache' => sub {
+    serve(
+      request(
+        method       => 'OPTIONS',
+        unparsed_uri => '*',
+        headers      => [[
+          'User-Agent' =>
+            'Apache/2.4.71 (Debian) mod_perl/2.0.12 (internal dummy connection)'
+        ]]
+      ),
+      sub ($r) { }
+    );
+
+    is_deeply [scalar payloads_sent($transport)->@*, in_process_scopes],
+      [0, 1];
+  };
+
   it 'leaves subrequests and internal redirects to the initial request' =>
     sub {
       serve(request(is_initial_req => 0), sub ($r) { });
