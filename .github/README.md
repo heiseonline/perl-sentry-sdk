@@ -175,7 +175,7 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 | **Crons** | check-ins of cron jobs with `monitor` or `capture_check_in`, monitors created from the code |
 | **Logs and metrics** | structured logs with `Sentry::SDK->logger` (and, with `enable_logs`, what [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) log); counters, gauges and distributions with `Sentry::SDK->metrics`; linked to the trace, sent in batches |
 | **User feedback and attachments** | `capture_feedback` linked to the error a user saw; files attached to the events of a scope |
-| **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), release and environment |
+| **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), feature flags evaluated (`add_feature_flag`), release and environment |
 | **Delivery** | sender process for persistent workers, rate limits, backoff, client reports, gzip for large envelopes, proxies |
 
 ## Integrations

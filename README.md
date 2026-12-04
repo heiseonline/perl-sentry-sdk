@@ -28,8 +28,9 @@ FastCGI, mod\_perl, PSGI, Mojolicious) and how to use it. Upgrading from
 # SCOPES
 
 Data attached to events (tags, the user, contexts, extra data,
-breadcrumbs, the active span) lives in scopes. Like the other Sentry SDKs
-(see [Sentry's scope model](https://develop.sentry.dev/sdk/telemetry/scopes/)),
+breadcrumbs, feature flags, the active span) lives in scopes. Like the other
+Sentry SDKs (see
+[Sentry's scope model](https://develop.sentry.dev/sdk/telemetry/scopes/)),
 this SDK has three of them in effect at any time:
 
 - global scope
@@ -40,9 +41,9 @@ this SDK has three of them in effect at any time:
 
     One per unit of work: a request (the framework plugins clone one for every
     request) or a job (["with\_isolation\_scope"](#with_isolation_scope)). ["set\_tag, set\_tags"](#set_tag-set_tags), ["set\_user"](#set_user),
-    ["add\_breadcrumb"](#add_breadcrumb), ["configure\_scope"](#configure_scope) etc. write here. It also holds the
-    id of the last event (["last\_event\_id"](#last_event_id)) and the trace that errors outside
-    of transactions are linked by.
+    ["add\_breadcrumb"](#add_breadcrumb), ["add\_feature\_flag"](#add_feature_flag), ["configure\_scope"](#configure_scope) etc. write here.
+    It also holds the id of the last event (["last\_event\_id"](#last_event_id)) and the trace
+    that errors outside of transactions are linked by.
 
 - current scope
 
@@ -51,7 +52,8 @@ this SDK has three of them in effect at any time:
 An event gets the data of all three, in the order global, isolation,
 current: data of a later scope wins, and data given to the capture call
 wins over all of them. Breadcrumbs of all three are combined in the order
-they were added.
+they were added; feature flags of a later scope count as evaluated after
+those of an earlier one.
 
 Switching scopes uses Perl's `local`: a block (["with\_scope"](#with_scope),
 ["with\_isolation\_scope"](#with_isolation_scope)) restores the previous scopes however it is
@@ -405,8 +407,16 @@ or crashed. This needs no configuration (["auto\_session\_tracking"](#auto_sessi
     `sessions` item through the transport (the sender process where there is
     one): at the end of a request a minute or more after the first pending
     one, with every ["flush"](#flush), and at exit. Without a thread, a worker that
-    waits for requests keeps them until its next request or its exit. This
-    works with every web integration: Plack (any PSGI server, preforking ones
+    waits for requests keeps them until its next request or its exit; one
+    waiting in an [AnyEvent](https://metacpan.org/pod/AnyEvent) loop (Twiggy) sends them once due (see
+    [Sentry::Integration::AnyEvent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEvent)). A process ended by a signal it does not
+    handle never reaches its exit and loses what it kept: Twiggy has no handler
+    for `TERM`, the signal of systemd and `docker stop`, so give it one:
+
+        # app.psgi; our: a "my" variable is gone once the file is loaded
+        our $stop = AE::signal TERM => sub { exit };
+
+    This works with every web integration: Plack (any PSGI server, preforking ones
     too), Mojolicious (its daemons, also prefork and
     hypnotoad), mod\_perl, FastCGI and CGI::Application under CGI.
 
@@ -1205,6 +1215,30 @@ Adds the breadcrumb to the isolation scope. The optional hint is passed to
 ["before\_breadcrumb"](#before_breadcrumb).
 
 You can manually add breadcrumbs whenever something interesting happens. For example, you might manually record a breadcrumb if the user authenticates or another state change happens.
+
+## add\_feature\_flag
+
+    my $enabled = $flags->is_enabled('new-checkout');
+    Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
+
+Records the result of a feature flag evaluation, like
+`sentry_sdk.feature_flags.add_feature_flag` of sentry-python: call it
+wherever the application evaluates a flag. Sentry shows the flags of an
+error in its Feature Flags section and can tell which flags errors come
+with.
+
+The result is recorded in the isolation scope, which keeps the 100 flags
+evaluated last (see [Sentry::FeatureFlags](https://metacpan.org/pod/Sentry%3A%3AFeatureFlags)); the errors and messages
+captured in the request or job carry them as `flags` context
+(transactions do not, as in sentry-python). The active span, if any, gets
+the data `flag.evaluation.new-checkout`, for the first 10 flags evaluated
+in it (see ["set\_flag" in Sentry::Tracing::Span](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ASpan#set_flag)).
+
+Sentry knows boolean flags only: the result is taken by Perl's truth,
+`0`, `''` and `undef` are false, everything else (also the string
+`'off'`) is true. Record flags of other types (variants, numbers) as
+tags (["set\_tag, set\_tags"](#set_tag-set_tags)), or a boolean of your own, e.g.
+`$variant eq 'b'`.
 
 ## capture\_exception
 

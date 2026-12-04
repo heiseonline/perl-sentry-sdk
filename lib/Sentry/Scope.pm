@@ -5,6 +5,7 @@ use List::Util                          qw(first);
 use Sentry::Attachment                  ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
+use Sentry::FeatureFlags                ();
 use Sentry::Integration::Patcher        ();
 use Sentry::Logger                      qw(logger);
 use Sentry::Severity                    ();
@@ -28,6 +29,7 @@ has contexts               => sub { {} };
 has error_event_processors => sub { [] };
 has event_processors       => sub { [] };
 has extra                  => sub { {} };
+has feature_flags          => sub { Sentry::FeatureFlags->new };
 has fingerprint            => sub { [] };
 has last_event_id          => undef;
 has level                  => undef;
@@ -237,8 +239,8 @@ sub clear_attachments ($self) {
 # integrations, not by the application
 sub clear ($self) {
   delete $self->@{
-    qw(attachments contexts extra fingerprint level propagation_context span
-      tags transaction_name user)
+    qw(attachments contexts extra feature_flags fingerprint level
+      propagation_context span tags transaction_name user)
   };
   return $self->clear_breadcrumbs;
 }
@@ -269,6 +271,11 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   splice $breadcrumbs->@*, 0, $breadcrumbs->@* - $max_breadcrumbs
     if $breadcrumbs->@* > $max_breadcrumbs;
 
+  return $self;
+}
+
+sub add_feature_flag ($self, $flag, $result) {
+  $self->feature_flags->set($flag, $result);
   return $self;
 }
 
@@ -503,6 +510,8 @@ sub _merged ($self, $client) {
     error_event_processors => $all->('error_event_processors'),
     event_processors       => $all->('event_processors'),
     extra                  => $combined->('extra'),
+    feature_flags          =>
+      Sentry::FeatureFlags->merged(map { $_->feature_flags } @scopes),
     fingerprint => (first { $_->@* } reverse map { $_->fingerprint } @scopes)
       // [],
     level               => $last->('level'),
@@ -587,6 +596,19 @@ sub _apply_fingerprint ($self, $event) {
   }
 }
 
+# Like sentry-python: the scope's values replace those of the event;
+# transactions carry the flags in their spans
+sub _apply_feature_flags ($self, $event) {
+  return
+    if $self->feature_flags->is_empty
+    || ($event->{type} // '') eq 'transaction';
+  $event->{contexts}{flags} = {
+    ($event->{contexts}{flags} // {})->%*,
+    $self->feature_flags->to_context->%*,
+  };
+  return;
+}
+
 # Applies the scope data to the given event object. This also applies the event
 # processors stored in the scope internally. Some implementations might want to
 # set a max breadcrumbs count here.
@@ -595,6 +617,8 @@ sub apply_to_event ($self, $event, $hint = undef) {
   merge($event, $self, 'tags')     if $self->tags;
   merge($event, $self, 'user')     if $self->user;
   merge($event, $self, 'contexts') if $self->contexts;
+
+  $self->_apply_feature_flags($event);
 
   $event->{level} = $self->level if $self->level;
 
@@ -672,6 +696,7 @@ sub clone ($self) {
     error_event_processors => [$self->error_event_processors->@*],
     event_processors       => [$self->event_processors->@*],
     extra                  => { $self->extra->%* },
+    feature_flags          => $self->feature_flags->clone,
     fingerprint            => [$self->fingerprint->@*],
     last_event_id          => $self->last_event_id,
     level                  => $self->level,
@@ -818,7 +843,8 @@ agent callbacks.
 =head1 ATTRIBUTES
 
 Plain data accessors: C<attachments>, C<breadcrumbs>, C<client>, C<contexts>,
-C<error_event_processors>, C<event_processors>, C<extra>, C<fingerprint>,
+C<error_event_processors>, C<event_processors>, C<extra>,
+C<feature_flags> (a L<Sentry::FeatureFlags>), C<fingerprint>,
 C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
 (of L<Sentry::SDK/"RELEASE HEALTH">), C<span>, C<tags>,
 C<transaction_name> and C<user>. They hold the data of this scope only;
@@ -870,6 +896,14 @@ The span of this scope.
 
 Like L<Sentry::SDK/"add_breadcrumb">, but adds to this scope.
 
+=head2 add_feature_flag
+
+  $scope->add_feature_flag('new-checkout' => !!1);
+
+Records the result of a feature flag in this scope (see
+L<Sentry::FeatureFlags>) and returns the scope. Unlike
+L<Sentry::SDK/"add_feature_flag">, it leaves the active span alone.
+
 =head2 clear_breadcrumbs
 
 Removes the breadcrumbs of this scope and hides those the global and
@@ -913,8 +947,8 @@ L<Sentry::SDK/"continue_trace">.
 =head2 clone
 
 A shallow copy of the scope: its lists and hashes (tags, contexts,
-breadcrumbs etc.) are copied one level deep, their values (e.g. a single
-context or breadcrumb), the span and the client are shared.
+breadcrumbs, feature flags etc.) are copied one level deep, their values
+(e.g. a single context or breadcrumb), the span and the client are shared.
 
 =head2 capture_message, capture_exception, capture_event, capture_feedback
 

@@ -203,6 +203,15 @@ sub add_breadcrumb ($package, $crumb, $hint = undef) {
   return;
 }
 
+# Like sentry-python: errors of the whole request get the flags, the active
+# span those evaluated in it
+sub add_feature_flag ($package, $flag, $result) {
+  Sentry::Scope->get_isolation_scope->add_feature_flag($flag, $result);
+  my $span = Sentry::Scope->get_active_span;
+  $span->set_flag($flag, $result) if $span;
+  return;
+}
+
 sub _configure_isolation_scope ($method, @args) {
   Sentry::Scope->get_isolation_scope->$method(@args);
   return;
@@ -447,8 +456,9 @@ L<MIGRATION.md|https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRAT
 =head1 SCOPES
 
 Data attached to events (tags, the user, contexts, extra data,
-breadcrumbs, the active span) lives in scopes. Like the other Sentry SDKs
-(see L<Sentry's scope model|https://develop.sentry.dev/sdk/telemetry/scopes/>),
+breadcrumbs, feature flags, the active span) lives in scopes. Like the other
+Sentry SDKs (see
+L<Sentry's scope model|https://develop.sentry.dev/sdk/telemetry/scopes/>),
 this SDK has three of them in effect at any time:
 
 =over
@@ -461,9 +471,9 @@ One per process. Data that applies to every event; the client lives here.
 
 One per unit of work: a request (the framework plugins clone one for every
 request) or a job (L</with_isolation_scope>). L</"set_tag, set_tags">, L</set_user>,
-L</add_breadcrumb>, L</configure_scope> etc. write here. It also holds the
-id of the last event (L</last_event_id>) and the trace that errors outside
-of transactions are linked by.
+L</add_breadcrumb>, L</add_feature_flag>, L</configure_scope> etc. write here.
+It also holds the id of the last event (L</last_event_id>) and the trace
+that errors outside of transactions are linked by.
 
 =item current scope
 
@@ -474,7 +484,8 @@ One per block of code (L</with_scope>). It holds the active span.
 An event gets the data of all three, in the order global, isolation,
 current: data of a later scope wins, and data given to the capture call
 wins over all of them. Breadcrumbs of all three are combined in the order
-they were added.
+they were added; feature flags of a later scope count as evaluated after
+those of an earlier one.
 
 Switching scopes uses Perl's C<local>: a block (L</with_scope>,
 L</with_isolation_scope>) restores the previous scopes however it is
@@ -1676,6 +1687,30 @@ Adds the breadcrumb to the isolation scope. The optional hint is passed to
 L</before_breadcrumb>.
 
 You can manually add breadcrumbs whenever something interesting happens. For example, you might manually record a breadcrumb if the user authenticates or another state change happens.
+
+=head2 add_feature_flag
+
+  my $enabled = $flags->is_enabled('new-checkout');
+  Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
+
+Records the result of a feature flag evaluation, like
+C<sentry_sdk.feature_flags.add_feature_flag> of sentry-python: call it
+wherever the application evaluates a flag. Sentry shows the flags of an
+error in its Feature Flags section and can tell which flags errors come
+with.
+
+The result is recorded in the isolation scope, which keeps the 100 flags
+evaluated last (see L<Sentry::FeatureFlags>); the errors and messages
+captured in the request or job carry them as C<flags> context
+(transactions do not, as in sentry-python). The active span, if any, gets
+the data C<flag.evaluation.new-checkout>, for the first 10 flags evaluated
+in it (see L<Sentry::Tracing::Span/"set_flag">).
+
+Sentry knows boolean flags only: the result is taken by Perl's truth,
+C<0>, C<''> and C<undef> are false, everything else (also the string
+C<'off'>) is true. Record flags of other types (variants, numbers) as
+tags (L</"set_tag, set_tags">), or a boolean of your own, e.g.
+C<< $variant eq 'b' >>.
 
 =head2 capture_exception
 

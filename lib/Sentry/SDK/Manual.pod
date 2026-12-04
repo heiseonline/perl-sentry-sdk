@@ -459,6 +459,25 @@ sampled and does not pass C<before_send>; filter or change it with
 L<Sentry::SDK/"before_send_feedback">. See
 L<Sentry::SDK/"capture_feedback">.
 
+=head1 FEATURE FLAGS
+
+Errors can show which feature flags were on when they happened: record
+each evaluation where the application decides on a flag, e.g. in a
+wrapper around the flag service's client:
+
+  sub feature_enabled ($self, $name) {
+    my $enabled = $self->flag_client->is_enabled($name, $self->user);
+    Sentry::SDK->add_feature_flag($name => $enabled);
+    return $enabled;
+  }
+
+The request or job keeps the 100 flags evaluated last; its errors carry
+them, shown in Sentry's Feature Flags section of the issue. The active span
+records the first 10 flags evaluated in it as span data
+C<flag.evaluation.E<lt>nameE<gt>>, so traces can be searched by flag.
+Sentry knows boolean flags only: results are taken by Perl's truth. See
+L<Sentry::SDK/"add_feature_flag">.
+
 =head1 TRACING
 
 Tracing is enabled by L<Sentry::SDK/"traces_sample_rate"> or

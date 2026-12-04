@@ -2,6 +2,7 @@ package Sentry::Tracing::Span;
 use Sentry::Base -base;
 
 use Scalar::Util             qw(weaken);
+use Sentry::JSON             qw(false true);
 use Sentry::Tracing::SpanId  ();
 use Sentry::Tracing::Status  ();
 use Sentry::Tracing::TraceId ();
@@ -9,6 +10,9 @@ use Sentry::Util             qw(without_empty);
 use Time::HiRes              qw(time);
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
+
+# Like sentry-python: a span records the first flags evaluated in it
+use constant MAX_FLAGS => 10;
 
 has span_id => sub { Sentry::Tracing::SpanId->generate };
 
@@ -46,6 +50,9 @@ has status => undef;
 # Optional. Arbitrary data associated with this Span.
 has data => undef;
 
+# Feature flags evaluated in the span (see set_flag): flag => boolean
+has _flags => sub { {} };
+
 has parent_span_id => undef;
 
 # What created the span: "manual" for the application, auto.<category>.<name>
@@ -82,7 +89,7 @@ sub start_child ($self, $span_context = {}) {
 # Ids as plain strings: events are data for before_send and JSON encoders
 sub get_trace_context ($self) {
   return without_empty({
-    data        => $self->data,
+    data        => $self->_data,
     description => $self->description,
     op          => $self->op,
     origin      => $self->origin,
@@ -102,7 +109,7 @@ sub dynamic_sampling_context ($self, $client) {
 
 sub TO_JSON ($self) {
   return without_empty({
-    data            => $self->data,
+    data            => $self->_data,
     description     => $self->description,
     op              => $self->op,
     origin          => $self->origin,
@@ -142,6 +149,27 @@ sub set_tag ($self, $key, $value) {
 
 sub set_data ($self, $key, $value) {
   $self->data({ ($self->data // {})->%*, $key => $value });
+}
+
+# A flag evaluated again takes the new result, also in a full span, where
+# sentry-python drops it: the span would show a result no longer true
+sub set_flag ($self, $flag, $result) {
+  my $flags = $self->_flags;
+  my $key   = "flag.evaluation.$flag";
+  $flags->{$key} = !!$result
+    if exists $flags->{$key} || keys $flags->%* < MAX_FLAGS;
+  return $self;
+}
+
+# Data set with set_data wins over a flag of the same key, as in
+# sentry-python
+sub _data ($self) {
+  my $flags = $self->_flags;
+  return $self->data if !$flags->%*;
+  return {
+    (map { ($_ => $flags->{$_} ? true : false) } keys $flags->%*),
+    ($self->data // {})->%*,
+  };
 }
 
 sub set_http_status ($self, $status) {
@@ -232,6 +260,12 @@ strings or as objects that stringify to them (see L<Sentry::Tracing::Id>).
 Whether the trace is sampled, inherited from the parent. Unsampled spans
 are never sent; sampled ones may still be dropped (see L</finish>).
 
+=head1 CONSTANTS
+
+=head2 MAX_FLAGS
+
+10, the number of feature flags a span records (see L</set_flag>).
+
 =head1 METHODS
 
 =head2 start_child
@@ -253,6 +287,18 @@ Sets a tag. Returns the span.
   $span->set_data('db.system.name' => 'mysql');
 
 Sets an entry of L</data>. Returns the span.
+
+=head2 set_flag
+
+  $span->set_flag('new-checkout' => !!1);
+
+Records the result of a feature flag evaluated in the span, sent as data
+C<flag.evaluation.new-checkout> with a boolean value (Perl's truth of
+C<$result>). Like sentry-python, a span records the first L</MAX_FLAGS>
+flags; unlike there, a flag recorded already takes the new result even
+then. Data set with
+L</set_data> under the same key wins. L<Sentry::SDK/"add_feature_flag">
+calls it for the active span. Returns the span.
 
 =head2 set_http_status
 

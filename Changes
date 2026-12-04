@@ -591,6 +591,15 @@ Revision history for Sentry-SDK
       Sentry::Scope->bind_scopes($cb) returns a callback that runs in the
       scopes in effect now, e.g. for callbacks of non-blocking operations.
       Mojolicious helper sentry->run_in_scope($cb).
+    - Feature flags: Sentry::SDK->add_feature_flag($flag, $result) records
+      a flag evaluation like sentry-python's add_feature_flag, so that
+      Sentry shows which flags were on when an error happened. The
+      isolation scope keeps the 100 flags evaluated last (an evaluated
+      flag becomes the most recent), clones of a scope copy them, and
+      errors and messages carry those of all scopes as flags context. The
+      active span gets the data flag.evaluation.<flag> for the first 10
+      flags (Sentry::Tracing::Span->set_flag). Results are booleans by
+      Perl's truth, as Sentry knows boolean flags only.
     - Scope->clear resets the scope; error processors registered with
       add_error_processor are applied to events with an exception.
     - Sentry::DataScrubber is documented, with is_sensitive and json_body.
