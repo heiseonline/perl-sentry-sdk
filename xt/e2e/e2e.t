@@ -98,6 +98,9 @@ my @compose = (qw(docker compose -p sentry-sdk-e2e -f), "$dir/compose.yaml",
 
 # Not local: compose needs them for "down" in END, too
 $ENV{SENTRY_DSN}         = $dsn;
+# The DSN through the rate-limiting proxy, the scenario in its path
+sub proxy_dsn ($scenario) { $dsn =~ s{\Ahttps?://([^@/]+)\@[^/]+/}{http://$1\@proxy:9100/$scenario/}r }
+$ENV{E2E_THROTTLED_DSN}  = proxy_dsn('worker');
 # Its own release: Sentry counts the sessions of a run by it
 $ENV{SENTRY_RELEASE}     = "sentry-sdk-e2e-$run";
 $ENV{SENTRY_ENVIRONMENT} = 'e2e';
@@ -194,6 +197,34 @@ $cv->recv;
 exit !!@failed;
 PERL
     'Twiggy: requests at the same time';
+
+  # Backpressure: jobs and a worker sending bursts through the proxy, which
+  # refuses the first envelope of each with a rate limit (under a release
+  # of their own, apart from the run's sessions)
+  my @jobs = map {
+    open my $job, '-|', @compose, qw(exec -T -e), "SENTRY_DSN=${\ proxy_dsn($_)}",
+      '-e', "SENTRY_RELEASE=$ENV{SENTRY_RELEASE}-backpressure", qw(account perl cron/burst.pl)
+      or die "burst: $!\n";
+    $job;
+  } qw(job logs);
+  is system(@compose, qw(exec -T throttled perl -MHTTP::Tiny -MTime::HiRes=time,sleep -e), <<'PERL'), 0,
+my $http    = HTTP::Tiny->new;
+my $started = time;
+my @failed;
+my $burst = sub { push @failed, grep { !$http->get('http://127.0.0.1:5002/')->{success} } 1 .. shift };
+$burst->(1);
+sleep $started + 10.5 - time;
+$burst->(40);
+sleep $started + 13 - time;
+$burst->(20);
+exit !!@failed;
+PERL
+    'worker: bursts of requests';
+  ok close($_), 'job: bursts of transactions' for @jobs;
+  is system(@compose, qw(stop -t 30 throttled)), 0, 'worker stopped';
+}
+my @backpressure = EXTENDED ? map { $json->decode($_) } grep {/\S/} split /\n/, qx{@compose exec -T proxy perl -MHTTP::Tiny -e 'print HTTP::Tiny->new->get(q{http://127.0.0.1:9100/log})->{content}'} : ();
+if (EXTENDED) {
   is system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/order-summary.pl)), 0,
     'nightly job';
 }
@@ -866,6 +897,30 @@ subtest 'GraphQL client' => sub {
     { type => 'error', 'graphql.operation.type' => 'query', 'graphql.operation.name' => 'ShipmentStatus' },
     'error: breadcrumb of the failed request';
   is_deeply [$json->encode($stored) =~ /(e2e-secret-\w+)/g], [], 'error: without the credentials';
+};
+
+# Rate-limited transactions make the job (direct transport) and the worker
+# (sender process) sample less, counted as backpressure; a limit of logs
+# alone does not
+subtest 'backpressure' => sub {
+  plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
+  for my $scenario (qw(job worker logs)) {
+    my @envelopes = grep { $_->{scenario} eq $scenario } @backpressure;
+    ok $envelopes[0] && $envelopes[0]{limited}, "$scenario: the first envelope rate-limited";
+    my @sent = grep { !$_->{limited} && grep { $_->{type} eq 'transaction' } $_->{items}->@* } @envelopes;
+    my %rates = map { ($_->{sample_rate} // 'none') => 1 } @sent;
+    my $backpressure = sum0 map { $_->{quantity} } grep { $_->{reason} eq 'backpressure' && $_->{category} eq 'transaction' }
+      map { ($_->{report}{discarded_events} // [])->@* } grep { $_->{type} eq 'client_report' } map { $_->{items}->@* } @envelopes;
+    if ($scenario eq 'logs') {
+      is scalar @sent, 60, "$scenario: every later transaction sent";
+      is_deeply [sort keys %rates], ['1'], "$scenario: at the configured rate";
+      is $backpressure, 0, "$scenario: none dropped for backpressure";
+    } else {
+      ok @sent, "$scenario: transactions sent after the limit";
+      is_deeply [sort keys %rates], ['0.5'], "$scenario: at half the rate";
+      cmp_ok $backpressure, '>', 0, "$scenario: the others counted as backpressure";
+    }
+  }
 };
 
 subtest 'credentials stay out of an error' => sub {

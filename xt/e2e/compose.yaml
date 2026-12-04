@@ -229,6 +229,39 @@ services:
       interval: 1s
       retries: 30
 
+  # Rate-limits the first envelope of each scenario, forwards the others to
+  # Sentry (proxy/rate-limit.psgi)
+  proxy:
+    <<: *perl-service
+    hostname: proxy
+    profiles: [extended]
+    command: ["plackup", "-s", "HTTP::Server::PSGI", "--port", "9100", "proxy/rate-limit.psgi"]
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:9100')"]
+      interval: 1s
+      retries: 30
+
+  # A persistent worker sending through the SDK's sender process to the
+  # proxy, under a release of its own: what it drops is no session of the run
+  throttled:
+    <<: *perl-service
+    hostname: throttled
+    profiles: [extended]
+    # Graceful: Starman lets its worker finish, which sends what it keeps
+    stop_signal: SIGQUIT
+    environment:
+      SENTRY_DSN: ${E2E_THROTTLED_DSN:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:?}-backpressure
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-e2e}
+    command: ["starman", "--workers", "1", "--listen", "0.0.0.0:5002", "throttled.psgi"]
+    depends_on:
+      proxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:5002')"]
+      interval: 1s
+      retries: 30
+
   # PSGI under Twiggy: one process serving requests at the same time
   twiggy:
     <<: *perl-service
