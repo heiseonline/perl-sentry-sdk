@@ -15,11 +15,11 @@ RUN apt-get update \
     libdbix-class-perl libmongodb-perl libsearch-elasticsearch-perl \
     libnet-ldap-perl libsoap-lite-perl libhtml-template-perl \
     libxml-libxslt-perl libimage-magick-perl libmime-lite-perl \
-    libpadwalker-perl \
+    libpadwalker-perl libanyevent-perl libanyevent-http-perl \
     cpanminus make \
   && rm -rf /var/lib/apt/lists/*
-# Template Toolkit for Mojolicious, which Debian does not package
-RUN cpanm -nq Mojolicious::Plugin::TtRenderer && rm -rf /root/.cpanm
+# Template Toolkit for Mojolicious, and Twiggy: Debian packages neither
+RUN cpanm -nq Mojolicious::Plugin::TtRenderer Twiggy && rm -rf /root/.cpanm
 
 ENV PERL5LIB=/sdk/lib
 WORKDIR /app

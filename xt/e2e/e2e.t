@@ -41,6 +41,8 @@ use constant {
   IDLE_CONNECTION => 30,     # seconds a connection to Sentry is kept unused
   EXTENDED      => !!$ENV{E2E_EXTENDED},    # backends beyond the common stack
 };
+# The services that send to Sentry
+use constant SENDERS => (qw(frontend hypnotoad account backend modperl cgi), EXTENDED ? 'twiggy' : ());
 # When Sentry received a log, when it was logged (nanoseconds)
 use constant LOG_TIMESTAMPS => qw(observed_timestamp timestamp_precise);
 
@@ -154,6 +156,19 @@ if (EXTENDED) {
     'login with a wrong password';
   isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(-e SENTRY_SEND_DEFAULT_PII=1),
     qw(account perl cron/staff-sync.pl)), 0, 'directory job with expired credentials';
+  is system(@compose, qw(exec -T twiggy perl -MAnyEvent -MAnyEvent::HTTP -e), <<'PERL', $run), 0,
+my ($cv, @failed) = (AE::cv);
+for my $n (1 .. 4) {
+  $cv->begin;
+  http_get "http://127.0.0.1:5001/waits/$n", headers => { 'X-E2E-Run' => $ARGV[0] }, sub {
+    push @failed, $n if $_[1]{Status} != 200;
+    $cv->end;
+  };
+}
+$cv->recv;
+exit !!@failed;
+PERL
+    'Twiggy: requests at the same time';
   is system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/order-summary.pl)), 0,
     'nightly job';
 }
@@ -181,7 +196,7 @@ sleep $idle_since + IDLE_CONNECTION + 5 - time if $idle_since + IDLE_CONNECTION 
 my %connections_idle = sentry_connections();
 system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
   or diag 'hypnotoad did not stop';
-is system(@compose, qw(stop -t 30 frontend hypnotoad account backend modperl cgi)), 0,
+is system(@compose, qw(stop -t 30), SENDERS), 0,
   'services stopped';
 
 # What each request leaves in Sentry, once Sentry has processed it
@@ -250,6 +265,8 @@ my @expected_extended = (
   [account  => 'transaction', 'order-summary'],
   [account  => 'transaction', '#login'],
   [account  => 'transaction', 'staff-sync'],
+  (map { ([twiggy => 'transaction', "/waits/$_"], [backend => 'transaction', "/reservations/$_"]) } 1 .. 4),
+  [twiggy   => 'error',       '/waits/3'],
 );
 push @expected, @expected_extended if EXTENDED;
 my %count;    # events per "service type path" and per "service type"
@@ -314,7 +331,10 @@ subtest 'integrations beyond the common stack' => sub {
 subtest 'release health' => sub {
   my %expected = (total => 1);    # the failing job, which sends no transaction
   for my $key (keys %count) {
-    my ($type) = $key =~ /\A\S+ (\S+)\z/ or next;
+    my ($service, $type) = $key =~ /\A(\S+) (\S+)\z/ or next;
+    # Twiggy is killed with its sessions still waiting to be sent: it has
+    # no handler for SIGTERM, which ends perl without END blocks
+    next if $service eq 'twiggy';
     $expected{total}     += $count{$key} if $type eq 'transaction';
     $expected{unhealthy} += $count{$key} if $type eq 'error';
   }
@@ -485,6 +505,34 @@ subtest 'failed LDAP binds' => sub {
   }
 };
 
+# Twiggy serves the four requests at the same time; each answers from
+# callbacks that run while the loop serves the others
+subtest 'requests at the same time under Twiggy' => sub {
+  plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
+  for my $n (1 .. 4) {
+    my $transaction = $event{"twiggy transaction /waits/$n"} or next;
+    is_deeply { map { ($_ => tag($transaction, $_)) } qw(waiter woken) },
+      { waiter => $n, woken => $n }, "waiter $n: tags of its callbacks";
+    is_deeply [map { $_->{description} } spans($transaction, op => 'function')], ["wait $n"],
+      "waiter $n: span of its callbacks";
+    cmp_ok $transaction->{endTimestamp} - $transaction->{startTimestamp}, '>=', 0.2 * (5 - $n),
+      "waiter $n: ends with the response";
+    my ($call) = spans($transaction, op => 'http.client');
+    is_deeply $call && { $call->%{qw(description origin)} },
+      { description => "GET http://backend:5000/reservations/$n", origin => 'auto.http.anyevent_http' },
+      "waiter $n: span of the AnyEvent::HTTP call";
+    is $event{"backend transaction /reservations/$n"}{contexts}{trace}{parent_span_id},
+      $call && $call->{span_id}, "waiter $n: the call continues in the backend";
+  }
+  my $error = $event{'twiggy error /waits/3'} or return fail 'no error of waiter 3';
+  is_deeply { map { ($_ => tag($error, $_)) } qw(transaction waiter woken) },
+    # Relay may cluster the name of the transaction, the same in both events
+    { transaction => tag($event{'twiggy transaction /waits/3'} // {}, 'transaction'), waiter => 3, woken => 3 },
+    'error in the scopes of its request';
+  is $error->{contexts}{trace}{trace_id},
+    ($event{'twiggy transaction /waits/3'} // {})->{contexts}{trace}{trace_id}, 'in its trace';
+};
+
 subtest 'credentials stay out of an error' => sub {
   my $refund = $event{'backend error /refunds'} or return fail 'no error of the refund';
   my $stored = $json->encode(api("projects/$org/$project/events/$refund->{id}/json/"));
@@ -514,6 +562,7 @@ subtest 'origin of transactions and spans' => sub {
     hypnotoad => 'auto.http.mojolicious',
     account   => 'auto.http.cgi_application',    # adopted from FCGI
     backend   => 'auto.http.plack',
+    twiggy    => 'auto.http.plack',
     modperl   => 'auto.http.cgi_application',    # adopted from mod_perl
     cgi       => 'auto.http.cgi',
   );
@@ -522,7 +571,8 @@ subtest 'origin of transactions and spans' => sub {
     'db.redis'        => qr/\Aauto\.db\.redis\z/,
     'cache.get'       => qr/\Aauto\.cache\.memcached\z/,
     'cache.put'       => qr/\Aauto\.cache\.memcached\z/,
-    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny)\z/,
+    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny|anyevent_http)\z/,
+    'function'        => qr/\Amanual\z/,    # the applications' own spans
     'template.render' => qr/\Aauto\.template\.(?:mojo_template|template_toolkit|html_template|libxslt)\z/,
   );
   my @wrong;
@@ -946,7 +996,7 @@ sub feedback_event () {
 # service that sends
 sub sentry_connections () {
   my %connections;
-  for my $service (qw(frontend hypnotoad account backend modperl cgi)) {
+  for my $service (SENDERS) {
     open my $output, '-|', @compose, qw(exec -T), $service, qw(perl /app/sentry-connections.pl)
       or die "$service: $!\n";
     while (my $line = <$output>) {

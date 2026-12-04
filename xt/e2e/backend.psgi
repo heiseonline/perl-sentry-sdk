@@ -44,6 +44,8 @@ my $app = sub {
   return by_sku(discounts => 'percent', $1) if $path =~ m{\A/discounts/(\d+)\z};
   die "card declined\n" if $path eq '/pay';
   die "refund rejected\n" if $path eq '/refunds';
+  return [200, ['Content-Type' => 'application/json'], ['{"reserved":true}']]
+    if $path =~ m{\A/reservations/\d+\z};
   return tax_rate($env) if $path eq '/soap/tax';
   return [404, ['Content-Type' => 'text/plain'], ['not found']];
 };

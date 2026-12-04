@@ -209,5 +209,16 @@ services:
     image: axllent/mailpit:v1.21
     profiles: [extended]
 
+  # PSGI under Twiggy: one process serving requests at the same time
+  twiggy:
+    <<: *perl-service
+    hostname: twiggy
+    profiles: [extended]
+    command: ["twiggy", "--listen", ":5001", "twiggy.psgi"]
+    healthcheck:
+      test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:5001')"]
+      interval: 1s
+      retries: 30
+
 volumes:
   fcgi-sockets:
