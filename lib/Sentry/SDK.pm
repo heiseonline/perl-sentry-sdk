@@ -856,8 +856,8 @@ L<Sentry::Integration::AnyEvent>). A process ended by a signal it does not
 handle never reaches its exit and loses what it kept: Twiggy has no handler
 for C<TERM>, the signal of systemd and C<docker stop>, so give it one:
 
-  # app.psgi
-  my $stop = AE::signal TERM => sub { exit };
+  # app.psgi; our: a "my" variable is gone once the file is loaded
+  our $stop = AE::signal TERM => sub { exit };
 
 This works with every web integration: Plack (any PSGI server, preforking ones
 too), Mojolicious (its daemons, also prefork and

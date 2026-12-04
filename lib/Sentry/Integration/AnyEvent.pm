@@ -78,12 +78,19 @@ sub install ($self) {
   return;
 }
 
+# The backends whose loops a timer does not keep running: they run until
+# stopped (or a condvar is sent), or the timer is not counted (EV). POE's
+# and UV's would never return.
+use constant _UNTIED_LOOPS =>
+  qr/\AAnyEvent::Impl::(?:EV|Perl|Glib|IOAsync|Tk)\z/;
+
 # Like the session flusher thread of sentry-python: a process waiting in
 # its loop between requests (Twiggy, daemons) would hold its ended sessions
 # until the next request or exit, which it never reaches when killed or
 # stopped by a SIGTERM it does not handle. Created before the watchers are
 # bound: it belongs to no request.
 sub _send_due_while_waiting ($self) {
+  return if $AnyEvent::MODEL !~ _UNTIED_LOOPS;
   my $interval = $self->_send_due_interval;
   my $timer    = AE::timer(
     $interval,
@@ -278,7 +285,8 @@ data that is due (see L<Sentry::Client/"send_due">): the ended sessions of
 requests, logs and metrics, which a process waiting for requests (Twiggy)
 would otherwise keep until its next request or its exit. Its timer keeps
 no loop running (C<EV::run> returns once the application's watchers are
-gone).
+gone). Not with the backends L<POE> and L<UV>, whose loops it would keep
+running: there, they wait as before.
 
 =head1 ATTRIBUTES
 
