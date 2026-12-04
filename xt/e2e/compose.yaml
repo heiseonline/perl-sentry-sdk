@@ -209,6 +209,21 @@ services:
     image: axllent/mailpit:v1.21
     profiles: [extended]
 
+  # S3-compatible storage (in place of MinIO, which publishes no images any
+  # more); it checks the signatures of the requests
+  storage:
+    image: rustfs/rustfs:1.0.0
+    profiles: [extended]
+    environment:
+      RUSTFS_ACCESS_KEY: shop
+      RUSTFS_SECRET_KEY: e2e-secret-storage
+    # Empty at every start: the application creates its bucket
+    tmpfs: /data:mode=1777
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:9000/health"]
+      interval: 1s
+      retries: 30
+
   # PSGI under Twiggy: one process serving requests at the same time
   twiggy:
     <<: *perl-service

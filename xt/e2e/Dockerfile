@@ -15,7 +15,7 @@ RUN apt-get update \
     libdbix-class-perl libmongodb-perl libsearch-elasticsearch-perl \
     libnet-ldap-perl libsoap-lite-perl libhtml-template-perl \
     libxml-libxslt-perl libimage-magick-perl libmime-lite-perl \
-    libpadwalker-perl libanyevent-perl libanyevent-http-perl \
+    libpadwalker-perl libanyevent-perl libanyevent-http-perl libnet-amazon-s3-perl \
     cpanminus make \
   && rm -rf /var/lib/apt/lists/*
 # Template Toolkit for Mojolicious, and Twiggy: Debian packages neither

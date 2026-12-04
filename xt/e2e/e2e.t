@@ -152,6 +152,8 @@ if (EXTENDED) {
   is request('/account/?rm=statement&id=1')->{status}, 200, 'statement';
   is request('/account/?rm=staff&uid=jane')->{status}, 200, 'staff';
   is request('/account/?rm=quote&id=1')->{status}, 200, 'quote';
+  is request('/invoices/2')->{status}, 200, 'invoice in S3-compatible storage';
+  is request('/mirrors/2')->{status}, 500, 'mirror refused by the storage';
   is request('/account/?rm=login&uid=jane&password=e2e-secret-wrong')->{status}, 401,
     'login with a wrong password';
   isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(-e SENTRY_SEND_DEFAULT_PII=1),
@@ -261,6 +263,9 @@ my @expected_extended = (
   [account  => 'transaction', '#statement'],
   [account  => 'transaction', '#staff'],
   [account  => 'transaction', '#quote'],
+  [frontend => 'transaction', '/invoices/'],
+  [frontend => 'transaction', '/mirrors/'],
+  [frontend => 'error',       '/mirrors/'],
   [backend  => 'transaction', '/soap/tax'],
   [account  => 'transaction', 'order-summary'],
   [account  => 'transaction', '#login'],
@@ -322,7 +327,7 @@ subtest 'integrations beyond the common stack' => sub {
     auto.subprocess.ipc_cmd auto.template.html_template
     auto.template.libxslt auto.ftp.net_ftp auto.smtp.net_smtp auto.mail.mime_lite
     auto.rpc.soap_lite auto.db.dbix_class auto.db.elasticsearch auto.db.mongodb
-    auto.db.ldap auto.subprocess.readpipe
+    auto.db.ldap auto.subprocess.readpipe auto.http.net_amazon_s3
   );
 };
 
@@ -530,6 +535,51 @@ subtest 'requests at the same time under Twiggy' => sub {
     ($event{'twiggy transaction /waits/3'} // {})->{contexts}{trace}{trace_id}, 'in its trace';
 };
 
+# Net::Amazon::S3: a span per operation of the S3 API with the HTTP request
+# below it; without send_default_pii the ids and tokens of keys are masked
+subtest 'objects in S3-compatible storage' => sub {
+  plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
+  my $invoice = $event{'frontend transaction /invoices/'} or return fail 'no transaction of the invoice';
+  my @operations = sort { $a->{start_timestamp} <=> $b->{start_timestamp} }
+    spans($invoice, origin => 'auto.http.net_amazon_s3');
+  my $operation = sub ($description, $status, $key = undef) {
+    return { description => "S3 $description", status => $status, key => $key,
+      bucket => $description eq 'ListBuckets' ? undef : 'invoices' };
+  };
+  is_deeply [map { { description => $_->{description}, status => $_->{status},
+      bucket => $_->{data}{'aws.s3.bucket'}, key => $_->{data}{'aws.s3.key'} } } @operations],
+    [
+      $operation->(ListBuckets  => 'ok'),
+      $operation->(CreateBucket => 'ok'),
+      $operation->(PutObject    => 'ok', 'orders/*/*.pdf'),
+      $operation->(HeadObject   => 'ok', 'orders/*/*.pdf'),
+      $operation->(CopyObject   => 'ok', 'archive/orders/*/*.pdf'),
+      $operation->(GetObject    => 'not_found', 'orders/*/reminder.pdf'),
+    ],
+    'a span per operation';
+  my ($put) = grep { $_->{description} eq 'S3 PutObject' } @operations;
+  is_deeply $put && { $put->{data}->%{qw(http.request.method aws.request.url)} },
+    { 'http.request.method' => 'PUT', 'aws.request.url' => 'http://storage:9000/invoices/orders/*/*.pdf' },
+    'the request, its URL masked like the key';
+  my @requests = spans($invoice, origin => 'auto.http.lwp_useragent');
+  is_deeply [map { my $parent = $_->{span_id}; scalar grep { $_->{parent_span_id} eq $parent } @requests } @operations],
+    [(1) x @operations], 'the HTTP request of each operation below it';
+  my $stored = $json->encode(api("projects/$org/$project/events/$invoice->{id}/json/"));
+  is_deeply [$stored =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'neither secret nor signature in the event';
+
+  # The error handler of the client API dies: the span has the status first
+  my $error = $event{'frontend error /mirrors/'} or return fail 'no error of the mirror';
+  like $error->{title}, qr/\AMojo::Exception: SignatureDoesNotMatch: /, 'error: the answer of the storage';
+  my $mirror = $event{'frontend transaction /mirrors/'};
+  my @refused = spans($mirror, origin => 'auto.http.net_amazon_s3');
+  is_deeply [map { { $_->%{qw(description status)}, key => $_->{data}{'aws.s3.key'} } } @refused],
+    [{ description => 'S3 PutObject', status => 'permission_denied', key => 'mirror/orders/*.pdf' }],
+    'error: the span of the refused request';
+  is $error->{contexts}{trace}{trace_id}, $mirror && $mirror->{contexts}{trace}{trace_id}, 'error: in its trace';
+  my $raw = $json->encode(api("projects/$org/$project/events/$error->{id}/json/"));
+  is_deeply [$raw =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'error: neither secret nor signature';
+};
+
 subtest 'credentials stay out of an error' => sub {
   my $refund = $event{'backend error /refunds'} or return fail 'no error of the refund';
   my $stored = $json->encode(api("projects/$org/$project/events/$refund->{id}/json/"));
@@ -568,7 +618,7 @@ subtest 'origin of transactions and spans' => sub {
     'db.redis'        => qr/\Aauto\.db\.redis\z/,
     'cache.get'       => qr/\Aauto\.cache\.memcached\z/,
     'cache.put'       => qr/\Aauto\.cache\.memcached\z/,
-    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny|anyevent_http)\z/,
+    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny|anyevent_http|net_amazon_s3)\z/,
     'function'        => qr/\Amanual\z/,    # the applications' own spans
     'template.render' => qr/\Aauto\.template\.(?:mojo_template|template_toolkit|html_template|libxslt)\z/,
   );

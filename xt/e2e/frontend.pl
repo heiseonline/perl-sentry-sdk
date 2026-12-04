@@ -3,7 +3,8 @@
 # templates, calls the backend with Mojo::UserAgent and LWP::UserAgent, and
 # the FastCGI and mod_perl applications with Mojo::UserAgent. The FastCGI
 # application calls it back. With the profile "extended" also Elasticsearch,
-# MongoDB, HTTP::Tiny, Image::Magick and programs it runs.
+# MongoDB, HTTP::Tiny, Image::Magick, programs it runs and S3-compatible
+# storage with Net::Amazon::S3.
 use Mojolicious::Lite -signatures;
 use lib '/app/lib';
 use DBI;
@@ -11,8 +12,12 @@ use HTTP::Tiny;
 use IPC::Open3 qw(open3);
 use Image::Magick;
 use LWP::UserAgent;
+use List::Util qw(first);
 use Mojo::JSON qw(decode_json);
 use MongoDB;
+use Net::Amazon::S3;
+use Net::Amazon::S3::Client;
+use Net::Amazon::S3::Vendor::Generic;
 use My::Shop::Cache;
 use My::Shop::Checkout;
 use Redis;
@@ -177,6 +182,56 @@ get '/search/:term' => sub ($c) {
     ->get("$backend/prices/2", { headers => { $c->run_header } });
   die "prices: $prices->{status}\n" unless $prices->{success};
   $c->render(json => { products => \@products, prices => decode_json($prices->{content}) });
+};
+
+# Invoices in S3-compatible storage, through both APIs of Net::Amazon::S3
+sub storage ($secret) {
+  return Net::Amazon::S3->new(
+    vendor => Net::Amazon::S3::Vendor::Generic->new(
+      host                 => 'storage:9000',
+      use_https            => 0,
+      use_virtual_host     => 0,
+      authorization_method => 'Net::Amazon::S3::Signature::V4',
+      default_region       => 'us-east-1',
+    ),
+    aws_access_key_id     => 'shop',
+    aws_secret_access_key => $secret,
+    retry                 => 0,
+  );
+}
+
+# The classic API, which returns false when a request fails
+helper s3 => sub ($c) { state $s3 = storage('e2e-secret-storage') };
+
+# The client API, which dies, here with a secret rotated since
+helper mirror => sub ($c) {
+  state $mirror = Net::Amazon::S3::Client->new(s3 => storage('e2e-secret-rotated'));
+};
+
+# Stores the invoice under a key no one can guess, archives a copy, and
+# looks for a reminder, which there is none of
+get '/invoices/:id' => [id => qr/\d+/] => sub ($c) {
+  my $s3 = $c->s3;
+  my $buckets = $s3->buckets or die 's3: ' . $s3->errstr;
+  my $bucket = (first { $_->bucket eq 'invoices' } $buckets->{buckets}->@*)
+    // $s3->add_bucket({ bucket => 'invoices' }) // die 's3: ' . $s3->errstr;
+  my $id  = $c->param('id');
+  my $key = sprintf 'orders/%d/%s.pdf', $id, join '', map { sprintf '%04x', rand 0x10000 } 1 .. 8;
+  $bucket->add_key($key, "%PDF-1.4 invoice $id", { content_type => 'application/pdf' })
+    or die 's3: ' . $s3->errstr;
+  $bucket->head_key($key) or die 's3: ' . $s3->errstr;
+  $bucket->copy_key("archive/$key", "/invoices/$key") or die 's3: ' . $s3->errstr;
+  my $reminder = $bucket->get_key("orders/$id/reminder.pdf");
+  $c->render(json => { stored => \1, reminder => $reminder ? \1 : \0 });
+};
+
+# Mirrors an invoice, which the storage refuses: the signature does not match
+get '/mirrors/:id' => [id => qr/\d+/] => sub ($c) {
+  my $id = $c->param('id');
+  $c->mirror->bucket(name => 'invoices')
+    ->object(key => "mirror/orders/$id.pdf", content_type => 'application/pdf')
+    ->put("%PDF-1.4 invoice $id");
+  $c->render(text => 'mirrored');
 };
 
 # Thumbnails with Image::Magick, their stock note from programs it runs
