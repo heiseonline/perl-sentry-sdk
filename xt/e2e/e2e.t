@@ -195,6 +195,12 @@ my $idle_since = time;
 my $jobs_started = time;
 isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock-sync.pl)), 0,
   'failing job';
+my $tracking = do {
+  open my $output, '-|', @compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/shipment-sync.pl)
+    or die "shipment-sync: $!\n";
+  local $/;
+  <$output>;
+};
 # Its output, the die message only: the SDK does without PadWalker silently
 my $without_padwalker = do {
   open my $output, '-|', 'sh', '-c', 'exec "$@" 2>&1', 'sh', @compose, qw(exec -T -e), "E2E_RUN=$run",
@@ -255,6 +261,9 @@ my @expected = (
   [account  => 'error',       'price-export'],
   [frontend => 'transaction', '/labels/'],
   [frontend => 'transaction', 'shipping-label'],
+  [account  => 'transaction', 'shipment-sync'],
+  [backend  => 'transaction', '/shipments/4'],
+  [backend  => 'transaction', '/tracking/4'],
   [frontend => 'transaction', '/cart/'],
   [account  => 'transaction', '#feedback'],
   [account  => 'error',       '#feedback'],
@@ -614,6 +623,21 @@ subtest 'program run with backticks' => sub {
   is_deeply [map { $_->{description} } spans($label, op => 'function')], ['render label'], 'with its own spans';
 };
 
+# HTTP::Tiny follows the backend's redirect to an outside host, which is not
+# among the job's trace_propagation_targets
+subtest 'redirect to an outside host' => sub {
+  is_deeply $tracking && $json->decode($tracking), { sentry_trace => JSON::PP::false, baggage => JSON::PP::false },
+    'no trace headers at the outside host';
+  my $job = $event{'account transaction shipment-sync'} or return fail 'no transaction of the job';
+  my @calls = spans($job, op => 'http.client');
+  is_deeply [map { { $_->%{qw(description status)} } } @calls],
+    [{ description => 'GET http://backend:5000/shipments/4', status => 'ok' }], 'one span for the redirect chain';
+  is $event{'backend transaction /shipments/4'}{contexts}{trace}{parent_span_id}, $calls[0] && $calls[0]{span_id},
+    'the backend continues the trace';
+  isnt $event{'backend transaction /tracking/4'}{contexts}{trace}{trace_id}, $job->{contexts}{trace}{trace_id},
+    'the outside host starts a trace of its own';
+};
+
 subtest 'credentials stay out of an error' => sub {
   my $refund = $event{'backend error /refunds'} or return fail 'no error of the refund';
   my $stored = $json->encode(api("projects/$org/$project/events/$refund->{id}/json/"));
@@ -664,6 +688,7 @@ subtest 'origin of transactions and spans' => sub {
       'account transaction order-summary' => 'manual',
       'account transaction staff-sync'    => 'manual',
       'frontend transaction shipping-label' => 'manual',
+      'account transaction shipment-sync'   => 'manual',
       'cgi transaction #front'            => 'auto.http.cgi_application',    # adopted from CGI
     }->{$name} // $transaction{$service};
     push @wrong, "$name: $origin" if $origin ne $expected;

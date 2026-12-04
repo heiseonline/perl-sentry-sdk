@@ -47,6 +47,13 @@ my $app = sub {
   return [200, ['Content-Type' => 'application/json'], ['{"reserved":true}']]
     if $path =~ m{\A/reservations/\d+\z};
   return tax_rate($env) if $path eq '/soap/tax';
+  # A shipment is tracked by the carrier, an outside host (an alias of this
+  # service), which tells the trace headers it got
+  return [302, [Location => "http://partner.example.com:5000/tracking/$1"], []]
+    if $path =~ m{\A/shipments/(\d+)\z};
+  return [200, ['Content-Type' => 'application/json'],
+    [encode_json({ map { ($_ => exists $env->{"HTTP_\U$_"} ? JSON::PP::true : JSON::PP::false) } qw(sentry_trace baggage) })]]
+    if $path =~ m{\A/tracking/\d+\z};
   return [404, ['Content-Type' => 'text/plain'], ['not found']];
 };
 

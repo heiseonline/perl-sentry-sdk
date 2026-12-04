@@ -124,6 +124,9 @@ services:
     # Graceful: Starman lets its workers finish
     stop_signal: SIGQUIT
     command: ["starman", "--workers", "2", "--listen", "0.0.0.0:5000", "backend.psgi"]
+    networks:
+      default:
+        aliases: [partner.example.com]    # an outside host to the applications
     healthcheck:
       test: ["CMD", "perl", "-MIO::Socket::INET", "-e", "exit !IO::Socket::INET->new('127.0.0.1:5000')"]
       interval: 1s
