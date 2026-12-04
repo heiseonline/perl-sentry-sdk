@@ -125,6 +125,7 @@ is request('/reports/1')->{status}, 200, 'report page';
 is request('/report-crash')->{status}, 502, 'report fails in mod_perl';
 is request('/cart/1')->{status}, 200, 'cart';
 is request('/payments/2')->{status}, 500, 'payment fails';
+is request('/labels/3')->{content}, "SHIP order 3\n", 'label from a program run with backticks';
 my $support = request('/account/?rm=feedback&id=1');
 is $support->{status}, 200, 'support form';
 my $support_ids = eval { $json->decode($support->{content}) } // {};
@@ -252,6 +253,8 @@ my @expected = (
   [backend  => 'transaction', '/discounts/2'],
   [account  => 'error',       'stock-sync'],
   [account  => 'error',       'price-export'],
+  [frontend => 'transaction', '/labels/'],
+  [frontend => 'transaction', 'shipping-label'],
   [frontend => 'transaction', '/cart/'],
   [account  => 'transaction', '#feedback'],
   [account  => 'error',       '#feedback'],
@@ -599,6 +602,18 @@ subtest 'job without PadWalker' => sub {
   is_deeply [grep { $_->{vars} } @frames], [], 'without local variables';
 };
 
+# The program gets the trace from the span of its command, in SENTRY_TRACE
+# and SENTRY_BAGGAGE
+subtest 'program run with backticks' => sub {
+  my $request = $event{'frontend transaction /labels/'} or return fail 'no transaction of the request';
+  my $label   = $event{'frontend transaction shipping-label'} or return fail 'no transaction of the program';
+  my ($command) = spans($request, op => 'subprocess');
+  like $command && $command->{description}, qr{\Aperl /app/bin/shipping-label\.pl 3 }, 'span of the command';
+  is $label->{contexts}{trace}{trace_id}, $request->{contexts}{trace}{trace_id}, 'the trace of the request';
+  is $label->{contexts}{trace}{parent_span_id}, $command && $command->{span_id}, 'below the span of the command';
+  is_deeply [map { $_->{description} } spans($label, op => 'function')], ['render label'], 'with its own spans';
+};
+
 subtest 'credentials stay out of an error' => sub {
   my $refund = $event{'backend error /refunds'} or return fail 'no error of the refund';
   my $stored = $json->encode(api("projects/$org/$project/events/$refund->{id}/json/"));
@@ -648,6 +663,7 @@ subtest 'origin of transactions and spans' => sub {
     my $expected = {
       'account transaction order-summary' => 'manual',
       'account transaction staff-sync'    => 'manual',
+      'frontend transaction shipping-label' => 'manual',
       'cgi transaction #front'            => 'auto.http.cgi_application',    # adopted from CGI
     }->{$name} // $transaction{$service};
     push @wrong, "$name: $origin" if $origin ne $expected;

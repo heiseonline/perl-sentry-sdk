@@ -151,6 +151,15 @@ get '/payments/:id' => [id => qr/\d+/] => sub ($c) {
   $c->render(text => 'paid');
 };
 
+# A Perl program run with backticks, as many applications still do: it
+# continues the trace of the request
+get '/labels/:id' => [id => qr/\d+/] => sub ($c) {
+  my ($run) = ($c->req->headers->header('X-E2E-Run') // '') =~ /\A([\w-]*)\z/;
+  my $id    = $c->param('id');
+  my $label = `perl /app/bin/shipping-label.pl $id $run`;
+  $c->render(text => $label);
+};
+
 get '/checkout' => sub ($c) {
   $c->backend('/pay')->then(sub ($tx) {
     $c->render(status => $tx->result->is_success ? 200 : 502, text => 'payment ' . $tx->result->code);
