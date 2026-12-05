@@ -1563,8 +1563,9 @@ C<value>, C<unit> (if given), C<trace_id>, C<span_id> and C<attributes>.
 
 Exceptions to drop: a string is a class name, matching exceptions of that
 class and its subclasses (or, for exceptions that are no objects, the
-reference type, e.g. C<HASH>); a regex is matched against the exception
-message.
+type the event reports, e.g. C<HASH>, C<Error> or C<DBI::Error[40001]>); a regex is matched against the exception's
+value (see L</capture_exception>) and its message as thrown, with the place
+perl appends.
 
 =head3 ignore_transactions
 
@@ -1862,6 +1863,21 @@ stack trace recorded by the die handler integration, others the one of the
 C<capture_exception> call. Exceptions found via
 C<cause>, C<previous> or C<previous_exception> are reported as chained
 exceptions.
+
+Sentry groups an exception by its type and stack frames, and titles the
+issue with its type and value. The type is the class of an object (with
+the type of a L<Template::Exception>, e.g. C<Template::Exception[file]>),
+C<Error> for a string and the reference type (e.g. C<HASH>) for an
+unblessed reference. The value is the message (of objects: their
+C<message> method, else their stringification) without what the frames
+show and what differs per call: the place perl appends (C< at FILE line
+N.>, also with C<< , <FH> line N >>, and without the dot as L<autodie>
+appends it), on the last line only, C<...propagated>
+lines and appended stack traces (L<Carp>'s C<confess>, L<Devel::StackTrace>).
+An unblessed reference is dumped. A string exception a die handler
+wrapped in an object (Mojolicious, in a L<Mojo::Exception>) is reported as
+the string. Errors DBI raises get a type naming the SQLSTATE or the
+driver's error code (see L<Sentry::Integration::DBI/"Error types">).
 
 Exceptions nobody catches, which end the program, are captured
 automatically (see L<Sentry::Integration::DieHandler>).

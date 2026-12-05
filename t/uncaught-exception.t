@@ -177,7 +177,7 @@ subtest 'CGI::Carp' => sub {
     ],
     'croak' => [
       q{use CGI::Carp; sub fails { CGI::Carp::croak('croaked') } fails()},
-      uncaught('Error', 'croaked at -e line 1.', 'main::fails:1')
+      uncaught('Error', 'croaked', 'main::fails:1')
     ],
     'set_progname' => [
       q{use CGI::Carp; BEGIN { CGI::Carp::set_progname('my.cgi') }}

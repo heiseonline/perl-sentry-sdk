@@ -25,6 +25,14 @@ Revision history for Sentry-SDK
 
   New features
 
+    - DBI: errors DBI raises (RaiseError) are reported with the type
+      DBI::Error[<SQLSTATE>], or DBI::Error[<driver>:<error code>] where
+      the driver reports no specific SQLSTATE (DBD::SQLite, MySQL's client
+      errors), instead of Error: deadlocks, duplicate keys and lost
+      connections of the same statement were one issue, as Sentry groups
+      by type and frames. Like sentry-python's exception classes per
+      SQLSTATE of psycopg2. The exception the application gets is
+      unchanged. Issues of DBI errors regroup once.
     - The options dist, server_name and sample_rate default to the
       environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
       SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,
@@ -234,6 +242,30 @@ Revision history for Sentry-SDK
     - An exception object rethrown by croak (e.g. a Template::Exception by
       CGI::Application::Plugin::TT's tt_process) got the stack trace of
       the croak instead of the one of its original throw.
+
+    Issue grouping
+
+    - Exception values lose the place perl appends to messages (" at FILE
+      line N.", also with ", <FH> line N", in Mojolicious templates and
+      autodie's without the dot), which the frames show, and the
+      "...propagated at" lines of a bare die: values no longer differ by
+      line number, issue titles read like those of other languages, and
+      exceptions without stack trace (causes) group across code changes.
+      Only the last line loses it. Regexes of ignore_errors match the
+      message with the place as well.
+    - Mojolicious: string exceptions of actions, hooks and bridges are
+      reported as strings (type Error, the frames and variables of the
+      die), as under any other server, instead of as the Mojo::Exception
+      Mojolicious wraps them in; the same failure opened different issues
+      per server, and exceptions of hooks lacked the variables of their
+      frames. Mojo::Exception objects the application throws keep their
+      type, and get the frames of the place they were thrown if they
+      carry none. ignore_errors classes match what the event reports.
+    - Template Toolkit: a Template::Exception has the type
+      Template::Exception[<its type>]: file (a template missing or failing
+      to compile), undef, plugin or one the template throws (THROW) are no
+      longer one issue for an application dying with $tt->error.
+    - Issues affected by these changes regroup once.
 
     Other
 

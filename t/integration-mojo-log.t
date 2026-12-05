@@ -238,7 +238,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
         message_event(error => "Request failed: $boom")->%*,
         exception => [{
           type      => 'Error',
-          value     => $boom,
+          value     => 'boom',
           mechanism => { type => 'logging', handled => true }
         }],
       }];
@@ -337,7 +337,7 @@ describe 'Sentry::Integration::MojoLog in a Mojolicious application' => sub {
   for my $case (
     # Mojolicious wraps exceptions of actions in a Mojo::Exception, and
     # logs the string given to reply->exception in a new one
-    ['string', 'Mojo::Exception', 'string failed'],
+    ['string', 'Error',           'string failed'],
     ['reply',  'Error',           'replied failure'],
     ['object', 'Mojo::Exception', 'object failed'],
   ) {

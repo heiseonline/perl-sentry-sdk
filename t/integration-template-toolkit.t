@@ -364,7 +364,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         map { spans_of($_) } transactions->@*
         ],
         [
-          'Template::Exception',
+          'Template::Exception[file]',
           "file error - parse error - broken.tt line 1: unexpected end of directive\n  [% IF %]",
           [
             ['My::TTApp',         'My::TTApp::fails'],

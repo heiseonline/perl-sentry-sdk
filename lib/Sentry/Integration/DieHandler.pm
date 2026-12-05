@@ -53,8 +53,39 @@ sub _handler_before ($previous) {
     # the message would be decorated twice
     my $previous_code = signal_handler($previous) or return;
     return if B::svref_2object($previous_code)->DEPTH;
+    return _wrapping_by_mojolicious($previous_code, @_)
+      if defined $exception
+      && !ref $exception
+      && _is_mojolicious($previous_code);
     return $previous_code->(@_);
   };
+}
+
+# Mojolicious's handler wraps every string exception in a Mojo::Exception,
+# which tells no more than the string. Its die is caught to remember which
+# string it wrapped: perl calls no die handler for it (from 5.42 on, none
+# at all while one runs). The eval would tell other handlers that they run
+# inside one ($^S, CGI::Carp's ineval); Mojolicious's does not ask.
+sub _is_mojolicious ($code) {
+  my $stash = B::svref_2object($code)->STASH;
+  return $stash->can('NAME') && $stash->NAME eq 'Mojolicious';
+}
+
+sub _wrapping_by_mojolicious ($code, $exception, @rest) {
+  my ($ok, $replacement);
+  {
+    local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+    $ok          = eval { $code->($exception, @rest); 1 };
+    $replacement = $@;
+  }
+  return if $ok;
+
+  Sentry::Integration::Base::guarded(sub {
+    Sentry::Stacktrace::Registry->record_wrapping($replacement, $exception)
+      if ref $replacement eq 'Mojo::Exception'
+      && ($replacement->message // '') eq $exception;
+  });
+  die $replacement;
 }
 
 # A failure of the SDK must not replace the exception. perl ends the
@@ -229,6 +260,14 @@ the SDK. A web request it happens in counts as failed.
 
 An exception captured before (by the application, or by a framework
 integration that rethrows it) is not reported again.
+
+=item *
+
+Mojolicious's die handler, installed before this one, wraps every
+string exception in a L<Mojo::Exception>, which adds nothing Sentry should
+group by: such an object is reported as the string (type C<Error>, its
+message and where it was thrown). A L<Mojo::Exception> the application
+throws, and objects other handlers make of strings, keep their class.
 
 =item *
 

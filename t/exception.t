@@ -8,9 +8,14 @@ use Sentry::Exception;
 use Sentry::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
+use Local::LinearTime qw(linear_ok);
+use POSIX             ();
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
+
+# Template Toolkit is optional
+my $Has_template_toolkit = eval { require Template::Exception; 1 };
 
 {
 
@@ -82,12 +87,99 @@ describe 'Sentry::Exception' => sub {
     it 'of a string' => sub {
       my $exception = Sentry::Exception->new(thrown => "boom at x line 1.\n");
       is_deeply [$exception->type, $exception->module, $exception->value],
-        ['Error', undef, 'boom at x line 1.'];
+        ['Error', undef, 'boom'];
     };
 
+    # The place is in the frames; it would make the title differ per line
+    describe 'without the place perl appends' => sub {
+      for my $case (
+        ['a file',                "boom at /x/y.pm line 12.\n",     'boom'],
+        ['a die without message', "Died at x line 1.\n",            'Died'],
+        ['an eval string',        "boom at (eval 12) line 1.\n",    'boom'],
+        ['a Mojo template', "boom at template x.html.ep line 3.\n", 'boom'],
+        [
+          'a file handle line',
+          "read failed at x line 2, <STDIN> line 5.\n",
+          'read failed'
+        ],
+        [
+          'a file handle chunk',
+          "read failed at x line 2, <\$fh> chunk 7.\n",
+          'read failed'
+        ],
+        [
+          'the last " at "',
+          "failed at step 3 at x line 1.\n",
+          'failed at step 3'
+        ],
+        [
+          'the last line only',
+          "first at x line 1.\nsecond at y line 2.\n",
+          "first at x line 1.\nsecond"
+        ],
+        [
+          'a propagated exception',
+          "boom at x line 1.\n\t...propagated at y line 2.\n", 'boom'
+        ],
+        ['no place', "boom at home\n", 'boom at home'],
+        [
+          'a place of the application without dot',
+          "parse error at config.ini line 12\n",
+          'parse error at config.ini line 12'
+        ],
+        [
+          'a place inside',
+          "boom at x line 1. Retrying\n",
+          'boom at x line 1. Retrying'
+        ],
+        ['nothing but a place', " at x line 1.\n", ' at x line 1.'],
+      ) {
+        my ($name, $thrown, $value) = $case->@*;
+        it "of $name" => sub {
+          is(Sentry::Exception->new(thrown => $thrown)->value, $value);
+        };
+      }
+
+      # autodie's exceptions name it without the final dot
+      it 'of an autodie exception' => sub {
+        my $exception = thrown(sub {
+          eval q{use autodie; open my $fh, '<', '/nonexistent/x'; 1}
+            or die $@;
+        });
+        my $not_found = do { local $! = POSIX::ENOENT(); "$!" };
+        is_deeply [$exception->type, $exception->value],
+          [
+            'autodie::exception',
+            "Can't open '/nonexistent/x' for reading: '$not_found'"
+          ];
+      };
+
+      it 'of a message method' => sub {
+        my $exception = My::Chained->new(message => "chained at x line 1.\n");
+        is(Sentry::Exception->new(thrown => $exception)->value, 'chained');
+      };
+
+      it 'in linear time' => sub {
+        for my $message_of (
+          sub ($size) { ' at' x $size . ' line 1' x $size . ".\n" },
+          sub ($size) { 'x' x $size . " line 1.\n" },
+        ) {
+          linear_ok(
+            sub ($size) {
+              my $message = $message_of->($size);
+              sub { Sentry::Exception->new(thrown => $message)->value }
+            },
+            4096,
+            'linear'
+          );
+        }
+      };
+    };
+
+    # The stack is in the frames, its arguments differ per call
     it 'of a Carp::confess string' => sub {
       my $exception = thrown(sub { confess('confessed') });
-      like $exception->value, qr/\Aconfessed at \S+ line \d+\.\z/;
+      is $exception->value, 'confessed';
     };
 
     it 'of a message containing a Carp::longmess' => sub {
@@ -103,11 +195,24 @@ describe 'Sentry::Exception' => sub {
         ['My::Exception::Class', 'My::Exception::Class', 'ec'];
     };
 
+    # One class for all of Template Toolkit's exceptions: its type tells a
+    # missing template from a syntax error
+    it 'of a Template::Exception, with its type' => sub {
+      return pass 'needs Template Toolkit' unless $Has_template_toolkit;
+      my $exception = Sentry::Exception->new(
+        thrown => Template::Exception->new('file', 'x.tt: not found'));
+      is_deeply [$exception->type, $exception->module, $exception->value],
+        [
+          'Template::Exception[file]', 'Template::Exception',
+          'file error - x.tt: not found'
+        ];
+    };
+
     it 'of a Mojo::Exception, without its source context' => sub {
       return pass 'needs Mojolicious' unless $Has_mojolicious;
       my $exception = Sentry::Exception->new(
         thrown => Mojo::Exception->new("mojo at x line 1.\n")->inspect);
-      is $exception->value, 'mojo at x line 1.';
+      is $exception->value, 'mojo';
     };
 
     it 'of an object stringifying with a stack trace' => sub {

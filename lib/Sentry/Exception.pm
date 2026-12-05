@@ -29,34 +29,67 @@ has 'thrown';
 # Name of the accessor this exception was found through as cause of another
 has 'source';
 
+# What the event tells of: the thrown value, or the string exception a die
+# handler wrapped in it. Mojolicious wraps strings in Mojo::Exception
+# objects, which would group and title them unlike the same failure
+# elsewhere (e.g. under FastCGI).
+has reported => sub ($self) {
+  my $thrown = $self->thrown;
+  return Sentry::Stacktrace::Registry->wrapped_message($thrown) // $thrown;
+};
+
 sub type ($self) {
-  return ref $self->thrown || 'Error';
+  my $reported = $self->reported;
+  return Sentry::Stacktrace::Registry->type_for($reported) // 'Error'
+    if !ref $reported;
+  return _template_exception_type($reported) // ref $reported;
+}
+
+# Template Toolkit has one class for all its exceptions; their type (file
+# for templates missing or failing to compile, undef, plugin or one a
+# template throws) tells what failed
+sub _template_exception_type ($object) {
+  return undef if !blessed $object || !$object->isa('Template::Exception');
+
+  my $type = _call($object, 'type');
+  return
+       defined $type
+    && !ref $type
+    && $type =~ /\A[\w.:-]{1,64}\z/ ? ref($object) . "[$type]" : undef;
 }
 
 # The package an exception class lives in is the class itself
 sub module ($self) {
-  return blessed $self->thrown;
+  return blessed $self->reported;
 }
 
 sub value ($self) {
-  my $thrown = $self->thrown;
+  my $thrown = $self->reported;
+  return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
+  return _without_place($self->message,
+    blessed $thrown && $thrown->isa('autodie::exception'));
+}
 
-  return _strip_stack_trace($thrown // q{}) if !ref $thrown;
-  return _dump_reference($thrown)           if !blessed $thrown;
-  return _strip_stack_trace(_message($thrown));
+# The value with the place perl appended, as the application sees it
+sub message ($self) {
+  my $thrown = $self->reported;
+  return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
+  return _strip_stack_trace(ref $thrown ? _message($thrown) : $thrown // q{});
 }
 
 # Frames in caller() layout, innermost first; undef if unknown
 sub caller_frames ($self) {
-  my $thrown = $self->thrown;
+  my $thrown = $self->reported;
 
   my $recorded = Sentry::Stacktrace::Registry->frames_for($thrown);
   return $recorded if !blessed $thrown;
 
-  # Mojo::Exception. Its trace() would overwrite the frames.
+  # Mojo::Exception. Its trace() would overwrite the frames; one made
+  # without has none.
   if ($thrown->can('frames')) {
-    my $frames = _call($thrown, 'frames');
-    return _complete_frames($frames->@*) if ref $frames eq 'ARRAY';
+    my $frames   = _call($thrown, 'frames');
+    my $complete = ref $frames eq 'ARRAY' && _complete_frames($frames->@*);
+    return $complete || $recorded;
   }
 
   for my $accessor (_STACK_TRACE_ACCESSORS) {
@@ -90,18 +123,13 @@ sub _complete_frames (@frames) {
 }
 
 # The variables of the frames where the exception was thrown, see
-# Sentry::Stacktrace::LocalVariables. An object that a framework's die
-# handler made of a message (Mojo::Exception) has those of the message.
+# Sentry::Stacktrace::LocalVariables
 sub local_variables ($self) {
-  my $thrown = $self->thrown;
-  return Sentry::Stacktrace::Registry->variables_for($thrown)
-    // (blessed $thrown
-      ? Sentry::Stacktrace::Registry->variables_for(_message($thrown))
-      : undef);
+  return Sentry::Stacktrace::Registry->variables_for($self->reported);
 }
 
 sub cause ($self) {
-  my $thrown = $self->thrown;
+  my $thrown = $self->reported;
   return undef if !blessed $thrown;
 
   for my $accessor (_CAUSE_ACCESSORS) {
@@ -164,6 +192,7 @@ sub _strip_stack_trace ($message) {
       next;
     }
 
+    next if _is_propagated($line);
     my $is_call = _is_call($line);
     next if $is_call && ($in_trace || $line =~ /\A\t/);
     $in_trace = 0;
@@ -171,6 +200,28 @@ sub _strip_stack_trace ($message) {
   }
 
   return join("\n", @kept) =~ s/\s+\z//r;
+}
+
+# The place perl appends to a message without newline: " at FILE line N.",
+# with ", <FH> line N." after reading from a file handle (see
+# Sentry::Integration::Patcher's location_pattern). It is in the frames,
+# and would make the value differ per line, as the values of other
+# languages never do. A message ending like that by itself cannot be told
+# apart; one without the dot is the application's (autodie's excepted). A
+# file name containing " at " is cut there. Matched on the reversed last
+# line: anchored at its start, the lazy file name ends at the last " at ",
+# in linear time.
+use constant _REVERSED_PLACE =>
+  qr/\A(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?\d+ enil .+? ta /;
+
+sub _without_place ($message, $without_dot = 0) {
+  my $reversed = reverse substr($message, rindex($message, "\n") + 1);
+  my $dot      = length(($reversed =~ /\A(\.?)/)[0]);
+  return $message
+    if !($dot || $without_dot) || substr($reversed, $dot) !~ _REVERSED_PLACE;
+
+  my $kept = substr($message, 0, length($message) - $dot - $+[0]) =~ s/\s+\z//r;
+  return length $kept ? $kept : $message;
 }
 
 # "Trace begun at FILE line N" of Devel::StackTrace
@@ -181,6 +232,13 @@ sub _is_trace_start ($line) {
 # "main::f(ARGS) called at FILE line N", with a tab and a final dot from Carp
 sub _is_call ($line) {
   return index($line, ' called at ') >= 0 && $line =~ / line \d+\.?\z/;
+}
+
+# "\t...propagated at FILE line N." perl appends to $@ for a die without
+# arguments
+sub _is_propagated ($line) {
+  return
+    rindex($line, "\t...propagated at ", 0) == 0 && $line =~ / line \d+\.\z/;
 }
 
 # Unblessed references (`die { code => 42 }`): the structure is all there is
