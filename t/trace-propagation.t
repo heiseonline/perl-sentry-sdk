@@ -265,6 +265,38 @@ describe 'Sentry::Tracing::PropagationContext' => sub {
       };
   };
 
+  # A client could force sampling: sampled, or a tiny sample_rand
+  it 'continues the trace but not its sampling, if told so' => sub {
+    my $context = incoming(
+      sentry_trace   => TRACE_ID . '-' . SPAN_ID . '-1',
+      baggage        => INCOMING_BAGGAGE =~ s/0\.123456/0.000001/r,
+      org_id         => '42',
+      trust_sampling => 0,
+    );
+    my $client = Sentry::Client->new(_options => { dsn => DSN });
+
+    is_deeply [
+      summary($context),
+      $context->sample_rand != 0.000001,
+      $context->dynamic_sampling_context($client)
+      ],
+      [
+        {
+          trace_id       => TRACE_ID,
+          parent_span_id => SPAN_ID,
+          parent_sampled => undef
+        },
+        1,
+        {
+          trace_id    => TRACE_ID,
+          public_key  => 'public',
+          org_id      => '42',
+          environment => 'production',
+          sample_rand => sprintf('%.6f', $context->sample_rand),
+        },
+      ];
+  };
+
   it 'passes on the incoming sampling decision' => sub {
     my @contexts
       = map { incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . $_) } '-1',
@@ -318,6 +350,42 @@ describe 'Continuing a trace' => sub {
         "$transaction->{trace_id}"
         ],
         [1, 'client_rate', TRACE_ID];
+    };
+
+    it 'decides itself with trust_incoming_sampling off' => sub {
+      my %untrusted = (trust_incoming_sampling => 0);
+      init(traces_sample_rate => 0, %untrusted);
+      my $forced = $continued->(
+        TRACE_ID . '-' . SPAN_ID . '-1',
+        'sentry-sample_rand=0.000001,sentry-sampled=true'
+      );
+      init(traces_sample_rate => 1, %untrusted);
+      my $dropped = $continued->(TRACE_ID . '-' . SPAN_ID . '-0');
+      my @parents;
+      init(
+        traces_sampler => sub ($context) {
+          push @parents, $context->{parent_sampled};
+          return 1;
+        },
+        %untrusted
+      );
+      $continued->(TRACE_ID . '-' . SPAN_ID . '-1');
+
+      is_deeply [
+        (
+          map { [
+            $_->sampled,      $_->sampling_method,
+            "$_->{trace_id}", $_->parent_span_id
+          ] } $forced,
+          $dropped
+        ),
+        \@parents,
+        ],
+        [
+          [0, 'client_rate', TRACE_ID, SPAN_ID],
+          [1, 'client_rate', TRACE_ID, SPAN_ID],
+          [undef],
+        ];
     };
 
     it 'samples nothing while tracing is disabled' => sub {

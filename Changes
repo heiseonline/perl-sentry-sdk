@@ -25,6 +25,11 @@ Revision history for Sentry-SDK
 
   New features
 
+    - The option trust_incoming_sampling (enabled by default) set to false
+      continues incoming traces without the caller's sampling decision,
+      sample_rand and dynamic sampling context: the service samples with
+      its own rate. Anyone can send sentry-trace and baggage, so a client
+      of a public application could have all its requests sampled.
     - DBI: errors DBI raises (RaiseError) are reported with the type
       DBI::Error[<SQLSTATE>], or DBI::Error[<driver>:<error code>] where
       the driver reports no specific SQLSTATE (DBD::SQLite, MySQL's client

@@ -548,7 +548,9 @@ values to pass on, e.g. in HTML meta tags for a browser SDK.
 =back
 
 The incoming sampling decision applies even if L</traces_sample_rate> is
-0; without one, the service decides with its own rate. All services of a
+0; without one, the service decides with its own rate. A public service
+whose callers are not trusted can decide with its own rate anyway (see
+L</trust_incoming_sampling>). All services of a
 trace decide with the same random number, so services with the same rate
 keep or drop a trace together. With tracing disabled (no
 L</traces_sample_rate>), a service still passes the trace on, and its
@@ -1062,7 +1064,7 @@ L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
 L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
 L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>,
-L</enable_backpressure_handling>
+L</trust_incoming_sampling>, L</enable_backpressure_handling>
 
 =item Logs and metrics
 
@@ -1335,6 +1337,27 @@ their ids and sampling decision mean nothing to this one.
 
 Also not continue incoming traces whose organization is unknown, or with
 an organization when this SDK knows none. Disabled by default.
+
+=head3 trust_incoming_sampling
+
+  Sentry::SDK->init({ trust_incoming_sampling => 0 });
+
+Whether a continued trace keeps the sampling of the caller: its decision
+(the C<-1> or C<-0> of C<sentry-trace>), its random number
+(C<sentry-sample_rand>) and the rest of its dynamic sampling context in
+C<baggage>. Enabled by default, as the
+L<spec|https://develop.sentry.dev/sdk/telemetry/traces/> wants. Anyone
+can send these headers, though: a client of a public service could have
+every one of its requests sampled, with C<-1> or with a C<sample_rand>
+near 0, which also passes a L</traces_sampler> that ignores
+C<parent_sampled>, as the spec suggests for this. Disabled, the service
+still continues the trace (its id and parent span), but samples like the
+head of the trace: with its own random number and L</traces_sample_rate>
+or L</traces_sampler>, which get no C<parent_sampled>, and passes on a
+dynamic sampling context of its own. Unlike L</org_id> and
+L</strict_trace_continuation>, which decide whether a trace is continued
+at all, this decides only its sampling. The official SDKs have no such
+option.
 
 =head3 project_root
 
