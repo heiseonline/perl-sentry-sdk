@@ -169,13 +169,20 @@ sub _adopt_data ($self, $framework) {
 # Names the transaction once the integration knows what the request is
 # about (e.g. its route). $source: how the name was made, see
 # https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations
-# A name the application gave (source custom) is the one it groups by.
-sub set_name ($self, $name, $source = undef) {
+# Integrations nest (server, router, framework) and each knows the request
+# better than the URL: a less telling name does not replace a more telling
+# one, and the one the application gave (custom) is the one it groups by.
+sub set_name ($self, $name, $source) {
   my $transaction = $self->transaction or return $self;
-  return $self if ($transaction->source // '') eq 'custom';
+  return $self if _rank($transaction->source) > _rank($source);
   $transaction->set_name(_parameterize($name, $source), $source);
   return $self;
 }
+
+use constant _RANK_OF_SOURCE =>
+  { url => 1, task => 2, component => 2, view => 2, route => 3, custom => 4 };
+
+sub _rank ($source) { return _RANK_OF_SOURCE->{ $source // '' } // 0 }
 
 # For requests that turn out not to need one, e.g. static files: the
 # transaction is neither finished nor sent
@@ -324,8 +331,9 @@ Starts or adopts the request and returns a handle, see L</SYNOPSIS>.
 
   $request->set_name('GET /users/:id', 'route');
 
-Names the transaction, unless the application renamed it (source
-C<custom>, see L<Sentry::Scope/"set_transaction_name">).
+Names the transaction, unless it has a name of a more telling source:
+C<custom> (the application's, see L<Sentry::Scope/"set_transaction_name">)
+over C<route> over C<component>, C<view> and C<task> over C<url>.
 
 =head2 drop_transaction
 

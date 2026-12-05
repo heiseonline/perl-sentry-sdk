@@ -891,10 +891,11 @@ transaction of its span, with C<$source> (default C<custom>). The
 isolation scope in effect renames the transaction of the current scope:
 the request's, while serving one. Events of a transaction get its name,
 other events the name of the scope; transactions keep their own name
-otherwise. The framework integrations keep a C<custom> name. A name set
-before the request began (e.g. in C<setup> of a L<CGI::Application> served
-as plain CGI) does not apply: each request starts unnamed. With C<undef>,
-removes the name of the scope.
+otherwise. The framework integrations keep a C<custom> name, and a
+C<route> name over their names after components (e.g. run modes) or URLs.
+A name set before the request began (e.g. in C<setup> of a
+L<CGI::Application> served as plain CGI) does not apply: each request
+starts unnamed. With C<undef>, removes the name of the scope.
 
 =head2 get_span
 

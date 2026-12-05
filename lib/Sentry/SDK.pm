@@ -2039,7 +2039,8 @@ Sets the level of all events captured in the isolation scope.
 Renames the transaction of the request (or job), with the source C<custom>
 unless given (see L<the sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>),
 and gives errors captured in the isolation scope the same name. The
-framework integrations keep a C<custom> name. Same as
+framework integrations keep a C<custom> name, and a C<route> name over
+their names after components (e.g. run modes) or URLs. Same as
 C<< Sentry::SDK->get_isolation_scope->set_transaction_name >>, see
 L<Sentry::Scope/"set_transaction_name">.
 
