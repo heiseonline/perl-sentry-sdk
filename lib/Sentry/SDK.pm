@@ -1553,7 +1553,7 @@ C<value>, C<unit> (if given), C<trace_id>, C<span_id> and C<attributes>.
 
 Exceptions to drop: a string is a class name, matching exceptions of that
 class and its subclasses (or, for exceptions that are no objects, the
-reference type, e.g. C<HASH>); a regex is matched against the exception's
+type the event reports, e.g. C<HASH>, C<Error> or C<DBI::Error[40001]>); a regex is matched against the exception's
 value (see L</capture_exception>) and its message as thrown, with the place
 perl appends.
 
@@ -1829,7 +1829,9 @@ C<message> method, else their stringification) without what the frames
 show and what differs per call: the place perl appends (C< at FILE line
 N.>, also with C<< , <FH> line N >>), on the last line only, C<...propagated>
 lines and appended stack traces (L<Carp>'s C<confess>, L<Devel::StackTrace>).
-An unblessed reference is dumped.
+An unblessed reference is dumped. A string exception a die handler
+wrapped in an object (Mojolicious, in a L<Mojo::Exception>) is reported as
+the string.
 
 Exceptions nobody catches, which end the program, are captured
 automatically (see L<Sentry::Integration::DieHandler>).

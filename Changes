@@ -25,6 +25,17 @@ Revision history for Sentry-SDK
       Issues of string exceptions get new titles, causes may regroup
       once. Migration: adapt before_send hooks, fingerprint rules and
       alerts that match the place in exception values.
+    - Mojolicious: string exceptions of actions, hooks and bridges are
+      reported as strings (type Error, the frames and variables of the
+      die), as under any other server, instead of as the Mojo::Exception
+      Mojolicious wraps them in; the same failure opened different issues
+      per server, and exceptions of hooks lacked the variables of their
+      frames. Mojo::Exception objects the application throws keep their
+      type, and get the frames of the place they were thrown if they
+      carry none. ignore_errors classes match what the event reports.
+      Their issues regroup once. Migration: adapt before_send hooks,
+      fingerprint rules, alerts and ignore_errors entries that match the
+      type Mojo::Exception for string exceptions.
 
   New features
 

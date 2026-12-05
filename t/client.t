@@ -10,6 +10,7 @@ use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
+use Sentry::Stacktrace::Registry;
 use Sentry::DataScrubber;
 use Sentry::Scope;
 use Sentry::Severity;
@@ -780,6 +781,16 @@ describe 'Sentry::Client' => sub {
       });
 
       is scalar $transport->events_sent->@*, 2;
+    };
+
+    # As the event reports it, e.g. a string Mojolicious wrapped
+    it 'tests the string a die handler wrapped, not the wrapper' => sub {
+      set_options($client, ignore_errors => ['Error']);
+      my $wrapper = My::Error->new;
+      Sentry::Stacktrace::Registry->record_wrapping($wrapper, "boom\n");
+      is_deeply [$client->capture_exception($wrapper),
+        $transport->events_sent],
+        [undef, []];
     };
 
     it 'does not take objects for their reference type' => sub {

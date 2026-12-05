@@ -29,39 +29,50 @@ has 'thrown';
 # Name of the accessor this exception was found through as cause of another
 has 'source';
 
+# What the event tells of: the thrown value, or the string exception a die
+# handler wrapped in it. Mojolicious wraps strings in Mojo::Exception
+# objects, which would group and title them unlike the same failure
+# elsewhere (e.g. under FastCGI).
+has reported => sub ($self) {
+  my $thrown = $self->thrown;
+  return Sentry::Stacktrace::Registry->wrapped_message($thrown) // $thrown;
+};
+
 sub type ($self) {
-  return ref $self->thrown || 'Error';
+  return ref $self->reported || 'Error';
 }
 
 # The package an exception class lives in is the class itself
 sub module ($self) {
-  return blessed $self->thrown;
+  return blessed $self->reported;
 }
 
 sub value ($self) {
-  my $thrown = $self->thrown;
+  my $thrown = $self->reported;
   return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
   return _without_place($self->message);
 }
 
 # The value with the place perl appended, as the application sees it
 sub message ($self) {
-  my $thrown = $self->thrown;
+  my $thrown = $self->reported;
   return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
   return _strip_stack_trace(ref $thrown ? _message($thrown) : $thrown // q{});
 }
 
 # Frames in caller() layout, innermost first; undef if unknown
 sub caller_frames ($self) {
-  my $thrown = $self->thrown;
+  my $thrown = $self->reported;
 
   my $recorded = Sentry::Stacktrace::Registry->frames_for($thrown);
   return $recorded if !blessed $thrown;
 
-  # Mojo::Exception. Its trace() would overwrite the frames.
+  # Mojo::Exception. Its trace() would overwrite the frames; one made
+  # without has none.
   if ($thrown->can('frames')) {
-    my $frames = _call($thrown, 'frames');
-    return _complete_frames($frames->@*) if ref $frames eq 'ARRAY';
+    my $frames   = _call($thrown, 'frames');
+    my $complete = ref $frames eq 'ARRAY' && _complete_frames($frames->@*);
+    return $complete || $recorded;
   }
 
   for my $accessor (_STACK_TRACE_ACCESSORS) {
@@ -95,18 +106,13 @@ sub _complete_frames (@frames) {
 }
 
 # The variables of the frames where the exception was thrown, see
-# Sentry::Stacktrace::LocalVariables. An object that a framework's die
-# handler made of a message (Mojo::Exception) has those of the message.
+# Sentry::Stacktrace::LocalVariables
 sub local_variables ($self) {
-  my $thrown = $self->thrown;
-  return Sentry::Stacktrace::Registry->variables_for($thrown)
-    // (blessed $thrown
-      ? Sentry::Stacktrace::Registry->variables_for(_message($thrown))
-      : undef);
+  return Sentry::Stacktrace::Registry->variables_for($self->reported);
 }
 
 sub cause ($self) {
-  my $thrown = $self->thrown;
+  my $thrown = $self->reported;
   return undef if !blessed $thrown;
 
   for my $accessor (_CAUSE_ACCESSORS) {

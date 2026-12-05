@@ -24,6 +24,9 @@ my @Entries;
 # A field hash forgets references with the exception
 fieldhash my %By_reference;
 
+# The string exception an object was made of, see record_wrapping
+fieldhash my %Wrapped_message;
+
 # Frames in caller() layout, innermost (the die) first. $variables returns
 # the variables of the frames (see Sentry::Stacktrace::LocalVariables): only
 # called for a new throw, a rethrow keeps those of the original one.
@@ -61,6 +64,18 @@ sub restore_throw ($package, $exception, $frames, $variables = undef) {
   $entry->@{qw(frames variables)} = ($frames, $variables);
   _store($exception, $entry);
   return;
+}
+
+# A die handler replaced the string exception $message by $object, which
+# says no more than the string (Mojolicious's Mojo::Exception). Kept apart
+# from the throws, which a rethrow of the object may replace.
+sub record_wrapping ($package, $object, $message) {
+  $Wrapped_message{$object} = $message;
+  return;
+}
+
+sub wrapped_message ($package, $exception) {
+  return ref $exception ? $Wrapped_message{$exception} : undef;
 }
 
 # The exception was captured: rethrowing it must not report it again. One
@@ -124,8 +139,9 @@ sub _entry_for_message ($message) {
 }
 
 sub clear ($package) {
-  @Entries      = ();
-  %By_reference = ();
+  @Entries         = ();
+  %By_reference    = ();
+  %Wrapped_message = ();
   return;
 }
 
@@ -239,7 +255,8 @@ Sentry::Stacktrace::Registry - Internal: where recent exceptions were thrown
 Internal; not part of the public API, may change without notice. Remembers
 the call stack of recently thrown exceptions that carry none themselves
 (recorded by L<Sentry::Integration::DieHandler>), the variables of its
-frames, and whether an exception was captured since, so that a rethrown
-exception is not reported twice.
+frames, whether an exception was captured since, so that a rethrown
+exception is not reported twice, and the string exceptions a die handler
+wrapped in objects.
 
 =cut

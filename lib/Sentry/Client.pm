@@ -1115,10 +1115,16 @@ sub _is_ignored_error ($self, $event, $hint) {
   my $original  = $hint->{original_exception};
   my @ignored   = $self->_options->{ignore_errors}->@*;
 
-  # isa() is also true for the reference type: "HASH" is meant for die {...}
+  # Classes of what the event reports, e.g. a string Mojolicious wrapped as
+  # the string; isa() is also true for the reference type: "HASH" is meant
+  # for die {...}
+  my $reported
+    = defined $original
+    ? Sentry::Exception->new(thrown => $original)->reported
+    : undef;
   return !!1 if any {
-    blessed $original
-      ? $original->isa($_) && $_ ne reftype $original
+    blessed $reported
+      ? $reported->isa($_) && $_ ne reftype $reported
       : ($exception->{type} // '') eq $_;
   } grep { ref ne 'Regexp' } @ignored;
 

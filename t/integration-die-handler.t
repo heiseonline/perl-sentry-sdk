@@ -7,6 +7,7 @@ use Mock::Sentry::Transport::HTTP;
 use Sentry::JSON qw(decode_json encode_json);
 use Scalar::Util qw(refaddr);
 use Sentry::Client;
+use Sentry::Exception;
 use Sentry::Integration::DieHandler;
 use Sentry::Stacktrace::Registry;
 use Try::Tiny;
@@ -32,6 +33,15 @@ package My::Lib {
 my ($CALLS_CROAK_LINE, $CALLS_CONFESS_LINE);
 sub calls_croak   { $CALLS_CROAK_LINE   = __LINE__; My::Lib::checks() }
 sub calls_confess { $CALLS_CONFESS_LINE = __LINE__; My::Lib::confesses() }
+
+package My::Wrapper {
+  use Sentry::Base -base;
+  has 'message';
+  sub new ($class, $message) { bless { message => $message }, $class }
+}
+
+# Mojolicious is optional
+my $Has_mojolicious = eval { require Mojo::Exception; 1 };
 
 sub captured_frames ($exception) {
   my $transport = Mock::Sentry::Transport::HTTP->new;
@@ -110,6 +120,56 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
       eval { die "boom\n" };
       is_deeply $@, { wrapped => "boom\n" };
+    };
+
+    describe 'with a handler wrapping strings in objects' => sub {
+      my $class;
+      before each => sub {
+        install_handler(sub ($thrown) {
+          die ref $thrown ? $thrown : $class->new($thrown);
+        });
+      };
+
+      my $reported = sub ($exception) {
+        return [
+          ref $exception,
+          map { [
+            $_->type, $_->value,
+            $_->module, ($_->caller_frames // [[]])->[0][2]
+          ] } Sentry::Exception->new(thrown => $exception)
+        ];
+      };
+
+      # Mojolicious's does so with every string, which tells no more than
+      # the string
+      it 'reports a string Mojolicious wrapped as the string' => sub {
+        return pass 'needs Mojolicious' unless $Has_mojolicious;
+        $class = 'Mojo::Exception';
+        eval { throws_newline() };
+        is_deeply $reported->($@),
+          ['Mojo::Exception', ['Error', 'boom', undef, $NEWLINE_DIE_LINE]];
+      };
+
+      # Their class, cause or other data may be what Sentry should see
+      it 'reports objects other handlers make as they are' => sub {
+        $class = 'My::Wrapper';
+        eval { throws_newline() };
+        my ($class_thrown, $exception) = $reported->($@)->@*;
+        is_deeply [$class_thrown, [$exception->@[0, 1]]],
+          ['My::Wrapper', ['My::Wrapper', 'boom']];
+      };
+
+      it 'reports objects the application throws as they are' => sub {
+        return pass 'needs Mojolicious' unless $Has_mojolicious;
+        $class = 'Mojo::Exception';
+        my $line = __LINE__ + 1;
+        eval { die Mojo::Exception->new("thrown\n") };
+        is_deeply $reported->($@),
+          [
+            'Mojo::Exception',
+            ['Mojo::Exception', 'thrown', 'Mojo::Exception', $line]
+          ];
+      };
     };
 
     it 'calls a handler given by name' => sub {

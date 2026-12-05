@@ -40,7 +40,9 @@ sub register ($self, $app, $conf) {
   );
 
   # around_dispatch also covers hooks, bridges and rendering, not only the
-  # action
+  # action. Mojolicious turns string exceptions into Mojo::Exception objects
+  # with a die handler of its own, which hides the SDK's: where they were
+  # thrown, the variables of the frames and the string itself would be lost.
   $app->hook(
     around_dispatch => sub ($next, $c) {
 
@@ -49,18 +51,15 @@ sub register ($self, $app, $conf) {
       guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
       Sentry::Web::Request->in_scopes(sub ($isolation) {
         guarded(sub { _start_request($c, $isolation) });
-        $next->();
+        Sentry::Integration::DieHandler->in_front($next);
       });
     }
   );
 
-  # Mojolicious turns the exceptions of actions into Mojo::Exception objects
-  # with a die handler of its own, which hides the SDK's: the variables of
-  # their frames would be lost
   $app->hook(
     around_action => sub ($next, $c, $action, $last) {
       guarded(sub { _name_transaction($c) }) if $last;
-      return Sentry::Integration::DieHandler->in_front($next);
+      return $next->();
     }
   );
 
@@ -270,6 +269,13 @@ or a WebSocket, enter the request's scopes again:
       Sentry::SDK->capture_message("got $message");
     });
   });
+
+String exceptions of actions, hooks and bridges are reported
+as strings (type C<Error>, with the frames and variables of the place they
+were thrown), as without Mojolicious, although Mojolicious wraps them in
+L<Mojo::Exception> objects; the same failure groups into the same issue
+under any server. A L<Mojo::Exception> the application throws itself keeps
+its type.
 
 The request data (URL, headers, form parameters) is collected and scrubbed
 only when an event or a sampled transaction needs it.
