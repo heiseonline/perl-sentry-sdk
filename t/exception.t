@@ -8,6 +8,7 @@ use Sentry::Exception;
 use Sentry::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
+use Local::LinearTime qw(linear_ok);
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
@@ -82,12 +83,75 @@ describe 'Sentry::Exception' => sub {
     it 'of a string' => sub {
       my $exception = Sentry::Exception->new(thrown => "boom at x line 1.\n");
       is_deeply [$exception->type, $exception->module, $exception->value],
-        ['Error', undef, 'boom at x line 1.'];
+        ['Error', undef, 'boom'];
     };
 
+    # The place is in the frames; it would make the title differ per line
+    describe 'without the place perl appends' => sub {
+      for my $case (
+        ['a file',                "boom at /x/y.pm line 12.\n",     'boom'],
+        ['a die without message', "Died at x line 1.\n",            'Died'],
+        ['an eval string',        "boom at (eval 12) line 1.\n",    'boom'],
+        ['a Mojo template', "boom at template x.html.ep line 3.\n", 'boom'],
+        [
+          'a file handle line',
+          "read failed at x line 2, <STDIN> line 5.\n",
+          'read failed'
+        ],
+        [
+          'a file handle chunk',
+          "read failed at x line 2, <\$fh> chunk 7.\n",
+          'read failed'
+        ],
+        [
+          'the last " at "',
+          "failed at step 3 at x line 1.\n",
+          'failed at step 3'
+        ],
+        [
+          'the last line only',
+          "first at x line 1.\nsecond at y line 2.\n",
+          "first at x line 1.\nsecond"
+        ],
+        [
+          'a propagated exception',
+          "boom at x line 1.\n\t...propagated at y line 2.\n", 'boom'
+        ],
+        ['no place', "boom at home\n", 'boom at home'],
+        [
+          'a place inside',
+          "boom at x line 1. Retrying\n",
+          'boom at x line 1. Retrying'
+        ],
+        ['nothing but a place', " at x line 1.\n", ' at x line 1.'],
+      ) {
+        my ($name, $thrown, $value) = $case->@*;
+        it "of $name" => sub {
+          is(Sentry::Exception->new(thrown => $thrown)->value, $value);
+        };
+      }
+
+      it 'of a message method' => sub {
+        my $exception = My::Chained->new(message => "chained at x line 1.\n");
+        is(Sentry::Exception->new(thrown => $exception)->value, 'chained');
+      };
+
+      it 'in linear time' => sub {
+        linear_ok(
+          sub ($size) {
+            my $message = ' at' x $size . ' line 1' x $size . ".\n";
+            sub { Sentry::Exception->new(thrown => $message)->value }
+          },
+          4096,
+          'linear'
+        );
+      };
+    };
+
+    # The stack is in the frames, its arguments differ per call
     it 'of a Carp::confess string' => sub {
       my $exception = thrown(sub { confess('confessed') });
-      like $exception->value, qr/\Aconfessed at \S+ line \d+\.\z/;
+      is $exception->value, 'confessed';
     };
 
     it 'of a message containing a Carp::longmess' => sub {
@@ -107,7 +171,7 @@ describe 'Sentry::Exception' => sub {
       return pass 'needs Mojolicious' unless $Has_mojolicious;
       my $exception = Sentry::Exception->new(
         thrown => Mojo::Exception->new("mojo at x line 1.\n")->inspect);
-      is $exception->value, 'mojo at x line 1.';
+      is $exception->value, 'mojo';
     };
 
     it 'of an object stringifying with a stack trace' => sub {

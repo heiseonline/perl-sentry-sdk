@@ -1113,15 +1113,29 @@ sub _is_ignored_error ($self, $event, $hint) {
   _first_exception($event) or return 0;
   my $exception = $event->{exception}{values}[-1];
   my $original  = $hint->{original_exception};
+  my @ignored   = $self->_options->{ignore_errors}->@*;
 
   # isa() is also true for the reference type: "HASH" is meant for die {...}
-  return any {
-    ref $_ eq 'Regexp'
-      ? ($exception->{value} // '') =~ $_
-      : blessed $original ? $original->isa($_)
-      && $_ ne reftype $original
+  return !!1 if any {
+    blessed $original
+      ? $original->isa($_) && $_ ne reftype $original
       : ($exception->{type} // '') eq $_;
-  } $self->_options->{ignore_errors}->@*;
+  } grep { ref ne 'Regexp' } @ignored;
+
+  my @patterns = grep { ref eq 'Regexp' } @ignored;
+  return !!0 if !@patterns;
+
+  # Regexes written for messages with the place perl appends still match
+  my @messages = (
+    $exception->{value} // '',
+    defined $original
+    ? Sentry::Exception->new(thrown => $original)->message
+    : (),
+  );
+  return !!any {
+    my $message = $_;
+    any { $message =~ $_ } @patterns;
+  } @messages;
 }
 
 sub _first_exception ($event) {

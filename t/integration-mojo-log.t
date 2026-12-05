@@ -238,7 +238,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
         message_event(error => "Request failed: $boom")->%*,
         exception => [{
           type      => 'Error',
-          value     => $boom,
+          value     => 'boom',
           mechanism => { type => 'logging', handled => true }
         }],
       }];

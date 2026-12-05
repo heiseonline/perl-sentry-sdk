@@ -750,6 +750,16 @@ describe 'Sentry::Client' => sub {
         [undef, []];
     };
 
+    # As before values lost the place perl appends
+    it 'matches regexes against the message with its place, too' => sub {
+      set_options($client, ignore_errors => [qr{ at /x/My/Db\.pm line}]);
+      is_deeply [
+        $client->capture_exception("timeout at /x/My/Db.pm line 3.\n"),
+        $transport->events_sent
+        ],
+        [undef, []];
+    };
+
     it 'sends other exceptions and messages' => sub {
       $client->capture_exception("keep me\n");
       $client->capture_message('ignore me');

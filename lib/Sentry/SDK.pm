@@ -1553,8 +1553,9 @@ C<value>, C<unit> (if given), C<trace_id>, C<span_id> and C<attributes>.
 
 Exceptions to drop: a string is a class name, matching exceptions of that
 class and its subclasses (or, for exceptions that are no objects, the
-reference type, e.g. C<HASH>); a regex is matched against the exception
-message.
+reference type, e.g. C<HASH>); a regex is matched against the exception's
+value (see L</capture_exception>) and its message as thrown, with the place
+perl appends.
 
 =head3 ignore_transactions
 
@@ -1819,6 +1820,16 @@ stack trace recorded by the die handler integration, others the one of the
 C<capture_exception> call. Exceptions found via
 C<cause>, C<previous> or C<previous_exception> are reported as chained
 exceptions.
+
+Sentry groups an exception by its type and stack frames, and titles the
+issue with its type and value. The type is the class of an object,
+C<Error> for a string and the reference type (e.g. C<HASH>) for an
+unblessed reference. The value is the message (of objects: their
+C<message> method, else their stringification) without what the frames
+show and what differs per call: the place perl appends (C< at FILE line
+N.>, also with C<< , <FH> line N >>), on the last line only, C<...propagated>
+lines and appended stack traces (L<Carp>'s C<confess>, L<Devel::StackTrace>).
+An unblessed reference is dumped.
 
 Exceptions nobody catches, which end the program, are captured
 automatically (see L<Sentry::Integration::DieHandler>).

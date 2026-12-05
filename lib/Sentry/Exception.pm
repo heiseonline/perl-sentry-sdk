@@ -40,10 +40,15 @@ sub module ($self) {
 
 sub value ($self) {
   my $thrown = $self->thrown;
+  return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
+  return _without_place($self->message);
+}
 
-  return _strip_stack_trace($thrown // q{}) if !ref $thrown;
-  return _dump_reference($thrown)           if !blessed $thrown;
-  return _strip_stack_trace(_message($thrown));
+# The value with the place perl appended, as the application sees it
+sub message ($self) {
+  my $thrown = $self->thrown;
+  return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
+  return _strip_stack_trace(ref $thrown ? _message($thrown) : $thrown // q{});
 }
 
 # Frames in caller() layout, innermost first; undef if unknown
@@ -164,6 +169,7 @@ sub _strip_stack_trace ($message) {
       next;
     }
 
+    next if _is_propagated($line);
     my $is_call = _is_call($line);
     next if $is_call && ($in_trace || $line =~ /\A\t/);
     $in_trace = 0;
@@ -171,6 +177,23 @@ sub _strip_stack_trace ($message) {
   }
 
   return join("\n", @kept) =~ s/\s+\z//r;
+}
+
+# The place perl appends to a message without newline: " at FILE line N.",
+# with ", <FH> line N." after reading from a file handle (see
+# Sentry::Integration::Patcher's location_pattern). It is in the frames,
+# and would make the value differ per line, as the values of other
+# languages never do. Matched on the reversed last line: anchored at its
+# start, the lazy file name ends at the last " at ", in linear time.
+use constant _REVERSED_PLACE =>
+  qr/\A\.(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?\d+ enil .+? ta /;
+
+sub _without_place ($message) {
+  my $reversed = reverse substr($message, rindex($message, "\n") + 1);
+  return $message if $reversed !~ _REVERSED_PLACE;
+
+  my $kept = substr($message, 0, length($message) - $+[0]) =~ s/\s+\z//r;
+  return length $kept ? $kept : $message;
 }
 
 # "Trace begun at FILE line N" of Devel::StackTrace
@@ -181,6 +204,13 @@ sub _is_trace_start ($line) {
 # "main::f(ARGS) called at FILE line N", with a tab and a final dot from Carp
 sub _is_call ($line) {
   return index($line, ' called at ') >= 0 && $line =~ / line \d+\.?\z/;
+}
+
+# "\t...propagated at FILE line N." perl appends to $@ for a die without
+# arguments
+sub _is_propagated ($line) {
+  return
+    rindex($line, "\t...propagated at ", 0) == 0 && $line =~ / line \d+\.\z/;
 }
 
 # Unblessed references (`die { code => 42 }`): the structure is all there is
