@@ -12,6 +12,14 @@ use Sentry::Stacktrace;
 use Sentry::Stacktrace::TemplateFile;
 use Sentry::Stacktrace::Origin;
 
+Sentry::Stacktrace->register_frame_filter(
+  'My::Plugin',
+  kind => Sentry::Stacktrace::SDK_CODE,
+  file => '/sdk/My/Plugin.pm'
+);
+Sentry::Stacktrace->register_frame_filter('My::Helper',
+  kind => Sentry::Stacktrace::HELPER_CODE);
+
 sub summary ($stacktrace) {
   return [map { [$_->module, $_->line, $_->function] } $stacktrace->frames->@*];
 }
@@ -211,18 +219,29 @@ describe 'Sentry::Stacktrace' => sub {
             1,
             'Sentry::Stacktrace::Origin::x'
           ],
-          ['Try::Tiny', '/lib/Try/Tiny.pm',   2, 'main::__ANON__'],
-          ['My::App',   '/app/lib/My/App.pm', 3, 'Try::Tiny::try'],
-          [
-            'Mojolicious::Plugin::SentrySDK', '/sdk/SentrySDK.pm',
-            4,                                'My::App::handler'
-          ],
-          ['main', '/app/script', 5, 'Mojolicious::Plugin::SentrySDK::x'],
+          ['My::Helper', '/lib/My/Helper.pm',  2, 'main::__ANON__'],
+          ['My::App',    '/app/lib/My/App.pm', 3, 'My::Helper::call'],
+          ['My::Plugin', '/sdk/My/Plugin.pm',  4, 'My::App::handler'],
+          ['main',       '/app/script',        5, 'My::Plugin::x'],
         ],
       );
 
       is_deeply summary($stacktrace),
         [[undef, 5, undef], ['My::App', 3, 'My::App::handler'],];
+    };
+
+    it 'leaves out the files of code of the SDK outside Sentry::' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '/app/lib/My/App.pm', 3, 'My::Error::throw'],
+          ['My::App', '/sdk/My/Plugin.pm',  4, 'My::App::go'],
+          ['main',    '/app/script',        5, 'My::App::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [[undef, 5, undef], ['My::App', 3, 'My::App::go']];
     };
 
     # As exception objects with a trace of their own may name them: with
@@ -264,7 +283,9 @@ describe 'Sentry::Stacktrace' => sub {
         ];
     };
 
-    # Also those that share the module of another package
+    # Also those that share the module of another package. Those outside
+    # Sentry:: tell so themselves, once loaded: unless they cannot be (e.g.
+    # without Mojolicious), their frames are on no stack.
     it 'knows every package of the SDK as such' => sub {
       my $lib = $INC{'Sentry/Stacktrace.pm'} =~ s{Sentry/Stacktrace\.pm\z}{}r;
       my %module_of;
@@ -280,10 +301,103 @@ describe 'Sentry::Stacktrace' => sub {
         },
         $lib
       );
-      local @INC{ values %module_of } = map {"$lib$_"} values %module_of;
+      my %unloadable = map { ($_ => 1) } grep {
+        !m{\ASentry/} && !eval { require $_; 1 }
+      } values %module_of;
+      delete @module_of{ grep { $unloadable{ $module_of{$_} } }
+          keys %module_of };
+      note "Not loadable here: $_" for sort keys %unloadable;
+      my @inside = grep {m{\ASentry/}} values %module_of;
+      local @INC{@inside} = map {"$lib$_"} @inside;
 
       is_deeply [grep { !Sentry::Stacktrace->is_sdk_package($_) }
           sort keys %module_of], [];
+    };
+
+    it 'registers frame filters by the kind of code' => sub {
+      Sentry::Stacktrace->register_frame_filter(
+        'My::Catching',
+        kind    => Sentry::Stacktrace::HELPER_CODE,
+        catches => 1
+      );
+      Sentry::Stacktrace->register_frame_filter(
+        'My::Dying',
+        kind => Sentry::Stacktrace::HELPER_CODE,
+        dies => 1
+      );
+      my %roles = map {
+        my $package = $_;
+        (
+          $package => [
+            map { Sentry::Stacktrace->$_($package) }
+              qw(is_sdk_package is_helper_package is_catching_package
+              is_dying_package)
+          ]
+        )
+      } qw(My::Plugin My::Helper My::Catching My::Dying My::App);
+      is_deeply \%roles,
+        {
+          'My::Plugin'   => [!!1, !!0, !!0, !!0],
+          'My::Helper'   => [!!1, !!1, !!0, !!0],
+          'My::Catching' => [!!1, !!1, !!1, !!0],
+          'My::Dying'    => [!!1, !!1, !!0, !!1],
+          'My::App'      => [!!0, !!0, !!0, !!0],
+        };
+    };
+
+    it 'knows the helpers of Perl and its ecosystem' => sub {
+      my %roles = map {
+        my $package = $_;
+        (
+          $package => [
+            map { Sentry::Stacktrace->$_($package) }
+              qw(is_helper_package is_catching_package is_dying_package)
+          ]
+        )
+      } qw(Carp CGI::Carp Try::Tiny Class::MOP);
+      is_deeply \%roles,
+        {
+          'Carp'       => [!!1, !!0, !!1],
+          'CGI::Carp'  => [!!1, !!0, !!1],
+          'Try::Tiny'  => [!!1, !!1, !!0],
+          'Class::MOP' => [!!1, !!0, !!0],
+        };
+    };
+
+    # Registered with the file they were loaded from
+    it 'leaves out the frames in files of the SDK outside Sentry::' => sub {
+      require Plack::Middleware::SentrySDK::Body;
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', '/app/lib/My/App.pm', 3, 'My::Error::throw'],
+          [
+            'My::App', $INC{'Plack/Middleware/SentrySDK/Body.pm'},
+            4,         'My::App::go'
+          ],
+          ['main', '/app/script', 5, 'My::App::run'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [[undef, 5, undef], ['My::App', 3, 'My::App::go']];
+    };
+
+    it 'checks frame filters when registered' => sub {
+      my @errors = map {
+        my @arguments = $_->@*;
+        eval { Sentry::Stacktrace->register_frame_filter(@arguments); 1 };
+        $@ =~ s/ at .*//sr;
+        } ['My::X'], ['My::X', kind => 'app'],
+        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, typo => 1],
+        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, file => 'x.pm'];
+      is_deeply \@errors,
+        [
+          'Unknown kind of code: none',
+          'Unknown kind of code: app',
+          'Unknown arguments of register_frame_filter: typo',
+          'Only code of the SDK has a file to filter',
+        ];
     };
 
     it 'classifies frames by their origin' => sub {

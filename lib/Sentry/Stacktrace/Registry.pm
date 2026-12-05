@@ -172,11 +172,13 @@ sub clear ($package) {
 
 # Catching needs an eval, so a rethrow happens further out than the original
 # die, on the same path: apart from the dies themselves, the rethrowing stack
-# is a proper suffix of the original one. Try::Tiny and Sentry::Try call
-# catch blocks from their own frames, which are not part of the original
-# stack.
-use constant _CATCHING_PACKAGES =>
-  { map { ($_ => 1) } qw(Try::Tiny Sentry::Try) };
+# is a proper suffix of the original one. Sentry::Try and catching helpers
+# (Try::Tiny, see Sentry::Stacktrace->register_frame_filter) call catch
+# blocks from their own frames, which are not part of the original stack.
+sub _is_catching_package ($package) {
+  return $package eq 'Sentry::Try'
+    || Sentry::Stacktrace->is_catching_package($package);
+}
 
 sub _is_rethrow ($exception, $original, $rethrown) {
   return _is_rethrow_further_out($original, $rethrown)
@@ -223,7 +225,7 @@ sub _is_rethrow_from_catch_block ($exception, $original, $rethrown) {
 # the catching package, catch blocks are called after it.
 sub _catch_block_index ($callers) {
   return first {
-         _CATCHING_PACKAGES->{ $callers->[$_][0] }
+         _is_catching_package($callers->[$_][0])
       && !_is_catching_eval($callers->[$_])
       && !_is_catching_eval($callers->[$_ + 1] // [])
   } 0 .. $callers->$#*;
@@ -257,16 +259,13 @@ sub _is_same ($handed, $exception) {
 
 sub _is_catching_eval ($frame) {
   return ($frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] // '') eq '(eval)'
-    && !!_CATCHING_PACKAGES->{ $frame->[0] };
+    && _is_catching_package($frame->[0]);
 }
-
-# Calls into Carp are part of the die: `croak $exception` rethrows it
-use constant _DYING_PACKAGES => { map { ($_ => 1) } qw(Carp CGI::Carp) };
 
 sub _callers ($frames) {
   my (undef, @callers) = $frames->@*;
   shift @callers while @callers && _calls_dying_package($callers[0]);
-  return grep { !_CATCHING_PACKAGES->{ $_->[0] } } @callers;
+  return grep { !_is_catching_package($_->[0]) } @callers;
 }
 
 sub _is_same_place ($frame, $other) {
@@ -275,11 +274,12 @@ sub _is_same_place ($frame, $other) {
     0 .. Sentry::Stacktrace::CALLER_SUBROUTINE;
 }
 
+# Calls into Carp are part of the die: `croak $exception` rethrows it
 sub _calls_dying_package ($frame) {
   my ($called)
     = ($frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] // '')
     =~ /\A(.+)::[^:]+\z/;
-  return defined $called && exists _DYING_PACKAGES->{$called};
+  return defined $called && Sentry::Stacktrace->is_dying_package($called);
 }
 
 # package, file, line and the called subroutine locate a call

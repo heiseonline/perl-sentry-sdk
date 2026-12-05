@@ -1,7 +1,7 @@
 package Sentry::Stacktrace;
 use Sentry::Base -base;
 
-use Hash::Util                 qw(lock_hashref_recurse);
+use Carp                       qw(croak);
 use List::Util                 qw(any);
 use Scalar::Util               qw(blessed);
 use Sub::Util                  qw(set_subname subname);
@@ -17,19 +17,43 @@ use constant {
   CALLER_IS_REQUIRE => 7,
 };
 
+use constant { SDK_CODE => 'sdk', HELPER_CODE => 'helper', };
+
 # The SDK's own frames (and those of helpers wrapping every call) are noise.
-# Carp's would be the innermost frame of every croak and confess: the stack
-# ends where they were called, as it does for die.
-use constant _SDK_MODULES => qw(Mojolicious::Plugin::SentrySDK
-  CGI::Application::Plugin::Sentry Plack::Middleware::SentrySDK
-  Plack::Middleware::SentrySDK::Body);
-use constant _HELPER_MODULES => qw(Class::MOP Carp CGI::Carp Try::Tiny);
-use constant _NOISE_MODULES =>
-  lock_hashref_recurse({ map { ($_ => 1) } _SDK_MODULES, _HELPER_MODULES });
-use constant _HELPERS =>
-  lock_hashref_recurse({ map { ($_ => 1) } _HELPER_MODULES });
-use constant _SDK_FILE =>
-  qr{\A(?:Sentry/|${\ join '|', map { s{::}{/}gr . '\.pm\z' } _SDK_MODULES})};
+# Packages outside the namespace Sentry:: are registered by the code that
+# knows them (see register_frame_filter): package => { kind, catches, dies }.
+my %Frame_filters;
+
+# Exception objects with a trace of their own may name another package for
+# a frame of the SDK, so its files are filtered, too
+my %Sdk_files;
+
+sub register_frame_filter ($package, $name, %how) {
+  my ($kind, $file) = delete @how{qw(kind file)};
+  croak "Unknown kind of code: ${\ ($kind // 'none')}"
+    if !defined $kind || ($kind ne SDK_CODE && $kind ne HELPER_CODE);
+  $file //= (caller)[1] if $kind eq SDK_CODE;
+  my %roles = map { ($_ => !!delete $how{$_}) } qw(catches dies);
+  croak 'Unknown arguments of register_frame_filter: ' . join ', ',
+    sort keys %how
+    if %how;
+  croak 'Only code of the SDK has a file to filter'
+    if defined $file && $kind ne SDK_CODE;
+
+  $Frame_filters{$name} = { kind => $kind, %roles };
+  $Sdk_files{$file}     = 1 if defined $file;
+  return;
+}
+
+# Helpers of Perl itself and of its ecosystem, which no integration owns:
+# exceptions thrown in Carp or CGI::Carp are their caller's, Try::Tiny calls
+# catch blocks from frames of its own (see Sentry::Stacktrace::Registry),
+# Moose's method modifiers wrap the methods they modify (see _function)
+__PACKAGE__->register_frame_filter($_->@*)
+  for ['Carp', kind => HELPER_CODE, dies => 1],
+  ['CGI::Carp',  kind => HELPER_CODE, dies    => 1],
+  ['Try::Tiny',  kind => HELPER_CODE, catches => 1],
+  ['Class::MOP', kind => HELPER_CODE];
 
 # Where the SDK's modules were loaded from: an application may have modules
 # named Sentry::* (or files under a lib/Sentry/) of its own
@@ -43,7 +67,7 @@ use constant _SDK_INNER_PACKAGES =>
 # The SDK's own code and helpers wrapping every call, judged by the package
 # of a frame of the current stack
 sub is_sdk_package ($package, $name) {
-  return !!1 if exists _NOISE_MODULES->{$name};
+  return !!1 if exists $Frame_filters{$name};
   return !!0 if $name !~ /\ASentry::/;
   return _is_sdk_module(_SDK_INNER_PACKAGES->{$name}
       // ($name =~ s{::}{/}gr) . '.pm');
@@ -57,7 +81,19 @@ sub _is_sdk_module ($key) {
 # Of those, the helpers: an exception thrown in one (croak, CGI::Carp's
 # die) is the application's, thrown where the helper was called
 sub is_helper_package ($package, $name) {
-  return exists _HELPERS->{$name};
+  my $filter = $Frame_filters{$name};
+  return !!($filter && $filter->{kind} eq HELPER_CODE);
+}
+
+# Helpers calling the application's catch blocks from frames of their own
+# (Try::Tiny)
+sub is_catching_package ($package, $name) {
+  return !!($Frame_filters{$name} // {})->{catches};
+}
+
+# Helpers whose calls are part of a die (croak rethrows its argument)
+sub is_dying_package ($package, $name) {
+  return !!($Frame_filters{$name} // {})->{dies};
 }
 
 # Sentry groups frames by function: the frames of all anonymous
@@ -99,8 +135,11 @@ has frame_filter => sub ($self) {
 
 sub _sdk_files ($self) {
   my $origin = $self->origin;
-  return { map { ($origin->abs_path($INC{$_}) => 1) }
-    grep { /${\_SDK_FILE}/ && _is_sdk_module($_) } keys %INC };
+  my @files  = (
+    keys %Sdk_files,
+    map { $INC{$_} } grep { m{\ASentry/} && _is_sdk_module($_) } keys %INC
+  );
+  return { map { ($origin->abs_path($_) => 1) } @files };
 }
 
 # Sentry's order: outermost first
@@ -293,5 +332,42 @@ frames in C<caller()> layout into the frames of a Sentry stack trace
 (L<Sentry::Stacktrace::Frame>), outermost first, without the frames of the
 SDK itself. See L<Sentry::SDK/"capture_exception"> and
 L<Sentry::SDK/"attach_stacktrace">.
+
+=head1 METHODS FOR INTEGRATIONS
+
+=head2 register_frame_filter
+
+  Sentry::Stacktrace->register_frame_filter('Try::Tiny',
+    kind => Sentry::Stacktrace::HELPER_CODE, catches => 1);
+  Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
+    kind => Sentry::Stacktrace::SDK_CODE, file => __FILE__);
+
+Leaves the frames of a package out of stack traces. The packages of the
+namespace C<Sentry::> the SDK loaded are left out anyway; others are
+registered by the code that knows them:
+
+=over
+
+=item C<kind =E<gt> SDK_CODE>
+
+Code of the SDK outside that namespace (e.g. its Mojolicious plugin). Its
+C<file> (by default the caller's) is filtered, too: frames of stack traces
+exception objects bring may name another package for it.
+
+=item C<kind =E<gt> HELPER_CODE>
+
+Helpers wrapping calls of the application (e.g. L<Carp>): an exception
+thrown in one is the application's, thrown where the helper was called.
+C<catches>: it calls catch blocks from frames of its own (L<Try::Tiny>);
+C<dies>: calling it is part of a die (C<croak $error> rethrows C<$error>).
+
+=back
+
+=head2 is_sdk_package, is_helper_package, is_catching_package, is_dying_package
+
+  Sentry::Stacktrace->is_helper_package($package);
+
+What is registered of a package; C<is_sdk_package> is true for helpers,
+too.
 
 =cut
