@@ -43,21 +43,35 @@ sub spy ($class, $method) {
 sub _replace ($class, $method, $make) {
   croak "No class '$class' to replace $method of"
     if !defined $class || ref $class || !length $class;
-  my $name     = "${class}::$method";
-  my $own      = _own_code($class, $method);
-  my $original = sub (@args) {
-    return $own // _inherited($class, $method, $name, @args);
-  };
-  my $calls = Local::Mock::Calls->new;
-  my $code  = $make->($original);
-  my $wrapper
-    = set_subname($name, sub { push $calls->{calls}->@*, [@_]; goto &$code });
+  my $own = _own_code($class, $method);
+
+  # A forward declaration (sub name;) is no code to call
+  my $callable = $own && defined &$own ? $own : undef;
+  my $original
+    = sub (@args) { $callable // _inherited($class, $method, @args) };
+  my $calls   = Local::Mock::Calls->new;
+  my $code    = $make->($original);
+  my $active  = !!1;
+  my $wrapper = set_subname(
+    "${class}::$method",
+    sub {
+
+      # Code compiled to call the method holds the wrapper after the
+      # restore: it calls what the method is without the stub
+      goto &{ $original->(@_) } if !$active;
+      push $calls->{calls}->@*, [@_];
+      goto &$code;
+    }
+  );
 
   # A function with a prototype (e.g. Time::HiRes::time) keeps it: perl
   # warns of a mismatch otherwise, and compiled calls rely on it
   set_prototype(\&$wrapper, prototype $own) if $own && defined prototype $own;
+  Local::Spec::on_finish(sub {
+    $active = !!0;
+    _restore($class, $method, $own);
+  });
   _install($class, $method, $wrapper);
-  Local::Spec::on_finish(sub { _restore($class, $method, $own) });
   return $calls;
 }
 
@@ -70,7 +84,7 @@ sub _own_code ($class, $method) {
 
 # The method of the classes $class inherits from, or the AUTOLOAD that
 # serves it, with $AUTOLOAD set as perl would
-sub _inherited ($class, $method, $name, @args) {
+sub _inherited ($class, $method, @args) {
   my $object = $args[0];
   my $start  = ref $object || $object // $class;
   for my $parent (mro::get_linear_isa($start)->@*) {
@@ -82,7 +96,7 @@ sub _inherited ($class, $method, $name, @args) {
     or croak qq{Can't locate object method "$method" via package "$start"};
   my $package = B::svref_2object($autoload)->GV->STASH->NAME;
   no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  ${"${package}::AUTOLOAD"} = $name;
+  ${"${package}::AUTOLOAD"} = "${start}::$method";
   return $autoload;
 }
 
