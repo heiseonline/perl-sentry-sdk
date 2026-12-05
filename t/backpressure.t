@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
-use POSIX         ();
+use Local::Capture qw(stderr_of);
+use POSIX          ();
 use Sentry::Client::Monitor;
 use Sentry::SDK;
 use Sentry::Tracing::PropagationContext;
@@ -92,7 +92,7 @@ describe 'Backpressure handling' => sub {
     };
 
     it 'takes a transport that fails to tell as healthy' => sub {
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         factors($monitor, [0, 0], [10, 0]);
         $monitor->transport->healthy('dies');
         $monitor->downsample_factor(1020);

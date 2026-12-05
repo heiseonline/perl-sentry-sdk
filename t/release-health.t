@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture);
-use Sentry::JSON  qw(decode_json encode_json false true);
+use Local::Capture qw(capture);
+use Sentry::JSON   qw(decode_json encode_json false true);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Scope;

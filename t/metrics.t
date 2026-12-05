@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::Envelope::Item;
 use Sentry::JSON qw(decode_json encode_json);
 use Sentry::SDK;
@@ -93,7 +93,7 @@ describe 'Sentry::SDK->metrics' => sub {
     };
 
   it 'drops values that are no finite number and unknown options' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       Sentry::SDK->metrics->gauge('a', 'many');
       Sentry::SDK->metrics->gauge('b', 9**9**9);
       Sentry::SDK->metrics->gauge('',  1);
@@ -120,7 +120,7 @@ describe 'Sentry::SDK->metrics' => sub {
 
   it 'passes metrics to before_send_metric, which may change or drop them' =>
     sub {
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         init(
           before_send_metric => sub ($metric, $hint) {
             die "broken\n" if $metric->{name} eq 'odd';

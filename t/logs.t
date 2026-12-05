@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::JSON qw(decode_json encode_json true);
@@ -305,7 +305,7 @@ describe 'Sentry::SDK->logger' => sub {
   };
 
   it 'passes logs to before_send_log, which may change or drop them' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       init(
         before_send_log => sub ($log, $hint) {
           die "broken\n" if $log->{body} eq 'fail';
@@ -416,7 +416,7 @@ describe 'Sentry::SDK->logger' => sub {
   };
 
   it 'reports wrong arguments instead of dying' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       Sentry::SDK->logger->info;
       Sentry::SDK->logger->info('took %d ms', ['abc'], 'extra');
       Sentry::SDK->logger->info('took %99999999999999999999d ms', [3]);

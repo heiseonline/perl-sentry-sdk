@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny  qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::JSON   qw(decode_json encode_json);
 use Sentry::Logger qw(logger);
 use Sentry::SDK;
@@ -37,7 +37,7 @@ sub check_in (%payload) {
 sub warns_at ($cb, $line = (caller)[2]) {
   logger->_last_reported({});
   my $result;
-  my $stderr = capture_stderr { $result = $cb->() };
+  my $stderr = stderr_of { $result = $cb->() };
   return [$result,
     $stderr =~ s/\A\[Sentry\] WARNING: Not sending the check-in: //r
       =~ s/ at \Q${\ __FILE__}\E line $line\.\n\z//r];

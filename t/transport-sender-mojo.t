@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
-use Capture::Tiny      qw(capture_stderr);
+use Local::Capture     qw(stderr_of);
 use IO::Compress::Gzip qw(gzip);
 use Local::HttpServer;
 use Mock::Mojo::Response;
@@ -134,7 +134,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   it 'rejects requests beyond 30 pending, and the transport is unhealthy' =>
     sub {
       my @healthy;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         in_loop(sub {
           send_event($transport) for 1 .. 29;
           push @healthy, $transport->is_healthy;
@@ -150,7 +150,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
   it 'hands its responses to the transport' => sub {
     $http->next_response(response(code => 503));
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       in_loop(sub { send_event($transport) });
       $http->respond;
     };
@@ -165,7 +165,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
         local *{'Mojo::Headers::header'};
 
-        my $stderr = capture_stderr {
+        my $stderr = stderr_of {
           in_loop(sub { send_event($transport) for 1 .. 2 });
         };
 
@@ -179,7 +179,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         no warnings 'redefine';
         local *Mock::Mojo::UserAgent::post = sub { die "broken\n" };
 
-        my $stderr = capture_stderr {
+        my $stderr = stderr_of {
           in_loop(sub { send_event($transport) for 1 .. 2 });
         };
 
@@ -200,7 +200,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         },
         @INC
       );
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         in_loop(sub { send_event($transport) })
       };
       my $loaded_again = !!delete $INC{'Mojo/UserAgent.pm'};
@@ -223,7 +223,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   it 'leaves https to the blocking sender if Mojo cannot do TLS' => sub {
     no warnings 'redefine';
     local *Mojo::IOLoop::TLS::can_tls = sub {0};
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       in_loop(sub { send_event($transport) for 1 .. 2 })
     };
 
@@ -234,7 +234,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   it 'counts a response it cannot read as failure and gives up' => sub {
     no warnings 'redefine';
     local *Mock::Mojo::Response::code = sub { die "drift\n" };
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       in_loop(sub { send_event($transport) });
       $http->respond;
     };
@@ -447,7 +447,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     };
 
     it 'delivers events although the loop is blocked for a while' => sub {
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         in_loop(sub {
           send_event($transport, { message => 'blocked' });
 
@@ -561,7 +561,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       Mojo::IOLoop->remove($timeout);
 
       # Mojolicious 8.0 fails the pending request on reset
-      capture_stderr { Mojo::IOLoop->reset };
+      stderr_of { Mojo::IOLoop->reset };
       $sentry->stop;
 
       # Waiting for Sentry would take http_timeout
@@ -577,7 +577,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         _sender => $blocking,
         %options
       );
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         in_loop(sub { send_event($transport) });
         $transport->flush(5);
       };
