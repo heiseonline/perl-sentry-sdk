@@ -1,14 +1,14 @@
 package Sentry::Transport::SenderProcess;
 use Sentry::Base -base;
 
-use Config                                  qw(%Config);
-use File::Basename                          qw(basename);
-use IO::Select                              ();
-use List::Util                              qw(any min);
-use POSIX                                   ();
-use Sentry::JSON                            qw(encode_json);
-use Sentry::Logger                          qw(logger);
-use Sentry::Transport::ClientReports        qw(NETWORK_ERROR QUEUE_OVERFLOW);
+use Config                           qw(%Config);
+use File::Basename                   qw(basename);
+use IO::Select                       ();
+use List::Util                       qw(any min);
+use POSIX                            ();
+use Sentry::JSON                     qw(encode_json);
+use Sentry::Logger                   qw(logger);
+use Sentry::Transport::ClientReports qw(INTERNAL_SDK_ERROR QUEUE_OVERFLOW);
 use Sentry::Transport::SenderProcess::Frame qw(
   CONFIG
   DONE
@@ -450,7 +450,7 @@ sub _ended ($self, $why, $stopped = 0) {
   return if $stopped;
 
   logger->warn("The sender process ended ($why)", __PACKAGE__);
-  push $self->_lost->@*, map { [NETWORK_ERROR, $_] } @got;
+  push $self->_lost->@*, map { [INTERNAL_SDK_ERROR, $_] } @got;
   return;
 }
 

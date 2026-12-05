@@ -62,6 +62,28 @@ describe 'Sentry::DSN' => sub {
   it 'project_id' => sub {
     is($dsn->project_id, '2');
   };
+
+  # Like sentry-python: the project id is the last path segment, the path
+  # what comes before it. A trailing slash is tolerated.
+  it 'reads path and project id from the same segments' => sub {
+    is_deeply [
+      map {
+        my $parsed = Sentry::DSN->parse("https://key\@example.com$_");
+        [$parsed->path, $parsed->project_id]
+      } qw(/42 /42/ /sentry/42 /sentry/42/ /sentry42 /sentry/ /42/sentry),
+      ''
+      ],
+      [
+        ['',           42],
+        ['',           42],
+        ['/sentry',    42],
+        ['/sentry',    42],
+        ['/sentry42',  undef],
+        ['/sentry',    undef],
+        ['/42/sentry', undef],
+        ['',           undef],
+      ];
+  };
 };
 
 runtests;
