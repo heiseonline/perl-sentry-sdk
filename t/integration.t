@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Integration;
@@ -90,7 +90,7 @@ describe 'disabled_integrations' => sub {
         'Sentry::Integration::FunctionsToTrace', 'Sentry::Integration::DBl'
       ],
     );
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       Sentry::Client->new(_options => {@options})->integrations for 1 .. 2;
     };
 
@@ -150,7 +150,7 @@ describe 'An integration' => sub {
   it 'explains a missing DSN, which init then warns about once' => sub {
     my @options
       = (default_integrations => 0, integrations => [My::Hinting->new]);
-    my $stderr = capture_stderr { Sentry::SDK->init({@options}) for 1 .. 2 };
+    my $stderr = stderr_of { Sentry::SDK->init({@options}) for 1 .. 2 };
 
     is $stderr, "[Sentry] WARNING: Sentry::SDK sends nothing: it has no DSN."
       . " set it in the panel\n";

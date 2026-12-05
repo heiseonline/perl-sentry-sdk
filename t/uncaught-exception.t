@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Capture::Tiny    qw(capture);
+use Local::Capture   qw(capture);
 use IO::Socket::INET ();
 use Local::HttpServer;
 use Mock::Sentry::Sender;

@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
-use File::Path    qw(make_path);
-use File::Spec    ();
-use File::Temp    qw(tempdir);
+use Local::Capture qw(stderr_of);
+use File::Path     qw(make_path);
+use File::Spec     ();
+use File::Temp     qw(tempdir);
 use Local::HttpServer;
 use Local::SenderProcess qw(:all);
 use Local::Wait          qw(wait_for_exit);
@@ -131,7 +131,7 @@ describe_sender_process sub {
   it 'delays the exit at most by shutdown_timeout' => sub {
     my $sentry = Local::HttpServer->start(undef);    # never answers
     my ($seconds, $exit_status);
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       ($seconds, $exit_status) = timed(sub {
         $status->($exiting->($sentry, 0.5));
       });

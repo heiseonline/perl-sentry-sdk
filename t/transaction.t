@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Scopes qw(fresh_scopes);
 use Mock::Sentry::Client;
 use Scalar::Util qw(weaken);
 use Sentry::Scope;
@@ -12,7 +13,7 @@ describe 'Sentry::Tracing::Transaction' => sub {
   my $client;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $client = Mock::Sentry::Client->new;
     Sentry::Scope->get_global_scope->set_client($client);
     $tx = Sentry::Tracing::Transaction->new;

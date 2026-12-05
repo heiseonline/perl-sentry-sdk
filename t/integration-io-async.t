@@ -13,6 +13,8 @@ use IO::Async::Loop::Poll;
 use IO::Async::Process;
 use IO::Async::Stream;
 use IO::Async::Timer::Countdown;
+use Local::Event qw(message_event);
+use Local::Match qw(is_matching timestamp);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -360,16 +362,15 @@ describe 'Sentry::Integration::IOAsync with ' . ref $loop => sub {
     }
     run_until(\@seen, 2);
 
-    is_deeply [
-      map { [
-        $_->{message}, $_->{tags},
-        [map { $_->{message} } $_->{breadcrumbs}->@*]
-      ] } $sentry->events->@*
-      ],
-      [
-        ['a done', { unit => 'a' }, ['a ran']],
-        ['b done', { unit => 'b' }, ['b ran']]
-      ];
+    is_matching $sentry->events, [
+      map {
+        message_event(
+          message     => "$_ done",
+          tags        => { unit => $_ },
+          breadcrumbs => [{ message => "$_ ran", timestamp => timestamp() }],
+        )
+      } qw(a b)
+    ];
   };
 };
 

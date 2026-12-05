@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Test::More;
 use Sentry::Hook qw(call_hook);
 
@@ -27,7 +27,7 @@ subtest 'calls the hook in scalar context' => sub {
 
 subtest 'tells and logs that the hook died, naming what is dropped' => sub {
   my @called;
-  my $stderr = capture_stderr {
+  my $stderr = stderr_of {
     push @called,
       [call_hook(before_send => sub ($, $) { die "oops\n" }, {}, {})];
     push @called,

@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Clock;
@@ -16,7 +16,7 @@ sub crumbs_of ($epoch, %options) {
   my $again = delete $options{again};
   my $clock = Sentry::Test::Clock->freeze($epoch);
   my $sentry;
-  capture_stderr {
+  stderr_of {
     $sentry = Sentry::Test->run(
       \%options,
       sub ($sentry) {

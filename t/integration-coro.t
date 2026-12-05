@@ -7,6 +7,8 @@ BEGIN {
 }
 
 use Coro;
+use Local::Event qw(message_event);
+use Local::Match qw(hex_id is_matching timestamp);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -97,11 +99,8 @@ describe 'Sentry::Integration::Coro' => sub {
     );
     $_->join for @coros;
 
-    is_deeply [
-      [sort { $a->[0] cmp $b->[0] || 0 } @seen],
-      [map { [$_->{message}, $_->{tags}] } $sentry->events->@*],
-      unit
-      ],
+    is_matching [[sort { $a->[0] cmp $b->[0] || 0 } @seen],
+      $sentry->events, unit],
       [
         [
           [a    => 'a'],
@@ -113,7 +112,9 @@ describe 'Sentry::Integration::Coro' => sub {
           [main => 'main'],
         ],
         [
-          ['a inner', { unit => 'a inner' }], ['b inner', { unit => 'b inner' }]
+          map { message_event(message => $_, tags => { unit => $_ }) }
+          'a inner',
+          'b inner'
         ],
         'process'
       ];
@@ -179,8 +180,16 @@ describe 'Sentry::Integration::Coro' => sub {
       $coro->join;
       $transaction->finish;
 
-      is_deeply [map { $_->{op} } $sentry->last_transaction->{spans}->@*],
-      ['job'];
+      is_matching $sentry->last_transaction->{spans},
+      [{
+        op              => 'job',
+        origin          => 'manual',
+        parent_span_id  => $transaction->span_id->to_string,
+        trace_id        => $transaction->trace_id->to_string,
+        span_id         => hex_id(16),
+        start_timestamp => timestamp(),
+        timestamp       => timestamp(),
+      }];
     };
 };
 
