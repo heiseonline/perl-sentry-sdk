@@ -13,7 +13,7 @@ my ($sentry) = $ENV{SENTRY_DSN} =~ m{\A(https?)://[^@/]+@([^/]+)/} or die "SENTR
 $sentry = "$1://$2";
 
 # scenario => rate limit of its first envelope
-my %limit = (job => '12:transaction:key', worker => '12:transaction:key', logs => '60:log:key');
+my %limit = (job => '12:span:key', worker => '12:span:key', logs => '60:log:key');
 my (%limited, @log);
 my $json = JSON::PP->new->canonical;
 my $http = HTTP::Tiny->new(timeout => 10);

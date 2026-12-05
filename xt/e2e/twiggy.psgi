@@ -1,6 +1,6 @@
 # PSGI application under Twiggy, which serves requests at the same time in
 # one process: what the callbacks of a request set, capture and measure
-# must stay in its transaction, whichever request runs the loop then, and
+# must stay in its root span, whichever request runs the loop then, and
 # its calls must continue its trace
 use strict;
 use warnings;
@@ -20,13 +20,13 @@ our $stop = AE::signal TERM => sub { exit };
 # Waiter n reserves at the backend after (5 - n) / 5 seconds, the later
 # requests first, and answers once the backend has
 sub wait_for ($n, $run, $respond) {
-  my $span = Sentry::SDK->start_span({ op => 'function', name => "wait $n" });
+  my $span = Sentry::SDK->start_span({ name => "wait $n", attributes => { 'sentry.op' => 'function' }, active => !!0 });
   my $timer;
   $timer = AE::timer 0.2 * (5 - $n), 0, sub {
     undef $timer;
     Sentry::SDK->set_tag(woken => $n);
     http_get "http://backend:5000/reservations/$n", headers => { 'X-E2E-Run' => $run }, sub ($body, $headers) {
-      $span->finish;
+      $span->end;
       Sentry::SDK->capture_exception("waiter $n gave up\n") if $n == 3;
       $respond->([200, ['Content-Type' => 'text/plain'], ["waiter $n: $headers->{Status}"]]);
     };

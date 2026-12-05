@@ -1360,6 +1360,30 @@ subtest 'error in mod_perl' => sub {
     'in the trace of the frontend request';
 };
 
+# Spans arrive one by one (span v2), searchable in the spans dataset: the
+# root span of the order page carries the run's tag as an attribute, its
+# children belong to it as their segment, and the backend's root span
+# continues the frontend's call
+subtest 'streamed spans of the order page' => sub {
+  my ($root) = grep { ($_->{transaction} // '') eq 'GET /orders/:id' }
+    explore(spans => "e2e_run:$run is_transaction:true server.address:frontend", 1,
+    qw(id trace transaction span.op span.status));
+  return fail 'no root span of the order page' if !$root;
+  is_deeply [$root->@{qw(span.op span.status)}], ['http.server', 'ok'], 'root span of the request';
+
+  my @spans = explore(spans => "trace:$root->{trace}", 5,
+    qw(id parent_span span.op span.description transaction transaction.span_id is_transaction));
+  my @children = grep { ($_->{'transaction.span_id'} // '') eq $root->{id} && !$_->{is_transaction} } @spans;
+  ok((grep { ($_->{'span.op'} // '') eq 'db' } @children), 'spans of the queries, in the segment of the request');
+  ok !grep({ ($_->{transaction} // '') ne $root->{transaction} } @children),
+    'the children carry the name of their segment';
+
+  my ($call) = grep { ($_->{'span.description'} // '') eq 'GET http://backend:5000/prices/1' } @children;
+  my ($prices) = grep { $_->{is_transaction} && ($_->{transaction} // '') =~ m{/prices/} } @spans;
+  is $prices && $prices->{parent_span}, $call && $call->{id},
+    'the root span of the backend continues the call';
+};
+
 done_testing;
 
 # The full events of @expected found until WAIT_SENTRY, by "service type
