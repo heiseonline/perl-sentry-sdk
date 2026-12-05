@@ -16,15 +16,16 @@ Revision history for Sentry-SDK
       variables), no longer as objects of the SDK. Migration: hooks that
       called methods of frames read the fields of Sentry's protocol.
     - Exception values lose the place perl appends to messages (" at FILE
-      line N.", also with ", <FH> line N" and in Mojolicious templates),
-      which the frames show, and the "...propagated at" lines of a bare
-      die: values no longer differ by line number, issue titles read like
-      those of other languages, and exceptions without stack trace
-      (causes) group across code changes. Only the last line loses it.
-      Regexes of ignore_errors match the message with the place as well.
-      Issues of string exceptions get new titles, causes may regroup
-      once. Migration: adapt before_send hooks, fingerprint rules and
-      alerts that match the place in exception values.
+      line N.", also with ", <FH> line N", in Mojolicious templates and
+      autodie's without the dot), which the frames show, and the
+      "...propagated at" lines of a bare die: values no longer differ by
+      line number, issue titles read like those of other languages, and
+      exceptions without stack trace (causes) group across code changes.
+      Only the last line loses it. Regexes of ignore_errors match the
+      message with the place as well. Issues of string exceptions get new
+      titles, causes may regroup once. Migration: adapt before_send
+      hooks, fingerprint rules and alerts that match the place in
+      exception values.
     - Mojolicious: string exceptions of actions, hooks and bridges are
       reported as strings (type Error, the frames and variables of the
       die), as under any other server, instead of as the Mojo::Exception
@@ -36,6 +37,12 @@ Revision history for Sentry-SDK
       Their issues regroup once. Migration: adapt before_send hooks,
       fingerprint rules, alerts and ignore_errors entries that match the
       type Mojo::Exception for string exceptions.
+    - Template Toolkit: a Template::Exception has the type
+      Template::Exception[<its type>]: file (a template missing or failing
+      to compile), undef, plugin or one the template throws (THROW) are no
+      longer one issue for an application dying with $tt->error.
+      Migration: adapt before_send hooks, fingerprint rules and alerts
+      that match the type Template::Exception.
 
   New features
 

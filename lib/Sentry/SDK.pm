@@ -1822,12 +1822,14 @@ C<cause>, C<previous> or C<previous_exception> are reported as chained
 exceptions.
 
 Sentry groups an exception by its type and stack frames, and titles the
-issue with its type and value. The type is the class of an object,
+issue with its type and value. The type is the class of an object (with
+the type of a L<Template::Exception>, e.g. C<Template::Exception[file]>),
 C<Error> for a string and the reference type (e.g. C<HASH>) for an
 unblessed reference. The value is the message (of objects: their
 C<message> method, else their stringification) without what the frames
 show and what differs per call: the place perl appends (C< at FILE line
-N.>, also with C<< , <FH> line N >>), on the last line only, C<...propagated>
+N.>, also with C<< , <FH> line N >>, and without the dot as L<autodie>
+appends it), on the last line only, C<...propagated>
 lines and appended stack traces (L<Carp>'s C<confess>, L<Devel::StackTrace>).
 An unblessed reference is dumped. A string exception a die handler
 wrapped in an object (Mojolicious, in a L<Mojo::Exception>) is reported as

@@ -40,8 +40,22 @@ has reported => sub ($self) {
 
 sub type ($self) {
   my $reported = $self->reported;
-  return ref $reported
-    || (Sentry::Stacktrace::Registry->type_for($reported) // 'Error');
+  return Sentry::Stacktrace::Registry->type_for($reported) // 'Error'
+    if !ref $reported;
+  return _template_exception_type($reported) // ref $reported;
+}
+
+# Template Toolkit has one class for all its exceptions; their type (file
+# for templates missing or failing to compile, undef, plugin or one a
+# template throws) tells what failed
+sub _template_exception_type ($object) {
+  return undef if !blessed $object || !$object->isa('Template::Exception');
+
+  my $type = _call($object, 'type');
+  return
+       defined $type
+    && !ref $type
+    && $type =~ /\A[\w.:-]{1,64}\z/ ? ref($object) . "[$type]" : undef;
 }
 
 # The package an exception class lives in is the class itself
@@ -52,7 +66,8 @@ sub module ($self) {
 sub value ($self) {
   my $thrown = $self->reported;
   return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
-  return _without_place($self->message);
+  return _without_place($self->message,
+    blessed $thrown && $thrown->isa('autodie::exception'));
 }
 
 # The value with the place perl appended, as the application sees it
@@ -191,16 +206,21 @@ sub _strip_stack_trace ($message) {
 # with ", <FH> line N." after reading from a file handle (see
 # Sentry::Integration::Patcher's location_pattern). It is in the frames,
 # and would make the value differ per line, as the values of other
-# languages never do. Matched on the reversed last line: anchored at its
-# start, the lazy file name ends at the last " at ", in linear time.
+# languages never do. A message ending like that by itself cannot be told
+# apart; one without the dot is the application's (autodie's excepted). A
+# file name containing " at " is cut there. Matched on the reversed last
+# line: anchored at its start, the lazy file name ends at the last " at ",
+# in linear time.
 use constant _REVERSED_PLACE =>
-  qr/\A\.(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?\d+ enil .+? ta /;
+  qr/\A(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?\d+ enil .+? ta /;
 
-sub _without_place ($message) {
+sub _without_place ($message, $without_dot = 0) {
   my $reversed = reverse substr($message, rindex($message, "\n") + 1);
-  return $message if $reversed !~ _REVERSED_PLACE;
+  my $dot      = length(($reversed =~ /\A(\.?)/)[0]);
+  return $message
+    if !($dot || $without_dot) || substr($reversed, $dot) !~ _REVERSED_PLACE;
 
-  my $kept = substr($message, 0, length($message) - $+[0]) =~ s/\s+\z//r;
+  my $kept = substr($message, 0, length($message) - $dot - $+[0]) =~ s/\s+\z//r;
   return length $kept ? $kept : $message;
 }
 

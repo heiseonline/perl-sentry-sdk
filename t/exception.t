@@ -9,9 +9,13 @@ use Sentry::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
 use Local::LinearTime qw(linear_ok);
+use POSIX             ();
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
+
+# Template Toolkit is optional
+my $Has_template_toolkit = eval { require Template::Exception; 1 };
 
 {
 
@@ -119,6 +123,11 @@ describe 'Sentry::Exception' => sub {
         ],
         ['no place', "boom at home\n", 'boom at home'],
         [
+          'a place of the application without dot',
+          "parse error at config.ini line 12\n",
+          'parse error at config.ini line 12'
+        ],
+        [
           'a place inside',
           "boom at x line 1. Retrying\n",
           'boom at x line 1. Retrying'
@@ -131,20 +140,39 @@ describe 'Sentry::Exception' => sub {
         };
       }
 
+      # autodie's exceptions name it without the final dot
+      it 'of an autodie exception' => sub {
+        my $exception = thrown(sub {
+          eval q{use autodie; open my $fh, '<', '/nonexistent/x'; 1}
+            or die $@;
+        });
+        my $not_found = do { local $! = POSIX::ENOENT(); "$!" };
+        is_deeply [$exception->type, $exception->value],
+          [
+            'autodie::exception',
+            "Can't open '/nonexistent/x' for reading: '$not_found'"
+          ];
+      };
+
       it 'of a message method' => sub {
         my $exception = My::Chained->new(message => "chained at x line 1.\n");
         is(Sentry::Exception->new(thrown => $exception)->value, 'chained');
       };
 
       it 'in linear time' => sub {
-        linear_ok(
-          sub ($size) {
-            my $message = ' at' x $size . ' line 1' x $size . ".\n";
-            sub { Sentry::Exception->new(thrown => $message)->value }
-          },
-          4096,
-          'linear'
-        );
+        for my $message_of (
+          sub ($size) { ' at' x $size . ' line 1' x $size . ".\n" },
+          sub ($size) { 'x' x $size . " line 1.\n" },
+        ) {
+          linear_ok(
+            sub ($size) {
+              my $message = $message_of->($size);
+              sub { Sentry::Exception->new(thrown => $message)->value }
+            },
+            4096,
+            'linear'
+          );
+        }
       };
     };
 
@@ -165,6 +193,19 @@ describe 'Sentry::Exception' => sub {
       my $exception = thrown(sub { My::Exception::Class->throw('ec') });
       is_deeply [$exception->type, $exception->module, $exception->value],
         ['My::Exception::Class', 'My::Exception::Class', 'ec'];
+    };
+
+    # One class for all of Template Toolkit's exceptions: its type tells a
+    # missing template from a syntax error
+    it 'of a Template::Exception, with its type' => sub {
+      return pass 'needs Template Toolkit' unless $Has_template_toolkit;
+      my $exception = Sentry::Exception->new(
+        thrown => Template::Exception->new('file', 'x.tt: not found'));
+      is_deeply [$exception->type, $exception->module, $exception->value],
+        [
+          'Template::Exception[file]', 'Template::Exception',
+          'file error - x.tt: not found'
+        ];
     };
 
     it 'of a Mojo::Exception, without its source context' => sub {

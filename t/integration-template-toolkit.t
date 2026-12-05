@@ -348,7 +348,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       is_deeply [$exception->@{qw(type value)},
         map { spans_of($_) } transactions->@*],
         [
-          'Template::Exception',
+          'Template::Exception[file]',
           "file error - parse error - broken.tt line 1: unexpected end of directive\n  [% IF %]",
           [
             [
