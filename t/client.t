@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Match   qw(is_matching);
 use Local::Mock    qw(stub);
 use Local::Options qw(set_options);
 use Mock::Sentry::Transport::HTTP;
@@ -471,7 +472,8 @@ describe 'Sentry::Client' => sub {
         = map { decode_json(encode_json($_)) } $transport->events_sent->@*;
       my $frame = $sent[0]{exception}{values}[0]{stacktrace}{frames}[-1];
 
-      is_deeply [
+      # JSON booleans of the decoded event equal perl's of the hook's
+      is_matching [
         $seen{processor},     $seen{before_send},
         $seen{last}{threads}, [sort grep { $_ ne 'vars' } keys $frame->%*]
         ],
