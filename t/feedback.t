@@ -6,6 +6,7 @@ use Capture::Tiny qw(capture_stderr);
 use Sentry::JSON  qw(decode_json);
 use Sentry::SDK;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 
 my $transport;
@@ -16,13 +17,14 @@ sub init (%options) {
   return;
 }
 
-# The envelopes as Sentry gets them, without what varies
+# The envelopes as Sentry gets them, without the trace and the SDK, which
+# other tests check
 sub sent () {
   return [
     map {
       my ($header, @lines) = split /\n/, $_->serialize;
       my %header = decode_json($header)->%*;
-      delete @header{qw(sent_at trace sdk)};
+      delete @header{qw(trace sdk)};
       [\%header, map { decode_json($_) } @lines];
     } $transport->envelopes->@*
   ];
@@ -35,6 +37,7 @@ describe 'Sentry::SDK->capture_feedback' => sub {
   };
 
   it 'sends a feedback event with the data of the scopes' => sub {
+    my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
     Sentry::SDK->set_tag(page => 'checkout');
     my $error_id = Sentry::SDK->capture_message('failed');
     $transport->clear;
@@ -56,7 +59,7 @@ describe 'Sentry::SDK->capture_feedback' => sub {
       Sentry::SDK->last_event_id,
       ],
       [
-        { event_id => $event_id },
+        { event_id => $event_id, sent_at => '2026-01-01T00:00:00.000Z' },
         { type     => 'feedback' },
         'feedback',
         'info',

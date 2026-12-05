@@ -2,6 +2,7 @@ package Sentry::Integration::DBI;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                   qw(sum0);
+use Sentry::Clock                ();
 use Sentry::Exception            ();
 use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
@@ -9,7 +10,6 @@ use Sentry::Scope                ();
 use Sentry::Stacktrace::Registry ();
 use Scalar::Util                 qw(blessed weaken);
 use Sentry::Util                 qw(trim);
-use Time::HiRes                  qw(time);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -301,9 +301,13 @@ sub _fetch_wrapper ($rows_of) {
 
     local $In_fetch = 1;    ## no critic (Variables::ProhibitLocalVars)
     my $want   = wantarray;
-    my $start  = time;
+    my $start  = Sentry::Clock::monotonic();
     my @result = $want ? $orig->($sth, @args) : scalar $orig->($sth, @args);
-    _fetched($state, time - $start, $rows_of->($sth, \@args, $want, @result));
+    _fetched(
+      $state,
+      Sentry::Clock::monotonic() - $start,
+      $rows_of->($sth, \@args, $want, @result)
+    );
     return $want ? @result : $result[0];
   };
 }

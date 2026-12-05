@@ -2,10 +2,11 @@ package Sentry::Transport::State;
 use Sentry::Base -base;
 
 use List::Util                       qw(max);
+use Sentry::Clock                    ();
+use Sentry::Process                  ();
 use Sentry::Transport::Backoff       ();
 use Sentry::Transport::ClientReports ();
 use Sentry::Transport::RateLimits    ();
-use Time::HiRes;
 
 # What the process knows about a Sentry server, shared by all transports
 # sending there: clients created per request (CGI) must not forget rate
@@ -16,15 +17,15 @@ has backoff        => sub { Sentry::Transport::Backoff->new };
 has client_reports => sub { Sentry::Transport::ClientReports->new };
 has rate_limits    => sub { Sentry::Transport::RateLimits->new };
 
-# When client reports were sent last
-has reported_at => sub {Time::HiRes::time};
+# When client reports were sent last, by the monotonic clock
+has reported_at => sub { Sentry::Clock::monotonic() };
 
 # Set on creation: read lazily, a child would take the state for its own
-has pid => sub {$$};
+has owner => sub { Sentry::Process->id };
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
-  $self->pid;
+  $self->$_ for qw(owner reported_at);
   return $self;
 }
 
@@ -37,7 +38,7 @@ sub for_url ($class, $url) {
     $state ? (map { ($_ => $state->$_) } qw(backoff rate_limits)) : ());
 }
 
-# Until when (epoch) the process drops traces on its own: Sentry
+# Until when (monotonic) the process drops traces on its own: Sentry
 # rate-limits transactions or spans (or everything), or could not be
 # reached. Unlike sentry-python, a limit of another category (e.g. logs)
 # does not count: it would sample traces down that Sentry still takes.
@@ -49,7 +50,7 @@ sub throttled_until ($self) {
 
 # False for the state of a parent process in a forked child
 sub is_current ($self) {
-  return $self->pid == $$;
+  return Sentry::Process->owns($self->owner);
 }
 
 # For tests: forgets everything this process learned

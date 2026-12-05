@@ -1,11 +1,12 @@
 package Sentry::Session;
 use Sentry::Base -base;
 
-use Exporter      qw(import);
-use List::Util    qw(any);
-use Sentry::Clock ();
-use Sentry::JSON  qw(true);
-use Sentry::Util  qw(rfc3339 uuid4);
+use Exporter        qw(import);
+use List::Util      qw(any);
+use Sentry::Clock   ();
+use Sentry::JSON    qw(true);
+use Sentry::Process ();
+use Sentry::Util    qw(rfc3339 uuid4);
 
 # https://develop.sentry.dev/sdk/telemetry/sessions/
 
@@ -31,19 +32,25 @@ has environment => undef;
 has sid         => undef;
 has started     => undef;         # epoch
 has ended       => undef;         # epoch
+has duration    => undef;         # seconds, once ended
 has status      => OK;
 has errors      => 0;
 has did         => undef;         # the user, see set_user
-has pid         => undef;         # the process the session is the one of
+has owner       => undef;         # the process, see Sentry::Process->id
+
+# When it started by the monotonic clock: setting the system's time while
+# it runs must not change its duration
+has _started_at => undef;
 
 # %args: mode, release, environment, user (of the scope starting it)
 sub start ($class, %args) {
   my $user = delete $args{user};
   my $self = $class->new(
     %args,
-    sid     => _uuid(uuid4('session')),
-    started => Sentry::Clock::now(),
-    pid     => $$,
+    sid         => _uuid(uuid4('session')),
+    started     => Sentry::Clock::now(),
+    _started_at => Sentry::Clock::monotonic(),
+    owner       => Sentry::Process->id,
   );
   $self->set_user($user) if $user;
   return $self;
@@ -60,7 +67,7 @@ sub is_ended ($self) {
 
 # A forked child inherits the session of its parent, which the parent ends
 sub belongs_to_this_process ($self) {
-  return $self->pid == $$;
+  return Sentry::Process->owns($self->owner);
 }
 
 # Like sentry-python, also without send_default_pii: the user's id, else
@@ -113,7 +120,15 @@ sub _is_unhandled ($exception) {
 # counted.
 sub end ($self, $status = undef) {
   return $self if $self->is_ended;
-  $self->ended(Sentry::Clock::now());
+  my $started_at = $self->_started_at;
+  my $duration
+    = defined $started_at
+    ? Sentry::Clock::monotonic() - $started_at
+    : Sentry::Clock::now() - $self->started;
+
+  # Like the end of a span: what the duration says, not what the wall clock
+  # shows by then
+  $self->duration($duration)->ended($self->started + $duration);
   return $self if $self->status eq CRASHED;
 
   $self->errors($self->errors + 1) if ($status // '') eq CRASHED;
@@ -150,9 +165,9 @@ sub to_payload ($self) {
     started   => rfc3339($self->started),
     timestamp => rfc3339($now),
     status    => $self->status,
-    $self->errors      ? (errors   => $self->errors +0)      : (),
-    defined $self->did ? (did      => $self->did)            : (),
-    $self->is_ended    ? (duration => $now - $self->started) : (),
+    $self->errors      ? (errors   => $self->errors +0) : (),
+    defined $self->did ? (did      => $self->did)       : (),
+    $self->is_ended    ? (duration => $self->duration)  : (),
     attrs => $self->attributes,
   };
 }

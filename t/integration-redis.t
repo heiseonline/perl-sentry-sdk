@@ -8,7 +8,10 @@ use Sentry::Client;
 use Sentry::Integration::Redis;
 use Sentry::JSON qw(false true);
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 my @clients = grep { eval "require $_; 1" } qw(Redis Redis::Fast);
 plan skip_all => 'Neither Redis nor Redis::Fast installed' if !@clients;
@@ -35,6 +38,7 @@ sub tree ($span) {
 
 for my $client (@clients) {
   describe "Sentry::Integration::Redis with $client" => sub {
+    my $clock;
     my ($redis, $span);
 
     my $db = sub ($description, %data) {
@@ -53,6 +57,7 @@ for my $client (@clients) {
       = { 'network.peer.address' => $host, 'network.peer.port' => $port, };
 
     before each => sub {
+      $clock = Sentry::Test::Clock->freeze(EPOCH);
       $init->();
       $redis = $client->new(server => $server->address);
       $redis->flushdb;
@@ -60,6 +65,8 @@ for my $client (@clients) {
       $span = Sentry::Tracing::Span->new;
       Sentry::Scope->get_current_scope->set_span($span);
     };
+
+    after each => sub { $clock->unfreeze };
 
     it 'records commands with their key, never values' => sub {
       $redis->set('user:1', 'secret');
@@ -78,16 +85,18 @@ for my $client (@clients) {
           ],
           [
             {
-              type     => 'query',
-              category => 'redis',
-              message  => q{SET 'user:*' [Filtered]},
-              data     => { 'db.operation' => 'SET' },
+              timestamp => EPOCH,
+              type      => 'query',
+              category  => 'redis',
+              message   => q{SET 'user:*' [Filtered]},
+              data      => { 'db.operation' => 'SET' },
             },
             {
-              type     => 'query',
-              category => 'redis',
-              message  => q{GET 'user:*'},
-              data     => { 'db.operation' => 'GET' },
+              timestamp => EPOCH,
+              type      => 'query',
+              category  => 'redis',
+              message   => q{GET 'user:*'},
+              data      => { 'db.operation' => 'GET' },
             },
           ]
         ];

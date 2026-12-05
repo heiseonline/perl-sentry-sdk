@@ -8,30 +8,25 @@ use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
+use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
 use Sentry::Web::Request;
 
-my $transport;
+use constant EPOCH => 1_767_225_630;    # 2026-01-01T00:00:30Z
+
+my ($transport, $clock, $ids);
 
 sub init (%options) {
   Sentry::SDK->init({
     transport => $transport, release => 'app@1.0', %options });
 }
 
-# The session items, without what differs per run
+# The session items
 sub sessions () {
-  return [
-    map {
-      my $payload = decode_json(encode_json($_->payload));
-      delete $payload->@{qw(sid started timestamp duration)};
-      for my $aggregate (($payload->{aggregates} // [])->@*) {
-        delete $aggregate->{started};
-      }
-      [$_->type, $payload];
-    } grep { $_->type eq 'session' || $_->type eq 'sessions' }
-    map { $_->items->@* } $transport->envelopes->@*
-  ];
+  return [map { [$_->type, decode_json(encode_json($_->payload))] }
+    grep { $_->type eq 'session' || $_->type eq 'sessions' }
+    map { $_->items->@* } $transport->envelopes->@*];
 }
 
 sub capture_unhandled ($exception) {
@@ -40,13 +35,30 @@ sub capture_unhandled ($exception) {
   return;
 }
 
-sub application_session (%payload) {
+# The session of the program; ($n) the nth the test started, which
+# lasted as long as the clock was advanced
+sub application_session ($n = 1, %payload) {
   return [
     session => {
-      init   => true,
-      status => 'exited',
-      attrs  => { release => 'app@1.0', environment => 'production' },
+      sid       => Sentry::Test::Ids->session_id($n),
+      init      => true,
+      started   => '2026-01-01T00:00:30.000Z',
+      timestamp => '2026-01-01T00:00:30.000Z',
+      duration  => 0,
+      status    => 'exited',
+      attrs     => { release => 'app@1.0', environment => 'production' },
       %payload,
+    }
+  ];
+}
+
+# The counts of requests, of those started in the minute of EPOCH
+sub request_sessions (@aggregates) {
+  return [
+    sessions => {
+      attrs      => { release => 'app@1.0', environment => 'production' },
+      aggregates =>
+        [map { { started => '2026-01-01T00:00:00.000Z', $_->%* } } @aggregates],
     }
   ];
 }
@@ -67,10 +79,15 @@ describe 'Release health' => sub {
     Sentry::Runtime->reset;
     Sentry::Scope->_reset;
     $transport = Sentry::Transport::Memory->new;
+    $clock     = Sentry::Test::Clock->freeze(EPOCH);
+    $ids       = Sentry::Test::Ids->sequential;
   };
 
   after each => sub {
     Sentry::Transport::Queue->reset_all;
+    $_->restore for grep {defined} $ids;
+    $clock->unfreeze if $clock;
+    undef $_ for $ids, $clock;
   };
 
   describe 'of a program' => sub {
@@ -80,10 +97,22 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_message('a message', 'error');
       Sentry::SDK->set_user({ id => 42 });
       my $before = sessions;
+      $clock->advance(2.5);
       Sentry::SDK->close;
 
       is_deeply [$before, sessions],
-        [[], [application_session(errors => 1, did => '42')]];
+        [
+          [],
+          [
+            application_session(
+              1,
+              errors    => 1,
+              did       => '42',
+              timestamp => '2026-01-01T00:00:32.500Z',
+              duration  => 2.5
+            )
+          ]
+        ];
     };
 
     it 'is counted as lost if sending it fails' => sub {
@@ -110,7 +139,7 @@ describe 'Release health' => sub {
       Sentry::SDK->close;
 
       is_deeply sessions,
-        [application_session(errors => 1, status => 'crashed')];
+        [application_session(1, errors => 1, status => 'crashed')];
     };
 
     it 'counts errors dropped by sampling, but not filtered ones' => sub {
@@ -126,7 +155,7 @@ describe 'Release health' => sub {
       Sentry::SDK->close;
 
       is_deeply [$sampled, sessions],
-        [[application_session(errors => 1)], [application_session()]];
+        [[application_session(1, errors => 1)], [application_session(2)]];
     };
 
     it 'continues when initialized again with the same release' => sub {
@@ -136,7 +165,7 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_exception("after\n");
       Sentry::SDK->close;
 
-      is_deeply sessions, [application_session(errors => 2)];
+      is_deeply sessions, [application_session(1, errors => 2)];
     };
 
     # The attributes of a session must not change
@@ -149,8 +178,9 @@ describe 'Release health' => sub {
 
       is_deeply sessions,
         [
-          application_session(errors => 1),
+          application_session(1, errors => 1),
           application_session(
+            2,
             errors => 1,
             attrs  => { release => 'app@1.1', environment => 'production' }
           )
@@ -164,7 +194,7 @@ describe 'Release health' => sub {
       my $session = Sentry::Scope->get_isolation_scope->session;
       Sentry::SDK->close;
 
-      is_deeply [$session, sessions], [undef, [application_session()]];
+      is_deeply [$session, sessions], [undef, [application_session(1)]];
     };
 
     it 'does not count log records' => sub {
@@ -174,7 +204,7 @@ describe 'Release health' => sub {
       Sentry::SDK->capture_event({ level => 'error', message => 'an event' });
       Sentry::SDK->close;
 
-      is_deeply sessions, [application_session(errors => 1)];
+      is_deeply sessions, [application_session(1, errors => 1)];
     };
 
     it 'can be ended and started again' => sub {
@@ -185,7 +215,7 @@ describe 'Release health' => sub {
       Sentry::SDK->close;
 
       is_deeply sessions,
-        [application_session(), application_session(errors => 1)];
+        [application_session(1), application_session(2, errors => 1)];
     };
 
     it 'is not started by a closed client' => sub {
@@ -235,19 +265,10 @@ describe 'Release health' => sub {
       Sentry::SDK->flush;
 
       is_deeply [$before, sessions],
-        [
-          [],
-          [[
-            sessions => {
-              attrs => { release => 'app@1.0', environment => 'production' },
-              aggregates => [{ exited => 3, errored => 1, crashed => 1 }],
-            }
-          ]]
-        ];
+        [[], [request_sessions({ exited => 3, errored => 1, crashed => 1 })]];
     };
 
     it 'sends them at the end of a request at most every minute' => sub {
-      my $clock = Sentry::Test::Clock->freeze(1_767_225_600);    # a minute
       init();
       request();
       $clock->advance(59.9);
@@ -262,7 +283,10 @@ describe 'Release health' => sub {
           [[
             sessions => {
               attrs => { release => 'app@1.0', environment => 'production' },
-              aggregates => [{ exited => 2 }, { exited => 1 }],
+              aggregates => [
+                { started => '2026-01-01T00:00:00.000Z', exited => 1 },
+                { started => '2026-01-01T00:01:00.000Z', exited => 2 },
+              ],
             }
           ]]
         ];
@@ -279,13 +303,7 @@ describe 'Release health' => sub {
       request();
       Sentry::SDK->close;
 
-      is_deeply sessions,
-        [[
-          sessions => {
-            attrs      => { release => 'app@1.0', environment => 'production' },
-            aggregates => [{ exited => 1, errored => 1 }],
-          }
-        ]];
+      is_deeply sessions, [request_sessions({ exited => 1, errored => 1 })];
     };
 
     # E.g. by a script of ModPerl::Registry
@@ -297,13 +315,7 @@ describe 'Release health' => sub {
       });
       Sentry::SDK->close;
 
-      is_deeply sessions,
-        [[
-          sessions => {
-            attrs      => { release => 'app@1.0', environment => 'production' },
-            aggregates => [{ errored => 1 }],
-          }
-        ]];
+      is_deeply sessions, [request_sessions({ errored => 1 })];
     };
 
     it 'are not tracked with auto_session_tracking off' => sub {

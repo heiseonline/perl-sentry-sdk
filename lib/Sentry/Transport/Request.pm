@@ -19,8 +19,8 @@ has on_response => sub { die 'on_response is required' };
 # not wait for it
 has background => 0;
 
-# Epoch time the request must be done by, if earlier than the sender's
-# timeout allows (flush)
+# A Sentry::Deadline the request must be done by, if earlier than the
+# sender's timeout allows (flush)
 has deadline => undef;
 
 # For the senders

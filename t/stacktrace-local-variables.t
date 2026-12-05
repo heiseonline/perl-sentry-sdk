@@ -11,6 +11,7 @@ use Sentry::SDK;
 use Sentry::Stacktrace::LocalVariables;
 use Sentry::Stacktrace::Origin;
 use Sentry::Stacktrace::Registry;
+use Sentry::Clock;
 use Sentry::Transport::Memory;
 use Tie::Hash ();
 use Try::Tiny;
@@ -480,8 +481,9 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
   it 'takes the stacks of up to 200 throws per second' => sub {
     my $variables = Sentry::Stacktrace::LocalVariables->new;
     my $now       = 1000;
-    no warnings 'redefine';
-    local *Time::HiRes::time = sub {$now};
+    no warnings qw(prototype redefine);
+    local *Sentry::Clock::system_monotonic
+      = sub : prototype() { return $now };
     my @taken = map { $variables->capture($frames->()) } 1 .. 250;
     $now++;
     push @taken, $variables->capture($frames->());
@@ -495,8 +497,9 @@ describe 'Events' => sub {
 
   # Within one second
   my $events_with_variables = sub ($throws, $reported) {
-    no warnings 'redefine';
-    local *Time::HiRes::time = sub {1000};
+    no warnings qw(prototype redefine);
+    local *Sentry::Clock::system_monotonic
+      = sub : prototype() { return 1000 };
     eval { calls_fails() } for 1 .. $throws;
     my @variables = map {
       eval { calls_fails() };

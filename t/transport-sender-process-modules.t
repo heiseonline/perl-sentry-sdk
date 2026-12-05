@@ -23,17 +23,20 @@ use constant SENTRY_MODULES => [
     Base
     Clock
     DSN
+    Deadline
     Env
     Envelope
     Envelope/Item
     JSON
     Logger
+    Process
+    Process/Value
     Runtime
+    Steps
     Transport
     Transport/Backoff
     Transport/ClientReports
     Transport/Connection
-    Transport/Deadline
     Transport/Http
     Transport/RateLimits
     Transport/Request
@@ -43,6 +46,7 @@ use constant SENTRY_MODULES => [
     Transport/SenderProcess/Frame
     Transport/SenderProcess/Main
     Transport/State
+    Transport/Timeout
     Try
     URL
     Util

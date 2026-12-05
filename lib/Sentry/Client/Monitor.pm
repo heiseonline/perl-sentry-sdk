@@ -1,10 +1,11 @@
 package Sentry::Client::Monitor;
 use Sentry::Base -base;
 
-use List::Util     qw(min);
-use Sentry::Logger qw(logger);
-use Sentry::Try    qw(try_catch);
-use Time::HiRes;
+use List::Util      qw(min);
+use Sentry::Clock   ();
+use Sentry::Logger  qw(logger);
+use Sentry::Process ();
+use Sentry::Try     qw(try_catch);
 
 # Like sentry-python's Monitor (sentry_sdk/monitor.py), without a thread:
 # the transport's health is checked when the factor is asked for, i.e. when
@@ -20,12 +21,14 @@ has transport => undef;    # a Sentry::Transport
 has interval  => 10;       # seconds
 
 has _factor     => 0;
-has _checked_at => undef;
-has _pid        => 0;
+has _checked_at => undef;    # monotonic
+has _owner      => undef;    # see Sentry::Process->id
 
 # Sample rates are divided by 2 to the power of it
-sub downsample_factor ($self, $now = Time::HiRes::time) {
-  $self->_pid($$)->_factor(0)->_checked_at(undef) if $self->_pid != $$;
+sub downsample_factor ($self) {
+  $self->_owner(Sentry::Process->id)->_factor(0)->_checked_at(undef)
+    if !Sentry::Process->owns($self->_owner);
+  my $now        = Sentry::Clock::monotonic();
   my $checked_at = $self->_checked_at;
   $self->_checked_at($now)->_adjust($self->_is_healthy)
     if !defined $checked_at || $now >= $checked_at + $self->interval;

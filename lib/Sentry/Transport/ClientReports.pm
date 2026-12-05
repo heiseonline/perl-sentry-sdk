@@ -4,6 +4,7 @@ use Sentry::Base -base;
 # https://develop.sentry.dev/sdk/telemetry/client-reports/
 
 use Exporter               qw(import);
+use Sentry::Clock          ();
 use Sentry::Envelope::Item ();
 
 # The discard reasons of the protocol the SDK uses
@@ -68,14 +69,17 @@ sub discarded_events ($self) {
 
 # The report item of the recorded discards, which are forgotten; undef if
 # there are none
-sub take_item ($self, $now = time) {
+sub take_item ($self) {
   return undef if $self->is_empty;
 
   my $discarded = $self->discarded_events;
   $self->_quantities({});
   return Sentry::Envelope::Item->new(
     type    => 'client_report',
-    payload => { timestamp => int $now, discarded_events => $discarded },
+    payload => {
+      timestamp        => int Sentry::Clock::now(),
+      discarded_events => $discarded,
+    },
   );
 }
 

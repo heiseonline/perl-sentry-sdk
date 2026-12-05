@@ -8,21 +8,24 @@ use Exporter qw(import);
 # ways over one socket.
 
 our @EXPORT_OK
-  = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY THROTTLED);
+  = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY THROTTLED_FOR);
 
 # To the sender process: the configuration (first), envelopes, flushes.
 # Back: ready once it runs, each envelope done (sent or dropped) by its
 # number (the first is 1; events go first, see
-# Sentry::Transport::SenderProcess::Main), each flush done, and until when
-# (epoch) it drops envelopes on its own, whenever that changes.
+# Sentry::Transport::SenderProcess::Main), each flush done, and for how many
+# seconds from now it drops envelopes on its own, whenever that changes.
+# The sender runs the modules on disk, which may be newer or older than the
+# worker's: a message whose meaning changes gets a type of its own ('T'
+# carried an epoch).
 use constant {
-  CONFIG    => 'C',
-  ENVELOPE  => 'E',
-  FLUSH     => 'F',
-  READY     => 'R',
-  DONE      => 'D',
-  FLUSHED   => 'A',
-  THROTTLED => 'T',
+  CONFIG        => 'C',
+  ENVELOPE      => 'E',
+  FLUSH         => 'F',
+  READY         => 'R',
+  DONE          => 'D',
+  FLUSHED       => 'A',
+  THROTTLED_FOR => 'S',
 };
 
 use constant _HEADER_LENGTH => 5;

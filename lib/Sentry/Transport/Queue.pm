@@ -1,11 +1,12 @@
 package Sentry::Transport::Queue;
 use Sentry::Base;
 
+use Sentry::Deadline                 ();
 use Sentry::Logger                   qw(logger);
+use Sentry::Process                  ();
 use Sentry::Transport::Queue::Hold   ();
 use Sentry::Transport::SenderProcess ();
 use Sentry::Try                      qw(try_catch);
-use Time::HiRes;
 
 # Envelopes held back while a request runs, so that the application does not
 # wait for Sentry before it has answered. Process-wide: a framework plugin
@@ -13,39 +14,39 @@ use Time::HiRes;
 # forked child starts with an empty queue: the parent sends its envelopes
 # itself.
 
-my $Pid   = $$;
 my $Holds = 0;
 my @Queued;    # [transport, envelope], oldest first
 
-sub _detect_fork () {
-  return if $Pid == $$;
-  $Pid    = $$;
-  $Holds  = 0;
-  @Queued = ();
-  return;
-}
+Sentry::Process->register_reset(
+  Sentry::Process::RESET_TELEMETRY,
+  __PACKAGE__,
+  sub {
+    $Holds  = 0;
+    @Queued = ();
+  }
+);
 
 # Returns a Sentry::Transport::Queue::Hold. Sending is held until all holds
 # of the process are released.
 sub hold ($class) {
-  _detect_fork();
+  Sentry::Process->detect_fork;
   $Holds++;
   return Sentry::Transport::Queue::Hold->new;
 }
 
 sub is_held ($class) {
-  _detect_fork();
+  Sentry::Process->detect_fork;
   return $Holds > 0;
 }
 
 sub size ($class) {
-  _detect_fork();
+  Sentry::Process->detect_fork;
   return scalar @Queued;
 }
 
 # Returns false if the queue is full. $transport needs send_now.
 sub add ($class, $transport, $envelope, $limit) {
-  _detect_fork();
+  Sentry::Process->detect_fork;
   return 0 if @Queued >= $limit;
   push @Queued, [$transport, $envelope];
   return 1;
@@ -56,12 +57,12 @@ sub add ($class, $transport, $envelope, $limit) {
 # one request. Before the response (with before_response, e.g. the error
 # page of a request that died waits), the requests also end by then. What is
 # left goes with the next release, flush or at exit.
-sub release_hold ($class, $pid, %args) {
-  return if $pid != $$ || $Pid != $$ || $Holds == 0;
+sub release_hold ($class, $owner, %args) {
+  return if !Sentry::Process->owns($owner) || $Holds == 0;
   return if --$Holds;
 
   my $budget = _first_transport_timeout();
-  $class->drain(defined $budget ? Time::HiRes::time + $budget : undef,
+  $class->drain(defined $budget ? Sentry::Deadline->after($budget) : undef,
     !!$args{before_response});
 
   # What the sender process's socket did not take at once
@@ -75,16 +76,16 @@ sub _first_transport_timeout () {
 }
 
 # Sends the queued envelopes in order, those with events first (see
-# Sentry::Envelope's has_event). No new request is started after
-# $until (epoch, undef: none); with $bound, requests must also end by then.
-# Returns whether the queue is empty.
+# Sentry::Envelope's has_event). No new request is started after $until (a
+# Sentry::Deadline, undef: none); with $bound, requests must also end by
+# then. Returns whether the queue is empty.
 sub drain ($class, $until = undef, $bound = 1) {
-  _detect_fork();
+  Sentry::Process->detect_fork;
   my %has_event = map { ($_ => $_->[1]->has_event) } @Queued;
   @Queued
     = ((grep { $has_event{$_} } @Queued), (grep { !$has_event{$_} } @Queued));
   while (@Queued) {
-    last if defined $until && Time::HiRes::time >= $until;
+    last if $until && $until->has_passed;
     my ($transport, $envelope) = (shift @Queued)->@*;
     try_catch(
       sub { $transport->send_now($envelope, $bound ? $until : undef) },

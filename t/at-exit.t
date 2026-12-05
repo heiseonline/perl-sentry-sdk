@@ -55,6 +55,19 @@ describe 'Sentry::AtExit' => sub {
       [0, ['exiting: no', 'exiting: yes', 'not stopped']];
   };
 
+  # Each step leaves what is the parent's alone (see Sentry::Process)
+  it 'runs them in a forked child as well, after the fork resets' => sub {
+    is_deeply exited(<<~'PERL'),
+      Sentry::Process->register_reset(0, 'reset', sub { say 'reset' });
+      Sentry::AtExit->register(100, 'step', sub { say "step" });
+      my $pid = fork // die "fork: $!";
+      exit 0 if !$pid;
+      waitpid $pid, 0;
+      say 'parent';
+      PERL
+      [0, ['reset', 'step', 'parent', 'step']];
+  };
+
   it 'runs the others if one fails, keeping the exit status' => sub {
     is_deeply exited(<<~'PERL'),
       Sentry::AtExit->register(100, 'failing step', sub { die "broken\n" });
