@@ -54,6 +54,7 @@ on 'test' => sub {
   recommends 'AnyEvent';
   recommends 'AnyEvent::HTTP';
   recommends 'Archive::Zip';
+  recommends 'CGI::Application::Dispatch';
   recommends 'CGI::Application::Plugin::TT';
   recommends 'CGI::PSGI';
   recommends 'CGI::Fast';

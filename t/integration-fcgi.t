@@ -354,6 +354,24 @@ describe 'Sentry::Integration::FCGI' => sub {
       [['transaction', 'GET /app.fcgi']];
   };
 
+  it 'names requests of methods it does not know _OTHER' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        print "Content-Type: text/plain\r\n\r\nok";
+        exit;
+      }
+    );
+    fastcgi_request($port, %request, REQUEST_METHOD => 'FOO');
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
+      [['transaction', '_OTHER /app.fcgi']];
+  };
+
   it 'sends the last request of a loop that dropped its request object' =>
     sub {
       my ($pid, $port) = start_worker(
@@ -552,8 +570,12 @@ describe 'Sentry::Integration::FCGI' => sub {
       ],
       [
         'hello',
-        ['event',       'My::App#hello', undef,       undef, { id => 'jane' }],
-        ['transaction', 'My::App#hello', 'component', 'ok',  { id => 'jane' }],
+        ['event', 'GET My::App#hello', undef, undef, { id => 'jane' }],
+        [
+          'transaction', 'GET My::App#hello',
+          'component',   'ok',
+          { id => 'jane' }
+        ],
       ];
   };
   it 'keeps the name a CGI::Application in a CGI::Fast loop gave' => sub {
@@ -632,7 +654,7 @@ describe 'Sentry::Integration::FCGI' => sub {
         $response =~ /(missing)\z/,
         map { [$_->@{qw(type name status)}] } summaries->@*
       ],
-      ['missing', ['transaction', 'My::App#own_header', 'not_found']];
+      ['missing', ['transaction', 'GET My::App#own_header', 'not_found']];
     };
 
   # Loops that restore the process's environment after each request: the
@@ -720,8 +742,8 @@ describe 'Sentry::Integration::FCGI' => sub {
       [
         'hello',
         'after the response',
-        ['event',       'My::App#hello', undef, { id => 'jane' }],
-        ['transaction', 'My::App#hello', 'ok',  { id => 'jane' }],
+        ['event',       'GET My::App#hello', undef, { id => 'jane' }],
+        ['transaction', 'GET My::App#hello', 'ok',  { id => 'jane' }],
       ];
     };
 

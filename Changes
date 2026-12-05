@@ -87,6 +87,26 @@ Revision history for Sentry-SDK
       all others still are, wherever the templates live, as project_root
       does not tell for templates. in_app_include/in_app_exclude take a
       template by its name.
+    - CGI::Application transactions are named after HTTP method, class
+      and run mode ("GET My::App#show"), so that a form and its submission
+      are measured apart; requests CGI::Application::Dispatch (also
+      ::Regexp, ::PSGI) dispatches after method and the rule that matched,
+      source route ("GET /:app/:rm/:id"). Their names change once.
+    - Sentry::SDK->http_transaction_name($method, $route) makes the
+      transaction names the web integrations make (method, "_OTHER" for
+      unknown ones, then route, run mode or path), for applications that
+      route requests themselves or serve all pages from one run mode.
+    - Integrations no longer replace a transaction name of source route
+      with names of their own after run modes or URLs: an application with
+      a dispatch table of its own reports the route that matched with
+      Sentry::SDK->set_transaction_name($route, 'route') in cgiapp_prerun.
+    - CGI::Application: events of a request that prerun_mode sends to
+      another run mode (e.g. a login page) carry the run mode asked for,
+      as tag runmode.requested (only run modes the application has, so
+      that the run mode parameter makes no tag values of its own) and in
+      the context cgiapp (requested_run_mode, as for AUTOLOAD). The
+      transaction stays named after the run mode that ran; before, all
+      such requests looked alike.
 
   Documentation
 
@@ -214,6 +234,11 @@ Revision history for Sentry-SDK
 
     Integrations
 
+    - CGI::Application::Dispatch: a run mode the client asked for that the
+      application lacks, which Dispatch answers with 404, is no longer
+      reported as error ("No such run mode") and its transaction ends as
+      404, as frameworks treat unknown routes. Without Dispatch the server
+      answers it with 500, and it stays an error.
     - Methods instrumented where a module inherits them (Net::SMTP's
       dataend, AnyEvent->timer and friends once AnyEvent has picked its
       backend) call the parent's method as defined at the time of the
@@ -237,6 +262,17 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - HTTP methods other than those of RFC 9110 and PATCH are "_OTHER" in
+      the transaction names of all web integrations, as in OpenTelemetry's
+      semantic conventions, so that clients cannot make names of their own
+      with invented methods; request data keeps the method sent. Methods
+      are upper case in names, GET where there is none (e.g.
+      CGI::Application run from the command line).
+    - CGI::Application: run modes registered in cgiapp_prerun or a prerun
+      callback (CGI::Application::Plugin::AutoRunmode with a delegate, or
+      without the CHECK phase, as for modules mod_perl loads at run time)
+      name the transaction and the tag runmode; they were "<unknown>" or
+      "AUTOLOAD".
     - Spans with db.system.name (all database integrations) carry
       db.system as well, as sentry-python 2 and sentry-ruby still send
       it: older Sentry versions (self-hosted) read only db.system for

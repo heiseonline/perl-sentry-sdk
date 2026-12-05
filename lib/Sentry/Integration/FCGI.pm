@@ -6,7 +6,7 @@ use Sentry::Integration::Patcher  ();
 use Sentry::Runtime               qw(FASTCGI);
 use Sentry::Scope                 ();
 use Sentry::Web::CGIHeader        ();
-use Sentry::Web::Request          qw(guarded);
+use Sentry::Web::Request          qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Env ();
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
@@ -288,7 +288,7 @@ sub _begin ($environment, $stdout) {
   Sentry::Runtime->serves_requests(FASTCGI);
   $state->{request} = Sentry::Web::Request->begin(
     data            => $data,
-    name            => ($data->method // 'GET') . ' ' . $data->path,
+    name            => http_transaction_name($data->method, $data->path),
     source          => 'url',
     origin          => 'auto.http.fcgi',
     response_header => $state->{header},

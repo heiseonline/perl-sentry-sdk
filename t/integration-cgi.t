@@ -92,6 +92,16 @@ sub http_statuses ($run) {
 }
 
 describe 'Sentry::Integration::CGI' => sub {
+  it 'names requests of methods it does not know _OTHER' => sub {
+    my $run = run_cgi(<<'PERL', env => { REQUEST_METHOD => 'FOO' });
+init_sentry();
+print "Content-Type: text/plain\r\n\r\nok";
+PERL
+
+    is_deeply [map { $_->{name} } transactions($run)->@*],
+      ['_OTHER /cgi-bin/hello.pl/users/*'];
+  };
+
   it 'gives the request a transaction, and its events the request' => sub {
     my $run = run_cgi(<<'PERL');
 init_sentry();
@@ -325,7 +335,7 @@ PERL
 
     is_deeply transactions($run),
       [{
-        name        => 'My::App#start',
+        name        => 'GET My::App#start',
         source      => 'component',
         origin      => 'auto.http.cgi_application',
         status      => 'ok',
@@ -369,7 +379,7 @@ PERL
 
       is_deeply transactions($run),
       [{
-        name        => 'My::App#start',
+        name        => 'GET My::App#start',
         source      => 'component',
         origin      => 'auto.http.cgi_application',
         status      => 'ok',

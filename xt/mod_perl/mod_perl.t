@@ -167,9 +167,12 @@ subtest 'a CGI::Application without the plugin adopts the request' => sub {
     $summaries[0]{request},
     ],
     [
-      ['transaction', 'My::App#show', 'component', undef,            'ok'],
-      ['event', 'My::App#fails', undef, 'auto.http.cgi_application', undef],
-      ['transaction', 'My::App#fails', 'component', undef, 'internal_error'],
+      ['transaction', 'GET My::App#show', 'component', undef,            'ok'],
+      ['event', 'GET My::App#fails', undef, 'auto.http.cgi_application', undef],
+      [
+        'transaction', 'GET My::App#fails', 'component', undef,
+        'internal_error'
+      ],
       {
         url     => "$base/registry/app.pl",
         method  => 'GET',

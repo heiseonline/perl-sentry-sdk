@@ -1,0 +1,266 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  eval { require CGI::Application::Dispatch; 1 }
+    or Test::More::plan(skip_all => 'CGI::Application::Dispatch not installed');
+}
+
+use CGI;
+use CGI::Application::Dispatch::Regexp;
+use Capture::Tiny qw(capture);
+use Local::Sent   qw(payloads_sent);
+use Sentry::SDK;
+use Sentry::Transport::Memory;
+
+my $Has_psgi
+  = eval { require CGI::Application::Dispatch::PSGI; require CGI::PSGI; 1 };
+
+{
+
+  package My::Shop;
+  use Sentry::Base 'CGI::Application';
+
+  BEGIN { $INC{'My/Shop.pm'} = __FILE__ }
+
+  sub setup ($self) {
+    $self->start_mode('list');
+    $self->run_modes(list => 'list', show => 'show_item', login => 'login');
+  }
+
+  sub cgiapp_prerun ($self, $rm) {
+    my $query = $self->query;
+    $self->prerun_mode('login') if $query->param('logged_out');
+    $self->prerun_mode('lgoin') if $query->param('typo');
+  }
+
+  sub list ($self) {'list'}
+
+  sub show_item ($self) {
+    Sentry::SDK->capture_message('shown');
+    return 'shown';
+  }
+
+  sub login ($self) {'login'}
+}
+
+{
+
+  # Starts with a run mode it lacks
+  package My::Broken;
+  use Sentry::Base 'CGI::Application';
+
+  BEGIN { $INC{'My/Broken.pm'} = __FILE__ }
+
+  sub setup ($self) {
+    $self->start_mode('strat');
+    $self->run_modes([qw(start)]);
+  }
+
+  sub start ($self) {'start'}
+}
+
+{
+
+  # A rule syntax of its own
+  package My::OwnDispatch;
+  use Sentry::Base 'CGI::Application::Dispatch';
+
+  sub _parse_path ($self, $path, $table) {
+    return $path eq '/shop/' ? { app => 'Shop', rm => 'show' } : undef;
+  }
+}
+
+{
+
+  # Prepares the path for the inherited rules
+  package My::LowercaseDispatch;
+  use Sentry::Base 'CGI::Application::Dispatch';
+
+  sub _parse_path ($self, $path, @rest) {
+    return $self->SUPER::_parse_path(lc $path, @rest);
+  }
+}
+
+my $transport;
+
+my @table = (
+  'order[post]'  => { app => 'shop', rm => 'show' },
+  '/pay[post]'   => { app => 'shop', rm => 'show' },
+  ':app/:rm/:id' => {},
+  ':app/:rm'     => {},
+  ':app'         => {},
+);
+
+sub dispatch ($class, $path, %env) {
+  my $table = delete $env{table} // \@table;
+  local %ENV = (
+    %ENV,
+    CGI_APP_RETURN_ONLY => 1,
+    HTTP_HOST           => 'example.com',
+    REQUEST_METHOD      => 'GET',
+    PATH_INFO           => $path,
+    %env,
+  );
+  CGI::initialize_globals();
+  my ($out, $err, $response)
+    = capture { $class->dispatch(prefix => 'My', table => $table) };
+  return $response;
+}
+
+sub named () {
+  return [
+    map { [
+      $_->{type} // 'event',
+      $_->{transaction},
+      ($_->{transaction_info} // {})->{source}
+    ] } payloads_sent($transport)->@*
+  ];
+}
+
+describe 'CGI::Application::Dispatch' => sub {
+  before each => sub {
+    $transport = Sentry::Transport::Memory->new;
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+  };
+
+  it 'names requests after the rule that matched' => sub {
+    my $response = dispatch('CGI::Application::Dispatch', '/shop/show/42');
+
+    is_deeply [$response =~ /(shown)\z/, named->@*],
+      [
+        'shown',
+        ['event',       'GET /:app/:rm/:id', undef],
+        ['transaction', 'GET /:app/:rm/:id', 'route'],
+      ];
+  };
+
+  it 'leaves out the HTTP method a rule is restricted to' => sub {
+    dispatch('CGI::Application::Dispatch', $_, REQUEST_METHOD => 'POST')
+      for qw(/order /pay);
+
+    is_deeply [map { $_->[1] } named->@*],
+      ['POST /order', 'POST /order', 'POST /pay', 'POST /pay'];
+  };
+
+  it 'answers a run mode nothing serves as not found, no error' => sub {
+    my $response = dispatch('CGI::Application::Dispatch', '/shop/nope/42');
+
+    is_deeply [
+      $response =~ /\A(Status: 404)/,
+      map { [$_->{type} // 'event', $_->{contexts}{trace}{status}] }
+        payloads_sent($transport)->@*
+      ],
+      ['Status: 404', ['transaction', 'not_found']];
+  };
+
+  # Dispatch answers 404, but the client asked for nothing wrong
+  it 'reports run modes the application chose and lacks as errors' => sub {
+    dispatch('CGI::Application::Dispatch', '/shop/show/42',
+      QUERY_STRING => 'typo=1');
+    dispatch('CGI::Application::Dispatch', '/broken');
+
+    is_deeply [map { [$_->{type} // 'event', $_->{contexts}{trace}{status}] }
+        payloads_sent($transport)->@*],
+      [
+        ['event',       undef],
+        ['transaction', 'internal_error'],
+        ['event',       undef],
+        ['transaction', 'internal_error'],
+      ];
+  };
+
+  it 'keeps the route when prerun chooses another run mode' => sub {
+    dispatch('CGI::Application::Dispatch', '/shop/show/42',
+      QUERY_STRING => 'logged_out=1');
+
+    is_deeply named, [['transaction', 'GET /:app/:rm/:id', 'route']];
+  };
+
+  it 'leaves later requests to their run mode' => sub {
+    dispatch('CGI::Application::Dispatch', '/shop/show/42');
+    local %ENV = (%ENV, CGI_APP_RETURN_ONLY => 1, REQUEST_METHOD => 'GET');
+    CGI::initialize_globals();
+    capture { My::Shop->new->run };
+
+    is_deeply named,
+      [
+        ['event',       'GET /:app/:rm/:id', undef],
+        ['transaction', 'GET /:app/:rm/:id', 'route'],
+        ['transaction', 'GET My::Shop#list', 'component'],
+      ];
+  };
+
+  # The rule matched, but its application could not be loaded
+  it 'leaves the route of a failed dispatch to nobody' => sub {
+    dispatch('CGI::Application::Dispatch', '/missing/show');
+    dispatch('My::OwnDispatch',            '/shop');
+
+    is_deeply named,
+      [
+        ['event',       'GET My::Shop#show', undef],
+        ['transaction', 'GET My::Shop#show', 'component'],
+      ];
+  };
+
+  it 'names the requests of subclasses calling the inherited rules' => sub {
+    dispatch('My::LowercaseDispatch', '/SHOP/show/42');
+
+    is_deeply [map { $_->[1] } named->@*],
+      ['GET /:app/:rm/:id', 'GET /:app/:rm/:id'];
+  };
+
+  it 'names qr rules of CGI::Application::Dispatch::Regexp by pattern' =>
+    sub {
+      dispatch('CGI::Application::Dispatch::Regexp',
+        '/shop/42',
+        table => [qr{/shop/(\d+)/?} => { app => 'Shop', rm => 'show' }]);
+
+      is_deeply [map { $_->[1] } named->@*],
+      ['GET /shop/(\d+)/?', 'GET /shop/(\d+)/?'];
+    };
+
+  it 'names the rules of CGI::Application::Dispatch::Regexp as written' =>
+    sub {
+      dispatch('CGI::Application::Dispatch::Regexp',
+        '/shop/42',
+        table => ['/shop/(\d+)/?' => { app => 'Shop', rm => 'show' }]);
+
+      is_deeply named,
+      [
+        ['event',       'GET /shop/(\d+)/?', undef],
+        ['transaction', 'GET /shop/(\d+)/?', 'route'],
+      ];
+    };
+
+  it 'names the requests of CGI::Application::Dispatch::PSGI' => sub {
+    return pass 'needs CGI::Application::Dispatch::PSGI and CGI::PSGI'
+      if !$Has_psgi;
+    my $app = CGI::Application::Dispatch::PSGI->as_psgi(
+      prefix => 'My',
+      table  => \@table
+    );
+    capture {
+      $app->({
+        'psgi.version'    => [1, 1],
+        'psgi.run_once'   => 1,
+        'psgi.input'      => \*STDIN,
+        'psgi.errors'     => \*STDERR,
+        'psgi.url_scheme' => 'http',
+        REQUEST_METHOD    => 'GET',
+        SERVER_NAME       => 'example.com',
+        SERVER_PORT       => 80,
+        PATH_INFO         => '/shop/show/42',
+      });
+    };
+
+    is_deeply named,
+      [
+        ['event',       'GET /:app/:rm/:id', undef],
+        ['transaction', 'GET /:app/:rm/:id', 'route'],
+      ];
+  };
+};
+
+runtests;

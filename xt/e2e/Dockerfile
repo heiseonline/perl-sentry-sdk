@@ -9,6 +9,7 @@ RUN apt-get update \
     libdbi-perl libdbd-mysql-perl libdbd-mariadb-perl \
     libwww-perl libio-socket-ssl-perl libnet-ssleay-perl \
     apache2 libapache2-mod-perl2 libcgi-application-perl \
+    libcgi-application-dispatch-perl \
     libredis-perl libcache-memcached-perl \
     libcgi-fast-perl libfcgi-perl libtemplate-perl \
     libcgi-application-plugin-tt-perl \

@@ -8,7 +8,7 @@ use Sentry::Integration::DieHandler    ();
 use Sentry::Runtime                    qw(PSGI);
 use Sentry::Scope                      ();
 use Sentry::SDK                        ();
-use Sentry::Web::Request               qw(guarded);
+use Sentry::Web::Request               qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Env      ();
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
@@ -43,7 +43,7 @@ sub call ($self, $env) {
       my $data = Sentry::Web::RequestData::Env->new(environment => $env);
       $request = Sentry::Web::Request->begin(
         data   => $data,
-        name   => ($env->{REQUEST_METHOD} // 'GET') . ' ' . $data->path,
+        name   => http_transaction_name($env->{REQUEST_METHOD}, $data->path),
         source => 'url',
         origin => 'auto.http.plack',
       );
@@ -167,6 +167,13 @@ response). Exceptions of the application are captured as unhandled
 C<internal_error>. Frameworks instrumented on their own
 (L<Mojolicious::Plugin::SentrySDK>, L<CGI::Application>) adopt the request:
 they rename the transaction, and no second one is started.
+
+Sentry clusters names of source C<url> into patterns itself, also where
+the middleware leaves a part (e.g. slugs: C</articles/*>). To group by
+route regardless, name the transaction after it with
+C<< Sentry::SDK->set_transaction_name($route, 'route') >> (see
+L<Sentry::SDK/"set_transaction_name">): Sentry groups performance data by
+transaction name.
 
 Options given to C<enable> initialize the SDK (see L<Sentry::SDK/"init">)
 when the application is built. Without options, initialize it yourself
