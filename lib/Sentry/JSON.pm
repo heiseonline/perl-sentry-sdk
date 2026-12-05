@@ -74,6 +74,10 @@ sub _string ($object) {
     try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) }));
 }
 
+# A regex rather than tr: before perl 5.32, a tr of code points beyond 255
+# loads utf8_heavy.pl and re.pm when compiled, in every process.
+use constant _NO_SCALAR_VALUE => qr/[^\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}]/;
+
 # Byte strings (from CGI parameters, DBI, die messages of code without
 # "use utf8") that are valid UTF-8 are taken as such: the codecs would read
 # their bytes as Latin-1 and encode each twice. Other byte strings are
@@ -89,8 +93,9 @@ sub _unicode ($string) {
     return $string if !utf8::decode($decoded);
     $string = $decoded;
   }
-  return $string if !($string =~ tr/\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}//c);
-  return $string =~ tr/\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}/\x{FFFD}/cr;
+  my $invalid = _NO_SCALAR_VALUE;
+  return $string if $string !~ $invalid;
+  return $string =~ s/$invalid/\x{FFFD}/gr;
 }
 
 # JSON knows no infinity or NaN
