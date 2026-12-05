@@ -17,6 +17,9 @@ Revision history for Sentry-SDK
     - A 429 response whose X-Sentry-Rate-Limits header has no readable
       entry suspends sending like one without that header, for its
       Retry-After or 60 seconds; before, it suspended nothing.
+    - The sender process warns how many envelopes it dropped because
+      shutdown_timeout had passed after its worker ended; before, they
+      were dropped silently.
 
 2.0.0 2026-12-04T09:08:05Z
 

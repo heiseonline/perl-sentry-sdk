@@ -602,8 +602,9 @@ without it, as described next. L</background_sender> turns it off.
 As it ignores C<TERM>, a service manager that signals the whole process
 group or cgroup (systemd's default C<KillMode=control-group>) cannot stop
 it early: it ends on its own once its worker is gone, at most
-L</shutdown_timeout> seconds later. With a slow or unreachable Sentry, a
-restart of the service may take that much longer.
+L</shutdown_timeout> seconds later, dropping what it has not sent by then
+with a warning. With a slow or unreachable Sentry, a restart of the
+service may take that much longer.
 
 Everywhere else, i.e. in scripts, under CGI and on Windows, starting a
 process would cost more than it saves: events are sent with L<HTTP::Tiny>,
