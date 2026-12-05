@@ -17,6 +17,13 @@ Revision history for Sentry-SDK
       record_sql_params, the bind values of selectall_hashref no longer
       include its attributes.
 
+    Tracing
+
+    - Spans with db.system.name (all database integrations) carry
+      db.system as well, as sentry-python 2 and sentry-ruby still send
+      it: older Sentry versions (self-hosted) read only db.system for
+      their Queries view.
+
 2.0.0 2026-12-04T09:08:05Z
 
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the

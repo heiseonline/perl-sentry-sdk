@@ -77,6 +77,35 @@ describe 'Sentry::Tracing::Span' => sub {
     ok defined $span->timestamp;
   };
 
+  describe 'TO_JSON()' => sub {
+    it 'sends db.system along with db.system.name' => sub {
+      $span->set_data('db.system.name' => 'mysql');
+      $span->set_data('db.namespace'   => 'shop');
+
+      is_deeply $span->TO_JSON->{data},
+        {
+          'db.system.name' => 'mysql',
+          'db.system'      => 'mysql',
+          'db.namespace'   => 'shop',
+        };
+    };
+
+    it 'keeps a db.system of its own' => sub {
+      $span->set_data('db.system.name' => 'mariadb');
+      $span->set_data('db.system'      => 'mysql');
+
+      is_deeply $span->TO_JSON->{data},
+        { 'db.system.name' => 'mariadb', 'db.system' => 'mysql' };
+    };
+
+    it 'leaves the data alone' => sub {
+      $span->set_data('db.system.name' => 'mysql');
+      $span->TO_JSON;
+
+      is_deeply $span->data, { 'db.system.name' => 'mysql' };
+    };
+  };
+
   describe 'to_trace_parent()' => sub {
     before each => sub {
       $span->trace_id('traceid')->span_id('spanid');

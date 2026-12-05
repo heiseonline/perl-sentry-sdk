@@ -506,7 +506,8 @@ C<RELEASE_ALL_LOCKS>, C<IS_FREE_LOCK>, C<IS_USED_LOCK>), advisory locks of
 PostgreSQL (C<pg_advisory_lock> and its variants) and C<LOCK TABLES> /
 C<UNLOCK TABLES> (C<LOCK TABLE> of PostgreSQL). They still count as queries
 in Sentry's Queries insight. Spans carry the attributes sentry-python's
-SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>),
+SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>; sent as
+C<db.system> as well, see L<Sentry::Tracing::Span/"data">),
 C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text> (the statement)
 and, as far as the data source names them, C<db.namespace> (the
 database), C<server.address> and C<server.port>; never its credentials. Bind values are only recorded with
