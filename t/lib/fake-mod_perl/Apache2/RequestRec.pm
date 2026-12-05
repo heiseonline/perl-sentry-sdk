@@ -7,8 +7,9 @@ use APR::Table ();
 has method         => 'GET';
 has unparsed_uri   => '/';
 has status         => 200;
+has handler        => 'perl-script';
 has is_initial_req => 1;
-has next           => undef;    # the request of an internal redirect
+has next           => undef;           # the request of an internal redirect
 has pool           => sub { APR::Pool->new };
 has headers_in     => sub { APR::Table->new };
 has notes          => sub { APR::Table->new };

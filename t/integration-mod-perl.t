@@ -217,12 +217,55 @@ describe 'Sentry::Integration::ModPerl' => sub {
       ];
   };
 
+  # It catches the script's error and notes it
   it 'cleans up the error ModPerl::Registry leaves' => sub {
-    serve(request(),
-      sub ($r) { $r->status(500); $r->notes->set('error-notes' => "oops\n,") }
+    serve(
+      request(),
+      sub ($r) {
+        eval { die "script failed\n" };
+        $r->status(500);
+        $r->notes->set('error-notes' => "$@,");
+      }
     );
 
-    is_deeply [map { $_->{message} } summaries->@*], ['oops', undef];
+    is_deeply [map { $_->{message} } summaries->@*], ['script failed', undef];
+  };
+
+  it 'leaves the errors of other modules to them' => sub {
+    serve(
+      request(handler => 'proxy-server'),
+      sub ($r) {
+        $r->status(502);
+        $r->notes->set('error-notes' => 'Error reading from remote server');
+      }
+    );
+
+    is_deeply [map { [$_->@{qw(type message status)}] } summaries->@*],
+      [['transaction', undef, 'internal_error']];
+  };
+
+  it 'captures what a handler of another module died with' => sub {
+    serve(
+      request(handler => 'proxy-server'),
+      sub ($r) { die "access check failed\n" }
+    );
+
+    is_deeply [map { [$_->@{qw(type message)}] } summaries->@*],
+      [['event', 'access check failed'], ['transaction', undef]];
+  };
+
+  it 'leaves an error the application captured alone' => sub {
+    serve(
+      request(),
+      sub ($r) {
+        eval { die "oops\n" };
+        Sentry::SDK->capture_exception($@);
+        die $@;
+      }
+    );
+
+    is_deeply [map { [$_->@{qw(type message)}] } summaries->@*],
+      [['event', 'oops'], ['transaction', undef]];
   };
 
   it 'ends requests the client aborted as cancelled' => sub {

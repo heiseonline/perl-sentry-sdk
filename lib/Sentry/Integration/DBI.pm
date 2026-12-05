@@ -20,11 +20,17 @@ my %DB_SYSTEM = (
   Sybase  => 'sybase',
 );
 
-# Database handle methods that run a statement. Drivers implement some of
-# them in C without calling DBI::st::execute, so they are recorded too.
-my @DB_METHODS = qw(
-  do selectall_arrayref selectall_hashref selectcol_arrayref
-  selectrow_array selectrow_arrayref selectrow_hashref
+# Database handle methods that run a statement, and the position of the
+# bind values in their arguments. Drivers implement some of them in C
+# without calling DBI::st::execute, so they are recorded too.
+my %DB_METHODS = (
+  do                 => 2,
+  selectall_arrayref => 2,
+  selectall_hashref  => 3,
+  selectcol_arrayref => 2,
+  selectrow_array    => 2,
+  selectrow_arrayref => 2,
+  selectrow_hashref  => 2,
 );
 
 # Methods beginning or ending a transaction, and the SQL they stand for
@@ -102,25 +108,28 @@ use constant _FETCH_STATE => 'private_sentry_fetch';
 sub origin ($self) {'auto.db.dbi'}
 
 sub install ($self) {
-  for my $method (@DB_METHODS) {
+  for my $method (sort keys %DB_METHODS) {
+    my $first_bind = $DB_METHODS{$method};
     $self->patch(
-      'DBI',
-      'DBI::db',
-      $method,
-      sub ($integration, $orig, $dbh, $statement, $attr = undef, @bind) {
-        return $orig->($dbh, $statement, $attr, @bind) if $In_statement;
+      'DBI', 'DBI::db', $method,
 
-        my $sql     = ref $statement ? $statement->{Statement} : $statement;
-        my $rows_of = $SELECTED_ROWS{$method};
+      # The arguments go to the driver as given: an attribute left out is
+      # not the same as one passed as undef to every driver
+      sub ($integration, $orig, $dbh, @args) {
+        return $orig->($dbh, @args) if $In_statement;
+
+        my $statement = $args[0];
+        my $sql       = ref $statement ? $statement->{Statement} : $statement;
+        my $rows_of   = $SELECTED_ROWS{$method};
         return $integration->_record(
           $dbh, $sql,
-          \@bind,
-          sub { $orig->($dbh, $statement, $attr, @bind) },
+          [@args[$first_bind .. $#args]],
+          sub { $orig->($dbh, @args) },
           $rows_of && sub ($span, $want, @result) {
 
             # Called in void context, the result is unknown
             return if !defined $want;
-            my $rows = $rows_of->($dbh, [$statement, $attr], $want, @result);
+            my $rows = $rows_of->($dbh, \@args, $want, @result);
             $span->data->{'db.response.returned_rows'} = $rows
               if defined $rows;
           }
@@ -497,7 +506,8 @@ C<RELEASE_ALL_LOCKS>, C<IS_FREE_LOCK>, C<IS_USED_LOCK>), advisory locks of
 PostgreSQL (C<pg_advisory_lock> and its variants) and C<LOCK TABLES> /
 C<UNLOCK TABLES> (C<LOCK TABLE> of PostgreSQL). They still count as queries
 in Sentry's Queries insight. Spans carry the attributes sentry-python's
-SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>),
+SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>; sent as
+C<db.system> as well, see L<Sentry::Tracing::Span/"data">),
 C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text> (the statement)
 and, as far as the data source names them, C<db.namespace> (the
 database), C<server.address> and C<server.port>; never its credentials. Bind values are only recorded with

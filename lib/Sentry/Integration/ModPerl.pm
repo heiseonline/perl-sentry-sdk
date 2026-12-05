@@ -5,6 +5,7 @@ use List::Util                        qw(any);
 use Sentry::Logger                    qw(logger);
 use Sentry::Runtime                   qw(MOD_PERL);
 use Sentry::Scope                     ();
+use Sentry::Stacktrace::Registry      ();
 use Sentry::Try                       qw(try_catch);
 use Sentry::Web::Request              qw(guarded);
 use Sentry::Web::RequestData::ModPerl ();
@@ -16,6 +17,8 @@ use constant _AMBIGUOUS_INTERPRETER =>
   . ' "PerlPostReadRequestHandler Sentry::Integration::ModPerl" to them, or'
   . ' initialize the SDK in a <Perl> section';
 use constant _MECHANISM => { type => 'auto.http.mod_perl', handled => 0 };
+# The handlers of SetHandler running Perl code as response handler
+use constant _PERL_HANDLERS => { 'perl-script' => 1, modperl => 1 };
 # The modules of mod_perl's API the integration calls; part of mod_perl,
 # loaded only when running under it
 use constant _API_MODULES => qw(
@@ -140,7 +143,7 @@ sub _load_api () {
     [
       'Apache2::RequestRec',
       qw(method unparsed_uri args headers_in status connection notes
-        construct_url pnotes pool is_initial_req next)
+        construct_url pnotes pool is_initial_req next handler)
     ],
     ['Apache2::RequestUtil', qw(request)],
     ['Apache2::Connection',  qw(aborted)],
@@ -245,17 +248,31 @@ sub _finish ($r, $request) {
 # keep its message in the notes; the exception itself is gone. Applications
 # instrumented on their own (e.g. CGI::Application) failed the request.
 sub _capture_handler_error ($last, $r, $request) {
-  my $error = $last->notes->get('error-notes') // $r->notes->get('error-notes')
-    // return;
-
-  # ModPerl::Registry leaves a comma behind its message
-  $error =~ s/,\s*\z//;
-  return if !length $error;
-
+  my $error = _unreported_error($last) // _unreported_error($r) // return;
   Sentry::Scope->get_current_scope->capture_exception($error,
     { mechanism => { _MECHANISM->%* } });
   $request->fail;
   return;
+}
+
+# Like the official SDKs, which capture exceptions rather than statuses:
+# the error notes only if a Perl handler died with them. Other modules
+# note their errors there as well (e.g. mod_proxy, whose 502 is the
+# backend's failure, not the application's). A die of this process the
+# application captured already (`capture_exception($@); die $@`) is not
+# reported twice. Without the die handler, which records the dies, the
+# error of a response handler of mod_perl counts.
+sub _unreported_error ($r) {
+  my $error = $r->notes->get('error-notes') // return undef;
+
+  # ModPerl::Registry leaves a comma behind its message
+  $error =~ s/,\s*\z//;
+  return undef if !length $error;
+
+  my $thrown = Sentry::Stacktrace::Registry->message_ending($error);
+  return undef
+    if defined $thrown && Sentry::Stacktrace::Registry->is_reported($thrown);
+  return $thrown // (_PERL_HANDLERS->{ $r->handler // '' } ? $error : undef);
 }
 
 1;
@@ -297,10 +314,16 @@ source C<url>; ids and tokens in the path become C<*>) and ends with the HTTP st
 internal redirect (e.g. C<$r-E<gt>internal_redirect>, C<ErrorDocument>),
 with that of its target. If the
 client closed the connection before the response was complete, it ends
-with C<cancelled> and a breadcrumb says so. If a handler died (status 500
-and an C<error-notes> note, as mod_perl and L<ModPerl::Registry> leave
-them), its message is captured as unhandled exception (mechanism
+with C<cancelled> and a breadcrumb says so. If a handler died (a 5xx
+status and an C<error-notes> note, as mod_perl and L<ModPerl::Registry>
+leave them), its message is captured as unhandled exception (mechanism
 C<auto.http.mod_perl>), unless the application captured the error itself.
+Like the official SDKs, which capture exceptions rather than statuses,
+only errors of Perl code count: what other modules note there (e.g.
+mod_proxy failing to reach its backend) is left alone. With
+L<Sentry::Integration::DieHandler> (enabled by default), a Perl die of the
+request; without it, the note of a response handler of mod_perl
+(C<SetHandler perl-script> or C<modperl>).
 
 Events captured during the request are held back and sent in the cleanup
 phase, after the response has been sent; the worker serves no other request

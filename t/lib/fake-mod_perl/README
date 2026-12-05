@@ -38,6 +38,9 @@ $r->notes                              APR::Table; mod_perl and
                                        ModPerl::Registry set 'error-notes'
                                        to the error a handler died with
 $r->status                             HTTP status of the response
+$r->handler                            the module serving the response,
+                                       e.g. perl-script, modperl,
+                                       proxy-server
 $r->pnotes($key[, $value])             Perl data of the request
 $r->is_initial_req                     false for subrequests and internal
                                        redirects

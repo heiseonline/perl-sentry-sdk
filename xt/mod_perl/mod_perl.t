@@ -45,8 +45,9 @@ chmod 0666, $cleanup_log or die "$cleanup_log: $!";
 my $json = JSON::PP->new->canonical;
 
 my ($sink_port, $sink_file, $sink_pid) = start_sink();
-my ($port, $plain_port, $parents_main_port, $parent_port, $explicit_port)
-  = free_ports(5);
+my ($port, $plain_port, $parents_main_port, $parent_port, $explicit_port,
+  $dead_port)
+  = free_ports(6);
 write_from_template("$here/$_.in" => "$dir/$_", SINK_PORT => $sink_port)
   for qw(startup.pl vhost-startup.pl);
 write_from_template(
@@ -60,6 +61,7 @@ write_from_template(
   PARENTS_MAIN_PORT => $parents_main_port,
   PARENT_PORT       => $parent_port,
   EXPLICIT_PORT     => $explicit_port,
+  DEAD_PORT         => $dead_port,
   USER              => $> == 0 ? "User www-data\nGroup www-data" : '',
 ) for qw(httpd.conf httpd-parents.conf);
 start_apache($_) for qw(httpd httpd-parents);
@@ -233,6 +235,27 @@ subtest 'an error page ends with the status and error of the failure' => sub {
       ['event',       'GET /handler/error-page', 'handler died', undef],
       ['transaction', 'GET /handler/error-page', undef, 'internal_error'],
     ];
+};
+
+subtest 'an error the handler captured itself is captured once' => sub {
+  my $res = $http->get("$base/handler/captures");
+
+  is_deeply [
+    $res->{status},
+    map { [$_->{type}, $_->{message}, $_->{mechanism}] } summaries(2)->@*
+    ],
+    [500, ['event', 'reported', 'generic'], ['transaction', undef, undef],];
+};
+
+# mod_proxy notes why the backend failed in error-notes, too
+subtest 'errors of other modules are left to them' => sub {
+  my $res = $http->get("$base/proxied");
+
+  is_deeply [
+    $res->{status},
+    map { [$_->{type}, $_->{name}, $_->{status}] } summaries(1)->@*
+    ],
+    [503, ['transaction', 'GET /proxied', 'unavailable']];
 };
 
 subtest 'a virtual host sharing the main interpreter is traced' => sub {

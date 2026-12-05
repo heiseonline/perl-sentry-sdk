@@ -162,13 +162,19 @@ sub set_flag ($self, $flag, $result) {
 }
 
 # Data set with set_data wins over a flag of the same key, as in
-# sentry-python
+# sentry-python. Sentry reads db.system.name, which replaces db.system;
+# older Relays (self-hosted Sentry) read only db.system, which the spans of
+# transactions of sentry-python 2 and sentry-ruby still send.
 sub _data ($self) {
-  my $flags = $self->_flags;
-  return $self->data if !$flags->%*;
+  my $flags  = $self->_flags;
+  my $data   = $self->data;
+  my $system = $data && $data->{'db.system.name'};
+  return $data
+    if !$flags->%* && (!defined $system || exists $data->{'db.system'});
   return {
     (map { ($_ => $flags->{$_} ? true : false) } keys $flags->%*),
-    ($self->data // {})->%*,
+    defined $system ? ('db.system' => $system) : (),
+    ($data // {})->%*,
   };
 }
 
@@ -243,7 +249,10 @@ A hash of tags; Sentry expects values of up to 200 characters.
 
 =head2 data
 
-A hash of further data, or C<undef>, see L</set_data>.
+A hash of further data, or C<undef>, see L</set_data>. Sent with
+C<db.system> next to C<db.system.name> (unless set): Sentry reads the
+latter, older versions (self-hosted Sentry) only the former, which
+transactions of sentry-python 2 and sentry-ruby still carry.
 
 =head2 start_timestamp, timestamp
 

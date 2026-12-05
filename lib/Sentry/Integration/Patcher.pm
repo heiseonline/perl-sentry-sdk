@@ -4,6 +4,7 @@ use Sentry::Base;
 use B              ();
 use Exporter       qw(import);
 use List::Util     qw(any);
+use mro            ();
 use Sentry::Logger qw(logger);
 use Scalar::Util   qw(set_prototype);
 use Sub::Util      qw(set_subname);
@@ -17,11 +18,12 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 our @EXPORT_OK
   = qw(around call_with_messages_at location_pattern restore_all when_loaded);
 
-my %Pending;     # module file => [callbacks]
-my %Loading;     # module file => 1 while the hook loads it itself
-my %Original;    # "Package::method" => original code ref
-my %Wrapped;     # "Package::method owner" => 1
-my %Imported;    # "Package::function" => original, copies of wrapped ones
+my %Pending;      # module file => [callbacks]
+my %Loading;      # module file => 1 while the hook loads it itself
+my %Original;     # "Package::method" => original code ref
+my %Inherited;    # "Package::method" => 1, wrapped where it was inherited
+my %Wrapped;      # "Package::method owner" => 1
+my %Imported;     # "Package::function" => original, copies of wrapped ones
 my $Hook_installed;
 
 # The wrapped packages: Carp looks through the wrapper's frames to the
@@ -64,24 +66,31 @@ sub around ($package, $method, $wrapper, $owner = '', %options) {
   my $name = "${package}::$method";
   return if $Wrapped{"$name $owner"};
 
-  my $orig = $package->can($method)
+  my $found = $package->can($method)
     or die "Cannot patch $name: no such method\n";
-  $Original{$name} //= $orig;
+  my $inherited = !_own_code($package, $method);
+  $Inherited{$name} = 1 if $inherited && !$Original{$name};
+  $Original{$name} //= $found;
   $Wrapped{"$name $owner"} = 1;
   push @CARP_NOT, $package unless any { $_ eq $package } @CARP_NOT;
+
+  # The wrapper of an inherited method shadows the parent's: what the parent
+  # defines later (e.g. methods replacing themselves on their first call) is
+  # looked up per call
+  my $orig = $inherited ? _inherited($package, $method) : $found;
 
   # XS methods may have a prototype (FCGI's are ($)); a wrapper without it
   # makes perl warn about the mismatch
   my $code = _in_package(
     $package,
-    B::svref_2object($orig)->XSUB && ($options{relocate_messages} // 1)
+    B::svref_2object($found)->XSUB && ($options{relocate_messages} // 1)
     ? _relocating_messages($wrapper, $orig)
     : sub { $wrapper->($orig, @_) },
     $options{records} && ($orig, $options{records})
   );
-  set_prototype(\&$code, prototype $orig) if defined prototype $orig;
+  set_prototype(\&$code, prototype $found) if defined prototype $found;
   _install($package, $method, $code);
-  _redirect_imports($orig, $code) if $options{imported};
+  _redirect_imports($found, $code) if $options{imported};
   return;
 }
 
@@ -104,18 +113,44 @@ sub _redirect_imports ($orig, $code) {
         next;
       }
 
-      # Since perl 5.22 a stash may hold a sub without glob
-      my $entry = $stash->{$name};
-      my $imported
-        = ref \$entry eq 'GLOB' ? *{$entry}{CODE}
-        : ref $entry eq 'CODE'  ? $entry
-        :                         undef;
+      my $imported = _code_of($stash->{$name});
       next if !$imported || $imported != $orig;
       $Imported{"${package}::$name"} //= $orig;
       _redefine("${package}::$name", $code);
     }
   }
   return;
+}
+
+# Calls the method $package inherits, as found at the time of the call. By
+# goto, which leaves no frame: Carp and C code (see _in_package) see the
+# caller as with the method itself.
+sub _inherited ($package, $method) {
+  return sub {
+    my $isa = mro::get_linear_isa($package);
+    for my $class ($isa->@[1 .. $#$isa], 'UNIVERSAL') {
+      my $code = _own_code($class, $method) or next;
+      goto &$code;
+    }
+    die qq{Can't locate object method "$method" via package "$package"\n};
+  };
+}
+
+# The sub $package defines itself, without creating a glob
+sub _own_code ($package, $name) {
+  my $stash = do {
+    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    \%{"${package}::"};
+  };
+  return _code_of($stash->{$name});
+}
+
+# Since perl 5.22 a stash may hold a sub without glob
+sub _code_of ($entry) {
+  return
+      ref \$entry eq 'GLOB' ? *{$entry}{CODE}
+    : ref $entry eq 'CODE'  ? $entry
+    :                         undef;
 }
 
 # Carp reports croak in a wrapped method where the method was called from a
@@ -234,7 +269,12 @@ sub _relocating_warn ($message, @) {
 sub restore_all () {
   for my $name (keys %Original) {
     my ($package, $method) = $name =~ /^(.+)::(\w+)$/;
-    _install($package, $method, delete $Original{$name});
+    my $orig = delete $Original{$name};
+    if (delete $Inherited{$name}) {
+      _uninstall($package, $method);
+    } else {
+      _install($package, $method, $orig);
+    }
   }
   _redefine($_, delete $Imported{$_}) for keys %Imported;
   %Pending = ();
@@ -255,6 +295,14 @@ sub _install ($package, $method, $code) {
   no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
   no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   *{$name} = set_subname($name, $code);
+  return;
+}
+
+# Lets $package inherit the method again. Takes the whole glob, which
+# holds nothing else for a method name.
+sub _uninstall ($package, $method) {
+  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  delete ${"${package}::"}{$method};
   return;
 }
 

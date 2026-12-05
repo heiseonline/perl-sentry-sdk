@@ -30,6 +30,29 @@ Revision history for Sentry-SDK
       project 42. A transport made without init dies on a DSN without
       project id instead of sending to project 0.
 
+    Integrations
+
+    - Methods instrumented where a module inherits them (Net::SMTP's
+      dataend, AnyEvent->timer and friends once AnyEvent has picked its
+      backend) call the parent's method as defined at the time of the
+      call: methods the parent redefines later, e.g. AnyEvent::Base's
+      signal on its first call, no longer run in their outdated version.
+    - DBI: do and the select* methods pass their arguments to the driver
+      as given; attributes left out were passed as undef. With
+      record_sql_params, the bind values of selectall_hashref no longer
+      include its attributes.
+    - mod_perl: a 5xx response is captured from its error-notes only if
+      Perl code died with them. Errors other modules note there (e.g.
+      mod_proxy failing to reach its backend) and errors the application
+      captured itself are no longer reported as unhandled exceptions.
+
+    Tracing
+
+    - Spans with db.system.name (all database integrations) carry
+      db.system as well, as sentry-python 2 and sentry-ruby still send
+      it: older Sentry versions (self-hosted) read only db.system for
+      their Queries view.
+
 2.0.0 2026-12-04T09:08:05Z
 
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the
