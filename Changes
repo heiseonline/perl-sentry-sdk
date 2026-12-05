@@ -3,24 +3,6 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
-  Incompatible changes
-
-    - The Cookie and Set-Cookie headers are always filtered, also with
-      send_default_pii, as in sentry-python: they sent the cookies of
-      names the SDK did not know (other session cookies) in full. With
-      send_default_pii the cookies are still sent apart, sensitive ones
-      filtered.
-    - Options that turn something on or off (send_default_pii, debug,
-      enable_logs ...) take Perl's and JSON booleans and the words
-      true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
-      SENTRY_SEND_DEFAULT_PII: send_default_pii => "false" sent personal
-      data. Other values are ignored with a warning. Migration: pass
-      booleans or one of those words.
-    - before_send, before_send_transaction and event processors get stack
-      traces as they are sent (hashes with "lineno", source lines and
-      variables), no longer as objects of the SDK. Migration: hooks that
-      called methods of frames read the fields of Sentry's protocol.
-
   Dependencies
 
     - IO::Compress::Gzip is no longer used; Compress::Raw::Zlib (core,
@@ -213,6 +195,16 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - The Cookie and Set-Cookie headers are always filtered, also with
+      send_default_pii, as in sentry-python: they sent the cookies of
+      names the SDK did not know (other session cookies) in full. With
+      send_default_pii the cookies are still sent apart, sensitive ones
+      filtered.
+    - Options that turn something on or off (send_default_pii, debug,
+      enable_logs ...) take Perl's and JSON booleans and the words
+      true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
+      SENTRY_SEND_DEFAULT_PII: send_default_pii => "false" sent personal
+      data. Other values are ignored with a warning.
     - Source lines of stack traces and the fingerprint built from them
       (group_by_context_line) sent hard-coded credentials, e.g.
       connect(password => 'S3cret'); Relay's scrubbing does not reach
@@ -301,6 +293,9 @@ Revision history for Sentry-SDK
 
     Event data
 
+    - before_send, before_send_transaction and event processors get stack
+      traces as they are sent (hashes with "lineno", source lines and
+      variables), no longer as objects of the SDK.
     - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die
       messages of code without "use utf8") arrived double encoded, each
       non-ASCII character as two or more wrong ones. They are sent as
