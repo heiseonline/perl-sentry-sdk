@@ -16,6 +16,10 @@ Revision history for Sentry-SDK
       as given; attributes left out were passed as undef. With
       record_sql_params, the bind values of selectall_hashref no longer
       include its attributes.
+    - mod_perl: a 5xx response is captured from its error-notes only if
+      Perl code died with them. Errors other modules note there (e.g.
+      mod_proxy failing to reach its backend) and errors the application
+      captured itself are no longer reported as unhandled exceptions.
 
     Tracing
 

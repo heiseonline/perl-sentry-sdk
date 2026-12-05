@@ -9,6 +9,7 @@ use Apache2::RequestIO  ();
 use Apache2::RequestRec ();
 use Apache2::SubRequest ();
 use Apache2::Connection ();
+use Sentry::SDK         ();
 use Time::HiRes         ();
 
 sub handler {
@@ -17,6 +18,12 @@ sub handler {
 
   die "handler died\n"
     if $path eq '/handler/dies' || $path eq '/handler/error-page';
+
+  if ($path eq '/handler/captures') {
+    eval { die "reported\n" };
+    Sentry::SDK->capture_exception($@);
+    die $@;
+  }
 
   if ($path eq '/handler/redirect') {
     $r->internal_redirect('/registry/dies.pl');

@@ -12,6 +12,8 @@ LogLevel warn
 LoadModule mpm_prefork_module @MODULES@/mod_mpm_prefork.so
 LoadModule authz_core_module @MODULES@/mod_authz_core.so
 LoadModule perl_module @MODULES@/mod_perl.so
+LoadModule proxy_module @MODULES@/mod_proxy.so
+LoadModule proxy_http_module @MODULES@/mod_proxy_http.so
 
 StartServers 1
 MinSpareServers 1
@@ -50,6 +52,11 @@ PerlPostConfigRequire "@DIR@/startup.pl"
 # status
 <Location /handler/error-page>
   ErrorDocument 500 /registry/hello.pl
+</Location>
+
+# A backend nobody listens on: mod_proxy answers 503
+<Location /proxied>
+  ProxyPass http://127.0.0.1:@DEAD_PORT@/
 </Location>
 
 # Shares the interpreter of the main server, which initialized the SDK
