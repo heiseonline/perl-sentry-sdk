@@ -16,7 +16,6 @@ use POSIX       ();
 use Time::HiRes;
 
 use constant _STARTUP_TIMEOUT => 20;
-use constant OK               => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
 
 # Real PSGI servers without a cleanup phase (psgix.cleanup), also preforking
 # ones: the events of a request that died must leave its worker before the
@@ -120,7 +119,7 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
   for my $server (@SERVERS) {
     it "sends the events of a failed request in its worker ($server->[0])" =>
       sub {
-        my $sentry = Local::HttpServer->start((OK) x 2);
+        my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
         my $port   = free_port();
         my $pid    = start_server($server, $port, $sentry);
 
@@ -141,8 +140,8 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
       };
 
     it "answers before sending ($server->[0])" => sub {
-      my $sentry
-        = Local::HttpServer->start(OK, Local::HttpServer->slow_ok(3));
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok,
+        Local::HttpServer->slow_ok(3));
       my $port = free_port();
       my $pid  = start_server($server, $port, $sentry);
 
@@ -165,8 +164,8 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
 
     # Each worker hands its events to a sender process of its own
     it "serves the next request while sending ($server->[0])" => sub {
-      my $sentry
-        = Local::HttpServer->start(OK, (Local::HttpServer->slow_ok(1.5)) x 3);
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok,
+        (Local::HttpServer->slow_ok(1.5)) x 3);
       my $port = free_port();
       my $pid  = start_server($server, $port, $sentry);
 

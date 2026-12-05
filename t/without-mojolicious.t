@@ -26,9 +26,8 @@ print join ',', sort grep {m{\A(?:Mojo|Mojolicious|ojo)[/.]}} keys %INC;
 PERL
 
 sub run_application ($hide_mojolicious) {
-  my $server
-    = Local::HttpServer->start("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-  my $dsn = 'http://key@127.0.0.1:' . $server->port . '/1';
+  my $server = Local::HttpServer->start(Local::HttpServer->ok);
+  my $dsn    = 'http://key@127.0.0.1:' . $server->port . '/1';
 
   open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
     '-Mfeature=signatures', '-M-warnings=experimental::signatures', '-e',
