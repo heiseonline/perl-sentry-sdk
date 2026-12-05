@@ -1001,6 +1001,13 @@ loaded in production must not die over its configuration, unlike
 sentry-python, which raises an error. The client keeps the options it
 uses, see L<Sentry::Client/"get_options">.
 
+Options that turn something on or off take Perl's booleans (C<1>, C<0>,
+C<''>, C<undef>, C<!!1>, C<!!0>), JSON booleans (L<JSON::PP::Boolean>, as
+configuration files decode them) and the words of sentry-python's
+environment variables: C<true>, C<t>, C<yes>, C<y>, C<on>, C<false>, C<f>,
+C<no>, C<n>, C<off> (any case). Other values, e.g. C<"disabled"> or C<2>,
+are invalid: a string like C<"false"> would otherwise be true.
+
 The options by topic:
 
 =over

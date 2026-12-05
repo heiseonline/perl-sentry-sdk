@@ -3,6 +3,14 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Incompatible changes
+
+    - Options that turn something on or off (send_default_pii, debug,
+      enable_logs ...) take Perl's and JSON booleans and the words true/false,
+      t/f, yes/no, y/n, on/off, 1/0 (any case), like SENTRY_SEND_DEFAULT_PII.
+      send_default_pii => "false" sent personal data. Other values are
+      ignored with a warning. Migration: pass booleans or one of those words.
+
   Fixes
 
     Events that were lost

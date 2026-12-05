@@ -177,12 +177,6 @@ sub _validated ($name, $value) {
 use constant _ENV_OPTIONS => qw(dsn environment max_breadcrumbs release
   send_default_pii traces_sample_rate);
 
-# Words for flags as sentry-python reads them (env_to_bool). Perl's truth
-# would turn "false" and "off" on.
-my %ENV_FLAGS = (
-  (map { ($_ => 1) } qw(true t yes y on 1)),
-  (map { ($_ => 0) } qw(false f no n off 0)),
-);
 my %ENV_PARSERS = (send_default_pii => \&_env_flag);
 
 # A copy of the options with values from the environment for missing ones.
@@ -250,8 +244,8 @@ sub report_invalid_env ($package, $options) {
 # Unlike sentry-python, other words are no flag: whether personal data is
 # sent must not hinge on a typo
 sub _env_flag ($value) {
-  return $ENV_FLAGS{ lc $value }
-    // die "not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)\n";
+  return Sentry::Env::flag($value)
+    // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
 # Like sentry-python's has_tracing_enabled
@@ -276,14 +270,11 @@ sub _code ($value) {
   return $value;
 }
 
+# Also JSON booleans from configuration files and flag words, as in the
+# environment
 sub _flag ($value) {
-  die "not a boolean\n" if ref $value && !_is_boolean($value);
-  return !!$value;
-}
-
-# JSON booleans from configuration files
-sub _is_boolean ($value) {
-  return blessed $value && $value->isa('JSON::PP::Boolean');
+  return Sentry::Env::flag($value)
+    // die "not a boolean or flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
 sub _rate ($value) {
