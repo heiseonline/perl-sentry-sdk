@@ -1,15 +1,17 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                  qw(blessed weaken);
-use Sentry::Guard                 ();
-use Sentry::Integration::Patcher  ();
-use Sentry::Runtime               qw(PSGI);
-use Sentry::Scope                 ();
-use Sentry::Stacktrace            ();
-use Sentry::Stacktrace::Registry  ();
-use Sentry::Web::Request          qw(guarded);
-use Sentry::Web::RequestData::CGI ();
+use Scalar::Util                                  qw(blessed weaken);
+use Sentry::Guard                                 ();
+use Sentry::Integration::CGIApplication::Dispatch ();
+use Sentry::Integration::Patcher                  ();
+use Sentry::Runtime                               qw(PSGI);
+use Sentry::Scope                                 ();
+use Sentry::Stacktrace                            ();
+use Sentry::Stacktrace::Registry                  ();
+use Sentry::Try                                   qw(try_catch);
+use Sentry::Web::Request                          qw(guarded);
+use Sentry::Web::RequestData::CGI                 ();
 
 use constant {
   _HTTP_OK                    => 200,
@@ -64,6 +66,7 @@ sub install ($self) {
       $self->activate;
     }
   );
+  Sentry::Integration::CGIApplication::Dispatch->install(__PACKAGE__);
   return;
 }
 
@@ -153,12 +156,16 @@ sub _prerun ($c, $rm) {
         if $env->{'psgix.cleanup'};
     }
 
+    my $data = Sentry::Web::RequestData::CGI->new(cgi => $c->query);
+    $state->{method} = try_catch(sub { $data->method }, sub ($) {undef});
     $state->{requested_run_mode} = $rm;
 
+    my $route = Sentry::Integration::CGIApplication::Dispatch->route;
     $state->{request} = Sentry::Web::Request->begin(
-      data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
-      name   => _transaction_name($c, $rm),
-      source => 'component',
+      data => $data,
+      defined $route
+      ? (name => _with_method($state, $route), source => 'route')
+      : (name => _transaction_name($c, $state, $rm), source => 'component'),
       origin => 'auto.http.cgi_application',
     );
     _describe_run_mode($c, $rm, $rm);
@@ -176,15 +183,23 @@ sub _after_prerun ($c, @) {
   my $mode    = $c->prerun_mode;
   $mode = $state->{requested_run_mode} if !length $mode;
   guarded(sub {
-    $request->set_name(_transaction_name($c, $mode), 'component');
+    $request->set_name(_transaction_name($c, $state, $mode), 'component');
     _describe_run_mode($c, $state->{requested_run_mode}, $mode);
     _name_run_modes($c);
   });
   return;
 }
 
-sub _transaction_name ($c, $rm) {
-  return ref($c) . '#' . _run_mode({ $c->run_modes }, $rm);
+# The key of the run mode, not the method it runs: what the application
+# calls it in links and its dispatch table
+sub _transaction_name ($c, $state, $rm) {
+  return _with_method($state,
+    ref($c) . '#' . _run_mode({ $c->run_modes }, $rm));
+}
+
+sub _with_method ($state, $name) {
+  my $method = $state->{method};
+  return length($method // '') ? "$method $name" : $name;
 }
 
 # A run mode the application lacks runs its AUTOLOAD mode, or fails: the
@@ -373,7 +388,8 @@ L<CGI::Application::Plugin::Sentry/Sending>).
 Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
 its transaction is renamed after the class and run mode and no second one is
-started.
+started. Requests L<CGI::Application::Dispatch> dispatches are named after
+the rule that matched (see L<CGI::Application::Plugin::Sentry/Routes>).
 
 Run modes given as anonymous subroutines are named after them with
 L<Sub::Util/set_subname>, e.g. C<My::App::start (run mode)>: Sentry groups

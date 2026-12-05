@@ -322,7 +322,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
         payloads_sent($transport)->@*],
       [[
         'transaction',
-        'My::App#hello',
+        'GET My::App#hello',
         {
           url          => 'http://example.com/cgi-bin/app.pl',
           method       => 'GET',

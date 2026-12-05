@@ -86,6 +86,87 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
 {
 
+  # Run modes whose keys differ from the code they run
+  package My::Keyed;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('show');
+    $self->run_modes(
+      show     => 'display_page',
+      list     => sub ($self) {'list'},
+      AUTOLOAD => 'not_found',
+    );
+  }
+
+  sub display_page ($self)      {'show'}
+  sub not_found    ($self, $rm) {'not found'}
+}
+
+{
+
+  # Dispatches by path with a table of its own, reporting the route
+  package My::Routed;
+  use Sentry::Base 'CGI::Application';
+  use List::Util qw(pairs);
+
+  my @routes = (
+    qr{\A/articles/\d+\z} => ['/articles/:id', 'article'],
+    qr{\A/?\z}            => ['/',             'home'],
+  );
+
+  sub setup ($self) {
+    $self->start_mode('home');
+    $self->run_modes([qw(home article)]);
+  }
+
+  sub cgiapp_prerun ($self, $rm) {
+    my $query = $self->query;
+    my ($route)
+      = map { $_->value } grep { $query->path_info =~ $_->key } pairs @routes;
+    return if !$route;
+    Sentry::SDK->set_transaction_name($query->request_method . " $route->[0]",
+      'route');
+    $self->prerun_mode($route->[1]);
+  }
+
+  sub home ($self) {'home'}
+
+  sub article ($self) {
+    Sentry::SDK->capture_message('article');
+    return 'article';
+  }
+}
+
+{
+
+  # One run mode serves all content, named after the kind it loaded
+  package My::FrontController;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('serve');
+    $self->run_modes([qw(serve)]);
+    $self->error_mode('error_page') if $self->query->param('error_page');
+  }
+
+  sub serve ($self) {
+    my $query = $self->query;
+    die "database down\n" if $query->param('fail_early');
+    Sentry::SDK->set_transaction_name(
+      $query->request_method . ' My::Content::Article');
+    die "article broken\n" if $query->param('fail');
+    return 'article';
+  }
+
+  sub error_page ($self, $error) {
+    $self->header_props(-status => 500);
+    return 'error';
+  }
+}
+
+{
+
   # Groups its requests by page, renaming them the ways an application can
   package My::Renaming;
   use Sentry::Base 'My::Plain';
@@ -247,14 +328,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       [
         {
           type      => 'event',
-          name      => 'My::Plain#hello',
+          name      => 'GET My::Plain#hello',
           message   => 'hello',
           mechanism => undef,
           status    => undef,
         },
         {
           type      => 'transaction',
-          name      => 'My::Plain#hello',
+          name      => 'GET My::Plain#hello',
           message   => undef,
           mechanism => undef,
           status    => 'ok',
@@ -268,7 +349,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply run_modes,
         event_and_transaction(
-          transaction => 'My::Redirecting#hello',
+          transaction => 'GET My::Redirecting#hello',
           source      => 'component',
           tags        => {
             runmode             => 'hello',
@@ -284,7 +365,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply run_modes,
         event_and_transaction(
-          transaction => 'My::Redirecting#hello',
+          transaction => 'GET My::Redirecting#hello',
           source      => 'component',
           tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
           cgiapp => undef,
@@ -296,7 +377,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply run_modes,
         event_and_transaction(
-          transaction => 'My::Redirecting#hello',
+          transaction => 'GET My::Redirecting#hello',
           source      => 'component',
           tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
           cgiapp => { requested_run_mode => 'x1234' },
@@ -311,7 +392,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           'late',
           {
             type        => 'transaction',
-            transaction => 'My::LateRunModes#late',
+            transaction => 'GET My::LateRunModes#late',
             source      => 'component',
             tags => { runmode => 'late', 'cgiapp.class' => 'My::LateRunModes' },
             cgiapp => undef,
@@ -330,14 +411,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           'no x1234',
           {
             type        => 'transaction',
-            transaction => 'My::Autoloading#AUTOLOAD',
+            transaction => 'GET My::Autoloading#AUTOLOAD',
             source      => 'component',
             tags        =>
             { runmode => 'AUTOLOAD', 'cgiapp.class' => 'My::Autoloading' },
             cgiapp => { requested_run_mode => 'x1234' },
           },
           event_and_transaction(
-            transaction => 'My::Autoloading#hello',
+            transaction => 'GET My::Autoloading#hello',
             source      => 'component',
             tags => { runmode => 'hello', 'cgiapp.class' => 'My::Autoloading' },
             cgiapp => undef,
@@ -351,7 +432,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply run_modes,
         event_and_transaction(
-          transaction => 'My::Plain#<unknown>',
+          transaction => 'GET My::Plain#<unknown>',
           source      => 'component',
           tags   => { runmode => '<unknown>', 'cgiapp.class' => 'My::Plain' },
           cgiapp => { requested_run_mode => 'x1234' },
@@ -373,6 +454,83 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         'My::Callbacks::other (run mode)',
         'My::Callbacks::also (run mode)',
       ];
+  };
+
+  describe 'names requests after the run mode key' => sub {
+    it 'with the HTTP method, whatever code it runs' => sub {
+      run_app('My::Keyed', QUERY_STRING => "rm=$_") for qw(show list nope);
+      run_app(
+        'My::Keyed',
+        QUERY_STRING   => 'rm=show',
+        REQUEST_METHOD => 'POST'
+      );
+
+      is_deeply named,
+        [
+          map { ['transaction', $_, { source => 'component' }] }
+          'GET My::Keyed#show',
+          'GET My::Keyed#list',
+          'GET My::Keyed#AUTOLOAD',
+          'POST My::Keyed#show',
+        ];
+    };
+  };
+
+  describe 'requests the application routed' => sub {
+    it 'are named after the route, whatever run mode prerun chose' => sub {
+      run_app('My::Routed', PATH_INFO => '/articles/42');
+
+      is_deeply named,
+        [
+          ['event',       'GET /articles/:id', undef],
+          ['transaction', 'GET /articles/:id', { source => 'route' }],
+        ];
+    };
+
+    it 'are named after the run mode without a route' => sub {
+      run_app('My::Routed', PATH_INFO => '/nowhere');
+
+      is_deeply named,
+        [['transaction', 'GET My::Routed#home', { source => 'component' }]];
+    };
+  };
+
+  describe 'front controllers naming requests at run time' => sub {
+    my $served = sub (%params) {
+      my $query = join '&', map {"$_=$params{$_}"} sort keys %params;
+      eval { run_app('My::FrontController', QUERY_STRING => $query); 1 };
+      return [map { [$_->[0], $_->[1], ($_->[2] // {})->{source}] }
+          named->@*];
+    };
+
+    it 'keep the name' => sub {
+      is_deeply $served->(),
+        [['transaction', 'GET My::Content::Article', 'custom']];
+    };
+
+    it 'keep the name when the run mode dies' => sub {
+      is_deeply $served->(fail => 1),
+        [
+          ['event',       'GET My::Content::Article', undef],
+          ['transaction', 'GET My::Content::Article', 'custom'],
+        ];
+    };
+
+    it 'keep the name when error_mode answers' => sub {
+      is_deeply $served->(fail => 1, error_page => 1),
+        [
+          ['event',       'GET My::Content::Article', undef],
+          ['transaction', 'GET My::Content::Article', 'custom'],
+        ];
+    };
+
+    it 'keep the run mode for errors before the name is set' => sub {
+      is_deeply $served->(fail_early => 1),
+        [
+          ['event',       'GET My::FrontController#serve', undef],
+          ['transaction', 'GET My::FrontController#serve', 'component'],
+        ];
+    };
   };
 
   describe 'requests the application renamed' => sub {
@@ -418,8 +576,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply named,
         [
-          ['event',       'My::Renaming#page', undef],
-          ['transaction', 'My::Renaming#page', { source => 'component' }],
+          ['event',       'GET My::Renaming#page', undef],
+          ['transaction', 'GET My::Renaming#page', { source => 'component' }],
         ];
     };
   };

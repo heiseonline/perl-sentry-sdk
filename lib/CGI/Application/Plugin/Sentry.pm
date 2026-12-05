@@ -162,17 +162,18 @@ persistent process it would be kept for all later requests otherwise. The
 same holds for an application that overrides C<run>: what it does before
 or after calling the inherited C<run> happens in the scopes of the process.
 
-The transaction is named after the application's class and run mode (e.g.
-C<My::Article#show>, source C<component>), the one C<prerun_mode> chose if
-any, also one registered in C<cgiapp_prerun> (as by
-L<CGI::Application::Plugin::AutoRunmode>); events get the tags C<runmode>
-and C<cgiapp.class> (the application's class). A run mode the application
-lacks counts as C<AUTOLOAD>, which runs it, or as C<E<lt>unknownE<gt>>
-without one, so that no value of the run mode parameter makes names and
-tags of its own (Sentry groups performance data by transaction name).
-Whenever a run mode other than the one asked for runs (also one
-C<prerun_mode> chose, e.g. a login page), the one asked for is in the
-context C<cgiapp> (C<requested_run_mode>), and in the tag
+The transaction is named after the HTTP method, the application's class
+and the run mode (e.g. C<GET My::Article#show>, source C<component>): the
+key of the run mode in C<run_modes>, not the method or code it runs. It is
+the one C<prerun_mode> chose if any, also one registered in
+C<cgiapp_prerun> (as by L<CGI::Application::Plugin::AutoRunmode>); events
+get the tags C<runmode> and C<cgiapp.class> (the application's class). A
+run mode the application lacks counts as C<AUTOLOAD>, which runs it, or as
+C<E<lt>unknownE<gt>> without one, so that no value of the run mode
+parameter makes names and tags of its own (Sentry groups performance data
+by transaction name). Whenever a run mode other than the one asked for
+runs (also one C<prerun_mode> chose, e.g. a login page), the one asked for
+is in the context C<cgiapp> (C<requested_run_mode>), and in the tag
 C<runmode.requested> if the application has it. The transaction gets the
 HTTP status from C<header_props>
 (C<-status>, default 200, or 302 for redirects). With C<header_type('none')> it gets
@@ -184,6 +185,60 @@ C<multipart/form-data> without uploads) and JSON bodies, filtered by
 L<Sentry::DataScrubber> and limited by C<max_request_body_size>. Other
 bodies are never sent. The request data is collected and scrubbed only when
 an event or a sampled transaction needs it.
+
+=head2 Routes
+
+Dispatched by L<CGI::Application::Dispatch> (also its C<::Regexp> and
+C<::PSGI> variants), the transaction is named after the method and the
+rule of the dispatch table that matched, source C<route>, e.g.
+C<GET /:app/:rm/:id> (without the C<[post]> a rule may be restricted to;
+the rules of C<::Regexp> as written, C<qr//> ones by their pattern).
+Requests of a subclass with a C<_parse_path> of its own that doesn't call
+the inherited one are named after the run mode.
+
+An application with a dispatch table of its own reports the route that
+matched with source C<route> in C<cgiapp_prerun> or later. The SDK's
+names after the run mode don't replace it:
+
+  my @routes = (
+    [qr{\A/articles/\d+\z} => '/articles/:id', 'article'],
+    [qr{\A/search\z}       => '/search',       'search'],
+  );
+
+  sub cgiapp_prerun {
+    my ($self) = @_;
+    my $query = $self->query;
+    for (@routes) {
+      my ($pattern, $route, $run_mode) = @$_;
+      next if $query->path_info !~ $pattern;
+      Sentry::SDK->set_transaction_name($query->request_method . " $route",
+        'route');
+      return $self->prerun_mode($run_mode);
+    }
+  }
+
+Report it there or later: before (e.g. in a C<mode_param> code ref) the
+request may not have begun yet, and the name would be lost.
+
+=head2 Front controllers: naming transactions at run time
+
+An application whose single run mode serves all pages (a front
+controller) would get one transaction name for all of them. Name the
+transaction after what the run mode loaded, once it knows, with the source
+C<custom>, which the SDK never replaces, also when the run mode dies
+later:
+
+  sub serve {
+    my ($self)  = @_;
+    my $content = My::Content->load($self->query->path_info);
+    Sentry::SDK->set_transaction_name(
+      $self->query->request_method . ' ' . ref $content);
+    return $content->render;
+  }
+
+Keep the names few: the kinds of content (C<GET My::Content::Article>),
+never ids, titles or paths. Errors before the name is set (e.g. while
+loading the content) keep the name after the run mode.
 
 =head2 Sending
 

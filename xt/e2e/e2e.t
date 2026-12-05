@@ -1110,7 +1110,7 @@ subtest 'FastCGI application' => sub {
   my $callee  = $event{'frontend transaction /recommendations/'};
   plan skip_all => 'not in Sentry' if !$profile;
   my $trace = $profile->{contexts}{trace};
-  is $profile->{title}, 'My::Shop::Account#profile', 'named after class and run mode';
+  is $profile->{title}, 'GET My::Shop::Account#profile', 'named after method, class and run mode';
   # The plugin initializes during a request, whose %ENV is the request's
   is_deeply [map { tag($profile, $_) } qw(release environment)],
     [$ENV{SENTRY_RELEASE}, $ENV{SENTRY_ENVIRONMENT}],
@@ -1165,7 +1165,7 @@ subtest 'Template Toolkit error through CGI::Application::Plugin::TT' => sub {
 subtest 'unknown run mode' => sub {
   my $tx = $event{'account transaction #AUTOLOAD'};
   plan skip_all => 'not in Sentry' if !$tx;
-  is $tx->{title}, 'My::Shop::Account#AUTOLOAD', 'named after the fallback';
+  is $tx->{title}, 'GET My::Shop::Account#AUTOLOAD', 'named after the fallback';
   is $tx->{contexts}{'cgiapp.requested_run_mode'} // $tx->{contexts}{cgiapp}{requested_run_mode},
     'nonsense', 'requested run mode in the context'
     or diag explain $tx->{contexts};
@@ -1285,7 +1285,7 @@ subtest 'mod_perl application' => sub {
   my $report = $event{'modperl transaction #report'};
   plan skip_all => 'not in Sentry' if !$page || !$report;
   my $trace = $report->{contexts}{trace};
-  is $report->{title}, 'My::Shop::Report#report', 'named after class and run mode';
+  is $report->{title}, 'GET My::Shop::Report#report', 'named after method, class and run mode';
   is $trace->{op},     'http.server', 'op';
   is $trace->{status}, 'ok',          'status';
 

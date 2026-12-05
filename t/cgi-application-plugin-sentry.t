@@ -352,7 +352,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         $transaction->{contexts}{trace}{status},
         $transaction->{tags}{'http.status_code'},
         ],
-        ['My::Application#mode1', { source => 'component' }, 'ok', 200];
+        ['GET My::Application#mode1', { source => 'component' }, 'ok', 200];
     };
   };
 
@@ -512,14 +512,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
             {
               type        => 'event',
               message     => 'hello',
-              transaction => 'My::ApplicationExiting#mode1',
+              transaction => 'GET My::ApplicationExiting#mode1',
               status      => undef,
               user        => undef
             },
             {
               type        => 'transaction',
               message     => undef,
-              transaction => 'My::ApplicationExiting#mode1',
+              transaction => 'GET My::ApplicationExiting#mode1',
               status      => 'ok',
               user        => undef
             },
@@ -543,14 +543,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
             {
               type        => 'event',
               message     => 'remembers',
-              transaction => 'My::ApplicationReused#remembers',
+              transaction => 'GET My::ApplicationReused#remembers',
               status      => undef,
               user        => $remembered
             },
             {
               type        => 'transaction',
               message     => undef,
-              transaction => 'My::ApplicationReused#remembers',
+              transaction => 'GET My::ApplicationReused#remembers',
               status      => 'ok',
               user        => $remembered
             },
@@ -558,28 +558,28 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               type    => 'event',
               message =>
               'Error executing class callback in prerun stage: prerun failed',
-              transaction => 'My::ApplicationReused#mode1',
+              transaction => 'GET My::ApplicationReused#mode1',
               status      => undef,
               user        => undef
             },
             {
               type        => 'transaction',
               message     => undef,
-              transaction => 'My::ApplicationReused#mode1',
+              transaction => 'GET My::ApplicationReused#mode1',
               status      => 'internal_error',
               user        => undef
             },
             {
               type        => 'event',
               message     => 'hello',
-              transaction => 'My::ApplicationReused#mode1',
+              transaction => 'GET My::ApplicationReused#mode1',
               status      => undef,
               user        => undef
             },
             {
               type        => 'transaction',
               message     => undef,
-              transaction => 'My::ApplicationReused#mode1',
+              transaction => 'GET My::ApplicationReused#mode1',
               status      => 'ok',
               user        => undef
             },
@@ -824,7 +824,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           'Error executing class callback in prerun stage: prerun failed',
           $mechanism,
           'internal_error',
-          'My::ApplicationDyingInPrerun#mode1',
+          'GET My::ApplicationDyingInPrerun#mode1',
           1
         ];
     };

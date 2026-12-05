@@ -552,8 +552,12 @@ describe 'Sentry::Integration::FCGI' => sub {
       ],
       [
         'hello',
-        ['event',       'My::App#hello', undef,       undef, { id => 'jane' }],
-        ['transaction', 'My::App#hello', 'component', 'ok',  { id => 'jane' }],
+        ['event', 'GET My::App#hello', undef, undef, { id => 'jane' }],
+        [
+          'transaction', 'GET My::App#hello',
+          'component',   'ok',
+          { id => 'jane' }
+        ],
       ];
   };
   it 'keeps the name a CGI::Application in a CGI::Fast loop gave' => sub {
@@ -632,7 +636,7 @@ describe 'Sentry::Integration::FCGI' => sub {
         $response =~ /(missing)\z/,
         map { [$_->@{qw(type name status)}] } summaries->@*
       ],
-      ['missing', ['transaction', 'My::App#own_header', 'not_found']];
+      ['missing', ['transaction', 'GET My::App#own_header', 'not_found']];
     };
 
   # Loops that restore the process's environment after each request: the
@@ -720,8 +724,8 @@ describe 'Sentry::Integration::FCGI' => sub {
       [
         'hello',
         'after the response',
-        ['event',       'My::App#hello', undef, { id => 'jane' }],
-        ['transaction', 'My::App#hello', 'ok',  { id => 'jane' }],
+        ['event',       'GET My::App#hello', undef, { id => 'jane' }],
+        ['transaction', 'GET My::App#hello', 'ok',  { id => 'jane' }],
       ];
     };
 

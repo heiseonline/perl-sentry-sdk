@@ -5,6 +5,21 @@ Revision history for Sentry-SDK
 
   Incompatible changes
 
+    - CGI::Application: transaction names start with the HTTP method
+      ("GET My::App#show"), as those of the other web integrations do, so
+      that GET and POST of a run mode (form and submission) are measured
+      apart. All CGI::Application transactions get new names once:
+      alerts, dashboards and queries by transaction name need the new
+      ones.
+    - CGI::Application::Dispatch (and its ::Regexp and ::PSGI variants):
+      the transactions of the applications it dispatches to are named
+      after the method and the rule of the dispatch table that matched,
+      source route ("GET /:app/:rm/:id"), instead of class and run mode.
+    - Integrations no longer replace a transaction name of source route
+      with names of their own after run modes or URLs: an application with
+      a dispatch table of its own reports the route that matched with
+      Sentry::SDK->set_transaction_name($route, 'route') in cgiapp_prerun.
+      Names of source custom were kept already.
     - Options that turn something on or off (send_default_pii, debug,
       enable_logs ...) take Perl's and JSON booleans and the words
       true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like

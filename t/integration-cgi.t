@@ -325,7 +325,7 @@ PERL
 
     is_deeply transactions($run),
       [{
-        name        => 'My::App#start',
+        name        => 'GET My::App#start',
         source      => 'component',
         origin      => 'auto.http.cgi_application',
         status      => 'ok',
@@ -369,7 +369,7 @@ PERL
 
       is_deeply transactions($run),
       [{
-        name        => 'My::App#start',
+        name        => 'GET My::App#start',
         source      => 'component',
         origin      => 'auto.http.cgi_application',
         status      => 'ok',
