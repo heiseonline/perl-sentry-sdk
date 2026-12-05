@@ -58,8 +58,11 @@ sub sent_as ($message, %options) {
     { message => $message }
   );
   my $request = $sender->requests->[0];
-  return [$request->{headers}{'Content-Encoding'},
-    substr($request->{raw}, 0, 2)];
+  return [
+    $request->{headers}{'Content-Encoding'},
+    substr($request->{raw}, 0, 2),
+    $request->{body}{message} eq $message
+  ];
 }
 
 sub sent_types ($http) {
@@ -189,7 +192,7 @@ describe 'Sentry::Transport::Http' => sub {
         sent_as($large), sent_as('hi'),
         sent_as($large, transport_compression_level => 0),
         ],
-        [["gzip", "\x1f\x8b"], [undef, '{"'], [undef, '{"']];
+        [["gzip", "\x1f\x8b", !!1], [undef, '{"', !!1], [undef, '{"', !!1]];
     };
 
     it 'sends transactions as envelopes' => sub {
