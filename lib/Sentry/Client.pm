@@ -20,6 +20,7 @@ use Sentry::Hook                        qw(call_hook);
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
+use Sentry::Integration::Patcher        ();
 use Sentry::Logger                      qw(logger);
 use Sentry::Normalizer                  ();
 use Sentry::Severity                    ();
@@ -169,6 +170,15 @@ sub setup_integrations ($self) {
 has _integrations_by_class => sub ($self) {
   +{ map { (ref $_ => $_) } $self->integrations->@* };
 };
+
+# Modules the application loaded past the integrations' @INC hook (e.g.
+# from a directory put in front of it after init) are patched now, so that
+# the transaction gets their spans. The client, not the scope: it sets up
+# the integrations.
+sub before_start_transaction ($self) {
+  Sentry::Integration::Patcher::run_pending();
+  return;
+}
 
 # The instance of the given integration class this client uses, if any.
 # Called on every instrumented call.
@@ -931,6 +941,12 @@ While the transport is unhealthy, transactions are sampled with their rate
 divided by 2 to the power of this, see
 L<Sentry::SDK/"enable_backpressure_handling">. 0 while tracing is
 disabled.
+
+=head2 before_start_transaction
+
+Called by L<Sentry::Scope/"start_transaction"> first: patches modules that
+were loaded without passing the integrations' C<@INC> hook (see
+L<Sentry::Integration::Patcher/"run_pending">).
 
 =head2 capture_message, capture_exception, capture_event
 

@@ -7,8 +7,10 @@ use Sentry::Integration::Patcher qw(restore_all when_loaded);
 # Local::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
 use Capture::Tiny 'capture_stderr';
-use List::Util    ();
-use Sentry::Scope ();
+use List::Util                ();
+use Sentry::Scope             ();
+use Sentry::SDK               ();
+use Sentry::Transport::Memory ();
 
 {
 
@@ -310,11 +312,27 @@ describe 'Sentry::Integration::Patcher' => sub {
 
     it 'catches up with them when a transaction starts' => sub {
       my $ran = 0;
+      Sentry::SDK->init({
+        transport            => Sentry::Transport::Memory->new,
+        default_integrations => 0,
+      });
       when_loaded('Lazy::BeforeTransaction' => sub { $ran++ });
       $INC{'Lazy/BeforeTransaction.pm'} = __FILE__;
       Sentry::Scope->get_current_scope->start_transaction({ name => 'job' });
+      Sentry::SDK->close;
+      Sentry::Scope->_reset;
 
       is $ran, 1;
+    };
+
+    # The client sets up the integrations, whose patches these are
+    it 'leaves them be at a transaction without client' => sub {
+      my $ran = 0;
+      when_loaded('Lazy::WithoutClient' => sub { $ran++ });
+      local $INC{'Lazy/WithoutClient.pm'} = __FILE__;
+      Sentry::Scope->get_current_scope->start_transaction({ name => 'job' });
+
+      is $ran, 0;
     };
 
     it 'leaves errors of the module to the application' => sub {

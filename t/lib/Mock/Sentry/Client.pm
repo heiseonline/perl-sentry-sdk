@@ -11,6 +11,8 @@ has event_id => 'mock-event-id';
 
 sub is_active ($self) {1}
 
+sub before_start_transaction ($self) {return}
+
 has options => sub { { max_breadcrumbs => 100 } };
 
 # The arguments of record_lost_event calls
