@@ -120,6 +120,9 @@ Revision history for Sentry-SDK
       falling back to the default.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
+    - Sentry::SDK->get_client->get_options->{environment} is the default
+      "production" when no environment is set, as events always said;
+      before, it was undef.
 
 2.0.0 2026-12-04T09:08:05Z
 

@@ -203,7 +203,7 @@ sub dynamic_sampling_context ($self, %trace) {
     public_key  => $self->_dsn && $self->_dsn->user,
     org_id      => $self->org_id,
     release     => $options->{release},
-    environment => $options->{environment} // 'production',
+    environment => $options->{environment},
     %trace,
   );
   return { map { defined $context{$_} ? ($_ => "$context{$_}") : () }
@@ -500,7 +500,7 @@ sub _default_attributes ($self, $scope) {
   my %attributes = (
     'sentry.sdk.name'    => $sdk->{name},
     'sentry.sdk.version' => $sdk->{version},
-    'sentry.environment' => $options->{environment} // 'production',
+    'sentry.environment' => $options->{environment},
     'sentry.release'     => $options->{release},
     'server.address'     => $options->{server_name},
     'user.id'            => defined $user->{id} ? "$user->{id}" : undef,
@@ -694,7 +694,7 @@ sub start_session ($self, $scope, $mode = APPLICATION) {
   my $session = Sentry::Session->start(
     mode        => $mode,
     release     => $options->{release},
-    environment => $options->{environment} // 'production',
+    environment => $options->{environment},
     user        => $scope->user,
   );
   if ($mode eq APPLICATION) {
@@ -717,7 +717,7 @@ sub continue_application_session ($self, $scope, $previous) {
     && $session->belongs_to_this_process
     && defined $options->{release}
     && $session->release eq $options->{release}
-    && $session->environment eq ($options->{environment} // 'production')) {
+    && $session->environment eq $options->{environment}) {
     $previous->_application_session(undef);
     $self->_application_session($session);
     $scope->session($session);
@@ -777,7 +777,7 @@ sub capture_check_in ($self, $check_in) {
     type    => 'check_in',
     payload => $check_in->to_payload(
       release     => $options->{release},
-      environment => $options->{environment} // 'production',
+      environment => $options->{environment},
     ),
   ));
   return $check_in->check_in_id;
@@ -870,7 +870,7 @@ sub _apply_client_options ($self, $event) {
   my $options          = $self->_options;
   my $max_value_length = $options->{max_value_length};
 
-  $event->{environment} //= $options->{environment} // 'production';
+  $event->{environment} //= $options->{environment};
   $event->{dist}        //= $options->{dist};
   $event->{release}     //= $options->{release} if $options->{release};
   $event->{server_name} //= $options->{server_name};

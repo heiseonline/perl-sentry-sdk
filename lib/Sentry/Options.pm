@@ -89,6 +89,7 @@ my %DEFAULTS = (
   auto_session_tracking       => sub {1},
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
+  environment                 => sub {'production'},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_local_variables     => sub {1},
   include_source_context      => sub {1},

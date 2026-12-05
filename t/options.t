@@ -25,6 +25,7 @@ my %DEFAULTS = (
   attach_stacktrace           => 0,
   auto_session_tracking       => 1,
   enable_logs                 => 0,
+  environment                 => 'production',
   http_timeout                => 2,
   ignore_errors               => [],
   ignore_transactions         => [],
