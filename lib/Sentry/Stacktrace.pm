@@ -123,10 +123,11 @@ sub _frames ($level) {
 }
 
 # Integrations that know code the frames of perl misname (template code
-# compiled into a namespace of its own): by name of the integration, a code
-# reference returning the frame (caller() layout) as it should be, a copy if
-# it differs. Applied when frames are built, so that frames recorded
-# earlier (the die handler's, those of exception objects) stay as they were.
+# compiled into a namespace of its own), by name of the integration: a code
+# reference asked once per stack trace, returning undef or one that returns
+# a frame (caller() layout) as it should be, a copy if it differs. Applied
+# when frames are built, so that frames recorded earlier (the die
+# handler's, those of exception objects) stay as they were.
 my %Frame_rewriters;
 
 sub set_frame_rewriter ($package, $name, $rewriter) {
@@ -155,7 +156,8 @@ sub _build_frames ($self) {
       : shift(($variables_at{ _place($_->@[1, 2]) } // [])->@*)
   } $self->caller_frames->@*;
 
-  my @rewriters = values %Frame_rewriters;
+  my @rewriters = grep {defined}
+    map { $Frame_rewriters{$_}->() } sort keys %Frame_rewriters;
   my (@frames, $enclosing, $outer);
   for my $caller_frame (reverse $self->caller_frames->@*) {
     my $vars  = pop @variables;

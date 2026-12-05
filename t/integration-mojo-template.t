@@ -355,17 +355,66 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     };
   }
 
-  it 'strips a namespace with regex metacharacters literally' => sub {
-    my %templates = ('Foo.Bar' => {});
+  it 'strips the generated namespace of templates from subroutines' => sub {
+    my %templates = ('Mojo::Template::Sandbox::f00' => {});
     is_deeply [
       map {
         Sentry::Integration::MojoTemplate::_rewritten_frame(\%templates, $_)
           ->[3]
-      } ['Other', 'file', 1, 'Foo.Bar::render'],
-      ['Other', 'file', 2, 'FooXBar::render'],
-      ['Other', 'file', 3, 'Foo.Bar::__ANON__']
+      } ['Other', 'file', 1, 'Mojo::Template::Sandbox::f00::url_for'],
+      ['Other', 'file', 2, 'Mojo::Template::Sandbox::f00X::url_for'],
+      ['Other', 'file', 3, 'Mojo::Template::Sandbox::f00::__ANON__']
       ],
-      ['render', 'FooXBar::render', ''];
+      ['url_for', 'Mojo::Template::Sandbox::f00X::url_for', ''];
+  };
+
+  # The integration of the current client counts, not the one installed
+  for my $case (
+    [
+      'fix_stacktrace disabled',
+      {
+        integrations =>
+          [Sentry::Integration::MojoTemplate->new(fix_stacktrace => 0)]
+      }
+    ],
+    [
+      'the integration disabled',
+      { disabled_integrations => ['Sentry::Integration::MojoTemplate'] }
+    ],
+  ) {
+    my ($what, $options) = $case->@*;
+    it "leaves frames alone with $what in the client" => sub {
+      my $mt = Mojo::Template->new(
+        name      => 'template "x.html.ep"',
+        namespace => 'Mojo::Template::Sandbox::cafe'
+      );
+      my $output = $mt->render('<% die "boom"; %>');
+      Sentry::Scope->get_global_scope->set_client(
+        Sentry::Client->new(_options => $options));
+
+      is_deeply [map { $_->module // '' }
+          Sentry::Stacktrace->new(caller_frames => $output->frames)
+          ->frames->@[-1]], ['Mojo::Template::Sandbox::cafe'];
+    };
+  }
+
+  # E.g. main, as in Mojo::Template's documentation: its other code keeps
+  # its names
+  it 'renames only template code in a namespace of the application' => sub {
+    Mojo::Template->new(
+      name      => 'template "x.html.ep"',
+      namespace => 'My::App'
+    )->render('x');
+    my @frames = Sentry::Stacktrace->new(
+      caller_frames => [
+        ['My::App', '/app/lib/My/App.pm', 3, 'My::App::helper'],
+        ['My::App', '/app/lib/My/App.pm', 9, 'My::App::run'],
+        ['main',    '/app/script.pl',     1, 'My::App::__ANON__'],
+      ]
+    )->frames->@*;
+
+    is_deeply [map { [$_->module // '', $_->function // ''] } @frames],
+      [['', ''], ['My::App', 'My::App::__ANON__'], ['My::App', 'My::App::run']];
   };
 
   it 'does not fix stacktrace when fix_stacktrace is false' => sub {

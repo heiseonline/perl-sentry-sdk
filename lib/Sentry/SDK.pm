@@ -1449,7 +1449,8 @@ the given module name prefixes: C<My::Shared> matches C<My::Shared> and
 C<My::Shared::Util>, but not C<My::SharedUtil>. C<in_app_include> takes
 precedence. Frames of templates (whose module is the template's name, e.g.
 C<shop/index.tt>) are told by the template's file the same way; those
-without a file (text, a C<DATA> section) are application code.
+without a file (text, a C<DATA> section) are application code. These
+options take a template by its whole name only.
 
 =head3 before_send
 

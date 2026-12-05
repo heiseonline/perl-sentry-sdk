@@ -4,7 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use File::Basename                      qw(basename);
 use File::Spec                          ();
 use Hash::Util::FieldHash               qw(fieldhash);
-use Scalar::Util                        qw(blessed);
+use Scalar::Util                        qw(blessed refaddr);
 use Sentry::Integration::TemplateFrames qw(template_file);
 use Sentry::Scope                       ();
 use Sentry::Stacktrace                  ();
@@ -32,10 +32,16 @@ our $Reading;      ## no critic (Variables::ProhibitPackageVars)
 fieldhash my %Path_of;
 
 # The templates rendered: the namespace of their code => { name in their
-# code (see _code_name) => the file read, undef if none }. Kept: frames name
-# them also after rendering (an exception captured later), and there are
-# no more than the application has templates.
+# code (see _code_name) => the file read, undef if none }, of templates
+# Mojolicious names (not inline ones, named after their text). Kept: frames
+# name them also after rendering (an exception captured later), and there
+# are no more than the application has templates and renderers.
 my %Templates;
+
+# Mojo::Template's (SandBox) and those of Mojolicious::Plugin::EPRenderer,
+# which contain a hash value: only template code
+use constant _GENERATED_NAMESPACE =>
+  qr/\AMojo::Template::Sand(?:box|Box)(?:::|\z)/;
 
 sub install ($self) {
 
@@ -61,7 +67,7 @@ sub install ($self) {
     'render',
     sub ($integration, $orig, $mojo_template, @args) {
       delete $Path_of{$mojo_template}
-        if !$Reading || $Reading != $mojo_template;
+        if !$Reading || refaddr $Reading != refaddr $mojo_template;
       local $Reading   = undef;             ## no critic (Variables::ProhibitLocalVars)
       local $Rendering = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
       return $integration->_in_template_span($mojo_template,
@@ -87,12 +93,15 @@ sub install ($self) {
   # Frames are named when stack traces are built: those of exceptions, and
   # live stacks taken while template code runs (attach_stacktrace, the
   # query source of a database span)
+  # The integration of the current client tells, as for the patches
   Sentry::Stacktrace->set_frame_rewriter(
     __PACKAGE__,
-    sub ($frame) {
-      return $self->fix_stacktrace
-        ? _rewritten_frame(\%Templates, $frame)
-        : $frame;
+    sub () {
+      return undef if !%Templates;
+      my $integration
+        = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+      return undef if !$integration || !$integration->fix_stacktrace;
+      return sub ($frame) { _rewritten_frame(\%Templates, $frame) };
     }
   );
 
@@ -125,9 +134,10 @@ sub _in_template_span ($self, $mojo_template, $render) {
 }
 
 sub _remember ($mojo_template) {
-  my $name = _code_name($mojo_template);
-  $Templates{ $mojo_template->namespace }{$name} = $Path_of{$mojo_template}
-    if defined $name;
+  my $names = $Templates{ $mojo_template->namespace } //= {};
+  my $name  = _code_name($mojo_template);
+  $names->{$name} = $Path_of{$mojo_template}
+    if defined $name && defined _template_name($name);
   return;
 }
 
@@ -207,10 +217,18 @@ sub incompatibility ($self, $module) {
 # (it may be the application's, e.g. of a Mojo::Exception), a copy differs.
 sub _rewritten_frame ($templates, $frame) {
   my ($package, $file, undef, $subroutine) = $frame->@*;
+  my $names = defined $package ? $templates->{$package} : undef;
   my $in_template
-    = defined $package && defined $file && exists $templates->{$package};
+    = $names
+    && defined $file
+    && (exists $names->{$file} || $package =~ _GENERATED_NAMESPACE);
+
+  # A namespace of the application has other code, too
   my ($namespace, $called) = ($subroutine // '') =~ /\A(.+)::([^:]*)\z/s;
-  my $calls_template = defined $namespace && exists $templates->{$namespace};
+  my $calls_template
+    = defined $namespace
+    && exists $templates->{$namespace}
+    && $namespace =~ _GENERATED_NAMESPACE;
   return $frame if !$in_template && !$calls_template;
 
   my @rewritten = $frame->@*;
@@ -218,7 +236,7 @@ sub _rewritten_frame ($templates, $frame) {
     my $name = _template_name($file);
     @rewritten[0, 1]
       = defined $name
-      ? ($name, template_file($name, $templates->{$package}{$file}))
+      ? ($name, template_file($name, $names->{$file}))
       : ('', $file);
   }
   $rewritten[Sentry::Stacktrace::CALLER_SUBROUTINE]
