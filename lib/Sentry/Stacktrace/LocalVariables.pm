@@ -17,13 +17,14 @@ use Time::HiRes                ();
 # frame vars. Perl unwinds the frames of an exception before anything can
 # capture it, so they are taken where it is thrown: by the die handler, at
 # every die, also of exceptions caught right away. That must be cheap: the
-# innermost frames of the application only, values one level deep, like
-# sentry-javascript's LocalVariables integration unrolls objects and
-# arrays. The stacks sent per second are limited (as there), counted when
-# an event takes them, so that exceptions caught by the application do not
-# use up what reported ones may send. Stacks of the place an event is
-# captured at (messages with attach_stacktrace, exceptions thrown nowhere
-# the die handler saw) are taken there, as sentry-python does.
+# innermost frames of the application only, values three levels deep
+# within a budget of values per frame, and none at all beyond 200 throws a
+# second (a loop catching its own exceptions). The stacks sent per second
+# are limited too, as in sentry-javascript, counted when an event takes
+# them, so that exceptions caught by the application do not use up what
+# reported ones may send. Stacks of the place an event is captured at
+# (messages with attach_stacktrace, exceptions thrown nowhere the die
+# handler saw) are taken there, as sentry-python does.
 #
 # The values are copied at once. References to the variables would keep
 # objects alive (and their destructors, e.g. releasing locks, from running)
@@ -31,13 +32,16 @@ use Time::HiRes                ();
 # sentry-python takes their repr(); only their own stringification is
 # called (see Sentry::Normalizer).
 use constant {
-  _MAX_FRAMES          => 5,
-  _MAX_PER_SECOND      => 50,
-  _MAX_BREADTH         => 10,
-  _MAX_VALUE_LENGTH    => 1024,
-  _MAX_SORTED_KEYS     => 256,
-  _MORE                => '[MaxProperties ~]',
-  _MAX_REMEMBERED_CODE => 1000,
+  _MAX_FRAMES            => 5,
+  _MAX_SENT_PER_SECOND   => 50,
+  _MAX_THROWS_PER_SECOND => 200,
+  _MAX_DEPTH             => 3,
+  _MAX_NESTED_VALUES     => 50,
+  _MAX_BREADTH           => 10,
+  _MAX_VALUE_LENGTH      => 1024,
+  _MAX_SORTED_KEYS       => 256,
+  _MORE                  => '[MaxProperties ~]',
+  _MAX_REMEMBERED_CODE   => 1000,
 };
 
 # What a frame's package and file tell
@@ -50,8 +54,10 @@ has origin => sub { Sentry::Stacktrace::Origin->new };
 # exception is thrown: [[file, line, {name => value}], ...], innermost
 # first, for the frames chosen. Undef if this cannot tell or the SDK threw
 # it: its own exceptions, e.g. of optional modules it tries to load, have
-# none. Not counted: see admit.
+# none, and once too many were thrown lately. Not counted for events: see
+# admit.
 sub capture ($self, $frames) {
+  return undef if $self->_counts_over('_thrown', _MAX_THROWS_PER_SECOND);
   return $self->_guarded_capture($frames, skip_sdk_callers => !!0);
 }
 
@@ -59,14 +65,15 @@ sub capture ($self, $frames) {
 # an event: from the application's call on, the SDK's frames leading there
 # are no throw of its own. Counted, as the event takes them.
 sub capture_from_caller ($self, $frames) {
-  return undef if $self->_is_exhausted;
+  return undef if $self->_counts_over('_sent', _MAX_SENT_PER_SECOND);
   return $self->_guarded_capture($frames, skip_sdk_callers => !!1);
 }
 
 # The variables taken at a throw, for an event: undef once too many were
 # sent lately
 sub admit ($self, $variables) {
-  return undef if !$variables || $self->_is_exhausted;
+  return undef
+    if !$variables || $self->_counts_over('_sent', _MAX_SENT_PER_SECOND);
   return $variables;
 }
 
@@ -143,13 +150,13 @@ sub _enclosing_subroutine ($frames, $index) {
   return undef;
 }
 
-sub _is_exhausted ($self) {
-  my $second = int Time::HiRes::time;
-  if (($self->{_second} // -1) != $second) {
-    $self->{_second} = $second;
-    $self->{_taken}  = 0;
-  }
-  return $self->{_taken}++ >= _MAX_PER_SECOND;
+# Counts one on the counter of that name: whether it is past $max this
+# second
+sub _counts_over ($self, $name, $max) {
+  my $second  = int Time::HiRes::time;
+  my $counter = $self->{$name} //= [-1, 0];
+  @$counter = ($second, 0) if $counter->[0] != $second;
+  return $counter->[1]++ >= $max;
 }
 
 # The PadWalker level of the place of the given frame, seen from the caller
@@ -193,15 +200,21 @@ sub _variables ($level, $subroutine) {
     splice @names, _MAX_BREADTH - 1;
     $values{'...'} = _MORE;
   }
+
+  # Each variable gets its share of what is left, so that a big one does
+  # not leave the others without their nested values
+  my ($left, $sharing) = (_MAX_NESTED_VALUES, scalar @names);
   for my $name (@names) {
     my $reference = $variables->{$name};
+    my $budget    = my $share = int($left / $sharing--);
 
     # Reading a tied scalar runs its FETCH. PadWalker hands some arrays and
     # hashes (e.g. ours) over as scalar references.
     $values{$name}
-      = substr($name, 0, 1) ne '$' ? _unrolled($reference)
+      = substr($name, 0, 1) ne '$' ? _unrolled($reference, \$budget, 1)
       : tied $$reference           ? '[Object]'
-      :                              _unrolled($$reference);
+      :                              _unrolled($$reference, \$budget, 1);
+    $left -= $share - $budget;
   }
   return \%values;
 }
@@ -230,27 +243,37 @@ sub _own_names ($subroutine) {
   return \%names;
 }
 
-# A plain array or hash with its first values, the others as their leaf
-sub _unrolled ($value) {
+# A plain array or hash at $depth with its first values. Below the first
+# level, the values copied are taken from $$budget, each container as one
+# more (it costs more than a value): containers are looked into only while
+# it lasts, so that a frame full of big structures costs about as much as
+# one with a few.
+sub _unrolled ($value, $budget, $depth) {
   my $type = ref $value;
-  return _leaf($value)  if !$type || blessed $value;
-  return _array($value) if $type eq 'ARRAY';
-  return _hash($value)  if $type eq 'HASH';
+  return _leaf($value)                   if !$type || blessed $value;
+  return _array($value, $budget, $depth) if $type eq 'ARRAY';
+  return _hash($value, $budget, $depth)  if $type eq 'HASH';
   return _leaf($value);
 }
 
 # The values of containers are mostly plain and short: they are copied
 # without a call per value, see _leaf
-sub _array ($array) {
+sub _array ($array, $budget, $depth) {
   return '[Array]' if tied @$array;
-  my $last = min($#$array, _MAX_BREADTH - 1);
+  my $last    = min($#$array, _MAX_BREADTH - 1);
+  my $descend = $depth < _MAX_DEPTH;
+  $$budget -= 1 + ($last + 1) if $depth > 1;
   return [
     (
       map {
-        ref $_ ? _leaf($_)
+            ref $_
+          ? $descend && $$budget > 0
+            ? _unrolled($_, $budget, $depth + 1)
+            : _leaf($_)
           : !defined $_
-          || looks_like_number $_ || length $_ <= _MAX_VALUE_LENGTH ? $_
-          : _leaf($_)
+          || looks_like_number $_ || length $_ <= _MAX_VALUE_LENGTH
+            ? $_
+            : _leaf($_)
       } @$array[0 .. $last]
     ),
     $last < $#$array ? _MORE : ()
@@ -260,7 +283,7 @@ sub _array ($array) {
 # Neither a hash being iterated (listing its keys would restart the loop),
 # nor a tied one (whose methods may do I/O). The first keys in order, so
 # that the same data shows the same keys; of a huge hash, any.
-sub _hash ($hash) {
+sub _hash ($hash, $budget, $depth) {
   return '[Object]' if tied %$hash || Sentry::Normalizer::is_iterated($hash);
 
   my @keys;
@@ -275,13 +298,20 @@ sub _hash ($hash) {
     keys %$hash;    # resets the iterator
     @keys = sort @keys;
   }
+  my $descend = $depth < _MAX_DEPTH;
+  $$budget -= 1 + @keys if $depth > 1;
   my %values;
   for my $key (@keys) {
     my $value = $hash->{$key};
     $values{$key}
-      = ref $value ? _leaf($value) : !defined $value
-      || looks_like_number $value
-      || length $value <= _MAX_VALUE_LENGTH ? $value : _leaf($value);
+      = ref $value
+      ? $descend && $$budget > 0
+        ? _unrolled($value, $budget, $depth + 1)
+        : _leaf($value)
+      : !defined $value
+      || looks_like_number $value || length $value <= _MAX_VALUE_LENGTH
+        ? $value
+        : _leaf($value);
   }
   $values{'...'} = _MORE if $more;
   return \%values;
@@ -331,7 +361,8 @@ values of the lexical variables of the frames of the current stack with
 L<PadWalker>, for the C<vars> of stack trace frames (see
 L<Sentry::SDK/"include_local_variables">): of the innermost 5 frames of the
 application, up to 10 variables each, arrays and hashes with their first
-10 values. The values are copied right away. Events take up to 50 stacks
-with variables per second.
+10 values, 3 levels deep with about 50 values below the first level per
+frame. The values are copied right away, for up to 200 exceptions thrown
+per second. Events take up to 50 stacks with variables per second.
 
 =cut

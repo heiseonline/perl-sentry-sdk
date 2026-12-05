@@ -56,11 +56,13 @@ Revision history for Sentry-SDK
       strings of every frame: about half the time it took per die.
     - Local variables are still taken at every die (frames are gone once
       perl unwinds), but cheaper: of the innermost 5 frames of the
-      application only, arrays and hashes one level deep (structures in
-      them as [Array] or [Object]), like sentry-javascript. The limit of
-      50 stacks per second counts the events that send variables, not
-      every die: exceptions the application catches no longer use it up,
-      so that reported ones keep their variables.
+      application only, arrays and hashes 3 levels deep but with about
+      50 nested values per frame (further structures as [Array] or
+      [Object]), and for up to 200 exceptions thrown per second, beyond
+      which frames carry no variables. The limit of 50 stacks per second counts the events
+      that send variables, not every die: exceptions the application
+      catches no longer use it up, so that reported ones keep their
+      variables.
     - Backticks and qx// cost almost nothing more with the SDK loaded but
       not initialized (or without the Subprocess integration): its
       override of readpipe, which must exist from loading on, passes the

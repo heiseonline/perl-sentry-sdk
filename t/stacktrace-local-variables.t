@@ -236,27 +236,50 @@ describe 'Local variables of stack frames' => sub {
   };
 
   it
-    'are one level deep, limited in breadth and length, objects as strings' =>
-    sub {
+    'are three levels deep, limited in breadth and length, objects as strings'
+    => sub {
       my $object = bless {}, 'My::Object';
       eval {
-        my $deep  = { a => { b => { c => { d => { e => 1 } } } } };
+        my $deep  = { a => { b => { c => { d => 1 } } }, list => [[[[1]]]] };
+        my @list  = ([[1, [2]]]);
         my @wide  = (1 .. 12);
         my $long  = 'x' x 2000;
         my $thing = $object;
         die "failed\n";
       };
 
-      my $variables = variables_of($@)->[0];
-      is_deeply [@$variables{qw($deep @wide $thing)},
-        length $variables->{'$long'}],
-      [{ a => '[Object]' }, [1 .. 10, '[MaxProperties ~]'], "$object", 1024,];
+      is_deeply variables_of($@)->[0],
+      {
+        '$deep' => { a => { b => { c => '[Object]' } }, list => [['[Array]']] },
+        '$long' => ('x' x 1021) . '...',
+        '$object' => "$object",
+        '$thing'  => "$object",
+        '@list'   => [[[1, '[Array]']]],
+        '@wide'   => [1 .. 10, '[MaxProperties ~]'],
+      };
     };
+
+  # 50 values below the first level, shared: $lines may take 25 (the third
+  # array it looks into takes it past that), $order gets the rest
+  it 'are copied up to a budget of nested values per frame' => sub {
+    eval {
+      my $lines = [map { [1 .. 10] } 1 .. 10];
+      my $order = { id => 2, items => [{ sku => 2 }] };
+      die "failed\n";
+    };
+
+    is_deeply variables_of($@)->[0],
+      {
+        '$lines' => [([1 .. 10]) x 3, ('[Array]') x 7],
+        '$order' => { id => 2, items => [{ sku => 2 }] },
+      };
+  };
 
   it 'leave a hash being iterated and tied ones alone' => sub {
     tie my %tied, 'Tie::StdHash';
     %tied = (key => 'value');
     my %iterated   = map { ($_ => 1) } 1 .. 3;
+    my $nested     = { iterated => \%iterated, tied => \%tied };
     my $iterations = 0;
     while (my ($key) = each %iterated) {
       eval { die "failed\n" };
@@ -264,8 +287,11 @@ describe 'Local variables of stack frames' => sub {
     }
     my $variables = variables_of($@)->[0];
 
-    is_deeply [$iterations, @$variables{qw(%iterated %tied)}],
-      [3, '[Object]', '[Object]'];
+    is_deeply [$iterations, @$variables{qw(%iterated %tied $nested)}],
+      [
+        3, '[Object]',
+        '[Object]', { iterated => '[Object]', tied => '[Object]' }
+      ];
   };
 
   it 'are not taken without include_local_variables' => sub {
@@ -415,11 +441,17 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
       [undef, [qw($application $frames $local_variables $method $takes)]];
   };
 
-  it 'takes the stacks of every throw' => sub {
-    my @taken
-      = grep {defined} map { $local_variables->capture($frames->()) } 1 .. 60;
+  # Counted at every throw, also of exceptions caught right away
+  it 'takes the stacks of up to 200 throws per second' => sub {
+    my $variables = Sentry::Stacktrace::LocalVariables->new;
+    my $now       = 1000;
+    no warnings 'redefine';
+    local *Time::HiRes::time = sub {$now};
+    my @taken = map { $variables->capture($frames->()) } 1 .. 250;
+    $now++;
+    push @taken, $variables->capture($frames->());
 
-    is scalar @taken, 60;
+    is_deeply [map { defined $_ } @taken], [(!!1) x 200, (!!0) x 50, !!1];
   };
 };
 
@@ -444,6 +476,10 @@ describe 'Events' => sub {
 
   it 'are not denied variables by exceptions caught before' => sub {
     is $events_with_variables->(60, 1), 1;
+  };
+
+  it 'are sent without variables after 200 throws in a second' => sub {
+    is $events_with_variables->(200, 1), 0;
   };
 };
 

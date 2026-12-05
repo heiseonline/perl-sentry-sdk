@@ -1661,8 +1661,7 @@ Perl unwinds the frames before an exception can be captured, so the
 values are taken when it is thrown, by the die handler (see
 L<Sentry::Integration::DieHandler>), and copied right away, so that no
 object lives longer because of it. That happens at every C<die>, also of
-exceptions caught right away, which must be cheap, like the
-LocalVariables integration of sentry-javascript:
+exceptions caught right away, which must be cheap:
 
 =over
 
@@ -1675,8 +1674,10 @@ SDK.
 =item *
 
 Up to 10 variables per frame. Arrays and hashes are sent with their first
-10 items or keys, structures in them as C<[Array]> or C<[Object]>; strings
-are cut after 1024 characters. Objects are sent as their string, without
+10 items or keys, and so are the structures in them, up to 3 levels deep,
+while about 50 such nested values per frame last, shared among the
+variables; further ones are sent as C<[Array]> or C<[Object]>. Strings are
+cut after 1024 characters. Objects are sent as their string, without
 calling C<TO_JSON>: an object overloading C<""> as that string, others as
 C<Class=HASH(0x...)>. No other overload is called (through C<fallback>,
 stringifying a L<DBIx::Class::ResultSet> would count its rows in the
@@ -1685,9 +1686,12 @@ not looked into.
 
 =item *
 
+Variables are taken for up to 200 exceptions thrown per second and
+process, also those caught right away; the frames of further exceptions
+carry none, so that code throwing and catching in a loop stays cheap.
 Events send variables of up to 50 stacks (exceptions or captured events)
 per second and process; the frames of further ones carry none. Exceptions
-the application catches do not count. A rethrown exception keeps the
+the application catches do not count here. A rethrown exception keeps the
 variables of its first throw.
 
 =back
