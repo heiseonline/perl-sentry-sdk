@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::JSON qw(decode_json encode_json true);
@@ -73,7 +74,7 @@ sub trace_id () {
 
 describe 'Sentry::SDK->logger' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init();
   };
 
@@ -435,7 +436,7 @@ describe 'Sentry::SDK->logger' => sub {
 
 describe 'Sentry::Client->send_due' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init();
   };
 

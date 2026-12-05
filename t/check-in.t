@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::JSON   qw(decode_json encode_json);
 use Sentry::Logger qw(logger);
 use Sentry::SDK;
@@ -45,7 +46,7 @@ sub warns_at ($cb, $line = (caller)[2]) {
 
 describe 'Cron monitoring' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({
       transport             => $transport,

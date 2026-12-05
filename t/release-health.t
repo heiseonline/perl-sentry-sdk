@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::JSON   qw(decode_json encode_json false true);
 use Sentry::Runtime;
 use Sentry::SDK;
@@ -65,7 +66,7 @@ sub request ($cb = sub ($request) { }) {
 describe 'Release health' => sub {
   before each => sub {
     Sentry::Runtime->reset;
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $transport = Sentry::Transport::Memory->new;
   };
 
