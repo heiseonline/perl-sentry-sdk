@@ -1,7 +1,6 @@
 package Sentry::Client::ReleaseHealth;
-use Sentry::Base -base;
+use Sentry::Base 'Sentry::Client::Part';
 
-use Scalar::Util    qw(weaken);
 use Sentry::Logger  qw(logger);
 use Sentry::Runtime ();
 use Sentry::Session qw(APPLICATION);
@@ -10,14 +9,7 @@ use Sentry::Session qw(APPLICATION);
 # https://develop.sentry.dev/sdk/telemetry/sessions/. Like sentry-python's
 # SessionFlusher, ended sessions wait in the client's sessions buffer.
 
-has client               => undef;    # weak: the client holds us
 has _application_session => undef;
-
-sub new ($class, @args) {
-  my $self = $class->SUPER::new(@args);
-  weaken $self->{client};
-  return $self;
-}
 
 # A session on $scope, the isolation scope of the program (mode
 # application) or a request (mode request). Sessions belong to a release:

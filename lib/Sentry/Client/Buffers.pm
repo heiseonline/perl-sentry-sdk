@@ -1,7 +1,6 @@
 package Sentry::Client::Buffers;
-use Sentry::Base -base;
+use Sentry::Base 'Sentry::Client::Part';
 
-use Scalar::Util                     qw(weaken);
 use Sentry::Client::Buffer::Batch    ();
 use Sentry::Client::Buffer::Sessions ();
 use Sentry::Logger                   qw(logger);
@@ -14,8 +13,6 @@ use Sentry::Try                      qw(try_catch);
 # carry), metrics of 1000, as in sentry-python; sessions are counted for a
 # minute.
 
-has client => undef;    # weak: the client holds us
-
 has _by_name => sub {
   return {
     sessions     => Sentry::Client::Buffer::Sessions->new,
@@ -26,12 +23,6 @@ has _by_name => sub {
 
 # The order in which they are sent at a flush
 use constant _NAMES => qw(sessions log trace_metric);
-
-sub new ($class, @args) {
-  my $self = $class->SUPER::new(@args);
-  weaken $self->{client};
-  return $self;
-}
 
 sub _batch ($item_type, $max_items) {
   return Sentry::Client::Buffer::Batch->new(

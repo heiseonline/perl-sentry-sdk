@@ -1,7 +1,6 @@
 package Sentry::Client::Telemetry;
-use Sentry::Base -base;
+use Sentry::Base 'Sentry::Client::Part';
 
-use Scalar::Util                     qw(weaken);
 use Sentry::Attributes               qw(typed_attributes);
 use Sentry::Envelope::Item           ();
 use Sentry::Logger                   qw(logger);
@@ -15,8 +14,6 @@ use Time::HiRes                      qw(time);
 # client does in _capture_log and _capture_metric before its batchers take
 # over. Unlike events, they take only the trace, the span and the user of
 # the scope.
-
-has client => undef;    # weak: the client holds us
 
 # sentry.timestamp.sequence of the metrics: their order within a
 # timestamp, counted from the init
@@ -33,12 +30,6 @@ use constant _METRIC_TYPES =>
 
 use constant _HOOK =>
   { log => 'before_send_log', trace_metric => 'before_send_metric' };
-
-sub new ($class, @args) {
-  my $self = $class->SUPER::new(@args);
-  weaken $self->{client};
-  return $self;
-}
 
 sub capture_log ($self, $log, $scope = undef) {
   my $level  = $log->{level} // '';
