@@ -1,6 +1,6 @@
-# Upgrading from Sentry::SDK 1.x to 2.0
+# Upgrading from Sentry::SDK 1.x to 2.x
 
-2.0 reworks most of the SDK to follow Sentry's current protocol and the
+2.x reworks most of the SDK to follow Sentry's current protocol and the
 behavior of the official SDKs. Much of that changes what your application
 sends to Sentry, some of it how you configure and call the SDK. This guide
 lists every incompatible change with what to do about it; the
@@ -18,10 +18,10 @@ after it go through every change by topic.
    [`Sentry::SDK`](https://metacpan.org/pod/Sentry::SDK) functions, see
    [Scopes](#scopes). Own integrations are written differently, see
    [Own integrations](#own-integrations).
-3. **Transactions go through `before_send` only without
-   `before_send_transaction`.** This 1.x behaviour is deprecated and goes
-   away in 3.0: move code that handles transactions to
-   `before_send_transaction`.
+3. **Tracing sends spans instead of transactions.** Sentry must be 26.8
+   or newer (also self-hosted), older versions drop the spans silently.
+   `start_transaction` is `start_span`, `before_send` gets no
+   transactions; see [Spans instead of transactions](#spans-instead-of-transactions).
 4. **Request data is private by default.** Cookies, client IPs and the
    process environment are no longer sent; set `send_default_pii => 1` if
    you need cookies and IPs. The DBI integration records bind values only
@@ -29,7 +29,7 @@ after it go through every change by topic.
 5. **Issues may be regrouped.** Stack frames, exception types and values
    changed: known errors may open new issues once. Check alerts and
    fingerprint rules that match exception types, values or frames.
-6. **Transaction and span names changed.** Mojolicious transactions are
+6. **Request and span names changed.** Mojolicious requests are
    named `GET /users/:id`, CGI::Application ones `My::App#show`; span
    operations follow Sentry's conventions (`db`, `http.client`,
    `template.render`). Adapt searches, alerts and dashboards.
@@ -84,7 +84,7 @@ filter paths. Self-hosted Sentry needs version 20.6.0 or newer.
 ### When events are sent
 
 1.x sent every event with
-[`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent). 2.0 sends
+[`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent). 2.x sends
 outside of a running [`Mojo::IOLoop`](https://metacpan.org/pod/Mojo::IOLoop)
 with `HTTP::Tiny` and the application waits for Sentry, at most
 `http_timeout` seconds (default 2). Requests of CGI::Application and of
@@ -102,7 +102,7 @@ Exits that skip `END` blocks lose pending events:
 # 1.x
 POSIX::_exit(0);
 
-# 2.0
+# 2.x
 Sentry::SDK->flush;
 POSIX::_exit(0);
 ```
@@ -111,7 +111,7 @@ The sender process costs some 20 to 30 MB resident per worker. To keep
 sending in the worker:
 
 ```perl
-# 2.0
+# 2.x
 Sentry::SDK->init({ background_sender => 0 });
 ```
 
@@ -131,7 +131,7 @@ MOJO_CA_FILE=/etc/ssl/my-ca.pem
 ```
 
 ```perl
-# 2.0
+# 2.x
 Sentry::SDK->init({ ca_certs => '/etc/ssl/my-ca.pem' });
 
 # A proxy of the environment must not be used for Sentry
@@ -150,7 +150,7 @@ constructor:
 # 1.x
 $client->_transport->send($event);
 
-# 2.0: capture the event, which also applies scopes, sampling and hooks
+# 2.x: capture the event, which also applies scopes, sampling and hooks
 Sentry::SDK->capture_event($event);
 
 # Own transport: implement send_envelope, pass an instance
@@ -172,7 +172,7 @@ and cookies named like passwords, tokens, sessions, keys...) are always
 `[Filtered]`. URLs are sent without fragment.
 
 ```perl
-# 2.0: cookies, client IPs and the headers of authenticating proxies
+# 2.x: cookies, client IPs and the headers of authenticating proxies
 Sentry::SDK->init({ send_default_pii => 1 });
 ```
 
@@ -180,20 +180,20 @@ or `SENTRY_SEND_DEFAULT_PII=1` in the environment of one application.
 Values of the environment you need go into tags or contexts:
 
 ```perl
-# 2.0
+# 2.x
 Sentry::SDK->set_context(deployment => { pool => $ENV{POOL_NAME} });
 ```
 
 Further names to filter go into `denylist`:
 
 ```perl
-# 2.0
+# 2.x
 Sentry::SDK->init({ denylist => ['customer_number'] });
 ```
 
 ### Data the application sets is filtered, too
 
-1.x sent `extra`, `user` and breadcrumb data unfiltered. 2.0 filters
+1.x sent `extra`, `user` and breadcrumb data unfiltered. 2.x filters
 credentials (and, without `send_default_pii`, keys such as `ip_address`)
 there and in span data and a request set on an event; keys named like
 headers (e.g. `HTTP_COOKIE` in a copy of `%ENV`) are treated like those
@@ -202,7 +202,7 @@ headers. If data is filtered that must not be, turn this scrubbing off
 of your own with an `event` method:
 
 ```perl
-# 2.0
+# 2.x
 Sentry::SDK->init({ event_scrubber => 0 });
 ```
 
@@ -213,7 +213,7 @@ The URL is sent without query string; query parameters are in
 `max_request_body_size`, default `medium`, 10 KB). The CGI::Application
 plugin sends JSON bodies decoded and filtered, other bodies never. Header
 names are written as in HTTP (`User-Agent`, `Content-Type`) instead of
-their CGI variable names (`HTTP_USER_AGENT`). Transactions only carry
+their CGI variable names (`HTTP_USER_AGENT`). Root spans only carry
 method, URL, query string and the headers `Accept`, `Content-Length`,
 `Content-Type`, `Host`, `Referer`, `User-Agent` and `X-Request-ID`;
 errors get all of it. Mojolicious events carry no `SERVER_NAME` in `env`,
@@ -226,7 +226,7 @@ before_send => sub ($event, $hint) {
   ...
 }
 
-# 2.0
+# 2.x
 before_send => sub ($event, $hint) {
   my $agent = $event->{request}{headers}{'User-Agent'};
   ...
@@ -236,7 +236,7 @@ before_send => sub ($event, $hint) {
 ### SQL bind values
 
 ```perl
-# 2.0: bind values in DBI spans and breadcrumbs, as in 1.x
+# 2.x: bind values in DBI spans and breadcrumbs, as in 1.x
 Sentry::SDK->init({ record_sql_params => 1 });
 ```
 
@@ -273,7 +273,7 @@ following changes may open new issues for known errors, once.
   strings of an event.
 
 ```perl
-# 2.0: a daemon that changes to /: tell the SDK where the application is
+# 2.x: a daemon that changes to /: tell the SDK where the application is
 Sentry::SDK->init({ project_root => '/opt/my-app' });
 # or, independent of directories
 Sentry::SDK->init({ in_app_include => ['My::App'] });
@@ -291,7 +291,7 @@ before_send => sub ($event, $hint) {
   return $event;
 }
 
-# 2.0: strings have type Error; the captured exception is the last value,
+# 2.x: strings have type Error; the captured exception is the last value,
 # causes come before it
 before_send => sub ($event, $hint) {
   my $exception = $event->{exception}{values}[-1];
@@ -318,7 +318,7 @@ exception. See
 
 ### `Sentry::Hub` is removed
 
-| 1.x | 2.0 |
+| 1.x | 2.x |
 |---|---|
 | `Sentry::Hub->get_current_hub` | not needed: use `Sentry::SDK` |
 | `Sentry::Hub->init(\%attributes)` | gone; initialize with `Sentry::SDK->init(\%options)` |
@@ -332,8 +332,8 @@ exception. See
 | `$hub->scopes`, `$hub->reset` | gone (no stack) |
 | `$hub->capture_message` / `capture_exception` / `capture_event` | `Sentry::SDK->capture_*`, or `Sentry::SDK->get_current_scope->capture_*` to pass a hint |
 | `$hub->add_breadcrumb` | `Sentry::SDK->add_breadcrumb` |
-| `$hub->start_transaction` | `Sentry::SDK->start_transaction` |
-| `$hub->sample` | gone: `start_transaction` samples |
+| `$hub->start_transaction` | `Sentry::SDK->start_span`, see [Spans instead of transactions](#spans-instead-of-transactions) |
+| `$hub->sample` | gone: `start_span` samples root spans |
 
 ```perl
 # 1.x
@@ -343,7 +343,7 @@ Sentry::SDK->configure_scope(sub ($scope) { $scope->set_tag(job => $id) });
 eval { run_job(); 1 } or Sentry::SDK->capture_exception($@);
 $hub->pop_scope;
 
-# 2.0
+# 2.x
 Sentry::SDK->with_isolation_scope(sub ($scope) {
   Sentry::SDK->set_tag(job => $id);
   eval { run_job(); 1 } or Sentry::SDK->capture_exception($@);
@@ -358,7 +358,7 @@ passed to the callback to keep data in the block:
 # 1.x
 Sentry::SDK->configure_scope(sub ($scope) { ... });    # inside push_scope/pop_scope
 
-# 2.0
+# 2.x
 Sentry::SDK->with_scope(sub ($scope) {
   $scope->set_tag(batch => $id);
   Sentry::SDK->capture_message('batch failed');
@@ -380,7 +380,7 @@ use Sentry::Hub::Scope;
 my $clone = $scope->clone;
 $clone->contexts->{order}{state} = 'failed';
 
-# 2.0
+# 2.x
 use Sentry::Scope;
 my $clone = $scope->clone;
 $clone->set_context(order => { $scope->contexts->{order}->%*, state => 'failed' });
@@ -388,30 +388,31 @@ $clone->set_context(order => { $scope->contexts->{order}->%*, state => 'failed' 
 
 ### Spans and transaction names on scopes
 
-`configure_scope` passes the isolation scope, but the framework plugins
-put the request's transaction on the current scope, which takes
-precedence. Set your own spans on the current scope:
+`start_span` makes the new span the active one of the current scope
+until it ends; the framework plugins put the request's root span there,
+too. `set_span` on the scope `configure_scope` passes (the isolation
+scope) is not needed:
 
 ```perl
 # 1.x
 Sentry::SDK->configure_scope(sub ($scope) { $scope->set_span($transaction) });
 
-# 2.0
-Sentry::SDK->get_current_scope->set_span($transaction);
+# 2.x
+my $span = Sentry::SDK->start_span({ name => 'import' });
 ```
 
-`set_transaction_name` renames the transaction of the scope's span, with
-source `custom`, which the framework plugins keep; a name set before the
-transaction started no longer applies to it. Set the name once the
-transaction runs, or pass it to `start_transaction`:
+`set_transaction_name` names the errors of the request and renames its
+root span, with source `custom`, which the framework plugins keep; a name
+set before the root span started no longer applies to it. Set the name
+during the request, or pass it to `start_span`:
 
 ```perl
 # 1.x
 Sentry::SDK->configure_scope(sub ($scope) { $scope->set_transaction_name('import') });
 my $transaction = Sentry::SDK->start_transaction({ op => 'task' });
 
-# 2.0
-my $transaction = Sentry::SDK->start_transaction({ name => 'import', op => 'task' });
+# 2.x
+my $span = Sentry::SDK->start_span({ name => 'import', attributes => { 'sentry.op' => 'task' } });
 Sentry::SDK->set_transaction_name('checkout');    # during a request
 ```
 
@@ -419,15 +420,15 @@ Sentry::SDK->set_transaction_name('checkout');    # during a request
 
 No change needed for these, unless code relied on the old behavior:
 
-- Transactions are sent in the scopes they were started in, not in those
-  in effect when they finish.
+- Spans are sent with the scopes they were started in, not with those
+  in effect when they end.
 - Breadcrumbs of all scopes are merged in timestamp order.
 - Calling `init` again flushes and closes the previous client.
 
 ### Own integrations
 
 1.x integrations overrode `setup_once($self, $add_global_event_processor,
-$get_current_hub)` and patched methods themselves. 2.0 integrations
+$get_current_hub)` and patched methods themselves. 2.x integrations
 declare their wrappers in `install` with `patch`, which waits until the
 module is loaded and calls the wrapper only while the current client has
 the integration enabled. The attribute `initialized` is gone. Constructors die on unknown arguments: declare
@@ -448,7 +449,7 @@ sub setup_once ($self, $add_global_event_processor, $get_current_hub) {
   };
 }
 
-# 2.0
+# 2.x
 package My::Integration::Foo;
 use strict;
 use warnings;
@@ -480,6 +481,14 @@ sub process_event ($self, $event, $hint, $client) {
 }
 ```
 
+Spans pass `process_span` instead, which changes the span in place:
+
+```perl
+sub process_span ($self, $span, $client) {
+  $span->{attributes}{queue} //= current_queue() if $span->{is_segment};
+}
+```
+
 SDK objects are no longer
 [`Mojo::Base`](https://metacpan.org/pod/Mojo::Base) objects: subclasses
 of SDK classes inherit with `use parent`, and Mojo::Base methods such as
@@ -506,7 +515,7 @@ new hooks. See
   `reply.exception` helper defined later (by the application or another
   plugin) replaces the one that captures, and hooks registered earlier run
   outside of the request's scopes.
-- Every request but those of static files gets a transaction, also those
+- Every request but those of static files gets a root span, also those
   that reach no action (404), named after method and route
   (`GET /users/:id`) or, without route, method and path.
 
@@ -514,14 +523,14 @@ new hooks. See
 # 1.x
 plugin SentrySDK => { dsn => $dsn };    # transaction "/users/:id"
 
-# 2.0: first plugin; commands that must not report get no DSN
+# 2.x: first plugin; commands that must not report get no DSN
 plugin SentrySDK => { dsn => app->mode eq 'production' ? $dsn : '' };
 
-# Unwanted transactions
+# Unwanted requests
 plugin SentrySDK => {
-  dsn                 => $dsn,
-  traces_sample_rate  => 0.1,
-  ignore_transactions => [qr{\AGET /(?:health|not-found)\z}],
+  dsn                => $dsn,
+  traces_sample_rate => 0.1,
+  ignore_spans       => [qr{\AGET /(?:health|not-found)\z}],
 };
 
 # Other callbacks of a request, e.g. WebSocket messages
@@ -530,8 +539,8 @@ $c->on(message => sub ($c, $message) {
 });
 ```
 
-Searches, alerts, dashboards and `ignore_transactions` patterns using the
-old names (`/users/:id`) must be adapted.
+Searches, alerts and dashboards using the old names (`/users/:id`) must
+be adapted.
 
 ### CGI::Application
 
@@ -540,7 +549,7 @@ old names (`/users/:id`) must be adapted.
   `sentry_options` or the `SENTRY_*` variables change, instead of in every
   `cgiapp_init`, and no longer resets the scopes. Every request runs in
   scopes of its own.
-- Transactions are named after class and run mode (`My::Article#show`)
+- Requests are named after class and run mode (`My::Article#show`)
   instead of method and run mode (`GET show`).
 - The tags `runtime` and `server_name` and the breadcrumbs `prerun` and
   `postrun` are gone; `server_name` is an attribute of every event, the
@@ -548,19 +557,19 @@ old names (`/users/:id`) must be adapted.
 - Exceptions `error_mode` answers with a redirect or a client error (3xx,
   4xx) are no longer captured. Exceptions outside of run modes that end
   `run` (e.g. in `cgiapp_prerun` or `teardown`) are captured as unhandled.
-- A run mode the application lacks names the transaction and the tag
+- A run mode the application lacks names the request and the tag
   `runmode` `AUTOLOAD` (`<unknown>` without one); the requested run mode
   is in the context `cgiapp`.
 - The plugin's callbacks are added to every application object, so they
   run before `cgiapp_prerun`. What an application overriding `run` does
   around the inherited `run` happens in the scopes of the process.
 - Applications that call `Sentry::SDK->init` and run CGI::Application
-  subclasses without the plugin now send their transactions and
+  subclasses without the plugin now send their spans and
   exceptions (see
   [`Sentry::Integration::CGIApplication`](https://metacpan.org/pod/Sentry::Integration::CGIApplication)).
 
 ```perl
-# 2.0: still report exceptions error_mode answers with 404
+# 2.x: still report exceptions error_mode answers with 404
 sub error_mode ($self, $error) {
   Sentry::SDK->capture_exception($error) if $error =~ /unexpected/;
   $self->header_props(-status => 404);
@@ -568,7 +577,7 @@ sub error_mode ($self, $error) {
 }
 
 # 1.x closures over the application object, created per request, keep
-# working. Optionally, 2.0 passes the application object in the hint:
+# working. Optionally, 2.x passes the application object in the hint:
 $self->param(sentry_options => {
   before_send => sub ($event, $hint) {
     my $c = $hint->{cgiapp} or return $event;
@@ -579,15 +588,15 @@ $self->param(sentry_options => {
 ```
 
 Set request data such as the user in `cgiapp_prerun` or later, not in
-`cgiapp_init`. Adapt searches and alerts that use the transaction names
+`cgiapp_init`. Adapt searches and alerts that use the names of requests
 or the tags `runtime` and `server_name`. Lower `traces_sample_rate` if the
-transactions of applications without the plugin are unwanted.
+spans of applications without the plugin are unwanted.
 
 ## Integrations and tracing
 
 ### Span operations and data
 
-| | 1.x | 2.0 |
+| | 1.x | 2.x |
 |---|---|---|
 | SQL statements | op `sql.query`, data `args` (the bind values) | op `db` (`db.lock` for statements on locks), data `db.system.name`, `db.driver.name`, `db.namespace`, `db.query.text`, `server.address`, `server.port`, `db.response.returned_rows`; bind values only with `record_sql_params`, as `db.params` |
 | DBI connections | | span `connect` (op `db`) with `db.user`, never the password |
@@ -599,15 +608,14 @@ transactions of applications without the plugin are unwanted.
 | Breadcrumbs | | category `query` for SQL (statement as message), `http` for HTTP |
 
 ```perl
-# 1.x
-before_send_transaction => ...    # did not exist: before_send got transactions
+# 1.x: in before_send, which got transactions
 my @queries = grep { $_->{op} eq 'sql.query' } $event->{spans}->@*;
 
-# 2.0
-before_send_transaction => sub ($transaction, $hint) {
-  my @queries = grep { $_->{op} eq 'db' } $transaction->{spans}->@*;
+# 2.x: each span on its own, data as attributes
+before_send_span => sub ($span, $hint) {
+  return $span if ($span->{attributes}{'sentry.op'} // '') ne 'db';
   ...;
-  return $transaction;
+  return $span;
 },
 ```
 
@@ -634,68 +642,75 @@ Adapt dashboards and alerts that use the old operations the same way.
 eval { might_die() };
 warn $@->message if $@;
 
-# 2.0: string exceptions stay strings
+# 2.x: string exceptions stay strings
 eval { might_die() };
 warn ref $@ ? $@->message : $@ if $@;
 
-# 2.0: errors of event loop callbacks only as warnings, as in 1.x
+# 2.x: errors of event loop callbacks only as warnings, as in 1.x
 Sentry::SDK->init({
   integrations => [Sentry::Integration::MojoIOLoop->new(capture_errors => 0)],
 });
 
-# 2.0: uncaught exceptions not reported
+# 2.x: uncaught exceptions not reported
 Sentry::SDK->init({
   integrations => [Sentry::Integration::DieHandler->new(capture_uncaught => 0)],
 });
 ```
 
-### Transactions
+### Spans instead of transactions
 
-- Transactions contain no breadcrumbs, no unfinished child spans and no
-  spans beyond `max_spans` (default 1000).
+Tracing sends [spans](https://develop.sentry.dev/sdk/telemetry/spans/)
+as they end, like sentry-python 3.0, instead of transactions with their
+child spans: a request or job is a root span, a span without parent.
+Sentry must be 26.8 or newer (also self-hosted); older versions drop the
+spans without a word.
+
+- `start_span` replaces `start_transaction` and `start_child`: it starts
+  a child of the active span, or a root span without one (or with
+  `parent_span => undef`), and makes it active until it ends. `end`
+  replaces `finish`. `op`, `description` and `data` are attributes
+  (`sentry.op`, `name`, `set_attribute`), the status is `ok` or `error`.
+- `start_span` never returns `undef`: without a DSN, unsampled or ignored
+  it returns a `Sentry::Tracing::NoopSpan`, which records nothing.
+- Spans are sampled per root span. Services continue the traces of
+  incoming requests and follow the caller's sampling decision, also with
+  `traces_sample_rate => 0`.
 - The tags `__sentry_samplingMethod` and `__sentry_sampleRate` are gone;
-  the values are the attributes `sampling_method` and `sample_rate` of the
-  transaction.
-- Without a DSN, `start_transaction` returns an unsampled transaction
-  instead of `undef`.
-- Services continue the traces of incoming requests and follow the
-  caller's sampling decision, also with `traces_sample_rate => 0`.
+  the root span has the methods `sampling_method` and `sample_rate`.
 - `span_id`, `trace_id` and `parent_span_id` are objects that stringify
   to the hex values and compare with `eq` as before.
-- `Sentry::Tracing::Span->request` (of child spans) and
-  `Sentry::Tracing::Transaction->context` are gone: only a transaction's
-  request was ever sent, and it still is (`request` of
-  `start_transaction` or of the transaction).
-- `Sentry::Tracing::Transaction->set_name` takes a source, `custom` by
-  default.
+- `before_send` gets no transactions. `before_send_span` changes the name
+  and attributes of spans, but cannot drop them; `ignore_spans` keeps
+  spans from being recorded, `traces_sampler` decides per root span.
+  Event processors do not see spans; integrations have `process_span`.
+- Spans carry no breadcrumbs, and a span that does not end is not sent.
 
 ```perl
 # 1.x
 my $transaction = Sentry::SDK->start_transaction({ name => 'import', op => 'task' });
 if ($transaction) { ... }
 my $tag = $transaction->tags->{__sentry_sampleRate};
-my $json = encode_json({ trace => $transaction->trace_id });
-
-# 2.0
-my $transaction = Sentry::SDK->start_transaction({ name => 'import', op => 'task' });
-Sentry::SDK->get_current_scope->set_span($transaction);
-my $span = $transaction->start_child({ op => 'db' });
-...;
-$span->finish;          # before the transaction, or it is not sent
+my $span = $transaction->start_child({ op => 'db', description => 'load' });
+$span->finish;
 $transaction->finish;
-my $json = encode_json({ trace => "${\ $transaction->trace_id }" });
-my $rate = $transaction->sample_rate;
 
-# Send no transactions at all, also not for sampled callers: no rate
+# 2.x
+my $root = Sentry::SDK->start_span({ name => 'import', attributes => { 'sentry.op' => 'task' } });
+my $span = Sentry::SDK->start_span({ name => 'load', attributes => { 'sentry.op' => 'db' } });
+...;
+$span->end;
+$root->end;
+my $json = encode_json({ trace => "${\ $root->trace_id }" });
+my $rate = $root->sample_rate;
+
+# Send no spans at all, also not for sampled callers: no rate
 Sentry::SDK->init({ dsn => $dsn });
-
-# More spans per transaction
-Sentry::SDK->init({ traces_sample_rate => 0.1, max_spans => 5000 });
 ```
 
 ### New data sent by default
 
-1.x sent errors and transactions. 2.0 also sends, without configuration:
+1.x sent errors and transactions. 2.x sends errors and spans, and also,
+without configuration:
 
 - **Sessions** for [release health](https://metacpan.org/pod/Sentry::SDK#RELEASE-HEALTH),
   if a `release` is set (`SENTRY_RELEASE`): one per request, counted per
@@ -728,10 +743,9 @@ Sentry::SDK->init({ traces_sample_rate => 0.1, max_spans => 5000 });
   [`Net::LDAP`](https://metacpan.org/pod/Net::LDAP),
   [`Archive::Zip`](https://metacpan.org/pod/Archive::Zip) and others (see
   [the integrations](https://metacpan.org/pod/Sentry::SDK#INTEGRATIONS)).
-  More spans per transaction may reach `max_spans` sooner.
 
 ```perl
-# 2.0: no sessions, no local variables, no spans of commands and HTTP::Tiny
+# 2.x: no sessions, no local variables, no spans of commands and HTTP::Tiny
 Sentry::SDK->init({
   auto_session_tracking   => 0,
   include_local_variables => 0,
@@ -763,9 +777,8 @@ decision instead of its own `traces_sample_rate`.
 
 ## Capturing and hooks
 
-- `before_send` gets transactions only as long as `before_send_transaction`
-  is not set (deprecated, removed in 3.0). Once it is set, `before_send` is
-  only called for errors and messages:
+- `before_send` is only called for errors and messages. Spans go through
+  `ignore_spans` when they start and `before_send_span` when they end:
 
   ```perl
   # 1.x
@@ -775,13 +788,8 @@ decision instead of its own `traces_sample_rate`.
     return $event;
   },
 
-  # 2.0
-  before_send_transaction => sub ($transaction, $hint) {
-    return undef if $transaction->{transaction} eq 'GET /health';
-    return $transaction;
-  },
-  # or simply
-  ignore_transactions => ['/health'],
+  # 2.x
+  ignore_spans => [qr{\AGET /health\z}],
   ```
 
 - `capture_message`, `capture_exception` and `capture_event` return
@@ -789,7 +797,7 @@ decision instead of its own `traces_sample_rate`.
   throw. The last event id only changes for sent errors and messages.
 
   ```perl
-  # 2.0
+  # 2.x
   my $id = Sentry::SDK->capture_exception($@);
   $c->stash(sentry_id => $id) if defined $id;
   ```
@@ -802,7 +810,7 @@ decision instead of its own `traces_sample_rate`.
   # 1.x
   Sentry::SDK->capture_message('slow', { transaction_name => 'import', level => 'warning' });
 
-  # 2.0
+  # 2.x
   Sentry::SDK->with_scope(sub ($scope) {
     $scope->set_transaction_name('import');
     Sentry::SDK->capture_message('slow', { level => 'warning' });
@@ -816,7 +824,7 @@ decision instead of its own `traces_sample_rate`.
   # 1.x
   Sentry::Hub->get_current_hub->with_scope(sub ($scope) { risky() });
 
-  # 2.0: catch what the callback may throw
+  # 2.x: catch what the callback may throw
   eval { Sentry::SDK->with_scope(sub ($scope) { risky() }); 1 } or warn $@;
   ```
 
@@ -833,7 +841,7 @@ decision instead of its own `traces_sample_rate`.
   # 1.x
   Sentry::Hub->get_current_hub->client->get_options->{release} = $release;
 
-  # 2.0: options go to init
+  # 2.x: options go to init
   Sentry::SDK->init({ release => $release });
   my $release = Sentry::SDK->get_client->get_options->{release};
   ```
@@ -852,7 +860,7 @@ decision instead of its own `traces_sample_rate`.
   # 1.x
   DEBUG='Sentry.*' perl script.pl
 
-  # 2.0
+  # 2.x
   SENTRY_DEBUG=1 perl script.pl
   SENTRY_DEBUG='Tracing,Sentry::Transport::*' perl script.pl
   ```
