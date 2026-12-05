@@ -35,7 +35,7 @@ sub install ($self) {
         $span_context,
         sub ($) { $call->() },
         sub ($span, $error, $result = undef, @) {
-          $span->status('internal_error')
+          $span->set_status('error')
             if $span && !defined $error && _failed($soap, $result);
         }
       );
@@ -92,14 +92,14 @@ Sentry::Integration::SoapLite - Spans for SOAP::Lite calls
 Enabled by default. Records every call of a remote method with
 L<SOAP::Lite> (C<< $soap->call('getQuote', ...) >>, C<< $soap->getQuote(...) >>
 and autodispatched calls) as span with op C<rpc>, named after the method,
-with the data C<rpc.system> (C<soap>), C<rpc.method> and C<url>, the
+with the attributes C<rpc.system> (C<soap>), C<rpc.method> and C<url>, the
 endpoint without credentials and with sensitive query parameters filtered.
 Neither parameters nor results are recorded.
 
 The HTTP request of the call is a child span (op C<http.client>, by
 L<Sentry::Integration::LwpUserAgent>), which also passes the trace on and
 records the breadcrumb: the call itself gets none. A fault, of the server
-or of the transport, gives the span the status C<internal_error>; what the
+or of the transport, gives the span the status C<error>; what the
 call returns or throws is unchanged.
 
 Calls are only recorded within a span, e.g. of a request.

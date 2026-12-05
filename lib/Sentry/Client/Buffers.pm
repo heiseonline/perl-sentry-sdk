@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use Sentry::Client::Buffer::Batch    ();
 use Sentry::Client::Buffer::Sessions ();
+use Sentry::Client::Buffer::Spans    ();
 use Sentry::Logger                   qw(logger);
 use Sentry::Transport::ClientReports qw(INTERNAL_SDK_ERROR);
 use Sentry::Try                      qw(try_catch);
@@ -11,7 +12,7 @@ use Sentry::Try                      qw(try_catch);
 # the log and metrics batchers and the session flusher sentry-python's
 # client holds. Logs go in batches of at most 100 (the most an envelope may
 # carry), metrics of 1000, as in sentry-python; sessions are counted for a
-# minute.
+# minute. Spans go by trace (see Sentry::Client::Buffer::Spans).
 
 # A Sentry::Client::Sender
 has sender => undef;
@@ -21,11 +22,12 @@ has _by_name => sub {
     sessions     => Sentry::Client::Buffer::Sessions->new,
     log          => _batch(log          => 100),
     trace_metric => _batch(trace_metric => 1000),
+    span         => Sentry::Client::Buffer::Spans->new,
   };
 };
 
 # The order in which they are sent at a flush
-use constant _NAMES => qw(sessions log trace_metric);
+use constant _NAMES => qw(sessions log trace_metric span);
 
 sub _batch ($item_type, $max_items) {
   return Sentry::Client::Buffer::Batch->new(
@@ -47,8 +49,12 @@ sub add ($self, $name, $item, $send_now = !!0) {
 
 # The named buffers, else those that must not wait for the next request
 sub send_buffered ($self, @names) {
-  @names = grep { $self->get($_)->sends_at_request_end } _NAMES if !@names;
-  $self->_send($self->get($_)) for @names;
+  if (@names) {
+    $self->_send($self->get($_), all => !!1) for @names;
+    return;
+  }
+  $self->_send($self->get($_))
+    for grep { $self->get($_)->sends_at_request_end } _NAMES;
   return;
 }
 
@@ -60,22 +66,24 @@ sub send_due ($self) {
 }
 
 sub send_all ($self) {
-  $self->_send($self->get($_)) for _NAMES;
+  $self->_send($self->get($_), all => !!1) for _NAMES;
   return;
 }
 
-sub _send ($self, $buffer) {
+sub _send ($self, $buffer, %args) {
   my $sender = $self->sender;
-  my @items  = $buffer->take_items or return;
-  try_catch(
-    sub { $sender->send_items(@items) },
-    sub ($error) {
-      my %types = map { ($_->type => 1) } @items;
-      logger->error(
-        "Sending buffered @{[ sort keys %types ]} failed: $error");
-      $sender->record_lost_item(INTERNAL_SDK_ERROR, $_) for @items;
-    }
-  );
+  for my $batch ($buffer->take_batches(%args)) {
+    my @items = $batch->{items}->@*;
+    try_catch(
+      sub { $sender->send_items_in_trace($batch->{trace}, @items) },
+      sub ($error) {
+        my %types = map { ($_->type => 1) } @items;
+        logger->error(
+          "Sending buffered @{[ sort keys %types ]} failed: $error");
+        $sender->record_lost_item(INTERNAL_SDK_ERROR, $_) for @items;
+      }
+    );
+  }
   return;
 }
 
@@ -91,7 +99,7 @@ Sentry::Client::Buffers - Internal: the buffers of a client
 
 Internal; not part of the public API, may change without notice. The
 L<Sentry::Client::Buffer>s of a L<Sentry::Client> by name (C<sessions>,
-C<log>, C<trace_metric>), and sending them with its C<sender> (a
+C<log>, C<trace_metric>, C<span>), and sending them with its C<sender> (a
 L<Sentry::Client::Sender>): C<add>
 sends a buffer once it is due, C<send_buffered>, C<send_due> and
 C<send_all> back the client's methods of the same purpose. C<get> returns

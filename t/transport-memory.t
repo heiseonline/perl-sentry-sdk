@@ -40,17 +40,19 @@ describe 'Sentry::Transport::Memory' => sub {
       ];
   };
 
-  it 'tells errors and messages from transactions' => sub {
+  it 'tells errors and messages from spans' => sub {
     Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
-    my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
+    my $root = Sentry::SDK->start_span({ name => 'job' });
+    Sentry::SDK->start_span({ name => 'query' })->end;
     Sentry::SDK->capture_message('hello');
-    $transaction->finish;
+    $root->end;
 
     is_deeply [
       [map { $_->{message} } $transport->events->@*],
-      [map { $_->{transaction} } $transport->transactions->@*],
+      [map { $_->{name} } $transport->spans->@*],
+      [map { $_->{name} } $transport->root_spans->@*],
       ],
-      [['hello'], ['job']];
+      [['hello'], ['query', 'job'], ['job']];
   };
 
   it 'unpacks batches and finds the attachments of an event' => sub {
@@ -100,17 +102,16 @@ describe 'Sentry::Transport::Memory' => sub {
   };
 
   it 'keeps the discards' => sub {
-    my $transaction = Sentry::Envelope->for_event(
-      { type => 'transaction', spans => [{}, {}] }, undef);
-    $transport->record_lost_envelope(sample_rate => $transaction);
+    my $spans = Sentry::Envelope->for_items(undef, undef,
+      Sentry::Envelope::Item->for_spans([{}, {}]));
+    $transport->record_lost_envelope(sample_rate => $spans);
     $transport->record_lost_event(before_send => 'error');
     $transport->record_lost_event(before_send => 'error', 2);
 
     is_deeply $transport->discarded_events,
       [
-        { reason => 'before_send', category => 'error',       quantity => 3 },
-        { reason => 'sample_rate', category => 'span',        quantity => 3 },
-        { reason => 'sample_rate', category => 'transaction', quantity => 1 },
+        { reason => 'before_send', category => 'error', quantity => 3 },
+        { reason => 'sample_rate', category => 'span',  quantity => 2 },
       ];
   };
 

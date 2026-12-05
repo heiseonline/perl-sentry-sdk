@@ -9,6 +9,7 @@ use Sentry::Logs;
 use Sentry::Metrics;
 use Sentry::Scope;
 use Sentry::SDK;
+use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
 
 # Applications call the SDK whether it was initialized or not (tests,
@@ -63,13 +64,13 @@ my $sdk   = 'Sentry::SDK';
 my $scope = sub { Sentry::Scope->get_current_scope };
 my $ok    = sub {'result'};
 
-# Unsampled: nothing is sent when it finishes
-my $transaction_of = sub ($start) {
-  my $transaction = $start->({ name => 'work' });
-  my @finished    = $transaction->finish;
-  return [ref $transaction, !$transaction->sampled, @finished];
+# Not recording: nothing is sent when it ends
+my $span_of = sub ($start) {
+  my $span  = $start->({ name => 'work' });
+  my @ended = $span->end;
+  return [ref $span, !$span->is_recording, @ended];
 };
-my $unsampled = ['Sentry::Tracing::Transaction', !!1];
+my $unsampled = ['Sentry::Tracing::NoopSpan', !!1];
 
 # Per class and method: how it is called and what it returns, in list
 # context, objects replaced by their class (see shape)
@@ -107,23 +108,16 @@ my %API = (
     set_transaction_name  => [sub { $sdk->set_transaction_name('work') }, []],
     http_transaction_name =>
       [sub { $sdk->http_transaction_name(GET => '/a') }, ['GET /a']],
-    get_current_span  => [sub { $sdk->get_current_span }, [undef]],
-    start_transaction => [
+    get_current_span => [sub { $sdk->get_current_span }, [undef]],
+    start_span       => [
       sub {
-        $transaction_of->(sub ($context) {
-          $sdk->start_transaction($context);
+        $span_of->(sub ($options) {
+          $sdk->start_span($options);
         });
       },
       [$unsampled]
     ],
-    start_span => [
-      sub {
-        $transaction_of->(sub ($context) {
-          $sdk->start_span($context);
-        });
-      },
-      [$unsampled]
-    ],
+    new_trace        => [sub { $sdk->new_trace($ok) },          ['result']],
     continue_trace   => [sub { $sdk->continue_trace({}, $ok) }, ['result']],
     get_traceparent  => [sub { $sdk->get_traceparent },         [undef]],
     get_baggage      => [sub { $sdk->get_baggage },             [undef]],
@@ -231,6 +225,14 @@ my %API = (
       [sub { $scope->()->capture_feedback({ message => 'm' }) }, [undef]],
     capture_log =>
       [sub { $scope->()->capture_log({ level => 'info', body => 'm' }) }, []],
+    capture_span => [
+      sub {
+        $scope->()
+          ->capture_span(
+            Sentry::Tracing::Span->new(name => 'work', end_timestamp => 1));
+      },
+      []
+    ],
     capture_metric => [
       sub {
         $scope->()
@@ -238,10 +240,10 @@ my %API = (
       },
       []
     ],
-    start_transaction => [
+    start_span => [
       sub {
-        $transaction_of->(sub ($context) {
-          $scope->()->start_transaction($context);
+        $span_of->(sub ($options) {
+          $scope->()->start_span($options);
         });
       },
       [$unsampled]

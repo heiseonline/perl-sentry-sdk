@@ -38,8 +38,7 @@ use constant _CLIENT_REPORT_INTERVAL => 30;
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
 
 # The items attachments belong to
-use constant _EVENT_TYPES =>
-  { map { ($_ => 1) } qw(event transaction feedback) };
+use constant _EVENT_TYPES => { map { ($_ => 1) } qw(event feedback) };
 
 # Like sentry-ruby: Sentry usually runs close to the applications, so small
 # envelopes are not worth the CPU time, which in the Mojo sender is spent

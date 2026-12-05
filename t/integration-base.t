@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
-use Errno         ();
+use Capture::Tiny   qw(capture_stderr);
+use Errno           ();
+use Local::Recorded qw(sent_spans start_root_span);
 use Sentry::Client;
 use Sentry::Integration;
 use Sentry::Integration::Base;
@@ -11,6 +12,7 @@ use Sentry::Integration::Patcher ();
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 use Sentry::Util qw(as_sdk_io);
 
 {
@@ -129,9 +131,13 @@ describe 'in_span()' => sub {
 
     before each => sub {
       Sentry::Scope->_reset;
-      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
-      $parent = Sentry::Tracing::Span->new;
-      Sentry::Scope->get_current_scope->set_span($parent);
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        _options => {
+          traces_sample_rate => 1,
+          transport          => Sentry::Transport::Memory->new,
+        }
+      ));
+      $parent = start_root_span();
       (@handled, @statuses) = ();
 
       my $integration = My::Integration->new;
@@ -154,16 +160,20 @@ describe 'in_span()' => sub {
       is_deeply [\@handled, $error], [["failed\n"], "failed\n"];
     };
 
-    it 'finishes every span as failed, innermost first' => sub {
-      my ($outer) = $parent->spans->@*;
-      my ($inner) = $outer->spans->@*;
+    it 'ends every span as failed, innermost first' => sub {
       is_deeply [
         \@statuses,
-        [map { [$_->status, defined $_->timestamp] } $outer, $inner]
+        [
+          map { [$_->{name}, $_->{status}, $_->{parent_span_id}] }
+            sent_spans()->@*
+        ]
         ],
         [
-          [[inner => "failed\n"],   [outer => "failed\n"]],
-          [['internal_error', !!1], ['internal_error', !!1]]
+          [[inner => "failed\n"], [outer => "failed\n"]],
+          [
+            ['inner', 'error', sent_spans()->[1]{span_id}],
+            ['outer', 'error', "@{[ $parent->span_id ]}"]
+          ]
         ];
     };
   };

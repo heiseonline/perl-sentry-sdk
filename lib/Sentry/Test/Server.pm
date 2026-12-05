@@ -107,7 +107,8 @@ sub requests ($self) {
 
 sub envelopes          ($self) { [$self->_read->{store}->envelopes->@*] }
 sub events             ($self) { $self->_read->{store}->events }
-sub transactions       ($self) { $self->_read->{store}->transactions }
+sub spans              ($self) { $self->_read->{store}->spans }
+sub root_spans         ($self) { $self->_read->{store}->root_spans }
 sub feedback           ($self) { $self->_read->{store}->feedback }
 sub check_ins          ($self) { $self->_read->{store}->check_ins }
 sub sessions           ($self) { $self->_read->{store}->sessions }
@@ -123,8 +124,8 @@ sub last_event ($self) {
   return $self->events->[-1];
 }
 
-sub last_transaction ($self) {
-  return $self->transactions->[-1];
+sub last_root_span ($self) {
+  return $self->root_spans->[-1];
 }
 
 sub exceptions ($self, @event) {
@@ -496,7 +497,7 @@ Sentry::Test::Server - A local Sentry for tests that send over HTTP
 For what L<Sentry::Test> leaves out, as it captures before anything is
 sent: the way to Sentry. The server takes envelopes on its L</dsn> as
 Sentry does, over plain HTTP, also gzip-compressed, and the test reads
-them as with L<Sentry::Test>: L</events>, L</transactions>, L</logs> ...
+them as with L<Sentry::Test>: L</events>, L</spans>, L</logs> ...
 E.g. for a program the test runs, which initializes the SDK from
 C<SENTRY_DSN>, or for the SDK's own sending: the background sender,
 flushing at exit, retries and rate limits.
@@ -540,7 +541,9 @@ payloads decoded (attachments stay bytes), as L<Sentry::Test/"envelopes">.
 
 =head2 events
 
-=head2 transactions
+=head2 spans
+
+=head2 root_spans
 
 =head2 feedback
 
@@ -558,12 +561,13 @@ payloads decoded (attachments stay bytes), as L<Sentry::Test/"envelopes">.
 
 =head2 last_event
 
-=head2 last_transaction
+=head2 last_root_span
 
 =head2 exceptions
 
 Like the methods of L<Sentry::Test> by these names, of the envelopes that
-came. What the SDK still holds, e.g. logs waiting for their batch, has not
+came. What the SDK still holds, e.g. logs waiting for their batch or spans
+waiting for their trace, has not
 come yet: flush or close the client first, or end the program.
 
 =head2 requests

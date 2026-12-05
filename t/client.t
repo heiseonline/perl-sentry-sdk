@@ -163,7 +163,10 @@ describe 'Sentry::Client' => sub {
     it 'sends no fields without a value' => sub {
       set_options($client, traces_sample_rate => 1);    # trace of the span
       my $scope = Sentry::Scope->new(client => $client);
-      my $span  = Sentry::Tracing::Span->new(op => 'task');
+      my $span  = Sentry::Tracing::Span->new(
+        _attributes         => { 'sentry.op' => 'task' },
+        propagation_context => Sentry::Tracing::PropagationContext->new,
+      );
       $scope->set_span($span);
       $client->capture_message('hello', undef, undef, $scope);
 
@@ -171,20 +174,12 @@ describe 'Sentry::Client' => sub {
       is_deeply [
         [sort keys $event->%*],
         [sort keys $event->{contexts}{trace}->%*],
-        [sort keys $span->start_child({ op => 'db' })->TO_JSON->%*],
         ],
         [
           [qw(contexts environment event_id level message platform
             server_name timestamp)],
-          [qw(op origin span_id trace_id)],
-          [qw(op origin parent_span_id span_id start_timestamp trace_id)],
+          [qw(op span_id trace_id)],
         ];
-    };
-
-    it 'attaches no stack trace to transactions' => sub {
-      $client->capture_event({ type => 'transaction', transaction => '/' });
-
-      ok !exists $transport->events_sent->[0]{threads};
     };
 
     it 'leaves the hint of the caller alone' => sub {
@@ -483,36 +478,6 @@ describe 'Sentry::Client' => sub {
         ];
     };
 
-    it 'is not called for transactions with before_send_transaction' => sub {
-      set_options(
-        $client,
-        before_send             => sub { die 'must not be called' },
-        before_send_transaction => sub ($event, $) {$event}
-      );
-
-      $client->capture_event({ type => 'transaction', transaction => 'tx' });
-
-      $transport->expect_to_have_sent_once;
-    };
-
-    # Deprecated, as in 1.x
-    it 'gets transactions without before_send_transaction' => sub {
-      my @seen;
-      set_options(
-        $client,
-        before_send => sub ($event, $) {
-          push @seen, $event->{transaction};
-          return $event->{transaction} eq 'drop' ? undef : $event;
-        }
-      );
-
-      $client->capture_event({ type => 'transaction', transaction => $_ })
-        for qw(keep drop);
-
-      is_deeply [\@seen,
-        [map { $_->{transaction} } $transport->events_sent->@*]],
-        [[qw(keep drop)], ['keep']];
-    };
   };
 
   # Like sentry-python's EventScrubber: the data the application sets
@@ -520,11 +485,7 @@ describe 'Sentry::Client' => sub {
     my $sent = sub ($event, %options) {
       my $seen;
       my $keep = sub ($event, $) { $seen = $event };
-      set_options(
-        $client, %options,
-        before_send             => $keep,
-        before_send_transaction => $keep
-      );
+      set_options($client, %options, before_send => $keep);
       $client->capture_event($event);
       return $seen;
     };
@@ -732,57 +693,6 @@ describe 'Sentry::Client' => sub {
       is_deeply [$event->{extra}, $event->{user}], [{%data}, {%data}];
     };
 
-    it 'filters the data of spans' => sub {
-      my $event = $sent->({
-        type        => 'transaction',
-        transaction => 'tx',
-        spans => [{ op => 'db', data => { %data, 'db.system.name' => 'x' } }],
-        contexts => { trace => { op => 'http', data => {%data} } },
-      });
-
-      is_deeply [$event->{spans}[0]{data}, $event->{contexts}{trace}],
-        [
-          { %scrubbed, 'db.system.name' => 'x' },
-          { op => 'http', data => {%scrubbed} }
-        ];
-    };
-  };
-
-  describe 'before_send_transaction' => sub {
-    before each => sub {
-      set_options(
-        $client,
-        before_send_transaction => sub ($event, $hint) {
-          return undef if $event->{transaction} eq 'drop';
-          $event->{tags}{seen} = 1;
-          return $event;
-        }
-      );
-    };
-
-    it 'alters and drops transactions' => sub {
-      my @event_ids = map {
-        $client->capture_event({ type => 'transaction', transaction => $_ })
-      } qw(keep drop);
-
-      is_deeply [
-        defined $event_ids[0],
-        $event_ids[1],
-        $transport->events_sent->[0]{tags},
-        scalar $transport->events_sent->@*
-        ],
-        [!!1, undef, { seen => 1 }, 1];
-    };
-
-    it 'is not called for errors' => sub {
-      $client->capture_message('drop');
-
-      is_deeply [
-        scalar $transport->events_sent->@*,
-        $transport->events_sent->[0]{tags}
-        ],
-        [1, undef];
-    };
   };
 
   describe 'update_callbacks()' => sub {
@@ -795,8 +705,7 @@ describe 'Sentry::Client' => sub {
       $client->update_callbacks(
         { before_send => $new, before_breadcrumb => $old, release => '2' });
 
-      is_deeply $client->get_options,
-        { %expected, before_send_transaction => undef };
+      is_deeply $client->get_options, \%expected;
     };
   };
 
@@ -883,30 +792,25 @@ describe 'Sentry::Client' => sub {
     };
   };
 
-  describe 'ignore_transactions' => sub {
-    it 'drops transactions with a matching name' => sub {
-      set_options($client, ignore_transactions => [qr{/health\z}]);
-
-      $client->capture_event({ type => 'transaction', transaction => $_ })
-        for 'GET /health', 'GET /users';
-
-      is_deeply [map { $_->{transaction} } $transport->events_sent->@*],
-        ['GET /users'];
-    };
-  };
-
   describe 'sample_rate' => sub {
-    it 'drops errors but not transactions' => sub {
-      set_options($client, sample_rate => 0);
+    it 'drops errors but not spans' => sub {
+      set_options($client, sample_rate => 0, traces_sample_rate => 1);
+      my $scope = Sentry::Scope->new(client => $client);
+      Sentry::Scope->use_scopes(
+        Sentry::Scope->new,
+        $scope,
+        sub {
+          $scope->start_span({ name => 'kept', parent_span => undef })->end;
+        }
+      );
+      $client->flush;
 
       is_deeply [
         $client->capture_message('dropped'),
         $client->capture_exception('dropped'),
-        $client->capture_event({ type => 'transaction', transaction => 'tx' })
-        ? 1
-        : 0,
+        [map { $_->type } map { $_->items->@* } $transport->envelopes->@*],
         ],
-        [undef, undef, 1];
+        [undef, undef, ['span']];
     };
   };
 
@@ -1153,19 +1057,9 @@ describe 'Sentry::Client' => sub {
         quantity => $quantity
       };
     };
-    my $transaction = sub ($name = 'tx', $spans = 2) {
-      return {
-        type        => 'transaction',
-        transaction => $name,
-        spans       => [map { { span_id => $_ } } 1 .. $spans]
-      };
-    };
-
     it 'count events dropped by sampling and ignore options' => sub {
-      set_options($client, sample_rate         => 0);
-      set_options($client, ignore_transactions => [qr/health/]);
+      set_options($client, sample_rate => 0);
       $client->capture_message('sampled out');
-      $client->capture_event($transaction->('/health'));
       set_options($client, sample_rate   => 1);
       set_options($client, ignore_errors => [qr/ignored/]);
       $client->capture_exception("ignored\n");
@@ -1173,8 +1067,6 @@ describe 'Sentry::Client' => sub {
       is_deeply $transport->discarded_events,
         [
           $discarded->(event_processor => 'error'),
-          $discarded->(event_processor => 'span', 3),
-          $discarded->(event_processor => 'transaction'),
           $discarded->(sample_rate     => 'error'),
         ];
     };
@@ -1185,31 +1077,12 @@ describe 'Sentry::Client' => sub {
       $client->capture_message('processed', undef, undef, $scope);
       set_options($client, before_send => sub {undef});
       $client->capture_message('dropped');
-      set_options($client, before_send_transaction => sub {undef});
-      $client->capture_event($transaction->());
 
       is_deeply $transport->discarded_events,
         [
           $discarded->(before_send     => 'error'),
-          $discarded->(before_send     => 'span', 3),
-          $discarded->(before_send     => 'transaction'),
           $discarded->(event_processor => 'error'),
         ];
-    };
-
-    it 'count spans removed by before_send_transaction' => sub {
-      set_options(
-        $client,
-        before_send_transaction => sub ($event, $) {
-          shift $event->{spans}->@*;
-          return $event;
-        }
-      );
-      $client->capture_event($transaction->('tx', 3));
-
-      is_deeply [scalar $transport->events_sent->@*,
-        $transport->discarded_events],
-        [1, [$discarded->(before_send => 'span', 1)]];
     };
 
     it 'count failures of callbacks and of the SDK' => sub {
@@ -1217,13 +1090,12 @@ describe 'Sentry::Client' => sub {
       capture_stderr { $client->capture_message('x') };
       no warnings 'redefine';
       local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
-      capture_stderr { $client->capture_event($transaction->('tx', 0)) };
+      capture_stderr { $client->capture_event({ message => 'y' }) };
 
       is_deeply $transport->discarded_events,
         [
           $discarded->(callback_error     => 'error'),
-          $discarded->(internal_sdk_error => 'span'),
-          $discarded->(internal_sdk_error => 'transaction'),
+          $discarded->(internal_sdk_error => 'error'),
         ];
     };
   };
@@ -1318,31 +1190,21 @@ describe 'Sentry::Client' => sub {
         [!!1, 'x', '[Array]'];
     };
 
-    it 'cuts strings of breadcrumbs, spans and request data' => sub {
+    it 'cuts strings of breadcrumbs and request data' => sub {
       set_options($client, max_value_length => 5);
-      my $span  = Sentry::Tracing::Span->new(description => 'SELECT 1, 2');
       my $scope = Sentry::Scope->new;
       $scope->add_breadcrumb({
         message => 'SELECT 1', data => { x => 'yyyyyy' } });
 
       $client->capture_event(
-        {
-          request => { headers => { Referer => 'https://example.com' } },
-          spans   => [$span],
-        },
-        undef, $scope
-      );
+        { request => { headers => { Referer => 'https://example.com' } }, },
+        undef, $scope);
 
       my $event = $transport->events_sent->[0];
-      is_deeply [
-        $event->{request},
+      is_deeply [$event->{request},
         $event->{breadcrumbs}[0]->@{qw(message data)},
-        $event->{spans}[0]{description}
         ],
-        [
-          { headers => { Referer => 'ht...' } }, 'SE...',
-          { x       => 'yy...' },                'SE...'
-        ];
+        [{ headers => { Referer => 'ht...' } }, 'SE...', { x => 'yy...' },];
     };
 
     it 'turns tags into strings of at most 200 characters' => sub {
@@ -1386,32 +1248,6 @@ describe 'Sentry::Client' => sub {
 
       is encode_json($transport->events_sent->[0]{tags}),
         encode_json({ count => '3' });
-    };
-
-    it 'turns the tags of spans into strings like those of events' => sub {
-      my $span = Sentry::Tracing::Span->new(
-        tags => { count => 3, flag => \1, long => 'x' x 201, gone => undef });
-      $span->set_tag(bool => false);
-      $span->finish;
-
-      $client->capture_event({
-        type     => 'transaction',
-        spans    => [$span],
-        contexts => { trace => { tags => { status => 200 } } },
-      });
-
-      my $sent = $transport->events_sent->[0];
-      is encode_json([$sent->{spans}[0]{tags}, $sent->{contexts}{trace}{tags}
-        ]),
-        encode_json([
-          {
-            count => '3',
-            flag  => 'true',
-            bool  => 'false',
-            long  => 'x' x 197 . '...'
-          },
-          { status => '200' }
-        ]);
     };
 
     it 'truncates exception values' => sub {

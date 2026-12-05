@@ -10,12 +10,19 @@ use Mojolicious;
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::MojoUserAgent;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
+use Local::Recorded              qw(attributes_of sent_spans start_root_span);
 use Sentry::Integration::Patcher qw(restore_all);
 
 # The URL contains the random port of the test server
 sub http_data ($breadcrumb) {
   return { $breadcrumb->{data}->%*, url => 'URL' };
+}
+
+# The spans sent of the root span
+sub children ($root) {
+  return [grep { ($_->{parent_span_id} // '') eq $root->span_id }
+      sent_spans()->@*];
 }
 
 describe 'Sentry::Integration::MojoUserAgent' => sub {
@@ -24,7 +31,12 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
   before each => sub {
     Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
 
     Sentry::Integration::MojoUserAgent->new->setup_once;
 
@@ -38,7 +50,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     $ua = Mojo::UserAgent->new;
     $ua->server->app($app);
 
-    $span = Sentry::Tracing::Span->new;
+    $span = start_root_span();
   };
 
   after each => sub {
@@ -46,14 +58,12 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   };
 
   it 'records blocking requests' => sub {
-    Sentry::Scope->get_current_scope->set_span($span);
-
     $ua->get('/created');
 
-    my ($child) = $span->spans->@*;
+    my ($child) = children($span)->@*;
     is_deeply [
       http_data(Sentry::Scope->get_isolation_scope->breadcrumbs->[0]),
-      $child->status, defined $child->timestamp
+      $child->{status}, defined $child->{end_timestamp}
       ],
       [
         {
@@ -71,15 +81,13 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
     my $error = eval { $ua->get('/created'); 1 } ? undef : $@;
 
-    my ($child) = $span->spans->@*;
-    is_deeply [$error, $child->status, defined $child->timestamp],
-      ["refused\n", 'internal_error', !!1];
+    my ($child) = children($span)->@*;
+    is_deeply [$error, $child->{status}, defined $child->{end_timestamp}],
+      ["refused\n", 'error', !!1];
   };
 
   # Relative: the request goes to the application's own server
   it 'records the query apart from the URL' => sub {
-    Sentry::Scope->get_current_scope->set_span($span);
-
     $ua->get('/created?token=abc&page=2');
 
     my $data = {
@@ -90,37 +98,35 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     };
     is_deeply [
       Sentry::Scope->get_isolation_scope->breadcrumbs->[0]{data},
-      $span->spans->[0]->description,
-      $span->spans->[0]->data,
+      children($span)->[0]{name},
+      attributes_of(children($span)->[0]),
       ],
       [$data, 'GET /created', { %$data, 'http.response_content_length' => 2 }];
   };
 
   describe 'non-blocking requests' => sub {
     my $request_scope;
-    my $span_finished_before_response;
+    my $span_sent_before_response;
 
     before each => sub {
       Sentry::Scope->with_isolation_scope(sub ($scope) {
         $request_scope = $scope;
-        Sentry::Scope->get_current_scope->set_span($span);
-
         $ua->get(
           '/created' => sub ($ua, $tx) {
             Mojo::IOLoop->stop;
           }
         );
-        $span_finished_before_response = defined $span->spans->[0]->timestamp;
+        $span_sent_before_response = !!children($span)->@*;
       });
 
       Mojo::IOLoop->start;
     };
 
     it 'finishes the span when the response arrives' => sub {
-      my ($child) = $span->spans->@*;
+      my ($child) = children($span)->@*;
       is_deeply [
-        $span_finished_before_response, $child->status,
-        defined $child->timestamp
+        $span_sent_before_response, $child->{status},
+        defined $child->{end_timestamp}
         ],
         [!!0, 'ok', 1];
     };

@@ -33,9 +33,9 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 my $Before_request;
 
 # Every CGI::Application subclass of the process is instrumented, whether it
-# loads the plugin or not: applications that cannot be changed get their
-# transactions from Sentry::SDK->init alone (e.g. in a mod_perl startup
-# file).
+# loads the plugin or not: applications that cannot be changed get the
+# spans of their requests from Sentry::SDK->init alone (e.g. in a mod_perl
+# startup file).
 sub install ($self) {
   Sentry::Integration::Patcher::when_loaded(
     'CGI::Application' => sub {
@@ -203,7 +203,7 @@ sub _with_method ($state, $name) {
 }
 
 # A run mode the application lacks runs its AUTOLOAD mode, or fails: the
-# run mode parameter is user input, which must not make transaction names
+# run mode parameter is user input, which must not make request names
 # (Sentry groups performance data by them) or tag values of its own
 use constant _UNKNOWN_RUN_MODE => '<unknown>';
 
@@ -391,8 +391,8 @@ Sentry::Integration::CGIApplication - Requests of every CGI::Application
 
 A default integration. As soon as L<CGI::Application> is loaded, every
 application of the process, whether it loads
-L<CGI::Application::Plugin::Sentry> or not, gets a transaction per request
-and its exceptions captured, as described in
+L<CGI::Application::Plugin::Sentry> or not, gets a span per request and
+its exceptions captured, as described in
 L<CGI::Application::Plugin::Sentry>. Exceptions in C<cgiapp_init> and
 C<setup>, i.e. while the application object is created, are captured as
 well.
@@ -410,7 +410,7 @@ L<CGI::Application::Plugin::Sentry/Sending>).
 
 Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
-its transaction is renamed after the class and run mode and no second one is
+its span is renamed after the class and run mode and no second one is
 started. Requests L<CGI::Application::Dispatch> dispatches are named after
 the rule that matched (see L<CGI::Application::Plugin::Sentry/Routes>).
 

@@ -9,6 +9,7 @@ BEGIN {
 
 use HTTP::Tiny;
 use Local::HttpServer;
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Integration::GraphQLClient;
@@ -16,7 +17,6 @@ use Sentry::Integration::HttpTiny;
 use Sentry::JSON qw(encode_json true);
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -78,13 +78,13 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
         %options,
       }
     ));
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span = start_root_span();
   };
 
-  # Spans as [description, data]
+  # The spans sent but the root as [name, attributes]
   my $spans = sub () {
-    return [map { [$_->description, $_->data] } $span->spans->@*];
+    return [map { [$_->{name}, attributes_of($_)] }
+      grep { !$_->{is_segment} } sent_spans()->@*];
   };
 
   # The parts of the events about the GraphQL request

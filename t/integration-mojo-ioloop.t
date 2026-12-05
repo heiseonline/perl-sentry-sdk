@@ -19,7 +19,6 @@ use Sentry::Client;
 use Sentry::DSN;
 use Sentry::Integration::MojoIOLoop;
 use Sentry::Scope;
-use Sentry::Tracing::Transaction;
 use Sentry::Transport::Http;
 use Sentry::Transport::Queue;
 
@@ -434,22 +433,30 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
   };
 
   describe 'subprocesses' => sub {
-    my $span_of = sub ($transaction) {
-      my ($span) = $transaction->spans->@*;
+    # The span of the subprocess, sent when it ended
+    my $span_of = sub ($root) {
+      Sentry::Scope->get_client->send_buffered('span');
+      my ($span)
+        = grep { ($_->{parent_span_id} // '') eq $root->span_id }
+        $transport->spans->@*;
+      my $attributes = $span->{attributes};
       return {
-        op          => $span->op,
-        description => $span->description,
-        status      => $span->status,
-        has_pid     => defined $span->data->{'process.pid'},
-        finished    => defined $span->timestamp,
+        op      => $attributes->{'sentry.op'}{value},
+        name    => $span->{name},
+        status  => $span->{status},
+        has_pid => defined $attributes->{'process.pid'},
+        origin  => $attributes->{'sentry.origin'}{value},
       };
     };
 
     my $run_traced = sub ($child) {
-      # Sampled: unsampled transactions keep no spans
-      my $transaction
-        = Sentry::Tracing::Transaction->new(name => 'job', sampled => 1);
-      Sentry::Scope->get_current_scope->set_span($transaction);
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        transport => $transport,
+        _options  =>
+          { integrations => [$integration], traces_sample_rate => 1 }
+      ));
+      my $root = Sentry::Scope->get_current_scope->start_span(
+        { name => 'job', parent_span => undef });
       my @parent;
       Sentry::Scope->with_isolation_scope(sub ($scope) {
         $scope->set_tag(unit => 'registered');
@@ -457,30 +464,30 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
           sub ($subprocess, @results) { @parent = (@results, unit) });
       });
       run_loop_until(sub {@parent});
-      return ($transaction, \@parent);
+      return ($root, \@parent);
     };
 
     it 'are recorded as span of the active span' => sub {
-      my ($transaction, $parent) = $run_traced->(sub ($) { return 'result' });
+      my ($root, $parent) = $run_traced->(sub ($) { return 'result' });
 
-      is_deeply [$span_of->($transaction), $parent],
+      is_deeply [$span_of->($root), $parent],
         [
           {
-            op          => 'subprocess',
-            description => 'Mojo::IOLoop::Subprocess',
-            status      => 'ok',
-            has_pid     => 1,
-            finished    => 1,
+            op      => 'subprocess',
+            name    => 'Mojo::IOLoop::Subprocess',
+            status  => 'ok',
+            has_pid => 1,
+            origin  => 'auto.function.mojo_ioloop',
           },
           ['', 'result', 'registered']
         ];
     };
 
     it 'with the status of failed ones' => sub {
-      my ($transaction, $parent) = $run_traced->(sub ($) { die "child\n" });
+      my ($root, $parent) = $run_traced->(sub ($) { die "child\n" });
 
-      is_deeply [$span_of->($transaction)->{status}, $parent],
-        ['internal_error', ["child\n", 'registered']];
+      is_deeply [$span_of->($root)->{status}, $parent],
+        ['error', ["child\n", 'registered']];
     };
 
     it 'run in clones of their scopes and send their events before exiting' =>

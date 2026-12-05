@@ -431,6 +431,21 @@ describe 'Sentry::DataScrubber' => sub {
         ];
     };
 
+    # Data scrubbed before (e.g. a URL a span recorded) is scrubbed again
+    # with the span's attributes
+    it 'keeps brackets a URL opened, e.g. of a value filtered before' => sub {
+      is_deeply [
+        map { $scrubber->text($_) } 'http://h/soap?token=[Filtered]',
+        '(see http://h/?token=[Filtered]).',
+        'http://h/wiki/A_(b)',
+        ],
+        [
+          'http://h/soap?token=[Filtered]',
+          '(see http://h/?token=[Filtered]).',
+          'http://h/wiki/A_(b)',
+        ];
+    };
+
     it 'filters passwords of DBI data sources' => sub {
       is $scrubber->text('DBI connect(dbi:Pg:dbname=x;host=db;password=pw)'),
         'DBI connect(dbi:Pg:dbname=x;host=db;password=[Filtered])';

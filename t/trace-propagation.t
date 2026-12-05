@@ -4,7 +4,6 @@ use Local::Spec;
 
 use Capture::Tiny        qw(capture_stderr);
 use Local::IncomingTrace qw(:all);
-use Local::Sent          qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Tracing::Baggage qw(sentry_entries);
 use Sentry::Transport::Memory;
@@ -38,11 +37,10 @@ describe 'Continuing a trace' => sub {
     return Sentry::SDK->continue_trace(
       { 'Sentry-Trace' => $sentry_trace, Baggage => $baggage },
       sub ($scope) {
-        my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
-        Sentry::SDK->get_current_scope->set_span($transaction);
+        my $span = Sentry::SDK->start_span({ name => 'job' });
         Sentry::SDK->capture_message('in the trace');
-        $transaction->finish;
-        return $transaction;
+        $span->end;
+        return $span;
       }
     );
   };
@@ -59,7 +57,7 @@ describe 'Continuing a trace' => sub {
           $unsampled,
         $sampled
         ],
-        [[0, 'inheritance', SPAN_ID], [1, 'inheritance', SPAN_ID]];
+        [[!!0, 'inheritance', SPAN_ID], [!!1, 'inheritance', SPAN_ID]];
     };
 
     it 'decides itself without decision of the caller' => sub {
@@ -68,9 +66,9 @@ describe 'Continuing a trace' => sub {
 
       is_deeply [
         $transaction->sampled, $transaction->sampling_method,
-        "$transaction->{trace_id}"
+        "@{[ $transaction->trace_id ]}"
         ],
-        [1, 'client_rate', TRACE_ID];
+        [!!1, 'client_rate', TRACE_ID];
     };
 
     it 'decides itself with trust_incoming_sampling off' => sub {
@@ -95,16 +93,16 @@ describe 'Continuing a trace' => sub {
       is_deeply [
         (
           map { [
-            $_->sampled,      $_->sampling_method,
-            "$_->{trace_id}", $_->parent_span_id
+            $_->sampled,           $_->sampling_method,
+            "@{[ $_->trace_id ]}", $_->parent_span_id
           ] } $forced,
           $dropped
         ),
         \@parents,
         ],
         [
-          [0, 'client_rate', TRACE_ID, SPAN_ID],
-          [1, 'client_rate', TRACE_ID, SPAN_ID],
+          [!!0, 'client_rate', TRACE_ID, SPAN_ID],
+          [!!1, 'client_rate', TRACE_ID, SPAN_ID],
           [undef],
         ];
     };
@@ -113,14 +111,13 @@ describe 'Continuing a trace' => sub {
       init();
       my $transaction = $continued->(TRACE_ID . '-' . SPAN_ID . '-1');
 
-      is_deeply [$transaction->sampled,
-        scalar envelopes_of('transaction')->@*],
-        [0, 0];
+      is_deeply [$transaction->sampled, scalar envelopes_of('span')->@*],
+        [!!0, 0];
     };
   };
 
   describe 'dynamic sampling context' => sub {
-    it 'is the incoming one for errors and transactions' => sub {
+    it 'is the incoming one for errors and spans' => sub {
       init(traces_sample_rate => 1);
       $continued->(TRACE_ID . '-' . SPAN_ID . '-1', INCOMING_BAGGAGE);
 
@@ -149,11 +146,11 @@ describe 'Continuing a trace' => sub {
     };
   };
 
-  it 'links errors outside of transactions to the incoming trace' => sub {
+  it 'links errors outside of spans to the incoming trace' => sub {
     init();
     Sentry::SDK->continue_trace(
       { 'sentry-trace' => TRACE_ID . '-' . SPAN_ID . '-0' },
-      sub ($) { Sentry::SDK->capture_message('no transaction') }
+      sub ($) { Sentry::SDK->capture_message('no span') }
     );
 
     my $trace = $transport->events->[0]{contexts}{trace};
@@ -169,7 +166,8 @@ describe 'Continuing a trace' => sub {
     };
 
     is_deeply [
-      "$transaction->{trace_id}" ne TRACE_ID, $transaction->parent_span_id,
+      "@{[ $transaction->trace_id ]}" ne TRACE_ID,
+      $transaction->parent_span_id,
       $stderr
       ],
       [!!1, undef, ''];
@@ -177,13 +175,12 @@ describe 'Continuing a trace' => sub {
 
   it 'takes precedence over the span of the enclosing code' => sub {
     init(traces_sample_rate => 1);
-    Sentry::SDK->get_current_scope->set_span(
-      Sentry::SDK->start_transaction({ name => 'outer' }));
+    Sentry::SDK->start_span({ name => 'outer' });
 
     my $trace_parent = Sentry::SDK->continue_trace(
       { 'sentry-trace' => TRACE_ID . '-' . SPAN_ID . '-1' },
       sub ($) {
-        Sentry::SDK->capture_message('before the transaction');
+        Sentry::SDK->capture_message('before the span');
         return Sentry::SDK->get_traceparent;
       }
     );
@@ -223,11 +220,11 @@ describe 'Continuing a trace' => sub {
       is_deeply [keys %seen], [TRACE_ID];
     };
 
-  it 'leaves the name of an unnamed transaction out' => sub {
+  it 'leaves the name of an unnamed root span out' => sub {
     init(traces_sample_rate => 1);
 
     is_deeply [
-      sort keys Sentry::SDK->start_transaction({})
+      sort keys Sentry::SDK->start_span({ active => !!0 })
         ->dynamic_sampling_context(Sentry::SDK->get_client)
         ->%*
       ],
@@ -235,9 +232,12 @@ describe 'Continuing a trace' => sub {
         sampled trace_id)];
   };
 
-  it 'is not joined by transactions of other units of work' => sub {
+  it 'is not joined by root spans of other units of work' => sub {
     init(traces_sample_rate => 1);
-    my @trace_ids = map { Sentry::SDK->start_transaction({})->trace_id } 1, 2;
+    my @trace_ids = map {
+      Sentry::SDK->start_span({ parent_span => undef, active => !!0 })
+        ->trace_id
+    } 1, 2;
 
     isnt "$trace_ids[0]", "$trace_ids[1]";
   };
@@ -251,7 +251,7 @@ describe 'Continuing a trace' => sub {
           ),
           name => 'GET /',
         );
-        my $transaction = $request->transaction;
+        my $transaction = $request->span;
         Sentry::SDK->capture_message('in the request');
         $request->finish(200);
         return $transaction;
@@ -266,21 +266,24 @@ describe 'Continuing a trace' => sub {
       );
 
       is_deeply [
-        "$transaction->{trace_id}",
-        "$transaction->{parent_span_id}",
+        "@{[ $transaction->trace_id ]}",
+        "@{[ $transaction->parent_span_id ]}",
         $transaction->sampled,
         $transport->events->[0]{contexts}{trace}{trace_id},
         $transport->envelopes->[0]->headers->{trace}
         ],
-        [TRACE_ID, SPAN_ID, 0, TRACE_ID, INCOMING_CONTEXT];
+        [TRACE_ID, SPAN_ID, !!0, TRACE_ID, INCOMING_CONTEXT];
     };
 
-    it 'links errors and the transaction without incoming trace' => sub {
+    it 'links errors and the root span without incoming trace' => sub {
       init(traces_sample_rate => 1);
-      my $transaction = $request_with->();
+      my $span = $request_with->();
 
-      is_deeply [map { $_->{contexts}{trace}{trace_id} }
-          payloads_sent($transport)->@*], [("$transaction->{trace_id}") x 2];
+      is_deeply [
+        $transport->events->[0]{contexts}{trace}{trace_id},
+        $transport->root_spans->[0]{trace_id}
+        ],
+        [("@{[ $span->trace_id ]}") x 2];
     };
   };
 
@@ -289,14 +292,14 @@ describe 'Continuing a trace' => sub {
     local $ENV{SENTRY_BAGGAGE} = INCOMING_BAGGAGE;
     init(traces_sample_rate => 0);
 
-    my $transaction = Sentry::SDK->start_transaction({ name => 'worker' });
+    my $transaction = Sentry::SDK->start_span({ name => 'worker' });
     is_deeply [
-      "$transaction->{trace_id}",
-      "$transaction->{parent_span_id}",
+      "@{[ $transaction->trace_id ]}",
+      "@{[ $transaction->parent_span_id ]}",
       $transaction->sampled,
       $transaction->dynamic_sampling_context(Sentry::SDK->get_client)
       ],
-      [TRACE_ID, SPAN_ID, 1, INCOMING_CONTEXT];
+      [TRACE_ID, SPAN_ID, !!1, INCOMING_CONTEXT];
   };
 };
 
@@ -307,9 +310,10 @@ describe 'get_traceparent() and get_baggage()' => sub {
 
   it 'are of the active span while tracing is enabled' => sub {
     init(traces_sample_rate => 1);
-    my $transaction
-      = Sentry::SDK->start_transaction({ name => '/users/1', source => 'url' });
-    Sentry::SDK->get_current_scope->set_span($transaction);
+    my $transaction = Sentry::SDK->start_span({
+      name       => '/users/1',
+      attributes => { 'sentry.segment.name.source' => 'url' }
+    });
     my $trace_id = $transaction->trace_id;
 
     is_deeply [Sentry::SDK->get_traceparent, Sentry::SDK->get_baggage],
@@ -332,8 +336,7 @@ describe 'get_traceparent() and get_baggage()' => sub {
       },
       sub ($scope) {
         my $span_id = $scope->propagation_context->span_id;
-        Sentry::SDK->get_current_scope->set_span(
-          Sentry::SDK->start_transaction({ name => 'unsampled' }));
+        Sentry::SDK->start_span({ name => 'unsampled' });
 
         is_deeply [
           Sentry::SDK->get_traceparent,

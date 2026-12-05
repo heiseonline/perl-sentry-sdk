@@ -109,7 +109,8 @@ sub start_worker ($count, $serve, %options) {
   };
   my %sdk_options = (
     traces_sample_rate => 1,
-    transport          => Sentry::Transport::Http->new(
+    defined $options{release} ? (release => $options{release}) : (),
+    transport => Sentry::Transport::Http->new(
       dsn               => Sentry::DSN->parse('https://key@example.com/1'),
       _sender           => $sender,
       _loop_sender      => $sender,
@@ -165,16 +166,56 @@ sub serve_cgi_fast ($socket, $count) {
   return;
 }
 
+# What was sent: events, and the spans of span envelopes one by one, the
+# root spans (of requests) as root_span
 sub summaries () {
+  return [map { $_->{type} eq 'span' ? span_summaries($_) : event_summary($_) }
+      sent->@*];
+}
+
+sub event_summary ($sent) {
+  my $body = $sent->{body};
+  return {
+    type   => $sent->{type},
+    name   => $body->{transaction},
+    source => undef,
+    status => undef,
+    user   => $body->{user},
+    url    => $body->{request}{url},
+  };
+}
+
+sub span_summaries ($sent) {
+  return map {
+    my $attributes = $_->{attributes};
+    my %value = map { ($_ => $attributes->{$_}{value}) } keys $attributes->%*;
+    +{
+      type   => $_->{is_segment} ? 'root_span' : 'span',
+      name   => $_->{name},
+      source => $value{'sentry.segment.name.source'},
+      status => $_->{status},
+      user   => defined $value{'user.id'} ? { id => $value{'user.id'} } : undef,
+      url    => $value{'url.full'},
+    }
+  } $sent->{body}{items}->@*;
+}
+
+# The root spans sent (of requests) with plain attribute values, and the
+# number of spans sent with each in its envelope (its trace)
+sub root_spans () {
   return [
-    map { {
-      type   => $_->{type},
-      name   => $_->{body}{transaction},
-      source => $_->{body}{transaction_info}{source},
-      status => $_->{body}{contexts}{trace}{status},
-      user   => $_->{body}{user},
-      url    => $_->{body}{request}{url},
-    } } sent->@*
+    map {
+      my @items = $_->{body}{items}->@*;
+      map {
+        my $attributes = $_->{attributes};
+        +{
+          $_->%*,
+          attributes =>
+            { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* },
+          spans_in_envelope => scalar @items,
+        }
+      } grep { $_->{is_segment} } @items
+    } grep { $_->{type} eq 'span' } sent->@*
   ];
 }
 
@@ -215,32 +256,31 @@ describe 'Sentry::Integration::FCGI' => sub {
     is_deeply [$output, $?], ['01', 0];
   };
 
-  it 'gives each request of an FCGI loop a transaction, sent after it' =>
-    sub {
-      my ($pid, $port) = start_worker(
-        2,
-        sub ($socket, $count) {
-          my $fcgi
+  it 'gives each request of an FCGI loop a root span, sent after it' => sub {
+    my ($pid, $port) = start_worker(
+      2,
+      sub ($socket, $count) {
+        my $fcgi
           = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
-          while ($count-- && $fcgi->Accept >= 0) {
-            Sentry::SDK->set_user({ id => 'jane' }) if $env{QUERY_STRING};
-            Sentry::SDK->capture_message('in request');
-            print "Content-Type: text/plain\r\n\r\nok";
-          }
-          $fcgi->Finish;
+        while ($count-- && $fcgi->Accept >= 0) {
+          Sentry::SDK->set_user({ id => 'jane' }) if $env{QUERY_STRING};
+          Sentry::SDK->capture_message('in request');
+          print "Content-Type: text/plain\r\n\r\nok";
         }
-      );
-      my (undef, $first_end) = fastcgi_request($port, %request);
-      fastcgi_request(
-        $port, %request,
-        REQUEST_URI  => '/app.fcgi',
-        QUERY_STRING => ''
-      );
-      waitpid $pid, 0;
+        $fcgi->Finish;
+      }
+    );
+    my (undef, $first_end) = fastcgi_request($port, %request);
+    fastcgi_request(
+      $port, %request,
+      REQUEST_URI  => '/app.fcgi',
+      QUERY_STRING => ''
+    );
+    waitpid $pid, 0;
 
-      is_deeply [
-        summaries,
-        (sent->[0]{time} >= $first_end ? 'after the response' : 'before'),
+    is_deeply [
+      summaries,
+      (sent->[0]{time} >= $first_end ? 'after the response' : 'before'),
       ],
       [
         [
@@ -253,7 +293,7 @@ describe 'Sentry::Integration::FCGI' => sub {
             url    => 'http://example.com/app.fcgi',
           },
           {
-            type   => 'transaction',
+            type   => 'root_span',
             name   => 'GET /app.fcgi',
             source => 'url',
             status => 'ok',
@@ -269,7 +309,7 @@ describe 'Sentry::Integration::FCGI' => sub {
             url    => 'http://example.com/app.fcgi',
           },
           {
-            type   => 'transaction',
+            type   => 'root_span',
             name   => 'GET /app.fcgi',
             source => 'url',
             status => 'ok',
@@ -279,7 +319,54 @@ describe 'Sentry::Integration::FCGI' => sub {
         ],
         'after the response'
       ];
-    };
+  };
+
+  # The root span of a request ends with it (at the next Accept), which
+  # sends its trace: the spans of a request do not wait for the worker to
+  # exit, nor for a batch
+  it 'sends the spans of a request when it ends, with its session' => sub {
+    my ($pid, $port) = start_worker(
+      2,
+      sub ($socket, $count) {
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        while ($count-- && $fcgi->Accept >= 0) {
+          my $span = Sentry::SDK->start_span({
+            name => 'SELECT 1', attributes => { 'sentry.op' => 'db' }, });
+          $span->end;
+          print "Content-Type: text/plain\r\n\r\nok";
+        }
+        $fcgi->Finish;
+        Sentry::SDK->flush;    # the worker leaves with POSIX::_exit
+      },
+      release => 'shop@1',
+    );
+    my (undef, $first_end)  = fastcgi_request($port, %request);
+    my (undef, $second_end) = fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    my $spans = [grep { $_->{type} eq 'span' } sent->@*];
+    my ($sessions) = grep { $_->{type} eq 'sessions' } sent->@*;
+    is_deeply [
+      (
+        map {
+          my $items = $_->{body}{items};
+          [
+            (map { [$_->{name}, !!$_->{is_segment}] } $items->@*),
+            $items->[0]{parent_span_id} eq $items->[1]{span_id},
+          ]
+        } $spans->@*
+      ),
+      $spans->[0]{time} >= $first_end && $spans->[0]{time} < $second_end,
+      [map { $_->{exited} } $sessions->{body}{aggregates}->@*],
+      ],
+      [
+        [['SELECT 1', !!0], ['GET /app.fcgi', !!1], !!1],
+        [['SELECT 1', !!0], ['GET /app.fcgi', !!1], !!1],
+        !!1,
+        [2],
+      ];
+  };
 
   it 'ends requests with the status of the CGI header printed' => sub {
     my ($pid, $port) = start_worker(
@@ -308,8 +395,10 @@ describe 'Sentry::Integration::FCGI' => sub {
     fastcgi_request($port, %request) for 1 .. 4;
     waitpid $pid, 0;
 
-    is_deeply [map { $_->{status} } summaries->@*],
-      ['not_found', 'unavailable', 'permission_denied', undef];
+    is_deeply [
+      map { [$_->{status}, $_->{attributes}{'http.response.status_code'}] }
+        root_spans->@*
+    ], [['error', 404], ['error', 503], ['error', 403], ['ok', undef]];
   };
 
   it 'leaves the scopes of a request whatever the client is by then' => sub {
@@ -351,7 +440,7 @@ describe 'Sentry::Integration::FCGI' => sub {
     waitpid $pid, 0;
 
     is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
-      [['transaction', 'GET /app.fcgi']];
+      [['root_span', 'GET /app.fcgi']];
   };
 
   it 'names requests of methods it does not know _OTHER' => sub {
@@ -369,7 +458,7 @@ describe 'Sentry::Integration::FCGI' => sub {
     waitpid $pid, 0;
 
     is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
-      [['transaction', '_OTHER /app.fcgi']];
+      [['root_span', '_OTHER /app.fcgi']];
   };
 
   it 'sends the last request of a loop that dropped its request object' =>
@@ -391,7 +480,7 @@ describe 'Sentry::Integration::FCGI' => sub {
 
       is_deeply [$response =~ /(ok)\z/,
       map { [$_->@{qw(type name)}] } summaries->@*],
-      ['ok', ['transaction', 'GET /app.fcgi']];
+      ['ok', ['root_span', 'GET /app.fcgi']];
     };
 
   it 'ends requests whose object the loop drops without Finish' => sub {
@@ -414,10 +503,10 @@ describe 'Sentry::Integration::FCGI' => sub {
 
     is_deeply [map { [$_->@{qw(type user)}] } summaries->@*],
       [
-        ['event',       { id => 'jane' }],
-        ['transaction', { id => 'jane' }],
-        ['event',       undef],
-        ['transaction', undef],
+        ['event',     { id => 'jane' }],
+        ['root_span', { id => 'jane' }],
+        ['event',     undef],
+        ['root_span', undef],
       ];
   };
 
@@ -451,9 +540,9 @@ describe 'Sentry::Integration::FCGI' => sub {
 
       is_deeply [map { [$_->@{qw(type user url)}] } summaries->@*],
       [
-        ['event',       { id => 'jane' }, undef],
-        ['event',       undef,            'http://example.com/app.fcgi'],
-        ['transaction', undef,            'http://example.com/app.fcgi'],
+        ['event',     { id => 'jane' }, undef],
+        ['event',     undef,            'http://example.com/app.fcgi'],
+        ['root_span', undef,            'http://example.com/app.fcgi'],
       ];
     };
 
@@ -486,9 +575,9 @@ describe 'Sentry::Integration::FCGI' => sub {
 
     is_deeply [map { [$_->@{qw(type user url)}] } summaries->@*],
       [
-        ['event',       { id => 'jane' }, undef],
-        ['event',       undef,            'http://example.com/app.fcgi'],
-        ['transaction', undef,            'http://example.com/app.fcgi'],
+        ['event',     { id => 'jane' }, undef],
+        ['event',     undef,            'http://example.com/app.fcgi'],
+        ['root_span', undef,            'http://example.com/app.fcgi'],
       ];
   };
 
@@ -531,7 +620,7 @@ describe 'Sentry::Integration::FCGI' => sub {
     waitpid $pid, 0;
 
     is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
-      [['transaction', 'GET /app.fcgi']];
+      [['root_span', 'GET /app.fcgi']];
   };
 
   it 'leaves the request to its process if a child finishes it' => sub {
@@ -556,7 +645,7 @@ describe 'Sentry::Integration::FCGI' => sub {
     waitpid $pid, 0;
 
     is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
-      [['transaction', 'GET /app.fcgi']];
+      [['root_span', 'GET /app.fcgi']];
   };
 
   it 'lets a CGI::Application in a CGI::Fast loop adopt the request' => sub {
@@ -570,12 +659,8 @@ describe 'Sentry::Integration::FCGI' => sub {
       ],
       [
         'hello',
-        ['event', 'GET My::App#hello', undef, undef, { id => 'jane' }],
-        [
-          'transaction', 'GET My::App#hello',
-          'component',   'ok',
-          { id => 'jane' }
-        ],
+        ['event',     'GET My::App#hello', undef, undef,      { id => 'jane' }],
+        ['root_span', 'GET My::App#hello', 'component', 'ok', { id => 'jane' }],
       ];
   };
   it 'keeps the name a CGI::Application in a CGI::Fast loop gave' => sub {
@@ -585,15 +670,15 @@ describe 'Sentry::Integration::FCGI' => sub {
 
     is_deeply [map { [$_->@{qw(type name source)}] } summaries->@*],
       [
-        ['event',       'GET My::Page', undef],
-        ['transaction', 'GET My::Page', 'custom'],
+        ['event',     'GET My::Page', undef],
+        ['root_span', 'GET My::Page', 'custom'],
       ];
   };
 
   # As applications do: `weaken $c` in cgiapp_init, so that the callbacks
   # do not keep the object alive. Its callbacks see the transaction while it
   # lives, as the loop's next Accept, which ends the request, comes after.
-  it 'ends the transaction of a CGI::Application while it lives' => sub {
+  it 'ends the root span of a CGI::Application while it lives' => sub {
     my ($pid, $port) = start_worker(
       1,
       \&serve_cgi_fast,
@@ -619,27 +704,30 @@ describe 'Sentry::Integration::FCGI' => sub {
     fastcgi_request($port, %request);
     waitpid $pid, 0;
 
-    is_deeply [map { [$_->{type}, $_->{body}{tags}] } sent->@*],
+    # before_send is for events: the root span carries the tags of the
+    # scopes as attributes
+    my ($root) = root_spans->@*;
+    is_deeply [
+      (map { $_->{body}{tags} } grep { $_->{type} eq 'event' } sent->@*),
+      {
+        map { ($_ => $root->{attributes}{$_}) }
+          qw(runmode cgiapp.class http.response.status_code user hint)
+      }
+      ],
       [
-        [
-          'event',
-          {
-            user           => 'jane',
-            hint           => 'My::App',
-            runmode        => 'hello',
-            'cgiapp.class' => 'My::App',
-          }
-        ],
-        [
-          'transaction',
-          {
-            user               => 'jane',
-            hint               => 'My::App',
-            runmode            => 'hello',
-            'cgiapp.class'     => 'My::App',
-            'http.status_code' => '200',
-          }
-        ],
+        {
+          user           => 'jane',
+          hint           => 'My::App',
+          runmode        => 'hello',
+          'cgiapp.class' => 'My::App',
+        },
+        {
+          runmode                     => 'hello',
+          'cgiapp.class'              => 'My::App',
+          'http.response.status_code' => 200,
+          user                        => undef,
+          hint                        => undef,
+        },
       ];
   };
 
@@ -654,7 +742,7 @@ describe 'Sentry::Integration::FCGI' => sub {
         $response =~ /(missing)\z/,
         map { [$_->@{qw(type name status)}] } summaries->@*
       ],
-      ['missing', ['transaction', 'GET My::App#own_header', 'not_found']];
+      ['missing', ['root_span', 'GET My::App#own_header', 'error']];
     };
 
   # Loops that restore the process's environment after each request: the
@@ -696,16 +784,34 @@ describe 'Sentry::Integration::FCGI' => sub {
       query_string => { user => 'jane' },
       headers      => { Host => 'example.com' },
     );
-    is_deeply [map { [$_->{type}, $_->{body}{request}] } sent->@*],
+    my @request_attributes = qw(url.full http.request.method url.query
+      http.request.header.host http.request.header.user-agent
+      user_agent.original);
+    is_deeply [
+      (map { $_->{body}{request} } grep { $_->{type} eq 'event' } sent->@*),
+      map {
+        my $attributes = $_->{attributes};
+        +{ map { ($_ => $attributes->{$_}) } @request_attributes }
+      } root_spans->@*
+      ],
       [
-        ['transaction', \%quiet],
-        [
-          'event',
-          {
-            %hello, env => { SERVER_NAME => 'example.com', SERVER_PORT => 80 }
-          }
-        ],
-        ['transaction', \%hello],
+        { %hello, env => { SERVER_NAME => 'example.com', SERVER_PORT => 80 } },
+        {
+          'url.full'                       => 'http://example.com/app.fcgi',
+          'http.request.method'            => 'GET',
+          'url.query'                      => 'rm=quiet',
+          'http.request.header.host'       => ['example.com'],
+          'http.request.header.user-agent' => ['test/1.0'],
+          'user_agent.original'            => 'test/1.0',
+        },
+        {
+          'url.full'                       => 'http://example.com/app.fcgi',
+          'http.request.method'            => 'GET',
+          'url.query'                      => 'user=jane',
+          'http.request.header.host'       => ['example.com'],
+          'http.request.header.user-agent' => undef,
+          'user_agent.original'            => undef,
+        },
       ];
   };
 
@@ -742,8 +848,8 @@ describe 'Sentry::Integration::FCGI' => sub {
       [
         'hello',
         'after the response',
-        ['event',       'GET My::App#hello', undef, { id => 'jane' }],
-        ['transaction', 'GET My::App#hello', 'ok',  { id => 'jane' }],
+        ['event',     'GET My::App#hello', undef, { id => 'jane' }],
+        ['root_span', 'GET My::App#hello', 'ok',  { id => 'jane' }],
       ];
     };
 

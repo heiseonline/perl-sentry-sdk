@@ -275,20 +275,10 @@ sub get_current_span ($package) {
   return Sentry::Scope->get_active_span;
 }
 
-sub start_transaction ($package, $context, $custom_sampling_context = undef) {
-  return Sentry::Scope->get_current_scope->start_transaction($context,
-    $custom_sampling_context);
-}
-
-# Like sentry-python's start_span: a child of the active span, else a
-# transaction. The name is the description of a child.
-sub start_span ($package, $context = {}) {
-  my %context = $context->%*;
-  my $name    = delete $context{name};
-  my $parent  = Sentry::Scope->get_active_span;
-  return $parent->start_child({ description => $name, %context }) if $parent;
-  return Sentry::Scope->get_current_scope->start_transaction(
-    { defined $name ? (name => $name) : (), %context });
+# https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans: name,
+# attributes, parent_span (undef for a root span), active, links
+sub start_span ($package, $options) {
+  return Sentry::Scope->get_current_scope->start_span($options);
 }
 
 sub continue_trace ($package, $headers, $cb) {
@@ -298,6 +288,16 @@ sub continue_trace ($package, $headers, $cb) {
     $_->set_span(undef)->set_transaction_name(undef)
       for $scope, Sentry::Scope->get_current_scope;
     $scope->continue_trace($headers);
+    return $cb->($scope);
+  });
+}
+
+# Like continue_trace, with a trace of its own
+sub new_trace ($package, $cb) {
+  return Sentry::Scope->with_isolation_scope(sub ($scope) {
+    $_->set_span(undef)->set_transaction_name(undef)
+      for $scope, Sentry::Scope->get_current_scope;
+    $scope->set_new_propagation_context;
     return $cb->($scope);
   });
 }
@@ -466,7 +466,7 @@ Sentry::SDK - sentry.io integration
 
 =head1 DESCRIPTION
 
-Captures errors and messages and records performance data (transactions)
+Captures errors and messages and records performance data (spans)
 and sends them to L<Sentry|https://sentry.io>, following the behavior of
 Sentry's official SDKs.
 
@@ -495,8 +495,8 @@ L</get_baggage>
 
 =item *
 
-a transaction that is not sampled and sends nothing when it finishes:
-L</start_transaction>, L</start_span>
+a L<Sentry::Tracing::NoopSpan>, which records and sends nothing when it
+ends: L</start_span>
 
 =item *
 
@@ -505,7 +505,7 @@ true: L</flush>, L</close> (nothing is pending)
 =item *
 
 what the callback returns: L</with_scope>, L</with_isolation_scope>,
-L</continue_trace>, L</monitor> (which sends no check-ins)
+L</continue_trace>, L</new_trace>, L</monitor> (which sends no check-ins)
 
 =item *
 
@@ -538,7 +538,7 @@ One per unit of work: a request (the framework plugins clone one for every
 request) or a job (L</with_isolation_scope>). L</"set_tag, set_tags">, L</set_user>,
 L</add_breadcrumb>, L</add_feature_flag>, L</configure_scope> etc. write here.
 It also holds the id of the last event (L</last_event_id>) and the trace
-that errors outside of transactions are linked by.
+that errors outside of spans are linked by.
 
 =item current scope
 
@@ -563,11 +563,47 @@ L<Sentry::Integration::MojoIOLoop>), as do those of L<AnyEvent> (see
 L<Sentry::Integration::AnyEvent>) and L<AnyEvent::HTTP> requests; for
 others use L<Sentry::Scope/"bind_scopes">.
 
+=head1 TRACING
+
+With L</traces_sample_rate> or L</traces_sampler> set, the SDK records
+spans and sends them as
+L<spans|https://develop.sentry.dev/sdk/telemetry/spans/> (version 2,
+streamed), like sentry-python 3.0: there are no transactions. A unit of
+work (a request, a job, a script) is a root span, a span without parent;
+the framework integrations start one per request and child spans for
+outgoing HTTP requests, database queries, templates etc. L</start_span>
+starts spans of the application's own code. Sentry needs to be 26.8 or
+newer (also self-hosted): older versions drop these spans without a word.
+
+Sampling is decided once per root span, when it starts (see
+L</traces_sample_rate>, L</traces_sampler>); its children follow. Spans
+that are not sampled, or ignored (see L</ignore_spans>), are
+L<Sentry::Tracing::NoopSpan>s: they record nothing, but pass the trace on.
+Children of an ignored span become children of its parent.
+
+A span is sent once it has ended, after L</before_send_span>. Ended spans
+wait in a buffer per trace, which is sent once the root span of the trace
+has ended (e.g. as a request ends), once it holds 1000 spans or about
+5 MB, and all of it once its oldest span has waited 5 seconds. Perl has no
+flusher thread: the interval is checked whenever a span ends and where
+integrations wait for work (see L<Sentry::Client/"send_due">), and
+L</flush> and L</close> (also at exit) send what is left. An envelope carries spans of one trace only, with
+its dynamic sampling context frozen when they are sent.
+
+A span is sent only by the process that started it and its root span: a
+child that a forked process starts under a span of its parent is not
+sent, and spans of a parent ending in a child (e.g. at its exit) are not
+sent twice.
+
+  my $span = Sentry::SDK->start_span({ name => 'resize images' });
+  ...;
+  $span->end;
+
 =head1 DISTRIBUTED TRACING
 
 A service called by another one continues its trace, so that Sentry shows
 one trace across both: the caller's C<http.client> span is the parent of the
-callee's transaction, and the callee follows the caller's sampling decision.
+callee's root span, and the callee follows the caller's sampling decision.
 This works without configuration between services using this SDK or
 another Sentry SDK (see
 L<trace propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation/>):
@@ -614,11 +650,11 @@ L</traces_sample_rate>), a service still passes the trace on, and its
 errors are linked to it.
 
 The L<dynamic sampling context|https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/>
-(release, environment, transaction name, sample rate etc. of the service
-that started the trace) is passed on in the C<baggage> header unchanged
-and sent with every event of the trace, so that Sentry samples whole
-traces. Transaction names made from URLs (source C<url>) are left out of
-it, as they may contain ids.
+(release, environment, name of the root span, sample rate etc. of the
+service that started the trace) is passed on in the C<baggage> header
+unchanged and sent with every event of the trace, so that Sentry samples
+whole traces. Names made from URLs (source C<url>) are left out of it, as
+they may contain ids.
 
 Traces of other Sentry organizations are not continued (see L</org_id>).
 
@@ -675,7 +711,7 @@ dropped (C<queue_overflow>). If it ends unexpectedly, the envelopes it got
 are lost (C<internal_sdk_error>), those it did not get yet are sent by the
 worker itself, as are the following ones until another sender starts with
 the next event, at most every 30 seconds. When Sentry is slow (e.g. at
-exit), events are sent before transactions. If it cannot start at all
+exit), events are sent before spans. If it cannot start at all
 (e.g. no C<fork>, or the new perl cannot load the SDK), the process sends
 without it, as described next. L</background_sender> turns it off.
 
@@ -724,7 +760,7 @@ keeps the suspensions of its parent. Whatever is dropped is counted and reported
 L</send_client_reports>).
 
 While Sentry rate-limits, sending is suspended or envelopes pile up, the
-SDK also samples fewer transactions, so that it adds less to the load on
+SDK also samples fewer traces, so that it adds less to the load on
 its own (see L</enable_backpressure_handling>).
 
 For tests of an application, L<Sentry::Test> captures what it sends
@@ -1122,8 +1158,8 @@ L</max_breadcrumbs>, L</max_attachment_size>
 
 =item Tracing
 
-L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
-L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
+L</traces_sample_rate>, L</traces_sampler>, L</before_send_span>,
+L</ignore_spans>, L</functions_to_trace>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
 L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>,
 L</trust_incoming_sampling>, L</enable_backpressure_handling>
@@ -1195,12 +1231,12 @@ need a L</release>.
 
   Sentry::SDK->init({ traces_sample_rate => 0.2 });
 
-A number between 0 and 1: the share of transactions that is sent (0.2:
-one in five). Setting it, or L</traces_sampler>, enables tracing; unset,
-no transaction is sent, but traces are still passed on (see
-L</DISTRIBUTED TRACING>). Defaults to the C<SENTRY_TRACES_SAMPLE_RATE>
-environment variable. A transaction continuing an incoming trace follows
-the caller's decision instead.
+A number between 0 and 1: the share of root spans (with their children)
+that is sent (0.2: one in five). Setting it, or L</traces_sampler>,
+enables tracing (see L</TRACING>); unset, no span is sent, but traces are
+still passed on (see L</DISTRIBUTED TRACING>). Defaults to the
+C<SENTRY_TRACES_SAMPLE_RATE> environment variable. A root span continuing
+an incoming trace follows the caller's decision instead.
 
 =head3 functions_to_trace
 
@@ -1230,26 +1266,27 @@ L<Sentry::Integration::FunctionsToTrace>).
     },
   });
 
-Decides per transaction with which rate it is sampled, like sentry-python's
+Decides per root span with which rate it is sampled, like sentry-python's
 option of that name, and enables tracing. Called with the sampling context:
-C<transaction_context> (C<name>, C<op>, C<source>, C<origin>, the ids and
-C<parent_sampled>), C<parent_sampled> (the decision of an incoming trace,
-if any), C<request> (C<method>, C<url> and C<headers> of a request the
-framework integrations serve, unscrubbed) and what was passed to
-L</start_transaction>. Returns a rate from 0 to 1 or a boolean; anything
-else, C<undef> included, samples nothing with a warning, as does an error
-of the callback. Takes precedence over the decision of an incoming trace
-and L</traces_sample_rate>; a transaction started with C<sampled> keeps its
-decision.
+C<transaction_context> (C<name>, C<op>, C<source>, C<origin>, C<data> (the
+attributes given to L</start_span>), C<trace_id>, C<parent_span_id> of an
+incoming trace and C<parent_sampled>), C<parent_sampled> (the decision of
+an incoming trace, if any) and C<request> (C<method>, C<url> and
+C<headers> of a request the framework integrations serve, unscrubbed).
+Returns a rate from 0 to 1 or a boolean; anything else, C<undef>
+included, samples nothing with a warning, as does an error of the
+callback (counted as C<sample_rate> or C<callback_error> in the client
+reports). Takes precedence over the decision of an incoming trace and
+L</traces_sample_rate>.
 
 =head3 enable_backpressure_handling
 
   Sentry::SDK->init({ enable_backpressure_handling => 0 });
 
-While the transport is unhealthy, transactions are sampled less, like
-sentry-python's option of that name: with the first transaction and then at
-most every 10 seconds, when a transaction starts, the SDK checks whether Sentry rate-limits
-transactions, spans or everything (unlike sentry-python, not a limit of
+While the transport is unhealthy, traces are sampled less, like
+sentry-python's option of that name: with the first root span and then at
+most every 10 seconds, when a root span starts, the SDK checks whether
+Sentry rate-limits spans or everything (unlike sentry-python, not a limit of
 other categories such as logs, which would sample traces down that Sentry
 still takes), sending is
 suspended after network errors (see L</SENDING>), or envelopes
@@ -1260,8 +1297,8 @@ rate once more, down to 1/1024 of it; the first check that finds none
 restores it. The rate of L</traces_sample_rate>, of L</traces_sampler>
 and of an incoming trace's decision is lowered alike. The dynamic
 sampling context carries the lowered rate, also an incoming one, unless the
-transaction follows the incoming decision, as in sentry-python; a transaction started with
-C<sampled> keeps its decision. Transactions dropped that way, which the
+root span follows the incoming decision, as in sentry-python. Root spans
+dropped that way, which the
 rate alone would have kept, are counted as C<backpressure> in the client
 reports (see L</send_client_reports>). Each process, also each worker a
 server forks, judges its own transport. Enabled by default; 0 samples as
@@ -1397,7 +1434,7 @@ By default the headers are added to all requests, as in sentry-python:
 third-party services the application calls (payment providers, public
 APIs) get them, too. They hold the trace id, the span id and the sampling
 decision, and in C<baggage> the release, environment, organization id,
-public key of the DSN, transaction name (unless made from a URL) and
+public key of the DSN, name of the root span (unless made from a URL) and
 sampling values of the service that started the trace; nothing about the
 user or the request.
 List your own services to keep that to them:
@@ -1519,7 +1556,7 @@ sends every envelope uncompressed.
 
   Sentry::SDK->init({ send_client_reports => 0 });
 
-The SDK tells Sentry how many events, transactions and spans it dropped and
+The SDK tells Sentry how many events and spans it dropped and
 why (sampling, L</before_send>, rate limits, network errors, full queues
 and others; see
 L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
@@ -1563,7 +1600,7 @@ name a container after its service instead of its random host name).
 
 A number between 0 and 1: the share of error and message events that is
 sent. Defaults to the C<SENTRY_SAMPLE_RATE> environment variable, else 1
-(all). Transactions are sampled with
+(all). Spans are sampled with
 L</traces_sample_rate>.
 
 =head3 in_app_include, in_app_exclude
@@ -1610,49 +1647,31 @@ is plain data as Sentry's protocol defines it, stack traces included
 hash with C<filename>, C<lineno>, C<function>, C<vars> ...); so it is for
 event processors of scopes.
 
-Without L</before_send_transaction>, C<before_send> also gets transactions
-(C<< type => 'transaction' >>), as in 1.x. This is deprecated and will be
-removed in 3.0: set C<before_send_transaction> to handle transactions
-there, and C<before_send> gets errors and messages only, as in the other
-Sentry SDKs.
-
 C<< $event->{contexts}{trace}{dynamic_sampling_context} >> is internal: the
 SDK moves it into the envelope header after the callback. A callback that
 replaces C<< $event->{contexts}{trace} >> should keep it.
 
-=head3 before_send_transaction
+=head3 before_send_span
 
   Sentry::SDK->init({
-    before_send_transaction => sub ($transaction, $hint) {
-      return undef if $transaction->{transaction} eq '/metrics';
-      return $transaction;
+    before_send_span => sub ($span, $hint) {
+      $span->{name} =~ s/\d+/N/g;
+      delete $span->{attributes}{'db.query.text'};
+      return $span;
     },
   });
 
-Called for transactions immediately before they are sent, after
-L</ignore_transactions> and the event processors, like sentry-python's
-option of that name. Gets the transaction as it would be sent (a hash with
-C<< type => 'transaction' >>, C<transaction> (the name), C<contexts>
-(C<trace> with C<op> and C<status>), C<spans>, C<request>, C<tags> etc.)
-and the hint. Return it, changed or not, or C<undef> to drop it. Spans
-removed from C<spans> are dropped, too. Dropped transactions and spans are
-counted in the client reports (see L</send_client_reports>); a callback
-that dies drops the transaction and is logged.
-
-  before_send_transaction => sub ($transaction, $hint) {
-    # Keep only slow database queries
-    $transaction->{spans} = [
-      grep { $_->{op} ne 'db' || $_->{timestamp} - $_->{start_timestamp} > 0.1 }
-        $transaction->{spans}->@*
-    ];
-    return $transaction;
-  },
-
-To drop transactions by name, L</ignore_transactions> is simpler; to send
-only some, use L</traces_sampler>, which decides before the transaction
-records anything. As with L</before_send>,
-C<< $transaction->{contexts}{trace}{dynamic_sampling_context} >> is
-internal and must be kept.
+Called for each span once it has ended, before it is buffered for
+sending, like the option of that name of the other Sentry SDKs. Gets a
+copy of the span as sent (C<name>, C<trace_id>, C<span_id>,
+C<parent_span_id>, C<is_segment>, C<status>, C<start_timestamp>,
+C<end_timestamp>, C<links> and C<attributes>, a hash of plain values,
+already scrubbed (see L</denylist>)); the hint is empty. Of the span
+returned, the SDK takes C<name>, C<attributes> and C<status> (C<ok> or
+C<error>); changes to other fields are ignored. It cannot drop a span: use L</ignore_spans>, which
+decides before the span starts, or L</traces_sampler>. A callback that
+dies or returns no hash leaves the span as it was, with a warning.
+Event processors and L</before_send> do not get spans.
 
 =head3 before_send_feedback
 
@@ -1703,15 +1722,27 @@ C<DBIx::Class::Exception[40001]>); a regex is matched against the exception's
 value (see L</capture_exception>) and its message as thrown, with the place
 perl appends.
 
-=head3 ignore_transactions
+=head3 ignore_spans
 
   Sentry::SDK->init({
-    ignore_transactions => ['/health', qr{^GET /static/}],
+    ignore_spans => [
+      '/health',
+      qr{^GET /static/},
+      { name => qr/^SELECT/, attributes => { 'db.system.name' => 'sqlite' } },
+    ],
   });
 
-Transactions to drop by name. As in other Sentry SDKs, strings are regexes
-matching the end of the name (C</health> drops C<GET /health>); pass
-C<qr//> objects for other matches.
+Spans not to record, decided when they start (see
+L<ignoreSpans|https://develop.sentry.dev/sdk/telemetry/spans/#ignorespans>):
+a string matches names containing it, a regex names it matches, and a
+hash with C<name> and/or C<attributes> spans matching all of them. In
+C<attributes>, strings and regexes match string values like names;
+other values must be equal with the type they are sent with (C<42>
+matches the number 42, not the string C<"42">), lists element by
+element. An ignored span is a L<Sentry::Tracing::NoopSpan>: an ignored
+root span drops its whole unit of work, an ignored child makes its
+children children of its parent. Each is counted as C<ignored> in the
+client reports.
 
 =head3 before_breadcrumb
 
@@ -1731,12 +1762,7 @@ to drop it.
 The number of breadcrumbs kept per scope and attached to an event (the
 newest of all scopes in effect), default 100 or the value of the
 C<SENTRY_MAX_BREADCRUMBS> environment variable. Breadcrumbs are attached to
-errors and messages, not to transactions.
-
-=head3 max_spans
-
-The maximum number of child spans recorded per transaction, default 1000.
-Further spans work, but are not sent.
+errors and messages, not to spans.
 
 =head3 max_value_length
 
@@ -1996,9 +2022,8 @@ with.
 
 The result is recorded in the isolation scope, which keeps the 100 flags
 evaluated last (see L<Sentry::FeatureFlags>); the errors and messages
-captured in the request or job carry them as C<flags> context
-(transactions do not, as in sentry-python). The active span, if any, gets
-the data C<flag.evaluation.new-checkout>, for the first 10 flags evaluated
+captured in the request or job carry them as C<flags> context. The active
+span, if any, gets the attribute C<flag.evaluation.new-checkout>, for the first 10 flags evaluated
 in it (see L<Sentry::Tracing::Span/"set_flag">).
 
 Sentry knows boolean flags only: the result is taken by Perl's truth,
@@ -2053,7 +2078,7 @@ L</before_send> or an event processor, or an error inside the SDK).
   my $event_id = Sentry::SDK->last_event_id;
 
 The id of the last error or message event sent in the current isolation
-scope (i.e. by this request; transactions don't count), e.g. to show it to
+scope (i.e. by this request; spans don't count), e.g. to show it to
 the user. C<undef> if none was sent.
 
 =head2 capture_message
@@ -2198,9 +2223,10 @@ Sets the level of all events captured in the isolation scope.
   Sentry::SDK->set_transaction_name('GET ' . ref $page);
   Sentry::SDK->set_transaction_name('checkout', 'view');
 
-Renames the transaction of the request (or job), with the source C<custom>
-unless given (see L<the sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>),
-and gives errors captured in the isolation scope the same name. The
+Renames the root span of the request (or job), with the source C<custom>
+unless given (C<custom>, C<route>, C<url>, C<component>; see
+L<Sentry::Tracing::Span/"name_source">), and gives errors captured in the
+isolation scope the same name (their C<transaction>). The
 framework integrations keep a C<custom> name, and a C<route> name over
 their names after components (e.g. run modes) or URLs. Same as
 C<< Sentry::SDK->get_isolation_scope->set_transaction_name >>, see
@@ -2212,7 +2238,7 @@ L<Sentry::Scope/"set_transaction_name">.
     Sentry::SDK->http_transaction_name($query->request_method, '/articles/:id'),
     'route');
 
-The transaction name of an HTTP request as the web integrations make it:
+The name of an HTTP request as the web integrations make it:
 the method, then the route, run mode or path given. Methods of RFC 9110
 and C<PATCH> are named in upper case, others C<_OTHER> (so that clients
 can't invent names), none C<GET>. For applications that route requests
@@ -2268,58 +2294,91 @@ L<Sentry::Options>).
 =head2 get_current_span
 
   my $span = Sentry::SDK->get_current_span;
-  my $child = $span && $span->start_child({ op => 'task' });
+  my $root = $span && $span->root_span;
+  say $root->get_name, ' ', $root->name_source if $root;
 
-The span (or transaction) of the current scope, else of the isolation or
-global scope, if any.
-
-=head2 start_transaction
-
-  my $transaction = Sentry::SDK->start_transaction({
-    name => 'MyScript',
-    op => 'http.server',
-  });
-
-  Sentry::SDK->get_current_scope->set_span($transaction);
-
-  # ...
-
-  $transaction->set_http_status(200);
-  $transaction->finish();
-
-Is needed for recording tracing information. Transactions are usually handled by the respective framework integration. See L<Sentry::Tracing::Transaction>.
-
-A transaction without C<trace_id> joins the trace the isolation scope
-continues (see L</continue_trace>), otherwise it starts a trace of its own.
-It is sampled with the caller's sampling decision if there is one, else
-with L</traces_sample_rate>.
+The active span of the current scope, else of the isolation or global
+scope, if any: a L<Sentry::Tracing::Span>, or a
+L<Sentry::Tracing::NoopSpan> while the trace is not sampled. Its
+C<root_span> is the unit of work (e.g. the request) with its name and the
+source of the name (see L<Sentry::Tracing::Span/"name_source">).
 
 =head2 start_span
 
-  my $span = Sentry::SDK->start_span({ op => 'task', name => 'resize images' });
+  my $span = Sentry::SDK->start_span({
+    name       => 'resize images',
+    attributes => { 'sentry.op' => 'task', 'image.count' => scalar @images },
+  });
   ...;
-  $span->finish;
+  $span->end;
 
-Starts a span for code of the application, like sentry-python's
-C<start_span>: a child of the active span (see L</get_current_span>), with
-the name as its description, or a transaction of that name if no span is
-active. Takes a hash reference, like L</start_transaction>; further keys are
-those of
-L<Sentry::Tracing::Span/"start_child"> or L</start_transaction>. Its
-C<origin> is C<manual>. The span does not become the active one: to nest
-spans in it, set it with C<< Sentry::SDK->get_current_scope->set_span >>
-inside L</with_scope>.
+Starts a span, see
+L<starting spans|https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans>.
+Takes a hash reference:
+
+=over
+
+=item name
+
+The name of the span.
+
+=item attributes
+
+A hash of attributes: strings, numbers, booleans or lists of them (see
+L<Sentry::Tracing::Span/"set_attribute">). C<sentry.op> is the operation,
+C<sentry.segment.name.source> the source of a root span's name (default
+C<custom>).
+
+=item parent_span
+
+The parent span. Default: the active span (see L</get_current_span>);
+without one, the span is a root span. C<undef> starts a root span even
+while a span is active.
+
+=item active
+
+Whether the span becomes the active span of the current scope until it
+ends, so that spans started meanwhile are its children. Default true.
+Ending it makes the span that was active before active again.
+
+=item links
+
+Links to spans of other traces, see L<Sentry::Tracing::Span/"add_link">.
+
+=back
+
+A root span joins the trace the isolation scope continues (see
+L</continue_trace>), else it starts a trace; it is sampled then (see
+L</traces_sample_rate>). Returns a L<Sentry::Tracing::Span>, or a
+L<Sentry::Tracing::NoopSpan> if it is not sampled, ignored (see
+L</ignore_spans>) or tracing is disabled. End it with
+C<< $span->end >>; it is sent then (see L</TRACING>). A span that is never
+ended is not sent.
+
+=head2 new_trace
+
+  Sentry::SDK->new_trace(sub ($scope) {
+    my $span = Sentry::SDK->start_span({ name => 'nightly cleanup' });
+    ...;
+    $span->end;
+  });
+
+Runs the callback in a new isolation scope (see L</with_isolation_scope>)
+with a trace of its own and no active span, e.g. for each job of a worker
+that should not belong to the trace of the code around it. Returns the
+callback's result and rethrows its exceptions.
 
 =head2 continue_trace
 
   my $result = Sentry::SDK->continue_trace(
     { 'sentry-trace' => $message->{sentry_trace}, baggage => $message->{baggage} },
     sub ($scope) {
-      my $transaction = Sentry::SDK->start_transaction(
-        { name => 'process message', op => 'queue.process' });
-      Sentry::SDK->get_current_scope->set_span($transaction);
+      my $span = Sentry::SDK->start_span({
+        name       => 'process message',
+        attributes => { 'sentry.op' => 'queue.process' },
+      });
       ...;
-      $transaction->finish;
+      $span->end;
     }
   );
 
@@ -2328,8 +2387,8 @@ that continues the trace of the given C<sentry-trace> and C<baggage>
 header values. Header names are case-insensitive; CGI variable names
 (C<HTTP_SENTRY_TRACE>) work as well, so C<\%ENV> of a CGI request will do.
 Without valid C<sentry-trace> the callback runs in a new trace.
-Transactions started in the callback without C<trace_id> join the trace:
-the caller's span is their parent and its sampling decision theirs. Errors
+Root spans started in the callback join the trace: the caller's span is
+their parent and its sampling decision theirs. Errors
 captured in the callback belong to the trace, too. Returns the callback's
 result and rethrows its exceptions.
 

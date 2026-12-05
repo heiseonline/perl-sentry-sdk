@@ -93,8 +93,8 @@ sub _begin () {
 # were sent: within http_timeout, as when a request of a persistent process
 # ends. What is left of the response is flushed first, a header buffered
 # by a layer above (e.g. :encoding) included. Before the flush at exit,
-# which would otherwise wait for the held events first, and for the
-# transaction again afterwards.
+# which would otherwise wait for the held events first, and for the span
+# of the request again afterwards.
 sub end_request ($class) {
   my $state = _serving() or return;
   undef $Serving;
@@ -144,15 +144,15 @@ script (C<GATEWAY_INTERFACE> C<CGI/1.1> from the start), not in FastCGI
 processes, under mod_perl or in servers written in Perl that put each
 request into C<%ENV>. From L<Sentry::SDK/"init"> on, the process is one request: its
 events carry the request data of the CGI environment (method, URL, query
-string, headers and cookies, as read at C<init>), and it gets a
-transaction (op C<http.server>, named after method and path with ids and
-tokens replaced by C<*>, source C<url>).
+string, headers and cookies, as read at C<init>), and it gets a root
+span (op C<http.server>, named after method and path with ids and tokens
+replaced by C<*>, source C<url>).
 
-The transaction ends when the process exits, with the HTTP status of the
+The span ends when the process exits, with the HTTP status of the
 CGI header the script printed on C<STDOUT> (its C<Status> header or
 non-parsed status line, 302 for a C<Location> of another site, else 200;
 none for a C<Location> of the same site, which depends on the server). A
-script that dies ends it with C<internal_error>, and with 500 if it had
+script that dies ends it with C<error>, and with 500 if it had
 not printed its header yet. Events are held back until then and sent
 within L<Sentry::SDK/"http_timeout"> in all; the server completes the
 response when the process exits.
@@ -160,7 +160,7 @@ response when the process exits.
 Applications instrumented on their own, such as L<CGI::Application>, a PSGI
 application under L<Plack::Handler::CGI> with
 L<Plack::Middleware::SentrySDK>, or a FastCGI loop run as CGI script, adopt
-this request and give it their name; no second transaction is started.
+this request and give it their name; no second span is started.
 L<CGI::Application::Plugin::Sentry> initializes the SDK only inside the
 application's C<run>: the request then begins there.
 

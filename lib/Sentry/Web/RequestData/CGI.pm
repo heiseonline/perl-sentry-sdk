@@ -11,7 +11,7 @@ use constant _JSON_CONTENT_TYPE => qr{\Aapplication/(?:[\w.-]+\+)?json\b}i;
 has cgi => undef;
 
 # CGI reads the request from %ENV whenever it is asked, and FastCGI loops
-# may reset %ENV once a request is served, before its transaction is sent:
+# may reset %ENV once a request is served, before its root span is sent:
 # what describes the request is read when it begins. CGI has parsed the
 # body into the object; collecting and scrubbing it stay on demand.
 sub new ($class, %args) {

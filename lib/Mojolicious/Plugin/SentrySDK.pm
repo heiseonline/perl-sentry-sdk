@@ -144,8 +144,10 @@ sub _start_request ($c, $isolation) {
   );
   $c->stash->{'sentry.request'} = $request;
   $isolation->add_event_processor(\&_add_modules);
+  $request->span->set_attribute(
+    'sentry.module.Mojolicious' => "$Mojolicious::VERSION");
 
-  # The transaction ends once the response has been written, or the
+  # The span ends once the response has been written, or the
   # connection closed, also for requests that are never rendered. The
   # closure must not hold the controller: the controller holds the request
   # via its stash and the closure via its tx, so every request would leak.
@@ -168,7 +170,7 @@ sub _start_request ($c, $isolation) {
 # close as soon as they have the whole response, often before the daemon's
 # last write cycle (every response before Mojolicious 9.52, streamed ones
 # since), so a closed connection alone does not tell. The daemon finishes the
-# transaction on close, which is why the check runs before its handlers.
+# Mojo::Transaction on close, which is why the check runs before its handlers.
 sub _watch_client ($tx) {
   my $id     = $tx->connection                      // return sub {0};
   my $stream = Mojo::IOLoop->singleton->stream($id) // return sub {0};
@@ -185,7 +187,7 @@ sub _watch_client ($tx) {
 sub _after_dispatch ($c, $request) {
 
   # Static files would outnumber the requests of the application
-  return $request->drop_transaction if $c->stash->{'mojo.static'};
+  return $request->drop_span if $c->stash->{'mojo.static'};
 
   # The request ends with the handshake; the WebSocket may stay open for
   # hours
@@ -274,16 +276,20 @@ Mojolicious::Plugin::SentrySDK - Sentry plugin for Mojolicious
 
 =head1 DESCRIPTION
 
-Captures exceptions and records a transaction per request, named after
-method and route (e.g. C<GET /users/:id>, source C<route>), or after method
-and path (e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for
-requests that reach no action. Static files get no transaction. The
-transaction ends with the HTTP status once the response has been written,
-that of a WebSocket with the handshake. If the connection closes before
-the response has been produced completely (with the daemon, prefork or
-hypnotoad servers), e.g. because the client went away, it ends as
-C<cancelled>, with a breadcrumb in the request's scope. A proxy closing the
-connection right after the last byte does not cancel it.
+Captures exceptions and records a root span per request (op
+C<http.server>, origin C<auto.http.mojolicious>), named after method and
+route (e.g. C<GET /users/:id>, source C<route>), or after method and path
+(e.g. C<GET /not-found>, ids and tokens replaced by C<*>) for requests
+that reach no action, with the attribute C<sentry.module.Mojolicious> (the
+version of Mojolicious). Static files get no span. The span ends with the
+HTTP status once the response has been written (attribute
+C<http.response.status_code>, status C<error> from 400 on), that of a
+WebSocket with the handshake; ending it sends it with the spans of the
+request. If the connection closes before the response has been produced
+completely (with the daemon, prefork or hypnotoad servers), e.g. because
+the client went away, it ends with status C<ok>, whatever the HTTP status,
+with a breadcrumb in the request's scope. A proxy closing the connection
+right after the last byte is no client going away.
 
 It initializes the SDK with the given options when it is registered, so
 commands and job queue workers of the application report as well, with
@@ -302,8 +308,8 @@ attached to its events.
 Callbacks of promises, L<Mojo::IOLoop> timers and non-blocking user agent
 requests run in the scopes of the request that registered them (see
 L<Sentry::Integration::MojoIOLoop>), also after it has left
-C<around_dispatch>. For other callbacks, e.g. of events of the transaction
-or a WebSocket, enter the request's scopes again:
+C<around_dispatch>. For other callbacks, e.g. of events of the
+L<Mojo::Transaction> or a WebSocket, enter the request's scopes again:
 
   $c->on(message => sub ($c, $message) {
     $c->sentry->run_in_scope(sub ($scope) {
@@ -319,7 +325,8 @@ under any server. A L<Mojo::Exception> the application throws itself keeps
 its type.
 
 The request data (URL, headers, form parameters) is collected and scrubbed
-only when an event or a sampled transaction needs it.
+only when an event or a recorded root span needs it; root spans carry
+method, URL, query and the headers that describe the request.
 
 Anonymous route callbacks (those of L<Mojolicious::Lite> applications) are
 named after their route with L<Sub::Util/set_subname>, e.g.
@@ -383,7 +390,7 @@ passes on.
 
 The SDK is initialized when the plugin is registered, i.e. when
 L<Test::Mojo> creates the application as well. Pass C<< dsn => '' >> in
-the test configuration, or your tests send events and transactions to
+the test configuration, or your tests send events and spans to
 Sentry: without a C<dsn> option, C<SENTRY_DSN> is read. To check what the
 application reports, start L<Sentry::Test> in the test: it captures instead
 of sending, whatever the configuration says.

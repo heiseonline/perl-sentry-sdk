@@ -1,3 +1,3 @@
-{"sdk":{"name":"sentry.perl","version":"0.0.0"},"sent_at":"2026-01-01T00:00:03.000Z"}
+{"dsn":"https://public@sentry.example.com/1","sdk":{"name":"sentry.perl","version":"0.0.0"},"sent_at":"2026-01-01T00:00:03.000Z"}
 {"length":219,"type":"session"}
 {"attrs":{"environment":"golden","release":"shop@1.0"},"duration":3,"init":true,"sid":"00000000-0000-4000-8000-000000000001","started":"2026-01-01T00:00:00.000Z","status":"exited","timestamp":"2026-01-01T00:00:03.000Z"}

@@ -37,7 +37,7 @@ Sentry::Web::RequestData::Adopted - Internal: request data of an adopted request
 
 Internal, see L<Sentry::Web::RequestData>. When a framework adopts the
 request of a server whose view outlives the framework's (L<CGI::Application>
-under mod_perl, where C<%ENV> is gone before the transaction ends), the
+under mod_perl, where C<%ENV> is gone before the root span of the request ends), the
 server describes the request and the framework the body it parsed. Other
 servers leave the request data to the framework.
 

@@ -167,7 +167,7 @@ sub _read_header ($stream, $output) {
 # A loop left without Finish (e.g. by last or exit) leaves its request
 # unfinished. Finish lets the client go first; without the request object,
 # its DESTROY ended the response. Before the flush at exit: the
-# transaction is sent with the rest. Children forked during a request
+# root span is sent with the rest. Children forked during a request
 # inherit it, but do not serve it.
 Sentry::AtExit->register(
   Sentry::AtExit::END_REQUESTS,
@@ -325,16 +325,19 @@ Sentry::Integration::FCGI - Requests of FastCGI processes
 
 A default integration, active once the application loads L<FCGI> (also
 through L<CGI::Fast>). Every request a FastCGI loop accepts runs in its own
-isolation and current scope and gets a transaction (op C<http.server>,
+isolation and current scope and gets a root span (op C<http.server>,
 named after method and path with ids and tokens replaced by C<*>, source
 C<url>) that ends with the HTTP status of the CGI header the application
 prints (its C<Status> header or non-parsed status line, 302 for a
 C<Location> of another site, else 200; none for a C<Location> of the same
-site, which depends on the server). Applications instrumented on their own, such as L<CGI::Application>,
-adopt it and give it their name. Events captured during the request are sent once it is
-finished, i.e. when the application calls C<Finish>, accepts the next
-request or drops the request object: the client has the whole response by
-then. A loop left without either finishes its last request when the
+site, which depends on the server) as attribute
+C<http.response.status_code>, status C<error> from 400 on. Applications
+instrumented on their own, such as L<CGI::Application>, adopt it and give
+it their name. Events captured during the request, the request's span and
+its child spans are sent once it is finished, i.e. when the application
+calls C<Finish>, accepts the next request or drops the request object: the
+client has the whole response by then, and nothing of the request waits
+for a later one. A loop left without either finishes its last request when the
 process exits.
 
 The SDK may also be initialized during a request, as
@@ -344,7 +347,7 @@ its environment C<%ENV>, the defaults of L<CGI::Fast> and L<FCGI>. With an
 environment of its own, it is not traced, but still gets scopes of its own,
 so that what it sets (e.g. the user) does not stick to the following
 requests. With other output handles, nothing tells that request while it
-lasts: its events are sent at once, it gets no transaction, and what it set
+lasts: its events are sent at once, it gets no span, and what it set
 in the scopes is undone before the next request. Initialize the SDK before
 the loop.
 

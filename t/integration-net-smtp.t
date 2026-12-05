@@ -4,13 +4,13 @@ use Local::Spec;
 
 use Local::LineServer;
 use Local::Options  qw(set_options);
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Net::SMTP;
 use Sentry::Client;
 use Sentry::Integration::NetSMTP;
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -44,9 +44,28 @@ sub smtp_server () {
   );
 }
 
-# Spans as [description, status, [children]]
-sub tree ($span) {
-  return [map { [$_->description, $_->status, tree($_)] } $span->spans->@*];
+# The spans of a span, in the order they ended (sequential siblings: as
+# they started)
+sub children ($span, $spans = sent_spans()) {
+  my $id = "@{[ ref $span ? $span->span_id : $span ]}";
+  return grep { ($_->{parent_span_id} // '') eq $id } $spans->@*;
+}
+
+# Spans as [name, status, [children]]
+sub tree ($span, $spans = sent_spans()) {
+  return [map { [$_->{name}, $_->{status}, tree($_->{span_id}, $spans)] }
+      children($span, $spans)];
+}
+
+# Spans as [op, name, attributes, status, origin]
+sub described (@spans) {
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'}, $_->{name},
+      attributes_of($_),             $_->{status},
+      $_->{attributes}{'sentry.origin'}
+    ] } @spans
+  ];
 }
 
 describe 'Sentry::Integration::NetSMTP' => sub {
@@ -57,12 +76,16 @@ describe 'Sentry::Integration::NetSMTP' => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
     Sentry::Scope->_reset;
     my $integration = Sentry::Integration::NetSMTP->new;
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { integrations => [$integration] }));
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        integrations       => [$integration],
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
     $integration->setup_once;
 
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span   = start_root_span();
     $server = smtp_server();
     $server_data
       = { 'server.address' => '127.0.0.1', 'server.port' => $server->port };
@@ -86,13 +109,8 @@ describe 'Sentry::Integration::NetSMTP' => sub {
     my $results = $send->('bob@example.com');
 
     is_deeply [
-      $results,
-      [
-        map { [$_->op, $_->description, $_->data, $_->origin] }
-          $span->spans->@*
-      ],
-      tree($span),
-      breadcrumbs()
+      $results,    [map { [$_->@[0 .. 2, 4]] } described(children($span))->@*],
+      tree($span), breadcrumbs()
       ],
       [
         [1, 1, 1, 1],
@@ -123,15 +141,14 @@ describe 'Sentry::Integration::NetSMTP' => sub {
 
     $send->('bob@example.com', 'carol@example.com', { SkipBad => 1 });
 
-    is_deeply [map { $_->description } $span->spans->@[1, 2]],
+    is_deeply [map { $_->{name} } (children($span))[1, 2]],
       ['mail alice@example.com', 'to bob@example.com carol@example.com'];
   };
 
   it 'records a rejected recipient as failure' => sub {
     my $results = $send->('reject@example.com');
 
-    is_deeply [$results->[1], tree($span)->[2]],
-      ['0', ['to', 'internal_error', []]];
+    is_deeply [$results->[1], tree($span)->[2]], ['0', ['to', 'error', []]];
   };
 };
 

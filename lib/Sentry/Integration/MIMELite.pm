@@ -32,7 +32,7 @@ sub _send ($self, $transport, $send) {
     sub ($) { $send->() },
     sub ($span, $error, $sent = undef, @) {
       my $ok = !defined $error && $sent;
-      $span->status($ok ? 'ok' : 'internal_error') if $span;
+      $span->set_status($ok ? 'ok' : 'error') if $span;
       $self->add_breadcrumb({
         category => 'mail',
         message  => "sent by $transport",
@@ -63,7 +63,7 @@ child spans (see L<Sentry::Integration::NetSMTP>).
 Neither the message (subject, body) nor its addresses nor the transport's
 arguments (hosts, credentials) are recorded. A message that could not be
 sent (the transport returned false or died) gives the span the status
-C<internal_error> and the breadcrumb the level C<error>; return values and
+C<error> and the breadcrumb the level C<error>; return values and
 exceptions are unchanged.
 
 =head1 ATTRIBUTES

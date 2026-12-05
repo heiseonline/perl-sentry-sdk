@@ -44,23 +44,27 @@ sub init (%options) {
   return $transport;
 }
 
-# Checks the health with every transaction
+# Checks the health with every root span
 sub check_always () {
   Sentry::SDK->get_client->_monitor->interval(0);
   return;
 }
 
-# [sampled, sample_rate] of a transaction of a trace with this sample_rand
+sub start (%options) {
+  return Sentry::SDK->start_span(
+    { name => 'job', parent_span => undef, active => !!0, %options });
+}
+
+# [sampled, sample_rate] of a root span of a trace with this sample_rand
 sub sampling ($sample_rand, %context) {
-  my $transaction = Sentry::SDK->start_transaction({
-    name                => 'job',
+  my $span = start(
     propagation_context => Sentry::Tracing::PropagationContext->new(
       sample_rand => $sample_rand,
       %context,
     ),
-  });
-  $transaction->finish;
-  return [!!$transaction->sampled, $transaction->sample_rate];
+  );
+  $span->end;
+  return [$span->sampled, $span->sample_rate];
 }
 
 describe 'Backpressure handling' => sub {
@@ -130,7 +134,7 @@ describe 'Backpressure handling' => sub {
     };
   };
 
-  describe 'sampling transactions' => sub {
+  describe 'sampling traces' => sub {
     it 'divides the sample rate by 2 per factor' => sub {
       my $transport = init(traces_sample_rate => 0.8);
       check_always();
@@ -162,13 +166,7 @@ describe 'Backpressure handling' => sub {
       is_deeply $transport->discarded_events,
         [
           { reason => 'backpressure', category => 'span', quantity => 1 },
-          {
-            reason   => 'backpressure',
-            category => 'transaction',
-            quantity => 1
-          },
-          { reason => 'sample_rate', category => 'span',        quantity => 1 },
-          { reason => 'sample_rate', category => 'transaction', quantity => 1 },
+          { reason => 'sample_rate',  category => 'span', quantity => 1 },
         ];
     };
 
@@ -197,8 +195,7 @@ describe 'Backpressure handling' => sub {
           my $transport = init($options->%*);
           check_always();
           $transport->healthy(0);
-          my $transaction = Sentry::SDK->start_transaction({
-            name                => 'job',
+          my $span = start(
             propagation_context =>
             Sentry::Tracing::PropagationContext->from_incoming(
               sentry_trace => ('a' x 32) . '-' . ('b' x 16) . '-1',
@@ -206,26 +203,14 @@ describe 'Backpressure handling' => sub {
               . ('a' x 32)
               . ',sentry-sample_rate=1,sentry-sample_rand=0.1',
             ),
-          });
+          );
           push @rates,
-          $transaction->dynamic_sampling_context(Sentry::SDK->get_client)
+          $span->dynamic_sampling_context(Sentry::SDK->get_client)
           ->{sample_rate};
         }
 
         is_deeply \@rates, ['1', '0.3'];
       };
-
-    it 'keeps a decision given to start_transaction' => sub {
-      my $transport = init();
-      check_always();
-      $transport->healthy(0);
-      sampling(0.1) for 1 .. 3;
-
-      my $transaction = Sentry::SDK->start_transaction({ sampled => 1 });
-
-      is_deeply [!!$transaction->sampled, $transaction->sample_rate],
-        [!!1, 1];
-    };
 
     it 'leaves the rate alone with enable_backpressure_handling off' => sub {
       my $transport = init(enable_backpressure_handling => 0);
@@ -240,7 +225,7 @@ describe 'Backpressure handling' => sub {
       my $transport = init(traces_sample_rate => undef);
       check_always();
       $transport->healthy(0);
-      Sentry::SDK->start_transaction({ name => 'job' }) for 1 .. 2;
+      start() for 1 .. 2;
 
       is $transport->checks, 0;
     };

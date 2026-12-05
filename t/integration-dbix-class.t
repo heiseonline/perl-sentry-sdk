@@ -8,14 +8,19 @@ BEGIN {
 }
 
 use DBI;
-use Local::Client qw(init_db_client);
+use Local::Client   qw(init_db_client);
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Sentry::Integration::DBI;
 use Sentry::Integration::DBIxClass;
 use Sentry::Integration::DieHandler;
 use Sentry::Scope;
 use Sentry::SDK;
-use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
+
+# The spans sent below the span with the given id, in the order they ended
+sub children_of ($id, $spans = sent_spans()) {
+  return [grep { ($_->{parent_span_id} // '') eq $id } $spans->@*];
+}
 use Try::Tiny;
 
 ## no critic (Modules::ProhibitMultiplePackages)
@@ -104,23 +109,25 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     );
 
     Sentry::Scope->_reset;
-    init_db_client();
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    init_db_client(
+      traces_sample_rate => 1,
+      transport          => Sentry::Transport::Memory->new
+    );
+    $span = start_root_span();
   };
 
   my $recorded = sub {
     return [
       map {
-        my %data = $_->data->%*;
+        my %data = $_->{attributes}->%*;
         [
-          $_->origin,
-          $_->description =~ s/\s.*//sr,
+          $data{'sentry.origin'},
+          $_->{name} =~ s/\s.*//sr,
           {
             map { ($_ => $data{$_}) } grep {/^db\.(?:dbix|coll)/} keys %data
           }
         ]
-      } $span->spans->@*
+      } children_of($span->span_id)->@*
     ];
   };
 
@@ -260,18 +267,22 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     my $file   = __FILE__;
     my $UPDATE = 'UPDATE users SET name = name';
 
-    # [op, description, origin, status, children] of each span
+    # [op, name, origin, status, children] of each span below the one with
+    # the given id, in the order they ended
     my $tree;
-    $tree = sub ($parent) {
+    $tree = sub ($id, $spans = sent_spans()) {
       return [
-        map { [$_->op, $_->description, $_->origin, $_->status, $tree->($_)] }
-          $parent->spans->@*
+        map { [
+          $_->{attributes}->@{qw(sentry.op)}, $_->{name},
+          $_->{attributes}{'sentry.origin'},  $_->{status},
+          $tree->($_->{span_id}, $spans)
+        ] } children_of($id, $spans)->@*
       ];
     };
-    my $operation = sub ($sql, $origin = 'auto.db.dbi', $status = undef) {
+    my $operation = sub ($sql, $origin = 'auto.db.dbi', $status = 'ok') {
       return ['db', $sql, $origin, $status, []];
     };
-    my $statement = ['db', $UPDATE, 'auto.db.dbi', undef, []];
+    my $statement = ['db', $UPDATE, 'auto.db.dbi', 'ok', []];
     my $update    = sub (@) {
       $schema->storage->dbh_do(sub ($storage, $dbh) { $dbh->do($UPDATE) });
       return wantarray ? 'list' : 'scalar';
@@ -287,16 +298,16 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         scalar $schema->txn_do($update),
       );
 
-      is_deeply [\@results, $tree->($span)],
+      is_deeply [\@results, $tree->($span->span_id)],
         [
           [['list', 42], 'scalar'],
           [
             [
-              'db.sql.transaction', 'txn_do', 'auto.db.dbix_class', undef,
+              'db.sql.transaction', 'txn_do', 'auto.db.dbix_class', 'ok',
               [$operation->('BEGIN'), $statement, $operation->('COMMIT')]
             ],
             [
-              'db.sql.transaction', 'txn_do', 'auto.db.dbix_class', undef,
+              'db.sql.transaction', 'txn_do', 'auto.db.dbix_class', 'ok',
               [$operation->('BEGIN'), $statement, $operation->('COMMIT')]
             ],
           ]
@@ -306,7 +317,8 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     it 'gives its span the database and the name of the code' => sub {
       $schema->txn_do(\&Local::Schema::touch, $schema);
 
-      is_deeply [map { [$_->description, $_->data] } $span->spans->@*],
+      is_deeply [map { [$_->{name}, attributes_of($_)] }
+          children_of($span->span_id)->@*],
         [[
           'Local::Schema::touch',
           {
@@ -326,19 +338,19 @@ describe 'Sentry::Integration::DBIxClass' => sub {
       });
 
       my $svp = sub ($sql) { $operation->($sql, 'auto.db.dbix_class') };
-      is_deeply $tree->($span),
+      is_deeply $tree->($span->span_id),
         [[
           'db.sql.transaction',
           'txn_do',
           'auto.db.dbix_class',
-          undef,
+          'ok',
           [
             $operation->('BEGIN'),
             [
               'db.sql.transaction',
               'txn_do',
               'auto.db.dbix_class',
-              undef,
+              'ok',
               [
                 $svp->('SAVEPOINT savepoint_0'), $statement,
                 $svp->('RELEASE SAVEPOINT savepoint_0'),
@@ -348,7 +360,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
               'db.sql.transaction',
               'txn_do',
               'auto.db.dbix_class',
-              'internal_error',
+              'error',
               [
                 $svp->('SAVEPOINT savepoint_0'),
                 $svp->('ROLLBACK TO SAVEPOINT savepoint_0'),
@@ -368,7 +380,12 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         $schema->svp_release('import');
       });
 
-      is_deeply [map { $_->description } $span->spans->[0]->spans->@*],
+      my $spans = sent_spans();
+      is_deeply [
+        map { $_->{name} } children_of(
+          children_of($span->span_id, $spans)->[0]{span_id}, $spans
+        )->@*
+        ],
         [
           'BEGIN',
           'SAVEPOINT import',
@@ -394,7 +411,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         $guard->commit;
       }
 
-      is_deeply [$error, $tree->($span)],
+      is_deeply [$error, $tree->($span->span_id)],
         [
           "failed\n",
           [
@@ -415,36 +432,36 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         integrations         =>
           [Sentry::Integration::DBI->new, Sentry::Integration::DBIxClass->new],
       });
-      my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
       my ($error, $line);
       Sentry::SDK->with_scope(sub ($scope) {
-        $scope->set_span($transaction);
+        my $root
+          = Sentry::SDK->start_span({ name => 'job', parent_span => undef });
         try {
           $line = __LINE__ + 1;
           $schema->txn_do(\&Local::Schema::fail, $schema);
         } catch {
           $error = $_
         };
+        $root->end;
       });
-      $transaction->finish;
 
       is_deeply [
         "$error",
         $transport->events,
         [
-          map { [$_->{description}, $_->{status}] }
-            $transport->transactions->[0]{spans}->@*
+          map  { [$_->{name}, $_->{status}] }
+          grep { !$_->{is_segment} } $transport->spans->@*
         ]
         ],
         [
           "{UNKNOWN}: failed at $file line $line\n",
           [],
           [
-            ['Local::Schema::fail', 'internal_error'], ['BEGIN',    undef],
-            [$UPDATE,               undef],            ['ROLLBACK', undef],
+            ['BEGIN', 'ok'], [$UPDATE, 'ok'], ['ROLLBACK', 'ok'],
 
             # DBIx::Class checks whether the connection failed
-            ['SELECT * FROM sqlite_master LIMIT 1', undef],
+            ['SELECT * FROM sqlite_master LIMIT 1', 'ok'],
+            ['Local::Schema::fail',                 'error'],
           ]
         ];
     };

@@ -23,27 +23,31 @@ describe 'Sentry::Test::Ids' => sub {
   };
 
   it 'counts each kind of id from 1' => sub {
-    my $ids         = Sentry::Test::Ids->sequential;
-    my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
-    my $span        = $transaction->start_child({ op => 'db' });
-    $span->finish;
+    my $ids  = Sentry::Test::Ids->sequential;
+    my $root = Sentry::SDK->start_span({ name => 'job' });
+    Sentry::SDK->start_span({ name => 'query' })->end;
     Sentry::SDK->capture_message('first');
     Sentry::SDK->monitor(nightly => sub { });
     Sentry::SDK->capture_message('second');
-    $transaction->finish;
-    my $sent = $sentry->last_transaction;
+    $root->end;
 
     is_deeply [
-      [map { $_->{event_id} } $sentry->events->@*, $sent],
+      [map { $_->{event_id} } $sentry->events->@*],
       $sentry->check_ins->[0]{check_in_id},
-      $sent->{contexts}{trace}{trace_id},
-      [$sent->{contexts}{trace}{span_id}, $sent->{spans}[0]{span_id}],
+      [map { [$_->@{qw(name trace_id span_id)}] } $sentry->spans->@*],
       ],
       [
-        [map { Sentry::Test::Ids->event_id($_) } 1 .. 3],
-        Sentry::Test::Ids->check_in_id(1), Sentry::Test::Ids->trace_id(1),
-        # 2 went to the scope's own trace (see span_id in the POD)
-        [map { Sentry::Test::Ids->span_id($_) } 1, 3],
+        [map { Sentry::Test::Ids->event_id($_) } 1 .. 2],
+        Sentry::Test::Ids->check_in_id(1),
+        [
+          [
+            'query', Sentry::Test::Ids->trace_id(1),
+            Sentry::Test::Ids->span_id(2)
+          ],
+          [
+            'job', Sentry::Test::Ids->trace_id(1), Sentry::Test::Ids->span_id(1)
+          ],
+        ],
       ];
   };
 

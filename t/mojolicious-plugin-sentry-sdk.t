@@ -16,6 +16,8 @@ use Mojo::Server::Prefork;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
+use Sentry::Tracing::PropagationContext;
+use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
 use Mojo::IOLoop;
 use Mojo::Promise;
@@ -254,12 +256,49 @@ my $slow_started;
   }
 }
 
+# What the requests to Sentry carried: events (and other items) as their
+# payload, the spans of span envelopes one by one (root spans, of requests,
+# as type root_span) with plain attribute values. named leaves out the
+# other spans.
+sub sent_items ($requests) {
+  return [
+    map {
+      my $type = $_->{envelope}{items}[0]{header}{type};
+      $type eq 'span'
+        ? map {
+          +{
+            type => $_->{is_segment} ? 'root_span' : 'span',
+            body => plain_span($_)
+          }
+        } $_->{body}{items}->@*
+        : { type => $type, body => $_->{body} }
+    } $requests->@*
+  ];
+}
+
+sub plain_span ($span) {
+  my $attributes = $span->{attributes};
+  return { $span->%*,
+    attributes =>
+      { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* }, };
+}
+
+sub root_spans ($requests) {
+  return [map { $_->{body} }
+    grep { $_->{type} eq 'root_span' } sent_items($requests)->@*];
+}
+
 sub named ($requests) {
   return [
-    map { [
-      $_->{envelope}{items}[0]{header}{type},
-      $_->{body}->@{qw(transaction transaction_info)}
-    ] } $requests->@*
+    map {
+      $_->{type} eq 'root_span'
+        ? [
+          'root_span',
+          $_->{body}{name},
+          $_->{body}{attributes}{'sentry.segment.name.source'}
+        ]
+        : [$_->{type}, $_->{body}{transaction}, undef]
+    } grep { $_->{type} ne 'span' } sent_items($requests)->@*
   ];
 }
 
@@ -300,10 +339,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'captures exceptions' => sub {
     $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
 
-    # Notification; Transaction
+    # The event; the root span of the request
     is $http->requests->@*, 2;
     is_deeply [map { $_->{envelope}{items}[0]{header}{type} }
-        $http->requests->@*], ['event', 'transaction'];
+        $http->requests->@*], ['event', 'span'];
 
     is_deeply [
       $http->requests->[0]{body}{exception}{values}[-1]{mechanism},
@@ -361,15 +400,21 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
   };
 
-  it 'sets the status of the transaction of a failed request' => sub {
+  it 'sets the status of the root span of a failed request' => sub {
     $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
 
-    my $transaction = $http->requests->[1]{body};
+    my ($root) = root_spans($http->requests)->@*;
     is_deeply [
-      $transaction->{contexts}{trace}{status},
-      $transaction->{tags}{'http.status_code'}
+      $root->{status},
+      $root->{attributes}->@{
+        qw(http.response.status_code sentry.op sentry.origin sentry.module.Mojolicious)
+      }
       ],
-      ['internal_error', 500];
+      [
+        'error',       500,
+        'http.server', 'auto.http.mojolicious',
+        "$Mojolicious::VERSION"
+      ];
   };
 
   it 'keeps the exception of the application when capturing fails' => sub {
@@ -480,19 +525,20 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my @trace_ids
       = map { $_->{body}{contexts}{trace}{trace_id} // 'none' }
-      grep  { ref $_->{body} eq 'HASH' && !$_->{body}{type} }
+      grep  { $_->{envelope}{items}[0]{header}{type} eq 'event' }
       $http->requests->@*;
     is_deeply [scalar @trace_ids, $trace_ids[0] ne $trace_ids[1]], [2, 1];
   };
 
-  it 'finishes the transaction of a delayed response' => sub {
+  it 'ends the root span of a delayed response' => sub {
     $t->get_ok('/delayed')->status_is(HTTP_CREATED)->content_is('later');
 
     is scalar $http->requests->@*, 1;
 
-    my $transaction = $http->requests->[0]{body};
-    is_deeply [$transaction->@{qw(transaction tags)}],
-      ['GET /delayed', { 'http.status_code' => 201 }];
+    my ($root) = root_spans($http->requests)->@*;
+    is_deeply [$root->{name},
+      $root->{attributes}{'http.response.status_code'}],
+      ['GET /delayed', 201];
   };
 
   # The environment holds only what a CGI one would, not the process's
@@ -672,8 +718,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
   it 'keeps the response when the SDK fails' => sub {
     no warnings 'redefine';
-    local *Sentry::Tracing::Transaction::finish = sub { die "sdk broken\n" };
-    local *Sentry::Client::capture_message      = sub { die "sdk broken\n" };
+    local *Sentry::Tracing::Span::end      = sub { die "sdk broken\n" };
+    local *Sentry::Client::capture_message = sub { die "sdk broken\n" };
 
     my $stderr = capture_stderr {
       $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
@@ -691,12 +737,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       qr/promise boom/;
   };
 
-  it 'finishes the transaction of requests that are never rendered' => sub {
+  it 'ends the root span of requests that are never rendered' => sub {
     $t->get_ok('/never-renders')->status_is(204);
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-    is_deeply [$http->requests->[0]{body}->@{qw(transaction transaction_info)}
-    ], ['GET /never-renders', { source => 'route' }];
+    is_deeply named($http->requests),
+      [['root_span', 'GET /never-renders', 'route']];
   };
 
   describe 'requests the application renamed' => sub {
@@ -713,97 +759,96 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
         is_deeply named($http->requests),
           [
-            ['event',       'GET My::Page', undef],
-            ['transaction', 'GET My::Page', { source => 'custom' }],
+            ['event',     'GET My::Page', undef],
+            ['root_span', 'GET My::Page', 'custom'],
           ];
       };
     }
   };
 
-  it 'names the transactions of unrouted requests after their path' => sub {
+  it 'names the root spans of unrouted requests after their path' => sub {
     $t->get_ok('/not-found')->status_is(404);
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
+    my ($root) = root_spans($http->requests)->@*;
     is_deeply [
-      $http->requests->[0]{body}->@{qw(transaction transaction_info)},
-      $http->requests->[0]{body}{contexts}{trace}{status},
+      $root->{name}, $root->{attributes}{'sentry.segment.name.source'},
+      $root->{status},
       ],
-      ['GET /not-found', { source => 'url' }, 'not_found'];
+      ['GET /not-found', 'url', 'error'];
   };
 
   it 'names requests of methods it does not know _OTHER' => sub {
     $t->request_ok($t->ua->build_tx(FOO => '/not-found'))->status_is(404);
     Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-    is $http->requests->[0]{body}{transaction}, '_OTHER /not-found';
+    is root_spans($http->requests)->[0]{name}, '_OTHER /not-found';
   };
 
-  it 'records no transaction for static files' => sub {
+  it 'records no span for static files' => sub {
     $t->get_ok('/favicon.ico')->status_is(HTTP_OK);
     $t->get_ok('/ping')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 1;
 
-    is_deeply [map { $_->{body}{transaction} } $http->requests->@*],
+    is_deeply [map { $_->{name} } root_spans($http->requests)->@*],
       ['GET /ping'];
   };
 
   # The client gives up once the application has begun, not after a fixed
   # time: on a slow machine the application could have answered by then
-  it 'cancels the transaction of a request the client gave up' => sub {
-    my $url = $t->ua->server->nb_url;
-    $slow_started = 0;
-    Mojo::IOLoop->client(
-      { address => $url->host, port => $url->port },
-      sub ($loop, $error, $stream) {
-        $stream->write(
-          "GET /slow HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
-        my $poll;
-        $poll = Mojo::IOLoop->recurring(
-          0.001 => sub ($loop) {
-            return if !$slow_started;
-            $loop->remove($poll);
-            $stream->close;
-          }
-        );
-      }
-    );
-    Mojo::IOLoop->one_tick while !$http->requests->@*;
-
-    # until the application has noticed
-    Mojo::IOLoop->timer(0.3 => sub { Mojo::IOLoop->stop });
-    Mojo::IOLoop->start;
-
-    my ($transaction, $event) = map { $_->{body} } $http->requests->@*;
-    is_deeply [
-      $transaction->{contexts}{trace}{status}, $event->{message},
-      [map { $_->{message} } $event->{breadcrumbs}->@*],
-      ],
-      [
-        'cancelled', 'too late',
-        ['/slow', 'The connection closed before the response was complete']
-      ];
-  };
-
-  it 'cancels the transaction of a response the client stopped reading' =>
+  it 'ends the root span of a request the client gave up without error' =>
     sub {
       my $url = $t->ua->server->nb_url;
+      $slow_started = 0;
       Mojo::IOLoop->client(
         { address => $url->host, port => $url->port },
         sub ($loop, $error, $stream) {
-          $stream->on(read => sub ($stream, @) { $stream->close });
           $stream->write(
-            "GET /large HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
+            "GET /slow HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
+          my $poll;
+          $poll = Mojo::IOLoop->recurring(
+            0.001 => sub ($loop) {
+              return if !$slow_started;
+              $loop->remove($poll);
+              $stream->close;
+            }
+          );
         }
       );
       Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-      my $transaction = $http->requests->[0]{body};
+      # until the application has noticed
+      Mojo::IOLoop->timer(0.3 => sub { Mojo::IOLoop->stop });
+      Mojo::IOLoop->start;
+
+      my ($root, $event) = map { $_->{body} } sent_items($http->requests)->@*;
       is_deeply [
-        $transaction->{contexts}{trace}{status},
-        $transaction->{contexts}{trace}{data}
+        $root->{status}, $event->{message},
+        [map { $_->{message} } $event->{breadcrumbs}->@*],
       ],
-      ['cancelled', { 'http.response.status_code' => HTTP_OK }];
+      [
+        'ok', 'too late',
+        ['/slow', 'The connection closed before the response was complete']
+      ];
     };
+
+  it 'ends the root span of a response the client stopped reading' => sub {
+    my $url = $t->ua->server->nb_url;
+    Mojo::IOLoop->client(
+      { address => $url->host, port => $url->port },
+      sub ($loop, $error, $stream) {
+        $stream->on(read => sub ($stream, @) { $stream->close });
+        $stream->write(
+          "GET /large HTTP/1.1\x0d\x0aHost: localhost\x0d\x0a\x0d\x0a");
+      }
+    );
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    my ($root) = root_spans($http->requests)->@*;
+    is_deeply [$root->{status},
+      $root->{attributes}{'http.response.status_code'}],
+      ['ok', HTTP_OK];
+  };
 
   # Like nginx, which closes the connection to the application as soon as it
   # has the bytes the Content-Length announced. Before Mojolicious 9.52 every
@@ -811,7 +856,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   # cycle to finish, after which the connection is gone.
   for my $path ('/ping', '/streamed') {
     it
-      "ends the transaction of $path closed after its last byte with its status"
+      "ends the root span of $path closed after its last byte with its status"
       => sub {
         my $url = $t->ua->server->nb_url;
         my $client
@@ -838,17 +883,16 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         $client->syswrite("GET $path HTTP/1.0\x0d\x0a\x0d\x0a");
         Mojo::IOLoop->one_tick while !$http->requests->@*;
 
-        my $transaction = $http->requests->[0]{body};
+        my ($root) = root_spans($http->requests)->@*;
         is_deeply [
-          $response =~ /(pong)\z/,
-          $transaction->{contexts}{trace}{status},
-          $transaction->{contexts}{trace}{data}
+          $response =~ /(pong)\z/, $root->{status},
+          $root->{attributes}{'http.response.status_code'}
         ],
-        ['pong', 'ok', { 'http.response.status_code' => HTTP_OK }];
+        ['pong', 'ok', HTTP_OK];
       };
   }
 
-  it 'ends the transaction of a WebSocket with the handshake' => sub {
+  it 'ends the root span of a WebSocket with the handshake' => sub {
     my $stderr = capture_stderr {
       $t->websocket_ok('/echo')
         ->send_ok('hi')
@@ -858,14 +902,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     is_deeply [
       $stderr,
-      [map { $_->{body}->@{qw(type transaction)} } $http->requests->@*],
-      $http->requests->[0]{body}{contexts}{trace}{data}
-        {'http.response.status_code'},
+      named($http->requests),
+      root_spans($http->requests)
+        ->[0]{attributes}{'http.response.status_code'},
       ],
-      ['', ['transaction', 'GET /echo'], 101];
+      ['', [['root_span', 'GET /echo', 'route']], 101];
   };
 
-  it 'ends the transaction of a completed response with its status' => sub {
+  it 'ends the root span of a completed response with its status' => sub {
     my $url      = $t->ua->server->nb_url;
     my $response = '';
     Mojo::IOLoop->client(
@@ -878,10 +922,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     );
     Mojo::IOLoop->one_tick while !$http->requests->@* || $response !~ /pong/;
 
-    is_deeply [
-      $response =~ /(pong)\z/,
-      $http->requests->[0]{body}{contexts}{trace}{status}
-      ],
+    is_deeply [$response =~ /(pong)\z/,
+      root_spans($http->requests)->[0]{status}],
       ['pong', 'ok'];
   };
 
@@ -960,14 +1002,17 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     $t->get_ok('/')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 2;
 
-    my ($transaction)
-      = grep { $_->{envelope}{items}[0]{header}{type} eq 'transaction' }
-      $http->requests->@*;
-    is_deeply [$collected, $transaction->{body}{request}{method}], [1, 'GET'];
+    my ($root) = root_spans($http->requests)->@*;
+    is_deeply [$collected, $root->{attributes}{'http.request.method'}],
+      [1, 'GET'];
   };
 
   it 'does not carry a span of the process scopes into requests' => sub {
-    $_->set_span(Sentry::Tracing::Span->new(trace_id => 'stale'))
+    my $stale = Sentry::Tracing::Span->new(
+      trace_id            => 'stale',
+      propagation_context => Sentry::Tracing::PropagationContext->new
+    );
+    $_->set_span($stale)
       for Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope;
 
     $t->get_ok('/hook-dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);

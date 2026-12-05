@@ -28,13 +28,12 @@ my %DEFAULTS = (
   environment                 => 'production',
   http_timeout                => 2,
   ignore_errors               => [],
-  ignore_transactions         => [],
+  ignore_spans                => [],
   group_by_context_line       => 1,
   include_local_variables     => 1,
   include_source_context      => 1,
   max_attachment_size         => 20 * 1024 * 1024,
   max_breadcrumbs             => 100,
-  max_spans                   => 1000,
   max_value_length            => 8192,
   normalize_depth             => 10,
   normalize_max_breadth       => 1000,
@@ -98,14 +97,15 @@ describe 'Sentry::Options' => sub {
     my $options = Sentry::Options->new({ release => '1' });
     my $changed;
     my $stderr = capture_stderr {
-      $changed = $options->with({ release => '2', max_spans => -1 })
+      $changed = $options->with({ release => '2', max_value_length => -1 })
     };
 
     is_deeply [$options, $changed, $stderr],
       [
         { %DEFAULTS, release => '1' },
         { %DEFAULTS, release => '2' },
-        "[Sentry] WARNING: Ignoring invalid option max_spans: not a non-negative integer\n",
+        "[Sentry] WARNING: Ignoring invalid option max_value_length: "
+        . "not a non-negative integer\n",
       ];
   };
 
@@ -140,20 +140,24 @@ describe 'Sentry::Options' => sub {
   it 'keeps valid values' => sub {
     my $callback = sub { };
     my %options  = (
-      before_breadcrumb           => $callback,
-      before_send                 => $callback,
-      before_send_transaction     => $callback,
-      attach_stacktrace           => !!1,
-      auto_session_tracking       => !!0,
-      background_sender           => !!0,
-      group_by_context_line       => !!0,
-      include_local_variables     => !!0,
-      include_source_context      => !!0,
-      source_context_exclude      => ['conf',       qr/Secrets\.pm\z/],
-      pii_denylist                => ['birth_date', qr/\Aphone/],
-      ignore_errors               => ['My::Error',  qr/boom/],
-      max_breadcrumbs             => 0,
-      max_spans                   => 10,
+      before_breadcrumb       => $callback,
+      before_send             => $callback,
+      before_send_span        => $callback,
+      attach_stacktrace       => !!1,
+      auto_session_tracking   => !!0,
+      background_sender       => !!0,
+      group_by_context_line   => !!0,
+      include_local_variables => !!0,
+      include_source_context  => !!0,
+      source_context_exclude  => ['conf',       qr/Secrets\.pm\z/],
+      pii_denylist            => ['birth_date', qr/\Aphone/],
+      ignore_errors           => ['My::Error',  qr/boom/],
+      max_breadcrumbs         => 0,
+      ignore_spans            => [
+        'health', qr/^GET /,
+        { name => 'db', attributes => { 'db.system' => 'mysql' } },
+        { attributes => { 'sentry.op' => 'cache.get' } },
+      ],
       max_value_length            => 100,
       normalize_depth             => 3,
       normalize_max_breadth       => 50,
@@ -210,28 +214,28 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
-  it 'turns transaction names into regexes matching the end' => sub {
-    my $patterns
-      = Sentry::Options->new(
-        { ignore_transactions => ['/health', qr/^GET \/static/] })
-      ->{ignore_transactions};
-
+  it 'drops filters of ignore_spans it cannot apply' => sub {
     is_deeply [
-      map {
-        my $name = $_;
-        [map { !!($name =~ $_) } $patterns->@*]
-      } 'GET /health',
-      '/health/deep',
-      'GET /static/app.js'
+      map { normalized_with_warnings({ ignore_spans => [$_] }) }
+        { nmae => 'typo' },
+      {},
+      { attributes => ['db.system'] },
       ],
-      [[!!1, !!0], [!!0, !!0], [!!0, !!1]];
+      [
+        map { [
+          \%DEFAULTS,
+          ["[Sentry] WARNING: Ignoring invalid option ignore_spans: $_"]
+        ] } 'unknown keys nmae in a filter of ignore_spans',
+        'a filter of ignore_spans needs a name or attributes',
+        'the attributes of a filter of ignore_spans are no hash',
+      ];
   };
 
   it 'falls back to the default for invalid values and warns' => sub {
     my $result = normalized_with_warnings({
       attach_stacktrace         => [],
       before_send               => 'not code',
-      ignore_transactions       => ['('],
+      ignore_spans              => [[]],
       max_breadcrumbs           => -1,
       sample_rate               =>  2,
       ca_certs                  => '/no/such/ca.pem',
@@ -253,8 +257,8 @@ describe 'Sentry::Options' => sub {
           . 'not a readable file',
           '[Sentry] WARNING: Ignoring invalid option https_proxy: '
           . 'not a string',
-          q{[Sentry] WARNING: Ignoring invalid option ignore_transactions: }
-          . q{invalid regex '(},
+          '[Sentry] WARNING: Ignoring invalid option ignore_spans: '
+          . 'not a string or regex',
           '[Sentry] WARNING: Ignoring invalid option max_breadcrumbs: '
           . 'not a non-negative integer',
           '[Sentry] WARNING: Ignoring invalid option sample_rate: '

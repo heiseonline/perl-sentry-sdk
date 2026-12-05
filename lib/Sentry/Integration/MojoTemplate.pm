@@ -125,8 +125,7 @@ sub _in_template_span ($self, $mojo_template, $render) {
       my $output = $self->_fix_exception($mojo_template, $render->());
 
       # A failed template returns its exception instead of dying
-      Sentry::Integration::Base::guarded(
-        sub { $span->status('internal_error') })
+      Sentry::Integration::Base::guarded(sub { $span->set_status('error') })
         if $span && _is_exception($output);
       return $output;
     },
@@ -261,7 +260,9 @@ up (e.g. C<order.html.ep>, also for templates of a C<DATA> section), the
 file name of templates rendered with C<render_file> from an absolute path,
 or C<< <inline> >> for inline templates and those without a name.
 Templates rendered again after they were compiled, e.g. from the cache of
-L<Mojolicious::Renderer>, get spans as well. Errors raised
+L<Mojolicious::Renderer>, get spans as well; the attribute C<compiled>
+(C<yes> or C<no>) tells them apart. A template that fails gets status
+C<error>. Errors raised
 while rendering are captured with the template's span.
 
 =head1 ATTRIBUTES

@@ -8,7 +8,6 @@ use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Tracing::Span;
-use Sentry::Tracing::Transaction;
 
 sub flags (@pairs) {
   my @entries;
@@ -108,24 +107,26 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
     $span = Sentry::Tracing::Span->new;
   };
 
-  it 'sends the flags as data with JSON booleans' => sub {
+  it 'sets the flags as attributes with JSON booleans' => sub {
     $span->set_flag(a => 1)->set_flag(b => 0);
-    $span->set_data(other => 'x');
+    $span->set_attribute(other => 'x');
 
-    is_deeply $span->TO_JSON->{data},
+    is_deeply $span->get_attributes,
       {
-        'flag.evaluation.a' => true,
-        'flag.evaluation.b' => false,
-        other               => 'x',
+        'flag.evaluation.a'          => true,
+        'flag.evaluation.b'          => false,
+        other                        => 'x',
+        'sentry.segment.name.source' => 'custom',
       };
   };
 
   it 'records the first MAX_FLAGS flags, and new results of those' => sub {
-    $span->set_flag("flag$_" => 1) for 1 .. Sentry::Tracing::Span::MAX_FLAGS;
-    $span->set_flag(late     => 1);
-    $span->set_flag(flag1    => 0);
+    my $child = Sentry::Tracing::Span->new(_root => $span);
+    $child->set_flag("flag$_" => 1) for 1 .. Sentry::Tracing::Span::MAX_FLAGS;
+    $child->set_flag(late     => 1);
+    $child->set_flag(flag1    => 0);
 
-    is_deeply $span->TO_JSON->{data},
+    is_deeply $child->get_attributes,
       {
         (
           map { ("flag.evaluation.flag$_" => true) }
@@ -135,21 +136,11 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
       };
   };
 
-  it 'lets set_data win over a flag of the same key' => sub {
-    $span->set_flag(a => 1)->set_data('flag.evaluation.a' => 'mine');
+  it 'lets an attribute set later win over a flag of the same key' => sub {
+    my $child = Sentry::Tracing::Span->new(_root => $span);
+    $child->set_flag(a => 1)->set_attribute('flag.evaluation.a' => 'mine');
 
-    is_deeply $span->TO_JSON->{data}, { 'flag.evaluation.a' => 'mine' };
-  };
-
-  it 'puts the flags of a transaction into its trace context' => sub {
-    my $transaction = Sentry::Tracing::Transaction->new->set_flag(a => 1);
-
-    is_deeply $transaction->get_trace_context->{data},
-      { 'flag.evaluation.a' => true };
-  };
-
-  it 'sends no data without flags' => sub {
-    ok !exists $span->TO_JSON->{data};
+    is_deeply $child->get_attributes, { 'flag.evaluation.a' => 'mine' };
   };
 };
 
@@ -240,25 +231,16 @@ describe 'Feature flags of scopes' => sub {
     ok $scope->feature_flags->is_empty;
   };
 
-  it
-    'the active span gets the flags evaluated in it, the transaction no context'
-    => sub {
-      my $transaction = Sentry::SDK->start_transaction({ name => 'flagged' });
-      Sentry::SDK->with_scope(sub ($scope) {
-        $scope->set_span($transaction);
-        my $span = $transaction->start_child({ op => 'work' });
-        $scope->set_span($span);
-        Sentry::SDK->add_feature_flag(a => 1);
-        $span->finish;
-      });
-      $transaction->finish;
+  it 'the active span gets the flags evaluated in it, the root span none' =>
+    sub {
+      my $root = Sentry::SDK->start_span({ name => 'flagged' });
+      my $span = Sentry::SDK->start_span({ name => 'work' });
+      Sentry::SDK->add_feature_flag(a => 1);
+      $span->end;
+      $root->end;
 
-      my ($sent) = $sentry->transactions->@*;
-      is_deeply [
-        $sent->{contexts}{trace}{data}, $sent->{spans}[0]{data},
-        flag_context($sent),
-      ],
-      [undef, { 'flag.evaluation.a' => true }, undef];
+      is_deeply [map { $_->{attributes}{'flag.evaluation.a'} }
+        $sentry->spans->@*], [{ type => 'boolean', value => true }, undef];
     };
 };
 

@@ -3,11 +3,12 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::HttpServer;
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Sentry::Client;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Integration::NetAmazonS3;
 use Sentry::Scope;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 plan skip_all => 'Net::Amazon::S3 not installed'
   if !eval { require Net::Amazon::S3; require Net::Amazon::S3::Client; 1 };
@@ -21,6 +22,7 @@ my $init = sub (%options) {
     _options => {
       integrations => [$integration, Sentry::Integration::LwpUserAgent->new],
       traces_sample_rate => 1,
+      transport          => Sentry::Transport::Memory->new,
       %options,
     }
   ));
@@ -54,21 +56,33 @@ sub s3 ($server, %options) {
   );
 }
 
-# Spans as [op, description, data, status, [children as [op, status]]]
+# The spans of a span, in the order they ended
+sub children ($span, $spans = sent_spans()) {
+  my $id = "@{[ ref $span ? $span->span_id : $span ]}";
+  return grep { ($_->{parent_span_id} // '') eq $id } $spans->@*;
+}
+
+# Spans as [op, name, attributes, status, [children as [op, status]]]
 sub spans ($span) {
+  my $spans = sent_spans();
   return [
     map { [
-      $_->op, $_->description, $_->data, $_->status,
-      [map { [$_->op, $_->status] } $_->spans->@*]
-    ] } $span->spans->@*
+      $_->{attributes}{'sentry.op'},
+      $_->{name},
+      attributes_of($_),
+      $_->{status},
+      [
+        map { [$_->{attributes}{'sentry.op'}, $_->{status}] }
+          children($_->{span_id}, $spans)
+      ]
+    ] } children($span, $spans)
   ];
 }
 
-sub in_transaction ($code) {
-  my $transaction = Sentry::Tracing::Span->new(sampled => 1);
-  Sentry::Scope->get_current_scope->set_span($transaction);
+sub in_root_span ($code) {
+  my $root = start_root_span();
   $code->();
-  return $transaction;
+  return $root;
 }
 
 my $data = sub ($operation, $method, $path, $status, %more) {
@@ -117,11 +131,10 @@ describe 'Net::Amazon::S3' => sub {
   it 'records the operations of buckets as S3 API calls' => sub {
     $init->(integrations => [Sentry::Integration::LwpUserAgent->new]);
     my $without;
-    in_transaction(sub { (undef, $without) = $operations->() });
+    in_root_span(sub { (undef, $without) = $operations->() });
     $init->();
     my ($server, $results);
-    my $transaction
-      = in_transaction(sub { ($server, $results) = $operations->() });
+    my $root = in_root_span(sub { ($server, $results) = $operations->() });
     $server->requests;
 
     my $url
@@ -131,15 +144,15 @@ describe 'Net::Amazon::S3' => sub {
         'GetObject', 'GET', '/photos/users/*/avatar.png', 200, 'ok',
         'users/*/avatar.png'
       ],
-      ['HeadObject', 'HEAD', '/photos/missing',   404, 'not_found', 'missing'],
-      ['PutObject',  'PUT',  '/photos/notes.txt', 200, 'ok', 'notes.txt'],
-      ['CopyObject', 'PUT',  '/photos/copy.txt',  200, 'ok', 'copy.txt'],
+      ['HeadObject', 'HEAD', '/photos/missing',   404, 'error', 'missing'],
+      ['PutObject',  'PUT',  '/photos/notes.txt', 200, 'ok',    'notes.txt'],
+      ['CopyObject', 'PUT',  '/photos/copy.txt',  200, 'ok',    'copy.txt'],
       [
-        'DeleteObject',      'DELETE', '/photos/notes.txt', 403,
-        'permission_denied', 'notes.txt'
+        'DeleteObject', 'DELETE', '/photos/notes.txt', 403,
+        'error',        'notes.txt'
       ],
     );
-    is_deeply [$results, spans($transaction)], [
+    is_deeply [$results, spans($root)], [
       $without,
       [
         map {
@@ -162,19 +175,19 @@ describe 'Net::Amazon::S3' => sub {
 
   it 'shows keys as they are with send_default_pii' => sub {
     $init->(send_default_pii => 1);
-    my $server      = Local::HttpServer->start(response('200 OK', 'content'));
-    my $transaction = in_transaction(
+    my $server = Local::HttpServer->start(response('200 OK', 'content'));
+    my $root   = in_root_span(
       sub { s3($server)->bucket('photos')->get_key('users/12345/avatar.png') }
     );
     $server->requests;
 
-    is_deeply [map { $_->data->{'aws.s3.key'} } $transaction->spans->@*],
+    is_deeply [map { $_->{attributes}{'aws.s3.key'} } children($root)],
       ['users/12345/avatar.png'];
   };
 
   it 'leaves the signature of the request intact' => sub {
     my $server = Local::HttpServer->start(response('200 OK', 'content'));
-    in_transaction(sub {
+    in_root_span(sub {
       s3($server, authorization_method => 'Net::Amazon::S3::Signature::V4')
         ->bucket('photos')
         ->get_key('a.txt');
@@ -190,12 +203,12 @@ describe 'Net::Amazon::S3' => sub {
       [1, 1, ['host']];
   };
 
-  it 'records nothing without transaction' => sub {
+  it 'records nothing without a span' => sub {
     my $server = Local::HttpServer->start(response('200 OK', 'content'));
     my $value  = s3($server)->bucket('photos')->get_key('a.txt')->{value};
     $server->requests;
 
-    is $value, 'content';
+    is_deeply [$value, sent_spans()], ['content', []];
   };
 };
 
@@ -210,7 +223,7 @@ describe 'Net::Amazon::S3::Client' => sub {
     my $client = Net::Amazon::S3::Client->new(s3 => s3($server));
     my $object = $client->bucket(name => 'photos')->object(key => 'a.txt');
     my ($value, $error);
-    my $transaction = in_transaction(sub {
+    my $root = in_root_span(sub {
       $value = $object->get;
       $error = eval { $object->get; 1 } ? undef : $@;
     });
@@ -219,9 +232,9 @@ describe 'Net::Amazon::S3::Client' => sub {
     is_deeply [
       $value,
       $error =~ /NoSuchKey/ ? 1 : 0,
-      [map { [$_->description, $_->status] } $transaction->spans->@*]
+      [map { [$_->{name}, $_->{status}] } children($root)]
       ],
-      ['content', 1, [['S3 GetObject', 'ok'], ['S3 GetObject', 'not_found']]];
+      ['content', 1, [['S3 GetObject', 'ok'], ['S3 GetObject', 'error']]];
   };
 };
 

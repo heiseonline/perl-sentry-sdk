@@ -34,7 +34,7 @@ sub is_tracing_enabled ($self) {0}
 
 sub downsample_factor ($self) {0}
 
-sub before_start_transaction ($self) {return}
+sub before_start_root_span ($self) {return}
 
 sub dynamic_sampling_context ($self, %trace) {
   return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };
@@ -51,6 +51,8 @@ sub capture_feedback ($self, @) {undef}
 sub capture_log ($self, @) {return}
 
 sub capture_metric ($self, @) {return}
+
+sub capture_span ($self, @) {return}
 
 sub send_buffered ($self, @) {return}
 

@@ -125,9 +125,9 @@ are delivered and returns whether all were. The default returns true.
   my $healthy = $transport->is_healthy;
 
 Whether the transport keeps up with sending. While it does not, the SDK
-samples fewer transactions, like sentry-python (see
+samples fewer traces, like sentry-python (see
 L<Sentry::SDK/"enable_backpressure_handling">). It is asked at most every
-10 seconds, when a transaction starts, so it must be cheap and must not
+10 seconds, when a root span starts, so it must be cheap and must not
 wait. The default returns true.
 
 =head2 record_lost_event
@@ -135,7 +135,7 @@ wait. The default returns true.
   $transport->record_lost_event($reason, $category, $quantity);
 
 Records discarded events for the client reports: the reason (e.g.
-C<before_send>), the data category (e.g. C<error>, C<transaction>, C<span>)
+C<before_send>), the data category (e.g. C<error>, C<span>, C<log_item>)
 and their number (default 1).
 
 =head2 record_lost_item, record_lost_envelope
@@ -144,7 +144,7 @@ and their number (default 1).
   $transport->record_lost_envelope($reason, $envelope);
 
 Records the content of an envelope item or of all items of an envelope as
-discarded. A transaction also counts its spans.
+discarded. A span item counts its spans.
 
 =head1 SEE ALSO
 

@@ -110,16 +110,16 @@ Sentry::Integration::Elasticsearch - Spans and breadcrumbs for Search::Elasticse
 
 Enabled by default. Records every request of L<Search::Elasticsearch> to a
 node as span (op C<db>) and breadcrumb (category C<elasticsearch>),
-described by the method and path, e.g. C<GET /articles/_search>; a retry on
+named after the method and path, e.g. C<GET /articles/_search>; a retry on
 another node is a span of its own. The body, the query, is never recorded,
 as it holds the values searched for; without
 L<Sentry::SDK/"send_default_pii">, document ids and path segments that
-look like ids are replaced by C<*>. Spans carry C<db.system.name>
+look like ids are replaced by C<*>. Spans carry the attributes C<db.system.name>
 (C<elasticsearch>), C<db.operation.name> (the API of the path, e.g. C<search>,
 C<doc>, C<bulk>), C<db.collection.name> (the index), C<server.address>,
 C<server.port>, C<http.request.method> and C<http.response.status_code>.
-The span status follows the response status (e.g. C<not_found> for 404);
-requests failing without response get C<internal_error>.
+Responses with a status from 400 on and requests failing without response
+give the span the status C<error>.
 
 Requests through the connection classes C<HTTPTiny> (the default), C<LWP>,
 C<NetCurl> and C<Hijk> are recorded; the asynchronous client

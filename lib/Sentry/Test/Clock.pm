@@ -94,8 +94,7 @@ the test made them, so tests compare whole events, and what waits for a time (ba
 metrics and sessions) gets due when the test says so, without sleeping.
 
 The frozen time is that of the timestamps of what the SDK sends (events,
-transactions and spans, breadcrumbs, logs, metrics, sessions, client
-reports, envelopes), of durations (spans, sessions, check-ins), of when
+spans, breadcrumbs, logs, metrics, sessions, client reports, envelopes), of durations (spans, sessions, check-ins), of when
 batches are due, of how long the SDK keeps to the rate limits Sentry
 announced and to its backoff after network errors, and of when an idle
 connection is closed. Deadlines keep running (how long a flush, the exit

@@ -55,7 +55,6 @@ describe 'Sentry::Envelope' => sub {
       my $envelope = Sentry::Envelope->for_event(
         {
           event_id    => 'abc',
-          type        => 'transaction',
           transaction => '/users',
           release     => '1.0',
           environment => 'production',
@@ -72,7 +71,7 @@ describe 'Sentry::Envelope' => sub {
             dsn      => 'https://public@sentry.example.com/42',
             trace    => \%context,
           },
-          'transaction'
+          'event'
         ];
     };
 
@@ -162,8 +161,8 @@ describe 'Sentry::Envelope' => sub {
 describe 'Sentry::Envelope::Item' => sub {
   it 'maps item types to rate limit categories' => sub {
     is_deeply [map { Sentry::Envelope::Item->new(type => $_)->category }
-        qw(event transaction attachment check_in client_report log unknown)],
-      [qw(error transaction attachment monitor internal log_item default)];
+        qw(event span attachment check_in client_report log unknown)],
+      [qw(error span attachment monitor internal log_item default)];
   };
 };
 
@@ -171,10 +170,7 @@ describe 'Sentry::Envelope::Item' => sub {
 describe 'Sentry::Envelope->parse' => sub {
   my $original
     = Sentry::Envelope->new(headers => { event_id => 'abc' })
-    ->add_item(Sentry::Envelope::Item->new(
-      type    => 'transaction',
-      payload => { timestamp => 1733212345.5, spans => [{}, {}] },
-    ))
+    ->add_item(Sentry::Envelope::Item->for_spans([{}, {}]))
     ->add_item(Sentry::Envelope::Item->new(
       type    => 'attachment',
       headers => { filename => 'a.txt' },
@@ -196,7 +192,13 @@ describe 'Sentry::Envelope->parse' => sub {
       [
         { event_id => 'abc' },
         [
-          [transaction   => {}, '{"spans":[{},{}],"timestamp":1733212345.5}'],
+          [
+            span => {
+              content_type => 'application/vnd.sentry.items.span.v2+json',
+              item_count   => 2
+            },
+            '{"items":[{},{}],"version":2}'
+          ],
           [attachment    => { filename => 'a.txt' }, "line\nline"],
           [client_report => {}, { discarded_events => [] }],
         ],
@@ -204,9 +206,8 @@ describe 'Sentry::Envelope->parse' => sub {
       ];
   };
 
-  it 'counts the spans of a transaction it keeps as bytes' => sub {
-    is_deeply { $parsed->items->[0]->quantities },
-      { transaction => 1, span => 3 };
+  it 'counts the spans of an item it keeps as bytes' => sub {
+    is_deeply { $parsed->items->[0]->quantities }, { span => 2 };
   };
 
   it 'dies on truncated input' => sub {

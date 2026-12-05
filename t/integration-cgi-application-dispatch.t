@@ -10,7 +10,6 @@ BEGIN {
 use CGI;
 use CGI::Application::Dispatch::Regexp;
 use Capture::Tiny qw(capture);
-use Local::Sent   qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -109,14 +108,27 @@ sub dispatch ($class, $path, %env) {
   return $response;
 }
 
+# Events and root spans in the order they were sent, as
+# [type, name, source, status]: root spans of the requests have type "root"
+sub sent () {
+  Sentry::SDK->get_client->send_buffered('span');
+  my @sent;
+  for my $item (map { $_->items->@* } $transport->envelopes->@*) {
+    my $payload = $item->payload;
+    if ($item->type eq 'event') {
+      push @sent, ['event', $payload->{transaction}, undef, undef];
+    } elsif ($item->type eq 'span') {
+      push @sent, map { [
+        'root',                                                $_->{name},
+        $_->{attributes}{'sentry.segment.name.source'}{value}, $_->{status}
+      ] } grep { $_->{is_segment} } $payload->{items}->@*;
+    }
+  }
+  return \@sent;
+}
+
 sub named () {
-  return [
-    map { [
-      $_->{type} // 'event',
-      $_->{transaction},
-      ($_->{transaction_info} // {})->{source}
-    ] } payloads_sent($transport)->@*
-  ];
+  return [map { [$_->@[0 .. 2]] } sent()->@*];
 }
 
 describe 'CGI::Application::Dispatch' => sub {
@@ -131,8 +143,8 @@ describe 'CGI::Application::Dispatch' => sub {
     is_deeply [$response =~ /(shown)\z/, named->@*],
       [
         'shown',
-        ['event',       'GET /:app/:rm/:id', undef],
-        ['transaction', 'GET /:app/:rm/:id', 'route'],
+        ['event', 'GET /:app/:rm/:id', undef],
+        ['root',  'GET /:app/:rm/:id', 'route'],
       ];
   };
 
@@ -149,10 +161,9 @@ describe 'CGI::Application::Dispatch' => sub {
 
     is_deeply [
       $response =~ /\A(Status: 404)/,
-      map { [$_->{type} // 'event', $_->{contexts}{trace}{status}] }
-        payloads_sent($transport)->@*
+      map { [$_->[0], $_->[3]] } sent()->@*
       ],
-      ['Status: 404', ['transaction', 'not_found']];
+      ['Status: 404', ['root', 'error']];
   };
 
   # Dispatch answers 404, but the client asked for nothing wrong
@@ -161,21 +172,16 @@ describe 'CGI::Application::Dispatch' => sub {
       QUERY_STRING => 'typo=1');
     dispatch('CGI::Application::Dispatch', '/broken');
 
-    is_deeply [map { [$_->{type} // 'event', $_->{contexts}{trace}{status}] }
-        payloads_sent($transport)->@*],
-      [
-        ['event',       undef],
-        ['transaction', 'internal_error'],
-        ['event',       undef],
-        ['transaction', 'internal_error'],
-      ];
+    is_deeply [map { [$_->[0], $_->[3]] } sent()->@*],
+      [['event', undef], ['root', 'error'], ['event', undef],
+        ['root', 'error']];
   };
 
   it 'keeps the route when prerun chooses another run mode' => sub {
     dispatch('CGI::Application::Dispatch', '/shop/show/42',
       QUERY_STRING => 'logged_out=1');
 
-    is_deeply named, [['transaction', 'GET /:app/:rm/:id', 'route']];
+    is_deeply named, [['root', 'GET /:app/:rm/:id', 'route']];
   };
 
   it 'leaves later requests to their run mode' => sub {
@@ -186,9 +192,9 @@ describe 'CGI::Application::Dispatch' => sub {
 
     is_deeply named,
       [
-        ['event',       'GET /:app/:rm/:id', undef],
-        ['transaction', 'GET /:app/:rm/:id', 'route'],
-        ['transaction', 'GET My::Shop#list', 'component'],
+        ['event', 'GET /:app/:rm/:id', undef],
+        ['root',  'GET /:app/:rm/:id', 'route'],
+        ['root',  'GET My::Shop#list', 'component'],
       ];
   };
 
@@ -199,8 +205,8 @@ describe 'CGI::Application::Dispatch' => sub {
 
     is_deeply named,
       [
-        ['event',       'GET My::Shop#show', undef],
-        ['transaction', 'GET My::Shop#show', 'component'],
+        ['event', 'GET My::Shop#show', undef],
+        ['root',  'GET My::Shop#show', 'component'],
       ];
   };
 
@@ -229,8 +235,8 @@ describe 'CGI::Application::Dispatch' => sub {
 
       is_deeply named,
       [
-        ['event',       'GET /shop/(\d+)/?', undef],
-        ['transaction', 'GET /shop/(\d+)/?', 'route'],
+        ['event', 'GET /shop/(\d+)/?', undef],
+        ['root',  'GET /shop/(\d+)/?', 'route'],
       ];
     };
 
@@ -257,8 +263,8 @@ describe 'CGI::Application::Dispatch' => sub {
 
     is_deeply named,
       [
-        ['event',       'GET /:app/:rm/:id', undef],
-        ['transaction', 'GET /:app/:rm/:id', 'route'],
+        ['event', 'GET /:app/:rm/:id', undef],
+        ['root',  'GET /:app/:rm/:id', 'route'],
       ];
   };
 };

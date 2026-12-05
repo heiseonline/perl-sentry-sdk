@@ -111,26 +111,28 @@ describe 'Sentry::Test' => sub {
       [['test@1'], !!1];
   };
 
-  it 'keeps errors and transactions apart' => sub {
+  it 'keeps errors and spans apart' => sub {
     my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
-    my $transaction
-      = Sentry::SDK->start_transaction({ name => 'job', op => 'task' });
+    my $root   = Sentry::SDK->start_span({ name => 'job' });
+    Sentry::SDK->start_span({ name => 'query' })->end;
     Sentry::SDK->capture_message('first');
     Sentry::SDK->capture_exception("second\n");
-    $transaction->finish;
+    $root->end;
 
     is_deeply [
       [
         map { $_->{message} // $_->{exception}{values}[-1]{value} }
           $sentry->events->@*
       ],
-      [map { $_->{transaction} } $sentry->transactions->@*],
+      [map { $_->{name} } $sentry->spans->@*],
+      [map { $_->{name} } $sentry->root_spans->@*],
       $sentry->last_event->{exception}{values}[-1]{value},
       [map { [map { $_->type } $_->items->@*] } $sentry->envelopes->@*],
       ],
       [
-        ['first', 'second'], ['job'],
-        'second',            [['event'], ['event'], ['transaction']]
+        ['first', 'second'],
+        ['query', 'job'],
+        ['job'], 'second', [['event'], ['event'], ['span']]
       ];
   };
 
@@ -186,8 +188,8 @@ describe 'Sentry::Test' => sub {
     $sentry->clear;
 
     is_deeply [
-      $sentry->envelopes,    $sentry->events,
-      $sentry->transactions, $sentry->discarded_events,
+      $sentry->envelopes, $sentry->events,
+      $sentry->spans,     $sentry->discarded_events,
       $sentry->last_event
       ],
       [[], [], [], [], undef];
@@ -324,14 +326,12 @@ describe 'Sentry::Test' => sub {
       [[[Error => 'first']], [], [], [], 'exceptions needs an event (a hash)'];
   };
 
-  it 'shows the last transaction' => sub {
+  it 'shows the last root span' => sub {
     my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
-    my $before = $sentry->last_transaction;
-    Sentry::SDK->start_transaction({ name => $_, op => 'task' })->finish
-      for qw(first second);
+    my $before = $sentry->last_root_span;
+    Sentry::SDK->start_span({ name => $_ })->end for qw(first second);
 
-    is_deeply [$before, $sentry->last_transaction->{transaction}],
-      [undef, 'second'];
+    is_deeply [$before, $sentry->last_root_span->{name}], [undef, 'second'];
   };
 
   it 'starts afresh on reset: scopes, client and capture' => sub {

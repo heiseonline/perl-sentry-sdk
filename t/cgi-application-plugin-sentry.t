@@ -22,7 +22,44 @@ my @hints;
 my @hinted_apps;
 my $transport;
 
-sub events () { $transport->events_sent }
+# The events and root spans sent, in this order; root spans (type root)
+# with their attributes as plain values
+sub events () {
+  my $client = Sentry::SDK->get_client;
+  $client->send_buffered('span') if $client->can('send_buffered');
+  return [
+    map {
+          $_->type eq 'event' ? $_->payload
+        : $_->type eq 'span' ? map { _root($_) }
+        grep { $_->{is_segment} }
+        $_->payload->{items}->@*
+        : ()
+    } map { $_->items->@* } $transport->envelopes->@*
+  ];
+}
+
+sub _root ($span) {
+  my $attributes = $span->{attributes};
+  return {
+    $span->%*,
+    type       => 'root',
+    attributes =>
+      { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* },
+  };
+}
+
+sub _is_root ($sent) { return ($sent->{type} // '') eq 'root' }
+
+# The status of a root span, the HTTP status it ended with
+sub status ($sent) {
+  return _is_root($sent) ? $sent->{status} : undef;
+}
+
+sub http_status ($sent) {
+  return _is_root($sent)
+    ? $sent->{attributes}{'http.response.status_code'}
+    : $sent->{tags}{'http.status_code'};
+}
 
 # The isolation and the current scope of the process, outside of requests
 my @process_scopes
@@ -44,7 +81,6 @@ sub in_process_scopes () {
     dsn => 'https://ff21cbe6ddaf4314833eabd2075e38e3@example.com/foo/bar/2',
     traces_sample_rate => 1,
     before_send        => sub ($event, $hint) {
-      return $event if ($event->{type} // q{}) eq q{transaction};
       push @hints, $hint;
       push @hinted_apps,
         [ref $hint->{cgiapp}, Scalar::Util::isweak($hint->{cgiapp})];
@@ -205,7 +241,6 @@ sub in_process_scopes () {
     $OPTIONS = {
       %My::Application::OPTIONS,
       before_send => sub ($event, $hint) {
-        return $event if ($event->{type} // q{}) eq q{transaction};
         push @SENT_BY, $request;
         return $event;
       },
@@ -245,9 +280,9 @@ sub summaries () {
       type    => $_->{type} // 'event',
       message => $_->{message}
         // ($_->{exception} && $_->{exception}{values}[-1]{value}),
-      transaction => $_->{transaction},
-      status      => $_->{contexts}{trace}{status},
-      user        => $_->{user},
+      transaction => _is_root($_) ? $_->{name} : $_->{transaction},
+      status      => status($_),
+      user        => _is_root($_) ? $_->{attributes}{'user.id'} : $_->{user},
     } } events->@*
   ];
 }
@@ -283,9 +318,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     @hinted_apps = ();
   };
 
+  # A client of its own per case (the plugin initializes again when a
+  # SENTRY_* variable changes): what a client sends in batches, such as
+  # spans, goes to the transport it was created with
+  my $case = 0;
   around sub ($example) {
     no warnings 'redefine';
     local *Sentry::Client::transport = sub {$transport};
+    local $ENV{SENTRY_DIST} = 'case ' . ++$case;
     $example->();
   };
 
@@ -305,9 +345,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is $out, "Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc";
     };
 
-    it 'sends the message and the transaction' => sub {
+    it 'sends the message and the root span' => sub {
       is_deeply [map { $_->{type} // $_->{message} } events->@*],
-        ['hello', 'transaction'];
+        ['hello', 'root'];
     };
 
     it 'provides request details' => sub {
@@ -342,17 +382,23 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'sets server_name instead of tags' => sub {
-      is_deeply [map { $_->{server_name} } events->@*], [hostname, hostname];
+      is_deeply [
+        map {
+          _is_root($_)
+            ? $_->{attributes}{'server.address'}
+            : $_->{server_name}
+        } events->@*
+        ],
+        [hostname, hostname];
     };
 
-    it 'finishes the transaction with the http status' => sub {
-      my $transaction = events->[1];
+    it 'ends the root span with the http status' => sub {
+      my $root = events->[1];
       is_deeply [
-        $transaction->@{qw(transaction transaction_info)},
-        $transaction->{contexts}{trace}{status},
-        $transaction->{tags}{'http.status_code'},
+        $root->{name}, $root->{attributes}{'sentry.segment.name.source'},
+        status($root), http_status($root),
         ],
-        ['GET My::Application#mode1', { source => 'component' }, 'ok', 200];
+        ['GET My::Application#mode1', 'component', 'ok', 200];
     };
   };
 
@@ -425,7 +471,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [
         $clients[0] == $clients[1],
         $clients[1] == $clients[2],
-        events->[-1]{release}
+        $transport->events->[-1]{release}
         ],
         [1, '', '2.0'];
     };
@@ -477,22 +523,19 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       run_app('My::Application', QUERY_STRING => 'rm=not_found');
       run_app('My::Application', QUERY_STRING => 'rm=redirect_away');
 
-      is_deeply [
-        map { [$_->{tags}{'http.status_code'}, $_->{contexts}{trace}{status}
-        ] } events->@*
-        ],
-        [[404, 'not_found'], [302, 'ok']];
+      is_deeply [map { [http_status($_), status($_)] } events->@*],
+        [[404, 'error'], [302, 'ok']];
     };
 
     it 'is not set when the application prints the headers' => sub {
       run_app('My::Application', QUERY_STRING => 'rm=prints_headers');
 
-      is_deeply [events->[0]{tags}{'http.status_code'}], [undef];
+      is_deeply [http_status(events->[0])], [undef];
     };
   };
 
   describe 'request scopes' => sub {
-    it 'send the transaction of a request exiting in teardown' => sub {
+    it 'send the root span of a request exiting in teardown' => sub {
       my $sent = File::Temp->new;
       local $My::ApplicationExiting::Sent_before_exit = $sent->filename;
       my $pid = fork // die "fork: $!";
@@ -517,7 +560,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               user        => undef
             },
             {
-              type        => 'transaction',
+              type        => 'root',
               message     => undef,
               transaction => 'GET My::ApplicationExiting#mode1',
               status      => 'ok',
@@ -548,11 +591,11 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               user        => $remembered
             },
             {
-              type        => 'transaction',
+              type        => 'root',
               message     => undef,
               transaction => 'GET My::ApplicationReused#remembers',
               status      => 'ok',
-              user        => $remembered
+              user        => 'remembered'
             },
             {
               type    => 'event',
@@ -563,10 +606,10 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               user        => undef
             },
             {
-              type        => 'transaction',
+              type        => 'root',
               message     => undef,
               transaction => 'GET My::ApplicationReused#mode1',
-              status      => 'internal_error',
+              status      => 'error',
               user        => undef
             },
             {
@@ -577,7 +620,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               user        => undef
             },
             {
-              type        => 'transaction',
+              type        => 'root',
               message     => undef,
               transaction => 'GET My::ApplicationReused#mode1',
               status      => 'ok',
@@ -638,9 +681,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       like $out, qr/\nnone\z/;
     };
 
-    it 'are left even if finishing the transaction fails' => sub {
+    it 'are left even if ending the span fails' => sub {
       no warnings 'redefine';
-      local *Sentry::Tracing::Transaction::finish = sub { die "boom\n" };
+      local *Sentry::Tracing::Span::end = sub { die "boom\n" };
 
       # run_app dies with what the application wrote to STDERR
       my $stderr = eval { run_app('My::Application'); '' } // $@;
@@ -658,13 +701,11 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         = run_app('My::ApplicationWithErrorMode', QUERY_STRING => 'rm=dies');
 
       is_deeply [
-        $out =~ /(error: oops)/,
-        $hints[0]{mechanism},
-        events->[1]{contexts}{trace}{status},
-        events->[1]{tags}{'http.status_code'},
+        $out =~ /(error: oops)/, $hints[0]{mechanism},
+        status(events->[1]),     http_status(events->[1]),
         in_process_scopes,
         ],
-        ['error: oops', $mechanism, 'internal_error', 500, 1];
+        ['error: oops', $mechanism, 'error', 500, 1];
     };
 
     it 'are captured as unhandled without error_mode' => sub {
@@ -672,23 +713,18 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         and fail 'run must die';
 
       is_deeply [
-        scalar events->@*,                    $hints[0]{mechanism},
-        events->[1]{contexts}{trace}{status}, in_process_scopes,
+        scalar events->@*,   $hints[0]{mechanism},
+        status(events->[1]), in_process_scopes,
         ],
-        [2, $mechanism, 'internal_error', 1];
+        [2, $mechanism, 'error', 1];
     };
 
     # Like sentry-python, which counts only server errors as failures
     it 'are answers if error_mode answers with a client error' => sub {
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 
-      is_deeply [
-        map { [
-          $_->{type}, $_->{contexts}{trace}{status},
-          $_->{tags}{'http.status_code'}
-        ] } events->@*
-        ],
-        [['transaction', 'not_found', 404]];
+      is_deeply [map { [$_->{type}, status($_), http_status($_)] }
+          events->@*], [['root', 'error', 404]];
     };
 
     it 'are answers if error_mode answers with a redirect' => sub {
@@ -700,13 +736,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       };
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 
-      is_deeply [
-        map { [
-          $_->{type}, $_->{contexts}{trace}{status},
-          $_->{tags}{'http.status_code'}
-        ] } events->@*
-        ],
-        [['transaction', 'ok', 302]];
+      is_deeply [map { [$_->{type}, status($_), http_status($_)] }
+          events->@*], [['root', 'ok', 302]];
     };
 
     # Decided after error_mode, from where the exception was thrown
@@ -718,7 +749,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
           ->@{qw(function lineno)},
         events->[1]{type},
         ],
-        ['My::Application::dies', My::Application::DIES_LINE, 'transaction'];
+        ['My::Application::dies', My::Application::DIES_LINE, 'root'];
     };
 
     it 'are captured once if error_mode dies with them' => sub {
@@ -735,10 +766,10 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         map { [
           $_->{type} // 'event',
           ($_->{exception} || { values => [{}] })->{values}[-1]{value},
-          $_->{contexts}{trace}{status},
+          status($_),
         ] } events->@*
         ],
-        [['event', "oops", undef], ['transaction', undef, 'internal_error']];
+        [['event', "oops", undef], ['root', undef, 'error']];
     };
 
     # A common error_mode answers some exceptions and rethrows the rest
@@ -782,7 +813,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
             'event',
             'Error executing class callback in postrun stage: postrun failed'
           ],
-          ['transaction', undef]
+          ['root', undef]
         ];
     };
 
@@ -792,11 +823,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         = sub ($self, $error) {"error: $error"};
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 
-      is_deeply [
-        events->[1]->{contexts}{trace}{status},
-        events->[1]{tags}{'http.status_code'},
-        ],
-        ['internal_error', 200];
+      is_deeply [status(events->[1]), http_status(events->[1])],
+        ['error', 200];
     };
 
     it 'are sent with their mechanism' => sub {
@@ -815,15 +843,15 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [map { $_->{type} // 'event' } events->@*],
         events->[0]{exception}{values}[-1]{value},
         $hints[0]{mechanism},
-        events->[1]{contexts}{trace}{status},
-        events->[1]{transaction},
+        status(events->[1]),
+        events->[1]{name},
         in_process_scopes,
         ],
         [
-          ['event', 'transaction'],
+          ['event', 'root'],
           'Error executing class callback in prerun stage: prerun failed',
           $mechanism,
-          'internal_error',
+          'error',
           'GET My::ApplicationDyingInPrerun#mode1',
           1
         ];
@@ -831,7 +859,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
   };
 
   describe 'request data' => sub {
-    it 'is only collected when an event or transaction needs it' => sub {
+    it 'is only collected when an event or a recorded span needs it' => sub {
       my $collected = 0;
       my $original  = \&Sentry::Web::RequestData::CGI::body;
       no warnings 'redefine';
@@ -863,7 +891,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         $stderr =~ /(failed to collect the request data: broken query)/,
         ],
         [
-          [['event', undef], ['transaction', undef]],
+          [['event', undef], ['root', undef]],
           'failed to collect the request data: broken query'
         ];
     };
@@ -987,7 +1015,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         ],
         \@torn_down_when_sending
         ],
-        [!!1, ['event', 'transaction'], [1, 1]];
+        [!!1, ['event', 'span'], [1, 1]];
     };
   };
 
@@ -1008,7 +1036,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         and fail 'run must die';
 
       is_deeply [map { $_->{envelope}{items}[0]{header}{type} }
-          $sender->requests->@*], ['event', 'transaction'];
+          $sender->requests->@*], ['event', 'span'];
     };
   };
 

@@ -3,189 +3,788 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
-use Sentry::Tracing::Span;
+use Scalar::Util  qw(weaken);
+use Sentry::JSON  qw(false true);
+use Sentry::SDK;
+use Sentry::Scope;
+use Sentry::Test;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Transaction;
-use Test::More;
+use Sentry::Test::Ids;
+use Sentry::Tracing::NoopSpan;
 
-use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+# Spans (span streaming, https://develop.sentry.dev/sdk/telemetry/spans/):
+# starting them, their interface, what is sent of them and when
 
-describe 'Sentry::Tracing::Span' => sub {
-  my $span;
+use constant EPOCH => 1_767_225_600;
 
+my ($sentry, $clock, $ids);
+
+sub trace_id ($n) { Sentry::Test::Ids->trace_id($n) }
+sub span_id  ($n) { Sentry::Test::Ids->span_id($n) }
+
+# The spans sent, attributes as plain values, without those every span
+# gets (see 'the attributes of every span')
+use constant COMMON => {
+  map { ($_ => 1) }
+    qw(sentry.environment sentry.platform sentry.release sentry.sdk.name
+    sentry.sdk.version sentry.trace_lifecycle os.name os.version
+    process.runtime.name process.runtime.version server.address)
+};
+
+sub sent (%args) {
+  Sentry::SDK->flush;
+  return [
+    map {
+      my $attributes = $_->{attributes};
+      +{
+        $_->%*,
+        attributes => {
+          map  { ($_ => $attributes->{$_}{value}) }
+          grep { $args{all} || !COMMON->{$_} } keys $attributes->%*
+        },
+      }
+    } $sentry->transport->spans->@*
+  ];
+}
+
+# What a span ending after a second sends
+sub span (%fields) {
+  my %attributes = (delete $fields{attributes} // {})->%*;
+  return {
+    trace_id        => trace_id(1),
+    status          => 'ok',
+    is_segment      => false,
+    start_timestamp => EPOCH,
+    end_timestamp   => EPOCH + 1,
+    %fields,
+    attributes => {
+      'sentry.origin'       => 'manual',
+      'sentry.segment.id'   => span_id(1),
+      'sentry.segment.name' => 'job',
+      %attributes,
+    },
+  };
+}
+
+sub root (%fields) {
+  my %attributes = (delete $fields{attributes} // {})->%*;
+  return span(
+    span_id    => span_id(1),
+    name       => 'job',
+    is_segment => true,
+    %fields,
+    attributes => { 'sentry.segment.name.source' => 'custom', %attributes },
+  );
+}
+
+sub discarded () {
+  return [sort { $a->{reason} cmp $b->{reason} } $sentry->discarded_events->@*];
+}
+
+describe 'Spans' => sub {
   before each => sub {
-    $span = Sentry::Tracing::Span->new({
-      transaction =>
-        Sentry::Tracing::Transaction->new(name => 'my transaction'),
-    });
+    srand 1;
+    $clock  = Sentry::Test::Clock->freeze(EPOCH);
+    $ids    = Sentry::Test::Ids->sequential;
+    $sentry = Sentry::Test->start({
+      release              => 'shop@1.0',
+      traces_sample_rate   => 1,
+      default_integrations => 0,
+    })->reset;
   };
 
-  describe 'start_child()' => sub {
-    my $child_span;
+  after each => sub {
+    Sentry::Test->stop;
+    $clock->unfreeze;
+    $ids->restore;
+  };
 
-    before each => sub {
-      $span->start_child({
-        op => 'sql.query', description => 'SELECT * FROM foo' });
+  describe 'start_span' => sub {
+    it 'starts a root span without active span, active by default' => sub {
+      my $root   = Sentry::SDK->start_span({ name => 'job' });
+      my $active = Sentry::SDK->get_current_span;
+      $clock->advance(1);
+      $root->end;
 
-      $child_span = $span->spans->[0];
+      is_deeply [$active == $root, Sentry::SDK->get_current_span, sent()],
+        [!!1, undef, [root()]];
     };
 
-    it 'adds a child span' => sub {
-      is scalar $span->spans->@*, 1;
-      isa_ok $span->spans->[0], 'Sentry::Tracing::Span';
+    it 'starts children of the active span, which end before it' => sub {
+      my $root = Sentry::SDK->start_span({
+        name => 'job', attributes => { 'sentry.op' => 'task' }, });
+      my $child = Sentry::SDK->start_span(
+        { name => 'SELECT 1', attributes => { 'sentry.op' => 'db' } });
+      $clock->advance(1);
+      $child->end;
+      $root->end;
+
+      is_deeply sent(),
+        [
+          span(
+            span_id        => span_id(2),
+            parent_span_id => span_id(1),
+            name           => 'SELECT 1',
+            attributes     => { 'sentry.op' => 'db' },
+          ),
+          root(attributes => { 'sentry.op' => 'task' }),
+        ];
     };
 
-    it 'sets the op' => sub {
-      is $child_span->op, 'sql.query';
+    it 'makes the span active before active again when it ends' => sub {
+      my $root   = Sentry::SDK->start_span({ name => 'job' });
+      my $child  = Sentry::SDK->start_span({ name => 'step' });
+      my $during = Sentry::SDK->get_current_span;
+      $child->end;
+      is_deeply [$during == $child, Sentry::SDK->get_current_span == $root],
+        [!!1, !!1];
     };
 
-    it 'sets the description' => sub {
-      is $child_span->description, 'SELECT * FROM foo';
+    it 'leaves an inactive span off the scope: spans then are siblings' =>
+      sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        my $a    = Sentry::SDK->start_span({ name => 'a', active => !!0 });
+        my $b    = Sentry::SDK->start_span({ name => 'b' });
+        is_deeply [map { $_->parent_span_id } $a, $b],
+        [$root->span_id, $root->span_id];
+      };
+
+    it 'warns of options it does not know' => sub {
+      my $span;
+      my $stderr = capture_stderr {
+        $span = Sentry::SDK->start_span({ name => 'job', atributes => {} })
+      };
+      is_deeply [ref $span, $stderr =~ /unknown options: atributes\b/],
+        ['Sentry::Tracing::Span', !!1];
     };
 
-    it 'sets the transaction to parents transaction' => sub {
-      ok defined $child_span->transaction;
-      is $child_span->transaction->name, 'my transaction';
+    it 'starts a child of the span of the scope it is called on' => sub {
+      my $root  = Sentry::SDK->start_span({ name => 'job', active => !!0 });
+      my $scope = Sentry::Scope->new;
+      $scope->set_span($root);
+      my $child = $scope->start_span({ name => 'step' });
+      is_deeply [$child->parent_span_id, $scope->span == $child],
+        [$root->span_id, !!1];
+    };
+
+    it 'takes the parent given over the active span' => sub {
+      my $root  = Sentry::SDK->start_span({ name => 'job' });
+      my $other = Sentry::SDK->start_span({ name => 'other', active => !!0 });
+      my $child = Sentry::SDK->start_span(
+        { name => 'child', parent_span => $other, active => !!0 });
+      $clock->advance(1);
+      $_->end for $child, $other, $root;
+      is_deeply sent(),
+        [
+          span(
+            span_id        => span_id(3),
+            parent_span_id => span_id(2),
+            name           => 'child'
+          ),
+          span(
+            span_id        => span_id(2),
+            parent_span_id => span_id(1),
+            name           => 'other'
+          ),
+          root(),
+        ];
+    };
+
+    it 'starts a root span of a trace of its own with parent_span undef' =>
+      sub {
+        my $root  = Sentry::SDK->start_span({ name => 'job' });
+        my $other = Sentry::SDK->start_span(
+          { name => 'other', parent_span => undef, active => !!0 });
+        is_deeply [
+          $other->is_root_span,
+          "@{[ $other->trace_id ]}" ne "@{[ $root->trace_id ]}"
+        ],
+        [!!1, !!1];
+      };
+
+    it 'sends links' => sub {
+      my $previous = Sentry::SDK->start_span(
+        { name => 'previous', parent_span => undef, active => !!0 });
+      my $root = Sentry::SDK->start_span({
+        name  => 'job',
+        links => [{
+          trace_id   => 'a' x 32,
+          span_id    => 'b' x 16,
+          attributes => { 'sentry.link.type' => 'previous_trace' },
+        }],
+      });
+      $root->add_link($previous);
+      $root->end;
+
+      my ($sent) = grep { $_->{name} eq 'job' } sent()->@*;
+      is_deeply $sent->{links},
+        [
+          {
+            trace_id   => 'a' x 32,
+            span_id    => 'b' x 16,
+            attributes => {
+              'sentry.link.type' =>
+              { type => 'string', value => 'previous_trace' }
+            },
+          },
+          {
+            trace_id => "@{[ $previous->trace_id ]}",
+            span_id  => "@{[ $previous->span_id ]}",
+            sampled  => true,
+          },
+        ];
     };
   };
 
-  # A span context of the application with a key unknown to the SDK
-  it 'leaves out unknown keys of span contexts, with a warning' => sub {
-    my @children;
-    my $stderr = capture_stderr {
-      push @children,
-        $span->start_child({ op => 'db', descripton => 'SELECT 1' })
-        for 1 .. 2;
+  describe 'the interface of a span' => sub {
+    it 'sets and removes attributes, status and name' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      $root->set_attribute('cart.items' => 3)
+        ->set_attributes({ 'cart.id' => 'c1', 'cart.gift' => !!1 })
+        ->remove_attribute('cart.id')
+        ->set_attribute('cart.items' => undef)
+        ->set_status('error')
+        ->set_name('checkout');
+      is_deeply [$root->get_name, $root->get_status, $root->get_attributes],
+        [
+          'checkout', 'error',
+          { 'cart.gift' => !!1, 'sentry.segment.name.source' => 'custom' }
+        ];
     };
 
-    is_deeply [[map { [$_->op, exists $_->{descripton}] } @children],
-      $stderr],
-      [
-        [['db', !!0], ['db', !!0]],
-        "[Sentry] WARNING: Sentry::Tracing::Span: ignoring unknown arguments"
-        . " descripton\n"
-      ];
-  };
-
-  it 'generates random hex ids' => sub {
-    my $other = Sentry::Tracing::Span->new;
-
-    is_deeply [map { /\A[0-9a-f]+\z/ ? length : 0 } $span->span_id,
-      $span->trace_id],
-      [16, 32];
-    isnt $other->trace_id, $span->trace_id;
-  };
-
-  it 'set_tag()' => sub {
-    $span->set_tag('foo' => 'bar');
-    $span->set_tag('bar' => 'baz');
-    is_deeply $span->tags, { foo => 'bar', bar => 'baz' };
-  };
-
-  it 'set_http_status()' => sub {
-    $span->set_http_status(200);
-    is $span->status => 'ok';
-  };
-
-  # Taken when first read, the start came after the end of a span read
-  # only once finished
-  it 'starts when made, ends after the time it took' => sub {
-    my $clock = Sentry::Test::Clock->freeze(EPOCH);
-    my $span  = Sentry::Tracing::Span->new;
-    $clock->advance(1.5);
-    $span->finish;
-    $clock->advance(1);
-
-    is_deeply [$span->start_timestamp, $span->timestamp],
-      [EPOCH, EPOCH + 1.5];
-  };
-
-  it 'lasts what the monotonic clock says, whatever the wall clock shows' =>
-    sub {
-      my $clock = Sentry::Test::Clock->freeze(EPOCH);
-      my $span  = Sentry::Tracing::Span->new;
-      my $child = $span->start_child;
-      $clock->advance(2)->set_wall_clock(EPOCH - 3600);
-      $_->finish for $child, $span;
-
-      is_deeply [map { [$_->start_timestamp, $_->timestamp] } $span, $child],
-      [[EPOCH, EPOCH + 2], [EPOCH, EPOCH + 2]];
+    it 'ignores statuses other than ok and error, with a warning' => sub {
+      my $root   = Sentry::SDK->start_span({ name => 'job' });
+      my $stderr = capture_stderr { $root->set_status('not_found') };
+      is_deeply [$root->get_status, $root->has_status,
+        $stderr =~ /ok or error/],
+        ['ok', !!0, !!1];
     };
 
-  it 'ends by the wall clock when given its start' => sub {
-    my $clock = Sentry::Test::Clock->freeze(EPOCH);
-    my $given = Sentry::Tracing::Span->new(start_timestamp => EPOCH - 10);
-    my $set   = Sentry::Tracing::Span->new->start_timestamp(EPOCH - 5);
-    $clock->advance(1);
-    $_->finish for $given, $set;
+    it 'set_http_status() records the code, errors from 400 on' => sub {
+      my $root     = Sentry::SDK->start_span({ name => 'job' });
+      my @statuses = map {
+        $root->set_http_status($_);
+        [$root->get_status, $root->get_attribute('http.response.status_code')]
+      } 200, 404, 503;
+      is_deeply \@statuses, [['ok', 200], ['error', 404], ['error', 503]];
+    };
 
-    is_deeply [map { [$_->start_timestamp, $_->timestamp] } $given, $set],
-      [[EPOCH - 10, EPOCH + 1], [EPOCH - 5, EPOCH + 1]];
+    it 'end() takes an end time and ends once' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      $root->end(EPOCH + 1);
+      $clock->advance(5);
+      $root->end;
+      is_deeply sent(), [root()];
+    };
+
+    it 'lasts what the monotonic clock says, whatever the wall clock shows' =>
+      sub {
+        my $root  = Sentry::SDK->start_span({ name => 'job' });
+        my $child = Sentry::SDK->start_span({ name => 'SELECT 1' });
+        $clock->advance(2)->set_wall_clock(EPOCH - 3600);
+        $_->end for $child, $root;
+
+        is_deeply [map { [$_->start_timestamp, $_->end_timestamp] } $root,
+          $child],
+        [[EPOCH, EPOCH + 2], [EPOCH, EPOCH + 2]];
+      };
+
+    it 'ends by the wall clock once its start was set' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      $root->start_timestamp(EPOCH - 5);
+      $clock->advance(1);
+      $root->end;
+
+      is_deeply [$root->start_timestamp, $root->end_timestamp],
+        [EPOCH - 5, EPOCH + 1];
+    };
+
+    it 'root_span() and name_source tell what the request is called' => sub {
+      my $root  = Sentry::SDK->start_span({ name => 'GET /users/42' });
+      my $child = Sentry::SDK->start_span({ name => 'SELECT 1' });
+      Sentry::SDK->set_transaction_name('GET /users/:id', 'route');
+      is_deeply [
+        $child->root_span == $root, $root->get_name,
+        $root->name_source,         $child->name_source
+        ],
+        [!!1, 'GET /users/:id', 'route', undef];
+    };
   };
 
-  it 'finishes once' => sub {
-    my $clock = Sentry::Test::Clock->freeze(EPOCH);
-    my $span  = Sentry::Tracing::Span->new;
-    my @ends  = ($span->timestamp);
-    $clock->advance(1);
-    $span->finish;
-    $clock->advance(1);
-    $span->finish;
+  describe 'spans ending late or out of order' => sub {
+    it 'a child outliving its root still belongs to it' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my $child
+        = Sentry::SDK->start_span({ name => 'GET /a', active => !!0 });
+      $clock->advance(1);
+      $root->end;
+      undef $root;
+      $child->end;
 
-    is_deeply [@ends, $span->timestamp], [undef, EPOCH + 1];
+      is_deeply sent(),
+        [
+          root(),
+          span(
+            span_id        => span_id(2),
+            parent_span_id => span_id(1),
+            name           => 'GET /a'
+          ),
+        ];
+    };
+
+    it 'a child of a root sampled out outliving it keeps its trace' => sub {
+      $sentry = Sentry::Test->start({ traces_sample_rate => 0 })->reset;
+      my $root     = Sentry::SDK->start_span({ name => 'job' });
+      my $expected = $root->to_trace_parent;
+      my $child
+        = Sentry::SDK->start_span({ name => 'GET /a', active => !!0 });
+      $root->end;
+      undef $root;
+
+      is $child->to_trace_parent, $expected;
+    };
+
+    it 'sends the source of the name with the root span only' => sub {
+      my $root  = Sentry::SDK->start_span({ name => 'job' });
+      my $child = Sentry::SDK->start_span({
+        name       => 'step',
+        attributes => { 'sentry.segment.name.source' => 'route' }
+      });
+      $clock->advance(1);
+      $_->end for $child, $root;
+
+      is_deeply sent(),
+        [
+          span(
+            span_id        => span_id(2),
+            parent_span_id => span_id(1),
+            name           => 'step'
+          ),
+          root(),
+        ];
+    };
+
+    it 'leaves no ended span active when they end out of order' => sub {
+      my $outer = Sentry::SDK->start_span({ name => 'outer' });
+      my $root
+        = Sentry::SDK->start_span({ name => 'job', parent_span => undef });
+      my $child = Sentry::SDK->start_span({ name => 'step' });
+      $root->end;
+      my $after_root = Sentry::SDK->get_current_span;
+      $child->end;
+
+      is_deeply [$after_root == $child,
+        Sentry::SDK->get_current_span == $outer],
+        [!!1, !!1];
+    };
+
+    it 'leaves the scopes of a child never ended free' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my ($span, $scope);
+      Sentry::SDK->with_scope(sub ($current) {
+        $span  = Sentry::SDK->start_span({ name => 'forgotten' });
+        $scope = $current;
+        weaken $_ for $span, $scope;
+      });
+
+      is_deeply [$span, $scope], [undef, undef];
+    };
   };
 
-  describe 'TO_JSON()' => sub {
-    it 'sends db.system along with db.system.name' => sub {
-      $span->set_data('db.system.name' => 'mysql');
-      $span->set_data('db.namespace'   => 'shop');
+  describe 'spans that are not recorded' => sub {
+    it 'are those of traces sampled out, counted when they end' => sub {
+      $sentry = Sentry::Test->start({ traces_sample_rate => 0 })->reset;
+      my $root  = Sentry::SDK->start_span({ name => 'job' });
+      my $child = Sentry::SDK->start_span({ name => 'step' });
+      $child->set_attribute(a => 1)->set_name('other');
+      $child->end;
+      $root->end;
+      is_deeply [
+        ref $root,        ref $child,
+        $child->get_name, $child->get_attributes,
+        sent(),           discarded()
+        ],
+        [
+          'Sentry::Tracing::NoopSpan', 'Sentry::Tracing::NoopSpan', '', {}, [],
+          [{ reason => 'sample_rate', category => 'span', quantity => 2 }]
+        ];
+    };
 
-      is_deeply $span->TO_JSON->{data},
-        {
-          'db.system.name' => 'mysql',
-          'db.system'      => 'mysql',
-          'db.namespace'   => 'shop',
+    it 'name the errors in a root sampled out' => sub {
+      $sentry = Sentry::Test->start({ traces_sample_rate => 0 })->reset;
+      Sentry::SDK->start_span({ name => 'nightly import' });
+      Sentry::SDK->capture_message('failed');
+      is $sentry->last_event->{transaction}, 'nightly import';
+    };
+
+    it 'pass on the negative decision' => sub {
+      $sentry = Sentry::Test->start({ traces_sample_rate => 0 })->reset;
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      like(Sentry::SDK->get_traceparent, qr/\A[0-9a-f]{32}-[0-9a-f]{16}-0\z/);
+    };
+
+    it 'are counted for nothing while tracing is disabled' => sub {
+      $sentry = Sentry::Test->start({ traces_sample_rate => undef })->reset;
+      Sentry::Options->force({ transport => $sentry->transport });
+      Sentry::SDK->init({});
+      Sentry::SDK->start_span({ name => 'job' })->end;
+      is_deeply [sent(), discarded()], [[], []];
+    };
+
+    it 'are those matching ignore_spans: children of an ignored span become'
+      . ' its parent\'s' => sub {
+        $sentry = Sentry::Test->start({
+          traces_sample_rate   => 1,
+          default_integrations => 0,
+          ignore_spans         =>
+          ['health', { attributes => { 'sentry.op' => 'cache' } }],
+        })->reset;
+        my $root    = Sentry::SDK->start_span({ name => 'job' });
+        my $ignored = Sentry::SDK->start_span(
+          { name => 'get', attributes => { 'sentry.op' => 'cache' } });
+        my $child      = Sentry::SDK->start_span({ name => 'SELECT 1' });
+        my $propagated = Sentry::SDK->get_traceparent;
+        $clock->advance(1);
+        $_->end for $child, $ignored, $root;
+
+        is_deeply [sent(), $propagated, discarded()],
+        [
+          [
+            span(
+              span_id        => span_id(2),
+              parent_span_id => span_id(1),
+              name           => 'SELECT 1'
+            ),
+            root(),
+          ],
+          join('-', trace_id(1), span_id(2), 1),
+          [{ reason => 'ignored', category => 'span', quantity => 1 }]
+        ];
+      };
+
+    it 'are those of an ignored root span, each counted' => sub {
+      $sentry = Sentry::Test->start({
+        traces_sample_rate => 1, ignore_spans => [qr/\Ahealth/], })->reset;
+      my $root  = Sentry::SDK->start_span({ name => 'health check' });
+      my $child = Sentry::SDK->start_span({ name => 'SELECT 1' });
+      $_->end for $child, $root;
+      is_deeply [sent(), discarded()],
+        [[], [{ reason => 'ignored', category => 'span', quantity => 2 }]];
+    };
+  };
+
+  describe 'sampling' => sub {
+    it 'traces_sampler decides with name, attributes and trace' => sub {
+      my @contexts;
+      $sentry
+        = Sentry::Test->start({
+          traces_sampler => sub ($context) { push @contexts, $context; 0 }, })
+        ->reset;
+      Sentry::SDK->start_span(
+        { name => 'job', attributes => { 'sentry.op' => 'task' } })->end;
+      is_deeply [\@contexts, discarded()],
+        [
+          [{
+            transaction_context => {
+              name   => 'job',
+              op     => 'task',
+              source => 'custom',
+              data   => {
+                'sentry.op'                  => 'task',
+                'sentry.segment.name.source' => 'custom'
+              },
+              trace_id => trace_id(1),
+            },
+            parent_sampled => undef,
+          }],
+          [{ reason => 'sample_rate', category => 'span', quantity => 1 }]
+        ];
+    };
+  };
+
+  describe 'what is sent' => sub {
+    it 'the attributes of every span' => sub {
+      Sentry::SDK->set_user({ id => 42, email => 'jane@example.com' });
+      my $root  = Sentry::SDK->start_span({ name => 'job' });
+      my $child = Sentry::SDK->start_span({ name => 'step' });
+      $clock->advance(1);
+      $_->end for $child, $root;
+      my %common = (
+        'sentry.environment'     => 'production',
+        'sentry.platform'        => 'perl',
+        'sentry.release'         => 'shop@1.0',
+        'sentry.sdk.name'        => 'sentry.perl',
+        'sentry.sdk.version'     => "$Sentry::SDK::VERSION",
+        'sentry.trace_lifecycle' => 'stream',
+        'user.id'                => '42',
+        'user.email'             => 'jane@example.com',
+      );
+      my @sent = sent(all => 1)->@*;
+      is_deeply [
+        map {
+          my $attributes = $_->{attributes};
+          +{ map { ($_ => $attributes->{$_}) } keys %common };
+        } @sent
+        ],
+        [\%common, \%common];
+    };
+
+    it 'the server and the runtime on the root span' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      $root->end;
+      my ($sent) = sent(all => 1)->@*;
+      is_deeply [@{ $sent->{attributes} }
+          {qw(server.address process.runtime.name process.runtime.version)}
+        ],
+        [
+          Sentry::SDK->get_client->get_options->{server_name}, 'perl',
+          sprintf('%vd', $^V)
+        ];
+    };
+
+    it 'tags and known contexts of the scopes on the root span only' => sub {
+      Sentry::SDK->set_tag(shop => 'books');
+      Sentry::SDK->set_context(response  => { status_code => 201 });
+      Sentry::SDK->set_context(character => { name => 'Mighty Fighter' });
+      my $root  = Sentry::SDK->start_span({ name => 'job' });
+      my $child = Sentry::SDK->start_span({ name => 'step' });
+      $clock->advance(1);
+      $_->end for $child, $root;
+      is_deeply sent(),
+        [
+          span(
+            span_id        => span_id(2),
+            parent_span_id => span_id(1),
+            name           => 'step'
+          ),
+          root(
+            attributes =>
+            { shop => 'books', 'http.response.status_code' => 201 }
+          ),
+        ];
+    };
+
+    it 'what integrations add in process_span' => sub {
+      {
+
+        package Local::Queue;
+        use Sentry::Base 'Sentry::Integration::Base';
+        sub setup_once ($self) { }
+
+        sub process_span ($self, $span, $client) {
+          $span->{attributes}{'messaging.destination.name'} = 'jobs'
+            if $span->{is_segment};
+          die "failing\n" if $span->{name} eq 'step';
+        }
+      }
+      $sentry
+        = Sentry::Test->start({
+          traces_sample_rate => 1, integrations => [Local::Queue->new], })
+        ->reset;
+      my $root  = Sentry::SDK->start_span({ name => 'job' });
+      my $child = Sentry::SDK->start_span({ name => 'step' });
+      $clock->advance(1);
+      $_->end for $child, $root;
+      is_deeply [map { $_->{attributes}{'messaging.destination.name'} }
+          sent()->@*], [undef, 'jobs'];
+    };
+
+    it 'attributes of every type, typed' => sub {
+      my $root = Sentry::SDK->start_span({
+        name       => 'job',
+        attributes => {
+          text   => 'a',
+          count  => 3,
+          ratio  => 0.5,
+          flag   => true,
+          native => !!1,
+          list   => ['a', 'b']
+        },
+      });
+      $root->end;
+      my $attributes = $sentry->transport->spans->[0]{attributes};
+      is_deeply [map { $attributes->{$_} }
+          qw(text count ratio flag native list)],
+        [
+          { type => 'string',  value => 'a' },
+          { type => 'integer', value => 3 },
+          { type => 'double',  value => 0.5 },
+          { type => 'boolean', value => true },
+          $] >= 5.036
+          ? { type => 'boolean', value => true }
+          : { type => 'string',  value => '1' },
+          { type => 'array', value => ['a', 'b'] },
+        ];
+    };
+
+    it 'scrubbed attributes' => sub {
+      my $root = Sentry::SDK->start_span(
+        { name => 'job', attributes => { password => 'hunter2' } });
+      $root->end;
+      is sent()->[0]{attributes}{password}, '[Filtered]';
+    };
+
+    describe 'before_send_span' => sub {
+      it 'changes name, status and attributes, but cannot drop the span' =>
+        sub {
+          my @given;
+          $sentry = Sentry::Test->start({
+            traces_sample_rate => 1,
+            before_send_span   => sub ($span, $hint) {
+              push @given, $span->{name};
+              return undef if $span->{name} eq 'step';
+              return {
+                name       => 'renamed',
+                status     => 'error',
+                attributes => { kept => 1 }
+              };
+            },
+          })->reset;
+          my $root  = Sentry::SDK->start_span({ name => 'job' });
+          my $child = Sentry::SDK->start_span({ name => 'step' });
+          $clock->advance(1);
+          capture_stderr { $_->end for $child, $root };
+          is_deeply [\@given,
+            [map { [$_->@{qw(name status attributes)}] } sent()->@*]],
+          [
+            ['step', 'job'],
+            [
+              ['step',    'ok',    span(name => 'step')->{attributes}],
+              ['renamed', 'error', { kept => 1 }]
+            ]
+          ];
+        };
+
+      it 'that dies leaves the span as it was' => sub {
+        $sentry = Sentry::Test->start({
+          traces_sample_rate   => 1,
+          default_integrations => 0,
+          before_send_span     => sub { die "broken\n" },
+        })->reset;
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        $clock->advance(1);
+        capture_stderr { $root->end };
+        is_deeply sent(), [root()];
+      };
+    };
+
+    describe 'the envelopes' => sub {
+      it 'carry the spans of one trace, with its dynamic sampling context' =>
+        sub {
+          my $root = Sentry::SDK->start_span({ name => 'job' });
+          Sentry::SDK->start_span({ name => 'step' })->end;
+          $root->end;
+          my @envelopes = $sentry->envelopes->@*;
+          is_deeply [
+            map { [$_->headers->{trace}, map { $_->type } $_->items->@*] }
+            @envelopes
+          ],
+          [[
+            {
+              environment => 'production',
+              release     => 'shop@1.0',
+              sample_rand =>
+              sprintf('%.6f', $root->propagation_context->sample_rand),
+              sample_rate => '1',
+              sampled     => 'true',
+              trace_id    => trace_id(1),
+              transaction => 'job',
+            },
+            'span'
+          ]];
+        };
+
+      it 'are sent when the root span ends, not before' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        Sentry::SDK->start_span({ name => 'step' })->end;
+        my $before = scalar $sentry->envelopes->@*;
+        $root->end;
+        is_deeply [$before, scalar $sentry->envelopes->@*], [0, 1];
+      };
+
+      it 'name the spans after the root span\'s name at sending' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'GET /users/42' });
+        Sentry::SDK->start_span({ name => 'step' })->end;
+        Sentry::SDK->set_transaction_name('GET /users/:id', 'route');
+        $root->end;
+        is_deeply [map { $_->{attributes}{'sentry.segment.name'} }
+            sent()->@*], ['GET /users/:id', 'GET /users/:id'];
+      };
+
+      it 'hold at most 1000 spans' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        Sentry::SDK->start_span({ name => "step $_" })->end for 1 .. 1001;
+        $root->end;
+        is_deeply [map { $_->items->[0]->headers->{item_count} }
+            $sentry->envelopes->@*], [1000, 2];
+      };
+
+      it 'of spans whose root has not ended go once about 5 MB wait' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        Sentry::SDK->start_span({
+          name => 'big', attributes => { blob => 'x' x 2_500_000 } })->end
+          for 1 .. 2;
+        is_deeply [map { $_->items->[0]->headers->{item_count} }
+            $sentry->envelopes->@*], [2];
+      };
+
+      it 'carry the incoming trace as it came, following its decision' =>
+        sub {
+          Sentry::SDK->continue_trace(
+            {
+              'sentry-trace' => trace_id(7) . '-' . span_id(7) . '-1',
+              baggage        => 'sentry-trace_id='
+              . trace_id(7)
+              . ',sentry-sample_rate=0.5,sentry-sample_rand=0.25'
+              . ',sentry-public_key=caller,sentry-transaction=GET%20%2F',
+            },
+            sub ($) {
+              Sentry::SDK->start_span({ name => 'job' })->end;
+            }
+          );
+          is_deeply $sentry->envelopes->[0]->headers->{trace},
+          {
+            trace_id    => trace_id(7),
+            sample_rate => '0.5',
+            sample_rand => '0.25',
+            public_key  => 'caller',
+            transaction => 'GET /',
+          };
+        };
+
+      it 'of spans whose root has not ended go once the oldest waited 5 s' =>
+        sub {
+          my $root = Sentry::SDK->start_span({ name => 'job' });
+          Sentry::SDK->start_span({ name => 'step' })->end;
+          $clock->advance(4.9);
+          my $early = $clock->run_due;
+          $clock->advance(0.1);
+          my $due = $clock->run_due;
+          is_deeply [$early, $due, scalar $sentry->envelopes->@*],
+          [!!0, !!1, 1];
         };
     };
 
-    it 'keeps a db.system of its own' => sub {
-      $span->set_data('db.system.name' => 'mariadb');
-      $span->set_data('db.system'      => 'mysql');
-
-      is_deeply $span->TO_JSON->{data},
-        { 'db.system.name' => 'mariadb', 'db.system' => 'mysql' };
+    it 'nothing once the client is closed' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      Sentry::SDK->close;
+      $root->end;
+      is_deeply $sentry->transport->spans, [];
     };
 
-    it 'leaves the data alone' => sub {
-      $span->set_data('db.system.name' => 'mysql');
-      $span->TO_JSON;
-
-      is_deeply $span->data, { 'db.system.name' => 'mysql' };
-    };
-  };
-
-  describe 'to_trace_parent()' => sub {
-    before each => sub {
-      $span->trace_id('traceid')->span_id('spanid');
-
-    };
-
-    it 'sampled' => sub {
-      $span->sampled(1);
-
-      is $span->to_trace_parent, 'traceid-spanid-1';
-    };
-
-    it 'not sampled' => sub {
-      $span->sampled(0);
-
-      is $span->to_trace_parent, 'traceid-spanid-0';
-    };
-
-    it 'no sampling decision' => sub {
-      $span->sampled(undef);
-
-      is $span->to_trace_parent, 'traceid-spanid';
+    it 'by the process that started the root span only' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my $pid  = fork // die "fork: $!";
+      if (!$pid) {
+        my $child = Sentry::SDK->start_span({ name => 'in the child' });
+        $child->end;
+        $root->end;
+        Sentry::SDK->flush;
+        POSIX::_exit(scalar $sentry->envelopes->@* ? 1 : 0);
+      }
+      waitpid $pid, 0;
+      my $sent_by_child = $? >> 8;
+      is $sent_by_child, 0;
     };
   };
 };

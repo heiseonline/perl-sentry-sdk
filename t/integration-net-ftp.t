@@ -5,13 +5,13 @@ use Local::Spec;
 use File::Temp qw(tempdir);
 use Local::LineServer;
 use Local::Options  qw(set_options);
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Net::FTP;
 use Sentry::Client;
 use Sentry::Integration::NetFTP;
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -68,9 +68,28 @@ sub ftp_server () {
   );
 }
 
-# Spans as [description, status, [children]]
-sub tree ($span) {
-  return [map { [$_->description, $_->status, tree($_)] } $span->spans->@*];
+# The spans of a span, in the order they ended (sequential siblings: as
+# they started)
+sub children ($span, $spans = sent_spans()) {
+  my $id = "@{[ ref $span ? $span->span_id : $span ]}";
+  return grep { ($_->{parent_span_id} // '') eq $id } $spans->@*;
+}
+
+# Spans as [name, status, [children]]
+sub tree ($span, $spans = sent_spans()) {
+  return [map { [$_->{name}, $_->{status}, tree($_->{span_id}, $spans)] }
+      children($span, $spans)];
+}
+
+# Spans as [op, name, attributes, status, origin]
+sub described (@spans) {
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'}, $_->{name},
+      attributes_of($_),             $_->{status},
+      $_->{attributes}{'sentry.origin'}
+    ] } @spans
+  ];
 }
 
 describe 'Sentry::Integration::NetFTP' => sub {
@@ -81,12 +100,16 @@ describe 'Sentry::Integration::NetFTP' => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
     Sentry::Scope->_reset;
     my $integration = Sentry::Integration::NetFTP->new;
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { integrations => [$integration] }));
+    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      _options => {
+        integrations       => [$integration],
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
     $integration->setup_once;
 
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span   = start_root_span();
     $server = ftp_server();
     $server_data
       = { 'server.address' => '127.0.0.1', 'server.port' => $server->port };
@@ -120,14 +143,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
       'get report.csv', 'put upload.txt',
       'quit'
     );
-    is_deeply [
-      \@results,
-      [
-        map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
-          $span->spans->@*
-      ],
-      breadcrumbs()
-      ],
+    is_deeply [\@results, described(children($span)), breadcrumbs()],
       [
         [1, 1, ['a.txt', 'b.txt'], "$dir/report.csv", 'upload.txt', 1],
         [
@@ -154,9 +170,9 @@ describe 'Sentry::Integration::NetFTP' => sub {
       [
         ['', ''],
         [
-          ['connect',      'ok',             []],
-          ['login',        'internal_error', []],
-          ['cwd /missing', 'internal_error', []]
+          ['connect',      'ok',    []],
+          ['login',        'error', []],
+          ['cwd /missing', 'error', []]
         ],
         [undef, 'error', 'error']
       ];
@@ -169,14 +185,14 @@ describe 'Sentry::Integration::NetFTP' => sub {
     my $ftp = Net::FTP->new('127.0.0.1', Port => $port, Timeout => 2);
 
     is_deeply [
-      $ftp, [map { [$_->description, $_->data, $_->status] } $span->spans->@*]
+      $ftp,
+      [map { [$_->{name}, attributes_of($_), $_->{status}] } children($span)]
       ],
       [
         undef,
         [[
           'connect',
-          { 'server.address' => '127.0.0.1', 'server.port' => $port },
-          'internal_error'
+          { 'server.address' => '127.0.0.1', 'server.port' => $port }, 'error'
         ]]
       ];
   };
@@ -210,7 +226,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
     set_options(Sentry::Scope->get_client, send_default_pii => 1);
     $ftp->cwd($path);
 
-    is_deeply [map { $_->description } $span->spans->@[1, 2]],
+    is_deeply [map { $_->{name} } (children($span))[1, 2]],
       ['cwd /exports/*/*.csv', "cwd $path"];
   };
 

@@ -3,11 +3,12 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::HttpServer;
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Sentry::Client;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Integration::SoapLite;
 use Sentry::Scope;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 plan skip_all => 'SOAP::Lite not installed' if !eval { require SOAP::Lite; 1 };
 
@@ -39,12 +40,16 @@ use constant FAULT => soap_response(
     . '<faultstring>no such symbol</faultstring></soap:Fault>'
 );
 
-# Spans as [op, description, data, status, origin, [children]]
-sub tree ($span) {
+# Spans as [op, name, attributes, status, origin, [children]], in the
+# order they ended
+sub tree ($span, $spans = sent_spans()) {
+  my $id = "@{[ ref $span ? $span->span_id : $span ]}";
   return [
-    map {
-      [$_->op, $_->description, $_->data, $_->status, $_->origin, tree($_)]
-    } $span->spans->@*
+    map { [
+      $_->{attributes}{'sentry.op'},     $_->{name},
+      attributes_of($_),                 $_->{status},
+      $_->{attributes}{'sentry.origin'}, tree($_->{span_id}, $spans)
+    ] } grep { ($_->{parent_span_id} // '') eq $id } $spans->@*
   ];
 }
 
@@ -56,11 +61,15 @@ describe 'Sentry::Integration::SoapLite' => sub {
     my @integrations = map { $_->new } qw(Sentry::Integration::SoapLite
       Sentry::Integration::LwpUserAgent);
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-      _options => { integrations => \@integrations }));
+      _options => {
+        integrations       => \@integrations,
+        traces_sample_rate => 1,
+        transport          => Sentry::Transport::Memory->new,
+      }
+    ));
     $_->setup_once for @integrations;
 
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    $span = start_root_span();
   };
 
   my $soap = sub ($server) {
@@ -87,7 +96,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
             'rpc.method' => 'getQuote',
             url          => "$url?token=[Filtered]"
           },
-          undef,
+          'ok',
           'auto.rpc.soap_lite',
           [[
             'http.client',
@@ -115,7 +124,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
     $server->requests;
 
     is_deeply [$som->faultstring, map { $_->[1], $_->[3] } tree($span)->@*],
-      ['no such symbol', 'getQuote', 'internal_error'];
+      ['no such symbol', 'getQuote', 'error'];
   };
 
   it 'croaks on transport errors at the caller, as without the SDK' => sub {
@@ -127,7 +136,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
     $server->requests;
 
     is_deeply [$error, map { $_->[3] } tree($span)->@*],
-      ["503 Unavailable at ${\ __FILE__} line $line.\n", 'internal_error'];
+      ["503 Unavailable at ${\ __FILE__} line $line.\n", 'error'];
   };
 
   it 'records nothing outside a span' => sub {
@@ -136,6 +145,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
 
     is $soap->($server)->getQuote('ACME')->result, 42;
     $server->requests;
+    is_deeply tree($span), [];
   };
 };
 

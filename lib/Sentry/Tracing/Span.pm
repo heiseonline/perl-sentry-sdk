@@ -1,47 +1,35 @@
 package Sentry::Tracing::Span;
 use Sentry::Base -base;
 
-use Scalar::Util             qw(weaken);
+use Scalar::Util             qw(blessed weaken);
 use Sentry::Clock            ();
 use Sentry::JSON             qw(false true);
+use Sentry::Logger           qw(logger);
+use Sentry::Process          ();
 use Sentry::Tracing::SpanId  ();
-use Sentry::Tracing::Status  ();
 use Sentry::Tracing::TraceId ();
-use Sentry::Util             qw(without_empty);
 
-# https://develop.sentry.dev/sdk/unified-api/tracing
+# https://develop.sentry.dev/sdk/telemetry/spans/
+# A span that is recorded and sent to Sentry once it ends, on its own (span
+# streaming). Started by Sentry::Scope->start_span; spans that are not
+# recorded are Sentry::Tracing::NoopSpans with the same interface.
 
-# Created from span contexts of the application (start_child,
-# start_transaction): see Sentry::Base
 Sentry::Base::unknown_arguments(__PACKAGE__, 'warn');
 
 # Like sentry-python: a span records the first flags evaluated in it
 use constant MAX_FLAGS => 10;
 
-has span_id => sub { Sentry::Tracing::SpanId->generate };
+use constant _STATUSES => { ok => 1, error => 1 };
 
-# Optional. A map or list of tags for this event. Each tag must be less than 200
-# characters.
-has tags => sub { {} };
+# 4xx and 5xx responses are errors, as sentry-python records them
+use constant _FIRST_ERROR_STATUS => 400;
 
-# Required. Determines which trace the Span belongs to. The value should be 16
-# random bytes encoded as a hex string (32 characters long).
-has trace_id => sub { Sentry::Tracing::TraceId->generate };
-
-# Recommended. Short code identifying the type of operation the span is
-# measuring.
-has op => undef;
-
-# Optional. Longer description of the span's operation, which uniquely
-# identifies the span but is consistent across instances of the span.
-has description => undef;
-
-# Required. A timestamp representing when the measuring started. The format is
-# either a string as defined in RFC 3339 or a numeric (integer or float) value
-# representing the number of seconds that have elapsed since the Unix epoch. The
-# start_timestamp value must be greater or equal the timestamp value, otherwise
-# the Span is discarded as invalid. Taken when the span is made, see new.
-has start_timestamp => undef;
+has name            => '';
+has trace_id        => sub { Sentry::Tracing::TraceId->generate };
+has span_id         => sub { Sentry::Tracing::SpanId->generate };
+has parent_span_id  => undef;
+has start_timestamp => undef;    # taken when made, see new
+has end_timestamp   => undef;
 
 # When the span started by the monotonic clock, if it took its start
 # itself: its end is the start plus the duration measured with it, as in
@@ -49,43 +37,58 @@ has start_timestamp => undef;
 # before it began
 has _started_at => undef;
 
-# Required. A timestamp representing when the measuring finished. The format is
-# either a string as defined in RFC 3339 or a numeric (integer or float) value
-# representing the number of seconds that have elapsed since the Unix epoch.
-has timestamp => undef;
+# ok or error; undef while not set, which is sent as ok
+has _status     => undef;
+has _attributes => sub { {} };
+has _links      => sub { [] };
+has _flag_count => 0;
 
-# Optional. Describes the status of the Span/Transaction.
-has status => undef;
+# The root span of the span tree within this service (the segment of the
+# protocol); undef for the root itself. Held strongly, a child may end
+# after its root: the root holds nothing of its descendants.
+has _root => undef;
 
-# Optional. Arbitrary data associated with this Span.
-has data => undef;
+# The process that started it (see Sentry::Process->id), the only one to
+# send it: a forked child holds copies of its parent's spans
+has _owner => undef;
 
-# Feature flags evaluated in the span (see set_flag): flag => boolean
-has _flags => sub { {} };
+# The scope it is active in and the span it replaced there, restored when
+# it ends; the scopes it started in, whose data it is sent with even if it
+# ends in a callback running in others. Released when it ends. The scope
+# it is active in holds it, so a child holds that scope weakly: a child
+# never ended must not keep the scopes of a request alive. A root span
+# keeps them, as a request may end after its handler returned; its
+# integration ends it.
+has [qw(_active_in _previous_span _isolation_scope _current_scope)];
 
-has parent_span_id => undef;
-
-# What created the span: "manual" for the application, auto.<category>.<name>
-# for integrations (e.g. auto.db.dbi), as the official SDKs send it
-has origin => 'manual';
-
-# Was this span chosen to be sent as part of the sample?
-has sampled => undef;
-
-has spans       => sub { [] };
-has transaction => undef;
+# Of the root span only: how its name was made (see set_name), its trace
+# (whose dynamic sampling context it freezes), its sampling decision and
+# request data the application set
+has name_source         => undef;
+has propagation_context => sub ($self) {
+  return undef if !$self->is_root_span;
+  require Sentry::Tracing::PropagationContext;
+  return Sentry::Tracing::PropagationContext->new(
+    trace_id => $self->trace_id);
+};
+has sample_rate     => undef;
+has sampling_method => undef;
+has request         => undef;
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
+  $self->{_owner} //= Sentry::Process->id;
   if (!defined $self->{start_timestamp}) {
     $self->{start_timestamp} = Sentry::Clock::now();
     $self->{_started_at}     = Sentry::Clock::monotonic();
   }
+
+  # Made now: in the order spans start, and before a fork
+  $self->$_ for qw(trace_id span_id);
   return $self;
 }
 
-# A start the application sets is no longer the one the duration is
-# measured from
+# A start set later is no longer the one the duration is measured from
 sub start_timestamp ($self, @value) {
   return $self->{start_timestamp} if !@value;
   $self->{start_timestamp} = $value[0];
@@ -93,133 +96,13 @@ sub start_timestamp ($self, @value) {
   return $self;
 }
 
-sub start_child ($self, $span_context = {}) {
-  my $child_span = Sentry::Tracing::Span->new({
-    $span_context->%*,
-    parent_span_id => $self->span_id,
-    sampled        => $self->sampled,
-    trace_id       => $self->trace_id,
-  });
-
-  # The transaction holds its spans; a strong reference back would be a cycle
-  my $transaction = $self->transaction;
-  $child_span->transaction($transaction);
-  weaken $child_span->{transaction};
-
-  # Beyond the limit the span is still usable, but not recorded
-  push $self->spans->@*, $child_span
-    if !$transaction || $transaction->_record_span;
-
-  return $child_span;
-}
-
-# Ids as plain strings: events are data for before_send and JSON encoders
-sub get_trace_context ($self) {
-  return without_empty({
-    data        => $self->_data,
-    description => $self->description,
-    op          => $self->op,
-    origin      => $self->origin,
-    status      => $self->status,
-    tags        => $self->tags,
-    $self->_ids,
-  });
-}
-
-# The one of the trace, which its transaction holds
-sub dynamic_sampling_context ($self, $client) {
-  my $transaction = $self->transaction;
-  return $transaction
-    ? $transaction->dynamic_sampling_context($client)
-    : $client->dynamic_sampling_context(trace_id => $self->trace_id);
-}
-
-sub TO_JSON ($self) {
-  return without_empty({
-    data            => $self->_data,
-    description     => $self->description,
-    op              => $self->op,
-    origin          => $self->origin,
-    start_timestamp => $self->start_timestamp,
-    status          => $self->status,
-    tags            => $self->tags,
-    timestamp       => $self->timestamp,
-    $self->_ids,
-  });
-}
-
-sub _ids ($self) {
-  return (
-    parent_span_id => _string($self->parent_span_id),
-    span_id        => _string($self->span_id),
-    trace_id       => _string($self->trace_id),
-  );
-}
-
-sub _string ($id) {
-  return defined $id ? "$id" : undef;
-}
-
-sub to_trace_parent ($self) {
-  my $sampled_string = '';
-
-  if (defined $self->sampled) {
-    $sampled_string = $self->sampled ? '-1' : '-0';
-  }
-
-  return $self->trace_id . '-' . $self->span_id . $sampled_string;
-}
-
-sub set_tag ($self, $key, $value) {
-  $self->tags({ $self->tags->%*, $key => $value });
-}
-
-sub set_data ($self, $key, $value) {
-  $self->data({ ($self->data // {})->%*, $key => $value });
-}
-
-# A flag evaluated again takes the new result, also in a full span, where
-# sentry-python drops it: the span would show a result no longer true
-sub set_flag ($self, $flag, $result) {
-  my $flags = $self->_flags;
-  my $key   = "flag.evaluation.$flag";
-  $flags->{$key} = !!$result
-    if exists $flags->{$key} || keys $flags->%* < MAX_FLAGS;
-  return $self;
-}
-
-# Data set with set_data wins over a flag of the same key, as in
-# sentry-python. Sentry reads db.system.name, which replaces db.system;
-# older Relays (self-hosted Sentry) read only db.system, which the spans of
-# transactions of sentry-python 2 and sentry-ruby still send.
-sub _data ($self) {
-  my $flags  = $self->_flags;
-  my $data   = $self->data;
-  my $system = $data && $data->{'db.system.name'};
-  return $data
-    if !$flags->%* && (!defined $system || exists $data->{'db.system'});
-  return {
-    (map { ($_ => $flags->{$_} ? true : false) } keys $flags->%*),
-    defined $system ? ('db.system' => $system) : (),
-    ($data // {})->%*,
-  };
-}
-
-sub set_http_status ($self, $status) {
-  $self->set_tag('http.status_code' => $status);
-  $self->set_data('http.response.status_code' => 0+ $status);
-  $self->status(Sentry::Tracing::Status->from_http_code($status));
-}
-
-# Finishing again would move the end and, for transactions, send them twice
-sub finish ($self) {
-  return if defined $self->timestamp;
+# The start plus the duration by the monotonic clock if it can
+sub _now ($self) {
   my $started_at = $self->_started_at;
-  $self->timestamp(
+  return
     defined $started_at
     ? $self->start_timestamp + (Sentry::Clock::monotonic() - $started_at)
-    : Sentry::Clock::now());
-  return;
+    : Sentry::Clock::now();
 }
 
 # Seconds since it started, by the monotonic clock if it can
@@ -231,88 +114,359 @@ sub elapsed ($self) {
     : Sentry::Clock::now() - $self->start_timestamp;
 }
 
+# Recorded spans are sampled; see Sentry::Tracing::NoopSpan for the others
+sub sampled      ($self) { !!1 }
+sub is_recording ($self) { !!1 }
+
+sub root_span ($self) { return $self->_root // $self }
+
+sub has_ended ($self) { return defined $self->end_timestamp }
+
+# Whether this process sends it: a forked child has copies of its parent's
+# span trees, whose spans (also those it starts in them) the parent sends
+# or not
+sub is_own ($self) {
+  return Sentry::Process->owns($self->_owner)
+    && ($self->is_root_span || $self->root_span->is_own);
+}
+
+sub is_root_span ($self) { return !$self->_root }
+
+sub get_name ($self) { return $self->name }
+
+# A root span is renamed by the application unless a source says otherwise
+sub set_name ($self, $name, $source = undef) {
+  $self->name("$name");
+  $self->name_source($source // 'custom') if $self->is_root_span;
+  return $self;
+}
+
+sub get_status ($self) { return $self->_status // 'ok' }
+
+sub set_status ($self, $status) {
+  return $self->_status($status) if _STATUSES->{ $status // '' };
+  logger->warn(
+    "Ignoring the span status '@{[ $status // 'undef' ]}': ok or error");
+  return $self;
+}
+
+# Whether the status was set, e.g. by an integration before the SDK sets
+# the one of how the call ended
+sub has_status ($self) { return defined $self->_status }
+
+sub set_http_status ($self, $status) {
+  $self->set_attribute('http.response.status_code' => 0+ $status);
+  return $self->set_status($status >= _FIRST_ERROR_STATUS ? 'error' : 'ok');
+}
+
+# The source of the name of a root span is its name_source
+use constant _NAME_SOURCE => 'sentry.segment.name.source';
+
+sub get_attributes ($self) {
+  return {
+    $self->_attributes->%*,
+    $self->is_root_span ? (_NAME_SOURCE, $self->name_source // 'custom') : (),
+  };
+}
+
+sub get_attribute ($self, $key) { return $self->get_attributes->{$key} }
+
+# undef removes it: empty attributes are not sent
+sub set_attribute ($self, $key, $value) {
+  return $self->remove_attribute($key) if !defined $value;
+
+  # The spec allows it on root spans only
+  if ($key eq _NAME_SOURCE) {
+    $self->name_source("$value") if $self->is_root_span;
+    return $self;
+  }
+  $self->_attributes->{$key} = $value;
+  return $self;
+}
+
+sub set_attributes ($self, $attributes) {
+  $self->set_attribute($_ => $attributes->{$_}) for keys $attributes->%*;
+  return $self;
+}
+
+sub remove_attribute ($self, $key) {
+  return $self->name_source(undef)
+    if $key eq _NAME_SOURCE && $self->is_root_span;
+  delete $self->_attributes->{$key};
+  return $self;
+}
+
+# A flag evaluated again takes the new result, also in a full span, where
+# sentry-python drops it: the span would show a result no longer true
+sub set_flag ($self, $flag, $result) {
+  my $key        = "flag.evaluation.$flag";
+  my $attributes = $self->_attributes;
+  return $self
+    if !exists $attributes->{$key} && $self->_flag_count >= MAX_FLAGS;
+  $self->_flag_count($self->_flag_count + 1) if !exists $attributes->{$key};
+  $attributes->{$key} = $result ? true : false;
+  return $self;
+}
+
+# A span (or one of its kind) or { trace_id, span_id, sampled, attributes }
+sub add_link ($self, $link) {
+  push $self->_links->@*, _link($link);
+  return $self;
+}
+
+sub add_links ($self, $links) {
+  $self->add_link($_) for $links->@*;
+  return $self;
+}
+
+sub get_links ($self) {
+  return [map { +{%$_} } $self->_links->@*];
+}
+
+sub _link ($link) {
+  return {
+    trace_id => "@{[ $link->trace_id ]}",
+    span_id  => "@{[ $link->span_id ]}",
+    sampled  => $link->sampled ? true : false,
+    }
+    if blessed $link && $link->can('span_id');
+  my %link = ref $link eq 'HASH' ? $link->%* : ();
+  $_ = "$_" for grep {defined} @link{qw(trace_id span_id)};
+  $link{sampled} = $link{sampled} ? true : false if exists $link{sampled};
+  return \%link;
+}
+
+# Ending again changes nothing. The span is sent now, with the data of the
+# scopes it started in.
+sub end ($self, $end_timestamp = undef) {
+  return if defined $self->end_timestamp;
+  $self->end_timestamp($end_timestamp // $self->_now);
+  $self->_deactivate;
+
+  my ($isolation, $current) = ($self->_isolation_scope, $self->_current_scope);
+  $self->_isolation_scope(undef)->_current_scope(undef);
+  return if !$self->is_own;
+
+  require Sentry::Scope;
+  return Sentry::Scope->get_current_scope->capture_span($self)
+    if !$isolation || !$current;
+  Sentry::Scope->use_scopes($isolation, $current,
+    sub { $current->capture_span($self) });
+  return;
+}
+
+# Puts the span on $scope (spans started then are its children) until it
+# ends, see Sentry::Scope->start_span. Remembers the scopes it is sent with.
+sub _start_in ($self, $isolation, $current, $active) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  $self->_isolation_scope($isolation)->_current_scope($current);
+  return $self if !$active;
+  $self->_previous_span($current->span)->_active_in($current);
+  weaken $self->{_active_in};
+  weaken $self->{_current_scope} if !$self->is_root_span;
+  $current->set_span($self);
+  return $self;
+}
+
+# Unless another span replaced it meanwhile: that one restores the span
+# before this one then, or the one before if this one has ended (spans
+# ending out of order)
+sub _deactivate ($self) {
+  my $scope = $self->_active_in or return;
+  $self->_active_in(undef);
+  return if ($scope->span // 0) != $self;
+  my $previous = $self->_previous_span;
+  $previous = $previous->_previous_span while $previous && $previous->has_ended;
+  $scope->set_span($previous);
+  $self->_previous_span(undef);
+  return;
+}
+
+# The trace context of events. Ids as plain strings: events are data for
+# before_send and JSON encoders.
+sub get_trace_context ($self) {
+  my $attributes = $self->_attributes;
+  return {
+    trace_id => "@{[ $self->trace_id ]}",
+    span_id  => "@{[ $self->span_id ]}",
+    defined $self->parent_span_id
+    ? (parent_span_id => "@{[ $self->parent_span_id ]}")
+    : (),
+    map {
+      defined $attributes->{"sentry.$_"}
+        ? ($_ => $attributes->{"sentry.$_"})
+        : ()
+    } qw(op origin),
+  };
+}
+
+sub to_trace_parent ($self) {
+  return join '-', $self->trace_id, $self->span_id, 1;
+}
+
+# The one of the trace, made from the root span if it is the head of the
+# trace, frozen once made. Names made from URLs are left out: they may carry
+# ids and are no good for sampling rules.
+sub dynamic_sampling_context ($self, $client) {
+  my $root = $self->root_span;
+  my $name = $root->name;
+  return $root->propagation_context->freeze_dynamic_sampling_context(
+    $client,
+    defined $root->sample_rate
+    ? (sample_rate => $root->sample_rate, sampled => 'true')
+    : (),
+    ($root->name_source // '') ne 'url'
+      && length $name ? (transaction => $name) : (),
+  );
+}
+
+# The span as sent (span v2), attributes as plain values
+sub to_payload ($self) {
+  my $links = $self->_links;
+  return {
+    trace_id => "@{[ $self->trace_id ]}",
+    span_id  => "@{[ $self->span_id ]}",
+    defined $self->parent_span_id
+    ? (parent_span_id => "@{[ $self->parent_span_id ]}")
+    : (),
+    name            => length $self->name ? $self->name : '<unlabeled span>',
+    status          => $self->get_status,
+    is_segment      => $self->is_root_span ? true : false,
+    start_timestamp => $self->start_timestamp,
+    end_timestamp   => $self->end_timestamp,
+    attributes      => $self->get_attributes,
+    $links->@* ? (links => $self->get_links) : (),
+  };
+}
+
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Tracing::Span - A timed operation within a transaction
+Sentry::Tracing::Span - A timed operation, sent to Sentry when it ends
 
 =head1 SYNOPSIS
 
-  my $parent = Sentry::SDK->get_current_span or return;
-
-  my $span = $parent->start_child({
-    op          => 'file.read',
-    description => 'read the price list',
+  my $span = Sentry::SDK->start_span({
+    name       => 'read the price list',
+    attributes => { 'sentry.op' => 'file.read' },
   });
-  $span->set_data('file.size' => -s $path);
+  $span->set_attribute('file.size' => -s $path);
   ...
-  $span->finish;
+  $span->end;
 
 =head1 DESCRIPTION
 
-A span measures one operation (a database query, an HTTP request, a
-template...) of a L<Sentry::Tracing::Transaction>, the root span. Spans are
-sent with their transaction when it finishes; see
-L<span operations|https://develop.sentry.dev/sdk/telemetry/traces/span-operations/>
-for the usual values of C<op>.
+A span measures one operation: a request, a job, a database query, an
+HTTP request, a template... Spans form a tree; the span without parent in
+this service (the root span, e.g. the one of a request) groups the others
+under its name, e.g. C<GET /users/:id>. Each span is sent on its own once
+it ends (span streaming, see
+L<the spec|https://develop.sentry.dev/sdk/telemetry/spans/>).
 
-The integrations create spans for the calls they instrument as children of
-the active span (L<Sentry::SDK/"get_current_span">). Start a span of your
-own with L</start_child>; a span is not made the active one by starting it
-(see C<set_span> in L<Sentry::Scope>).
+Spans are started with L<Sentry::SDK/"start_span">. Spans that are not
+recorded (their trace is not sampled, or they match
+L<Sentry::SDK/"ignore_spans">) are L<Sentry::Tracing::NoopSpan>s, which
+have the same methods and do nothing.
 
-=head1 ATTRIBUTES
+=head1 METHODS
 
-Accessors: they return the value; with an argument, they set it and return
-the span.
+=head2 end
 
-=head2 op
+  $span->end;
+  $span->end($epoch_seconds);
 
-Short code of the kind of operation, e.g. C<db.sql.query>.
+Ends the span now or at the given time, and sends it. If it is the active
+span, the span active before becomes active again. Ending it again
+changes nothing.
 
-=head2 description
+=head2 get_name, set_name
 
-What the span does, e.g. the SQL statement. Spans of the same kind of
-operation should have the same description (no ids in it).
+  $span->set_name('GET /users/:id');
+  $root->set_name('GET /users/:id', 'route');
 
-=head2 status
+The name: a low-cardinality description of what the span does. A root
+span takes the source of the name as well, see L</name_source>.
 
-The outcome, one of the values of L<Sentry::Tracing::Status>, see
-L</set_http_status>.
+=head2 get_attributes, get_attribute, set_attribute, set_attributes, remove_attribute
 
-=head2 tags
+  $span->set_attribute('db.system.name' => 'mysql');
+  $span->set_attributes({ 'cache.hit' => !!1, 'cache.key' => [$key] });
 
-A hash of tags; Sentry expects values of up to 200 characters.
+Attributes, see L<Sentry conventions|https://conventions.sentry.dev/>:
+strings, numbers, booleans and lists of one of them. Setting C<undef>
+removes one. C<sentry.op> is the kind of operation (e.g. C<db>,
+C<http.client>, see
+L<span operations|https://develop.sentry.dev/sdk/telemetry/traces/span-operations/>),
+C<sentry.origin> what started the span (C<manual> unless an integration
+did). C<get_attributes> returns a copy.
 
-=head2 data
+=head2 get_status, set_status, has_status
 
-A hash of further data, or C<undef>, see L</set_data>. Sent with
-C<db.system> next to C<db.system.name> (unless set): Sentry reads the
-latter, older versions (self-hosted Sentry) only the former, which
-transactions of sentry-python 2 and sentry-ruby still carry.
+  $span->set_status('error');
 
-=head2 start_timestamp, timestamp
+C<ok> (the default) or C<error>. C<has_status> tells whether one was set.
 
-Start and end as epoch seconds with fractions. C<timestamp> stays C<undef>
-until the span has finished. The start is taken when the span is made,
-unless given; the end is the start plus the duration by the monotonic
-clock, so that setting the system's time meanwhile does not stretch,
-shrink or reverse the span (as in sentry-python). With a start the
-application gave or set, the end is the wall clock's time at
-L</finish>.
+=head2 set_http_status
+
+  $span->set_http_status(404);
+
+Sets the attribute C<http.response.status_code> and the status: C<error>
+for codes from 400 on.
+
+=head2 set_flag
+
+  $span->set_flag('new-checkout' => !!1);
+
+Records the result of a feature flag evaluated in the span as attribute
+C<flag.evaluation.new-checkout>. Like sentry-python, a span records the
+first L</MAX_FLAGS> flags; unlike there, a flag recorded already takes the
+new result even then. L<Sentry::SDK/"add_feature_flag"> calls it for the
+active span.
+
+=head2 add_link, add_links, get_links
+
+  $span->add_link($span_of_the_previous_job);
+  $span->add_link({ trace_id => $trace_id, span_id => $span_id,
+    attributes => { 'sentry.link.type' => 'previous_trace' } });
+
+Links to other spans, e.g. of other traces.
 
 =head2 trace_id, span_id, parent_span_id
 
-The ids of the trace, of this span and of its parent: their hex values as
-strings or as objects that stringify to them (see L<Sentry::Tracing::Id>).
+The ids of the trace, of the span and of its parent: hex strings or
+objects that stringify to them (see L<Sentry::Tracing::Id>).
 
-=head2 sampled
+=head2 start_timestamp, end_timestamp
 
-Whether the trace is sampled, inherited from the parent. Unsampled spans
-are never sent; sampled ones may still be dropped (see L</finish>).
+Epoch seconds with fractions; C<end_timestamp> is C<undef> until the span
+has ended. The start is taken when the span starts; the end is the start
+plus the duration by the monotonic clock, so that setting the system's
+time meanwhile does not stretch, shrink or reverse the span (as in
+sentry-python).
+
+=head2 root_span
+
+  my $route = Sentry::SDK->get_current_span->root_span->get_name;
+
+The root of the span's tree in this service: the span of the request or
+job (the span itself if it has no parent here).
+
+=head2 name_source
+
+  my $source = Sentry::SDK->get_current_span->root_span->name_source;
+
+Of a root span: how its name was made, see
+L<sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>:
+C<custom> (the default), C<url>, C<route>, C<view>, C<component> or
+C<task>. Names from URLs (C<url>) may be grouped by Sentry and are kept out
+of the dynamic sampling context. See L<Sentry::SDK/"set_transaction_name">.
+
+=head2 sampled, is_recording, is_root_span, has_ended
+
+True for recorded spans (false for L<Sentry::Tracing::NoopSpan>s), whether
+the span is a root span, and whether it has ended.
 
 =head1 CONSTANTS
 
@@ -320,87 +474,39 @@ are never sent; sampled ones may still be dropped (see L</finish>).
 
 10, the number of feature flags a span records (see L</set_flag>).
 
-=head1 METHODS
-
-=head2 start_child
-
-  my $child = $span->start_child({ op => 'db.sql.query', description => $sql });
-
-Starts a child span now with the given attributes; trace, parent and
-sampling decision are taken from this span, whatever is given. Beyond C<max_spans> per transaction (see
-L<Sentry::SDK/"max_spans">) the child works as usual, but is not sent.
-
-=head2 set_tag
-
-  $span->set_tag(cache_hit => 'true');
-
-Sets a tag. Returns the span.
-
-=head2 set_data
-
-  $span->set_data('db.system.name' => 'mysql');
-
-Sets an entry of L</data>. Returns the span.
-
-=head2 set_flag
-
-  $span->set_flag('new-checkout' => !!1);
-
-Records the result of a feature flag evaluated in the span, sent as data
-C<flag.evaluation.new-checkout> with a boolean value (Perl's truth of
-C<$result>). Like sentry-python, a span records the first L</MAX_FLAGS>
-flags; unlike there, a flag recorded already takes the new result even
-then. Data set with
-L</set_data> under the same key wins. L<Sentry::SDK/"add_feature_flag">
-calls it for the active span. Returns the span.
-
-=head2 set_http_status
-
-  $span->set_http_status(404);
-
-Sets the tag C<http.status_code>, the data C<http.response.status_code>
-and the L</status> matching the code (see
-L<Sentry::Tracing::Status/"from_http_code">). Returns the span.
-
-=head2 finish
-
-  $span->finish;
-
-Ends the span now. Finishing it again changes nothing. Spans not finished
-when their transaction finishes are not sent.
-
-=head2 to_trace_parent
-
-  my $sentry_trace = $span->to_trace_parent;    # "<trace_id>-<span_id>-1"
-
-The value of the C<sentry-trace> header that makes this span the parent of
-the receiving service's transaction. The sampling flag is left out if the
-decision is unknown. L<Sentry::SDK/"get_traceparent, get_baggage">
-gives the one of the current trace.
-
 =head1 INTERNAL METHODS
 
 Used by the SDK; not part of the public API, may change without notice.
 
-=head2 get_trace_context, dynamic_sampling_context, TO_JSON
+=head2 new
 
-The C<trace> context of events, the dynamic sampling context of the trace
-and the span as sent to Sentry.
+Spans are started with L<Sentry::SDK/"start_span">.
 
-=head2 new, elapsed
+=head2 elapsed
 
-The constructor (spans are started with L</start_child> or
-L<Sentry::SDK/"start_transaction">), and the seconds since the span
-started, by the monotonic clock unless its start was given.
+The seconds since the span started, by the monotonic clock.
 
-=head2 spans, transaction
+=head2 is_own
 
-The child spans and the transaction the span belongs to (weakly
-referenced).
+Whether this process sends the span: not in a forked child, which has
+copies of its parent's spans.
+
+=head2 get_trace_context, to_trace_parent, dynamic_sampling_context
+
+The C<trace> context of events, the C<sentry-trace> header and the
+dynamic sampling context of the trace.
+
+=head2 to_payload
+
+The span as sent, with attributes as plain values.
+
+=head2 propagation_context, sample_rate, sampling_method, request
+
+Of a root span: its trace, its sampling decision, and request data set by
+the application, sent instead of the one of the request served.
 
 =head1 SEE ALSO
 
-L<Sentry::Tracing::Transaction>, L<Sentry::SDK/"get_current_span">,
-L<Sentry::SDK/"start_transaction">
+L<Sentry::SDK/"start_span">, L<Sentry::Tracing::NoopSpan>
 
 =cut

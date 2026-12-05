@@ -338,7 +338,7 @@ sub _max_body_size ($self) {
 # Keys (of caches, objects in buckets) and file paths often hold ids and
 # tokens, e.g. session stores the session id: a credential like the session
 # cookie. Unlike sentry-python, the parts that look like one become "*"
-# without send_default_pii, as in the names of URL transactions.
+# without send_default_pii, as in request names made from URLs.
 sub key ($self, $key) {
   return $self->send_default_pii ? $key : parameterize_key($key);
 }
@@ -446,9 +446,25 @@ sub _data_source ($self, $dsn) {
   ) . $punctuation;
 }
 
-# The punctuation ending a sentence or parenthesis after a URL, apart
+# The punctuation ending a sentence or parenthesis after a URL, apart. A
+# closing bracket the URL opened is its own, e.g. of [Filtered] or
+# Wikipedia's A_(b).
+use constant _OPENING => { ')' => '(', ']' => '[', '}' => '{' };
+
 sub _split_punctuation ($string) {
-  return $string =~ /\A(.*?)((?<![).,;:!?\]}])[).,;:!?\]}]*+)\z/s;
+  my ($text, $punctuation)
+    = $string =~ /\A(.*?)((?<![).,;:!?\]}])[).,;:!?\]}]*+)\z/s;
+  while ($punctuation =~ /\A([)\]}])/) {
+    my ($close, $open) = ($1, _OPENING->{$1});
+    last if _count($text, $open) <= _count($text, $close);
+    $text .= $close;
+    substr $punctuation, 0, 1, '';
+  }
+  return ($text, $punctuation);
+}
+
+sub _count ($text, $char) {
+  return scalar(() = $text =~ /\Q$char\E/g);
 }
 
 # A string literal of Perl (also in templates and JSON), up to the end of
@@ -550,8 +566,8 @@ sub _is_oauth_flow ($names) {
 }
 
 # What the application sets on an event, like sentry-python's
-# EventScrubber: request, extra, user, the data of breadcrumbs and spans,
-# and the variables of stack trace frames; not contexts and tags. The request the SDK collected was scrubbed
+# EventScrubber: request, extra, user, the data of breadcrumbs, and the
+# variables of stack trace frames; not contexts and tags. The request the SDK collected was scrubbed
 # already, which changes nothing here.
 sub event ($self, $event) {
 
@@ -564,11 +580,9 @@ sub event ($self, $event) {
     $scrubbed{$key} = $self->_scrub_event_data($event->{$key})
       if ref $event->{$key} eq 'HASH';
   }
-  for my $key (qw(breadcrumbs spans)) {
-    next if ref $event->{$key} ne 'ARRAY';
-    $scrubbed{$key}
-      = [map { $self->_with_scrubbed_data($_) } $event->{$key}->@*];
-  }
+  $scrubbed{breadcrumbs}
+    = [map { $self->_with_scrubbed_data($_) } $event->{breadcrumbs}->@*]
+    if ref $event->{breadcrumbs} eq 'ARRAY';
   $scrubbed{logentry} = $self->_logentry($event->{logentry})
     if ref $event->{logentry} eq 'HASH';
   $scrubbed{message} = $self->text($event->{message})
@@ -584,20 +598,10 @@ sub event ($self, $event) {
         [map { $self->_with_scrubbed_frame_variables($_) } $values->@*],
     };
   }
-
-  # A transaction's own span data is in its trace context
-  my $contexts = $event->{contexts};
-  my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
-  $scrubbed{contexts} = {
-    $contexts->%*,
-    trace => { $trace->%*, data => $self->_scrub_event_data($trace->{data}) }
-    }
-    if ref $trace eq 'HASH' && ref $trace->{data} eq 'HASH';
   return \%scrubbed;
 }
 
-# Of breadcrumbs and spans; the message of breadcrumbs is often a log
-# message
+# The message of breadcrumbs is often a log message
 sub _with_scrubbed_data ($self, $item) {
   return $item if ref $item ne 'HASH';
   my %scrubbed = $item->%*;
@@ -948,8 +952,7 @@ sensitive names, e.g. the session cookie of the request.
 A copy of the event with what the application sets on it scrubbed, like
 the C<EventScrubber> of Sentry's Python SDK: the request (as described
 above; a C<query_string> may be a string), C<extra>, C<user> and the
-C<data> of breadcrumbs and spans (the transaction's own in its trace
-context too), recursively, and the variables of stack trace frames. Keys
+C<data> of breadcrumbs, recursively, and the variables of stack trace frames. Keys
 named like headers are scrubbed like them there, e.g. C<HTTP_COOKIE> in a
 copy of the environment; without C<send_default_pii>, keys of personal
 data (C<ip_address>, C<remote_addr>) are filtered as well. Headers and

@@ -100,7 +100,6 @@ Sentry::Test::Ids - Makes the SDK's ids reproducible in tests
 Ids are random, so tests usually leave them out of what they compare.
 While sequential, each kind of id counts from 1 instead: event ids, the
 ids of check-ins and sessions, trace ids and span ids, each on its own.
-Transactions are events: they count with the event ids.
 The first event of a test has the event id 1, whatever traces or sessions
 were started before it.
 
@@ -161,8 +160,8 @@ The id (C<sid>) of the session with the given number.
 
   Sentry::Test::Ids->span_id(2);     # 0000000000000002
 
-Span ids count the spans of transactions and of traces without one (each
-scope's trace has a span id of its own), in the order they were made.
+Span ids count the spans and the traces (each scope's trace has a span id
+of its own), in the order they were made.
 
 =head2 id_bytes
 

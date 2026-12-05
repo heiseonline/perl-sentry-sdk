@@ -3,13 +3,13 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::FakeServer;
-use Local::Recorded qw(breadcrumbs);
+use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Sentry::Client;
 use Sentry::Integration::Redis;
 use Sentry::JSON qw(false true);
 use Sentry::Scope;
 use Sentry::Test::Clock;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -24,16 +24,32 @@ my $integration;
 my $init = sub (%options) {
   Sentry::Scope->_reset;
   $integration = Sentry::Integration::Redis->new(%options);
-  Sentry::Scope->get_global_scope->set_client(
-    Sentry::Client->new(_options => { integrations => [$integration] }));
+  Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+    _options => {
+      integrations       => [$integration],
+      traces_sample_rate => 1,
+      transport          => Sentry::Transport::Memory->new,
+    }
+  ));
 };
 $init->();
 Sentry::Integration::Redis->new->setup_once;
 
-# Spans as [op, description, data, status, [children]]
-sub tree ($span) {
-  return [map { [$_->op, $_->description, $_->data, $_->status, tree($_)] }
-      $span->spans->@*];
+# The spans of a span, in the order they ended
+sub children ($span, $spans = sent_spans()) {
+  my $id = "@{[ ref $span ? $span->span_id : $span ]}";
+  return grep { ($_->{parent_span_id} // '') eq $id } $spans->@*;
+}
+
+# Spans as [op, name, attributes, status, [children]]
+sub tree ($span, $spans = sent_spans()) {
+  return [
+    map { [
+      $_->{attributes}{'sentry.op'}, $_->{name},
+      attributes_of($_),             $_->{status},
+      tree($_->{span_id}, $spans)
+    ] } children($span, $spans)
+  ];
 }
 
 for my $client (@clients) {
@@ -62,8 +78,7 @@ for my $client (@clients) {
       $redis = $client->new(server => $server->address);
       $redis->flushdb;
       Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
-      $span = Sentry::Tracing::Span->new;
-      Sentry::Scope->get_current_scope->set_span($span);
+      $span = start_root_span();
     };
 
     after each => sub { $clock->unfreeze };
@@ -79,9 +94,9 @@ for my $client (@clients) {
               'db.redis',
               q{SET 'user:*' [Filtered]},
               $db->(q{SET 'user:*' [Filtered]}),
-              undef, []
+              'ok', []
             ],
-            ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:*'}), undef, []],
+            ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:*'}), 'ok', []],
           ],
           [
             {
@@ -106,7 +121,7 @@ for my $client (@clients) {
       eval { $redis->auth('secret') };
       $redis->mget(map {"k$_"} 1 .. 12);
 
-      is_deeply [map { $_->description } $span->spans->@*],
+      is_deeply [map { $_->{name} } children($span)],
         ['AUTH [Filtered]', q{MGET 'k1'} . ' [Filtered]' x 9,];
     };
 
@@ -114,7 +129,7 @@ for my $client (@clients) {
       $redis->select(3);
       $redis->get('user:1');
 
-      is_deeply [map { $_->data->{'db.namespace'} } $span->spans->@*],
+      is_deeply [map { $_->{attributes}{'db.namespace'} } children($span)],
         ['0', '3'];
     };
 
@@ -122,8 +137,8 @@ for my $client (@clients) {
       $redis->client_setname('worker');
       eval { $redis->object('encoding', 'user:1') };
 
-      is_deeply [map { [$_->description, $_->data->{'db.operation.name'}] }
-          $span->spans->@*],
+      is_deeply [map { [$_->{name}, $_->{attributes}{'db.operation.name'}] }
+          children($span)],
         [
           [q{CLIENT SETNAME 'worker'},  'CLIENT SETNAME'],
           [q{OBJECT ENCODING 'user:*'}, 'OBJECT ENCODING'],
@@ -141,10 +156,9 @@ for my $client (@clients) {
       is_deeply [
         \@list, $scalar, \@keys,
         $info->{redis_version},
-        [map { $_->status } $span->spans->@*]
+        [map { $_->{status} } children($span)]
         ],
-        [[1, undef], [1, undef], ['cache:a', 'cache:c'], '7.0.0',
-          [(undef) x 6]];
+        [[1, undef], [1, undef], ['cache:a', 'cache:c'], '7.0.0', [('ok') x 6]];
     };
 
     it 'leaves $@ of an earlier eval alone' => sub {
@@ -171,9 +185,10 @@ for my $client (@clients) {
 
       is_deeply [
         !!($error =~ /\A\[incr\] ERR value is not an integer/),
-        $at, [map { $_->status } $span->spans->@*]
+        $at,
+        [map { $_->{status} } children($span)]
         ],
-        [!!1, "@{[__FILE__]} line $line", [undef, 'internal_error']];
+        [!!1, "@{[__FILE__]} line $line", ['ok', 'error']];
     };
 
     it 'records MULTI and EXEC' => sub {
@@ -181,7 +196,7 @@ for my $client (@clients) {
       $redis->set('other', 1);
       my @replies = $redis->exec;
 
-      is_deeply [\@replies, [map { $_->description } $span->spans->@*]],
+      is_deeply [\@replies, [map { $_->{name} } children($span)]],
         [['OK'], ['MULTI', q{SET 'other' [Filtered]}, 'EXEC']];
     };
 
@@ -190,22 +205,22 @@ for my $client (@clients) {
         my @replies;
         $redis->set('other', 'text', sub (@reply) { push @replies, \@reply });
         $redis->incr('other', sub (@reply) { push @replies, \@reply });
-        my $before = [map { defined $_->timestamp } $span->spans->@*];
+        my $before = [children($span)];
         $redis->wait_all_responses;
 
         is_deeply [
           $before,
           [
-            map { [$_->description, $_->status, defined $_->timestamp] }
-              $span->spans->@*
+            map { [$_->{name}, $_->{status}, defined $_->{end_timestamp}] }
+              children($span)
           ],
           [map { [$_->[0], defined $_->[1]] } @replies],
           ],
           [
-            [!!0, !!0],
+            [],
             [
-              [q{SET 'other' [Filtered]}, undef,            1],
-              [q{INCR 'other'},           'internal_error', 1],
+              [q{SET 'other' [Filtered]}, 'ok',    !!1],
+              [q{INCR 'other'},           'error', !!1],
             ],
             [['OK', !!0], [undef, !!1]],
           ];
@@ -219,9 +234,12 @@ for my $client (@clients) {
 
         is_deeply [
           $error =~ /\Acommand sent is not an octet sequence/ ? 1 : $error,
-          [map { [$_->status, defined $_->timestamp] } $span->spans->@*]
+          [
+            map { [$_->{status}, defined $_->{end_timestamp}] }
+              children($span)
+          ]
           ],
-          [1, [['internal_error', 1]]];
+          [1, [['error', !!1]]];
       };
 
       # E.g. the connection is lost before the replies arrive
@@ -230,9 +248,9 @@ for my $client (@clients) {
         undef $redis;
 
         is_deeply [
-          map { [$_->description, $_->status, defined $_->timestamp] }
-            $span->spans->@*
-        ], [[q{SET 'other' [Filtered]}, 'internal_error', 1]];
+          map { [$_->{name}, $_->{status}, defined $_->{end_timestamp}] }
+            children($span)
+        ], [[q{SET 'other' [Filtered]}, 'error', !!1]];
       };
 
       it 'calls them without span' => sub {
@@ -270,7 +288,7 @@ for my $client (@clients) {
               'db.query.text' => $query,
               %$peer, %data
             },
-            undef,
+            'ok',
           ];
         };
         is_deeply tree($span),
@@ -285,7 +303,7 @@ for my $client (@clients) {
                 'db.redis',
                 q{SET 'cache:a' [Filtered]},
                 $db->(q{SET 'cache:a' [Filtered]}),
-                undef, []
+                'ok', []
               ]]
             ],
             [
@@ -299,7 +317,7 @@ for my $client (@clients) {
                 'db.redis',
                 q{SETEX 'cache:b' [Filtered] [Filtered]},
                 $db->(q{SETEX 'cache:b' [Filtered] [Filtered]}),
-                undef, []
+                'ok', []
               ]]
             ],
             [
@@ -309,10 +327,7 @@ for my $client (@clients) {
                 'cache.item_size' => 5
               )->@*,
               [[
-                'db.redis',
-                q{GET 'cache:a'},
-                $db->(q{GET 'cache:a'}),
-                undef, []
+                'db.redis', q{GET 'cache:a'}, $db->(q{GET 'cache:a'}), 'ok', []
               ]]
             ],
             [
@@ -321,10 +336,7 @@ for my $client (@clients) {
                 q{GET 'cache:c'}, 'cache.hit' => false
               )->@*,
               [[
-                'db.redis',
-                q{GET 'cache:c'},
-                $db->(q{GET 'cache:c'}),
-                undef, []
+                'db.redis', q{GET 'cache:c'}, $db->(q{GET 'cache:c'}), 'ok', []
               ]]
             ],
             [
@@ -338,7 +350,7 @@ for my $client (@clients) {
                 'db.redis',
                 q{MGET 'cache:a' [Filtered]},
                 $db->(q{MGET 'cache:a' [Filtered]}),
-                undef, []
+                'ok', []
               ]]
             ],
             [
@@ -352,7 +364,7 @@ for my $client (@clients) {
                 'db.redis',
                 q{DEL 'cache:a' [Filtered]},
                 $db->(q{DEL 'cache:a' [Filtered]}),
-                undef, []
+                'ok', []
               ]]
             ],
             [
@@ -361,13 +373,10 @@ for my $client (@clients) {
                 q{DEL 'cache:c'}, 'cache.write' => false
               )->@*,
               [[
-                'db.redis',
-                q{DEL 'cache:c'},
-                $db->(q{DEL 'cache:c'}),
-                undef, []
+                'db.redis', q{DEL 'cache:c'}, $db->(q{DEL 'cache:c'}), 'ok', []
               ]]
             ],
-            ['db.redis', q{GET 'other'}, $db->(q{GET 'other'}), undef, []],
+            ['db.redis', q{GET 'other'}, $db->(q{GET 'other'}), 'ok', []],
           ];
       };
 
@@ -375,7 +384,7 @@ for my $client (@clients) {
         $redis->set('cache:a', 1, 'NX');
         $redis->set('cache:a', 2, 'NX');
 
-        is_deeply [map { $_->data->{'cache.write'} } $span->spans->@*],
+        is_deeply [map { $_->{attributes}{'cache.write'} } children($span)],
           [true, false];
       };
 
@@ -384,7 +393,11 @@ for my $client (@clients) {
         $redis->get('cache:fail', sub { });
         $redis->wait_all_responses;
 
-        is_deeply [map { [$_->op, $_->data, $_->status] } $span->spans->@*],
+        is_deeply [
+          map { [
+            $_->{attributes}{'sentry.op'}, attributes_of($_), $_->{status}
+          ] } children($span)
+          ],
           [
             map { [
               'cache.get',
@@ -393,7 +406,7 @@ for my $client (@clients) {
                 'db.query.text' => q{GET 'cache:fail'},
                 %$peer
               },
-              'internal_error'
+              'error'
             ] } 1 .. 2
           ];
       };
@@ -402,7 +415,7 @@ for my $client (@clients) {
         $redis->set('cache:a', 1, 'GET');
         $redis->set('cache:a', 1, 'NX', 'GET');
 
-        is_deeply [map { $_->data->{'cache.write'} } $span->spans->@*],
+        is_deeply [map { $_->{attributes}{'cache.write'} } children($span)],
           [true, undef];
       };
 
@@ -411,12 +424,18 @@ for my $client (@clients) {
         $redis->get('cache:a', sub { });
         $redis->wait_all_responses;
 
+        my $spans = sent_spans();
         is_deeply [
-          map { [
-            $_->op,             $_->data->{'cache.hit'},
-            $_->spans->[0]->op, $_->origin,
-            $_->spans->[0]->origin
-          ] } $span->spans->@*
+          map {
+            my ($db) = children($_->{span_id}, $spans);
+            [
+              $_->{attributes}{'sentry.op'},
+              $_->{attributes}{'cache.hit'},
+              $db->{attributes}{'sentry.op'},
+              $_->{attributes}{'sentry.origin'},
+              $db->{attributes}{'sentry.origin'}
+            ]
+          } children($span, $spans)
           ],
           [
             ['cache.put', undef, 'db.redis', ('auto.db.redis') x 2],
@@ -434,8 +453,12 @@ for my $client (@clients) {
     };
 
     it 'is inactive when the client does not use it' => sub {
-      Sentry::Scope->get_global_scope->set_client(
-        Sentry::Client->new(_options => { default_integrations => 0 }));
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+        _options => {
+          default_integrations => 0,
+          transport            => Sentry::Transport::Memory->new
+        }
+      ));
       $redis->get('user:1');
 
       is_deeply [tree($span), breadcrumbs()], [[], []];

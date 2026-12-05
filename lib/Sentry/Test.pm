@@ -70,12 +70,18 @@ sub events ($self) {
   return $self->transport->events;
 }
 
-sub transactions ($self) {
-  return $self->transport->transactions;
+sub spans ($self) {
+  $self->_send_buffered('span');
+  return $self->transport->spans;
 }
 
-sub last_transaction ($self) {
-  return $self->transactions->[-1];
+sub root_spans ($self) {
+  $self->_send_buffered('span');
+  return $self->transport->root_spans;
+}
+
+sub last_root_span ($self) {
+  return $self->root_spans->[-1];
 }
 
 sub check_ins ($self) {
@@ -201,8 +207,7 @@ SDK calls, breaks in ways the real client never does.
   # die "Something failed\n" in the action
   is_deeply [map { $_->{exception}{values}[-1]{value} } $sentry->events->@*],
     ['Something failed'];
-  is_deeply [map { $_->{transaction} } $sentry->transactions->@*],
-    ['GET /fails'];
+  is_deeply [map { $_->{name} } $sentry->root_spans->@*], ['GET /fails'];
 
 =head2 Plack::Test
 
@@ -295,7 +300,7 @@ The L<Sentry::Transport::Memory> the clients send to.
 Starts capturing: initializes the SDK again with the options of the last
 L<Sentry::SDK/"init"> (none if it was not initialized yet), and makes this
 and every later init send to L</transport>. The options given win over
-those of every init, e.g. to sample all transactions; L</transport> wins
+those of every init, e.g. to sample all traces; L</transport> wins
 over all.
 
 Calling it again starts capturing afresh, into a new transport.
@@ -319,17 +324,23 @@ L<Sentry::SDK/"init">, without those of L</start>.
 The errors and messages sent, oldest first, as hashes like the JSON Sentry
 receives.
 
-=head2 transactions
+=head2 spans, root_spans
 
-  my $transactions = $sentry->transactions;
+  my $spans = $sentry->spans;
+  my @names = map { $_->{name} } $sentry->root_spans->@*;
 
-The transactions sent, oldest first.
+The spans sent (see L<Sentry::SDK/"TRACING">), oldest first, as hashes
+like the JSON Sentry receives, with typed attributes, e.g.
+C<< { type => 'string', value => 'db' } >>; and those of them that are root
+spans (C<is_segment> true): the spans of requests and jobs. Spans still
+waiting for their trace to be sent are sent first, as by
+L<Sentry::SDK/"flush">.
 
-=head2 last_transaction
+=head2 last_root_span
 
-  my $transaction = $sentry->last_transaction;
+  my $request = $sentry->last_root_span;
 
-The transaction sent last, C<undef> if none was.
+The root span sent last, C<undef> if none was.
 
 =head2 check_ins
 
@@ -420,7 +431,7 @@ but a hash, e.g. an index beyond the events.
   my $envelopes = $sentry->envelopes;
 
 All L<Sentry::Envelope> objects sent, oldest first, e.g. to check items
-other than events and transactions.
+other than events and spans.
 
 =head2 discarded_events
 

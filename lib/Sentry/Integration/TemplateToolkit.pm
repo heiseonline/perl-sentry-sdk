@@ -70,7 +70,7 @@ sub install ($self) {
           # A scalar in any context.
           my $rendered = $orig->($service, $template, @args);
           Sentry::Integration::Base::guarded(
-            sub { $span->status('internal_error') })
+            sub { $span->set_status('error') })
             if $span && !defined $rendered;
           return $rendered;
         },
@@ -153,7 +153,7 @@ sub _render ($self, $description, $code) {
     sub ($span, $error, @) {
 
       # [% STOP %] ends rendering by an exception, successfully
-      $span->status('ok') if $span && _is_stop($error);
+      $span->set_status('ok') if $span && _is_stop($error);
     },
   );
 }
@@ -393,15 +393,15 @@ C<PRE_PROCESS>, C<POST_PROCESS> and C<WRAPPER> templates of the
 configuration) get child spans. C<BLOCK>s do not, wherever they are defined
 (in the template, in another one, or in the C<BLOCKS> configuration), nor do
 C<MACRO>s: like partials elsewhere, a span marks a file, and a loop
-rendering a block for each of 1000 rows does not use up
-L<Sentry::SDK/"max_spans">. A loop including a template file for each row
-still does; disable L</"included_templates"> for such pages, or raise
-C<max_spans>. Loading and compiling an included file counts towards the
+rendering a block for each of 1000 rows does not make 1000 spans. A loop
+including a template file for each row still does; disable
+L</"included_templates"> for such pages. Loading and compiling an included
+file counts towards the
 template including it: whether a name is a file is known only once it is
 loaded. This covers L<CGI::Application::Plugin::TT> and other code
 rendering through L<Template> or L<Template::Service>.
 
-A template that fails gets status C<internal_error>, also if a C<TRY>
+A template that fails gets status C<error>, also if a C<TRY>
 around it catches the error. C<[% STOP %]> is no failure. Return values and
 errors of Template Toolkit are unchanged.
 

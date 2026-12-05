@@ -3,6 +3,21 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Tracing sends spans instead of transactions, like sentry-python 3.0:
+  each span is sent as it ends (span v2 envelope items, streamed in
+  batches per trace), and a request or job is a root span. This needs
+  Sentry 26.8 or newer, also self-hosted: older versions drop the spans
+  without a word. Removed: Sentry::SDK->start_transaction,
+  Sentry::Tracing::Transaction, start_child and finish, the options
+  before_send_transaction, ignore_transactions and max_spans, and event
+  processors for transactions. In their place: Sentry::SDK->start_span
+  (a child of the active span, or a root span without one, active until
+  ->end), the options before_send_span and ignore_spans, and the
+  integration hook process_span. set_transaction_name names the root span
+  and the errors of the request, as before. Sentry::Test shows spans,
+  root_spans and last_root_span instead of transactions and
+  last_transaction. See "TRACING" in Sentry::SDK.
+
   Dependencies
 
     - IO::Compress::Gzip is no longer used; Compress::Raw::Zlib (core,
@@ -102,16 +117,16 @@ Revision history for Sentry-SDK
       all others still are, wherever the templates live, as project_root
       does not tell for templates. in_app_include/in_app_exclude take a
       template by its name.
-    - CGI::Application transactions are named after HTTP method, class
+    - CGI::Application requests are named after HTTP method, class
       and run mode ("GET My::App#show"), so that a form and its submission
       are measured apart; requests CGI::Application::Dispatch (also
       ::Regexp, ::PSGI) dispatches after method and the rule that matched,
       source route ("GET /:app/:rm/:id"). Their names change once.
     - Sentry::SDK->http_transaction_name($method, $route) makes the
-      transaction names the web integrations make (method, "_OTHER" for
+      names of requests the web integrations make (method, "_OTHER" for
       unknown ones, then route, run mode or path), for applications that
       route requests themselves or serve all pages from one run mode.
-    - Integrations no longer replace a transaction name of source route
+    - Integrations no longer replace a name of source route
       with names of their own after run modes or URLs: an application with
       a dispatch table of its own reports the route that matched with
       Sentry::SDK->set_transaction_name($route, 'route') in cgiapp_prerun.
@@ -120,12 +135,12 @@ Revision history for Sentry-SDK
       as tag runmode.requested (only run modes the application has, so
       that the run mode parameter makes no tag values of its own) and in
       the context cgiapp (requested_run_mode, as for AUTOLOAD). The
-      transaction stays named after the run mode that ran; before, all
+      request stays named after the run mode that ran; before, all
       such requests looked alike.
     - Sentry::Test grows into a test kit like the test helpers of vitest
       or sentry-python, so that applications compare whole events
       instead of picking fields, and control time instead of waiting:
-      check_ins, sessions, session_aggregates, last_transaction and
+      check_ins, sessions, session_aggregates, last_root_span and
       exceptions($event) show what was sent; reset starts a case afresh
       (scopes, client, capture) without reaching into the SDK's
       internals; run(\%options, sub {...}) wraps a case in start, reset
@@ -221,9 +236,7 @@ Revision history for Sentry-SDK
     - The constructors of the SDK's classes die on unknown arguments, as
       those of integrations and transports did: a misspelt argument, e.g.
       Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.
-      Span contexts of start_transaction and start_child leave unknown
-      keys out with a warning (once per class and keys) instead of
-      keeping them unused. Transports written with `use parent
+      Transports written with `use parent
       "Sentry::Transport"` take any argument as before.
 
     Events that were lost
@@ -288,7 +301,7 @@ Revision history for Sentry-SDK
       (confess, Devel::StackTrace) the call of a wrapped method reads
       "Package::__ANON__(...)" instead of "Package::method(...)".
     - FastCGI: a request a loop left without Finish ends at exit before
-      the pending events are sent, so that its transaction goes out with
+      the pending events are sent, so that its spans go out with
       them within shutdown_timeout, instead of afterwards. The SDK's work
       at exit runs in one fixed order (requests end, the session of the
       program ends, the pending events are sent) instead of in the order
@@ -296,7 +309,7 @@ Revision history for Sentry-SDK
       were loaded in.
     - CGI::Application::Dispatch: a run mode the client asked for that the
       application lacks, which Dispatch answers with 404, is no longer
-      reported as error ("No such run mode") and its transaction ends as
+      reported as error ("No such run mode") and its root span ends with
       404, as frameworks treat unknown routes. Without Dispatch the server
       answers it with 500, and it stays an error.
     - Methods instrumented where a module inherits them (Net::SMTP's
@@ -323,7 +336,7 @@ Revision history for Sentry-SDK
     Tracing
 
     - HTTP methods other than those of RFC 9110 and PATCH are "_OTHER" in
-      the transaction names of all web integrations, as in OpenTelemetry's
+      the names of requests of all web integrations, as in OpenTelemetry's
       semantic conventions, so that clients cannot make names of their own
       with invented methods; request data keeps the method sent. Methods
       are upper case in names, GET where there is none (e.g.
@@ -331,7 +344,7 @@ Revision history for Sentry-SDK
     - CGI::Application: run modes registered in cgiapp_prerun or a prerun
       callback (CGI::Application::Plugin::AutoRunmode with a delegate, or
       without the CHECK phase, as for modules mod_perl loads at run time)
-      name the transaction and the tag runmode; they were "<unknown>" or
+      name the request and the tag runmode; they were "<unknown>" or
       "AUTOLOAD".
     - Spans with db.system.name (all database integrations) carry
       db.system as well, as sentry-python 2 and sentry-ruby still send
@@ -340,19 +353,11 @@ Revision history for Sentry-SDK
     - An incoming sentry-trace header with a trace or span id of all zeros
       (invalid in the W3C trace context) starts a new trace instead of
       being continued.
-    - Tags of spans are sent as strings of at most 200 characters, like
-      those of events: numbers, booleans and long values were sent as they
-      were.
-    - Unsampled transactions no longer keep their spans (up to max_spans)
-      only to count them for the client reports: a long job held up to
-      1000 span objects it would never send. They count all of them now.
     - A span takes its start when it is made; before, when its start was
       first read, which for a span read only once finished came after its
       end, and Sentry dropped it. Its end is the start plus the duration
       by the monotonic clock, as in sentry-python: setting the system's
       time while it runs no longer stretches, shrinks or reverses it.
-    - start_transaction and start_child keep a start_timestamp given in
-      the span context; it was overwritten with the current time.
 
     Privacy
 
@@ -464,7 +469,7 @@ Revision history for Sentry-SDK
 
     Event data
 
-    - before_send, before_send_transaction and event processors get stack
+    - before_send and event processors get stack
       traces as they are sent (hashes with "lineno", source lines and
       variables), no longer as objects of the SDK.
     - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die
@@ -577,7 +582,7 @@ Revision history for Sentry-SDK
 
   For developers
 
-    - The envelopes of events, transactions, check-ins, sessions, logs,
+    - The envelopes of events, spans, check-ins, sessions, logs,
       metrics and feedback are compared byte by byte with golden files
       (t/golden/envelopes), so that a change of the wire format shows up
       as a diff to review: UPDATE_GOLDEN_FILES=1 prove -l

@@ -14,6 +14,7 @@ use constant {
   BUFFER_OVERFLOW    => 'buffer_overflow',
   CALLBACK_ERROR     => 'callback_error',
   EVENT_PROCESSOR    => 'event_processor',
+  IGNORED            => 'ignored',
   INTERNAL_SDK_ERROR => 'internal_sdk_error',
   NETWORK_ERROR      => 'network_error',
   QUEUE_OVERFLOW     => 'queue_overflow',
@@ -23,7 +24,7 @@ use constant {
 };
 
 our @EXPORT_OK = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CALLBACK_ERROR
-  EVENT_PROCESSOR INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
+  EVENT_PROCESSOR IGNORED INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
   RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
 
 has _quantities => sub { {} };    # reason => category => quantity
@@ -101,7 +102,7 @@ Sentry::Transport::ClientReports - Internal: counts what the SDK dropped
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Counts
-discarded events, transactions and spans by reason and data category and
+discarded events and spans by reason and data category and
 turns them into the client report items of L<Sentry::Transport::Http>. See
 L<Sentry::SDK/"send_client_reports"> and
 L<Sentry::Transport/"record_lost_event">.

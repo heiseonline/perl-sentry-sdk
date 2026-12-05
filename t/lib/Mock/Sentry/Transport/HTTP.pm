@@ -1,7 +1,6 @@
 package Mock::Sentry::Transport::HTTP;
 use Sentry::Base 'Sentry::Transport::Memory';
 
-use Local::Sent qw(payloads_sent);
 use Test::More;
 
 has flushes => sub { [] };    # timeouts
@@ -9,9 +8,9 @@ has flushes => sub { [] };    # timeouts
 # Called with the events sent so far on each flush
 has on_flush => undef;
 
-# Transactions as well, in the order sent
+# Errors and messages, in the order sent
 sub events_sent ($self) {
-  return payloads_sent($self);
+  return $self->events;
 }
 
 # The trace headers of the envelopes

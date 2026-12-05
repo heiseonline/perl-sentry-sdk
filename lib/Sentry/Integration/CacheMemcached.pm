@@ -59,7 +59,7 @@ sub _record ($self, $method, $memd, $args, $call) {
     sub ($span, $error, @result) {
       my %outcome
         = defined $error ? () : _outcome($method, $args, $result[0]);
-      $span->set_data($_ => $outcome{$_}) for $span ? keys %outcome : ();
+      $span->set_attribute($_ => $outcome{$_}) for $span ? keys %outcome : ();
 
       $self->add_breadcrumb({
         type     => 'query',
@@ -157,11 +157,11 @@ C<flush_all>, with C<cache.write>.
 
 =back
 
-The description and C<cache.key> are the keys, without the client's
+The name of the span and C<cache.key> are the keys, without the client's
 namespace; values are never recorded. Without
 L<Sentry::SDK/send_default_pii>, the parts of keys that look like ids or
 tokens (e.g. session ids) are replaced by C<*>.
-Failed operations (the client died) get status C<internal_error> and
+Failed operations (the client died) get status C<error> and
 neither C<cache.hit> nor C<cache.write>. C<cache.item_size> is the size in
 bytes of plain values; references, which
 the client serializes itself, have no size. With a single server, spans

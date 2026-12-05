@@ -72,6 +72,10 @@ sub process_event ($self, $event, $hint, $client) {
   return $event;
 }
 
+sub process_span ($self, $span, $client) {
+  return;
+}
+
 sub install ($self) {
   die ref($self) . ' must implement install() or setup_once()';
 }
@@ -225,8 +229,7 @@ sub in_active_span ($self, $span_context, $code, $on_finish = undef) {
 sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
   my $span = $parent && guarded(sub {
     return unless $self->tracing;
-    return $parent->start_child({
-      origin => $self->origin, $span_context->%* });
+    return $self->start_child_span($parent, $span_context);
   });
 
   # Finishes the span while perl unwinds, without catching the exception:
@@ -250,6 +253,22 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
   return $want ? @result : $result[0];
 }
 
+# A span of $parent, not active: { op, description, data, origin } as the
+# integrations describe their calls become name and attributes
+sub start_child_span ($self, $parent, $span_context) {
+  my %attributes = (
+    ($span_context->{data} // {})->%*,
+    'sentry.origin' => $span_context->{origin} // $self->origin,
+    defined $span_context->{op} ? ('sentry.op' => $span_context->{op}) : (),
+  );
+  return Sentry::Scope->get_current_scope->start_span({
+    name        => $span_context->{description} // $span_context->{op} // '',
+    parent_span => $parent,
+    active      => !!0,
+    attributes  => \%attributes,
+  });
+}
+
 sub _unwound ($failed, $error, $span, $on_finish) {
   return _finish($span, $on_finish, $failed, $error);
 }
@@ -257,8 +276,8 @@ sub _unwound ($failed, $error, $span, $on_finish) {
 sub _finish ($span, $on_finish, $failed, $error, @result) {
   guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
   guarded(sub {
-    $span->status('internal_error') if $failed && !$span->status;
-    $span->finish;
+    $span->set_status('error') if $failed && !$span->has_status;
+    $span->end;
   }) if $span;
   return;
 }
@@ -287,7 +306,7 @@ sub add_query_source ($self, $span) {
     'code.function'  => $frame->function,
     'code.namespace' => $frame->module,
   );
-  $span->set_data($_ => $source{$_})
+  $span->set_attribute($_ => $source{$_})
     for grep { defined $source{$_} } sort keys %source;
   return;
 }
@@ -350,7 +369,7 @@ sub http_client_span_context ($self, $method, $url) {
 # The size of the response body, from its Content-Length, as the JavaScript
 # SDK records it on http.client spans
 sub set_response_length ($self, $span, $length) {
-  $span->set_data('http.response_content_length' => 0+ $length)
+  $span->set_attribute('http.response_content_length' => 0+ $length)
     if $span && defined $length && $length =~ /\A[0-9]+\z/;
   return;
 }
@@ -486,8 +505,7 @@ like sentry-javascript's C<processEvent>. Returns the event, changed or
 not, or C<undef> to drop it. If the integration dies, the event goes on as
 it was given to it (changes it made in place stay), with the error in the
 debug log, like event processors (see L<Sentry::Scope/"add_event_processor">).
-Called for every event (errors, messages, transactions,
-feedback) of a client whose L<integrations|Sentry::SDK/"integrations">
+Called for every event (errors, messages, feedback) of a client whose L<integrations|Sentry::SDK/"integrations">
 include this one, with the client capturing it. Clients without the
 integration, e.g. one created for tests, never call it.
 
@@ -521,6 +539,28 @@ the event processors of the global, isolation and current scope
 
 then L<Sentry::SDK/"before_send"> and its siblings. Events captured without
 a scope (calling the client's methods directly) only pass C<process_event>.
+
+Spans are no events: they pass L</process_span> instead.
+
+=head2 process_span
+
+  sub process_span ($self, $span, $client) {
+    $span->{attributes}{'messaging.destination.name'} //= current_queue()
+      if $span->{is_segment};
+  }
+
+Override to add to the spans of the clients using the integration, like
+the C<processSpan> hooks of sentry-javascript, see
+L<the spec|https://develop.sentry.dev/sdk/telemetry/spans/#replacing-event-processors>.
+C<$span> is the span as it will be sent, a hash of C<name>, C<trace_id>,
+C<span_id>, C<parent_span_id>, C<status>, C<is_segment> (true for the root
+span, which carries the request, tags and contexts), C<start_timestamp>,
+C<end_timestamp>, C<attributes> (plain values) and C<links>; change it in
+place, the return value is ignored. Called for every span that ended,
+after the attributes of the client and the scopes are set and before the
+attributes are scrubbed and passed to L<Sentry::SDK/"before_send_span">.
+A span cannot be dropped: an integration not wanting some spans does not
+start them. If it dies, the error goes to the debug log.
 
 =head2 new
 
@@ -640,12 +680,14 @@ Describes the methods missing of the given classes, or returns undef.
 
 Calls C<< $code->($span) >> in the caller's context, inside a child span of
 the current span if L</"tracing"> is enabled and a span is active (C<$span>
-is undef otherwise). The span is finished in any case, with status
-C<internal_error> if C<$code> dies. The exception is not caught: the
-span is finished while perl unwinds the stack, so the application's
-C<$SIG{__DIE__}> runs once per C<die>, as without the SDK.
-C<< $on_finish->($span, $error, @result) >> records breadcrumbs and response
-data; failures in it are logged. C<$error> is the exception C<$code> died
+is undef otherwise). C<%span_context> describes the call as C<op>,
+C<description> (the span's name), C<data> (attributes) and C<origin>
+(default: L</"origin">), see L</"start_child_span">. The span ends in any
+case, with status C<error> if C<$code> dies and no status was set. The
+exception is not caught: the span ends while perl unwinds the stack, so
+the application's C<$SIG{__DIE__}> runs once per C<die>, as without the
+SDK. C<< $on_finish->($span, $error, @result) >> records breadcrumbs and
+response attributes, before the span ends; failures in it are logged. C<$error> is the exception C<$code> died
 with, if perl tells (it does not for one ending the program while the die
 handler is disabled).
 
@@ -666,6 +708,18 @@ Like L</"in_span">, but the span is a child of C<$parent> instead of the
 current span; without C<$parent> there is no span. For nested spans of one
 call, e.g. a C<cache.get> span around the C<db.redis> span of the command.
 
+=head2 start_child_span
+
+  my $span = $integration->start_child_span($parent,
+    { op => 'db', description => $sql, data => \%attributes });
+
+A span of C<$parent> (a L<Sentry::Tracing::Span>, or a
+L<Sentry::Tracing::NoopSpan>), not active: named after C<description>
+(else C<op>), with the attributes C<data>, C<sentry.op> (C<op>) and
+C<sentry.origin> (C<origin>, default L</"origin">). For calls that do not
+end where they start, e.g. requests answered in a callback; end it with
+L<Sentry::Tracing::Span/"end">.
+
 =head2 add_query_source
 
   $integration->in_span(\%span_context, $code, sub ($span, @) {
@@ -676,7 +730,7 @@ For database integrations, like sentry-python's: if the query took longer
 than L<Sentry::SDK/"enable_db_query_source, db_query_source_threshold_ms">, adds the innermost
 frame of the application's code (see L<Sentry::SDK/"in_app_include, in_app_exclude">)
 to the span, as C<code.filepath>, C<code.lineno>, C<code.function> and
-C<code.namespace>. Call it from the code finishing the span, while the
+C<code.namespace>. Call it from the code ending the span, while the
 application's call is still on the stack.
 
 =head2 propagate_trace
@@ -701,8 +755,8 @@ L<Sentry::SDK/"get_traceparent, get_baggage">).
     data        => $data,
   };
 
-For HTTP client integrations: the data of an outgoing request for its span
-and breadcrumb, i.e. C<http.request.method>, C<url> without query, user info
+For HTTP client integrations: the data of an outgoing request for the
+attributes of its span and the data of its breadcrumb, i.e. C<http.request.method>, C<url> without query, user info
 and fragment, and the filtered query as C<http.query>, with the C<data> of
 L</"with_http_request_details">.
 
@@ -712,8 +766,8 @@ L</"with_http_request_details">.
   my $data         = $span_context->{data};    # also for the breadcrumb
 
 For HTTP client integrations: the context of the span (op C<http.client>)
-of an outgoing request, with the L</"http_request_data"> as its data. The
-description is the method and the URL, followed by the C<operation> of
+of an outgoing request, with the L</"http_request_data"> as its data. It
+is named after the method and the URL, followed by the C<operation> of
 L</"with_http_request_details"> in parentheses, as the JavaScript SDK's
 GraphQL client integration names spans: C<POST
 https://api.example.com/graphql (query GetUser)>.

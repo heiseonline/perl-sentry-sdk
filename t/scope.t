@@ -18,7 +18,7 @@ use Sentry::Severity;
 use Local::Fork qw(in_child);
 use Sentry::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
-use Sentry::Tracing::Transaction;
+use Sentry::Transport::Memory;
 
 sub scope_state ($scope) {
   return {
@@ -36,8 +36,17 @@ sub trace_ids (@scopes) {
   return [map { $_->propagation_context->trace_id->to_string } @scopes];
 }
 
-sub naming ($transaction) {
-  return [$transaction->name, $transaction->source];
+sub naming ($root) {
+  return [$root->get_name, $root->name_source];
+}
+
+sub root_span (%fields) {
+  my $trace = Sentry::Tracing::PropagationContext->new;
+  return Sentry::Tracing::Span->new(
+    propagation_context => $trace,
+    trace_id            => $trace->trace_id,
+    %fields
+  );
 }
 
 describe 'Sentry::Scope' => sub {
@@ -50,26 +59,23 @@ describe 'Sentry::Scope' => sub {
     splice Sentry::Scope::get_global_event_processors()->@*, 0,
       Sentry::Scope::get_global_event_processors()->@*;
 
-    $tx    = Sentry::Tracing::Transaction->new();
-    $span  = Sentry::Tracing::Span->new({ transaction => $tx });
+    $tx    = root_span();
+    $span  = Sentry::Tracing::Span->new(_root => $tx);
     $scope = Sentry::Scope->new({ span => $span });
   };
 
   describe 'apply_to_event()' => sub {
 
-    it 'sets the request the application set on the transaction', sub {
-      $scope->set_span(Sentry::Tracing::Transaction->new(
-        request => { url => 'http://example.com' }
-      ));
+    it 'sets the request the application set on the root span', sub {
+      $scope->set_span(root_span(request => { url => 'http://example.com' }));
       my $event = $scope->apply_to_event({});
 
       is_deeply $event->{request}, { url => 'http://example.com' };
     };
 
-    it 'takes the request from the transaction of a child span' => sub {
-      my $transaction = Sentry::Tracing::Transaction->new(
-        request => { url => 'http://example.com/tx' });
-      $scope->set_span($transaction->start_child({ op => 'child' }));
+    it 'takes the request from the root of a child span' => sub {
+      my $root = root_span(request => { url => 'http://example.com/tx' });
+      $scope->set_span(Sentry::Tracing::Span->new(_root => $root));
 
       my $event = $scope->apply_to_event({});
 
@@ -82,7 +88,7 @@ describe 'Sentry::Scope' => sub {
       ok !exists $scope->apply_to_event({})->{request};
     };
 
-    it 'names events after the transaction of the span' => sub {
+    it 'names events after the root of the span' => sub {
       $tx->set_name('job', 'task');
 
       is $scope->apply_to_event({})->{transaction}, 'job';
@@ -93,13 +99,6 @@ describe 'Sentry::Scope' => sub {
 
       is $scope->apply_to_event({ transaction => 'mine' })->{transaction},
         'mine';
-    };
-
-    it 'leaves the name of transactions to them' => sub {
-      $scope->transaction_name('other');
-
-      is $scope->apply_to_event({
-        type => 'transaction', transaction => 'job' })->{transaction}, 'job';
     };
 
     it 'keeps the request of the event' => sub {
@@ -134,7 +133,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'is the one of the span while tracing is enabled' => sub {
-      $tx->sample_rate(1)->sampled(1)->name('/users')->source('route');
+      $tx->sample_rate(1)->set_name('/users', 'route');
       $scope->set_client($tracing);
 
       is_deeply $scope->apply_to_event({})->{contexts}{trace},
@@ -174,7 +173,7 @@ describe 'Sentry::Scope' => sub {
         ];
     };
 
-    # Like sentry-python: the unsampled transaction would claim a sampling
+    # Like sentry-python: the span of disabled tracing would claim a sampling
     # decision
     it 'comes from the propagation context while tracing is disabled' => sub {
       my $context = $scope->propagation_context;
@@ -283,7 +282,7 @@ describe 'Sentry::Scope' => sub {
   };
 
   describe 'set_transaction_name()' => sub {
-    it 'renames the transaction of its span, with source custom' => sub {
+    it 'renames the root of its span, with source custom' => sub {
       $scope->set_transaction_name('GET My::Page');
 
       is_deeply [naming($tx), $scope->apply_to_event({})->{transaction}],
@@ -296,8 +295,7 @@ describe 'Sentry::Scope' => sub {
       is_deeply naming($tx), ['checkout', 'view'];
     };
 
-    it
-      'renames the transaction of the current scope on the isolation scope' =>
+    it 'renames the root span of the current scope on the isolation scope' =>
       sub {
         Sentry::Scope->with_isolation_scope(sub ($isolation) {
           Sentry::Scope->get_current_scope->set_span($span);
@@ -307,8 +305,7 @@ describe 'Sentry::Scope' => sub {
         is_deeply naming($tx), ['GET My::Page', 'custom'];
       };
 
-    it
-      'names errors after the transaction, whichever scope renamed it last' =>
+    it 'names errors after the root span, whichever scope renamed it last' =>
       sub {
         my @names = Sentry::Scope->with_isolation_scope(sub ($isolation) {
           my $current = Sentry::Scope->get_current_scope->set_span($span);
@@ -322,16 +319,16 @@ describe 'Sentry::Scope' => sub {
         [['isolation', 'custom'], 'isolation', 'isolation'];
       };
 
-    it 'leaves the transactions of other scopes alone' => sub {
+    it 'leaves the root spans of other scopes alone' => sub {
       Sentry::Scope->with_isolation_scope(sub ($) {
         Sentry::Scope->get_current_scope->set_span($span);
         Sentry::Scope->new->set_transaction_name('elsewhere');
       });
 
-      is_deeply naming($tx), ['<unlabeled transaction>', undef];
+      is_deeply naming($tx), ['', undef];
     };
 
-    it 'removes the name of the scope with undef, not the transaction\'s' =>
+    it 'removes the name of the scope with undef, not the root span\'s' =>
       sub {
         $tx->set_name('job', 'task');
         $scope->set_transaction_name(undef);
@@ -366,6 +363,7 @@ describe 'Sentry::Scope' => sub {
         span                   => $span,
         tags                   => { tenant => 'acme' },
         transaction_name       => 'import',
+        transaction_source     => 'task',
         user                   => { id => 1 },
         _hidden_breadcrumbs    => { 1  => { message => 'hidden' } },
         _trace_owner           => Sentry::Process->id,
@@ -416,6 +414,7 @@ describe 'Sentry::Scope' => sub {
           span                   => 'same',
           tags                   => 'copy',
           transaction_name       => 'same',
+          transaction_source     => 'same',
           user                   => 'copy',
           _hidden_breadcrumbs    => 'copy',
           _trace_owner           => 'none',
@@ -444,6 +443,7 @@ describe 'Sentry::Scope' => sub {
           span                   => 'none',
           tags                   => 'none',
           transaction_name       => 'none',
+          transaction_source     => 'none',
           user                   => 'none',
           _hidden_breadcrumbs    => 'other',
           _trace_owner           => 'same',
@@ -465,7 +465,7 @@ describe 'Sentry::Scope' => sub {
             map { ($_ => $given{$_}) }
             qw(attachments breadcrumbs contexts error_event_processors
             event_processors extra feature_flags fingerprint level request
-            session span tags transaction_name user)
+            session span tags transaction_name transaction_source user)
           ),
           client              => $client,
           propagation_context => !!1,
@@ -712,11 +712,6 @@ describe 'Sentry::Scope' => sub {
       is_deeply $scope->breadcrumbs, [{ message => 'crumb', timestamp => 1 }];
     };
 
-    it 'are not attached to transactions' => sub {
-      my $event = $scope->apply_to_event({ type => 'transaction' });
-
-      ok !exists $event->{breadcrumbs};
-    };
   };
 
   describe 'scopes in effect' => sub {
@@ -904,13 +899,6 @@ describe 'Sentry::Scope' => sub {
         [$event_id, undef];
     };
 
-    it 'do not remember transactions as last event' => sub {
-      Sentry::Scope->get_current_scope->capture_event(
-        { type => 'transaction', transaction => 'tx' });
-
-      is(Sentry::Scope->get_isolation_scope->last_event_id, undef);
-    };
-
     it 'tolerate a client returning nothing (e.g. a mock in app tests)' =>
       sub {
         my $silent = Mock::Sentry::Client->new;
@@ -951,26 +939,32 @@ describe 'Sentry::Scope' => sub {
     };
   };
 
-  describe 'start_transaction()' => sub {
+  describe 'start_span() of a root span' => sub {
     my $transport;
 
-    sub sampling ($transaction) {
-      return [
-        $transaction->sampled,         $transaction->sample_rate,
-        $transaction->sampling_method, $transaction->tags
-      ];
+    sub sampling ($root) {
+      return [$root->sampled, $root->sample_rate, $root->sampling_method];
     }
 
-    sub start (@args) {
-      return Sentry::Scope->get_current_scope->start_transaction(@args);
+    sub start (%options) {
+      return Sentry::Scope->get_current_scope->start_span(
+        { name => 'job', parent_span => undef, active => !!0, %options });
     }
+
+    my $sent_root_spans = sub () {
+      Sentry::Scope->get_client->flush;
+      return $transport->root_spans;
+    };
 
     before each => sub {
       Sentry::Scope->_reset;
-      $transport = Mock::Sentry::Transport::HTTP->new;
+      $transport = Sentry::Transport::Memory->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-        _options  => { traces_sample_rate => 1 },
-        transport => $transport,
+        _options => {
+          traces_sample_rate   => 1,
+          transport            => $transport,
+          default_integrations => 0
+        },
       ));
     };
 
@@ -978,48 +972,50 @@ describe 'Sentry::Scope' => sub {
       Sentry::Scope->_reset;
     };
 
-    it 'sends the transaction in the scopes it was started in' => sub {
-      my $transaction = Sentry::Scope->with_isolation_scope(sub ($isolation) {
+    it 'sends it in the scopes it was started in' => sub {
+      my $root = Sentry::Scope->with_isolation_scope(sub ($isolation) {
         $isolation->set_tag(unit => 'isolation');
         Sentry::Scope->get_current_scope->set_user({ id => 'current' });
-        return start({ name => 'started' });
+        return start(name => 'started');
       });
-      Sentry::Scope->get_current_scope->set_tag(unit => 'finishing');
-      $transaction->finish;
+      Sentry::Scope->get_current_scope->set_tag(unit => 'ending');
+      $root->end;
 
-      my $event = $transport->events_sent->[0];
-      is_deeply [$event->@{qw(transaction tags user)}],
-        ['started', { unit => 'isolation' }, { id => 'current' }];
+      my ($sent) = $sent_root_spans->()->@*;
+      is_deeply [
+        $sent->{name},
+        map { $sent->{attributes}{$_}{value} } qw(unit user.id)
+        ],
+        ['started', 'isolation', 'current'];
     };
 
-    for my $sampled (1, 0) {
-      it "releases its scopes when it ends (sampled: $sampled)" => sub {
-        my ($transaction, @scopes);
+    for my $rate (1, 0) {
+      it "releases its scopes when it ends (sample rate: $rate)" => sub {
+        set_options(Sentry::Scope->get_client, traces_sample_rate => $rate);
+        my ($root, @scopes);
         Sentry::Scope->with_isolation_scope(sub ($isolation) {
-          @scopes      = ($isolation, Sentry::Scope->get_current_scope);
-          $transaction = start({ name => 'started', sampled => $sampled });
-          $scopes[1]->set_span($transaction);
+          @scopes = ($isolation, Sentry::Scope->get_current_scope);
+          $root   = start(active => !!1);
         });
         Scalar::Util::weaken($_) for @scopes;
         my $alive = grep {defined} @scopes;
-        $transaction->finish;
+        $root->end;
 
         is_deeply [$alive, grep {defined} @scopes], [2];
       };
     }
 
     it 'samples with traces_sample_rate' => sub {
-      is_deeply sampling(start({ name => 'foo' })), [1, 1, 'client_rate', {}];
+      is_deeply sampling(start()), [!!1, 1, 'client_rate'];
     };
 
-    it 'keeps an explicit sampling decision' => sub {
-      is_deeply sampling(start({ sampled => 0 })),
-        [0, 0, 'explicitly_set', {}];
-    };
+    it 'inherits the sampling decision of an incoming trace' => sub {
+      Sentry::Scope->get_isolation_scope->continue_trace({
+        'sentry-trace' =>
+          '771a43a4192642f0b136d5159a501700-b0e6f15b45c36b12-0'
+      });
 
-    it 'inherits the sampling decision of the parent' => sub {
-      is_deeply sampling(start({ parent_sampled => 1 })),
-        [1, 1, 'inheritance', {}];
+      is_deeply sampling(start()), [!!0, 0, 'inheritance'];
     };
 
     describe 'with traces_sampler' => sub {
@@ -1039,25 +1035,33 @@ describe 'Sentry::Scope' => sub {
 
       it 'samples with its rate, over the parent decision' => sub {
         $sample_with->(1);
-        my $transaction
-          = start({ name => 'GET /', op => 'http.server', parent_sampled => 0 },
-            { queue => 'jobs' });
-        my $trace_id = "@{[ $transaction->trace_id ]}";
-        my $span_id  = "@{[ $transaction->span_id ]}";
+        Sentry::Scope->get_isolation_scope->continue_trace({
+          'sentry-trace' =>
+            '771a43a4192642f0b136d5159a501700-b0e6f15b45c36b12-0'
+        });
+        my $root = start(
+          name             => 'GET /',
+          attributes       => { 'sentry.op' => 'http.server' },
+          sampling_context => { queue       => 'jobs' },
+        );
 
-        is_deeply [sampling($transaction), \@contexts],
+        is_deeply [sampling($root), \@contexts],
           [
-            [1, 1, 'client_sampler', {}],
+            [!!1, 1, 'client_sampler'],
             [{
               parent_sampled      => 0,
               queue               => 'jobs',
               transaction_context => {
-                name           => 'GET /',
-                op             => 'http.server',
-                origin         => 'manual',
+                name   => 'GET /',
+                op     => 'http.server',
+                source => 'custom',
+                data   => {
+                  'sentry.op'                  => 'http.server',
+                  'sentry.segment.name.source' => 'custom'
+                },
                 parent_sampled => 0,
-                span_id        => $span_id,
-                trace_id       => $trace_id,
+                parent_span_id => 'b0e6f15b45c36b12',
+                trace_id       => '771a43a4192642f0b136d5159a501700',
               },
             }],
           ];
@@ -1069,7 +1073,7 @@ describe 'Sentry::Scope' => sub {
           for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
             'often', 2) {
             $sample_with->($rate);
-            push @results, !!start({})->sampled;
+            push @results, start()->sampled;
           }
         };
 
@@ -1078,57 +1082,41 @@ describe 'Sentry::Scope' => sub {
           [[!!1, !!0, !!1, !!0, !!0, !!0, !!0, !!0], ['undef', 'often', 2]];
       };
 
-      it 'samples nothing if it dies' => sub {
+      it 'samples nothing if it dies, counted as callback error' => sub {
         set_options(Sentry::Scope->get_client,
           traces_sampler => sub { die "broken\n" });
-        my $sampled;
-        my $stderr = capture_stderr { $sampled = start({})->sampled };
+        my $root;
+        my $stderr = capture_stderr { $root = start() };
+        $root->end;
 
-        is_deeply [$sampled, $stderr],
-          [0, "[Sentry] ERROR: traces_sampler failed, not sampling: broken\n"];
+        is_deeply [$root->sampled, $stderr, $transport->discarded_events],
+          [
+            !!0,
+            "[Sentry] ERROR: traces_sampler failed, not sampling: broken\n",
+            [{ reason => 'callback_error', category => 'span', quantity => 1 }]
+          ];
       };
-
-      it 'is not asked for an explicit decision' => sub {
-        $sample_with->(1);
-
-        is_deeply [sampling(start({ sampled => 0 })), \@contexts],
-          [[0, 0, 'explicitly_set', {}], []];
-      };
-    };
-
-    it 'passes max_spans to the transaction' => sub {
-      set_options(Sentry::Scope->get_client, max_spans => 5);
-
-      is start({})->max_spans, 5;
     };
 
     it 'sends the sample rate of the trace with its events' => sub {
-      my $transaction = start({});
-      $transaction->sampled(1)->sample_rate(0.75);
-      Sentry::Scope->get_current_scope->set_span($transaction);
-
-      Sentry::Scope->get_current_scope->capture_message('in the transaction');
-      $transaction->finish;
+      set_options(Sentry::Scope->get_client, traces_sample_rate => 0.75);
+      srand 1;    # a sample_rand below 0.75
+      Sentry::Scope->get_isolation_scope->set_new_propagation_context;
+      my $root = start(active => !!1);
+      Sentry::Scope->get_current_scope->capture_message('in the span');
+      $root->end;
+      Sentry::Scope->get_client->flush;
 
       my $sampling = { sample_rate => '0.75', sampled => 'true' };
-      is_deeply [
-        [
-          map { +{ $_->%{qw(sample_rate sampled)} } }
-            $transport->trace_headers->@*
-        ],
-        [
-          map { exists $_->{contexts}{trace}{dynamic_sampling_context} }
-            $transport->events_sent->@*
-        ]
-        ],
-        [[$sampling, $sampling], ['', '']];
+      is_deeply [map { +{ $_->headers->{trace}->%{qw(sample_rate sampled)} } }
+          $transport->envelopes->@*], [$sampling, $sampling];
     };
 
-    it 'returns an unsampled transaction without a client' => sub {
+    it 'returns a span that is not recorded without a client' => sub {
       Sentry::Scope->_reset;
 
-      is_deeply [ref start({ name => 'foo' }), start({})->sampled],
-        ['Sentry::Tracing::Transaction', 0];
+      is_deeply [ref start(), start()->is_recording],
+        ['Sentry::Tracing::NoopSpan', !!0];
     };
   };
 };

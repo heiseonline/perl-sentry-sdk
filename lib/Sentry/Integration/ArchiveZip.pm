@@ -73,9 +73,9 @@ sub _in_operation ($self, $op, $file, $zip, $code) {
     { op => $op, defined $file ? (description => basename($file)) : (), },
     $code,
     sub ($span, $error, $status = undef) {
-      return                          if !$span;
-      $span->status('internal_error') if defined $status && $status != _AZ_OK;
-      $span->data(_data($file, $zip));
+      return                     if !$span;
+      $span->set_status('error') if defined $status && $status != _AZ_OK;
+      $span->set_attributes(_data($file, $zip));
     }
   );
 }
@@ -158,13 +158,13 @@ Adding single files, directories or strings gets no span: their data is
 read when the archive is written. Operations calling each other (e.g.
 C<writeToFileNamed> calls C<writeToFileHandle>) get one span.
 
-The span is named after the file (its base name; none for a file handle),
-as the file I/O spans of the other Sentry SDKs. Its data are
+The span is named after the file (its base name; after its op for a file
+handle), as the file I/O spans of the other Sentry SDKs. Its attributes are
 C<file.size> (in bytes, of the archive, or of the extracted file),
 C<file.zip.member_count> (the members of the archive afterwards) and, only
 with L<Sentry::SDK/"send_default_pii">, the path as given in C<file.path>.
 Archive::Zip returns status codes instead of dying: a code other than
-C<AZ_OK> gives the span the status C<internal_error>. Return values and
+C<AZ_OK> gives the span the status C<error>. Return values and
 the error handler of Archive::Zip are unchanged; the stack traces in
 Archive::Zip's error messages show the SDK's frames between the
 application and Archive::Zip.

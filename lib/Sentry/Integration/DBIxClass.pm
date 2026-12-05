@@ -160,13 +160,14 @@ joins or prefetches name the source of the result set. Statements DBI
 runs on behalf of such a statement (e.g. fetching an inserted id, or those
 of C<on_connect_do> when it connects) are attributed to its source as well.
 
-Transactions: C<txn_do> is a span (op C<db.sql.transaction>, described by
-the name of the code if it is a named sub, else C<txn_do>, with the data
-of the connection) around the spans of the transaction: its C<BEGIN>,
+Database transactions: C<txn_do> is a span (op C<db.sql.transaction>,
+named after the code if it is a named sub, else C<txn_do>, with the
+attributes of the connection) around the spans of the database
+transaction: its C<BEGIN>,
 statements and C<COMMIT> or C<ROLLBACK> (see
 L<Sentry::Integration::DBI/"Transactions">), nested transactions and
 their savepoints. If the code dies, the span gets the status
-C<internal_error>; the exception stays the application's, no event is
+C<error>; the exception stays the application's, no event is
 sent for it, and its return value and context are unchanged.
 
   $schema->txn_do(\&My::App::Orders::import, $schema, $file);

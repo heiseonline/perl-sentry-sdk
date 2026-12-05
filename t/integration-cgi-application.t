@@ -4,7 +4,6 @@ use Local::Spec;
 
 use CGI;
 use Capture::Tiny qw(capture capture_stderr);
-use Local::Sent   qw(payloads_sent);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -192,7 +191,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
     },
     sdk  => sub ($name) { Sentry::SDK->set_transaction_name($name) },
     span => sub ($name) {
-      Sentry::SDK->get_current_span->transaction->set_name($name);
+      Sentry::SDK->get_current_span->root_span->set_name($name);
     },
   );
 
@@ -281,48 +280,88 @@ sub _exception ($event) {
   return $event->{exception} ? $event->{exception}{values}[-1] : {};
 }
 
+# The events and root spans (type root, attributes as plain values) sent,
+# in this order
+sub sent () {
+  Sentry::SDK->get_client->send_buffered('span');
+  return [
+    map {
+          $_->type eq 'event' ? $_->payload
+        : $_->type eq 'span' ? map { _root($_) }
+        grep { $_->{is_segment} }
+        $_->payload->{items}->@*
+        : ()
+    } map { $_->items->@* } $transport->envelopes->@*
+  ];
+}
+
+sub _root ($span) {
+  my $attributes = $span->{attributes};
+  return {
+    $span->%*,
+    type       => 'root',
+    attributes =>
+      { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* },
+  };
+}
+
+sub _is_root ($sent) { return ($sent->{type} // '') eq 'root' }
+
+sub _source ($sent) {
+  return _is_root($sent)
+    ? $sent->{attributes}{'sentry.segment.name.source'}
+    : undef;
+}
+
 sub summaries () {
   return [
     map { {
       type      => $_->{type} // 'event',
-      name      => $_->{transaction},
+      name      => _is_root($_) ? $_->{name} : $_->{transaction},
       message   => $_->{message} // _exception($_)->{value},
       mechanism => _exception($_)->{mechanism}{type},
-      status    => $_->{contexts}{trace}{status},
-    } } payloads_sent($transport)->@*
+      status    => _is_root($_) ? $_->{status} : undef,
+    } } sent()->@*
   ];
 }
 
+# As [type, name, source of the name]
 sub named () {
   return [
-    map { [$_->{type} // 'event', $_->@{qw(transaction transaction_info)}] }
-      payloads_sent($transport)->@*
+    map { [
+      $_->{type} // 'event',
+      _is_root($_) ? $_->{name} : $_->{transaction},
+      _source($_)
+    ] } sent()->@*
   ];
 }
 
-# How each event names the run mode
+# How each event and root span names the run mode. The tags are attributes
+# of the root span; contexts it does not get.
 sub run_modes () {
-  return [map { _run_mode_of($_) } payloads_sent($transport)->@*];
+  return [map { _run_mode_of($_) } sent()->@*];
 }
 
-sub _run_mode_of ($event) {
-  my $tags = $event->{tags};
+sub _run_mode_of ($sent) {
+  my $tags = _is_root($sent) ? $sent->{attributes} : $sent->{tags};
   return {
-    type        => $event->{type} // 'event',
-    transaction => $event->{transaction},
-    source      => ($event->{transaction_info} // {})->{source},
+    type        => $sent->{type} // 'event',
+    transaction => _is_root($sent) ? $sent->{name} : $sent->{transaction},
+    source      => _source($sent),
     tags        => {
       map { exists $tags->{$_} ? ($_ => $tags->{$_}) : () }
         qw(runmode runmode.requested cgiapp.class)
     },
-    cgiapp => $event->{contexts}{cgiapp},
+    cgiapp => _is_root($sent) ? undef : $sent->{contexts}{cgiapp},
   };
 }
 
-# Only transactions carry the source of their name
-sub event_and_transaction (%named) {
-  my %event = (%named, source => undef);
-  return [{ %event, type => 'event' }, { %named, type => 'transaction' }];
+# Only root spans carry the source of their name, only events the context
+sub event_and_root (%named) {
+  return [
+    { %named, source => undef, type => 'event' },
+    { %named, cgiapp => undef, type => 'root' }
+  ];
 }
 
 describe 'Sentry::Integration::CGIApplication' => sub {
@@ -344,7 +383,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           status    => undef,
         },
         {
-          type      => 'transaction',
+          type      => 'root',
           name      => 'GET My::Plain#hello',
           message   => undef,
           mechanism => undef,
@@ -358,7 +397,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       run_app('My::Redirecting', QUERY_STRING => 'rm=dies');
 
       is_deeply run_modes,
-        event_and_transaction(
+        event_and_root(
           transaction => 'GET My::Redirecting#hello',
           source      => 'component',
           tags        => {
@@ -374,7 +413,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       run_app('My::Redirecting', QUERY_STRING => 'rm=hello');
 
       is_deeply run_modes,
-        event_and_transaction(
+        event_and_root(
           transaction => 'GET My::Redirecting#hello',
           source      => 'component',
           tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
@@ -386,7 +425,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       run_app('My::Redirecting', QUERY_STRING => 'rm=x1234');
 
       is_deeply run_modes,
-        event_and_transaction(
+        event_and_root(
           transaction => 'GET My::Redirecting#hello',
           source      => 'component',
           tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
@@ -401,7 +440,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         [
           'late',
           {
-            type        => 'transaction',
+            type        => 'root',
             transaction => 'GET My::LateRunModes#late',
             source      => 'component',
             tags => { runmode => 'late', 'cgiapp.class' => 'My::LateRunModes' },
@@ -420,14 +459,14 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         [
           'no x1234',
           {
-            type        => 'transaction',
+            type        => 'root',
             transaction => 'GET My::Autoloading#AUTOLOAD',
             source      => 'component',
             tags        =>
             { runmode => 'AUTOLOAD', 'cgiapp.class' => 'My::Autoloading' },
-            cgiapp => { requested_run_mode => 'x1234' },
+            cgiapp => undef,
           },
-          event_and_transaction(
+          event_and_root(
             transaction => 'GET My::Autoloading#hello',
             source      => 'component',
             tags => { runmode => 'hello', 'cgiapp.class' => 'My::Autoloading' },
@@ -441,7 +480,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         and fail 'run must die';
 
       is_deeply run_modes,
-        event_and_transaction(
+        event_and_root(
           transaction => 'GET My::Plain#<unknown>',
           source      => 'component',
           tags   => { runmode => '<unknown>', 'cgiapp.class' => 'My::Plain' },
@@ -456,9 +495,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       and fail 'run must die';
 
     is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
-      [
-        ['event',       'auto.http.cgi_application', undef],
-        ['transaction', undef,                       'internal_error'],
+      [['event', 'auto.http.cgi_application', undef], ['root', undef, 'error'],
       ];
   };
 
@@ -470,7 +507,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     }
 
     is_deeply [map { _exception($_)->{stacktrace}{frames}[-1]{function} }
-      grep { !$_->{type} } payloads_sent($transport)->@*],
+      grep { !$_->{type} } sent()->@*],
       [
         'My::Callbacks::start (run mode)',
         'My::Callbacks::other (run mode)',
@@ -486,8 +523,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply named,
         [
-          map { ['transaction', $_, { source => 'component' }] }
-          'GET My::Keyed#show',
+          map { ['root', $_, 'component'] } 'GET My::Keyed#show',
           'GET My::Keyed#list',
           'GET My::Keyed#AUTOLOAD',
           'POST My::Keyed#show',
@@ -502,8 +538,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply named,
         [
-          ['event',       'GET /articles/:id', undef],
-          ['transaction', 'GET /articles/:id', { source => 'route' }],
+          ['event', 'GET /articles/:id', undef],
+          ['root',  'GET /articles/:id', 'route'],
         ];
     };
 
@@ -521,8 +557,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     it 'are named after the run mode without a route' => sub {
       run_app('My::Routed', PATH_INFO => '/nowhere');
 
-      is_deeply named,
-        [['transaction', 'GET My::Routed#home', { source => 'component' }]];
+      is_deeply named, [['root', 'GET My::Routed#home', 'component']];
     };
   };
 
@@ -530,36 +565,34 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     my $served = sub (%params) {
       my $query = join '&', map {"$_=$params{$_}"} sort keys %params;
       eval { run_app('My::FrontController', QUERY_STRING => $query); 1 };
-      return [map { [$_->[0], $_->[1], ($_->[2] // {})->{source}] }
-          named->@*];
+      return named;
     };
 
     it 'keep the name' => sub {
-      is_deeply $served->(),
-        [['transaction', 'GET My::Content::Article', 'custom']];
+      is_deeply $served->(), [['root', 'GET My::Content::Article', 'custom']];
     };
 
     it 'keep the name when the run mode dies' => sub {
       is_deeply $served->(fail => 1),
         [
-          ['event',       'GET My::Content::Article', undef],
-          ['transaction', 'GET My::Content::Article', 'custom'],
+          ['event', 'GET My::Content::Article', undef],
+          ['root',  'GET My::Content::Article', 'custom'],
         ];
     };
 
     it 'keep the name when error_mode answers' => sub {
       is_deeply $served->(fail => 1, error_page => 1),
         [
-          ['event',       'GET My::Content::Article', undef],
-          ['transaction', 'GET My::Content::Article', 'custom'],
+          ['event', 'GET My::Content::Article', undef],
+          ['root',  'GET My::Content::Article', 'custom'],
         ];
     };
 
     it 'keep the run mode for errors before the name is set' => sub {
       is_deeply $served->(fail_early => 1),
         [
-          ['event',       'GET My::FrontController#serve', undef],
-          ['transaction', 'GET My::FrontController#serve', 'component'],
+          ['event', 'GET My::FrontController#serve', undef],
+          ['root',  'GET My::FrontController#serve', 'component'],
         ];
     };
   };
@@ -571,8 +604,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
         is_deeply named,
           [
-            ['event',       'GET My::Page', undef],
-            ['transaction', 'GET My::Page', { source => 'custom' }],
+            ['event', 'GET My::Page', undef],
+            ['root',  'GET My::Page', 'custom'],
           ];
       };
     }
@@ -582,10 +615,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         QUERY_STRING => 'via=configure_scope&in_prerun=1');
 
       is_deeply named,
-        [
-          ['event',       'GET My::Page', undef],
-          ['transaction', 'GET My::Page', { source => 'custom' }],
-        ];
+        [['event', 'GET My::Page', undef], ['root', 'GET My::Page', 'custom'],];
     };
 
     it 'carry the name to the error of the request' => sub {
@@ -596,10 +626,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       } and fail 'run must die';
 
       is_deeply named,
-        [
-          ['event',       'GET My::Page', undef],
-          ['transaction', 'GET My::Page', { source => 'custom' }],
-        ];
+        [['event', 'GET My::Page', undef], ['root', 'GET My::Page', 'custom'],];
     };
 
     it 'are named after the run mode otherwise' => sub {
@@ -607,8 +634,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply named,
         [
-          ['event',       'GET My::Renaming#page', undef],
-          ['transaction', 'GET My::Renaming#page', { source => 'component' }],
+          ['event', 'GET My::Renaming#page', undef],
+          ['root',  'GET My::Renaming#page', 'component'],
         ];
     };
   };
@@ -617,7 +644,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     eval { run_app('My::Plain', QUERY_STRING => 'rm=throws'); 1 }
       and fail 'run must die';
 
-    my ($event) = grep { $_->{exception} } payloads_sent($transport)->@*;
+    my ($event) = grep { $_->{exception} } sent()->@*;
     my @frames = _exception($event)->{stacktrace}{frames}->@*;
     is_deeply [map { $_->{function} } @frames[-4 .. -1]],
       [map {"My::Plain::$_"} qw(throws level1 level2 level3)];
@@ -648,15 +675,13 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       and fail 'run must die';
 
     is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
-      [
-        ['event',       'auto.http.cgi_application', undef],
-        ['transaction', undef,                       'internal_error'],
+      [['event', 'auto.http.cgi_application', undef], ['root', undef, 'error'],
       ];
   };
 
   # As without the SDK: the error is captured in CGI::Application's error
-  # hook, whose callbacks see an empty $@; the transaction ends while perl
-  # unwinds, where a destructor sees the exception it unwinds with
+  # hook, whose callbacks see an empty $@; the span ends while perl unwinds,
+  # where a destructor sees the exception it unwinds with
   it 'shows hooks run while a request unwinds its exception in $@' => sub {
     my %seen;
     my $seeing = sub ($name) {
@@ -667,16 +692,15 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       };
     };
     Sentry::SDK->init({
-      transport               => $transport,
-      traces_sample_rate      => 1,
-      before_send             => $seeing->('before_send'),
-      before_send_transaction => $seeing->('before_send_transaction'),
+      transport          => $transport,
+      traces_sample_rate => 1,
+      before_send        => $seeing->('before_send'),
+      before_send_span   => $seeing->('before_send_span'),
     });
     my $error
       = eval { run_app('My::Plain', QUERY_STRING => 'rm=dies'); '' } // $@;
 
-    is_deeply \%seen,
-      { before_send => '', before_send_transaction => $error };
+    is_deeply \%seen, { before_send => '', before_send_span => $error };
   };
 
   it 'captures exceptions while the application is created' => sub {
@@ -724,7 +748,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     };
 
     is_deeply [$response =~ /(hello)\z/, map { $_->{type} } summaries->@*],
-      ['hello', 'event', 'transaction'];
+      ['hello', 'event', 'root'];
   };
 
   it 'leaves applications alone when it is not enabled' => sub {
@@ -734,10 +758,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       default_integrations => 0,
     });
 
-    is_deeply [
-      run_app('My::Plain') =~ /(hello)\z/,
-      scalar payloads_sent($transport)->@*
-      ],
+    is_deeply [run_app('My::Plain') =~ /(hello)\z/, scalar sent()->@*],
       ['hello', 1];
   };
 };

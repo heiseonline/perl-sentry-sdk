@@ -88,9 +88,14 @@ describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
     @scopes_in_prerun = ();
   };
 
+  # A client of its own per case (the plugin initializes again when a
+  # SENTRY_* variable changes): what a client sends in batches, such as
+  # spans, goes to the transport it was created with
+  my $case = 0;
   around sub ($example) {
     no warnings 'redefine';
     local *Sentry::Client::transport = sub {$transport};
+    local $ENV{SENTRY_DIST} = 'case ' . ++$case;
     $example->();
   };
 
@@ -98,8 +103,8 @@ describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
     it "reports exceptions and requests of $class once" => sub {
       run_app($class);
 
-      is_deeply [map { $_->{type} // 'error' } $transport->events_sent->@*],
-        ['error', 'transaction'];
+      is_deeply [map { $_->type }
+        map { $_->items->@* } $transport->envelopes->@*], ['event', 'span'];
     };
 
     it "starts the request of $class before cgiapp_prerun" => sub {

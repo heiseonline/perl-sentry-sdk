@@ -32,10 +32,8 @@ sub template (@options) {
 }
 
 sub span_of ($name) {
-  return [
-    'template.render', $name, undef, 'auto.template.html_template_pro',
-    'transaction'
-  ];
+  return ['template.render', $name, 'ok', 'auto.template.html_template_pro',
+    'root'];
 }
 
 describe 'Sentry::Integration::HTMLTemplatePro' => sub {
@@ -71,7 +69,7 @@ describe 'Sentry::Integration::HTMLTemplatePro' => sub {
     is $output, '<h1>Hi</h1>';
   };
 
-  it 'renders as without the SDK outside of a transaction' => sub {
+  it 'renders as without the SDK outside of a span' => sub {
     my $template = template(filename => 'page.tmpl');
     $template->param(text => 'x');
 

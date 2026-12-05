@@ -11,10 +11,10 @@ sub unset_options () {
   return
     map { ($_ => undef) }
     qw(_metadata attach_stacktrace background_sender before_breadcrumb before_send
-    before_send_feedback before_send_log before_send_metric before_send_transaction ca_certs debug default_integrations denylist disabled_integrations dist
+    before_send_feedback before_send_log before_send_metric before_send_span ca_certs debug default_integrations denylist disabled_integrations dist
     dsn enable_logs environment event_scrubber functions_to_trace http_proxy http_timeout https_proxy ignore_errors
-    ignore_transactions in_app_exclude in_app_include include_source_context
-    integrations max_attachment_size max_breadcrumbs max_request_body_size max_spans
+    ignore_spans in_app_exclude in_app_include include_source_context
+    integrations max_attachment_size max_breadcrumbs max_request_body_size
     max_value_length normalize_depth normalize_max_breadth org_id pii_denylist project_root
     record_sql_params release sample_rate send_client_reports send_default_pii
     server_name shutdown_timeout source_context_exclude strict_trace_continuation

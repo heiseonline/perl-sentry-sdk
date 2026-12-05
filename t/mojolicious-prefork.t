@@ -162,10 +162,19 @@ sub request_in_background ($url) {
 
 sub payload ($record) { $record->{envelope}{items}[0]{payload} }
 
+# The name of the request of an event, or of the root span (of a request)
+# in a span envelope
+sub request_name ($envelope) {
+  my $item = $envelope->{items}[0];
+  return $item->{payload}{transaction} if $item->{header}{type} ne 'span';
+  my ($root) = grep { $_->{is_segment} } $item->{payload}{items}->@*;
+  return $root && $root->{name};
+}
+
 sub describe_record ($record) {
   my $payload = payload($record);
   my $item    = $record->{envelope}{items}[0]{header}{type};
-  return [$item, $payload->{transaction}] if $item eq 'transaction';
+  return ['root_span', request_name($record->{envelope})] if $item eq 'span';
   return [$item,
     $payload->{message}
       // ($payload->{exception}{values}[-1]{value} // '') =~ s/\n\z//r];
@@ -174,7 +183,7 @@ sub describe_record ($record) {
 sub of_requests ($received) {
   return [sort { "@$a" cmp "@$b" }
     map { describe_record($_) }
-    grep { (payload($_)->{transaction} // '') =~ /\AGET / } $received->@*];
+    grep { (request_name($_->{envelope}) // '') =~ /\AGET / } $received->@*];
 }
 
 # How many processes used a connection, or a trace outside of requests
@@ -193,7 +202,8 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
     my $stderr   = stop_server($pid, 'QUIT');
     my $received = $sentry->received;
 
-    my @outside = grep { !defined payload($_)->{transaction} } $received->@*;
+    my @outside
+      = grep { !defined request_name($_->{envelope}) } $received->@*;
     is_deeply {
       messages => [sort map { payload($_)->{message} // () } @outside],
       processes_per_connection =>
@@ -261,9 +271,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
     # Answers late: the worker exits while waiting for the response
     my $sentry = Local::FakeSentry->start(
       delay => sub ($envelope) {
-        ($envelope->{items}[0]{payload}{transaction} // '') eq 'GET /slow'
-          ? 1.5
-          : 0;
+        (request_name($envelope) // '') eq 'GET /slow' ? 1.5 : 0;
       }
     );
     my ($pid, $url) = start_server($sentry, 1);
@@ -276,7 +284,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       of_requests($sentry->received),
       [grep { payload($_)->{exception} } $sentry->received->@*], $stderr
       ],
-      ['ok', [['transaction', 'GET /slow']], [], ''];
+      ['ok', [['root_span', 'GET /slow']], [], ''];
   };
 
   it 'sends the events of a worker that reached its accepts limit' => sub {
@@ -288,7 +296,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
     is_deeply [\@statuses, of_requests($sentry->received), $stderr],
       [
         [500, 500],
-        [(['event', 'boom']) x 2, (['transaction', 'GET /die']) x 2], ''
+        [(['event', 'boom']) x 2, (['root_span', 'GET /die']) x 2], ''
       ];
   };
 
@@ -324,7 +332,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       },
       {
         status   => 500,
-        requests => [['event', 'boom'], ['transaction', 'GET /die']],
+        requests => [['event', 'boom'], ['root_span', 'GET /die']],
         exited   => !!1,
         stderr   => '',
       };
@@ -344,7 +352,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
 
     is_deeply [$status, workers($sentry), of_requests($sentry->received),
       $stderr],
-      ['ok', 2, [['transaction', 'GET /block']], ''];
+      ['ok', 2, [['root_span', 'GET /block']], ''];
   };
 };
 

@@ -31,7 +31,7 @@ close $fh or die "$path/page.xsl: $!";
 
 sub document ($xml) { XML::LibXML->load_xml(string => $xml) }
 
-sub span_of ($op, $name, $parent = 'transaction', $status = undef) {
+sub span_of ($op, $name, $parent = 'root', $status = 'ok') {
   return [$op, $name, $status, 'auto.template.libxslt', $parent];
 }
 
@@ -74,6 +74,7 @@ describe 'Sentry::Integration::LibXSLT' => sub {
       ];
   };
 
+  # In the order they end: children before their parent
   it 'makes spans of registered functions children of the stylesheet' => sub {
     my $stylesheet = $xslt->parse_stylesheet(document($xsl));
     $stylesheet->register_function('urn:my', 'call',
@@ -85,8 +86,8 @@ describe 'Sentry::Integration::LibXSLT' => sub {
       }),
       [
         [
-          span_of('template.render', '<inline>'),
           span_of('template.parse',  "$path/page.xsl", '<inline>'),
+          span_of('template.render', '<inline>'),
         ],
         'called'
       ];
@@ -102,11 +103,10 @@ describe 'Sentry::Integration::LibXSLT' => sub {
     is_deeply recorded_spans(sub {
       eval { $stylesheet->transform(document('<fail/>')) };
       return;
-      })->[0],
-      [span_of('template.render', '<inline>', 'transaction', 'internal_error')];
+    })->[0], [span_of('template.render', '<inline>', 'root', 'error')];
   };
 
-  it 'transforms as without the SDK outside of a transaction' => sub {
+  it 'transforms as without the SDK outside of a span' => sub {
     my $stylesheet = $xslt->parse_stylesheet(document($xsl));
 
     is_deeply [

@@ -113,9 +113,9 @@ sub _on_event ($self, $spans, $event) {
     $self->_started($spans, $event);
   } elsif ($type eq 'command_succeeded' || $type eq 'command_failed') {
     my $span = delete $spans->{ $event->{requestId} // '' } or return;
-    $span->status($type eq 'command_failed' ? 'internal_error' : 'ok');
+    $span->set_status($type eq 'command_failed' ? 'error' : 'ok');
     $self->add_query_source($span);
-    $span->finish;
+    $span->end;
   }
   return;
 }
@@ -153,12 +153,8 @@ sub _started ($self, $spans, $event) {
     if $self->breadcrumbs;
 
   my $parent = $self->tracing && Sentry::Scope->get_active_span or return;
-  $spans->{ $event->{requestId} // '' } = $parent->start_child({
-    origin      => $self->origin,
-    op          => 'db',
-    description => $description,
-    data        => \%data,
-  });
+  $spans->{ $event->{requestId} // '' } = $self->start_child_span($parent,
+    { op => 'db', description => $description, data => \%data });
   return;
 }
 
@@ -347,7 +343,7 @@ C<monitoring_callback> for it, also those made before
 L<Sentry::SDK/"init">; a callback the application passes is called as
 well.
 
-The description is the command as JSON. Without
+The span is named after the command as JSON. Without
 L<Sentry::SDK/"send_default_pii">, values are replaced by C<%s>, as in
 sentry-python: but for the names of collections and indexes and options
 like C<limit>, C<ordered> and C<singleBatch>; filters (C<filter>, C<query>,
@@ -369,8 +365,8 @@ are described by their name only. Spans and breadcrumbs carry the attributes sen
 sends: C<db.system.name> (C<mongodb>), C<db.driver.name> (C<MongoDB>),
 C<db.namespace> (the database), C<db.operation.name> (the command),
 C<db.collection.name> (if the command names one), C<db.query.text> (the
-description), C<server.address> and C<server.port>. Failed commands get the
-status C<internal_error>, the others C<ok>.
+span's name), C<server.address> and C<server.port>. Failed commands get the
+status C<error>, the others C<ok>.
 
 It relies on internals of the driver: C<BUILD> of
 L<MongoDB::MongoClient> and the hash key its C<monitoring_callback> is

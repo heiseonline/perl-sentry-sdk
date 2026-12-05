@@ -7,13 +7,30 @@ BEGIN {
     if !eval { require MongoDB::MongoClient; 1 };
 }
 
-use Local::Client qw(init_db_client);
+use Local::Client   qw(init_db_client);
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
 use Sentry::Integration::MongoDB;
 use Sentry::Scope;
-use Sentry::Tracing::Span;
+use Sentry::Transport::Memory;
 use Tie::IxHash;
 
 Sentry::Integration::MongoDB->new->setup_once;
+
+# Spans are sent to memory, as with Sentry::Test
+sub client (%options) {
+  init_db_client(
+    traces_sample_rate => 1,
+    transport          => Sentry::Transport::Memory->new,
+    %options
+  );
+  return;
+}
+
+# The spans of the root, in the order they ended
+sub children ($root) {
+  return
+    grep { ($_->{parent_span_id} // '') eq $root->span_id } sent_spans()->@*;
+}
 
 # The driver's documents keep the order of their fields
 sub doc (@pairs) {
@@ -46,9 +63,8 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   before each => sub {
     Sentry::Scope->_reset;
-    init_db_client();
-    $span = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($span);
+    client();
+    $span   = start_root_span();
     @events = ();
     $client = MongoDB::MongoClient->new(
       host                => 'mongodb://127.0.0.1:9',
@@ -58,8 +74,11 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   my $recorded = sub {
     return [
-      map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
-        $span->spans->@*
+      map { [
+        $_->{attributes}{'sentry.op'}, $_->{name},
+        attributes_of($_),             $_->{status},
+        $_->{attributes}{'sentry.origin'}
+      ] } children($span)
     ];
   };
 
@@ -105,7 +124,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ],
     ));
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children($span)],
       [   '{"aggregate":"places","pipeline":[{"$geoNear":{"near":"%s",'
         . '"distanceField":"%s"}},{"$search":{"text":"%s"}},{"$skip":10},'
         . '{"$limit":5}]}'
@@ -128,7 +147,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       updates => [doc(q => doc(name => 'jane'), u => doc(age => 31))],
     ));
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children($span)],
       [
           '{"insert":"users","documents":[{"name":"%s",'
         . '"password":"[Filtered]"}],'
@@ -150,7 +169,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
     $run->(doc(find => 'users'));
 
     is_deeply [
-      [map { $_->description } $span->spans->@*],
+      [map { $_->{name} } children($span)],
       [
         map { $_->{message} }
           Sentry::Scope->get_isolation_scope->breadcrumbs->@*
@@ -174,7 +193,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       'server.address' => 'db.example.com',
       'server.port'    => 27017,
     );
-    is_deeply [map { $_->data } $span->spans->@*],
+    is_deeply [map { attributes_of($_) } children($span)],
       [
         {
           %data,
@@ -213,21 +232,18 @@ describe 'Sentry::Integration::MongoDB' => sub {
   };
 
   it 'records values with send_default_pii' => sub {
-    init_db_client(send_default_pii => 1);
+    client(send_default_pii => 1);
     $run->(doc(find => 'users', filter => doc(name => 'jane')));
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children($span)],
       ['{"find":"users","filter":{"name":"jane"}}'];
   };
 
   it 'names the code of slow commands' => sub {
-    init_db_client(
-      enable_db_query_source       => 1,
-      db_query_source_threshold_ms => 0
-    );
+    client(enable_db_query_source => 1, db_query_source_threshold_ms => 0);
     $run->(doc(find => 'users'));
 
-    my %data = $span->spans->[0]->data->%*;
+    my %data = attributes_of((children($span))[0])->%*;
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
@@ -239,7 +255,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   # As everywhere in the SDK: credentials are no personal data
   it 'filters credentials also with send_default_pii' => sub {
-    init_db_client(send_default_pii => 1);
+    client(send_default_pii => 1);
     $run->(doc(
       insert    => 'users',
       documents => [
@@ -251,7 +267,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ],
     ));
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children($span)],
       [   '{"insert":"users","documents":[{"name":"jane",'
         . '"password":"[Filtered]","profile":{"api_key":"[Filtered]",'
         . '"city":"Hanover"}}]}'
@@ -260,17 +276,19 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   # "key" is a credential in data, but the syntax of commands
   it 'filters credentials in data only' => sub {
+    my @names;
     for my $pii (0, 1) {
-      init_db_client(send_default_pii => $pii);
+      client(send_default_pii => $pii);
       $run->(doc(
         createIndexes => 'users',
         indexes       => [doc(key => doc(email => 1), name => 'email_1')],
       ));
       $run->(
         doc(distinct => 'users', key => 'email', query => doc(key => 'k')));
+      push @names, map { $_->{name} } children($span);
     }
 
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply \@names,
       [
           '{"createIndexes":"users","indexes":[{"key":{"email":1},'
         . '"name":"email_1"}]}',
@@ -283,7 +301,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   # E.g. a bulk insert of big documents
   it 'limits the values shown with send_default_pii' => sub {
-    init_db_client(send_default_pii => 1, max_value_length => 5);
+    client(send_default_pii => 1, max_value_length => 5);
     my $deep = 'bottom';
     $deep = doc(level => $deep) for 1 .. 11;
     $run->(doc(
@@ -307,7 +325,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
     $nested_shown = "{\"level\":$nested_shown}" for 1 .. 9;
 
     # 1000 values: 9 documents of 1 + 100 fields, 1 + 90
-    is_deeply [map { $_->description } $span->spans->@*],
+    is_deeply [map { $_->{name} } children($span)],
       [
           '{"insert":"users","documents":['
         . join(',', map {qq({"n":$_,"text":"lo..."})} 1 .. 100)
@@ -324,7 +342,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
   it 'marks failed commands' => sub {
     $run->(doc(find => 'users'), 'command_failed');
 
-    is_deeply [map { $_->status } $span->spans->@*], ['internal_error'];
+    is_deeply [map { $_->{status} } children($span)], ['error'];
   };
 
   it 'adds breadcrumbs' => sub {
@@ -343,7 +361,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    init_db_client(default_integrations => 0);
+    client(default_integrations => 0);
     $run->(doc(find => 'users'));
 
     is_deeply [$recorded->(), [grep {/^command/} @events]],

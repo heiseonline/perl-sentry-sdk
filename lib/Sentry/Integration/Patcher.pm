@@ -413,7 +413,7 @@ C<__DIE__> get the relocated messages.
 
 Runs callbacks of modules that were loaded without passing the C<@INC> hook,
 e.g. from a directory put in front of it after C<init>. Runs whenever a
-transaction starts (see L<Sentry::Client/"before_start_transaction">).
+root span starts (see L<Sentry::Client/"before_start_root_span">).
 
 =head2 around
 

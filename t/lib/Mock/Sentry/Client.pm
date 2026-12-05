@@ -11,7 +11,7 @@ has event_id => 'mock-event-id';
 
 sub is_active ($self) {1}
 
-sub before_start_transaction ($self) {return}
+sub before_start_root_span ($self) {return}
 
 has options => sub { { max_breadcrumbs => 100 } };
 

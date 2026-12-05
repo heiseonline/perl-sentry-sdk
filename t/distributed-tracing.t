@@ -49,27 +49,38 @@ $frontend->routes->get(
   }
 );
 
-# The transactions and errors sent, by the path of their request
+# The root spans and errors sent, by the path of their request, and all
+# spans
 sub sent () {
-  my %sent;
+  my %sent = (spans => []);
   for my $envelope ($transport->envelopes->@*) {
     my ($item) = $envelope->items->@*;
-    my $event  = $item->payload;
+    if ($item->type eq 'span') {
+      for my $span ($item->payload->{items}->@*) {
+        push $sent{spans}->@*, $span;
+        my $url = $span->{attributes}{'url.full'} or next;
+        my ($path) = $url->{value} =~ m{\Ahttps?://[^/]+(/[^/?]*)};
+        $sent{$path}{span} = { span => $span, envelope => $envelope }
+          if $span->{is_segment};
+      }
+      next;
+    }
+    my $event = $item->payload;
     my ($path) = $event->{request}{url} =~ m{\Ahttps?://[^/]+(/[^/?]*)};
     $sent{$path}{ $item->type } = { event => $event, envelope => $envelope };
   }
   return \%sent;
 }
 
-# The frontend's transaction ends once the response is out, i.e. after the
-# test's user agent has got it
+# The frontend's span ends once the response is out, i.e. after the test's
+# user agent has got it
 sub request ($path) {
   my $t = Test::Mojo->new($frontend)->get_ok($path);
 
   my $loop = $t->ua->ioloop;
   my $timed_out;
   my $timer = $loop->timer(5 => sub { $timed_out = 1 });
-  $loop->one_tick while !$timed_out && !sent()->{'/frontend'}{transaction};
+  $loop->one_tick while !$timed_out && !sent()->{'/frontend'}{span};
   $loop->remove($timer);
   return sent();
 }
@@ -82,32 +93,29 @@ describe 'A trace across services' => sub {
   it 'is one trace, the backend continuing the request of the frontend' =>
     sub {
       my $sent     = request('/frontend/backend');
-      my $frontend = $sent->{'/frontend'}{transaction};
-      my $backend  = $sent->{'/backend'}{transaction};
+      my $frontend = $sent->{'/frontend'}{span};
+      my $backend  = $sent->{'/backend'}{span};
       my ($client_span)
-      = grep { $_->{op} eq 'http.client' } $frontend->{event}{spans}->@*;
-      my ($frontend_trace, $backend_trace)
-      = map { $_->{event}{contexts}{trace} } $frontend, $backend;
+      = grep { $_->{attributes}{'sentry.op'}{value} eq 'http.client' }
+      $sent->{spans}->@*;
 
       is_deeply [
-        $backend_trace->{trace_id},
-        $backend_trace->{parent_span_id},
+        $backend->{span}{trace_id},
+        $backend->{span}{parent_span_id},
         $backend->{envelope}->headers->{trace},
         $frontend->{envelope}->headers->{trace}{transaction},
       ],
       [
-        $frontend_trace->{trace_id},
-        $client_span->{span_id},
-        $frontend->{envelope}->headers->{trace},
-        $frontend->{event}{transaction},
+        $frontend->{span}{trace_id},             $client_span->{span_id},
+        $frontend->{envelope}->headers->{trace}, $frontend->{span}{name},
       ];
     };
 
   it 'links the errors of the backend to the trace' => sub {
-    my $sent        = request('/frontend/backend-dies');
-    my $frontend    = $sent->{'/frontend'}{transaction}{event};
-    my $transaction = $sent->{'/backend-dies'}{transaction}{event};
-    my $error       = $sent->{'/backend-dies'}{event};
+    my $sent     = request('/frontend/backend-dies');
+    my $frontend = $sent->{'/frontend'}{span};
+    my $backend  = $sent->{'/backend-dies'}{span}{span};
+    my $error    = $sent->{'/backend-dies'}{event};
 
     is_deeply [
       $error->{event}{contexts}{trace}{trace_id},
@@ -115,9 +123,8 @@ describe 'A trace across services' => sub {
       $error->{envelope}->headers->{trace}
       ],
       [
-        $frontend->{contexts}{trace}{trace_id},
-        $transaction->{contexts}{trace}{span_id},
-        $sent->{'/frontend'}{transaction}{envelope}->headers->{trace}
+        $frontend->{span}{trace_id}, $backend->{span_id},
+        $frontend->{envelope}->headers->{trace}
       ];
   };
 };

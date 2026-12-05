@@ -92,7 +92,7 @@ sub _fail ($env, $request, $error) {
     // $request->release_before_response;
 }
 
-# The transaction ends with the status once the application has answered.
+# The request's span ends with the status once the application has answered.
 # Sending waits until the server has written the response: until its
 # cleanup phase if it has one (psgix.cleanup), else until it closes the body.
 sub _responded ($env, $request, $res) {
@@ -164,20 +164,20 @@ Plack::Middleware::SentrySDK - Sentry for PSGI applications
 =head1 DESCRIPTION
 
 Every request runs in its own isolation and current scope (see
-L<Sentry::SDK/"SCOPES">) and gets a transaction (op C<http.server>, named
+L<Sentry::SDK/"SCOPES">) and gets a root span (op C<http.server>, named
 after method and path with ids and tokens replaced by C<*>, source C<url>, ending with the HTTP status of the
 response). Exceptions of the application are captured as unhandled
-(mechanism C<auto.http.plack>) and rethrown; the transaction then ends with
-C<internal_error>. Frameworks instrumented on their own
+(mechanism C<auto.http.plack>) and rethrown; the span then ends with the
+status C<error>. Frameworks instrumented on their own
 (L<Mojolicious::Plugin::SentrySDK>, L<CGI::Application>) adopt the request:
-they rename the transaction, and no second one is started.
+they rename it, and no second span is started.
 
 Sentry clusters names of source C<url> into patterns itself, also where
 the middleware leaves a part (e.g. slugs: C</articles/*>). To group by
-route regardless, name the transaction after it with
+route regardless, name the request after it with
 C<< Sentry::SDK->set_transaction_name($route, 'route') >> (see
 L<Sentry::SDK/"set_transaction_name">): Sentry groups performance data by
-transaction name.
+the names of the requests' spans.
 
 Options given to C<enable> initialize the SDK (see L<Sentry::SDK/"init">)
 when the application is built. Without options, initialize it yourself

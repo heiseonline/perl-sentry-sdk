@@ -353,15 +353,15 @@ describe 'Sentry::Integration::Patcher' => sub {
       is $ran, 1;
     };
 
-    it 'catches up with them when a transaction starts' => sub {
+    it 'catches up with them when a root span starts' => sub {
       my $ran = 0;
       Sentry::SDK->init({
         transport            => Sentry::Transport::Memory->new,
         default_integrations => 0,
       });
-      when_loaded('Lazy::BeforeTransaction' => sub { $ran++ });
-      $INC{'Lazy/BeforeTransaction.pm'} = __FILE__;
-      Sentry::Scope->get_current_scope->start_transaction({ name => 'job' });
+      when_loaded('Lazy::BeforeRootSpan' => sub { $ran++ });
+      $INC{'Lazy/BeforeRootSpan.pm'} = __FILE__;
+      Sentry::Scope->get_current_scope->start_span({ name => 'job' });
       Sentry::SDK->close;
       Sentry::Scope->_reset;
 
@@ -369,11 +369,11 @@ describe 'Sentry::Integration::Patcher' => sub {
     };
 
     # The client sets up the integrations, whose patches these are
-    it 'leaves them be at a transaction without client' => sub {
+    it 'leaves them be at a root span without client' => sub {
       my $ran = 0;
       when_loaded('Lazy::WithoutClient' => sub { $ran++ });
       local $INC{'Lazy/WithoutClient.pm'} = __FILE__;
-      Sentry::Scope->get_current_scope->start_transaction({ name => 'job' });
+      Sentry::Scope->get_current_scope->start_span({ name => 'job' })->end;
 
       is $ran, 0;
     };

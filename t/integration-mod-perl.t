@@ -12,7 +12,6 @@ use APR::Table;
 use CGI;
 use Capture::Tiny  qw(capture capture_stderr);
 use Local::ModPerl qw(serve);
-use Local::Sent    qw(payloads_sent);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -38,20 +37,53 @@ sub request (%args) {
   );
 }
 
+# The events and root spans (of requests, with plain attribute values, as
+# type root_span) sent, in the order they were sent
+sub payloads_sent ($transport) {
+  return [
+    map {
+          $_->type eq 'event' ? $_->payload
+        : $_->type eq 'span' ? map { root_span($_) }
+        grep { $_->{is_segment} }
+        $_->payload->{items}->@*
+        : ()
+    } map { $_->items->@* } $transport->envelopes->@*
+  ];
+}
+
+sub root_span ($span) {
+  my $attributes = $span->{attributes};
+  return {
+    $span->%*,
+    type       => 'root_span',
+    attributes =>
+      { map { ($_ => $attributes->{$_}{value}) } keys $attributes->%* },
+  };
+}
+
 sub summaries () {
   return [
-    map { {
-      type    => $_->{type} // 'event',
-      name    => $_->{transaction},
-      source  => $_->{transaction_info}{source},
-      status  => $_->{contexts}{trace}{status},
-      message => $_->{message}
-        // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
-      mechanism => $_->{exception}
-      ? $_->{exception}{values}[-1]{mechanism}{type}
-      : undef,
-      user => $_->{user},
-    } } payloads_sent($transport)->@*
+    map {
+      my $span       = $_->{type};
+      my $attributes = $_->{attributes} // {};
+      +{
+        type    => $_->{type} // 'event',
+        name    => $span ? $_->{name} : $_->{transaction},
+        source  => $attributes->{'sentry.segment.name.source'},
+        status  => $_->{status},
+        message => $_->{message}
+          // ($_->{exception} ? $_->{exception}{values}[-1]{value} : undef),
+        mechanism => $_->{exception}
+        ? $_->{exception}{values}[-1]{mechanism}{type}
+        : undef,
+        user => $span
+        ? (
+          defined $attributes->{'user.id'}
+          ? { id => $attributes->{'user.id'} }
+          : undef)
+        : $_->{user},
+      }
+    } payloads_sent($transport)->@*
   ];
 }
 
@@ -110,7 +142,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     ok(Sentry::Runtime->is_web_application);
   };
 
-  it 'gives every request a transaction and its scopes' => sub {
+  it 'gives every request a root span and its scopes' => sub {
     my @in_request;
     serve(
       request(
@@ -142,7 +174,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
             user      => { id => 'jane' },
           },
           {
-            type      => 'transaction',
+            type      => 'root_span',
             name      => 'GET /perl/hello.pl',
             source    => 'url',
             status    => 'ok',
@@ -212,8 +244,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
     is_deeply [map { [$_->@{qw(type message mechanism status)}] }
         summaries->@*],
       [
-        ['event',       'oops', 'auto.http.mod_perl', undef],
-        ['transaction', undef,  undef,                'internal_error'],
+        ['event',     'oops', 'auto.http.mod_perl', undef],
+        ['root_span', undef,  undef,                'error'],
       ];
   };
 
@@ -241,7 +273,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     );
 
     is_deeply [map { [$_->@{qw(type message status)}] } summaries->@*],
-      [['transaction', undef, 'internal_error']];
+      [['root_span', undef, 'error']];
   };
 
   it 'captures what a handler of another module died with' => sub {
@@ -251,7 +283,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     );
 
     is_deeply [map { [$_->@{qw(type message)}] } summaries->@*],
-      [['event', 'access check failed'], ['transaction', undef]];
+      [['event', 'access check failed'], ['root_span', undef]];
   };
 
   it 'leaves an error the application captured alone' => sub {
@@ -265,7 +297,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     );
 
     is_deeply [map { [$_->@{qw(type message)}] } summaries->@*],
-      [['event', 'oops'], ['transaction', undef]];
+      [['event', 'oops'], ['root_span', undef]];
   };
 
   it 'names requests of methods it does not know _OTHER' => sub {
@@ -274,12 +306,13 @@ describe 'Sentry::Integration::ModPerl' => sub {
     is summaries->[0]{name}, '_OTHER /';
   };
 
-  it 'ends requests the client aborted as cancelled' => sub {
+  it 'ends requests the client aborted as cancelled, no error' => sub {
     my $r = request();
     $r->connection->aborted(1);
+    $r->status(500);
     serve($r, sub ($r) { });
 
-    is summaries->[0]{status}, 'cancelled';
+    is summaries->[0]{status}, 'ok';
   };
 
   # Apache's parent waking its children
@@ -324,16 +357,27 @@ describe 'Sentry::Integration::ModPerl' => sub {
       }
     );
 
-    is_deeply [map { [$_->@{qw(type transaction request)}] }
-        payloads_sent($transport)->@*],
+    is_deeply [
+      map {
+        my $attributes = $_->{attributes};
+        [
+          $_->@{qw(type name)},
+          {
+            map  { ($_ => $attributes->{$_}) }
+            grep {/\A(?:url|http\.request)\./} keys $attributes->%*
+          }
+        ]
+      } payloads_sent($transport)->@*
+      ],
       [[
-        'transaction',
+        'root_span',
         'GET My::App#hello',
         {
-          url          => 'http://example.com/cgi-bin/app.pl',
-          method       => 'GET',
-          query_string => { page => 2 },
-          headers      => { Host => 'example.com', 'User-Agent' => 'test' },
+          'url.full'                 => 'http://example.com/cgi-bin/app.pl',
+          'http.request.method'      => 'GET',
+          'url.query'                => 'page=2',
+          'http.request.header.host' => ['example.com'],
+          'http.request.header.user-agent' => ['test'],
         }
       ]];
   };
@@ -351,8 +395,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
     is_deeply [map { [$_->@{qw(type name source message)}] } summaries->@*],
       [
-        ['event',       'GET My::Page', undef,    'hello'],
-        ['transaction', 'GET My::Page', 'custom', undef],
+        ['event',     'GET My::Page', undef,    'hello'],
+        ['root_span', 'GET My::Page', 'custom', undef],
       ];
   };
 
@@ -369,8 +413,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
       is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
         [
-          ['event',       'auto.http.cgi_application', undef],
-          ['transaction', undef,                       'internal_error'],
+          ['event',     'auto.http.cgi_application', undef],
+          ['root_span', undef,                       'error'],
         ];
     };
   }
@@ -417,8 +461,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
       is_deeply [map { [$_->@{qw(type name message status)}] } summaries->@*],
       [
-        ['event',       'GET /redirects', 'redirect target died', undef],
-        ['transaction', 'GET /redirects', undef, 'internal_error'],
+        ['event',     'GET /redirects', 'redirect target died', undef],
+        ['root_span', 'GET /redirects', undef,                  'error'],
       ];
     };
 
@@ -444,10 +488,10 @@ describe 'Sentry::Integration::ModPerl' => sub {
       map { [$_->@{qw(type message user)}] } summaries->@*],
       [
         1,
-        ['event',       'initialized', { id => 'jane' }],
-        ['transaction', undef,         { id => 'jane' }],
-        ['event',       'next',        undef],
-        ['transaction', undef,         undef],
+        ['event',     'initialized', { id => 'jane' }],
+        ['root_span', undef,         { id => 'jane' }],
+        ['event',     'next',        undef],
+        ['root_span', undef,         undef],
       ];
   };
 
