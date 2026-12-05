@@ -39,7 +39,6 @@ on 'test' => sub {
   requires 'Exception::Class';
   requires 'LWP::UserAgent';
   requires 'URI';
-  requires 'Test::Spec';
   requires 'Try::Tiny';
 
   # The tests of the Mojolicious parts are skipped without it

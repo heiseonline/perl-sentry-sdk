@@ -25,8 +25,14 @@ our $Transport;
 sub init (%options) {
   $Transport = Sentry::Transport::Memory->new;
   Sentry::Stacktrace::Registry->clear;
+  # The spec runner lives below the project root, but is no application
+  # code: its frames would take the place of those of this file
   Sentry::SDK->init({
-    transport => $Transport, project_root => $FindBin::RealBin, %options });
+    transport      => $Transport,
+    project_root   => $FindBin::RealBin,
+    in_app_exclude => ['Local::Spec'],
+    %options
+  });
   return;
 }
 

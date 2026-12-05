@@ -53,6 +53,14 @@ Revision history for Sentry-SDK
       it: older Sentry versions (self-hosted) read only db.system for
       their Queries view.
 
+  Dependencies
+
+    - Tests: Test::Spec is no longer a test requirement; the tests run with
+      a small spec runner of their own on top of Test::More. Installing
+      the SDK no longer pulls in Test::Deep, Test::Trap, Data::Dump,
+      Tie::IxHash, Package::Stash, Devel::GlobalPhase and their
+      dependencies.
+
 2.0.0 2026-12-04T09:08:05Z
 
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the

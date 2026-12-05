@@ -133,7 +133,6 @@
             "Devel::StackTrace" : "0",
             "Exception::Class" : "0",
             "LWP::UserAgent" : "0",
-            "Test::Spec" : "0",
             "Try::Tiny" : "0",
             "URI" : "0"
          }
