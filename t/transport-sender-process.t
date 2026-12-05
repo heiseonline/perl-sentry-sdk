@@ -318,6 +318,28 @@ describe 'Sentry::Transport::SenderProcess' => sub {
       is_deeply sent($sentry), ['unwritten'];
     };
 
+    # The sender outlives the transport that started it, e.g. after init
+    # with the same options: the next one's envelopes must not wait
+    it 'sends what a killed sender did not get after its transport is gone' =>
+      sub {
+        my $sentry = slow_sentry(1);
+        my (undef, $sender) = $stopped_sender->($sentry);
+        Sentry::SDK->init({
+          dsn                         => dsn($sentry),
+          send_client_reports         => 0,
+          transport_compression_level => 0,
+        });
+        my $transport = Sentry::SDK->get_client->transport;
+
+        $transport->send_envelope($event->('unwritten', 2**24));
+        kill 'KILL', $sender->_child;
+        Time::HiRes::sleep(0.2);
+        capture_stderr { Sentry::Transport::SenderProcess->pump_all };
+
+        is_deeply [$transport->_sender_process == $sender, sent($sentry)],
+        [!!1, ['unwritten']];
+      };
+
     it 'sends itself what a disconnected sender did not get' => sub {
       my $sentry = slow_sentry(1);
       my ($transport, $sender) = $stopped_sender->($sentry);

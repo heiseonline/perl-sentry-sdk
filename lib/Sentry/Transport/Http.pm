@@ -10,7 +10,6 @@ use Sentry::Runtime        ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
 use List::Util                          qw(any max);
-use Scalar::Util                        qw(weaken);
 use Sentry::Transport::Connection       ();
 use Sentry::Transport::Queue            ();
 use Sentry::Transport::Request          ();
@@ -178,10 +177,13 @@ sub _sender_process ($self, $start = 0) {
 
   my $process = Sentry::Transport::SenderProcess->for_config($config,
     queue_size => $self->transport_queue_size);
+
+  # Kept alive by the sender, which outlives the transport that started it
+  # (e.g. a new init with the same options). Any transport of the same
+  # configuration sends alike; nothing refers back, so there is no cycle.
   if (!$process->on_pending) {
-    weaken(my $weak = $self);
     $process->on_pending(sub ($process) {
-      $weak->_settle($process) if $weak;
+      $self->_settle($process);
     });
   }
   return $process;
