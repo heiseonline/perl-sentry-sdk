@@ -145,7 +145,10 @@ describe 'CGI::Application::Dispatch' => sub {
   };
 
   it 'answers a run mode nothing serves as not found, no error' => sub {
-    my $response = dispatch('CGI::Application::Dispatch', '/shop/nope/42');
+    my $response;
+    my $warnings = warnings_of {
+      $response = dispatch('CGI::Application::Dispatch', '/shop/nope/42')
+    };
 
     is_deeply [
       $response =~ /\A(Status: 404)/,
@@ -153,13 +156,16 @@ describe 'CGI::Application::Dispatch' => sub {
         payloads_sent($transport)->@*
       ],
       ['Status: 404', ['transaction', 'not_found']];
+    is_deeply $warnings, ["[Dispatch] ERROR: RM 'nope' not found\n"];
   };
 
   # Dispatch answers 404, but the client asked for nothing wrong
   it 'reports run modes the application chose and lacks as errors' => sub {
-    dispatch('CGI::Application::Dispatch', '/shop/show/42',
-      QUERY_STRING => 'typo=1');
-    dispatch('CGI::Application::Dispatch', '/broken');
+    my $warnings = warnings_of {
+      dispatch('CGI::Application::Dispatch', '/shop/show/42',
+        QUERY_STRING => 'typo=1');
+      dispatch('CGI::Application::Dispatch', '/broken');
+    };
 
     is_deeply [map { [$_->{type} // 'event', $_->{contexts}{trace}{status}] }
         payloads_sent($transport)->@*],
@@ -168,6 +174,13 @@ describe 'CGI::Application::Dispatch' => sub {
         ['transaction', 'internal_error'],
         ['event',       undef],
         ['transaction', 'internal_error'],
+      ];
+
+    # Its own log, without what perl warns about its code (versions differ)
+    is_deeply [grep {/\A\[Dispatch\]/} @$warnings],
+      [
+        "[Dispatch] ERROR: RM 'show' not found\n",
+        "[Dispatch] ERROR: RM '' not found\n",
       ];
   };
 
@@ -194,14 +207,18 @@ describe 'CGI::Application::Dispatch' => sub {
 
   # The rule matched, but its application could not be loaded
   it 'leaves the route of a failed dispatch to nobody' => sub {
-    dispatch('CGI::Application::Dispatch', '/missing/show');
-    dispatch('My::OwnDispatch',            '/shop');
+    my $warnings = warnings_of {
+      dispatch('CGI::Application::Dispatch', '/missing/show');
+    };
+    dispatch('My::OwnDispatch', '/shop');
 
     is_deeply named,
       [
         ['event',       'GET My::Shop#show', undef],
         ['transaction', 'GET My::Shop#show', 'component'],
       ];
+    is_deeply $warnings,
+      ["[Dispatch] ERROR: Can't find module My::Missing\n"];
   };
 
   it 'names the requests of subclasses calling the inherited rules' => sub {
