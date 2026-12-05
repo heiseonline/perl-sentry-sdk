@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
+use Local::Fork   qw(in_child);
 use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
@@ -642,15 +643,14 @@ describe 'Sentry::Transport::Http' => sub {
     it 'leaves held envelopes of the parent to the parent' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});
-      {
-        local $$ = $$ + 1;
+      my $in_child = in_child(sub {
         $transport->flush(1);
         $hold->release;
-      }
-      my $in_child = $sent->();
+        $sent->();
+      });
       $hold->release;
 
-      is_deeply [$in_child, $sent->()], [0, 0];
+      is_deeply [$in_child, $sent->()], [0, 1];
     };
   };
 
@@ -694,12 +694,15 @@ describe 'Sentry::Transport::Http' => sub {
     it 'keeps the rate limits of the parent' => sub {
       $http->next_response(response(status => 429, retry_after => 3600));
       capture_stderr { send_event($transport, {}) };
-      local $$ = $$ + 1;
-      send_event($transport, {});
 
       is_deeply [
-        scalar $http->requests->@*,
-        $transport->client_reports->discarded_events
+        in_child(sub {
+          send_event($transport, {});
+          (
+            scalar $http->requests->@*,
+            $transport->client_reports->discarded_events
+          );
+        })
         ],
         [
           1,
@@ -714,27 +717,36 @@ describe 'Sentry::Transport::Http' => sub {
     it 'keeps the network backoff of the parent' => sub {
       $http->next_response(network_error());
       capture_stderr { send_event($transport, {}) for 1 .. 2 };
-      local $$ = $$ + 1;
-      $http->next_response(response());
-      capture_stderr { send_event($transport, {}) };
 
       is_deeply [
-        scalar $http->requests->@*,
-        $transport->client_reports->discarded_events
+        in_child(sub {
+          $http->next_response(response());
+          capture_stderr { send_event($transport, {}) };
+          (
+            scalar $http->requests->@*,
+            $transport->client_reports->discarded_events
+          );
+        })
         ],
-        [2,
-          [{ reason => 'network_error', category => 'error', quantity => 1 }]];
+        [
+          2,
+          [{ reason => 'network_error', category => 'error', quantity => 1 }]
+        ];
     };
 
     it 'ignores responses to requests of the parent' => sub {
       $http->defer(1)->next_response(network_error());
       send_event($transport, {}) for 1 .. 2;
-      local $$ = $$ + 1;
-      my $stderr = capture_stderr { $http->respond };
-      $http->defer(0)->next_response(response());
-      send_event($transport, {});
 
-      is_deeply [scalar $http->requests->@*, $stderr], [3, ''];
+      is_deeply [
+        in_child(sub {
+          my $stderr = capture_stderr { $http->respond };
+          $http->defer(0)->next_response(response());
+          send_event($transport, {});
+          (scalar $http->requests->@*, $stderr);
+        })
+        ],
+        [3, ''];
     };
   };
 

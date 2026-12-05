@@ -12,6 +12,7 @@ use Mock::Sentry::Sender;
 use Mojo::IOLoop;
 use Mojo::Server::Daemon;
 use Mojo::UserAgent ();
+use Local::Fork     qw(in_child);
 use Sentry::Clock;
 use Sentry::DSN;
 use Sentry::Envelope;
@@ -391,35 +392,42 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     it 'starts with fresh pending requests' => sub {
       in_loop(sub { send_event($transport) for 1 .. 30 });
 
-      local $$ = $$ + 1;
-      my $started = Time::HiRes::time;
-      my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
-      my $waited  = Time::HiRes::time - $started;
-      in_loop(sub { send_event($transport) });
-
       # Waiting for the parent's requests would take the whole 5 seconds
-      is_deeply [$flushed, $waited < 4, $sent->()], [1, 1, [31, 0]];
+      is_deeply [
+        in_child(sub {
+          my $started = Time::HiRes::time;
+          my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
+          my $waited  = Time::HiRes::time - $started;
+          in_loop(sub { send_event($transport) });
+          ($flushed, $waited < 4, $sent->());
+        })
+        ],
+        [!!1, !!1, [31, 0]];
     };
 
     it 'leaves sending to the blocking sender in the loop of the parent' =>
       sub {
+        my $child;
         in_loop(sub {
           send_event($transport);
-          local $$ = $$ + 1;
-          send_event($transport);
+          $child = in_child(sub { send_event($transport); $sent->() });
         });
 
-        is_deeply $sent->(), [1, 1];
+        is_deeply [$child, $sent->()], [[1, 1], [1, 0]];
       };
 
     it 'ignores responses to requests of the parent' => sub {
       in_loop(sub { send_event($transport) });
-      local $$ = $$ + 1;
-      $http->next_response(response(code => 503));
-      $http->respond;
-      send_event($transport);
 
-      is_deeply $sent->(), [1, 1];
+      is_deeply [
+        in_child(sub {
+          $http->next_response(response(code => 503));
+          $http->respond;
+          send_event($transport);
+          $sent->();
+        })
+        ],
+        [[1, 1]];
     };
   };
 

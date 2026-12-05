@@ -4,6 +4,7 @@ use Local::Hermetic;
 use Sentry::Base;
 
 use Local::HttpServer;
+use Local::Fork qw(in_child);
 use Sentry::Test::Clock;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Request;
@@ -252,9 +253,9 @@ subtest 'uses a client of its own in a forked child' => sub {
   my $sender = sender('https://sentry.example.com/');
   my $parent = $sender->_client;
   my $same   = $sender->_client;
-  local $$ = $$ + 1;
 
-  is_deeply [$same == $parent, $sender->_client == $parent], [1, ''];
+  is_deeply [$same == $parent, in_child(sub { $sender->_client == $parent })],
+    [!!1, !!0];
 };
 
 subtest 'opens a new connection after disconnect' => sub {
