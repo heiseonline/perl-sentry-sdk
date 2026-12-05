@@ -2,10 +2,11 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture);
-use IPC::Cmd      ();
-use IPC::Open2    qw(open2);
-use IPC::Open3    qw(open3);
+use Capture::Tiny   qw(capture);
+use IPC::Cmd        ();
+use IPC::Open2      qw(open2);
+use IPC::Open3      qw(open3);
+use Local::Recorded qw(breadcrumbs);
 use Sentry::Client;
 use Sentry::Integration::Subprocess qw(command_description);
 use Sentry::Scope;
@@ -37,16 +38,6 @@ sub shell_command ($command) {
 sub spans ($span) {
   return [map { [$_->op, $_->description, $_->origin, $_->data, $_->status] }
       $span->spans->@*];
-}
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb;
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
 }
 
 sub in_transaction ($code) {

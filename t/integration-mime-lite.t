@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::LineServer;
+use Local::Recorded qw(breadcrumbs);
 use Sentry::Client;
 use Sentry::Integration::MIMELite;
 use Sentry::Integration::NetSMTP;
@@ -10,16 +11,6 @@ use Sentry::Scope;
 use Sentry::Tracing::Span;
 
 plan skip_all => 'MIME::Lite not installed' if !eval { require MIME::Lite; 1 };
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb;
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
-}
 
 # Spans as [op, description, status, [children]]
 sub tree ($span) {
