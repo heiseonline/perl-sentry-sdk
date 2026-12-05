@@ -138,31 +138,40 @@ describe 'Sentry::Stacktrace' => sub {
       ],
     );
     for my $kind (sort keys %generated) {
-      it "gives the frames of $kind no module" => sub {
-        my ($package, $file, $stable) = $generated{$kind}->@*;
-        my $stacktrace = Sentry::Stacktrace->new(
-          origin        => $origin,
-          caller_frames => [
-            [$package,       $file,                 3,   "${package}::helper"],
-            [$package,       $file,                 9,   "${package}::handler"],
-            ['Some::Server', '/lib/Some/Server.pm', 145, 'Some::Server::run'],
-          ],
-        );
 
-        is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
-            $stacktrace->frames->@*],
-          [
-            ['Some::Server', '/lib/Some/Server.pm', 145, undef],
-            [
-              undef, 'release-42/' . ($file =~ s{.*/}{}r),
-              9,     'Some::Server::run'
+      # Try::Tiny names its blocks "<package>::try {...} "
+      for my $name ('handler', '__ANON__', 'try {...} ') {
+        it "gives the frames of $kind no module ($name)" => sub {
+          my ($package, $file, $stable) = $generated{$kind}->@*;
+          my $stacktrace = Sentry::Stacktrace->new(
+            origin        => $origin,
+            caller_frames => [
+              [$package, $file, 3, "${package}::helper"],
+              [$package, $file, 9, "${package}::$name"],
+              [
+                'Some::Server', '/lib/Some/Server.pm',
+                145,            'Some::Server::run'
+              ],
+            ],
+          );
+
+          is_deeply [
+            map { [$_->module, $_->filename, $_->line, $_->function] }
+              $stacktrace->frames->@*
             ],
             [
-              undef, 'release-42/' . ($file =~ s{.*/}{}r),
-              3,     "${stable}::handler"
-            ],
-          ];
-      };
+              ['Some::Server', '/lib/Some/Server.pm', 145, undef],
+              [
+                undef, 'release-42/' . ($file =~ s{.*/}{}r),
+                9,     'Some::Server::run'
+              ],
+              [
+                undef, 'release-42/' . ($file =~ s{.*/}{}r),
+                3,     "${stable}::$name"
+              ],
+            ];
+        };
+      }
     }
 
     it 'leaves out frames of the SDK and of helpers' => sub {
@@ -268,6 +277,25 @@ describe 'Sentry::Stacktrace' => sub {
           ['lib/My/App.pm', '/app/lib/My/App.pm',   !!1],
           ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', !!0]
         ];
+    };
+  };
+
+  describe 'name_anonymous_sub()' => sub {
+    it 'names anonymous subroutines in their package' => sub {
+      my $anonymous = sub {1};
+      Sentry::Stacktrace->name_anonymous_sub($anonymous,  'GET /users/:id');
+      Sentry::Stacktrace->name_anonymous_sub(\&outer_sub, 'GET /');
+      Sentry::Stacktrace->name_anonymous_sub('main::outer_sub', 'GET /');
+
+      is_deeply [map { Sub::Util::subname($_) } $anonymous, \&outer_sub],
+        ['main::GET /users/:id', 'main::outer_sub'];
+    };
+
+    it 'keeps the first name' => sub {
+      my $anonymous = sub {1};
+      Sentry::Stacktrace->name_anonymous_sub($anonymous, $_) for qw(a b);
+
+      is Sub::Util::subname($anonymous), 'main::a';
     };
   };
 

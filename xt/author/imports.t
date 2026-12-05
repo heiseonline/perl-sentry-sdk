@@ -1,15 +1,14 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
-use Local::Hermetic;
 use Sentry::Base;
 
-use File::Find ();
+use Capture::Tiny      ();
+use File::Find         ();
+use Local::PinnedTools qw(require_pinned);
 use Test::More;
 
-# Releases miss the configuration, and other tool versions judge differently
-plan skip_all => 'style is checked in a git checkout only' unless -e '.git';
-plan skip_all => 'App::perlimports and Capture::Tiny required for this test'
-  unless eval { require App::perlimports::CLI; require Capture::Tiny; 1 };
+require_pinned(qw(App::perlimports PPI));
+require App::perlimports::CLI;
 
 # The files below the directories whose name matches $pattern, sorted
 sub files_below ($pattern, @dirs) {

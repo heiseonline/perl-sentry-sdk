@@ -142,13 +142,17 @@ sub _is_rethrow ($exception, $original, $rethrown) {
     || _is_rethrow_from_catch_block($exception, $original, $rethrown);
 }
 
+# Compared from the innermost frame of the rethrow on, which differs first
+# for another throw at the same depth (e.g. in a loop): asked at every die
+# of a message thrown before
 sub _is_rethrow_further_out ($original, $rethrown) {
-  my @original = _call_path($original);
-  my @outer    = _call_path($rethrown);
+  my @original = _callers($original);
+  my @outer    = _callers($rethrown);
   return !!0 if @outer >= @original;
 
-  my @tail = @original[@original - @outer .. $#original];
-  return all { $outer[$_] eq $tail[$_] } 0 .. $#outer;
+  my $offset = @original - @outer;
+  return
+    all { _is_same_place($outer[$_], $original[$offset + $_]) } 0 .. $#outer;
 }
 
 # The catch block is called by the same try (or try_catch) call that ran the
@@ -215,10 +219,26 @@ sub _is_catching_eval ($frame) {
     && !!_CATCHING_PACKAGES->{ $frame->[0] };
 }
 
-sub _call_path ($frames) {
+# Calls into Carp are part of the die: `croak $exception` rethrows it
+use constant _DYING_PACKAGES => { map { ($_ => 1) } qw(Carp CGI::Carp) };
+
+sub _callers ($frames) {
   my (undef, @callers) = $frames->@*;
+  shift @callers while @callers && _calls_dying_package($callers[0]);
+  return grep { !_CATCHING_PACKAGES->{ $_->[0] } } @callers;
+}
+
+sub _is_same_place ($frame, $other) {
   return
-    map { _location($_) } grep { !_CATCHING_PACKAGES->{ $_->[0] } } @callers;
+    all { ($frame->[$_] // '') eq ($other->[$_] // '') }
+    0 .. Sentry::Stacktrace::CALLER_SUBROUTINE;
+}
+
+sub _calls_dying_package ($frame) {
+  my ($called)
+    = ($frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] // '')
+    =~ /\A(.+)::[^:]+\z/;
+  return defined $called && exists _DYING_PACKAGES->{$called};
 }
 
 # package, file, line and the called subroutine locate a call

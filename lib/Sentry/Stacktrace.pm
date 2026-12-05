@@ -2,6 +2,7 @@ package Sentry::Stacktrace;
 use Sentry::Base -base;
 
 use Hash::Util                 qw(lock_hashref_recurse);
+use Sub::Util                  qw(set_subname subname);
 use Sentry::Stacktrace::Frame  ();
 use Sentry::Stacktrace::Origin ();
 
@@ -57,6 +58,18 @@ sub is_helper_package ($package, $name) {
   return exists _HELPERS->{$name};
 }
 
+# Sentry groups frames by function: the frames of all anonymous
+# subroutines of a package look alike. Integrations name the application's
+# callbacks they know by what they are for (a route, a run mode), which
+# stays when the code is edited. Named ones keep their name, also those
+# named already.
+sub name_anonymous_sub ($package, $code, $name) {
+  return if ref $code ne 'CODE';
+  my ($code_package) = subname($code) =~ /\A(.*)::__ANON__\z/s or return;
+  set_subname("${code_package}::$name", $code);
+  return;
+}
+
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames
 has caller_frames          => sub { [] };
 has origin                 => sub { Sentry::Stacktrace::Origin->new };
@@ -89,13 +102,22 @@ has frames => sub ($self) { [$self->_build_frames] };
 # The current stack as seen by the calling subroutine: the innermost frame is
 # the place where it was called
 sub from_caller ($package, @attributes) {
-  my @frames;
-  my $level = 1;
-  while (my @caller = caller($level++)) {
-    push @frames, [@caller[0 .. CALLER_EVALTEXT]];
-  }
+  return $package->new(caller_frames => _frames(2), @attributes);
+}
 
-  return $package->new(caller_frames => \@frames, @attributes);
+# Its frames only, in caller() layout: for the die handler, at every die
+sub frames_from_caller ($package) {
+  return _frames(2);
+}
+
+# The frames from caller($level) of this on. Whole, as caller() returns
+# them: copying a slice costs more than calling it.
+sub _frames ($level) {
+  my @frames;
+  while (my @caller = caller $level++) {
+    push @frames, \@caller;
+  }
+  return \@frames;
 }
 
 # caller() reports the subroutine that was called at a location, Sentry wants
@@ -194,8 +216,11 @@ sub _function ($function, $outer) {
   return _stable_function($function);
 }
 
+# The package is the longest run of identifiers before "::": names may hold
+# other characters (Try::Tiny's "try {...} ", routes named by
+# Mojolicious::Plugin::SentrySDK)
 sub _stable_function ($function) {
-  my ($package, $name) = ($function // '') =~ /\A(.+)::(\w+)\z/
+  my ($package, $name) = ($function // '') =~ /\A(\w+(?:::\w+)*)::(.+)\z/s
     or return $function;
   return _stable_package($package) . "::$name";
 }

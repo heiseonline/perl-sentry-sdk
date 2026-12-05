@@ -3,11 +3,11 @@ use Sentry::Base 'Plack::Middleware';
 
 use Plack::Middleware::SentrySDK::Body ();
 use Plack::Util                        ();
+use Sentry::Guard                      ();
 use Sentry::Integration::DieHandler    ();
 use Sentry::Runtime                    qw(PSGI);
 use Sentry::Scope                      ();
 use Sentry::SDK                        ();
-use Sentry::Try                        qw(try_wrapped);
 use Sentry::Web::Request               qw(guarded);
 use Sentry::Web::RequestData::Env      ();
 
@@ -52,13 +52,12 @@ sub call ($self, $env) {
 
     # Servers like plackup in development wrap the application in a die
     # handler of their own
-    $response = try_wrapped(
+    $response = Sentry::Guard->capturing(
       sub {
         Sentry::Integration::DieHandler->in_front(sub { $self->app->($env) });
       },
-      sub ($error) {
-        guarded(sub { _fail($env, $request, $error) });
-        Sentry::Integration::DieHandler->rethrow_reported($error);
+      sub ($failed, $error) {
+        guarded(sub { _fail($env, $request, $error) }) if $failed;
       }
     );
 
@@ -83,7 +82,7 @@ sub call ($self, $env) {
 sub _fail ($env, $request, $error) {
   Sentry::Scope->get_current_scope->capture_exception($error,
     { mechanism => { _MECHANISM->%* } })
-    if !$request->failed;
+    if defined $error && !$request->failed;
   $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR);
   return _release_after_response($env, $request)
     // $request->release_before_response;

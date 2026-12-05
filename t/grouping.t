@@ -1,0 +1,259 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Local::Grouping::App;
+use Sentry::SDK;
+use Sentry::Test;
+
+# Sentry groups the frames of perl by module (or file) and function, never
+# by line or code: errors of different code of a subroutine, or of
+# different anonymous subroutines, would be one issue. The SDK extends the
+# fingerprint by the code of the frames, as Sentry does for Python
+# (src/sentry/grouping/strategies/newstyle.py of getsentry/sentry).
+
+my $sentry;
+
+sub start (%options) {
+  $sentry = Sentry::Test->start({
+    dsn                => 'https://key@example.com/1',
+    project_root       => "$FindBin::RealBin/lib/Local/Grouping",
+    in_app_exclude     => ['main'],    # the test, run by a relative name
+    traces_sample_rate => 0,
+    %options,
+  });
+  return;
+}
+
+sub fingerprints () {
+  return [map { $_->{fingerprint} } $sentry->events->@*];
+}
+
+# The function of the innermost frame of each error
+sub functions () {
+  return [map { $_->{exception}{values}[-1]{stacktrace}{frames}[-1]{function} }
+      $sentry->events->@*];
+}
+
+*My::Controller::hello = sub ($c) { $c->render(text => 'hi') };
+
+sub has_mojolicious () {
+  return eval { require Mojolicious; require Test::Mojo; 1 };
+}
+
+describe 'Grouping' => sub {
+  before each => sub { start() };
+  after each => sub { Sentry::Test->stop };
+
+  it 'tells anonymous subroutines apart by their code' => sub {
+    Local::Grouping::App::anonymous_subs();
+
+    is_deeply fingerprints(),
+      [
+        [
+          '{{ default }}',
+          'eval { $_->(); 1 } or capture($@) for $order, $payment;',
+          'my $order = sub { die "order failed\n" };',
+        ],
+        [
+          '{{ default }}',
+          'eval { $_->(); 1 } or capture($@) for $order, $payment;',
+          'my $payment = sub { die "payment failed\n" };',
+        ],
+      ];
+  };
+
+  it 'tells blocks of Try::Tiny apart by their code' => sub {
+    Local::Grouping::App::try_blocks();
+
+    my $order   = 'try { die "order failed\n" } catch { capture($_) };';
+    my $payment = 'try { die "payment failed\n" } catch { capture($_) };';
+    is_deeply fingerprints(),
+      [['{{ default }}', $order, $order],
+        ['{{ default }}', $payment, $payment]];
+  };
+
+  it 'tells callbacks of Mojo::Promise apart by their code' => sub {
+    return pass 'Mojolicious is not installed' if !has_mojolicious();
+    Local::Grouping::App::promise_callbacks();
+
+    my $outer = '$_->catch(\&capture)->wait for $order, $payment;';
+    is_deeply fingerprints(),
+      [
+        [
+          '{{ default }}',
+          $outer,
+          'my $order = Mojo::Promise->resolve->then(sub { die "order failed\n" });'
+        ],
+        [
+          '{{ default }}',
+          $outer,
+          'my $payment = Mojo::Promise->resolve->then(sub { die "payment failed\n" });'
+        ],
+      ];
+  };
+
+  it 'tells callbacks of AnyEvent apart by their code' => sub {
+    return pass 'AnyEvent is not installed' if !eval { require AnyEvent; 1 };
+    Local::Grouping::App::anyevent_callbacks();
+
+    my @outer = ('$done->recv;', 'eval { $callback->(); 1 } or capture($@);');
+    is_deeply fingerprints(),
+      [
+        ['{{ default }}', @outer, 'my $order = sub { die "order failed\n" };'],
+        [
+          '{{ default }}',
+          @outer, 'my $payment = sub { die "payment failed\n" };'
+        ],
+      ];
+  };
+
+  it 'leaves a fingerprint of the application alone' => sub {
+    Sentry::SDK->with_scope(sub ($scope) {
+      $scope->set_fingerprint(['expired']);
+      Local::Grouping::App::anonymous_subs();
+    });
+
+    is_deeply fingerprints(), [['expired'], ['expired']];
+  };
+
+  it 'can be left to Sentry' => sub {
+    start(group_by_context_line => 0);
+    Local::Grouping::App::anonymous_subs();
+
+    is_deeply fingerprints(), [undef, undef];
+  };
+
+  it 'tells messages apart by the code they were captured at' => sub {
+    start(attach_stacktrace => 1);
+    Local::Grouping::App::message();
+
+    is_deeply fingerprints(),
+      [['{{ default }}', q{Sentry::SDK->capture_message('stock low');}]];
+  };
+
+  it 'leaves messages without stack trace alone' => sub {
+    Local::Grouping::App::message();
+
+    is_deeply fingerprints(), [undef];
+  };
+
+  it 'leaves the fingerprint to before_send' => sub {
+    start(
+      before_send => sub ($event, $) {
+        $event->{fingerprint} = ['mine'];
+        return $event;
+      }
+    );
+    Local::Grouping::App::anonymous_subs();
+
+    is_deeply fingerprints(), [['mine'], ['mine']];
+  };
+
+  # E.g. to keep the source code to itself
+  it 'takes the source lines before_send leaves' => sub {
+    start(
+      before_send => sub ($event, $) {
+        delete $_->{context_line}
+          for $event->{exception}{values}[-1]{stacktrace}{frames}->@*;
+        return $event;
+      }
+    );
+    Local::Grouping::App::anonymous_subs();
+
+    is_deeply fingerprints(), [undef, undef];
+  };
+
+  it 'leaves events of other types alone' => sub {
+    my %transaction = (
+      type    => 'transaction',
+      threads => {
+        values => [{
+          current    => 1,
+          stacktrace => { frames => [{ in_app => 1, context_line => 'x' }] }
+        }]
+      },
+    );
+
+    is_deeply(
+      Sentry::SDK->get_client->_grouped_by_context_line(\%transaction),
+      \%transaction);
+  };
+
+  describe 'of a Mojolicious application' => sub {
+    my $t;
+
+    before each => sub {
+      return if !has_mojolicious();
+      $t = Test::Mojo->new(Local::Grouping::App::mojolicious_app());
+    };
+
+    it 'tells route callbacks apart by their code' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      $t->get_ok('/orders/7')->status_is(500);
+      $t->get_ok('/payments')->status_is(500);
+
+      is_deeply fingerprints(),
+        [
+          [
+            '{{ default }}',
+            q{$r->get('/orders/:id' => sub ($c) { die "order failed\n" });},
+          ],
+          [
+            '{{ default }}',
+            q{$r->any('/payments' => sub ($c) { die "payment failed\n" });}
+          ],
+        ];
+    };
+
+    it 'names anonymous route callbacks after their route' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      $t->get_ok($_)->status_is(500)
+        for qw(/orders/7 /payments /admin/users /old /older);
+      $t->post_ok('/checkout')->status_is(500);
+
+      is_deeply functions(),
+        [
+          map {"Local::Grouping::App::$_"} 'GET /orders/:id',
+          'ANY /payments',
+          'GET /admin/users',
+          'GET /old', 'GET /old', '_checkout',
+        ];
+    };
+
+    # E.g. a method installed as anonymous sub: no route to name it after
+    it 'looks for other anonymous actions once' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      @My::Controller::ISA = ('Mojolicious::Controller');
+      my $app = Mojolicious->new;
+      $app->log->level('fatal');
+      $app->plugin('SentrySDK');
+      $app->routes->namespaces(['My']);
+      $app->routes->get('/hello')->to('controller#hello');
+      my $original = \&Mojolicious::Plugin::SentrySDK::_name_route_callbacks;
+      my $walks    = 0;
+      no warnings 'redefine';
+      local *Mojolicious::Plugin::SentrySDK::_name_route_callbacks
+        = sub ($route) {
+          $walks++ if $route == $app->routes;
+          $original->($route);
+        };
+      Test::Mojo->new($app)->get_ok('/hello')->content_is('hi') for 1 .. 3;
+
+      is_deeply [$walks, Sub::Util::subname(\&My::Controller::hello)],
+        [1, 'main::__ANON__'];
+    };
+
+    it 'names callbacks of under after their route' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      $t->get_ok('/admin/users')->status_is(500);
+
+      my ($under)
+        = grep { $_->to_string eq '/admin' } $t->app->routes->children->@*;
+      is Sub::Util::subname($under->to->{cb}),
+        'Local::Grouping::App::ANY /admin';
+    };
+  };
+};
+
+runtests;

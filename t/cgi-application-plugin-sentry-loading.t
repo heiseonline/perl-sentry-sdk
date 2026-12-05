@@ -84,9 +84,14 @@ sub run_app ($class) {
 
 describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
   before each => sub {
-    $transport = Mock::Sentry::Transport::HTTP->new;
-    Sentry::Client->stubs(transport => $transport);
+    $transport        = Mock::Sentry::Transport::HTTP->new;
     @scopes_in_prerun = ();
+  };
+
+  around sub ($example) {
+    no warnings 'redefine';
+    local *Sentry::Client::transport = sub {$transport};
+    $example->();
   };
 
   for my $class (qw(My::Base My::App My::OtherApp)) {

@@ -72,10 +72,10 @@ describe 'Sentry::Logger' => sub {
       $logger = Sentry::Logger->new(active_contexts => []);
     };
 
-    around {
+    around sub ($example) {
       no warnings 'redefine';
       local *Time::HiRes::time = sub {$now};
-      yield;
+      $example->();
     };
 
     it 'print to STDERR without SENTRY_DEBUG' => sub {

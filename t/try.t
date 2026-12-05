@@ -4,7 +4,7 @@ use Local::Hermetic;
 use Sentry::Base;
 
 use Test::More;
-use Sentry::Try qw(try_catch try_wrapped);
+use Sentry::Try qw(try_catch);
 
 {
 
@@ -52,29 +52,6 @@ subtest 'shows the code and the catch code the $@ of the caller' => sub {
 
   is_deeply \@seen, ['before', 'before'];
 };
-
-subtest 'try_wrapped runs code of the application as if called directly' =>
-  sub {
-    local $@ = 'before';
-    my @seen;
-    try_wrapped(
-      sub {
-        push @seen, $@;
-        eval { die "inner\n" };
-        1;
-      },
-      sub ($) { }
-    );
-    push @seen, $@;
-
-    $@ = 'before';
-    my $caught = try_wrapped(sub { die "oops\n" },
-      sub ($error) { push @seen, $@; "caught $error" });
-    push @seen, $@, $caught;
-
-    is_deeply \@seen,
-    ['before', "inner\n", 'before', 'before', "caught oops\n"];
-  };
 
 subtest 'lets the catch code rethrow' => sub {
   ok !eval {

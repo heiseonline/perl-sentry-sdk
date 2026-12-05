@@ -2,11 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-BEGIN {
-  eval { require PadWalker; 1 }
-    or Test::More::plan(skip_all => 'PadWalker is not installed');
-}
-
 use Carp ();
 use Exception::Class ('My::TracedError');
 use File::Basename qw(dirname);
@@ -24,16 +19,21 @@ use Try::Tiny;
 our $Transport;
 
 # Where Sentry::Fake (defined by the tests) is loaded from to pass for a
-# module of the SDK: only those of the SDK's directory are. No regex here:
-# Test::Spec picks the tests with the empty pattern, which is the last
-# successful one at file scope. Not a lexical, see $Transport.
+# module of the SDK: only those of the SDK's directory are. Not a lexical,
+# see $Transport.
 our $SDK_FAKE = dirname($INC{'Sentry/Stacktrace.pm'}) . '/Fake.pm';
 
 sub init (%options) {
   $Transport = Sentry::Transport::Memory->new;
   Sentry::Stacktrace::Registry->clear;
+  # The spec runner lives below the project root, but is no application
+  # code: its frames would take the place of those of this file
   Sentry::SDK->init({
-    transport => $Transport, project_root => $FindBin::RealBin, %options });
+    transport      => $Transport,
+    project_root   => $FindBin::RealBin,
+    in_app_exclude => ['Local::Spec'],
+    %options
+  });
   return;
 }
 
@@ -235,30 +235,51 @@ describe 'Local variables of stack frames' => sub {
       };
   };
 
-  it 'are limited in depth, breadth and length, objects as strings' => sub {
-    my $object = bless {}, 'My::Object';
+  it
+    'are three levels deep, limited in breadth and length, objects as strings'
+    => sub {
+      my $object = bless {}, 'My::Object';
+      eval {
+        my $deep  = { a => { b => { c => { d => 1 } } }, list => [[[[1]]]] };
+        my @list  = ([[1, [2]]]);
+        my @wide  = (1 .. 12);
+        my $long  = 'x' x 2000;
+        my $thing = $object;
+        die "failed\n";
+      };
+
+      is_deeply variables_of($@)->[0],
+      {
+        '$deep' => { a => { b => { c => '[Object]' } }, list => [['[Array]']] },
+        '$long' => ('x' x 1021) . '...',
+        '$object' => "$object",
+        '$thing'  => "$object",
+        '@list'   => [[[1, '[Array]']]],
+        '@wide'   => [1 .. 10, '[MaxProperties ~]'],
+      };
+    };
+
+  # 50 values below the first level, shared: $lines may take 25 (the third
+  # array it looks into takes it past that), $order gets the rest
+  it 'are copied up to a budget of nested values per frame' => sub {
     eval {
-      my $deep  = { a => { b => { c => { d => { e => 1 } } } } };
-      my @wide  = (1 .. 12);
-      my $long  = 'x' x 2000;
-      my $thing = $object;
+      my $lines = [map { [1 .. 10] } 1 .. 10];
+      my $order = { id => 2, items => [{ sku => 2 }] };
       die "failed\n";
     };
 
-    my $variables = variables_of($@)->[0];
-    is_deeply [@$variables{qw($deep @wide $thing)},
-      length $variables->{'$long'}],
-      [
-        { a => { b => { c => { d => q([Object]) } } } },
-        [1 .. 10, '[MaxProperties ~]'],
-        "$object", 1024,
-      ];
+    is_deeply variables_of($@)->[0],
+      {
+        '$lines' => [([1 .. 10]) x 3, ('[Array]') x 7],
+        '$order' => { id => 2, items => [{ sku => 2 }] },
+      };
   };
 
   it 'leave a hash being iterated and tied ones alone' => sub {
     tie my %tied, 'Tie::StdHash';
     %tied = (key => 'value');
     my %iterated   = map { ($_ => 1) } 1 .. 3;
+    my $nested     = { iterated => \%iterated, tied => \%tied };
     my $iterations = 0;
     while (my ($key) = each %iterated) {
       eval { die "failed\n" };
@@ -266,21 +287,15 @@ describe 'Local variables of stack frames' => sub {
     }
     my $variables = variables_of($@)->[0];
 
-    is_deeply [$iterations, @$variables{qw(%iterated %tied)}],
-      [3, '[Object]', '[Object]'];
+    is_deeply [$iterations, @$variables{qw(%iterated %tied $nested)}],
+      [
+        3, '[Object]',
+        '[Object]', { iterated => '[Object]', tied => '[Object]' }
+      ];
   };
 
   it 'are not taken without include_local_variables' => sub {
     init(include_local_variables => 0);
-    eval { calls_fails() };
-
-    is_deeply [grep {defined} variables_of($@)->@*], [];
-  };
-
-  it 'are not taken without PadWalker' => sub {
-    no warnings 'redefine';
-    local *Sentry::Stacktrace::LocalVariables::is_available = sub {0};
-    init();
     eval { calls_fails() };
 
     is_deeply [grep {defined} variables_of($@)->@*], [];
@@ -377,9 +392,12 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
   my $local_variables = Sentry::Stacktrace::LocalVariables->new;
   my $frames          = sub { Sentry::Stacktrace->from_caller->caller_frames };
 
-  it 'takes up to 5 frames, application code first' => sub {
-    my $variables = Sentry::Stacktrace::LocalVariables->new(origin =>
-        Sentry::Stacktrace::Origin->new(in_app_exclude => ['My::Lib']));
+  it 'takes the innermost 5 frames of the application only' => sub {
+    my $variables = Sentry::Stacktrace::LocalVariables->new(
+      origin => Sentry::Stacktrace::Origin->new(
+        in_app_exclude => ['My::Lib', 'Local::Spec']
+      )
+    );
 
     package My::Lib {
 
@@ -394,12 +412,16 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
         sub { my $closed_over = $app_depth; $variables->capture($frames->()) }
       );
     };
-    my $captured = $app->(2);
+    my @captured = map { $app->($_) } 2, 0;
 
-    # The callback (closing over $app_depth), $app thrice, this test
-
-    is_deeply [map { [sort grep {/_depth\z/} keys $_->[2]->%*] } @$captured],
-      [(['$app_depth']) x 4, []];
+    # The callback (closing over $app_depth), $app thrice, this test; with
+    # fewer frames of the application, none of the library
+    is_deeply [
+      map {
+        [map { [sort grep {/_depth\z/} keys $_->[2]->%*] } @$_]
+      } @captured
+      ],
+      [[(['$app_depth']) x 4, []], [(['$app_depth']) x 2, [], []]];
   };
 
   it 'takes those of the application calling the SDK' => sub {
@@ -419,15 +441,45 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
       [undef, [qw($application $frames $local_variables $method $takes)]];
   };
 
-  it 'takes up to 50 stacks per second' => sub {
+  # Counted at every throw, also of exceptions caught right away
+  it 'takes the stacks of up to 200 throws per second' => sub {
+    my $variables = Sentry::Stacktrace::LocalVariables->new;
+    my $now       = 1000;
+    no warnings 'redefine';
+    local *Time::HiRes::time = sub {$now};
+    my @taken = map { $variables->capture($frames->()) } 1 .. 250;
+    $now++;
+    push @taken, $variables->capture($frames->());
+
+    is_deeply [map { defined $_ } @taken], [(!!1) x 200, (!!0) x 50, !!1];
+  };
+};
+
+describe 'Events' => sub {
+  before each => sub { init() };
+
+  # Within one second
+  my $events_with_variables = sub ($throws, $reported) {
     no warnings 'redefine';
     local *Time::HiRes::time = sub {1000};
-    my @taken
-      = grep {defined} map { $local_variables->capture($frames->()) } 1 .. 60;
-    local *Time::HiRes::time = sub {1001};
+    eval { calls_fails() } for 1 .. $throws;
+    my @variables = map {
+      eval { calls_fails() };
+      variables_of($@)->[0];
+    } 1 .. $reported;
+    return scalar grep {defined} @variables;
+  };
 
-    is_deeply [scalar @taken, defined $local_variables->capture($frames->())],
-      [50, 1];
+  it 'send the variables of up to 50 stacks per second' => sub {
+    is $events_with_variables->(0, 60), 50;
+  };
+
+  it 'are not denied variables by exceptions caught before' => sub {
+    is $events_with_variables->(60, 1), 1;
+  };
+
+  it 'are sent without variables after 200 throws in a second' => sub {
+    is $events_with_variables->(200, 1), 0;
   };
 };
 

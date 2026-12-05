@@ -6,6 +6,7 @@ use List::Util            qw(any min);
 use Sentry::Integration::CacheSpan
   qw(byte_size cache_span_context host_and_port);
 use Sentry::DataScrubber         ();
+use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
 use Sentry::JSON                 qw(false true);
 use Sentry::Scope                ();
@@ -137,19 +138,29 @@ sub _callback ($args) {
 
 sub _command ($self, $client, $redis, $name, $args, $cb, $call,
   $reply_of = $CLIENT{$client}{reply}) {
-  my $command = Sentry::Integration::Base::guarded(sub {
-    my $described = $self->_describe($client, $redis, $name, $args);
-    $self->add_breadcrumb({
-      type     => 'query',
-      category => 'redis',
-      message  => $described->{db}{description},
-      data     => { 'db.operation' => $described->{name} },
-    })
-      if $self->breadcrumbs;
-    return $described;
-  }) or return $cb ? $call->($cb) : $call->();
+  my $parent
+    = $self->tracing
+    && Sentry::Integration::Base::guarded(
+      sub { Sentry::Scope->get_active_span });
 
-  return $self->_send_non_blocking($command, $cb, $call) if $cb;
+  # Commands may be sent by the thousand: described only for what records
+  # them
+  my $command = ($parent || $self->breadcrumbs)
+    && Sentry::Integration::Base::guarded(sub {
+      my $described
+      = $self->_describe($client, $redis, $name, $args, !!$parent);
+      $self->add_breadcrumb({
+        type     => 'query',
+        category => 'redis',
+        message  => $described->{query},
+        data     => { 'db.operation' => $described->{name} },
+      })
+      if $self->breadcrumbs;
+      return $described;
+    });
+  return $cb ? $call->($cb) : $call->() if !$parent || !$command;
+
+  return $self->_send_non_blocking($command, $parent, $cb, $call) if $cb;
 
   return $self->_send($command, $call, $reply_of)
     if defined wantarray || !$command->{cache};
@@ -160,19 +171,14 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
   return;
 }
 
-# The spans end when the callback gets the reply, or right away if sending
-# dies (e.g. not connected), as the callback is never called then
-sub _send_non_blocking ($self, $command, $cb, $call) {
-  my ($on_reply, $abort)
-    = Sentry::Integration::Base::guarded(sub { $self->_start($command, $cb) });
-
-  # Without parent: in_child_span runs the code only, keeping $@ and the
-  # context
-  return $self->in_child_span(
-    undef, {},
-    sub ($) { $call->($on_reply // $cb) },
-    sub ($, $error, @) { $abort->() if defined $error && $abort }
-  );
+# The spans end when the callback gets the reply. One that never gets it
+# (sending died, the connection was lost and the client dropped its
+# callbacks, the client went away before reading the replies) ends them as
+# failed when it is freed.
+sub _send_non_blocking ($self, $command, $parent, $cb, $call) {
+  my $on_reply = Sentry::Integration::Base::guarded(
+    sub { $self->_start($command, $parent, $cb) });
+  return $call->($on_reply // $cb);
 }
 
 # A blocking command
@@ -202,10 +208,9 @@ sub _send ($self, $command, $call, $reply_of) {
   );
 }
 
-# A non-blocking command: its spans end when the reply arrives
-# Returns the callback ending them, and the code ending them as failed
-sub _start ($self, $command, $cb) {
-  my $parent     = $self->tracing && Sentry::Scope->get_active_span or return;
+# A non-blocking command: its spans end when the reply arrives. Returns
+# the callback ending them.
+sub _start ($self, $command, $parent, $cb) {
   my $origin     = $self->origin;
   my $cache_span = $command->{cache}
     && $parent->start_child({ origin => $origin, $command->{cache}->%* });
@@ -221,45 +226,43 @@ sub _start ($self, $command, $cb) {
       $span->finish;
     }
   };
-  return (
-    sub (@reply) {
-      my ($reply, $error) = @reply;
-      Sentry::Integration::Base::guarded(
-        sub { $finish->(defined $error, $reply) });
-      return $cb->(@reply);
-    },
-    sub { $finish->(1) },
-  );
+  my $unanswered = Sentry::Guard->new(sub (@) { $finish->(1) });
+  return sub (@reply) {
+    my ($reply, $error) = @reply;
+    $unanswered->dismiss;
+    Sentry::Integration::Base::guarded(
+      sub { $finish->(defined $error, $reply) });
+    return $cb->(@reply);
+  };
 }
 
-# The span contexts of a command
-sub _describe ($self, $client, $redis, $name, $args) {
+# The command's name, arguments and description, and with $spans the span
+# contexts
+sub _describe ($self, $client, $redis, $name, $args, $spans) {
   if ($CONTAINER{$name} && $args->@*) {
     my ($subcommand, @rest) = $args->@*;
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
   }
+  my $query   = _safe_command($name, $args);
+  my %command = (name => $name, args => $args, query => $query);
+  return \%command if !$spans;
+
   my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
-
-  my $query   = _safe_command($name, $args);
-  my %command = (
-    name => $name,
-    args => $args,
-    db   => {
-      op          => 'db.redis',
-      description => $query,
-      data        => {
-        'db.system.name'    => 'redis',
-        'db.driver.name'    => $client,
-        'db.operation.name' => $name,
-        'db.namespace'      => "$database",
-        'db.query.text'     => $query,
-        defined $host
-        ? ('server.address' => $host, 'server.port' => $port)
-        : (),
-      },
+  $command{db} = {
+    op          => 'db.redis',
+    description => $query,
+    data        => {
+      'db.system.name'    => 'redis',
+      'db.driver.name'    => $client,
+      'db.operation.name' => $name,
+      'db.namespace'      => "$database",
+      'db.query.text'     => $query,
+      defined $host
+      ? ('server.address' => $host, 'server.port' => $port)
+      : (),
     },
-  );
+  };
 
   my $op       = $CACHE_OP{$name};
   my @keys     = !$op ? () : $MULTI_KEY{$name} ? $args->@* : $args->[0];

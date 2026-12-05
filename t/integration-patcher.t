@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Sentry::Integration::Patcher qw(restore_all when_loaded);
 
-# Test::Spec exports its own around()
+# Local::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
 use Capture::Tiny 'capture_stderr';
 use List::Util    ();

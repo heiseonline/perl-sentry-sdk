@@ -1,15 +1,15 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                    qw(blessed weaken);
-use Sentry::Integration::DieHandler ();
-use Sentry::Integration::Patcher    ();
-use Sentry::Runtime                 qw(PSGI);
-use Sentry::Scope                   ();
-use Sentry::Stacktrace::Registry    ();
-use Sentry::Try                     qw(try_wrapped);
-use Sentry::Web::Request            qw(guarded);
-use Sentry::Web::RequestData::CGI   ();
+use Scalar::Util                  qw(blessed weaken);
+use Sentry::Guard                 ();
+use Sentry::Integration::Patcher  ();
+use Sentry::Runtime               qw(PSGI);
+use Sentry::Scope                 ();
+use Sentry::Stacktrace            ();
+use Sentry::Stacktrace::Registry  ();
+use Sentry::Web::Request          qw(guarded);
+use Sentry::Web::RequestData::CGI ();
 
 use constant {
   _HTTP_OK                    => 200,
@@ -85,11 +85,14 @@ sub _is_active () {
 # Exceptions in cgiapp_init or setup
 sub _new ($orig, @args) {
   return $orig->(@args) if !_is_active();
-  return try_wrapped(
+  return Sentry::Guard->capturing(
     sub { $orig->(@args) },
-    sub ($error) {
-      guarded(sub { _capture_unhandled($error); _fail_outer_request() });
-      Sentry::Integration::DieHandler->rethrow_reported($error);
+    sub ($failed, $error) {
+      return if !$failed;
+      guarded(sub {
+        _capture_unhandled($error) if defined $error;
+        _fail_outer_request();
+      });
     }
   );
 }
@@ -99,13 +102,8 @@ sub _run ($orig, $c, @args) {
   $c->{ +__PACKAGE__ } = {};
 
   my $response = Sentry::Web::Request->in_scopes(sub ($) {
-    return try_wrapped(
-      sub { $orig->($c, @args) },
-      sub ($error) {
-        _end_failed_request($c, $error);
-        Sentry::Integration::DieHandler->rethrow_reported($error);
-      }
-    );
+    return Sentry::Guard->capturing(sub { $orig->($c, @args) },
+      sub ($failed, $error) { _end_failed_request($c, $error) if $failed });
   });
 
   # The client gets the response printed so far while the events are sent.
@@ -162,6 +160,7 @@ sub _prerun ($c, $rm) {
       origin => 'auto.http.cgi_application',
     );
     _describe_run_mode($c, $rm);
+    _name_run_modes($c);
 
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c));
@@ -195,6 +194,15 @@ sub _run_mode ($c, $rm) {
   my %modes = $c->run_modes;
   return $rm if exists $modes{$rm};
   return exists $modes{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+}
+
+# All of them, in order: a subroutine of several run modes is named after
+# the same one whichever runs first
+sub _name_run_modes ($c) {
+  my %modes = $c->run_modes;
+  Sentry::Stacktrace->name_anonymous_sub($modes{$_}, "$_ (run mode)")
+    for sort keys %modes;
+  return;
 }
 
 sub _describe_run_mode ($c, $rm) {
@@ -254,9 +262,11 @@ sub _capture_error ($state) {
 sub _end_failed_request ($c, $error) {
   my $state = delete $c->{ +__PACKAGE__ } // {};
   guarded(sub {
-    exists $state->{error} && !$state->{answered}
-      ? _capture_error($state)
-      : _capture_unhandled($error);
+    if (exists $state->{error} && !$state->{answered}) {
+      _capture_error($state);
+    } elsif (defined $error) {
+      _capture_unhandled($error);
+    }
     my $request = $state->{request} or return _fail_outer_request();
     $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR)
       ->release_before_response;
@@ -352,6 +362,12 @@ Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
 its transaction is renamed after the class and run mode and no second one is
 started.
+
+Run modes given as anonymous subroutines are named after them with
+L<Sub::Util/set_subname>, e.g. C<My::App::start (run mode)>: Sentry groups
+stack frames by function, and the frames of all anonymous subroutines of
+a package look alike. One of several run modes is named after the first of
+them in alphabetical order.
 
 =head1 METHODS
 

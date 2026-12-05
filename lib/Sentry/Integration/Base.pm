@@ -2,13 +2,14 @@ package Sentry::Integration::Base;
 use Sentry::Base -base;
 
 use Sentry::DataScrubber         ();
+use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
 use List::Util                   qw(first);
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
-use Sentry::Try                  qw(attempt try_catch);
+use Sentry::Try                  qw(try_catch);
 use Sentry::Util                 qw(is_sdk_io);
 use Time::HiRes                  qw(time);
 
@@ -185,7 +186,7 @@ sub missing_api (@api) {
 
 # Calls $code in the caller's context, inside a child span of the current
 # span if tracing is enabled. The span is finished in any case, with status
-# internal_error if $code dies; the exception is rethrown unchanged.
+# internal_error if $code dies; the exception passes unchanged.
 # $on_finish->($span, $error, @result) records breadcrumbs and response data.
 # Failures of the SDK are logged and never reach the application.
 sub in_span ($self, $span_context, $code, $on_finish = undef) {
@@ -217,30 +218,44 @@ sub in_active_span ($self, $span_context, $code, $on_finish = undef) {
 # Like in_span, with the span a child of $parent (if any) instead of the
 # current span, e.g. to nest spans of one call
 sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
-  my $want = wantarray;
-
   my $span = $parent && guarded(sub {
     return unless $self->tracing;
     return $parent->start_child({
       origin => $self->origin, $span_context->%* });
   });
 
-  # Callers may inspect $@ of an earlier eval after an instrumented call,
-  # and what the code left in $! and $? (e.g. a failed connect, the status
-  # of a command) is what the application checks, not what the SDK leaves
-  my ($failed, $error, @result)      = attempt(sub { $code->($span) }, $want);
-  my ($errsv,  $errno, $child_error) = ($@, 0+ $!, $?);
+  # Finishes the span while perl unwinds, without catching the exception:
+  # a rethrow would call the application's die handler once more
+  my $guard = ($span || $on_finish)
+    && Sentry::Guard->new(\&_unwound, $span, $on_finish);
 
+  my $want = wantarray;
+  my @result;
+  if    ($want)         { @result = $code->($span) }
+  elsif (defined $want) { $result[0] = $code->($span) }
+  else                  { $code->($span) }
+  return $want ? @result : $result[0] if !$guard;
+  $guard->dismiss;
+
+  # What the code left in $! and $? (e.g. a failed connect, the status of a
+  # command) is what the application checks, not what the SDK leaves
+  my ($errno, $child_error) = (0+ $!, $?);
+  _finish($span, $on_finish, !!0, undef, @result);
+  ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  return $want ? @result : $result[0];
+}
+
+sub _unwound ($failed, $error, $span, $on_finish) {
+  return _finish($span, $on_finish, $failed, $error);
+}
+
+sub _finish ($span, $on_finish, $failed, $error, @result) {
   guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
   guarded(sub {
-    $span->status('internal_error') if defined $error && !$span->status;
+    $span->status('internal_error') if $failed && !$span->status;
     $span->finish;
   }) if $span;
-
-  ## no critic (Variables::RequireLocalizedPunctuationVars)
-  ($@, $!, $?) = ($errsv, $errno, $child_error);
-  die $error if $failed;
-  return $want ? @result : $result[0];
+  return;
 }
 
 use constant _MS_PER_SECOND => 1000;
@@ -545,9 +560,13 @@ Describes the methods missing of the given classes, or returns undef.
 Calls C<< $code->($span) >> in the caller's context, inside a child span of
 the current span if L</"tracing"> is enabled and a span is active (C<$span>
 is undef otherwise). The span is finished in any case, with status
-C<internal_error> if C<$code> dies; the exception is rethrown.
+C<internal_error> if C<$code> dies. The exception is not caught: the
+span is finished while perl unwinds the stack, so the application's
+C<$SIG{__DIE__}> runs once per C<die>, as without the SDK.
 C<< $on_finish->($span, $error, @result) >> records breadcrumbs and response
-data; failures in it are logged.
+data; failures in it are logged. C<$error> is the exception C<$code> died
+with, if perl tells (it does not for one ending the program while the die
+handler is disabled).
 
 =head2 in_active_span
 

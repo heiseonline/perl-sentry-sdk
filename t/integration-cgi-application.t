@@ -126,6 +126,29 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
 {
 
+  # Run modes as anonymous subroutines
+  package My::Callbacks;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('start');
+    $self->run_modes(
+      start => sub ($self) { die "start failed\n" },
+      other => sub ($self) { die "other failed\n" },
+      later => \&_shared,
+      also  => \&_shared,
+    );
+  }
+}
+
+{
+
+  package My::Callbacks;
+  *_shared = sub ($self) { die "shared failed\n" };
+}
+
+{
+
   package My::DyingSetup;
   use Sentry::Base 'My::Plain';
 
@@ -230,6 +253,22 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         ],
         ['My::Autoloading#hello', 'hello', undef],
         ['My::Autoloading#hello', 'hello', undef],
+      ];
+  };
+
+  # Sentry groups frames by function: all would look alike
+  it 'names anonymous run modes after them' => sub {
+    for my $mode (qw(start other later)) {
+      eval { run_app('My::Callbacks', QUERY_STRING => "rm=$mode"); 1 }
+        and fail 'run must die';
+    }
+
+    is_deeply [map { _exception($_)->{stacktrace}{frames}[-1]{function} }
+      grep { !$_->{type} } payloads_sent($transport)->@*],
+      [
+        'My::Callbacks::start (run mode)',
+        'My::Callbacks::other (run mode)',
+        'My::Callbacks::also (run mode)',
       ];
   };
 

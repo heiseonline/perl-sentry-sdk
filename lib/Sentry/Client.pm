@@ -14,6 +14,7 @@ use Scalar::Util                        qw(blessed reftype);
 use Sentry::DataScrubber                ();
 use Sentry::DSN                         ();
 use Sentry::Exception                   ();
+use Sentry::Grouping                    ();
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
@@ -162,12 +163,15 @@ sub get_integration ($self, $class) {
   return $self->_integrations_by_class->{$class};
 }
 
-# Callers pass undef for the default level, too
+# Callers pass undef for the default level, too. $message is text or a
+# Sentry::LogEntry.
 sub event_from_message ($self, $message, $level = undef, $hint = undef) {
   my %event = (
     event_id => $hint && $hint->{event_id},
     level    => $level // Sentry::Severity->Info,
-    message  => $message,
+    blessed $message && $message->isa('Sentry::LogEntry')
+    ? (logentry => $message->to_payload)
+    : (message => $message),
   );
 
   return \%event;
@@ -232,9 +236,11 @@ sub _stacktrace_of ($self, $exception, $is_captured) {
   my $frames = $exception->caller_frames
     or return $is_captured ? $self->_current_stacktrace : undef;
 
+  my $local_variables = $self->local_variables;
   return Sentry::Stacktrace->new(
     caller_frames   => $frames,
-    local_variables => $exception->local_variables,
+    local_variables => $local_variables
+      && $local_variables->admit($exception->local_variables),
     $self->stacktrace_options,
   );
 }
@@ -263,12 +269,10 @@ sub _origin ($self) {
     grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
 }
 
-# Takes the variables of the frames of thrown exceptions, if enabled and
-# PadWalker is installed. Kept: the die handler asks at every die.
+# Takes the variables of the frames of thrown exceptions, if enabled. Kept:
+# the die handler asks at every die, events count what they send.
 has local_variables => sub ($self) {
-  return undef
-    if !$self->_options->{include_local_variables}
-    || !Sentry::Stacktrace::LocalVariables->is_available;
+  return undef if !$self->_options->{include_local_variables};
   return Sentry::Stacktrace::LocalVariables->new(origin => $self->_origin);
 };
 
@@ -480,7 +484,7 @@ sub _normalize_event ($self, $event) {
   );
   my %normalized = $event->%*;
 
-  for my $key (qw(contexts extra request user)) {
+  for my $key (qw(contexts extra logentry request user)) {
     $normalized{$key} = $normalizer->normalize($normalized{$key})
       if defined $normalized{$key};
   }
@@ -649,6 +653,18 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   return $scrubber ? $scrubber->event($normalized) : $normalized;
 }
 
+# Until Sentry groups perl by the code of the frames, as it does Python.
+# After before_send: a fingerprint it sets wins, source lines it removes
+# stay out. A copy: before_send may have returned data of its own.
+sub _grouped_by_context_line ($self, $event) {
+  return $event
+    if !$self->_options->{group_by_context_line}
+    || defined $event->{type}
+    || defined $event->{fingerprint};
+  my @lines = Sentry::Grouping->context_lines($event) or return $event;
+  return { $event->%*, fingerprint => ['{{ default }}', @lines] };
+}
+
 # Event processors and hooks must see the frames as they are sent, not the
 # objects of the SDK. Only now: building the frames reads source files,
 # which events dropped by sampling or ignore_errors don't need. Copies: the
@@ -750,6 +766,7 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
 
   # After the callbacks, which often set tags
   $prepared = _with_normalized_tags($prepared);
+  $prepared = $self->_grouped_by_context_line($prepared);
 
   _count_for_session($prepared, $scope, %how)
     if !$is_transaction && !$is_feedback;
@@ -930,7 +947,7 @@ etc.) of a persistent process per request.
 
 What takes the variables of the frames of thrown exceptions (a
 L<Sentry::Stacktrace::LocalVariables>), C<undef> if
-L<Sentry::SDK/"include_local_variables"> is off or L<PadWalker> is missing.
+L<Sentry::SDK/"include_local_variables"> is off.
 
 =head2 should_propagate_trace, org_id, is_tracing_enabled, dynamic_sampling_context
 
@@ -952,7 +969,8 @@ disabled.
 
 Capture with the data of C<$scope> only (none if not given) and return the
 event id, or C<undef> if the event was not sent. Use the functions of
-L<Sentry::SDK>, which pass the data of all scopes in effect.
+L<Sentry::SDK>, which pass the data of all scopes in effect. The message is
+text or a L<Sentry::LogEntry>.
 
 =head2 start_session, continue_application_session, end_session, end_application_session, capture_session
 

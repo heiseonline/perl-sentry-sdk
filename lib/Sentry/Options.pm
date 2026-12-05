@@ -29,7 +29,8 @@ my %VALIDATORS = (
     map { ($_ => \&_flag) }
       qw(attach_stacktrace auto_session_tracking background_sender debug
       default_integrations enable_backpressure_handling
-      enable_db_query_source enable_logs include_local_variables
+      enable_db_query_source enable_logs group_by_context_line
+      include_local_variables
       include_source_context record_sql_params send_client_reports
       send_default_pii strict_trace_continuation)
   ),
@@ -90,6 +91,7 @@ my %DEFAULTS = (
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
   environment                 => sub {'production'},
+  group_by_context_line       => sub {1},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_local_variables     => sub {1},
   include_source_context      => sub {1},

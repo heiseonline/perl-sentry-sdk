@@ -10,8 +10,8 @@ use HTTP::Tiny;
 use IO::Socket::INET;
 use List::Util qw(uniq);
 use Local::FakeSentry;
-use POSIX ();
-use Time::HiRes;
+use Local::Wait qw(wait_for_exit);
+use POSIX       ();
 
 # A real Mojo::Server::Prefork: the SDK is initialized in the manager, the
 # workers fork from it and are stopped by it. Slow: each test starts and
@@ -128,14 +128,10 @@ sub get ($url) {
 # if it takes too long. Returns what it wrote to STDERR.
 sub stop_server ($pid, $signal) {
   kill $signal, $pid;
-  my $until = Time::HiRes::time + _STOP_TIMEOUT;
-  while (waitpid($pid, POSIX::WNOHANG()) == 0) {
-    if (Time::HiRes::time > $until) {
-      kill 'KILL', -$pid;
-      waitpid $pid, 0;
-      die "The server did not stop on $signal\n";
-    }
-    Time::HiRes::sleep(0.1);
+  if (!wait_for_exit($pid, _STOP_TIMEOUT)) {
+    kill 'KILL', -$pid;
+    waitpid $pid, 0;
+    die "The server did not stop on $signal\n";
   }
   kill 'KILL', -$pid;    # workers left behind
   return slurp("$Dir/server.err");

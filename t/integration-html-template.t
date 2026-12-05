@@ -8,16 +8,21 @@ BEGIN {
 }
 
 use File::Temp qw(tempdir);
+use Sentry::Integration::HTMLTemplate;
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test;
 
 my $path      = tempdir(CLEANUP => 1);
 my %templates = (
-  'page.tmpl'  => '<TMPL_INCLUDE NAME="head.tmpl"><p><TMPL_VAR text></p>',
-  'head.tmpl'  => '<h1>Hi</h1>',
-  'loop.tmpl'  => '<TMPL_LOOP rows><TMPL_VAR n></TMPL_LOOP>',
-  'calls.tmpl' => '<TMPL_VAR nested>',
+  'page.tmpl'      => '<TMPL_INCLUDE NAME="head.tmpl"><p><TMPL_VAR text></p>',
+  'head.tmpl'      => '<h1>Hi</h1>',
+  'loop.tmpl'      => '<TMPL_LOOP rows><TMPL_VAR n></TMPL_LOOP>',
+  'calls.tmpl'     => '<TMPL_VAR nested>',
+  'syntax.tmpl'    => "a\n<TMPL_VAR NAME=x ESCAPE=bogus>\n",
+  'unmatched.tmpl' => "a\n\n</TMPL_LOOP>\n",
+  'unclosed.tmpl'  => "<TMPL_IF x>\n",
+  'includes.tmpl'  => "a\n<TMPL_INCLUDE NAME=\"unmatched.tmpl\">\n",
 );
 
 for my $name (keys %templates) {
@@ -57,6 +62,34 @@ sub recorded_spans ($code) {
 sub template (@options) {
   return HTML::Template->new(path => [$path], @options);
 }
+
+# The central render helper of an application: every template error dies
+# here
+package My::View {
+
+  sub render (@options) {
+    return HTML::Template->new(path => [$path], @options)->output;
+  }
+}
+
+# The in-app frames from the render helper on, templates with their line
+sub frames_of_render (@options) {
+  $sentry->clear;
+  eval { My::View::render(@options); 1 } or Sentry::SDK->capture_exception($@);
+  my @frames = grep { $_->{in_app} }
+    $sentry->last_event->{exception}{values}[-1]{stacktrace}{frames}->@*;
+  shift @frames
+    while @frames && ($frames[0]{function} // '') ne 'My::View::render';
+  return [
+    map {
+          ($_->{module} // $_->{filename}) ne $_->{filename}
+        ? [$_->@{qw(module function)}]
+        : [$_->@{qw(filename function lineno)}]
+    } @frames
+  ];
+}
+
+use constant RENDER => ['My::View', 'My::View::render'];
 
 describe 'Sentry::Integration::HTMLTemplate' => sub {
   before each => sub {
@@ -162,6 +195,52 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
 
     like $error,
       qr/odd number of parameters to output\(\)! at \Q${\ __FILE__}\E line $line\.\n/;
+  };
+
+  describe 'stack traces of errors in templates' => sub {
+    it 'name the template and the line HTML::Template tells' => sub {
+      is_deeply [map { frames_of_render(filename => $_) }
+          qw(syntax.tmpl unmatched.tmpl unclosed.tmpl)],
+        [
+          [RENDER, ['syntax.tmpl',    undef, 2]],
+          [RENDER, ['unmatched.tmpl', undef, 3]],
+          [RENDER, ['unclosed.tmpl',  undef, 0]],
+        ];
+    };
+
+    it 'name the included template the error is in' => sub {
+      is_deeply frames_of_render(filename => 'includes.tmpl'),
+        [RENDER, ['unmatched.tmpl', undef, 3]];
+    };
+
+    it 'name templates from text inline' => sub {
+      is_deeply frames_of_render(scalarref => \"</TMPL_IF>"),
+        [RENDER, ['<inline>', undef, 1]];
+    };
+
+    it 'leave errors of filters of the application to their code' => sub {
+      my $frames = frames_of_render(
+        filename => 'syntax.tmpl',
+        filter   => sub { die "filter failed\n" }
+      );
+      is_deeply [grep { $_->[0] =~ /\.tmpl\z/ } $frames->@*], [];
+    };
+
+    it 'are left as they were with fix_stacktrace disabled' => sub {
+      $sentry = Sentry::Test->start({
+        integrations =>
+          [Sentry::Integration::HTMLTemplate->new(fix_stacktrace => 0)]
+      });
+      is_deeply frames_of_render(filename => 'syntax.tmpl'), [RENDER];
+    };
+
+    it 'leave the error unchanged' => sub {
+      my $error
+        = eval { My::View::render(filename => 'syntax.tmpl'); 1 } ? undef : $@;
+
+      like $error,
+        qr/\AHTML::Template->new\(\) : Syntax error in <TMPL_\*> tag at \Q$path\E\/syntax\.tmpl : 2\. at /;
+    };
   };
 
   it 'renders as without the SDK outside of a transaction' => sub {

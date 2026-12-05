@@ -9,14 +9,16 @@ use Sentry::Client           ();
 use Sentry::Env              ();
 use Sentry::Integration      ();
 use Sentry::Integration::CGI ();
+use Sentry::LogEntry         ();
 use Sentry::Logger           ();
 use Sentry::Logs             ();
 use Sentry::Metrics          ();
 use Sentry::Options          ();
 use Sentry::Runtime          ();
+use Sentry::Guard            ();
 use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Try              qw(try_catch try_wrapped);
+use Sentry::Try              qw(try_catch);
 use Sentry::Util             qw(at_exit uuid4);
 use Time::HiRes              ();
 
@@ -155,10 +157,23 @@ sub _capture_context ($capture_context) {
   return { capture_context => ref $capture_context ? $capture_context : undef };
 }
 
-sub capture_message ($package, $message, $capture_context = undef) {
-  my $level = ref $capture_context ? undef : $capture_context;
-  return Sentry::Scope->get_current_scope->capture_message($message, $level,
-    _capture_context($capture_context));
+# Each argument is told by its type: a list after the message is the
+# parameters of a template (as for Sentry::SDK->logger), text the level, a
+# hash the capture context
+sub capture_message ($package, $message, @arguments) {
+  my $parameters = ref $arguments[0] eq 'ARRAY'     ? shift @arguments : undef;
+  my $level      = @arguments && !ref $arguments[0] ? shift @arguments : undef;
+  my ($capture_context, @ignored) = @arguments;
+  Sentry::Logger::logger()
+    ->warn('capture_message: ignoring arguments after the capture context')
+    if @ignored;
+
+  return Sentry::Scope->get_current_scope->capture_message(
+    $parameters && $parameters->@*
+    ? Sentry::LogEntry->new(template => $message, parameters => $parameters)
+    : $message,
+    $level, _capture_context($capture_context)
+  );
 }
 
 sub capture_event ($package, $event, $capture_context = undef) {
@@ -333,9 +348,10 @@ sub _capture_check_in (%arguments) {
   );
 }
 
-# Runs $cb between check-ins in_progress and ok, or error if it dies, like
-# sentry-python's monitor. Returns what $cb returns, rethrows what it dies
-# with. Invalid arguments only cost the check-ins.
+# Runs $cb between check-ins in_progress and ok, or error if it dies or
+# exits with an error status, like sentry-python's monitor. Returns what
+# $cb returns; what it dies with passes. Invalid arguments only cost the
+# check-ins.
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
   my %check_in = (monitor_slug => $monitor_slug, check_in_id => uuid4());
@@ -353,20 +369,12 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
       duration => Time::HiRes::time - $started,
     ) if defined $id;
   };
-  return try_wrapped(
-    sub {
-      my $context = wantarray;
-      my @result;
-      if    ($context)         { @result = $cb->() }
-      elsif (defined $context) { $result[0] = $cb->() }
-      else                     { $cb->() }
-      $ended->(Sentry::CheckIn::OK);
-      return $context ? @result : $result[0];
+  return Sentry::Guard->call(
+    $cb,
+    sub ($failed, $) {
+      $ended->($failed ? Sentry::CheckIn::ERROR : Sentry::CheckIn::OK);
     },
-    sub ($error) {
-      $ended->(Sentry::CheckIn::ERROR);
-      die $error;
-    }
+    sub (@) { $ended->(Sentry::CheckIn::OK) },
   );
 }
 
@@ -574,10 +582,11 @@ background of their event loop anyway.
 Each process gets its own sender on its first event, also each worker a
 preforking server forks; a worker never uses the sender of its parent. The
 sender is a new perl process (started with the perl and C<@INC> of the
-worker) rather than a copy of the worker: it loads only the transport,
-L<HTTP::Tiny> and L<IO::Socket::SSL>, not the worker's memory. That costs
-about 20 to 30 MB resident per worker, much of it shared libraries, whose
-pages all senders share. One sender shared by all workers of a server
+worker) rather than a copy of the worker: it loads only the transport and
+L<HTTP::Tiny>, L<IO::Socket::SSL> only for an https DSN, not the worker's
+memory. That costs about 15 MB resident per worker for an http DSN, about
+25 MB for an https one, much of it shared libraries, whose pages all
+senders share. One sender shared by all workers of a server
 would cost less, but is not implemented. It closes the files of the
 worker, ignores the signals a server sends its process group, and ends
 once its worker has ended and it has sent what it got, within
@@ -1030,7 +1039,8 @@ L</debug>, L</auto_session_tracking>
 =item Errors
 
 L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
-L</include_source_context>, L</include_local_variables>, L</project_root>,
+L</include_source_context>, L</group_by_context_line>,
+L</include_local_variables>, L</project_root>,
 L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
 L</max_breadcrumbs>, L</max_attachment_size>
 
@@ -1648,14 +1658,40 @@ C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
 code (C<#line>) and must not make the SDK send arbitrary files. Set to 0 to
 send no source code to Sentry.
 
+=head3 group_by_context_line
+
+Sentry groups the stack traces of Perl by module (or file name) and
+function of their frames, not by line or code: errors at different places
+of one subroutine, or in different anonymous subroutines of a package
+(route callbacks, L<Try::Tiny> blocks, promise and event loop callbacks),
+end up in one issue. For Python, JavaScript (browser and Node), PHP and Ruby
+it also takes the line of code of each frame. Enabled by default, the SDK
+does the same for Perl: errors and messages with a stack trace get the
+fingerprint C<['{{ default }}', ...]> with the source line of each frame
+Sentry groups by (those of the application, if any), whitespace collapsed:
+lines longer than 120 characters are left out, as are frames repeating the
+one before. Stack trace rules of the Sentry project (C<-group>, C<+app>)
+apply to the default grouping only, not to these lines. Without source lines
+(L</include_source_context> off, files not readable) the event is left to
+Sentry's grouping.
+
+It is set after L</before_send>, from the frames it leaves: a fingerprint of
+the application (set on the scope, the event or by C<before_send>) is kept as
+it is, source lines C<before_send> removes stay out. Data scrubbing rules of
+the Sentry server for source code don't reach the fingerprint: turn this off
+if the source code must not be sent at all. Editing a line of a frame starts
+a new issue for its errors, as with Python.
+
+Set to 0 to leave grouping to Sentry, e.g. once your Sentry groups Perl by
+line of code itself.
+
 =head3 include_local_variables
 
 Stack trace frames of exceptions carry the values of the lexical (C<my>)
 variables in scope where the exception was thrown, like sentry-python's
 option of that name; in a named subroutine, the lexicals of the file only
-if it uses them. Enabled by default; it needs L<PadWalker>, a dependency of
-the SDK, and frames carry no variables should it fail to load. Set to 0 to
-send none.
+if it uses them. Enabled by default (with L<PadWalker>, a dependency of
+the SDK). Set to 0 to send none.
 
 Frames taken where an event is captured carry them as well: those of
 messages with L</attach_stacktrace>, and those of an exception that was
@@ -1667,30 +1703,37 @@ Perl unwinds the frames before an exception can be captured, so the
 values are taken when it is thrown, by the die handler (see
 L<Sentry::Integration::DieHandler>), and copied right away, so that no
 object lives longer because of it. That happens at every C<die>, also of
-exceptions caught right away, which bounds the work:
+exceptions caught right away, which must be cheap:
 
 =over
 
 =item *
 
-Up to 5 frames per exception, application code (see
-L</"in_app_include, in_app_exclude">)
-first, the innermost first; never those of the SDK.
+The innermost 5 frames of application code (see
+L</"in_app_include, in_app_exclude">); never those of libraries or the
+SDK.
 
 =item *
 
-Up to 10 variables per frame, and 10 keys or items per structure, 5 levels
-deep, at most 50 values per frame; strings are cut after 1024 characters.
-Objects are sent as their string, without calling C<TO_JSON>: an object
-overloading C<""> as that string, others as C<Class=HASH(0x...)>. No
-other overload is called (through C<fallback>, stringifying a
-L<DBIx::Class::ResultSet> would count its rows in the database). Tied
-variables and hashes a loop iterates over with C<each> are not looked into.
+Up to 10 variables per frame. Arrays and hashes are sent with their first
+10 items or keys, and so are the structures in them, up to 3 levels deep,
+while about 50 such nested values per frame last, shared among the
+variables; further ones are sent as C<[Array]> or C<[Object]>. Strings are
+cut after 1024 characters. Objects are sent as their string, without
+calling C<TO_JSON>: an object overloading C<""> as that string, others as
+C<Class=HASH(0x...)>. No other overload is called (through C<fallback>,
+stringifying a L<DBIx::Class::ResultSet> would count its rows in the
+database). Tied variables and hashes a loop iterates over with C<each> are
+not looked into.
 
 =item *
 
-Variables are taken for up to 50 stacks (exceptions or captured events)
-per second and process; the frames of further ones carry none. A rethrown exception keeps the
+Variables are taken for up to 200 exceptions thrown per second and
+process, also those caught right away; the frames of further exceptions
+carry none, so that code throwing and catching in a loop stays cheap.
+Events send variables of up to 50 stacks (exceptions or captured events)
+per second and process; the frames of further ones carry none. Exceptions
+the application catches do not count here. A rethrown exception keeps the
 variables of its first throw.
 
 =back
@@ -1837,9 +1880,50 @@ the user. C<undef> if none was sent.
 
 =head2 capture_message
 
-  Sentry::SDK->capture_message("Something went wrong");
+  Sentry::SDK->capture_message('Payment provider slow');
+  Sentry::SDK->capture_message('Payment provider slow', 'warning');
+  Sentry::SDK->capture_message('Payment provider slow', \%capture_context);
+  Sentry::SDK->capture_message('Payment provider slow', 'warning',
+    \%capture_context);
 
-Another common operation is to capture a bare message. A message is textual information that should be sent to Sentry. Typically messages are not emitted, but they can be useful for some teams.
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count]);
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
+    'warning');
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
+    \%capture_context);
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
+    'warning', \%capture_context);
+
+Captures a message (level C<info> unless given) and returns the event id,
+C<undef> if nothing was sent. The capture context is the data of this event
+only, as for L</capture_exception> (C<level>, C<tags>, C<extra>,
+C<contexts>, C<user>, C<fingerprint>). Each argument after the message is
+optional and told by its type, in this order: the parameters (a list), the
+level (text), the capture context (a hash); a C<level> in the capture
+context takes precedence over the level argument.
+
+Sentry groups messages by their text, of which it ignores only numbers,
+UUIDs and the like, not names, product codes or paths:
+C<"Cart $cart_id is empty"> would open an issue for each cart id that is
+not a number. Pass the variable parts as a list after a template with
+C<sprintf> placeholders instead, the same way as for L</logger>: Sentry
+then groups by the template, and the event shows the formatted text. The
+event gets a
+L<logentry|https://develop.sentry.dev/sdk/data-model/event-payloads/message/>
+with the template as C<message>, the parameters as C<params> and the text
+as C<formatted>, which L</before_send> can change, e.g. to remove a
+parameter; such an event has no C<message>. The parameters are data of
+the event like C<extra>, limited by L</max_value_length> and the other
+limits. Scrubbing (see L</denylist>)
+goes by names, which they have none of: like the text of a message, they
+are sent as they are.
+
+A list is always the parameters, the capture context is never one. A
+template that does not match its parameters is sent formatted as well as
+C<sprintf> can, without a warning; an empty list sends the template as
+message without formatting it, so that C<%> needs no escaping there. The
+template is code: put input of users into the parameters, never into the
+template.
 
 =head2 capture_event
 
@@ -2135,10 +2219,11 @@ C<trace_id> is set by the SDK.
 
 Like sentry-python's C<monitor>: checks in C<in_progress> (with the
 optional monitor configuration, see L</capture_check_in>), runs the code,
-then checks in C<ok>, or C<error> if the code died, with the duration.
-Invalid arguments only cost the check-ins (with a warning): the code runs
-anyway. Returns what the code returns (in the context of the call) and rethrows
-what it died with.
+then checks in C<ok>, or C<error> if the code died or exited with an
+error status, with the duration. Invalid arguments only cost the
+check-ins (with a warning): the code runs anyway. Returns what the code
+returns (in the context of the call); what it dies with passes unchanged,
+without being caught.
 
 =head2 start_session, end_session
 

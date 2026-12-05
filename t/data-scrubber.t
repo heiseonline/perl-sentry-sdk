@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::CpuTime qw(cpu_seconds);
+use Local::LinearTime qw(linear_ok);
 use Sentry::Client;
 use Sentry::DataScrubber;
 use Sentry::Scope;
@@ -220,12 +220,18 @@ describe 'Sentry::DataScrubber' => sub {
     };
 
     it 'scrubs Cookie headers in linear time' => sub {
-      my $cookie = join ', ', ('a' . (' ' x 8100) . 'b;c=d') x 10;
-      my $scrubbed;
-      cmp_ok cpu_seconds(
-        sub { $scrubbed = $pii_scrubber->headers({ Cookie => $cookie }) }),
-        '<', 0.1;
-      is_deeply $scrubbed, { Cookie => $cookie };
+      my $cookie_of = sub ($size) {
+        join ', ', ('a' . (' ' x $size) . 'b;c=d') x 10;
+      };
+      linear_ok(
+        sub ($size) {
+          my $headers = { Cookie => $cookie_of->($size) };
+          sub { $pii_scrubber->headers($headers) }
+        },
+        1024
+      );
+      is_deeply $pii_scrubber->headers({ Cookie => $cookie_of->(8100) }),
+        { Cookie => $cookie_of->(8100) };
     };
   };
 

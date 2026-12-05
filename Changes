@@ -24,6 +24,13 @@ Revision history for Sentry-SDK
       transports) take any argument as before. Migration: fix the names
       the error or warning shows.
 
+  Dependencies
+
+    - IO::Compress::Gzip is no longer used; Compress::Raw::Zlib (core,
+      which IO::Compress::Gzip is built on) compresses envelopes. JSON::PP
+      is loaded only where Cpanel::JSON::XS is missing: code calling
+      JSON::PP's functions has to load it itself.
+
   New features
 
     - The options dist, server_name and sample_rate default to the
@@ -32,6 +39,30 @@ Revision history for Sentry-SDK
       on/off ... like SENTRY_SEND_DEFAULT_PII ("true" enabled no output).
     - With the option debug, init dies on an unknown (e.g. misspelled)
       option instead of warning once, as sentry-python does.
+    - capture_message takes a sprintf template and its parameters, like
+      Sentry::SDK->logger: capture_message('Cart %s is empty', [$id]).
+      Sentry groups such messages by the template instead of the text, of
+      which it ignores only numbers and the like, so that names, codes and
+      paths no longer open an issue each. The event carries template,
+      parameters and formatted text as logentry. A list after the message
+      is the parameters; the level, the capture context or both follow it.
+    - capture_message takes a level and a capture context together:
+      capture_message($message, 'warning', { tags => ... }) died before.
+    - Errors in Template Toolkit templates are grouped by template: a
+      Template::Exception gets the stack trace of the place the error came
+      from, with an in-app frame for each template on the way (module and
+      file name relative to INCLUDE_PATH, line, BLOCK), instead of ending in
+      the application's render helper (e.g. CGI::Application::Plugin::TT's
+      tt_process), which put the errors of all templates into one issue.
+      Existing issues of template errors split up. BLOCKs are named
+      "Template::Document::BLOCK <name>" in stack traces, Carp's too.
+      Sentry::Integration::TemplateToolkit->new(fix_stacktrace => 0) keeps
+      the old stack traces.
+    - Errors in HTML::Template templates (syntax errors, unknown tags,
+      missing included files) get an in-app frame of the template, with
+      the line where HTML::Template names one, so that they are grouped by
+      template instead of by the code calling new. HTML::Template::Pro
+      only warns about errors in templates and tells no line.
 
   Documentation
 
@@ -39,6 +70,60 @@ Revision history for Sentry-SDK
       or a variable) are not inspected; server-side scrubbing is
       recommended as safety net. Sessions name the user by id, username or
       email address regardless of send_default_pii, as sentry-python does.
+
+  Performance
+
+    - Instrumented calls, the requests of CGI::Application and of the Plack
+      middleware, the callbacks of Mojo::IOLoop and Sentry::SDK->monitor
+      no longer catch and rethrow exceptions to finish their spans: that
+      happens while perl unwinds the stack. The application's
+      $SIG{__DIE__} runs once per die again, not once more per
+      instrumented layer (e.g. twice instead of five times for a failing
+      DBI query of a CGI::Application behind the Plack middleware), each run
+      costing a stack walk of the SDK's die handler; $^S is as without
+      the SDK.
+    - The die handler, which runs at every die, also of exceptions caught
+      right away, takes the stack without copying its frames and tells a
+      rethrow from another throw of the same message without building
+      strings of every frame: about half the time it took per die.
+    - Local variables are still taken at every die (frames are gone once
+      perl unwinds), but cheaper: of the innermost 5 frames of the
+      application only, arrays and hashes 3 levels deep but with about
+      50 nested values per frame (further structures as [Array] or
+      [Object]), and for up to 200 exceptions thrown per second, beyond
+      which frames carry no variables. The limit of 50 stacks per second counts the events
+      that send variables, not every die: exceptions the application
+      catches no longer use it up, so that reported ones keep their
+      variables.
+    - Backticks and qx// cost almost nothing more with the SDK loaded but
+      not initialized (or without the Subprocess integration): its
+      override of readpipe, which must exist from loading on, passes the
+      command on with goto instead of running the recording path (0.5
+      instead of 3 us per command besides starting the process).
+    - Mojo::IOLoop no longer binds the next tick through which a promise
+      settles: its callbacks are bound when registered with then, catch,
+      finally or await. Callbacks of the loop get one closure instead of
+      three. A promise with three callbacks costs some 30 instead of
+      48 us.
+    - Redis commands outside a transaction only build their breadcrumb
+      (nothing at all with breadcrumbs off), and the data scrubber of a
+      client is made once instead of per command and per outgoing HTTP
+      request.
+    - CGI::Application::Plugin::Sentry compares the options of every
+      request with those it initialized the SDK with by a canonical
+      string of its own instead of Data::Dumper: 47 -> 21 us per request.
+    - The sender process loads only what sending needs: no longer the
+      worker's half of the transport, IO::Compress::Gzip (envelopes are
+      compressed with Compress::Raw::Zlib, loaded with the first large
+      one), JSON::PP where Cpanel::JSON::XS is installed, nor
+      IO::Socket::SSL for an http DSN. On macOS with perl 5.40, a sender
+      takes about 15.5 instead of 28 MB resident (footprint 12.5 instead
+      of 22.5 MB) for an http DSN and 25.5 instead of 29.5 MB (footprint
+      19 instead of 23 MB) for an https one, and starts in about 30
+      (http) or 40 (https) instead of 55 to 60 ms. Other processes are spared IO::Compress::Gzip,
+      JSON::PP (with Cpanel::JSON::XS) and, for an http DSN,
+      IO::Socket::SSL as well; for an https DSN, init loads it, so that
+      the workers of a preforking server share it.
 
   Fixes
 
@@ -82,6 +167,13 @@ Revision history for Sentry-SDK
       Perl code died with them. Errors other modules note there (e.g.
       mod_proxy failing to reach its backend) and errors the application
       captured itself are no longer reported as unhandled exceptions.
+    - The first backticks or qx// run at a place in the code no longer
+      reset $@ of the application's last eval.
+    - A blocking Mojo::UserAgent request that dies (e.g. in a start event
+      handler) finishes its span as failed instead of leaving it open.
+    - The spans of non-blocking Redis commands whose callback is never
+      called (the connection was lost, the client was destroyed before
+      reading the replies) end as failed instead of never.
 
     Tracing
 
@@ -106,6 +198,33 @@ Revision history for Sentry-SDK
       before_send_metric: logger->info("...", { password => ... }) sent the
       password.
 
+    Grouping
+
+    - Errors at different code of the same function, and in particular of
+      different anonymous subroutines of a package (all route callbacks of
+      a Mojolicious::Lite application, Try::Tiny blocks, promise and event
+      loop callbacks), were one issue: Sentry groups the frames of Perl by
+      module or file and function, never by line or code. Events with a
+      stack trace now get the fingerprint ['{{ default }}', <source line of
+      each frame>], picked and trimmed as Sentry does it for Python. Issues
+      with such frames regroup once; as with Python, editing a line of a
+      frame starts a new issue. The new option group_by_context_line (on
+      by default) turns it off, e.g. once Sentry groups Perl by code
+      itself. A fingerprint of the application, also one set by
+      before_send, is left alone.
+    - Anonymous route callbacks of Mojolicious (all those of a
+      Mojolicious::Lite application) and anonymous run modes of
+      CGI::Application were all named PACKAGE::__ANON__ in stack traces.
+      They are named after their route ("main::GET /users/:id") or run
+      mode ("My::App::start (run mode)") now, which stays when their code
+      is edited. The names show in Carp messages and profilers as well.
+    - Frames of Try::Tiny blocks in scripts compiled into packages named
+      after their path (Plack's .psgi files, ModPerl::Registry, CGI::Compile)
+      named the encoded path in their function ("Plack::Sandbox::_2fapp_2f
+      ...::try {...} "), so each deploy directory started new issues. They
+      are named like other subroutines of those scripts now
+      ("Plack::Sandbox::try {...} ").
+
     Event data
 
     - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die
@@ -120,23 +239,56 @@ Revision history for Sentry-SDK
       1000 references to one list, nested) took exponential time and
       memory to normalize. The data of an event is limited to 100,000
       values.
+    - An exception object rethrown by croak (e.g. a Template::Exception by
+      CGI::Application::Plugin::TT's tt_process) got the stack trace of
+      the croak instead of the one of its original throw.
 
     Other
 
+    - Sentry::SDK->logger no longer dies on a template sprintf cannot
+      format (e.g. a width beyond perl's integers): it sends the template
+      as body.
     - An invalid callback given per request (by
       CGI::Application::Plugin::Sentry) keeps the previous one instead of
       falling back to the default.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
-    - Code of the application the SDK runs sees $@ as without the SDK:
-      CGI::Application's new and run, a Plack application,
-      Sentry::SDK->monitor's code, AnyEvent::HTTP requests and the hooks
-      (before_send ...) saw an empty $@, and after CGI::Application's run,
-      the Plack application, monitor and AnyEvent::HTTP requests the
-      caller found its own earlier $@ instead of what the code left.
+    - Hooks and callbacks the SDK runs (before_send, before_send_log,
+      before_breadcrumb ...) see the $@ of their caller instead of an empty
+      one, as without the SDK.
     - Sentry::SDK->get_client->get_options->{environment} is the default
       "production" when no environment is set, as events always said;
       before, it was undef.
+    - Sentry::SDK->monitor checks in error when the code exits with an
+      error status, and ok when it exits with status 0, instead of
+      leaving the check-in in progress.
+
+  Dependencies
+
+    - PadWalker, a dependency since 2.0.0, is loaded with the SDK: the SDK
+      no longer runs on without it (frames then lacked their variables).
+
+  Dependencies
+
+    - Tests: Test::Spec is no longer a test requirement; the tests run with
+      a small spec runner of their own on top of Test::More. Installing
+      the SDK no longer pulls in Test::Deep, Test::Trap, Data::Dump,
+      Tie::IxHash, Package::Stash, Devel::GlobalPhase and their
+      dependencies.
+    - Development: Module::CPANfile (already required by Minilla), which
+      the style tests use to read the pinned tool versions.
+
+  For developers
+
+    - The tests wait for servers and processes by polling or for a signal
+      instead of sleeping fixed times, and check that parsers take linear
+      time by the growth of their CPU time with the input instead of an
+      absolute budget: faster on fast machines, no false failures on slow
+      ones.
+    - The style tests (Perl::Critic, Perl::Tidy, perlimports) moved to
+      xt/author, which the distribution leaves out. They skip with a
+      message when the installed tool differs from the version the
+      cpanfile pins.
 
 2.0.0 2026-12-04T09:08:05Z
 

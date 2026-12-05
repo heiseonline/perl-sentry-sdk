@@ -1,8 +1,12 @@
 package Sentry::Integration::HTMLTemplate;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util  qw(reftype);
-use Sentry::Scope ();
+use Scalar::Util qw(reftype);
+use Sentry::Integration::TemplateFrames
+  qw(current_frames name_below restore_throw_in_template);
+use Sentry::Scope                ();
+use Sentry::Stacktrace::Registry ();
+use Sentry::Try                  qw(try_catch);
 
 # Its wrappers sit between the application and HTML::Template: croak
 # reports the application's line, as without the SDK
@@ -11,6 +15,11 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 sub origin ($self) {'auto.template.html_template'}
 
 use constant _INLINE => '<inline>';
+
+# Of templates from text, in HTML::Template's errors
+use constant _FAKE_PATH => '/fake/path/for/non/file/template';
+
+has fix_stacktrace => 1;
 
 # Set while HTML::Template renders a TMPL_LOOP: it renders each row with
 # output() of a template of its own, which must not get a span per row.
@@ -25,11 +34,13 @@ sub install ($self) {
     'HTML::Template',
     'new',
     sub ($integration, $orig, @args) {
-      return $integration->_in_template_span(
-        'template.parse',
-        sub { _name_of_options(@args[1 .. $#args]) },
-        sub { $orig->(@args) }
-      );
+      my $parse = $integration->fix_stacktrace
+        ? sub {
+          _in_template_frame(sub { $orig->(@args) }, @args[1 .. $#args]);
+        }
+        : sub { $orig->(@args) };
+      return $integration->_in_template_span('template.parse',
+        sub { _name_of_options(@args[1 .. $#args]) }, $parse);
     }
   );
 
@@ -85,12 +96,67 @@ sub _name_of_template ($template) {
 }
 
 # The options of new() are pairs, their names case insensitive
-sub _name_of_options (@options) {
+sub _options (@options) {
   my %options;
   while (my ($name, $value) = splice @options, 0, 2) {
     $options{ lc $name } = $value if defined $name;
   }
-  return _name($options{filename});
+  return \%options;
+}
+
+sub _name_of_options (@options) {
+  return _name(_options(@options)->{filename});
+}
+
+# The template is no Perl code: the stack of an error in it (e.g. a syntax
+# error) ends in the code calling new(), the same for all templates. A frame
+# of the template, with the line where HTML::Template tells it, makes issues
+# group by template, as for Template Toolkit.
+sub _in_template_frame ($parse, @options) {
+  return try_catch(
+    $parse,
+    sub ($error) {
+      Sentry::Integration::Base::guarded(
+        sub { _restore_throw($error, _options(@options)) })
+        if _is_template_error($error);
+      die $error;
+    }
+  );
+}
+
+# HTML::Template's own errors, not those of the application's code it
+# calls (filters), which belong to that code
+sub _is_template_error ($error) {
+  return
+       !ref $error
+    && $error =~ /\AHTML::Template->new\(\) : /
+    && $error !~ /\A[^\n]* : fatal error occurred during filter call: /;
+}
+
+sub _restore_throw ($error, $options) {
+  my ($file, $line) = $error =~ / at (.+?) : (?:line )?(\d+)[.!]/;
+  my $name
+    = defined $file
+    ? _name_in_path($file, $options)
+    : _name($options->{filename});
+
+  my $frames = Sentry::Stacktrace::Registry->frames_for($error);
+  restore_throw_in_template(
+    $error,
+    $frames // current_frames(),
+    $frames && Sentry::Stacktrace::Registry->variables_for($error),
+    $name, $line // 0
+  );
+  return;
+}
+
+# Errors name the path a template was found at: the name relative to the
+# directories of the option path, as for filename
+sub _name_in_path ($file, $options) {
+  return _INLINE if $file eq _FAKE_PATH;
+  my $paths = $options->{path} // [];
+  return name_below($file, ref $paths eq 'ARRAY' ? $paths->@* : $paths)
+    // $file;
 }
 
 sub _name ($filename) {
@@ -128,9 +194,33 @@ of HTML::Template are unchanged. L<CGI::Application>'s C<load_tmpl> uses
 HTML::Template by default and is covered; for L<HTML::Template::Pro> see
 L<Sentry::Integration::HTMLTemplatePro>.
 
+=head2 Stack traces
+
+An error in a template (a syntax error, an unknown tag, a missing included
+file) dies in C<new>, so that its stack trace ends in the code calling it,
+often one render helper for all templates: Sentry, which groups errors by
+the in-app frames of their stack trace, would put the errors of all
+templates into one issue. With L</"fix_stacktrace">, the stack trace gets
+an in-app frame of the template as innermost frame, with module and file
+name like the span (also an included template the error is in, relative
+to the option C<path>), with the line where HTML::Template's message names
+one, else line 0 (e.g. for an unclosed C<TMPL_IF>). Errors of filters
+passed to C<new> are those of the filter's code and get no such frame.
+To do so, C<new> catches the error and throws it again: a C<__DIE__>
+handler that does not check C<$^S> sees it twice.
+
+Errors of C<output> come from code references passed as parameters, whose
+frames are in the stack trace, or are about them; HTML::Template does not
+know a line there, and gets no frame.
+
 =head1 ATTRIBUTES
 
-See L<Sentry::Integration::Base/"ATTRIBUTES">.
+See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
+
+=head2 fix_stacktrace
+
+Adds a frame of the template to the stack trace of errors of C<new>, see
+L</"Stack traces">. Default: 1.
 
 =head1 METHODS
 

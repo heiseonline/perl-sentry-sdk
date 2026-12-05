@@ -16,7 +16,6 @@ use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
-use Sentry::Stacktrace::LocalVariables;
 use Mojo::IOLoop;
 use Mojo::Promise;
 use Scalar::Util 'weaken';
@@ -306,8 +305,6 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'sends the variables of the frames of an action' => sub {
-    return pass 'PadWalker is not installed'
-      if !Sentry::Stacktrace::LocalVariables->is_available;
     $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
 
     my ($innermost)

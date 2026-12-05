@@ -345,11 +345,32 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
 
       my ($event) = $transport->events->@*;
       my $exception = $event->{exception}{values}[-1];
-      is_deeply [$exception->@{qw(type value)},
-        map { spans_of($_) } transactions->@*],
+
+      # The run mode renders with the plugin's tt_process, which dies: the
+      # templates are what tells the errors of run modes apart
+      my @frames = grep { $_->{in_app} } $exception->{stacktrace}{frames}->@*;
+      shift @frames
+        while @frames && ($frames[0]{function} // '') ne 'My::TTApp::fails';
+
+      is_deeply [
+        $exception->@{qw(type value)},
+        [
+          map {
+                ($_->{module} // $_->{filename}) ne $_->{filename}
+              ? [$_->@{qw(module function)}]
+              : [$_->@{qw(filename function lineno)}]
+          } @frames
+        ],
+        map { spans_of($_) } transactions->@*
+        ],
         [
           'Template::Exception',
           "file error - parse error - broken.tt line 1: unexpected end of directive\n  [% IF %]",
+          [
+            ['My::TTApp',         'My::TTApp::fails'],
+            ['includes-error.tt', undef, 1],
+            ['broken.tt',         undef, 1],
+          ],
           [
             [
               'template.render', 'includes-error.tt',
