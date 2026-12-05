@@ -146,24 +146,50 @@ sub _is_sensitive ($self, $name) {
 use constant _PERSONAL_KEYS =>
   lock_hashref_recurse({ map { ($_ => 1) } qw(ipaddress remoteaddr) });
 
+# What a key of event data is named like. Scrubbing asks for the same few
+# keys over and over, like is_sensitive.
+use constant {
+  _PLAIN_KEY      => 0,
+  _SENSITIVE_KEY  => 1,
+  _COOKIE_KEY     => 2,
+  _PII_HEADER_KEY => 3,
+  _URL_HEADER_KEY => 4,
+  _PERSONAL_KEY   => 5,
+};
+
 # In the application's event data, keys named like headers are scrubbed
 # like them, e.g. the Cookie header in a copy of the environment
 sub _event_value ($self, $name, $value) {
-  return _FILTERED if $self->is_sensitive($name);
+  my $kind = $self->_key_kind($name);
+  return ()        if $kind == _PLAIN_KEY;
+  return _FILTERED if $kind == _SENSITIVE_KEY;
 
-  my $header = _header_name($name);
-  my $pii    = $self->send_default_pii;
-  if (exists _COOKIE_HEADERS->{$header}) {
+  my $pii = $self->send_default_pii;
+  if ($kind == _COOKIE_KEY) {
     return _FILTERED if !$pii;
     return ref $value ? () : $self->_cookie_header($value);
   }
-  if (exists _PII_HEADERS->{$header} || exists _URL_HEADERS->{$header}) {
-    return $self->_header_value($header, $value) if !ref $value;
-    return _FILTERED if !$pii && exists _PII_HEADERS->{$header};
+  if ($kind == _PII_HEADER_KEY || $kind == _URL_HEADER_KEY) {
+    return $self->_header_value(_header_name($name), $value) if !ref $value;
+    return $pii || $kind == _URL_HEADER_KEY ? () : _FILTERED;
   }
-  return _FILTERED
-    if !$pii && exists _PERSONAL_KEYS->{ _words($name) =~ tr/_//dr };
-  return ();
+  return $pii ? () : _FILTERED;
+}
+
+sub _key_kind ($self, $name) {
+  my $known = $self->{_key_kinds} //= {};
+  %$known = () if keys %$known >= _MAX_REMEMBERED_NAMES;
+  return $known->{$name} //= $self->_kind_of_key($name);
+}
+
+sub _kind_of_key ($self, $name) {
+  return _SENSITIVE_KEY if $self->is_sensitive($name);
+  my $header = _header_name($name);
+  return _COOKIE_KEY     if exists _COOKIE_HEADERS->{$header};
+  return _PII_HEADER_KEY if exists _PII_HEADERS->{$header};
+  return _URL_HEADER_KEY if exists _URL_HEADERS->{$header};
+  return _PERSONAL_KEY if exists _PERSONAL_KEYS->{ _words($name) =~ tr/_//dr };
+  return _PLAIN_KEY;
 }
 
 # "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_"
@@ -460,6 +486,7 @@ sub event ($self, $event) {
   # The answers of is_sensitive of one event: a scrubber given as option
   # lives as long as the process, and keys may be ids
   $self->{_sensitive} = {};
+  $self->{_key_kinds} = {};
   my %scrubbed = $event->%*;
   for my $key (qw(extra user)) {
     $scrubbed{$key} = $self->_scrub_event_data($event->{$key})
