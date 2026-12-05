@@ -96,6 +96,25 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ]];
   };
 
+  # Stages other than $match hold values, too: places, search terms
+  it 'shows only the fields of every stage of a pipeline' => sub {
+    $run->(doc(
+      aggregate => 'places',
+      pipeline  => [
+        doc('$geoNear' => doc(near => [9.73, 52.37], distanceField => 'd')),
+        doc('$search'  => doc(text => doc(query => 'jane', path => 'name'))),
+        doc('$skip'    => 10),
+        doc('$limit'   => 5),
+      ],
+    ));
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      [   '{"aggregate":"places","pipeline":[{"$geoNear":{"near":"%s",'
+        . '"distanceField":"%s"}},{"$search":{"text":"%s"}},{"$skip":10},'
+        . '{"$limit":5}]}'
+      ];
+  };
+
   it 'shows the fields of documents and pipelines' => sub {
     $run->(doc(
       insert    => 'users',
@@ -168,7 +187,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
         {
           %data,
           'db.operation.name' => 'aggregate',
-          'db.query.text' => '{"aggregate":1,"pipeline":[{"$currentOp":{}}]}'
+          'db.query.text' => '{"aggregate":1,"pipeline":[{"$currentOp":"%s"}]}'
         },
         {
           %data,

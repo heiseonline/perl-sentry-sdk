@@ -215,6 +215,10 @@ Revision history for Sentry-SDK
       shown whole: a bulk insert made a description of any size. Now at
       most 10 levels, 100 fields or elements per level and 1000 values
       are shown, values cut at max_value_length.
+    - MongoDB: without send_default_pii, the stages of aggregation
+      pipelines other than $match were shown unmasked, e.g. the place of a
+      $geoNear or the terms of a $search. All stages keep only their field
+      names now, $limit and $skip their number.
     - The attributes of logs and metrics are scrubbed like the extra data
       of events (denylist, event_scrubber), before before_send_log and
       before_send_metric: logger->info("...", { password => ... }) sent the

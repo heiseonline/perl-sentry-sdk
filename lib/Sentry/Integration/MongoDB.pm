@@ -49,6 +49,9 @@ my %COLLECTION_FIELD = (
   getMore => 'collection',
 );
 
+# Stages whose argument is a number of documents, no value of the data
+my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
+
 use constant {
   _MASKED      => '"%s"',
   _FILTERED    => '"[Filtered]"',
@@ -174,7 +177,7 @@ sub _collection ($name, @command) {
 # The command as JSON, in the order of its fields, which starts with the
 # command's name. Without send_default_pii, values are "%s" as in
 # sentry-python, but for names of collections and indexes and options;
-# filters and documents keep their fields.
+# filters, documents and the stages of pipelines keep their fields.
 # Credentials in the data are filtered also with send_default_pii, as
 # everywhere in the SDK; the command's syntax (its fields, the safe ones'
 # values, e.g. an index's key) holds none. Commands may carry huge
@@ -240,13 +243,15 @@ sub _json_list ($context, $value, $json_of) {
       sub ($v) { $json_of->($context, $v) }, _MORE) . ']';
 }
 
-# A stage of an aggregation: the fields of $match are filters
+# A stage of an aggregation, e.g. {"$match":{"name":"%s"}}: the arguments
+# of all stages may hold values ($geoNear's places, $search's terms), but
+# those of $limit and $skip
 sub _json_stage ($context, $stage) {
-  my @fields = _fields($stage);
-  return _json($context, $stage, _MAX_DEPTH)
-    if !any { $_->[0] eq '$match' } @fields;
-  my $shown = sub ($name, $value) {
-    return $name eq '$match' ? _json_masked($context, $value) : _MASKED;
+  my @fields = _fields($stage) or return _MASKED;
+  my $shown  = sub ($name, $value) {
+    return $SAFE_STAGES{$name}
+      ? _json($context, $value, _MAX_DEPTH)
+      : _json_masked($context, $value);
   };
   return '{'
     . _members($context, \@fields, sub ($f) { _member($context, $f, $shown) },
@@ -346,9 +351,12 @@ The description is the command as JSON. Without
 L<Sentry::SDK/"send_default_pii">, values are replaced by C<%s>, as in
 sentry-python: but for the names of collections and indexes and options
 like C<limit>, C<ordered> and C<singleBatch>; filters (C<filter>, C<query>,
-C<update>, C<$match> stages), and inserted C<documents> keep their field
-names. Fields named like credentials (e.g. C<password>, C<api_key>, see
-L<Sentry::SDK/"send_default_pii">) in documents and filters are
+C<update>), inserted C<documents> and the arguments of the stages of
+pipelines keep their field names (C<$limit> and C<$skip> their number).
+sentry-python shows stages other than C<$match> unmasked, e.g. the place
+of a C<$geoNear> or the terms of a C<$search>. Fields named like
+credentials (e.g. C<password>, C<api_key>, see
+L<Sentry::SDK/"send_default_pii">) in documents, filters and pipelines are
 C<[Filtered]>, also with send_default_pii; the command's own fields and
 safe values (e.g. the C<key> of an index) are not. Big commands (e.g.
 bulk inserts) are shown in part: at
