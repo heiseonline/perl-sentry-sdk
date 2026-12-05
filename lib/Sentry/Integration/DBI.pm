@@ -248,10 +248,8 @@ sub install ($self) {
     'connect',
     sub ($integration, $orig, @args) {
       local $Connecting = 1;    ## no critic (Variables::ProhibitLocalVars)
-      return $integration->_noting_error(
-        sub {$DBI::lasth},      ## no critic (Variables::ProhibitPackageVars)
-        sub { $orig->(@args) }
-      );
+      return $integration->_noting_error(\&_last_handle,
+        sub { $orig->(@args) });
     }
   );
 
@@ -443,8 +441,8 @@ sub _note_error ($handle, $error) {
 
   # Each method call makes its handle the one $DBI::err and friends read:
   # the last one is called again with a method keeping its error
-  my $last = $DBI::lasth;    ## no critic (Variables::ProhibitPackageVars)
-  local $@;                  ## no critic (Variables::RequireInitializationForLocalVars)
+  my $last = _last_handle();
+  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
   my ($err, $errstr, $state, $driver) = eval {
     ($handle->err, $handle->errstr, $handle->state, _driver_name($handle));
   };
@@ -461,6 +459,14 @@ sub _note_error ($handle, $error) {
   my $code = _error_code($err, $state, $driver) // return;
   Sentry::Stacktrace::Registry->record_type($raised, "DBI::Error[$code]");
   return;
+}
+
+# The inner handle of $DBI::lasth. Reading the variable would keep the
+# handle alive until it is read again: perl stores what the FETCH of a tied
+# variable returns in the variable.
+sub _last_handle () {
+  my $tie = tied $DBI::lasth or return undef;    ## no critic (Variables::ProhibitPackageVars)
+  return DBI::var::FETCH($tie);
 }
 
 sub _error_code ($err, $state, $driver) {

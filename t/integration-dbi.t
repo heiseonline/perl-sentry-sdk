@@ -4,6 +4,7 @@ use Local::Spec;
 
 use DBI;
 use Local::LinearTime qw(linear_ok);
+use Scalar::Util      qw(weaken);
 use Sentry::Client;
 use Sentry::Options;
 use Sentry::Scope;
@@ -677,6 +678,20 @@ describe 'Sentry::Integration::DBI' => sub {
 
       is_deeply [ref $error, $reported->($error)->[0]],
         ['Mojo::Exception', 'DBI::Error[40001]'];
+    };
+
+    # Perl stores what the FETCH of the tied $DBI::lasth returns in it
+    it 'keeps no handle of a failed statement alive' => sub {
+      my $inner;
+      {
+        my $failing = DBI->connect('dbi:SQLite::memory:', '', '',
+          { RaiseError => 1, PrintError => 0 });
+        $inner = tied %$failing;
+        weaken $inner;
+        $error_of->(sub { $failing->do('SELEKT 1') });
+      }
+
+      ok !defined $inner;
     };
 
     it 'leaves exceptions of the application and of HandleError alone' =>
