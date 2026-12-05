@@ -52,6 +52,12 @@ handle. HTML::Template::Pro reads, parses and renders the template in
 C<output>, so the span covers all of it. Template content and parameters
 are never recorded; return values and errors are unchanged.
 
+HTML::Template::Pro reports errors in templates as warnings and renders
+what it can, without dying, and tells no line but a position: unlike
+L<Sentry::Integration::HTMLTemplate>, it adds no frame of the template to
+stack traces; the inherited L<Sentry::Integration::HTMLTemplate/"fix_stacktrace">
+has no effect.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">.

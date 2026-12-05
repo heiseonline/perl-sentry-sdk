@@ -31,6 +31,30 @@ Revision history for Sentry-SDK
       on/off ... like SENTRY_SEND_DEFAULT_PII ("true" enabled no output).
     - With the option debug, init dies on an unknown (e.g. misspelled)
       option instead of warning once, as sentry-python does.
+    - capture_message takes a sprintf template and its parameters, like
+      Sentry::SDK->logger: capture_message('Cart %s is empty', [$id]).
+      Sentry groups such messages by the template instead of the text, of
+      which it ignores only numbers and the like, so that names, codes and
+      paths no longer open an issue each. The event carries template,
+      parameters and formatted text as logentry. A list after the message
+      is the parameters; the level, the capture context or both follow it.
+    - capture_message takes a level and a capture context together:
+      capture_message($message, 'warning', { tags => ... }) died before.
+    - Errors in Template Toolkit templates are grouped by template: a
+      Template::Exception gets the stack trace of the place the error came
+      from, with an in-app frame for each template on the way (module and
+      file name relative to INCLUDE_PATH, line, BLOCK), instead of ending in
+      the application's render helper (e.g. CGI::Application::Plugin::TT's
+      tt_process), which put the errors of all templates into one issue.
+      Existing issues of template errors split up. BLOCKs are named
+      "Template::Document::BLOCK <name>" in stack traces, Carp's too.
+      Sentry::Integration::TemplateToolkit->new(fix_stacktrace => 0) keeps
+      the old stack traces.
+    - Errors in HTML::Template templates (syntax errors, unknown tags,
+      missing included files) get an in-app frame of the template, with
+      the line where HTML::Template names one, so that they are grouped by
+      template instead of by the code calling new. HTML::Template::Pro
+      only warns about errors in templates and tells no line.
 
   Documentation
 
@@ -180,9 +204,15 @@ Revision history for Sentry-SDK
       1000 references to one list, nested) took exponential time and
       memory to normalize. The data of an event is limited to 100,000
       values.
+    - An exception object rethrown by croak (e.g. a Template::Exception by
+      CGI::Application::Plugin::TT's tt_process) got the stack trace of
+      the croak instead of the one of its original throw.
 
     Other
 
+    - Sentry::SDK->logger no longer dies on a template sprintf cannot
+      format (e.g. a width beyond perl's integers): it sends the template
+      as body.
     - An invalid callback given per request (by
       CGI::Application::Plugin::Sentry) keeps the previous one instead of
       falling back to the default.

@@ -348,6 +348,9 @@ the SDK off.
   # A message, level info unless given
   Sentry::SDK->capture_message('Payment provider slow', 'warning');
 
+  # Grouped by the template, whatever the parameters
+  Sentry::SDK->capture_message('Cart %s is empty', [$cart_id]);
+
   # Data for this event only
   Sentry::SDK->capture_exception($@, {
     tags        => { provider => 'acme' },
