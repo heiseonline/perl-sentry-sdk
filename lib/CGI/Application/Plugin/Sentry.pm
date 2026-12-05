@@ -1,7 +1,7 @@
 package CGI::Application::Plugin::Sentry;
 use Sentry::Base;
 
-use Data::Dumper                        ();
+use Scalar::Util                        qw(blessed refaddr reftype);
 use Sentry::Integration::CGIApplication ();
 use Sentry::Options                     ();
 use Sentry::Scope                       ();
@@ -15,9 +15,9 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
 
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
 # The environment counts, too: web servers may pass SENTRY_* variables with
-# a FastCGI request. Data::Dumper doesn't tell code references apart: callbacks
-# recreated per request (closures over the application object) only replace
-# those of the client.
+# a FastCGI request. Code references are not told apart: callbacks recreated
+# per request (closures over the application object) only replace those of
+# the client.
 {
   my $initialized_with;
 
@@ -30,7 +30,7 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
       && (defined $initialized_with || Sentry::Scope->get_client->is_active);
     $options //= {};
 
-    my $dump = _dump(Sentry::Options->with_env($options));
+    my $dump = _canonical(Sentry::Options->with_env($options));
     if (defined $initialized_with && $dump eq $initialized_with) {
       Sentry::Scope->get_client->update_callbacks($options);
       return;
@@ -41,15 +41,35 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
   }
 }
 
-sub _dump ($data) {
-  local $Data::Dumper::Indent   = 0;
-  local $Data::Dumper::Sortkeys = 1;
-  local $Data::Dumper::Terse    = 1;
+# The options as a string telling them apart by value, as cheap as can be:
+# compared at every request. Numbers are their string (1 and '1' are the
+# same option), code references all alike, structures blessed or not by
+# their class and content, a structure met again inside itself only once.
+sub _canonical ($data, $seen = {}) {
+  return 'u' if !defined $data;
+  my $type = ref $data;
+  if (!$type) {
+    my $text = "$data";    # numbers of the options stay numbers
+    return 's' . length($text) . ":$text";
+  }
+  return 'c'      if $type eq 'CODE';
+  return "r$data" if $type eq 'Regexp';
+  return 'seen'   if $seen->{ refaddr $data }++;
 
-  # The XS version quotes numbers depending on how they were used last
-  local $Data::Dumper::Useperl = 1;
-
-  return Data::Dumper::Dumper($data);
+  my $class = blessed $data ? "$type=" : '';
+  my $shape = reftype $data;
+  return
+    $class . '{'
+    . join(',',
+    map { _canonical($_, $seen) . _canonical($data->{$_}, $seen) }
+    sort keys %$data)
+    . '}'
+    if $shape eq 'HASH';
+  return $class . '[' . join(',', map { _canonical($_, $seen) } @$data) . ']'
+    if $shape eq 'ARRAY';
+  return $class . '\\' . _canonical($$data, $seen)
+    if $shape eq 'SCALAR' || $shape eq 'REF';
+  return $class . $shape;
 }
 
 1;

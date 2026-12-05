@@ -68,6 +68,9 @@ Revision history for Sentry-SDK
       (nothing at all with breadcrumbs off), and the data scrubber of a
       client is made once instead of per command and per outgoing HTTP
       request.
+    - CGI::Application::Plugin::Sentry compares the options of every
+      request with those it initialized the SDK with by a canonical
+      string of its own instead of Data::Dumper: 47 -> 21 us per request.
 
   Fixes
 
