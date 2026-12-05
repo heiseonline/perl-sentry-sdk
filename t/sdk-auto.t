@@ -4,16 +4,15 @@ use Local::Hermetic;
 use Sentry::Base;
 
 use Capture::Tiny qw(capture);
-use Local::HttpServer;
-use Mock::Sentry::Sender;
-use POSIX ();
+use POSIX         ();
+use Sentry::Test::Server;
 use Test::More;
 
 # Scripts report without a code change: the SDK is initialized from the
 # environment, an uncaught exception is sent before the process exits
 sub run_script ($code) {
-  my $server = Local::HttpServer->start(Local::HttpServer->ok);
-  local $ENV{SENTRY_DSN} = 'http://key@127.0.0.1:' . $server->port . '/1';
+  my $server = Sentry::Test::Server->start;
+  local $ENV{SENTRY_DSN}         = $server->dsn;
   local $ENV{SENTRY_ENVIRONMENT} = 'cron';
 
   my ($stdout, $stderr, $exit_code) = capture {
@@ -22,16 +21,13 @@ sub run_script ($code) {
     $? >> 8;
   };
   my @events = map {
-    my ($body) = /\r\n\r\n(.*)\z/s;
-    my $event
-      = Mock::Sentry::Sender::parse_envelope($body)->{items}[0]{payload};
-    my $exception = $event->{exception}{values}[-1];
+    my $exception = $_->{exception}{values}[-1];
     {
-      environment => $event->{environment},
+      environment => $_->{environment},
       value       => $exception->{value},
       mechanism   => $exception->{mechanism}{type},
     }
-  } $server->requests->@*;
+  } $server->events->@*;
 
   return [$exit_code, $stderr, \@events];
 }
