@@ -16,7 +16,8 @@ has in_loop       => 0;
 # Seconds each request takes
 has delay => 0;
 
-# A reference to the fake time of a test: requests then advance it by
+# A reference to the fake time of a test (of Sentry::Clock's
+# system_monotonic, which deadlines go by): requests then advance it by
 # `delay` instead of sleeping, so timing tests do not depend on the machine
 has clock => undef;
 
@@ -37,22 +38,23 @@ sub disable ($self, $reason) {
 
 sub send ($self, @requests) {
   for my $request (@requests) {
+    my $deadline     = $request->deadline;
+    my $seconds_left = $deadline && $deadline->remaining;
     if ($self->delay) {
       $self->clock
         ? (${ $self->clock } += $self->delay)
         : Time::HiRes::sleep($self->delay);
     }
     my $envelope = parse_envelope($request->body);
-    push $self->requests->@*,
-      {
-        url        => $request->url,
-        headers    => $request->headers,
-        raw        => $request->body,
-        deadline   => $request->deadline,
-        envelope   => $envelope,
-        body       => $envelope->{items}[0]{payload},
-        background => !!$self->in_loop,
-      };
+    push $self->requests->@*, {
+      url          => $request->url,
+      headers      => $request->headers,
+      raw          => $request->body,
+      seconds_left => $seconds_left,       # until its deadline, if any
+      envelope     => $envelope,
+      body         => $envelope->{items}[0]{payload},
+      background   => !!$self->in_loop,
+    };
 
     my $response = $self->next_response;
     my $respond  = sub { $request->respond($response) };

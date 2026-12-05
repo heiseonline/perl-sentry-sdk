@@ -5,8 +5,9 @@ use Local::Spec;
 use Local::HttpServer;
 use Local::SenderProcess qw(:all);
 use Sentry::Runtime      qw(FASTCGI);
+use Sentry::Clock;
 use Sentry::SDK;
-use Time::HiRes;
+use Sentry::Test::Clock;
 
 # Whether the sender keeps up and sends, as Sentry::Transport->is_healthy
 # tells the client
@@ -51,17 +52,17 @@ describe_sender_process sub {
         = Local::HttpServer->start(
             "HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60:span:organization\r\n"
           . "Content-Length: 0\r\n\r\n");
+      my $clock = Sentry::Test::Clock->freeze;
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
       my $transport = Sentry::SDK->get_client->transport;
 
       Sentry::SDK->capture_message('limited');
       Sentry::SDK->flush(5);
-      my $now = Time::HiRes::time;
+      my @healthy = ($transport->is_healthy);
+      $clock->advance(60);
 
-      is_deeply [
-        $transport->is_healthy($now), $transport->is_healthy($now + 61),
-        sent($sentry)
-        ],
+      # The sender tells the seconds left, which its own clock counts
+      is_deeply [@healthy, $transport->is_healthy, sent($sentry)],
         [!!0, !!1, ['limited']];
     };
 
@@ -72,7 +73,7 @@ describe_sender_process sub {
       my $transport = Sentry::SDK->get_client->transport;
       Sentry::SDK->capture_message('first');
       Sentry::SDK->flush(5);
-      sender()->_throttled_until(Time::HiRes::time + 60);
+      sender()->_throttled_until(Sentry::Clock::monotonic() + 60);
       my $throttled = $transport->is_healthy;
 
       $transport->disconnect;

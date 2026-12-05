@@ -11,8 +11,11 @@ use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::Subprocess qw(command_description);
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
 use Sentry::Util qw(as_sdk_io);
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 my $integration;
 
@@ -49,7 +52,14 @@ sub in_transaction ($code) {
 }
 
 describe 'Backticks' => sub {
-  before each => sub { $init->() };
+  my $clock;
+
+  before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
+    $init->();
+  };
+
+  after each => sub { $clock->unfreeze };
 
   it 'are recorded as span until the command has ended' => sub {
     my $command     = shell_command(perl_command('exit 3'));
@@ -69,10 +79,11 @@ describe 'Backticks' => sub {
 
     is_deeply breadcrumbs(),
       [{
-        type     => 'subprocess',
-        category => 'subprocess',
-        message  => $command,
-        data     => { 'process.exit.code' => 0 },
+        timestamp => EPOCH,
+        type      => 'subprocess',
+        category  => 'subprocess',
+        message   => $command,
+        data      => { 'process.exit.code' => 0 },
       }];
   };
 

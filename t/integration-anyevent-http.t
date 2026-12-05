@@ -26,6 +26,7 @@ use Scalar::Util    qw(weaken);
 use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
 
 # The proxy of the developer's machine must not get in the way
@@ -37,6 +38,8 @@ AnyEvent::HTTP::set_proxy(undef);
 
 use constant OK => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
   . "Connection: close\r\n\r\nok";
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # Spans as [op, description, data, status, origin]
 sub spans ($span) {
@@ -81,10 +84,12 @@ sub in_unit ($name, $code) {
 }
 
 describe 'Sentry::Integration::AnyEventHTTP' => sub {
+  my $clock;
   my $integration;
   my $span;
 
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes();
     $integration = Sentry::Integration::AnyEventHTTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
@@ -100,6 +105,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
   };
+
+  after each => sub { $clock->unfreeze };
 
   it 'records a request as span and breadcrumb' => sub {
     my $server = Local::HttpServer->start("HTTP/1.1 404 Not Found\r\n"
@@ -130,7 +137,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           { $data->%*, 'http.response_content_length' => 9 },
           'not_found', 'auto.http.anyevent_http'
         ]],
-        [{ type => 'http', category => 'http', data => $data }]
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }]
       ];
   };
 
@@ -150,7 +162,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'internal_error',
           'auto.http.anyevent_http'
         ]],
-        [{ type => 'http', category => 'http', data => $data }]
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }]
       ];
   };
 
@@ -170,7 +187,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'internal_error',
           'auto.http.anyevent_http'
         ]],
-        [{ type => 'http', category => 'http', data => $data }]
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }]
       ];
   };
 
@@ -199,7 +221,12 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'cancelled',
           'auto.http.anyevent_http'
         ]],
-        [{ type => 'http', category => 'http', data => $data }],
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }],
       ];
     };
 

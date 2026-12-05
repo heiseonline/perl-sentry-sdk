@@ -1,6 +1,8 @@
 package Sentry::Transport::Http;
 use Sentry::Base 'Sentry::Transport';
 
+use Sentry::Clock          ();
+use Sentry::Deadline       ();
 use Sentry::DSN            ();
 use Sentry::Envelope       ();
 use Sentry::Envelope::Item ();
@@ -14,7 +16,6 @@ use Sentry::Transport::Request          ();
 use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
 use Sentry::Transport::State            ();
-use Time::HiRes;
 
 # Also for subclasses the application makes of it, as for integrations
 Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
@@ -202,8 +203,8 @@ sub _sender_process ($self, $start = 0) {
 }
 
 # Records what the sender process lost. What no sender got is sent here: by
-# $deadline (epoch) if given, else as without sender (held back during a
-# request).
+# $deadline (a Sentry::Deadline) if given, else as without sender (held
+# back during a request).
 sub _settle ($self, $process, $deadline = undef) {
   my $state = $self->_state;
   for my $lost ($process->take_lost) {
@@ -243,7 +244,7 @@ sub client_reports ($self, @) {
   return $self->_state->client_reports;
 }
 
-# Until when (epoch) this process drops traces for this Sentry on its own:
+# Until when (monotonic) this process drops traces for this Sentry on its own:
 # rate limits of transactions or spans, or the backoff after network errors
 sub throttled_until ($self) {
   return $self->_state->throttled_until;
@@ -253,11 +254,11 @@ sub throttled_until ($self) {
 # (rate limits, backoff) or pile up (a full queue of the sender process or
 # of Mojo::IOLoop). Envelopes held back during a request do not count: how
 # many a request captures says nothing about Sentry.
-sub is_healthy ($self, $now = Time::HiRes::time) {
+sub is_healthy ($self) {
   return !!1 if !$self->dsn;
-  return !!0 if $self->throttled_until > $now;
+  return !!0 if $self->throttled_until > Sentry::Clock::monotonic();
   my $process = $self->_sender_process;
-  return !!0 if $process && !$process->is_healthy($now);
+  return !!0 if $process && !$process->is_healthy;
   return !Sentry::Transport::Sender::Mojo->is_full;
 }
 
@@ -309,8 +310,8 @@ sub _sends_in_background ($self) {
   return !!$usable;
 }
 
-# Sends without holding back, the request ending by $deadline (epoch) at the
-# latest. Also called by Sentry::Transport::Queue.
+# Sends without holding back, the request ending by $deadline (a
+# Sentry::Deadline) at the latest. Also called by Sentry::Transport::Queue.
 sub send_now ($self, $envelope, $deadline = undef) {
   my @requests = map { $_->deadline($deadline) } $self->_request_for($envelope);
   for my $request ($self->_send(@requests)) {
@@ -417,11 +418,11 @@ sub _request_for ($self, $envelope) {
 sub _attach_client_report ($self, $state, $envelope, $now_or_never = 0) {
   return if !$self->send_client_reports;
 
-  my $now = Time::HiRes::time;
+  my $now = Sentry::Clock::monotonic();
   return
     if !$now_or_never && $state->reported_at > $now - _CLIENT_REPORT_INTERVAL;
 
-  my $item = $state->client_reports->take_item($now) or return;
+  my $item = $state->client_reports->take_item or return;
   $state->reported_at($now);
   $envelope->add_item($item);
   return;
@@ -457,8 +458,8 @@ sub _gzip ($body, $level) {
     : (undef, "$status");
 }
 
-# Sends the pending client reports on their own, by $deadline (epoch) if
-# given
+# Sends the pending client reports on their own, by $deadline (a
+# Sentry::Deadline) if given
 sub send_client_report ($self, $deadline) {
   my $envelope = Sentry::Envelope->new;
   $self->_attach_client_report($self->_state, $envelope, 1);
@@ -473,7 +474,7 @@ sub _describe ($envelope) {
 
 sub _cut_short ($request) {
   my $deadline = $request->deadline;
-  return defined $deadline && Time::HiRes::time >= $deadline;
+  return $deadline && $deadline->has_passed;
 }
 
 sub _handle_response ($self, $state, $response, $request) {
@@ -553,16 +554,18 @@ sub closes_at ($self) {
   return $self->_sender->closes_at;
 }
 
-sub close_idle ($self, $now = Time::HiRes::time) {
-  $self->_sender->close_idle($now);
+sub close_idle ($self) {
+  $self->_sender->close_idle;
   return;
 }
 
 # Held back envelopes first, then the client report, then whatever is
 # pending in the background, all within $timeout
 sub flush ($self, $timeout = undef) {
-  my $deadline = Time::HiRes::time + ($timeout // _DEFAULT_FLUSH_TIMEOUT);
-  my $drained  = _queue()->drain($deadline);
+  # A timeout computed by the application may come out below 0: no waiting
+  my $deadline
+    = Sentry::Deadline->after(max 0, $timeout // _DEFAULT_FLUSH_TIMEOUT);
+  my $drained = _queue()->drain($deadline);
   return $drained if !$self->dsn;
 
   # A sender that is not running is not started for the client report
@@ -576,11 +579,11 @@ sub flush ($self, $timeout = undef) {
     $self->_hand_over($process, $report) if $report->items->@*;
     $handed_over = $process->flush($deadline);
     $self->_settle($process, $deadline);
-  } elsif (Time::HiRes::time < $deadline) {
+  } elsif (!$deadline->has_passed) {
     $self->send_client_report($deadline);
   }
 
-  my $remaining = max 0, $deadline - Time::HiRes::time;
+  my $remaining = $deadline->remaining;
   my $flushed   = $self->_loop_sender->flush($remaining);
   return !!($drained
     && $handed_over
@@ -635,8 +638,8 @@ C<transport_queue_size> of them.
 
   $transport->send_now($envelope, $deadline);
 
-Sends the envelope without holding it back; the request ends by the epoch
-time C<$deadline> at the latest, if given.
+Internal: sends the envelope without holding it back; the request ends by
+C<$deadline>, a L<Sentry::Deadline>, at the latest, if given.
 
 =head2 client_reports
 
@@ -660,10 +663,11 @@ not count; only its network errors do, by the backoff they cause.
 
 =head2 throttled_until
 
-Internal: the epoch until which this process drops traces for this
-Sentry on its own, by rate limits of transactions, spans or all categories,
-or by backoff; in the past while it sends.
-The sender process reports it to its worker.
+Internal: until when, by the monotonic clock
+(L<Sentry::Clock/"monotonic">), this process drops traces for this Sentry
+on its own, by rate limits of transactions, spans or all categories, or by
+backoff; in the past while it sends. The sender process reports it to its
+worker.
 
 =head2 for_sender_process
 
@@ -675,8 +679,8 @@ L<Sentry::Transport::SenderProcess>).
 
   $transport->send_client_report($deadline);
 
-Sends the pending client reports in an envelope of their own, the request
-ending by the epoch time C<$deadline> if given.
+Internal: sends the pending client reports in an envelope of their own,
+the request ending by C<$deadline>, a L<Sentry::Deadline>, if given.
 
 =head2 disconnect
 
@@ -691,11 +695,12 @@ it got; the next envelope starts a new one.
 
 =head2 closes_at, close_idle
 
-  my $epoch = $transport->closes_at;
+  my $closes_at = $transport->closes_at;
   $transport->close_idle;
 
-When the connection kept open for the next envelope is due to be closed,
-30 seconds after its last request, or undef if none is kept; C<close_idle>
+Internal: when the connection kept open for the next envelope is due to
+be closed, 30 seconds after its last request, by the monotonic clock
+(L<Sentry::Clock/"monotonic">), or undef if none is kept; C<close_idle>
 closes it once that time has come. Sending does so itself; a process
 waiting for envelopes, like the sender process, calls C<close_idle> then.
 
@@ -703,7 +708,7 @@ waiting for envelopes, like the sender process, calls C<close_idle> then.
 
   my $all_sent = $transport->flush($timeout);
 
-Within C<$timeout> seconds (default 2): sends the envelopes held back, the
+Within C<$timeout> seconds (default 2; below 0 is 0): sends the envelopes held back, the
 pending client reports, and waits for envelopes sent in the background, see
 L<Sentry::SDK/"flush">.
 

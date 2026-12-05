@@ -10,7 +10,10 @@ use Net::SMTP;
 use Sentry::Client;
 use Sentry::Integration::NetSMTP;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # Just enough SMTP for the client; rejects recipients named "reject"
 sub smtp_server () {
@@ -48,9 +51,11 @@ sub tree ($span) {
 }
 
 describe 'Sentry::Integration::NetSMTP' => sub {
+  my $clock;
   my ($server, $span, $server_data);
 
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes();
     my $integration = Sentry::Integration::NetSMTP->new;
     Sentry::Scope->get_global_scope->set_client(
@@ -63,6 +68,8 @@ describe 'Sentry::Integration::NetSMTP' => sub {
     $server_data
       = { 'server.address' => '127.0.0.1', 'server.port' => $server->port };
   };
+
+  after each => sub { $clock->unfreeze };
 
   my $connect = sub () {
     return Net::SMTP->new('127.0.0.1', Port => $server->port);
@@ -102,8 +109,12 @@ describe 'Sentry::Integration::NetSMTP' => sub {
           ['quit',    'ok', []],
         ],
         [
-          map { { category => 'smtp', message => $_, data => $server_data } }
-          qw(connect dataend)
+          map { {
+            timestamp => EPOCH,
+            category  => 'smtp',
+            message   => $_,
+            data      => $server_data
+          } } qw(connect dataend)
         ]
       ];
   };

@@ -35,6 +35,15 @@ sub advance ($self, $seconds) {
   return $self;
 }
 
+# What setting the system's time does, e.g. NTP stepping it: the wall clock
+# jumps, also back, the monotonic one goes on
+sub set_wall_clock ($self, $epoch) {
+  croak "set_wall_clock needs epoch seconds, not '@{[ $epoch // 'undef' ]}'"
+    if !is_finite_number($epoch);
+  $self->{now} = 0+ $epoch;
+  return $self;
+}
+
 # What a server's loop does between requests: the client sends what has
 # waited long enough. Returns whether anything was due.
 sub run_due ($self) {
@@ -85,15 +94,21 @@ the test made them, so tests compare whole events, and what waits for a time (ba
 metrics and sessions) gets due when the test says so, without sleeping.
 
 The frozen time is that of the timestamps of what the SDK sends (events,
-transactions and spans, breadcrumbs, logs, metrics, sessions, envelopes;
-not yet of client reports),
-of check-in durations, and of when batches are due. Sending to Sentry
-(timeouts, retries, rate limits) and the application's own time keep
-running.
+transactions and spans, breadcrumbs, logs, metrics, sessions, client
+reports, envelopes), of durations (spans, sessions, check-ins), of when
+batches are due, of how long the SDK keeps to the rate limits Sentry
+announced and to its backoff after network errors, and of when an idle
+connection is closed. Deadlines keep running (how long a flush, the exit
+or a request to Sentry may take): a frozen clock must not make the
+application wait for good. So do the SDK's own throttles (repeated
+warnings, local variables of at most 200 exceptions per second, restarts
+of the sender process) and the application's own time.
 
-Freeze before L<Sentry::Test/"start">, which begins the program's
-session: a session begun in real time and ended in an earlier frozen one
-would last less than nothing.
+The frozen monotonic clock starts at 0, so what the SDK began timing
+before (the program's session, a rate limit, when client reports were
+sent last) lies far in its future: a session would last less than
+nothing, a rate limit for good. Freeze before L<Sentry::Test/"start">,
+which begins the program's session.
 
 One clock at a time, for the whole process. Processes forked while it is
 frozen keep their copy of the frozen time. It unfreezes when the object
@@ -119,6 +134,14 @@ void context: the clock would unfreeze at once.
 Moves the time on by the given seconds (0 or more; time never goes back).
 Returns the clock.
 
+=head2 set_wall_clock
+
+  $clock->set_wall_clock(1_767_222_000);    # an hour back
+
+Sets the wall clock alone, as setting the system's time does (NTP, an
+administrator): timestamps jump, also back; durations, measured with the
+monotonic clock, do not. Returns the clock.
+
 =head2 run_due
 
   my $sent = $clock->run_due;
@@ -136,10 +159,8 @@ The frozen wall clock time, in epoch seconds.
 
 The frozen monotonic time, which durations and deadlines are measured
 with: the seconds advanced since L</freeze>. Durations are exact (as exact
-as the sum of the advances); those measured with the wall clock, e.g. of
-sessions, are differences of epoch seconds, which floating point may
-round in the last digits. Batches collected before L</freeze> wait until
-the clock is unfrozen.
+as the sum of the advances). Batches collected before L</freeze> wait
+until the clock is unfrozen.
 
 =head2 is_frozen
 

@@ -6,8 +6,8 @@ use Time::HiRes  ();
 
 # The clocks of the SDK, as in sentry-python: the wall clock for the
 # timestamps Sentry shows, a monotonic one for durations, intervals and
-# deadlines, which NTP or an administrator setting the time would
-# otherwise stretch, shrink or reverse.
+# deadlines (see Sentry::Deadline), which NTP or an administrator setting
+# the time would otherwise stretch, shrink or reverse.
 #
 # Called fully qualified, never imported: Sentry::Test::Clock replaces both
 # for the whole process, also in code loaded before it.
@@ -29,7 +29,12 @@ sub now : prototype() () {
 }
 
 sub monotonic : prototype() () {
-  return $Source->monotonic if $Source;
+  return $Source ? $Source->monotonic : system_monotonic();
+}
+
+# Not replaced by a test's clock: deadlines bound how long the application
+# really waits, which a frozen clock must not stretch for good
+sub system_monotonic : prototype() () {
   return
     defined _MONOTONIC
     ? Time::HiRes::clock_gettime(_MONOTONIC)
@@ -82,8 +87,14 @@ of what the SDK sends.
 =head2 monotonic
 
 Seconds since an arbitrary point, with fractions, which never jumps when
-the system's time is set: for durations, intervals and deadlines. The wall
-clock on systems without C<CLOCK_MONOTONIC>.
+the system's time is set: for durations and intervals (batches, rate
+limits, backoff). The wall clock on systems without C<CLOCK_MONOTONIC>.
+
+=head2 system_monotonic
+
+The system's monotonic clock, also while a test replaced the others: for
+L<Sentry::Deadline>, which bounds how long the SDK waits for Sentry. A
+frozen clock must not make it wait for good.
 
 =head2 source
 
@@ -93,7 +104,8 @@ The source L</use_source> made the SDK's clocks, C<undef> for the system's.
 
   my $previous = Sentry::Clock::use_source($clock);
 
-Makes C<< $clock->now >> and C<< $clock->monotonic >> the clocks of the SDK,
+Makes C<< $clock->now >> and C<< $clock->monotonic >> the clocks of the SDK
+(not L</system_monotonic>),
 C<undef> the system's again; returns the previous source. The source is
 held weakly: once it is freed, the system's clocks are back.
 

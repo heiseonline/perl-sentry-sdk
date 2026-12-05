@@ -132,8 +132,10 @@ Revision history for Sentry-SDK
       and stop.
     - Sentry::Test::Clock stops the SDK's time and moves it on
       (freeze, advance, run_due): timestamps and durations are exact, and
-      batches of logs, metrics and sessions get due when the test says
-      so, without sleeping.
+      batches of logs, metrics and sessions, rate limits and backoff get
+      due when the test says so, without sleeping. set_wall_clock sets the
+      wall clock alone, as NTP does, to test what setting the system's
+      time does to an application.
     - Sentry::Test::Ids makes event, check-in, session, trace and span
       ids count from 1, each kind on its own, with class methods for the
       ids to compare with.
@@ -348,6 +350,13 @@ Revision history for Sentry-SDK
     - Unsampled transactions no longer keep their spans (up to max_spans)
       only to count them for the client reports: a long job held up to
       1000 span objects it would never send. They count all of them now.
+    - A span takes its start when it is made; before, when its start was
+      first read, which for a span read only once finished came after its
+      end, and Sentry dropped it. Its end is the start plus the duration
+      by the monotonic clock, as in sentry-python: setting the system's
+      time while it runs no longer stretches, shrinks or reverses it.
+    - start_transaction and start_child keep a start_timestamp given in
+      the span context; it was overwritten with the current time.
 
     Privacy
 
@@ -515,12 +524,23 @@ Revision history for Sentry-SDK
 
     Other
 
-    - Batches of logs, metrics and sessions get due, and check-ins of
-      monitor are measured, by the monotonic clock: setting the system's
-      time (NTP, an administrator) no longer sends a batch early or holds
-      it back, or makes a check-in's duration wrong, even negative.
-      Check-in durations are rounded to microseconds, without floating
-      point noise like 0.30000000000000004.
+    - Durations, intervals and deadlines go by the monotonic clock, as in
+      sentry-python; only timestamps by the wall clock. Setting the
+      system's time (NTP, an administrator) no longer sends a batch of
+      logs, metrics or sessions early or holds it back, makes the
+      duration of a check-in or a session wrong, even negative, ends a
+      rate limit or a backoff early or prolongs it, holds back client
+      reports or health checks, nor cuts a flush, the wait at exit
+      (shutdown_timeout) or a request to Sentry short or makes them wait
+      longer. Check-in durations are rounded to microseconds, without
+      floating point noise like 0.30000000000000004.
+    - A forked child lets go of the process state it inherited from its
+      parent (held back envelopes, the socket of the parent's sender
+      process, the server it served) at its first call of the SDK, before
+      anything uses it; before, each part did so only when it was used
+      next. A grandchild that gets the pid of an ended ancestor no longer
+      takes that ancestor's state for its own, if its parent used the
+      SDK.
     - Message and log templates with a width or precision above 1024
       (%2000000000s), taken from a parameter (%*s) or of a vector
       directive (%v9d, per character of the parameter) are sent

@@ -1,10 +1,11 @@
 package Sentry::Transport::Sender::Mojo;
 use Sentry::Base -base;
 
-use List::Util                  qw(none);
+use List::Util                  qw(max none);
+use Sentry::Deadline            ();
 use Sentry::Logger              qw(logger);
+use Sentry::Process             ();
 use Sentry::Transport::Response ();
-use Time::HiRes;
 
 # Posts requests (Sentry::Transport::Request) in the background of a running
 # Mojo::IOLoop, so that a worker serving many requests on one loop does not
@@ -99,33 +100,26 @@ sub _drop_body ($tx, @) {
   return;
 }
 
-# Process-wide: requests of all senders count. Belongs to the process $Pid:
-# a forked child starts afresh.
-my $Pid        = $$;
-my $Generation = 0;    # to recognize requests sent before a reset
-my %Pending;           # requests sent in the background: id => deadline
-my $Last_id = 0;
+# The requests sent in the background (id => Sentry::Deadline by which
+# they have called back), of all senders of the process. A callback whose
+# requests are no longer these is one of a parent process or of a loop
+# since reset: a forked child starts afresh.
+my $Requests = Sentry::Process->per_process(sub { {} });
+my $Last_id  = 0;
 
 # A child forked inside a running loop inherits its "running" state, but must
 # not rely on it: it usually exits without returning to the loop, and an EV
 # loop does not even work in a child without EV::loop_fork. Only a loop seen
-# iterating in this process ($Loop_pid) delivers background requests.
-my $Loop_pid;
-my $Probe_pid;         # the process that waits for its loop to iterate
+# iterating in this process delivers background requests.
+my $Loop
+  = Sentry::Process->per_process(sub { { iterates => !!0, probing => !!0 } });
 
 my ($Loop_api_checked, $Client_api_checked);
-my $Unusable;          # why the blocking sender sends everything
+my $Unusable;    # why the blocking sender sends everything
 
 # Requests sent before are forgotten: their callbacks are ignored
 sub _start_afresh () {
-  $Pid     = $$;
-  %Pending = ();
-  $Generation++;
-  return;
-}
-
-sub _detect_fork () {
-  _start_afresh() unless $Pid == $$;
+  $Requests->clear;
   return;
 }
 
@@ -133,9 +127,10 @@ sub _detect_fork () {
 # 8.0 does not tell (no reset event); there they are counted until their
 # timeouts must have expired.
 sub _pending () {
-  my $now = Time::HiRes::time;
-  delete @Pending{ grep { $Pending{$_} < $now } keys %Pending };
-  return scalar keys %Pending;
+  my $requests = $Requests->get;
+  delete $requests->@{ grep { $requests->{$_}->has_passed }
+      keys $requests->%* };
+  return scalar keys $requests->%*;
 }
 
 sub _watch_reset () {
@@ -154,8 +149,7 @@ sub _on_reset ($loop) {
 # For tests: forgets everything this process learned
 sub reset_process_state ($package) {
   _start_afresh();
-  undef $Loop_pid;
-  undef $Probe_pid;
+  $Loop->clear;
   undef $Unusable;
   undef $Loop_api_checked;
   undef $Client_api_checked;
@@ -178,19 +172,20 @@ sub is_usable ($package) {
     return 0;
   }
   return 0 if !_check_api(\$Client_api_checked, _CLIENT_API);
-  return 1 if ($Loop_pid // 0) == $$;
+  my $loop = $Loop->get;
+  return 1 if $loop->{iterates};
 
-  # Until then, the blocking sender sends
-  if (($Probe_pid // 0) != $$) {
-    $Probe_pid = $$;
-    Mojo::IOLoop->next_tick(sub { $Loop_pid = $$ });
+  # Until then, the blocking sender sends. A tick run in a forked child
+  # tells the child's loop, not this one.
+  if (!$loop->{probing}) {
+    $loop->{probing} = !!1;
+    Mojo::IOLoop->next_tick(sub { $Loop->get->{iterates} = !!1 });
   }
   return 0;
 }
 
 # Whether it rejects further requests
 sub is_full ($package) {
-  _detect_fork();
   return _pending() >= _MAX_PENDING;
 }
 
@@ -198,7 +193,8 @@ sub is_full ($package) {
 # loop iterates in this process, so the first events of a prefork worker
 # need not wait for it
 sub loop_iterates ($package) {
-  $Loop_pid = $$ if !defined $Unusable && Mojo::IOLoop->is_running;
+  $Loop->get->{iterates} = !!1
+    if !defined $Unusable && Mojo::IOLoop->is_running;
   return;
 }
 
@@ -229,7 +225,6 @@ sub disable ($package, $reason) {
 
 # Returns the requests that were rejected. Dies if it cannot send at all.
 sub send ($self, @requests) {
-  _detect_fork();
   die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
     if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
   _watch_reset();
@@ -241,9 +236,9 @@ sub send ($self, @requests) {
       next;
     }
 
-    my $generation = $Generation;
-    my $id         = ++$Last_id;
-    $Pending{$id} = Time::HiRes::time + _GIVE_UP_AFTER;
+    my $pending = $Requests->get;
+    my $id      = ++$Last_id;
+    $pending->{$id} = Sentry::Deadline->after(_GIVE_UP_AFTER);
     my $posted = eval {
       $self->_http->post(
         $request->url => $request->headers,
@@ -251,10 +246,9 @@ sub send ($self, @requests) {
         sub ($ua, $tx) {
 
           # A request of the parent process or of a loop since reset
-          _detect_fork();
-          return unless $generation == $Generation;
+          return unless $pending == $Requests->get;
 
-          delete $Pending{$id};
+          delete $pending->{$id};
           $request->respond(_response($tx));
         }
       );
@@ -263,7 +257,7 @@ sub send ($self, @requests) {
     next if $posted;
 
     my $error = $@;
-    delete $Pending{$id};
+    delete $pending->{$id};
     die $error;
   }
 
@@ -290,14 +284,12 @@ sub _read_response ($tx) {
 }
 
 sub flush ($package, $timeout = undef) {
-  _detect_fork();
   return 1 if _pending() == 0;
 
-  $timeout //= _DEFAULT_TIMEOUT;
-  my $deadline = Time::HiRes::time + $timeout;
+  my $deadline = Sentry::Deadline->after(max 0, $timeout // _DEFAULT_TIMEOUT);
   while (_pending() > 0 && !Mojo::IOLoop->is_running) {
-    my $remaining = $deadline - Time::HiRes::time;
-    last if $remaining <= 0;
+    last if $deadline->has_passed;
+    my $remaining = $deadline->remaining;
 
     # one_tick may otherwise wait for an event long past the deadline
     my $timer = Mojo::IOLoop->timer($remaining => sub { });

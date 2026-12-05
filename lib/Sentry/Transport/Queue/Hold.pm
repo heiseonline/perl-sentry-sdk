@@ -1,14 +1,17 @@
 package Sentry::Transport::Queue::Hold;
 use Sentry::Base -base;
 
+use Sentry::Process ();
+
 # Released by Sentry::Transport::Queue, which loads this module
 
-has pid       => sub {$$};
+# A forked child must not release the hold of its parent's request
+has owner     => sub { Sentry::Process->id };
 has _released => 0;
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
-  $self->pid;
+  $self->owner;
   return $self;
 }
 
@@ -17,7 +20,7 @@ sub new ($class, @args) {
 sub release ($self, %args) {
   return if $self->_released;
   $self->_released(1);
-  Sentry::Transport::Queue->release_hold($self->pid, %args);
+  Sentry::Transport::Queue->release_hold($self->owner, %args);
   return;
 }
 

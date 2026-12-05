@@ -5,11 +5,12 @@ use Sentry::Base -base;
 # 0.083 do not verify certificates by default (CVE-2023-31486), which does
 # not matter: verify_SSL is always passed.
 use HTTP::Tiny 0.076            ();
-use List::Util                  qw(min);
-use Sentry::Transport::Deadline ();
+use Sentry::Clock               ();
+use Sentry::Deadline            ();
+use Sentry::Process             ();
 use Sentry::Transport::Response ();
+use Sentry::Transport::Timeout  ();
 use Sentry::Util                qw(as_sdk_io);
-use Time::HiRes;
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
 # response: works in every process, forked children and event loops included
@@ -22,13 +23,13 @@ has timeout => 2;
 # Per process: closing the connection a forked child inherited would shut
 # down the TLS session of the parent. Dropping the client leaves that to
 # IO::Socket::SSL's destructor, which does not.
-has _pid => undef;
+has _owner => undef;
 
 # Seconds a kept connection may stay unused, like the inactivity_timeout of
 # the Mojo sender. Sentry closes idle connections itself, after which the
 # socket waits half-closed for the next request.
 has idle_timeout => 30;
-has _used_at     => undef;
+has _used_at     => undef;    # monotonic
 
 use constant _MAX_KEPT_BODY => 64 * 1024;
 
@@ -56,9 +57,9 @@ has _http => sub ($self) {
 };
 
 sub _client ($self) {
-  if (($self->_pid // 0) != $$) {
-    delete $self->{_http};
-    $self->_pid($$);
+  if (!Sentry::Process->owns($self->_owner)) {
+    delete $self->@{qw(_http _used_at)};
+    $self->_owner(Sentry::Process->id);
   }
   return $self->_http;
 }
@@ -69,15 +70,16 @@ sub disconnect ($self) {
   return;
 }
 
-# When the kept connection is due to be closed, if one is kept
+# When (monotonic) the kept connection is due to be closed, if one is kept
 sub closes_at ($self) {
   return undef if !$self->{_http} || !defined $self->_used_at;
   return $self->_used_at + $self->idle_timeout;
 }
 
-sub close_idle ($self, $now = Time::HiRes::time) {
+sub close_idle ($self) {
   my $closes_at = $self->closes_at;
-  $self->disconnect if defined $closes_at && $closes_at <= $now;
+  $self->disconnect
+    if defined $closes_at && $closes_at <= Sentry::Clock::monotonic();
   return;
 }
 
@@ -86,8 +88,11 @@ sub send ($self, @requests) {
   for my $request (@requests) {
     $self->close_idle;
     my $client = $self->_client;
-    $client->timeout(Sentry::Transport::Deadline->new(
-      at => min(Time::HiRes::time + $self->timeout, $request->deadline // ())
+    $client->timeout(Sentry::Transport::Timeout->new(
+      deadline => Sentry::Deadline->earliest(
+        Sentry::Deadline->after($self->timeout),
+        $request->deadline
+      )
     ));
     my $response = as_sdk_io(sub {
       $client->post(
@@ -102,7 +107,7 @@ sub send ($self, @requests) {
         }
       );
     });
-    $self->_used_at(Time::HiRes::time);
+    $self->_used_at(Sentry::Clock::monotonic());
     $request->respond(_response($response));
   }
   return;

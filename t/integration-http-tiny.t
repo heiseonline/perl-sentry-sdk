@@ -10,6 +10,7 @@ use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Request;
@@ -24,6 +25,8 @@ delete @ENV{
 use constant OK =>
   "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
 
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+
 # Spans as [op, description, data, status, origin]
 sub spans ($span) {
   return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
@@ -35,10 +38,12 @@ sub header ($request, $name) {
 }
 
 describe 'Sentry::Integration::HttpTiny' => sub {
+  my $clock;
   my $integration;
   my $span;
 
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes();
     $integration = Sentry::Integration::HttpTiny->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
@@ -54,6 +59,8 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
   };
+
+  after each => sub { $clock->unfreeze };
 
   it 'records a request as span and breadcrumb' => sub {
     my $server = Local::HttpServer->start(
@@ -79,7 +86,12 @@ describe 'Sentry::Integration::HttpTiny' => sub {
           { %$data, 'http.response_content_length' => 0 },
           'not_found', 'auto.http.http_tiny'
         ]],
-        [{ type => 'http', category => 'http', data => $data }]
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }]
       ];
   };
 
@@ -99,7 +111,12 @@ describe 'Sentry::Integration::HttpTiny' => sub {
           $data,         'internal_error',
           'auto.http.http_tiny'
         ]],
-        [{ type => 'http', category => 'http', data => $data }]
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          data      => $data
+        }]
       ];
   };
 

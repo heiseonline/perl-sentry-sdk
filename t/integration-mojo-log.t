@@ -14,8 +14,11 @@ use Sentry::Integration::MojoLog;
 use Sentry::JSON qw(decode_json encode_json false true);
 use Sentry::SDK;
 use Sentry::Stacktrace::Registry;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Test::Mojo;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # Callbacks as messages since Mojolicious 8.17, trace since 9.0
 my $HAS_CALLBACKS = eval { Mojolicious->VERSION('8.17'); 1 };
@@ -62,10 +65,11 @@ sub summary ($event) {
 
 sub crumb ($level, $message, $category = 'main') {
   return {
-    type     => 'log',
-    level    => $level,
-    category => $category,
-    message  => $message
+    timestamp => EPOCH,
+    type      => 'log',
+    level     => $level,
+    category  => $category,
+    message   => $message
   };
 }
 
@@ -78,12 +82,17 @@ sub message_event ($level, $message, $logger = 'main') {
 }
 
 describe 'Sentry::Integration::MojoLog' => sub {
+  my $clock;
+
   before each => sub {
+    $clock  = Sentry::Test::Clock->freeze(EPOCH);
     $output = '';
     Sentry::Stacktrace::Registry->clear;
     init();
     Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
   };
+
+  after each => sub { $clock->unfreeze };
 
   it 'records breadcrumbs from info and events from error on' => sub {
     my $log = new_log(level => 'debug');

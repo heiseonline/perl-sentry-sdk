@@ -3,18 +3,31 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Fork    qw(in_child);
 use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::Logger qw(logger);
+use Sentry::Deadline;
 use Sentry::SDK;
+use Sentry::Test::Clock;
 use Sentry::Transport::Http;
 use Sentry::Transport::Response;
 use Sentry::Transport::Queue;
 use Sentry::Transport::State;
-use Time::HiRes;
+use Sentry::Util qw(rfc3339);
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+
+# Runs $code with the system's monotonic clock, which deadlines go by, at
+# the time $now refers to
+sub with_system_clock ($now, $code) {
+  no warnings qw(prototype redefine);
+  local *Sentry::Clock::system_monotonic = sub : prototype() { return $$now };
+  return $code->();
+}
 
 sub sentry_url ($dsn) {
   return Sentry::Transport::Http->new(dsn => Sentry::DSN->parse($dsn))
@@ -150,14 +163,13 @@ describe 'Sentry::Transport::Http' => sub {
 
   describe 'send_envelope()' => sub {
     it 'sends events as envelopes' => sub {
+      my $clock = Sentry::Test::Clock->freeze(EPOCH);
       $http->next_response(response());
 
       my @result
         = send_event($transport, { event_id => 'abc', message => 'hi' });
       my $request = $http->requests->[0];
-      delete $request->{envelope}{header}{sent_at};
       delete $request->{raw};
-      delete $request->{deadline};
 
       my $client = 'sentry.perl/' . Sentry::SDK->VERSION;
       is_deeply [\@result, $request],
@@ -172,15 +184,19 @@ describe 'Sentry::Transport::Http' => sub {
               "Sentry sentry_version=7, sentry_client=$client, sentry_key=key",
             },
             envelope => {
-              header =>
-              { event_id => 'abc', dsn => 'https://key@sentry.example.com/1', },
+              header => {
+                event_id => 'abc',
+                dsn      => 'https://key@sentry.example.com/1',
+                sent_at  => rfc3339(EPOCH),
+              },
               items => [{
                 header  => { type     => 'event', length  => 33 },
                 payload => { event_id => 'abc',   message => 'hi' },
               }],
             },
-            body       => { event_id => 'abc', message => 'hi' },
-            background => !!0,
+            body         => { event_id => 'abc', message => 'hi' },
+            seconds_left => undef,
+            background   => !!0,
           }
         ];
     };
@@ -264,7 +280,7 @@ describe 'Sentry::Transport::Http' => sub {
       $http->next_response(network_error());
       stderr_of {
         $transport->send_now(Sentry::Envelope->for_event({}, $transport->dsn),
-          Time::HiRes::time - 1)
+          Sentry::Deadline->after(0))
           for 1 .. 2;
       };
       $http->next_response(response());
@@ -407,19 +423,22 @@ describe 'Sentry::Transport::Http' => sub {
       my ($item)
         = grep { $_->{header}{type} eq 'client_report' }
         $http->requests->[$request_index]{envelope}{items}->@*;
-      return [
-        delete $item->{payload}{timestamp} ? 'timestamp' : (),
-        $item->{payload}
-      ];
+      return $item->{payload};
     };
+    my $clock;
 
+    # Before the state of the transport is made, which counts the 30
+    # seconds from then
     before each => sub {
+      $clock = Sentry::Test::Clock->freeze(EPOCH);
       $transport->record_lost_event(sample_rate => 'error', 2);
     };
 
+    after each => sub { $clock->unfreeze };
+
     it 'travel with the next envelope at most every 30 seconds' => sub {
       send_event($transport, {});
-      $transport->_state->reported_at(Time::HiRes::time - 31);
+      $clock->advance(30);
       send_event($transport, {});
       send_event($transport, {});
 
@@ -427,14 +446,28 @@ describe 'Sentry::Transport::Http' => sub {
         $transport->client_reports->is_empty],
         [
           [['event'], ['event', 'client_report'], ['event']],
-          [
-            'timestamp',
-            {
-              discarded_events =>
-              [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
-            }
-          ],
-          1
+          {
+            timestamp        => EPOCH + 30,
+            discarded_events =>
+            [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+          },
+          !!1
+        ];
+    };
+
+    # Setting the system's time back must not hold them back for that long
+    it 'go by the monotonic clock, with timestamps of the wall clock' => sub {
+      $clock->set_wall_clock(EPOCH - 3600)->advance(30);
+      send_event($transport, {});
+
+      is_deeply [$items->(), $report->(0)],
+        [
+          [['event', 'client_report']],
+          {
+            timestamp        => EPOCH - 3600 + 30,
+            discarded_events =>
+            [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
+          },
         ];
     };
 
@@ -444,7 +477,7 @@ describe 'Sentry::Transport::Http' => sub {
       $transport->flush;
       $transport->flush;
 
-      is_deeply [$items->(), $report->(1)->[1]{discarded_events}],
+      is_deeply [$items->(), $report->(1)->{discarded_events}],
         [
           [['event'], ['client_report']],
           [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
@@ -545,37 +578,42 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'spends at most http_timeout on release, flush sends the rest' => sub {
       my $now = 1_000;
-      no warnings 'redefine';
-      local *Time::HiRes::time = sub () {$now};
       $http->clock(\$now);
       $transport->http_timeout(0.2);
       $http->delay(0.15);
-      my $hold = Sentry::Transport::Queue->hold;
-      send_event($transport, {}) for 1 .. 3;
-      $hold->release;
-      my $on_release = $sent->();
-      my $flushed    = $transport->flush(1);
+      my ($on_release, $flushed) = with_system_clock(
+        \$now,
+        sub {
+          my $hold = Sentry::Transport::Queue->hold;
+          send_event($transport, {}) for 1 .. 3;
+          $hold->release;
+          ($sent->(), $transport->flush(1));
+        }
+      );
 
-      is_deeply [$on_release, $sent->(), $flushed], [2, 3, 1];
+      is_deeply [$on_release, $sent->(), $flushed], [2, 3, !!1];
     };
 
     # The error page of a request that died waits for it
     it 'ends every request within http_timeout before the response' => sub {
-      my $now = 1_000;
-      no warnings 'redefine';
-      local *Time::HiRes::time = sub () {$now};
+      my $now = 0;
       $http->clock(\$now);
       $transport->http_timeout(0.2);
       $http->delay(0.15);
-      my $hold = Sentry::Transport::Queue->hold;
-      send_event($transport, {}) for 1 .. 3;
-      $hold->release(before_response => 1);
+      with_system_clock(
+        \$now,
+        sub {
+          my $hold = Sentry::Transport::Queue->hold;
+          send_event($transport, {}) for 1 .. 3;
+          $hold->release(before_response => 1);
+        }
+      );
 
       is_deeply [
-        [map { $_->{deadline} } $http->requests->@*],
+        [map { $_->{seconds_left} } $http->requests->@*],
         Sentry::Transport::Queue->size
         ],
-        [[1_000.2, 1_000.2], 1];
+        [[0.2, 0.2 - 0.15], 1];
     };
 
     it 'sends held errors before held transactions' => sub {
@@ -584,6 +622,14 @@ describe 'Sentry::Transport::Http' => sub {
       $hold->release;
 
       is_deeply sent_types($http), [qw(event event transaction transaction)];
+    };
+
+    # E.g. flush($end - time) in an END block that came late
+    it 'takes a flush timeout below 0 as no waiting' => sub {
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {});
+
+      is_deeply [$transport->flush(-1), $sent->()], [!!0, 0];
     };
 
     it 'drains the queue on flush also without DSN' => sub {
@@ -596,41 +642,37 @@ describe 'Sentry::Transport::Http' => sub {
     it 'lets flush limit every request by its timeout' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});
-      no warnings 'redefine';
-      local *Time::HiRes::time = sub () {1_000};
-      $transport->flush(1);
+      my $now = 1_000;
+      with_system_clock(\$now, sub { $transport->flush(1) });
 
-      is $http->requests->[0]{deadline}, 1_001;
+      is $http->requests->[0]{seconds_left}, 1;
     };
 
     it 'leaves held envelopes of the parent to the parent' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});
-      {
-        local $$ = $$ + 1;
+      my $in_child = in_child(sub {
         $transport->flush(1);
         $hold->release;
-      }
-      my $in_child = $sent->();
+        $sent->();
+      });
       $hold->release;
 
-      is_deeply [$in_child, $sent->()], [0, 0];
+      is_deeply [$in_child, $sent->()], [0, 1];
     };
   };
 
   describe 'is_healthy()' => sub {
     it 'is false while Sentry rate-limits transactions' => sub {
-      my $healthy = $transport->is_healthy;
+      my $clock   = Sentry::Test::Clock->freeze(EPOCH);
+      my @healthy = ($transport->is_healthy);
       $http->next_response(
         response(rate_limits => '60:transaction:organization'));
       send_event($transport, {});
-      my $now = Time::HiRes::time;
+      push @healthy, $transport->is_healthy;
+      $clock->advance(60);
 
-      is_deeply [
-        $healthy, $transport->is_healthy($now),
-        $transport->is_healthy($now + 61)
-        ],
-        [!!1, !!0, !!1];
+      is_deeply [@healthy, $transport->is_healthy], [!!1, !!0, !!1];
     };
 
     # Sentry still takes traces
@@ -643,15 +685,16 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'is false while sending is suspended after network errors' => sub {
+      my $clock = Sentry::Test::Clock->freeze(EPOCH);
       $http->next_response(network_error());
       my @healthy;
       stderr_of {
         push @healthy,
           map { send_event($transport, {}); $transport->is_healthy } 1 .. 2;
       };
+      $clock->advance(2);
 
-      is_deeply [@healthy, $transport->is_healthy(Time::HiRes::time + 3)],
-        [!!1, !!0, !!1];
+      is_deeply [@healthy, $transport->is_healthy], [!!1, !!0, !!1];
     };
   };
 
@@ -659,12 +702,15 @@ describe 'Sentry::Transport::Http' => sub {
     it 'keeps the rate limits of the parent' => sub {
       $http->next_response(response(status => 429, retry_after => 3600));
       stderr_of { send_event($transport, {}) };
-      local $$ = $$ + 1;
-      send_event($transport, {});
 
       is_deeply [
-        scalar $http->requests->@*,
-        $transport->client_reports->discarded_events
+        in_child(sub {
+          send_event($transport, {});
+          (
+            scalar $http->requests->@*,
+            $transport->client_reports->discarded_events
+          );
+        })
         ],
         [
           1,
@@ -679,27 +725,36 @@ describe 'Sentry::Transport::Http' => sub {
     it 'keeps the network backoff of the parent' => sub {
       $http->next_response(network_error());
       stderr_of { send_event($transport, {}) for 1 .. 2 };
-      local $$ = $$ + 1;
-      $http->next_response(response());
-      stderr_of { send_event($transport, {}) };
 
       is_deeply [
-        scalar $http->requests->@*,
-        $transport->client_reports->discarded_events
+        in_child(sub {
+          $http->next_response(response());
+          stderr_of { send_event($transport, {}) };
+          (
+            scalar $http->requests->@*,
+            $transport->client_reports->discarded_events
+          );
+        })
         ],
-        [2,
-          [{ reason => 'network_error', category => 'error', quantity => 1 }]];
+        [
+          2,
+          [{ reason => 'network_error', category => 'error', quantity => 1 }]
+        ];
     };
 
     it 'ignores responses to requests of the parent' => sub {
       $http->defer(1)->next_response(network_error());
       send_event($transport, {}) for 1 .. 2;
-      local $$ = $$ + 1;
-      my $stderr = stderr_of { $http->respond };
-      $http->defer(0)->next_response(response());
-      send_event($transport, {});
 
-      is_deeply [scalar $http->requests->@*, $stderr], [3, ''];
+      is_deeply [
+        in_child(sub {
+          my $stderr = stderr_of { $http->respond };
+          $http->defer(0)->next_response(response());
+          send_event($transport, {});
+          (scalar $http->requests->@*, $stderr);
+        })
+        ],
+        [3, ''];
     };
   };
 

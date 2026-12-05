@@ -17,7 +17,10 @@ use POSIX            qw(_exit);
 use Sentry::Client;
 use Sentry::Integration::NetApnsSimple;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # APNs over HTTP/2 without TLS, in a child process: tokens starting with
 # "bad" are rejected
@@ -107,17 +110,21 @@ sub request_data (%data) {
 }
 
 describe 'Sentry::Integration::NetApnsSimple' => sub {
+  my $clock;
   my ($pid, $span, $apns);
 
   before all => sub { ($Local::APNS::Port, $pid) = start_fake_apns() };
   after all => sub { kill TERM => $pid; waitpid $pid, 0 };
 
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     with_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
     $apns = Local::APNS->new(bundle_id => 'com.example.app');
   };
+
+  after each => sub { $clock->unfreeze };
 
   it 'records each notification with the status of its response' => sub {
     my @responses;
@@ -149,7 +156,12 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
           ],
         ],
         [
-          map { { type => 'http', category => 'http', data => $_ } } $ok,
+          map { {
+            timestamp => EPOCH,
+            type      => 'http',
+            category  => 'http',
+            data      => $_
+          } } $ok,
           $rejected
         ],
       ];

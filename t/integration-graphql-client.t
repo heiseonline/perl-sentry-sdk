@@ -2,8 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Match qw(is_matching timestamp);
-
 BEGIN {
   eval { require GraphQL::Client; 1 }
     or plan skip_all => 'GraphQL::Client not installed';
@@ -18,7 +16,10 @@ use Sentry::Integration::GraphQLClient;
 use Sentry::Integration::HttpTiny;
 use Sentry::JSON qw(encode_json true);
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # For GraphQL::Client with a user agent returning Futures
 my $Has_future = eval { require Future; 1 };
@@ -64,7 +65,7 @@ sub server ($body, $status = '200 OK', $count = 1) {
 }
 
 describe 'Sentry::Integration::GraphQLClient' => sub {
-  my ($transport, $span);
+  my ($transport, $span, $clock);
 
   my $init = sub (%options) {
     $transport = Mock::Sentry::Transport::HTTP->new;
@@ -100,10 +101,14 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     ];
   };
 
-  before each => sub { $init->() };
+  before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
+    $init->();
+  };
 
   after each => sub {
     fresh_scopes();
+    $clock->unfreeze;
   };
 
   it 'adds the operation of the document to the span of the request' => sub {
@@ -270,11 +275,11 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     };
     my $breadcrumb = sub (%data) {
       return {
+        timestamp => EPOCH,
         type      => 'error',
         category  => 'graphql',
         level     => 'error',
         message   => 'GraphQL errors',
-        timestamp => timestamp(),
         data      => {
           'graphql.operation.name' => 'GetUser',
           'graphql.operation.type' => 'query',
@@ -300,7 +305,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       $in_unit->($scopes, sub { $capture->("app failed\n") });
       $unit->(sub { $capture->("next request failed\n") });
 
-      is_matching [
+      is_deeply [
         $response,                       $sent_by_call,
         $graphql_breadcrumbs->($scopes), $events->()
         ],
@@ -379,7 +384,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       });
       $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-      is_matching [$graphql_breadcrumbs->($scopes), $events->()],
+      is_deeply [$graphql_breadcrumbs->($scopes), $events->()],
         [
           [$breadcrumb->('graphql.errors' => ['no such user'])],
           [{
@@ -441,7 +446,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       });
       $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-      is_matching [
+      is_deeply [
         $graphql_breadcrumbs->($scopes),
         [map { $_->{request} } $events->()->@*]
         ],
@@ -461,7 +466,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       });
       $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-      is_matching [$graphql_breadcrumbs->($scopes), $events->()],
+      is_deeply [$graphql_breadcrumbs->($scopes), $events->()],
         [[],
           [{ exception => $app_error, request => undef, response => undef }]];
     };
@@ -486,7 +491,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           $result->done({ response => { errors => ERRORS } });
           $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-          is_matching [$future->get, $graphql_breadcrumbs->($scopes),
+          is_deeply [$future->get, $graphql_breadcrumbs->($scopes),
             $events->()],
           [
             { errors => ERRORS },
@@ -509,7 +514,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
         });
         $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-        is_matching [
+        is_deeply [
           [$future->failure]->[1],
           $graphql_breadcrumbs->($scopes),
           [map { $_->{request} } $events->()->@*]

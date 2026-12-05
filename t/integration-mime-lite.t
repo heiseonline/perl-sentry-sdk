@@ -9,7 +9,10 @@ use Sentry::Client;
 use Sentry::Integration::MIMELite;
 use Sentry::Integration::NetSMTP;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 plan skip_all => 'MIME::Lite not installed' if !eval { require MIME::Lite; 1 };
 
@@ -20,9 +23,11 @@ sub tree ($span) {
 }
 
 describe 'Sentry::Integration::MIMELite' => sub {
+  my $clock;
   my ($span, $message);
 
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes();
     my @integrations = map { $_->new }
       qw(Sentry::Integration::MIMELite Sentry::Integration::NetSMTP);
@@ -40,6 +45,8 @@ describe 'Sentry::Integration::MIMELite' => sub {
     );
   };
 
+  after each => sub { $clock->unfreeze };
+
   it 'records a message as span and breadcrumb' => sub {
     my @sent = ($message->send(sub => sub (@) {1}),
       $message->send(sub => sub (@) {0}));
@@ -52,8 +59,13 @@ describe 'Sentry::Integration::MIMELite' => sub {
           ['mail.send', 'sub', 'internal_error', []]
         ],
         [
-          { category => 'mail', message => 'sent by sub' },
-          { category => 'mail', message => 'sent by sub', level => 'error' }
+          { timestamp => EPOCH, category => 'mail', message => 'sent by sub' },
+          {
+            timestamp => EPOCH,
+            category  => 'mail',
+            message   => 'sent by sub',
+            level     => 'error'
+          }
         ]
       ];
   };

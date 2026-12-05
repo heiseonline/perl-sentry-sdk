@@ -8,6 +8,8 @@ use Sentry::JSON   qw(decode_json encode_json);
 use Sentry::Logger qw(logger);
 use Sentry::SDK;
 use Sentry::Scope;
+use Sentry::Test::Clock;
+use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
 
 my $transport;
@@ -235,32 +237,39 @@ describe 'Cron monitoring' => sub {
 
   describe 'monitor' => sub {
     my $config = { schedule => { type => 'crontab', value => '0 2 * * *' } };
+    my $clock;
 
-    # The check-ins, with the duration of the last one checked apart
+    before each =>
+      sub { $clock = Sentry::Test::Clock->freeze(1_767_225_600) };
+    after each => sub { $clock->unfreeze };
+
     my $check_ins = sub () {
-      my @payloads = map { $_->[0][1] } sent->@*;
-      my $duration = delete $payloads[-1]{duration};
-      return [\@payloads, $duration >= 0 && $duration < 5];
+      return [map { $_->[0][1] } sent->@*];
     };
 
     it 'checks in before and after the code it runs' => sub {
-      my @result = Sentry::SDK->monitor('nightly', sub { (1, 2) }, $config);
+      my $ids = Sentry::Test::Ids->sequential;
+      my @result
+        = Sentry::SDK->monitor('nightly', sub { $clock->advance(1.5); (1, 2) },
+          $config);
       my $scalar = Sentry::SDK->monitor('nightly', sub {3});
-      my ($in_progress, $ok, undef, $ok_too) = map { $_->[0][1] } sent->@*;
-      my $id = $in_progress->{check_in_id};
-      delete $_->{duration} for $ok, $ok_too;
+      my ($first, $second)
+        = map { Sentry::Test::Ids->check_in_id($_) } 1 .. 2;
 
-      is_deeply [\@result, $scalar, $in_progress, $ok, $ok_too->{status}],
+      is_deeply [\@result, $scalar, sent],
         [
           [1, 2],
           3,
-          check_in(
-            check_in_id    => $id,
-            status         => 'in_progress',
-            monitor_config => $config
-          )->[0][1],
-          check_in(check_in_id => $id, status => 'ok')->[0][1],
-          'ok'
+          [
+            check_in(
+              check_in_id    => $first,
+              status         => 'in_progress',
+              monitor_config => $config
+            ),
+            check_in(check_in_id => $first,  status => 'ok', duration => 1.5),
+            check_in(check_in_id => $second, status => 'in_progress'),
+            check_in(check_in_id => $second, status => 'ok', duration => 0),
+          ]
         ];
     };
 
@@ -282,13 +291,16 @@ describe 'Cron monitoring' => sub {
     it 'checks in an error and rethrows it' => sub {
       my $error = bless {}, 'My::Error';
       my $died  = eval {
-        Sentry::SDK->monitor('nightly', sub { die $error });
+        Sentry::SDK->monitor('nightly',
+          sub { $clock->advance(0.5); die $error });
         1;
       } ? undef : $@;
-      my ($payloads, $timed) = $check_ins->()->@*;
 
-      is_deeply [$died == $error, [map { $_->{status} } @$payloads], $timed],
-        [1, ['in_progress', 'error'], 1];
+      is_deeply [
+        $died == $error,
+        [map { [$_->@{qw(status duration)}] } $check_ins->()->@*]
+        ],
+        [!!1, [['in_progress', undef], ['error', 0.5]]];
     };
 
     it 'checks in an error when the code exits with an error status' => sub {
@@ -337,12 +349,12 @@ describe 'Cron monitoring' => sub {
         ["monitor needs a code reference at ${\ __FILE__} line $line.\n", []];
     };
 
+    # Setting the system's time while the code runs must not change it
     it 'checks in with the duration of the code' => sub {
       Sentry::SDK->monitor('nightly',
-        sub { select undef, undef, undef, 0.2 });
-      my $duration = sent->[1][0][1]{duration};
+        sub { $clock->advance(0.2)->set_wall_clock(1_767_225_600 - 3600) });
 
-      ok $duration >= 0.2 && $duration < 5;
+      is sent->[1][0][1]{duration}, 0.2;
     };
   };
 };

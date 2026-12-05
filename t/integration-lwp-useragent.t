@@ -2,7 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Match      qw(is_matching timestamp);
 use Local::Options    qw(set_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
 use Local::Scopes     qw(fresh_scopes);
@@ -11,13 +10,18 @@ use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::JSON qw(encode_json);
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
 
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+
 describe 'Sentry::Integration::LwpUserAgent' => sub {
+  my $clock;
   my $http;
   my $integration;
 
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     fresh_scopes();
     $integration = Sentry::Integration::LwpUserAgent->new;
     Sentry::Scope->get_global_scope->set_client(
@@ -27,6 +31,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http = Mock::LWP::UserAgent->new(next_status_code => HTTP_CREATED);
   };
+
+  after each => sub { $clock->unfreeze };
 
   it 'adds a single breadcrumb' => sub {
     $http->get('http://example.com/');
@@ -38,18 +44,18 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   it 'sets request information as breadcrumb item' => sub {
     $http->get('http://example.com/');
 
-    is_matching(
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[0],
-      {
+    is_deeply(
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
+      [{
+        timestamp => EPOCH,
         type      => 'http',
         category  => 'http',
-        timestamp => timestamp(),
         data      => {
           url                         => 'http://example.com/',
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
         },
-      }
+      }]
     );
   };
 

@@ -4,6 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Scalar::Util                  qw(blessed refaddr weaken);
 use Sentry::AtExit                ();
 use Sentry::Integration::Patcher  ();
+use Sentry::Process               ();
 use Sentry::Runtime               qw(FASTCGI);
 use Sentry::Scope                 ();
 use Sentry::Web::CGIHeader        ();
@@ -104,7 +105,7 @@ sub _destroy ($orig, $fcgi, @args) {
 # forked during a request inherit it, but its end is the parent's.
 sub _serving ($fcgi) {
   my $state = $Serving{ refaddr $fcgi };
-  return $state && $state->{pid} == $$ ? $state : undef;
+  return $state && Sentry::Process->owns($state->{owner}) ? $state : undef;
 }
 
 sub _take_serving ($fcgi) {
@@ -172,7 +173,8 @@ Sentry::AtExit->register(
   Sentry::AtExit::END_REQUESTS,
   __PACKAGE__,
   sub {
-    for my $key (grep { $Serving{$_}{pid} == $$ } keys %Serving) {
+    for my $key (grep { Sentry::Process->owns($Serving{$_}{owner}) }
+      keys %Serving) {
       if (my $fcgi = $Serving{$key}{fcgi}) {
         guarded(sub { $fcgi->Finish });
         next;
@@ -221,7 +223,7 @@ sub _adopt_accepted () {
   $Adopted
     = exists $ENV{REQUEST_METHOD}
     ? _begin(\%ENV, \*STDOUT)
-    : { previous => [_set_own_scopes()], pid => $$ };
+    : { previous => [_set_own_scopes()], owner => Sentry::Process->id };
   $Adopted->{adopted}   = 1;
   $Adopted->{isolation} = refaddr(Sentry::Scope->get_isolation_scope);
   return;
@@ -236,7 +238,7 @@ sub _remember_scopes () {
   return if Sentry::Web::Request->current;
   my $isolation = Sentry::Scope->get_isolation_scope;
   $Before_init = {
-    pid       => $$,
+    owner     => Sentry::Process->id,
     isolation => refaddr $isolation,
     scopes    => [$isolation->clone, Sentry::Scope->get_current_scope->clone],
   };
@@ -247,7 +249,7 @@ sub _undo_unseen_request ($fcgi) {
   my $before = $Before_init;
   undef $Before_init;
   return
-    if $before->{pid} != $$
+    if !Sentry::Process->owns($before->{owner})
     || refaddr(Sentry::Scope->get_isolation_scope) != $before->{isolation};
 
   # Run as CGI, %ENV is the one request's from the start
@@ -261,7 +263,7 @@ sub _undo_unseen_request ($fcgi) {
 
 # That of a parent process is not this one's to serve
 sub _adopted () {
-  undef $Adopted if $Adopted && $Adopted->{pid} != $$;
+  undef $Adopted if $Adopted && !Sentry::Process->owns($Adopted->{owner});
   return $Adopted;
 }
 
@@ -281,7 +283,7 @@ sub _set_own_scopes () {
 sub _begin ($environment, $stdout) {
   my $data = Sentry::Web::RequestData::Env->new(environment => $environment);
 
-  my $state = { previous => [_set_own_scopes()], pid => $$ };
+  my $state = { previous => [_set_own_scopes()], owner => Sentry::Process->id };
 
   if (my $stream = tied *$stdout) {
     $state->{stdout}                    = refaddr $stream;

@@ -2,36 +2,41 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use List::Util        qw(max);
 use Local::LinearTime qw(linear_ok);
+use Sentry::Clock;
+use Sentry::Test::Clock;
 use Sentry::Transport::RateLimits;
 use Sentry::Transport::Response;
 
-my $now = 1_000_000;
-
 sub limits_after ($code, %headers) {
   my $limits = Sentry::Transport::RateLimits->new;
-  $limits->update(
-    Sentry::Transport::Response->new(
-      status      => $code,
-      rate_limits => $headers{'X-Sentry-Rate-Limits'},
-      retry_after => $headers{'Retry-After'},
-    ),
-    $now
-  );
+  $limits->update(Sentry::Transport::Response->new(
+    status      => $code,
+    rate_limits => $headers{'X-Sentry-Rate-Limits'},
+    retry_after => $headers{'Retry-After'},
+  ));
   return $limits;
 }
 
+# The seconds each category is limited for
 sub until_of ($limits, @categories) {
-  return [map { $limits->limited_until($_) - $now } @categories];
+  return [map { max 0, $limits->limited_until($_) - Sentry::Clock::monotonic() }
+      @categories];
 }
 
 describe 'Sentry::Transport::RateLimits' => sub {
+  my $clock;
+
+  # Retry-After as HTTP-date is read by the wall clock
+  before each => sub { $clock = Sentry::Test::Clock->freeze(1_000_000) };
+  after each => sub { $clock->unfreeze };
   it 'applies all entries of X-Sentry-Rate-Limits' => sub {
     my $limits = limits_after(200,
       'X-Sentry-Rate-Limits' => '60:transaction;span:org, 120:error:key');
 
     is_deeply until_of($limits, qw(transaction span error attachment)),
-      [60, 60, 120, -$now];
+      [60, 60, 120, 0];
   };
 
   it 'limits all categories for an empty category list' => sub {
@@ -67,7 +72,7 @@ describe 'Sentry::Transport::RateLimits' => sub {
     my $limits = limits_after(200,
       'X-Sentry-Rate-Limits' => 'garbage, :error, 10:error:org');
 
-    is_deeply until_of($limits, qw(error transaction)), [10, -$now];
+    is_deeply until_of($limits, qw(error transaction)), [10, 0];
   };
 
   it 'reads entries in linear time' => sub {
@@ -92,7 +97,7 @@ describe 'Sentry::Transport::RateLimits' => sub {
       'Retry-After'          => 3600,
     );
 
-    is_deeply until_of($limits, qw(transaction error)), [10, -$now];
+    is_deeply until_of($limits, qw(transaction error)), [10, 0];
   };
 
   # A 429 limits something: falls back to Retry-After or 60 seconds
@@ -132,19 +137,30 @@ describe 'Sentry::Transport::RateLimits' => sub {
   };
 
   it 'ignores Retry-After without 429' => sub {
-    is_deeply until_of(limits_after(503, 'Retry-After' => 30), 'error'),
-      [-$now];
+    is_deeply until_of(limits_after(503, 'Retry-After' => 30), 'error'), [0];
   };
 
-  it 'knows whether a category is limited at a given time' => sub {
+  it 'knows whether a category is limited' => sub {
     my $limits = limits_after(200, 'X-Sentry-Rate-Limits' => '60:error:org');
+    my @limited
+      = ($limits->is_limited('transaction'), $limits->is_limited('error'));
+    $clock->advance(59);
+    push @limited, $limits->is_limited('error');
+    $clock->advance(1);
+    push @limited, $limits->is_limited('error');
 
-    is_deeply [
-      $limits->is_limited('error',       $now + 59),
-      $limits->is_limited('error',       $now + 60),
-      $limits->is_limited('transaction', $now),
-      ],
-      [!!1, !!0, !!0];
+    is_deeply \@limited, [!!0, !!1, !!1, !!0];
+  };
+
+  # Setting the system's time must neither end a limit nor prolong it
+  it 'keeps to a limit by the monotonic clock' => sub {
+    my $limits = limits_after(200, 'X-Sentry-Rate-Limits' => '60:error:org');
+    $clock->set_wall_clock(1_000_000 + 3600);
+    my @limited = ($limits->is_limited('error'));
+    $clock->set_wall_clock(1_000_000 - 3600)->advance(60);
+    push @limited, $limits->is_limited('error');
+
+    is_deeply \@limited, [!!1, !!0];
   };
 };
 

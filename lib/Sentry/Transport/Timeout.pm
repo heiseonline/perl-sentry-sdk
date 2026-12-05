@@ -1,8 +1,7 @@
-package Sentry::Transport::Deadline;
+package Sentry::Transport::Timeout;
 use Sentry::Base -base;
 
 use List::Util qw(max);
-use Time::HiRes;
 
 # A timeout that shrinks as time passes, for HTTP::Tiny: its timeout limits
 # each step (connect, TLS handshake, every read and write) on its own, so a
@@ -20,10 +19,10 @@ use overload
 # Never 0: for IO::Socket::SSL and HTTP::Tiny that means no timeout at all
 use constant _MINIMUM => 0.001;
 
-has at => sub { die 'at is required' };    # epoch
+has deadline => sub { die 'deadline is required' };    # Sentry::Deadline
 
 sub seconds_left ($self, @) {
-  return max _MINIMUM, $self->at - Time::HiRes::time;
+  return max _MINIMUM, $self->deadline->remaining;
 }
 
 1;
@@ -32,11 +31,11 @@ sub seconds_left ($self, @) {
 
 =head1 NAME
 
-Sentry::Transport::Deadline - Internal: a timeout for a request as a whole
+Sentry::Transport::Timeout - Internal: a timeout for a request as a whole
 
 =head1 DESCRIPTION
 
-Internal. Numifies to the seconds left until its epoch time C<at> (at least
-a millisecond).
+Internal. Numifies to the seconds left until its L<Sentry::Deadline>
+C<deadline> (at least a millisecond).
 
 =cut
