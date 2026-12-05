@@ -41,6 +41,11 @@ Revision history for Sentry-SDK
       "Template::Document::BLOCK <name>" in stack traces, Carp's too.
       Sentry::Integration::TemplateToolkit->new(fix_stacktrace => 0) keeps
       the old stack traces.
+    - Errors in HTML::Template templates (syntax errors, unknown tags,
+      missing included files) get an in-app frame of the template, with
+      the line where HTML::Template names one, so that they are grouped by
+      template instead of by the code calling new. HTML::Template::Pro
+      only warns about errors in templates and tells no line.
 
   Documentation
 

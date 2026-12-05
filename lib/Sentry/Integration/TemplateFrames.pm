@@ -54,8 +54,8 @@ Sentry::Integration::TemplateFrames - Internal: frames of templates
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. What the
-template integrations (L<Sentry::Integration::TemplateToolkit>) need to put
-the templates an error came from into its stack trace, so that Sentry
-groups errors by template.
+template integrations (L<Sentry::Integration::TemplateToolkit>,
+L<Sentry::Integration::HTMLTemplate>) need to put the templates an error
+came from into its stack trace, so that Sentry groups errors by template.
 
 =cut
