@@ -43,8 +43,6 @@ sub post_with ($sender, $url, $body = 'envelope') {
   return @responses;
 }
 
-use constant OK => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
-
 subtest 'posts the request' => sub {
   my $server = Local::HttpServer->start(
     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
@@ -180,7 +178,7 @@ subtest 'limits the TLS handshake' => sub {
 };
 
 subtest 'does not follow redirects' => sub {
-  my $elsewhere = Local::HttpServer->start(OK);
+  my $elsewhere = Local::HttpServer->start(Local::HttpServer->ok);
   my $server
     = Local::HttpServer->start("HTTP/1.1 303 See Other\r\nLocation: "
       . $elsewhere->url('/stolen')
@@ -194,7 +192,7 @@ subtest 'does not follow redirects' => sub {
 };
 
 subtest 'sends through the proxy of the connection' => sub {
-  my $proxy = Local::HttpServer->start(OK);
+  my $proxy = Local::HttpServer->start(Local::HttpServer->ok);
   local $ENV{http_proxy} = 'http://127.0.0.1:1';
 
   my ($response)
@@ -207,7 +205,7 @@ subtest 'sends through the proxy of the connection' => sub {
 };
 
 subtest 'reads no proxy of the environment the connection ignores' => sub {
-  my $server = Local::HttpServer->start(OK);
+  my $server = Local::HttpServer->start(Local::HttpServer->ok);
   local $ENV{all_proxy} = 'http://127.0.0.1:1';
 
   my ($response) = post($server->url, http_proxy => '');
@@ -220,7 +218,7 @@ subtest 'verifies certificates' => sub {
 
   # HTTP::Tiny would not verify by default with this
   local $ENV{PERL_HTTP_TINY_SSL_INSECURE_BY_DEFAULT} = 1;
-  my $server = Local::HttpServer->start_tls(OK);
+  my $server = Local::HttpServer->start_tls(Local::HttpServer->ok);
 
   my ($response) = post($server->url);
   $server->stop;
@@ -230,7 +228,7 @@ subtest 'verifies certificates' => sub {
 };
 
 subtest 'trusts the certificates of ca_certs' => sub {
-  my $server = Local::HttpServer->start_tls(OK);
+  my $server = Local::HttpServer->start_tls(Local::HttpServer->ok);
 
   my ($response) = post($server->url, ca_certs => Local::HttpServer->ca_file);
   $server->requests;
@@ -256,7 +254,8 @@ subtest 'opens a new connection after disconnect' => sub {
 };
 
 subtest 'closes a connection unused for idle_timeout seconds' => sub {
-  my $server = Local::HttpServer->start(OK, OK);
+  my $server
+    = Local::HttpServer->start(Local::HttpServer->ok, Local::HttpServer->ok);
   my $url    = $server->url('/api/1/envelope/');
   my $sender = sender($url);
   is $sender->closes_at, undef, 'none before the first request';
@@ -278,7 +277,8 @@ subtest 'closes a connection unused for idle_timeout seconds' => sub {
 
 # Sentry may close an idle connection while the request goes out on it
 subtest 'opens a new connection for a request after idle_timeout' => sub {
-  my $server = Local::HttpServer->start(OK, OK);
+  my $server
+    = Local::HttpServer->start(Local::HttpServer->ok, Local::HttpServer->ok);
   my $url    = $server->url('/api/1/envelope/');
   my $sender = sender($url);
   $sender->idle_timeout(0);
