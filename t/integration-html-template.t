@@ -7,12 +7,12 @@ BEGIN {
     or Test::More::plan(skip_all => 'HTML::Template is not installed');
 }
 
-use Cwd          qw(getcwd);
-use File::Temp   qw(tempdir);
-use Sentry::JSON ();
+use Cwd             qw(getcwd);
+use File::Temp      qw(tempdir);
+use Local::Recorded qw(recorded_spans);
+use Sentry::JSON    ();
 use Sentry::Integration::HTMLTemplate;
 use Sentry::SDK;
-use Sentry::Scope;
 use Sentry::Test;
 
 my $path      = tempdir(CLEANUP => 1);
@@ -34,32 +34,6 @@ for my $name (keys %templates) {
 }
 
 my $sentry;
-
-# [op, description, status, parent's description] of the spans
-sub recorded_spans ($code) {
-  my $transaction = Sentry::Scope->get_current_scope->start_transaction(
-    { name => 'GET /', op => 'http.server' });
-  my @result = Sentry::Scope->with_scope(sub ($scope) {
-    $scope->set_span($transaction);
-    return $code->();
-  });
-  $transaction->finish;
-
-  my ($event) = $sentry->transactions->@*;
-  my %description_of
-    = map { ($_->{span_id} => $_->{description}) } $event->{spans}->@*;
-  $description_of{ $event->{contexts}{trace}{span_id} } = 'transaction';
-
-  return [
-    [
-      map { [
-        $_->@{qw(op description status origin)},
-        $description_of{ $_->{parent_span_id} }
-      ] } $event->{spans}->@*
-    ],
-    @result
-  ];
-}
 
 sub template (@options) {
   return HTML::Template->new(path => [$path], @options);

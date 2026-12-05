@@ -1134,14 +1134,16 @@ sub _is_ignored_error ($self, $event, $hint) {
 
   # Classes of what the event reports, e.g. a string Mojolicious wrapped as
   # the string; isa() is also true for the reference type: "HASH" is meant
-  # for die {...}
+  # for die {...}. Objects match their full type as well (e.g.
+  # DBIx::Class::Exception[40001]).
   my $reported
     = defined $original
     ? Sentry::Exception->new(thrown => $original)->reported
     : undef;
   return !!1 if any {
     blessed $reported
-      ? $reported->isa($_) && $_ ne reftype $reported
+      ? ($reported->isa($_) && $_ ne reftype $reported)
+      || ($exception->{type} // '') eq $_
       : ($exception->{type} // '') eq $_;
   } grep { ref ne 'Regexp' } @ignored;
 

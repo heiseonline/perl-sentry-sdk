@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::IntegrationLogs qw(integration_logs);
 use Local::NeedsMojolicious;
+use Local::Recorded qw(breadcrumbs);
 
 use Capture::Tiny qw(capture);
 use Mojo::Exception;
@@ -57,16 +58,6 @@ sub summary ($event) {
       $event->{exception}{values}->@*]
     if $event->{exception};
   return \%summary;
-}
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
 }
 
 sub crumb ($level, $message, $category = 'main') {

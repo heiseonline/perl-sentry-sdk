@@ -40,7 +40,8 @@ use constant _SENTRY_TRACE =>
 # The context continuing the trace of incoming sentry-trace and baggage
 # headers, or undef if there is none to continue: no or a malformed
 # sentry-trace, or one of another organization. %args: sentry_trace,
-# baggage, org_id (of this SDK), strict (strict_trace_continuation).
+# baggage, org_id (of this SDK), strict (strict_trace_continuation),
+# trust_sampling (trust_incoming_sampling, default true).
 sub from_incoming ($class, %args) {
   my ($trace_id, $parent_span_id, $sampled)
     = ($args{sentry_trace} // '') =~ _SENTRY_TRACE
@@ -55,6 +56,11 @@ sub from_incoming ($class, %args) {
 
   return undef
     if !_continues_org($baggage->{org_id}, $args{org_id}, $args{strict});
+
+  # The caller's decision, sample_rand and dynamic sampling context are
+  # all the sampling it would decide: this service becomes the head of it
+  return $class->new(trace_id => $trace_id, parent_span_id => $parent_span_id)
+    if !($args{trust_sampling} // 1);
 
   my $self = $class->new(
     trace_id       => $trace_id,
@@ -223,7 +229,9 @@ incoming sampling decision, if any) and C<sample_rand> (a random number in
 
 Continues the trace of incoming headers (C<sentry_trace>, C<baggage>), see
 L</SYNOPSIS>; C<org_id> and C<strict> (C<strict_trace_continuation>)
-decide whether a trace of another organization is continued. Returns undef
+decide whether a trace of another organization is continued. With a false
+C<trust_sampling> (C<trust_incoming_sampling>), only the trace id and the
+parent span are continued, none of the caller's sampling. Returns undef
 if there is no valid trace to continue.
 
 =head2 fix_ids

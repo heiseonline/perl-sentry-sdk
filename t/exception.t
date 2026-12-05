@@ -57,6 +57,13 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   use Sentry::Base -base;
   has 'trace';
 
+  # A hash whose reading has side effects (e.g. I/O)
+  package My::TiedHash;
+  require Tie::Hash;
+  our @ISA     = ('Tie::StdHash');
+  our $Fetched = 0;
+  sub FETCH ($self, $key) { $Fetched++; $self->{$key} }
+
   package My::Broken;
   sub new     { bless {}, shift }
   sub message { die "broken message\n" }
@@ -293,6 +300,58 @@ describe 'Sentry::Exception' => sub {
   "password" => "[Filtered]"
 }
 DUMP
+    };
+
+    it 'of an unblessed reference, limited in breadth' => sub {
+      my $exception = Sentry::Exception->new(
+        thrown => {
+          (map { (sprintf('key%02d', $_) => $_) } 1 .. 25),
+          list => [1 .. 25],
+        }
+      );
+
+      is_deeply [$exception->value], [
+        join "
+", '{', '  "..." => "[MaxProperties ~]",',
+        (map { sprintf '  "key%02d" => %d,', $_, $_ } 1 .. 19),
+        '  "key20" => 20', "}
+",
+      ];
+    };
+
+    it 'of an unblessed reference, limited in the length of lists' => sub {
+      my $exception = Sentry::Exception->new(thrown => [[1 .. 25]]);
+
+      is_deeply [$exception->value], [
+        join "
+", '[', '  [', (map {"    $_,"} 1 .. 20), '    "[MaxProperties ~]"', '  ]', "]
+",
+      ];
+    };
+
+    it 'of an unblessed reference, without reading tied containers' => sub {
+      tie my %tied, 'My::TiedHash';
+      %tied = (password => 'secret', code => 42);
+      local $My::TiedHash::Fetched = 0;
+      my @values = map { Sentry::Exception->new(thrown => $_)->value }
+        { nested => \%tied }, \%tied;
+
+      is_deeply [@values, $My::TiedHash::Fetched],
+        [qq({\n  "nested" => "HASH(tied)"\n}\n), qq("HASH(tied)"\n), 0];
+    };
+
+    it 'of an unblessed reference, dumped once for value and message' => sub {
+      my $dumped = 0;
+      my $dump   = \&Sentry::Exception::_dump_reference;
+      no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+      local *Sentry::Exception::_dump_reference = sub ($reference) {
+        $dumped++;
+        return $dump->($reference);
+      };
+      my $exception = Sentry::Exception->new(thrown => { code => 42 });
+
+      is_deeply [$exception->value, $exception->message, $dumped],
+        [(qq({\n  "code" => 42\n}\n)) x 2, 1];
     };
 
     it 'of a cyclic unblessed reference' => sub {

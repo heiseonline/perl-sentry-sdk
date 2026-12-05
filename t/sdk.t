@@ -50,6 +50,7 @@ sub default_options () {
     server_name                 => hostname(),
     transport_compression_level => 6,
     transport_queue_size        => 100,
+    trust_incoming_sampling     => 1,
 
     db_query_source_threshold_ms => 100,
     enable_backpressure_handling => 1,
@@ -90,6 +91,11 @@ describe 'Sentry::SDK' => sub {
         debug                 => 1,
         auto_session_tracking => 0,
       });
+    };
+
+    # Debug output, once enabled, stays for the process
+    after each => sub {
+      logger->active_contexts([]);
     };
 
     it 'creates a client' => sub {
@@ -255,6 +261,18 @@ describe 'Sentry::SDK' => sub {
             . 'no queue configured'
           ]
         ];
+    };
+
+    it 'closes the previous client' => sub {
+      my $transport = Mock::Sentry::Transport::HTTP->new;
+      my $previous  = Sentry::Client->new(transport => $transport);
+      bind_client($previous);
+
+      Sentry::SDK->init({ dsn => 'https://key@example.com/1' });
+
+      is_deeply [$transport->flushes, $previous->is_active,
+        client != $previous],
+        [[2], !!0, !!1];
     };
   };
 
@@ -482,20 +500,6 @@ describe 'Sentry::SDK' => sub {
         Sentry::SDK->flush
         ],
         ['Sentry::Client::NoOp', 0, undef, undef, 1];
-    };
-  };
-
-  describe 'init()' => sub {
-    it 'closes the previous client' => sub {
-      my $transport = Mock::Sentry::Transport::HTTP->new;
-      my $previous  = Sentry::Client->new(transport => $transport);
-      bind_client($previous);
-
-      Sentry::SDK->init({ dsn => 'https://key@example.com/1' });
-
-      is_deeply [$transport->flushes, $previous->is_active,
-        client != $previous],
-        [[2], !!0, !!1];
     };
   };
 

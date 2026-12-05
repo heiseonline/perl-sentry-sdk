@@ -548,7 +548,9 @@ values to pass on, e.g. in HTML meta tags for a browser SDK.
 =back
 
 The incoming sampling decision applies even if L</traces_sample_rate> is
-0; without one, the service decides with its own rate. All services of a
+0; without one, the service decides with its own rate. A public service
+whose callers are not trusted can decide with its own rate anyway (see
+L</trust_incoming_sampling>). All services of a
 trace decide with the same random number, so services with the same rate
 keep or drop a trace together. With tracing disabled (no
 L</traces_sample_rate>), a service still passes the trace on, and its
@@ -581,10 +583,10 @@ background of their event loop anyway.
 
 Each process gets its own sender on its first event, also each worker a
 preforking server forks; a worker never uses the sender of its parent. The
-sender is a new perl process (started with the perl and C<@INC> of the
-worker) rather than a copy of the worker: it loads only the transport and
-L<HTTP::Tiny>, L<IO::Socket::SSL> only for an https DSN, not the worker's
-memory. That costs about 15 MB resident per worker for an http DSN, about
+sender is a new perl process (started with the perl, the C<@INC> and the
+taint mode of the worker) rather than a copy of the worker: it loads only
+the transport and L<HTTP::Tiny>, L<IO::Socket::SSL> only for an https DSN,
+not the worker's memory. That costs about 15 MB resident per worker for an http DSN, about
 25 MB for an https one, much of it shared libraries, whose pages all
 senders share. One sender shared by all workers of a server
 would cost less, but is not implemented. It closes the files of the
@@ -593,9 +595,21 @@ once its worker has ended and it has sent what it got, within
 L</shutdown_timeout>; a child the worker forked without C<exec> keeps it
 until that child ends or sends an event itself. It is started detached,
 so it is no child of the worker: the application's C<wait> never sees it,
-and it leaves no zombie, also with C<$SIG{CHLD}> ignored. Under taint
-mode it runs with C<PATH> set to F</usr/bin:/bin>. C<ps> shows it as
-S<C<sentry sender of>> the worker's pid.
+and it leaves no zombie, also with C<$SIG{CHLD}> ignored. C<ps> shows it
+as S<C<sentry sender of>> the worker's pid.
+
+Relative directories in C<@INC> (C<perl -Ilib>) are taken as of the
+working directory when the SDK was loaded, so a worker changing its
+directory later starts its sender with the same modules. The sender
+inherits the worker's environment, but for the variables describing a
+request (CGI and FastCGI headers, C<HTTP_PROXY> among them), the proxy
+variables (the proxy is part of the configuration, see L</http_proxy,
+https_proxy>) and C<PERL5OPT>, whose modules (e.g.
+L<Sentry::SDK::Auto>) are the worker's. The rest is kept on purpose:
+TLS and resolver settings (C<SSL_CERT_FILE>, C<OPENSSL_CONF>,
+C<RES_OPTIONS> ...) may be needed to reach Sentry, which an allowlist
+would miss. Under taint mode it runs with C<PATH> set to F</usr/bin:/bin>
+and without C<IFS>, C<CDPATH>, C<ENV> and C<BASH_ENV>.
 
 The sender sends one envelope after the other, keeping the connection to
 Sentry open, and applies the rate limits and client reports itself. At
@@ -640,7 +654,10 @@ A forked child never sends events of its parent.
 
 Failed requests are not retried. While Sentry rate-limits the project
 (C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
-limited categories are dropped. After repeated network errors of requests
+limited categories are dropped, for at most an hour per response: a
+longer limit (e.g. of an exhausted quota) costs a rejected request per
+hour, while a broken proxy's header cannot silence the SDK for good. The
+official SDKs take any duration. After repeated network errors of requests
 the application waited for, events are dropped for a while (2 seconds,
 doubling up to 5 minutes). Requests in the background, and those cut
 short by the timeout of L</flush>, never suspend sending. A forked child
@@ -1050,7 +1067,7 @@ L</traces_sample_rate>, L</traces_sampler>, L</before_send_transaction>,
 L</ignore_transactions>, L</functions_to_trace>, L</max_spans>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
 L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>,
-L</enable_backpressure_handling>
+L</trust_incoming_sampling>, L</enable_backpressure_handling>
 
 =item Logs and metrics
 
@@ -1203,7 +1220,9 @@ without. Disabled by default. Credentials (authorization headers, and
 parameters or headers whose names contain e.g. C<password>, C<secret>,
 C<token> or C<session>) are always replaced by C<[Filtered]>. Of the
 process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
-C<REMOTE_ADDR> with this option) are sent.
+C<REMOTE_ADDR> with this option) are sent. Sessions name their user
+regardless of this option, by id, username or email address (see
+L</"RELEASE HEALTH">), as the official SDKs do.
 
 Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
 the words of sentry-python: C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and
@@ -1324,6 +1343,27 @@ their ids and sampling decision mean nothing to this one.
 Also not continue incoming traces whose organization is unknown, or with
 an organization when this SDK knows none. Disabled by default.
 
+=head3 trust_incoming_sampling
+
+  Sentry::SDK->init({ trust_incoming_sampling => 0 });
+
+Whether a continued trace keeps the sampling of the caller: its decision
+(the C<-1> or C<-0> of C<sentry-trace>), its random number
+(C<sentry-sample_rand>) and the rest of its dynamic sampling context in
+C<baggage>. Enabled by default, as the
+L<spec|https://develop.sentry.dev/sdk/telemetry/traces/> wants. Anyone
+can send these headers, though: a client of a public service could have
+every one of its requests sampled, with C<-1> or with a C<sample_rand>
+near 0, which also passes a L</traces_sampler> that ignores
+C<parent_sampled>, as the spec suggests for this. Disabled, the service
+still continues the trace (its id and parent span), but samples like the
+head of the trace: with its own random number and L</traces_sample_rate>
+or L</traces_sampler>, which get no C<parent_sampled>, and passes on a
+dynamic sampling context of its own. Unlike L</org_id> and
+L</strict_trace_continuation>, which decide whether a trace is continued
+at all, this decides only its sampling. The official SDKs have no such
+option.
+
 =head3 project_root
 
   Sentry::SDK->init({ project_root => '/srv/my-app' });
@@ -1364,8 +1404,15 @@ Mozilla::CA or the system's. Certificates are always verified.
 
 The seconds an event may take to be sent where the application waits for
 it (with L<HTTP::Tiny>, see L</flush>), from connecting through the TLS
-handshake to the response: default 2. Name resolution is not limited. A
-request taking longer counts as failed, and after repeated failures the SDK
+handshake to the response: default 2. Name resolution is not limited:
+looking up the DSN's host takes as long as the system's resolver lets it
+(with glibc's defaults up to 5 seconds per name server and attempt, see
+C<timeout> and C<attempts> in L<resolv.conf(5)>), as L<HTTP::Tiny> asks
+it without timeout, and a timeout of its own would take a signal or a
+process per request. Workers with a sender process (see L</SENDING>)
+wait for it at most L</shutdown_timeout> at exit; elsewhere a reliable resolver, a short resolver
+timeout or an IP address in the DSN keep a failing DNS from holding the
+application. A request taking longer counts as failed, and after repeated failures the SDK
 drops events for a while (see L</SENDING>) instead of letting an
 unreachable Sentry slow down every request. A slow but successful response
 is no failure, as in the official SDKs. Requests in the background of
@@ -1566,8 +1613,9 @@ C<value>, C<unit> (if given), C<trace_id>, C<span_id> and C<attributes>.
   });
 
 Exceptions to drop: a string is a class name, matching exceptions of that
-class and its subclasses (or, for exceptions that are no objects, the
-type the event reports, e.g. C<HASH>, C<Error> or C<DBI::Error[40001]>); a regex is matched against the exception's
+class and its subclasses, or the full type the event reports (e.g.
+C<HASH>, C<Error>, C<DBI::Error[40001]> or
+C<DBIx::Class::Exception[40001]>); a regex is matched against the exception's
 value (see L</capture_exception>) and its message as thrown, with the place
 perl appends.
 

@@ -113,15 +113,17 @@ describe_sender_process sub {
 
     # E.g. before a preforking server forks its workers
     it 'sends what it got when disconnected, then starts anew' => sub {
-      my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(0.5),
+      my $sentry = Local::HttpServer->start(Local::HttpServer->deferred,
         Local::HttpServer->ok);
-      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      Sentry::SDK->init({
+        dsn => dsn($sentry), send_client_reports => 0, http_timeout => 60 });
 
       # Disconnected while it waits for Sentry's answer
       Sentry::SDK->capture_message('before');
       $sentry->wait_for_request or die "Sentry got no request\n";
       Sentry::SDK->get_client->transport->disconnect;
       Sentry::SDK->capture_message('after');
+      $sentry->answer;
       Sentry::SDK->flush(5);
 
       is_deeply [discarded(), sent($sentry)], [[], [qw(before after)]];

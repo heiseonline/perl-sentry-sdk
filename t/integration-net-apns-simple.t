@@ -10,8 +10,8 @@ BEGIN {
 use IO::Select       ();
 use IO::Socket::INET ();
 use Local::Options   qw(set_options);
+use Local::Recorded  qw(breadcrumbs);
 use POSIX            qw(_exit);
-use Scalar::Util     qw(looks_like_number);
 use Sentry::Client;
 use Sentry::Integration::NetApnsSimple;
 use Sentry::Scope;
@@ -96,16 +96,6 @@ $integration->setup_once(sub { });
 sub spans ($span) {
   return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
       $span->spans->@*];
-}
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      ok looks_like_number delete $crumb{timestamp};
-      \%crumb
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
 }
 
 my $url = 'https://api.push.apple.com/3/device/*';
