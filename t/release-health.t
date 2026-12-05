@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture);
-use Sentry::JSON  qw(decode_json encode_json false true);
+use Local::Capture qw(capture);
+use Local::Scopes  qw(fresh_scopes);
+use Sentry::JSON   qw(decode_json encode_json false true);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Scope;
@@ -77,7 +78,7 @@ sub request ($cb = sub ($request) { }) {
 describe 'Release health' => sub {
   before each => sub {
     Sentry::Runtime->reset;
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $transport = Sentry::Transport::Memory->new;
     $clock     = Sentry::Test::Clock->freeze(EPOCH);
     $ids       = Sentry::Test::Ids->sequential;

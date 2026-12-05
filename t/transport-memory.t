@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::Scope;
@@ -12,7 +13,7 @@ describe 'Sentry::Transport::Memory' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $transport = Sentry::Transport::Memory->new;
   };
 

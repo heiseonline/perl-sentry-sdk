@@ -165,7 +165,11 @@ Revision history for Sentry-SDK
       e.g. of a program the test starts: it takes the envelopes on its
       DSN (also compressed), shows them like Sentry::Test, holds its
       responses back until released and answers as told (e.g. 429).
-      Built on perl's own modules, without Mojolicious.
+      It tells which connection each request came on and which
+      connections were closed (e.g. whether a forked process kept the
+      connection of its parent), and wait_until waits for a condition,
+      checked as requests come instead of by polling. Built on perl's own
+      modules, without Mojolicious.
 
   Documentation
 
@@ -599,6 +603,24 @@ Revision history for Sentry-SDK
 
   For developers
 
+    - The spec runner of the tests (t/lib/Local/Spec.pm) fails an example
+      on any warning it did not catch with warnings_of, so that warnings
+      no longer pass unnoticed in the output of green tests. It runs
+      clean-up registered with on_finish however an example ends, runs
+      only the examples marked { only => 1 } (and fails where CI is set,
+      so that such a mark is not committed), skips or marks examples todo
+      with a reason, runs an example per row of a table (it_each) and
+      only the examples whose name matches SPEC_FILTER.
+    - Local::Mock replaces methods (stub, spy) and environment variables
+      (stub_env) until the end of the example, recording the calls,
+      instead of local *Package::method; it restores inherited methods
+      and AUTOLOAD as they were. Local::Match compares whole objects like
+      is_deeply, with matchers for what a test cannot know (uuid,
+      timestamp, number, bag ...) instead of deleting such fields first.
+    - The tests capture output with a helper of their own instead of
+      Capture::Tiny, which they no longer need; the prefork tests use
+      Sentry::Test::Server instead of a fake Sentry built on Mojolicious,
+      so that the Starman test runs without Mojolicious.
     - The envelopes of events, transactions, check-ins, sessions, logs,
       metrics and feedback are compared byte by byte with golden files
       (t/golden/envelopes), so that a change of the wire format shows up

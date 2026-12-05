@@ -5,6 +5,7 @@ use Local::Spec;
 use Local::LineServer;
 use Local::Options  qw(set_options);
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Net::SMTP;
 use Sentry::Client;
 use Sentry::Integration::NetSMTP;
@@ -55,7 +56,7 @@ describe 'Sentry::Integration::NetSMTP' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    Sentry::Scope->_reset;
+    fresh_scopes();
     my $integration = Sentry::Integration::NetSMTP->new;
     Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { integrations => [$integration] }));

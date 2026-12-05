@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::LogEntry;
 
 describe 'Sentry::LogEntry' => sub {
@@ -32,7 +32,7 @@ describe 'Sentry::LogEntry' => sub {
 
   it 'formats what does not fit without warning or dying' => sub {
     my @formatted;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       @formatted = map {
         Sentry::LogEntry->new(template => $_->[0], parameters => $_->[1])
           ->formatted
@@ -73,7 +73,7 @@ describe 'Sentry::LogEntry' => sub {
   it 'formats templates with digits of other scripts without warning' => sub {
     my $template = "%\x{661}\x{662}s";
     my $formatted;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $formatted
         = Sentry::LogEntry->new(template => $template, parameters => ['x'])
         ->formatted;

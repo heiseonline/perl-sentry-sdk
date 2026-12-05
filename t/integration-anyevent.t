@@ -2,6 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Mock   qw(stub);
+use Local::Scopes qw(fresh_scopes);
 # The pure-Perl loop unless a test running this one picks another backend
 BEGIN {
   $ENV{PERL_ANYEVENT_MODEL} //= 'Perl';
@@ -28,7 +30,7 @@ use Sentry::Scope;
 my $integration;
 
 sub with_client () {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::AnyEvent->new;
   Sentry::Scope->get_global_scope->set_client(
     Sentry::Client->new(_options => { integrations => [$integration] }));
@@ -346,13 +348,11 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
   };
 
   it 'sends what is due while the loop waits' => sub {
-    my $checks = 0;
-    no warnings 'redefine';
-    local *Sentry::Client::send_due = sub (@) { $checks++; !!0 };
-    my $done = AE::cv;
-    my $wait = AE::timer 0.35, 0, sub { $done->send };
+    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    my $done     = AE::cv;
+    my $wait     = AE::timer 0.35, 0, sub { $done->send };
     wait_for($done);
-    cmp_ok $checks, '>=', 2;
+    cmp_ok scalar $send_due->calls->@*, '>=', 2;
   };
 
   if ($ENV{PERL_ANYEVENT_MODEL} eq 'EV') {

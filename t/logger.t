@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture capture_stderr);
+use Local::Capture qw(capture stderr_of);
+use Local::Mock    qw(stub);
 use Sentry::Logger;
 use Sentry::Clock;
 
@@ -73,11 +74,8 @@ describe 'Sentry::Logger' => sub {
     };
 
     # The system's monotonic clock: a test's frozen one does not count
-    around sub ($example) {
-      no warnings qw(prototype redefine);
-      local *Sentry::Clock::system_monotonic
-        = sub : prototype() { return $now };
-      $example->();
+    before each => sub {
+      stub('Sentry::Clock', 'system_monotonic', sub () {$now});
     };
 
     it 'print to STDERR without SENTRY_DEBUG' => sub {
@@ -91,7 +89,7 @@ describe 'Sentry::Logger' => sub {
     };
 
     it 'print a repeated message at most once a minute' => sub {
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         $logger->error('down');
         $logger->error('other');
         $now += 59;
@@ -105,16 +103,16 @@ describe 'Sentry::Logger' => sub {
     };
 
     it 'forget expired messages' => sub {
-      capture_stderr { $logger->error("message $_") for 1 .. 100 };
+      stderr_of { $logger->error("message $_") for 1 .. 100 };
       $now += 61;
-      capture_stderr { $logger->error('new') };
+      stderr_of { $logger->error('new') };
 
       is_deeply [keys $logger->_last_reported->%*], ['[Sentry] ERROR: new'];
     };
 
     it 'print every repetition while debugging' => sub {
       $logger->enable;
-      my $stderr = capture_stderr { $logger->warn('again') for 1 .. 2 };
+      my $stderr = stderr_of { $logger->warn('again') for 1 .. 2 };
 
       is $stderr, "[Sentry] WARNING: again\n" x 2;
     };
@@ -122,7 +120,7 @@ describe 'Sentry::Logger' => sub {
 
   it 'log() prints nothing without SENTRY_DEBUG' => sub {
     my $stderr
-      = capture_stderr { Sentry::Logger->new(active_contexts => [])->log('hi') };
+      = stderr_of { Sentry::Logger->new(active_contexts => [])->log('hi') };
 
     is $stderr, '';
   };

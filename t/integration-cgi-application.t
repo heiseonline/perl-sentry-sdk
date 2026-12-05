@@ -3,8 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use CGI;
-use Capture::Tiny qw(capture capture_stderr);
-use Local::Sent   qw(payloads_sent);
+use Local::Capture qw(capture stderr_of);
+use Local::Sent    qw(payloads_sent);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -717,7 +717,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     local %ENV = (%ENV, REQUEST_METHOD => 'GET');
     CGI::initialize_globals();
     my $response;
-    capture_stderr {
+    stderr_of {
       tie *STDOUT, 'Local::FailingFlush';
       $response = eval { My::Plain->new->run };
       untie *STDOUT;
@@ -753,7 +753,7 @@ describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
   # Without Plack::Middleware::SentrySDK
   my $serve = sub (%env) {
     my $app = My::Plain->psgi_app;
-    capture_stderr {
+    stderr_of {
       $app->({
         'psgi.version'    => [1, 1],
         'psgi.run_once'   => 0,

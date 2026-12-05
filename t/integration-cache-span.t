@@ -2,16 +2,15 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::CacheSpan
   qw(byte_size cache_span_context host_and_port);
 use Sentry::Scope;
 
 sub with_pii ($send_default_pii, $code) {
-  Sentry::Scope->_reset;
-  Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
-    _options => { send_default_pii => $send_default_pii }
-  ));
+  fresh_scopes(Sentry::Client->new(
+    _options => { send_default_pii => $send_default_pii }));
   return $code->();
 }
 

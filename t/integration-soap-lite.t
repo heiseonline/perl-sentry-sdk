@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::HttpServer;
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Integration::SoapLite;
@@ -52,7 +53,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
   my $span;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     my @integrations = map { $_->new } qw(Sentry::Integration::SoapLite
       Sentry::Integration::LwpUserAgent);
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(

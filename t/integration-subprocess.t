@@ -2,11 +2,12 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny   qw(capture);
+use Local::Capture  qw(capture);
 use IPC::Cmd        ();
 use IPC::Open2      qw(open2);
 use IPC::Open3      qw(open3);
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::Subprocess qw(command_description);
 use Sentry::Scope;
@@ -19,7 +20,7 @@ use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 my $integration;
 
 my $init = sub (%options) {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::Subprocess->new;
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
     _options => { integrations => [$integration], %options }

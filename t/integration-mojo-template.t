@@ -2,8 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
+use Local::Scopes qw(fresh_scopes);
 
-use File::Temp qw(tempdir);
+use File::Temp  qw(tempdir);
+use Local::Mock qw(stub);
 use Mojo::Exception;
 use Mojo::Template;
 use Mojolicious;
@@ -84,7 +86,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   my $integration;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $integration = Sentry::Integration::MojoTemplate->new(
       tracing        => 1,
       fix_stacktrace => 1,
@@ -294,8 +296,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     my $span = Sentry::Tracing::Span->new();
     Sentry::Scope->get_current_scope->set_span($span);
 
-    no warnings 'redefine';
-    local *Mojo::Template::parse = sub { die "parse failed\n" };
+    stub('Mojo::Template', 'parse', sub { die "parse failed\n" });
 
     eval { Mojo::Template->new->render('foo') };
     is_deeply [$@,

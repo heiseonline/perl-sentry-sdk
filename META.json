@@ -129,7 +129,6 @@
          "requires" : {
             "CGI" : "0",
             "CGI::Application" : "0",
-            "Capture::Tiny" : "0",
             "DBD::SQLite" : "0",
             "Devel::StackTrace" : "0",
             "Exception::Class" : "0",

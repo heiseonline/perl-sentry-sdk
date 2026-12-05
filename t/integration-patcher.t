@@ -6,7 +6,8 @@ use Sentry::Integration::Patcher qw(restore_all when_loaded);
 
 # Local::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
-use Capture::Tiny 'capture_stderr';
+use Local::Capture            qw(stderr_of);
+use Local::Scopes             qw(fresh_scopes);
 use List::Util                ();
 use Sentry::Scope             ();
 use Sentry::SDK               ();
@@ -110,7 +111,7 @@ describe 'Sentry::Integration::Patcher' => sub {
     it 'keeps the prototype of the wrapped sub' => sub {
       no strict 'refs';
       *{'My::Counter::with_prototype'} = sub : prototype($) {1};
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         patch_around('My::Counter', 'with_prototype',
           sub ($orig, @args) { $orig->(@args) });
       };
@@ -363,7 +364,7 @@ describe 'Sentry::Integration::Patcher' => sub {
       $INC{'Lazy/BeforeTransaction.pm'} = __FILE__;
       Sentry::Scope->get_current_scope->start_transaction({ name => 'job' });
       Sentry::SDK->close;
-      Sentry::Scope->_reset;
+      fresh_scopes();
 
       is $ran, 1;
     };
@@ -392,7 +393,7 @@ describe 'Sentry::Integration::Patcher' => sub {
       $INC{'Lazy/Failing.pm'} = __FILE__;
 
       my $lived;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         $lived = eval { Sentry::Integration::Patcher::run_pending(); 1 };
       };
       ok $lived;

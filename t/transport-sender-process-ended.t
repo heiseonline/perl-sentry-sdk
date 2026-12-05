@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Local::HttpServer;
 use Local::SenderProcess qw(:all);
 use Sentry::Runtime      qw(FASTCGI);
@@ -30,7 +30,7 @@ describe_sender_process sub {
         $sentry->wait_for_request or die "Sentry got no request\n";
         kill_sender($sender);
 
-        capture_stderr {
+        stderr_of {
           Sentry::SDK->capture_message('after');
           Sentry::SDK->flush(5);
         };
@@ -55,7 +55,7 @@ describe_sender_process sub {
       $transport->send_envelope(event('written'));
       $transport->send_envelope(unwritable_event('unwritten'));
       kill_sender($sender);
-      capture_stderr { Sentry::SDK->flush(5) };
+      stderr_of { Sentry::SDK->flush(5) };
 
       is_deeply [discarded(), sent($sentry)],
         [
@@ -75,7 +75,7 @@ describe_sender_process sub {
 
       $transport->send_envelope(unwritable_event('unwritten'));
       kill_sender($sender);
-      capture_stderr { Sentry::Transport::SenderProcess->pump_all };
+      stderr_of { Sentry::Transport::SenderProcess->pump_all };
 
       is_deeply sent($sentry), ['unwritten'];
     };
@@ -93,7 +93,7 @@ describe_sender_process sub {
 
         $transport->send_envelope(unwritable_event('unwritten'));
         kill_sender($sender);
-        capture_stderr { Sentry::Transport::SenderProcess->pump_all };
+        stderr_of { Sentry::Transport::SenderProcess->pump_all };
 
         is_deeply [$transport->_sender_process == $sender, sent($sentry)],
         [!!1, ['unwritten']];
