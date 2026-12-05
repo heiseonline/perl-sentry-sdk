@@ -414,10 +414,8 @@ sub close ($self, $timeout = undef) {
   return $flushed;
 }
 
-# Release health, see Sentry::Client::ReleaseHealth. A closed client starts
-# no sessions; sessions end with it.
+# Release health, see Sentry::Client::ReleaseHealth
 sub start_session ($self, $scope, $mode = APPLICATION) {
-  return undef if $self->_closed;
   return $self->_release_health->start_session($scope, $mode);
 }
 

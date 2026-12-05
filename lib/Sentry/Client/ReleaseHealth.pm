@@ -13,10 +13,11 @@ has _application_session => undef;
 
 # A session on $scope, the isolation scope of the program (mode
 # application) or a request (mode request). Sessions belong to a release:
-# undef without one.
+# undef without one, and from a closed client: sessions end with it.
 sub start_session ($self, $scope, $mode = APPLICATION) {
-  my $options = $self->client->get_options;
-  return undef if !defined $options->{release};
+  my $client  = $self->client;
+  my $options = $client->get_options;
+  return undef if !$client->is_active || !defined $options->{release};
 
   my $session = Sentry::Session->start(
     mode        => $mode,

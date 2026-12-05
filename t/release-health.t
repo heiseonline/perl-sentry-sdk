@@ -187,6 +187,18 @@ describe 'Release health' => sub {
         [application_session(), application_session(errors => 1)];
     };
 
+    it 'is not started by a closed client' => sub {
+      init();
+      my $client = Sentry::SDK->get_client;
+      $client->close;
+
+      is_deeply [
+        $client->start_session(Sentry::Scope->new),
+        $client->continue_application_session(Sentry::Scope->new, $client)
+        ],
+        [undef, undef];
+    };
+
     it 'needs a release and auto_session_tracking' => sub {
       init(release => undef);
       Sentry::SDK->close;
