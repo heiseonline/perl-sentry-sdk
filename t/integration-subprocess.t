@@ -23,7 +23,7 @@ my $init = sub (%options) {
   ));
 };
 $init->();
-Sentry::Integration::Subprocess->new->setup_once(sub { });
+Sentry::Integration::Subprocess->new->setup_once;
 
 # A perl printing what its argument says
 sub perl_command (@code) {

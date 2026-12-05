@@ -6,6 +6,7 @@ use Capture::Tiny 'capture_stderr';
 use Local::Options qw(set_options);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::JSON qw(decode_json encode_json false true);
+use Sentry::Logger;
 use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
@@ -39,6 +40,35 @@ my $ABS_FILE = File::Spec->rel2abs(__FILE__);
   package My::Integration::Idle;
   use Sentry::Base 'Sentry::Integration::Base';
   sub install ($self) { }
+
+  # Notes in the event that it processed it, and with which client
+  package My::Integration::Processing;
+  use Sentry::Base 'Sentry::Integration::Base';
+  has mark    => 'processing';
+  has clients => sub { [] };
+  sub install ($self) { }
+
+  sub process_event ($self, $event, $hint, $client) {
+    push $self->clients->@*,                $client;
+    push $event->{extra}{processed_by}->@*, $self->mark;
+    return $event;
+  }
+
+  # What the option integrations accepts: no Sentry::Integration::Base
+  package My::Integration::Plain;
+  sub new        ($class)         { bless {}, $class }
+  sub setup_once ($self)          { }
+  sub setup      ($self, $client) { }
+
+  package My::Integration::Dropping;
+  use Sentry::Base 'Sentry::Integration::Base';
+  has failure => undef;
+  sub install ($self) { }
+
+  sub process_event ($self, $event, $hint, $client) {
+    die $self->failure if defined $self->failure;
+    return undef;
+  }
 }
 
 sub sent_exceptions ($transport) {
@@ -894,25 +924,211 @@ describe 'Sentry::Client' => sub {
     };
   };
 
+  describe 'process_event of its integrations' => sub {
+    my $processing = sub (@marks) {
+      return map { My::Integration::Processing->new(mark => $_) } @marks;
+    };
+    my $client_with = sub (@integrations) {
+      return Sentry::Client->new(
+        transport => $transport,
+        _options  =>
+          { default_integrations => 0, integrations => [@integrations] }
+      );
+    };
+    my $processed_by = sub () {
+      return [map { $_->{extra}{processed_by} } $transport->events_sent->@*];
+    };
+
+    after each => sub {
+      splice Sentry::Scope::get_global_event_processors()->@*, 0;
+    };
+
+    it 'runs after the error processors, before the global and scope ones' =>
+      sub {
+        my $scope = Sentry::Scope->new;
+        my $mark  = sub ($name) {
+          return sub ($event, $) {
+            push $event->{extra}{processed_by}->@*, $name;
+            return $event;
+          };
+        };
+        $scope->add_event_processor($mark->('scope'));
+        $scope->add_error_processor($mark->('error'));
+        Sentry::Scope::add_global_event_processor($mark->('global'));
+
+        $client_with->($processing->(qw(first second)))
+        ->capture_exception("failed\n", undef, $scope);
+
+        is_deeply $processed_by->(), [[qw(error first second global scope)]];
+      };
+
+    it 'gets the client; other clients do not apply it' => sub {
+      my ($integration) = $processing->('integration');
+      my $client        = $client_with->($integration);
+      my $other         = $client_with->();
+      $_->capture_message('hello', undef, undef, Sentry::Scope->new)
+        for $client, $other;
+
+      is_deeply [$processed_by->(), $integration->clients],
+        [[['integration'], undef], [$client]];
+    };
+
+    it 'skips integrations without it' => sub {
+      my $event_id;
+      my $stderr = capture_stderr {
+        $event_id = $client_with->(
+          My::Integration::Plain->new,
+          $processing->('integration')
+        )->capture_message('hello');
+      };
+
+      is_deeply [defined $event_id, $stderr, $processed_by->()],
+        [!!1, '', [['integration']]];
+    };
+
+    it 'runs for events captured without a scope' => sub {
+      $client_with->($processing->('integration'))->capture_message('hello');
+
+      is_deeply $processed_by->(), [['integration']];
+    };
+
+    it 'drops the event if it returns undef, counted as by an event processor'
+      => sub {
+        my ($after) = $processing->('after');
+        my $event_id = $client_with->(My::Integration::Dropping->new, $after)
+        ->capture_message('hello');
+
+        is_deeply [
+          $event_id,       $transport->events_sent,
+          $after->clients, $transport->discarded_events
+        ],
+        [
+          undef,
+          [],
+          [],
+          [{ reason => 'event_processor', category => 'error', quantity => 1 }]
+        ];
+      };
+
+  };
+
+  # Like sentry-python's capture_internal_exceptions: a broken processor
+  # costs its changes, not the event. Nothing is dropped, so nothing counts
+  # in client reports.
+  describe 'a processor that dies' => sub {
+    my $event = {
+      event_id  => 'a' x 32,
+      timestamp => 1,
+      message   => 'hello',
+      level     => 'error',
+      contexts  => { trace => { trace_id => 'b' x 32, span_id => 'c' x 16 } },
+    };
+
+    # The event sent and the debug log, with $setup (given the scope) in
+    # effect
+    my $sent_with = sub ($client, $setup = sub ($) { }) {
+      my $scope  = Sentry::Scope->new;
+      my $logger = Sentry::Logger::logger;
+      my $active = $logger->active_contexts;
+      my $before = $transport->events_sent->@*;
+      $setup->($scope);
+      $logger->enable;
+      my $stderr = capture_stderr {
+        $client->capture_event({ $event->%* }, undef, $scope);
+      };
+      $logger->active_contexts($active);
+      splice Sentry::Scope::get_global_event_processors()->@*, 0;
+      return [
+        [
+          $transport->events_sent->@[
+            $before .. $#{ $transport->events_sent }
+          ]
+        ],
+        [grep {/failed/} split /\n/, $stderr],
+        $transport->discarded_events
+      ];
+    };
+    my $plain = sub () {
+      return Sentry::Client->new(
+        transport => $transport,
+        _options  => { default_integrations => 0 }
+      );
+    };
+
+    it 'is an integration: the event goes on as it was' => sub {
+      my $failing = Sentry::Client->new(
+        transport => $transport,
+        _options  => {
+          default_integrations => 0,
+          integrations         =>
+            [My::Integration::Dropping->new(failure => "broken\n")]
+        }
+      );
+      my ($expected) = $sent_with->($plain->())->@*;
+
+      is_deeply $sent_with->($failing),
+        [
+          $expected,
+          [
+              '[Sentry] My::Integration::Dropping failed to process the event,'
+            . ' keeping it as it was: broken'
+          ],
+          []
+        ];
+    };
+
+    it 'is a global event processor: the event goes on as it was' => sub {
+      my ($expected) = $sent_with->($plain->())->@*;
+
+      is_deeply $sent_with->(
+        $plain->(),
+        sub ($) {
+          Sentry::Scope::add_global_event_processor(sub { die "broken\n" });
+        }
+        ),
+        [
+          $expected,
+          [
+              '[Sentry] An event processor failed, keeping the event as it was:'
+            . ' broken'
+          ],
+          []
+        ];
+    };
+
+    it 'is an event processor of a scope: the event goes on as it was' =>
+      sub {
+        my ($expected) = $sent_with->($plain->())->@*;
+
+        is_deeply $sent_with->(
+          $plain->(),
+          sub ($scope) {
+            $scope->add_event_processor(sub { die "broken\n" });
+          }
+        ),
+        [
+          $expected,
+          [
+              '[Sentry] An event processor failed, keeping the event as it was:'
+            . ' broken'
+          ],
+          []
+        ];
+      };
+  };
+
   describe 'failures' => sub {
     it 'of callbacks are logged with their name and drop the event' => sub {
       set_options($client, before_send => sub { die "broken\n" });
-      my $scope = Sentry::Scope->new;
-      $scope->add_event_processor(sub { die "processor broken\n" });
 
-      my @event_ids;
-      my $stderr = capture_stderr {
-        push @event_ids, $client->capture_message('x');
-        push @event_ids, $client->capture_message('y', undef, undef, $scope);
-      };
+      my $event_id;
+      my $stderr
+        = capture_stderr { $event_id = $client->capture_message('x') };
 
-      is_deeply [\@event_ids, $stderr, $transport->events_sent],
+      is_deeply [$event_id, $stderr, $transport->events_sent],
         [
-          [undef, undef],
-          "[Sentry] ERROR: before_send failed, dropping the event: broken\n"
-          . '[Sentry] ERROR: An event processor failed, dropping the event: '
-          . "processor broken\n",
-          []
+          undef,
+          "[Sentry] ERROR: before_send failed, dropping the event: broken\n", []
         ];
     };
 
@@ -1216,6 +1432,25 @@ describe 'Sentry::Client' => sub {
 
   # Like the official SDKs: not those whose module the application never
   # loaded
+  # Lookups by class and the integrations processing events are derived
+  # from them once
+  it 'keeps its integrations: they cannot be replaced' => sub {
+    my $integration = My::Integration::Idle->new;
+    my $client      = Sentry::Client->new(
+      transport => $transport,
+      _options  =>
+        { default_integrations => 0, integrations => [$integration] }
+    );
+    my $replaced
+      = eval { $client->integrations([My::Integration::Active->new]); 1 };
+
+    is_deeply [
+      $replaced, $client->integrations,
+      $client->get_integration('My::Integration::Active')
+      ],
+      [undef, [$integration], undef];
+  };
+
   it 'lists the active integrations in a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,

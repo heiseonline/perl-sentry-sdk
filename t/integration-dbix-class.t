@@ -87,7 +87,7 @@ my $Unpatched_failures = do {
   Local::Schema->failures($schema);
 };
 
-$_->new->setup_once(sub { })
+$_->new->setup_once
   for qw(Sentry::Integration::DBI Sentry::Integration::DBIxClass);
 
 describe 'Sentry::Integration::DBIxClass' => sub {
@@ -190,7 +190,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
 
     before each => sub {
       $SIG{__DIE__} = undef;
-      Sentry::Integration::DieHandler->new->setup_once(sub { });
+      Sentry::Integration::DieHandler->new->setup_once;
       $users = $schema->resultset('User');
       $users->create({ id => 1, name => 'jane' });
     };

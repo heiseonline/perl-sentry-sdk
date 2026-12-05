@@ -719,7 +719,7 @@ sub _apply_feature_flags ($self, $event) {
 # Applies the scope data to the given event object. This also applies the event
 # processors stored in the scope internally. Some implementations might want to
 # set a max breadcrumbs count here.
-sub apply_to_event ($self, $event, $hint = undef) {
+sub apply_to_event ($self, $event, $hint = undef, $client = undef) {
   merge($event, $self, 'extra')    if $self->extra;
   merge($event, $self, 'tags')     if $self->tags;
   merge($event, $self, 'user')     if $self->user;
@@ -765,25 +765,30 @@ sub apply_to_event ($self, $event, $hint = undef) {
     ]
     unless ($event->{type} // '') eq 'transaction';
 
-  # Error processors first, like in sentry-python
+  # Error processors first, like in sentry-python; then the integrations,
+  # which sentry-python registers as the first global processors
   my @event_processors = (
     (
-      ref $event->{exception} eq 'HASH'
-      ? $self->error_event_processors->@*
+      ref $event->{exception} eq 'HASH' ? $self->error_event_processors->@*
       : ()
     ),
+    $client
+    ? sub ($event, $hint) { $client->apply_integrations($event, $hint) }
+    : (),
     get_global_event_processors()->@*,
     $self->event_processors->@*,
   );
 
-  # A processor returning undef drops the event, so does a failing one
+  # Returning undef drops the event. A processor that dies costs its changes,
+  # not the event, like sentry-python's capture_internal_exceptions.
   foreach my $processor (@event_processors) {
+    my $given = $event;
     $event = try_catch(
       sub { $processor->($event, $hint) },
       sub ($error) {
-        logger->error(
-          "An event processor failed, dropping the event: $error");
-        return undef;
+        logger->log(
+          "An event processor failed, keeping the event as it was: $error");
+        return $given;
       }
     );
     return undef if !defined $event;
@@ -1014,7 +1019,12 @@ event processors.
 
 Event processors get every event captured in the scope and return it,
 changed or not, or C<undef> to drop it. Error processors only get events
-with an exception and run first.
+with an exception and run first. A processor that dies costs its changes,
+not the event: the event goes on as it was given to it (changes made in
+place before dying stay), and the error is logged with
+L<Sentry::SDK/"debug">, like sentry-python's handling of internal
+exceptions. This holds for global event processors and
+L<Sentry::Integration::Base/"process_event"> as well.
 
 =head2 propagation_context
 
@@ -1097,10 +1107,12 @@ See L<Sentry::SDK/"start_transaction">.
 
 =head2 apply_to_event
 
-  my $event = $scope->apply_to_event(\%event, \%hint);
+  my $event = $scope->apply_to_event(\%event, \%hint, $client);
 
-Applies the data of this scope to an event and runs the event processors.
-Used by the client.
+Applies the data of this scope to an event and runs the event processors,
+with L<Sentry::Integration::Base/"process_event"> of the integrations of
+C<$client> after the error processors (see there for the order). Used by
+the client.
 
 =head2 update
 
@@ -1112,6 +1124,11 @@ Applies a capture context (see L<Sentry::SDK/"capture_exception">).
 
 =head2 add_global_event_processor, get_global_event_processors
 
-Event processors for events of all scopes.
+  Sentry::Scope::add_global_event_processor(sub ($event, $hint) { ...; $event });
+
+Event processors for the events of all scopes and clients. The SDK's
+integrations add none: they process the events of the clients using them
+with L<Sentry::Integration::Base/"process_event">, which runs before the
+global event processors.
 
 =cut

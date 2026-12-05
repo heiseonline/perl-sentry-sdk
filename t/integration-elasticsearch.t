@@ -13,7 +13,7 @@ use Sentry::Integration::Elasticsearch;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
 
-Sentry::Integration::Elasticsearch->new->setup_once(sub { });
+Sentry::Integration::Elasticsearch->new->setup_once;
 
 sub response ($status, $body) {
   return

@@ -76,7 +76,7 @@ describe 'An integration whose preconditions fail' => sub {
         default_integrations => 0,
         integrations         => [My::Fragile->new],
       });
-      My::Fragile->new->setup_once(sub { });
+      My::Fragile->new->setup_once;
     };
 
     is_deeply [
@@ -89,7 +89,7 @@ describe 'An integration whose preconditions fail' => sub {
   it 'is disabled if the method to patch is missing' => sub {
     local $My::Library::VERSION = 2;
     my $stderr = capture_stderr {
-      My::Fragile->new(method => 'gone')->setup_once(sub { })
+      My::Fragile->new(method => 'gone')->setup_once
     };
 
     like $stderr, qr/My::Fragile disabled: missing My::Library::gone/;

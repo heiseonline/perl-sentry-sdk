@@ -62,9 +62,15 @@ sub missing_dsn_hint ($self) {
 # Integrations patch process-wide code once. Whether and how a patched call
 # is recorded is decided per call by the integration instance of the current
 # client (see `patch`), so later inits with other options take effect.
-sub setup_once ($self, $add_global_event_processor) {
+sub setup_once ($self) {
   $self->install;
   return;
+}
+
+# Like sentry-javascript's processEvent: called by the client using the
+# integration, unlike a global event processor, which every client runs
+sub process_event ($self, $event, $hint, $client) {
+  return $event;
 }
 
 sub install ($self) {
@@ -409,7 +415,8 @@ the instrumented module is loaded. Every call then asks the current client
 for its instance of the integration: without one (no client, or the
 integration is not enabled) the original method runs untouched, otherwise
 the wrapper runs with that instance, so the options of the latest
-L<Sentry::SDK/"init"> apply.
+L<Sentry::SDK/"init"> apply. To add to or drop the events of the clients
+using it, an integration overrides L</"process_event">.
 
 Code of the SDK must never change what the application does: errors in a
 wrapper are logged, exceptions of the original method pass through
@@ -462,9 +469,59 @@ process and integration class.
 
 =head2 setup_once
 
-Called by the SDK once per process and integration class. Integrations that do not use L</"patch"> may override it
-instead of L</"install">; they are then responsible for checking whether
-they are enabled.
+  sub setup_once ($self) { ... }
+
+Called by the SDK once per process and integration class. Integrations
+that do not use L</"patch"> may override it instead of L</"install">; they
+are then responsible for checking whether they are enabled.
+
+=head2 process_event
+
+  sub process_event ($self, $event, $hint, $client) {
+    $event->{tags}{queue} = current_queue() // return $event;
+    return $event;
+  }
+
+Override to add to or drop the events of the clients using the integration,
+like sentry-javascript's C<processEvent>. Returns the event, changed or
+not, or C<undef> to drop it. If the integration dies, the event goes on as
+it was given to it (changes it made in place stay), with the error in the
+debug log, like event processors (see L<Sentry::Scope/"add_event_processor">).
+Called for every event (errors, messages, transactions,
+feedback) of a client whose L<integrations|Sentry::SDK/"integrations">
+include this one, with the client capturing it. Clients without the
+integration, e.g. one created for tests, never call it.
+
+The events pass, in this order:
+
+=over
+
+=item 1.
+
+the error processors of the scopes (L<Sentry::Scope/"add_error_processor">,
+only events with an exception),
+
+=item 2.
+
+C<process_event> of the client's integrations, in the order of the
+integrations: the default ones (one of the option
+L<Sentry::SDK/"integrations"> of the same class takes its place), the other
+ones of that option as given, then the one of
+L<Sentry::SDK/"functions_to_trace">,
+
+=item 3.
+
+the global event processors (L<Sentry::Scope/"add_global_event_processor">),
+
+=item 4.
+
+the event processors of the global, isolation and current scope
+(L<Sentry::Scope/"add_event_processor">), in that order,
+
+=back
+
+then L<Sentry::SDK/"before_send"> and its siblings. Events captured without
+a scope (calling the client's methods directly) only pass C<process_event>.
 
 =head2 new
 
