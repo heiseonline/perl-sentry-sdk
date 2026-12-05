@@ -3,28 +3,31 @@ use Sentry::Base;
 
 use Exporter     qw(import);
 use overload     ();
-use JSON::PP     ();
 use POSIX        ();
 use Scalar::Util qw(blessed looks_like_number refaddr);
 use Sentry::Try  qw(try_catch);
 
 our @EXPORT_OK = qw(decode_json encode_json false true);
 
-# JSON::PP's booleans: Cpanel::JSON::XS encodes and decodes them too
-use constant true  => JSON::PP::true;
-use constant false => JSON::PP::false;
-
 # Cpanel::JSON::XS is optional and much faster; 3.0201 is the first with
-# JSON::PP's booleans. Keys are sorted, so that equal data gives equal bytes.
-my $Codec = do {
+# JSON::PP's booleans (JSON::PP::Boolean objects), which both codecs encode
+# and decode. JSON::PP is loaded only without it: it would cost every
+# process about a MB, the sender process too. Keys are sorted, so that equal
+# data gives equal bytes.
+my ($Codec, $True, $False);
+
+BEGIN {
   my $class
     = eval { require Cpanel::JSON::XS; Cpanel::JSON::XS->VERSION('3.0201') }
     ? 'Cpanel::JSON::XS'
-    : 'JSON::PP';
-  my $codec = $class->new;
-  $codec->$_(1) for qw(utf8 canonical allow_nonref);
-  $codec;
-};
+    : do { require JSON::PP; 'JSON::PP' };
+  $Codec = $class->new;
+  $Codec->$_(1) for qw(utf8 canonical allow_nonref);
+  ($True, $False) = ($Codec->decode('true'), $Codec->decode('false'));
+}
+
+use constant true  => $True;
+use constant false => $False;
 
 # Both codecs die beyond 512 levels
 use constant _MAX_DEPTH => 500;
@@ -71,6 +74,10 @@ sub _string ($object) {
     try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) }));
 }
 
+# A regex rather than tr: before perl 5.32, a tr of code points beyond 255
+# loads utf8_heavy.pl and re.pm when compiled, in every process.
+use constant _NO_SCALAR_VALUE => qr/[^\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}]/;
+
 # Byte strings (from CGI parameters, DBI, die messages of code without
 # "use utf8") that are valid UTF-8 are taken as such: the codecs would read
 # their bytes as Latin-1 and encode each twice. Other byte strings are
@@ -86,8 +93,9 @@ sub _unicode ($string) {
     return $string if !utf8::decode($decoded);
     $string = $decoded;
   }
-  return $string if !($string =~ tr/\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}//c);
-  return $string =~ tr/\x{0}-\x{D7FF}\x{E000}-\x{10FFFF}/\x{FFFD}/cr;
+  my $invalid = _NO_SCALAR_VALUE;
+  return $string if $string !~ $invalid;
+  return $string =~ s/$invalid/\x{FFFD}/gr;
 }
 
 # JSON knows no infinity or NaN
