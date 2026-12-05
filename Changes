@@ -77,6 +77,13 @@ Revision history for Sentry-SDK
       before_send_metric: logger->info("...", { password => ... }) sent the
       password.
 
+    Data
+
+    - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die
+      messages of code without "use utf8") arrived double encoded, each
+      non-ASCII character as two or more wrong ones. They are sent as UTF-8 now, other byte
+      strings as Latin-1 as before; strings are cut between characters.
+
     Options
 
     - An invalid callback given per request (update_callbacks, e.g. by the

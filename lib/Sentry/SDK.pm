@@ -1584,6 +1584,13 @@ data and the user. 0 disables the limit, except for exception values,
 which are always cut at 65,536 characters. Tag values are always limited
 to 200 characters.
 
+Text in events, logs and metrics may be Perl characters or bytes. Byte
+strings (without Perl's UTF-8 flag, e.g. CGI parameters, values from DBI
+or messages of C<die> in code without C<use utf8>) that are valid UTF-8 are
+sent as UTF-8 text, others as Latin-1, hash keys included; limits count
+characters. Rarely, Latin-1 text happens to be valid UTF-8 as well (e.g.
+C<Ã©>) and is then shown decoded; decode such text in the application.
+
 =head3 normalize_depth and normalize_max_breadth
 
 Limits for the data of contexts, extra, user, request and breadcrumbs:

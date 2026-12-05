@@ -110,4 +110,21 @@ subtest 'booleans' => sub {
   is encode_json([true, false]), '[true,false]';
 };
 
+# Byte strings from CGI parameters, DBI or die messages of code without
+# "use utf8" are UTF-8 more often than Latin-1
+subtest 'UTF-8 bytes are decoded, other bytes are Latin-1' => sub {
+  my $bytes = "Gr\xc3\xb6\xc3\x9fe";
+  my $data  = {
+    $bytes    => [$bytes, "caf\xe9", "Gr\x{f6}\x{df}e", 'plain', 42],
+    "caf\xe9" => "\xe2\x82\xac \xff",
+  };
+
+  is_deeply decode_json(encode_json($data)),
+    {
+      "Gr\x{f6}\x{df}e" =>
+      ["Gr\x{f6}\x{df}e", "caf\x{e9}", "Gr\x{f6}\x{df}e", 'plain', 42],
+      "caf\x{e9}" => "\x{e2}\x{82}\x{ac} \x{ff}",
+    };
+};
+
 done_testing;

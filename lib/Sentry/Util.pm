@@ -105,6 +105,14 @@ sub truncate ($string, $max = 0) {
     if !defined $string || ref $string || !$max || _is_number($string);
 
   return $string if length $string <= $max;
+
+  # UTF-8 bytes (see Sentry::JSON) are cut between characters
+  if (!utf8::is_utf8($string) && $string =~ /[\x80-\xff]/) {
+    my $decoded = $string;
+    $string = $decoded if utf8::decode($decoded);
+    return $string if length $string <= $max;
+  }
+
   return substr($string, 0, $max) if $max <= length _ELLIPSIS;
   return substr($string, 0, $max - length _ELLIPSIS) . _ELLIPSIS;
 }
