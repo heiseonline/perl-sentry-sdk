@@ -2,12 +2,15 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Cwd          qw(getcwd);
-use File::Find   ();
-use File::Path   qw(make_path);
-use File::Spec   ();
-use File::Temp   qw(tempdir);
+use Cwd        qw(getcwd);
+use File::Find ();
+use File::Path qw(make_path);
+use File::Spec ();
+use File::Temp qw(tempdir);
+use Sentry::AtExit;
+use Sentry::Guard;
 use Sentry::JSON qw(decode_json encode_json true);
+use Sentry::Scope;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::TemplateFile;
 use Sentry::Stacktrace::Origin;
@@ -391,14 +394,18 @@ describe 'Sentry::Stacktrace' => sub {
         eval { Sentry::Stacktrace->register_frame_filter(@arguments); 1 };
         $@ =~ s/ at .*//sr;
         } ['My::X'], ['My::X', kind => 'app'],
-        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, typo => 1],
-        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, file => 'x.pm'];
+        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, typo  => 1],
+        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, file  => 'x.pm'],
+        ['My::X', kind => Sentry::Stacktrace::SDK_CODE,    layer => 'call'],
+        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, layer => ['call']];
       is_deeply \@errors,
         [
           'Unknown kind of code: none',
           'Unknown kind of code: app',
           'Unknown arguments of register_frame_filter: typo',
           'Only code of the SDK has a file to filter',
+          'The layer of a package is a list of its subroutines',
+          'Only code of the SDK is a layer',
         ];
     };
 
@@ -420,6 +427,123 @@ describe 'Sentry::Stacktrace' => sub {
           ['lib/My/App.pm', '/app/lib/My/App.pm',   !!1],
           ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', !!0]
         ];
+    };
+  };
+
+  # Frames in caller() layout, innermost first: package, file, line, called
+  # subroutine
+  describe 'visible_frames()' => sub {
+    before all => sub {
+      Sentry::Stacktrace->register_frame_filter(
+        'My::Layer',
+        kind  => Sentry::Stacktrace::SDK_CODE,
+        file  => '/sdk/My/Layer.pm',
+        layer => ['call']
+      );
+    };
+
+    my $visible = sub (@frames) {
+      my $next = Sentry::Stacktrace->visible_frames(sub ($i) {
+        $frames[$i];
+      });
+      my @visible;
+      while (my @indexes = $next->()) { push @visible, \@indexes }
+      return \@visible;
+    };
+
+    my $wrapper_file = $INC{'Sentry/Integration/Patcher.pm'};
+
+    # E.g. a callback of an event loop the SDK bound to the scopes
+    it 'folds the SDK\'s calls into the call that entered the SDK' => sub {
+      is_deeply $visible->(
+        ['My::App',       'app.pl',     1, 'My::App::inner'],
+        ['Sentry::Guard', 'g.pm',       2, 'My::App::callback'],
+        ['Sentry::Scope', 's.pm',       3, 'Sentry::Guard::call'],
+        ['My::Loop',      'My/Loop.pm', 4, 'Sentry::Integration::X::__ANON__'],
+        ['main',          'app.pl',     5, 'My::Loop::run'],
+        ),
+        [[0, 0], [3, 1], [4, 4]];
+    };
+
+    it 'folds each run of the SDK\'s calls' => sub {
+      is_deeply $visible->(
+        ['Sentry::Guard', 'g.pm',   1, 'My::App::inner'],
+        ['My::App',       'app.pl', 2, 'Sentry::Integration::X::__ANON__'],
+        ['Sentry::Scope', 's.pm',   3, 'My::App::outer'],
+        ['main',          'app.pl', 4, 'Sentry::Integration::Y::__ANON__'],
+        ),
+        [[1, 0], [3, 2]];
+    };
+
+    # Without the SDK there is no call of its API to show instead
+    it 'keeps the SDK\'s calls of a callback given to its API' => sub {
+      is_deeply $visible->(
+        ['My::App',       'app.pl', 1, 'My::App::inner'],
+        ['Sentry::Guard', 'g.pm',   2, 'My::App::callback'],
+        ['Sentry::Scope', 's.pm',   3, 'Sentry::Guard::call'],
+        ['My::App',       'app.pl', 4, 'Sentry::Scope::with_scope'],
+        ['main',          'app.pl', 5, 'My::App::run'],
+        ),
+        [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]];
+    };
+
+    # Compiled in the package they wrap, named after it
+    it 'knows the wrappers in other packages by their file' => sub {
+      is_deeply $visible->(
+        ['CGI::Application', 'App.pm', 1, 'My::App::hello'],
+        [
+          'Sentry::Integration::Patcher', $wrapper_file,
+          2,                              'CGI::Application::run'
+        ],
+        [
+          'CGI::Application', $wrapper_file,
+          3,                  'Sentry::Integration::Patcher::__ANON__'
+        ],
+        ['main', 'app.pl', 4, 'CGI::Application::__ANON__'],
+        ),
+        [[0, 0], [3, 1]];
+    };
+
+    it 'leaves out the framework\'s glue calling a layer' => sub {
+      is_deeply $visible->(
+        ['My::Layer',        '/sdk/My/Layer.pm', 1, 'My::App::handler'],
+        ['Plack::Component', 'Component.pm',     2, 'My::Layer::call'],
+        ['main',             'app.pl', 3, 'Plack::Component::__ANON__'],
+        ),
+        [[2, 0]];
+    };
+
+    it 'knows only the subroutines of a layer the framework calls' => sub {
+      is_deeply $visible->(
+        ['My::App', 'app.pl', 1, 'My::Layer::__ANON__'],
+        ['main',    'app.pl', 2, 'My::App::run'],
+        ),
+        [[0, 0], [1, 1]];
+    };
+
+    it 'keeps the application\'s calls of the SDK' => sub {
+      is_deeply $visible->(
+        ['My::App', 'app.pl', 1, 'Sentry::SDK::capture_message'],
+        ['main',    'app.pl', 2, 'My::App::run'],
+        ),
+        [[0, 0], [1, 1]];
+    };
+
+    it 'keeps calls of the SDK without an outer frame' => sub {
+      is_deeply $visible->(
+        ['My::App',        'app.pl', 1, 'My::App::inner'],
+        ['Sentry::AtExit', 'a.pm',   2, 'My::App::at_exit'],
+        ['Sentry::AtExit', 'a.pm',   3, 'Sentry::AtExit::run'],
+        ),
+        [[0, 0], [1, 1], [2, 2]];
+    };
+
+    it 'keeps code of the application named like the SDK' => sub {
+      is_deeply $visible->(
+        ['Sentry::Mine', '/app/lib/Sentry/Mine.pm', 1, 'Sentry::Mine::x'],
+        ['main',         'app.pl',                  2, 'Sentry::Mine::y'],
+        ),
+        [[0, 0], [1, 1]];
     };
   };
 

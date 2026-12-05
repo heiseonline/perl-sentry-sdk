@@ -29,8 +29,12 @@ my %Frame_filters;
 # a frame of the SDK, so its files are filtered, too
 my %Sdk_files;
 
+# The subroutines frameworks call through glue of their own, see
+# register_frame_filter
+my %Layer_entries;
+
 sub register_frame_filter ($package, $name, %how) {
-  my ($kind, $file) = delete @how{qw(kind file)};
+  my ($kind, $file, $layer) = delete @how{qw(kind file layer)};
   croak "Unknown kind of code: ${\ ($kind // 'none')}"
     if !defined $kind || ($kind ne SDK_CODE && $kind ne HELPER_CODE);
   $file //= (caller)[1] if $kind eq SDK_CODE;
@@ -40,9 +44,13 @@ sub register_frame_filter ($package, $name, %how) {
     if %how;
   croak 'Only code of the SDK has a file to filter'
     if defined $file && $kind ne SDK_CODE;
+  croak 'The layer of a package is a list of its subroutines'
+    if defined $layer && ref $layer ne 'ARRAY';
+  croak 'Only code of the SDK is a layer' if $layer && $kind ne SDK_CODE;
 
-  $Frame_filters{$name} = { kind => $kind, %roles };
-  $Sdk_files{$file}     = 1 if defined $file;
+  $Frame_filters{$name}         = { kind => $kind, %roles };
+  $Sdk_files{$file}             = 1 if defined $file;
+  $Layer_entries{"${name}::$_"} = 1 for ($layer // [])->@*;
   return;
 }
 
@@ -68,15 +76,86 @@ use constant _SDK_INNER_PACKAGES =>
 # The SDK's own code and helpers wrapping every call, judged by the package
 # of a frame of the current stack
 sub is_sdk_package ($package, $name) {
-  return !!1 if exists $Frame_filters{$name};
-  return !!0 if $name !~ /\ASentry::/;
-  return _is_sdk_module(_SDK_INNER_PACKAGES->{$name}
-      // ($name =~ s{::}{/}gr) . '.pm');
+  return exists $Frame_filters{$name} || _is_own_package($name);
 }
 
 sub _is_sdk_module ($key) {
   my $file = $INC{$key};
   return defined $file && !ref $file && $file eq _SDK_LIB . $key;
+}
+
+# The SDK's own code, without the helpers
+sub _is_own_package ($name) {
+  my $filter = $Frame_filters{$name};
+  return $filter->{kind} eq SDK_CODE if $filter;
+  return $name =~ /\ASentry::/
+    && _is_sdk_module(_SDK_INNER_PACKAGES->{$name}
+      // ($name =~ s{::}{/}gr) . '.pm');
+}
+
+# A frame (caller() layout) the stack would lack without the SDK: a call
+# made by the SDK's code, its wrappers in the wrapped packages included, or
+# the framework's call of a layer of the SDK (see register_frame_filter),
+# made by glue the framework has for the layer only
+sub is_sdk_call ($package, $frame) {
+  my ($caller_package, $file, $subroutine) = $frame->@[0, 1, CALLER_SUBROUTINE];
+  return
+       _is_own_package($caller_package                     // '')
+    || Sentry::Integration::Patcher::is_wrapper_file($file // '')
+    || exists $Layer_entries{ $subroutine                  // '' };
+}
+
+# A call of the SDK's API by name (e.g. Sentry::SDK->configure_scope), not
+# of a wrapper, a callback or a hook the SDK installed: those are anonymous,
+# in an integration, or in an adapter outside Sentry:: (e.g. the methods of
+# Plack::Middleware::SentrySDK::Body, which wraps a response body)
+sub _calls_sdk_api ($frame) {
+  my ($package, $name)
+    = ($frame->[CALLER_SUBROUTINE] // '') =~ /\A(Sentry::.+)::([^:]+)\z/s
+    or return !!0;
+  return
+       $name ne '__ANON__'
+    && $package !~ /\ASentry::Integration::/
+    && _is_own_package($package);
+}
+
+# The stack as without the SDK: each run of its calls (see is_sdk_call) is
+# folded into the next outer frame, which keeps the place, the
+# application's call into the SDK, and takes the called subroutine (and
+# its arguments) from the run's innermost frame. Unlike a wrapper's own
+# name, that is the one the application called (e.g. CGI::Application's
+# run).
+#
+# Runs stay as they are where the application called the SDK's API (a
+# callback the SDK called back is not the API function's) and where no
+# frame of the application is outside (code the SDK runs at exit).
+#
+# $frame_at->($i) returns the frame $i (caller() layout), innermost first,
+# or undef past the outermost. Returns an iterator of the visible frames,
+# innermost first: the indexes of the frames with the place and with the
+# subroutine.
+sub visible_frames ($package, $frame_at) {
+  my ($index, $kept_until) = (0, 0);
+  return sub {
+    if ($index < $kept_until) {
+      my $kept = $index++;
+      return ($kept, $kept);
+    }
+
+    my $run;
+    while (my $frame = $frame_at->($index)) {
+      my $at = $index++;
+      if (!$package->is_sdk_call($frame)) {
+        return ($at, $run // $at) if !defined $run || !_calls_sdk_api($frame);
+        last;
+      }
+      $run //= $at;
+    }
+    return if !defined $run;
+
+    ($kept_until, $index) = ($index, $run + 1);
+    return ($run, $run);
+  };
 }
 
 # Of those, the helpers: an exception thrown in one (croak, CGI::Carp's
@@ -364,7 +443,34 @@ thrown in one is the application's, thrown where the helper was called.
 C<catches>: it calls catch blocks from frames of its own (L<Try::Tiny>);
 C<dies>: calling it is part of a die (C<croak $error> rethrows C<$error>).
 
+=item C<layer =E<gt> [qw(call)]>
+
+With C<SDK_CODE>: the subroutines a framework calls in front of the
+application's code through glue of its own (a middleware's C<call>, hooks).
+Without the SDK neither would be on the stack, see L</"is_sdk_call">.
+
 =back
+
+=head2 is_sdk_call
+
+  Sentry::Stacktrace->is_sdk_call([caller $i]);
+
+Whether a frame in C<caller()> layout would be missing without the SDK: a
+call made by the SDK's code (including its wrappers in the packages they
+wrap) or a call of a C<layer>.
+
+=head2 visible_frames
+
+  my $next = Sentry::Stacktrace->visible_frames(sub ($i) { $frames[$i] });
+  while (my ($place, $subroutine) = $next->()) { ... }
+
+The frames of a stack as without the SDK, innermost first, lazily: each run
+of SDK calls is folded into the next outer frame, which keeps its place
+(file, line, package, warnings) and takes the subroutine, its arguments and
+context from the run's innermost frame. Runs entered by a call of the
+SDK's API by name and runs at the outermost frame stay. Returns the indexes
+of the two frames, the same one for frames that stay as they are. Used by
+L<Sentry::Integration::HiddenFrames>.
 
 =head2 is_sdk_package, is_helper_package, is_catching_package, is_dying_package
 
