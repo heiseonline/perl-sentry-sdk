@@ -1667,8 +1667,14 @@ default. Only Perl files (C<.pm>, C<.pl>, C<.t>, C<.cgi>, C<.fcgi>,
 C<.psgi>, C<.plx>, and files without extension starting with a C<perl>
 shebang line) and templates (C<.ep>, C<.mt>, C<.tt>, C<.tt2>, C<.tmpl>,
 C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
-code (C<#line>) and must not make the SDK send arbitrary files. Set to 0 to
-send no source code to Sentry.
+code (C<#line>) and must not make the SDK send arbitrary files.
+Hard-coded credentials are masked: string literals assigned to sensitive
+names (C<< password => 'S3cret' >> becomes C<< password => '[Filtered]' >>,
+also with C<=> and C<:> and in C<q()> and double quotes) and what
+L<Sentry::DataScrubber/"text"> finds (URLs with user info, bearer tokens,
+private keys); see L<Sentry::DataScrubber/"source_code"> for what it
+misses. The masking takes the built-in names and L</denylist>, not
+L</event_scrubber>. Set to 0 to send no source code to Sentry.
 
 =head3 group_by_context_line
 
@@ -1690,8 +1696,9 @@ Sentry's grouping.
 It is set after L</before_send>, from the frames it leaves: a fingerprint of
 the application (set on the scope, the event or by C<before_send>) is kept as
 it is, source lines C<before_send> removes stay out. Data scrubbing rules of
-the Sentry server for source code don't reach the fingerprint: turn this off
-if the source code must not be sent at all. Editing a line of a frame starts
+the Sentry server for source code don't reach the fingerprint; the lines are
+those sent, hard-coded credentials masked (see L</include_source_context>).
+Turn this off if the source code must not be sent at all. Editing a line of a frame starts
 a new issue for its errors, as with Python.
 
 Set to 0 to leave grouping to Sentry, e.g. once your Sentry groups Perl by

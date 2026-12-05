@@ -439,6 +439,54 @@ sub _split_punctuation ($string) {
   return $string =~ /\A(.*?)((?<![).,;:!?\]}])[).,;:!?\]}]*+)\z/s;
 }
 
+# A string literal of Perl (also in templates and JSON), up to the end of
+# its line if it does not end there: '...', "...", q(...), qq{...} ...
+# Its opening, its content and its end (if any) are captured. Without the
+# nesting brackets of Perl: no literal holds its own opening delimiter, so
+# that literals in literals are as deep as there are kinds.
+use constant _LITERAL => do {
+  my %closing = ('(' => ')', '{' => '}', '[' => ']', '<' => '>');
+  my $quoted  = sub ($prefix, $open) {
+    my ($o, $c) = map {quotemeta} $open, $closing{$open} // $open;
+    return "($prefix$o)((?:[^$o$c\\\\\\n]++|\\\\.)*+)($c?)";
+  };
+  my @literals = (
+    (map { $quoted->('',        $_) } q{'}, q{"}),
+    (map { $quoted->('qq?\s*+', $_) } '(', '{', '[', '<', '/', '|', '!'),
+  );
+  qr{(?|${\ join '|', @literals})};
+};
+
+# A literal assigned to a name: name = '...', name => "...", "name": "...",
+# name //= '...'
+use constant _ASSIGNED_LITERAL => qr{
+  (?<![\w-]) (-{0,2}[[:alpha:]_][\w-]*+)
+  (['"]?\}?\s*+(?:=>|(?:\|\||//|\.)?=(?![=~])|:(?!:))\s*+)
+  (${\_LITERAL})
+}x;
+
+# Hard-coded credentials in source code, as sent in the source lines of
+# stack traces: literals assigned to sensitive names, and what text()
+# finds. The lines stay as many as they are.
+sub source_code ($self, $code) {
+  return $code if !defined $code;
+  return $self->text($self->_with_masked_literals($code));
+}
+
+# Literals of other names are looked into, e.g. JSON in a string. The
+# literals inside a literal are of other delimiters: as deep as there are
+# kinds of delimiters, each a shorter string.
+sub _with_masked_literals ($self, $code) {
+  return $code =~ s{${\_ASSIGNED_LITERAL}}{
+    my ($name, $separator, $literal, $open, $content, $close)
+      = ($1, $2, $3, $4, $5, $6);
+    $name . $separator
+      . (!$self->is_sensitive($name) ? $self->_with_masked_literals($literal)
+      : length $content              ? $open . _FILTERED . $close
+      :                                $literal)
+  }ger;
+}
+
 # Base64 of "user:password", not a word that happens to be Base64
 sub _is_basic_credential ($base64) {
   my $decoded = decode_base64($base64);
@@ -963,6 +1011,26 @@ stay, so that source lines keep their numbers.
 
 Numbers, references and C<undef> are returned as they are. Every rule
 takes time linear in the length of the text.
+
+=head2 source_code
+
+  $scrubber->source_code(qq{my \$password = 'S3cret';\n});
+  # "my $password = '[Filtered]';\n"
+
+Masks hard-coded credentials in source code, for the source lines of stack
+traces: string literals assigned to sensitive names (with C<=>, C<< => >>
+or C<:>, the name possibly quoted or a hash key, e.g. C<$password = '...'>,
+C<< api_key => "..." >>, C<$h{'token'} = q(...)>, C<"secret": "...">) keep
+their quotes around C<[Filtered]>; then L</"text"> applies. Literals
+assigned to other names are looked into, e.g. JSON in a string. A literal
+not ended on its line is masked up to the end of the line; brackets
+nested inside C<q()> end it early. Not masked are positional literals
+(C<< DBI->connect($dsn, 'user', 'S3cret') >>, C<< $ua->password('...') >>,
+C<my ($user, $password) = (...)>), numbers, heredocs and values not
+written as literals: see L<Sentry::SDK/"source_context_exclude">. The
+built-in names and L</denylist> apply; L<Sentry::SDK/"event_scrubber">
+does not. The lines stay as many as they are.
+Takes time linear in the length of the code.
 
 =head2 url
 

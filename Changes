@@ -205,6 +205,13 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - Source lines of stack traces and the fingerprint built from them
+      (group_by_context_line) sent hard-coded credentials, e.g.
+      connect(password => 'S3cret'); Relay's scrubbing does not reach
+      either. String literals assigned to sensitive names are masked
+      (password => '[Filtered]'), and URLs with user info, bearer tokens
+      and private keys as in other values. Only issues whose frames have
+      such lines regroup once.
     - More session and login cookies are known by name: Shibboleth's
       _shibsession_*, oauth2-proxy's _oauth2_proxy, remember-me cookies,
       WordPress' wordpress_logged_in_* and wordpress_sec_*, ASP.NET's

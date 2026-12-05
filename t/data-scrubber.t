@@ -497,6 +497,61 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  describe 'source_code()' => sub {
+    it 'masks literals assigned to sensitive names' => sub {
+      my @lines = (
+        q{my $password = 'S3cret';},
+        q{connect(user => 'jane', password => "S3cret", port => 5432);},
+        q{$self->{api_key} = q(abc);  $h{'token'} = qq{x y};},
+        q{  "client_secret": "abc",},
+        q{[% SET db_pass = 'S3cret' %]},
+        q{-password => 'a\'b', -user => 'jane'},
+        q{my $config = '{"secret": "abc"}';},
+        q{my $token = 'unclosed},
+        q{my $password = ''; if ($password eq 'x') {}},
+        q{my $url = 'https://jane:pw@example.com/';},
+        q{my $secret = 'a\\\\'; my $b = 1;},
+        q{$args{password} //= 'pw'; $o->{token} ||= "t"; $pin .= '1';},
+      );
+
+      is_deeply [split /\n/, $scrubber->source_code(join "\n", @lines), -1],
+        [
+          q{my $password = '[Filtered]';},
+          q{connect(user => 'jane', password => "[Filtered]", port => 5432);},
+          q{$self->{api_key} = q([Filtered]);  $h{'token'} = qq{[Filtered]};},
+          q{  "client_secret": "[Filtered]",},
+          q{[% SET db_pass = '[Filtered]' %]},
+          q{-password => '[Filtered]', -user => 'jane'},
+          q{my $config = '{"secret": "[Filtered]"}';},
+          q{my $token = '[Filtered]},
+          q{my $password = ''; if ($password eq 'x') {}},
+          q{my $url = 'https://example.com/';},
+          q{my $secret = '[Filtered]'; my $b = 1;},
+          q{$args{password} //= '[Filtered]'; $o->{token} ||= "[Filtered]"; }
+          . q{$pin .= '[Filtered]';},
+        ];
+    };
+
+    it 'takes linear time' => sub {
+      for my $code_of (
+        sub ($size) { 'a-' x $size },
+        sub ($size) { 'password=q(' x $size },
+        sub ($size) { q{token='\'} x $size },
+        sub ($size) { q{a="b='c=q(} x $size },
+        sub ($size) { 'x' . (' ' x $size) . '=' },
+      ) {
+        linear_ok(
+          sub ($size) {
+            my $code = $code_of->($size);
+            sub { $scrubber->source_code($code) }
+          },
+          2048,
+          substr($code_of->(3), 0, 40)
+        );
+      }
+    };
+  };
+
   describe 'body()' => sub {
     my %body = (text => 'x' x 2_000, password => 'secret');
 

@@ -25,6 +25,13 @@ sub anonymous_subs () {
   return;
 }
 
+sub hard_coded_secret () {
+  eval { connect_to(password => 'S3cret!'); 1 } or capture($@);
+  return;
+}
+
+sub connect_to (%credentials) { die "refused\n" }
+
 sub try_blocks () {
   try { die "order failed\n" } catch   { capture($_) };
   try { die "payment failed\n" } catch { capture($_) };
