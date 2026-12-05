@@ -1,20 +1,23 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                  qw(blessed weaken);
-use Sentry::Guard                 ();
-use Sentry::Integration::Patcher  ();
-use Sentry::Runtime               qw(PSGI);
-use Sentry::Scope                 ();
-use Sentry::Stacktrace            ();
-use Sentry::Stacktrace::Registry  ();
-use Sentry::Web::Request          qw(guarded);
+use Scalar::Util                                  qw(blessed weaken);
+use Sentry::Guard                                 ();
+use Sentry::Integration::CGIApplication::Dispatch ();
+use Sentry::Integration::Patcher                  ();
+use Sentry::Runtime                               qw(PSGI);
+use Sentry::Scope                                 ();
+use Sentry::Stacktrace                            ();
+use Sentry::Stacktrace::Registry                  ();
+use Sentry::Try                                   qw(try_catch);
+use Sentry::Web::Request          qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::CGI ();
 
 use constant {
   _HTTP_OK                    => 200,
   _HTTP_MULTIPLE_CHOICES      => 300,
   _HTTP_FOUND                 => 302,
+  _HTTP_NOT_FOUND             => 404,
   _HTTP_INTERNAL_SERVER_ERROR => 500,
 };
 
@@ -64,6 +67,7 @@ sub install ($self) {
       $self->activate;
     }
   );
+  Sentry::Integration::CGIApplication::Dispatch->install(__PACKAGE__);
   return;
 }
 
@@ -153,47 +157,59 @@ sub _prerun ($c, $rm) {
         if $env->{'psgix.cleanup'};
     }
 
+    my $data = Sentry::Web::RequestData::CGI->new(cgi => $c->query);
+    $state->{method} = try_catch(sub { $data->method }, sub ($) {undef});
+    $state->{requested_run_mode} = $rm;
+
+    my $route = Sentry::Integration::CGIApplication::Dispatch->route;
     $state->{request} = Sentry::Web::Request->begin(
-      data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
-      name   => _transaction_name($c, $rm),
-      source => 'component',
+      data => $data,
+      defined $route
+      ? (name => _with_method($state, $route), source => 'route')
+      : (name => _transaction_name($c, $state, $rm), source => 'component'),
       origin => 'auto.http.cgi_application',
     );
-    _describe_run_mode($c, $rm);
-    _name_run_modes($c);
+    _describe_run_mode($c, $rm, $rm);
 
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c));
   });
 }
 
-# A run mode set with prerun_mode (e.g. a login page instead of the one
-# asked for) is the one that runs
+# Prerun may choose another run mode (prerun_mode, e.g. a login page) or
+# register the one asked for (CGI::Application::Plugin::AutoRunmode)
 sub _after_prerun ($c, @) {
   my $state   = $c->{ +__PACKAGE__ } or return;
+  my $request = $state->{request}    or return;
   my $mode    = $c->prerun_mode;
-  my $request = $state->{request};
+  $mode = $state->{requested_run_mode} if !length $mode;
   guarded(sub {
-    $request->set_name(_transaction_name($c, $mode), 'component');
-    _describe_run_mode($c, $mode);
-  }) if $request && length $mode;
+    $request->set_name(_transaction_name($c, $state, $mode), 'component');
+    _describe_run_mode($c, $state->{requested_run_mode}, $mode);
+    _name_run_modes($c);
+  });
   return;
 }
 
-sub _transaction_name ($c, $rm) {
-  return ref($c) . '#' . _run_mode($c, $rm);
+# The key of the run mode, not the method it runs: what the application
+# calls it in links and its dispatch table
+sub _transaction_name ($c, $state, $rm) {
+  return _with_method($state,
+    ref($c) . '#' . _run_mode({ $c->run_modes }, $rm));
 }
 
-# A run mode the application lacks runs its AUTOLOAD mode, or fails. Any
-# value of the run mode parameter would be a transaction name and tag of
-# its own; the one asked for is in the context cgiapp, as other SDKs keep
-# raw values out of names and tags.
+sub _with_method ($state, $name) {
+  return http_transaction_name($state->{method}, $name);
+}
+
+# A run mode the application lacks runs its AUTOLOAD mode, or fails: the
+# run mode parameter is user input, which must not make transaction names
+# (Sentry groups performance data by them) or tag values of its own
 use constant _UNKNOWN_RUN_MODE => '<unknown>';
 
-sub _run_mode ($c, $rm) {
-  my %modes = $c->run_modes;
-  return $rm if exists $modes{$rm};
-  return exists $modes{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+sub _run_mode ($modes, $rm) {
+  return $rm if exists $modes->{$rm};
+  return exists $modes->{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
 }
 
 # All of them, in order: a subroutine of several run modes is named after
@@ -205,12 +221,23 @@ sub _name_run_modes ($c) {
   return;
 }
 
-sub _describe_run_mode ($c, $rm) {
-  my $isolation = Sentry::Scope->get_isolation_scope;
-  my $mode      = _run_mode($c, $rm);
-  $isolation->set_tags({ runmode => $mode, 'cgiapp.class' => ref $c });
+# When a run mode other than the one asked for runs (AUTOLOAD, a login
+# page), events still tell which one was asked for: as tag only if the
+# application has it, the raw value in the context
+sub _describe_run_mode ($c, $requested, $rm) {
+  my %modes       = $c->run_modes;
+  my $mode        = _run_mode(\%modes, $rm);
+  my $substituted = !exists $modes{$rm} || $rm ne $requested;
+  my $isolation   = Sentry::Scope->get_isolation_scope;
+  $isolation->set_tags({
+    runmode        => $mode,
+    'cgiapp.class' => ref $c,
+    ($substituted && exists $modes{$requested})
+    ? ('runmode.requested' => $requested)
+    : (),
+  });
   $isolation->set_context(
-    cgiapp => $mode eq $rm ? undef : { requested_run_mode => $rm });
+    cgiapp => $substituted ? { requested_run_mode => $requested } : undef);
   return;
 }
 
@@ -262,6 +289,8 @@ sub _capture_error ($state) {
 sub _end_failed_request ($c, $error) {
   my $state = delete $c->{ +__PACKAGE__ } // {};
   guarded(sub {
+    return _end_not_found($state->{request})
+      if _lacks_run_mode($c, $state, $error);
     if (exists $state->{error} && !$state->{answered}) {
       _capture_error($state);
     } elsif (defined $error) {
@@ -271,6 +300,27 @@ sub _end_failed_request ($c, $error) {
     $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR)
       ->release_before_response;
   });
+  return;
+}
+
+# CGI::Application::Dispatch answers a run mode the client asked for and
+# nothing serves with 404, as frameworks answer unknown routes: no error.
+# Elsewhere the exception leaves run and the server answers 500. Run modes
+# the application chose (start_mode, prerun_mode) are its own errors.
+sub _lacks_run_mode ($c, $state, $error) {
+  my $requested = $state->{requested_run_mode} // return !!0;
+  return
+       Sentry::Integration::CGIApplication::Dispatch->is_dispatching
+    && defined $error
+    && !ref $error
+    && $error =~ /\ANo such run mode /
+    && $requested ne $c->start_mode
+    && ($c->get_current_runmode // '') eq $requested
+    && _run_mode({ $c->run_modes }, $requested) eq _UNKNOWN_RUN_MODE;
+}
+
+sub _end_not_found ($request) {
+  $request->finish(_HTTP_NOT_FOUND)->release_before_response if $request;
   return;
 }
 
@@ -361,7 +411,8 @@ L<CGI::Application::Plugin::Sentry/Sending>).
 Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
 its transaction is renamed after the class and run mode and no second one is
-started.
+started. Requests L<CGI::Application::Dispatch> dispatches are named after
+the rule that matched (see L<CGI::Application::Plugin::Sentry/Routes>).
 
 Run modes given as anonymous subroutines are named after them with
 L<Sub::Util/set_subname>, e.g. C<My::App::start (run mode)>: Sentry groups

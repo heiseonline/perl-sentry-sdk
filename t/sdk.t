@@ -277,6 +277,27 @@ describe 'Sentry::SDK' => sub {
     };
   };
 
+  # The names the web integrations give, for applications routing themselves
+  describe 'http_transaction_name()' => sub {
+    it 'puts the method in front, known methods only' => sub {
+      is_deeply [
+        map { Sentry::SDK->http_transaction_name($_->@*) }
+          ['GET', '/articles/:id'],
+        ['post', 'My::App#show'],
+        ['FOO',  '/articles/:id'],
+        [undef,  '/articles/:id'],
+        ['',     '/articles/:id'],
+        ],
+        [
+          'GET /articles/:id',
+          'POST My::App#show',
+          '_OTHER /articles/:id',
+          'GET /articles/:id',
+          'GET /articles/:id',
+        ];
+    };
+  };
+
   describe 'message sending' => sub {
     my $client;
 

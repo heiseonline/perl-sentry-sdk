@@ -383,6 +383,14 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ];
   };
 
+  it 'names requests of methods it does not know _OTHER' => sub {
+    serve(uri => '/missing', env => { REQUEST_METHOD => $_ })
+      for qw(FOO post);
+
+    is_deeply [map { $_->{name} } summaries->@*],
+      ['_OTHER /missing', 'POST /missing'];
+  };
+
   it 'sends in the cleanup phase of servers that have one' => sub {
     serve(uri => '/', cleanup => 1);
 

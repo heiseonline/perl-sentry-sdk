@@ -6,7 +6,7 @@ use Local::Sent qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
-use Sentry::Web::Request;
+use Sentry::Web::Request qw(http_transaction_name);
 
 {
 
@@ -107,6 +107,66 @@ describe 'Sentry::Web::Request' => sub {
         status      => 'ok',
         op          => 'http.server',
       }];
+  };
+
+  # Clients may send any method: invented ones must not make names
+  it 'names known HTTP methods, others as _OTHER' => sub {
+    is_deeply [
+      map { http_transaction_name($_, '/') }
+        qw(GET get Post HEAD PUT DELETE CONNECT OPTIONS TRACE PATCH),
+      'FOO',
+      'QUERY',
+      'G ET',
+      '',
+      undef
+      ],
+      [
+        map {"$_ /"}
+        qw(GET GET POST HEAD PUT DELETE CONNECT OPTIONS TRACE PATCH),
+        qw(_OTHER _OTHER _OTHER GET GET)
+      ];
+  };
+
+  # Integrations name a request ever more precisely as they learn what it
+  # is; a router knows more than the component it calls
+  describe 'renamed by an integration' => sub {
+    my $renamed = sub ($first, $then) {
+      Sentry::Web::Request->in_scopes(sub ($) {
+        begin()->set_name($first->@*)->set_name($then->@*)->finish(200);
+      });
+      return [map { [$_->@{qw(transaction source)}] } summaries->@*];
+    };
+
+    it 'keeps a route over a component' => sub {
+      is_deeply $renamed->(
+        ['GET /users/:id',   'route'],
+        ['GET My::App#show', 'component']
+        ),
+        [['GET /users/:id', 'route']];
+    };
+
+    it 'keeps a component over a URL' => sub {
+      is_deeply $renamed->(['GET My::App#show', 'component'],
+        ['GET /users/*', 'url']), [['GET My::App#show', 'component']];
+    };
+
+    it 'takes a name of the same kind' => sub {
+      is_deeply $renamed->(
+        ['GET My::App#show',  'component'],
+        ['GET My::App#login', 'component']
+        ),
+        [['GET My::App#login', 'component']];
+    };
+
+    it 'takes a route over a URL' => sub {
+      is_deeply $renamed->(['GET /users/*', 'url'],
+        ['GET /users/:id', 'route']), [['GET /users/:id', 'route']];
+    };
+
+    it 'keeps the name the application gave' => sub {
+      is_deeply $renamed->(['GET Article', 'custom'],
+        ['GET /users/:id', 'route']), [['GET Article', 'custom']];
+    };
   };
 
   it 'sends the logs of the request when it ends, not later' => sub {

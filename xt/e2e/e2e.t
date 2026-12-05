@@ -167,6 +167,8 @@ for my $script (sort keys %cgi_status) {
     "CGI $script: the same response as without the SDK";
 }
 is request('/cgi-bin/shop.pl')->{status}, 200, 'CGI::Application as CGI script';
+is request('/cgi-bin/catalog.pl/storefront/front')->{status}, 200, 'CGI::Application::Dispatch';
+is request('/cgi-bin/catalog.pl/storefront/nope')->{status}, 404, 'Dispatch: unknown run mode';
 
 # With the profile "extended": the integrations beyond the common stack
 if (EXTENDED) {
@@ -373,6 +375,8 @@ my @expected = (
   [cgi      => 'error',       '/cgi-bin/late.pl'],
   [cgi      => 'transaction', '/cgi-bin/download.pl'],
   [cgi      => 'transaction', '#front'],
+  [cgi      => 'transaction', 'GET /storefront/front'],
+  [cgi      => 'transaction', 'GET /:app/:rm'],
 );
 my @expected_extended = (
   [frontend => 'transaction', '/search/'],
@@ -1026,6 +1030,8 @@ subtest 'origin of transactions and spans' => sub {
       'frontend transaction shipping-label' => 'manual',
       'account transaction shipment-sync'   => 'manual',
       'cgi transaction #front'            => 'auto.http.cgi_application',    # adopted from CGI
+      'cgi transaction GET /storefront/front' => 'auto.http.cgi_application',
+      'cgi transaction GET /:app/:rm'         => 'auto.http.cgi_application',
     }->{$name} // $transaction{$service};
     push @wrong, "$name: $origin" if $origin ne $expected;
     for my $span ((entry($event{$name}, 'spans') // [])->@*) {
@@ -1126,7 +1132,7 @@ subtest 'FastCGI application' => sub {
   my $callee  = $event{'frontend transaction /recommendations/'};
   plan skip_all => 'not in Sentry' if !$profile;
   my $trace = $profile->{contexts}{trace};
-  is $profile->{title}, 'My::Shop::Account#profile', 'named after class and run mode';
+  is $profile->{title}, 'GET My::Shop::Account#profile', 'named after method, class and run mode';
   # The plugin initializes during a request, whose %ENV is the request's
   is_deeply [map { tag($profile, $_) } qw(release environment)],
     [$ENV{SENTRY_RELEASE}, $ENV{SENTRY_ENVIRONMENT}],
@@ -1178,10 +1184,25 @@ subtest 'Template Toolkit error through CGI::Application::Plugin::TT' => sub {
   is $template && $template->{status}, 'internal_error', 'span of the failed render';
 };
 
+# Named after the rule of the dispatch table; a run mode the application
+# lacks is the client's error, not the application's
+subtest 'CGI::Application::Dispatch' => sub {
+  my $front   = $event{'cgi transaction GET /storefront/front'};
+  my $missing = $event{'cgi transaction GET /:app/:rm'};
+  plan skip_all => 'not in Sentry' if !$front || !$missing;
+  is_deeply [map { [$_->{title}, $_->{contexts}{trace}{status}] } $front, $missing],
+    [['GET /storefront/front', 'ok'], ['GET /:app/:rm', 'not_found']], 'named after the rule';
+  my $query = $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', field => 'id',
+    query   => qq{e2e_run:$run event.type:error transaction:"GET /:app/:rm"},
+  });
+  is_deeply [api_rows("organizations/$org/events/?$query")], [], 'no error for the unknown run mode';
+};
+
 subtest 'unknown run mode' => sub {
   my $tx = $event{'account transaction #AUTOLOAD'};
   plan skip_all => 'not in Sentry' if !$tx;
-  is $tx->{title}, 'My::Shop::Account#AUTOLOAD', 'named after the fallback';
+  is $tx->{title}, 'GET My::Shop::Account#AUTOLOAD', 'named after the fallback';
   is $tx->{contexts}{'cgiapp.requested_run_mode'} // $tx->{contexts}{cgiapp}{requested_run_mode},
     'nonsense', 'requested run mode in the context'
     or diag explain $tx->{contexts};
@@ -1301,7 +1322,7 @@ subtest 'mod_perl application' => sub {
   my $report = $event{'modperl transaction #report'};
   plan skip_all => 'not in Sentry' if !$page || !$report;
   my $trace = $report->{contexts}{trace};
-  is $report->{title}, 'My::Shop::Report#report', 'named after class and run mode';
+  is $report->{title}, 'GET My::Shop::Report#report', 'named after method, class and run mode';
   is $trace->{op},     'http.server', 'op';
   is $trace->{status}, 'ok',          'status';
 

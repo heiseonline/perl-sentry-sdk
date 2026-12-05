@@ -11,7 +11,7 @@ use Sentry::Runtime                 qw(MOJO PSGI);
 use Sentry::Scope                   ();
 use Sentry::SDK                     ();
 use Sentry::Transport::Sender::Mojo ();
-use Sentry::Web::Request            qw(guarded);
+use Sentry::Web::Request            qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Mojo  ();
 use Sentry::Stacktrace              ();
 use Sub::Util                       qw(subname);
@@ -133,7 +133,8 @@ sub _start_request ($c, $isolation) {
       remote_address => $c->tx->remote_address,
       session_cookie => $c->app->sessions->cookie_name,
     ),
-    name   => $req->method . ' ' . $req->url->path->to_abs_string,
+    name =>
+      http_transaction_name($req->method, $req->url->path->to_abs_string),
     source => 'url',
     origin => 'auto.http.mojolicious',
     hold   => 0,
@@ -216,7 +217,7 @@ sub _add_modules ($event, $hint) {
 sub _name_transaction ($c) {
   my $request = $c->stash->{'sentry.request'} or return;
   my $route   = $c->match->endpoint->to_string || '/';
-  $request->set_name($c->req->method . " $route", 'route');
+  $request->set_name(http_transaction_name($c->req->method, $route), 'route');
   return;
 }
 
