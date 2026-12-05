@@ -6,6 +6,7 @@ use Capture::Tiny qw(capture_stderr);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::JSON qw(decode_json encode_json true);
+use POSIX        ();
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -211,6 +212,27 @@ describe 'Sentry::SDK->logger' => sub {
           user        => 'jane',
         },
       ];
+  };
+
+  it 'sends cyclic attributes, scrubbed or not' => sub {
+    my %node = (name => 'a');
+    $node{children} = [\%node];
+    # The SDK would catch a die
+    local $SIG{ALRM}
+      = sub { print STDERR "endless recursion\n"; POSIX::_exit(1) };
+    alarm 5;
+    my $sent = eval {
+      Sentry::SDK->logger->info('Scrubbed', { tree => \%node });
+      my $logs = sent_logs;
+      init(event_scrubber => 0);
+      Sentry::SDK->logger->info('Unscrubbed', { tree => \%node });
+      [map { $_->{attributes}{tree} } $logs->@*, sent_logs->@*];
+    };
+    alarm 0;
+    my $tree = '{"children":["[Circular ~]"],"name":"a"}';
+
+    is_deeply [$@, $sent],
+      ['', [map { { type => 'string', value => $tree } } 1 .. 2]];
   };
 
   it 'passes logs to before_send_log, which may change or drop them' => sub {

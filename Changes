@@ -197,6 +197,11 @@ Revision history for Sentry-SDK
       of events (denylist, event_scrubber), before before_send_log and
       before_send_metric: logger->info("...", { password => ... }) sent the
       password.
+    - A log or metric whose attributes held a cyclic structure (a tree
+      whose nodes point back to their parent) hung the process: scrubbing
+      recursed endlessly. Their lists and hashes are normalized like event
+      data now, cycles broken, before they are scrubbed; Sentry::DataScrubber
+      breaks cycles itself as well.
 
     Grouping
 

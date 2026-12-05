@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use Hash::Util            qw(lock_hashref_recurse);
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any);
+use Scalar::Util          qw(refaddr);
 use Sentry::JSON          qw(decode_json encode_json);
 use Sentry::Scope         ();
 use Sentry::URL           ();
@@ -408,23 +409,35 @@ sub _scrub_event_data ($self, $data) {
     sub ($name, $value) { $self->_event_value($name, $value) });
 }
 
-# $scrubbed_value returns the value of a key, or nothing to scrub inside it
+# $scrubbed_value returns the value of a key, or nothing to scrub inside it.
+# The data of events is normalized before, that of other callers may hold
+# cycles: they are broken as by Sentry::Normalizer.
 sub _scrub ($self, $data,
   $scrubbed_value
     = sub ($name, $) { $self->is_sensitive($name) ? _FILTERED : () }) {
-  if (ref $data eq 'HASH') {
-    my %scrubbed;
-    for my $name (keys $data->%*) {
-      my @value = $scrubbed_value->($name, $data->{$name});
-      $scrubbed{$name}
-        = @value ? $value[0] : $self->_scrub($data->{$name}, $scrubbed_value);
-    }
-    return \%scrubbed;
-  }
+  return $self->_scrubbed($data, $scrubbed_value, {});
+}
 
-  return [map { $self->_scrub($_, $scrubbed_value) } $data->@*]
-    if ref $data eq 'ARRAY';
-  return $data;
+sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
+  my $type = ref $data;
+  return $data if $type ne 'HASH' && $type ne 'ARRAY';
+
+  my $address = refaddr $data;
+  return '[Circular ~]' if $ancestors->{$address};
+  local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
+
+  return [map { $self->_scrubbed($_, $scrubbed_value, $ancestors) } $data->@*]
+    if $type eq 'ARRAY';
+
+  my %scrubbed;
+  for my $name (keys $data->%*) {
+    my @value = $scrubbed_value->($name, $data->{$name});
+    $scrubbed{$name}
+      = @value
+      ? $value[0]
+      : $self->_scrubbed($data->{$name}, $scrubbed_value, $ancestors);
+  }
+  return \%scrubbed;
 }
 
 1;

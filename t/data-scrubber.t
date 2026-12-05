@@ -278,6 +278,28 @@ describe 'Sentry::DataScrubber' => sub {
       };
   };
 
+  # The data of events is normalized before, that of other callers may not be
+  it 'params() and event() break cycles' => sub {
+    my %node = (name => 'a', password => 'p');
+    $node{children} = [\%node];
+    local $SIG{ALRM} = sub { die "endless recursion\n" };
+    alarm 5;
+    my @scrubbed = eval {
+      (
+        $scrubber->params({ tree => \%node }),
+        $scrubber->event({ extra => { tree => \%node } })->{extra}
+      );
+    };
+    alarm 0;
+    my $tree = {
+      name     => 'a',
+      password => '[Filtered]',
+      children => ['[Circular ~]'],
+    };
+
+    is_deeply [$@, @scrubbed], ['', { tree => $tree }, { tree => $tree }];
+  };
+
   describe 'body()' => sub {
     my %body = (text => 'x' x 2_000, password => 'secret');
 

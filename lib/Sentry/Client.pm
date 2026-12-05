@@ -517,11 +517,17 @@ sub _default_attributes ($self, $scope) {
 }
 
 # The application's attributes are scrubbed like the extra data of an
-# event, by the event scrubber in effect: it may scrub nothing else
+# event, by the event scrubber in effect: it may scrub nothing else. Lists
+# and hashes, sent as JSON, are normalized first like event data: cycles
+# would never end.
 sub _scrubbed_attributes ($self, $attributes) {
   return {} if !$attributes;
-  my $scrubber = $self->_event_scrubber or return $attributes;
-  my $scrubbed = $scrubber->event({ extra => $attributes });
+  my $normalizer = $self->_normalizer;
+  my %normalized = $attributes->%*;
+  $_ = $normalizer->normalize($_)
+    for grep { ref eq 'ARRAY' || ref eq 'HASH' } values %normalized;
+  my $scrubber = $self->_event_scrubber or return \%normalized;
+  my $scrubbed = $scrubber->event({ extra => \%normalized });
   return
        ref $scrubbed eq 'HASH'
     && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {};
@@ -799,13 +805,7 @@ sub _count_for_session ($event, $scope, %how) {
 # integrations must not break serialization or bloat the event, e.g. SQL
 # statements of breadcrumbs and spans or header values
 sub _normalize_event ($self, $event) {
-  my $options    = $self->_options;
-  my $normalizer = Sentry::Normalizer->new(
-    depth            => $options->{normalize_depth},
-    max_breadth      => $options->{normalize_max_breadth},
-    max_value_length => $options->{max_value_length},
-    node_budget      => _MAX_EVENT_NODES,
-  );
+  my $normalizer = $self->_normalizer;
   my %normalized = $event->%*;
 
   for my $key (qw(contexts extra logentry request user)) {
@@ -827,6 +827,17 @@ sub _normalize_event ($self, $event) {
     && exists $trace->{dynamic_sampling_context};
 
   return \%normalized;
+}
+
+# One per event, log or metric: the budget is shared by its parts
+sub _normalizer ($self) {
+  my $options = $self->_options;
+  return Sentry::Normalizer->new(
+    depth            => $options->{normalize_depth},
+    max_breadth      => $options->{normalize_max_breadth},
+    max_value_length => $options->{max_value_length},
+    node_budget      => _MAX_EVENT_NODES,
+  );
 }
 
 sub _trace_context ($event) {
