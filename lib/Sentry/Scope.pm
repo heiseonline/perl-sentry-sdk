@@ -723,11 +723,15 @@ sub _new_root_span ($self, $client, $name, $attributes, %internal) {
 
   my $options = $client->get_options;
   if (_is_ignored($client, $name, $attributes)) {
+    # Its trace is not recorded here: callees should not record it either
     return Sentry::Tracing::NoopSpan->new(
       propagation_context => $propagation,
       name                => $name,
       Sentry::Options->is_tracing_enabled($options)
-      ? (reason => Sentry::Transport::ClientReports::IGNORED)
+      ? (
+        reason             => Sentry::Transport::ClientReports::IGNORED,
+        propagated_sampled => !!0
+        )
       : (),
     );
   }

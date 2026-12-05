@@ -103,9 +103,8 @@ sub dynamic_sampling_context ($self, $client) {
   my $root = $self->root_span;
   return $root->propagation_context->freeze_dynamic_sampling_context(
     $client,
-    defined $root->sample_rate
-    ? (sample_rate => $root->sample_rate, sampled => 'false')
-    : (),
+    defined $root->sample_rate ? (sample_rate => $root->sample_rate) : (),
+    sampled => 'false',
   ) if defined $root->propagated_sampled;
   return $root->propagation_context->dynamic_sampling_context($client);
 }

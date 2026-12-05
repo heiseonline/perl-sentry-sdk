@@ -462,6 +462,15 @@ describe 'Spans' => sub {
         ];
       };
 
+    it 'of an ignored root span pass on a negative decision' => sub {
+      $sentry = Sentry::Test->start({
+        traces_sample_rate => 1, ignore_spans => ['health'] })->reset;
+      my $root = Sentry::SDK->start_span({ name => 'health' });
+      my $dsc  = $root->dynamic_sampling_context(Sentry::SDK->get_client);
+      is_deeply [Sentry::SDK->get_traceparent, $dsc->{sampled}],
+        [join('-', trace_id(1), span_id(1), 0), 'false'];
+    };
+
     it 'are those of an ignored root span, each counted' => sub {
       $sentry = Sentry::Test->start({
         traces_sample_rate => 1, ignore_spans => [qr/\Ahealth/], })->reset;

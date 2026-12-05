@@ -1758,8 +1758,9 @@ C<attributes>, strings and regexes match string values like names;
 other values must be equal with the type they are sent with (C<42>
 matches the number 42, not the string C<"42">), lists element by
 element. An ignored span is a L<Sentry::Tracing::NoopSpan>: an ignored
-root span drops its whole unit of work, an ignored child makes its
-children children of its parent. Each is counted as C<ignored> in the
+root span drops its whole unit of work and passes on a negative sampling
+decision, so that the services it calls do not record the trace either;
+an ignored child makes its children children of its parent. Each is counted as C<ignored> in the
 client reports.
 
 =head3 before_breadcrumb
