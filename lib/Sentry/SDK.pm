@@ -43,7 +43,7 @@ sub init ($package, $given_options = {}) {
     },
   });
 
-  Sentry::Logger::logger()->enable if $options->{debug};
+  Sentry::Logger::logger()->set_debug($options->{debug});
 
   my $client
     = $options->{dsn} || $options->{transport} ? _new_client($options) : undef;

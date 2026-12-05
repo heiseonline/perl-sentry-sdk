@@ -1035,7 +1035,7 @@ describe 'Sentry::Client' => sub {
       my $active = $logger->active_contexts;
       my $before = $transport->events_sent->@*;
       $setup->($scope);
-      $logger->enable;
+      $logger->set_debug(1);
       my $stderr = stderr_of {
         $client->capture_event({ $event->%* }, undef, $scope);
       };

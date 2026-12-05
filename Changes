@@ -592,6 +592,9 @@ Revision history for Sentry-SDK
     - Sentry::SDK->logger no longer dies on a template sprintf cannot
       format (e.g. a width beyond perl's integers): it sends the template
       as body.
+    - init without the option debug leaves debug output to SENTRY_DEBUG,
+      and debug => 0 turns it off: once an init had debug on, it stayed on
+      for the rest of the process, also after later inits without it.
     - An invalid callback given per request (by
       CGI::Application::Plugin::Sentry) keeps the previous one instead of
       falling back to the default.

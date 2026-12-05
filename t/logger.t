@@ -111,7 +111,7 @@ describe 'Sentry::Logger' => sub {
     };
 
     it 'print every repetition while debugging' => sub {
-      $logger->enable;
+      $logger->set_debug(1);
       my $stderr = stderr_of { $logger->warn('again') for 1 .. 2 };
 
       is $stderr, "[Sentry] WARNING: again\n" x 2;
@@ -125,13 +125,15 @@ describe 'Sentry::Logger' => sub {
     is $stderr, '';
   };
 
-  it 'enable() activates all contexts' => sub {
-    local $ENV{SENTRY_DEBUG};
-    my $logger = Sentry::Logger->new;
-    $logger->enable;
+  it 'set_debug() activates all contexts, none, or those of SENTRY_DEBUG' =>
+    sub {
+      local $ENV{SENTRY_DEBUG} = 'Tracing';
+      my $logger   = Sentry::Logger->new(active_contexts => ['Other']);
+      my @contexts = map { $logger->set_debug($_); $logger->active_contexts } 1,
+      0, undef;
 
-    is_deeply $logger->active_contexts, ['*'];
-  };
+      is_deeply \@contexts, [['*'], [], ['Tracing']];
+    };
 };
 
 runtests;
