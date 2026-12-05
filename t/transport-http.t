@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::Fork    qw(in_child);
+use Local::Mock    qw(stub wrap);
 use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
@@ -22,10 +23,9 @@ use Sentry::Util qw(rfc3339);
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # Runs $code with the system's monotonic clock, which deadlines go by, at
-# the time $now refers to
+# the time $now refers to, as is the rest of the example
 sub with_system_clock ($now, $code) {
-  no warnings qw(prototype redefine);
-  local *Sentry::Clock::system_monotonic = sub : prototype() { return $$now };
+  stub('Sentry::Clock', 'system_monotonic', sub () {$$now});
   return $code->();
 }
 
@@ -794,8 +794,8 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'drops what it rejects' => sub {
       my $loop_sender = Mock::Sentry::Sender->new(in_loop => 1);
-      no warnings 'redefine';
-      local *Mock::Sentry::Sender::send = sub ($self, @requests) {@requests};
+      stub('Mock::Sentry::Sender', 'send',
+        sub ($self, @requests) {@requests});
       my $stderr = stderr_of {
         send_event(transport_with($loop_sender), { event_id => 'abc' });
       };
@@ -818,12 +818,14 @@ describe 'Sentry::Transport::Http' => sub {
         _sender      => $sender,
         _loop_sender => $loop_sender,
       );
-      no warnings 'redefine';
-      my $send = \&Mock::Sentry::Sender::send;
-      local *Mock::Sentry::Sender::send = sub ($self, @requests) {
-        die "boom\n" if $self == $loop_sender;
-        return $self->$send(@requests);
-      };
+      wrap(
+        'Mock::Sentry::Sender',
+        'send',
+        sub ($send, $self, @requests) {
+          die "boom\n" if $self == $loop_sender;
+          return $self->$send(@requests);
+        }
+      );
 
       send_event($transport, {}) for 1 .. 2;
 
@@ -843,11 +845,14 @@ describe 'Sentry::Transport::Http' => sub {
         _sender      => $sender,
         _loop_sender => $loop_sender,
       );
-      no warnings 'redefine';
-      local *Mock::Sentry::Sender::is_usable = sub ($self) {
-        die "boom\n" if $self->in_loop;
-        return 0;
-      };
+      stub(
+        'Mock::Sentry::Sender',
+        'is_usable',
+        sub ($self) {
+          die "boom\n" if $self->in_loop;
+          return 0;
+        }
+      );
 
       send_event($transport, {});
 

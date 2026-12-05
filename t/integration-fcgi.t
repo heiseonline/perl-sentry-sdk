@@ -13,6 +13,7 @@ use File::Temp qw(tempdir);
 use IO::Handle ();
 use IO::Socket::INET;
 use Local::HttpServer;
+use Local::Mock qw(stub);
 use Local::Wait qw(wait_until);
 use Mock::Sentry::Sender;
 use POSIX        ();
@@ -341,8 +342,8 @@ describe 'Sentry::Integration::FCGI' => sub {
       1,
       sub ($socket, $count) {
         my $process_scope = Sentry::SDK->get_isolation_scope;
-        no warnings 'redefine';
-        local *Sentry::Web::Request::begin = sub { die "begin failed\n" };
+        stub('Sentry::Web::Request', 'begin',
+          sub (@) { die "begin failed\n" });
         my $fcgi
           = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
         $fcgi->Accept;
