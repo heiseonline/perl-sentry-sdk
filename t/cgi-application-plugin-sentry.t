@@ -4,6 +4,7 @@ use Local::Spec;
 
 use CGI;
 use Local::Capture qw(capture);
+use Local::Match   qw(is_matching timestamp);
 use Local::Mock    qw(spy stub);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
@@ -589,13 +590,13 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       run_app('My::Application', QUERY_STRING => 'rm=mode1');
       my @messages = grep { $_->{message} } events->@*;
 
-      is_deeply [
+      is_matching [
         (
           map { {
             message     => $_->{message},
             user        => $_->{user},
             tags        => $_->{tags},
-            breadcrumbs => [map { $_->{message} } $_->{breadcrumbs}->@*],
+            breadcrumbs => $_->{breadcrumbs},
           } } @messages
         ),
         Sentry::SDK->get_isolation_scope->user,
@@ -610,7 +611,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               runmode        => 'remembers',
               'cgiapp.class' => 'My::Application',
             },
-            breadcrumbs => ['remembered'],
+            breadcrumbs =>
+            [{ message => 'remembered', timestamp => timestamp() }],
           },
           {
             message => 'hello',
@@ -620,7 +622,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               runmode        => 'mode1',
               'cgiapp.class' => 'My::Application',
             },
-            breadcrumbs => [],
+            breadcrumbs => undef,
           },
           undef,
         ];

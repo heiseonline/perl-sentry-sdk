@@ -4,6 +4,7 @@ use Local::Spec;
 
 use DBI;
 use Local::LinearTime qw(linear_ok);
+use Local::Match      qw(is_matching timestamp);
 use Local::Client     qw(init_db_client);
 use Local::Scopes     qw(fresh_scopes);
 use Scalar::Util      qw(refaddr weaken);
@@ -35,6 +36,17 @@ my $INSERT = 'INSERT INTO users VALUES (?, ?)';
 
 sub My::DBError::message ($self) { $self->{message} }
 
+# A breadcrumb of a query, as the integration records it
+sub query_crumb ($message, %fields) {
+  return {
+    type      => 'query',
+    category  => 'query',
+    message   => $message,
+    timestamp => timestamp(),
+    %fields,
+  };
+}
+
 describe 'Sentry::Integration::DBI' => sub {
   my $dbh;
   my $span;
@@ -52,10 +64,7 @@ describe 'Sentry::Integration::DBI' => sub {
 
   my $recorded = sub {
     return [
-      [
-        map { $_->{message} }
-          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-      ],
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
       [map { [$_->op, $_->description, $_->data] } $span->spans->@*],
     ];
   };
@@ -69,9 +78,9 @@ describe 'Sentry::Integration::DBI' => sub {
   it 'records statements without bind values by default' => sub {
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_deeply $recorded->(),
+    is_matching $recorded->(),
       [
-        [$INSERT],
+        [query_crumb($INSERT)],
         [[
           'db', $INSERT,
           {
@@ -88,12 +97,12 @@ describe 'Sentry::Integration::DBI' => sub {
     local Sentry::Scope->get_client->_options->{record_sql_params} = 1;
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_deeply [
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[0]{data},
+    is_matching [
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
       $span->spans->[0]->data
       ],
       [
-        { 'db.params' => ['jane', 'secret'] },
+        [query_crumb($INSERT, data => { 'db.params' => ['jane', 'secret'] })],
         {
           'db.system.name' => 'sqlite',
           'db.driver.name' => 'DBD::SQLite',
@@ -222,9 +231,13 @@ describe 'Sentry::Integration::DBI' => sub {
       $dbh->begin_work;
       $dbh->rollback;
 
-      is_deeply $recorded->(),
+      is_matching $recorded->(),
         [
-          ['BEGIN', $insert, 'COMMIT', 'BEGIN', 'ROLLBACK'],
+          [
+            map { query_crumb($_) } 'BEGIN', $insert,
+            'COMMIT',                        'BEGIN',
+            'ROLLBACK'
+          ],
           [
             $operation->('BEGIN'),  $statement->($insert),
             $operation->('COMMIT'), $operation->('BEGIN'),

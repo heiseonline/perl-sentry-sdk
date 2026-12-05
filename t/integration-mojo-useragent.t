@@ -4,6 +4,7 @@ use Local::Spec;
 use Local::NeedsMojolicious;
 
 use Local::HttpStatus qw(HTTP_CREATED);
+use Local::Match      qw(is_matching timestamp);
 use Local::Scopes     qw(fresh_scopes);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
@@ -14,9 +15,19 @@ use Sentry::Integration::MojoUserAgent;
 use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
 
-# The URL contains the random port of the test server
-sub http_data ($breadcrumb) {
-  return { $breadcrumb->{data}->%*, url => 'URL' };
+# The breadcrumb of a request to the application's own server (relative)
+sub http_crumb (%data) {
+  return {
+    type      => 'http',
+    category  => 'http',
+    timestamp => timestamp(),
+    data      => {
+      url                         => '/created',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => HTTP_CREATED,
+      %data,
+    },
+  };
 }
 
 describe 'Sentry::Integration::MojoUserAgent' => sub {
@@ -51,18 +62,11 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     $ua->get('/created');
 
     my ($child) = $span->spans->@*;
-    is_deeply [
-      http_data(Sentry::Scope->get_isolation_scope->breadcrumbs->[0]),
-      $child->status, defined $child->timestamp
+    is_matching [
+      Sentry::Scope->get_isolation_scope->breadcrumbs, $child->status,
+      defined $child->timestamp
       ],
-      [
-        {
-          url                         => 'URL',
-          'http.request.method'       => 'GET',
-          'http.response.status_code' => HTTP_CREATED
-        },
-        'ok', 1
-      ];
+      [[http_crumb()], 'ok', !!1];
   };
 
   it 'finishes the span of a blocking request that dies as failed' => sub {
@@ -88,12 +92,15 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
     };
-    is_deeply [
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[0]{data},
+    is_matching [
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
       $span->spans->[0]->description,
       $span->spans->[0]->data,
       ],
-      [$data, 'GET /created', { %$data, 'http.response_content_length' => 2 }];
+      [
+        [http_crumb(%$data)],
+        'GET /created', { %$data, 'http.response_content_length' => 2 }
+      ];
   };
 
   describe 'non-blocking requests' => sub {
@@ -126,18 +133,11 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     };
 
     it 'adds the breadcrumb to the isolation scope of the caller' => sub {
-      is_deeply [
-        (map { http_data($_) } $request_scope->breadcrumbs->@*),
-        scalar Sentry::Scope->get_isolation_scope->breadcrumbs->@*,
+      is_matching [
+        $request_scope->breadcrumbs,
+        Sentry::Scope->get_isolation_scope->breadcrumbs,
         ],
-        [
-          {
-            url                         => 'URL',
-            'http.request.method'       => 'GET',
-            'http.response.status_code' => HTTP_CREATED
-          },
-          0
-        ];
+        [[http_crumb()], []];
     };
   };
 
