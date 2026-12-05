@@ -3,8 +3,8 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(weaken);
+use Sentry::Guard         ();
 use Sentry::Scope         ();
-use Sentry::Try           qw(try_catch);
 
 sub origin ($self) {'auto.http.anyevent_http'}
 
@@ -80,23 +80,13 @@ sub _http_request ($integration, $orig, @args) {
   # Without a guard to hold, AnyEvent::HTTP returns none: a guard dropped
   # right away would cancel the request
   my $want = wantarray;
-  my @result;
-  try_catch(
-    sub {
-      if    ($want)         { @result = $orig->(@call) }
-      elsif (defined $want) { $result[0] = $orig->(@call) }
-      else                  { $orig->(@call) }
+  return Sentry::Guard->call(
+    sub { $orig->(@call) },
+    sub ($failed, $) { $integration->_record($request, _FAILED) if $failed },
+    sub (@result) {
+      $integration->_cancel_with($request, $result[0]) if defined $want;
     },
-    sub ($error) {
-      Sentry::Integration::Base::guarded(
-        sub { $integration->_record($request, _FAILED) });
-      die $error;
-    }
   );
-  return if !defined $want;
-  Sentry::Integration::Base::guarded(
-    sub { $integration->_cancel_with($request, $result[0]) });
-  return $want ? @result : $result[0];
 }
 
 # Starts the span and returns the copy of the headers that carries the

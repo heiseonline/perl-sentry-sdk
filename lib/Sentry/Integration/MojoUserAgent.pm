@@ -1,6 +1,7 @@
 package Sentry::Integration::MojoUserAgent;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Guard ();
 use Sentry::Scope ();
 
 sub origin ($self) {'auto.http.mojo_useragent'}
@@ -31,7 +32,9 @@ sub install ($self) {
         }
       ) if $cb;
 
-      my $result = $orig->($ua, $tx);
+      # The response has arrived when start() returns, unless it died
+      my $result = Sentry::Guard->call(sub { $orig->($ua, $tx) },
+        sub ($failed, $) { $on_response->($tx, $failed) });
       Sentry::Integration::Base::guarded(sub { $on_response->($result) });
       return $result;
     }
@@ -75,7 +78,7 @@ sub _start ($self, $tx) {
     sub (@args) { $req->headers->header(@args) }
   );
 
-  return sub ($tx) {
+  return sub ($tx, $died = !!0) {
     my $status = $tx->res->code;
 
     $scope->add_breadcrumb({
@@ -87,7 +90,9 @@ sub _start ($self, $tx) {
       if $self->breadcrumbs;
 
     return unless $span;
-    if ($status) {
+    if ($died) {
+      $span->status('internal_error');
+    } elsif ($status) {
       $span->set_http_status($status);
       $self->set_response_length($span, $tx->res->headers->content_length);
     } elsif ($tx->error) {

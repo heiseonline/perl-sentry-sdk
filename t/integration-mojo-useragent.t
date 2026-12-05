@@ -65,6 +65,17 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       ];
   };
 
+  it 'finishes the span of a blocking request that dies as failed' => sub {
+    Sentry::Scope->get_current_scope->set_span($span);
+    $ua->on(start => sub (@) { die "refused\n" });
+
+    my $error = eval { $ua->get('/created'); 1 } ? undef : $@;
+
+    my ($child) = $span->spans->@*;
+    is_deeply [$error, $child->status, defined $child->timestamp],
+      ["refused\n", 'internal_error', !!1];
+  };
+
   # Relative: the request goes to the application's own server
   it 'records the query apart from the URL' => sub {
     Sentry::Scope->get_current_scope->set_span($span);

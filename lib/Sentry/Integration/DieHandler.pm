@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use B                            ();
 use List::Util                   qw(any);
+use Sentry::Guard                ();
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
@@ -39,19 +40,12 @@ sub setup_once ($self, $add_global_event_processor) {
   return;
 }
 
-# Loads PadWalker now, not at the first die: in the parent of preforked
-# workers, before requests
-sub setup ($self, $client) {
-  $client->local_variables;
-  return;
-}
-
 sub _handler_before ($previous) {
   return sub {
     my ($exception) = @_;
 
     # The innermost frame is the die itself
-    _on_die($exception, Sentry::Stacktrace->from_caller->caller_frames)
+    _on_die($exception, Sentry::Stacktrace->frames_from_caller)
       if defined $exception;
 
     # perl calls no die handler that is running already, e.g. CGI::Carp's
@@ -98,7 +92,11 @@ sub _wrapping_by_mojolicious ($code, $exception, @rest) {
 # program with $! or $? as exit status, if set.
 sub _on_die ($exception, $frames) {
   local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
-  my $ends_program = !$Program_ends && _ends_program();
+  my $catching_height = _catching_height($frames);
+  Sentry::Guard->thrown($exception, $catching_height);
+
+  my $ends_program
+    = !$Program_ends && defined $catching_height && !$catching_height;
   Sentry::Integration::Base::guarded(sub {
     $exception = _without_cgi_carp_stamp($exception) if $ends_program;
     my $local_variables = Sentry::Scope->get_client->local_variables;
@@ -109,8 +107,18 @@ sub _on_die ($exception, $frames) {
     Sentry::Stacktrace::Registry->mark_reported($exception)
       if $Rethrowing_reported;
 
-    _capture_uncaught($exception) if $ends_program;
+    _end_program($exception) if $ends_program;
   });
+  return;
+}
+
+# Code of the SDK around the application (e.g. a framework's request) that
+# captures the exceptions it fails with learns about it while perl unwinds
+# (see Sentry::Guard), with the request's data: it captures this one, too
+sub _end_program ($exception) {
+  $Program_ends = 1;
+  _capture_uncaught($exception)
+    if !Sentry::Guard->hand_over_uncaught($exception);
   return;
 }
 
@@ -136,30 +144,29 @@ sub _without_cgi_carp_stamp ($exception) {
   return join '', map {s/\A$prefix//r} @lines;
 }
 
-# $^S is undef while perl compiles, also inside an eval; then only the
-# stack tells. BEGIN blocks look like an eval BLOCK in it.
-sub _ends_program () {
-  return !$^S if defined $^S;
+# The frames from the outermost to the eval catching an exception thrown
+# with $frames on the stack: 0 if none catches it and it ends the program,
+# undef if the stack shows none of the eval perl tells of. $^S is undef
+# while perl compiles, also inside an eval; then only the stack tells.
+# BEGIN blocks look like an eval BLOCK in it.
+sub _catching_height ($frames) {
+  return 0 if defined $^S && !$^S;
 
-  my $inner = q{};
-  for (my $level = 1; my @frame = caller $level; $level++) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
-    my ($subroutine, $eval_text, $is_require) = @frame[
-      Sentry::Stacktrace::CALLER_SUBROUTINE,
-      Sentry::Stacktrace::CALLER_EVALTEXT,
-      Sentry::Stacktrace::CALLER_IS_REQUIRE
-    ];
-    return 0
-      if $subroutine eq '(eval)'
-      && !$is_require
-      && (defined $eval_text || $inner !~ /::BEGIN\z/);
-    $inner = $subroutine;
+  for my $index (0 .. $frames->$#*) {
+    my $frame = $frames->[$index];
+    next
+      if $frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] ne '(eval)'
+      || $frame->[Sentry::Stacktrace::CALLER_IS_REQUIRE];
+    return $frames->@* - $index
+      if defined $frame->[Sentry::Stacktrace::CALLER_EVALTEXT]
+      || !$index
+      || $frames->[$index - 1][Sentry::Stacktrace::CALLER_SUBROUTINE]
+      !~ /::BEGIN\z/;
   }
-  return 1;
+  return $^S ? undef : 0;
 }
 
 sub _capture_uncaught ($exception) {
-  $Program_ends = 1;
-
   my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
   return
        if !$integration

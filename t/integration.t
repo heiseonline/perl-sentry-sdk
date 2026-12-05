@@ -257,6 +257,78 @@ describe 'in_span()' => sub {
 
     is_deeply \@status, [Errno::ENOENT(), 256];
   };
+
+  context 'with code that dies inside nested spans' => sub {
+    my ($parent, @handled, @statuses, $error);
+
+    before each => sub {
+      Sentry::Scope->_reset;
+      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+      $parent = Sentry::Tracing::Span->new;
+      Sentry::Scope->get_current_scope->set_span($parent);
+      (@handled, @statuses) = ();
+
+      my $integration = My::Integration->new;
+      local $SIG{__DIE__} = sub ($message) { push @handled, $message };
+      my $nested = sub ($op, $code) {
+        $integration->in_active_span({ op => $op },
+          $code, sub ($span, $error, @) { push @statuses, [$op, $error] });
+      };
+      $error = eval {
+        $nested->(
+          outer => sub ($) {
+            $nested->(inner => sub ($) { die "failed\n" });
+          }
+        );
+        1;
+      } ? undef : $@;
+    };
+
+    it "runs the application's die handler once" => sub {
+      is_deeply [\@handled, $error], [["failed\n"], "failed\n"];
+    };
+
+    it 'finishes every span as failed, innermost first' => sub {
+      my ($outer) = $parent->spans->@*;
+      my ($inner) = $outer->spans->@*;
+      is_deeply [
+        \@statuses,
+        [map { [$_->status, defined $_->timestamp] } $outer, $inner]
+        ],
+        [
+          [[inner => "failed\n"],   [outer => "failed\n"]],
+          [['internal_error', !!1], ['internal_error', !!1]]
+        ];
+    };
+  };
+
+  it "leaves \$@ to the caller's code, as without the SDK" => sub {
+    my $integration = My::Integration->new;
+    my @seen;
+    $@ = "earlier\n";
+    $integration->in_span({ op => 'test' }, sub ($) { push @seen, $@ });
+    push @seen, $@;
+    $integration->in_span(
+      { op => 'test' },
+      sub ($) {
+        eval { die "inner\n" }
+      }
+    );
+    push @seen, $@;
+
+    is_deeply \@seen, ["earlier\n", "earlier\n", "inner\n"];
+  };
+
+  it 'keeps the calling context' => sub {
+    my $integration = My::Integration->new;
+    my @contexts;
+    my $code   = sub ($) { push @contexts, wantarray; return (1, 2) };
+    my @list   = $integration->in_span({ op => 'test' }, $code);
+    my $scalar = $integration->in_span({ op => 'test' }, $code);
+    $integration->in_span({ op => 'test' }, $code);
+
+    is_deeply [\@contexts, \@list, $scalar], [[!!1, !!0, undef], [1, 2], 2];
+  };
 };
 
 describe 'in_active_span()' => sub {

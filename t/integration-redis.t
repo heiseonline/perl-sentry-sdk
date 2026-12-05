@@ -225,6 +225,17 @@ for my $client (@clients) {
           [1, [['internal_error', 1]]];
       };
 
+      # E.g. the connection is lost before the replies arrive
+      it 'ends the spans as failed when the callback is never called' => sub {
+        $redis->set('other', 'text', sub (@) { });
+        undef $redis;
+
+        is_deeply [
+          map { [$_->description, $_->status, defined $_->timestamp] }
+            $span->spans->@*
+        ], [[q{SET 'other' [Filtered]}, 'internal_error', 1]];
+      };
+
       it 'calls them without span' => sub {
         Sentry::Scope->get_current_scope->set_span(undef);
         my @replies;

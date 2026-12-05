@@ -1,16 +1,15 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                    qw(blessed weaken);
-use Sentry::Integration::DieHandler ();
-use Sentry::Integration::Patcher    ();
-use Sentry::Runtime                 qw(PSGI);
-use Sentry::Scope                   ();
-use Sentry::Stacktrace              ();
-use Sentry::Stacktrace::Registry    ();
-use Sentry::Try                     qw(try_catch);
-use Sentry::Web::Request            qw(guarded);
-use Sentry::Web::RequestData::CGI   ();
+use Scalar::Util                  qw(blessed weaken);
+use Sentry::Guard                 ();
+use Sentry::Integration::Patcher  ();
+use Sentry::Runtime               qw(PSGI);
+use Sentry::Scope                 ();
+use Sentry::Stacktrace            ();
+use Sentry::Stacktrace::Registry  ();
+use Sentry::Web::Request          qw(guarded);
+use Sentry::Web::RequestData::CGI ();
 
 use constant {
   _HTTP_OK                    => 200,
@@ -86,11 +85,14 @@ sub _is_active () {
 # Exceptions in cgiapp_init or setup
 sub _new ($orig, @args) {
   return $orig->(@args) if !_is_active();
-  return try_catch(
+  return Sentry::Guard->capturing(
     sub { $orig->(@args) },
-    sub ($error) {
-      guarded(sub { _capture_unhandled($error); _fail_outer_request() });
-      Sentry::Integration::DieHandler->rethrow_reported($error);
+    sub ($failed, $error) {
+      return if !$failed;
+      guarded(sub {
+        _capture_unhandled($error) if defined $error;
+        _fail_outer_request();
+      });
     }
   );
 }
@@ -100,13 +102,8 @@ sub _run ($orig, $c, @args) {
   $c->{ +__PACKAGE__ } = {};
 
   my $response = Sentry::Web::Request->in_scopes(sub ($) {
-    return try_catch(
-      sub { $orig->($c, @args) },
-      sub ($error) {
-        _end_failed_request($c, $error);
-        Sentry::Integration::DieHandler->rethrow_reported($error);
-      }
-    );
+    return Sentry::Guard->capturing(sub { $orig->($c, @args) },
+      sub ($failed, $error) { _end_failed_request($c, $error) if $failed });
   });
 
   # The client gets the response printed so far while the events are sent.
@@ -265,9 +262,11 @@ sub _capture_error ($state) {
 sub _end_failed_request ($c, $error) {
   my $state = delete $c->{ +__PACKAGE__ } // {};
   guarded(sub {
-    exists $state->{error} && !$state->{answered}
-      ? _capture_error($state)
-      : _capture_unhandled($error);
+    if (exists $state->{error} && !$state->{answered}) {
+      _capture_error($state);
+    } elsif (defined $error) {
+      _capture_unhandled($error);
+    }
     my $request = $state->{request} or return _fail_outer_request();
     $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR)
       ->release_before_response;
