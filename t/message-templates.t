@@ -178,14 +178,41 @@ describe 'capture_message' => sub {
         ];
     };
 
-    it 'warns about a capture context after a level' => sub {
-      my $message;
+    it 'takes a level and a capture context' => sub {
+      my @messages;
       my $stderr = capture_stderr {
-        $message
-          = sent_message('Payment provider slow', 'warning', { tags => {} });
+        @messages = (
+          sent_message(
+            'Payment provider slow',
+            'warning',
+            { tags => { shop => 'books' } }
+          ),
+          sent_message(
+            'Cart %s failed', ['6f1c'],
+            'warning', { tags => { shop => 'books' } }
+          ),
+        );
       };
-      is_deeply [$message, scalar $stderr =~ /ignoring the capture context/],
-        [{ level => 'warning', message => 'Payment provider slow' }, 1];
+      is_deeply [$stderr, \@messages],
+        [
+          '',
+          [
+            {
+              level   => 'warning',
+              message => 'Payment provider slow',
+              tags    => { shop => 'books' },
+            },
+            {
+              level    => 'warning',
+              tags     => { shop => 'books' },
+              logentry => {
+                message   => 'Cart %s failed',
+                params    => ['6f1c'],
+                formatted => 'Cart 6f1c failed',
+              },
+            },
+          ]
+        ];
     };
   };
 };

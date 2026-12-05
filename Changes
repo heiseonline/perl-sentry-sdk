@@ -30,7 +30,9 @@ Revision history for Sentry-SDK
       which it ignores only numbers and the like, so that names, codes and
       paths no longer open an issue each. The event carries template,
       parameters and formatted text as logentry. A list after the message
-      is the parameters; the level or capture context follows it.
+      is the parameters; the level, the capture context or both follow it.
+    - capture_message takes a level and a capture context together:
+      capture_message($message, 'warning', { tags => ... }) died before.
     - Errors in Template Toolkit templates are grouped by template: a
       Template::Exception gets the stack trace of the place the error came
       from, with an in-app frame for each template on the way (module and

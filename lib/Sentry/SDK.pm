@@ -156,16 +156,17 @@ sub _capture_context ($capture_context) {
   return { capture_context => ref $capture_context ? $capture_context : undef };
 }
 
-# The capture context is never a list: one after the message is the
-# parameters of a template, as for Sentry::SDK->logger
+# Each argument is told by its type: a list after the message is the
+# parameters of a template (as for Sentry::SDK->logger), text the level, a
+# hash the capture context
 sub capture_message ($package, $message, @arguments) {
-  my $parameters = ref $arguments[0] eq 'ARRAY' ? shift @arguments : undef;
+  my $parameters = ref $arguments[0] eq 'ARRAY'     ? shift @arguments : undef;
+  my $level      = @arguments && !ref $arguments[0] ? shift @arguments : undef;
   my ($capture_context, @ignored) = @arguments;
   Sentry::Logger::logger()
-    ->warn('capture_message: ignoring the capture context after the level')
+    ->warn('capture_message: ignoring arguments after the capture context')
     if @ignored;
 
-  my $level = ref $capture_context ? undef : $capture_context;
   return Sentry::Scope->get_current_scope->capture_message(
     $parameters && $parameters->@*
     ? Sentry::LogEntry->new(template => $message, parameters => $parameters)
@@ -1853,17 +1854,24 @@ the user. C<undef> if none was sent.
   Sentry::SDK->capture_message('Payment provider slow');
   Sentry::SDK->capture_message('Payment provider slow', 'warning');
   Sentry::SDK->capture_message('Payment provider slow', \%capture_context);
+  Sentry::SDK->capture_message('Payment provider slow', 'warning',
+    \%capture_context);
 
   Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count]);
   Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
     'warning');
   Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
     \%capture_context);
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
+    'warning', \%capture_context);
 
 Captures a message (level C<info> unless given) and returns the event id,
 C<undef> if nothing was sent. The capture context is the data of this event
 only, as for L</capture_exception> (C<level>, C<tags>, C<extra>,
-C<contexts>, C<user>, C<fingerprint>).
+C<contexts>, C<user>, C<fingerprint>). Each argument after the message is
+optional and told by its type, in this order: the parameters (a list), the
+level (text), the capture context (a hash); a C<level> in the capture
+context takes precedence over the level argument.
 
 Sentry groups messages by their text, of which it ignores only numbers,
 UUIDs and the like, not names, product codes or paths:
@@ -1875,8 +1883,9 @@ event gets a
 L<logentry|https://develop.sentry.dev/sdk/data-model/event-payloads/message/>
 with the template as C<message>, the parameters as C<params> and the text
 as C<formatted>, which L</before_send> can change, e.g. to remove a
-parameter; such an event has no C<message>. The parameters are data of the event like C<extra>, limited by
-L</max_value_length> and the other limits. Scrubbing (see L</denylist>)
+parameter; such an event has no C<message>. The parameters are data of
+the event like C<extra>, limited by L</max_value_length> and the other
+limits. Scrubbing (see L</denylist>)
 goes by names, which they have none of: like the text of a message, they
 are sent as they are.
 
