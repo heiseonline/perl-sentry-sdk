@@ -1,6 +1,7 @@
 package Sentry::Options;
 use Sentry::Base;
 
+use Carp           ();
 use Cwd            ();
 use Hash::Util     qw(lock_hashref);
 use List::Util     qw(any);
@@ -10,6 +11,9 @@ use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Sentry::Try    qw(try_catch);
+
+# Unknown options die (with debug) where init or update_callbacks was called
+our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
 
 # Options are validated once at init: the code reading them runs inside
 # instrumented calls of the application and must not die on bad values.
@@ -113,13 +117,12 @@ my %DEFAULTS = (
 # if unset). Locked: they are shared by all code of the client, and a
 # misspelled name in the SDK dies instead of reading undef.
 sub new ($class, $given = {}) {
-  _warn_about_unknown($given);
-
   my %options;
   for my $name (sort keys %VALIDATORS) {
     my ($value) = _validated($name, $given->{$name});
     $options{$name} = $value // _default($name);
   }
+  _report_unknown($given, $options{debug});
 
   my $self = bless \%options, ref $class || $class;
   lock_hashref($self);
@@ -130,7 +133,7 @@ sub new ($class, $given = {}) {
 # those are validated again, as this runs per request. An invalid value
 # keeps the previous one, undef restores the default.
 sub with ($self, $changes) {
-  _warn_about_unknown($changes);
+  _report_unknown($changes, $self->{debug});
   my %options = $self->%*;
   for my $name (sort grep { exists $VALIDATORS{$_} } keys $changes->%*) {
     my ($value) = _validated($name, $changes->{$name}) or next;
@@ -152,14 +155,17 @@ sub callback_names ($package) {
 }
 
 # Like sentry-python, which raises a TypeError, but a library loaded in
-# production must not die: a misspelled option is reported once per process
+# production must not die: a misspelled option is reported once per
+# process. While debugging, dying is what gets it fixed.
 {
   my %warned;
 
-  sub _warn_about_unknown ($given) {
+  sub _report_unknown ($given, $debug) {
+    my @unknown = sort grep { !exists $VALIDATORS{$_} } keys $given->%*;
+    Carp::croak("Unknown option @{[ join q{, }, @unknown ]}")
+      if $debug && @unknown;
     logger->warn("Ignoring unknown option $_")
-      for grep { !exists $VALIDATORS{$_} && !$warned{$_}++ }
-      sort keys $given->%*;
+      for grep { !$warned{$_}++ } @unknown;
     return;
   }
 }
@@ -486,7 +492,7 @@ Used by the SDK; not part of the public API, may change without notice.
 
 Validates the options: an invalid value is replaced by the default with a
 warning, an unknown option is dropped with a warning (once per process and
-name).
+name), or dies with the option C<debug>.
 
 =head2 with
 

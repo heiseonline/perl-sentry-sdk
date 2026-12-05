@@ -11,6 +11,11 @@ Revision history for Sentry-SDK
       send_default_pii => "false" sent personal data. Other values are
       ignored with a warning. Migration: pass booleans or one of those words.
 
+  New features
+
+    - With the option debug, init dies on an unknown (e.g. misspelled)
+      option instead of warning once, as sentry-python does.
+
   Fixes
 
     Events that were lost

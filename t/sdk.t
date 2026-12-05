@@ -189,6 +189,20 @@ describe 'Sentry::SDK' => sub {
         ['', ['Sentry::SDK sends nothing'], ['Sentry::SDK sends nothing'], ''];
     };
 
+    # A typo found while debugging is cheap; in production a warning must do
+    it 'dies on unknown options with debug, at the call of init' => sub {
+      my $line   = __LINE__ + 2;
+      my $stderr = capture_stderr {
+        eval { Sentry::SDK->init({ debug => 1, traces_sample_rat => 1 }); 1 }
+      };
+      my $error = $@;
+      logger->active_contexts([]);
+
+      is_deeply [$error, $stderr],
+        ["Unknown option traces_sample_rat at ${\ __FILE__ } line $line.\n",
+          ''];
+    };
+
     it 'disables SDK if DSN is empty' => sub {
       Sentry::SDK->init({ dsn => '' });
 

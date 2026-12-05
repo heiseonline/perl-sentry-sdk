@@ -995,11 +995,12 @@ Without a DSN, C<init> says so in a CGI or FastCGI request (once per
 process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
 option turns the SDK off without that message.
 
-Invalid values are replaced by the default and unknown options are
-ignored, each with a warning (unknown ones once per process): a library
-loaded in production must not die over its configuration, unlike
-sentry-python, which raises an error. The client keeps the options it
-uses, see L<Sentry::Client/"get_options">.
+Invalid values are replaced by the default and unknown options are ignored,
+each with a warning (unknown ones once per process): a library loaded in
+production must not die over its configuration, unlike sentry-python, which
+raises an error. With L</debug>, C<init> dies on an unknown option instead,
+so that a misspelled one is noticed while developing. The client keeps the
+options it uses, see L<Sentry::Client/"get_options">.
 
 Options that turn something on or off take Perl's booleans (C<1>, C<0>,
 C<''>, C<undef>, C<!!1>, C<!!0>), JSON booleans (L<JSON::PP::Boolean>, as
