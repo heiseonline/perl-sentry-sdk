@@ -89,13 +89,22 @@ has frames => sub ($self) { [$self->_build_frames] };
 # The current stack as seen by the calling subroutine: the innermost frame is
 # the place where it was called
 sub from_caller ($package, @attributes) {
-  my @frames;
-  my $level = 1;
-  while (my @caller = caller($level++)) {
-    push @frames, [@caller[0 .. CALLER_IS_REQUIRE]];
-  }
+  return $package->new(caller_frames => _frames(2), @attributes);
+}
 
-  return $package->new(caller_frames => \@frames, @attributes);
+# Its frames only, in caller() layout: for the die handler, at every die
+sub frames_from_caller ($package) {
+  return _frames(2);
+}
+
+# The frames from caller($level) of this on. Whole, as caller() returns
+# them: copying a slice costs more than calling it.
+sub _frames ($level) {
+  my @frames;
+  while (my @caller = caller $level++) {
+    push @frames, \@caller;
+  }
+  return \@frames;
 }
 
 # caller() reports the subroutine that was called at a location, Sentry wants

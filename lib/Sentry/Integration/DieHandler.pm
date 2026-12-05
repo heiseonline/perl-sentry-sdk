@@ -52,7 +52,7 @@ sub _handler_before ($previous) {
     my ($exception) = @_;
 
     # The innermost frame is the die itself
-    _on_die($exception, Sentry::Stacktrace->from_caller->caller_frames)
+    _on_die($exception, Sentry::Stacktrace->frames_from_caller)
       if defined $exception;
 
     # perl calls no die handler that is running already, e.g. CGI::Carp's

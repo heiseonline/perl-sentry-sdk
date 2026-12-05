@@ -43,6 +43,10 @@ Revision history for Sentry-SDK
       DBI query of a CGI::Application behind the Plack middleware), each run
       costing a stack walk of the SDK's die handler; $^S is as without
       the SDK.
+    - The die handler, which runs at every die, also of exceptions caught
+      right away, takes the stack without copying its frames and tells a
+      rethrow from another throw of the same message without building
+      strings of every frame: about half the time it took per die.
 
   Fixes
 
