@@ -6,6 +6,7 @@ use IO::Select;
 use IO::Socket::INET;
 use IO::Socket::SSL        ();
 use IO::Socket::SSL::Utils qw(CERT_create PEM_cert2file PEM_key2file);
+use Local::Wait            ();
 use POSIX                  ();
 use Time::HiRes;
 
@@ -177,6 +178,14 @@ sub stop ($self) {
   kill 'TERM', $self->_pid;
   waitpid $self->_pid, 0;
   return;
+}
+
+# Lets the server record what it answered (it does so after the response)
+# before stopping it, at most $timeout seconds. Not for requests bigger than
+# the pipe's buffer, which block the server until requests() reads them.
+sub finish ($self, $timeout = 5) {
+  $self->stop if !Local::Wait::wait_for_exit($self->_pid, $timeout);
+  return $self;
 }
 
 1;

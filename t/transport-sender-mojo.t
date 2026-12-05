@@ -331,11 +331,12 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       my $timeout = Mojo::IOLoop->timer(5 => sub { Mojo::IOLoop->stop });
       Mojo::IOLoop->start;
       Mojo::IOLoop->remove($timeout);
-      $server->stop;
+
+      $server->finish;
       return [
         $res->code,
         $res->content->is_multipart ? 'multipart' : $res->content->body_size,
-        !!($server->requests->[0] =~ /^Accept-Encoding:/mi)
+        !!(($server->requests->[0] // '') =~ /^Accept-Encoding:/mi)
       ];
     };
 
@@ -581,7 +582,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         in_loop(sub { send_event($transport) });
         $transport->flush(5);
       };
-      $server->stop;
+      $server->finish;
       return [scalar $server->requests->@*, $stderr];
     };
 
