@@ -66,27 +66,42 @@ sub _drop_phantom ($event, $hint) {
 }
 
 sub install ($self) {
-  $self->_patch_all('Mojo::Promise', \&_with_bound_callbacks, _PROMISE_METHODS);
-  $self->_patch_all($_->[0], \&_with_bound_loop_callbacks, $_->@[1 .. $_->$#*])
-    for _LOOP_METHODS;
+  $self->_patch_all('Mojo::Promise', \&_with_bound_callbacks,
+    [_PROMISE_METHODS]);
+
+  # A promise settles through a next tick (or a timer) of its own, whose
+  # callback only calls those registered with then etc., bound already
+  $self->_patch_all(
+    $_->[0],
+    \&_with_bound_loop_callbacks,
+    [$_->@[1 .. $_->$#*]],
+    records => \&_is_not_from_promise
+  ) for _LOOP_METHODS;
 
   # Private, but shared by run and run_p in Mojolicious 8 and 9
-  $self->_patch_all('Mojo::IOLoop::Subprocess', \&_traced_subprocess, '_start');
+  $self->_patch_all('Mojo::IOLoop::Subprocess', \&_traced_subprocess,
+    ['_start']);
 
   return;
 }
 
 # Promises can be awaited since Mojolicious 9: then AWAIT_ON_READY must be
 # there, otherwise it need not
-sub _patch_all ($self, $package, $wrapper, @methods) {
+sub _patch_all ($self, $package, $wrapper, $methods, %options) {
   Sentry::Integration::Patcher::when_loaded(
     $package => sub {
-      $self->patch($package, $package, $_, $wrapper)
+      $self->patch($package, $package, $_, $wrapper, %options)
         for grep { $_ ne 'AWAIT_ON_READY' || $package->can('AWAIT_GET') }
-        @methods;
+        $methods->@*;
     }
   );
   return;
+}
+
+# Called by the wrapper of the patched method: its caller is the caller of
+# the method (see Sentry::Integration::Patcher)
+sub _is_not_from_promise (@) {
+  return (caller 1)[0] ne 'Mojo::Promise';
 }
 
 # Methods used beyond the patched ones: errors of callbacks reach Sentry via
@@ -141,41 +156,43 @@ sub _is_request_to_sentry ($tx = undef, @) {
     && $tx->req->headers->header('x-sentry-auth'));
 }
 
+# The callbacks of promises, which do not run after exit (see
+# _bind_loop_callback): neither does the next tick settling a promise
 sub _bind ($self, $cb) {
-  return $cb if ref $cb ne 'CODE' || !$self->async_context;
-  return Sentry::Scope->bind_scopes($cb);
-}
-
-sub _bind_loop_callback ($self, $loop, $cb) {
   return $cb if ref $cb ne 'CODE';
-
-  if ($self->capture_errors) {
-    _watch_errors($loop);
-    $cb = _noting_failure($cb);
-  }
-  return _not_after_exit($self->_bind($cb));
+  my $unless_exiting = sub {
+    return if is_exiting();
+    return $cb->(@_);
+  };
+  return $self->async_context
+    ? Sentry::Scope->bind_scopes($unless_exiting)
+    : $unless_exiting;
 }
 
 # The SDK runs the loop at exit to finish sending, after the application
 # stopped it: callbacks of the application must not run then, they would
 # find it torn down (e.g. the heartbeat of a stopped prefork worker). The
 # timeouts Mojo::UserAgent sets for the SDK's requests do not run either:
-# shutdown_timeout bounds the wait.
-sub _not_after_exit ($cb) {
-  return sub {
-    return if is_exiting();
-    return $cb->(@_);
-  };
-}
+# shutdown_timeout bounds the wait. One closure for that and the failure,
+# inside the scopes: callbacks may be registered per request and more.
+sub _bind_loop_callback ($self, $loop, $cb) {
+  return $cb if ref $cb ne 'CODE';
 
-# The loop ignores what its callbacks return
-sub _noting_failure ($cb) {
-  return sub {
+  my $capture_errors = $self->capture_errors;
+  _watch_errors($loop) if $capture_errors;
+
+  # The loop ignores what its callbacks return
+  my $callback = sub {
+    return           if is_exiting();
+    return $cb->(@_) if !$capture_errors;
     my $guard = Sentry::Guard->new(\&_note_failure);
     $cb->(@_);
     $guard->dismiss;
     return;
   };
+  return $self->async_context
+    ? Sentry::Scope->bind_scopes($callback)
+    : $callback;
 }
 
 # While the reactor's eval unwinds the callback, in its scopes
@@ -325,8 +342,8 @@ L<Mojo::Reactor/"error">).
 When the process exits with events still being sent in the background
 (e.g. a prefork worker stopped gracefully), the SDK runs the stopped loop
 until Sentry has answered (see L<Sentry::SDK/"flush">). The callbacks of
-timers and requests above (and with them those of promises, which settle
-through timers) do not run then: the application has ended. Events of
+timers, requests and promises above do not run then: the application has
+ended. Events of
 streams and other event emitters still do.
 
 Runs of L<Mojo::IOLoop::Subprocess> are recorded as span (op C<subprocess>)

@@ -59,6 +59,11 @@ Revision history for Sentry-SDK
       override of readpipe, which must exist from loading on, passes the
       command on with goto instead of running the recording path (0.5
       instead of 3 us per command besides starting the process).
+    - Mojo::IOLoop no longer binds the next tick through which a promise
+      settles: its callbacks are bound when registered with then, catch,
+      finally or await. Callbacks of the loop get one closure instead of
+      three. A promise with three callbacks costs some 30 instead of
+      48 us.
 
   Fixes
 

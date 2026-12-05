@@ -112,6 +112,36 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         [('registered') x 4, 'process'];
     };
 
+    it 'binding the callbacks of promises once, when registered' => sub {
+      my $promise = Mojo::Promise->new;
+      my $settled = 0;
+      $promise->then(sub (@) { $settled++ })->then(sub (@) { $settled++ });
+
+      my $bound = 0;
+      my $bind  = \&Sentry::Scope::bind_scopes;
+      no warnings 'redefine';
+      local *Sentry::Scope::bind_scopes
+        = sub (@args) { $bound++; $bind->(@args) };
+      $promise->resolve;
+      Mojo::IOLoop->one_tick while $settled < 2;
+
+      is_deeply [$settled, $bound], [2, 0];
+    };
+
+    it 'not once the process exits, neither those of promises' => sub {
+      my @ran;
+      my $promise = Mojo::Promise->new;
+      $promise->then(sub (@) { push @ran, 'then' });
+      Mojo::IOLoop->timer(0 => sub { push @ran, 'timer' });
+
+      no warnings 'redefine';
+      local *Sentry::Integration::MojoIOLoop::is_exiting = sub {1};
+      $promise->resolve;
+      Mojo::IOLoop->one_tick for 1 .. 3;
+
+      is_deeply \@ran, [];
+    };
+
     it 'timers, recurring timers and next ticks of the loop' => sub {
       my $loop = Mojo::IOLoop->singleton;
       is_deeply seen_by_callbacks(
