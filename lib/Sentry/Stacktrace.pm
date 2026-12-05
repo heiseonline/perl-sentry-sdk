@@ -1,12 +1,13 @@
 package Sentry::Stacktrace;
 use Sentry::Base -base;
 
-use Carp                       qw(croak);
-use List::Util                 qw(any);
-use Scalar::Util               qw(blessed);
-use Sub::Util                  qw(set_subname subname);
-use Sentry::Stacktrace::Frame  ();
-use Sentry::Stacktrace::Origin ();
+use Carp                         qw(croak);
+use List::Util                   qw(any);
+use Scalar::Util                 qw(blessed);
+use Sub::Util                    qw(set_subname subname);
+use Sentry::Integration::Patcher ();
+use Sentry::Stacktrace::Frame    ();
+use Sentry::Stacktrace::Origin   ();
 
 # Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
 # wantarray, evaltext, is_require]. Also used by other modules handling
@@ -102,7 +103,9 @@ sub is_dying_package ($package, $name) {
 # stays when the code is edited. Named ones keep their name, also those
 # named already.
 sub name_anonymous_sub ($package, $code, $name) {
-  return if ref $code ne 'CODE';
+  return
+    if ref $code ne 'CODE'
+    || defined Sentry::Integration::Patcher::wrapped_method($code);
   my ($code_package) = subname($code) =~ /\A(.*)::__ANON__\z/s or return;
   set_subname("${code_package}::$name", $code);
   return;
