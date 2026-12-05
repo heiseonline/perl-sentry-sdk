@@ -881,10 +881,12 @@ L</Mojolicious> for L<Mojolicious::Lite>).
 =head2 Event loops
 
 Callbacks of L<Mojo::IOLoop>, L<Mojo::Promise>
-(L<Sentry::Integration::MojoIOLoop>) and L<AnyEvent> watchers, condition
-variables and handles (L<Sentry::Integration::AnyEvent>, any backend) run
-in the scopes they were registered in: the user, tags and the span of a
-request reach the events and spans of its callbacks.
+(L<Sentry::Integration::MojoIOLoop>), L<AnyEvent> watchers, condition
+variables and handles (L<Sentry::Integration::AnyEvent>, any backend),
+L<Future>s and C<await> in async subs (L<Sentry::Integration::Future>) and
+of L<IO::Async> loops and notifiers (L<Sentry::Integration::IOAsync>, any
+loop class) run in the scopes they were registered in: the user, tags and
+the span of a request reach the events and spans of its callbacks.
 
   my $cv = AE::cv;
   Sentry::SDK->with_isolation_scope(sub ($scope) {
@@ -896,6 +898,18 @@ request reach the events and spans of its callbacks.
     };
   });
   $cv->recv;
+
+A L<Coro> thread starts with clones of the scopes it was created in
+(L<Sentry::Integration::Coro>): what it sets stays its own, and threads
+running in turns never see each other's data.
+
+  Sentry::SDK->with_isolation_scope(sub ($scope) {
+    Sentry::SDK->set_user({ id => $job->user_id });
+    async {
+      Sentry::SDK->set_tag(step => 'export');    # this thread only
+      eval { $job->export; 1 } or Sentry::SDK->capture_exception($@);    # has the user
+    };
+  });
 
 Other callbacks can be bound with L<Sentry::Scope/"bind_scopes">.
 

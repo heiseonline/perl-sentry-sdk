@@ -63,8 +63,12 @@ Callbacks of non-blocking code run after the block that registered them has
 been left. Callbacks of [Mojo::Promise](https://metacpan.org/pod/Mojo%3A%3APromise), [Mojo::IOLoop](https://metacpan.org/pod/Mojo%3A%3AIOLoop) timers and
 non-blocking [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) requests take the scopes along (see
 [Sentry::Integration::MojoIOLoop](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMojoIOLoop)), as do those of [AnyEvent](https://metacpan.org/pod/AnyEvent) (see
-[Sentry::Integration::AnyEvent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEvent)) and [AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP) requests; for
-others use ["bind\_scopes" in Sentry::Scope](https://metacpan.org/pod/Sentry%3A%3AScope#bind_scopes).
+[Sentry::Integration::AnyEvent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEvent)), [AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP) requests, [Future](https://metacpan.org/pod/Future)s
+and `await` of [Future::AsyncAwait](https://metacpan.org/pod/Future%3A%3AAsyncAwait) (see [Sentry::Integration::Future](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AFuture))
+and [IO::Async](https://metacpan.org/pod/IO%3A%3AAsync) (see [Sentry::Integration::IOAsync](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AIOAsync)); for others use
+["bind\_scopes" in Sentry::Scope](https://metacpan.org/pod/Sentry%3A%3AScope#bind_scopes). Threads of [Coro](https://metacpan.org/pod/Coro) start with clones of
+the scopes they were created in and keep them to themselves, whichever
+thread runs when (see [Sentry::Integration::Coro](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ACoro)).
 
 # DISTRIBUTED TRACING
 
@@ -389,6 +393,20 @@ Runtime (default):
 
     Scopes of callbacks of [AnyEvent](https://metacpan.org/pod/AnyEvent) watchers, condition variables,
     [AnyEvent::Handle](https://metacpan.org/pod/AnyEvent%3A%3AHandle) and [AnyEvent::DNS](https://metacpan.org/pod/AnyEvent%3A%3ADNS), with any backend.
+
+- [Sentry::Integration::Future](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AFuture)
+
+    Scopes of callbacks of [Future](https://metacpan.org/pod/Future)s and of `await` in async subs of
+    [Future::AsyncAwait](https://metacpan.org/pod/Future%3A%3AAsyncAwait).
+
+- [Sentry::Integration::IOAsync](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AIOAsync)
+
+    Scopes of callbacks given to [IO::Async](https://metacpan.org/pod/IO%3A%3AAsync) loops and of the event handlers
+    of its notifiers, with any loop class.
+
+- [Sentry::Integration::Coro](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ACoro)
+
+    Scopes of their own for every [Coro](https://metacpan.org/pod/Coro) thread.
 
 - [Sentry::Integration::FunctionsToTrace](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AFunctionsToTrace)
 

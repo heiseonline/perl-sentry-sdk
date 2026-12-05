@@ -12,6 +12,28 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Scopes reach asynchronous code beyond Mojolicious and AnyEvent, so
+      that tags, breadcrumbs and spans set in an asynchronous step land in
+      the unit of work and the transaction that started it, and parallel
+      units of work do not mix their data. Three new default integrations,
+      active once the module is loaded:
+      - Future: callbacks of pending futures and async subs of
+        Future::AsyncAwait after each await run in the scopes they were
+        registered in, through Future's own wrap_cb hook (Future::PP and
+        Future::XS). This covers the futures of IO::Async,
+        Net::Async::HTTP and the other modules built on Future.
+      - IOAsync: callbacks given to IO::Async loops (watch_io, watch_time,
+        later, run_child, listen, ...; any loop class) and to new and
+        configure of notifiers run in the scopes of that call, methods of
+        the application's notifier subclasses in the scopes the notifier
+        was created in. Watchers and notifiers IO::Async and Net::Async::*
+        modules create for themselves stay unbound, so that shared ones
+        (the resolver, pooled connections) do not keep the scopes of the
+        first request.
+      - Coro: every coro (async, async_pool, Coro->new, the callbacks of
+        unblock_sub) starts with clones of the scopes it was created in and
+        keeps them to itself, switched on every change of threads, like the
+        isolation scope sentry-python gives each asyncio task.
     - Integrations add to or drop the events of the clients using them with
       the method process_event($event, $hint, $client) (see
       Sentry::Integration::Base), like sentry-javascript's processEvent.
