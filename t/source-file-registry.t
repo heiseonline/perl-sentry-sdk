@@ -79,6 +79,18 @@ describe 'Sentry::SourceFileRegistry' => sub {
           ['x' x 1_000_000, undef];
       };
 
+      it 'masks secrets in the lines' => sub {
+        my $file = write_file("$dir/secret.pm",
+          qq{my \$password = 'S3cret';\nmy \$dsn = 'x';\nmy \$a = 1;\n});
+
+        is_deeply $registry->get_context_lines($file, 2),
+          {
+            pre_context  => [q{my $password = '[Filtered]';}],
+            context_line => q{my $dsn = '[Filtered]';},
+            post_context => ['my $a = 1;'],
+          };
+      };
+
       it 'tells the cache the size of the source' => sub {
         my $file = write_file("$dir/a.pm", "abc\n");
         $registry->get_context_lines($file, 1);

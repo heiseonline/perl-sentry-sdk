@@ -1069,8 +1069,8 @@ L</debug>, L</auto_session_tracking>
 =item Errors
 
 L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
-L</include_source_context>, L</group_by_context_line>,
-L</include_local_variables>, L</project_root>,
+L</include_source_context>, L</source_context_exclude>,
+L</group_by_context_line>, L</include_local_variables>, L</project_root>,
 L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
 L</max_breadcrumbs>, L</max_attachment_size>
 
@@ -1092,7 +1092,7 @@ L</before_send_feedback>
 
 =item Privacy
 
-L</send_default_pii>, L</denylist>, L</event_scrubber>,
+L</send_default_pii>, L</denylist>, L</pii_denylist>, L</event_scrubber>,
 L</max_request_body_size>, L</record_sql_params>
 
 =item Limits of event data
@@ -1224,8 +1224,10 @@ their health with L<Sentry::Transport/"is_healthy">.
 
 =head3 send_default_pii
 
-Set to a true value to send personal data with request data: cookies, the
-C<Cookie> header, forwarding headers with client IPs, the headers with
+Set to a true value to send personal data with request data: cookies
+(those with sensitive names filtered; the C<Cookie> and C<Set-Cookie>
+headers, which hold them all, are always filtered, as in sentry-python),
+forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
 of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
@@ -1254,14 +1256,36 @@ data of breadcrumbs and spans, also those the application sets, and the
 attributes of logs and metrics; not in contexts and tags, as in
 sentry-python. Strings match names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
-L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
+L<Mojolicious::Plugin::SentrySDK>, whatever its name, is filtered
+automatically in the events and logs of its requests.
 
-Scrubbing goes by names only: values are not inspected. A password in a
-URL held by a variable of a stack trace frame, in a message, an exception
-or a log body, or a credit card number under a harmless key is sent as it
-is. As the official SDKs recommend, configure Sentry's server-side data
-scrubbing (the I<Security & Privacy> settings of the project, or rules of
-a Relay of your own) as the safety net for values.
+Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
+scrubbed like hashes. Values are inspected for a few forms of credentials
+only (see L<Sentry::DataScrubber/"text">): in the strings of the data
+scrubbed by name, in the message of events and breadcrumbs (e.g. what
+L<Mojo::Log> or L<Log::Log4perl> logged) and in the body of logs, URLs lose
+user info and the values of sensitive query and fragment parameters, and
+bearer tokens, basic credentials, passwords of DBI data sources and
+private keys become C<[Filtered]>.
+Anything else is sent as it is: a password in a message, the value of an
+exception, the description of a span, tags and contexts, a token in free
+text, a credit card number under a harmless key. As the official SDKs recommend, configure
+Sentry's server-side data scrubbing (the I<Security & Privacy> settings of
+the project, or rules of a Relay of your own) as the safety net for values.
+
+=head3 pii_denylist
+
+  Sentry::SDK->init({ pii_denylist => ['birth_date', qr/\Aphone/i] });
+
+Names of personal data, matched like those of L</denylist> and filtered
+in the same places, but only without L</send_default_pii>; with it they
+are sent. Like the C<pii_denylist> of sentry-python's C<EventScrubber>.
+Empty by default: what sentry-python's C<DEFAULT_PII_DENYLIST> holds
+(C<x_forwarded_for>, C<x_real_ip>, C<ip_address>, C<remote_addr>) is
+built in already, together with the other client IP and proxy user
+headers (see L<Sentry::DataScrubber>). The user the application sets
+(L</set_user>, e.g. its C<username> or C<email>) is sent as it is set, as
+in sentry-python.
 
 =head3 event_scrubber
 
@@ -1274,8 +1298,9 @@ data of breadcrumbs and spans, a request set on an event) before
 L</before_send>, like sentry-python's option of that name: an object with
 an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
 event and returns the scrubbed copy. The attributes of logs and metrics are
-passed to it as the C<extra> data of an event of their own, before
-L</before_send_log> and L</before_send_metric>. Defaults to a
+passed to it as the C<extra> data of an event of their own, the body of a
+log as its C<formatted> C<logentry>, before L</before_send_log> and
+L</before_send_metric>. Defaults to a
 L<Sentry::DataScrubber> with L</denylist>, L</send_default_pii> and
 L</max_request_body_size>. A false value other than C<undef> (e.g. C<0>)
 turns this scrubbing off; the request data the SDK collects is scrubbed
@@ -1725,8 +1750,29 @@ code (C<#line>) and must not make the SDK send arbitrary files. Frames of
 templates (see L<Sentry::Integration::TemplateToolkit>,
 L<Sentry::Integration::HTMLTemplate>, L<Sentry::Integration::MojoTemplate>)
 carry the lines of the file the template engine read, none for templates
-without a file (text, a C<DATA> section) or a known line. Set to 0 to send
-no source code to Sentry.
+without a file (text, a C<DATA> section) or a known line.
+Hard-coded credentials are masked: string literals assigned to sensitive
+names (C<< password => 'S3cret' >> becomes C<< password => '[Filtered]' >>,
+also with C<=> and C<:> and in C<q()> and double quotes) and what
+L<Sentry::DataScrubber/"text"> finds (URLs with user info, bearer tokens,
+private keys); see L<Sentry::DataScrubber/"source_code"> for what it
+misses. The masking takes the built-in names and L</denylist>, not
+L</event_scrubber>. Set to 0 to send no source code to Sentry.
+
+=head3 source_context_exclude
+
+  Sentry::SDK->init({ source_context_exclude => ['conf', qr/Secrets/] });
+
+Files whose source lines are never sent (nor taken into the fingerprint
+of L</group_by_context_line>), e.g. configuration modules holding
+credentials. A string is a path, relative ones relative to
+L</project_root>: the file itself and every file below it as a directory
+(C<conf> matches C<conf/Db.pm>, not C<conference.pm>). A regex is matched
+against the absolute path of the file. Paths are compared as given,
+symbolic links not resolved: name files as perl loads them (e.g. below
+the same L</project_root>). A single string or regex may be given for a
+list of one. Their frames are sent without source lines, as
+with L</include_source_context> off.
 
 =head3 group_by_context_line
 
@@ -1748,8 +1794,9 @@ Sentry's grouping.
 It is set after L</before_send>, from the frames it leaves: a fingerprint of
 the application (set on the scope, the event or by C<before_send>) is kept as
 it is, source lines C<before_send> removes stay out. Data scrubbing rules of
-the Sentry server for source code don't reach the fingerprint: turn this off
-if the source code must not be sent at all. Editing a line of a frame starts
+the Sentry server for source code don't reach the fingerprint; the lines are
+those sent, hard-coded credentials masked (see L</include_source_context>).
+Turn this off if the source code must not be sent at all. Editing a line of a frame starts
 a new issue for its errors, as with Python.
 
 Set to 0 to leave grouping to Sentry, e.g. once your Sentry groups Perl by
@@ -1999,9 +2046,9 @@ with the template as C<message>, the parameters as C<params> and the text
 as C<formatted>, which L</before_send> can change, e.g. to remove a
 parameter; such an event has no C<message>. The parameters are data of
 the event like C<extra>, limited by L</max_value_length> and the other
-limits. Scrubbing (see L</denylist>)
-goes by names, which they have none of: like the text of a message, they
-are sent as they are.
+limits. Scrubbing by name (see L</denylist>) does not apply, they have
+none: like the text of the message, they are scrubbed by their form only
+(see L<Sentry::DataScrubber/"text">).
 
 A list is always the parameters, the capture context is never one. A
 template that does not match its parameters is sent formatted as well as

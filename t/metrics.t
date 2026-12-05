@@ -157,6 +157,24 @@ describe 'Sentry::SDK->metrics' => sub {
         sent_metrics->@*], [[string('[Filtered]'), string('form')]];
   };
 
+  it 'sends cyclic attributes' => sub {
+    my %node = (name => 'a');
+    $node{children} = [\%node];
+    # The SDK would catch a die
+    local $SIG{ALRM}
+      = sub { print STDERR "endless recursion\n"; POSIX::_exit(1) };
+    alarm 5;
+    my $sent = eval {
+      Sentry::SDK->metrics->count('trees', 1,
+        { attributes => { tree => \%node } });
+      [map { $_->{attributes}{tree} } sent_metrics->@*];
+    };
+    alarm 0;
+
+    is_deeply [$@, $sent],
+      ['', [string('{"children":["[Circular ~]"],"name":"a"}')]];
+  };
+
   it 'sends batches of 1000 right away' => sub {
     Sentry::SDK->metrics->count('n') for 1 .. 1001;
     my $before_flush = scalar $transport->envelopes->@*;

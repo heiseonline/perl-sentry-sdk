@@ -554,6 +554,28 @@ describe 'Sentry::Client' => sub {
         ];
     };
 
+    it 'scrubs credentials in messages and breadcrumb messages' => sub {
+      my $event = $sent->({
+        logentry => {
+          message   => 'Fetching %s failed',
+          params    => ['password', 'https://jane:pw@example.com/'],
+          formatted => 'Fetching https://jane:pw@example.com/ failed',
+        },
+        breadcrumbs =>
+          [{ message => 'Sent Bearer abc123', data => { a => 1 } }],
+      });
+
+      is_deeply [$event->{logentry}, $event->{breadcrumbs}],
+        [
+          {
+            message   => 'Fetching %s failed',
+            params    => ['password', 'https://example.com/'],
+            formatted => 'Fetching https://example.com/ failed',
+          },
+          [{ message => 'Sent Bearer [Filtered]', data => { a => 1 } }],
+        ];
+    };
+
     it 'filters headers in any data like those of the request' => sub {
       my %headers = (
         cookie => 'sessionid=abc',
@@ -640,6 +662,25 @@ describe 'Sentry::Client' => sub {
 
       is_deeply $event->{user},
         { ip_address => '192.0.2.1', password => '[Filtered]' };
+    };
+
+    it 'filters the pii_denylist only without send_default_pii' => sub {
+      my @extras = map {
+        $sent->(
+          {
+            message => 'scrubbed',
+            extra   => { birth_date => 'b', city => 'c' }
+          },
+          pii_denylist     => ['birth_date'],
+          send_default_pii => $_
+        )->{extra}
+      } 0, 1;
+
+      is_deeply \@extras,
+        [
+          { birth_date => '[Filtered]', city => 'c' },
+          { birth_date => 'b',          city => 'c' }
+        ];
     };
 
     it 'scrubs with the event_scrubber given instead' => sub {

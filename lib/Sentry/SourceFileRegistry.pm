@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use Encode                                  qw(decode);
 use Sentry::Cache                           ();
+use Sentry::DataScrubber                    ();
 use Sentry::SourceFileRegistry::ContextLine ();
 
 # Source context is read from files named in stack traces, and those names
@@ -20,7 +21,8 @@ has _cache => sub { Sentry::Cache->get_instance };
 
 sub _get_cached_context_line ($self, $file) {
   if (!$self->_cache->exists($file)) {
-    my $content = _read_source($file);
+    my $content = Sentry::DataScrubber->from_current_client->source_code(
+      _read_source($file));
     my $context
       = Sentry::SourceFileRegistry::ContextLine->new(content => $content);
 
@@ -70,7 +72,8 @@ Sentry::SourceFileRegistry - Internal: the source lines around a frame of a stac
 
 Internal; not part of the public API, may change without notice. Reads (and
 caches, see L<Sentry::Cache>) the files named in stack traces for their
-context lines. Only Perl files and templates up to 1 MB are read, as file
+context lines, with hard-coded credentials masked (see
+L<Sentry::DataScrubber/"source_code">). Only Perl files and templates up to 1 MB are read, as file
 names can be set by code. See L<Sentry::SDK/"include_source_context">.
 
 =cut

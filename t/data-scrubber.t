@@ -32,12 +32,25 @@ describe 'Sentry::DataScrubber' => sub {
         Ocp-Apim-Subscription-Key signing_key encryption_key client_key
         license_key session_key oauth_verifier SAMLResponse otp pin user_pin
         dsn SENTRY_DSN database_url DATABASE_URL webhook_url
-        X-Hub-Signature-256
+        X-Hub-Signature-256 symfony totp TOTP_SECRET hotp authkey AuthKey
+        bindpw LDAP_BINDPW ldap_bindpw dbpass DB_PASS dbpw privkey ssh_key
+        sshKey pem ssl_pem hmac X-Shopify-Hmac-Sha256 client_assertion
+        SAMLRequest SAMLart wpnonce _wpnonce nonce oauth_nonce code_verifier
+        db_url dburl DB_URI redis_url REDIS_URL mongodb_uri MONGO_URL
+        amqp_url rabbitmq_url conn_str ConnStr connstr connection_string
+        ConnectionString cvv cvc cvv2 card_number cardNumber cc_number iban
+        IBAN ssn _shibsession_64656661756c74 _oauth2_proxy remember_me
+        rememberMe remember-me wordpress_logged_in_abc123 wordpress_sec_abc123
+        .AspNetCore.Identity.Application .AspNetCore.Cookies .ASPXAUTH
+        auth_tkt CASTGC ticket cas_ticket
       );
       my @not_sensitive = qw(
         author authority session_count signature_version X-Amz-SignedHeaders
         sort_key primary_key keyword page passenger compass pinned
-        signature_256_count
+        signature_256_count code error_code zip_code status_code pem_file
+        nonce_count symfony_version connection_strategy ssh_port card_type
+        lesson identity_provider user_identity ticket_id ticket_count
+        logged_in is_logged_in loggedInUser
       );
 
       is_deeply [grep { !$scrubber->is_sensitive($_) } @names], [],
@@ -45,6 +58,24 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply [grep { $scrubber->is_sensitive($_) } @not_sensitive], [],
         'not sensitive';
     };
+  };
+
+  # Authorization codes are a credential, but "code" is a common name
+  it 'filters the code of OAuth flows only' => sub {
+    is_deeply [
+      $scrubber->params({ code       => 'c',                  state   => 's' }),
+      $scrubber->params({ grant_type => 'authorization_code', code    => 'c' }),
+      $scrubber->params({ code       => 'E42',                message => 'm' }),
+      $scrubber->url('https://example.com/cb?code=c&session_state=s'),
+      $scrubber->url('https://example.com/?code=E42'),
+      ],
+      [
+        { code       => '[Filtered]',         state   => 's' },
+        { grant_type => 'authorization_code', code    => '[Filtered]' },
+        { code       => 'E42',                message => 'm' },
+        'https://example.com/cb?code=[Filtered]&session_state=s',
+        'https://example.com/?code=E42',
+      ];
   };
 
   it 'keeps its tables unchanged' => sub {
@@ -75,6 +106,39 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply $scrubber->params(
         { customerId => 1, my_cookie => 2, other => 3 }),
         { customerId => '[Filtered]', my_cookie => '[Filtered]', other => 3 };
+    };
+  };
+
+  # Like sentry-python's pii_denylist of its EventScrubber
+  describe 'pii_denylist' => sub {
+    my %options = (pii_denylist => ['birth_date', qr/\Aphone/i]);
+    my %data    = (birthDate => '1970-01-01', Phone_Mobile => '1', city => 'H');
+
+    it 'filters personal data only without send_default_pii' => sub {
+      is_deeply [
+        Sentry::DataScrubber->new(%options)->params({%data}),
+        Sentry::DataScrubber->new(%options, send_default_pii => 1)
+          ->params({%data}),
+        ],
+        [
+          {
+            birthDate    => '[Filtered]',
+            Phone_Mobile => '[Filtered]',
+            city         => 'H'
+          },
+          {%data},
+        ];
+    };
+
+    it 'is taken from the client options' => sub {
+      my $global = Sentry::Scope->get_global_scope;
+      $global->set_client(
+        Sentry::Client->new(_options => { pii_denylist => 'birth_date' }));
+      my $scrubber = Sentry::DataScrubber->from_current_client;
+      $global->set_client(undef);
+
+      is_deeply $scrubber->params({ birth_date => 1, city => 'H' }),
+        { birth_date => '[Filtered]', city => 'H' };
     };
   };
 
@@ -152,21 +216,18 @@ describe 'Sentry::DataScrubber' => sub {
         };
     };
 
-    it 'keeps personal data but filters credentials with send_default_pii' =>
-      sub {
-        is_deeply $pii_scrubber->headers(\%headers),
+    # The cookies are sent apart, scrubbed by name, as by sentry-python
+    it 'keeps personal data but filters credentials and cookie headers'
+      . ' with send_default_pii' => sub {
+        is_deeply $pii_scrubber->headers(
+          { %headers, 'Set-Cookie' => 'id=1; Path=/' }),
         {
           %headers, %credentials,
-          'COOKIE'      => 'lang=de; session=[Filtered]',
-          'HTTP_COOKIE' => 'lang=de;sessionid=[Filtered]',
+          'COOKIE'      => '[Filtered]',
+          'HTTP_COOKIE' => '[Filtered]',
+          'Set-Cookie'  => '[Filtered]',
         };
       };
-
-    it 'filters sensitive cookies of Set-Cookie' => sub {
-      is_deeply $pii_scrubber->headers({
-        'Set-Cookie' => 'sessionid=abc; Path=/; HttpOnly', }),
-        { 'Set-Cookie' => 'sessionid=[Filtered]; Path=/; HttpOnly' };
-    };
 
     it 'scrubs URLs in headers' => sub {
       is_deeply $scrubber->headers({
@@ -186,52 +247,65 @@ describe 'Sentry::DataScrubber' => sub {
     };
 
     it 'scrubs repeated headers' => sub {
-      is_deeply $pii_scrubber->headers(
-        { Cookie => ['lang=de', 'token=abc'], 'X-Api-Key' => ['a', 'b'] }),
-        {
-          Cookie      => ['lang=de',    'token=[Filtered]'],
-          'X-Api-Key' => ['[Filtered]', '[Filtered]']
-        };
-    };
-
-    it 'filters sensitive cookies of joined Cookie headers' => sub {
-      is_deeply $pii_scrubber->headers(
-        { Cookie => 'lang=de, PHPSESSID = abc;csrftoken=x=y' }),
-        { Cookie => 'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]' };
-    };
-
-    it 'filters a sensitive cookie up to the next semicolon' => sub {
       is_deeply $pii_scrubber->headers({
-        Cookie => [
-          'sessionid=abc,secret; theme=dark',
-          'auth_token="a,secret"; x=1',
-          'lang=de, token=a,b=c; x=1',
-        ],
-        'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+        Referer     => ['https://u:p@example.com/', 'https://example.com/'],
+        'X-Api-Key' => ['a',                        'b']
         }),
         {
-          Cookie => [
-            'sessionid=[Filtered]; theme=dark',
-            'auth_token=[Filtered]; x=1',
-            'lang=de, token=[Filtered]; x=1',
-          ],
-          'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+          Referer     => ['https://example.com/', 'https://example.com/'],
+          'X-Api-Key' => ['[Filtered]',           '[Filtered]']
         };
     };
+  };
 
-    it 'scrubs Cookie headers in linear time' => sub {
+  # A request's cookies may be a string, as in Sentry's protocol
+  describe 'cookies of an event as string' => sub {
+    my $cookies = sub ($header) {
+      $pii_scrubber->event({ request => { cookies => $header } })
+        ->{request}{cookies};
+    };
+
+    it 'are left out without send_default_pii' => sub {
+      is_deeply $scrubber->event({ request => { cookies => 'lang=de' } }),
+        { request => {} };
+    };
+
+    it 'have sensitive ones filtered, also when joined' => sub {
+      is_deeply [
+        $cookies->('lang=de; session=abc'),
+        $cookies->('lang=de, PHPSESSID = abc;csrftoken=x=y'),
+        ],
+        [
+          'lang=de; session=[Filtered]',
+          'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]',
+        ];
+    };
+
+    it 'have a sensitive one filtered up to the next semicolon' => sub {
+      is_deeply [
+        map { $cookies->($_) } 'sessionid=abc,secret; theme=dark',
+        'auth_token="a,secret"; x=1',
+        'lang=de, token=a,b=c; x=1',
+        ],
+        [
+          'sessionid=[Filtered]; theme=dark',
+          'auth_token=[Filtered]; x=1',
+          'lang=de, token=[Filtered]; x=1',
+        ];
+    };
+
+    it 'are scrubbed in linear time' => sub {
       my $cookie_of = sub ($size) {
         join ', ', ('a' . (' ' x $size) . 'b;c=d') x 10;
       };
       linear_ok(
         sub ($size) {
-          my $headers = { Cookie => $cookie_of->($size) };
-          sub { $pii_scrubber->headers($headers) }
+          my $header = $cookie_of->($size);
+          sub { $cookies->($header) }
         },
         1024
       );
-      is_deeply $pii_scrubber->headers({ Cookie => $cookie_of->(8100) }),
-        { Cookie => $cookie_of->(8100) };
+      is $cookies->($cookie_of->(8100)), $cookie_of->(8100);
     };
   };
 
@@ -278,6 +352,239 @@ describe 'Sentry::DataScrubber' => sub {
       };
   };
 
+  # The data of events is normalized before, that of other callers may not be
+  it 'params() and event() break cycles' => sub {
+    my %node = (name => 'a', password => 'p');
+    $node{children} = [\%node];
+    local $SIG{ALRM} = sub { die "endless recursion\n" };
+    alarm 5;
+    my @scrubbed = eval {
+      (
+        $scrubber->params({ tree => \%node }),
+        $scrubber->event({ extra => { tree => \%node } })->{extra}
+      );
+    };
+    alarm 0;
+    my $tree = {
+      name     => 'a',
+      password => '[Filtered]',
+      children => ['[Circular ~]'],
+    };
+
+    is_deeply [$@, @scrubbed], ['', { tree => $tree }, { tree => $tree }];
+  };
+
+  # Perl passes named arguments as lists: (user => 'jane', password => ...)
+  describe 'lists of names and values' => sub {
+    it 'filter the values of sensitive names' => sub {
+      is_deeply $scrubber->params({
+        login   => [user     => 'jane', password => 'S3cret!'],
+        options => [-api_key => 'k',    -Retries => 3],
+        nested  => [[token => { a => 1 }, page => 2]],
+        cut     => [a => 1, secret => 2, '[MaxProperties ~]'],
+        }),
+        {
+          login   => [user     => 'jane',       password => '[Filtered]'],
+          options => [-api_key => '[Filtered]', -Retries => 3],
+          nested  => [[token => '[Filtered]', page => 2]],
+          cut     => [a => 1, secret => '[Filtered]', '[MaxProperties ~]'],
+        };
+    };
+
+    it 'are told by names at every even position' => sub {
+      my @lists = (
+        [qw(name password email phone)],
+        [qw(password secret other)],
+        [1,          'password', 2,          'secret'],
+        ['a b',      1,          'password', 'secret'],
+        [{ a => 1 }, 1,          'password', 'secret'],
+        [undef,      1,          'password', 'secret'],
+      );
+
+      is_deeply $scrubber->params({ lists => \@lists }), { lists => \@lists };
+    };
+  };
+
+  describe 'text()' => sub {
+    my $key = join "\n", '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEpAIBAAKCAQEA', 'q2Lk9F0', '-----END RSA PRIVATE KEY-----';
+
+    it 'removes credentials from URLs' => sub {
+      is $scrubber->text(
+            'GET https://admin:hunter2@api.example.com/v1?token=a&x=1 '
+          . 'and redis://:pw@cache:6379/0, http://example.com/a#b c'),
+        'GET https://api.example.com/v1?token=[Filtered]&x=1 '
+        . 'and redis://cache:6379/0, http://example.com/a#b c';
+    };
+
+    # Unlike url(), which removes it: text keeps what it can
+    it 'filters fragments only of parameters, keeps punctuation' => sub {
+      is_deeply [
+        map { $scrubber->text($_) } 'see https://app.example.com/#/users/42.',
+        'https://example.com/cb#access_token=abc&state=1',
+        '(see https://example.com/?token=abc).',
+        ],
+        [
+          'see https://app.example.com/#/users/42.',
+          'https://example.com/cb#access_token=[Filtered]&state=1',
+          '(see https://example.com/?token=[Filtered]).',
+        ];
+    };
+
+    it 'filters passwords of DBI data sources' => sub {
+      is $scrubber->text('DBI connect(dbi:Pg:dbname=x;host=db;password=pw)'),
+        'DBI connect(dbi:Pg:dbname=x;host=db;password=[Filtered])';
+    };
+
+    it 'filters bearer tokens and basic credentials' => sub {
+      is_deeply [
+        map { $scrubber->text($_) } 'Authorization: Bearer eyJhbGciOi.x-y_z',
+        'bearer abc123',
+        'Basic dXNlcjpwYXNz',
+        'Basic settings',
+        'Basic',
+        ],
+        [
+          'Authorization: Bearer [Filtered]',
+          'bearer [Filtered]',
+          'Basic [Filtered]',
+          'Basic settings', 'Basic',
+        ];
+    };
+
+    it 'filters private keys line by line, also cut ones' => sub {
+      is_deeply [
+        $scrubber->text("key: $key\n"),
+        $scrubber->text(substr $key, 0, 45),
+        $scrubber->text('-----BEGIN CERTIFICATE-----'),
+        ],
+        [
+            "key: -----BEGIN RSA PRIVATE KEY-----\n[Filtered]\n[Filtered]\n"
+          . "-----END RSA PRIVATE KEY-----\n",
+          "-----BEGIN RSA PRIVATE KEY-----\n[Filtered]",
+          '-----BEGIN CERTIFICATE-----',
+        ];
+    };
+
+    it 'keeps other text and values' => sub {
+      my @values = (
+        'plain',                 'user@example.com',
+        'https://example.com/p', 42,
+        undef,                   'a://',
+        'Bearer',                'Missing bearer token in request',
+        "# Bearer\nmy \$x",      'dbi:SQLite:dbname=app.db',
+      );
+      is_deeply [map { $scrubber->text($_) } @values], \@values;
+    };
+
+    it 'takes linear time' => sub {
+      for my $text_of (
+        sub ($size) { 'a' x $size },
+        sub ($size) { ('a+' x $size) . ':/' },
+        sub ($size) { 'Bearer' . (' ' x $size) },
+        sub ($size) { ('bearer ' x $size) },
+        sub ($size) { '-----BEGIN ' . ('A' x $size) },
+        sub ($size) { '-----BEGIN ' . ('PRIVATE KEY ' x $size) },
+        sub ($size) {
+          "-----BEGIN PRIVATE KEY-----\n-----END " . ('PRIVATE KEY ' x $size);
+        },
+        sub ($size) { 'https://example.com/?a=1' . (')' x $size) . 'x' },
+        sub ($size) { 'dbi:Pg:' . ('a=b;' x $size) },
+        sub ($size) { 'Bearer ' . ('a' x $size) },
+        sub ($size) { '-----BEGIN PRIVATE KEY-----' x $size },
+        sub ($size) {
+          "-----BEGIN PRIVATE KEY-----\n" . ('-----END A' x $size);
+        },
+        sub ($size) { 'https://' . ('@' x $size) },
+        sub ($size) { 'Basic ' . ('A' x $size) },
+      ) {
+        linear_ok(
+          sub ($size) {
+            my $text = $text_of->($size);
+            sub { $scrubber->text($text) }
+          },
+          2048,
+          substr($text_of->(3), 0, 40)
+        );
+      }
+    };
+
+    it 'scrubs the values of params() and events' => sub {
+      my %data = (
+        endpoint => 'https://admin:hunter2@api.example.com/v1?token=abc&x=1',
+        cfg      => { db => { conn => 'postgres://u:pw@db/x' } },
+        header   => ['Bearer eyJhbGciOi'],
+      );
+      my %scrubbed = (
+        endpoint => 'https://api.example.com/v1?token=[Filtered]&x=1',
+        cfg      => { db => { conn => 'postgres://db/x' } },
+        header   => ['Bearer [Filtered]'],
+      );
+
+      is_deeply [
+        $scrubber->params(\%data),
+        $scrubber->event({ extra => \%data })->{extra},
+        $scrubber->headers({ 'X-Upstream' => $data{endpoint} }),
+        ],
+        [\%scrubbed, \%scrubbed, { 'X-Upstream' => $scrubbed{endpoint} }];
+    };
+  };
+
+  describe 'source_code()' => sub {
+    it 'masks literals assigned to sensitive names' => sub {
+      my @lines = (
+        q{my $password = 'S3cret';},
+        q{connect(user => 'jane', password => "S3cret", port => 5432);},
+        q{$self->{api_key} = q(abc);  $h{'token'} = qq{x y};},
+        q{  "client_secret": "abc",},
+        q{[% SET db_pass = 'S3cret' %]},
+        q{-password => 'a\'b', -user => 'jane'},
+        q{my $config = '{"secret": "abc"}';},
+        q{my $token = 'unclosed},
+        q{my $password = ''; if ($password eq 'x') {}},
+        q{my $url = 'https://jane:pw@example.com/';},
+        q{my $secret = 'a\\\\'; my $b = 1;},
+        q{$args{password} //= 'pw'; $o->{token} ||= "t"; $pin .= '1';},
+      );
+
+      is_deeply [split /\n/, $scrubber->source_code(join "\n", @lines), -1],
+        [
+          q{my $password = '[Filtered]';},
+          q{connect(user => 'jane', password => "[Filtered]", port => 5432);},
+          q{$self->{api_key} = q([Filtered]);  $h{'token'} = qq{[Filtered]};},
+          q{  "client_secret": "[Filtered]",},
+          q{[% SET db_pass = '[Filtered]' %]},
+          q{-password => '[Filtered]', -user => 'jane'},
+          q{my $config = '{"secret": "[Filtered]"}';},
+          q{my $token = '[Filtered]},
+          q{my $password = ''; if ($password eq 'x') {}},
+          q{my $url = 'https://example.com/';},
+          q{my $secret = '[Filtered]'; my $b = 1;},
+          q{$args{password} //= '[Filtered]'; $o->{token} ||= "[Filtered]"; }
+          . q{$pin .= '[Filtered]';},
+        ];
+    };
+
+    it 'takes linear time' => sub {
+      for my $code_of (
+        sub ($size) { 'a-' x $size },
+        sub ($size) { 'password=q(' x $size },
+        sub ($size) { q{token='\'} x $size },
+        sub ($size) { q{a="b='c=q(} x $size },
+        sub ($size) { 'x' . (' ' x $size) . '=' },
+      ) {
+        linear_ok(
+          sub ($size) {
+            my $code = $code_of->($size);
+            sub { $scrubber->source_code($code) }
+          },
+          2048,
+          substr($code_of->(3), 0, 40)
+        );
+      }
+    };
+  };
+
   describe 'body()' => sub {
     my %body = (text => 'x' x 2_000, password => 'secret');
 
@@ -293,6 +600,20 @@ describe 'Sentry::DataScrubber' => sub {
         ],
         [{ text => 'x' x 2_000, password => '[Filtered]' }, undef, undef,
           undef];
+    };
+
+    # Like json_body(): a big body costs nothing to drop
+    it 'leaves out a too big body before scrubbing it' => sub {
+      my $names = 0;
+      my $small = Sentry::DataScrubber->new(max_request_body_size => 'small');
+      no warnings 'redefine';
+      my $is_sensitive = \&Sentry::DataScrubber::is_sensitive;
+      local *Sentry::DataScrubber::is_sensitive
+        = sub { $names++; $is_sensitive->(@_) };
+
+      is_deeply [$small->body({ map { ("field$_" => 'x' x 10) } 1 .. 1000 }),
+        $names],
+        [undef, 0];
     };
   };
 

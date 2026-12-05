@@ -6,6 +6,7 @@ use Sentry::DataScrubber             ();
 use Sentry::Envelope::Item           ();
 use Sentry::Hook                     qw(call_hook);
 use Sentry::Logger                   qw(logger);
+use Sentry::Normalizer               ();
 use Sentry::Scope                    ();
 use Sentry::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
 use Sentry::Util                     qw(is_finite_number);
@@ -44,18 +45,18 @@ sub capture_log ($self, $options, $log, $scope = undef) {
   return logger->warn("Dropping a log of unknown level '$level'") if !$number;
   return logger->warn('Dropping a log without body') if !defined $log->{body};
 
+  my ($attributes, $body)
+    = _scrubbed($options, $scope, $log->{attributes}, "$log->{body}");
   $self->_buffer(
     $options,
     log => {
       timestamp       => $log->{timestamp} // time,
       level           => $level,
       severity_number => $number,
-      body            => "$log->{body}",
+      body            => $body,
       $self->_trace_fields($scope),
-      attributes => {
-        $self->_default_attributes($options, $scope),
-        _scrubbed_attributes($options, $log->{attributes})->%*
-      },
+      attributes =>
+        { $self->_default_attributes($options, $scope), $attributes->%* },
     }
   );
   return;
@@ -72,6 +73,7 @@ sub capture_metric ($self, $options, $metric, $scope = undef) {
     $problem)
     if defined $problem;
 
+  my ($attributes) = _scrubbed($options, $scope, $metric->{attributes});
   my $sequence = $self->_metric_sequence;
   $self->_metric_sequence($sequence + 1);
   $self->_buffer(
@@ -86,7 +88,7 @@ sub capture_metric ($self, $options, $metric, $scope = undef) {
       attributes => {
         $self->_default_attributes($options, $scope),
         'sentry.timestamp.sequence' => $sequence,
-        _scrubbed_attributes($options, $metric->{attributes})->%*
+        $attributes->%*
       },
     }
   );
@@ -120,15 +122,29 @@ sub _default_attributes ($self, $options, $scope) {
 }
 
 # The application's attributes are scrubbed like the extra data of an
-# event, by the event scrubber in effect: it may scrub nothing else
-sub _scrubbed_attributes ($options, $attributes) {
-  return {} if !$attributes;
-  my $scrubber = Sentry::DataScrubber->in_effect($options)
-    or return $attributes;
-  my $scrubbed = $scrubber->event({ extra => $attributes });
-  return
-       ref $scrubbed eq 'HASH'
-    && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {};
+# event, and the body of a log like its message, by the event scrubber in
+# effect: it may scrub nothing else. References are normalized first like
+# event data: cycles would never end, objects (e.g. URIs) are scrubbed as
+# their string or TO_JSON data.
+sub _scrubbed ($options, $scope, $attributes, $body = undef) {
+  my $normalizer = Sentry::Normalizer->for_event($options);
+  my %normalized = ref $attributes eq 'HASH' ? $attributes->%* : ();
+  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
+  my $scrubber
+    = Sentry::DataScrubber->in_effect($options,
+      $scope ? $scope->session_cookie : ())
+    or return (\%normalized, $body);
+
+  my $scrubbed = $scrubber->event({
+    extra => \%normalized,
+    defined $body ? (logentry => { formatted => $body }) : (),
+  });
+  return ({}, $body) if ref $scrubbed ne 'HASH';
+  my $logentry = $scrubbed->{logentry};
+  return (
+    ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra}              : {},
+    ref $logentry eq 'HASH'          ? $logentry->{formatted} // $body : $body
+  );
 }
 
 # The hook sees attributes as they were given; they are typed after it.
@@ -186,8 +202,8 @@ Sentry::Client::Telemetry - Internal: the logs and metrics of a client
 Internal; not part of the public API, may change without notice. Backs
 L<Sentry::Client/"capture_log, capture_metric">: validates a log or metric
 value, adds the default attributes and the trace of the scope, scrubs the
-application's attributes, passes it to L<Sentry::SDK/"before_send_log"> or
-L<Sentry::SDK/"before_send_metric"> and puts it into the client's buffer
-(see L<Sentry::Client::Buffers>).
+application's attributes and the body of a log, passes it to
+L<Sentry::SDK/"before_send_log"> or L<Sentry::SDK/"before_send_metric">
+and puts it into the client's buffer (see L<Sentry::Client::Buffers>).
 
 =cut
