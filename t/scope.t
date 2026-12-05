@@ -4,6 +4,11 @@ use Local::Spec;
 
 use Local::Options qw(set_options);
 use Capture::Tiny 'capture_stderr';
+use Data::Dumper ();
+use Scalar::Util qw(refaddr);
+use Sentry::Attachment;
+use Sentry::Client::NoOp;
+use Sentry::FeatureFlags;
 use JSON::PP ();
 use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
@@ -20,6 +25,10 @@ sub scope_state ($scope) {
       qw(breadcrumbs client contexts error_event_processors event_processors
       extra fingerprint last_event_id level span tags transaction_name user)
   };
+}
+
+sub _dump ($data) {
+  return Data::Dumper->new([$data])->Sortkeys(1)->Indent(0)->Dump;
 }
 
 sub trace_ids (@scopes) {
@@ -327,6 +336,138 @@ describe 'Sentry::Scope' => sub {
         is_deeply [naming($tx), $scope->transaction_name],
         [['job', 'task'], undef];
       };
+  };
+
+  describe 'attributes' => sub {
+    my %given;
+
+    before each => sub {
+      my $flags = Sentry::FeatureFlags->new;
+      $flags->set('new-checkout' => 1);
+      %given = (
+        attachments =>
+          [Sentry::Attachment->new(bytes => 'x', filename => 'a.txt')],
+        breadcrumbs            => [{ message => 'crumb', timestamp => 1 }],
+        client                 => Sentry::Client::NoOp->new,
+        contexts               => { order => { id => 42 } },
+        error_event_processors => [sub { $_[0] }],
+        event_processors       => [sub { $_[0] }],
+        extra                  => { job => 'import' },
+        feature_flags          => $flags,
+        fingerprint            => ['{{ default }}', 'import'],
+        last_event_id          => 'c0ffee',
+        level                  => 'fatal',
+        propagation_context    => Sentry::Tracing::PropagationContext->new,
+        request                => bless({}, 'My::Request'),
+        session                => bless({}, 'My::Session'),
+        span                   => $span,
+        tags                   => { tenant => 'acme' },
+        transaction_name       => 'import',
+        user                   => { id => 1 },
+        _hidden_breadcrumbs    => { 1  => { message => 'hidden' } },
+        _trace_pid             => $$,
+      );
+    };
+
+    # What happened to each value: the same, a copy, or another one
+    my $compared = sub ($scope) {
+      return {
+        map {
+          my ($was, $is) = ($given{$_}, $scope->{$_});
+          my $how
+            = !defined $is
+            ? 'none'
+            : ref $is ? refaddr $is == refaddr $was
+              ? 'same'
+              : _dump($is) eq _dump($was) ? 'copy'
+              : 'other'
+            : $is eq $was ? 'same'
+            :               'other';
+          ($_ => $how)
+        } keys %given
+      };
+    };
+
+    it 'are all set in these tests' => sub {
+      is_deeply [sort keys %given],
+        [Sentry::Base::attributes('Sentry::Scope')];
+    };
+
+    it 'are copied, cloned, shared or left out by clone()' => sub {
+      is_deeply $compared->(Sentry::Scope->new(%given)->clone),
+        {
+          attachments            => 'copy',
+          breadcrumbs            => 'copy',
+          client                 => 'same',
+          contexts               => 'copy',
+          error_event_processors => 'copy',
+          event_processors       => 'copy',
+          extra                  => 'copy',
+          feature_flags          => 'copy',
+          fingerprint            => 'copy',
+          last_event_id          => 'same',
+          level                  => 'same',
+          propagation_context    => 'same',
+          request                => 'same',
+          session                => 'same',
+          span                   => 'same',
+          tags                   => 'copy',
+          transaction_name       => 'same',
+          user                   => 'copy',
+          _hidden_breadcrumbs    => 'copy',
+          _trace_pid             => 'none',
+        };
+    };
+
+    it 'are removed by clear(), except those of integrations' => sub {
+      my $scope = Sentry::Scope->new(%given)->clear;
+
+      is_deeply $compared->($scope),
+        {
+          attachments            => 'none',
+          breadcrumbs            => 'other',
+          client                 => 'same',
+          contexts               => 'none',
+          error_event_processors => 'same',
+          event_processors       => 'same',
+          extra                  => 'none',
+          feature_flags          => 'none',
+          fingerprint            => 'none',
+          last_event_id          => 'same',
+          level                  => 'none',
+          propagation_context    => 'none',
+          request                => 'same',
+          session                => 'same',
+          span                   => 'none',
+          tags                   => 'none',
+          transaction_name       => 'none',
+          user                   => 'none',
+          _hidden_breadcrumbs    => 'other',
+          _trace_pid             => 'same',
+        };
+    };
+
+    it 'are merged for events, but for those of a single scope' => sub {
+      Sentry::Scope->_reset;
+      my $client = Sentry::Client::NoOp->new;
+      my $merged = Sentry::Scope->new(%given)->_merged($client);
+
+      is_deeply {
+        $merged->%*,
+        propagation_context => $merged->{propagation_context}
+          == Sentry::Scope->get_isolation_scope->propagation_context,
+        },
+        {
+          (
+            map { ($_ => $given{$_}) }
+            qw(attachments breadcrumbs contexts error_event_processors
+            event_processors extra feature_flags fingerprint level request
+            session span tags transaction_name user)
+          ),
+          client              => $client,
+          propagation_context => !!1,
+        };
+    };
   };
 
   describe 'clone()' => sub {

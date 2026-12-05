@@ -55,7 +55,9 @@ sub new ($class, @args) {
   return bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
 }
 
-my %Attributes;    # class => { name of an attribute declared with has => 1 }
+# class => { name of an attribute declared with has => 'generated' or
+# 'own' (accessor) }
+my %Attributes;
 
 # The attributes a class and its ancestors declared with `has`: what its
 # constructor may be given (methods are no attributes)
@@ -68,12 +70,28 @@ sub attributes ($class) {
   return @sorted;
 }
 
+sub _defines ($class, $name) {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  return defined &{"${class}::$name"};
+}
+
 sub _attr ($class, $names, $default) {
   croak 'Default has to be a code reference or constant value'
     if ref $default && ref $default ne 'CODE';
 
   for my $name (ref $names ? $names->@* : $names) {
     croak qq{Attribute "$name" invalid} unless $name =~ /\A[a-zA-Z_]\w*\z/;
+
+    # A method of that name the class wrote itself is the accessor: `has`
+    # only declares the attribute then
+    my $declared = $Attributes{$class}{$name} // '';
+    if ($declared eq 'own' || (!$declared && _defines($class, $name))) {
+      croak
+        qq{Attribute "$name" has an accessor of its own, it takes no default}
+        if defined $default;
+      $Attributes{$class}{$name} = 'own';
+      next;
+    }
 
     my $accessor = sub ($self, @value) {
       if (@value) {
@@ -84,7 +102,7 @@ sub _attr ($class, $names, $default) {
       return $self->{$name} = ref $default ? $default->($self) : $default;
     };
 
-    $Attributes{$class}{$name} = 1;
+    $Attributes{$class}{$name} = 'generated';
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     *{"${class}::$name"} = set_subname("${class}::$name", $accessor);
   }
@@ -124,7 +142,9 @@ C<hide_from_carp($package)> makes L<Carp> skip the frames of a package
 whose subroutines wrap calls of the application.
 
 C<has> creates accessors: without argument they return the value, with one
-they set it and return the object. A default is a constant or a code ref,
+they set it and return the object. For a method the class defines itself,
+C<has> only declares the attribute (without default): the method is its
+accessor. A default is a constant or a code ref,
 which is called with the object the first time the value is read. The
 constructor takes a list or a hash ref of attribute values.
 

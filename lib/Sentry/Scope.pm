@@ -23,38 +23,118 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 
 # https://develop.sentry.dev/sdk/telemetry/scopes/
 
-has attachments            => sub { [] };
-has breadcrumbs            => sub { [] };
-has client                 => undef;
-has contexts               => sub { {} };
-has error_event_processors => sub { [] };
-has event_processors       => sub { [] };
-has extra                  => sub { {} };
-has feature_flags          => sub { Sentry::FeatureFlags->new };
-has fingerprint            => sub { [] };
-has last_event_id          => undef;
-has level                  => undef;
-has span                   => undef;
-has tags                   => sub { {} };
-has transaction_name       => undef;
-has user                   => undef;
+# The attributes, and how a clone, the scope events are captured with (see
+# _merged) and clear treat each of them. The official SDKs list them in
+# each of these places; one table keeps a new attribute from being
+# forgotten in one.
+#
+# clone: hash or list (a copy of the container, not of its content), clone
+#   (the value's clone method), share (the value itself), none (left out)
+# merge: combine (the hashes of all scopes, later ones win), concat (the
+#   lists of all scopes), last (the last defined value), none (left out),
+#   or a code ref called with the scopes and the client
+# clear: whether clear removes it, or a method doing it
+my %ATTRIBUTES = (
+  attachments =>
+    { default => sub { [] }, clone => 'list', merge => 'concat', clear => 1, },
+  breadcrumbs => {
+    default => sub { [] },
+    clone   => 'list',
+    merge   => \&_merged_breadcrumbs,
+    clear   => \&clear_breadcrumbs,
+  },
+  client => {
+    clone => 'share',
+    merge => sub ($scopes, $client) {$client},
+    clear => 0,
+  },
+  contexts =>
+    { default => sub { {} }, clone => 'hash', merge => 'combine', clear => 1, },
+  error_event_processors => {
+    default => sub { [] },
+    clone   => 'list',
+    merge   => 'concat',
+    clear   => 0,            # set up by integrations, not by the application
+  },
+  event_processors =>
+    { default => sub { [] }, clone => 'list', merge => 'concat', clear => 0, },
+  extra =>
+    { default => sub { {} }, clone => 'hash', merge => 'combine', clear => 1, },
+  feature_flags => {
+    default => sub { Sentry::FeatureFlags->new },
+    clone   => 'clone',
+    merge   => sub ($scopes, $) {
+      Sentry::FeatureFlags->merged(map { $_->feature_flags } $scopes->@*);
+    },
+    clear => 1,
+  },
+  fingerprint => {
+    default => sub { [] },
+    clone   => 'list',
+    merge   => sub ($scopes, $) {
+      (first { $_->@* } reverse map { $_->fingerprint } $scopes->@*) // [];
+    },
+    clear => 1,
+  },
+  last_event_id => { clone => 'share', merge => 'none', clear => 0 },
+  level         => { clone => 'share', merge => 'last', clear => 1 },
 
-# Set on the isolation scope of the process (outside of units of work): the
-# process its trace belongs to
-has _trace_pid => undef;
+  # The trace of the unit of work: the isolation scope's, see
+  # propagation_context below
+  propagation_context => {
+    clone => 'share',
+    merge =>
+      sub ($, $) { Sentry::Scope->get_isolation_scope->propagation_context },
+    clear => 1,
+  },
 
-# The request being served (see Sentry::Web::Request), set on the isolation
-# scope by the web integrations. Events get its request data.
-has request => undef;
+  # The request being served (see Sentry::Web::Request), set on the
+  # isolation scope by the web integrations. Events get its request data.
+  request => { clone => 'share', merge => 'last', clear => 0 },
 
-# The release health session (Sentry::Session) the errors of this scope
-# count for, set on the isolation scope: of the program or the request
-has session => undef;
+  # The release health session (Sentry::Session) the errors of this scope
+  # count for, set on the isolation scope: of the program or the request
+  session => { clone => 'share', merge => 'last', clear => 0 },
 
-# Breadcrumbs of the global and isolation scope that clear_breadcrumbs hid
-# from the events of this scope, by address. Holding them keeps the address
-# from being reused by a new breadcrumb.
-has _hidden_breadcrumbs => sub { {} };
+  span => { clone => 'share', merge => 'last', clear => 1 },
+  tags =>
+    { default => sub { {} }, clone => 'hash', merge => 'combine', clear => 1, },
+  transaction_name => { clone => 'share', merge => 'last', clear => 1 },
+  user             => { clone => 'hash',  merge => 'last', clear => 1 },
+
+  # Breadcrumbs of the global and isolation scope that clear_breadcrumbs
+  # hid from the events of this scope, by address. Holding them keeps the
+  # address from being reused by a new breadcrumb.
+  _hidden_breadcrumbs => {
+    default => sub { {} },
+    clone   => 'hash',
+    merge   => 'none',
+    clear   => 0,            # by clear_breadcrumbs
+  },
+
+  # Set on the isolation scope of the process (outside of units of work):
+  # the process its trace belongs to. Clones are units of work of their own.
+  _trace_pid => { clone => 'none', merge => 'none', clear => 0 },
+);
+
+has $_ => $ATTRIBUTES{$_}{default} for sort keys %ATTRIBUTES;
+
+my %CLONE = (
+  hash  => sub ($value) { $value && { $value->%* } },
+  list  => sub ($value) { [$value->@*] },
+  clone => sub ($value) { $value->clone },
+  share => sub ($value) {$value},
+);
+
+my %MERGE = (
+  combine => sub ($name, $scopes) {
+    +{ map { $_->$name->%* } $scopes->@* };
+  },
+  concat => sub ($name, $scopes) { [map { $_->$name->@* } $scopes->@*] },
+  last   => sub ($name, $scopes) {
+    first {defined} reverse map { $_->$name } $scopes->@*;
+  },
+);
 
 ## no critic (Variables::ProhibitPackageVars)
 # The scopes in effect. Switched with `local`: leaving a block restores
@@ -239,11 +319,15 @@ sub clear_attachments ($self) {
 # Keeps the event processors, like other Sentry SDKs: they are set up by
 # integrations, not by the application
 sub clear ($self) {
-  delete $self->@{
-    qw(attachments contexts extra feature_flags fingerprint level
-      propagation_context span tags transaction_name user)
-  };
-  return $self->clear_breadcrumbs;
+  for my $name (sort keys %ATTRIBUTES) {
+    my $clear = $ATTRIBUTES{$name}{clear};
+    if (ref $clear) {
+      $self->$clear;
+    } elsif ($clear) {
+      delete $self->{$name};
+    }
+  }
+  return $self;
 }
 
 # Breadcrumbs added directly to a scope (e.g. in configure_scope) get the
@@ -480,62 +564,43 @@ sub _timed ($breadcrumbs) {
 }
 
 # The data of the global, the isolation and this scope, in this order of
-# precedence. Breadcrumbs are combined in the order they were added.
+# precedence: the scope events are captured with
 sub _merged ($self, $client) {
-  my @scopes = _uniq_by_address($Global_scope, $Isolation_scope, $self);
-  my %hidden = map { $_->_hidden_breadcrumbs->%* } @scopes;
-  my @breadcrumbs
-    = map { $_->[1] }
-    sort  { $a->[0] <=> $b->[0] }
-    grep  { !$hidden{ refaddr $_->[1] } }
-    map   { _timed($_->breadcrumbs) } @scopes;
-  my $max_breadcrumbs = $client->get_options->{max_breadcrumbs};
-  splice @breadcrumbs, 0, @breadcrumbs - $max_breadcrumbs
-    if @breadcrumbs > $max_breadcrumbs;
-
-  my $last = sub ($attribute) {
-    return first {defined} reverse map { $_->$attribute } @scopes;
-  };
-  my $combined = sub ($attribute) {
-    return { map { $_->$attribute->%* } @scopes };
-  };
-  my $all = sub ($attribute) {
-    return [map { $_->$attribute->@* } @scopes];
-  };
-
-  return Sentry::Scope->new(
-    attachments            => $all->('attachments'),
-    breadcrumbs            => \@breadcrumbs,
-    client                 => $client,
-    contexts               => $combined->('contexts'),
-    error_event_processors => $all->('error_event_processors'),
-    event_processors       => $all->('event_processors'),
-    extra                  => $combined->('extra'),
-    feature_flags          =>
-      Sentry::FeatureFlags->merged(map { $_->feature_flags } @scopes),
-    fingerprint => (first { $_->@* } reverse map { $_->fingerprint } @scopes)
-      // [],
-    level               => $last->('level'),
-    propagation_context => $Isolation_scope->propagation_context,
-    request             => $last->('request'),
-    session             => $last->('session'),
-    span                => $last->('span'),
-    tags                => $combined->('tags'),
-    transaction_name    => $last->('transaction_name'),
-    user                => $last->('user'),
-  );
+  return $self->_merged_attributes($client,
+    grep { $ATTRIBUTES{$_}{merge} ne 'none' } keys %ATTRIBUTES);
 }
 
 # Logs may come by the thousand: only what they take of the scopes, the
 # trace and the user
 sub _telemetry_scope ($self, $client) {
-  my @scopes = reverse _uniq_by_address($Global_scope, $Isolation_scope, $self);
-  return Sentry::Scope->new(
-    client              => $client,
-    propagation_context => $Isolation_scope->propagation_context,
-    span                => (first {defined} map { $_->span } @scopes),
-    user                => (first {defined} map { $_->user } @scopes),
-  );
+  return $self->_merged_attributes($client,
+    qw(client propagation_context span user));
+}
+
+sub _merged_attributes ($self, $client, @names) {
+  my $scopes = [_uniq_by_address($Global_scope, $Isolation_scope, $self)];
+  return Sentry::Scope->new(map { ($_ => _merged_value($_, $scopes, $client)) }
+      @names);
+}
+
+sub _merged_value ($name, $scopes, $client) {
+  my $merge = $ATTRIBUTES{$name}{merge};
+  return
+    ref $merge ? $merge->($scopes, $client) : $MERGE{$merge}->($name, $scopes);
+}
+
+# Combined in the order they were added
+sub _merged_breadcrumbs ($scopes, $client) {
+  my %hidden = map { $_->_hidden_breadcrumbs->%* } $scopes->@*;
+  my @breadcrumbs
+    = map { $_->[1] }
+    sort  { $a->[0] <=> $b->[0] }
+    grep  { !$hidden{ refaddr $_->[1] } }
+    map   { _timed($_->breadcrumbs) } $scopes->@*;
+  my $max_breadcrumbs = $client->get_options->{max_breadcrumbs};
+  splice @breadcrumbs, 0, @breadcrumbs - $max_breadcrumbs
+    if @breadcrumbs > $max_breadcrumbs;
+  return \@breadcrumbs;
 }
 
 sub _uniq_by_address (@scopes) {
@@ -698,27 +763,12 @@ sub apply_to_event ($self, $event, $hint = undef) {
 # Copies the containers, not their content. A deep copy would also copy the
 # span and the client, with its transport and user agent, on every clone.
 sub clone ($self) {
-  return Sentry::Scope->new(
-    attachments            => [$self->attachments->@*],
-    breadcrumbs            => [$self->breadcrumbs->@*],
-    client                 => $self->client,
-    contexts               => { $self->contexts->%* },
-    error_event_processors => [$self->error_event_processors->@*],
-    event_processors       => [$self->event_processors->@*],
-    extra                  => { $self->extra->%* },
-    feature_flags          => $self->feature_flags->clone,
-    fingerprint            => [$self->fingerprint->@*],
-    last_event_id          => $self->last_event_id,
-    level                  => $self->level,
-    propagation_context    => $self->propagation_context,
-    request                => $self->request,
-    session                => $self->session,
-    span                   => $self->span,
-    tags                   => { $self->tags->%* },
-    transaction_name       => $self->transaction_name,
-    user                   => $self->user && { $self->user->%* },
-    _hidden_breadcrumbs    => { $self->_hidden_breadcrumbs->%* },
-  );
+  my %attributes;
+  for my $name (keys %ATTRIBUTES) {
+    my $copy = $CLONE{ $ATTRIBUTES{$name}{clone} } // next;
+    $attributes{$name} = $copy->($self->$name);
+  }
+  return Sentry::Scope->new(%attributes);
 }
 
 my %CAPTURE_CONTEXT_SETTERS = (

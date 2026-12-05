@@ -24,6 +24,20 @@ use Test::More;
   has extra => 1;
 }
 
+{
+
+  package My::Counter;
+  use Sentry::Base -base;
+
+  has count => undef;
+
+  sub count ($self, @value) {
+    return $self->{count} // 0 if !@value;
+    $self->{count} = $value[0] +0;
+    return $self;
+  }
+}
+
 subtest 'constructor' => sub {
   is_deeply(My::Thing->new(name => 'a', left => 1),
     bless { name => 'a', left => 1 }, 'My::Thing');
@@ -53,6 +67,19 @@ subtest 'inheritance' => sub {
   my $child = My::Child->new;
   is_deeply [$child->isa('My::Thing'), $child->isa('Sentry::Base')], [1, 1];
   is_deeply [$child->extra, $child->name], [1, 'default'];
+};
+
+subtest 'attributes with an accessor of their own' => sub {
+  is_deeply [
+    My::Counter->new->count,
+    My::Counter->new->count('3')->{count},
+    [Sentry::Base::attributes('My::Counter')]
+    ],
+    [0, 3, ['count']];
+
+  ok !eval { My::Counter::has(count => 1); 1 };
+  like $@,
+    qr/Attribute "count" has an accessor of its own, it takes no default/;
 };
 
 subtest 'invalid declarations' => sub {
