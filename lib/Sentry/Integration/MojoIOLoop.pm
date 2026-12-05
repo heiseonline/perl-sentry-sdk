@@ -8,6 +8,7 @@ use Sentry::Integration::DieHandler ();
 use Sentry::Guard                   ();
 use Sentry::Integration::Patcher    ();
 use Sentry::Logger                  ();
+use Sentry::Process                 ();
 use Sentry::Scope                   ();
 
 sub origin ($self) {'auto.function.mojo_ioloop'}
@@ -37,11 +38,11 @@ use constant _LOOP_METHODS => (
 # If a handler subscribed before ours dies, it stays until the next failure.
 my $Failed_callback;
 
-# The process forking a Mojo::IOLoop::Subprocess, while it does so, and
-# whether the child's callback runs. Set with local: the child never returns
-# from the fork, so it keeps them.
+# The process forking a Mojo::IOLoop::Subprocess (see Sentry::Process->id),
+# while it does so, and whether the child's callback runs. Set with local:
+# the child never returns from the fork, so it keeps them.
 ## no critic (Variables::ProhibitPackageVars)
-our $Forking_pid;
+our $Forking;
 our $In_child_callback = 0;
 ## use critic
 
@@ -52,7 +53,9 @@ our $In_child_callback = 0;
 # dropped.
 sub process_event ($self, $event, $hint, $client) {
   return $event
-    if !defined $Forking_pid || $Forking_pid == $$ || $In_child_callback;
+    if !defined $Forking
+    || Sentry::Process->owns($Forking)
+    || $In_child_callback;
 
   Sentry::Logger::logger->log(
     'Dropping an event of a subprocess captured before its callback started');
@@ -115,7 +118,7 @@ sub incompatibility ($self, $module) {
 }
 
 sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
-  local $Forking_pid = $$;    ## no critic (Variables::ProhibitLocalVars)
+  local $Forking = Sentry::Process->id;    ## no critic (Variables::ProhibitLocalVars)
   return $orig->(
     $subprocess,
     _in_child(
