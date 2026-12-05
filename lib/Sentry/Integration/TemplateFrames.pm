@@ -1,0 +1,61 @@
+package Sentry::Integration::TemplateFrames;
+use Sentry::Base;
+
+use Exporter                     qw(import);
+use File::Spec                   ();
+use Sentry::Stacktrace           ();
+use Sentry::Stacktrace::Registry ();
+
+our @EXPORT_OK = qw(current_frames name_below restore_throw_in_template);
+
+# Without the frames of the SDK, which the innermost ones are
+sub current_frames () {
+  my $frames = Sentry::Stacktrace->from_caller->caller_frames;
+  shift $frames->@*
+    while $frames->@* && Sentry::Stacktrace->is_sdk_package($frames->[0][0]);
+  return $frames;
+}
+
+# Template engines find a template by its name in a list of directories:
+# the name of the file a template was found at, undef if it is in none
+sub name_below ($file, @directories) {
+  for my $directory (grep { defined && !ref } @directories) {
+    my $prefix = File::Spec->canonpath($directory);
+    $prefix = $prefix eq '.' ? '' : "$prefix/";
+    next if substr($file, 0, length $prefix) ne $prefix;
+
+    my $name = substr $file, length $prefix;
+    return $name if File::Spec->catfile($directory, $name) eq $file;
+  }
+  return undef;
+}
+
+# The exception came from the template $name at $line (0 if unknown: frames
+# need one), which is no Perl code and so not on the stack: its frame
+# becomes the innermost one, with the name as module, too (see
+# Sentry::Integration::TemplateToolkit::_template_frames). In caller() layout, the frame outside of it
+# names the code containing it, none.
+sub restore_throw_in_template ($exception, $frames, $variables, $name, $line) {
+  my @frames = map { [$_->@*] } $frames->@*;
+  $frames[0][Sentry::Stacktrace::CALLER_SUBROUTINE] = '' if @frames;
+  Sentry::Stacktrace::Registry->restore_throw($exception,
+    [[$name, $name, $line, ''], @frames], $variables);
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Integration::TemplateFrames - Internal: frames of templates
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. What the
+template integrations (L<Sentry::Integration::TemplateToolkit>) need to put
+the templates an error came from into its stack trace, so that Sentry
+groups errors by template.
+
+=cut

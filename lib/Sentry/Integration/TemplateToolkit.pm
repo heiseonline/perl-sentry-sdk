@@ -1,15 +1,32 @@
 package Sentry::Integration::TemplateToolkit;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util  qw(blessed);
-use Sentry::Scope ();
-use Sentry::Try   qw(try_catch);
+use Hash::Util            qw(lock_hashref_recurse);
+use Hash::Util::FieldHash qw(fieldhash);
+use Scalar::Util          qw(blessed);
+use Sentry::Integration::TemplateFrames
+  qw(current_frames name_below restore_throw_in_template);
+use Sentry::Scope                ();
+use Sentry::Stacktrace           ();
+use Sentry::Stacktrace::Registry ();
+use Sentry::Try                  qw(try_catch);
+use Sub::Util                    qw(set_subname subname);
 
 sub origin ($self) {'auto.template.template_toolkit'}
 
 has included_templates => 1;
+has fix_stacktrace     => 1;
 
 use constant _INLINE => '<inline>';
+
+# BLOCKs are anonymous subroutines: named, stack traces can tell them apart
+use constant _BLOCK_PREFIX => 'Template::Document::BLOCK ';
+
+# Exceptions that end rendering on purpose
+use constant _FLOW_CONTROL => lock_hashref_recurse({ stop => 1, return => 1 });
+
+# Where Template Toolkit created its exceptions: [frames, variables]
+fieldhash my %Throw_of;
 
 # Set while Template::Service->process records a template: the context then
 # renders it as compiled document, which must not get a second span.
@@ -28,19 +45,52 @@ sub install ($self) {
     sub ($integration, $orig, $service, $template, @args) {
       local $Service_records_document = 1;    ## no critic (Variables::ProhibitLocalVars)
 
-      return $integration->_render(
+      my $output = $integration->_render(
         _description($template),
         sub ($span) {
 
           # Returns the output, or undef and sets error instead of dying.
           # A scalar in any context.
-          my $output = $orig->($service, $template, @args);
+          my $rendered = $orig->($service, $template, @args);
           Sentry::Integration::Base::guarded(
             sub { $span->status('internal_error') })
-            if $span && !defined $output;
-          return $output;
+            if $span && !defined $rendered;
+          return $rendered;
         },
       );
+      Sentry::Integration::Base::guarded(
+        sub { _restore_throw($service->context, $service->error) })
+        if !defined $output && $integration->fix_stacktrace;
+      return $output;
+    }
+  );
+
+  # Every error of Template Toolkit becomes a Template::Exception, which it
+  # throws again at each level up to Template::Service: the stack of the
+  # place the error came from, with the templates on it, is only seen here
+  $self->patch(
+    'Template::Exception',
+    'Template::Exception',
+    'new',
+    sub ($integration, $orig, $class, $type = undef, $info = undef, @args) {
+      my $exception = $orig->($class, $type, $info, @args);
+      Sentry::Integration::Base::guarded(
+        sub { _remember_throw($exception, $info) })
+        if $integration->fix_stacktrace
+        && !exists _FLOW_CONTROL->{ $type // '' };
+      return $exception;
+    }
+  );
+
+  $self->patch(
+    'Template::Document',
+    'Template::Document',
+    'new',
+    sub ($integration, $orig, @args) {
+      my $document = $orig->(@args);
+      Sentry::Integration::Base::guarded(sub { _name_blocks($document) })
+        if $integration->fix_stacktrace && blessed $document;
+      return $document;
     }
   );
 
@@ -134,6 +184,141 @@ sub _is_stop ($error) {
     && $error->type eq 'stop';
 }
 
+sub _name_blocks ($document) {
+  my $blocks = $document->{_DEFBLOCKS};
+  for my $name (keys(($blocks // {})->%*)) {
+    my $code = $blocks->{$name};
+    set_subname(_BLOCK_PREFIX . $name, $code)
+      if ref $code eq 'CODE' && subname($code) =~ /::__ANON__\z/;
+  }
+  return;
+}
+
+# A message thrown in code the template called (e.g. a plugin's die) has
+# the stack of its throw, as the die handler recorded it. Exceptions
+# Template Toolkit raises itself (THROW, a missing template, a parse error)
+# are created where they are raised.
+sub _remember_throw ($exception, $info) {
+  my $frames = defined $info && Sentry::Stacktrace::Registry->frames_for($info);
+  $Throw_of{$exception}
+    = $frames
+    ? [$frames, Sentry::Stacktrace::Registry->variables_for($info)]
+    : [current_frames()];
+  return;
+}
+
+# Template::Service has handed the exception to the application, which
+# rethrows it from there, or captures or logs it
+sub _restore_throw ($context, $exception) {
+  return if !blessed $exception || !$exception->isa('Template::Exception');
+  my $throw = $Throw_of{$exception} or return;
+  my ($frames, $variables) = $throw->@*;
+  $frames = _template_frames($context, $frames);
+
+  # A parse error happens before any code of the template runs. Its info
+  # is the exception of Template::Provider, made a file error.
+  my ($name, $line)
+    = ($exception->type // '') eq 'file'
+    ? ($exception->info // '') =~ /\Aparse error - (.+?) line (\d+): /s
+    : ();
+  return
+    defined $name
+    ? restore_throw_in_template($exception, $frames, $variables,
+      _text_name($name), $line)
+    : Sentry::Stacktrace::Registry->restore_throw($exception, $frames,
+      $variables);
+}
+
+# Compiled templates run with #line directives naming their file: their
+# frames are made to name the template as Template Toolkit does (relative
+# to INCLUDE_PATH), also as their module: Sentry groups frames without one
+# by the base name of the file only, which would put account/index.tt and
+# shop/index.tt together. The function of a frame is the BLOCK it is in,
+# none for the template's body.
+sub _template_frames ($context, $frames) {
+  my @frames = map { [$_->@*] } $frames->@*;
+  my %name_of
+    = map { ($_ => _template_name($_, $context)) } _template_files(\@frames);
+
+  my %containing;
+  for my $i (keys @frames) {
+    my $frame = $frames[$i];
+    next if !defined $frame->[1] || !exists $name_of{ $frame->[1] };
+    $frame->@[0, 1] = ($name_of{ $frame->[1] }) x 2;
+
+    # In caller() layout, the next outer frame names the code containing
+    # this place: the template's body or a BLOCK
+    my ($outer) = grep { !_is_eval_block($frames[$_]) } $i + 1 .. $#frames;
+    $containing{$outer} = 1 if defined $outer;
+  }
+  for my $frame (@frames[keys %containing]) {
+    my $subroutine = \$frame->[Sentry::Stacktrace::CALLER_SUBROUTINE];
+    $$subroutine
+      = ($$subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}\E(.*)\z/s ? $1 : '';
+  }
+
+  return \@frames;
+}
+
+# The files of compiled templates on the stack, told by how Template
+# Toolkit calls them: Template::Document runs a template's body, the
+# context its BLOCKs (named by _name_blocks). Code compiled by
+# Template::Document (not loaded from COMPILE_DIR) runs in its package, which
+# also catches MACROs. Never an application's module that happens to lie
+# below INCLUDE_PATH.
+sub _template_files ($frames) {
+  my $document = $INC{'Template/Document.pm'} // '';
+  my $context  = $INC{'Template/Context.pm'}  // '';
+  my %files;
+  for my $i (keys $frames->@*) {
+    my ($package, $file, undef, $subroutine) = $frames->[$i]->@*;
+    next if !defined $file;
+    $files{$file} = 1
+      if ($package // '') eq 'Template::Document' && $file ne $document;
+
+    my $inner = $i > 0 && $frames->[$i - 1][1];
+    $files{$inner} = 1
+      if defined $inner
+      && (
+        $file eq $document
+        || ($file eq $context && ($subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}/)
+      );
+  }
+  delete @files{ $document, $context };
+
+  # Without FILE_INFO, templates have no #line directives: their code is
+  # named after a counter of string evals, which differs in every process
+  return grep { !/\A\(eval \d+\)/ } keys %files;
+}
+
+sub _is_eval_block ($frame) {
+  return ($frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] // '') eq '(eval)'
+    && !defined $frame->[Sentry::Stacktrace::CALLER_EVALTEXT];
+}
+
+# Templates compiled from text are named after the kind of text; those
+# loaded from an absolute path (ABSOLUTE) keep it
+sub _template_name ($file, $context) {
+  return _is_text($file) ? _INLINE : name_below($file, _include_paths($context))
+    // $file;
+}
+
+sub _text_name ($name) {
+  return _is_text($name) ? _INLINE : $name;
+}
+
+# Template::Provider names templates from text after the kind of text
+sub _is_text ($name) {
+  return $name =~ /\Ainput (?:text|file handle)\z/;
+}
+
+sub _include_paths ($context) {
+  return
+    map  { ($_->paths // [])->@* }
+    grep { blessed $_ && $_->can('paths') }
+    ($context->load_templates // [])->@*;
+}
+
 # Names of templates, never their content. Compiled templates keep the name
 # they were loaded by; text and file handles have none.
 sub _description ($templates) {
@@ -184,9 +369,56 @@ A template that fails gets status C<internal_error>, also if a C<TRY>
 around it catches the error. C<[% STOP %]> is no failure. Return values and
 errors of Template Toolkit are unchanged.
 
+=head2 Stack traces
+
+Template Toolkit catches every error of a template, wraps it in a
+L<Template::Exception> and returns that from C<< Template->process >>, so
+the application dies with it far from where it happened, typically in one
+render helper (e.g. L<CGI::Application::Plugin::TT>'s C<tt_process>) for
+all templates. Sentry groups errors by the in-app frames of their stack
+trace, which would then be the same for the errors of all templates.
+
+With L</"fix_stacktrace">, the exception gets the stack trace of the place
+the error came from: the code a template called (e.g. a plugin's C<die>),
+with a frame for each template and line on the way, or for a C<THROW>,
+a missing template or a parse error, the place in the template. Template
+frames name the template as Template Toolkit does (relative to
+C<INCLUDE_PATH>; templates from text C<< <inline> >>) as module and file
+name, and the C<BLOCK> they are in as function, none for a template's
+body; they are in-app. The module is what Sentry groups them by: by file
+name, it would only take the base name, the same for C<account/index.tt>
+and C<shop/index.tt>. So the errors of different templates, included
+templates and C<BLOCK>s make issues of their own.
+
+Templates are found on the stack by the C<#line> directives of compiled
+templates (also those in C<COMPILE_DIR>), which the option C<FILE_INFO>
+(default on) turns on: without them, the frames of templates are left as
+they are and do not tell templates apart. A parse error names its line
+itself. The place of an error in code a template called is known from
+L<Sentry::Integration::DieHandler> (enabled by default); without it, the
+stack trace starts where Template Toolkit caught the error.
+
+The stack trace is that of the exception object Template Toolkit returns:
+the application dying with it (C<die $template-E<gt>error>, also with
+C<croak>), capturing or logging it keeps it; text made of it (C<die
+"Rendering failed: " . $template-E<gt>error>) or an exception of its own
+wrapping it does not.
+
+To tell them apart in stack traces, Template Toolkit's C<BLOCK>s, which
+are anonymous subroutines, are named C<Template::Document::BLOCK name>
+when compiled: L<Carp> and other code looking at C<caller> sees that name,
+too. Templates compiled before L<Sentry::SDK/"init"> (e.g. cached by a
+preforking server's parent) keep anonymous C<BLOCK>s, whose frames name no
+function: initialize the SDK before rendering.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
+
+=head2 fix_stacktrace
+
+Gives L<Template::Exception>s the stack trace of the place the error came
+from, with frames of the templates, see L</"Stack traces">. Default: 1.
 
 =head2 included_templates
 
