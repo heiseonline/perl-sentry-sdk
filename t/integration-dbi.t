@@ -165,7 +165,9 @@ describe 'Sentry::Integration::DBI' => sub {
     my %seen;
     for my $method (sort keys %calls) {
 
-      # Where the driver's method is defined: DBI dispatches to it
+      # Where the driver's method is defined: DBI caches which method of
+      # the driver's class it calls, a spy installed later in the subclass
+      # would see no calls
       no strict 'refs';
       my ($class)
         = grep { defined &{"${_}::$method"} } qw(DBD::SQLite::db DBD::_::db);

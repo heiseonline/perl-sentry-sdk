@@ -2,6 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use DBI         ();
+use IO::File    ();
 use Local::Mock qw(hide spy stub stub_env wrap);
 use Time::HiRes ();
 
@@ -34,6 +36,25 @@ use Time::HiRes ();
 
   package My::Autoloaded::Child;
   our @ISA = ('My::Autoloaded');
+
+  # Like DBI: the handle's method dispatches to the method of the
+  # driver's class, with the handle as invocant, which is no instance of
+  # that class
+  package My::Driver::Base;
+  sub work ($self) {'base work'}
+
+  package My::Driver;
+  our @ISA = ('My::Driver::Base');
+
+  package My::Handle;
+  our @ISA = ('My::Driver::Base');
+  sub new ($class) { bless {}, $class }
+
+  sub work ($self) {
+    local our $Depth = ($Depth // 0) + 1;
+    die "dispatched again\n" if $Depth > 1;
+    return My::Driver->can('work')->($self);
+  }
 }
 
 my $Child = My::Child->new;
@@ -165,6 +186,29 @@ describe 'spy' => sub {
 
     is_deeply [$object->fly('high'), $calls->calls],
       ['My::Autoloaded::Child::fly(high)', [[$object, 'high']]];
+  };
+
+  it 'calls the inherited method of its class for others as invocant' => sub {
+    my $handle = My::Handle->new;
+    my $calls  = spy('My::Driver', 'work');
+
+    is_deeply [$handle->work, $calls->calls], ['base work', [[$handle]]];
+  };
+
+  it 'spies on a method a DBI driver inherits' => sub {
+    my $dbh
+      = DBI->connect('dbi:SQLite::memory:', '', '', { RaiseError => 1 });
+    my $calls = spy('DBD::SQLite::db', 'selectrow_hashref');
+
+    is_deeply [$dbh->selectrow_hashref('SELECT 1 AS one'), $calls->calls],
+      [{ one => 1 }, [[$dbh, 'SELECT 1 AS one']]];
+  };
+
+  it 'calls an inherited XS method' => sub {
+    my $file  = IO::File->new_tmpfile;
+    my $calls = spy('IO::File', 'blocking');
+
+    is_deeply [$file->blocking, $calls->calls], [1, [[$file]]];
   };
 
   it 'calls AUTOLOAD for a method only declared' => sub {

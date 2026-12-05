@@ -107,13 +107,21 @@ sub _own_code ($class, $method) {
   return *{$glob}{CODE};
 }
 
-# The method of the classes $class inherits from, or the AUTOLOAD that
-# serves it, with $AUTOLOAD set as perl would
+# What the method is for $class without the stub: the next definition
+# after $class in the invocant's method order, as next::method finds it,
+# or AUTOLOAD with $AUTOLOAD set as perl would. In $class's own order for
+# an invocant of another class: DBI calls a driver's method with its
+# handle, whose class has a method of the name dispatching back to the
+# driver (which would recurse without end).
 sub _inherited ($class, $method, @args) {
-  my $object = $args[0];
-  my $start  = ref $object || $object // $class;
-  for my $parent (mro::get_linear_isa($start)->@*) {
-    next if $parent eq $class;
+  my $invocant = ref $args[0] || $args[0];
+  my $start    = defined $invocant
+    && UNIVERSAL::isa($invocant, $class) ? $invocant : $class;
+  my @order = mro::get_linear_isa($start)->@*;
+  my $at    = 0;
+  $at++ while $at < @order && $order[$at] ne $class;
+  splice @order, 0, $at + 1;
+  for my $parent (@order) {
     my $code = _own_code($parent, $method);
     return $code if $code && defined &$code;
   }
