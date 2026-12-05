@@ -1,7 +1,25 @@
 package Sentry::DSN;
 use Sentry::Base -base;
 
+use Socket      qw(AF_INET AF_INET6 inet_ntop inet_pton);
 use Sentry::URL ();
+
+# Loopback and private networks: a DSN pointing there is a local or
+# in-house relay. Only IP literals count, a host name may resolve anywhere.
+use constant _PRIVATE_NETWORKS => (
+  [AF_INET,  '10.0.0.0',    8],
+  [AF_INET,  '172.16.0.0',  12],
+  [AF_INET,  '192.168.0.0', 16],
+  [AF_INET,  '127.0.0.0',   8],
+  [AF_INET,  '169.254.0.0', 16],
+  [AF_INET6, '::1',         128],
+  [AF_INET6, 'fc00::',      7],
+  [AF_INET6, 'fe80::',      10],
+);
+
+use constant
+  _IPV4_MAPPED_PREFIX => substr inet_pton(AF_INET6, '::ffff:0.0.0.0'),
+  0, 12;
 
 has _url     => undef;
 has protocol => sub ($self) { $self->_url->protocol };
@@ -31,6 +49,32 @@ sub to_public_string ($self) {
   return $self->_url->clone(
     userinfo => defined $userinfo ? $userinfo =~ s/:.*//sr : undef)
     ->to_string;
+}
+
+sub is_on_private_network ($self) {
+  my $host = $self->host // return !!0;
+  return lc $host eq 'localhost'
+    || _is_private_address($host =~ s/\A\[(.*)\]\z/$1/r);
+}
+
+# The zone of a link-local IPv6 address (fe80::1%eth0, in URLs %25eth0)
+# does not change the network, nor does writing an IPv4 address as
+# IPv4-mapped IPv6 one (::ffff:10.0.0.1)
+sub _is_private_address ($host) {
+  $host =~ s/%.*\z//s;
+  my $ipv6   = inet_pton(AF_INET6, $host);
+  my $length = length _IPV4_MAPPED_PREFIX;
+  return _is_private_address(inet_ntop(AF_INET, substr $ipv6, $length))
+    if defined $ipv6 && substr($ipv6, 0, $length) eq _IPV4_MAPPED_PREFIX;
+
+  for my $network (_PRIVATE_NETWORKS) {
+    my ($family, $address, $prefix_length) = $network->@*;
+    my $packed = inet_pton($family, $host) // next;
+    my $mask   = pack 'B*', '1' x $prefix_length;
+    $mask .= "\0" x (length($packed) - length $mask);
+    return !!1 if ($packed & $mask) eq (inet_pton($family, $address) & $mask);
+  }
+  return !!0;
 }
 
 sub _parse_user ($self, $auth) {
@@ -108,6 +152,13 @@ trailing slash is ignored), else C<undef>.
 
 The organization id of a host like C<o1234.ingest.sentry.io> (sentry.io),
 C<undef> for other hosts.
+
+=head2 is_on_private_network
+
+Whether the host is C<localhost> or an IP address of a loopback, private
+or link-local network (also IPv4-mapped IPv6 and with zone), i.e. a
+local or in-house relay. Host names other than C<localhost> are not
+resolved: they are never private.
 
 =head2 to_string
 

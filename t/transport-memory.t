@@ -122,11 +122,24 @@ describe 'Sentry::Transport::Memory' => sub {
     is_deeply [$transport->envelopes, $transport->discarded_events], [[], []];
   };
 
-  it 'rejects unknown attributes' => sub {
+  it 'rejects unknown arguments' => sub {
     eval { Sentry::Transport::Memory->new(envelope => []) };
 
-    like $@, qr/unknown attributes envelope/;
+    like $@,
+      qr/\ASentry::Transport::Memory: unknown arguments envelope at \Q${\ __FILE__}\E line/;
   };
+
+  it 'rejects unknown arguments also for subclasses of the application' =>
+    sub {
+      {
+
+        package Local::RecordingTransport;
+        use parent -norequire, 'Sentry::Transport::Memory';
+      }
+      eval { Local::RecordingTransport->new(envelope => []) };
+
+      like $@, qr/\ALocal::RecordingTransport: unknown arguments envelope at/;
+    };
 };
 
 runtests;

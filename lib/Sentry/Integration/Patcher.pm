@@ -391,7 +391,8 @@ C<__DIE__> get the relocated messages.
 =head2 run_pending
 
 Runs callbacks of modules that were loaded without passing the C<@INC> hook,
-e.g. from a directory put in front of it after C<init>.
+e.g. from a directory put in front of it after C<init>. Runs whenever a
+transaction starts (see L<Sentry::Client/"before_start_transaction">).
 
 =head2 around
 

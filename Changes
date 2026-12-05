@@ -15,6 +15,14 @@ Revision history for Sentry-SDK
       traces as they are sent (hashes with "lineno", source lines and
       variables), no longer as objects of the SDK. Migration: hooks that
       called methods of frames read the fields of Sentry's protocol.
+    - The constructors of the SDK's classes die on unknown arguments, as
+      those of integrations and transports did: a misspelt argument, e.g.
+      Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.
+      Span contexts of start_transaction and start_child leave unknown
+      keys out with a warning (once per class and keys) instead of
+      keeping them unused. Transports written with `use parent
+      "Sentry::Transport"` take any argument as before. Migration: fix the
+      names the error or warning shows.
 
   Dependencies
 
@@ -353,6 +361,12 @@ Revision history for Sentry-SDK
       falling back to the default.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
+    - Hooks and callbacks the SDK runs (before_send, before_send_log,
+      before_breadcrumb ...) see the $@ of their caller instead of an empty
+      one, as without the SDK.
+    - Sentry::SDK->get_client->get_options->{environment} is the default
+      "production" when no environment is set, as events always said;
+      before, it was undef.
     - Sentry::SDK->monitor checks in error when the code exits with an
       error status, and ok when it exits with status 0, instead of
       leaving the check-in in progress.

@@ -1,8 +1,6 @@
 package Sentry::Transport::Response;
 use Sentry::Base -base;
 
-use Sentry::Util qw(reject_unknown_attributes);
-
 use constant {
   _HTTP_OK                => 200,
   _HTTP_MULTIPLE_CHOICES  => 300,
@@ -14,7 +12,7 @@ use constant {
 has [qw(status error rate_limits retry_after)];
 
 sub new ($class, @args) {
-  my $self = reject_unknown_attributes($class->SUPER::new(@args));
+  my $self = $class->SUPER::new(@args);
   $self->{error} = _scrub($self->{error}) if defined $self->{error};
   return $self;
 }

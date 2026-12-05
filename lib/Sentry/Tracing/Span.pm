@@ -11,6 +11,10 @@ use Time::HiRes              qw(time);
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
+# Created from span contexts of the application (start_child,
+# start_transaction): see Sentry::Base
+Sentry::Base::unknown_arguments(__PACKAGE__, 'warn');
+
 # Like sentry-python: a span records the first flags evaluated in it
 use constant MAX_FLAGS => 10;
 

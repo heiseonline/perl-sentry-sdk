@@ -24,7 +24,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello dies throws)]);
+    $self->run_modes([qw(hello dies throws errsv)]);
   }
 
   sub hello ($self) {
@@ -33,6 +33,13 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
   }
 
   sub dies ($self) { die "oops\n" }
+
+  # Shows the $@ it got, leaves its own
+  sub errsv ($self) {
+    my $seen = $@;
+    eval { die "own\n" };
+    return "seen: $seen";
+  }
 
   # Carp trusts subclasses: croak in run reports their caller
   sub serve ($class) { return $class->new->run }
@@ -324,6 +331,26 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       [map {"My::Plain::$_"} qw(throws level1 level2 level3)];
   };
 
+  it 'leaves $@ to run modes and their caller as without it' => sub {
+    my $errsv = sub () {
+      local %ENV = (
+        %ENV,
+        CGI_APP_RETURN_ONLY => 1,
+        HTTP_HOST           => 'example.com',
+        REQUEST_METHOD      => 'GET',
+        QUERY_STRING        => 'rm=errsv',
+      );
+      CGI::initialize_globals();
+      local $@ = "earlier\n";
+      my $response = My::Plain->new->run;
+      return [$response =~ /(seen: .*)\z/s, $@];
+    };
+    my $with_sdk = $errsv->();
+    Sentry::SDK->init({ transport => $transport, default_integrations => 0 });
+
+    is_deeply $with_sdk, $errsv->();
+  };
+
   it 'captures exceptions of run modes' => sub {
     eval { run_app('My::Plain', QUERY_STRING => 'rm=dies'); 1 }
       and fail 'run must die';
@@ -333,6 +360,31 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         ['event',       'auto.http.cgi_application', undef],
         ['transaction', undef,                       'internal_error'],
       ];
+  };
+
+  # As without the SDK: the error is captured in CGI::Application's error
+  # hook, whose callbacks see an empty $@; the transaction ends while perl
+  # unwinds, where a destructor sees the exception it unwinds with
+  it 'shows hooks run while a request unwinds its exception in $@' => sub {
+    my %seen;
+    my $seeing = sub ($name) {
+      return sub ($event, $) {
+        use warnings FATAL => 'uninitialized';
+        $seen{$name} = "$@";
+        return $event;
+      };
+    };
+    Sentry::SDK->init({
+      transport               => $transport,
+      traces_sample_rate      => 1,
+      before_send             => $seeing->('before_send'),
+      before_send_transaction => $seeing->('before_send_transaction'),
+    });
+    my $error
+      = eval { run_app('My::Plain', QUERY_STRING => 'rm=dies'); '' } // $@;
+
+    is_deeply \%seen,
+      { before_send => '', before_send_transaction => $error };
   };
 
   it 'captures exceptions while the application is created' => sub {

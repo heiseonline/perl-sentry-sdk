@@ -90,6 +90,7 @@ my %DEFAULTS = (
   auto_session_tracking       => sub {1},
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
+  environment                 => sub {'production'},
   group_by_context_line       => sub {1},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
   include_local_variables     => sub {1},
@@ -276,6 +277,11 @@ sub is_tracing_enabled ($package, $options) {
 sub default ($package, $name) {
   my $default = $DEFAULTS{$name} or die "No default for option $name";
   return $default->();
+}
+
+# The sdk metadata of events and envelopes, set by Sentry::SDK->init
+sub sdk_metadata ($self) {
+  return ($self->{_metadata} // {})->{sdk};
 }
 
 # hostname() dies if it finds no name, which must not break init
@@ -519,6 +525,11 @@ invalid environment variables.
 Options that win over those given to every later init or callback update,
 for L<Sentry::Test>; the given options with them applied; and the options
 given to the last init (before forcing).
+
+=head2 sdk_metadata
+
+The C<sdk> of events and envelopes (name, version, packages), C<undef> if
+not set.
 
 =head2 callback_names, default, with_env, report_invalid_env
 

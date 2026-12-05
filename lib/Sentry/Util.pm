@@ -11,7 +11,7 @@ use Sentry::Logger qw(logger);
 our @EXPORT_OK
   = qw(uuid4 truncate trim parameterize_segment parameterize_key merge random
   random_hex
-  reject_unknown_attributes without_empty signal_handler at_exit is_exiting
+  without_empty signal_handler at_exit is_exiting
   rfc3339 as_sdk_io is_sdk_io is_finite_number);
 
 use constant _URANDOM                 => '/dev/urandom';
@@ -177,14 +177,6 @@ sub _is_slug ($segment) {
 sub _is_number ($value) {
   my $flags = B::svref_2object(\$value)->FLAGS;
   return $flags & (B::SVp_IOK | B::SVp_NOK) && !($flags & B::SVp_POK);
-}
-
-# For constructors: Sentry::Base takes any key, so a misspelt attribute would
-# silently be ignored. Keys without accessor are rejected.
-sub reject_unknown_attributes ($object) {
-  my @unknown = sort grep { !$object->can($_) } keys $object->%*;
-  die ref($object) . ": unknown attributes @unknown\n" if @unknown;
-  return $object;
 }
 
 # A copy of the hash without undefined values, empty hashes and arrays. Like
