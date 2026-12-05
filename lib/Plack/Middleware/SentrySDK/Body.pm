@@ -1,6 +1,11 @@
 package Plack::Middleware::SentrySDK::Body;
 use Sentry::Base -base;
 
+use Sentry::Stacktrace ();
+
+Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
+  kind => Sentry::Stacktrace::SDK_CODE);
+
 # A response body that tells when the server is done with it: PSGI servers
 # call close on body objects once they have written them
 has [qw(body on_close)];

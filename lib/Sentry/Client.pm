@@ -5,6 +5,7 @@ use Sentry::JSON                        qw(false true);
 use List::Util                          qw(any);
 use Sentry::Attachment                  ();
 use Sentry::Client::Buffers             ();
+use Sentry::Clock                       ();
 use Sentry::Client::Feedback            ();
 use Sentry::Client::ReleaseHealth       ();
 use Sentry::Client::Sender              ();
@@ -37,7 +38,6 @@ use Sentry::Transport::ClientReports
   qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
 use Sentry::Transport::Http ();
 use Sentry::Util            qw(random truncate uuid4 without_empty);
-use Time::HiRes             qw(time);
 use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
@@ -388,8 +388,8 @@ sub send_buffered ($self, @names) {
 # Cheap enough for every pass of a loop: a process serving no requests,
 # such as the manager of a preforking server, sends its logs, metrics and
 # sessions here instead of at exit. Returns whether anything was sent.
-sub send_due ($self, $now = time) {
-  return $self->buffers->send_due($now);
+sub send_due ($self) {
+  return $self->buffers->send_due;
 }
 
 # Closes the connection the transport keeps open, e.g. before a server
@@ -648,7 +648,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
     sdk       => $self->_sender->sdk,
     platform  => 'perl',
     event_id  => $event->{event_id}  // ($hint // {})->{event_id} // uuid4(),
-    timestamp => $event->{timestamp} // time,
+    timestamp => $event->{timestamp} // Sentry::Clock::now(),
   );
 
   $self->_apply_client_options(\%prepared);

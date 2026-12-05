@@ -1,6 +1,7 @@
 package Sentry::Transport::Memory;
 use Sentry::Base 'Sentry::Transport';
 
+use Carp                             qw(croak);
 use Sentry::Transport::ClientReports ();
 
 # Also for subclasses the application makes of it, as for integrations
@@ -26,6 +27,19 @@ sub feedback ($self) {
   return $self->_payloads('feedback');
 }
 
+sub check_ins ($self) {
+  return $self->_payloads('check_in');
+}
+
+# Sessions of programs, one item each, and the counts of request sessions
+sub sessions ($self) {
+  return $self->_payloads('session');
+}
+
+sub session_aggregates ($self) {
+  return $self->_payloads('sessions');
+}
+
 # The single logs and metric values of all batches
 sub logs ($self) {
   return [map { $_->{items}->@* } $self->_payloads('log')->@*];
@@ -43,6 +57,16 @@ sub attachments ($self, $event) {
     map  { $_->items->@* }
     grep { ($_->headers->{event_id} // '') eq $event_id }
       $self->envelopes->@*];
+}
+
+# The exception values of an event, as Sentry orders them: the one thrown
+# last, its causes before it. A copy, without autovivifying the event.
+sub exceptions ($self, $event) {
+  return []                                  if !defined $event;
+  croak 'exceptions needs an event (a hash)' if ref $event ne 'HASH';
+  my $exception = $event->{exception};
+  my $values    = ref $exception eq 'HASH' ? $exception->{values} : undef;
+  return ref $values eq 'ARRAY' ? [$values->@*] : [];
 }
 
 sub discarded_events ($self) {
@@ -131,6 +155,27 @@ The payloads of the transaction items of all envelopes.
 The payloads of the feedback items of all envelopes (see
 L<Sentry::SDK/"capture_feedback">).
 
+=head2 check_ins
+
+  my $check_ins = $transport->check_ins;
+
+The payloads of the check-in items of all envelopes (see
+L<Sentry::SDK/"CRON MONITORING">).
+
+=head2 sessions
+
+  my $sessions = $transport->sessions;
+
+The payloads of the session items of all envelopes: the sessions of
+programs (see L<Sentry::SDK/"RELEASE HEALTH">), each sent once it ended.
+
+=head2 session_aggregates
+
+  my $aggregates = $transport->session_aggregates;
+
+The payloads of the sessions items of all envelopes: the request sessions
+of servers, counted per release, environment and minute.
+
 =head2 logs
 
   my $logs = $transport->logs;
@@ -155,6 +200,14 @@ L</logs>.
 
 The attachments sent with an event of L</events> or L</feedback>: the
 headers of each attachment item and its C<bytes>.
+
+=head2 exceptions
+
+  my $exceptions = $transport->exceptions($event);
+
+The exception values of an event of L</events>, as Sentry orders them:
+the exception thrown last, its causes before it. An empty list for an
+event without exception and for C<undef>; dies for anything but a hash.
 
 =head2 discarded_events
 

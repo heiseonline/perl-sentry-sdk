@@ -10,6 +10,8 @@ use Capture::Tiny 'capture_stderr';
 use List::Util                ();
 use Sentry::Scope             ();
 use Sentry::SDK               ();
+use Sentry::Stacktrace        ();
+use Sub::Util                 ();
 use Sentry::Transport::Memory ();
 
 {
@@ -39,6 +41,11 @@ use Sentry::Transport::Memory ();
   package My::SubClient;
   use Sentry::Base 'My::Client';
   sub serve ($self) { return $self->_dispatch }
+
+  # Calls back, like DBI's HandleError
+  package My::Caller;
+  use Sentry::Base -base;
+  sub call ($self, $cb) { return $cb->() }
 
   # Wrappers of the SDK live in packages hidden from Carp
   package My::Integration;
@@ -159,6 +166,42 @@ describe 'Sentry::Integration::Patcher' => sub {
       my $error = eval { My::SubClient->new->serve } // $@;
 
       is $error, "failed at @{[__FILE__]} line $line.\n";
+    };
+
+    # The subroutines on the stack name the place of an error, as
+    # DBIx::Class and Carp::Clan prefix their messages with: they skip
+    # anonymous ones and those of packages hidden from Carp
+    it 'adds no named frame to the stack' => sub {
+      my $named_callers = sub {
+        my @names;
+        for (my $level = 1; my @caller = caller $level; $level++) {    ## no critic (ControlStructures::ProhibitCStyleForLoops)
+          my $name = $caller[3];
+          my ($package) = $name =~ /\A(.*)::/;
+          push @names, $name
+            if $name !~ /::__ANON__\z|\A\(eval\)\z/
+            && !$Carp::Internal{ $package // '' };
+        }
+        return \@names;
+      };
+      my $unwrapped = My::Caller->new->call($named_callers);
+      patch_around('My::Caller', 'call', \&My::Integration::wrapper);
+
+      is_deeply(My::Caller->new->call($named_callers), $unwrapped);
+    };
+
+    # E.g. a route the application points to a wrapped method: renaming
+    # the wrapper would rename it for every caller
+    it 'keeps wrappers from being named as callbacks' => sub {
+      patch_around('My::Caller', 'call', \&My::Integration::wrapper);
+      my $wrapper = My::Caller->can('call');
+      Sentry::Stacktrace->name_anonymous_sub($wrapper, 'route');
+
+      is_deeply [
+        Sub::Util::subname($wrapper),
+        Sentry::Integration::Patcher::wrapped_method($wrapper),
+        Sentry::Integration::Patcher::wrapped_method(sub { })
+        ],
+        ['My::Caller::__ANON__', 'My::Caller::call', undef];
     };
 
     # Relocating sets die and warn handlers around each call of XS code

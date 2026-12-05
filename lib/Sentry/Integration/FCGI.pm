@@ -2,6 +2,7 @@ package Sentry::Integration::FCGI;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                  qw(blessed refaddr weaken);
+use Sentry::AtExit                ();
 use Sentry::Integration::Patcher  ();
 use Sentry::Runtime               qw(FASTCGI);
 use Sentry::Scope                 ();
@@ -164,25 +165,28 @@ sub _read_header ($stream, $output) {
 
 # A loop left without Finish (e.g. by last or exit) leaves its request
 # unfinished. Finish lets the client go first; without the request object,
-# its DESTROY ended the response. Whether this runs before or after the
-# flush at exit (Sentry::SDK) does not matter: releasing the request sends.
-# Children forked during a request inherit it, but do not serve it.
-END {
-  local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
-  for my $key (grep { $Serving{$_}{pid} == $$ } keys %Serving) {
-    if (my $fcgi = $Serving{$key}{fcgi}) {
-      guarded(sub { $fcgi->Finish });
-      next;
+# its DESTROY ended the response. Before the flush at exit: the
+# transaction is sent with the rest. Children forked during a request
+# inherit it, but do not serve it.
+Sentry::AtExit->register(
+  Sentry::AtExit::END_REQUESTS,
+  __PACKAGE__,
+  sub {
+    for my $key (grep { $Serving{$_}{pid} == $$ } keys %Serving) {
+      if (my $fcgi = $Serving{$key}{fcgi}) {
+        guarded(sub { $fcgi->Finish });
+        next;
+      }
+      my $state = delete $Serving{$key};
+      _end($state);
+      _leave($state);
     }
-    my $state = delete $Serving{$key};
-    _end($state);
-    _leave($state);
+    if (my $state = _take_adopted()) {
+      _end($state);
+      _leave($state);
+    }
   }
-  if (my $state = _take_adopted()) {
-    _end($state);
-    _leave($state);
-  }
-}
+);
 
 # Like mod_perl's phases, Accept and Finish are separate calls: no block can
 # localize the scopes

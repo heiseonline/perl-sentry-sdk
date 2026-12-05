@@ -19,14 +19,14 @@ subtest 'uuid4()' => sub {
 };
 
 subtest 'random_hex()' => sub {
-  my @ids = map { random_hex($_) } 16, 16, 3;
+  my @ids = map { random_hex($_, 'span_id') } 16, 16, 3;
 
   is_deeply [map { /\A[0-9a-f]+\z/ ? length : 0 } @ids], [16, 16, 3];
   isnt $ids[0], $ids[1];
 };
 
 subtest 'ids are independent of rand()' => sub {
-  my @ids = map { srand 42; [uuid4(), random_hex(16)] } 1 .. 2;
+  my @ids = map { srand 42; [uuid4(), random_hex(16, 'span_id')] } 1 .. 2;
 
   isnt "@{ $ids[0] }", "@{ $ids[1] }";
 };
@@ -47,7 +47,7 @@ subtest 'ids fall back to rand() without /dev/urandom' => sub {
   no warnings 'redefine';
   local *Sentry::Util::_urandom_bytes = sub {undef};
 
-  my @ids = map { srand 42; random_hex(16) } 1 .. 2;
+  my @ids = map { srand 42; random_hex(16, 'span_id') } 1 .. 2;
 
   is_deeply [!!($ids[0] =~ /\A[0-9a-f]{16}\z/), $ids[0] eq $ids[1]],
     [!!1, !!1];
@@ -71,10 +71,11 @@ sub in_child ($cb) {
 
 subtest 'random() and random_hex() differ between forked processes' => sub {
   random();
-  my @child = split / /, in_child(sub { join ' ', random(), random_hex(32) });
+  my @child = split / /,
+    in_child(sub { join ' ', random(), random_hex(32, 'span_id') });
 
   isnt $child[0], random();
-  isnt $child[1], random_hex(32);
+  isnt $child[1], random_hex(32, 'span_id');
 };
 
 subtest 'random() keeps an srand() of the application' => sub {

@@ -3,12 +3,12 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                      qw(none);
 use Scalar::Util                    qw(blessed);
+use Sentry::AtExit                  qw(is_exiting);
 use Sentry::Integration::DieHandler ();
 use Sentry::Guard                   ();
 use Sentry::Integration::Patcher    ();
 use Sentry::Logger                  ();
 use Sentry::Scope                   ();
-use Sentry::Util                    qw(is_exiting);
 
 sub origin ($self) {'auto.function.mojo_ioloop'}
 

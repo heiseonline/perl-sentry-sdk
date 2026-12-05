@@ -6,6 +6,10 @@ use Sentry::Integration::CGIApplication ();
 use Sentry::Options                     ();
 use Sentry::Scope                       ();
 use Sentry::SDK                         ();
+use Sentry::Stacktrace                  ();
+
+Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
+  kind => Sentry::Stacktrace::SDK_CODE);
 
 # At load time, as applications often load plugins without calling import
 # (`use ... qw()`). The integration instruments every application of the

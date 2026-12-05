@@ -157,9 +157,7 @@ describe 'Feature flags of scopes' => sub {
   my $sentry;
 
   before each => sub {
-    Sentry::Scope->_reset;
-    $sentry = Sentry::Test->start;
-    Sentry::SDK->init({ traces_sample_rate => 1 });
+    $sentry = Sentry::Test->start({ traces_sample_rate => 1 })->reset;
   };
 
   after each => sub {

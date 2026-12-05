@@ -122,6 +122,26 @@ Revision history for Sentry-SDK
       the context cgiapp (requested_run_mode, as for AUTOLOAD). The
       transaction stays named after the run mode that ran; before, all
       such requests looked alike.
+    - Sentry::Test grows into a test kit like the test helpers of vitest
+      or sentry-python, so that applications compare whole events
+      instead of picking fields, and control time instead of waiting:
+      check_ins, sessions, session_aggregates, last_transaction and
+      exceptions($event) show what was sent; reset starts a case afresh
+      (scopes, client, capture) without reaching into the SDK's
+      internals; run(\%options, sub {...}) wraps a case in start, reset
+      and stop.
+    - Sentry::Test::Clock stops the SDK's time and moves it on
+      (freeze, advance, run_due): timestamps and durations are exact, and
+      batches of logs, metrics and sessions get due when the test says
+      so, without sleeping.
+    - Sentry::Test::Ids makes event, check-in, session, trace and span
+      ids count from 1, each kind on its own, with class methods for the
+      ids to compare with.
+    - Sentry::Test::Server is a local Sentry for tests that go over HTTP,
+      e.g. of a program the test starts: it takes the envelopes on its
+      DSN (also compressed), shows them like Sentry::Test, holds its
+      responses back until released and answers as told (e.g. 429).
+      Built on perl's own modules, without Mojolicious.
 
   Documentation
 
@@ -256,6 +276,22 @@ Revision history for Sentry-SDK
       failed is decided by the client capturing it, not by the client in
       effect: a client without the GraphQLClient integration (e.g. one
       created for tests) gave its events the request.
+    - Wrapped methods no longer change messages the application sees:
+      DBIx::Class prefixed its errors with the wrapped DBI method
+      ("DBI::st::execute(): DBI Exception: ...") instead of its own
+      subroutine ("DBIx::Class::Storage::DBI::_dbh_execute(): ..."), as do
+      Carp::Clan and other code naming the place of an error by the
+      subroutines on the stack. The wrappers are anonymous subroutines of
+      the wrapped package now, which such code skips. In full stack traces
+      (confess, Devel::StackTrace) the call of a wrapped method reads
+      "Package::__ANON__(...)" instead of "Package::method(...)".
+    - FastCGI: a request a loop left without Finish ends at exit before
+      the pending events are sent, so that its transaction goes out with
+      them within shutdown_timeout, instead of afterwards. The SDK's work
+      at exit runs in one fixed order (requests end, the session of the
+      program ends, the pending events are sent) instead of in the order
+      of the END blocks of its modules, which depended on the order they
+      were loaded in.
     - CGI::Application::Dispatch: a run mode the client asked for that the
       application lacks, which Dispatch answers with 404, is no longer
       reported as error ("No such run mode") and its transaction ends as
@@ -475,6 +511,12 @@ Revision history for Sentry-SDK
 
     Other
 
+    - Batches of logs, metrics and sessions get due, and check-ins of
+      monitor are measured, by the monotonic clock: setting the system's
+      time (NTP, an administrator) no longer sends a batch early or holds
+      it back, or makes a check-in's duration wrong, even negative.
+      Check-in durations are rounded to microseconds, without floating
+      point noise like 0.30000000000000004.
     - Message and log templates with a width or precision above 1024
       (%2000000000s), taken from a parameter (%*s) or of a vector
       directive (%v9d, per character of the parameter) are sent
@@ -515,6 +557,20 @@ Revision history for Sentry-SDK
 
   For developers
 
+    - The envelopes of events, transactions, check-ins, sessions, logs,
+      metrics and feedback are compared byte by byte with golden files
+      (t/golden/envelopes), so that a change of the wire format shows up
+      as a diff to review: UPDATE_GOLDEN_FILES=1 prove -l
+      t/envelope-golden.t writes them anew.
+    - Integrations describe the code they know in registries of the SDK
+      instead of the core knowing their classes:
+      Sentry::Exception->register_adapter for the type, value, frames and
+      cause of exception classes (Template::Exception, autodie),
+      Sentry::Stacktrace->register_frame_filter for code whose frames are
+      noise (the SDK's plugins register themselves) and
+      Sentry::AtExit->register for steps at exit by priority. The
+      registries are internal, see "DESCRIPTION" in
+      Sentry::Integration::Base.
     - The tests wait for servers and processes by polling or for a signal
       instead of sleeping fixed times, and check that parsers take linear
       time by the growth of their CPU time with the input instead of an

@@ -4,11 +4,12 @@ use Sentry::Base -base;
 use Carp ();
 
 use version 0.77;
+use Sentry::AtExit           ();
 use Sentry::CheckIn          ();
 use Sentry::Client           ();
+use Sentry::Clock            ();
 use Sentry::Env              ();
 use Sentry::Integration      ();
-use Sentry::Integration::CGI ();
 use Sentry::LogEntry         ();
 use Sentry::Logger           ();
 use Sentry::Logs             ();
@@ -19,9 +20,8 @@ use Sentry::Guard            ();
 use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
-use Sentry::Util             qw(at_exit uuid4);
+use Sentry::Util             qw(uuid4);
 use Sentry::Web::Request     ();
-use Time::HiRes              ();
 
 our $VERSION = version->declare('2.0.0');
 
@@ -357,21 +357,28 @@ sub _capture_check_in (%arguments) {
 # exits with an error status, like sentry-python's monitor. Returns what
 # $cb returns; what it dies with passes. Invalid arguments only cost the
 # check-ins.
+# Microseconds are more than Sentry shows; finer digits are floating point
+# noise (0.30000000000000004)
+sub _microseconds ($seconds) {
+  return 0+ sprintf '%.6f', $seconds;
+}
+
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
-  my %check_in = (monitor_slug => $monitor_slug, check_in_id => uuid4());
-  my $id       = _capture_check_in(
+  my %check_in
+    = (monitor_slug => $monitor_slug, check_in_id => uuid4('check_in'));
+  my $id = _capture_check_in(
     %check_in,
     status => Sentry::CheckIn::IN_PROGRESS,
     defined $monitor_config ? (monitor_config => $monitor_config) : (),
   );
 
-  my $started = Time::HiRes::time;
+  my $started = Sentry::Clock::monotonic();
   my $ended   = sub ($status) {
     _capture_check_in(
       %check_in,
       status   => $status,
-      duration => Time::HiRes::time - $started,
+      duration => _microseconds(Sentry::Clock::monotonic() - $started),
     ) if defined $id;
   };
   return Sentry::Guard->call(
@@ -408,35 +415,30 @@ sub close ($package, $timeout = undef) {
 
 # Like sentry-python's atexit integration: what is still pending is sent
 # within shutdown_timeout when the process exits normally, also when a
-# prefork worker is stopped gracefully. Exits that skip END blocks
-# (POSIX::_exit, exec, kill -9) lose it.
-END {
-  if (my $client = Sentry::Scope->get_global_scope->client) {
-    # Restored when the block is left; "local $? = $?" would end the
-    # process with 0, as local resets $? before the copy is taken
-    local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
-
-    # Before END blocks run, perl has undone the handlers a server set with
-    # local (Mojo::Server::Prefork): the signal that stops the process
-    # gracefully would kill it while it sends.
-    my @signals = Sentry::Runtime->graceful_stop_signals;
-    local @SIG{@signals} = ('IGNORE') x @signals;
-    try_catch(
-      sub {
-        # The request of a CGI process ends with it: sent with the rest
-        Sentry::Integration::CGI->end_request;
-        Sentry::Logger::logger()->warn('Not all events were sent before exit')
-          if !at_exit(sub {
-            $client->end_application_session;
-            $client->flush;
-          });
-      },
-      sub ($error) {
-        Sentry::Logger::logger()
-          ->error("Sending the pending events at exit failed: $error");
-      }
-    );
+# prefork worker is stopped gracefully
+Sentry::AtExit->register(
+  Sentry::AtExit::END_SESSIONS,
+  'Sentry::SDK session',
+  sub {
+    my $client = Sentry::Scope->get_global_scope->client or return;
+    $client->end_application_session;
   }
+);
+Sentry::AtExit->register(
+  Sentry::AtExit::FLUSH,
+  'Sentry::SDK flush',
+  sub {
+    my $client = Sentry::Scope->get_global_scope->client or return;
+    Sentry::Logger::logger()->warn('Not all events were sent before exit')
+      if !$client->flush;
+  }
+);
+
+# Where the SDK's END block was before: perl runs it before the END blocks
+# of the modules loaded above (e.g. Cpanel::JSON::XS), which sending needs.
+# Exits that skip END blocks (POSIX::_exit, exec, kill -9) skip the steps.
+END {
+  Sentry::AtExit->run;
 }
 
 1;

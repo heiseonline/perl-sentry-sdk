@@ -1,6 +1,7 @@
 package Sentry::Integration::Base;
 use Sentry::Base -base;
 
+use Sentry::Clock                ();
 use Sentry::DataScrubber         ();
 use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
@@ -11,7 +12,6 @@ use Sentry::Stacktrace           ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
 use Sentry::Try                  qw(try_catch);
 use Sentry::Util                 qw(is_sdk_io);
-use Time::HiRes                  qw(time);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -275,7 +275,7 @@ sub add_query_source ($self, $span) {
   my $options = $client->get_options;
   return
     if !$options->{enable_db_query_source}
-    || (time - $span->start_timestamp) * _MS_PER_SECOND
+    || (Sentry::Clock::now() - $span->start_timestamp) * _MS_PER_SECOND
     <= ($options->{db_query_source_threshold_ms} // 0);
 
   my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,
@@ -422,6 +422,31 @@ Code of the SDK must never change what the application does: errors in a
 wrapper are logged, exceptions of the original method pass through
 unchanged, and the calling context (list, scalar, void) is kept, as are
 C<$!> and C<$?>. Integrations leave the SDK's own requests to Sentry alone.
+
+What an integration knows about the code it instruments goes into the
+registries of the SDK when its module is loaded, also when the integration
+is not enabled: that describes code, it does not instrument it. The
+registries are internal, for the SDK's own integrations, and may change.
+
+=over
+
+=item *
+
+L<Sentry::Exception/"register_adapter">: type, value, stack frames and
+cause of the exception classes of the instrumented library (e.g. the type
+of a L<Template::Exception>).
+
+=item *
+
+L<Sentry::Stacktrace/"register_frame_filter">: code whose frames are noise
+in stack traces, e.g. the SDK's plugins outside the namespace C<Sentry::>.
+
+=item *
+
+L<Sentry::AtExit/"register">: what is left to do when the process exits
+(e.g. the request of a CGI script), in a fixed order.
+
+=back
 
 =head1 ATTRIBUTES
 

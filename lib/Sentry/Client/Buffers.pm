@@ -53,8 +53,8 @@ sub send_buffered ($self, @names) {
 }
 
 # Returns whether anything was due
-sub send_due ($self, $now) {
-  my @due = grep { $_->is_due($now) } map { $self->get($_) } _NAMES;
+sub send_due ($self) {
+  my @due = grep { $_->is_due } map { $self->get($_) } _NAMES;
   $self->_send($_) for @due;
   return !!@due;
 }

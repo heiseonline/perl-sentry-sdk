@@ -16,6 +16,9 @@ use Sentry::Web::RequestData::Mojo  ();
 use Sentry::Stacktrace              ();
 use Sub::Util                       qw(subname);
 
+Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
+  kind => Sentry::Stacktrace::SDK_CODE);
+
 sub register ($self, $app, $conf) {
   # The release health of the application is that of its requests, as with
   # sentry-python's web frameworks: commands serving none (hypnotoad hot
