@@ -34,6 +34,21 @@ Revision history for Sentry-SDK
         unblock_sub) starts with clones of the scopes it was created in and
         keeps them to itself, switched on every change of threads, like the
         isolation scope sentry-python gives each asyncio task.
+    - Sentry::Scope::Context is the isolation and current scope in effect,
+      as a value, modeled on the contexts of sentry-python's contextvars,
+      so that code that runs later than it was set up takes its scopes
+      along with one mechanism instead of each integration juggling scope
+      pairs: run($context, $cb) puts it in effect for a block,
+      bind($cb) binds a callback (Sentry::Scope->bind_scopes is the same),
+      and enter($context) returns a token whose restore ends what no block
+      encloses, such as the phases of a request under mod_perl or FastCGI.
+      Tokens are restored like nested blocks are left: restoring one also
+      ends those entered after it, and one entered outside the block in
+      effect, in a block that was left, or restored before, restores
+      nothing (logged with debug). with_scope now puts back both scopes
+      when it ends, also when set_scopes replaced them inside. The
+      integrations of mod_perl, FastCGI, AnyEvent, Mojo, Future, IO::Async,
+      Coro, Plack and GraphQL::Client use it.
     - Integrations add to or drop the events of the clients using them with
       the method process_event($event, $hint, $client) (see
       Sentry::Integration::Base), like sentry-javascript's processEvent.
@@ -150,8 +165,12 @@ Revision history for Sentry-SDK
       check_ins, sessions, session_aggregates, last_transaction and
       exceptions($event) show what was sent; reset starts a case afresh
       (scopes, client, capture) without reaching into the SDK's
-      internals; run(\%options, sub {...}) wraps a case in start, reset
-      and stop.
+      internals; run(\%options, sub {...}) runs a case in fresh scopes
+      between start and stop, and puts the scopes before back afterwards
+      (also when the case dies, resets, runs cases itself or leaves other
+      scopes in effect), so that what
+      a test set up before survives the case. The session of the program
+      that stop's init starts or continues goes to the scopes before.
     - Sentry::Test::Clock stops the SDK's time and moves it on
       (freeze, advance, run_due): timestamps and durations are exact, and
       batches of logs, metrics and sessions, rate limits and backoff get

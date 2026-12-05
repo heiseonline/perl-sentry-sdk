@@ -1,10 +1,11 @@
 package Sentry::Integration::AnyEventHTTP;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash qw(fieldhash);
-use Scalar::Util          qw(weaken);
-use Sentry::Guard         ();
-use Sentry::Scope         ();
+use Hash::Util::FieldHash  qw(fieldhash);
+use Scalar::Util           qw(weaken);
+use Sentry::Guard          ();
+use Sentry::Scope          ();
+use Sentry::Scope::Context ();
 
 sub origin ($self) {'auto.http.anyevent_http'}
 
@@ -105,7 +106,7 @@ sub _start ($self, $method, $url, $headers) {
     span      => $span,
     data      => $data,
     headers   => { ($headers // {})->%* },
-    in_scopes => Sentry::Scope->bind_scopes(sub ($code) {
+    in_scopes => Sentry::Scope::Context->bind(sub ($code) {
       $code->();
     }),
   };
@@ -135,7 +136,7 @@ sub _propagate ($self, $request, $url, $copy) {
 # The callback of the application, recording the response first. It runs
 # in the scopes of the request, wherever AnyEvent::HTTP calls it from.
 sub _on_response ($self, $request, $cb) {
-  return Sentry::Scope->bind_scopes(sub (@response) {
+  return Sentry::Scope::Context->bind(sub (@response) {
     Sentry::Integration::Base::guarded(
       sub { $self->_record($request, $response[1]) });
     return $cb->(@response);
@@ -144,7 +145,7 @@ sub _on_response ($self, $request, $cb) {
 
 sub _cancel_with ($self, $request, $guard) {
   return if $request->{done} || !ref $guard;
-  my $on_cancel = Sentry::Scope->bind_scopes(sub {
+  my $on_cancel = Sentry::Scope::Context->bind(sub {
     return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
     Sentry::Integration::Base::guarded(sub { $self->_record($request) });
   });

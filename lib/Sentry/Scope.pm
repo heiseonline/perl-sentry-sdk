@@ -5,6 +5,7 @@ use List::Util                          qw(first);
 use Sentry::Attachment                  ();
 use Sentry::Clock                       ();
 use Sentry::Process                     ();
+use Sentry::Scope::Context              ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
@@ -154,85 +155,89 @@ for my $name (sort keys %ATTRIBUTES) {
     if !ref $merge && $merge ne 'none' && !$MERGE{$merge};
 }
 
-## no critic (Variables::ProhibitPackageVars)
-# The scopes in effect. Switched with `local`: leaving a block restores
-# them, however it is left, and nested blocks need no bookkeeping.
-our $Isolation_scope = Sentry::Scope->new(_trace_owner => Sentry::Process->id);
-our $Current_scope   = Sentry::Scope->new;
-## use critic
-my $Global_scope = Sentry::Scope->new;
+my $Global_scope;
+_reset();
 
-sub get_global_scope    ($class) { return $Global_scope }
-sub get_isolation_scope ($class) { return $Isolation_scope }
-sub get_current_scope   ($class) { return $Current_scope }
+sub get_global_scope ($class) { return $Global_scope }
+
+sub get_isolation_scope ($class) {
+  return Sentry::Scope::Context->active->isolation;
+}
+
+sub get_current_scope ($class) {
+  return Sentry::Scope::Context->active->current;
+}
 
 # Never undef: callers need no check, and capturing without client costs
 # nothing
 sub get_client ($class) {
   state $no_op = Sentry::Client::NoOp->new;
-  return $Current_scope->client // $Isolation_scope->client
+  my $context = Sentry::Scope::Context->active;
+  return $context->current->client // $context->isolation->client
     // $Global_scope->client // $no_op;
 }
 
 # The span of the current scope, or of the scopes below it
 sub get_active_span ($class) {
-  return first {defined} map { $_->span } $Current_scope, $Isolation_scope,
-    $Global_scope;
+  my $context = Sentry::Scope::Context->active;
+  return first {defined} map { $_->span } $context->current,
+    $context->isolation, $Global_scope;
 }
 
-## no critic (Variables::ProhibitLocalVars)
-# Switching the scopes for a block is what local is made for
-
 sub with_scope ($class, $cb) {
-  local $Current_scope = $Current_scope->clone;
-  return $cb->($Current_scope);
+  my $active  = Sentry::Scope::Context->active;
+  my $context = Sentry::Scope::Context->new(
+    isolation => $active->isolation,
+    current   => $active->current->clone
+  );
+  return Sentry::Scope::Context->run($context, $cb, $context->current);
 }
 
 # Like other SDKs, clones the current scope as well: data of the current
 # scope must not leak out of the isolated unit of work either
 sub with_isolation_scope ($class, $cb) {
-  local $Isolation_scope = $Isolation_scope->clone;
-  local $Current_scope   = $Current_scope->clone;
-  return $cb->($Isolation_scope);
+  my $context = Sentry::Scope::Context->active->clone;
+  return Sentry::Scope::Context->run($context, $cb, $context->isolation);
 }
 
-# Makes the given scopes the ones in effect, e.g. in a callback that runs
-# after the block it was created in has been left
 sub use_scopes ($class, $isolation, $current, $cb) {
-  local $Isolation_scope = $isolation;
-  local $Current_scope   = $current;
-  return $cb->();
+  return Sentry::Scope::Context->run(
+    Sentry::Scope::Context->new(isolation => $isolation, current => $current),
+    $cb
+  );
 }
 
-# A callback running in the scopes in effect now, whenever it is called.
-# For callbacks of non-blocking code; cheaper than use_scopes per call.
 sub bind_scopes ($class, $cb) {
-  my ($isolation, $current) = ($Isolation_scope, $Current_scope);
-  return sub {
-    local $Isolation_scope = $isolation;
-    local $Current_scope   = $current;
-    return $cb->(@_);
-  };
+  return Sentry::Scope::Context->bind($cb);
 }
-## use critic
 
-# For units of work spanning several callbacks of a server (e.g. the phases
-# of a mod_perl request), where no block could localize the scopes: puts
-# the given scopes in effect until the next call and returns the previous
-# ones, to be restored with this method once the unit of work has ended.
-# Inside a block that localized the scopes, leaving the block wins.
+# Puts the given scopes in effect in place of those in effect, and returns
+# those. Superseded by Sentry::Scope::Context->enter, whose token knows
+# whether it may restore.
 sub set_scopes ($class, $isolation, $current) {
-  my @previous = ($Isolation_scope, $Current_scope);
-  ($Isolation_scope, $Current_scope) = ($isolation, $current);
-  return @previous;
+  my $previous
+    = Sentry::Scope::Context->replace(
+      Sentry::Scope::Context->new(isolation => $isolation, current => $current)
+    );
+  return ($previous->isolation, $previous->current);
 }
 
-# For tests
-sub _reset ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
-  $Global_scope    = Sentry::Scope->new;
-  $Isolation_scope = Sentry::Scope->new(_trace_owner => Sentry::Process->id);
-  $Current_scope   = Sentry::Scope->new;
+# Fresh scopes in place of those in effect, see Sentry::Test
+sub _reset ($class = __PACKAGE__) {
+  $Global_scope = Sentry::Scope->new;
+  Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
+    isolation => Sentry::Scope->new(_trace_owner => Sentry::Process->id),
+    current   => Sentry::Scope->new
+  ));
   return;
+}
+
+# For Sentry::Test, which restores the global scope after a case. Returns
+# the one before.
+sub _set_global_scope ($class, $scope) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  my $previous = $Global_scope;
+  $Global_scope = $scope;
+  return $previous;
 }
 
 sub set_client ($self, $client) {
@@ -300,7 +305,9 @@ sub set_transaction_name ($self, $name, $source = 'custom') {
 # transaction is the active span's, as for its events.
 sub _transaction ($self) {
   my $span
-    = $self == $Isolation_scope ? Sentry::Scope->get_active_span : $self->span;
+    = $self == Sentry::Scope->get_isolation_scope
+    ? Sentry::Scope->get_active_span
+    : $self->span;
   return $span && $span->transaction;
 }
 
@@ -391,7 +398,7 @@ sub clear_breadcrumbs ($self) {
   $self->_hidden_breadcrumbs({
     map { (refaddr $_ => $_) }
       map { $_->breadcrumbs->@* } grep { $_ != $self } $Global_scope,
-    $Isolation_scope
+    Sentry::Scope->get_isolation_scope
   });
   return $self;
 }
@@ -480,7 +487,7 @@ sub _trace_context ($self) {
 # The trace of the code running now, as trace_propagation tells it
 sub trace_id ($class) {
   my $trace = _trace($class->get_client, $class->get_active_span,
-    $Isolation_scope->propagation_context);
+    Sentry::Scope->get_isolation_scope->propagation_context);
   return $trace->get_trace_context->{trace_id};
 }
 
@@ -501,7 +508,7 @@ sub trace_propagation ($class, $span = undef) {
   my $trace  = _trace(
     $client,
     $span // $class->get_active_span,
-    $Isolation_scope->propagation_context
+    Sentry::Scope->get_isolation_scope->propagation_context
   );
   return ($trace->to_trace_parent, $trace->dynamic_sampling_context($client));
 }
@@ -565,7 +572,8 @@ sub _call_client ($self, $merge, $method, @args) {
 }
 
 sub _remember_event_id ($self, $event_id) {
-  $Isolation_scope->last_event_id($event_id) if defined $event_id;
+  Sentry::Scope->get_isolation_scope->last_event_id($event_id)
+    if defined $event_id;
   return $event_id;
 }
 
@@ -604,11 +612,12 @@ sub session_cookie ($self) {
 }
 
 sub _merged_attributes ($self, $client, @names) {
-  my %context = (
-    scopes  => [_uniq_by_address($Global_scope, $Isolation_scope, $self)],
-    client  => $client,
-    options => $client->get_options,
-    isolation_scope => $Isolation_scope,
+  my $isolation = Sentry::Scope->get_isolation_scope;
+  my %context   = (
+    scopes          => [_uniq_by_address($Global_scope, $isolation, $self)],
+    client          => $client,
+    options         => $client->get_options,
+    isolation_scope => $isolation,
   );
   return Sentry::Scope->new(map { ($_ => _merger($_)->($_, \%context)) }
       @names);
@@ -649,9 +658,10 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
   my %context        = $context->%*;
   my $parent_sampled = delete $context{parent_sampled};
   my $propagation    = delete $context{propagation_context};
-  $propagation //= $Isolation_scope->propagation_context
+  my $isolation      = Sentry::Scope->get_isolation_scope;
+  $propagation //= $isolation->propagation_context
     if !defined $context{trace_id}
-    && $Isolation_scope->propagation_context->is_continued;
+    && $isolation->propagation_context->is_continued;
   if ($propagation) {
     %context = (
       %context,
@@ -681,7 +691,7 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
     if defined $transaction->sample_rate
     && $transaction->sampling_method ne
     Sentry::Tracing::SamplingMethod->Inheritance;
-  return $transaction->isolation_scope($Isolation_scope)->scope($self);
+  return $transaction->isolation_scope($isolation)->scope($self);
 }
 
 sub _transaction_request ($span) {
@@ -904,12 +914,16 @@ See L<Sentry::SDK/"with_scope"> and L<Sentry::SDK/"with_isolation_scope">.
 
 Runs the callback with the given scopes in effect, e.g. a callback of
 non-blocking code in the scopes of the code that registered it. Returns the
-callback's result and rethrows its exceptions.
+callback's result and rethrows its exceptions; dies unless given two
+L<Sentry::Scope> objects. See L<Sentry::Scope::Context/"run">.
 
 =head2 set_scopes
 
-Internal, for the integrations of servers whose requests span several
-callbacks (mod_perl, FastCGI). Use L</use_scopes>.
+  my @previous = Sentry::Scope->set_scopes($isolation, $current);
+
+Puts the given scopes in effect in place of those in effect, and returns
+those. Superseded by L<Sentry::Scope::Context/"enter">, whose token knows
+whether restoring is still right; use L</use_scopes> where a block does.
 
 =head2 trace_propagation
 
@@ -934,7 +948,7 @@ tracing is enabled, else of the isolation scope.
 Returns a callback that calls the given one with the scopes in effect now,
 whenever and wherever it is called, and passes its arguments and result.
 L<Sentry::Integration::MojoIOLoop> does this for promises, timers and user
-agent callbacks.
+agent callbacks. The same as L<Sentry::Scope::Context/"bind">.
 
 =head1 ATTRIBUTES
 
