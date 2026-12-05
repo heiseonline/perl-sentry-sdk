@@ -53,6 +53,23 @@ describe 'Sentry::Tracing::Transaction' => sub {
         [[sample_rate => 'transaction'], [sample_rate => span => 3]];
     };
 
+    # A long job may start thousands of spans that are never sent
+    it 'keeps no spans of unsampled transactions, but counts them' => sub {
+      $client->options({ traces_sample_rate => 0 });
+      $tx = Sentry::Tracing::Transaction->new(sampled => 0, max_spans => 3);
+      my @children = map { $tx->start_child({ op => 'child' }) } 1 .. 5;
+      $_->start_child({ op => 'grandchild' }) for @children;
+      $tx->finish();
+
+      is_deeply [$tx->spans, [map { $_->spans } @children],
+        $client->lost_events],
+        [
+          [],
+          [([]) x 5],
+          [[sample_rate => 'transaction'], [sample_rate => span => 11]]
+        ];
+    };
+
     it 'sends only finished spans' => sub {
       $tx->sampled(1);
       my $finished = $tx->start_child({ op => 'finished' });

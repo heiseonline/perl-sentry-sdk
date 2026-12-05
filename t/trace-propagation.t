@@ -162,8 +162,10 @@ describe 'Sentry::Tracing::PropagationContext' => sub {
         ('x' x 32) . '-' . SPAN_ID,
         TRACE_ID . '-' . ('g' x 16),
         TRACE_ID . '_' . SPAN_ID,
+        ('0' x 32) . '-' . SPAN_ID,
+        TRACE_ID . '-' . ('0' x 16) . '-1',
         ],
-        [(undef) x 15];
+        [(undef) x 17];
     };
 
     it 'freezes the dynamic sampling context of the head' => sub {

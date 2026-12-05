@@ -28,10 +28,27 @@ use constant _HELPERS =>
 use constant _SDK_FILE =>
   qr{\A(?:Sentry/|${\ join '|', map { s{::}{/}gr . '\.pm\z' } _SDK_MODULES})};
 
+# Where the SDK's modules were loaded from: an application may have modules
+# named Sentry::* (or files under a lib/Sentry/) of its own
+use constant _SDK_LIB => __FILE__ =~ s{Sentry/Stacktrace\.pm\z}{}r;
+
+# Packages of the SDK defined in the module of another one
+use constant _SDK_INNER_PACKAGES =>
+  { 'Sentry::Integration::Log4perl::Appender' =>
+    'Sentry/Integration/Log4perl.pm', };
+
 # The SDK's own code and helpers wrapping every call, judged by the package
 # of a frame of the current stack
 sub is_sdk_package ($package, $name) {
-  return exists _NOISE_MODULES->{$name} || $name =~ /\ASentry::/;
+  return !!1 if exists _NOISE_MODULES->{$name};
+  return !!0 if $name !~ /\ASentry::/;
+  return _is_sdk_module(_SDK_INNER_PACKAGES->{$name}
+      // ($name =~ s{::}{/}gr) . '.pm');
+}
+
+sub _is_sdk_module ($key) {
+  my $file = $INC{$key};
+  return defined $file && !ref $file && $file eq _SDK_LIB . $key;
 }
 
 # Of those, the helpers: an exception thrown in one (croak, CGI::Carp's
@@ -63,7 +80,7 @@ has frame_filter => sub ($self) {
 sub _sdk_files ($self) {
   my $origin = $self->origin;
   return { map { ($origin->abs_path($INC{$_}) => 1) }
-    grep { /${\_SDK_FILE}/ && defined $INC{$_} && !ref $INC{$_} } keys %INC };
+    grep { /${\_SDK_FILE}/ && _is_sdk_module($_) } keys %INC };
 }
 
 # Sentry's order: outermost first
@@ -183,8 +200,13 @@ sub _stable_function ($function) {
   return _stable_package($package) . "::$name";
 }
 
+# The stack trace as sent
+sub to_payload ($self) {
+  return { frames => [map { $_->to_payload } $self->frames->@*] };
+}
+
 sub TO_JSON ($self) {
-  return { frames => $self->frames };
+  return $self->to_payload;
 }
 
 1;

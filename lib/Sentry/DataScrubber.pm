@@ -3,7 +3,6 @@ use Sentry::Base -base;
 
 use Hash::Util    qw(lock_hashref_recurse);
 use List::Util    qw(any);
-use Scalar::Util  qw(blessed);
 use Sentry::JSON  qw(decode_json encode_json);
 use Sentry::Scope ();
 use Sentry::URL   ();
@@ -327,20 +326,9 @@ sub event ($self, $event) {
   return \%scrubbed;
 }
 
-# The frames of the SDK's stack traces (Sentry::Stacktrace) are objects
-# made for this event: their variables are replaced in place
 sub _with_scrubbed_frame_variables ($self, $value) {
-  my $stacktrace = ref $value eq 'HASH' && $value->{stacktrace};
-  return $value if !ref $stacktrace;
-
-  if (blessed $stacktrace) {
-    return $value if !$stacktrace->isa('Sentry::Stacktrace');
-    $_->vars($self->_scrub_event_data($_->vars))
-      for grep { defined $_->vars } $stacktrace->frames->@*;
-    return $value;
-  }
-
-  my $frames = ref $stacktrace eq 'HASH' && $stacktrace->{frames};
+  my $stacktrace = ref $value eq 'HASH'      && $value->{stacktrace};
+  my $frames     = ref $stacktrace eq 'HASH' && $stacktrace->{frames};
   return $value if ref $frames ne 'ARRAY';
   return {
     $value->%*,

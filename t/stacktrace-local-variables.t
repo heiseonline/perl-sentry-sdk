@@ -9,8 +9,9 @@ BEGIN {
 
 use Carp ();
 use Exception::Class ('My::TracedError');
-use File::Spec   ();
-use Sentry::JSON qw(decode_json encode_json);
+use File::Basename qw(dirname);
+use File::Spec     ();
+use Sentry::JSON   qw(decode_json encode_json);
 use Sentry::SDK;
 use Sentry::Stacktrace::LocalVariables;
 use Sentry::Stacktrace::Origin;
@@ -21,6 +22,12 @@ use Try::Tiny;
 
 # Not a lexical, which would be in scope in the frames of this file
 our $Transport;
+
+# Where Sentry::Fake (defined by the tests) is loaded from to pass for a
+# module of the SDK: only those of the SDK's directory are. No regex here:
+# Test::Spec picks the tests with the empty pattern, which is the last
+# successful one at file scope. Not a lexical, see $Transport.
+our $SDK_FAKE = dirname($INC{'Sentry/Stacktrace.pm'}) . '/Fake.pm';
 
 sub init (%options) {
   $Transport = Sentry::Transport::Memory->new;
@@ -290,6 +297,7 @@ describe 'Local variables of stack frames' => sub {
     package Sentry::Fake {
       sub throws { my $internal = 1; die "internal\n" }
     }
+    local $INC{'Sentry/Fake.pm'} = $SDK_FAKE;
     eval { Sentry::Fake::throws() };
 
     is(Sentry::Stacktrace::Registry->variables_for("internal\n"), undef);
@@ -312,6 +320,7 @@ describe 'Local variables of stack frames' => sub {
     package Sentry::Fake {
       sub croaks { my $internal = 1; Carp::croak("internal") }
     }
+    local $INC{'Sentry/Fake.pm'} = $SDK_FAKE;
     eval { Sentry::Fake::croaks() };
 
     is(Sentry::Stacktrace::Registry->variables_for($@), undef);
@@ -404,6 +413,7 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
     package Sentry::Fake {
       sub captures ($frames, $code) { my $internal = 1; $code->($frames->()) }
     }
+    local $INC{'Sentry/Fake.pm'} = $SDK_FAKE;
     my $application = 'app';
     my @captured    = map {
       my $method = $_;

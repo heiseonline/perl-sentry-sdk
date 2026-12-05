@@ -63,7 +63,8 @@ sub belongs_to_this_process ($self) {
   return $self->pid == $$;
 }
 
-# Like sentry-python: the user's id, else the name or email address
+# Like sentry-python, also without send_default_pii: the user's id, else
+# the name, else the email address (sentry-python takes it before the name)
 sub set_user ($self, $user) {
   return $self if $self->is_ended || ref $user ne 'HASH';
   my ($did)

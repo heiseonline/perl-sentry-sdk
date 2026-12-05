@@ -1,6 +1,7 @@
 package Sentry::Options;
 use Sentry::Base;
 
+use Carp           ();
 use Cwd            ();
 use Hash::Util     qw(lock_hashref);
 use List::Util     qw(any);
@@ -10,6 +11,10 @@ use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Sentry::Try    qw(try_catch);
+use Sentry::Util   qw(is_finite_number);
+
+# Unknown options die (with debug) where init or update_callbacks was called
+our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
 
 # Options are validated once at init: the code reading them runs inside
 # instrumented calls of the application and must not die on bad values.
@@ -113,14 +118,12 @@ my %DEFAULTS = (
 # if unset). Locked: they are shared by all code of the client, and a
 # misspelled name in the SDK dies instead of reading undef.
 sub new ($class, $given = {}) {
-  _warn_about_unknown($given);
-
   my %options;
   for my $name (sort keys %VALIDATORS) {
-    my $value   = _validated($name, $given->{$name});
-    my $default = $DEFAULTS{$name};
-    $options{$name} = $value // ($default && $default->());
+    my ($value) = _validated($name, $given->{$name});
+    $options{$name} = $value // _default($name);
   }
+  _report_unknown($given, $options{debug});
 
   my $self = bless \%options, ref $class || $class;
   lock_hashref($self);
@@ -128,14 +131,14 @@ sub new ($class, $given = {}) {
 }
 
 # A copy with some options changed, e.g. the callbacks of a request; only
-# those are validated again, as this runs per request
+# those are validated again, as this runs per request. An invalid value
+# keeps the previous one, undef restores the default.
 sub with ($self, $changes) {
-  _warn_about_unknown($changes);
+  _report_unknown($changes, $self->{debug});
   my %options = $self->%*;
-  for my $name (grep { exists $VALIDATORS{$_} } keys $changes->%*) {
-    my $default = $DEFAULTS{$name};
-    $options{$name} = _validated($name, $changes->{$name})
-      // ($default && $default->());
+  for my $name (sort grep { exists $VALIDATORS{$_} } keys $changes->%*) {
+    my ($value) = _validated($name, $changes->{$name}) or next;
+    $options{$name} = $value // _default($name);
   }
 
   my $changed = bless \%options, ref $self;
@@ -143,46 +146,52 @@ sub with ($self, $changes) {
   return $changed;
 }
 
+sub _default ($name) {
+  my $default = $DEFAULTS{$name};
+  return $default && $default->();
+}
+
 sub callback_names ($package) {
   return _CALLBACKS;
 }
 
 # Like sentry-python, which raises a TypeError, but a library loaded in
-# production must not die: a misspelled option is reported once per process
+# production must not die: a misspelled option is reported once per
+# process. While debugging, dying is what gets it fixed.
 {
   my %warned;
 
-  sub _warn_about_unknown ($given) {
+  sub _report_unknown ($given, $debug) {
+    my @unknown = sort grep { !exists $VALIDATORS{$_} } keys $given->%*;
+    Carp::croak("Unknown option @{[ join q{, }, @unknown ]}")
+      if $debug && @unknown;
     logger->warn("Ignoring unknown option $_")
-      for grep { !exists $VALIDATORS{$_} && !$warned{$_}++ }
-      sort keys $given->%*;
+      for grep { !$warned{$_}++ } @unknown;
     return;
   }
 }
 
+# The normalized value (undef if unset), or nothing if it is invalid
 sub _validated ($name, $value) {
-  return undef unless defined $value;
+  return undef if !defined $value;
 
   return try_catch(
-    sub { $VALIDATORS{$name}->($value) },
+    sub { scalar $VALIDATORS{$name}->($value) },
     sub ($error) {
       chomp $error;
       logger->warn("Ignoring invalid option $name: $error");
-      return undef;
+      return;
     }
   );
 }
 
-# Options the SDK reads from SENTRY_* environment variables if not given
-use constant _ENV_OPTIONS => qw(dsn environment max_breadcrumbs release
-  send_default_pii traces_sample_rate);
+# Options the SDK reads from SENTRY_* environment variables if not given:
+# those of sentry-python (dsn, environment, release; debug is read by
+# Sentry::Logger) and of sentry-javascript (traces_sample_rate), and what a
+# deployment sets per host or build. Invalid values are reported by new().
+use constant _ENV_OPTIONS => qw(dist dsn environment max_breadcrumbs release
+  sample_rate send_default_pii server_name traces_sample_rate);
 
-# Words for flags as sentry-python reads them (env_to_bool). Perl's truth
-# would turn "false" and "off" on.
-my %ENV_FLAGS = (
-  (map { ($_ => 1) } qw(true t yes y on 1)),
-  (map { ($_ => 0) } qw(false f no n off 0)),
-);
 my %ENV_PARSERS = (send_default_pii => \&_env_flag);
 
 # A copy of the options with values from the environment for missing ones.
@@ -250,8 +259,8 @@ sub report_invalid_env ($package, $options) {
 # Unlike sentry-python, other words are no flag: whether personal data is
 # sent must not hinge on a typo
 sub _env_flag ($value) {
-  return $ENV_FLAGS{ lc $value }
-    // die "not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)\n";
+  return Sentry::Env::flag($value)
+    // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
 # Like sentry-python's has_tracing_enabled
@@ -276,14 +285,11 @@ sub _code ($value) {
   return $value;
 }
 
+# Also JSON booleans from configuration files and flag words, as in the
+# environment
 sub _flag ($value) {
-  die "not a boolean\n" if ref $value && !_is_boolean($value);
-  return !!$value;
-}
-
-# JSON booleans from configuration files
-sub _is_boolean ($value) {
-  return blessed $value && $value->isa('JSON::PP::Boolean');
+  return Sentry::Env::flag($value)
+    // die "not a boolean or flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
 sub _rate ($value) {
@@ -292,13 +298,8 @@ sub _rate ($value) {
   return 0+ $value;
 }
 
-# NaN and infinity look like numbers, too; only finite ones equal
-# themselves after subtracting themselves
 sub _positive_number ($value) {
-  die "not a positive number\n"
-    if ref $value
-    || !looks_like_number($value)
-    || !($value > 0 && $value - $value == 0);
+  die "not a positive number\n" if !(is_finite_number($value) && $value > 0);
   return 0+ $value;
 }
 
@@ -310,9 +311,7 @@ sub _compression_level ($value) {
 
 sub _non_negative_number ($value) {
   die "not a non-negative number\n"
-    if ref $value
-    || !looks_like_number($value)
-    || !($value >= 0 && $value - $value == 0);
+    if !(is_finite_number($value) && $value >= 0);
   return 0+ $value;
 }
 
@@ -490,13 +489,15 @@ Used by the SDK; not part of the public API, may change without notice.
 
 Validates the options: an invalid value is replaced by the default with a
 warning, an unknown option is dropped with a warning (once per process and
-name).
+name), or dies with the option C<debug>.
 
 =head2 with
 
   my $changed = $options->with({ before_send => $callback });
 
-A copy with the given options changed; only those are validated.
+A copy with the given options changed; only those are validated. An
+invalid value keeps the previous one (with a warning), C<undef> restores
+the default.
 
 =head2 for_init
 

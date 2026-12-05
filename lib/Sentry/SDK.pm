@@ -912,6 +912,11 @@ so an error those would drop counts if sampling drops it first. A program
 that is killed (C<kill -9>, C<POSIX::_exit>) sends no session, nor does a
 request the integration never sees the end of.
 
+A session names its user by the C<id> of L</set_user>, else the
+C<username>, else the C<email> (as C<did>), whatever L</send_default_pii>
+says, as sentry-python and sentry-javascript do; set an id to send no
+address there.
+
 Sessions are rate limited and counted in client reports as data category
 C<session>.
 
@@ -986,20 +991,32 @@ Calling C<init> again replaces the client; the previous one is flushed
 and closed.
 
 Options not given are read from C<SENTRY_*> environment variables where
-noted; empty ones count as unset. Variables missing from C<%ENV>, e.g. in a
-FastCGI request, whose parameters replace C<%ENV>, are taken from the
-environment of the process as it was when the SDK was loaded: deleting one
-from C<%ENV> does not unset it, setting it empty does.
+noted (C<SENTRY_DSN>, C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>,
+C<SENTRY_DIST>, C<SENTRY_SERVER_NAME>, C<SENTRY_SAMPLE_RATE>,
+C<SENTRY_TRACES_SAMPLE_RATE>, C<SENTRY_MAX_BREADCRUMBS>,
+C<SENTRY_SEND_DEFAULT_PII>; C<SENTRY_DEBUG> see L</debug>), and validated
+like options; empty ones count as unset. Variables missing from C<%ENV>,
+e.g. in a FastCGI request, whose parameters replace C<%ENV>, are taken from
+the environment of the process as it was when the SDK was loaded: deleting
+one from C<%ENV> does not unset it, setting it empty does.
 
 Without a DSN, C<init> says so in a CGI or FastCGI request (once per
 process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
 option turns the SDK off without that message.
 
-Invalid values are replaced by the default and unknown options are
-ignored, each with a warning (unknown ones once per process): a library
-loaded in production must not die over its configuration, unlike
-sentry-python, which raises an error. The client keeps the options it
-uses, see L<Sentry::Client/"get_options">.
+Invalid values are replaced by the default and unknown options are ignored,
+each with a warning (unknown ones once per process): a library loaded in
+production must not die over its configuration, unlike sentry-python, which
+raises an error. With L</debug>, C<init> dies on an unknown option instead,
+so that a misspelled one is noticed while developing. The client keeps the
+options it uses, see L<Sentry::Client/"get_options">.
+
+Options that turn something on or off take Perl's booleans (C<1>, C<0>,
+C<''>, C<undef>, C<!!1>, C<!!0>), JSON booleans (L<JSON::PP::Boolean>, as
+configuration files decode them) and the words of sentry-python's
+environment variables: C<true>, C<t>, C<yes>, C<y>, C<on>, C<false>, C<f>,
+C<no>, C<n>, C<off> (any case). Other values, e.g. C<"disabled"> or C<2>,
+are invalid: a string like C<"false"> would otherwise be true.
 
 The options by topic:
 
@@ -1079,7 +1096,8 @@ C<SENTRY_ENVIRONMENT> environment variable, else C<production>.
 =head3 dist
 
 The distribution of the release, e.g. a build number, for releases that
-are built more than once. Unset by default.
+are built more than once. Defaults to the C<SENTRY_DIST> environment
+variable, else unset.
 
 =head3 auto_session_tracking
 
@@ -1190,11 +1208,18 @@ host can send personal data without changing its code.
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by C<[Filtered]>, in addition to the built-in list (see
 L<Sentry::DataScrubber>): in the request data, C<extra>, C<user> and the
-data of breadcrumbs and spans, also those the application sets; not in
-contexts and tags, as in sentry-python. Strings match names equal to them
-apart from case and separators, regexes are matched against the name. The
-session cookie of L<Mojolicious::Plugin::SentrySDK> is filtered
-automatically.
+data of breadcrumbs and spans, also those the application sets, and the
+attributes of logs and metrics; not in contexts and tags, as in
+sentry-python. Strings match names equal to them apart from case and
+separators, regexes are matched against the name. The session cookie of
+L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
+
+Scrubbing goes by names only: values are not inspected. A password in a
+URL held by a variable of a stack trace frame, in a message, an exception
+or a log body, or a credit card number under a harmless key is sent as it
+is. As the official SDKs recommend, configure Sentry's server-side data
+scrubbing (the I<Security & Privacy> settings of the project, or rules of
+a Relay of your own) as the safety net for values.
 
 =head3 event_scrubber
 
@@ -1202,14 +1227,17 @@ automatically.
     event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
   });
 
-What scrubs the data the application sets on events (C<extra>, C<user>,
-the data of breadcrumbs and spans, a request set on an event) before
+What scrubs the data the application sets on events (C<extra>, C<user>, the
+data of breadcrumbs and spans, a request set on an event) before
 L</before_send>, like sentry-python's option of that name: an object with
 an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
-event and returns the scrubbed copy. Defaults to a L<Sentry::DataScrubber>
-with L</denylist>, L</send_default_pii> and L</max_request_body_size>. A
-false value other than C<undef> (e.g. C<0>) turns this scrubbing off; the
-request data the SDK collects is scrubbed anyway, by those options.
+event and returns the scrubbed copy. The attributes of logs and metrics are
+passed to it as the C<extra> data of an event of their own, before
+L</before_send_log> and L</before_send_metric>. Defaults to a
+L<Sentry::DataScrubber> with L</denylist>, L</send_default_pii> and
+L</max_request_body_size>. A false value other than C<undef> (e.g. C<0>)
+turns this scrubbing off; the request data the SDK collects is scrubbed
+anyway, by those options.
 
 =head3 max_request_body_size
 
@@ -1386,12 +1414,15 @@ the process that captured it.
 
 =head3 server_name
 
-The name of the host, sent with every event. Defaults to the host name.
+The name of the host, sent with every event. Defaults to the
+C<SENTRY_SERVER_NAME> environment variable, else the host name (e.g. to
+name a container after its service instead of its random host name).
 
 =head3 sample_rate
 
 A number between 0 and 1: the share of error and message events that is
-sent. Defaults to 1 (all). Transactions are sampled with
+sent. Defaults to the C<SENTRY_SAMPLE_RATE> environment variable, else 1
+(all). Transactions are sampled with
 L</traces_sample_rate>.
 
 =head3 in_app_include, in_app_exclude
@@ -1428,7 +1459,11 @@ precedence.
 Called for error and message events immediately before they are sent, so
 it's the final place where you can edit their data. Return the (modified)
 event, or C<undef> to drop it. For exceptions,
-C<< $hint->{original_exception} >> holds the captured exception.
+C<< $hint->{original_exception} >> holds the captured exception. The event
+is plain data as Sentry's protocol defines it, stack traces included
+(C<< $event->{exception}{values}[-1]{stacktrace}{frames} >>, each frame a
+hash with C<filename>, C<lineno>, C<function>, C<vars> ...); so it is for
+event processors of scopes.
 
 Without L</before_send_transaction>, C<before_send> also gets transactions
 (C<< type => 'transaction' >>), as in 1.x. This is deprecated and will be
@@ -1500,8 +1535,9 @@ Called for each log (see L</LOGS>) before it is buffered for
 sending: return the (modified) log, or C<undef> to drop it. The log has the
 fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
 C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
-(while a span is active) and C<attributes>, a hash of plain values; the
-hint is empty.
+(while a span is active) and C<attributes>, a hash of plain values,
+scrubbed like the extra data of events (see L</denylist>); the hint is
+empty.
 
 =head3 before_send_metric
 
@@ -1561,8 +1597,15 @@ Strings in events are cut after this many characters, default 8192:
 messages, exception values, breadcrumbs (e.g. SQL statements), span
 descriptions and data, request data (e.g. header values), contexts, extra
 data and the user. 0 disables the limit, except for exception values,
-which are always cut at 65,536 characters. Tag values are always limited
-to 200 characters.
+which are always cut at 65,536 characters. Tag values, also those of
+spans, are always sent as strings of at most 200 characters.
+
+Text in events, logs and metrics may be Perl characters or bytes. Byte
+strings (without Perl's UTF-8 flag, e.g. CGI parameters, values from DBI
+or messages of C<die> in code without C<use utf8>) that are valid UTF-8 are
+sent as UTF-8 text, others as Latin-1, hash keys included; limits count
+characters. Rarely, Latin-1 text happens to be valid UTF-8 as well (e.g.
+C<Ã©>) and is then shown decoded; decode such text in the application.
 
 =head3 normalize_depth and normalize_max_breadth
 
@@ -1570,7 +1613,10 @@ Limits for the data of contexts, extra, user, request and breadcrumbs:
 structures deeper than C<normalize_depth> levels (default 10) are replaced by
 C<[Object]> or C<[Array]>, only the first C<normalize_max_breadth> (default
 1000) keys or items are kept. Reference cycles are broken, objects are sent
-as the result of their C<TO_JSON> method or as string.
+as the result of their C<TO_JSON> method or as string. At most 100,000
+values of this data are sent per event: references to the same data are
+copied each time, which within these limits could still amount to
+billions of values. Beyond that, structures are replaced as well.
 
 =head3 attach_stacktrace
 
@@ -1709,10 +1755,12 @@ an application use L<Sentry::Test>, which does that for every C<init>.
 Enables debug printing of all contexts to STDERR.
 
 Debug printing can also be enabled with the C<SENTRY_DEBUG> environment
-variable: C<SENTRY_DEBUG=1> enables all contexts, a comma separated list of
+variable: C<SENTRY_DEBUG=1> (or another of the words of
+L</send_default_pii>) enables all contexts, a comma separated list of
 context names only the matching ones, C<*> works as wildcard
 (e.g. C<SENTRY_DEBUG=Tracing,Sentry::Transport::*>). The C<debug> option
-takes precedence and enables all contexts.
+takes precedence and enables all contexts; only the option makes C<init> die
+on unknown options.
 
 =head2 add_breadcrumb
 

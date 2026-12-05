@@ -1,6 +1,8 @@
 package Sentry::Env;
 use Sentry::Base;
 
+use Scalar::Util qw(blessed);
+
 # FastCGI (FCGI) replaces %ENV with the parameters of each request, which
 # hold the variables of the process only if the web server passes them. The
 # process's own are kept as they were when the SDK was loaded, usually
@@ -20,6 +22,26 @@ sub _is_client_proxy ($name) {
 sub get ($name) {
   my $value = exists $ENV{$name} ? $ENV{$name} : $Process{$name};
   return defined $value && length $value ? $value : undef;
+}
+
+# The words of sentry-python's env_to_bool, also for options: Perl's truth
+# would turn "false" and "off" on
+my %FLAGS = (
+  (map { ($_ => !!1) } qw(true t yes y on 1)),
+  (map { ($_ => !!0) } qw(false f no n off 0)),
+);
+
+use constant FLAG_WORDS => 'true/false, t/f, yes/no, y/n, on/off, 1/0';
+
+# A native boolean (false is ''), a JSON boolean or a flag word as boolean;
+# undef for anything else
+sub flag ($value) {
+  return undef if !defined $value;
+  if (ref $value) {
+    return blessed($value)
+      && $value->isa('JSON::PP::Boolean') ? !!$value : undef;
+  }
+  return length $value ? $FLAGS{ lc $value } : !!0;
 }
 
 1;
@@ -45,5 +67,13 @@ not unset it; setting it empty does.
   my $dsn = Sentry::Env::get('SENTRY_DSN');
 
 The value of the variable, C<undef> if it is unset or empty.
+
+=head2 flag
+
+  my $enabled = Sentry::Env::flag(Sentry::Env::get('SENTRY_DEBUG'));
+
+The value as native boolean if it is one, a L<JSON::PP::Boolean> or one of
+the words of sentry-python (C<true>, C<t>, C<yes>, C<y>, C<on>, C<1>,
+C<false>, C<f>, C<no>, C<n>, C<off>, C<0>, any case); C<undef> otherwise.
 
 =cut

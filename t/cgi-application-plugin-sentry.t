@@ -702,7 +702,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
       is_deeply [
         events->[0]{exception}{values}[-1]{stacktrace}{frames}[-1]
-          ->@{qw(function line)},
+          ->@{qw(function lineno)},
         events->[1]{type},
         ],
         ['My::Application::dies', My::Application::DIES_LINE, 'transaction'];
@@ -742,7 +742,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [
         map {
           $_->{exception}{values}[-1]{stacktrace}{frames}[-1]
-            ->@{qw(function line)}
+            ->@{qw(function lineno)}
         } grep { !$_->{type} } events->@*
         ],
         ['My::Application::dies', My::Application::DIES_LINE];

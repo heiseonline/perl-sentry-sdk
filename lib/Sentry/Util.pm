@@ -4,6 +4,7 @@ use Sentry::Base;
 use B              ();
 use Exporter       qw(import);
 use List::Util     qw(any);
+use Scalar::Util   qw(looks_like_number);
 use POSIX          qw(strftime);
 use Sentry::Logger qw(logger);
 
@@ -11,7 +12,7 @@ our @EXPORT_OK
   = qw(uuid4 truncate trim parameterize_segment parameterize_key merge random
   random_hex
   reject_unknown_attributes without_empty signal_handler at_exit is_exiting
-  rfc3339 as_sdk_io is_sdk_io);
+  rfc3339 as_sdk_io is_sdk_io is_finite_number);
 
 use constant _URANDOM                 => '/dev/urandom';
 use constant _BYTE_VALUES             => 256;
@@ -105,6 +106,14 @@ sub truncate ($string, $max = 0) {
     if !defined $string || ref $string || !$max || _is_number($string);
 
   return $string if length $string <= $max;
+
+  # UTF-8 bytes (see Sentry::JSON) are cut between characters
+  if (!utf8::is_utf8($string) && $string =~ /[\x80-\xff]/) {
+    my $decoded = $string;
+    $string = $decoded if utf8::decode($decoded);
+    return $string if length $string <= $max;
+  }
+
   return substr($string, 0, $max) if $max <= length _ELLIPSIS;
   return substr($string, 0, $max - length _ELLIPSIS) . _ELLIPSIS;
 }
@@ -145,6 +154,16 @@ sub _is_identifier ($segment) {
   return 1 if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
   return 0 if _is_slug($segment);
   return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%=+-]+\z/;
+}
+
+# NaN and infinity look like numbers, too ("inf", 9**9**9); only finite
+# ones equal themselves after subtracting themselves
+sub is_finite_number ($value) {
+  return
+       defined $value
+    && !ref $value
+    && looks_like_number($value)
+    && $value - $value == 0;
 }
 
 # Words and numbers, e.g. "release-notes-2024"; random tokens mix cases
