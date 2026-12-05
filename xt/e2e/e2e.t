@@ -513,7 +513,7 @@ subtest 'plain CGI' => sub {
     my $transaction = $event{"cgi transaction /cgi-bin/$script"} or next;
     is $transaction->{contexts}{trace}{status}, $status{$script}, "$script: status";
     is $count{"cgi transaction /cgi-bin/$script"}, 1, "$script: one transaction";
-    is((entry($transaction, 'request') // {})->{url}, FRONTEND . "/cgi-bin/$script",
+    is((entry($transaction, 'request') // {})->{url}, stored_url(FRONTEND . "/cgi-bin/$script"),
       "$script: URL of the request");
   }
   my $crash = $event{'cgi error /cgi-bin/crash.pl'};
@@ -541,7 +541,7 @@ subtest 'logs and metrics of a request' => sub {
     { 'metric.name' => 'cart.value',    'metric.type' => 'distribution', value => 59.97 },
   ], 'metrics';
 
-  my $order_trace = $order->{contexts}{trace}{trace_id};
+  my $order_trace = $order->{contexts}{trace}{trace_id} or return fail 'no order transaction';
   is_deeply [sort { $a->{'tags[table,string]'} cmp $b->{'tags[table,string]'} }
       explore(tracemetrics => "trace:$order_trace metric.name:order.lines", 2,
       'metric.name', 'metric.type', 'tags[table,string]')], [
@@ -1058,8 +1058,9 @@ subtest 'frontend request' => sub {
 
   for my $client (grep {defined} $lwp, $mojo) {
     is $client->{status}, 'ok', "$client->{description}: status";
-    # Encoded, because is() would take the string "200" for 200
-    is $json->encode([$client->{data}{'http.response.status_code'}]), '[200]',
+    # Encoded, because is() would take the string "200" for 200. Stored
+    # under another name than the attribute sent (http.response.status_code)
+    is $json->encode([$client->{data}{'http.response_status_code'}]), '[200]',
       "$client->{description}: status code as number";
   }
   ok $lwp,  'span of the LWP::UserAgent call';
@@ -1069,7 +1070,7 @@ subtest 'frontend request' => sub {
   ok $template, 'span of the template';
 
   # Behind nginx, not the address Mojolicious listens on
-  is((entry($order, 'request') // {})->{url}, FRONTEND . '/orders/1',
+  is((entry($order, 'request') // {})->{url}, stored_url(FRONTEND . '/orders/1'),
     'URL the client requested');
 };
 
@@ -1137,7 +1138,7 @@ subtest 'FastCGI application' => sub {
   is $trace->{op},     'http.server', 'op';
   is $trace->{status}, 'ok',          'status';
   ok !$trace->{parent_span_id}, 'starts the trace';
-  is((entry($profile, 'request') // {})->{url}, FRONTEND . '/account/',
+  is((entry($profile, 'request') // {})->{url}, stored_url(FRONTEND . '/account/'),
     'URL the client requested');
 
   my ($query) = queries($profile);
@@ -1292,10 +1293,9 @@ subtest 'backend request' => sub {
   ok $query, 'span of the query' or return;
   like $query->{data}{'db.system.name'}, qr/\A(?:mysql|mariadb)\z/, 'db.system.name';
 
-  # Attributes http.request.header.<name>, lowercase as the conventions say
-  my %headers = map { $_->[0] => $_->[1] } request_headers($stock);
-  ok exists $headers{'user-agent'}, 'request headers'
-    or diag explain [sort keys %headers];
+  # The attributes http.request.header.<name> are lists of strings, which
+  # Sentry does not store (yet); the user agent it keeps
+  is $stock->{contexts}{trace}{data}{'user_agent.original'}, 'Mojolicious (Perl)', 'user agent of the request';
 };
 
 subtest 'error in the backend' => sub {
@@ -1457,15 +1457,18 @@ sub segment ($root) {
       span_id         => $_->{id},
       parent_span_id  => $_->{parent_span},
       is_segment      => $_->{is_transaction},
-      op              => $data->{'sentry.op'} // $data->{'span.op'},
-      description     => $data->{'sentry.name'} // $data->{'span.description'} // $data->{'sentry.description'},
-      status          => $data->{'sentry.status'} // $data->{'span.status'},
-      origin          => $data->{'sentry.origin'} // $data->{origin},
+      op              => $data->{'span.op'},
+      # Sentry's normalized description (e.g. of SQL), for some ops only;
+      # else the name sent
+      description     => $data->{'span.description'} // $data->{'span.name'},
+      status          => $data->{'span.status'},
+      origin          => $data->{origin},
       start_timestamp => $_->{'precise.start_ts'},
       timestamp       => $_->{'precise.finish_ts'},
       data            => $data,
     }
-  } api_rows("organizations/$org/events/?$parameters");
+  } sort { $a->{'precise.start_ts'} <=> $b->{'precise.start_ts'} }
+    api_rows("organizations/$org/events/?$parameters");
   my ($top) = grep { $_->{is_segment} } @spans or return undef;
   my $data = $top->{data};
   return {
@@ -1488,12 +1491,7 @@ sub segment ($root) {
       { type => 'spans', data => [grep { !$_->{is_segment} } @spans] },
       {
         type => 'request',
-        data => {
-          url     => $data->{'url.full'},
-          method  => $data->{'http.request.method'},
-          headers => [map { [s/\Ahttp\.request\.header\.//r, $data->{$_}] }
-              grep {/\Ahttp\.request\.header\./} sort keys $data->%*],
-        },
+        data => { url => $data->{'url.full'}, method => $data->{'http.request.method'} },
       },
     ],
   };
@@ -1594,6 +1592,12 @@ sub sessions ($release) {
 }
 
 # Seconds since the epoch of an ISO 8601 time as Sentry gives it (UTC)
+# A URL as Sentry stores it in url.full of a span: Relay replaces IP
+# addresses
+sub stored_url ($url) {
+  return $url =~ s{\A(\w+://)\d+\.\d+\.\d+\.\d+(?=[:/])}{$1\[ip\]}r;
+}
+
 sub iso_time ($string) {
   my @time = $string =~ /\A(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)/ or return 0;
   return Time::Local::timegm(@time[5, 4, 3, 2], $time[1] - 1, $time[0]);
@@ -1673,6 +1677,3 @@ sub cache_spans ($event) {
     (entry($event, 'spans') // [])->@*;
 }
 
-sub request_headers ($event) {
-  return ((entry($event, 'request') // {})->{headers} // [])->@*;
-}
