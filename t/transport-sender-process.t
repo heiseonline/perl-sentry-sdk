@@ -170,8 +170,12 @@ describe 'Sentry::Transport::SenderProcess' => sub {
     it
       'counts what a killed sender got as lost, and sends itself until another may start'
       => sub {
-        my $sentry = slow_sentry(2);
-        Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+        # The server still answers the killed sender for a second: the timeout
+        # leaves room for that, so that "after" is not lost to it on a slow host
+        my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1),
+          "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        Sentry::SDK->init({
+          dsn => dsn($sentry), send_client_reports => 0, http_timeout => 10, });
 
         Sentry::SDK->capture_message('in flight');
         my $sender = sender();
