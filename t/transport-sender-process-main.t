@@ -3,8 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
+use Capture::Tiny qw(capture_stderr);
 use IO::Handle;
-use POSIX ();
+use POSIX                                   ();
+use Sentry::Transport::SenderProcess::Frame qw(DONE ENVELOPE take_frames);
 use Sentry::Transport::SenderProcess::Main;
 use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 use Test::More;
@@ -81,6 +83,44 @@ subtest 'closes an unused connection when it is due' => sub {
 # Not waking up now and then, nor spinning
 subtest 'waits for envelopes for good without a kept connection' => sub {
   is_deeply serve(Local::KeptConnection->new, 0.3), [];
+};
+
+# Past shutdown_timeout, after the worker is gone: nothing may be sent,
+# and a client report could not be sent either
+package Local::LateTransport {
+  use Sentry::Base -base;
+
+  has sent => sub { [] };
+
+  sub send_now ($self, @args)       { push $self->sent->@*, 'envelope'; return }
+  sub send_client_report ($self, @) { push $self->sent->@*, 'report'; return }
+  sub throttled_until    ($self)    { return 0 }
+  sub shutdown_timeout   ($self)    { return 0 }
+}
+
+subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
+  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
+    or die "socketpair: $!";
+  my $transport = Local::LateTransport->new;
+  my $main      = Sentry::Transport::SenderProcess::Main->new(
+    _socket    => $sender,
+    _transport => $transport,
+    _ended_at  => Time::HiRes::time - 1,
+    _queue     =>
+      [map { { type => ENVELOPE, payload => '{}', number => $_ } } 1 .. 2],
+  );
+
+  my $stderr = capture_stderr { $main->_serve };
+  close $sender;
+  my $told = do { local $/; <$worker> };
+
+  is_deeply [$transport->sent, [take_frames(\$told)], $stderr],
+    [
+      [],
+      [[DONE, 1], [DONE, 2]],
+      "[Sentry::Transport::SenderProcess::Main] WARNING: Dropping 2 envelopes:"
+      . " shutdown_timeout passed\n"
+    ];
 };
 
 done_testing;

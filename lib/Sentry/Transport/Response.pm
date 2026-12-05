@@ -6,9 +6,7 @@ use Sentry::Util qw(reject_unknown_attributes);
 use constant {
   _HTTP_OK                => 200,
   _HTTP_MULTIPLE_CHOICES  => 300,
-  _HTTP_PAYLOAD_TOO_LARGE => 413,
   _HTTP_TOO_MANY_REQUESTS => 429,
-  _HTTP_SERVER_ERROR      => 500,
 };
 
 # What the transport needs to know of a response to an envelope, whatever
@@ -39,14 +37,6 @@ sub is_network_error ($self) {
 
 sub is_rate_limited ($self) {
   return ($self->status // 0) == _HTTP_TOO_MANY_REQUESTS;
-}
-
-sub is_too_large ($self) {
-  return ($self->status // 0) == _HTTP_PAYLOAD_TOO_LARGE;
-}
-
-sub is_server_error ($self) {
-  return ($self->status // 0) >= _HTTP_SERVER_ERROR;
 }
 
 # For log messages

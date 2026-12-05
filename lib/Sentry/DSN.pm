@@ -7,12 +7,11 @@ has _url     => undef;
 has protocol => sub ($self) { $self->_url->protocol };
 has user     => sub ($self) { $self->_parse_user($self->_url->userinfo // '') };
 has pass     => sub ($self) { $self->_parse_pass($self->_url->userinfo // '') };
-has host     => sub ($self) { $self->_url->host };
-has port     => sub ($self) { $self->_url->port };
-has path     => sub ($self) { $self->_parse_path($self->_url->path // '') };
-has project_id =>
-  sub ($self) { $self->_parse_project_id($self->_url->path // '') };
-has host_port => sub ($self) { $self->_url->host_port };
+has host       => sub ($self) { $self->_url->host };
+has port       => sub ($self) { $self->_url->port };
+has path       => sub ($self) { $self->_path_parts->[0] };
+has project_id => sub ($self) { $self->_path_parts->[1] };
+has host_port  => sub ($self) { $self->_url->host_port };
 
 # Sentry's SaaS hosts name the organization: o123.ingest.sentry.io
 has org_id => sub ($self) { ($self->host // '') =~ /\Ao(\d+)\./ ? $1 : undef };
@@ -44,21 +43,15 @@ sub _parse_pass ($self, $auth) {
   return defined $pass ? Sentry::URL::unescape($pass) : undef;
 }
 
-sub _parse_path ($self, $path) {
-  if ($path =~ m{\A (.+) / \d+ \z}xms) {
-    return $1;
-  }
-
-  return '';
-}
-
-sub _parse_project_id ($self, $path) {
-  if ($path =~ m{(\d+) /? \z}xms) {
-    return $1;
-  }
-
-  return undef;
-}
+# Like sentry-python: the project id is the last segment, all digits, the
+# path what comes before it. Unlike there, a trailing slash is tolerated, as
+# it always was.
+has _path_parts => sub ($self) {
+  my $path = ($self->_url->path // '') =~ s{/\z}{}r;
+  my ($prefix, $last) = $path =~ m{\A(.*)/([^/]*)\z}s;
+  return [$prefix, $last] if defined $last && $last =~ /\A\d+\z/;
+  return [$path, undef];
+};
 
 1;
 
@@ -108,7 +101,8 @@ C</sentry>, else C<''>.
 
 =head2 project_id
 
-The project id, the number at the end of the path.
+The project id, the last segment of the path if it is a number (a
+trailing slash is ignored), else C<undef>.
 
 =head2 org_id
 

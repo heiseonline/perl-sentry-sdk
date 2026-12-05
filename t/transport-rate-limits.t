@@ -74,6 +74,25 @@ describe 'Sentry::Transport::RateLimits' => sub {
     is_deeply until_of($limits, qw(transaction error)), [10, -$now];
   };
 
+  # A 429 limits something: falls back to Retry-After or 60 seconds
+  it 'limits all categories on 429 if no entry can be read' => sub {
+    is_deeply [
+      until_of(
+        limits_after(429, 'X-Sentry-Rate-Limits' => 'garbage, :error'),
+        qw(error transaction)
+      ),
+      until_of(
+        limits_after(
+          429,
+          'X-Sentry-Rate-Limits' => 'garbage',
+          'Retry-After'          => 30
+        ),
+        'error'
+      ),
+      ],
+      [[60, 60], [30]];
+  };
+
   it 'reads Retry-After in seconds and as HTTP-date' => sub {
     is_deeply [
       until_of(limits_after(429, 'Retry-After' => 30), 'error'),

@@ -10,7 +10,6 @@ use Sentry::Runtime        ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
 use List::Util                          qw(any max);
-use Scalar::Util                        qw(weaken);
 use Sentry::Transport::Connection       ();
 use Sentry::Transport::Queue            ();
 use Sentry::Transport::Request          ();
@@ -43,9 +42,9 @@ use constant _EVENT_TYPES =>
 # inside the event loop
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
 
-# Where a sender process is worth its memory (some 20 to 30 MB per worker)
-# without asking: mod_perl servers run many workers, Mojo::IOLoop sends in
-# the background itself
+# The servers that get a sender process without asking. Not mod_perl: its
+# many workers would each pay the 20 to 30 MB of a sender process. Not
+# Mojo::IOLoop, which sends in the background itself.
 use constant _SENDER_PROCESS_BY_DEFAULT =>
   { map { ($_ => 1) } Sentry::Runtime::FASTCGI, Sentry::Runtime::PSGI };
 
@@ -112,9 +111,10 @@ has _headers => sub ($self) {
 has _sentry_url => sub ($self) {
   my $dsn = $self->dsn;
   die 'DSN missing' unless $dsn;
+  my $project_id = $dsn->project_id // die 'DSN without project id';
 
-  return sprintf('%s://%s%s/api/%d',
-    $dsn->protocol, $dsn->host_port, $dsn->path, $dsn->project_id);
+  return sprintf('%s://%s%s/api/%s',
+    $dsn->protocol, $dsn->host_port, $dsn->path, $project_id);
 };
 
 sub new ($class, @args) {
@@ -178,10 +178,13 @@ sub _sender_process ($self, $start = 0) {
 
   my $process = Sentry::Transport::SenderProcess->for_config($config,
     queue_size => $self->transport_queue_size);
+
+  # Kept alive by the sender, which outlives the transport that started it
+  # (e.g. a new init with the same options). Any transport of the same
+  # configuration sends alike; nothing refers back, so there is no cycle.
   if (!$process->on_pending) {
-    weaken(my $weak = $self);
     $process->on_pending(sub ($process) {
-      $weak->_settle($process) if $weak;
+      $self->_settle($process);
     });
   }
   return $process;

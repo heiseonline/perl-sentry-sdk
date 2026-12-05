@@ -26,30 +26,29 @@ sub limited_until ($self, $category) {
   return max map { $self->_until->{$_} // 0 } _ALL_CATEGORIES, $category;
 }
 
-# Every response may carry rate limits, not only 429.
+# Every response may carry rate limits, not only 429. A 429 whose header
+# has no entry to read limits all categories like one without header.
 # $response: a Sentry::Transport::Response
 sub update ($self, $response, $now = Time::HiRes::time) {
-  if (defined(my $limits = $response->rate_limits)) {
-    $self->_apply_limit($now, $_) for split /,/, $limits;
-    return;
-  }
-
-  return unless $response->is_rate_limited;
+  my $limits  = $response->rate_limits // '';
+  my $applied = grep { $self->_apply_limit($now, $_) } split /,/, $limits;
+  return if $applied || !$response->is_rate_limited;
 
   $self->_limit(_ALL_CATEGORIES,
     $now + _retry_after($response->retry_after, $now));
   return;
 }
 
-# <retry_after>:<categories>:<scope>:<reason_code>:<namespaces>
+# <retry_after>:<categories>:<scope>:<reason_code>:<namespaces>. Returns
+# whether it could be read.
 sub _apply_limit ($self, $now, $limit) {
   my ($retry_after, $categories) = split /:/, trim($limit);
-  return unless defined $retry_after && $retry_after =~ /^\d+$/;
+  return !!0 unless defined $retry_after && $retry_after =~ /^\d+$/;
 
   my @categories = grep {length} split /;/, $categories // '';
   $self->_limit($_, $now + $retry_after)
     for @categories ? @categories : _ALL_CATEGORIES;
-  return;
+  return !!1;
 }
 
 sub _limit ($self, $category, $until) {

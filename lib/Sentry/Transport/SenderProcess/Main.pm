@@ -36,6 +36,7 @@ has _received  => 0;             # envelopes
 has _in        => '';
 has _ended_at  => undef;         # when the socket ended
 has _throttled => 0;             # until when, as the worker was told
+has _dropped   => 0;             # envelopes past shutdown_timeout
 
 sub run ($class, $worker = undef) {
 
@@ -70,6 +71,15 @@ sub _serve ($self) {
   }
   $self->_transport->send_client_report($self->_until)
     if $self->_transport && Time::HiRes::time < $self->_until;
+
+  # Only logged, like sentry-python does: with the worker gone, nobody is
+  # left to send a client report about them
+  my $dropped = $self->_dropped;
+  logger->warn(
+    "Dropping $dropped @{[$dropped == 1 ? 'envelope' : 'envelopes']}:"
+      . ' shutdown_timeout passed',
+    __PACKAGE__
+  ) if $dropped;
   return;
 }
 
@@ -146,14 +156,18 @@ sub _handle ($self, $message) {
   }
 
   if ($type eq ENVELOPE) {
-    try_catch(
-      sub {
-        my $envelope
-          = $message->{envelope} || Sentry::Envelope->parse($payload);
-        $self->_transport->send_now($envelope, $self->_until);
-      },
-      sub ($error) { logger->error("Sending an envelope failed: $error") }
-    ) if !$self->_is_late;
+    if ($self->_is_late) {
+      $self->{_dropped}++;
+    } else {
+      try_catch(
+        sub {
+          my $envelope
+            = $message->{envelope} || Sentry::Envelope->parse($payload);
+          $self->_transport->send_now($envelope, $self->_until);
+        },
+        sub ($error) { logger->error("Sending an envelope failed: $error") }
+      );
+    }
     $self->_tell_throttling;
     $self->_tell(DONE, $message->{number});
     return;

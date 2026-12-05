@@ -5,6 +5,31 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    Events that were lost
+
+    - Envelopes that a sender process did not get before it ended are sent
+      when the request ends also after the transport that started it is
+      gone (e.g. after init was called again with the same options);
+      before, they waited for the next event.
+
+    Sending
+
+    - A 429 response whose X-Sentry-Rate-Limits header has no readable
+      entry suspends sending like one without that header, for its
+      Retry-After or 60 seconds; before, it suspended nothing.
+    - The sender process warns how many envelopes it dropped because
+      shutdown_timeout had passed after its worker ended; before, they
+      were dropped silently.
+    - Envelopes a sender process got and possibly did not send before it
+      crashed are counted in client reports as internal_sdk_error instead
+      of network_error, which made Sentry look unreachable.
+    - A DSN with a trailing slash after the project id (/sentry/42/) keeps
+      its path prefix; before, events went to /api/42 instead of
+      /sentry/api/42. The project id must be the whole last path segment,
+      as in sentry-python: init rejects e.g. /sentry42, which was read as
+      project 42. A transport made without init dies on a DSN without
+      project id instead of sending to project 0.
+
     Integrations
 
     - Methods instrumented where a module inherits them (Net::SMTP's
