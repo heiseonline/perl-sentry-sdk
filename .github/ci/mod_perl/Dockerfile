@@ -8,7 +8,7 @@ FROM debian:bookworm
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     apache2 libapache2-mod-perl2 libcgi-application-perl \
-    libio-socket-ssl-perl libnet-ssleay-perl \
+    libio-socket-ssl-perl libnet-ssleay-perl libpadwalker-perl \
   && rm -rf /var/lib/apt/lists/*
 
 ENV SENTRY_TEST_MOD_PERL=1
