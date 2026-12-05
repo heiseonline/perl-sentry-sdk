@@ -58,29 +58,40 @@ sub _handler_before ($previous) {
     # die dying with the message it decorated: neither does this one, or
     # the message would be decorated twice
     my $previous_code = signal_handler($previous) or return;
-    return                      if B::svref_2object($previous_code)->DEPTH;
-    return $previous_code->(@_) if ref $exception || !defined $exception;
-
-    # A handler that dies replaces the exception, e.g. Mojolicious's wraps
-    # strings in Mojo::Exception objects. perl calls no die handler for
-    # that die, except one installed while the handler runs.
-    local $SIG{__DIE__} = sub ($replacement, @) {
-      Sentry::Integration::Base::guarded(sub {
-        Sentry::Stacktrace::Registry->record_wrapping($replacement,
-          $exception)
-          if _is_wrapping($replacement, $exception);
-      });
-    };
+    return if B::svref_2object($previous_code)->DEPTH;
+    return _wrapping_by_mojolicious($previous_code, @_)
+      if defined $exception
+      && !ref $exception
+      && _is_mojolicious($previous_code);
     return $previous_code->(@_);
   };
 }
 
-# Only Mojolicious's wrapping says nothing beyond the string: objects
-# other handlers make may carry a class, a cause or data of their own
-sub _is_wrapping ($replacement, $message) {
-  return
-    ref $replacement eq 'Mojo::Exception'
-    && ($replacement->message // '') eq $message;
+# Mojolicious's handler wraps every string exception in a Mojo::Exception,
+# which tells no more than the string. Its die is caught to remember which
+# string it wrapped: perl calls no die handler for it (from 5.42 on, none
+# at all while one runs). The eval would tell other handlers that they run
+# inside one ($^S, CGI::Carp's ineval); Mojolicious's does not ask.
+sub _is_mojolicious ($code) {
+  my $stash = B::svref_2object($code)->STASH;
+  return $stash->can('NAME') && $stash->NAME eq 'Mojolicious';
+}
+
+sub _wrapping_by_mojolicious ($code, $exception, @rest) {
+  my ($ok, $replacement);
+  {
+    local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+    $ok          = eval { $code->($exception, @rest); 1 };
+    $replacement = $@;
+  }
+  return if $ok;
+
+  Sentry::Integration::Base::guarded(sub {
+    Sentry::Stacktrace::Registry->record_wrapping($replacement, $exception)
+      if ref $replacement eq 'Mojo::Exception'
+      && ($replacement->message // '') eq $exception;
+  });
+  die $replacement;
 }
 
 # A failure of the SDK must not replace the exception. perl ends the

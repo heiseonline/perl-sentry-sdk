@@ -124,10 +124,17 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
     describe 'with a handler wrapping strings in objects' => sub {
       my $class;
-      before each => sub {
-        install_handler(sub ($thrown) {
-          die ref $thrown ? $thrown : $class->new($thrown);
-        });
+      my $wrapping = sub ($thrown) {
+        die ref $thrown ? $thrown : $class->new($thrown);
+      };
+
+      # As Mojolicious's: code of that package
+      my $mojolicious = do {
+
+        package Mojolicious;    ## no critic (Modules::ProhibitMultiplePackages)
+        sub ($thrown) {
+          die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
+        };
       };
 
       my $reported = sub ($exception) {
@@ -144,7 +151,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       # the string
       it 'reports a string Mojolicious wrapped as the string' => sub {
         return pass 'needs Mojolicious' unless $Has_mojolicious;
-        $class = 'Mojo::Exception';
+        install_handler($mojolicious);
         eval { throws_newline() };
         is_deeply $reported->($@),
           ['Mojo::Exception', ['Error', 'boom', undef, $NEWLINE_DIE_LINE]];
@@ -153,6 +160,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       # Their class, cause or other data may be what Sentry should see
       it 'reports objects other handlers make as they are' => sub {
         $class = 'My::Wrapper';
+        install_handler($wrapping);
         eval { throws_newline() };
         my ($class_thrown, $exception) = $reported->($@)->@*;
         is_deeply [$class_thrown, [$exception->@[0, 1]]],
@@ -161,7 +169,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
 
       it 'reports objects the application throws as they are' => sub {
         return pass 'needs Mojolicious' unless $Has_mojolicious;
-        $class = 'Mojo::Exception';
+        install_handler($mojolicious);
         my $line = __LINE__ + 1;
         eval { die Mojo::Exception->new("thrown\n") };
         is_deeply $reported->($@),

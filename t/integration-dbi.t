@@ -20,8 +20,12 @@ my $Has_mojolicious = eval { require Mojo::Exception; 1 };
 # Like Mojolicious's die handler, which wraps strings in Mojo::Exception
 # objects
 sub install_wrapping_handler () {
-  $SIG{__DIE__} = sub ($thrown) {
-    die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
+  $SIG{__DIE__} = do {
+
+    package Mojolicious;    ## no critic (Modules::ProhibitMultiplePackages)
+    sub ($thrown) {
+      die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
+    };
   };
   Sentry::Integration::DieHandler->new->setup_once(sub { });
 }
