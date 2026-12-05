@@ -6,6 +6,7 @@ use List::Util            qw(any min);
 use Sentry::Integration::CacheSpan
   qw(byte_size cache_span_context host_and_port);
 use Sentry::DataScrubber         ();
+use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
 use Sentry::JSON                 qw(false true);
 use Sentry::Scope                ();
@@ -160,19 +161,14 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
   return;
 }
 
-# The spans end when the callback gets the reply, or right away if sending
-# dies (e.g. not connected), as the callback is never called then
+# The spans end when the callback gets the reply. One that never gets it
+# (sending died, the connection was lost and the client dropped its
+# callbacks, the client went away before reading the replies) ends them as
+# failed when it is freed.
 sub _send_non_blocking ($self, $command, $cb, $call) {
-  my ($on_reply, $abort)
+  my $on_reply
     = Sentry::Integration::Base::guarded(sub { $self->_start($command, $cb) });
-
-  # Without parent: in_child_span runs the code only, keeping $@ and the
-  # context
-  return $self->in_child_span(
-    undef, {},
-    sub ($) { $call->($on_reply // $cb) },
-    sub ($, $error, @) { $abort->() if defined $error && $abort }
-  );
+  return $call->($on_reply // $cb);
 }
 
 # A blocking command
@@ -202,8 +198,8 @@ sub _send ($self, $command, $call, $reply_of) {
   );
 }
 
-# A non-blocking command: its spans end when the reply arrives
-# Returns the callback ending them, and the code ending them as failed
+# A non-blocking command: its spans end when the reply arrives. Returns
+# the callback ending them.
 sub _start ($self, $command, $cb) {
   my $parent     = $self->tracing && Sentry::Scope->get_active_span or return;
   my $origin     = $self->origin;
@@ -221,15 +217,14 @@ sub _start ($self, $command, $cb) {
       $span->finish;
     }
   };
-  return (
-    sub (@reply) {
-      my ($reply, $error) = @reply;
-      Sentry::Integration::Base::guarded(
-        sub { $finish->(defined $error, $reply) });
-      return $cb->(@reply);
-    },
-    sub { $finish->(1) },
-  );
+  my $unanswered = Sentry::Guard->new(sub (@) { $finish->(1) });
+  return sub (@reply) {
+    my ($reply, $error) = @reply;
+    $unanswered->dismiss;
+    Sentry::Integration::Base::guarded(
+      sub { $finish->(defined $error, $reply) });
+    return $cb->(@reply);
+  };
 }
 
 # The span contexts of a command

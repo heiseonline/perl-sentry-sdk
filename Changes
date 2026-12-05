@@ -111,6 +111,9 @@ Revision history for Sentry-SDK
       reset $@ of the application's last eval.
     - A blocking Mojo::UserAgent request that dies (e.g. in a start event
       handler) finishes its span as failed instead of leaving it open.
+    - The spans of non-blocking Redis commands whose callback is never
+      called (the connection was lost, the client was destroyed before
+      reading the replies) end as failed instead of never.
 
     Tracing
 
