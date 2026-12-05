@@ -664,6 +664,25 @@ describe 'Sentry::Client' => sub {
         { ip_address => '192.0.2.1', password => '[Filtered]' };
     };
 
+    it 'filters the pii_denylist only without send_default_pii' => sub {
+      my @extras = map {
+        $sent->(
+          {
+            message => 'scrubbed',
+            extra   => { birth_date => 'b', city => 'c' }
+          },
+          pii_denylist     => ['birth_date'],
+          send_default_pii => $_
+        )->{extra}
+      } 0, 1;
+
+      is_deeply \@extras,
+        [
+          { birth_date => '[Filtered]', city => 'c' },
+          { birth_date => 'b',          city => 'c' }
+        ];
+    };
+
     it 'scrubs with the event_scrubber given instead' => sub {
       my $scrubber = Sentry::DataScrubber->new(denylist => ['customer']);
       my $event    = $sent->(

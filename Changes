@@ -30,6 +30,10 @@ Revision history for Sentry-SDK
 
   New features
 
+    - The option pii_denylist names personal data (parameters, keys,
+      headers), matched like denylist, which is filtered only without
+      send_default_pii, like sentry-python's EventScrubber does with its
+      pii_denylist.
     - The option source_context_exclude names files and directories (paths
       relative to project_root, or regexes) whose source lines are never
       sent nor taken into the fingerprint, e.g. configuration modules

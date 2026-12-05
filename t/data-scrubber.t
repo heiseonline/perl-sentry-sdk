@@ -109,6 +109,39 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  # Like sentry-python's pii_denylist of its EventScrubber
+  describe 'pii_denylist' => sub {
+    my %options = (pii_denylist => ['birth_date', qr/\Aphone/i]);
+    my %data    = (birthDate => '1970-01-01', Phone_Mobile => '1', city => 'H');
+
+    it 'filters personal data only without send_default_pii' => sub {
+      is_deeply [
+        Sentry::DataScrubber->new(%options)->params({%data}),
+        Sentry::DataScrubber->new(%options, send_default_pii => 1)
+          ->params({%data}),
+        ],
+        [
+          {
+            birthDate    => '[Filtered]',
+            Phone_Mobile => '[Filtered]',
+            city         => 'H'
+          },
+          {%data},
+        ];
+    };
+
+    it 'is taken from the client options' => sub {
+      my $global = Sentry::Scope->get_global_scope;
+      $global->set_client(
+        Sentry::Client->new(_options => { pii_denylist => 'birth_date' }));
+      my $scrubber = Sentry::DataScrubber->from_current_client;
+      $global->set_client(undef);
+
+      is_deeply $scrubber->params({ birth_date => 1, city => 'H' }),
+        { birth_date => '[Filtered]', city => 'H' };
+    };
+  };
+
   describe 'headers()' => sub {
     # Set by proxies and CDNs, which may authenticate the user
     my @personal = qw(

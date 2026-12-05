@@ -58,6 +58,7 @@ my %VALIDATORS = (
   normalize_depth             => \&_count,
   normalize_max_breadth       => \&_count,
   org_id                      => \&_org_id,
+  pii_denylist                => \&_patterns,
   sample_rate                 => \&_rate,
   shutdown_timeout            => \&_non_negative_number,
   source_context_exclude      => \&_patterns,

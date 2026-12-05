@@ -1062,7 +1062,7 @@ L</before_send_feedback>
 
 =item Privacy
 
-L</send_default_pii>, L</denylist>, L</event_scrubber>,
+L</send_default_pii>, L</denylist>, L</pii_denylist>, L</event_scrubber>,
 L</max_request_body_size>, L</record_sql_params>
 
 =item Limits of event data
@@ -1240,6 +1240,20 @@ exception, the description of a span, tags and contexts, a token in free
 text, a credit card number under a harmless key. As the official SDKs recommend, configure
 Sentry's server-side data scrubbing (the I<Security & Privacy> settings of
 the project, or rules of a Relay of your own) as the safety net for values.
+
+=head3 pii_denylist
+
+  Sentry::SDK->init({ pii_denylist => ['birth_date', qr/\Aphone/i] });
+
+Names of personal data, matched like those of L</denylist> and filtered
+in the same places, but only without L</send_default_pii>; with it they
+are sent. Like the C<pii_denylist> of sentry-python's C<EventScrubber>.
+Empty by default: what sentry-python's C<DEFAULT_PII_DENYLIST> holds
+(C<x_forwarded_for>, C<x_real_ip>, C<ip_address>, C<remote_addr>) is
+built in already, together with the other client IP and proxy user
+headers (see L<Sentry::DataScrubber>). The user the application sets
+(L</set_user>, e.g. its C<username> or C<email>) is sent as it is set, as
+in sentry-python.
 
 =head3 event_scrubber
 

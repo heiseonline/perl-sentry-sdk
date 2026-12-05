@@ -1052,6 +1052,13 @@ filtered.
 
 Further names of parameters, headers, cookies and keys to filter.
 
+=item pii_denylist
+
+  Sentry::SDK->init({ pii_denylist => ['birth_date'] });
+
+Names of personal data, filtered like those of C<denylist>, but only
+without C<send_default_pii>.
+
 =item event_scrubber
 
   Sentry::SDK->init({ event_scrubber => 0 });

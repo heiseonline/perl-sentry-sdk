@@ -147,8 +147,9 @@ describe 'Sentry::Options' => sub {
       group_by_context_line       => !!0,
       include_local_variables     => !!0,
       include_source_context      => !!0,
-      source_context_exclude      => ['conf',      qr/Secrets\.pm\z/],
-      ignore_errors               => ['My::Error', qr/boom/],
+      source_context_exclude      => ['conf',       qr/Secrets\.pm\z/],
+      pii_denylist                => ['birth_date', qr/\Aphone/],
+      ignore_errors               => ['My::Error',  qr/boom/],
       max_breadcrumbs             => 0,
       max_spans                   => 10,
       max_value_length            => 100,
@@ -340,6 +341,7 @@ describe 'Sentry::Options' => sub {
       max_attachment_size         => '1.5',
       max_request_body_size       => 'huge',
       org_id                      => 'o1',
+      pii_denylist                => [{}],
       send_default_pii            => 'yes',
       strict_trace_continuation   => {},
       transport_compression_level => 10,
@@ -379,6 +381,8 @@ describe 'Sentry::Options' => sub {
           '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
           . 'not one of never, small, medium, always',
           '[Sentry] WARNING: Ignoring invalid option org_id: not a number',
+          '[Sentry] WARNING: Ignoring invalid option pii_denylist: '
+          . 'not a string or regex',
           '[Sentry] WARNING: Ignoring invalid option shutdown_timeout: '
           . 'not a non-negative number',
           '[Sentry] WARNING: Ignoring invalid option source_context_exclude: '

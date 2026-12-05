@@ -101,6 +101,7 @@ use constant _MAX_BODY_SIZE =>
   lock_hashref_recurse({ never => 0, small => 1_000, medium => 10_000 });
 
 has denylist              => sub { [] };
+has pii_denylist          => sub { [] };
 has send_default_pii      => 0;
 has max_request_body_size => 'medium';
 
@@ -117,17 +118,19 @@ sub from_current_client ($package, @sensitive_names) {
 sub from_options ($package, $options, @sensitive_names) {
   return $package->new(
     denylist => [($options->{denylist} // [])->@*, @sensitive_names],
+    pii_denylist          => $options->{pii_denylist}          // [],
     send_default_pii      => $options->{send_default_pii}      // 0,
     max_request_body_size => $options->{max_request_body_size} // 'medium',
   );
 }
 
-# Strings in the notation is_sensitive compares them in
-has _denylist => sub ($self)
-  { [
-    map { ref $_ eq 'Regexp' ? $_ : _words($_) =~ tr/_//dr }
-    $self->denylist->@*
-  ] };
+# Strings in the notation is_sensitive compares them in. Personal data is
+# sensitive only without send_default_pii.
+has _denylist => sub ($self) { [
+  map { ref $_ eq 'Regexp' ? $_ : _words($_) =~ tr/_//dr }
+    $self->denylist->@*,
+  $self->send_default_pii ? () : $self->pii_denylist->@*
+] };
 
 # Event scrubbing asks for the same few names over and over. Kept with the
 # client: names made of data (ids as keys) must not pile up.
@@ -890,6 +893,13 @@ Further sensitive names. A string matches names that are equal to it apart
 from case and separators (C<customer_id> matches C<CustomerId> and
 C<CUSTOMER-ID>, but not C<X-Customer-Id>); a regex is matched against the
 name as it is. See L<Sentry::SDK/"denylist">.
+
+=head2 pii_denylist
+
+  my $scrubber = Sentry::DataScrubber->new(pii_denylist => ['birth_date']);
+
+Names of personal data, matched like those of L</denylist>, filtered only
+without L</send_default_pii>. See L<Sentry::SDK/"pii_denylist">.
 
 =head2 send_default_pii
 
