@@ -61,6 +61,12 @@ Revision history for Sentry-SDK
       it: older Sentry versions (self-hosted) read only db.system for
       their Queries view.
 
+    Options
+
+    - An invalid callback given per request (update_callbacks, e.g. by the
+      framework plugins) keeps the previous one instead of falling back to
+      the default.
+
 2.0.0 2026-12-04T09:08:05Z
 
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the

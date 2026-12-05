@@ -117,9 +117,8 @@ sub new ($class, $given = {}) {
 
   my %options;
   for my $name (sort keys %VALIDATORS) {
-    my $value   = _validated($name, $given->{$name});
-    my $default = $DEFAULTS{$name};
-    $options{$name} = $value // ($default && $default->());
+    my ($value) = _validated($name, $given->{$name});
+    $options{$name} = $value // _default($name);
   }
 
   my $self = bless \%options, ref $class || $class;
@@ -128,19 +127,24 @@ sub new ($class, $given = {}) {
 }
 
 # A copy with some options changed, e.g. the callbacks of a request; only
-# those are validated again, as this runs per request
+# those are validated again, as this runs per request. An invalid value
+# keeps the previous one, undef restores the default.
 sub with ($self, $changes) {
   _warn_about_unknown($changes);
   my %options = $self->%*;
-  for my $name (grep { exists $VALIDATORS{$_} } keys $changes->%*) {
-    my $default = $DEFAULTS{$name};
-    $options{$name} = _validated($name, $changes->{$name})
-      // ($default && $default->());
+  for my $name (sort grep { exists $VALIDATORS{$_} } keys $changes->%*) {
+    my ($value) = _validated($name, $changes->{$name}) or next;
+    $options{$name} = $value // _default($name);
   }
 
   my $changed = bless \%options, ref $self;
   lock_hashref($changed);
   return $changed;
+}
+
+sub _default ($name) {
+  my $default = $DEFAULTS{$name};
+  return $default && $default->();
 }
 
 sub callback_names ($package) {
@@ -160,15 +164,16 @@ sub callback_names ($package) {
   }
 }
 
+# The normalized value (undef if unset), or nothing if it is invalid
 sub _validated ($name, $value) {
-  return undef unless defined $value;
+  return undef if !defined $value;
 
   return try_catch(
-    sub { $VALIDATORS{$name}->($value) },
+    sub { scalar $VALIDATORS{$name}->($value) },
     sub ($error) {
       chomp $error;
       logger->warn("Ignoring invalid option $name: $error");
-      return undef;
+      return;
     }
   );
 }
@@ -487,7 +492,9 @@ name).
 
   my $changed = $options->with({ before_send => $callback });
 
-A copy with the given options changed; only those are validated.
+A copy with the given options changed; only those are validated. An
+invalid value keeps the previous one (with a warning), C<undef> restores
+the default.
 
 =head2 for_init
 
