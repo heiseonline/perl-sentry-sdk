@@ -3,13 +3,18 @@ use Sentry::Base -base;
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/
 
-use List::Util qw(max);
+use List::Util qw(max min);
 use Time::HiRes;
 use Time::Local  qw(timegm);
 use Sentry::Util qw(trim);
 
 use constant _ALL_CATEGORIES      => '';
 use constant _DEFAULT_RETRY_AFTER => 60;
+
+# Sentry's own limits rarely last longer; an exhausted quota may (until the
+# end of the billing period), and costs a rejected request per hour then.
+# Without a cap, a broken proxy's header would silence the SDK for good.
+use constant _MAX_RETRY_AFTER => 3600;
 
 use constant _MONTH_INDEX => do {
   my @months = qw(jan feb mar apr may jun jul aug sep oct nov dec);
@@ -34,8 +39,8 @@ sub update ($self, $response, $now = Time::HiRes::time) {
   my $applied = grep { $self->_apply_limit($now, $_) } split /,/, $limits;
   return if $applied || !$response->is_rate_limited;
 
-  $self->_limit(_ALL_CATEGORIES,
-    $now + _retry_after($response->retry_after, $now));
+  $self->_limit(_ALL_CATEGORIES, $now,
+    _retry_after($response->retry_after, $now));
   return;
 }
 
@@ -46,12 +51,13 @@ sub _apply_limit ($self, $now, $limit) {
   return !!0 unless defined $retry_after && $retry_after =~ /^\d+$/;
 
   my @categories = grep {length} split /;/, $categories // '';
-  $self->_limit($_, $now + $retry_after)
+  $self->_limit($_, $now, $retry_after)
     for @categories ? @categories : _ALL_CATEGORIES;
   return !!1;
 }
 
-sub _limit ($self, $category, $until) {
+sub _limit ($self, $category, $now, $seconds) {
+  my $until   = $now + min($seconds, _MAX_RETRY_AFTER);
   my $current = $self->_until->{$category} // 0;
   $self->_until->{$category} = $until if $until > $current;
   return;

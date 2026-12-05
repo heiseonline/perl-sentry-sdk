@@ -3,9 +3,11 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                   qw(any);
 use Scalar::Util                 qw(blessed);
+use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::JSON                 qw(encode_json);
 use Sentry::Scope                ();
+use Sentry::Util                 qw(truncate);
 
 # Spans for the commands of the official driver, from its command
 # monitoring events, like sentry-python's PyMongo integration
@@ -47,7 +49,18 @@ my %COLLECTION_FIELD = (
   getMore => 'collection',
 );
 
-use constant _MASKED => '"%s"';
+# Stages whose argument is a number of documents, no value of the data
+my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
+
+use constant {
+  _MASKED      => '"%s"',
+  _FILTERED    => '"[Filtered]"',
+  _MORE        => '"[MaxProperties ~]"',         # as Sentry::Normalizer
+  _MORE_FIELDS => '"...":"[MaxProperties ~]"',
+  _MAX_DEPTH   => 10,
+  _MAX_BREADTH => 100,
+  _MAX_VALUES  => 1000,
+};
 
 sub install ($self) {
   my $class = ref $self;
@@ -164,67 +177,130 @@ sub _collection ($name, @command) {
 # The command as JSON, in the order of its fields, which starts with the
 # command's name. Without send_default_pii, values are "%s" as in
 # sentry-python, but for names of collections and indexes and options;
-# filters and documents keep their fields.
+# filters, documents and the stages of pipelines keep their fields.
+# Credentials in the data are filtered also with send_default_pii, as
+# everywhere in the SDK; the command's syntax (its fields, the safe ones'
+# values, e.g. an index's key) holds none. Commands may carry huge
+# documents (bulk inserts): like event data,
+# what is shown is limited in depth, breadth, length and number of values.
 sub _json_command ($command) {
-  my $shown
-    = Sentry::Scope->get_client->get_options->{send_default_pii}
-    ? sub ($field, $value) { _json($value) }
-    : _value_shown(any { $_->[0] eq 'findAndModify' } $command->@*);
+  my $options = Sentry::Scope->get_client->get_options;
+  my $context = {
+    scrubber         => Sentry::DataScrubber->from_current_client,
+    max_value_length => $options->{max_value_length},
+    values_left      => _MAX_VALUES,
+  };
+  my $shown = $options->{send_default_pii}
+    ? sub ($field, $value) {
+      return $SAFE_FIELDS{$field}
+      ? _json_syntax($context, $value)
+      : _json($context, $value, _MAX_DEPTH);
+    }
+    : _value_shown($context, any { $_->[0] eq 'findAndModify' } $command->@*);
 
   my $json = '{'
     . join(',',
-      map { encode_json("$_->[0]") . ':' . $shown->($_->[0], $_->[1]) }
-      $command->@*) . '}';
+    map { encode_json("$_->[0]") . ':' . $shown->($_->@*) } $command->@*)
+    . '}';
   utf8::decode($json);
   return $json;
 }
 
+# "name":value of a field [name, value], with $shown->(name, value)
+sub _member ($context, $field, $shown) {
+  my ($name, $value) = $field->@*;
+  return
+    encode_json("$name") . ':'
+    . ($context->{scrubber} && $context->{scrubber}->is_sensitive($name)
+      ? _FILTERED
+      : $shown->($name, $value));
+}
+
 # How a field of a command is shown without send_default_pii. The field
 # update of findAndModify is a document, else the collection.
-sub _value_shown ($find_and_modify) {
+sub _value_shown ($context, $find_and_modify) {
   return sub ($field, $value) {
-    return _json($value)
+    return _json_syntax($context, $value)
       if $SAFE_FIELDS{$field} || ($field eq 'update' && !$find_and_modify);
-    return _json_masked($value) if $DOCUMENT_FIELDS{$field};
-    return '[' . join(',', map { _json_masked($_) } _list($value)) . ']'
+    return _json_masked($context, $value) if $DOCUMENT_FIELDS{$field};
+    return _json_list($context, $value, \&_json_masked)
       if $field eq 'documents';
-    return '[' . join(',', map { _json_stage($_) } _list($value)) . ']'
+    return _json_list($context, $value, \&_json_stage)
       if $field eq 'pipeline';
     return _MASKED;
   };
 }
 
-# A stage of an aggregation: the fields of $match are filters
-sub _json_stage ($stage) {
-  my @fields = _fields($stage);
-  return _json($stage) if !any { $_->[0] eq '$match' } @fields;
-  return '{' . join(
-    ',',
-    map {
-      encode_json("$_->[0]") . ':'
-        . ($_->[0] eq '$match' ? _json_masked($_->[1]) : _MASKED)
-    } @fields
+# A value of the command's syntax, not scrubbed
+sub _json_syntax ($context, $value) {
+  local $context->{scrubber} = undef;    ## no critic (Variables::ProhibitLocalVars)
+  return _json($context, $value, _MAX_DEPTH);
+}
+
+sub _json_list ($context, $value, $json_of) {
+  return '['
+    . _members($context, [_list($value)],
+      sub ($v) { $json_of->($context, $v) }, _MORE) . ']';
+}
+
+# A stage of an aggregation, e.g. {"$match":{"name":"%s"}}: the arguments
+# of all stages may hold values ($geoNear's places, $search's terms), but
+# those of $limit and $skip
+sub _json_stage ($context, $stage) {
+  my @fields = _fields($stage) or return _MASKED;
+  my $shown  = sub ($name, $value) {
+    return $SAFE_STAGES{$name}
+      ? _json($context, $value, _MAX_DEPTH)
+      : _json_masked($context, $value);
+  };
+  return '{'
+    . _members($context, \@fields, sub ($f) { _member($context, $f, $shown) },
+      _MORE_FIELDS) . '}';
+}
+
+sub _json_masked ($context, $document) {
+  my @fields = _fields($document) or return _MASKED;
+  return '{' . _members(
+    $context,
+    \@fields,
+    sub ($field) {
+      _member($context, $field, sub (@) {_MASKED});
+    },
+    _MORE_FIELDS
   ) . '}';
 }
 
-sub _json_masked ($document) {
-  my @fields = _fields($document) or return _MASKED;
-  return
-    '{'
-    . join(',', map { encode_json("$_->[0]") . ':' . _MASKED } @fields) . '}';
-}
-
-sub _json ($value) {
+sub _json ($context, $value, $depth) {
   no warnings 'recursion';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
   if (my @fields = _fields($value)) {
-    return
-        '{'
-      . join(',', map { encode_json("$_->[0]") . ':' . _json($_->[1]) } @fields)
-      . '}';
+    return '"[Object]"' if $depth <= 0;
+    my $shown = sub ($name, $field) { _json($context, $field, $depth - 1) };
+    return '{'
+      . _members($context, \@fields,
+        sub ($f) { _member($context, $f, $shown) }, _MORE_FIELDS) . '}';
   }
-  return '[' . join(',', map { _json($_) } $value->@*) . ']'
-    if ref $value eq 'ARRAY';
-  return encode_json($value);
+  if (ref $value eq 'ARRAY') {
+    return '"[Array]"' if $depth <= 0;
+    return '['
+      . _members($context, $value,
+        sub ($v) { _json($context, $v, $depth - 1) }, _MORE) . ']';
+  }
+  return encode_json(truncate($value, $context->{max_value_length}));
+}
+
+# The JSON of the first members, each by $json_of, followed by $more if
+# breadth or values ran out
+sub _members ($context, $members, $json_of, $more) {
+  my @shown;
+  for my $member ($members->@*) {
+    if (@shown >= _MAX_BREADTH || $context->{values_left} <= 0) {
+      push @shown, $more;
+      last;
+    }
+    $context->{values_left}--;
+    push @shown, $json_of->($member);
+  }
+  return join ',', @shown;
 }
 
 sub _list ($value) {
@@ -275,8 +351,18 @@ The description is the command as JSON. Without
 L<Sentry::SDK/"send_default_pii">, values are replaced by C<%s>, as in
 sentry-python: but for the names of collections and indexes and options
 like C<limit>, C<ordered> and C<singleBatch>; filters (C<filter>, C<query>,
-C<update>, C<$match> stages), and inserted C<documents> keep their field
-names. Commands of the driver itself are not recorded: the handshake and
+C<update>), inserted C<documents> and the arguments of the stages of
+pipelines keep their field names (C<$limit> and C<$skip> their number).
+sentry-python shows stages other than C<$match> unmasked, e.g. the place
+of a C<$geoNear> or the terms of a C<$search>. Fields named like
+credentials (e.g. C<password>, C<api_key>, see
+L<Sentry::SDK/"send_default_pii">) in documents, filters and pipelines are
+C<[Filtered]>, also with send_default_pii; the command's own fields and
+safe values (e.g. the C<key> of an index) are not. Big commands (e.g.
+bulk inserts) are shown in part: at
+most 10 levels deep, 100 fields or elements per document or list and
+1000 in all, with values cut at L<Sentry::SDK/"max_value_length">.
+Commands of the driver itself are not recorded: the handshake and
 the heartbeats of server monitoring (C<hello>, C<isMaster>) and
 authentication. Commands of user management, which the driver redacts,
 are described by their name only. Spans and breadcrumbs carry the attributes sentry-python

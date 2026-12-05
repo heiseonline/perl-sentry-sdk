@@ -2,8 +2,10 @@ package Sentry::Exception;
 use Sentry::Base -base;
 
 use Data::Dumper                 ();
+use List::Util                   qw(min);
 use Scalar::Util                 qw(blessed refaddr);
 use Sentry::DataScrubber         ();
+use Sentry::Normalizer           ();
 use Sentry::Stacktrace::Registry ();
 use Sentry::Try                  qw(try_catch);
 use overload                     ();
@@ -13,6 +15,8 @@ use overload                     ();
 
 use constant _MAX_CHAIN_LENGTH => 5;
 use constant _MAX_DUMP_DEPTH   => 3;
+use constant _MAX_DUMP_BREADTH => 20;
+use constant _MORE             => '[MaxProperties ~]';   # as Sentry::Normalizer
 
 # Far beyond what Sentry keeps of a value; bounds the work spent on a message
 use constant _MAX_MESSAGE_LENGTH => 65_536;
@@ -37,6 +41,9 @@ has reported => sub ($self) {
   my $thrown = $self->thrown;
   return Sentry::Stacktrace::Registry->wrapped_message($thrown) // $thrown;
 };
+
+# Value and message of an unblessed reference
+has _dump => sub ($self) { _dump_reference($self->reported) };
 
 # An integration may know more than the class (e.g. the SQLSTATE of the DBI
 # error an object of DBIx::Class stands for)
@@ -68,7 +75,7 @@ sub module ($self) {
 
 sub value ($self) {
   my $thrown = $self->reported;
-  return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
+  return $self->_dump if ref $thrown && !blessed $thrown;
   return _without_place($self->message,
     blessed $thrown && $thrown->isa('autodie::exception'));
 }
@@ -76,7 +83,7 @@ sub value ($self) {
 # The value with the place perl appended, as the application sees it
 sub message ($self) {
   my $thrown = $self->reported;
-  return _dump_reference($thrown) if ref $thrown && !blessed $thrown;
+  return $self->_dump if ref $thrown && !blessed $thrown;
   return _strip_stack_trace(ref $thrown ? _message($thrown) : $thrown // q{});
 }
 
@@ -258,9 +265,11 @@ sub _dump_reference ($reference) {
     ->Dump;
 }
 
-# Deeply nested structures (e.g. a whole request object) would bloat the
-# event, and the internals of objects are none of Sentry's business. Cuts
-# cycles, too.
+# Deep or wide structures (e.g. a whole request object) would bloat the
+# event, and the internals of objects are none of Sentry's business. Tied
+# containers are not read: their methods may do anything (e.g. I/O), as
+# may listing the keys of a hash the application iterates with each.
+# Cuts cycles, too.
 sub _limit_depth ($data, $depth) {
   my $type = ref $data;
   return $data if !$type;
@@ -268,9 +277,20 @@ sub _limit_depth ($data, $depth) {
   my $is_container = !blessed $data && ($type eq 'HASH' || $type eq 'ARRAY');
   return "$type(...)" if !$is_container || $depth == 0;
 
-  return [map { _limit_depth($_, $depth - 1) } $data->@*] if $type eq 'ARRAY';
-  return { map { ($_ => _limit_depth($data->{$_}, $depth - 1)) }
-      keys $data->%* };
+  if ($type eq 'ARRAY') {
+    return "$type(tied)" if tied $data->@*;
+    my $last   = min($#$data, _MAX_DUMP_BREADTH - 1);
+    my @dumped = map { _limit_depth($_, $depth - 1) } @$data[0 .. $last];
+    push @dumped, _MORE if $last < $#$data;
+    return \@dumped;
+  }
+
+  return "$type(tied)" if tied $data->%*;
+  return "$type(...)"  if Sentry::Normalizer::is_iterated($data);
+  my ($keys, $more) = Sentry::Normalizer::first_keys($data, _MAX_DUMP_BREADTH);
+  my %dumped = map { ($_ => _limit_depth($data->{$_}, $depth - 1)) } $keys->@*;
+  $dumped{'...'} = _MORE if $more;
+  return \%dumped;
 }
 
 1;

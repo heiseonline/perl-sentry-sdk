@@ -3,6 +3,7 @@ use Sentry::Base;
 
 use Carp     qw(croak);
 use Exporter qw(import);
+use POSIX    ();
 
 # What the SDK knows about the process it runs in, told by the integrations
 # that see it: whether it serves many requests, and with which server. A
@@ -19,6 +20,11 @@ use constant {
 
 my %Servers = map { ($_ => 1) } FASTCGI, MOD_PERL, MOJO, PSGI;
 my ($Pid, $Server, $Web) = (0);
+
+# What relative entries of @INC meant when the SDK was loaded, after which
+# the application may change its directory. POSIX, not Cwd: the sender
+# process loads this module, too, and POSIX anyway.
+my $Load_directory = POSIX::getcwd();
 
 # Called by the integrations once the process serves a request of $server,
 # one of the constants
@@ -46,6 +52,11 @@ sub is_web_application ($class) {
 # (CGI, scripts) and those not told yet
 sub server ($class) {
   return $Pid == $$ ? $Server : undef;
+}
+
+# undef if it was unknown (e.g. removed)
+sub load_directory ($class) {
+  return $Load_directory;
 }
 
 # For tests
@@ -86,6 +97,12 @@ Called by the web integrations when a request begins or a server starts,
 and whether one did in this process or the parent it was forked from: its
 release health is that of its requests then (see
 L<Sentry::SDK/"RELEASE HEALTH">).
+
+=head2 load_directory
+
+The working directory when the SDK was loaded, C<undef> if it was unknown:
+what relative entries of C<@INC> refer to, also after the application
+changed its directory.
 
 =head2 reset
 

@@ -32,7 +32,7 @@ my %VALIDATORS = (
       enable_db_query_source enable_logs group_by_context_line
       include_local_variables
       include_source_context record_sql_params send_client_reports
-      send_default_pii strict_trace_continuation)
+      send_default_pii strict_trace_continuation trust_incoming_sampling)
   ),
   (
     map { ($_ => \&_string) }
@@ -110,6 +110,7 @@ my %DEFAULTS = (
   server_name                 => \&_hostname,
   transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
   transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
+  trust_incoming_sampling     => sub {1},
 
   # Like sentry-python's
   db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
