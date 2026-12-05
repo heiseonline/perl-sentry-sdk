@@ -16,9 +16,9 @@ sub freeze ($class, $epoch = Sentry::Clock::now()) {
 
   croak 'The clock is frozen already' if Sentry::Clock::source();
 
-  my $self
-    = bless { now => 0+ $epoch, monotonic => Sentry::Clock::monotonic() },
-    $class;
+  # Monotonic from 0: durations are the sum of the advances, without the
+  # rounding a large real reading would add (59.9 + 0.1 would miss 60)
+  my $self = bless { now => 0+ $epoch, monotonic => 0 }, $class;
   Sentry::Clock::use_source($self);
   return $self;
 }
@@ -81,9 +81,7 @@ Sentry::Test::Clock - Stops the SDK's time in tests, and moves it on
 Like the fake timers of vitest or sentry-python's tests patching the
 time: while frozen, the SDK's time stands still where L</freeze> put it
 and moves only by L</advance>. Timestamps and durations are exactly what
-the test made them (for durations, steps that are binary fractions like
-0.5 or 0.25 add up without rounding errors), so tests compare whole
-events, and what waits for a time (batches of logs,
+the test made them, so tests compare whole events, and what waits for a time (batches of logs,
 metrics and sessions) gets due when the test says so, without sleeping.
 
 The frozen time is that of the timestamps of what the SDK sends (events,
@@ -137,7 +135,11 @@ The frozen wall clock time, in epoch seconds.
 =head2 monotonic
 
 The frozen monotonic time, which durations and deadlines are measured
-with.
+with: the seconds advanced since L</freeze>. Durations are exact (as exact
+as the sum of the advances); those measured with the wall clock, e.g. of
+sessions, are differences of epoch seconds, which floating point may
+round in the last digits. Batches collected before L</freeze> wait until
+the clock is unfrozen.
 
 =head2 is_frozen
 

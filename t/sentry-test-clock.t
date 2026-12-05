@@ -69,8 +69,10 @@ describe 'Sentry::Test::Clock' => sub {
   it 'measures check-ins exactly' => sub {
     my $clock = Sentry::Test::Clock->freeze;
     Sentry::SDK->monitor(nightly => sub { $clock->advance(90) });
+    Sentry::SDK->monitor(hourly  => sub { $clock->advance(0.3) });
 
-    is_deeply [map { $_->{duration} } $sentry->check_ins->@*], [undef, 90];
+    is_deeply [map { $_->{duration} } $sentry->check_ins->@*],
+      [undef, 90, undef, 0.3];
   };
 
   it 'stands still for the monotonic clock as well' => sub {
@@ -79,12 +81,11 @@ describe 'Sentry::Test::Clock' => sub {
     $clock->advance(2);
 
     is_deeply [
-      Sentry::Clock::now() - $times[0],
-      Sentry::Clock::monotonic() - $times[1],
-      $clock->now,
-      $clock->monotonic == Sentry::Clock::monotonic()
+      @times,                     Sentry::Clock::now(),
+      Sentry::Clock::monotonic(), $clock->now,
+      $clock->monotonic
       ],
-      [2, 2, EPOCH + 2, !!1];
+      [EPOCH, 0, EPOCH + 2, 2, EPOCH + 2, 2];
   };
 
   it 'runs again once unfrozen or freed' => sub {

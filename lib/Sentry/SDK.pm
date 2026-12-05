@@ -357,6 +357,12 @@ sub _capture_check_in (%arguments) {
 # exits with an error status, like sentry-python's monitor. Returns what
 # $cb returns; what it dies with passes. Invalid arguments only cost the
 # check-ins.
+# Microseconds are more than Sentry shows; finer digits are floating point
+# noise (0.30000000000000004)
+sub _microseconds ($seconds) {
+  return 0+ sprintf '%.6f', $seconds;
+}
+
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
   my %check_in
@@ -372,7 +378,7 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
     _capture_check_in(
       %check_in,
       status   => $status,
-      duration => Sentry::Clock::monotonic() - $started,
+      duration => _microseconds(Sentry::Clock::monotonic() - $started),
     ) if defined $id;
   };
   return Sentry::Guard->call(

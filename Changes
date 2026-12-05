@@ -477,6 +477,8 @@ Revision history for Sentry-SDK
       monitor are measured, by the monotonic clock: setting the system's
       time (NTP, an administrator) no longer sends a batch early or holds
       it back, or makes a check-in's duration wrong, even negative.
+      Check-in durations are rounded to microseconds, without floating
+      point noise like 0.30000000000000004.
     - Message and log templates with a width or precision above 1024
       (%2000000000s), taken from a parameter (%*s) or of a vector
       directive (%v9d, per character of the parameter) are sent
