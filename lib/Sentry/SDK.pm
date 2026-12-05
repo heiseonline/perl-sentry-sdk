@@ -912,6 +912,11 @@ so an error those would drop counts if sampling drops it first. A program
 that is killed (C<kill -9>, C<POSIX::_exit>) sends no session, nor does a
 request the integration never sees the end of.
 
+A session names its user by the C<id> of L</set_user>, else the
+C<username>, else the C<email> (as C<did>), whatever L</send_default_pii>
+says, as sentry-python and sentry-javascript do; set an id to send no
+address there.
+
 Sessions are rate limited and counted in client reports as data category
 C<session>.
 
@@ -1208,6 +1213,13 @@ attributes of logs and metrics; not in contexts and tags, as in
 sentry-python. Strings match names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
 L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
+
+Scrubbing goes by names only: values are not inspected. A password in a
+URL held by a variable of a stack trace frame, in a message, an exception
+or a log body, or a credit card number under a harmless key is sent as it
+is. As the official SDKs recommend, configure Sentry's server-side data
+scrubbing (the I<Security & Privacy> settings of the project, or rules of
+a Relay of your own) as the safety net for values.
 
 =head3 event_scrubber
 

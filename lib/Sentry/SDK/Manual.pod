@@ -1022,7 +1022,12 @@ data the application sets (C<extra>, C<user>, breadcrumbs, spans); the ids
 and tokens in cache and Redis keys become C<*>. What the application puts
 into events, e.g. with C<set_user>, is sent as it is, apart from that
 filtering, and so are the values of variables in stack traces (see
-L</"Local variables">).
+L</"Local variables">). Filtering goes by names (keys, parameters,
+headers) only: a password inside a URL, a message or a variable's value is
+not found. Set up Sentry's server-side data scrubbing (the project's
+I<Security & Privacy> settings, or a Relay of your own) for those. A
+release health session names the user by id, else name, else email
+address, also without C<send_default_pii>.
 
 =over
 
