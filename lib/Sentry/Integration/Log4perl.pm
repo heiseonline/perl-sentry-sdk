@@ -26,7 +26,7 @@ use constant _SEVERITY => {
 # logdie, easy mode) passes there.
 use constant _NAME => 'Sentry';
 
-sub setup_once ($self, $add_global_event_processor) {
+sub setup_once ($self) {
   my $class    = ref $self;
   my $appender = bless { on_log => \&_on_log },
     'Sentry::Integration::Log4perl::Appender';

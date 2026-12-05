@@ -432,7 +432,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
         request(),
         sub ($r) {
           local $Apache2::RequestUtil::Request = $r;
-          Sentry::Integration::ModPerl->new->setup_once(sub (@) { });
+          Sentry::Integration::ModPerl->new->setup_once;
           Sentry::SDK->set_user({ id => 'jane' });
           Sentry::SDK->capture_message('initialized');
         }
@@ -473,7 +473,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
     sub registered (@servers) {
       no warnings 'redefine';
       local *Apache2::ServerUtil::server = sub ($class) { $servers[0] };
-      Sentry::Integration::ModPerl->new->setup_once(sub (@) { });
+      Sentry::Integration::ModPerl->new->setup_once;
       return [
         map { scalar(($_->handlers->{PerlPostReadRequestHandler} // [])->@*) }
           @servers

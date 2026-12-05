@@ -12,6 +12,21 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Integrations add to or drop the events of the clients using them with
+      the method process_event($event, $hint, $client) (see
+      Sentry::Integration::Base), like sentry-javascript's processEvent.
+      It runs after the error processors and before the global and scope
+      event processors, in the order of the client's integrations; the
+      order is documented there. The SDK's integrations no longer add
+      global event processors, which ran for every client. setup_once is
+      called without arguments: own integrations declaring the processor
+      callback in its signature drop it and override process_event instead
+      (see MIGRATION.md).
+    - An event processor (of a scope, global, or process_event of an
+      integration) that dies no longer drops the event: the event goes on
+      as it was given to the processor, and the error is logged with debug
+      only, like sentry-python's capture_internal_exceptions. Returning
+      undef still drops it.
     - The option pii_denylist names personal data (parameters, keys,
       headers), matched like denylist, which is filtered only without
       send_default_pii, like sentry-python's EventScrubber does with its
@@ -137,6 +152,9 @@ Revision history for Sentry-SDK
       harmless key) is documented; server-side scrubbing is recommended as
       safety net. Sessions name the user by id, username or email address
       regardless of send_default_pii, as sentry-python does.
+    - Sentry::SDK (WITHOUT CLIENT) documents what its functions, those of
+      Sentry::Scope, logger and metrics return before init, without DSN
+      and after close: they work quietly and send nothing.
 
   Performance
 
@@ -256,6 +274,10 @@ Revision history for Sentry-SDK
 
     Integrations
 
+    - GraphQL::Client: whether an event gets the GraphQL request that
+      failed is decided by the client capturing it, not by the client in
+      effect: a client without the GraphQLClient integration (e.g. one
+      created for tests) gave its events the request.
     - Wrapped methods no longer change messages the application sees:
       DBIx::Class prefixed its errors with the wrapped DBI method
       ("DBI::st::execute(): DBI Exception: ...") instead of its own

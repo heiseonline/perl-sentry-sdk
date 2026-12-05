@@ -25,7 +25,7 @@ my $init = sub (%options) {
     Sentry::Client->new(_options => { integrations => [$integration] }));
 };
 $init->();
-Sentry::Integration::Redis->new->setup_once(sub { });
+Sentry::Integration::Redis->new->setup_once;
 
 # Spans as [op, description, data, status, [children]]
 sub tree ($span) {

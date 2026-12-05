@@ -2,7 +2,6 @@ package Sentry::Integration;
 use Sentry::Base;
 
 use Sentry::Logger                        qw(logger);
-use Sentry::Scope                         ();
 use Sentry::Integration::CacheMemcached   ();
 use Sentry::Integration::CGI              ();
 use Sentry::Integration::CGIApplication   ();
@@ -134,8 +133,7 @@ sub resolve ($package, $options) {
 # every client
 sub setup ($package, $integrations, $client = undef) {
   for my $integration ($integrations->@*) {
-    $integration->setup_once(Sentry::Scope->can('add_global_event_processor'))
-      if !$Installed{ ref $integration }++;
+    $integration->setup_once     if !$Installed{ ref $integration }++;
     $integration->setup($client) if $client;
   }
   return;
