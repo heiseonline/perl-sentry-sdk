@@ -52,6 +52,36 @@ describe 'Sentry::Transport::SenderProcess' => sub {
         (Sentry::Transport::SenderProcess::_command('/usr/bin/perl'))[1, 2]
       ], ['-Irelative/lib', '-I/absolute/lib'];
     };
+
+    # Taint mode is perl's to switch on, at its start
+    it 'runs the sender under taint mode where the worker runs' => sub {
+      my $lib = File::Spec->rel2abs('lib');
+      open my $output, '-|', $^X, '-T', "-I$lib",
+        (map {"-I$_"} grep { !ref } @INC),
+        '-MSentry::Transport::SenderProcess', '-e',
+        'print join "\n", Sentry::Transport::SenderProcess::_command("/usr/bin/perl")'
+        or die "Cannot run perl: $!";
+      my ($perl, $switch) = map { chomp; $_ } <$output>;
+
+      is_deeply [$perl, $switch], ['/usr/bin/perl', '-T'];
+    };
+  };
+
+  describe '_environment()' => sub {
+
+    # E.g. PERL5OPT=-MSentry::SDK::Auto would set up the whole SDK and its
+    # integrations in the sender
+    it 'leaves out PERL5OPT' => sub {
+      local %ENV = (
+        PATH     => '/opt/bin:/usr/bin',
+        PERL5LIB => '/opt/lib',
+        PERL5OPT => '-MSentry::SDK::Auto',
+        LANG     => 'C',
+      );
+
+      is_deeply { Sentry::Transport::SenderProcess::_environment() },
+        { PATH => '/opt/bin:/usr/bin', PERL5LIB => '/opt/lib', LANG => 'C' };
+    };
   };
 
   describe '_perl()' => sub {

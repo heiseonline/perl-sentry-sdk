@@ -581,10 +581,10 @@ background of their event loop anyway.
 
 Each process gets its own sender on its first event, also each worker a
 preforking server forks; a worker never uses the sender of its parent. The
-sender is a new perl process (started with the perl and C<@INC> of the
-worker) rather than a copy of the worker: it loads only the transport and
-L<HTTP::Tiny>, L<IO::Socket::SSL> only for an https DSN, not the worker's
-memory. That costs about 15 MB resident per worker for an http DSN, about
+sender is a new perl process (started with the perl, the C<@INC> and the
+taint mode of the worker) rather than a copy of the worker: it loads only
+the transport and L<HTTP::Tiny>, L<IO::Socket::SSL> only for an https DSN,
+not the worker's memory. That costs about 15 MB resident per worker for an http DSN, about
 25 MB for an https one, much of it shared libraries, whose pages all
 senders share. One sender shared by all workers of a server
 would cost less, but is not implemented. It closes the files of the
@@ -598,8 +598,16 @@ as S<C<sentry sender of>> the worker's pid.
 
 Relative directories in C<@INC> (C<perl -Ilib>) are taken as of the
 working directory when the SDK was loaded, so a worker changing its
-directory later starts its sender with the same modules. Under taint
-mode it runs with C<PATH> set to F</usr/bin:/bin>.
+directory later starts its sender with the same modules. The sender
+inherits the worker's environment, but for the variables describing a
+request (CGI and FastCGI headers, C<HTTP_PROXY> among them), the proxy
+variables (the proxy is part of the configuration, see L</http_proxy,
+https_proxy>) and C<PERL5OPT>, whose modules (e.g.
+L<Sentry::SDK::Auto>) are the worker's. The rest is kept on purpose:
+TLS and resolver settings (C<SSL_CERT_FILE>, C<OPENSSL_CONF>,
+C<RES_OPTIONS> ...) may be needed to reach Sentry, which an allowlist
+would miss. Under taint mode it runs with C<PATH> set to F</usr/bin:/bin>
+and without C<IFS>, C<CDPATH>, C<ENV> and C<BASH_ENV>.
 
 The sender sends one envelope after the other, keeping the connection to
 Sentry open, and applies the rate limits and client reports itself. At

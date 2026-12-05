@@ -144,6 +144,9 @@ Revision history for Sentry-SDK
       a relative path (argv[0]), the sender is started with that perl,
       found in PATH or the directory the SDK was loaded in, before falling
       back to $Config{perlpath}, where a relocated perl is missing.
+    - Sender processes run without PERL5OPT: with Sentry::SDK::Auto in
+      it, each one set up the whole SDK and its integrations. They run in
+      taint mode where the worker does; before, they ran without it.
     - A 429 response whose X-Sentry-Rate-Limits header has no readable
       entry suspends sending like one without that header, for its
       Retry-After or 60 seconds; before, it suspended nothing.

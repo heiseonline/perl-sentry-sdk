@@ -299,12 +299,14 @@ sub _exec ($mine, $theirs, @command) {
   exec { $command[0] } @command or die "exec: $!\n";
 }
 
-# The worker's perl and @INC. Relative directories are meant as of the
-# SDK's loading: the worker may have changed its directory since.
+# The worker's perl and @INC, with its taint mode, which perl only takes
+# from its command line. Relative directories are meant as of the SDK's
+# loading: the worker may have changed its directory since.
 sub _command ($perl) {
   my $directory = Sentry::Runtime->load_directory;
   return (
     $perl,
+    (${^TAINT} ? (${^TAINT} > 0 ? '-T' : '-t') : ()),
     (map { '-I' . _untainted(_absolute($_, $directory)) } grep { !ref } @INC),
     '-MSentry::Transport::SenderProcess::Main',
     '-e',
@@ -369,12 +371,16 @@ sub _open_fds () {
 }
 
 # Without what describes a request (CGI, FastCGI): its headers, HTTP_PROXY
-# among them. The proxy is part of the configuration. Under taint mode, what
-# perl refuses to exec with: the sender looks up no program.
+# among them. The proxy is part of the configuration. Without PERL5OPT,
+# whose modules (e.g. Sentry::SDK::Auto, setting up the whole SDK) are the
+# worker's business. The rest is kept, e.g. what TLS libraries read. Under
+# taint mode, what perl refuses to exec with: the sender looks up no
+# program.
 sub _environment () {
   my %environment = map { ($_ => $ENV{$_}) } grep {
     !/\A(?:HTTP_|CONTENT_|REQUEST_|REMOTE_|SERVER_|SCRIPT_|PATH_INFO|PATH_TRANSLATED|QUERY_STRING|GATEWAY_INTERFACE|AUTH_TYPE|DOCUMENT_|HTTPS|FCGI_|MOD_PERL)/
       && !/_proxy\z/i
+      && $_ ne 'PERL5OPT'
   } keys %ENV;
   if (${^TAINT}) {
     delete @environment{qw(IFS CDPATH ENV BASH_ENV)};
