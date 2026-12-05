@@ -69,6 +69,9 @@ Revision history for Sentry-SDK
       db.system as well, as sentry-python 2 and sentry-ruby still send
       it: older Sentry versions (self-hosted) read only db.system for
       their Queries view.
+    - An incoming sentry-trace header with a trace or span id of all zeros
+      (invalid in the W3C trace context) starts a new trace instead of
+      being continued.
 
     Privacy
 
@@ -83,17 +86,14 @@ Revision history for Sentry-SDK
       messages of code without "use utf8") arrived double encoded, each
       non-ASCII character as two or more wrong ones. They are sent as UTF-8 now, other byte
       strings as Latin-1 as before; strings are cut between characters.
-
     - before_send, before_send_transaction and event processors got the
       stack traces of exceptions and attach_stacktrace as objects of the
       SDK (frames with "line" instead of "lineno", without source lines).
       They get them as sent now. Migration: hooks reading frames through
       methods read the hash fields of Sentry's protocol instead.
-
     - Stack traces left out the frames of application packages named
       Sentry::* and of application files under a lib/Sentry/ directory as
       if they were the SDK's. Only the SDK's own modules are left out now.
-
     - Events holding many references to the same data (e.g. a list of
       1000 references to one list, nested) took exponential time and memory
       to normalize. The data of an event is limited to 100,000 values.

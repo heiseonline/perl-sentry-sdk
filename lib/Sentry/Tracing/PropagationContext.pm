@@ -45,7 +45,9 @@ sub from_incoming ($class, %args) {
   my ($trace_id, $parent_span_id, $sampled)
     = ($args{sentry_trace} // '') =~ _SENTRY_TRACE
     or return undef;
-  $trace_id = Sentry::Tracing::TraceId->parse($trace_id);
+  $trace_id       = Sentry::Tracing::TraceId->parse($trace_id) // return undef;
+  $parent_span_id = Sentry::Tracing::SpanId->parse($parent_span_id)
+    // return undef;
 
   # Baggage of another trace says nothing about this one
   my $baggage = sentry_entries($args{baggage});
@@ -56,7 +58,7 @@ sub from_incoming ($class, %args) {
 
   my $self = $class->new(
     trace_id       => $trace_id,
-    parent_span_id => Sentry::Tracing::SpanId->parse($parent_span_id),
+    parent_span_id => $parent_span_id,
     parent_sampled => defined $sampled ? 0+ $sampled : undef,
   );
   my $incoming_rand = _valid_sample_rand($baggage->{sample_rand});
