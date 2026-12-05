@@ -6,6 +6,7 @@ use Sentry::Integration::DieHandler ();
 use Sentry::Integration::Patcher    ();
 use Sentry::Runtime                 qw(PSGI);
 use Sentry::Scope                   ();
+use Sentry::Stacktrace              ();
 use Sentry::Stacktrace::Registry    ();
 use Sentry::Try                     qw(try_catch);
 use Sentry::Web::Request            qw(guarded);
@@ -162,6 +163,7 @@ sub _prerun ($c, $rm) {
       origin => 'auto.http.cgi_application',
     );
     _describe_run_mode($c, $rm);
+    _name_run_modes($c);
 
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c));
@@ -195,6 +197,15 @@ sub _run_mode ($c, $rm) {
   my %modes = $c->run_modes;
   return $rm if exists $modes{$rm};
   return exists $modes{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+}
+
+# All of them, in order: a subroutine of several run modes is named after
+# the same one whichever runs first
+sub _name_run_modes ($c) {
+  my %modes = $c->run_modes;
+  Sentry::Stacktrace->name_anonymous_sub($modes{$_}, "$_ (run mode)")
+    for sort keys %modes;
+  return;
 }
 
 sub _describe_run_mode ($c, $rm) {
@@ -352,6 +363,12 @@ Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
 its transaction is renamed after the class and run mode and no second one is
 started.
+
+Run modes given as anonymous subroutines are named after them with
+L<Sub::Util/set_subname>, e.g. C<My::App::start (run mode)>: Sentry groups
+stack frames by function, and the frames of all anonymous subroutines of
+a package look alike. One of several run modes is named after the first of
+them in alphabetical order.
 
 =head1 METHODS
 

@@ -1045,7 +1045,8 @@ L</debug>, L</auto_session_tracking>
 =item Errors
 
 L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
-L</include_source_context>, L</include_local_variables>, L</project_root>,
+L</include_source_context>, L</group_by_context_line>,
+L</include_local_variables>, L</project_root>,
 L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
 L</max_breadcrumbs>, L</max_attachment_size>
 
@@ -1663,6 +1664,33 @@ shebang line) and templates (C<.ep>, C<.mt>, C<.tt>, C<.tt2>, C<.tmpl>,
 C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
 code (C<#line>) and must not make the SDK send arbitrary files. Set to 0 to
 send no source code to Sentry.
+
+=head3 group_by_context_line
+
+Sentry groups the stack traces of Perl by module (or file name) and
+function of their frames, not by line or code: errors at different places
+of one subroutine, or in different anonymous subroutines of a package
+(route callbacks, L<Try::Tiny> blocks, promise and event loop callbacks),
+end up in one issue. For Python, JavaScript (browser and Node), PHP and Ruby
+it also takes the line of code of each frame. Enabled by default, the SDK
+does the same for Perl: errors and messages with a stack trace get the
+fingerprint C<['{{ default }}', ...]> with the source line of each frame
+Sentry groups by (those of the application, if any), whitespace collapsed:
+lines longer than 120 characters are left out, as are frames repeating the
+one before. Stack trace rules of the Sentry project (C<-group>, C<+app>)
+apply to the default grouping only, not to these lines. Without source lines
+(L</include_source_context> off, files not readable) the event is left to
+Sentry's grouping.
+
+It is set after L</before_send>, from the frames it leaves: a fingerprint of
+the application (set on the scope, the event or by C<before_send>) is kept as
+it is, source lines C<before_send> removes stay out. Data scrubbing rules of
+the Sentry server for source code don't reach the fingerprint: turn this off
+if the source code must not be sent at all. Editing a line of a frame starts
+a new issue for its errors, as with Python.
+
+Set to 0 to leave grouping to Sentry, e.g. once your Sentry groups Perl by
+line of code itself.
 
 =head3 include_local_variables
 
