@@ -578,6 +578,7 @@ sub _apply_client_options ($self, $event) {
 
 sub _default_contexts () {
   state $os = do {
+    local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
     my ($name, undef, $version) = eval { POSIX::uname() };
     +{ name => $name // $^O, version => $version };
   };
