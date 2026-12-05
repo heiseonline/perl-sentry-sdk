@@ -25,8 +25,15 @@ use constant _MILLISECONDS_PER_SECOND => 1000;
 # (RFC 4122) of a UUID
 use constant _UUID_V4_BITS => ([6, 0x0f, 0x40], [8, 0x3f, 0x80]);
 
-sub uuid4 () {
-  my @bytes = unpack 'C*', _random_bytes(_UUID_BYTES);
+# $kind: what the id is for (event, check_in, session), so that
+# reproducible ids (Sentry::Test::Ids) count each kind on its own
+sub uuid4 ($kind = 'event') {
+  return uuid4_of(_id_bytes($kind, _UUID_BYTES));
+}
+
+# The UUID (version 4) of 16 bytes
+sub uuid4_of ($bytes) {
+  my @bytes = unpack 'C*', $bytes;
   for my $bits (_UUID_V4_BITS) {
     my ($index, $mask, $set) = $bits->@*;
     $bytes[$index] = $bytes[$index] & $mask | $set;
@@ -52,8 +59,29 @@ sub random () {
 # Trace and span ids must be fully random (uuid4 has fixed version bits) and
 # unpredictable: rand() reveals its seed after a few outputs, so one sent id
 # would tell all later ones
-sub random_hex ($length) {
-  return substr unpack('H*', _random_bytes(($length + 1) >> 1)), 0, $length;
+sub random_hex ($length, $kind) {
+  return substr unpack('H*', _id_bytes($kind, ($length + 1) >> 1)), 0, $length;
+}
+
+# Where ids come from: random bytes, unless a test made them reproducible
+# with use_id_source. Held weakly, like the source of Sentry::Clock.
+my $Id_source;
+
+sub id_source () {
+  return $Id_source;
+}
+
+sub use_id_source ($source) {
+  my $previous = $Id_source;
+  $Id_source = $source;
+  Scalar::Util::weaken($Id_source) if ref $Id_source;
+  return $previous;
+}
+
+sub _id_bytes ($kind, $length) {
+  return $Id_source
+    ? $Id_source->id_bytes($kind, $length)
+    : _random_bytes($length);
 }
 
 sub _random_bytes ($length) {

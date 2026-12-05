@@ -6,6 +6,7 @@ use Carp ();
 use version 0.77;
 use Sentry::CheckIn          ();
 use Sentry::Client           ();
+use Sentry::Clock            ();
 use Sentry::Env              ();
 use Sentry::Integration      ();
 use Sentry::Integration::CGI ();
@@ -21,7 +22,6 @@ use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
 use Sentry::Util             qw(at_exit uuid4);
 use Sentry::Web::Request     ();
-use Time::HiRes              ();
 
 our $VERSION = version->declare('2.0.0');
 
@@ -359,19 +359,20 @@ sub _capture_check_in (%arguments) {
 # check-ins.
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
-  my %check_in = (monitor_slug => $monitor_slug, check_in_id => uuid4());
-  my $id       = _capture_check_in(
+  my %check_in
+    = (monitor_slug => $monitor_slug, check_in_id => uuid4('check_in'));
+  my $id = _capture_check_in(
     %check_in,
     status => Sentry::CheckIn::IN_PROGRESS,
     defined $monitor_config ? (monitor_config => $monitor_config) : (),
   );
 
-  my $started = Time::HiRes::time;
+  my $started = Sentry::Clock::monotonic();
   my $ended   = sub ($status) {
     _capture_check_in(
       %check_in,
       status   => $status,
-      duration => Time::HiRes::time - $started,
+      duration => Sentry::Clock::monotonic() - $started,
     ) if defined $id;
   };
   return Sentry::Guard->call(

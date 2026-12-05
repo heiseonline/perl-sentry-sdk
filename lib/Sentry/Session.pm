@@ -1,11 +1,11 @@
 package Sentry::Session;
 use Sentry::Base -base;
 
-use Exporter     qw(import);
-use List::Util   qw(any);
-use Sentry::JSON qw(true);
-use Sentry::Util qw(rfc3339 uuid4);
-use Time::HiRes  ();
+use Exporter      qw(import);
+use List::Util    qw(any);
+use Sentry::Clock ();
+use Sentry::JSON  qw(true);
+use Sentry::Util  qw(rfc3339 uuid4);
 
 # https://develop.sentry.dev/sdk/telemetry/sessions/
 
@@ -41,8 +41,8 @@ sub start ($class, %args) {
   my $user = delete $args{user};
   my $self = $class->new(
     %args,
-    sid     => _uuid(uuid4()),
-    started => Time::HiRes::time,
+    sid     => _uuid(uuid4('session')),
+    started => Sentry::Clock::now(),
     pid     => $$,
   );
   $self->set_user($user) if $user;
@@ -113,7 +113,7 @@ sub _is_unhandled ($exception) {
 # counted.
 sub end ($self, $status = undef) {
   return $self if $self->is_ended;
-  $self->ended(Time::HiRes::time);
+  $self->ended(Sentry::Clock::now());
   return $self if $self->status eq CRASHED;
 
   $self->errors($self->errors + 1) if ($status // '') eq CRASHED;
@@ -143,7 +143,7 @@ sub attributes ($self) {
 
 # The session item: the only update of the session, sent once it ended
 sub to_payload ($self) {
-  my $now = $self->ended // Time::HiRes::time;
+  my $now = $self->ended // Sentry::Clock::now();
   return {
     sid       => $self->sid,
     init      => true,

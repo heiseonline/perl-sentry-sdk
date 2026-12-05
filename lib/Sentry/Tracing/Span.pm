@@ -2,12 +2,12 @@ package Sentry::Tracing::Span;
 use Sentry::Base -base;
 
 use Scalar::Util             qw(weaken);
+use Sentry::Clock            ();
 use Sentry::JSON             qw(false true);
 use Sentry::Tracing::SpanId  ();
 use Sentry::Tracing::Status  ();
 use Sentry::Tracing::TraceId ();
 use Sentry::Util             qw(without_empty);
-use Time::HiRes              qw(time);
 
 # https://develop.sentry.dev/sdk/unified-api/tracing
 
@@ -41,7 +41,7 @@ has description => undef;
 # representing the number of seconds that have elapsed since the Unix epoch. The
 # start_timestamp value must be greater or equal the timestamp value, otherwise
 # the Span is discarded as invalid.
-has start_timestamp => sub {time};
+has start_timestamp => sub { Sentry::Clock::now() };
 
 # Required. A timestamp representing when the measuring finished. The format is
 # either a string as defined in RFC 3339 or a numeric (integer or float) value
@@ -75,7 +75,7 @@ sub start_child ($self, $span_context = {}) {
     parent_span_id  => $self->span_id,
     sampled         => $self->sampled,
     trace_id        => $self->trace_id,
-    start_timestamp => time,
+    start_timestamp => Sentry::Clock::now(),
   });
 
   # The transaction holds its spans; a strong reference back would be a cycle
@@ -191,7 +191,7 @@ sub set_http_status ($self, $status) {
 # Finishing again would move the end and, for transactions, send them twice
 sub finish ($self) {
   return if defined $self->timestamp;
-  $self->timestamp(time);
+  $self->timestamp(Sentry::Clock::now());
   return;
 }
 

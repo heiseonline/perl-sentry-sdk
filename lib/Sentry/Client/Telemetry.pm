@@ -2,6 +2,7 @@ package Sentry::Client::Telemetry;
 use Sentry::Base -base;
 
 use Sentry::Attributes               qw(typed_attributes);
+use Sentry::Clock                    ();
 use Sentry::DataScrubber             ();
 use Sentry::Envelope::Item           ();
 use Sentry::Hook                     qw(call_hook);
@@ -10,7 +11,6 @@ use Sentry::Normalizer               ();
 use Sentry::Scope                    ();
 use Sentry::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
 use Sentry::Util                     qw(is_finite_number);
-use Time::HiRes                      qw(time);
 
 # Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
 # https://develop.sentry.dev/sdk/telemetry/metrics/: what sentry-python's
@@ -50,7 +50,7 @@ sub capture_log ($self, $options, $log, $scope = undef) {
   $self->_buffer(
     $options,
     log => {
-      timestamp       => $log->{timestamp} // time,
+      timestamp       => $log->{timestamp} // Sentry::Clock::now(),
       level           => $level,
       severity_number => $number,
       body            => $body,
@@ -79,7 +79,7 @@ sub capture_metric ($self, $options, $metric, $scope = undef) {
   $self->_buffer(
     $options,
     trace_metric => {
-      timestamp => $metric->{timestamp} // time,
+      timestamp => $metric->{timestamp} // Sentry::Clock::now(),
       type      => $type,
       name      => "$name",
       value     => 0+ $value,

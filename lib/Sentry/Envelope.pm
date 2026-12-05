@@ -2,10 +2,10 @@ package Sentry::Envelope;
 use Sentry::Base -base;
 
 use List::Util             qw(any);
+use Sentry::Clock          ();
 use Sentry::JSON           qw(decode_json encode_json);
 use Sentry::Envelope::Item ();
 use Sentry::Util           qw(rfc3339);
-use Time::HiRes;
 
 # https://develop.sentry.dev/sdk/data-model/envelopes/
 
@@ -112,7 +112,8 @@ sub parse ($package, $bytes) {
 
 # sent_at is the time of sending, so that Sentry can correct clock drift
 sub serialize ($self) {
-  my $headers = { $self->headers->%*, sent_at => rfc3339(Time::HiRes::time) };
+  my $headers
+    = { $self->headers->%*, sent_at => rfc3339(Sentry::Clock::now()) };
   return join "\n", encode_json($headers),
     map { $_->serialize } $self->items->@*;
 }

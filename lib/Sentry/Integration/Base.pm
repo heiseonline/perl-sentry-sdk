@@ -1,6 +1,7 @@
 package Sentry::Integration::Base;
 use Sentry::Base -base;
 
+use Sentry::Clock                ();
 use Sentry::DataScrubber         ();
 use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
@@ -11,7 +12,6 @@ use Sentry::Stacktrace           ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
 use Sentry::Try                  qw(try_catch);
 use Sentry::Util                 qw(is_sdk_io);
-use Time::HiRes                  qw(time);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -269,7 +269,7 @@ sub add_query_source ($self, $span) {
   my $options = $client->get_options;
   return
     if !$options->{enable_db_query_source}
-    || (time - $span->start_timestamp) * _MS_PER_SECOND
+    || (Sentry::Clock::now() - $span->start_timestamp) * _MS_PER_SECOND
     <= ($options->{db_query_source_threshold_ms} // 0);
 
   my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,

@@ -1,12 +1,13 @@
 package Sentry::Client::Buffer;
 use Sentry::Base -base;
 
-use Time::HiRes ();
+use Sentry::Clock ();
 
 # What a client sends in batches instead of one by one, like the batchers
 # and the session flusher of sentry-python: a buffer is due once it holds
 # max_items, or with the next item once the oldest has waited interval
-# seconds. Perl has no flusher thread; the client sends the rest when it
+# seconds (of the monotonic clock: setting the system's time must not
+# hold a batch back or send it early). Perl has no flusher thread; the client sends the rest when it
 # is flushed and at exit, and at the end of a request what must not wait
 # for the next one. Subclasses hold the content: keep($item),
 # envelope_items and forget.
@@ -20,7 +21,7 @@ has _oldest => undef;                 # when the first item came
 has _pid    => sub {$$};
 
 # Returns whether the buffer should be sent now
-sub add ($self, $item, $now = Time::HiRes::time) {
+sub add ($self, $item, $now = Sentry::Clock::monotonic()) {
   $self->_forget_parent;
   $self->keep($item);
   $self->_count($self->_count + 1);
@@ -28,7 +29,7 @@ sub add ($self, $item, $now = Time::HiRes::time) {
   return $self->is_due($now);
 }
 
-sub is_due ($self, $now = Time::HiRes::time) {
+sub is_due ($self, $now = Sentry::Clock::monotonic()) {
   $self->_forget_parent;
   my $oldest = $self->_oldest // return !!0;
   my $max    = $self->max_items;

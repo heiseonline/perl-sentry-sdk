@@ -8,5 +8,6 @@ preserve_unused     = false
 tidy_whitespace     = false
 
 # False positives:
-# - Time::HiRes: only used in signature defaults, which PPI can't see into
-ignore_modules = ["Time::HiRes"]
+# - Time::HiRes, Sentry::Clock: also used only in signature defaults, which
+#   PPI can't see into
+ignore_modules = ["Sentry::Clock", "Time::HiRes"]

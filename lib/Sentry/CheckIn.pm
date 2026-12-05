@@ -45,7 +45,7 @@ sub new ($class, %args) {
   _invalid "Invalid check-in status '$status': one of " . join ', ', _STATUSES
     if !any { $status eq $_ } _STATUSES;
 
-  my $id = $self->check_in_id // uuid4();
+  my $id = $self->check_in_id // uuid4('check_in');
   _invalid "Invalid check_in_id '$id': not a UUID"
     if ref $id
     || $id !~ /\A[[:xdigit:]]{8}(?:-?[[:xdigit:]]{4}){3}-?[[:xdigit:]]{12}\z/;
