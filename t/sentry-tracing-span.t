@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Capture::Tiny qw(capture_stderr);
 use Sentry::Tracing::Span;
 use Sentry::Tracing::Transaction;
 use Test::More;
@@ -44,6 +45,24 @@ describe 'Sentry::Tracing::Span' => sub {
       ok defined $child_span->transaction;
       is $child_span->transaction->name, 'my transaction';
     };
+  };
+
+  # A span context of the application with a key unknown to the SDK
+  it 'leaves out unknown keys of span contexts, with a warning' => sub {
+    my @children;
+    my $stderr = capture_stderr {
+      push @children,
+        $span->start_child({ op => 'db', descripton => 'SELECT 1' })
+        for 1 .. 2;
+    };
+
+    is_deeply [[map { [$_->op, exists $_->{descripton}] } @children],
+      $stderr],
+      [
+        [['db', !!0], ['db', !!0]],
+        "[Sentry] WARNING: Sentry::Tracing::Span: ignoring unknown arguments"
+        . " descripton\n"
+      ];
   };
 
   it 'generates random hex ids' => sub {

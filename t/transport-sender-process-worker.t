@@ -3,6 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
+use File::Path    qw(make_path);
+use File::Spec    ();
+use File::Temp    qw(tempdir);
 use Local::HttpServer;
 use Local::SenderProcess qw(:all);
 use Local::Wait          qw(wait_for_exit);
@@ -73,6 +76,29 @@ describe_sender_process sub {
     is_deeply [$output, sent($sentry)], ['sender', ['worker']];
   };
 
+  # A relative lib (perl -Ilib) means another directory once the worker
+  # changed its own; there, a decoy of the sender's module
+  it 'loads the SDK it was loaded from after changing its directory' => sub {
+    my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+    my $lib    = File::Spec->abs2rel(
+      File::Spec->rel2abs($INC{'Sentry/SDK.pm'}) =~ s{/Sentry/SDK\.pm\z}{}r);
+    return pass 'needs to run in the distribution' if $lib =~ /\A\.\./;
+
+    my $elsewhere = tempdir(CLEANUP => 1);
+    my $decoy     = "$elsewhere/$lib/Sentry/Transport/SenderProcess";
+    make_path($decoy);
+    open my $fh, '>', "$decoy/Main.pm" or die "Cannot write: $!";
+    print $fh qq{die "the decoy was loaded\\n";\n};
+    close $fh;
+
+    my (undef, $output) = $worker->(["-I$lib"], <<~"PERL", dsn($sentry));
+      chdir '$elsewhere' or die "chdir: \$!";
+      $sending
+      PERL
+
+    is_deeply [$output, sent($sentry)], ['sender', ['worker']];
+  };
+
   # E.g. daemons that do not reap their children
   it 'starts with CHLD ignored while other children run' => sub {
     my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
@@ -89,14 +115,14 @@ describe_sender_process sub {
       ['sender', 1, ['worker']];
   };
 
-  # Sentry answers after half a second, which the exit waits for
-  # Sentry answers a second after it got the request: the worker exits
-  # only then, also on a slow host
+  # Sentry answers only when the test lets it: a worker not waiting for it
+  # would be gone within moments of handing over the event
   it 'is waited for at exit, which keeps the exit status' => sub {
-    my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1));
-    my $pid    = $exiting->($sentry, 2);
+    my $sentry = Local::HttpServer->start(Local::HttpServer->deferred);
+    my $pid    = $exiting->($sentry, 30);
     $sentry->wait_for_request or die "Sentry got no request\n";
     my $exited = wait_for_exit($pid, 0.5);
+    $sentry->answer;
 
     is_deeply [$exited, $status->($pid), sent($sentry)],
       [!!0, 3, ['at exit']];

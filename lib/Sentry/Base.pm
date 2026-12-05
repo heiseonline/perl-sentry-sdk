@@ -18,6 +18,10 @@ use constant _FEATURES => qw(signatures state unicode_strings);
 # Attributes are hash entries, so moving to perl's `class` feature later
 # only changes the declarations.
 
+my %Declared;             # classes made by import, i.e. of the SDK
+my %Unknown_arguments;    # package => die or warn, for it and its subclasses
+my %Check;                # class => { policy, known arguments }; new is hot
+
 sub import ($class, $base = undef) {
 
   # Not for `use` of the classes inheriting it
@@ -29,6 +33,8 @@ sub import ($class, $base = undef) {
     $base = __PACKAGE__ if $base eq '-base';
     require(($base =~ s{::}{/}gr) . '.pm') unless $base->can('new');
 
+    $Declared{$caller} = !!1;
+    %Check = ();
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     push @{"${caller}::ISA"}, $base;
     *{"${caller}::has"} = set_subname("${caller}::has",
@@ -51,11 +57,75 @@ sub hide_from_carp ($package) {
   return;
 }
 
+# Unknown arguments are mistakes, e.g. a misspelt name that would silently
+# do nothing: see unknown_arguments
 sub new ($class, @args) {
-  return bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
+  my $self  = bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
+  my $check = _check(ref $self);
+  return $self if !$check->{policy};
+
+  my @unknown = grep { !$check->{known}{$_} } keys $self->%*;
+  $self->_reject_unknown_arguments(sort @unknown) if @unknown;
+  return $self;
 }
 
-my %Attributes;    # class => { name of an attribute declared with has => 1 }
+# The names the constructor takes: the attributes. Classes taking others
+# override it.
+sub _arguments ($class) {
+  return attributes($class);
+}
+
+# What the constructors of a package and its subclasses do with unknown
+# arguments: die, or warn (once per class and names) and leave them out.
+# Classes of the SDK die by default; subclasses the application makes (e.g.
+# of Sentry::Transport, with `use parent`) take what they like.
+sub unknown_arguments ($package, $policy) {
+  croak "Unknown arguments either die or warn, not $policy"
+    if $policy ne 'die' && $policy ne 'warn';
+  $Unknown_arguments{$package} = $policy;
+  %Check = ();
+  return;
+}
+
+sub _check ($class) {
+  return $Check{$class} //= do {
+    my $policy = $Declared{$class} ? 'die' : undef;
+    for my $ancestor (mro::get_linear_isa($class)->@*) {
+      next if !$Unknown_arguments{$ancestor};
+      $policy = $Unknown_arguments{$ancestor};
+      last;
+    }
+    +{
+      policy => $policy,
+      known  => { map { ($_ => !!1) } $class->_arguments }
+    };
+  };
+}
+
+{
+  # Bounded: span contexts may take their keys from data
+  my %warned;
+  use constant _MAX_WARNINGS => 100;
+
+  sub _reject_unknown_arguments ($self, @unknown) {
+    my $class = ref $self;
+    croak "$class: unknown arguments @unknown"
+      if $Check{$class}{policy} eq 'die';
+
+    delete $self->@{@unknown};
+    my $key = "$class @unknown";
+    return if $warned{$key} || keys %warned >= _MAX_WARNINGS;
+    $warned{$key} = !!1;
+    require Sentry::Logger;    # a class itself
+    Sentry::Logger::logger()
+      ->warn("$class: ignoring unknown arguments @unknown");
+    return;
+  }
+}
+
+# class => { name of an attribute declared with has => 'generated' or
+# 'own' (accessor) }
+my %Attributes;
 
 # The attributes a class and its ancestors declared with `has`: what its
 # constructor may be given (methods are no attributes)
@@ -68,12 +138,29 @@ sub attributes ($class) {
   return @sorted;
 }
 
+sub _defines ($class, $name) {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  return defined &{"${class}::$name"};
+}
+
 sub _attr ($class, $names, $default) {
   croak 'Default has to be a code reference or constant value'
     if ref $default && ref $default ne 'CODE';
 
   for my $name (ref $names ? $names->@* : $names) {
     croak qq{Attribute "$name" invalid} unless $name =~ /\A[a-zA-Z_]\w*\z/;
+
+    # A method of that name the class wrote itself is the accessor: `has`
+    # only declares the attribute then
+    my $declared = $Attributes{$class}{$name} // '';
+    if ($declared eq 'own' || (!$declared && _defines($class, $name))) {
+      croak
+        qq{Attribute "$name" has an accessor of its own, it takes no default}
+        if defined $default;
+      %Check = ();
+      $Attributes{$class}{$name} = 'own';
+      next;
+    }
 
     my $accessor = sub ($self, @value) {
       if (@value) {
@@ -84,7 +171,8 @@ sub _attr ($class, $names, $default) {
       return $self->{$name} = ref $default ? $default->($self) : $default;
     };
 
-    $Attributes{$class}{$name} = 1;
+    %Check = ();
+    $Attributes{$class}{$name} = 'generated';
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     *{"${class}::$name"} = set_subname("${class}::$name", $accessor);
   }
@@ -120,11 +208,25 @@ C<unicode_strings> and, with C<-base> or a base class, makes the caller a class 
 C<Sentry::Base::attributes($class)> returns the names of the attributes
 the class and its ancestors declared with C<has>, sorted.
 
+The constructor of a class declared with C<Sentry::Base> dies (with
+L<Carp/croak>) on arguments that are no attribute: a misspelt name would
+silently do nothing. C<unknown_arguments($package, 'warn')> makes the
+constructors of a package and its subclasses leave them out with a
+warning instead (once per class and names), for classes the application
+creates from data of its own (spans); C<unknown_arguments($package, 'die')>
+extends the check to subclasses made without C<Sentry::Base> (integrations
+of the application). Other subclasses made without it take any argument.
+Classes taking arguments other than their attributes override
+C<_arguments>, classes rejecting them their own way
+C<_reject_unknown_arguments($self, @names)>.
+
 C<hide_from_carp($package)> makes L<Carp> skip the frames of a package
 whose subroutines wrap calls of the application.
 
 C<has> creates accessors: without argument they return the value, with one
-they set it and return the object. A default is a constant or a code ref,
+they set it and return the object. For a method the class defines itself,
+C<has> only declares the attribute (without default): the method is its
+accessor. A default is a constant or a code ref,
 which is called with the object the first time the value is read. The
 constructor takes a list or a hash ref of attribute values.
 

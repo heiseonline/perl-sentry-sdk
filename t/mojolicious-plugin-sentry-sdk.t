@@ -12,6 +12,7 @@ use IO::Socket::IP;
 use Mock::Sentry::Sender;
 use Mojo::JSON qw(false);
 use Mojo::Server::Daemon;
+use Mojo::Server::Prefork;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
@@ -540,6 +541,21 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       $web, [map { $_->type } map { $_->items->@* } $transport->envelopes->@*]
       ],
       [1, []];
+  };
+
+  # So that a worker sending at exit survives another QUIT (see
+  # t/mojolicious-prefork.t)
+  it 'tells that QUIT stops the processes of preforking servers' => sub {
+    Sentry::Runtime->reset;
+    my $app        = MyApp->new;
+    my @signals_of = map {
+      $app->plugins->emit_hook(before_server_start => $_, $app);
+      [Sentry::Runtime->graceful_stop_signals]
+      } Mojo::Server::Daemon->new(app => $app),
+      Mojo::Server::Prefork->new(app => $app);
+    Sentry::Runtime->reset;
+
+    is_deeply \@signals_of, [[], ['QUIT']];
   };
 
   it 'filters the session cookie, whatever its name' => sub {

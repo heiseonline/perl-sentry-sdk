@@ -263,6 +263,21 @@ describe 'Cron monitoring' => sub {
         ];
     };
 
+    # As without the SDK
+    it 'shows the code the $@ of its caller and leaves the code\'s' => sub {
+      local $@ = "earlier\n";
+      my $seen = Sentry::SDK->monitor(
+        'nightly',
+        sub {
+          my $seen = $@;
+          eval { die "own\n" };
+          $seen;
+        }
+      );
+
+      is_deeply [$seen, $@], ["earlier\n", "own\n"];
+    };
+
     it 'checks in an error and rethrows it' => sub {
       my $error = bless {}, 'My::Error';
       my $died  = eval {

@@ -19,7 +19,7 @@ sub unset_options () {
     record_sql_params release sample_rate send_client_reports send_default_pii
     server_name shutdown_timeout strict_trace_continuation
     trace_propagation_targets traces_sample_rate traces_sampler transport
-    transport_compression_level transport_queue_size);
+    transport_compression_level transport_queue_size trust_incoming_sampling);
 }
 
 # Options are immutable: tests change them by replacing them

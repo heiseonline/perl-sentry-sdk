@@ -1,11 +1,13 @@
 package Sentry::Integration::MojoTemplate;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use File::Basename     qw(basename);
-use File::Spec         ();
-use Scalar::Util       qw(blessed);
-use Sentry::Scope      ();
-use Sentry::Stacktrace ();
+use File::Basename                      qw(basename);
+use File::Spec                          ();
+use Hash::Util::FieldHash               qw(fieldhash);
+use Scalar::Util                        qw(blessed refaddr);
+use Sentry::Integration::TemplateFrames qw(template_file);
+use Sentry::Scope                       ();
+use Sentry::Stacktrace                  ();
 
 sub origin ($self) {'auto.template.mojo_template'}
 
@@ -20,7 +22,43 @@ use constant _DEFAULT_NAME => 'template';
 # makes on that template must not get a second span
 our $Rendering;    ## no critic (Variables::ProhibitPackageVars)
 
+# Set while Mojo::Template->render_file renders a template: the file it
+# read is that template's
+our $Reading;      ## no critic (Variables::ProhibitPackageVars)
+
+# The file a template was read from by render_file, kept for the renders of
+# the compiled template (the renderer caches it), not for text the same
+# object renders later
+fieldhash my %Path_of;
+
+# The templates rendered: the namespace of their code => { name in their
+# code (see _code_name) => the file read, undef if none }, of templates
+# Mojolicious names (not inline ones, named after their text). Kept: frames
+# name them also after rendering (an exception captured later), and there
+# are no more than the application has templates and renderers.
+my %Templates;
+
+# Mojo::Template's (SandBox) and those of Mojolicious::Plugin::EPRenderer,
+# which contain a hash value: only template code
+use constant _GENERATED_NAMESPACE =>
+  qr/\AMojo::Template::Sand(?:box|Box)(?:::|\z)/;
+
 sub install ($self) {
+
+  # What the renderer renders template files with. Read here, not by the SDK:
+  # no other file is taken for a template's source.
+  $self->patch(
+    'Mojo::Template',
+    'Mojo::Template',
+    'render_file',
+    sub ($integration, $orig, $mojo_template, $path, @args) {
+      local $Reading = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
+      Sentry::Integration::Base::guarded(sub {
+        $Path_of{$mojo_template} = File::Spec->rel2abs($path);
+      });
+      return $orig->($mojo_template, $path, @args);
+    }
+  );
 
   # Its span also covers parsing
   $self->patch(
@@ -28,6 +66,9 @@ sub install ($self) {
     'Mojo::Template',
     'render',
     sub ($integration, $orig, $mojo_template, @args) {
+      delete $Path_of{$mojo_template}
+        if !$Reading || refaddr $Reading != refaddr $mojo_template;
+      local $Reading   = undef;             ## no critic (Variables::ProhibitLocalVars)
       local $Rendering = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
       return $integration->_in_template_span($mojo_template,
         sub { $orig->($mojo_template, @args) });
@@ -49,10 +90,27 @@ sub install ($self) {
     }
   );
 
+  # Frames are named when stack traces are built: those of exceptions, and
+  # live stacks taken while template code runs (attach_stacktrace, the
+  # query source of a database span)
+  # The integration of the current client tells, as for the patches
+  Sentry::Stacktrace->set_frame_rewriter(
+    __PACKAGE__,
+    sub () {
+      return undef if !%Templates;
+      my $integration
+        = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+      return undef if !$integration || !$integration->fix_stacktrace;
+      return sub ($frame) { _rewritten_frame(\%Templates, $frame) };
+    }
+  );
+
   return;
 }
 
 sub _in_template_span ($self, $mojo_template, $render) {
+  Sentry::Integration::Base::guarded(sub { _remember($mojo_template) });
+
   return $self->_fix_exception($mojo_template, $render->())
     if !$self->tracing || !Sentry::Scope->get_active_span;
 
@@ -75,12 +133,39 @@ sub _in_template_span ($self, $mojo_template, $render) {
   );
 }
 
-# Mojo::Template returns exceptions instead of throwing them
+sub _remember ($mojo_template) {
+  my $names = $Templates{ $mojo_template->namespace } //= {};
+  my $name  = _code_name($mojo_template);
+  $names->{$name} = $Path_of{$mojo_template}
+    if defined $name && defined _template_name($name);
+  return;
+}
+
+# Mojo::Template returns exceptions instead of throwing them. One of
+# compiling a template has the stack of the code calling it, without the
+# template.
 sub _fix_exception ($self, $mojo_template, $output) {
   Sentry::Integration::Base::guarded(
-    sub { _fix_template_stack_frames($mojo_template->namespace, $output) })
-    if $self->fix_stacktrace && _is_exception($output);
+    sub { _add_compile_error_frame($mojo_template, $output) })
+    if $self->fix_stacktrace
+    && _is_exception($output)
+    && !$mojo_template->compiled;
   return $output;
+}
+
+# The frame of the template at the line perl names, as if its code ran
+# there; the frame outside of it then calls no subroutine. Named like the
+# other frames of the template (see _rewritten_frame).
+sub _add_compile_error_frame ($mojo_template, $exception) {
+  my $code_name = _code_name($mojo_template) // return;
+  my ($line) = ($exception->message // '') =~ / at \Q$code_name\E line (\d+)/
+    or return;
+  my $frames = $exception->frames;
+  return if $frames->@* && ($frames->[0][1] // '') eq $code_name;
+
+  $frames->[0][Sentry::Stacktrace::CALLER_SUBROUTINE] = '' if $frames->@*;
+  unshift $frames->@*, [$mojo_template->namespace, $code_name, $line, ''];
+  return;
 }
 
 sub _is_exception ($output) {
@@ -98,8 +183,14 @@ sub _description ($name) {
   return File::Spec->file_name_is_absolute($name) ? basename($name) : $name;
 }
 
+# The name of the template in its #line directives, which cannot have quotes
+sub _code_name ($mojo_template) {
+  my $name = $mojo_template->name;
+  return defined $name ? $name =~ tr/"//dr : undef;
+}
+
 # Of templates Mojolicious renders by name, also those of a DATA section.
-# Frames name them without the quotes (#line directives cannot have them).
+# Frames name them without the quotes (see _code_name).
 sub _template_name ($name) {
   my (undef, $template)
     = $name =~ /\Atemplate ("?)(.*?)\1(?: from DATA section)?\z/s;
@@ -109,29 +200,49 @@ sub _template_name ($name) {
 # What the wrapper uses of templates and their exceptions
 sub incompatibility ($self, $module) {
   return Sentry::Integration::Base::missing_api(
-    ['Mojo::Template',  qw(namespace name compiled)],
+    ['Mojo::Template',  qw(namespace name compiled render_file)],
     ['Mojo::Exception', qw(frames)],
   );
 }
 
 # The namespace of template code is the same for all templates, and the one
 # of Mojolicious::Plugin::EPRenderer contains a hash value, which would mess up
-# issue grouping. Without module and function, Sentry falls back to the
-# template's file, named like the template (`x.html.ep`, relative to the
-# templates directory) instead of `template "x.html.ep"`. In caller() layout
+# issue grouping. Frames of templates Mojolicious renders by name get the
+# template's name (relative to the renderer's paths) as module and file
+# name instead: Sentry groups frames without module by the base name of the
+# file, which would put a/index.html.ep and b/index.html.ep together. Their
+# source is the file the template was read from, if any. In caller() layout
 # a frame names the subroutine called there, so the one compiled from a
-# template shows up in its calling frame.
-sub _fix_template_stack_frames($namespace, $exc) {
-  for my $frame ($exc->frames->@*) {
-    if ($frame->[0] && $frame->[0] eq $namespace && $frame->[1]) {
-      $frame->[0] = '';
-      $frame->[1] = _template_name($frame->[1]) // $frame->[1];
-    }
+# template shows up in its calling frame. The frame itself stays as it is
+# (it may be the application's, e.g. of a Mojo::Exception), a copy differs.
+sub _rewritten_frame ($templates, $frame) {
+  my ($package, $file, undef, $subroutine) = $frame->@*;
+  my $names = defined $package ? $templates->{$package} : undef;
+  my $in_template
+    = $names
+    && defined $file
+    && (exists $names->{$file} || $package =~ _GENERATED_NAMESPACE);
 
-    my $subroutine = \$frame->[Sentry::Stacktrace::CALLER_SUBROUTINE];
-    next              if !$$subroutine || $$subroutine !~ s/^\Q$namespace\E:://;
-    $$subroutine = '' if $$subroutine eq '__ANON__';
+  # A namespace of the application has other code, too
+  my ($namespace, $called) = ($subroutine // '') =~ /\A(.+)::([^:]*)\z/s;
+  my $calls_template
+    = defined $namespace
+    && exists $templates->{$namespace}
+    && $namespace =~ _GENERATED_NAMESPACE;
+  return $frame if !$in_template && !$calls_template;
+
+  my @rewritten = $frame->@*;
+  if ($in_template) {
+    my $name = _template_name($file);
+    @rewritten[0, 1]
+      = defined $name
+      ? ($name, template_file($name, $names->{$file}))
+      : ('', $file);
   }
+  $rewritten[Sentry::Stacktrace::CALLER_SUBROUTINE]
+    = $called eq '__ANON__' ? '' : $called
+    if $calls_template;
+  return \@rewritten;
 }
 
 1;
@@ -159,8 +270,24 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
 
 =head2 fix_stacktrace
 
-Removes the generated sandbox namespace from frames of template exceptions,
-so that issues are grouped by template file and not by the random namespace.
+Names the frames of template code after the template instead of the
+generated sandbox namespace, which contains a random value: those of
+exceptions, and those of stack traces taken while a template runs (e.g.
+with L<Sentry::SDK/"attach_stacktrace"> or the query source of a database
+span). Templates the
+renderer renders by name (e.g. C<a/index.html.ep>, relative to its
+C<paths>, also those of a C<DATA> section) are module and file name of
+their frames: Sentry groups frames without module by the
+base name of their file only, which would put the errors of
+C<a/index.html.ep> and C<b/index.html.ep> into one issue. Their source
+context (see L<Sentry::SDK/"include_source_context">) is that of the file
+the template was read from, none for templates of a C<DATA> section or
+rendered from text, and they are application code unless that file is in
+a library directory (see L<Sentry::SDK/"in_app_include, in_app_exclude">). A template that fails to
+compile gets a frame at the line perl names, as if its code ran there; the
+frame calling it then names no subroutine, also in the frames of the
+L<Mojo::Exception>. The frames of a Mojo::Exception are left as they are
+otherwise; the names are those of the stack trace sent.
 Default: 1.
 
 =head1 METHODS

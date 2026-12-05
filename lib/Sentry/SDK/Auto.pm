@@ -55,7 +55,8 @@ later replace the SDK's (see L<Sentry::Integration::DieHandler>).
 
 Perl ignores C<PERL5OPT> in taint mode (C<-T>); there, load it in the script.
 Set in C<PERL5OPT>, it is loaded by every perl process (including tools like
-C<prove> or C<cpanm>) and costs each of them the start of the SDK.
+C<prove> or C<cpanm>) and costs each of them the start of the SDK; the
+SDK's own sender processes run without it.
 
 A later C<init> of the application, e.g. by L<Mojolicious::Plugin::SentrySDK>
 with options, replaces this initialization.

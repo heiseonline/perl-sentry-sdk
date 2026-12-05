@@ -747,15 +747,12 @@ describe 'Sentry::Integration::FCGI' => sub {
       ];
     };
 
-  # As in a service whose SENTRY_* variables are set for the process
-  # (systemd, docker): the web server passes none of them with the request,
-  # and the plugin initializes the SDK only in the first request, when FCGI
-  # has replaced %ENV with the request's parameters
   # Each worker hands its events to a sender process of its own: neither the
   # response nor the next request waits for Sentry
   it 'serves the next request while a sender process sends' => sub {
-    my $sentry
-      = Local::HttpServer->start((Local::HttpServer->slow_ok(1.5)) x 3);
+
+    # Sentry answers only once the test has all responses
+    my $sentry = Local::HttpServer->start((Local::HttpServer->deferred) x 3);
     my $listen = IO::Socket::INET->new(
       Listen    => 5,
       LocalAddr => '127.0.0.1',
@@ -770,6 +767,10 @@ describe 'Sentry::Integration::FCGI' => sub {
         dsn                 => 'http://key@127.0.0.1:' . $sentry->port . '/1',
         send_client_reports => 0,
 
+        # Longer than the server defers: a worker waiting for Sentry would
+        # take 30 seconds for the first request
+        http_timeout => 60,
+
         # The worker leaves without END blocks
         shutdown_timeout => 10,
       });
@@ -777,21 +778,25 @@ describe 'Sentry::Integration::FCGI' => sub {
       POSIX::_exit(0);
     }
 
-    # The first request waits for the worker to start
-    my $hello = sub { (fastcgi_request($port, %request))[0] =~ /(hello)\z/ };
-    my @responses = $hello->();
-    my $start     = time;
-    push @responses, map { $hello->() } 1 .. 2;
+    my $start = time;
+    my @responses
+      = map { (fastcgi_request($port, %request))[0] =~ /(hello)\z/ } 1 .. 3;
     my $seconds = time - $start;
+    $sentry->answer;
     waitpid $pid, 0;
 
     is_deeply [
-      \@responses, $seconds < 2,    # sending in the worker: 3 seconds
+      \@responses,
+      $seconds < 10,
       [map {/"message":"(\w+)"/} $sentry->requests->@*]
       ],
       [[qw(hello hello hello)], 1, [qw(hello hello hello)]];
   };
 
+  # As in a service whose SENTRY_* variables are set for the process
+  # (systemd, docker): the web server passes none of them with the request,
+  # and the plugin initializes the SDK only in the first request, when FCGI
+  # has replaced %ENV with the request's parameters
   it 'reads SENTRY_* variables from the process, not from the request' =>
     sub {
       my $port = do {

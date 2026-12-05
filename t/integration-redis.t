@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::FakeServer;
-use Scalar::Util qw(looks_like_number);
+use Local::Recorded qw(breadcrumbs);
 use Sentry::Client;
 use Sentry::Integration::Redis;
 use Sentry::JSON qw(false true);
@@ -31,16 +31,6 @@ Sentry::Integration::Redis->new->setup_once(sub { });
 sub tree ($span) {
   return [map { [$_->op, $_->description, $_->data, $_->status, tree($_)] }
       $span->spans->@*];
-}
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
 }
 
 for my $client (@clients) {

@@ -278,6 +278,24 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ];
   };
 
+  it 'leaves $@ to the application and its caller as without it' => sub {
+    my $seen;
+    my $plain = sub ($env) {
+      $seen = $@;
+      eval { die "own\n" };
+      return [200, ['Content-Type' => 'text/plain'], ['hello']];
+    };
+    my $errsv = sub ($app) {
+      local $@ = "earlier\n";
+      $app->(env());
+      return [$seen, $@];
+    };
+    my $without_sdk = $errsv->($plain);
+
+    is_deeply $errsv->(Plack::Middleware::SentrySDK->wrap($plain)),
+      $without_sdk;
+  };
+
   it 'leaves exceptions to frameworks instrumented on their own' => sub {
     eval { serve(uri => '/cgiapp') };
 

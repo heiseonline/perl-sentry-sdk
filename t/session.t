@@ -5,6 +5,7 @@ use Local::Spec;
 use Sentry::JSON    qw(decode_json encode_json false true);
 use Sentry::Session qw(APPLICATION REQUEST);
 use Sentry::Client::Buffer::Sessions;
+use Time::HiRes ();
 
 # 2026-12-03T10:15:30Z
 use constant STARTED => 1_796_292_930;
@@ -253,7 +254,9 @@ describe 'Sentry::Client::Buffer::Sessions' => sub {
   it 'is due a minute after the first session' => sub {
     my $before = $buffer->is_due;
     $buffer->add($request->());
-    my $now = time;
+
+    # The buffer's clock: time() may lag it by a tick, e.g. on Linux
+    my $now = Time::HiRes::time();
 
     is_deeply [
       $before,

@@ -448,7 +448,7 @@ describe 'Sentry::Client' => sub {
           [[HASH => 'HASH'], [HASH => 'HASH']],
           [[HASH => 'HASH'], [HASH => 'HASH']],
           $sent[1]{threads},
-          [qw(abs_path context_line filename function in_app lineno module
+          [qw(abs_path context_line filename function in_app lineno
             post_context pre_context)]
         ];
     };
@@ -791,6 +791,18 @@ describe 'Sentry::Client' => sub {
       is_deeply [$client->capture_exception($wrapper),
         $transport->events_sent],
         [undef, []];
+    };
+
+    # E.g. DBIx::Class::Exception[40001]: the class and the DBI error
+    it 'drops objects by the type an integration found out' => sub {
+      set_options($client, ignore_errors => ['My::Error[40001]']);
+      my ($deadlock, $other) = (My::Error->new, My::Error->new);
+      Sentry::Stacktrace::Registry->record_type($deadlock,
+        'My::Error[40001]');
+      $client->capture_exception($_) for $deadlock, $other;
+
+      is_deeply [map { $_->{exception}{values}[-1]{type} }
+          $transport->events_sent->@*], ['My::Error'];
     };
 
     it 'does not take objects for their reference type' => sub {
@@ -1193,33 +1205,11 @@ describe 'Sentry::Client' => sub {
     is $event_id, $transport->events_sent->[0]{event_id};
   };
 
+  # Which hosts are private: see t/dsn.t
   it 'warns about DSNs without encryption, except for private networks' =>
     sub {
-      my %warns = (
-        'http://k@sentry.example.com/1'  => 1,
-        'https://k@sentry.example.com/1' => 0,
-        'http://k@localhost:9000/1'      => 0,
-        'http://k@127.0.0.1/1'           => 0,
-        'http://k@[::1]/1'               => 0,
-        'http://k@10.1.2.3/1'            => 0,
-        'http://k@172.16.0.1/1'          => 0,
-        'http://k@172.31.255.255/1'      => 0,
-        'http://k@172.32.0.1/1'          => 1,
-        'http://k@192.168.1.1/1'         => 0,
-        'http://k@192.169.1.1/1'         => 1,
-        'http://k@11.0.0.1/1'            => 1,
-        'http://k@[fd12:3456::1]/1'      => 0,
-        'http://k@[fe80::1]:9000/1'      => 0,
-        'http://k@[fe80::1%25eth0]/1'    => 0,
-        'http://k@[::ffff:10.0.0.1]/1'   => 0,
-        'http://k@[::ffff:a00:1]/1'      => 0,
-        'http://k@[::ffff:11.0.0.1]/1'   => 1,
-        'http://k@169.254.169.254/1'     => 0,
-        'http://k@169.255.0.1/1'         => 1,
-        'http://k@[2001:db8::1]/1'       => 1,
-        'http://k@10.example.com/1'      => 1,
-      );
-      my @dsns   = sort keys %warns;
+      my @dsns = qw(http://k@sentry.example.com/1 https://k@sentry.example.com/1
+      http://k@10.1.2.3/1);
       my @warned = map {
         my $dsn = $_;
         Sentry::Logger::logger()->_last_reported({});
@@ -1228,7 +1218,7 @@ describe 'Sentry::Client' => sub {
         !!($stderr =~ /unencrypted/);
       } @dsns;
 
-      is_deeply \@warned, [map { !!$_ } @warns{@dsns}];
+      is_deeply \@warned, [!!1, !!0, !!0];
     };
 
   describe 'flush()' => sub {
