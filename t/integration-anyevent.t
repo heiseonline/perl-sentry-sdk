@@ -355,6 +355,34 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
     cmp_ok scalar $send_due->calls->@*, '>=', 2;
   };
 
+  # The timer is driven by hand: real loop time makes the count depend on
+  # the machine
+  it
+    'arms its check after the shorter of its interval and batch_flush_interval'
+    => sub {
+      my (@delays, $fire);
+      my $new_timer = sub ($after, $interval, $cb) {
+        push @delays, $after;
+        $fire = $cb;
+        return;
+      };
+      my $send_due    = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+      my $client_with = sub ($interval) {
+        Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+          _options => { batch_flush_interval => $interval }
+        ));
+      };
+
+      $client_with->(0.5);
+      Sentry::Integration::AnyEvent::_check_due_after(5, $new_timer);
+      $fire->();
+      $client_with->(10);
+      $fire->();
+      with_client();
+
+      is_deeply [\@delays, scalar $send_due->calls->@*], [[0.5, 0.5, 5], 2];
+    };
+
   if ($ENV{PERL_ANYEVENT_MODEL} eq 'EV') {
     # Its loop ends once the application's watchers are gone
     it 'keeps no EV loop running' => sub {

@@ -464,6 +464,17 @@ describe 'Sentry::Client->send_due' => sub {
       ],
       [!!0, [], !!1, [['log'], ['trace_metric']], !!0, []];
   };
+
+  it 'lets logs and metrics wait batch_flush_interval seconds' => sub {
+    my $clock = Sentry::Test::Clock->freeze;
+    init(batch_flush_interval => 0.5);
+    Sentry::SDK->logger->info('log');
+    Sentry::SDK->metrics->count('metric');
+    my @early = ($clock->advance(0.4)->run_due, $sent_types->());
+
+    is_deeply [@early, $clock->advance(0.1)->run_due, $sent_types->()],
+      [!!0, [], !!1, [['log'], ['trace_metric']]];
+  };
 };
 
 describe 'Sentry::Envelope::Item' => sub {
