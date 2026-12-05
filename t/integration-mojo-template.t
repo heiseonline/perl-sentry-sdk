@@ -8,6 +8,8 @@ use Mojo::Exception;
 use Mojo::Template;
 use Mojolicious;
 use Sentry::Client;
+use Sentry::Exception;
+use Sentry::JSON qw(decode_json encode_json true);
 use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Stacktrace;
@@ -15,9 +17,16 @@ use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
 
 my $template_dir = tempdir(CLEANUP => 1);
-{
-  open my $fh, '>', "$template_dir/page.html.ep" or die $!;
-  print {$fh} 'page <%= 1 + 1 %>';
+my %templates    = (
+  'page.html.ep'         => 'page <%= 1 + 1 %>',
+  'a/index.html.ep'      => qq{a\n% die "a failed\\n";\n},
+  'b/index.html.ep'      => qq{b\n\n% die "b failed\\n";\n},
+  'layouts/shop.html.ep' => qq{<main>\n<%= include 'a/index' %>\n</main>\n},
+);
+for my $name (keys %templates) {
+  mkdir "$template_dir/$1" if $name =~ m{\A(.+)/};
+  open my $fh, '>', "$template_dir/$name" or die $!;
+  print {$fh} $templates{$name};
   close $fh or die $!;
 }
 
@@ -42,6 +51,16 @@ sub rendered_by_app (@renderings) {
     [map { [$_->{description}, $_->{data}{compiled}] } $span->spans->@*],
     \@output
   ];
+}
+
+# The frames of templates in the stack trace of the error a render returns,
+# as sent
+sub template_frames_of_render (@rendering) {
+  my (undef, $outputs) = rendered_by_app(@rendering)->@*;
+  my $frames = Sentry::Stacktrace->new(caller_frames =>
+      Sentry::Exception->new(thrown => $outputs->[0])->caller_frames)->frames;
+  return [grep { ($_->{module} // '') =~ /\.html\.ep\z/ }
+    map { decode_json(encode_json($_)) } $frames->@*];
 }
 
 sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
@@ -109,7 +128,74 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
         map { $_->[0] } grep { $_->[1] =~ /fails\.html\.ep/ } $_->frames->@*
       ] } @$exceptions
       ],
-      [[['fails.html.ep', 'no'], ['fails.html.ep', 'yes']], [''], ['']];
+      [
+        [['fails.html.ep', 'no'], ['fails.html.ep', 'yes']],
+        ['fails.html.ep'], ['fails.html.ep']
+      ];
+  };
+
+  # Sentry groups frames without module by the base name of the file:
+  # a/index.html.ep and b/index.html.ep were one
+  it 'names template frames by the template, with the source of its file' =>
+    sub {
+      is_deeply [map { template_frames_of_render([$_, format => 'html']) }
+        qw(a/index b/index)],
+      [
+        [{
+          in_app       => true,
+          module       => 'a/index.html.ep',
+          filename     => 'a/index.html.ep',
+          abs_path     => "$template_dir/a/index.html.ep",
+          lineno       => 2,
+          pre_context  => ['a'],
+          context_line => '% die "a failed\n";',
+          post_context => [],
+        }],
+        [{
+          in_app       => true,
+          module       => 'b/index.html.ep',
+          filename     => 'b/index.html.ep',
+          abs_path     => "$template_dir/b/index.html.ep",
+          lineno       => 3,
+          pre_context  => ['b', ''],
+          context_line => '% die "b failed\n";',
+          post_context => [],
+        }],
+      ];
+    };
+
+  it 'names the file of each template on the way to the error' => sub {
+    is_deeply [map { [$_->@{qw(module abs_path lineno context_line)}] }
+        template_frames_of_render(['layouts/shop', format => 'html'])->@*],
+      [
+        [
+          'layouts/shop.html.ep', "$template_dir/layouts/shop.html.ep",
+          2,                      q{<%= include 'a/index' %>}
+        ],
+        [
+          'a/index.html.ep', "$template_dir/a/index.html.ep",
+          2,                 '% die "a failed\n";'
+        ],
+      ];
+  };
+
+  # They belong to the application, too: plain strings
+  it 'leaves the frames of the exception plain' => sub {
+    my (undef, $outputs) = rendered_by_app(['a/index', format => 'html'])->@*;
+    is_deeply [map { [$_->@[0, 1]] }
+      grep { $_->[1] =~ /index/ } $outputs->[0]->frames->@*],
+      [['a/index.html.ep', 'a/index.html.ep']];
+  };
+
+  # The renderer has no file of them: no file of that name is read
+  it 'names templates of a DATA section, without file' => sub {
+    is_deeply template_frames_of_render(['fails', format => 'html']),
+      [{
+        in_app   => true,
+        module   => 'fails.html.ep',
+        filename => 'fails.html.ep',
+        lineno   => 1,
+      }];
   };
 
   it 'names templates rendered on their own without directories' => sub {
@@ -177,13 +263,13 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       my @frames = Sentry::Stacktrace->new(caller_frames => $output->frames)
         ->frames->@[-2, -1];
 
-      # The template frame has neither module nor function and is named
-      # like the template file, the helper's function is kept
+      # The template frame is named like the template file, also as
+      # module, and has no function; the helper's function is kept
       is_deeply [map { [$_->module, $_->filename, $_->line, $_->function] }
           @frames],
         [
-          [undef, 'foo.html.ep', 2,                undef],
-          [undef, __FILE__,      $HELPER_DIE_LINE, 'main::fails_in_helper'],
+          ['foo.html.ep', 'foo.html.ep', 2,           undef],
+          [undef,         __FILE__, $HELPER_DIE_LINE, 'main::fails_in_helper'],
         ];
     };
   }

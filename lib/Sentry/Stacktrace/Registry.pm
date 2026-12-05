@@ -35,6 +35,9 @@ fieldhash my %By_reference;
 # The string exception an object was made of, see record_wrapping
 fieldhash my %Wrapped_message;
 
+# See record_template_files
+fieldhash my %Template_files;
+
 # Frames in caller() layout, innermost (the die) first. $variables returns
 # the variables of the frames (see Sentry::Stacktrace::LocalVariables): only
 # called for a new throw, a rethrow keeps those of the original one.
@@ -97,6 +100,20 @@ sub restore_throw ($package, $exception, $frames, $variables = undef) {
 sub record_wrapping ($package, $object, $message) {
   $Wrapped_message{$object} = $message;
   return;
+}
+
+# Template integrations name templates in the frames of exception objects
+# of the template engine (Mojo::Exception) by their name, as strings: the
+# frames belong to the application, too. The files of those templates,
+# Sentry::Stacktrace::TemplateFile by the name in the frames.
+sub record_template_files ($package, $exception, $files) {
+  $Template_files{$exception}
+    = { ($Template_files{$exception} // {})->%*, $files->%* };
+  return;
+}
+
+sub template_files_for ($package, $exception) {
+  return ref $exception ? $Template_files{$exception} : undef;
 }
 
 sub wrapped_message ($package, $exception) {

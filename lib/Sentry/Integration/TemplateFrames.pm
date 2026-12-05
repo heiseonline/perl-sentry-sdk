@@ -1,12 +1,14 @@
 package Sentry::Integration::TemplateFrames;
 use Sentry::Base;
 
-use Exporter                     qw(import);
-use File::Spec                   ();
-use Sentry::Stacktrace           ();
-use Sentry::Stacktrace::Registry ();
+use Exporter                         qw(import);
+use File::Spec                       ();
+use Sentry::Stacktrace               ();
+use Sentry::Stacktrace::Registry     ();
+use Sentry::Stacktrace::TemplateFile ();
 
-our @EXPORT_OK = qw(current_frames name_below restore_throw_in_template);
+our @EXPORT_OK
+  = qw(current_frames name_below restore_throw_in_template template_file);
 
 # Without the frames of the SDK, which the innermost ones are
 sub current_frames () {
@@ -30,17 +32,27 @@ sub name_below ($file, @directories) {
   return undef;
 }
 
-# The exception came from the template $name at $line (0 if unknown: frames
-# need one), which is no Perl code and so not on the stack: its frame
-# becomes the innermost one, with the name as module, too (see
-# Sentry::Integration::TemplateToolkit::_template_frames). In caller() layout, the frame outside of it
-# names the code containing it, none.
-sub restore_throw_in_template ($exception, $frames, $variables, $name, $line) {
+# The exception came from the template $file (a
+# Sentry::Stacktrace::TemplateFile) at $line (undef if unknown), which is no
+# Perl code and so not on the stack: its frame becomes the innermost one,
+# with the name as module, too (see
+# Sentry::Integration::TemplateToolkit::_template_frames). In caller()
+# layout, the frame outside of it names the code containing it, none.
+sub restore_throw_in_template ($exception, $frames, $variables, $file, $line) {
   my @frames = map { [$_->@*] } $frames->@*;
   $frames[0][Sentry::Stacktrace::CALLER_SUBROUTINE] = '' if @frames;
   Sentry::Stacktrace::Registry->restore_throw($exception,
-    [[$name, $name, $line, ''], @frames], $variables);
+    [[$file->name, $file, $line, ''], @frames], $variables);
   return;
+}
+
+# The file the engine read, absolute: the working directory may change
+# until the event is sent
+sub template_file ($name, $path = undef) {
+  return Sentry::Stacktrace::TemplateFile->new(
+    name => $name,
+    path => defined $path ? File::Spec->rel2abs($path) : undef,
+  );
 }
 
 1;

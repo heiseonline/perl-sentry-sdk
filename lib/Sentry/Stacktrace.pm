@@ -2,6 +2,7 @@ package Sentry::Stacktrace;
 use Sentry::Base -base;
 
 use Hash::Util                 qw(lock_hashref_recurse);
+use Scalar::Util               qw(blessed);
 use Sub::Util                  qw(set_subname subname);
 use Sentry::Stacktrace::Frame  ();
 use Sentry::Stacktrace::Origin ();
@@ -84,9 +85,10 @@ has local_variables => undef;
 has frame_filter => sub ($self) {
   my $sdk_files = $self->_sdk_files;
   return sub ($frame) {
-    my $module = $frame->module // '';
+    my $module   = $frame->module // '';
+    my $abs_path = $frame->abs_path;
     return !(__PACKAGE__->is_sdk_package($module)
-      || exists $sdk_files->{ $frame->abs_path });
+      || (defined $abs_path && exists $sdk_files->{$abs_path}));
   };
 };
 
@@ -149,14 +151,18 @@ sub _build_frames ($self) {
     next if _is_eval_block($caller_frame);
 
     my $package = _stable_package($module);
+    my ($abs_path, $name)
+      = _is_template_file($filename)
+      ? ($filename->path, $filename->name)
+      : ($origin->abs_path($filename), $origin->filename($filename));
     push @frames,
       Sentry::Stacktrace::Frame->new(
         module                 => _names_code($module) ? $package : undef,
-        abs_path               => $origin->abs_path($filename),
-        filename               => $origin->filename($filename),
+        abs_path               => $abs_path,
+        filename               => $name,
         line                   => $line,
         function               => _function($enclosing, $outer),
-        in_app                 => $origin->is_in_app($package, $filename),
+        in_app                 => $origin->is_in_app($package, "$filename"),
         include_source_context => $self->include_source_context,
         vars                   => $vars,
       );
@@ -168,6 +174,11 @@ sub _build_frames ($self) {
   return grep { $self->frame_filter->($_) } @frames;
 }
 
+sub _is_template_file ($filename) {
+  return blessed $filename
+    && $filename->isa('Sentry::Stacktrace::TemplateFile');
+}
+
 sub _is_eval_block ($caller_frame) {
   return ($caller_frame->[CALLER_SUBROUTINE] // '') eq '(eval)'
     && !defined $caller_frame->[CALLER_EVALTEXT];
@@ -176,7 +187,7 @@ sub _is_eval_block ($caller_frame) {
 # Frames of exceptions with a stack trace of their own are not those the die
 # handler saw: they are matched by their place, outermost first
 sub _place ($file, $line) {
-  return "$file\0$line";
+  return "$file\0" . ($line // '');
 }
 
 # Packages named after the encoded absolute path of a file: Plack::Util

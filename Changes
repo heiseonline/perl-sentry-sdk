@@ -51,7 +51,8 @@ Revision history for Sentry-SDK
     - Errors in Template Toolkit templates are grouped by template: a
       Template::Exception gets the stack trace of the place the error came
       from, with an in-app frame for each template on the way (module and
-      file name relative to INCLUDE_PATH, line, BLOCK), instead of ending in
+      file name relative to INCLUDE_PATH, line, BLOCK, the source lines of
+      the template's file), instead of ending in
       the application's render helper (e.g. CGI::Application::Plugin::TT's
       tt_process), which put the errors of all templates into one issue.
       Existing issues of template errors split up. BLOCKs are named
@@ -60,9 +61,16 @@ Revision history for Sentry-SDK
       the old stack traces.
     - Errors in HTML::Template templates (syntax errors, unknown tags,
       missing included files) get an in-app frame of the template, with
-      the line where HTML::Template names one, so that they are grouped by
-      template instead of by the code calling new. HTML::Template::Pro
+      the line and source lines where HTML::Template names them, so that
+      they are grouped by template instead of by the code calling new. HTML::Template::Pro
       only warns about errors in templates and tells no line.
+    - Errors in Mojolicious templates are grouped by template: frames of
+      templates the renderer renders by name have the template's name
+      (relative to the renderer's paths) as module, so that a/index.html.ep
+      and b/index.html.ep no longer share an issue, and the source lines of
+      the file the template was read from, which group_by_context_line
+      takes into the fingerprint. Existing issues of template errors split
+      up.
 
   Documentation
 
@@ -242,6 +250,11 @@ Revision history for Sentry-SDK
     - An exception object rethrown by croak (e.g. a Template::Exception by
       CGI::Application::Plugin::TT's tt_process) got the stack trace of
       the croak instead of the one of its original throw.
+    - Frames of Mojolicious templates showed the source lines of a file
+      named like the template in the working directory, if there was one.
+      Template frames have no source lines but those of the template's
+      own file; a frame without known line is sent without lineno and
+      source lines.
 
     Issue grouping
 

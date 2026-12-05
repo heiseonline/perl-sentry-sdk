@@ -89,7 +89,7 @@ sub caller_frames ($self) {
   if ($thrown->can('frames')) {
     my $frames   = _call($thrown, 'frames');
     my $complete = ref $frames eq 'ARRAY' && _complete_frames($frames->@*);
-    return $complete || $recorded;
+    return $complete ? _with_template_files($thrown, $complete) : $recorded;
   }
 
   for my $accessor (_STACK_TRACE_ACCESSORS) {
@@ -112,6 +112,18 @@ sub caller_frames ($self) {
   # Objects without a trace of their own: where the die handler saw them
   # thrown
   return $recorded;
+}
+
+# Copies of the frames of templates, with their file (see
+# Sentry::Stacktrace::Registry->record_template_files)
+sub _with_template_files ($thrown, $frames) {
+  my $files = Sentry::Stacktrace::Registry->template_files_for($thrown)
+    or return $frames;
+  return [map { _with_template_file($files->{ $_->[1] }, $_) } $frames->@*];
+}
+
+sub _with_template_file ($file, $frame) {
+  return $file ? [$frame->[0], $file, $frame->@[2 .. $frame->$#*]] : $frame;
 }
 
 # Frames of foreign objects may lack what a Sentry frame needs

@@ -4,7 +4,8 @@ use Sentry::Base -base;
 use Sentry::JSON               qw(false true);
 use Sentry::SourceFileRegistry ();
 
-# abs_path is the file as perl knows it, filename its display name
+# abs_path is the file as perl knows it, filename its display name; a
+# template's frame may have no file and no line
 has [qw(module abs_path filename line function in_app vars)];
 has include_source_context => 1;
 has _source_file_registry  => sub { Sentry::SourceFileRegistry->new };
@@ -12,21 +13,33 @@ has _source_file_registry  => sub { Sentry::SourceFileRegistry->new };
 sub to_payload ($self) {
   my %frame = (
     in_app   => $self->in_app ? true : false,
-    abs_path => $self->abs_path,
     filename => $self->filename,
-    lineno   => $self->line,
     module   => $self->module,
-    $self->include_source_context
+    $self->_has_source_context
     ? $self->_source_file_registry->get_context_lines($self->abs_path,
       $self->line)->%*
     : (),
   );
 
-  # Code outside of any subroutine
-  $frame{function} = $self->function if defined $self->function;
-  $frame{vars}     = $self->vars     if defined $self->vars;
+  # Templates may have neither file nor known line, code outside of any
+  # subroutine has no function
+  my %optional = (
+    abs_path => $self->abs_path,
+    lineno   => $self->line,
+    function => $self->function,
+    vars     => $self->vars,
+  );
+  $frame{$_} = $optional{$_} for grep { defined $optional{$_} } keys %optional;
 
   return \%frame;
+}
+
+# Line 0 would be the last line of the file
+sub _has_source_context ($self) {
+  return
+       $self->include_source_context
+    && defined $self->abs_path
+    && ($self->line // 0) > 0;
 }
 
 sub TO_JSON ($self) {

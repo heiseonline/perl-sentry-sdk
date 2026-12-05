@@ -2,9 +2,13 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use File::Find ();
-use File::Spec ();
+use Cwd          qw(getcwd);
+use File::Find   ();
+use File::Spec   ();
+use File::Temp   qw(tempdir);
+use Sentry::JSON qw(decode_json encode_json true);
 use Sentry::Stacktrace;
+use Sentry::Stacktrace::TemplateFile;
 use Sentry::Stacktrace::Origin;
 
 sub summary ($stacktrace) {
@@ -276,6 +280,87 @@ describe 'Sentry::Stacktrace' => sub {
         [
           ['lib/My/App.pm', '/app/lib/My/App.pm',   !!1],
           ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', !!0]
+        ];
+    };
+  };
+
+  describe 'frames of templates' => sub {
+    my $template_frame = sub ($file, $line) {
+      my @warnings;
+      local $SIG{__WARN__} = sub { push @warnings, @_ };
+      my $frame = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          [$file->name, $file,                 $line, ''],
+          ['My::View',  '/app/lib/My/View.pm', 9,     ''],
+        ],
+      )->frames->[-1];
+      return [decode_json(encode_json($frame)), \@warnings];
+    };
+
+    it 'name the template, and have the source of its file' => sub {
+      my $dir = tempdir(CLEANUP => 1);
+      mkdir "$dir/shop";
+      open my $fh, '>', "$dir/shop/index.tt" or die $!;
+      print {$fh} "a\nb\nc\n";
+      close $fh or die $!;
+
+      is_deeply $template_frame->(
+        Sentry::Stacktrace::TemplateFile->new(
+          name => 'shop/index.tt',
+          path => "$dir/shop/index.tt"
+        ),
+        2
+        ),
+        [
+          {
+            in_app       => true,
+            abs_path     => "$dir/shop/index.tt",
+            filename     => 'shop/index.tt',
+            lineno       => 2,
+            module       => 'shop/index.tt',
+            pre_context  => ['a'],
+            context_line => 'b',
+            post_context => ['c'],
+          },
+          []
+        ];
+    };
+
+    # Not a file of the working directory named like it
+    it 'have no file and no line where unknown' => sub {
+      my $dir = tempdir(CLEANUP => 1);
+      open my $fh, '>', "$dir/index.tmpl" or die $!;
+      print {$fh} "a\n";
+      close $fh or die $!;
+      my $cwd = getcwd;
+      chdir $dir or die $!;
+      my @frames = map {
+        $template_frame->(
+          Sentry::Stacktrace::TemplateFile->new(name => 'index.tmpl'), $_
+        )
+      } 1, undef;
+      chdir $cwd or die $!;
+
+      is_deeply \@frames,
+        [
+          [
+            {
+              in_app   => true,
+              filename => 'index.tmpl',
+              module   => 'index.tmpl',
+              lineno   => 1,
+            },
+            []
+          ],
+          [
+            {
+              in_app   => true,
+              filename => 'index.tmpl',
+              module   => 'index.tmpl',
+            },
+            []
+          ],
         ];
     };
   };
