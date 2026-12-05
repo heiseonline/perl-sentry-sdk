@@ -6,7 +6,6 @@ use List::Util                   qw(pairmap);
 use Scalar::Util                 ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
-use Sub::Util                    qw(set_subname);
 
 sub origin ($self) {'auto.function.anyevent'}
 
@@ -111,15 +110,15 @@ sub _send_due_while_waiting ($self) {
   return;
 }
 
-# The wrappers of AnyEvent->timer and friends: picking the backend
-# deletes them, they come back afterwards
+# The wrappers of AnyEvent->timer and friends, which look the backend's
+# method up per call: picking the backend deletes them, they come back
+# afterwards
 my %Wrapper;
 
 sub _patch_methods ($self) {
   no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
   for my $method (_WATCHERS, 'condvar') {
     my $name = "AnyEvent::$method";
-    _dispatch_to_backend($name, $method);
     $self->patch(
       AnyEvent => 'AnyEvent',
       $method,
@@ -152,23 +151,6 @@ sub _patch_backend ($self) {
 sub _restore_wrappers () {
   no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
   *{$_} = $Wrapper{$_} for grep { !defined &{$_} } keys %Wrapper;
-  return;
-}
-
-# AnyEvent->$method is a stub that picks the backend, then the backend's
-# method or AnyEvent::Base's, some of which replace themselves on their
-# first call (e.g. signal): what is wrapped must look the method up per
-# call, as the stub does
-sub _dispatch_to_backend ($name, $method) {
-  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-  *{$name} = set_subname(
-    $name,
-    sub {
-      AnyEvent::detect();
-      goto &{ $AnyEvent::ISA[0]->can($method) };
-    }
-  );
   return;
 }
 

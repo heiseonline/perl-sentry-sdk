@@ -125,6 +125,17 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
     }
   };
 
+  # Backends without signal watchers inherit AnyEvent::Base's signal, which
+  # sets up the signal pipe on its first call and then replaces itself
+  it 'sets up the signal handling of AnyEvent::Base once' => sub {
+    my @installed = map {
+      my $w = AnyEvent->signal(signal => 'USR2', cb => sub { });
+      AnyEvent::Base->can('signal');
+    } 1 .. 2;
+
+    is $installed[1], $installed[0];
+  };
+
   it 'keeps postponed callbacks apart, which run from one timer' => sub {
     my $done = AE::cv;
     my @seen;

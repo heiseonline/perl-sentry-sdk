@@ -219,6 +219,50 @@ describe 'Sentry::Integration::Patcher' => sub {
       is_deeply [\@kinds, \@wrapped], [['ARRAY', 'HASH'], [$values[1]]];
     };
 
+    context 'of an inherited method' => sub {
+      my $define = sub ($package, $method, $code) {
+        no strict 'refs';
+        no warnings 'redefine';
+        *{"${package}::$method"} = $code;
+      };
+      my $wrap = sub ($package, $method, %options) {
+        patch_around($package, $method,
+          sub ($orig, @args) { 'wrapped ' . $orig->(@args) },
+          '', %options);
+      };
+
+      it 'calls what the parent defines at the time of the call' => sub {
+        @My::Late::Child::ISA = ('My::Late::Parent');
+        $define->('My::Late::Parent', greet => sub ($class) {'early'});
+        $wrap->('My::Late::Child', 'greet');
+        $define->('My::Late::Parent', greet => sub ($class) {'late'});
+
+        is_deeply [My::Late::Child->greet, My::Late::Parent->greet],
+          ['wrapped late', 'late'];
+      };
+
+      it 'does so for calls it does not record, too' => sub {
+        @My::Skipped::Child::ISA = ('My::Skipped::Parent');
+        $define->('My::Skipped::Parent', greet => sub ($class, $who) {$who});
+        $wrap->('My::Skipped::Child', 'greet', records => sub (@) {0});
+        $define->(
+          'My::Skipped::Parent', greet => sub ($class, $who) {"late $who"}
+        );
+
+        is(My::Skipped::Child->greet('you'), 'late you');
+      };
+
+      it 'leaves the method to the parent after restore_all()' => sub {
+        @My::Restored::Child::ISA = ('My::Restored::Parent');
+        $define->('My::Restored::Parent', greet => sub ($class) {'early'});
+        $wrap->('My::Restored::Child', 'greet');
+        restore_all();
+        $define->('My::Restored::Parent', greet => sub ($class) {'late'});
+
+        is(My::Restored::Child->greet, 'late');
+      };
+    };
+
     it 'dies for unknown methods' => sub {
       eval {
         patch_around('My::Counter', nope => sub { });

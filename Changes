@@ -3,6 +3,16 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Fixes
+
+    Integrations
+
+    - Methods instrumented where a module inherits them (Net::SMTP's
+      dataend, AnyEvent->timer and friends once AnyEvent has picked its
+      backend) call the parent's method as defined at the time of the
+      call: methods the parent redefines later, e.g. AnyEvent::Base's
+      signal on its first call, no longer run in their outdated version.
+
 2.0.0 2026-12-04T09:08:05Z
 
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the
