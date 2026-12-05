@@ -4,7 +4,8 @@ use Sentry::Base -base;
 use Hash::Util            qw(lock_hashref_recurse);
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(all any);
-use Scalar::Util          qw(refaddr);
+use MIME::Base64          qw(decode_base64);
+use Scalar::Util          qw(looks_like_number refaddr);
 use Sentry::JSON          qw(decode_json encode_json);
 use Sentry::Scope         ();
 use Sentry::URL           ();
@@ -196,7 +197,7 @@ sub _header_value ($self, $name, $value) {
 
   return _FILTERED if exists _PII_HEADERS->{$name} && !$self->send_default_pii;
   return $self->url($value) if exists _URL_HEADERS->{$name};
-  return $value;
+  return $self->text($value);
 }
 
 # Filters the values of sensitive cookies, like cookies() does. A value
@@ -313,6 +314,107 @@ sub url ($self, $url) {
     query    => $self->_query($parsed),
     fragment => undef
   )->to_string;
+}
+
+# Credentials recognized by their form in any text: URLs (for their user
+# info, query and fragment), DBI data sources, the values of authorization
+# headers and private keys. Each starts at a fixed string or after a word
+# boundary, possessively matched: a match is tried at few places, each
+# regex takes linear time.
+use constant _URL_IN_TEXT =>
+  qr{(?<![\w+.-])[[:alpha:]][\w+.-]*+://[^\s"'<>`]++};
+use constant _DBI_DSN => qr{(?<![\w:])dbi:\w++:[^\s"'<>`]*+}i;
+
+# A token, not a word of prose ("bearer token"): with a digit or another
+# character words have not, an upper case letter after lower case ones
+# (eyJ... of JWTs) or long. Only on its line.
+use constant _BEARER => qr{
+  (?<![\w-])((?i:bearer)[ \t]++)
+  (?=[[:alpha:]]*+[\d.~+/_-]|[[:upper:]]?+[[:lower:]]++[[:upper:]]
+    |[[:alpha:]]{16})
+  [\w.~+/-]++=*+
+}x;
+use constant _BASIC => qr{(?<![\w-])(basic[ \t]++)([[:alnum:]+/]++=*+)}i;
+
+# Cut ones too: the end may be beyond the length of the value. Up to three
+# words before PRIVATE KEY: RSA, EC, OPENSSH, ENCRYPTED, PGP ... BLOCK
+use constant _KEY_LABEL => qr{(?:[A-Z0-9]++\ ){0,3}PRIVATE\ KEY(?:\ BLOCK)?};
+use constant _PRIVATE_KEY => qr{
+  (-----BEGIN\ ${\_KEY_LABEL}-----)
+  (.*?)
+  (-----END\ ${\_KEY_LABEL}-----|\z)
+}xs;
+
+# For any text, e.g. a variable, a log message or a source line: URLs in
+# it lose user info and the values of sensitive parameters, so do DBI data
+# sources; bearer tokens and basic credentials become "[Filtered]", and so
+# does each line of a private key (the lines stay, for source context).
+# Numbers are returned untouched, not stringified.
+sub text ($self, $text) {
+  return $text if !defined $text || ref $text || looks_like_number $text;
+  return $self->_text($text);
+}
+
+sub _text ($self, $text) {
+  # Cheap tests first: most values hold none of these
+  my $has_url  = index($text, '://') >= 0 && $text =~ /[@?#]/;
+  my $has_key  = index($text, '-----BEGIN') >= 0;
+  my $has_word = $text =~ /b(?:earer|asic)/i || $text =~ /dbi:/i;
+  return $text if !$has_url && !$has_key && !$has_word;
+
+  $text =~ s{${\_PRIVATE_KEY}}{_with_filtered_lines($1, $2, $3)}ge if $has_key;
+  $text =~ s{${\_URL_IN_TEXT}}{$self->_url_in_text(${^MATCH})}gep  if $has_url;
+  if ($has_word) {
+    $text =~ s{${\_DBI_DSN}}{$self->_data_source(${^MATCH})}gep;
+    $text =~ s{${\_BEARER}}{$1${\_FILTERED}}g;
+    $text
+      =~ s{${\_BASIC}}{_is_basic_credential($2) ? $1 . _FILTERED : ${^MATCH}}gep;
+  }
+  return $text;
+}
+
+sub _with_filtered_lines ($begin, $lines, $end) {
+  return $begin . ($lines =~ s/[^\r\n]+/${\_FILTERED}/gr) . $end;
+}
+
+# Like url(), but text keeps what it can: a fragment that holds no
+# parameters (a route of a single-page application) and the punctuation
+# after the URL. Most URLs have nothing to scrub: not parsed.
+sub _url_in_text ($self, $url) {
+  return $url if $url !~ /[@?#]/;
+  ($url, my $punctuation) = _split_punctuation($url);
+  my $parsed   = Sentry::URL->parse($url);
+  my $fragment = $parsed->fragment;
+  $fragment = $self->_query(Sentry::URL->new(query => $fragment))
+    if defined $fragment && index($fragment, '=') >= 0;
+  return $parsed->clone(
+    userinfo => undef,
+    query    => $self->_query($parsed),
+    fragment => $fragment,
+    )->to_string
+    . $punctuation;
+}
+
+# dbi:Pg:dbname=app;password=...: the attributes are pairs
+sub _data_source ($self, $dsn) {
+  ($dsn, my $punctuation) = _split_punctuation($dsn);
+  return (
+    $dsn =~ s{(?<=[:;])([\w.-]++)=([^;]*+)}{
+    $self->is_sensitive($1) ? "$1=${\_FILTERED}" : ${^MATCH}
+  }gepr
+  ) . $punctuation;
+}
+
+# The punctuation ending a sentence or parenthesis after a URL, apart
+sub _split_punctuation ($string) {
+  return $string =~ /\A(.*?)((?<![).,;:!?\]}])[).,;:!?\]}]*+)\z/s;
+}
+
+# Base64 of "user:password", not a word that happens to be Base64
+sub _is_basic_credential ($base64) {
+  my $decoded = decode_base64($base64);
+  return utf8::decode($decoded)
+    && $decoded =~ /\A[^\x00-\x1f\x7f]*:[^\x00-\x1f\x7f]*\z/;
 }
 
 # The URL without query and fragment, and the filtered query (undef if
@@ -486,6 +588,10 @@ sub _scrub ($self, $data,
 
 sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   my $type = ref $data;
+  if (!$type) {
+    return
+      defined $data && !looks_like_number $data ? $self->_text($data) : $data;
+  }
   return $data if $type ne 'HASH' && $type ne 'ARRAY';
 
   my $address = refaddr $data;
@@ -495,11 +601,11 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   return $self->_scrubbed_list($data, $scrubbed_value, $ancestors)
     if $type eq 'ARRAY';
 
-  my $oauth_code = _is_oauth_flow($data);
+  my $oauth_code = exists $data->{code} && _is_oauth_flow($data);
   my %scrubbed;
   for my $name (keys $data->%*) {
-    my @value
-      = _value_of_name($name, $data->{$name}, $scrubbed_value, $oauth_code);
+    my @value = $oauth_code
+      && $name eq 'code' ? _FILTERED : $scrubbed_value->($name, $data->{$name});
     $scrubbed{$name}
       = @value
       ? $value[0]
@@ -530,7 +636,9 @@ sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
     my $value = $list->[$index];
     my @value
       = exists $name_at{$index}
-      ? _value_of_name($name_at{$index}, $value, $scrubbed_value, $oauth_code)
+      ? $oauth_code && $name_at{$index} eq 'code'
+        ? _FILTERED
+        : $scrubbed_value->($name_at{$index}, $value)
       : ();
     push @scrubbed,
       @value
@@ -538,12 +646,6 @@ sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
       : $self->_scrubbed($value, $scrubbed_value, $ancestors);
   }
   return \@scrubbed;
-}
-
-# The value of a name, or nothing to scrub inside it
-sub _value_of_name ($name, $value, $scrubbed_value, $oauth_code) {
-  return _FILTERED if $oauth_code && $name eq 'code';
-  return $scrubbed_value->($name, $value);
 }
 
 1;
@@ -658,6 +760,9 @@ Headers holding URLs (C<Referer>, C<Origin>, C<X-Original-URL>,
 C<X-Rewrite-URL>, C<X-Original-URI>, C<X-Forwarded-Uri>, C<X-Forwarded-Url>)
 are scrubbed like the request URL, see L</"url">.
 
+The strings of parameters, of event data and of other headers are
+scrubbed by their form as well, see L</"text">.
+
 =head1 ATTRIBUTES
 
 =head2 denylist
@@ -756,6 +861,43 @@ exceeds C<max_request_body_size> or is no valid JSON.
 A cache key, object key or file path as recorded: without
 L</send_default_pii>, its C<:>- or C</>-separated parts that look like ids
 or tokens replaced by C<*>.
+
+=head2 text
+
+  $scrubber->text('GET https://jane:pw@example.com/?token=abc');
+  # "GET https://example.com/?token=[Filtered]"
+
+Removes credentials recognized by their form from any text, whatever
+name it has:
+
+=over 4
+
+=item * URLs (C<scheme://...> up to the next space or quote, without
+punctuation at its end) lose their user info, and the values of sensitive
+query parameters become C<[Filtered]>, as with L</"url">. Unlike there,
+the fragment is kept, with its sensitive parameters filtered if it holds
+parameters (C<#access_token=...>), so that routes like C<#/users/42>
+stay.
+
+=item * The values of sensitive attributes of DBI data sources
+(C<dbi:Pg:dbname=app;password=...>) become C<[Filtered]>.
+
+=item * C<Bearer> tokens (C<Bearer eyJ...>, any case) become
+C<Bearer [Filtered]>, if they look like one: with a digit or one of
+C<. ~ + / _ ->, an upper case letter after lower case ones, or 16 letters
+or more; C<bearer token> in prose is kept.
+
+=item * C<Basic> credentials become C<Basic [Filtered]> if they are Base64
+of C<user:password>; C<Basic settings> is kept.
+
+=item * Every line of a private key in PEM form (C<-----BEGIN ... PRIVATE
+KEY----->, also cut off before its end) becomes C<[Filtered]>; the lines
+stay, so that source lines keep their numbers.
+
+=back
+
+Numbers, references and C<undef> are returned as they are. Every rule
+takes time linear in the length of the text.
 
 =head2 url
 

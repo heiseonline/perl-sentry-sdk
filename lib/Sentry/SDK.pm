@@ -1224,12 +1224,16 @@ sentry-python. Strings match names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
 L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
 
-Scrubbing goes by names only: values are not inspected. A password in a
-URL held by a variable of a stack trace frame, in a message, an exception
-or a log body, or a credit card number under a harmless key is sent as it
-is. As the official SDKs recommend, configure Sentry's server-side data
-scrubbing (the I<Security & Privacy> settings of the project, or rules of
-a Relay of your own) as the safety net for values.
+Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
+scrubbed like hashes. Values are inspected for a few forms of credentials
+only (see L<Sentry::DataScrubber/"text">): in the strings of the data
+scrubbed by name, URLs lose user info, fragment and the values of
+sensitive query parameters, and bearer tokens, basic credentials and
+private keys become C<[Filtered]>. Anything else is sent as it is: a
+password in a message or an exception, a token in free text, a credit card
+number under a harmless key. As the official SDKs recommend, configure
+Sentry's server-side data scrubbing (the I<Security & Privacy> settings of
+the project, or rules of a Relay of your own) as the safety net for values.
 
 =head3 event_scrubber
 

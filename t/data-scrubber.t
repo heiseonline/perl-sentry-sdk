@@ -358,6 +358,131 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  describe 'text()' => sub {
+    my $key = join "\n", '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEpAIBAAKCAQEA', 'q2Lk9F0', '-----END RSA PRIVATE KEY-----';
+
+    it 'removes credentials from URLs' => sub {
+      is $scrubber->text(
+            'GET https://admin:hunter2@api.example.com/v1?token=a&x=1 '
+          . 'and redis://:pw@cache:6379/0, http://example.com/a#b c'),
+        'GET https://api.example.com/v1?token=[Filtered]&x=1 '
+        . 'and redis://cache:6379/0, http://example.com/a#b c';
+    };
+
+    # Unlike url(), which removes it: text keeps what it can
+    it 'filters fragments only of parameters, keeps punctuation' => sub {
+      is_deeply [
+        map { $scrubber->text($_) } 'see https://app.example.com/#/users/42.',
+        'https://example.com/cb#access_token=abc&state=1',
+        '(see https://example.com/?token=abc).',
+        ],
+        [
+          'see https://app.example.com/#/users/42.',
+          'https://example.com/cb#access_token=[Filtered]&state=1',
+          '(see https://example.com/?token=[Filtered]).',
+        ];
+    };
+
+    it 'filters passwords of DBI data sources' => sub {
+      is $scrubber->text('DBI connect(dbi:Pg:dbname=x;host=db;password=pw)'),
+        'DBI connect(dbi:Pg:dbname=x;host=db;password=[Filtered])';
+    };
+
+    it 'filters bearer tokens and basic credentials' => sub {
+      is_deeply [
+        map { $scrubber->text($_) } 'Authorization: Bearer eyJhbGciOi.x-y_z',
+        'bearer abc123',
+        'Basic dXNlcjpwYXNz',
+        'Basic settings',
+        'Basic',
+        ],
+        [
+          'Authorization: Bearer [Filtered]',
+          'bearer [Filtered]',
+          'Basic [Filtered]',
+          'Basic settings', 'Basic',
+        ];
+    };
+
+    it 'filters private keys line by line, also cut ones' => sub {
+      is_deeply [
+        $scrubber->text("key: $key\n"),
+        $scrubber->text(substr $key, 0, 45),
+        $scrubber->text('-----BEGIN CERTIFICATE-----'),
+        ],
+        [
+            "key: -----BEGIN RSA PRIVATE KEY-----\n[Filtered]\n[Filtered]\n"
+          . "-----END RSA PRIVATE KEY-----\n",
+          "-----BEGIN RSA PRIVATE KEY-----\n[Filtered]",
+          '-----BEGIN CERTIFICATE-----',
+        ];
+    };
+
+    it 'keeps other text and values' => sub {
+      my @values = (
+        'plain',                 'user@example.com',
+        'https://example.com/p', 42,
+        undef,                   'a://',
+        'Bearer',                'Missing bearer token in request',
+        "# Bearer\nmy \$x",      'dbi:SQLite:dbname=app.db',
+      );
+      is_deeply [map { $scrubber->text($_) } @values], \@values;
+    };
+
+    it 'takes linear time' => sub {
+      for my $text_of (
+        sub ($size) { 'a' x $size },
+        sub ($size) { ('a+' x $size) . ':/' },
+        sub ($size) { 'Bearer' . (' ' x $size) },
+        sub ($size) { ('bearer ' x $size) },
+        sub ($size) { '-----BEGIN ' . ('A' x $size) },
+        sub ($size) { '-----BEGIN ' . ('PRIVATE KEY ' x $size) },
+        sub ($size) {
+          "-----BEGIN PRIVATE KEY-----\n-----END " . ('PRIVATE KEY ' x $size);
+        },
+        sub ($size) { 'https://example.com/?a=1' . (')' x $size) . 'x' },
+        sub ($size) { 'dbi:Pg:' . ('a=b;' x $size) },
+        sub ($size) { 'Bearer ' . ('a' x $size) },
+        sub ($size) { '-----BEGIN PRIVATE KEY-----' x $size },
+        sub ($size) {
+          "-----BEGIN PRIVATE KEY-----\n" . ('-----END A' x $size);
+        },
+        sub ($size) { 'https://' . ('@' x $size) },
+        sub ($size) { 'Basic ' . ('A' x $size) },
+      ) {
+        linear_ok(
+          sub ($size) {
+            my $text = $text_of->($size);
+            sub { $scrubber->text($text) }
+          },
+          2048,
+          substr($text_of->(3), 0, 40)
+        );
+      }
+    };
+
+    it 'scrubs the values of params() and events' => sub {
+      my %data = (
+        endpoint => 'https://admin:hunter2@api.example.com/v1?token=abc&x=1',
+        cfg      => { db => { conn => 'postgres://u:pw@db/x' } },
+        header   => ['Bearer eyJhbGciOi'],
+      );
+      my %scrubbed = (
+        endpoint => 'https://api.example.com/v1?token=[Filtered]&x=1',
+        cfg      => { db => { conn => 'postgres://db/x' } },
+        header   => ['Bearer [Filtered]'],
+      );
+
+      is_deeply [
+        $scrubber->params(\%data),
+        $scrubber->event({ extra => \%data })->{extra},
+        $scrubber->headers({ 'X-Upstream' => $data{endpoint} }),
+        ],
+        [\%scrubbed, \%scrubbed, { 'X-Upstream' => $scrubbed{endpoint} }];
+    };
+  };
+
   describe 'body()' => sub {
     my %body = (text => 'x' x 2_000, password => 'secret');
 

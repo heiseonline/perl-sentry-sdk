@@ -1026,9 +1026,12 @@ and tokens in cache and Redis keys become C<*>. What the application puts
 into events, e.g. with C<set_user>, is sent as it is, apart from that
 filtering, and so are the values of variables in stack traces (see
 L</"Local variables">). Filtering goes by names (keys, parameters,
-headers) only: a password inside a URL, a message or a variable's value is
-not found. Set up Sentry's server-side data scrubbing (the project's
-I<Security & Privacy> settings, or a Relay of your own) for those. A
+headers, named arguments in lists); values are only searched for URLs with
+user info or tokens in their query, bearer tokens, basic credentials and
+private keys (see L<Sentry::DataScrubber/"text">). A password in a
+message, an exception or free text is not found. Set up Sentry's
+server-side data scrubbing (the project's I<Security & Privacy> settings,
+or a Relay of your own) for those. A
 release health session names the user by id, else name, else email
 address, also without C<send_default_pii>.
 

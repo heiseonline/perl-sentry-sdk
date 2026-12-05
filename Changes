@@ -66,10 +66,11 @@ Revision history for Sentry-SDK
 
   Documentation
 
-    - Scrubbing goes by names only, values (a password in a URL, a message
-      or a variable) are not inspected; server-side scrubbing is
-      recommended as safety net. Sessions name the user by id, username or
-      email address regardless of send_default_pii, as sentry-python does.
+    - What scrubbing does not catch (a password in a message or an
+      exception, a token in free text, a credit card number under a
+      harmless key) is documented; server-side scrubbing is recommended as
+      safety net. Sessions name the user by id, username or email address
+      regardless of send_default_pii, as sentry-python does.
 
   Performance
 
@@ -199,6 +200,17 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - Credentials were sent where they were no value of a sensitive name:
+      a URL with user info (https://user:password@..., a connection string
+      such as postgres://user:password@...) or a token in its query held
+      by a variable or a URI object, a header value "Bearer ..." in a
+      variable named $header. Every string of the scrubbed data (request
+      data, extra, user, the data of breadcrumbs and spans, the variables
+      of frames, the attributes of logs and metrics, other headers) is now
+      scrubbed by its form as well: URLs lose user info and the values of
+      sensitive query and fragment parameters, and bearer tokens, basic
+      credentials, passwords of DBI data sources and private keys (PEM)
+      become [Filtered]. New method Sentry::DataScrubber->text.
     - Named arguments in lists, e.g. the local variable
       @login = (user => 'jane', password => '...'), sent the password: only
       the keys of hashes were checked. A list whose elements at even

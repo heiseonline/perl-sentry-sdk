@@ -45,6 +45,11 @@ sub frames_of ($exception) {
   return $event->{exception}{values}[-1]{stacktrace}{frames};
 }
 
+# Like URI, an object whose string is a URL
+package My::Uri {
+  use overload '""' => sub { $_[0]{url} }, fallback => 1;
+}
+
 # The variables of the frames of this file, innermost first
 sub variables_of ($exception) {
   my $file = File::Spec->rel2abs(__FILE__);
@@ -232,6 +237,36 @@ describe 'Local variables of stack frames' => sub {
         '$password' => '[Filtered]',
         '%headers'  => { Authorization => '[Filtered]', Accept => 'text/html' },
         '$customer' => '[Filtered]',
+      };
+  };
+
+  # By their form, whatever the names: URLs, argument lists, headers
+  it 'have credentials in their values filtered' => sub {
+    eval {
+      my $endpoint
+        = bless {
+          url => 'https://admin:hunter2@api.example.com/v1?token=abc&x=1' },
+        'My::Uri';
+      my @login = (user => 'jane', password => 'S3cret!');
+      my %cfg   = (
+        db          => { conn => 'postgres://u:pw@db/x' },
+        ldap_bindpw => 'ldappw',
+        hmac        => 'deadbeef',
+      );
+      my $header = 'Bearer eyJhbGciOi';
+      die "failed\n";
+    };
+
+    is_deeply variables_of($@)->[0],
+      {
+        '$endpoint' => 'https://api.example.com/v1?token=[Filtered]&x=1',
+        '@login'    => [user => 'jane', password => '[Filtered]'],
+        '%cfg'      => {
+          db          => { conn => 'postgres://db/x' },
+          ldap_bindpw => '[Filtered]',
+          hmac        => '[Filtered]',
+        },
+        '$header' => 'Bearer [Filtered]',
       };
   };
 
