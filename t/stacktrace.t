@@ -148,7 +148,9 @@ describe 'Sentry::Stacktrace' => sub {
       my $stacktrace
         = eval { $line = __LINE__; Sentry::Stacktrace->from_caller };
 
-      is_deeply [grep { $_->line == $line } $stacktrace->frames->@*], [];
+      my $file = File::Spec->rel2abs(__FILE__);
+      is_deeply [grep { $_->abs_path eq $file && $_->line == $line }
+          $stacktrace->frames->@*], [];
     };
 
     # Sentry groups by module where a frame has one, else by the file's
