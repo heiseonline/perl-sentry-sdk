@@ -35,6 +35,9 @@ use Sentry::Integration::ImageMagick      ();
 use Sentry::Integration::NetAmazonS3      ();
 use Sentry::Integration::AnyEvent         ();
 use Sentry::Integration::AnyEventHTTP     ();
+use Sentry::Integration::Future           ();
+use Sentry::Integration::IOAsync          ();
+use Sentry::Integration::Coro             ();
 use Sentry::Integration::ArchiveZip       ();
 use Sentry::Integration::NetApnsSimple    ();
 use Sentry::Integration::NetServer        ();
@@ -77,6 +80,9 @@ my @Default_integrations = (
   Sentry::Integration::NetAmazonS3::,
   Sentry::Integration::AnyEvent::,
   Sentry::Integration::AnyEventHTTP::,
+  Sentry::Integration::Future::,
+  Sentry::Integration::IOAsync::,
+  Sentry::Integration::Coro::,
   Sentry::Integration::ArchiveZip::,
   Sentry::Integration::NetApnsSimple::,
   Sentry::Integration::GraphQLClient::,

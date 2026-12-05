@@ -1,0 +1,187 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+BEGIN {
+  eval { require Coro; 1 } or plan skip_all => 'Coro not installed';
+}
+
+use Coro;
+use Sentry::Scope;
+use Sentry::SDK;
+use Sentry::Test;
+
+# With the default integrations, as an application gets them
+my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+
+# The tag "unit" of the isolation scope in effect
+sub unit () { Sentry::Scope->get_isolation_scope->tags->{unit} // 'process' }
+
+sub set_unit ($name) {
+  Sentry::Scope->get_isolation_scope->set_tag(unit => $name);
+  return;
+}
+
+sub in_unit ($name, $code) {
+  return Sentry::Scope->with_isolation_scope(sub ($scope) {
+    $scope->set_tag(unit => $name);
+    return $code->();
+  });
+}
+
+describe 'Sentry::Integration::Coro' => sub {
+  before each => sub { $sentry->reset };
+
+  describe 'starts coros with clones of the scopes they were created in' =>
+    sub {
+      my %creators = (
+        async => sub ($code) {
+          my $coro = async { $code->() };
+          $coro->join;
+        },
+        'Coro->new' => sub ($code) {
+          my $coro = Coro->new(sub ($arg) { $code->() }, 'argument');
+          $coro->ready;
+          $coro->join;
+        },
+        async_pool => sub ($code) {
+          my $done = Coro::rouse_cb;
+          async_pool { $code->(); $done->() };
+          Coro::rouse_wait $done;
+        },
+      );
+
+      for my $name (sort keys %creators) {
+        it $name => sub {
+          my @seen;
+          in_unit(
+            creator => sub {
+              $creators{$name}->(sub {
+                push @seen, unit;
+                set_unit('coro');
+                push @seen, unit;
+              });
+              push @seen, unit;
+            }
+          );
+
+          is_deeply [@seen, unit], [qw(creator coro creator process)];
+        };
+      }
+    };
+
+  it 'keeps the scopes of coros running in turns apart' => sub {
+    my @seen;
+    my @coros = map {
+      my $name = $_;
+      async {
+        set_unit($name);
+        cede;
+        push @seen, [$name => unit];
+        in_unit(
+          "$name inner" => sub {
+            cede;
+            push @seen, [$name => unit];
+            Sentry::SDK->capture_message("$name inner");
+          }
+        );
+        cede;
+        push @seen, [$name => unit];
+      }
+    } qw(a b);
+    in_unit(
+      main => sub {
+        cede for 1 .. 2;
+        push @seen, [main => unit];
+      }
+    );
+    $_->join for @coros;
+
+    is_deeply [
+      [sort { $a->[0] cmp $b->[0] || 0 } @seen],
+      [map { [$_->{message}, $_->{tags}] } $sentry->events->@*],
+      unit
+      ],
+      [
+        [
+          [a    => 'a'],
+          [a    => 'a inner'],
+          [a    => 'a'],
+          [b    => 'b'],
+          [b    => 'b inner'],
+          [b    => 'b'],
+          [main => 'main'],
+        ],
+        [
+          ['a inner', { unit => 'a inner' }], ['b inner', { unit => 'b inner' }]
+        ],
+        'process'
+      ];
+  };
+
+  it 'leaves the scopes of others in effect when a coro ends early' => sub {
+    my $terminated = async { set_unit('terminated'); terminate };
+    my $cancelled  = async { set_unit('cancelled');  schedule };
+    cede;
+    $cancelled->cancel;
+    $terminated->join;
+
+    is unit, 'process';
+  };
+
+  it 'gives a pooled coro the scopes of each run' => sub {
+    my (@seen, @coros);
+    for my $name (qw(first second)) {
+      in_unit(
+        $name => sub {
+          async_pool {
+            push @seen,  unit;
+            push @coros, $Coro::current;
+            set_unit("$name changed");
+          };
+          cede;
+        }
+      );
+    }
+
+    is_deeply [@seen, unit, $coros[1] == $coros[0]],
+      [qw(first second process), !!1];
+  };
+
+  it 'runs callbacks of unblock_sub in clones of the scopes of each call' =>
+    sub {
+      my @seen;
+      my $callback = unblock_sub {
+        push @seen, unit;
+        set_unit('callback');
+      };
+      for my $name (qw(first second)) {
+        in_unit($name => sub { $callback->() });
+        cede for 1 .. 2;
+      }
+
+      is_deeply [@seen, unit], [qw(first second process)];
+    };
+
+  it 'creates coros without code, for transfer' => sub {
+    is ref Coro->new, 'Coro';
+  };
+
+  it 'makes spans of coros children of the span active at their creation' =>
+    sub {
+      my $transaction = Sentry::SDK->start_transaction({ name => 'jobs' });
+      Sentry::SDK->configure_scope(
+        sub ($scope) { $scope->set_span($transaction) });
+      my $coro = async {
+        my $span = Sentry::Scope->get_active_span->start_child({ op => 'job' });
+        $span->finish;
+      };
+      $coro->join;
+      $transaction->finish;
+
+      is_deeply [map { $_->{op} } $sentry->last_transaction->{spans}->@*],
+      ['job'];
+    };
+};
+
+runtests;
