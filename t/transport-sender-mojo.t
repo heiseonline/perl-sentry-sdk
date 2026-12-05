@@ -263,6 +263,8 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         ca                 => $ua->ca,
         proxy              => [$ua->proxy->http, $ua->proxy->https],
         max_connections    => $ua->max_connections,
+        connect_timeout    => $ua->connect_timeout,
+        request_timeout    => $ua->request_timeout,
         inactivity_timeout => $ua->inactivity_timeout,
         $ua->can('tls_options')
         ? (verify_mode => $ua->tls_options->{SSL_verify_mode})
@@ -287,6 +289,8 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
             ca                 => undef,
             proxy              => [undef, undef],
             max_connections    => 1,
+            connect_timeout    => 10,
+            request_timeout    => 30,
             inactivity_timeout => 30,
             %verify
           },
@@ -296,6 +300,8 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
             ca                 => '/ca.pem',
             proxy              => [('http://proxy.example.com') x 2],
             max_connections    => 1,
+            connect_timeout    => 10,
+            request_timeout    => 30,
             inactivity_timeout => 30,
             %verify
           },
@@ -444,8 +450,10 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         in_loop(sub {
           send_event($transport, { message => 'blocked' });
 
-          # A handler making a synchronous call
-          Time::HiRes::sleep(3);
+          # A handler making a synchronous call, longer than the 1 second
+          # timeouts that made the transport drop events; that the
+          # timeouts are longer still, the user agent's configuration shows
+          Time::HiRes::sleep(1.5);
         });
         in_loop(sub { send_event($transport, { message => 'afterwards' }) });
         $transport->flush(5);

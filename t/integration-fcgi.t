@@ -13,6 +13,7 @@ use File::Temp qw(tempdir);
 use IO::Handle ();
 use IO::Socket::INET;
 use Local::HttpServer;
+use Local::Wait qw(wait_until);
 use Mock::Sentry::Sender;
 use POSIX        ();
 use Scalar::Util qw(weaken);
@@ -135,12 +136,8 @@ sub pairs (%params) {
 
 # Sends a request, returns the response and when its end arrived
 sub fastcgi_request ($port, %params) {
-  my $socket;
-  for (1 .. 50) {
-    $socket = IO::Socket::INET->new("127.0.0.1:$port") and last;
-    Time::HiRes::sleep(0.05);
-  }
-  die "worker not listening\n" if !$socket;
+  my $socket = wait_until(sub { IO::Socket::INET->new("127.0.0.1:$port") }, 5)
+    or die "worker not listening\n";
   print {$socket} record(FCGI_BEGIN_REQUEST, pack('nCx5', FCGI_RESPONDER, 0)),
     record(FCGI_PARAMS, pairs(%params)), record(FCGI_PARAMS, ''),
     record(FCGI_STDIN, '');
