@@ -416,6 +416,31 @@ wrapper are logged, exceptions of the original method pass through
 unchanged, and the calling context (list, scalar, void) is kept, as are
 C<$!> and C<$?>. Integrations leave the SDK's own requests to Sentry alone.
 
+What an integration knows about the code it instruments goes into the
+registries of the SDK when its module is loaded, also when the integration
+is not enabled: that describes code, it does not instrument it. The
+registries are internal, for the SDK's own integrations, and may change.
+
+=over
+
+=item *
+
+L<Sentry::Exception/"register_adapter">: type, value, stack frames and
+cause of the exception classes of the instrumented library (e.g. the type
+of a L<Template::Exception>).
+
+=item *
+
+L<Sentry::Stacktrace/"register_frame_filter">: code whose frames are noise
+in stack traces, e.g. the SDK's plugins outside the namespace C<Sentry::>.
+
+=item *
+
+L<Sentry::AtExit/"register">: what is left to do when the process exits
+(e.g. the request of a CGI script), in a fixed order.
+
+=back
+
 =head1 ATTRIBUTES
 
 =head2 breadcrumbs
