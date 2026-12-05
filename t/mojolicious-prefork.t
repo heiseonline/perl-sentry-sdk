@@ -9,6 +9,7 @@ use File::Temp qw(tempdir);
 use HTTP::Tiny;
 use IO::Socket::INET;
 use List::Util  qw(uniq);
+use Mojolicious ();
 use Local::Wait qw(wait_for_exit wait_until);
 use POSIX       ();
 use Sentry::Test::Server;
@@ -311,36 +312,43 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
 
   # The worker exits at its accepts limit and gets QUIT while it sends:
   # from systemd, which signals every process of the service, and from the
-  # manager, which has not learned yet that the worker is stopping
-  it 'lets an exiting worker wait for Sentry, though told to stop' => sub {
+  # manager, which has not learned yet that the worker is stopping. On
+  # Mojolicious 8 a worker waiting for Sentry may stay in its loop instead
+  # of reaching its exit (seen on CI with 8.17): the exit cannot be brought
+  # about there.
+  it 'lets an exiting worker wait for Sentry, though told to stop' =>
+    { skip => Mojolicious->VERSION < 9
+      ? 'the worker cannot be held at its exit with Mojolicious 8'
+      : undef } => sub {
 
-    # Answers only after the signal: the worker still waits for the
-    # answer
-    my $sentry = Sentry::Test::Server->start;
-    my ($pid, $url) = start_server($sentry, 1, '-a', 1);
-    my ($worker)
+      # Answers only after the signal: the worker still waits for the
+      # answer
+      my $sentry = Sentry::Test::Server->start;
+      my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+      my ($worker)
       = map { payload($_)->{tags}{process} }
       received_with($sentry,
         sub ($payload, $) { ($payload->{message} // '') eq 'worker' });
-    $sentry->hold;
-    my $status = get("$url/die");
+      $sentry->hold;
+      my $status = get("$url/die");
 
-    # The event or the transaction, whichever the worker sends first: the
-    # other waits for its connection, held as well
-    $sentry->wait_until(sub { of_requests(received($sentry))->@* })
+      # The event or the transaction, whichever the worker sends first: the
+      # other waits for its connection, held as well
+      $sentry->wait_until(sub { of_requests(received($sentry))->@* })
       or die "The worker sent nothing\n";
 
-    # Told to stop while it waits for Sentry, at its exit or still in its
-    # loop: which one, the machine decides
-    kill 'QUIT', -$pid;
-    $sentry->release;
-    my $stderr = stop_server($pid, 'QUIT');
+      # Told to stop at its exit, while it waits for Sentry there
+      wait_until(sub { -e "$Dir/exiting.$worker" })
+      or die "The worker did not reach its exit\n";
+      kill 'QUIT', -$pid;
+      $sentry->release;
+      my $stderr = stop_server($pid, 'QUIT');
 
-    is_deeply {
-      status   => $status,
-      requests => of_requests(received($sentry)),
-      exited   => !!-e "$Dir/exited.$worker",
-      stderr   => $stderr,
+      is_deeply {
+        status   => $status,
+        requests => of_requests(received($sentry)),
+        exited   => !!-e "$Dir/exited.$worker",
+        stderr   => $stderr,
       },
       {
         status   => 500,
@@ -348,7 +356,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
         exited   => !!1,
         stderr   => '',
       };
-  };
+      };
 
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
     my $sentry = Sentry::Test::Server->start;
