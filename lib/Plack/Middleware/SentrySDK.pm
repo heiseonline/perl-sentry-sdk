@@ -8,7 +8,7 @@ use Sentry::Integration::DieHandler    ();
 use Sentry::Runtime                    qw(PSGI);
 use Sentry::Scope                      ();
 use Sentry::SDK                        ();
-use Sentry::Web::Request               qw(guarded);
+use Sentry::Web::Request               qw(guarded http_method_for_name);
 use Sentry::Web::RequestData::Env      ();
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
@@ -42,8 +42,9 @@ sub call ($self, $env) {
 
       my $data = Sentry::Web::RequestData::Env->new(environment => $env);
       $request = Sentry::Web::Request->begin(
-        data   => $data,
-        name   => ($env->{REQUEST_METHOD} // 'GET') . ' ' . $data->path,
+        data => $data,
+        name => http_method_for_name($env->{REQUEST_METHOD}) . ' '
+          . $data->path,
         source => 'url',
         origin => 'auto.http.plack',
       );

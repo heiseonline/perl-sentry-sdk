@@ -706,6 +706,13 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ['GET /not-found', { source => 'url' }, 'not_found'];
   };
 
+  it 'names requests of methods it does not know _OTHER' => sub {
+    $t->request_ok($t->ua->build_tx(FOO => '/not-found'))->status_is(404);
+    Mojo::IOLoop->one_tick while !$http->requests->@*;
+
+    is $http->requests->[0]{body}{transaction}, '_OTHER /not-found';
+  };
+
   it 'records no transaction for static files' => sub {
     $t->get_ok('/favicon.ico')->status_is(HTTP_OK);
     $t->get_ok('/ping')->status_is(HTTP_OK);

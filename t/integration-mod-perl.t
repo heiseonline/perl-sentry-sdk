@@ -268,6 +268,12 @@ describe 'Sentry::Integration::ModPerl' => sub {
       [['event', 'oops'], ['transaction', undef]];
   };
 
+  it 'names requests of methods it does not know _OTHER' => sub {
+    serve(request(method => 'FOO'), sub ($r) { });
+
+    is summaries->[0]{name}, '_OTHER /';
+  };
+
   it 'ends requests the client aborted as cancelled' => sub {
     my $r = request();
     $r->connection->aborted(1);

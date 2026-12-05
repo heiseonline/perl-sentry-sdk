@@ -7,7 +7,7 @@ use Sentry::Runtime                   qw(MOD_PERL);
 use Sentry::Scope                     ();
 use Sentry::Stacktrace::Registry      ();
 use Sentry::Try                       qw(try_catch);
-use Sentry::Web::Request              qw(guarded);
+use Sentry::Web::Request              qw(guarded http_method_for_name);
 use Sentry::Web::RequestData::ModPerl ();
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
@@ -195,8 +195,9 @@ sub _start ($r, %options) {
   # Forking a threaded process is not safe
   Sentry::Runtime->serves_requests(MOD_PERL) if !Apache2::MPM->is_threaded;
   $state->{request} = Sentry::Web::Request->begin(
-    data   => $data,
-    name   => $r->method . ' ' . (split /\?/, $r->unparsed_uri // '/')[0],
+    data => $data,
+    name => http_method_for_name($r->method) . ' '
+      . (split /\?/, $r->unparsed_uri // '/')[0],
     source => 'url',
     origin => 'auto.http.mod_perl',
   );

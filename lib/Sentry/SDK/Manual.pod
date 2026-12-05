@@ -493,6 +493,13 @@ L<Sentry::SDK/"traces_sampler">. The web integrations then record a
 transaction per request, and the integrations of databases, caches, HTTP
 clients and templates add spans to it.
 
+Sentry groups performance data by transaction name, so the web
+integrations keep their names few: a route or run mode where the framework
+has one, else the path with ids and tokens as C<*>. The HTTP method in
+front is one of RFC 9110 or C<PATCH> in upper case, others are C<_OTHER>
+(like OpenTelemetry's), so that clients can't invent names; request data
+keeps the method sent.
+
 =head2 Transactions and spans of your own
 
   my $transaction = Sentry::SDK->start_transaction(

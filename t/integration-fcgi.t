@@ -354,6 +354,24 @@ describe 'Sentry::Integration::FCGI' => sub {
       [['transaction', 'GET /app.fcgi']];
   };
 
+  it 'names requests of methods it does not know _OTHER' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        print "Content-Type: text/plain\r\n\r\nok";
+        exit;
+      }
+    );
+    fastcgi_request($port, %request, REQUEST_METHOD => 'FOO');
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
+      [['transaction', '_OTHER /app.fcgi']];
+  };
+
   it 'sends the last request of a loop that dropped its request object' =>
     sub {
       my ($pid, $port) = start_worker(

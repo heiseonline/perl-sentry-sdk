@@ -6,7 +6,7 @@ use Local::Sent qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
-use Sentry::Web::Request;
+use Sentry::Web::Request qw(http_method_for_name);
 
 {
 
@@ -107,6 +107,23 @@ describe 'Sentry::Web::Request' => sub {
         status      => 'ok',
         op          => 'http.server',
       }];
+  };
+
+  # Clients may send any method: invented ones must not make names
+  it 'names known HTTP methods, others as _OTHER' => sub {
+    is_deeply [
+      map { http_method_for_name($_) }
+        qw(GET get Post HEAD PUT DELETE CONNECT OPTIONS TRACE PATCH),
+      'FOO',
+      'QUERY',
+      'G ET',
+      '',
+      undef
+      ],
+      [
+        qw(GET GET POST HEAD PUT DELETE CONNECT OPTIONS TRACE PATCH),
+        qw(_OTHER _OTHER _OTHER GET GET)
+      ];
   };
 
   # Integrations name a request ever more precisely as they learn what it
