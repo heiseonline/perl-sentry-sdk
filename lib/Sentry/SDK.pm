@@ -1585,8 +1585,8 @@ Strings in events are cut after this many characters, default 8192:
 messages, exception values, breadcrumbs (e.g. SQL statements), span
 descriptions and data, request data (e.g. header values), contexts, extra
 data and the user. 0 disables the limit, except for exception values,
-which are always cut at 65,536 characters. Tag values are always limited
-to 200 characters.
+which are always cut at 65,536 characters. Tag values, also those of
+spans, are always sent as strings of at most 200 characters.
 
 Text in events, logs and metrics may be Perl characters or bytes. Byte
 strings (without Perl's UTF-8 flag, e.g. CGI parameters, values from DBI

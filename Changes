@@ -72,6 +72,9 @@ Revision history for Sentry-SDK
     - An incoming sentry-trace header with a trace or span id of all zeros
       (invalid in the W3C trace context) starts a new trace instead of
       being continued.
+    - Tags of spans are sent as strings of at most 200 characters, like
+      those of events: numbers, booleans and long values were sent as they
+      were.
 
     Privacy
 

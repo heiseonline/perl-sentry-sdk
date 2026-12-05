@@ -839,6 +839,25 @@ sub _trace_context ($event) {
   return ref $trace eq 'HASH' ? $trace : {};
 }
 
+# Those of the event, of its spans and of a transaction's own span (in its
+# trace context). Copies: the callbacks may have returned data of others.
+sub _with_normalized_tags ($event) {
+  my %event = $event->%*;
+  $event{tags}  = _normalize_tags($event{tags}) if ref $event{tags} eq 'HASH';
+  $event{spans} = [map { _span_with_normalized_tags($_) } $event{spans}->@*]
+    if ref $event{spans} eq 'ARRAY';
+  my $trace = _trace_context(\%event);
+  $event{contexts}
+    = { $event{contexts}->%*, trace => _span_with_normalized_tags($trace) }
+    if ref $trace->{tags} eq 'HASH';
+  return \%event;
+}
+
+sub _span_with_normalized_tags ($span) {
+  return $span if ref $span ne 'HASH' || ref $span->{tags} ne 'HASH';
+  return { $span->%*, tags => _normalize_tags($span->{tags}) };
+}
+
 # Sentry's protocol: tag values are strings of at most 200 characters, longer
 # ones are dropped. JSON encoders would send numbers as numbers and
 # references to scalars as booleans.
@@ -1062,8 +1081,7 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   }
 
   # After the callbacks, which often set tags
-  $prepared->{tags} = _normalize_tags($prepared->{tags})
-    if ref $prepared->{tags} eq 'HASH';
+  $prepared = _with_normalized_tags($prepared);
 
   _count_for_session($prepared, $scope, %how)
     if !$is_transaction && !$is_feedback;

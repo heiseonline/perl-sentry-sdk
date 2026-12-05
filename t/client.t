@@ -1098,6 +1098,32 @@ describe 'Sentry::Client' => sub {
         encode_json({ count => '3' });
     };
 
+    it 'turns the tags of spans into strings like those of events' => sub {
+      my $span = Sentry::Tracing::Span->new(
+        tags => { count => 3, flag => \1, long => 'x' x 201, gone => undef });
+      $span->set_tag(bool => false);
+      $span->finish;
+
+      $client->capture_event({
+        type     => 'transaction',
+        spans    => [$span],
+        contexts => { trace => { tags => { status => 200 } } },
+      });
+
+      my $sent = $transport->events_sent->[0];
+      is encode_json([$sent->{spans}[0]{tags}, $sent->{contexts}{trace}{tags}
+        ]),
+        encode_json([
+          {
+            count => '3',
+            flag  => 'true',
+            bool  => 'false',
+            long  => 'x' x 197 . '...'
+          },
+          { status => '200' }
+        ]);
+    };
+
     it 'truncates exception values' => sub {
       set_options($client, max_value_length => 5);
       my $event
