@@ -258,6 +258,11 @@ Revision history for Sentry-SDK
     - An exception object rethrown by croak (e.g. a Template::Exception by
       CGI::Application::Plugin::TT's tt_process) got the stack trace of
       the croak instead of the one of its original throw.
+    - A die with an unblessed reference (die { ... }) shows at most 20
+      keys or elements per level, besides 3 levels, and does not read
+      tied hashes and arrays, whose methods may do I/O; it is dumped once
+      instead of once each for value and message. Before, a huge
+      structure was dumped whole, twice.
 
     Issue grouping
 

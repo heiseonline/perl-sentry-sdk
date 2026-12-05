@@ -91,7 +91,7 @@ sub _hash ($context, $hash, $depth, $is_bounded) {
   return '[Object]'
     if $depth <= 0 || is_iterated($hash) || ($is_bounded && tied $hash->%*);
 
-  my ($keys, $more) = _keys($context, $hash, $is_bounded);
+  my ($keys, $more) = first_keys($hash, $context->{max_breadth}, $is_bounded);
   my %normalized
     = map { ($_ => _normalize($context, $hash->{$_}, $depth - 1)) } $keys->@*;
   $normalized{'...'} = '[MaxProperties ~]' if $more;
@@ -119,13 +119,13 @@ sub is_iterated ($hash) {
   return B::svref_2object($hash)->RITER != -1;
 }
 
-# The first keys in order, so that the same data shows the same keys
-# (Perl's hash order varies from process to process). Where the work must be
-# bounded, any of a huge hash: sorting all keys takes time growing with it.
+# The first $max keys in order, so that the same data shows the same keys
+# (Perl's hash order varies from process to process), and whether there are
+# more. Where the work must be bounded, any of a huge hash: sorting all keys
+# takes time growing with it. Also for Sentry::Exception.
 use constant _MAX_SORTED_KEYS => 256;
 
-sub _keys ($context, $hash, $is_bounded) {
-  my $max = $context->{max_breadth};
+sub first_keys ($hash, $max, $is_bounded = 1) {
   if (!$is_bounded || keys $hash->%* <= _MAX_SORTED_KEYS) {
     my @keys = sort keys $hash->%*;
     return ([splice @keys, 0, $max], !!@keys);
