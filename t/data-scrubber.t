@@ -327,6 +327,37 @@ describe 'Sentry::DataScrubber' => sub {
     is_deeply [$@, @scrubbed], ['', { tree => $tree }, { tree => $tree }];
   };
 
+  # Perl passes named arguments as lists: (user => 'jane', password => ...)
+  describe 'lists of names and values' => sub {
+    it 'filter the values of sensitive names' => sub {
+      is_deeply $scrubber->params({
+        login   => [user     => 'jane', password => 'S3cret!'],
+        options => [-api_key => 'k',    -Retries => 3],
+        nested  => [[token => { a => 1 }, page => 2]],
+        cut     => [a => 1, secret => 2, '[MaxProperties ~]'],
+        }),
+        {
+          login   => [user     => 'jane',       password => '[Filtered]'],
+          options => [-api_key => '[Filtered]', -Retries => 3],
+          nested  => [[token => '[Filtered]', page => 2]],
+          cut     => [a => 1, secret => '[Filtered]', '[MaxProperties ~]'],
+        };
+    };
+
+    it 'are told by names at every even position' => sub {
+      my @lists = (
+        [qw(name password email phone)],
+        [qw(password secret other)],
+        [1,          'password', 2,          'secret'],
+        ['a b',      1,          'password', 'secret'],
+        [{ a => 1 }, 1,          'password', 'secret'],
+        [undef,      1,          'password', 'secret'],
+      );
+
+      is_deeply $scrubber->params({ lists => \@lists }), { lists => \@lists };
+    };
+  };
+
   describe 'body()' => sub {
     my %body = (text => 'x' x 2_000, password => 'secret');
 

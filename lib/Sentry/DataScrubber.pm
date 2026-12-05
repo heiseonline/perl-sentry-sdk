@@ -3,7 +3,7 @@ use Sentry::Base -base;
 
 use Hash::Util            qw(lock_hashref_recurse);
 use Hash::Util::FieldHash qw(fieldhash);
-use List::Util            qw(any);
+use List::Util            qw(all any);
 use Scalar::Util          qw(refaddr);
 use Sentry::JSON          qw(decode_json encode_json);
 use Sentry::Scope         ();
@@ -12,6 +12,9 @@ use Sentry::Try           qw(try_catch);
 use Sentry::Util          qw(parameterize_key);
 
 use constant _FILTERED => '[Filtered]';
+
+# How Sentry::Normalizer and the local variables end a cut list
+use constant _CUT => '[MaxProperties ~]';
 
 # Matched against the name in lower case without separators, so that
 # "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
@@ -489,20 +492,58 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   return '[Circular ~]' if $ancestors->{$address};
   local $ancestors->{$address} = 1;    ## no critic (Variables::ProhibitLocalVars)
 
-  return [map { $self->_scrubbed($_, $scrubbed_value, $ancestors) } $data->@*]
+  return $self->_scrubbed_list($data, $scrubbed_value, $ancestors)
     if $type eq 'ARRAY';
 
   my $oauth_code = _is_oauth_flow($data);
   my %scrubbed;
   for my $name (keys $data->%*) {
-    my @value = $oauth_code
-      && $name eq 'code' ? _FILTERED : $scrubbed_value->($name, $data->{$name});
+    my @value
+      = _value_of_name($name, $data->{$name}, $scrubbed_value, $oauth_code);
     $scrubbed{$name}
       = @value
       ? $value[0]
       : $self->_scrubbed($data->{$name}, $scrubbed_value, $ancestors);
   }
   return \%scrubbed;
+}
+
+# Named arguments are lists of names and values: (user => 'jane',
+# password => '...'). A list is taken for one only if its elements at even
+# positions all look like names, so that other lists of words or data are
+# not mistaken for one. A trailing marker of a cut list (see
+# Sentry::Normalizer) does not count.
+use constant _NAME => qr/\A-{0,2}[[:alpha:]_][\w.-]{0,63}\z/;
+
+sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
+  my $last = $list->[-1];
+  my $length
+    = $list->@* - (defined $last && !ref $last && $last eq _CUT ? 1 : 0);
+  my @names = $length % 2 ? () : $list->@[map { 2 * $_ } 0 .. $length / 2 - 1];
+  my %name_at;
+  %name_at = map { (2 * $_ + 1 => $names[$_]) } 0 .. $#names
+    if @names && all { defined && !ref && $_ =~ _NAME } @names;
+  my $oauth_code = _is_oauth_flow({ reverse %name_at });
+
+  my @scrubbed;
+  for my $index (0 .. $list->$#*) {
+    my $value = $list->[$index];
+    my @value
+      = exists $name_at{$index}
+      ? _value_of_name($name_at{$index}, $value, $scrubbed_value, $oauth_code)
+      : ();
+    push @scrubbed,
+      @value
+      ? $value[0]
+      : $self->_scrubbed($value, $scrubbed_value, $ancestors);
+  }
+  return \@scrubbed;
+}
+
+# The value of a name, or nothing to scrub inside it
+sub _value_of_name ($name, $value, $scrubbed_value, $oauth_code) {
+  return _FILTERED if $oauth_code && $name eq 'code';
+  return $scrubbed_value->($name, $value);
 }
 
 1;
@@ -575,6 +616,16 @@ flow. Elsewhere C<code> is too common a name (error and status codes),
 =item * or it is on the L</"denylist">.
 
 =back
+
+Lists are scrubbed as named arguments, C<< (user => 'jane', password =>
+'...') >>, if they have an even number of elements and every element at an
+even position (0, 2, ...) looks like a name: a string of up to 64 letters,
+digits, C<_>, C<.> and C<->, not starting with a digit, possibly after one
+or two C<-> (C<< -password => ... >>). The element after a sensitive name
+is filtered then. A trailing C<[MaxProperties ~]> of a cut list does not
+count. A list of words of even length may lose the word following a
+sensitive one; lists with a number, a reference, C<undef> or a longer text
+at an even position are never taken for named arguments.
 
 This covers the C<DEFAULT_DENYLIST> of Sentry's Python SDK (2.x,
 C<sentry_sdk/scrubber.py>) and Relay's default PII rules, with word

@@ -199,6 +199,11 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - Named arguments in lists, e.g. the local variable
+      @login = (user => 'jane', password => '...'), sent the password: only
+      the keys of hashes were checked. A list whose elements at even
+      positions all look like names has the value after a sensitive name
+      filtered now.
     - More names are taken for credentials and always filtered: the
       symfony session cookie (the last name of sentry-python's
       DEFAULT_DENYLIST that was missing), one-time passwords (totp, hotp),
