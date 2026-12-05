@@ -568,10 +568,11 @@ background of their event loop anyway.
 Each process gets its own sender on its first event, also each worker a
 preforking server forks; a worker never uses the sender of its parent. The
 sender is a new perl process (started with the perl and C<@INC> of the
-worker) rather than a copy of the worker: it loads only the transport,
-L<HTTP::Tiny> and L<IO::Socket::SSL>, not the worker's memory. That costs
-about 20 to 30 MB resident per worker, much of it shared libraries, whose
-pages all senders share. One sender shared by all workers of a server
+worker) rather than a copy of the worker: it loads only the transport and
+L<HTTP::Tiny>, L<IO::Socket::SSL> only for an https DSN, not the worker's
+memory. That costs about 15 MB resident per worker for an http DSN, about
+25 MB for an https one, much of it shared libraries, whose pages all
+senders share. One sender shared by all workers of a server
 would cost less, but is not implemented. It closes the files of the
 worker, ignores the signals a server sends its process group, and ends
 once its worker has ended and it has sent what it got, within
