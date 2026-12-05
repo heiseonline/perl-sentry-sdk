@@ -182,6 +182,7 @@ sub _event_value ($self, $name, $value) {
   return $pii ? () : _FILTERED;
 }
 
+# Like is_sensitive's answers, inlined there: they are asked for every key
 sub _key_kind ($self, $name) {
   my $known = $self->{_key_kinds} //= {};
   %$known = () if keys %$known >= _MAX_REMEMBERED_NAMES;
@@ -522,6 +523,15 @@ sub _is_sensitive_param ($self, $name, $oauth_code) {
   return $self->is_sensitive($name) || ($oauth_code && $name eq 'code');
 }
 
+# $scrubbed_value for the names (keys of the hash) together, which may be
+# those of an OAuth flow
+sub _value_of_names ($scrubbed_value, $names) {
+  return $scrubbed_value if !_is_oauth_flow($names);
+  return sub ($name, $value) {
+    $name eq 'code' ? _FILTERED : $scrubbed_value->($name, $value);
+  };
+}
+
 # Whether the names (keys of the hash) are those of an OAuth flow's
 # authorization code
 sub _is_oauth_flow ($names) {
@@ -704,11 +714,10 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   return $self->_scrubbed_list($data, $scrubbed_value, $ancestors)
     if $type eq 'ARRAY';
 
-  my $oauth_code = exists $data->{code} && _is_oauth_flow($data);
+  my $value_of = _value_of_names($scrubbed_value, $data);
   my %scrubbed;
   for my $name (keys $data->%*) {
-    my @value = $oauth_code
-      && $name eq 'code' ? _FILTERED : $scrubbed_value->($name, $data->{$name});
+    my @value = $value_of->($name, $data->{$name});
     $scrubbed{$name}
       = @value
       ? $value[0]
@@ -732,17 +741,13 @@ sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
   my %name_at;
   %name_at = map { (2 * $_ + 1 => $names[$_]) } 0 .. $#names
     if @names && all { defined && !ref && $_ =~ _NAME } @names;
-  my $oauth_code = _is_oauth_flow({ reverse %name_at });
+  my $value_of = _value_of_names($scrubbed_value, { reverse %name_at });
 
   my @scrubbed;
   for my $index (0 .. $list->$#*) {
     my $value = $list->[$index];
     my @value
-      = exists $name_at{$index}
-      ? $oauth_code && $name_at{$index} eq 'code'
-        ? _FILTERED
-        : $scrubbed_value->($name_at{$index}, $value)
-      : ();
+      = exists $name_at{$index} ? $value_of->($name_at{$index}, $value) : ();
     push @scrubbed,
       @value
       ? $value[0]
