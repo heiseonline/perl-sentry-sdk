@@ -1220,7 +1220,9 @@ without. Disabled by default. Credentials (authorization headers, and
 parameters or headers whose names contain e.g. C<password>, C<secret>,
 C<token> or C<session>) are always replaced by C<[Filtered]>. Of the
 process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
-C<REMOTE_ADDR> with this option) are sent.
+C<REMOTE_ADDR> with this option) are sent. Sessions name their user
+regardless of this option, by id, username or email address (see
+L</"RELEASE HEALTH">), as the official SDKs do.
 
 Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
 the words of sentry-python: C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and
