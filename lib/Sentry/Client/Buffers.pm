@@ -17,12 +17,17 @@ use Sentry::Try                      qw(try_catch);
 # A Sentry::Client::Sender
 has sender => undef;
 
-has _by_name => sub {
+# For the span buffer: the dynamic sampling context of a root span's trace
+has sampling_context_of => undef;
+
+has _by_name => sub ($self) {
   return {
     sessions     => Sentry::Client::Buffer::Sessions->new,
     log          => _batch(log          => 100),
     trace_metric => _batch(trace_metric => 1000),
-    span         => Sentry::Client::Buffer::Spans->new,
+    span         => Sentry::Client::Buffer::Spans->new(
+      sampling_context_of => $self->sampling_context_of
+    ),
   };
 };
 

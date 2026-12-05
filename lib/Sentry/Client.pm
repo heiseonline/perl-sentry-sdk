@@ -71,14 +71,15 @@ has _sender => sub ($self) {
   );
 };
 has buffers => sub ($self) {
-  my $buffers = Sentry::Client::Buffers->new(sender => $self->_sender);
 
   # The client holds the buffers: weakly back
   Scalar::Util::weaken(my $client = $self);
-  $buffers->get('span')->sampling_context_of(sub ($root) {
-    return $client ? $root->dynamic_sampling_context($client) : {};
-  });
-  return $buffers;
+  return Sentry::Client::Buffers->new(
+    sender              => $self->_sender,
+    sampling_context_of => sub ($root) {
+      return $client ? $root->dynamic_sampling_context($client) : {};
+    },
+  );
 };
 has _telemetry => sub ($self) {
   Sentry::Client::Telemetry->new(

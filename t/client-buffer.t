@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Client::Buffer::Batch;
+use Sentry::Client::Buffer::Spans;
 
 describe 'Sentry::Client::Buffer' => sub {
   my $buffer;
@@ -51,6 +52,19 @@ describe 'Sentry::Client::Buffer' => sub {
 
     is_deeply [$? >> 8, $taken->()],
       [0, [[log => { version => 2, items => ['a'] }]]];
+  };
+};
+
+describe 'Sentry::Client::Buffer::Spans' => sub {
+  it 'needs the dynamic sampling context of the traces it sends' => sub {
+    is_deeply [
+      map {
+        my @args = @$_;
+        eval { Sentry::Client::Buffer::Spans->new(@args); 1 } ? undef : $@
+      } [],
+      [sampling_context_of => sub ($root) { {} }]
+      ],
+      ["Sentry::Client::Buffer::Spans needs sampling_context_of\n", undef];
   };
 };
 

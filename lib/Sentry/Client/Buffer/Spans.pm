@@ -24,17 +24,24 @@ use constant {
 
 has sends_at_request_end => !!0;
 
-# Called with a root span at sending: the dynamic sampling context of its
-# trace, frozen as late as possible
-has sampling_context_of => sub {
-  sub ($root) { {} }
-};
+# Required. Called with a root span at sending: the dynamic sampling
+# context of its trace, frozen as late as possible
+has sampling_context_of => undef;
 
 # trace id => { spans => [{ payload, root, segment_name }], bytes }
 has _traces => sub { {} };
 
 # Of traces that are due, in the order they became due
 has _due => sub { [] };
+
+# Without the dynamic sampling context, which the spec requires in the
+# envelope header, the spans would be sent wrong: no buffer then
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  die "Sentry::Client::Buffer::Spans needs sampling_context_of\n"
+    if ref $self->sampling_context_of ne 'CODE';
+  return $self;
+}
 
 # $item: payload (the span as sent), root (its root span) and segment_name
 # (the root's name when the span was captured)
