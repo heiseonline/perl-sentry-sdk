@@ -527,7 +527,7 @@ sub _merged ($self, $client) {
 }
 
 # Logs may come by the thousand: only what they take of the scopes, the
-# trace and the user
+# trace, the user and the request (whose session cookie is scrubbed)
 sub _telemetry_scope ($self, $client) {
   my @scopes = reverse _uniq_by_address($Global_scope, $Isolation_scope, $self);
   return Sentry::Scope->new(
@@ -535,6 +535,7 @@ sub _telemetry_scope ($self, $client) {
     propagation_context => $Isolation_scope->propagation_context,
     span                => (first {defined} map { $_->span } @scopes),
     user                => (first {defined} map { $_->user } @scopes),
+    request             => (first {defined} map { $_->request } @scopes),
   );
 }
 

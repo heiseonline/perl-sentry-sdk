@@ -438,7 +438,7 @@ sub capture_log ($self, $log, $scope = undef) {
   return logger->warn('Dropping a log without body') if !defined $log->{body};
 
   my ($attributes, $body)
-    = $self->_scrubbed_telemetry($log->{attributes}, "$log->{body}");
+    = $self->_scrubbed_telemetry($scope, $log->{attributes}, "$log->{body}");
   $self->_buffer(
     log => {
       timestamp       => $log->{timestamp} // time,
@@ -468,7 +468,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
     $problem)
     if defined $problem;
 
-  my ($attributes) = $self->_scrubbed_telemetry($metric->{attributes});
+  my ($attributes) = $self->_scrubbed_telemetry($scope, $metric->{attributes});
   my $sequence = $self->_metric_sequence;
   $self->_metric_sequence($sequence + 1);
   $self->_buffer(
@@ -521,11 +521,11 @@ sub _default_attributes ($self, $scope) {
 # effect: it may scrub nothing else. References are normalized first like
 # event data: cycles would never end, objects (e.g. URIs) are scrubbed as
 # their string or TO_JSON data.
-sub _scrubbed_telemetry ($self, $attributes, $body = undef) {
+sub _scrubbed_telemetry ($self, $scope, $attributes, $body = undef) {
   my $normalizer = $self->_normalizer;
   my %normalized = ref $attributes eq 'HASH' ? $attributes->%* : ();
   $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
-  my $scrubber = $self->_event_scrubber or return (\%normalized, $body);
+  my $scrubber = $self->_event_scrubber($scope) or return (\%normalized, $body);
 
   my $scrubbed = $scrubber->event({
     extra => \%normalized,
@@ -990,7 +990,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
 
   return undef if !$result;
   my $normalized = $self->_normalize_event($result);
-  my $scrubber   = $self->_event_scrubber;
+  my $scrubber   = $self->_event_scrubber($final_scope);
   return $scrubber ? $scrubber->event($normalized) : $normalized;
 }
 
@@ -1051,9 +1051,18 @@ sub _attachment ($given) {
 
 # The application's scrubber, none if it turned scrubbing off, else one of
 # the options. Not kept: tests and update_callbacks replace the options.
-sub _event_scrubber ($self) {
+sub _event_scrubber ($self, $scope) {
   my $scrubber = $self->_options->{event_scrubber};
-  return $scrubber // Sentry::DataScrubber->from_options($self->_options);
+  return $scrubber // Sentry::DataScrubber->from_options($self->_options,
+    _session_cookie($scope));
+}
+
+# The session cookie of the request being served (e.g. Mojolicious'), which
+# the application may put anywhere, like the names of the denylist
+sub _session_cookie ($scope) {
+  my $request = $scope   && $scope->request;
+  my $data    = $request && $request->data;
+  return $data ? grep {defined} $data->session_cookie : ();
 }
 
 use constant _BEFORE_SEND_OF_TYPE => {

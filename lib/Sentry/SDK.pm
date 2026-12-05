@@ -1194,8 +1194,10 @@ their health with L<Sentry::Transport/"is_healthy">.
 
 =head3 send_default_pii
 
-Set to a true value to send personal data with request data: cookies, the
-C<Cookie> header, forwarding headers with client IPs, the headers with
+Set to a true value to send personal data with request data: cookies
+(those with sensitive names filtered; the C<Cookie> and C<Set-Cookie>
+headers, which hold them all, are always filtered, as in sentry-python),
+forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
 of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
@@ -1222,7 +1224,8 @@ data of breadcrumbs and spans, also those the application sets, and the
 attributes of logs and metrics; not in contexts and tags, as in
 sentry-python. Strings match names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
-L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
+L<Mojolicious::Plugin::SentrySDK>, whatever its name, is filtered
+automatically in the events and logs of its requests.
 
 Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials

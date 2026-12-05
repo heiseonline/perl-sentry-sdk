@@ -29,6 +29,10 @@ use constant _SENSITIVE_SUBSTRINGS => qr/
     |subscription)key|privkey
   | oauthverifier|codeverifier|clientassertion|saml(?:request|response|art)
   | wpnonce|cardnumber|ccnumber
+  # Session and login cookies: Shibboleth, oauth2-proxy, Spring and others,
+  # ASP.NET, CAS
+  | shibsession|oauth2proxy|rememberme|aspnetcore(?:identity|cookies)
+  | aspxauth|castgc
   # Connection strings, which hold the password
   | (?:database|db|redis|mongo|mongodb|amqp|rabbitmq|postgres|postgresql|pg
     |mysql|mariadb|broker|webhook)ur[il]
@@ -43,10 +47,12 @@ use constant _SENSITIVE_WORDS => qr/
   | _conn(?:ection)?_?str(?:ing)?_
   # Too generic in other positions: "session_count", "signature_version",
   # "pem_file". A number may follow: "X-Hub-Signature-256".
-  | _(?:session|sid|signature|sig|nonce|pem)_(?:[0-9]+_)?\z
+  | _(?:session|sid|signature|sig|nonce|pem|ticket|tkt)_(?:[0-9]+_)?\z
   # Only on their own: API keys in URLs ("sort_key" is no credential), the
   # session cookie of Symfony
   | \A_(?:key|symfony)_\z
+  # Its login cookies, not "logged_in" flags
+  | \A_wordpress_(?:logged_in|sec)_
 /x;
 
 # "code" is a credential in OAuth flows only: the authorization code, sent
@@ -74,6 +80,9 @@ use constant _PII_HEADERS => lock_hashref_recurse({
     x-amzn-mtls-clientcert-issuer x-amzn-mtls-clientcert-serial-number
     x-forwarded-groups cf-access-authenticated-user-email)
 });
+# Always filtered, also with send_default_pii, as in sentry-python: they
+# hold all cookies at once, the request's cookies are sent apart, scrubbed
+# by name
 use constant _COOKIE_HEADERS =>
   lock_hashref_recurse({ map { $_ => 1 } qw(cookie set-cookie) });
 
@@ -165,10 +174,7 @@ sub _event_value ($self, $name, $value) {
   return _FILTERED if $kind == _SENSITIVE_KEY;
 
   my $pii = $self->send_default_pii;
-  if ($kind == _COOKIE_KEY) {
-    return _FILTERED if !$pii;
-    return ref $value ? () : $self->_cookie_header($value);
-  }
+  return _FILTERED if $kind == _COOKIE_KEY;
   if ($kind == _PII_HEADER_KEY || $kind == _URL_HEADER_KEY) {
     return $self->_header_value(_header_name($name), $value) if !ref $value;
     return $pii || $kind == _URL_HEADER_KEY ? () : _FILTERED;
@@ -214,12 +220,9 @@ sub _header_name ($name) {
 sub _header_value ($self, $name, $value) {
   return [map { $self->_header_value($name, $_) } $value->@*]
     if ref $value eq 'ARRAY';
-  return $value    if !defined $value;
-  return _FILTERED if $self->is_sensitive($name);
-
-  if (exists _COOKIE_HEADERS->{$name}) {
-    return $self->send_default_pii ? $self->_cookie_header($value) : _FILTERED;
-  }
+  return $value if !defined $value;
+  return _FILTERED
+    if $self->is_sensitive($name) || exists _COOKIE_HEADERS->{$name};
 
   return _FILTERED if exists _PII_HEADERS->{$name} && !$self->send_default_pii;
   return $self->url($value) if exists _URL_HEADERS->{$name};
@@ -739,7 +742,10 @@ C<passphrase>, C<passcode>, C<passwort>, C<kennwort>, C<bindpw>, C<dbpass>,
 C<dbpw>, C<secret>, C<token>, C<credential>, C<bearer>, C<csrf>, C<xsrf>,
 C<sessid>, C<sessionid>, C<sessionkey>, C<oauthverifier>, C<codeverifier>,
 C<clientassertion>, C<samlrequest>, C<samlresponse>, C<samlart>,
-C<wpnonce>, C<cardnumber>, C<ccnumber>, C<privkey>, C<key> preceded by
+C<wpnonce>, C<cardnumber>, C<ccnumber>, C<privkey>, names of session and
+login cookies (C<shibsession>, C<oauth2proxy>, C<rememberme>,
+C<aspnetcoreidentity>, C<aspnetcorecookies>, C<aspxauth>, C<castgc>),
+C<key> preceded by
 C<access>, C<api>, C<auth>, C<client>, C<encryption>, C<license>,
 C<private>, C<signing>, C<ssh> or C<subscription>, or C<url> or C<uri>
 preceded by C<database>, C<db>, C<redis>, C<mongo>, C<mongodb>, C<amqp>,
@@ -755,12 +761,15 @@ C<cvc2>, C<iban> or C<ssn>, or its words are C<conn str>,
 C<connection string> or similar,
 
 =item * its last word is C<session>, C<sid>, C<signature>, C<sig>,
-C<nonce> or C<pem>, possibly followed by a number (e.g.
-C<laravel_session>, C<connect.sid>, C<X-Amz-Signature>,
-C<X-Hub-Signature-256>, C<_wpnonce>, C<ssl_pem>),
+C<nonce>, C<pem>, C<ticket> or C<tkt>, possibly followed by a number
+(e.g. C<laravel_session>, C<connect.sid>, C<X-Amz-Signature>,
+C<X-Hub-Signature-256>, C<_wpnonce>, C<ssl_pem>, C<auth_tkt>; on purpose
+also the C<support_ticket> of a help desk: CAS and Kerberos tickets are
+credentials),
 
 =item * it is just C<key> (API keys in URLs) or C<symfony> (a session
-cookie),
+cookie), or it starts with C<wordpress_logged_in> or C<wordpress_sec>
+(WordPress' login cookies),
 
 =item * it is C<code> next to C<state>, C<session_state>,
 C<redirect_uri>, C<grant_type>, C<code_verifier> or C<client_id> in the
@@ -805,8 +814,10 @@ C<X-SSL-Client-Cert>, C<X-SSL-Client-S-DN>, C<X-SSL-Client-DN>,
 C<X-Client-Cert>, C<X-Forwarded-Client-Cert>, C<X-ARR-ClientCert>,
 C<X-Amzn-Mtls-Clientcert> and its C<-Leaf>, C<-Subject>, C<-Issuer> and
 C<-Serial-Number> variants) and C<REMOTE_ADDR> are
-left out or filtered as well. With it, sensitive cookies are still
-filtered, also inside the C<Cookie> header.
+left out or filtered as well. With it, the cookies are sent, those with
+sensitive names filtered. The C<Cookie> and C<Set-Cookie> headers, which
+hold all cookies at once, are always filtered, as in Sentry's Python SDK;
+so are keys named like them in event data (e.g. C<HTTP_COOKIE>).
 
 Headers holding URLs (C<Referer>, C<Origin>, C<X-Original-URL>,
 C<X-Rewrite-URL>, C<X-Original-URI>, C<X-Forwarded-Uri>, C<X-Forwarded-Url>)

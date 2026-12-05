@@ -39,14 +39,18 @@ describe 'Sentry::DataScrubber' => sub {
         db_url dburl DB_URI redis_url REDIS_URL mongodb_uri MONGO_URL
         amqp_url rabbitmq_url conn_str ConnStr connstr connection_string
         ConnectionString cvv cvc cvv2 card_number cardNumber cc_number iban
-        IBAN ssn
+        IBAN ssn _shibsession_64656661756c74 _oauth2_proxy remember_me
+        rememberMe remember-me wordpress_logged_in_abc123 wordpress_sec_abc123
+        .AspNetCore.Identity.Application .AspNetCore.Cookies .ASPXAUTH
+        auth_tkt CASTGC ticket cas_ticket
       );
       my @not_sensitive = qw(
         author authority session_count signature_version X-Amz-SignedHeaders
         sort_key primary_key keyword page passenger compass pinned
         signature_256_count code error_code zip_code status_code pem_file
         nonce_count symfony_version connection_strategy ssh_port card_type
-        lesson
+        lesson identity_provider user_identity ticket_id ticket_count
+        logged_in is_logged_in loggedInUser
       );
 
       is_deeply [grep { !$scrubber->is_sensitive($_) } @names], [],
@@ -179,21 +183,18 @@ describe 'Sentry::DataScrubber' => sub {
         };
     };
 
-    it 'keeps personal data but filters credentials with send_default_pii' =>
-      sub {
-        is_deeply $pii_scrubber->headers(\%headers),
+    # The cookies are sent apart, scrubbed by name, as by sentry-python
+    it 'keeps personal data but filters credentials and cookie headers'
+      . ' with send_default_pii' => sub {
+        is_deeply $pii_scrubber->headers(
+          { %headers, 'Set-Cookie' => 'id=1; Path=/' }),
         {
           %headers, %credentials,
-          'COOKIE'      => 'lang=de; session=[Filtered]',
-          'HTTP_COOKIE' => 'lang=de;sessionid=[Filtered]',
+          'COOKIE'      => '[Filtered]',
+          'HTTP_COOKIE' => '[Filtered]',
+          'Set-Cookie'  => '[Filtered]',
         };
       };
-
-    it 'filters sensitive cookies of Set-Cookie' => sub {
-      is_deeply $pii_scrubber->headers({
-        'Set-Cookie' => 'sessionid=abc; Path=/; HttpOnly', }),
-        { 'Set-Cookie' => 'sessionid=[Filtered]; Path=/; HttpOnly' };
-    };
 
     it 'scrubs URLs in headers' => sub {
       is_deeply $scrubber->headers({
@@ -213,52 +214,65 @@ describe 'Sentry::DataScrubber' => sub {
     };
 
     it 'scrubs repeated headers' => sub {
-      is_deeply $pii_scrubber->headers(
-        { Cookie => ['lang=de', 'token=abc'], 'X-Api-Key' => ['a', 'b'] }),
-        {
-          Cookie      => ['lang=de',    'token=[Filtered]'],
-          'X-Api-Key' => ['[Filtered]', '[Filtered]']
-        };
-    };
-
-    it 'filters sensitive cookies of joined Cookie headers' => sub {
-      is_deeply $pii_scrubber->headers(
-        { Cookie => 'lang=de, PHPSESSID = abc;csrftoken=x=y' }),
-        { Cookie => 'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]' };
-    };
-
-    it 'filters a sensitive cookie up to the next semicolon' => sub {
       is_deeply $pii_scrubber->headers({
-        Cookie => [
-          'sessionid=abc,secret; theme=dark',
-          'auth_token="a,secret"; x=1',
-          'lang=de, token=a,b=c; x=1',
-        ],
-        'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+        Referer     => ['https://u:p@example.com/', 'https://example.com/'],
+        'X-Api-Key' => ['a',                        'b']
         }),
         {
-          Cookie => [
-            'sessionid=[Filtered]; theme=dark',
-            'auth_token=[Filtered]; x=1',
-            'lang=de, token=[Filtered]; x=1',
-          ],
-          'Set-Cookie' => 'id=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
+          Referer     => ['https://example.com/', 'https://example.com/'],
+          'X-Api-Key' => ['[Filtered]',           '[Filtered]']
         };
     };
+  };
 
-    it 'scrubs Cookie headers in linear time' => sub {
+  # A request's cookies may be a string, as in Sentry's protocol
+  describe 'cookies of an event as string' => sub {
+    my $cookies = sub ($header) {
+      $pii_scrubber->event({ request => { cookies => $header } })
+        ->{request}{cookies};
+    };
+
+    it 'are left out without send_default_pii' => sub {
+      is_deeply $scrubber->event({ request => { cookies => 'lang=de' } }),
+        { request => {} };
+    };
+
+    it 'have sensitive ones filtered, also when joined' => sub {
+      is_deeply [
+        $cookies->('lang=de; session=abc'),
+        $cookies->('lang=de, PHPSESSID = abc;csrftoken=x=y'),
+        ],
+        [
+          'lang=de; session=[Filtered]',
+          'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]',
+        ];
+    };
+
+    it 'have a sensitive one filtered up to the next semicolon' => sub {
+      is_deeply [
+        map { $cookies->($_) } 'sessionid=abc,secret; theme=dark',
+        'auth_token="a,secret"; x=1',
+        'lang=de, token=a,b=c; x=1',
+        ],
+        [
+          'sessionid=[Filtered]; theme=dark',
+          'auth_token=[Filtered]; x=1',
+          'lang=de, token=[Filtered]; x=1',
+        ];
+    };
+
+    it 'are scrubbed in linear time' => sub {
       my $cookie_of = sub ($size) {
         join ', ', ('a' . (' ' x $size) . 'b;c=d') x 10;
       };
       linear_ok(
         sub ($size) {
-          my $headers = { Cookie => $cookie_of->($size) };
-          sub { $pii_scrubber->headers($headers) }
+          my $header = $cookie_of->($size);
+          sub { $cookies->($header) }
         },
         1024
       );
-      is_deeply $pii_scrubber->headers({ Cookie => $cookie_of->(8100) }),
-        { Cookie => $cookie_of->(8100) };
+      is $cookies->($cookie_of->(8100)), $cookie_of->(8100);
     };
   };
 

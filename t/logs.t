@@ -11,6 +11,8 @@ use POSIX        ();
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
+use Sentry::Web::Request;
+use Sentry::Web::RequestData;
 use Sys::Hostname qw(hostname);
 use Time::HiRes;
 
@@ -269,6 +271,16 @@ describe 'Sentry::SDK->logger' => sub {
       { level => 'info', body => 'Listed', attributes => [1, 2] });
 
     is_deeply sent_logs->[0]{attributes}, attributes();
+  };
+
+  it 'filters the session cookie of the request being served' => sub {
+    Sentry::Scope->get_isolation_scope->request(Sentry::Web::Request->new(
+      data => Sentry::Web::RequestData->new(session_cookie => 'my_app')
+    ));
+    Sentry::SDK->logger->info('Session', { my_app => 'abc', lang => 'de' });
+
+    is_deeply sent_logs->[0]{attributes},
+      attributes(my_app => '[Filtered]', lang => 'de');
   };
 
   it 'sends cyclic attributes, scrubbed or not' => sub {

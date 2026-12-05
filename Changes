@@ -5,6 +5,11 @@ Revision history for Sentry-SDK
 
   Incompatible changes
 
+    - The Cookie and Set-Cookie headers are always filtered, also with
+      send_default_pii, as in sentry-python: they sent the cookies of
+      names the SDK did not know (other session cookies) in full. With
+      send_default_pii the cookies are still sent apart, sensitive ones
+      filtered.
     - Options that turn something on or off (send_default_pii, debug,
       enable_logs ...) take Perl's and JSON booleans and the words
       true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
@@ -200,6 +205,14 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - More session and login cookies are known by name: Shibboleth's
+      _shibsession_*, oauth2-proxy's _oauth2_proxy, remember-me cookies,
+      WordPress' wordpress_logged_in_* and wordpress_sec_*, ASP.NET's
+      .AspNetCore.Identity.*, .AspNetCore.Cookies and .ASPXAUTH, CAS'
+      CASTGC, and names ending in ticket or tkt (mod_auth_tkt's auth_tkt).
+      The session cookie of Mojolicious::Plugin::SentrySDK is filtered in
+      all data of the events and logs of a request, not only in its
+      request data.
     - Credentials were sent where they were no value of a sensitive name:
       a URL with user info (https://user:password@..., a connection string
       such as postgres://user:password@...) or a token in its query held
