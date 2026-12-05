@@ -2,9 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny  qw(capture_stderr);
-use Local::CpuTime qw(cpu_seconds);
-use Local::Sent    qw(payloads_sent);
+use Capture::Tiny     qw(capture_stderr);
+use Local::LinearTime qw(linear_ok);
+use Local::Sent       qw(payloads_sent);
 use Sentry::Client;
 use Sentry::SDK;
 use Sentry::Tracing::Baggage qw(sentry_entries with_sentry_entries);
@@ -81,12 +81,17 @@ describe 'Sentry::Tracing::Baggage' => sub {
       is_deeply [sentry_entries(undef), sentry_entries('')], [{}, {}];
     };
 
+    # Within the 8192 bytes that are read
     it 'parses members in linear time' => sub {
-      my $member = 'sentry-a=x' . (' ' x 8100) . 'y';
-      my $entries;
-      cmp_ok cpu_seconds(sub { $entries = sentry_entries($member) }), '<',
-        0.1;
-      is_deeply $entries, { a => 'x' . (' ' x 8100) . 'y' };
+      linear_ok(
+        sub ($size) {
+          my $member = 'sentry-a=x' . (' ' x $size) . 'y';
+          sub { sentry_entries($member) }
+        },
+        2000
+      );
+      is_deeply sentry_entries('sentry-a=x' . (' ' x 8100) . 'y'),
+        { a => 'x' . (' ' x 8100) . 'y' };
     };
 
     # https://www.w3.org/TR/baggage/#limits

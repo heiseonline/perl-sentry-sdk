@@ -278,10 +278,15 @@ sub run_app ($class, %env) {
 
 describe 'CGI::Application::Plugin::Sentry' => sub {
   before each => sub {
-    $transport = Mock::Sentry::Transport::HTTP->new;
-    Sentry::Client->stubs(transport => $transport);
+    $transport   = Mock::Sentry::Transport::HTTP->new;
     @hints       = ();
     @hinted_apps = ();
+  };
+
+  around sub ($example) {
+    no warnings 'redefine';
+    local *Sentry::Client::transport = sub {$transport};
+    $example->();
   };
 
   describe 'GET mode1' => sub {
@@ -634,7 +639,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'are left even if finishing the transaction fails' => sub {
-      Sentry::Tracing::Transaction->stubs(finish => sub { die "boom\n" });
+      no warnings 'redefine';
+      local *Sentry::Tracing::Transaction::finish = sub { die "boom\n" };
 
       # run_app dies with what the application wrote to STDERR
       my $stderr = eval { run_app('My::Application'); '' } // $@;
@@ -927,13 +933,11 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     my $sender;
 
     before each => sub {
-      $sender = Mock::Sentry::Sender->new;
-      Sentry::Client->stubs(
-        transport => Sentry::Transport::Http->new(
-          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
-          _sender      => $sender,
-          _loop_sender => $sender,
-        )
+      $sender    = Mock::Sentry::Sender->new;
+      $transport = Sentry::Transport::Http->new(
+        dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+        _sender      => $sender,
+        _loop_sender => $sender,
       );
     };
 
@@ -991,13 +995,11 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     my $sender;
 
     before each => sub {
-      $sender = Mock::Sentry::Sender->new;
-      Sentry::Client->stubs(
-        transport => Sentry::Transport::Http->new(
-          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
-          _sender      => $sender,
-          _loop_sender => $sender,
-        )
+      $sender    = Mock::Sentry::Sender->new;
+      $transport = Sentry::Transport::Http->new(
+        dsn          => Sentry::DSN->parse('https://key@example.com/1'),
+        _sender      => $sender,
+        _loop_sender => $sender,
       );
     };
 

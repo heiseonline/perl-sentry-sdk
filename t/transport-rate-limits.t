@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::CpuTime qw(cpu_seconds);
+use Local::LinearTime qw(linear_ok);
 use Sentry::Transport::RateLimits;
 use Sentry::Transport::Response;
 
@@ -56,12 +56,18 @@ describe 'Sentry::Transport::RateLimits' => sub {
   };
 
   it 'reads entries in linear time' => sub {
-    my $header = '10:error:' . (' ' x 65536) . 'x';
-    my $limits;
-    cmp_ok cpu_seconds(
-      sub { $limits = limits_after(200, 'X-Sentry-Rate-Limits' => $header) }),
-      '<', 0.1;
-    is_deeply until_of($limits, 'error'), [10];
+    my $header_of = sub ($size) { '10:error:' . (' ' x $size) . 'x' };
+    linear_ok(
+      sub ($size) {
+        my $header = $header_of->($size);
+        sub { limits_after(200, 'X-Sentry-Rate-Limits' => $header) }
+      },
+      4096
+    );
+    is_deeply until_of(
+      limits_after(200, 'X-Sentry-Rate-Limits' => $header_of->(65536)),
+      'error'),
+      [10];
   };
 
   it 'prefers X-Sentry-Rate-Limits over Retry-After' => sub {

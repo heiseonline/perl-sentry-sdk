@@ -15,8 +15,8 @@ BEGIN {
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
 use Local::FakeSentry;
-use POSIX ();
-use Time::HiRes;
+use Local::Wait qw(wait_for_exit wait_until);
+use POSIX       ();
 
 use constant { _STARTUP_TIMEOUT => 20, _STOP_TIMEOUT => 20 };
 
@@ -69,14 +69,13 @@ sub start_server ($sentry, $port) {
     ) or POSIX::_exit(1);
   }
 
-  my $until = Time::HiRes::time + _STARTUP_TIMEOUT;
-  until (IO::Socket::INET->new(PeerAddr => "127.0.0.1:$port")) {
-    if (Time::HiRes::time > $until) {
-      kill 'KILL', -$pid;
-      waitpid $pid, 0;
-      die 'The server did not start: ', _slurp("$Dir/server.err");
-    }
-    Time::HiRes::sleep(0.1);
+  if (!wait_until(
+    sub { IO::Socket::INET->new(PeerAddr => "127.0.0.1:$port") },
+    _STARTUP_TIMEOUT
+  )) {
+    kill 'KILL', -$pid;
+    waitpid $pid, 0;
+    die 'The server did not start: ', _slurp("$Dir/server.err");
   }
   return $pid;
 }
@@ -84,14 +83,10 @@ sub start_server ($sentry, $port) {
 # Kills all of it if it takes too long
 sub stop_server ($pid) {
   kill 'TERM', $pid;
-  my $until = Time::HiRes::time + _STOP_TIMEOUT;
-  while (waitpid($pid, POSIX::WNOHANG()) == 0) {
-    if (Time::HiRes::time > $until) {
-      kill 'KILL', -$pid;
-      waitpid $pid, 0;
-      die "The server did not stop\n";
-    }
-    Time::HiRes::sleep(0.1);
+  if (!wait_for_exit($pid, _STOP_TIMEOUT)) {
+    kill 'KILL', -$pid;
+    waitpid $pid, 0;
+    die "The server did not stop\n";
   }
   kill 'KILL', -$pid;    # workers left behind
   return;

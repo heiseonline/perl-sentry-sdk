@@ -3,8 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
+use IO::Select;
 use Local::HttpServer;
-use POSIX ();
+use Local::Wait qw(wait_until);
+use POSIX       ();
 use Sentry::Envelope;
 use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
@@ -37,6 +39,21 @@ sub sender () {
 
 sub discarded () {
   return Sentry::SDK->get_client->transport->client_reports->discarded_events;
+}
+
+# The pid of the sender, once it told it is ready
+sub started ($sender) {
+  return wait_until(sub { $sender->_poll; $sender->_child }, 5)
+    || die "The sender did not start\n";
+}
+
+# Kills the sender and waits until the socket tells it ended, as the
+# transport finds out next. It tells nothing else meanwhile.
+sub kill_sender ($sender) {
+  kill 'KILL', $sender->_child;
+  IO::Select->new($sender->_socket)->can_read(5)
+    or die "The killed sender's socket stays open\n";
+  return;
 }
 
 describe 'Sentry::Transport::SenderProcess' => sub {
@@ -153,16 +170,18 @@ describe 'Sentry::Transport::SenderProcess' => sub {
     it
       'counts what a killed sender got as lost, and sends itself until another may start'
       => sub {
-        my $sentry = slow_sentry(2);
-        Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+        # The server still answers the killed sender for a second: the timeout
+        # leaves room for that, so that "after" is not lost to it on a slow host
+        my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1),
+          "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        Sentry::SDK->init({
+          dsn => dsn($sentry), send_client_reports => 0, http_timeout => 10, });
 
         Sentry::SDK->capture_message('in flight');
         my $sender = sender();
-        my $until  = Time::HiRes::time + 5;
-        $sender->_poll until $sender->_child || Time::HiRes::time > $until;
-        Time::HiRes::sleep(0.2);
-        kill 'KILL', $sender->_child;
-        Time::HiRes::sleep(0.2);
+        started($sender);
+        $sentry->wait_for_request or die "Sentry got no request\n";
+        kill_sender($sender);
 
         capture_stderr {
           Sentry::SDK->capture_message('after');
@@ -194,10 +213,13 @@ describe 'Sentry::Transport::SenderProcess' => sub {
       my $transport = Sentry::SDK->get_client->transport;
       my $sender    = $transport->_sender_process(1);
       $transport->send_envelope(Sentry::Envelope->new);
-      my $until = Time::HiRes::time + 5;
-      $sender->_poll
-        until $sender->_child && !$sender->_inflight->@*
-        || Time::HiRes::time > $until;
+      wait_until(
+        sub {
+          $sender->_poll;
+          $sender->_child && !$sender->_inflight->@*;
+        },
+        5
+      );
       kill 'STOP', $sender->_child;
       return ($transport, $sender);
     };
@@ -299,8 +321,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
 
       $transport->send_envelope($event->('written'));
       $transport->send_envelope($event->('unwritten', 2**24));
-      kill 'KILL', $sender->_child;
-      Time::HiRes::sleep(0.2);
+      kill_sender($sender);
       capture_stderr { Sentry::SDK->flush(5) };
 
       is_deeply [discarded(), sent($sentry)],
@@ -320,8 +341,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
       my ($transport, $sender) = $stopped_sender->($sentry);
 
       $transport->send_envelope($event->('unwritten', 2**24));
-      kill 'KILL', $sender->_child;
-      Time::HiRes::sleep(0.2);
+      kill_sender($sender);
       capture_stderr { Sentry::Transport::SenderProcess->pump_all };
 
       is_deeply sent($sentry), ['unwritten'];
@@ -341,8 +361,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
         my $transport = Sentry::SDK->get_client->transport;
 
         $transport->send_envelope($event->('unwritten', 2**24));
-        kill 'KILL', $sender->_child;
-        Time::HiRes::sleep(0.2);
+        kill_sender($sender);
         capture_stderr { Sentry::Transport::SenderProcess->pump_all };
 
         is_deeply [$transport->_sender_process == $sender, sent($sentry)],
@@ -368,8 +387,13 @@ describe 'Sentry::Transport::SenderProcess' => sub {
 
       Sentry::SDK->capture_message('before');
       my $first = sender();
-      $first->_poll
-        until $first->_inflight->@* == 0 && $first->_child || !$first->_socket;
+      wait_until(
+        sub {
+          $first->_poll;
+          !$first->_inflight->@* && $first->_child || !$first->_socket;
+        },
+        5
+      );
       Sentry::SDK->get_client->transport->disconnect;
       Sentry::SDK->capture_message('after');
       Sentry::SDK->flush(5);

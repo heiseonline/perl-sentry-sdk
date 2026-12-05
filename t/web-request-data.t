@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::CpuTime qw(cpu_seconds);
+use Local::LinearTime qw(linear_ok);
 use Sentry::Web::RequestData;
 use Sentry::Web::RequestData::CGI;
 
@@ -25,12 +25,16 @@ describe 'Sentry::Web::RequestData' => sub {
     };
 
     it 'takes linear time on inner spaces' => sub {
-      my $header = 'a' . (' ' x 65536) . 'b=1;c=2';
-      my $cookies;
-      cmp_ok cpu_seconds(
-        sub { $cookies = Sentry::Web::RequestData->parse_cookies($header) }),
-        '<', 0.1;
-      is_deeply $cookies, { 'a' . (' ' x 65536) . 'b' => 1, c => 2 };
+      my $header_of = sub ($size) { 'a' . (' ' x $size) . 'b=1;c=2' };
+      linear_ok(
+        sub ($size) {
+          my $header = $header_of->($size);
+          sub { Sentry::Web::RequestData->parse_cookies($header) }
+        },
+        4096
+      );
+      is_deeply(Sentry::Web::RequestData->parse_cookies($header_of->(65536)),
+        { 'a' . (' ' x 65536) . 'b' => 1, c => 2 });
     };
   };
 };

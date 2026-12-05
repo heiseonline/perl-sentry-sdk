@@ -1,14 +1,14 @@
 package Local::FakeSentry;
 use Sentry::Base -base;
 
-use File::Temp qw(tempfile);
+use File::Temp  qw(tempfile);
+use Local::Wait ();
 use Mock::Sentry::Sender;
 use Mojo::IOLoop;
 use Mojo::JSON qw(decode_json encode_json);
 use Mojo::Server::Daemon;
 use Mojolicious;
 use POSIX ();
-use Time::HiRes;
 
 # A Sentry for tests of real servers, in a child process: keeps connections
 # alive like Sentry does and records each envelope with the client port of
@@ -105,10 +105,7 @@ sub closed ($self) {
 
 # Waits until $done->() is true, at most $timeout seconds
 sub wait_until ($self, $done, $timeout = 10) {
-  my $until = Time::HiRes::time + $timeout;
-  until ($done->() || Time::HiRes::time > $until) {
-    Time::HiRes::sleep(0.1);
-  }
+  Local::Wait::wait_until($done, $timeout);
   return;
 }
 

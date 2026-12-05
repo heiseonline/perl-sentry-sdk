@@ -1,15 +1,12 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
-use Local::Hermetic;
 use Sentry::Base;
 
-use File::Find ();
+use File::Find         ();
+use Local::PinnedTools qw(require_pinned);
 use Test::More;
 
-# Releases miss the configuration, and other tool versions judge differently
-plan skip_all => 'style is checked in a git checkout only' unless -e '.git';
-plan skip_all => 'Test::PerlTidy required for this test'
-  unless eval { require Test::PerlTidy; 1 };
+require_pinned(qw(Perl::Tidy Test::PerlTidy));
 
 # The files below the directories whose name matches $pattern, sorted
 sub files_below ($pattern, @dirs) {
@@ -21,6 +18,6 @@ sub files_below ($pattern, @dirs) {
 }
 
 ok Test::PerlTidy::is_file_tidy($_, '.perltidyrc'), $_
-  for files_below(qr/\.(?:pm|pl|t|PL)\z/, qw(lib t examples));
+  for files_below(qr/\.(?:pm|pl|t|PL)\z/, qw(lib t examples xt/author));
 
 done_testing;

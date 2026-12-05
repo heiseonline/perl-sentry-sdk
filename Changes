@@ -176,6 +176,28 @@ Revision history for Sentry-SDK
     - PadWalker, a dependency since 2.0.0, is loaded with the SDK: the SDK
       no longer runs on without it (frames then lacked their variables).
 
+  Dependencies
+
+    - Tests: Test::Spec is no longer a test requirement; the tests run with
+      a small spec runner of their own on top of Test::More. Installing
+      the SDK no longer pulls in Test::Deep, Test::Trap, Data::Dump,
+      Tie::IxHash, Package::Stash, Devel::GlobalPhase and their
+      dependencies.
+    - Development: Module::CPANfile (already required by Minilla), which
+      the style tests use to read the pinned tool versions.
+
+  For developers
+
+    - The tests wait for servers and processes by polling or for a signal
+      instead of sleeping fixed times, and check that parsers take linear
+      time by the growth of their CPU time with the input instead of an
+      absolute budget: faster on fast machines, no false failures on slow
+      ones.
+    - The style tests (Perl::Critic, Perl::Tidy, perlimports) moved to
+      xt/author, which the distribution leaves out. They skip with a
+      message when the installed tool differs from the version the
+      cpanfile pins.
+
 2.0.0 2026-12-04T09:08:05Z
 
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the

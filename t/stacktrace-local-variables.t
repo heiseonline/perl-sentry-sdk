@@ -19,16 +19,21 @@ use Try::Tiny;
 our $Transport;
 
 # Where Sentry::Fake (defined by the tests) is loaded from to pass for a
-# module of the SDK: only those of the SDK's directory are. No regex here:
-# Test::Spec picks the tests with the empty pattern, which is the last
-# successful one at file scope. Not a lexical, see $Transport.
+# module of the SDK: only those of the SDK's directory are. Not a lexical,
+# see $Transport.
 our $SDK_FAKE = dirname($INC{'Sentry/Stacktrace.pm'}) . '/Fake.pm';
 
 sub init (%options) {
   $Transport = Sentry::Transport::Memory->new;
   Sentry::Stacktrace::Registry->clear;
+  # The spec runner lives below the project root, but is no application
+  # code: its frames would take the place of those of this file
   Sentry::SDK->init({
-    transport => $Transport, project_root => $FindBin::RealBin, %options });
+    transport      => $Transport,
+    project_root   => $FindBin::RealBin,
+    in_app_exclude => ['Local::Spec'],
+    %options
+  });
   return;
 }
 

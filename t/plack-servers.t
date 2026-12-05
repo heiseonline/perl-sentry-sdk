@@ -11,7 +11,8 @@ use File::Temp qw(tempdir);
 use HTTP::Tiny;
 use IO::Socket::INET;
 use Local::HttpServer;
-use POSIX ();
+use Local::Wait qw(wait_until);
+use POSIX       ();
 use Time::HiRes;
 
 use constant _STARTUP_TIMEOUT => 20;
@@ -92,12 +93,9 @@ sub start_server ($server, $port, $sentry) {
     ) or POSIX::_exit(1);
   }
 
-  my $until = Time::HiRes::time + _STARTUP_TIMEOUT;
-  until (IO::Socket::INET->new(PeerAddr => "127.0.0.1:$port")) {
-    die "The server did not start: ", _slurp("$Dir/server.err")
-      if Time::HiRes::time > $until;
-    Time::HiRes::sleep(0.1);
-  }
+  wait_until(sub { IO::Socket::INET->new(PeerAddr => "127.0.0.1:$port") },
+    _STARTUP_TIMEOUT)
+    or die "The server did not start: ", _slurp("$Dir/server.err");
   return $pid;
 }
 
