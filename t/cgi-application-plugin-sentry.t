@@ -4,6 +4,7 @@ use Local::Spec;
 
 use CGI;
 use Local::Capture qw(capture);
+use Local::Mock    qw(spy stub);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
 use File::Temp   ();
@@ -281,12 +282,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     $transport   = Mock::Sentry::Transport::HTTP->new;
     @hints       = ();
     @hinted_apps = ();
-  };
-
-  around sub ($example) {
-    no warnings 'redefine';
-    local *Sentry::Client::transport = sub {$transport};
-    $example->();
+    stub('Sentry::Client', 'transport', sub {$transport});
   };
 
   describe 'GET mode1' => sub {
@@ -639,8 +635,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'are left even if finishing the transaction fails' => sub {
-      no warnings 'redefine';
-      local *Sentry::Tracing::Transaction::finish = sub { die "boom\n" };
+      stub('Sentry::Tracing::Transaction', 'finish', sub { die "boom\n" });
 
       # run_app dies with what the application wrote to STDERR
       my $stderr = eval { run_app('My::Application'); '' } // $@;
@@ -692,12 +687,15 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'are answers if error_mode answers with a redirect' => sub {
-      no warnings 'redefine';
-      local *My::ApplicationWithNotFoundErrors::error_page = sub ($self, $) {
-        $self->header_type('redirect');
-        $self->header_props(-url => 'https://example.com/login');
-        return '';
-      };
+      stub(
+        'My::ApplicationWithNotFoundErrors',
+        'error_page',
+        sub ($self, $) {
+          $self->header_type('redirect');
+          $self->header_props(-url => 'https://example.com/login');
+          return '';
+        }
+      );
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 
       is_deeply [
@@ -722,9 +720,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'are captured once if error_mode dies with them' => sub {
-      no warnings 'redefine';
-      local *My::ApplicationWithNotFoundErrors::error_page
-        = sub ($self, $error) { die "error page failed\n" };
+      stub('My::ApplicationWithNotFoundErrors',
+        'error_page', sub ($self, $error) { die "error page failed\n" });
       eval {
         run_app('My::ApplicationWithNotFoundErrors',
           QUERY_STRING => 'rm=dies');
@@ -743,9 +740,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
     # A common error_mode answers some exceptions and rethrows the rest
     it 'rethrown by error_mode keep the stack of the run mode' => sub {
-      no warnings 'redefine';
-      local *My::ApplicationWithNotFoundErrors::error_page
-        = sub ($self, $error) { die $error };
+      stub('My::ApplicationWithNotFoundErrors',
+        'error_page', sub ($self, $error) { die $error });
       eval {
         run_app('My::ApplicationWithNotFoundErrors',
           QUERY_STRING => 'rm=dies');
@@ -762,9 +758,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'answered do not stand for a later failure' => sub {
-      no warnings qw(once redefine);
-      local *My::ApplicationWithNotFoundErrors::cgiapp_postrun
-        = sub { die "postrun failed\n" };
+      stub('My::ApplicationWithNotFoundErrors',
+        'cgiapp_postrun', sub { die "postrun failed\n" });
       eval {
         run_app('My::ApplicationWithNotFoundErrors',
           QUERY_STRING => 'rm=dies');
@@ -787,9 +782,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'fail requests whose error_mode sets no status' => sub {
-      no warnings 'redefine';
-      local *My::ApplicationWithNotFoundErrors::error_page
-        = sub ($self, $error) {"error: $error"};
+      stub('My::ApplicationWithNotFoundErrors',
+        'error_page', sub ($self, $error) {"error: $error"});
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 
       is_deeply [
@@ -832,25 +826,23 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
   describe 'request data' => sub {
     it 'is only collected when an event or transaction needs it' => sub {
-      my $collected = 0;
-      my $original  = \&Sentry::Web::RequestData::CGI::body;
-      no warnings 'redefine';
-      local *Sentry::Web::RequestData::CGI::body
-        = sub { $collected++; $original->(@_) };
+      my $bodies = spy('Sentry::Web::RequestData::CGI', 'body');
       local $My::Application::OPTIONS{traces_sample_rate} = 0;
 
       run_app('My::Application', QUERY_STRING => 'rm=not_found');
-      my $without_events = $collected;
+      my $without_events = $bodies->calls;
       run_app('My::Application');
 
-      is_deeply [$without_events, $collected, events->[0]{request}{method}],
-        [0, 1, 'GET'];
+      is_deeply [
+        $without_events, scalar $bodies->calls->@*,
+        events->[0]{request}{method}
+        ],
+        [[], 1, 'GET'];
     };
 
     it 'is left out if collecting it fails' => sub {
-      no warnings 'redefine';
-      local *Sentry::Web::RequestData::CGI::headers
-        = sub { die "broken query\n" };
+      stub('Sentry::Web::RequestData::CGI',
+        'headers', sub { die "broken query\n" });
 
       # run_app dies with what the application wrote to STDERR
       my $stderr = eval {
@@ -945,11 +937,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       my $out = File::Temp->new;
       my @printed_when_sending;
       my $send = \&Mock::Sentry::Sender::send;
-      no warnings 'redefine';
-      local *Mock::Sentry::Sender::send = sub ($self, @requests) {
-        push @printed_when_sending, -s $out->filename;
-        return $self->$send(@requests);
-      };
+      stub(
+        'Mock::Sentry::Sender',
+        'send',
+        sub ($self, @requests) {
+          push @printed_when_sending, -s $out->filename;
+          return $self->$send(@requests);
+        }
+      );
 
       {
         open my $stdout, '>', $out->filename or die $!;
@@ -971,11 +966,14 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       my ($torn_down, @torn_down_when_sending);
       local $My::Application::On_teardown = sub { $torn_down = 1 };
       my $send = \&Mock::Sentry::Sender::send;
-      no warnings 'redefine';
-      local *Mock::Sentry::Sender::send = sub ($self, @requests) {
-        push @torn_down_when_sending, $torn_down;
-        return $self->$send(@requests);
-      };
+      stub(
+        'Mock::Sentry::Sender',
+        'send',
+        sub ($self, @requests) {
+          push @torn_down_when_sending, $torn_down;
+          return $self->$send(@requests);
+        }
+      );
 
       my $out = run_app('My::Application');
 

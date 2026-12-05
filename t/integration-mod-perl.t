@@ -11,6 +11,7 @@ use Apache2::ServerUtil;
 use APR::Table;
 use CGI;
 use Local::Capture qw(capture stderr_of);
+use Local::Mock    qw(stub);
 use Local::ModPerl qw(serve);
 use Local::Sent    qw(payloads_sent);
 use Sentry::Runtime;
@@ -376,8 +377,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
   }
 
   it 'leaves the scopes of the process alone if it cannot clean up' => sub {
-    no warnings 'redefine';
-    local *APR::Pool::cleanup_register = sub (@) { die "no cleanup\n" };
+    stub('APR::Pool', 'cleanup_register', sub (@) { die "no cleanup\n" });
     capture {
       serve(request(), sub ($r) { })
     };
@@ -471,8 +471,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
     # The number of PostReadRequest handlers per server after setting up
     sub registered (@servers) {
-      no warnings 'redefine';
-      local *Apache2::ServerUtil::server = sub ($class) { $servers[0] };
+      stub('Apache2::ServerUtil', 'server', sub ($class) { $servers[0] });
       Sentry::Integration::ModPerl->new->setup_once(sub (@) { });
       return [
         map { scalar(($_->handlers->{PerlPostReadRequestHandler} // [])->@*) }

@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Mock    qw(stub);
 use Local::Options qw(set_options);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::JSON qw(decode_json encode_json false true);
@@ -917,8 +918,7 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'of the SDK are logged and return undef' => sub {
-      no warnings 'redefine';
-      local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
+      stub('Sentry::Client', '_prepare_event', sub { die "sdk broken\n" });
 
       my $event_id;
       my $stderr = stderr_of { $event_id = $client->capture_message('x') };
@@ -998,8 +998,7 @@ describe 'Sentry::Client' => sub {
     it 'count failures of callbacks and of the SDK' => sub {
       set_options($client, before_send => sub { die "broken\n" });
       stderr_of { $client->capture_message('x') };
-      no warnings 'redefine';
-      local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
+      stub('Sentry::Client', '_prepare_event', sub { die "sdk broken\n" });
       stderr_of { $client->capture_event($transaction->('tx', 0)) };
 
       is_deeply $transport->discarded_events,

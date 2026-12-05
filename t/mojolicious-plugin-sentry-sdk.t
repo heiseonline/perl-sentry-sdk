@@ -6,6 +6,7 @@ use Local::Options qw(set_options);
 use Local::NeedsMojolicious;
 
 use Local::Capture    qw(stderr_of);
+use Local::Mock       qw(spy stub);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
 use IO::Socket::IP;
@@ -373,8 +374,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'keeps the exception of the application when capturing fails' => sub {
-    no warnings 'redefine';
-    local *Sentry::Client::capture_exception = sub { die "sdk broken\n" };
+    stub('Sentry::Client', 'capture_exception', sub { die "sdk broken\n" });
     my $rendered_exception;
     $t->app->hook(
       before_render => sub ($c, $args) {
@@ -671,9 +671,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'keeps the response when the SDK fails' => sub {
-    no warnings 'redefine';
-    local *Sentry::Tracing::Transaction::finish = sub { die "sdk broken\n" };
-    local *Sentry::Client::capture_message      = sub { die "sdk broken\n" };
+    stub('Sentry::Tracing::Transaction', 'finish',
+      sub { die "sdk broken\n" });
+    stub('Sentry::Client', 'capture_message', sub { die "sdk broken\n" });
 
     my $stderr = stderr_of {
       $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
@@ -951,11 +951,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'collects the request data once per request' => sub {
-    my $collected = 0;
-    my $original  = \&Sentry::Web::RequestData::Mojo::body;
-    no warnings 'redefine';
-    local *Sentry::Web::RequestData::Mojo::body
-      = sub { $collected++; $original->(@_) };
+    my $bodies = spy('Sentry::Web::RequestData::Mojo', 'body');
 
     $t->get_ok('/')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 2;
@@ -963,7 +959,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my ($transaction)
       = grep { $_->{envelope}{items}[0]{header}{type} eq 'transaction' }
       $http->requests->@*;
-    is_deeply [$collected, $transaction->{body}{request}{method}], [1, 'GET'];
+    is_deeply [scalar $bodies->calls->@*,
+      $transaction->{body}{request}{method}],
+      [1, 'GET'];
   };
 
   it 'does not carry a span of the process scopes into requests' => sub {

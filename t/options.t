@@ -5,6 +5,7 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Cwd            qw(getcwd);
 use JSON::PP       ();
+use Local::Mock    qw(stub);
 use Local::Options qw(unset_options);
 use Sentry::Options;
 use Sentry::Transport::Memory;
@@ -130,8 +131,7 @@ describe 'Sentry::Options' => sub {
   };
 
   it 'leaves server_name empty if the host name is unknown' => sub {
-    no warnings 'redefine';
-    local *Sys::Hostname::hostname = sub { die "Cannot get host name\n" };
+    stub('Sys::Hostname', 'hostname', sub { die "Cannot get host name\n" });
 
     is_deeply normalized_with_warnings({}),
       [{ %DEFAULTS, server_name => undef }, []];

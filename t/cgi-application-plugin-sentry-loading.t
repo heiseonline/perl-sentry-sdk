@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture);
+use Local::Mock    qw(stub);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::SDK;
@@ -86,12 +87,7 @@ describe 'CGI::Application::Plugin::Sentry loaded without import' => sub {
   before each => sub {
     $transport        = Mock::Sentry::Transport::HTTP->new;
     @scopes_in_prerun = ();
-  };
-
-  around sub ($example) {
-    no warnings 'redefine';
-    local *Sentry::Client::transport = sub {$transport};
-    $example->();
+    stub('Sentry::Client', 'transport', sub {$transport});
   };
 
   for my $class (qw(My::Base My::App My::OtherApp)) {

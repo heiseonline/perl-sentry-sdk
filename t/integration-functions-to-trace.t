@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture               qw(stderr_of);
+use Local::Mock                  qw(stub);
 use Sentry::Integration::Patcher ();
 use Sentry::SDK;
 use Sentry::Scope;
@@ -117,10 +118,8 @@ describe 'functions_to_trace' => sub {
 
     # The callback never runs: no other test may name Later::Module
     my @modules;
-    no warnings 'redefine';
-    local *Sentry::Integration::Patcher::when_loaded = sub ($module, $cb) {
-      push @modules, $module;
-    };
+    stub('Sentry::Integration::Patcher',
+      'when_loaded', sub ($module, $cb) { push @modules, $module });
     init({ qualified_name => 'Later::Module::run' }) for 1 .. 3;
 
     is_deeply \@modules, ['Later::Module'];

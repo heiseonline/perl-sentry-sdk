@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Grouping::App;
+use Local::Mock qw(spy);
 use Sentry::SDK;
 use Sentry::Test;
 
@@ -270,17 +271,14 @@ describe 'Grouping' => sub {
       $app->plugin('SentrySDK');
       $app->routes->namespaces(['My']);
       $app->routes->get('/hello')->to('controller#hello');
-      my $original = \&Mojolicious::Plugin::SentrySDK::_name_route_callbacks;
-      my $walks    = 0;
-      no warnings 'redefine';
-      local *Mojolicious::Plugin::SentrySDK::_name_route_callbacks
-        = sub ($route) {
-          $walks++ if $route == $app->routes;
-          $original->($route);
-        };
+      my $walks
+        = spy('Mojolicious::Plugin::SentrySDK', '_name_route_callbacks');
       Test::Mojo->new($app)->get_ok('/hello')->content_is('hi') for 1 .. 3;
 
-      is_deeply [$walks, Sub::Util::subname(\&My::Controller::hello)],
+      is_deeply [
+        scalar(grep { $_->[0] == $app->routes } $walks->calls->@*),
+        Sub::Util::subname(\&My::Controller::hello)
+        ],
         [1, 'main::__ANON__'];
     };
 

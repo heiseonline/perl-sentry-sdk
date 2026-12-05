@@ -5,6 +5,7 @@ use Local::NeedsMojolicious;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
+use Local::Mock   qw(spy stub);
 use Local::Scopes qw(fresh_scopes);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
@@ -118,15 +119,11 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       my $settled = 0;
       $promise->then(sub (@) { $settled++ })->then(sub (@) { $settled++ });
 
-      my $bound = 0;
-      my $bind  = \&Sentry::Scope::bind_scopes;
-      no warnings 'redefine';
-      local *Sentry::Scope::bind_scopes
-        = sub (@args) { $bound++; $bind->(@args) };
+      my $bind_scopes = spy('Sentry::Scope', 'bind_scopes');
       $promise->resolve;
       Mojo::IOLoop->one_tick while $settled < 2;
 
-      is_deeply [$settled, $bound], [2, 0];
+      is_deeply [$settled, $bind_scopes->calls], [2, []];
     };
 
     it 'not once the process exits, neither those of promises' => sub {
@@ -135,8 +132,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       $promise->then(sub (@) { push @ran, 'then' });
       Mojo::IOLoop->timer(0 => sub { push @ran, 'timer' });
 
-      no warnings 'redefine';
-      local *Sentry::Integration::MojoIOLoop::is_exiting = sub {1};
+      stub('Sentry::Integration::MojoIOLoop', 'is_exiting', sub {1});
       $promise->resolve;
       Mojo::IOLoop->one_tick for 1 .. 3;
 

@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Mock qw(spy stub stub_env);
+use Time::HiRes ();
 
 # The test helpers replacing methods and environment variables
 # (Local::Mock). Some examples check what the one before left: they run in
@@ -83,6 +84,16 @@ describe 'stub' => sub {
 
   it 'restored nested stubs to the own method' => sub {
     is $Child->own, 'own';
+  };
+
+  it 'keeps the prototype of a function' => sub {
+    stub('Time::HiRes', 'time', sub () {42});
+
+    is_deeply [Time::HiRes::time(), prototype \&Time::HiRes::time], [42, ''];
+  };
+
+  it 'restored the function with its prototype' => sub {
+    isnt Time::HiRes::time(), 42;
   };
 
   it 'needs code' => sub {

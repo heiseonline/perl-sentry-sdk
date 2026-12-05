@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Options qw(set_options);
 use Local::Capture qw(stderr_of);
+use Local::Mock    qw(stub);
 use Local::Scopes  qw(fresh_scopes);
 use Data::Dumper   ();
 use Scalar::Util   qw(refaddr);
@@ -911,10 +912,8 @@ describe 'Sentry::Scope' => sub {
     it 'tolerate a client returning nothing (e.g. a mock in app tests)' =>
       sub {
         my $silent = Mock::Sentry::Client->new;
-        no warnings 'redefine';
-        local *Mock::Sentry::Client::capture_message   = sub {return};
-        local *Mock::Sentry::Client::capture_exception = sub {return};
-        local *Mock::Sentry::Client::capture_event     = sub {return};
+        stub('Mock::Sentry::Client', $_, sub {return})
+        for qw(capture_message capture_exception capture_event);
         my $scope = Sentry::Scope->get_current_scope->set_client($silent);
 
         is_deeply [

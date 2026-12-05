@@ -4,9 +4,10 @@ use Sentry::Base;
 use B    ();
 use Carp qw(croak);
 use Exporter 'import';
-use Local::Spec ();
-use mro         ();
-use Sub::Util   qw(set_subname);
+use Local::Spec  ();
+use mro          ();
+use Scalar::Util qw(set_prototype);
+use Sub::Util    qw(set_subname);
 
 our @EXPORT_OK = qw(stub spy stub_env);
 
@@ -49,8 +50,13 @@ sub _replace ($class, $method, $make) {
   };
   my $calls = Local::Mock::Calls->new;
   my $code  = $make->($original);
-  _install($class, $method,
-    set_subname($name, sub { push $calls->{calls}->@*, [@_]; goto &$code }));
+  my $wrapper
+    = set_subname($name, sub { push $calls->{calls}->@*, [@_]; goto &$code });
+
+  # A function with a prototype (e.g. Time::HiRes::time) keeps it: perl
+  # warns of a mismatch otherwise, and compiled calls rely on it
+  set_prototype(\&$wrapper, prototype $own) if $own && defined prototype $own;
+  _install($class, $method, $wrapper);
   Local::Spec::on_finish(sub { _restore($class, $method, $own) });
   return $calls;
 }
