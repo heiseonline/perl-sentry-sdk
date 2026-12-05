@@ -1448,9 +1448,10 @@ local::lib or Carton's C<local/lib/perl5>). These options override that for
 the given module name prefixes: C<My::Shared> matches C<My::Shared> and
 C<My::Shared::Util>, but not C<My::SharedUtil>. C<in_app_include> takes
 precedence. Frames of templates (whose module is the template's name, e.g.
-C<shop/index.tt>) are told by the template's file the same way; those
-without a file (text, a C<DATA> section) are application code. These
-options take a template by its whole name only.
+C<shop/index.tt>) are application code wherever the template's file lies,
+also outside of L</project_root> (e.g. a template directory apart from
+the code), but in a library directory (templates shipped with a module).
+These options override that, taking a template by its whole name only.
 
 =head3 before_send
 

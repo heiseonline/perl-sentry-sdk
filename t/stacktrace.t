@@ -366,9 +366,9 @@ describe 'Sentry::Stacktrace' => sub {
     };
   };
 
-  # As for Perl files, and as sentry-python does for Django and Jinja2
-  # templates by their file: application code below the project root, not
-  # in library directories, unless in_app_include/in_app_exclude say so
+  # Templates are application code, wherever the application keeps them
+  # (e.g. a template root shared by several checkouts), but those shipped in
+  # a library; in_app_include/in_app_exclude decide first
   describe 'frames of templates in the application' => sub {
     my $in_app = sub (%origin) {
       my $origin = Sentry::Stacktrace::Origin->new(
@@ -394,8 +394,8 @@ describe 'Sentry::Stacktrace' => sub {
       ];
     };
 
-    it 'are told by the file of the template' => sub {
-      is_deeply $in_app->(), [!!1, !!0, !!0, !!1];
+    it 'are application code unless in a library directory' => sub {
+      is_deeply $in_app->(), [!!1, !!0, !!1, !!1];
     };
 
     it 'follow in_app_include and in_app_exclude by template name' => sub {
@@ -403,7 +403,7 @@ describe 'Sentry::Stacktrace' => sub {
         in_app_include => ['mojo/debug.html.ep'],
         in_app_exclude => ['shop/index.tt']
         ),
-        [!!0, !!1, !!0, !!1];
+        [!!0, !!1, !!1, !!1];
     };
   };
 

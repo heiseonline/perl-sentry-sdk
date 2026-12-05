@@ -77,10 +77,11 @@ Revision history for Sentry-SDK
       of the error. Existing issues of template errors split up. The
       frames of the Mojo::Exception itself are left as Mojo::Template made
       them, but for that frame of a compile error.
-    - Frames of templates are application code (in_app) by the template's
-      file, as Perl files are: below project_root and not in a library
-      directory, unless in_app_include/in_app_exclude name the template;
-      templates without a file are, as before.
+    - Frames of templates shipped in a library directory (site_perl, a
+      dist's share directory ...) are no longer application code (in_app);
+      all others still are, wherever the templates live, as project_root
+      does not tell for templates. in_app_include/in_app_exclude take a
+      template by its name.
 
   Documentation
 

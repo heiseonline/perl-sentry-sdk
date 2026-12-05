@@ -112,12 +112,7 @@ sub tt (%config) {
 describe 'Sentry::Integration::TemplateToolkit' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
-    # The templates are in a temporary directory, outside of the working one
-    Sentry::SDK->init({
-      transport          => $transport,
-      traces_sample_rate => 1,
-      project_root       => '/',
-    });
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1, });
   };
 
   it 'records templates and those they include' => sub {

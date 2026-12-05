@@ -37,8 +37,7 @@ for my $name (keys %templates) {
 my $HELPER_DIE_LINE;
 my $STACK;
 
-# Everything but libraries is application code
-my $origin = Sentry::Stacktrace::Origin->new(project_root => '/');
+my $origin = Sentry::Stacktrace::Origin->new;
 
 # The frames of templates as sent, of frames in caller() layout
 sub template_frames ($caller_frames) {

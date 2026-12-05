@@ -282,8 +282,8 @@ base name of their file only, which would put the errors of
 C<a/index.html.ep> and C<b/index.html.ep> into one issue. Their source
 context (see L<Sentry::SDK/"include_source_context">) is that of the file
 the template was read from, none for templates of a C<DATA> section or
-rendered from text, and they are application code by that file (see
-L<Sentry::SDK/"in_app_include, in_app_exclude">). A template that fails to
+rendered from text, and they are application code unless that file is in
+a library directory (see L<Sentry::SDK/"in_app_include, in_app_exclude">). A template that fails to
 compile gets a frame at the line perl names, as if its code ran there; the
 frame calling it then names no subroutine, also in the frames of the
 L<Mojo::Exception>. The frames of a Mojo::Exception are left as they are

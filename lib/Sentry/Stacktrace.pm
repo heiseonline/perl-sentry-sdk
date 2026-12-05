@@ -173,19 +173,16 @@ sub _build_frames ($self) {
       ? ($filename->path, $filename->name)
       : ($origin->abs_path($filename), $origin->filename($filename));
 
-    # Templates are application code by their file, as Perl files; those
-    # without one by their name, which is relative
-    my $code_file = _is_template_file($filename)
-      ? $abs_path // $name
-      : $filename;
     push @frames,
       Sentry::Stacktrace::Frame->new(
-        module                 => _names_code($module) ? $package : undef,
-        abs_path               => $abs_path,
-        filename               => $name,
-        line                   => $line,
-        function               => _function($enclosing, $outer),
-        in_app                 => $origin->is_in_app($package, $code_file),
+        module   => _names_code($module) ? $package : undef,
+        abs_path => $abs_path,
+        filename => $name,
+        line     => $line,
+        function => _function($enclosing, $outer),
+        in_app   => _is_template_file($filename)
+        ? $origin->is_template_in_app($package, $abs_path)
+        : $origin->is_in_app($package, $filename),
         include_source_context => $self->include_source_context,
         vars                   => $vars,
       );
