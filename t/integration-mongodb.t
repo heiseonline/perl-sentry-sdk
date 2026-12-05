@@ -24,7 +24,9 @@ sub doc (@pairs) {
 describe 'Sentry::Integration::MongoDB' => sub {
   my ($span, @events, $client);
 
-  # What the driver sends to the callback for a command
+  # What the driver sends to the callback for a command, from the line
+  # $outcome_line: where query source sees the driver called
+  my $outcome_line;
   my $run = sub (
     $command,
     $outcome = 'command_succeeded',
@@ -38,6 +40,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
     );
     my $callback = $client->monitoring_callback;
     $callback->({ %event, type => 'command_started', command => $command });
+    $outcome_line = __LINE__ + 1;
     $callback->({ %event, type => $outcome, durationSecs => 0.001 });
   };
 
@@ -215,6 +218,23 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
     is_deeply [map { $_->description } $span->spans->@*],
       ['{"find":"users","filter":{"name":"jane"}}'];
+  };
+
+  it 'names the code of slow commands' => sub {
+    init_db_client(
+      enable_db_query_source       => 1,
+      db_query_source_threshold_ms => 0
+    );
+    $run->(doc(find => 'users'));
+
+    my %data = $span->spans->[0]->data->%*;
+    my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
+    is_deeply \%code,
+      {
+        'code.filepath' => 't/integration-mongodb.t',
+        'code.lineno'   => $outcome_line,
+        'code.function' => 'main::__ANON__',
+      };
   };
 
   # As everywhere in the SDK: credentials are no personal data

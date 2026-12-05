@@ -113,6 +113,24 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       ];
   };
 
+  it 'names the code of slow operations' => sub {
+    init_db_client(
+      enable_db_query_source       => 1,
+      db_query_source_threshold_ms => 0
+    );
+    my $line = __LINE__ + 1;
+    $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
+
+    my %data = $span->spans->[0]->data->%*;
+    my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
+    is_deeply \%code,
+      {
+        'code.filepath' => 't/integration-net-ldap.t',
+        'code.lineno'   => $line,
+        'code.function' => 'main::__ANON__',
+      };
+  };
+
   it 'marks failed operations' => sub {
     my $result
       = $ldap->bind('cn=admin,dc=example,dc=com', password => 'wrong');

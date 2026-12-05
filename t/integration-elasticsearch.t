@@ -117,6 +117,28 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
       ['GET /articles/_doc/4711'];
   };
 
+  it 'names the code of slow requests' => sub {
+    init_db_client(
+      enable_db_query_source       => 1,
+      db_query_source_threshold_ms => 0
+    );
+    my $server
+      = Local::HttpServer->start(response('200 OK', '{"found":true}'));
+    my $es   = $client_of->($server);
+    my $line = __LINE__ + 1;
+    $es->get(index => 'articles', id => '4711');
+    $server->requests;
+
+    my %data = $span->spans->[0]->data->%*;
+    my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
+    is_deeply \%code,
+      {
+        'code.filepath' => 't/integration-elasticsearch.t',
+        'code.lineno'   => $line,
+        'code.function' => 'main::__ANON__',
+      };
+  };
+
   it 'takes the status of failed requests and rethrows' => sub {
     my $server = Local::HttpServer->start(
       response('400 Bad Request', '{"error":{"type":"parsing_exception"}}'),
