@@ -20,9 +20,9 @@ Revision history for Sentry-SDK
       Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.
       Span contexts of start_transaction and start_child leave unknown
       keys out with a warning (once per class and keys) instead of
-      keeping them unused. Subclasses made with `use parent` (e.g. own
-      transports) take any argument as before. Migration: fix the names
-      the error or warning shows.
+      keeping them unused. Transports written with `use parent
+      "Sentry::Transport"` take any argument as before. Migration: fix the
+      names the error or warning shows.
 
   Dependencies
 

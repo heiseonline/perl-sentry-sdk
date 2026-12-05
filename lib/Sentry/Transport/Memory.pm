@@ -3,6 +3,9 @@ use Sentry::Base 'Sentry::Transport';
 
 use Sentry::Transport::ClientReports ();
 
+# Also for subclasses the application makes of it, as for integrations
+Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
+
 has envelopes => sub { [] };
 
 sub send_envelope ($self, $envelope) {

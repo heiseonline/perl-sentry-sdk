@@ -128,6 +128,18 @@ describe 'Sentry::Transport::Memory' => sub {
     like $@,
       qr/\ASentry::Transport::Memory: unknown arguments envelope at \Q${\ __FILE__}\E line/;
   };
+
+  it 'rejects unknown arguments also for subclasses of the application' =>
+    sub {
+      {
+
+        package Local::RecordingTransport;
+        use parent -norequire, 'Sentry::Transport::Memory';
+      }
+      eval { Local::RecordingTransport->new(envelope => []) };
+
+      like $@, qr/\ALocal::RecordingTransport: unknown arguments envelope at/;
+    };
 };
 
 runtests;

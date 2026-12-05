@@ -16,6 +16,9 @@ use Sentry::Transport::Sender::Mojo     ();
 use Sentry::Transport::State            ();
 use Time::HiRes;
 
+# Also for subclasses the application makes of it, as for integrations
+Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
+
 # Sentry::Transport::Queue and Sentry::Transport::SenderProcess are loaded
 # where they are used: only processes serving requests need them, not the
 # sender process, which sends with this transport too and should stay small.
