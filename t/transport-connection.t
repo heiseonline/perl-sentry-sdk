@@ -157,6 +157,8 @@ subtest 'certificates are verified against ca_certs or the defaults' => sub {
     Sentry::Transport::Connection->new(url => HTTPS)->ssl_options,
     Sentry::Transport::Connection->new(url => HTTPS, ca_certs => '/ca.pem')
       ->ssl_options,
+    Sentry::Transport::Connection->new(url => HTTP, ca_certs => '/ca.pem')
+      ->ssl_options,
     ],
     [
       {
@@ -167,7 +169,9 @@ subtest 'certificates are verified against ca_certs or the defaults' => sub {
         SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
         SSL_ca_file     => '/ca.pem'
       },
-    ];
+      {},
+    ],
+    'none for an http Sentry';
 };
 
 done_testing;

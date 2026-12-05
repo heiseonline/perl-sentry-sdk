@@ -118,7 +118,13 @@ has _sentry_url => sub ($self) {
 };
 
 sub new ($class, @args) {
-  return reject_unknown_attributes($class->SUPER::new(@args));
+  my $self = reject_unknown_attributes($class->SUPER::new(@args));
+
+  # Loaded now for an https Sentry, i.e. by init in a server's parent
+  # process, so that the workers it forks share it rather than each loading
+  # it with its first event
+  require IO::Socket::SSL if $self->dsn && $self->dsn->protocol eq 'https';
+  return $self;
 }
 
 sub from_options ($class, $options) {
