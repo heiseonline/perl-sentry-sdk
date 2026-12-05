@@ -81,15 +81,18 @@ on 'test' => sub {
   recommends 'XML::LibXSLT';
 };
 
-# The tools that judge the code (t/critic.t, t/tidy.t, t/imports.t) at exact
-# versions: each release may judge differently and fail the build without a
-# code change. For developers, tidy-all and CI alike; bump them deliberately,
-# together with the reformatting.
+# The tools that judge the code (xt/author/critic.t, tidy.t, imports.t) at
+# exact versions: each release may judge differently and fail the build
+# without a code change. For developers, tidy-all and CI alike; bump them
+# deliberately, together with the reformatting. The tests skip with other
+# versions.
 on 'develop' => sub {
   requires 'App::perlimports',    '== 0.000067';
   requires 'CPAN::Uploader',      '0';
   # Generates META.json, Build.PL and README.md, and drives the release
   requires 'Minilla',             '== v3.3.2';
+  # Reads these pins for the style tests of xt/author
+  requires 'Module::CPANfile',    '0';
   requires 'PPI',                 '== 1.291';
   requires 'Perl::Critic',        '== 1.156';
   requires 'Perl::Tidy',          '== 20260826';

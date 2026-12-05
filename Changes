@@ -60,6 +60,8 @@ Revision history for Sentry-SDK
       the SDK no longer pulls in Test::Deep, Test::Trap, Data::Dump,
       Tie::IxHash, Package::Stash, Devel::GlobalPhase and their
       dependencies.
+    - Development: Module::CPANfile (already required by Minilla), which
+      the style tests use to read the pinned tool versions.
 
   For developers
 
@@ -68,6 +70,10 @@ Revision history for Sentry-SDK
       time by the growth of their CPU time with the input instead of an
       absolute budget: faster on fast machines, no false failures on slow
       ones.
+    - The style tests (Perl::Critic, Perl::Tidy, perlimports) moved to
+      xt/author, which the distribution leaves out. They skip with a
+      message when the installed tool differs from the version the
+      cpanfile pins.
 
 2.0.0 2026-12-04T09:08:05Z
 

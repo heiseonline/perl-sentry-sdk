@@ -59,6 +59,7 @@
             "App::perlimports" : "== 0.000067",
             "CPAN::Uploader" : "0",
             "Minilla" : "== v3.3.2",
+            "Module::CPANfile" : "0",
             "PPI" : "== 1.291",
             "Perl::Critic" : "== 1.156",
             "Perl::Tidy" : "== 20260826",
