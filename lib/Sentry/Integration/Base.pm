@@ -459,8 +459,10 @@ are then responsible for checking whether they are enabled.
 
 Override to add to or drop the events of the clients using the integration,
 like sentry-javascript's C<processEvent>. Returns the event, changed or
-not, or C<undef> to drop it; an integration that dies drops it, too, with
-an error in the log. Called for every event (errors, messages, transactions,
+not, or C<undef> to drop it. If the integration dies, the event goes on as
+it was given to it (changes it made in place stay), with the error in the
+debug log, like event processors (see L<Sentry::Scope/"add_event_processor">).
+Called for every event (errors, messages, transactions,
 feedback) of a client whose L<integrations|Sentry::SDK/"integrations">
 include this one, with the client capturing it. Clients without the
 integration, e.g. one created for tests, never call it.

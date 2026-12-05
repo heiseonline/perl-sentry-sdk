@@ -22,6 +22,11 @@ Revision history for Sentry-SDK
       called without arguments: own integrations declaring the processor
       callback in its signature drop it and override process_event instead
       (see MIGRATION.md).
+    - An event processor (of a scope, global, or process_event of an
+      integration) that dies no longer drops the event: the event goes on
+      as it was given to the processor, and the error is logged with debug
+      only, like sentry-python's capture_internal_exceptions. Returning
+      undef still drops it.
     - The option pii_denylist names personal data (parameters, keys,
       headers), matched like denylist, which is filtered only without
       send_default_pii, like sentry-python's EventScrubber does with its

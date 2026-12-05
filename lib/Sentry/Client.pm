@@ -180,17 +180,18 @@ has _event_processing_integrations => sub ($self) {
 };
 
 # Its own integrations only: the client may not be the one in effect, e.g.
-# one created for tests. Like an event processor, one returning undef or
-# dying drops the event.
+# one created for tests. As with event processors, undef drops the event,
+# an integration that dies costs its changes only.
 sub apply_integrations ($self, $event, $hint = undef) {
   for my $integration ($self->_event_processing_integrations->@*) {
+    my $given = $event;
     $event = try_catch(
       sub { $integration->process_event($event, $hint, $self) },
       sub ($error) {
-        logger->error(
+        logger->log(
           ref($integration)
-            . " failed to process the event, dropping it: $error");
-        return undef;
+            . " failed to process the event, keeping it as it was: $error");
+        return $given;
       }
     ) // return undef;
   }

@@ -776,14 +776,16 @@ sub apply_to_event ($self, $event, $hint = undef, $client = undef) {
     $self->event_processors->@*,
   );
 
-  # A processor returning undef drops the event, so does a failing one
+  # Returning undef drops the event. A processor that dies costs its changes,
+  # not the event, like sentry-python's capture_internal_exceptions.
   foreach my $processor (@event_processors) {
+    my $given = $event;
     $event = try_catch(
       sub { $processor->($event, $hint) },
       sub ($error) {
-        logger->error(
-          "An event processor failed, dropping the event: $error");
-        return undef;
+        logger->log(
+          "An event processor failed, keeping the event as it was: $error");
+        return $given;
       }
     );
     return undef if !defined $event;
@@ -1014,7 +1016,12 @@ event processors.
 
 Event processors get every event captured in the scope and return it,
 changed or not, or C<undef> to drop it. Error processors only get events
-with an exception and run first.
+with an exception and run first. A processor that dies costs its changes,
+not the event: the event goes on as it was given to it (changes made in
+place before dying stay), and the error is logged with
+L<Sentry::SDK/"debug">, like sentry-python's handling of internal
+exceptions. This holds for global event processors and
+L<Sentry::Integration::Base/"process_event"> as well.
 
 =head2 propagation_context
 
