@@ -63,7 +63,10 @@ sub DESTROY ($self) {
 
   # Perl ends the program with $! or $? as exit status. The exception is
   # the one for guards further out, also if code in $on_unwind throws one.
-  local ($@, $!, $?);                                                 ## no critic (Variables::RequireInitializationForLocalVars)
+  # Hooks it runs see $@ as a destructor does without the SDK: the
+  # exception perl unwinds with, or what the caller had.
+  local $@ = $@;
+  local ($!, $?);                                                     ## no critic (Variables::RequireInitializationForLocalVars)
   local ($Thrown, $Catching_height) = ($Thrown, $Catching_height);    ## no critic (Variables::ProhibitLocalVars)
   my $arguments = $self->[_ARGUMENTS];
   try_catch(

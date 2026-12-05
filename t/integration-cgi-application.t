@@ -362,6 +362,31 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       ];
   };
 
+  # As without the SDK: the error is captured in CGI::Application's error
+  # hook, whose callbacks see an empty $@; the transaction ends while perl
+  # unwinds, where a destructor sees the exception it unwinds with
+  it 'shows hooks run while a request unwinds its exception in $@' => sub {
+    my %seen;
+    my $seeing = sub ($name) {
+      return sub ($event, $) {
+        use warnings FATAL => 'uninitialized';
+        $seen{$name} = "$@";
+        return $event;
+      };
+    };
+    Sentry::SDK->init({
+      transport               => $transport,
+      traces_sample_rate      => 1,
+      before_send             => $seeing->('before_send'),
+      before_send_transaction => $seeing->('before_send_transaction'),
+    });
+    my $error
+      = eval { run_app('My::Plain', QUERY_STRING => 'rm=dies'); '' } // $@;
+
+    is_deeply \%seen,
+      { before_send => '', before_send_transaction => $error };
+  };
+
   it 'captures exceptions while the application is created' => sub {
     my $error = eval { run_app('My::DyingSetup'); '' } // $@;
 
