@@ -247,17 +247,26 @@ PERL
 # Database transactions in the backend; two recounts at the same time, the
 # second waiting for the first's lock on the row
 is system(@compose, qw(exec -T backend perl -MHTTP::Tiny -e), <<'PERL', $run), 0, 'database transactions';
-my $http = HTTP::Tiny->new(timeout => 10, default_headers => { 'X-E2E-Run' => $ARGV[0] });
+# No keep-alive: Starman closes an idle connection after one second, the very
+# time the wait below comes, and HTTP::Tiny retries no reset connection
+my $http = HTTP::Tiny->new(timeout => 10, keep_alive => 0, default_headers => { 'X-E2E-Run' => $ARGV[0] });
 my %expected = ('/transfers/1' => 200, '/transfers/2' => 400, '/deliveries/3' => 200, '/stocktakes/4' => 200);
-my @failed = grep { $http->get("http://127.0.0.1:5000$_")->{status} != $expected{$_} } sort keys %expected;
+sub get { $http->get("http://127.0.0.1:5000$_[0]") }
+sub failure { my ($path, $response) = @_; "$path: $response->{status} $response->{content}" }
+my @failed = map { my $r = get($_); $r->{status} == $expected{$_} ? () : failure($_, $r) } sort keys %expected;
 my $pid = fork // die "fork: $!\n";
-if (!$pid) { exit($http->get('http://127.0.0.1:5000/recounts/3/hold')->{success} ? 0 : 1) }
+if (!$pid) {
+  my $response = get('/recounts/3/hold');
+  print STDERR failure('/recounts/3/hold', $response), "\n" if !$response->{success};
+  exit !$response->{success};
+}
 # Time for the first to lock the row, which it holds for three seconds
 select undef, undef, undef, 1;
-push @failed, 'wait' if !$http->get('http://127.0.0.1:5000/recounts/3/wait')->{success};
+my $wait = get('/recounts/3/wait');
+push @failed, failure('/recounts/3/wait', $wait) if !$wait->{success};
 waitpid $pid, 0;
-push @failed, 'hold' if $?;
-print STDERR "failed: @failed\n" if @failed;
+push @failed, 'hold (see above)' if $?;
+print STDERR map {"failed: $_\n"} @failed;
 exit !!@failed;
 PERL
 
