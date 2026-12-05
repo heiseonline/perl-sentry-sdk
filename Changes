@@ -64,6 +64,10 @@ Revision history for Sentry-SDK
       finally or await. Callbacks of the loop get one closure instead of
       three. A promise with three callbacks costs some 30 instead of
       48 us.
+    - Redis commands outside a transaction only build their breadcrumb
+      (nothing at all with breadcrumbs off), and the data scrubber of a
+      client is made once instead of per command and per outgoing HTTP
+      request.
 
   Fixes
 

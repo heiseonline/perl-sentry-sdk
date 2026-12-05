@@ -138,19 +138,29 @@ sub _callback ($args) {
 
 sub _command ($self, $client, $redis, $name, $args, $cb, $call,
   $reply_of = $CLIENT{$client}{reply}) {
-  my $command = Sentry::Integration::Base::guarded(sub {
-    my $described = $self->_describe($client, $redis, $name, $args);
-    $self->add_breadcrumb({
-      type     => 'query',
-      category => 'redis',
-      message  => $described->{db}{description},
-      data     => { 'db.operation' => $described->{name} },
-    })
-      if $self->breadcrumbs;
-    return $described;
-  }) or return $cb ? $call->($cb) : $call->();
+  my $parent
+    = $self->tracing
+    && Sentry::Integration::Base::guarded(
+      sub { Sentry::Scope->get_active_span });
 
-  return $self->_send_non_blocking($command, $cb, $call) if $cb;
+  # Commands may be sent by the thousand: described only for what records
+  # them
+  my $command = ($parent || $self->breadcrumbs)
+    && Sentry::Integration::Base::guarded(sub {
+      my $described
+      = $self->_describe($client, $redis, $name, $args, !!$parent);
+      $self->add_breadcrumb({
+        type     => 'query',
+        category => 'redis',
+        message  => $described->{query},
+        data     => { 'db.operation' => $described->{name} },
+      })
+      if $self->breadcrumbs;
+      return $described;
+    });
+  return $cb ? $call->($cb) : $call->() if !$parent || !$command;
+
+  return $self->_send_non_blocking($command, $parent, $cb, $call) if $cb;
 
   return $self->_send($command, $call, $reply_of)
     if defined wantarray || !$command->{cache};
@@ -165,9 +175,9 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
 # (sending died, the connection was lost and the client dropped its
 # callbacks, the client went away before reading the replies) ends them as
 # failed when it is freed.
-sub _send_non_blocking ($self, $command, $cb, $call) {
-  my $on_reply
-    = Sentry::Integration::Base::guarded(sub { $self->_start($command, $cb) });
+sub _send_non_blocking ($self, $command, $parent, $cb, $call) {
+  my $on_reply = Sentry::Integration::Base::guarded(
+    sub { $self->_start($command, $parent, $cb) });
   return $call->($on_reply // $cb);
 }
 
@@ -200,8 +210,7 @@ sub _send ($self, $command, $call, $reply_of) {
 
 # A non-blocking command: its spans end when the reply arrives. Returns
 # the callback ending them.
-sub _start ($self, $command, $cb) {
-  my $parent     = $self->tracing && Sentry::Scope->get_active_span or return;
+sub _start ($self, $command, $parent, $cb) {
   my $origin     = $self->origin;
   my $cache_span = $command->{cache}
     && $parent->start_child({ origin => $origin, $command->{cache}->%* });
@@ -227,34 +236,33 @@ sub _start ($self, $command, $cb) {
   };
 }
 
-# The span contexts of a command
-sub _describe ($self, $client, $redis, $name, $args) {
+# The command's name, arguments and description, and with $spans the span
+# contexts
+sub _describe ($self, $client, $redis, $name, $args, $spans) {
   if ($CONTAINER{$name} && $args->@*) {
     my ($subcommand, @rest) = $args->@*;
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
   }
+  my $query   = _safe_command($name, $args);
+  my %command = (name => $name, args => $args, query => $query);
+  return \%command if !$spans;
+
   my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
-
-  my $query   = _safe_command($name, $args);
-  my %command = (
-    name => $name,
-    args => $args,
-    db   => {
-      op          => 'db.redis',
-      description => $query,
-      data        => {
-        'db.system.name'    => 'redis',
-        'db.driver.name'    => $client,
-        'db.operation.name' => $name,
-        'db.namespace'      => "$database",
-        'db.query.text'     => $query,
-        defined $host
-        ? ('server.address' => $host, 'server.port' => $port)
-        : (),
-      },
+  $command{db} = {
+    op          => 'db.redis',
+    description => $query,
+    data        => {
+      'db.system.name'    => 'redis',
+      'db.driver.name'    => $client,
+      'db.operation.name' => $name,
+      'db.namespace'      => "$database",
+      'db.query.text'     => $query,
+      defined $host
+      ? ('server.address' => $host, 'server.port' => $port)
+      : (),
     },
-  );
+  };
 
   my $op       = $CACHE_OP{$name};
   my @keys     = !$op ? () : $MULTI_KEY{$name} ? $args->@* : $args->[0];
