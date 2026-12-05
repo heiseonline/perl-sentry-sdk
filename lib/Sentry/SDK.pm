@@ -1601,7 +1601,10 @@ Limits for the data of contexts, extra, user, request and breadcrumbs:
 structures deeper than C<normalize_depth> levels (default 10) are replaced by
 C<[Object]> or C<[Array]>, only the first C<normalize_max_breadth> (default
 1000) keys or items are kept. Reference cycles are broken, objects are sent
-as the result of their C<TO_JSON> method or as string.
+as the result of their C<TO_JSON> method or as string. At most 100,000
+values of this data are sent per event: references to the same data are
+copied each time, which within these limits could still amount to
+billions of values. Beyond that, structures are replaced as well.
 
 =head3 attach_stacktrace
 

@@ -998,6 +998,36 @@ describe 'Sentry::Client' => sub {
         ];
     };
 
+    # Shared references expand: 1000 references to one list of 1000
+    # references to one list... would take ages and memory
+    it 'limits the values of an event, not only depth and breadth' => sub {
+      my $shared = 'x';
+      $shared = [($shared) x 1000] for 1 .. 4;
+      my $count;
+      $count = sub ($data) {
+        return 1 if ref $data ne 'ARRAY' && ref $data ne 'HASH';
+        my @values = ref $data eq 'ARRAY' ? $data->@* : values $data->%*;
+        my $sum    = 1;
+        $sum += $count->($_) for @values;
+        return $sum;
+      };
+
+      local $SIG{ALRM} = sub { die "timeout\n" };
+      alarm 10;
+      $client->capture_event({
+        message => 'big', extra => { a => $shared, b => $shared } });
+      alarm 0;
+      my $event = $transport->events_sent->[0];
+
+      # Beyond the budget, each level still has its items
+      is_deeply [
+        $count->($event->{extra}) <= 100_000 + 4 * 1000,
+        $event->{extra}{a}[0][0][0][0],
+        $event->{extra}{b},
+        ],
+        [!!1, 'x', '[Array]'];
+    };
+
     it 'cuts strings of breadcrumbs, spans and request data' => sub {
       set_options($client, max_value_length => 5);
       my $span  = Sentry::Tracing::Span->new(description => 'SELECT 1, 2');

@@ -94,6 +94,10 @@ Revision history for Sentry-SDK
       Sentry::* and of application files under a lib/Sentry/ directory as
       if they were the SDK's. Only the SDK's own modules are left out now.
 
+    - Events holding many references to the same data (e.g. a list of
+      1000 references to one list, nested) took exponential time and memory
+      to normalize. The data of an event is limited to 100,000 values.
+
     Options
 
     - An invalid callback given per request (update_callbacks, e.g. by the

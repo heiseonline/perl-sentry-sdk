@@ -38,6 +38,11 @@ use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
+# Values of the data of an event (see Sentry::Normalizer): even a value per
+# few bytes is beyond the 1 MB of an event that sentry-python keeps to and
+# Relay accepts
+use constant _MAX_EVENT_NODES => 100_000;
+
 # Relay accepts at most 100 items per envelope
 use constant _MAX_ITEMS_PER_ENVELOPE => 100;
 
@@ -803,6 +808,7 @@ sub _normalize_event ($self, $event) {
     depth            => $options->{normalize_depth},
     max_breadth      => $options->{normalize_max_breadth},
     max_value_length => $options->{max_value_length},
+    node_budget      => _MAX_EVENT_NODES,
   );
   my %normalized = $event->%*;
 
