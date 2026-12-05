@@ -29,7 +29,7 @@ Revision history for Sentry-SDK
 
     - Scopes reach asynchronous code beyond Mojolicious and AnyEvent, so
       that tags, breadcrumbs and spans set in an asynchronous step land in
-      the unit of work and the transaction that started it, and parallel
+      the unit of work and the root span that started it, and parallel
       units of work do not mix their data. Three new default integrations,
       active once the module is loaded:
       - Future: callbacks of pending futures and async subs of

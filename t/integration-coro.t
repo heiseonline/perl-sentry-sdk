@@ -169,18 +169,13 @@ describe 'Sentry::Integration::Coro' => sub {
 
   it 'makes spans of coros children of the span active at their creation' =>
     sub {
-      my $transaction = Sentry::SDK->start_transaction({ name => 'jobs' });
-      Sentry::SDK->configure_scope(
-        sub ($scope) { $scope->set_span($transaction) });
-      my $coro = async {
-        my $span = Sentry::Scope->get_active_span->start_child({ op => 'job' });
-        $span->finish;
-      };
+      my $root = Sentry::SDK->start_span({ name => 'jobs' });
+      my $coro = async { Sentry::SDK->start_span({ name => 'job' })->end };
       $coro->join;
-      $transaction->finish;
+      $root->end;
 
-      is_deeply [map { $_->{op} } $sentry->last_transaction->{spans}->@*],
-      ['job'];
+      is_deeply [map { [$_->{name}, $_->{parent_span_id}] } $sentry->spans->@*],
+      [['job', "@{[ $root->span_id ]}"], ['jobs', undef]];
     };
 };
 

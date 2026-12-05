@@ -30,7 +30,7 @@ use constant _BUILTIN_LOOPS =>
 # Their watchers and notifiers serve the application's callbacks, which are
 # bound on their way in, or futures: bound, they would keep the scopes of
 # whoever came first (e.g. the resolver, created on its first use, or a
-# pooled connection), its transaction among them, as long as they live.
+# pooled connection), their spans among them, as long as they live.
 use constant _LIBRARY => qr/\A(?:IO|Net)::Async(?:::|\z)/;
 
 # Notifier created by the application => the scopes it was created in, as
@@ -230,8 +230,8 @@ IO::Async count as application: watchers they share are bound to the
 scopes of their first user. Other callbacks can be bound with
 L<Sentry::Scope/"bind_scopes">.
 
-A bound callback keeps the scopes it was bound to, and with them the
-transaction of their span, as long as it is registered: a notifier the
+A bound callback keeps the scopes it was bound to, and with them their
+span and its root span, as long as it is registered: a notifier the
 application keeps beyond a request (a timer in a global variable) keeps
 the request's scopes. Configure such callbacks outside of requests, or
 bind them to other scopes yourself.
