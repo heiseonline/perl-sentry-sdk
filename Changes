@@ -62,6 +62,10 @@ Revision history for Sentry-SDK
       sample_rand and dynamic sampling context: the service samples with
       its own rate. Anyone can send sentry-trace and baggage, so a client
       of a public application could have all its requests sampled.
+    - The option batch_flush_interval sets the seconds after which a batch
+      of logs or metrics is due, default 5 as before: shorter gets them to
+      Sentry sooner, longer sends fewer envelopes. AnyEvent's check for due
+      batches while the loop waits runs at least that often.
     - DBI: errors DBI raises (RaiseError) are reported with the type
       DBI::Error[<SQLSTATE>], or DBI::Error[<driver>:<error code>] where
       the driver reports no specific SQLSTATE (DBD::SQLite, MySQL's client

@@ -355,6 +355,21 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
     cmp_ok $checks, '>=', 2;
   };
 
+  it 'checks as often as batch_flush_interval if that is shorter' => sub {
+    my $checks = 0;
+    no warnings 'redefine';
+    local *Sentry::Client::send_due = sub (@) { $checks++; !!0 };
+    Sentry::Scope->get_global_scope->set_client(
+      Sentry::Client->new(_options => { batch_flush_interval => 0.01 }));
+    my $done = AE::cv;
+    my $wait = AE::timer 0.35, 0, sub { $done->send };
+    wait_for($done);
+    with_client();
+
+    # Every 0.1 seconds, it would be 3 or 4 checks
+    cmp_ok $checks, '>=', 8;
+  };
+
   if ($ENV{PERL_ANYEVENT_MODEL} eq 'EV') {
     # Its loop ends once the application's watchers are gone
     it 'keeps no EV loop running' => sub {

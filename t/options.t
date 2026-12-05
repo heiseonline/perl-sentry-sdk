@@ -24,6 +24,7 @@ my %DEFAULTS = (
   default_integrations        => 1,
   attach_stacktrace           => 0,
   auto_session_tracking       => 1,
+  batch_flush_interval        => 5,
   enable_logs                 => 0,
   environment                 => 'production',
   http_timeout                => 2,
@@ -162,6 +163,7 @@ describe 'Sentry::Options' => sub {
       http_proxy                  => '',
       https_proxy                 => 'http://proxy.example.com:3128',
       http_timeout                => 0.5,
+      batch_flush_interval        => 0.25,
       sample_rate                 => 0.5,
       server_name                 => 'web1',
       trace_propagation_targets   => ['example.com', qr/^https:/],
@@ -329,6 +331,7 @@ describe 'Sentry::Options' => sub {
   it 'validates every documented option' => sub {
     my $result = normalized_with_warnings({
       background_sender           => [],
+      batch_flush_interval        => 0,
       debug                       => {},
       dsn                         => 'sentry.example.com',
       disabled_integrations       => [{}],
@@ -359,6 +362,8 @@ describe 'Sentry::Options' => sub {
         [
           '[Sentry] WARNING: Ignoring invalid option background_sender: '
           . $NO_FLAG,
+          '[Sentry] WARNING: Ignoring invalid option batch_flush_interval: '
+          . 'not a positive number',
           '[Sentry] WARNING: Ignoring invalid option before_send_log: '
           . 'not a code reference',
           "[Sentry] WARNING: Ignoring invalid option debug: $NO_FLAG",
