@@ -60,6 +60,7 @@ my %VALIDATORS = (
   org_id                      => \&_org_id,
   sample_rate                 => \&_rate,
   shutdown_timeout            => \&_non_negative_number,
+  source_context_exclude      => \&_patterns,
   trace_propagation_targets   => \&_patterns,
   traces_sample_rate          => \&_rate,
   transport                   => \&_transport,

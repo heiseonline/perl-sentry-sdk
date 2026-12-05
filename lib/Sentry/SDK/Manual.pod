@@ -1076,6 +1076,13 @@ Bind values of SQL statements are only recorded with this option.
 
 Set to 0 to send no source code lines with stack traces.
 
+=item source_context_exclude
+
+  Sentry::SDK->init({ source_context_exclude => ['conf'] });
+
+Files and directories (relative to the project root) or regexes whose
+source lines are never sent, e.g. configuration holding credentials.
+
 =item include_local_variables
 
 Set to 0 to send no values of variables with stack traces (see

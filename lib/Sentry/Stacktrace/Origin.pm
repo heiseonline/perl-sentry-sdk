@@ -64,6 +64,17 @@ sub filename ($self, $filename) {
   return $filename;
 }
 
+# A path of the options: the file itself or any below the directory.
+# Relative ones are relative to the project root. Symbolic links are not
+# resolved, neither are they in the names of files perl reports.
+sub is_at_or_below ($self, $filename, $path) {
+  my $dir
+    = File::Spec->file_name_is_absolute($path)
+    ? _path($path)
+    : _path(File::Spec->catdir($self->_root, $path));
+  return _is_below(_path(_abs($filename)), $dir);
+}
+
 sub _library_dir_of ($self, $filename) {
   my $path = _path(_abs($filename));
   return first { _is_below($path, $_) } $self->library_dirs->@*;

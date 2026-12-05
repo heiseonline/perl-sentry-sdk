@@ -1039,8 +1039,8 @@ L</debug>, L</auto_session_tracking>
 =item Errors
 
 L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
-L</include_source_context>, L</group_by_context_line>,
-L</include_local_variables>, L</project_root>,
+L</include_source_context>, L</source_context_exclude>,
+L</group_by_context_line>, L</include_local_variables>, L</project_root>,
 L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
 L</max_breadcrumbs>, L</max_attachment_size>
 
@@ -1675,6 +1675,21 @@ L<Sentry::DataScrubber/"text"> finds (URLs with user info, bearer tokens,
 private keys); see L<Sentry::DataScrubber/"source_code"> for what it
 misses. The masking takes the built-in names and L</denylist>, not
 L</event_scrubber>. Set to 0 to send no source code to Sentry.
+
+=head3 source_context_exclude
+
+  Sentry::SDK->init({ source_context_exclude => ['conf', qr/Secrets/] });
+
+Files whose source lines are never sent (nor taken into the fingerprint
+of L</group_by_context_line>), e.g. configuration modules holding
+credentials. A string is a path, relative ones relative to
+L</project_root>: the file itself and every file below it as a directory
+(C<conf> matches C<conf/Db.pm>, not C<conference.pm>). A regex is matched
+against the absolute path of the file. Paths are compared as given,
+symbolic links not resolved: name files as perl loads them (e.g. below
+the same L</project_root>). A single string or regex may be given for a
+list of one. Their frames are sent without source lines, as
+with L</include_source_context> off.
 
 =head3 group_by_context_line
 

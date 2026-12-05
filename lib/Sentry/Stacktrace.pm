@@ -2,6 +2,7 @@ package Sentry::Stacktrace;
 use Sentry::Base -base;
 
 use Hash::Util                 qw(lock_hashref_recurse);
+use List::Util                 qw(any);
 use Sub::Util                  qw(set_subname subname);
 use Sentry::Stacktrace::Frame  ();
 use Sentry::Stacktrace::Origin ();
@@ -74,6 +75,10 @@ sub name_anonymous_sub ($package, $code, $name) {
 has caller_frames          => sub { [] };
 has origin                 => sub { Sentry::Stacktrace::Origin->new };
 has include_source_context => 1;
+
+# Paths (see Sentry::Stacktrace::Origin->is_at_or_below) and regexes of
+# files whose source is not sent
+has source_context_exclude => sub { [] };
 
 # The variables of frames, see Sentry::Stacktrace::LocalVariables
 has local_variables => undef;
@@ -148,16 +153,17 @@ sub _build_frames ($self) {
     $subroutine //= '';
     next if _is_eval_block($caller_frame);
 
-    my $package = _stable_package($module);
+    my $package  = _stable_package($module);
+    my $abs_path = $origin->abs_path($filename);
     push @frames,
       Sentry::Stacktrace::Frame->new(
         module                 => _names_code($module) ? $package : undef,
-        abs_path               => $origin->abs_path($filename),
+        abs_path               => $abs_path,
         filename               => $origin->filename($filename),
         line                   => $line,
         function               => _function($enclosing, $outer),
         in_app                 => $origin->is_in_app($package, $filename),
-        include_source_context => $self->include_source_context,
+        include_source_context => $self->_includes_source_of($abs_path),
         vars                   => $vars,
       );
 
@@ -166,6 +172,14 @@ sub _build_frames ($self) {
   }
 
   return grep { $self->frame_filter->($_) } @frames;
+}
+
+sub _includes_source_of ($self, $abs_path) {
+  return !!0 if !$self->include_source_context;
+  my $origin = $self->origin;
+  return !
+    any { ref $_ ? $abs_path =~ $_ : $origin->is_at_or_below($abs_path, $_) }
+    $self->source_context_exclude->@*;
 }
 
 sub _is_eval_block ($caller_frame) {

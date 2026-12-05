@@ -322,6 +322,7 @@ sub stacktrace_options ($self) {
   return (
     origin                 => $self->_origin,
     include_source_context => $self->_options->{include_source_context},
+    source_context_exclude => $self->_options->{source_context_exclude} // [],
   );
 }
 

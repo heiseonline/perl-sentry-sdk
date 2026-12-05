@@ -30,6 +30,10 @@ Revision history for Sentry-SDK
 
   New features
 
+    - The option source_context_exclude names files and directories (paths
+      relative to project_root, or regexes) whose source lines are never
+      sent nor taken into the fingerprint, e.g. configuration modules
+      holding credentials.
     - DBI: errors DBI raises (RaiseError) are reported with the type
       DBI::Error[<SQLSTATE>], or DBI::Error[<driver>:<error code>] where
       the driver reports no specific SQLSTATE (DBD::SQLite, MySQL's client

@@ -147,6 +147,7 @@ describe 'Sentry::Options' => sub {
       group_by_context_line       => !!0,
       include_local_variables     => !!0,
       include_source_context      => !!0,
+      source_context_exclude      => ['conf',      qr/Secrets\.pm\z/],
       ignore_errors               => ['My::Error', qr/boom/],
       max_breadcrumbs             => 0,
       max_spans                   => 10,
@@ -341,9 +342,10 @@ describe 'Sentry::Options' => sub {
       org_id                      => 'o1',
       send_default_pii            => 'yes',
       strict_trace_continuation   => {},
-      transport_compression_level =>  10,
+      transport_compression_level => 10,
       shutdown_timeout            => -1,
-      transport_queue_size        =>  0,
+      source_context_exclude      => [[]],
+      transport_queue_size        => 0,
     });
 
     is_deeply $result,
@@ -379,6 +381,8 @@ describe 'Sentry::Options' => sub {
           '[Sentry] WARNING: Ignoring invalid option org_id: not a number',
           '[Sentry] WARNING: Ignoring invalid option shutdown_timeout: '
           . 'not a non-negative number',
+          '[Sentry] WARNING: Ignoring invalid option source_context_exclude: '
+          . 'not a string or regex',
           '[Sentry] WARNING: Ignoring invalid option '
           . "strict_trace_continuation: $NO_FLAG",
           '[Sentry] WARNING: Ignoring invalid option '

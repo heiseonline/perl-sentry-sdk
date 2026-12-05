@@ -17,7 +17,7 @@ sub unset_options () {
     integrations max_attachment_size max_breadcrumbs max_request_body_size max_spans
     max_value_length normalize_depth normalize_max_breadth org_id project_root
     record_sql_params release sample_rate send_client_reports send_default_pii
-    server_name shutdown_timeout strict_trace_continuation
+    server_name shutdown_timeout source_context_exclude strict_trace_continuation
     trace_propagation_targets traces_sample_rate traces_sampler transport
     transport_compression_level transport_queue_size);
 }
