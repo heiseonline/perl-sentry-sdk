@@ -72,9 +72,19 @@ sub map_query_pairs ($self, $code) {
   # Pairs at even indices, separators between them
   my @parts = split /([&;])/, $query, -1;
   for my $pair (@parts[grep { $_ % 2 == 0 } 0 .. $#parts]) {
-    $pair = $code->($pair, unescape($pair =~ s/=.*//sr =~ tr/+/ /r));
+    $pair = $code->($pair, _name_of($pair));
   }
   return join '', @parts;
+}
+
+# The unescaped names of the query's pairs
+sub query_names ($self) {
+  my $query = $self->query // return ();
+  return map { _name_of($_) } split /[&;]/, $query, -1;
+}
+
+sub _name_of ($pair) {
+  return unescape($pair =~ s/=.*//sr =~ tr/+/ /r);
 }
 
 sub unescape ($string) {
@@ -121,6 +131,13 @@ The host and, if there is one, the port.
 =head2 to_string
 
 The URL.
+
+=head2 query_names
+
+  my @names = $url->query_names;
+
+The unescaped names of the pairs of the query, as L</map_query_pairs> passes
+them; none without query.
 
 =head2 map_query_pairs
 

@@ -3,27 +3,6 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
-  Incompatible changes
-
-    - Options that turn something on or off (send_default_pii, debug,
-      enable_logs ...) take Perl's and JSON booleans and the words
-      true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
-      SENTRY_SEND_DEFAULT_PII: send_default_pii => "false" sent personal
-      data. Other values are ignored with a warning. Migration: pass
-      booleans or one of those words.
-    - before_send, before_send_transaction and event processors get stack
-      traces as they are sent (hashes with "lineno", source lines and
-      variables), no longer as objects of the SDK. Migration: hooks that
-      called methods of frames read the fields of Sentry's protocol.
-    - The constructors of the SDK's classes die on unknown arguments, as
-      those of integrations and transports did: a misspelt argument, e.g.
-      Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.
-      Span contexts of start_transaction and start_child leave unknown
-      keys out with a warning (once per class and keys) instead of
-      keeping them unused. Transports written with `use parent
-      "Sentry::Transport"` take any argument as before. Migration: fix the
-      names the error or warning shows.
-
   Dependencies
 
     - IO::Compress::Gzip is no longer used; Compress::Raw::Zlib (core,
@@ -43,6 +22,14 @@ Revision history for Sentry-SDK
       called without arguments: own integrations declaring the processor
       callback in its signature drop it and override process_event instead
       (see MIGRATION.md).
+    - The option pii_denylist names personal data (parameters, keys,
+      headers), matched like denylist, which is filtered only without
+      send_default_pii, like sentry-python's EventScrubber does with its
+      pii_denylist.
+    - The option source_context_exclude names files and directories (paths
+      relative to project_root, or regexes) whose source lines are never
+      sent nor taken into the fingerprint, e.g. configuration modules
+      holding credentials.
     - The option trust_incoming_sampling (enabled by default) set to false
       continues incoming traces without the caller's sampling decision,
       sample_rand and dynamic sampling context: the service samples with
@@ -133,16 +120,23 @@ Revision history for Sentry-SDK
 
   Documentation
 
-    - Scrubbing goes by names only, values (a password in a URL, a message
-      or a variable) are not inspected; server-side scrubbing is
-      recommended as safety net. Sessions name the user by id, username or
-      email address regardless of send_default_pii, as sentry-python does.
+    - What scrubbing does not catch (a password in a message or an
+      exception, a token in free text, a credit card number under a
+      harmless key) is documented; server-side scrubbing is recommended as
+      safety net. Sessions name the user by id, username or email address
+      regardless of send_default_pii, as sentry-python does.
     - Sentry::SDK (WITHOUT CLIENT) documents what its functions, those of
       Sentry::Scope, logger and metrics return before init, without DSN
       and after close: they work quietly and send nothing.
 
   Performance
 
+    - A form body above max_request_body_size as the client sent it is
+      dropped before it is scrubbed and encoded, as a JSON body is by its
+      raw size and as in sentry-python: a big upload of form fields was
+      scrubbed and encoded in full only to be left out. A body that only
+      scrubbing (e.g. of a long token) brought below the limit is left out
+      now as well.
     - Instrumented calls, the requests of CGI::Application and of the Plack
       middleware, the callbacks of Mojo::IOLoop and Sentry::SDK->monitor
       no longer catch and rethrow exceptions to finish their spans: that
@@ -196,6 +190,14 @@ Revision history for Sentry-SDK
       the workers of a preforking server share it.
 
   Fixes
+
+    - The constructors of the SDK's classes die on unknown arguments, as
+      those of integrations and transports did: a misspelt argument, e.g.
+      Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.
+      Span contexts of start_transaction and start_child leave unknown
+      keys out with a warning (once per class and keys) instead of
+      keeping them unused. Transports written with `use parent
+      "Sentry::Transport"` take any argument as before.
 
     Events that were lost
 
@@ -304,6 +306,64 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - The Cookie and Set-Cookie headers are always filtered, also with
+      send_default_pii, as in sentry-python: they sent the cookies of
+      names the SDK did not know (other session cookies) in full. With
+      send_default_pii the cookies are still sent apart, sensitive ones
+      filtered.
+    - Options that turn something on or off (send_default_pii, debug,
+      enable_logs ...) take Perl's and JSON booleans and the words
+      true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
+      SENTRY_SEND_DEFAULT_PII: send_default_pii => "false" sent personal
+      data. Other values are ignored with a warning.
+    - Source lines of stack traces and the fingerprint built from them
+      (group_by_context_line) sent hard-coded credentials, e.g.
+      connect(password => 'S3cret'); Relay's scrubbing does not reach
+      either. String literals assigned to sensitive names are masked
+      (password => '[Filtered]'), and URLs with user info, bearer tokens
+      and private keys as in other values. Only issues whose frames have
+      such lines regroup once.
+    - More session and login cookies are known by name: Shibboleth's
+      _shibsession_*, oauth2-proxy's _oauth2_proxy, remember-me cookies,
+      WordPress' wordpress_logged_in_* and wordpress_sec_*, ASP.NET's
+      .AspNetCore.Identity.*, .AspNetCore.Cookies and .ASPXAUTH, CAS'
+      CASTGC, and names ending in ticket or tkt (mod_auth_tkt's auth_tkt).
+      The session cookie of Mojolicious::Plugin::SentrySDK is filtered in
+      all data of the events and logs of a request, not only in its
+      request data.
+    - Credentials were sent where they were no value of a sensitive name:
+      a URL with user info (https://user:password@..., a connection string
+      such as postgres://user:password@...) or a token in its query held
+      by a variable or a URI object, a header value "Bearer ..." in a
+      variable named $header. Every string of the scrubbed data (request
+      data, extra, user, the data of breadcrumbs and spans, the variables
+      of frames, the attributes of logs and metrics, other headers) is now
+      scrubbed by its form as well: URLs lose user info and the values of
+      sensitive query and fragment parameters, and bearer tokens, basic
+      credentials, passwords of DBI data sources and private keys (PEM)
+      become [Filtered]. New method Sentry::DataScrubber->text.
+    - The same applies to the message of events and breadcrumbs and to
+      the body of logs, e.g. what Mojo::Log or Log::Log4perl logged:
+      $log->info("fetching $url") sent the password in $url. Exception
+      values, span descriptions, tags and contexts are left alone, as in
+      sentry-python.
+    - Named arguments in lists, e.g. the local variable
+      @login = (user => 'jane', password => '...'), sent the password: only
+      the keys of hashes were checked. A list whose elements at even
+      positions all look like names has the value after a sensitive name
+      filtered now.
+    - More names are taken for credentials and always filtered: the
+      symfony session cookie (the last name of sentry-python's
+      DEFAULT_DENYLIST that was missing), one-time passwords (totp, hotp),
+      authkey, LDAP and database passwords (bindpw, LDAP_BINDPW, dbpass),
+      SSH and PEM keys (ssh_key, privkey, ssl_pem), HMAC signatures
+      (X-Shopify-Hmac-Sha256), client_assertion, SAMLRequest, SAMLart,
+      nonces (_wpnonce), PKCE's code_verifier, connection strings (db_url,
+      redis_url, mongodb_uri, amqp_url, conn_str, connection_string ...)
+      and payment data (cvv, cvc, card_number, iban, ssn). "code" is
+      filtered where it is the authorization code of an OAuth flow: next to
+      state, session_state, redirect_uri, grant_type, code_verifier or
+      client_id.
     - MongoDB: fields named like credentials (password, api_key ...) are
       filtered from command descriptions also with send_default_pii, as
       everywhere else in the SDK. With it, the documents of a command were
@@ -318,6 +378,12 @@ Revision history for Sentry-SDK
       of events (denylist, event_scrubber), before before_send_log and
       before_send_metric: logger->info("...", { password => ... }) sent the
       password.
+    - A log or metric whose attributes held a cyclic structure (a tree
+      whose nodes point back to their parent) hung the process: scrubbing
+      recursed endlessly. Their references are normalized like event data
+      now, cycles broken and objects (e.g. a URI) turned into their string
+      or TO_JSON data, before they are scrubbed; Sentry::DataScrubber breaks
+      cycles itself as well. Attributes that are no hash are left out.
 
     Grouping
 
@@ -348,6 +414,9 @@ Revision history for Sentry-SDK
 
     Event data
 
+    - before_send, before_send_transaction and event processors get stack
+      traces as they are sent (hashes with "lineno", source lines and
+      variables), no longer as objects of the SDK.
     - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die
       messages of code without "use utf8") arrived double encoded, each
       non-ASCII character as two or more wrong ones. They are sent as

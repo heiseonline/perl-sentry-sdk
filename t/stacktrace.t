@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Cwd          qw(getcwd);
 use File::Find   ();
+use File::Path   qw(make_path);
 use File::Spec   ();
 use File::Temp   qw(tempdir);
 use Sentry::JSON qw(decode_json encode_json true);
@@ -21,6 +22,28 @@ sub inner_sub { return Sentry::Stacktrace->from_caller }
 sub outer_sub { $CALL_LINE = __LINE__; return inner_sub() }
 
 describe 'Sentry::Stacktrace' => sub {
+  # Paths relative to the project root, or regexes
+  it 'leaves out the source of files of source_context_exclude' => sub {
+    my $root = tempdir(CLEANUP => 1);
+    make_path("$root/conf", "$root/lib");
+    my @files = map {"$root/$_"} qw(conf/Db.pm conference.pm lib/Secrets.pm
+      lib/App.pm);
+    for my $file (@files) {
+      open my $handle, '>', $file or die "$file: $!";
+      print {$handle} "my \$x = 1;\n";
+      close $handle or die "$file: $!";
+    }
+    my $stacktrace = Sentry::Stacktrace->new(
+      origin => Sentry::Stacktrace::Origin->new(project_root => $root),
+      source_context_exclude =>
+        ['conf/', qr/Secrets\.pm\z/, "$root/lib/App.pm"],
+      caller_frames => [map { ['main', $_, 1, 'main::run'] } reverse @files],
+    );
+
+    is_deeply [map { $_->to_payload->{context_line} }
+        $stacktrace->frames->@*], [undef, 'my $x = 1;', undef, undef];
+  };
+
   my $origin;
 
   before each => sub {

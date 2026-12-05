@@ -108,6 +108,18 @@ describe 'Grouping' => sub {
       ];
   };
 
+  # Like the source lines of the event
+  it 'masks secrets in the lines' => sub {
+    Local::Grouping::App::hard_coded_secret();
+
+    is_deeply fingerprints(),
+      [[
+        '{{ default }}',
+        q{eval { connect_to(password => '[Filtered]'); 1 } or capture($@);},
+        'sub connect_to (%credentials) { die "refused\n" }',
+      ]];
+  };
+
   it 'leaves a fingerprint of the application alone' => sub {
     Sentry::SDK->with_scope(sub ($scope) {
       $scope->set_fingerprint(['expired']);

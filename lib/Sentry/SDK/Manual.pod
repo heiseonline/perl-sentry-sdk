@@ -1034,9 +1034,12 @@ and tokens in cache and Redis keys become C<*>. What the application puts
 into events, e.g. with C<set_user>, is sent as it is, apart from that
 filtering, and so are the values of variables in stack traces (see
 L</"Local variables">). Filtering goes by names (keys, parameters,
-headers) only: a password inside a URL, a message or a variable's value is
-not found. Set up Sentry's server-side data scrubbing (the project's
-I<Security & Privacy> settings, or a Relay of your own) for those. A
+headers, named arguments in lists); values are only searched for URLs with
+user info or tokens in their query, bearer tokens, basic credentials and
+private keys (see L<Sentry::DataScrubber/"text">). A password in a
+message, an exception or free text is not found. Set up Sentry's
+server-side data scrubbing (the project's I<Security & Privacy> settings,
+or a Relay of your own) for those. A
 release health session names the user by id, else name, else email
 address, also without C<send_default_pii>.
 
@@ -1047,13 +1050,22 @@ address, also without C<send_default_pii>.
   Sentry::SDK->init({ send_default_pii => 1 });    # or SENTRY_SEND_DEFAULT_PII=1
 
 Sends cookies, client IP addresses and proxy user headers, and the keys of
-cache spans unmasked. Credentials stay filtered.
+cache spans unmasked. Credentials stay filtered, so do the C<Cookie> and
+C<Set-Cookie> headers: the cookies are sent apart, sensitive ones
+filtered.
 
 =item denylist
 
   Sentry::SDK->init({ denylist => ['customer_number', qr/\Ainternal_/] });
 
 Further names of parameters, headers, cookies and keys to filter.
+
+=item pii_denylist
+
+  Sentry::SDK->init({ pii_denylist => ['birth_date'] });
+
+Names of personal data, filtered like those of C<denylist>, but only
+without C<send_default_pii>.
 
 =item event_scrubber
 
@@ -1078,6 +1090,13 @@ Bind values of SQL statements are only recorded with this option.
 =item include_source_context
 
 Set to 0 to send no source code lines with stack traces.
+
+=item source_context_exclude
+
+  Sentry::SDK->init({ source_context_exclude => ['conf'] });
+
+Files and directories (relative to the project root) or regexes whose
+source lines are never sent, e.g. configuration holding credentials.
 
 =item include_local_variables
 

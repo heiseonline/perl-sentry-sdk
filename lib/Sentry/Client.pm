@@ -42,11 +42,6 @@ use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
-# Values of the data of an event (see Sentry::Normalizer): even a value per
-# few bytes is beyond the 1 MB of an event that sentry-python keeps to and
-# Relay accepts
-use constant _MAX_EVENT_NODES => 100_000;
-
 has _dsn      => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options  => sub { {} };
 has transport => sub ($self) {
@@ -314,6 +309,7 @@ sub stacktrace_options ($self) {
   return (
     origin                 => $self->_origin,
     include_source_context => $self->_options->{include_source_context},
+    source_context_exclude => $self->_options->{source_context_exclude} // [],
   );
 }
 
@@ -505,13 +501,7 @@ sub _count_for_session ($event, $scope, %how) {
 # integrations must not break serialization or bloat the event, e.g. SQL
 # statements of breadcrumbs and spans or header values
 sub _normalize_event ($self, $event) {
-  my $options    = $self->_options;
-  my $normalizer = Sentry::Normalizer->new(
-    depth            => $options->{normalize_depth},
-    max_breadth      => $options->{normalize_max_breadth},
-    max_value_length => $options->{max_value_length},
-    node_budget      => _MAX_EVENT_NODES,
-  );
+  my $normalizer = Sentry::Normalizer->for_event($self->_options);
   my %normalized = $event->%*;
 
   for my $key (qw(contexts extra logentry request user)) {
@@ -682,7 +672,8 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
 
   return undef if !$result;
   my $normalized = $self->_normalize_event($result);
-  my $scrubber   = Sentry::DataScrubber->in_effect($self->_options);
+  my $scrubber   = Sentry::DataScrubber->in_effect($self->_options,
+    $final_scope ? $final_scope->session_cookie : ());
   return $scrubber ? $scrubber->event($normalized) : $normalized;
 }
 

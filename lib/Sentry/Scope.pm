@@ -588,10 +588,17 @@ sub _merged ($self, $client) {
 }
 
 # Logs may come by the thousand: only what they take of the scopes, the
-# trace and the user
+# trace, the user and the request (whose session cookie is scrubbed)
 sub _telemetry_scope ($self, $client) {
   return $self->_merged_attributes($client,
-    qw(client propagation_context span user));
+    qw(client propagation_context span user request));
+}
+
+# The name of the session cookie of the request being served, if its
+# framework tells it; none otherwise
+sub session_cookie ($self) {
+  my $data = $self->request && $self->request->data;
+  return $data ? grep {defined} $data->session_cookie : ();
 }
 
 sub _merged_attributes ($self, $client, @names) {
@@ -1075,6 +1082,14 @@ Removes the attachments of the scope. Returns the scope.
 
 Internal: the ids logs and metrics are linked by, the trace and the active
 span (C<undef> without tracing or span).
+
+=head2 session_cookie
+
+  my @names = $scope->session_cookie;
+
+The name of the session cookie of the request being served, if its
+framework tells it (see L<Sentry::Web::RequestData>), for the scrubbing
+of events and logs; an empty list otherwise.
 
 =head2 start_transaction
 

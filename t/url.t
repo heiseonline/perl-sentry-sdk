@@ -88,6 +88,14 @@ subtest 'map_query_pairs' => sub {
     ['<a>&<password>;<b c>&<>&<d>;<>', undef, 'a=1'];
 };
 
+subtest 'query_names' => sub {
+  is_deeply [
+    [Sentry::URL->parse('/?a=1&pass%77ord=x;b+c&&d=1=2;')->query_names],
+    [Sentry::URL->parse('/p')->query_names],
+    ],
+    [['a', 'password', 'b c', '', 'd', ''], []];
+};
+
 subtest 'unescape' => sub {
   is Sentry::URL::unescape('a+b%21%zz'), 'a+b!%zz';
 };

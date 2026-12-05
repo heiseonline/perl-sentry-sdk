@@ -558,6 +558,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     is_deeply \@signals_of, [[], ['QUIT']];
   };
 
+  # Also where the application puts it, like the names of the denylist
   it 'filters the session cookie, whatever its name' => sub {
     $t->app->sessions->cookie_name('my_app');
     $t->app->hook(
@@ -565,19 +566,27 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         set_options(Sentry::SDK->get_client, send_default_pii => 1);
       }
     );
+    $t->app->hook(
+      before_dispatch => sub ($c) {
+        Sentry::SDK->set_extra(cookies => { my_app => 'abc', lang => 'de' });
+      }
+    );
 
     $t->get_ok('/' => { Cookie => 'my_app=abc; lang=de' })
       ->status_is(HTTP_OK);
 
-    my $request = $http->requests->[0]{body}{request};
+    my $event = $http->requests->[0]{body};
     is_deeply [
-      $request->{cookies}, $request->{headers}{Cookie},
-      $request->{env}{REMOTE_ADDR}
+      $event->{request}{cookies},
+      $event->{request}{headers}{Cookie},
+      $event->{request}{env}{REMOTE_ADDR},
+      $event->{extra}{cookies},
       ],
       [
         { my_app => '[Filtered]', lang => 'de' },
-        'my_app=[Filtered]; lang=de',
-        '127.0.0.1'
+        '[Filtered]',
+        '127.0.0.1',
+        { my_app => '[Filtered]', lang => 'de' },
       ];
   };
 
