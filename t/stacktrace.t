@@ -2,6 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use File::Find ();
+use File::Spec ();
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Origin;
 
@@ -167,9 +169,14 @@ describe 'Sentry::Stacktrace' => sub {
       my $stacktrace = Sentry::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
-          ['Sentry::Client', '/sdk/Sentry/Client.pm', 1, 'Sentry::Client::x'],
-          ['Try::Tiny',      '/lib/Try/Tiny.pm',      2, 'main::__ANON__'],
-          ['My::App',        '/app/lib/My/App.pm',    3, 'Try::Tiny::try'],
+          [
+            'Sentry::Stacktrace::Origin',
+            '/sdk/Sentry/Stacktrace/Origin.pm',
+            1,
+            'Sentry::Stacktrace::Origin::x'
+          ],
+          ['Try::Tiny', '/lib/Try/Tiny.pm',   2, 'main::__ANON__'],
+          ['My::App',   '/app/lib/My/App.pm', 3, 'Try::Tiny::try'],
           [
             'Mojolicious::Plugin::SentrySDK', '/sdk/SentrySDK.pm',
             4,                                'My::App::handler'
@@ -196,6 +203,51 @@ describe 'Sentry::Stacktrace' => sub {
 
       is_deeply summary($stacktrace),
         [['Some::Framework', 5, undef], ['My::App', 3, 'My::App::go']];
+    };
+
+    # Only the SDK's own modules are noise, not everything named Sentry
+    it 'keeps application code named like the SDK' => sub {
+      local $INC{'Sentry/Shop/Helper.pm'} = '/app/lib/Sentry/Shop/Helper.pm';
+      my $stacktrace = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          ['My::App', $INC{'Sentry/Shop/Helper.pm'}, 1, 'My::App::helper'],
+          [
+            'Sentry::Shop::Order', '/app/lib/Sentry/Shop/Order.pm',
+            2,                     'My::App::go'
+          ],
+          ['main', '/app/script', 3, 'Sentry::Shop::Order::place'],
+        ],
+      );
+
+      is_deeply summary($stacktrace),
+        [
+          [undef,                 3, undef],
+          ['Sentry::Shop::Order', 2, 'Sentry::Shop::Order::place'],
+          ['My::App',             1, 'My::App::go'],
+        ];
+    };
+
+    # Also those that share the module of another package
+    it 'knows every package of the SDK as such' => sub {
+      my $lib = $INC{'Sentry/Stacktrace.pm'} =~ s{Sentry/Stacktrace\.pm\z}{}r;
+      my %module_of;
+      File::Find::find(
+        {
+          no_chdir => 1,
+          wanted   => sub {
+            return if !/\.pm\z/;
+            my $module = File::Spec->abs2rel($_, $lib);
+            open my $fh, '<', $_ or die "$_: $!";
+            $module_of{$_} = $module for map {/\Apackage\s+([\w:]+)/} <$fh>;
+          },
+        },
+        $lib
+      );
+      local @INC{ values %module_of } = map {"$lib$_"} values %module_of;
+
+      is_deeply [grep { !Sentry::Stacktrace->is_sdk_package($_) }
+          sort keys %module_of], [];
     };
 
     it 'classifies frames by their origin' => sub {

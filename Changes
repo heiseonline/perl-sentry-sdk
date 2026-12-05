@@ -90,6 +90,10 @@ Revision history for Sentry-SDK
       They get them as sent now. Migration: hooks reading frames through
       methods read the hash fields of Sentry's protocol instead.
 
+    - Stack traces left out the frames of application packages named
+      Sentry::* and of application files under a lib/Sentry/ directory as
+      if they were the SDK's. Only the SDK's own modules are left out now.
+
     Options
 
     - An invalid callback given per request (update_callbacks, e.g. by the
