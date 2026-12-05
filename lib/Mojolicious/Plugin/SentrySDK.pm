@@ -2,6 +2,7 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
+use Hash::Util::FieldHash           qw(fieldhash);
 use List::Util                      qw(any);
 use Mojo::IOLoop                    ();
 use Scalar::Util                    qw(weaken);
@@ -12,6 +13,8 @@ use Sentry::SDK                     ();
 use Sentry::Transport::Sender::Mojo ();
 use Sentry::Web::Request            qw(guarded);
 use Sentry::Web::RequestData::Mojo  ();
+use Sentry::Stacktrace              ();
+use Sub::Util                       qw(subname);
 
 sub register ($self, $app, $conf) {
   # The release health of the application is that of its requests, as with
@@ -60,6 +63,7 @@ sub register ($self, $app, $conf) {
   $app->hook(
     around_action => sub ($next, $c, $action, $last) {
       guarded(sub { _name_transaction($c) }) if $last;
+      guarded(sub { _name_callbacks($c->app->routes, $action) });
       return Sentry::Integration::DieHandler->in_front($next);
     }
   );
@@ -215,6 +219,37 @@ sub _name_transaction ($c) {
   return;
 }
 
+# Anonymous callbacks (all of a Mojolicious::Lite application) are named
+# after their route ("main::GET /users/:id"), one of several routes after
+# the first. Routes are walked once per anonymous action: one that no route
+# names (e.g. a method installed as anonymous sub) stays anonymous.
+fieldhash my %Walked_for;
+
+sub _name_callbacks ($routes, $action) {
+  return
+       if ref $action ne 'CODE'
+    || subname($action) !~ /::__ANON__\z/
+    || $Walked_for{$action}++;
+  _name_route_callbacks($routes);
+  return;
+}
+
+sub _name_route_callbacks ($route) {
+  for my $child ($route->children->@*) {
+    Sentry::Stacktrace->name_anonymous_sub($child->to->{cb},
+      _route_name($child));
+    _name_route_callbacks($child);
+  }
+  return;
+}
+
+# Mojolicious 9 renamed via to methods
+sub _route_name ($route) {
+  my $methods = $route->can('methods') ? $route->methods : $route->via;
+  return ($methods && $methods->@* ? join('|', $methods->@*) : 'ANY') . ' '
+    . ($route->to_string || '/');
+}
+
 sub _in_request_scope ($c, $cb) {
   my $scopes = $c->stash->{'sentry.scopes'};
   return $scopes ? Sentry::Scope->use_scopes($scopes->@*, $cb) : $cb->();
@@ -273,6 +308,15 @@ or a WebSocket, enter the request's scopes again:
 
 The request data (URL, headers, form parameters) is collected and scrubbed
 only when an event or a sampled transaction needs it.
+
+Anonymous route callbacks (those of L<Mojolicious::Lite> applications) are
+named after their route with L<Sub::Util/set_subname>, e.g.
+C<main::GET /users/:id> (C<ANY> for routes of any method), when the first of
+them runs: Sentry groups stack frames by function, and those of all
+anonymous subroutines of a package look alike. A callback of several routes
+is named after the first one, other anonymous actions (e.g. methods
+installed as anonymous subroutines) keep theirs. The name shows in L<Carp>
+messages as well.
 
 =head2 Plugin order
 

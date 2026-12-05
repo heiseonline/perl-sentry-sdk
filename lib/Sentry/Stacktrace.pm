@@ -2,6 +2,7 @@ package Sentry::Stacktrace;
 use Sentry::Base -base;
 
 use Hash::Util                 qw(lock_hashref_recurse);
+use Sub::Util                  qw(set_subname subname);
 use Sentry::Stacktrace::Frame  ();
 use Sentry::Stacktrace::Origin ();
 
@@ -55,6 +56,18 @@ sub _is_sdk_module ($key) {
 # die) is the application's, thrown where the helper was called
 sub is_helper_package ($package, $name) {
   return exists _HELPERS->{$name};
+}
+
+# Sentry groups frames by function: the frames of all anonymous
+# subroutines of a package look alike. Integrations name the application's
+# callbacks they know by what they are for (a route, a run mode), which
+# stays when the code is edited. Named ones keep their name, also those
+# named already.
+sub name_anonymous_sub ($package, $code, $name) {
+  return if ref $code ne 'CODE';
+  my ($code_package) = subname($code) =~ /\A(.*)::__ANON__\z/s or return;
+  set_subname("${code_package}::$name", $code);
+  return;
 }
 
 # Frames in caller() layout, innermost first, like Mojo::Exception->frames

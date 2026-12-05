@@ -29,6 +29,14 @@ sub fingerprints () {
   return [map { $_->{fingerprint} } $sentry->events->@*];
 }
 
+# The function of the innermost frame of each error
+sub functions () {
+  return [map { $_->{exception}{values}[-1]{stacktrace}{frames}[-1]{function} }
+      $sentry->events->@*];
+}
+
+*My::Controller::hello = sub ($c) { $c->render(text => 'hi') };
+
 sub has_mojolicious () {
   return eval { require Mojolicious; require Test::Mojo; 1 };
 }
@@ -196,6 +204,54 @@ describe 'Grouping' => sub {
             q{$r->any('/payments' => sub ($c) { die "payment failed\n" });}
           ],
         ];
+    };
+
+    it 'names anonymous route callbacks after their route' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      $t->get_ok($_)->status_is(500)
+        for qw(/orders/7 /payments /admin/users /old /older);
+      $t->post_ok('/checkout')->status_is(500);
+
+      is_deeply functions(),
+        [
+          map {"Local::Grouping::App::$_"} 'GET /orders/:id',
+          'ANY /payments',
+          'GET /admin/users',
+          'GET /old', 'GET /old', '_checkout',
+        ];
+    };
+
+    # E.g. a method installed as anonymous sub: no route to name it after
+    it 'looks for other anonymous actions once' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      @My::Controller::ISA = ('Mojolicious::Controller');
+      my $app = Mojolicious->new;
+      $app->log->level('fatal');
+      $app->plugin('SentrySDK');
+      $app->routes->namespaces(['My']);
+      $app->routes->get('/hello')->to('controller#hello');
+      my $original = \&Mojolicious::Plugin::SentrySDK::_name_route_callbacks;
+      my $walks    = 0;
+      no warnings 'redefine';
+      local *Mojolicious::Plugin::SentrySDK::_name_route_callbacks
+        = sub ($route) {
+          $walks++ if $route == $app->routes;
+          $original->($route);
+        };
+      Test::Mojo->new($app)->get_ok('/hello')->content_is('hi') for 1 .. 3;
+
+      is_deeply [$walks, Sub::Util::subname(\&My::Controller::hello)],
+        [1, 'main::__ANON__'];
+    };
+
+    it 'names callbacks of under after their route' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      $t->get_ok('/admin/users')->status_is(500);
+
+      my ($under)
+        = grep { $_->to_string eq '/admin' } $t->app->routes->children->@*;
+      is Sub::Util::subname($under->to->{cb}),
+        'Local::Grouping::App::ANY /admin';
     };
   };
 };

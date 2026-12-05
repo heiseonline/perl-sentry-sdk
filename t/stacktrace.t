@@ -280,6 +280,25 @@ describe 'Sentry::Stacktrace' => sub {
     };
   };
 
+  describe 'name_anonymous_sub()' => sub {
+    it 'names anonymous subroutines in their package' => sub {
+      my $anonymous = sub {1};
+      Sentry::Stacktrace->name_anonymous_sub($anonymous,  'GET /users/:id');
+      Sentry::Stacktrace->name_anonymous_sub(\&outer_sub, 'GET /');
+      Sentry::Stacktrace->name_anonymous_sub('main::outer_sub', 'GET /');
+
+      is_deeply [map { Sub::Util::subname($_) } $anonymous, \&outer_sub],
+        ['main::GET /users/:id', 'main::outer_sub'];
+    };
+
+    it 'keeps the first name' => sub {
+      my $anonymous = sub {1};
+      Sentry::Stacktrace->name_anonymous_sub($anonymous, $_) for qw(a b);
+
+      is Sub::Util::subname($anonymous), 'main::a';
+    };
+  };
+
   describe 'from_caller()' => sub {
     it 'starts at the place the calling subroutine was called' => sub {
       my $innermost = outer_sub()->caller_frames->[0];
