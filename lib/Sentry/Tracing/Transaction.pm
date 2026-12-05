@@ -112,7 +112,8 @@ sub _record_unsampled ($self) {
 
   my $reason = $self->_unsampled_reason;
   $client->record_lost_event($reason, 'transaction');
-  $client->record_lost_event($reason, span => 1 + $self->_descendants($self));
+  $client->record_lost_event($reason,
+    span => 1 + $self->_span_count + $self->_dropped_spans);
   return;
 }
 
@@ -267,8 +268,14 @@ sub _descendants ($self, $span) {
   return map { ($_, $self->_descendants($_)) } $span->spans->@*;
 }
 
-# Called by Sentry::Tracing::Span when it starts a child
+# Called by Sentry::Tracing::Span when it starts a child: whether to keep
+# it. Those of an unsampled transaction are only counted, for the client
+# reports: it is never sent.
 sub _record_span ($self) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  if (defined $self->sampled && !$self->sampled) {
+    $self->_span_count($self->_span_count + 1);
+    return 0;
+  }
   if ($self->_span_count >= $self->max_spans) {
     logger->log('Not recording span, max_spans reached', 'Tracing');
     $self->_dropped_spans($self->_dropped_spans + 1);
@@ -324,7 +331,8 @@ Whether it is sampled is decided when it starts: by an incoming trace's
 sampling decision, else by L<Sentry::SDK/"traces_sample_rate">. Without
 that option (tracing disabled) no transaction is sent, but the
 integrations work as usual. The spans of an unsampled transaction are
-created as usual, but not sent.
+created as usual, but neither kept nor sent; they are only counted for
+the client reports.
 
 =head1 ATTRIBUTES
 

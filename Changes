@@ -75,6 +75,9 @@ Revision history for Sentry-SDK
     - Tags of spans are sent as strings of at most 200 characters, like
       those of events: numbers, booleans and long values were sent as they
       were.
+    - Unsampled transactions no longer keep their spans (up to max_spans)
+      only to count them for the client reports: a long job held up to
+      1000 span objects it would never send. They count all of them now.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
 

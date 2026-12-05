@@ -19,6 +19,7 @@ use Sentry::Client;
 use Sentry::DSN;
 use Sentry::Integration::MojoIOLoop;
 use Sentry::Scope;
+use Sentry::Tracing::Transaction;
 use Sentry::Transport::Http;
 use Sentry::Transport::Queue;
 
@@ -400,8 +401,9 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     };
 
     my $run_traced = sub ($child) {
-      my $transaction = Sentry::Scope->get_current_scope->start_transaction({
-        name => 'job' });
+      # Sampled: unsampled transactions keep no spans
+      my $transaction
+        = Sentry::Tracing::Transaction->new(name => 'job', sampled => 1);
       Sentry::Scope->get_current_scope->set_span($transaction);
       my @parent;
       Sentry::Scope->with_isolation_scope(sub ($scope) {
