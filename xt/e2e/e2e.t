@@ -167,6 +167,8 @@ for my $script (sort keys %cgi_status) {
     "CGI $script: the same response as without the SDK";
 }
 is request('/cgi-bin/shop.pl')->{status}, 200, 'CGI::Application as CGI script';
+is request('/cgi-bin/catalog.pl/storefront/front')->{status}, 200, 'CGI::Application::Dispatch';
+is request('/cgi-bin/catalog.pl/storefront/nope')->{status}, 404, 'Dispatch: unknown run mode';
 
 # With the profile "extended": the integrations beyond the common stack
 if (EXTENDED) {
@@ -364,6 +366,8 @@ my @expected = (
   [cgi      => 'error',       '/cgi-bin/late.pl'],
   [cgi      => 'transaction', '/cgi-bin/download.pl'],
   [cgi      => 'transaction', '#front'],
+  [cgi      => 'transaction', 'GET /storefront/front'],
+  [cgi      => 'transaction', 'GET /:app/:rm'],
 );
 my @expected_extended = (
   [frontend => 'transaction', '/search/'],
@@ -1010,6 +1014,8 @@ subtest 'origin of transactions and spans' => sub {
       'frontend transaction shipping-label' => 'manual',
       'account transaction shipment-sync'   => 'manual',
       'cgi transaction #front'            => 'auto.http.cgi_application',    # adopted from CGI
+      'cgi transaction GET /storefront/front' => 'auto.http.cgi_application',
+      'cgi transaction GET /:app/:rm'         => 'auto.http.cgi_application',
     }->{$name} // $transaction{$service};
     push @wrong, "$name: $origin" if $origin ne $expected;
     for my $span ((entry($event{$name}, 'spans') // [])->@*) {
@@ -1160,6 +1166,21 @@ subtest 'Template Toolkit error through CGI::Application::Plugin::TT' => sub {
     or diag explain \@functions;
   my ($template) = spans($tx, op => 'template.render', description => 'invoice.tt');
   is $template && $template->{status}, 'internal_error', 'span of the failed render';
+};
+
+# Named after the rule of the dispatch table; a run mode the application
+# lacks is the client's error, not the application's
+subtest 'CGI::Application::Dispatch' => sub {
+  my $front   = $event{'cgi transaction GET /storefront/front'};
+  my $missing = $event{'cgi transaction GET /:app/:rm'};
+  plan skip_all => 'not in Sentry' if !$front || !$missing;
+  is_deeply [map { [$_->{title}, $_->{contexts}{trace}{status}] } $front, $missing],
+    [['GET /storefront/front', 'ok'], ['GET /:app/:rm', 'not_found']], 'named after the rule';
+  my $query = $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', field => 'id',
+    query   => qq{e2e_run:$run event.type:error transaction:"GET /:app/:rm"},
+  });
+  is_deeply [api_rows("organizations/$org/events/?$query")], [], 'no error for the unknown run mode';
 };
 
 subtest 'unknown run mode' => sub {
