@@ -275,6 +275,31 @@ describe 'Cron monitoring' => sub {
         [1, ['in_progress', 'error'], 1];
     };
 
+    it 'checks in an error when the code exits with an error status' => sub {
+      my $statuses = sub ($status) {
+        my $program = <<~"PERL";
+          use Sentry::SDK;
+          use Sentry::Transport::Memory;
+          my \$transport = Sentry::Transport::Memory->new;
+          Sentry::SDK->init({ transport => \$transport });
+          END {
+            Sentry::SDK->flush;
+            print join ' ', map { \$_->payload->{status} }
+              map { \$_->items->\@* } \$transport->envelopes->\@*;
+          }
+          Sentry::SDK->monitor('nightly', sub { exit $status });
+          PERL
+        my ($lib) = $INC{'Sentry/SDK.pm'} =~ m{\A(.*)/Sentry/SDK\.pm\z};
+        open my $child, '-|', $^X, "-I$lib", '-e', $program or die $!;
+        my $output = join '', <$child>;
+        close $child;
+        return [$output, $? >> 8];
+      };
+
+      is_deeply [$statuses->(3), $statuses->(0)],
+        [['in_progress error', 3], ['in_progress ok', 0]];
+    };
+
     it 'runs the code without check-ins if they are invalid' => sub {
       my $ran;
       my $job    = sub { $ran = 1 };

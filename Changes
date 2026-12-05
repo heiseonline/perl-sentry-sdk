@@ -65,6 +65,45 @@ Revision history for Sentry-SDK
 
   Performance
 
+    - Instrumented calls, the requests of CGI::Application and of the Plack
+      middleware, the callbacks of Mojo::IOLoop and Sentry::SDK->monitor
+      no longer catch and rethrow exceptions to finish their spans: that
+      happens while perl unwinds the stack. The application's
+      $SIG{__DIE__} runs once per die again, not once more per
+      instrumented layer (e.g. twice instead of five times for a failing
+      DBI query of a CGI::Application behind the Plack middleware), each run
+      costing a stack walk of the SDK's die handler; $^S is as without
+      the SDK.
+    - The die handler, which runs at every die, also of exceptions caught
+      right away, takes the stack without copying its frames and tells a
+      rethrow from another throw of the same message without building
+      strings of every frame: about half the time it took per die.
+    - Local variables are still taken at every die (frames are gone once
+      perl unwinds), but cheaper: of the innermost 5 frames of the
+      application only, arrays and hashes 3 levels deep but with about
+      50 nested values per frame (further structures as [Array] or
+      [Object]), and for up to 200 exceptions thrown per second, beyond
+      which frames carry no variables. The limit of 50 stacks per second counts the events
+      that send variables, not every die: exceptions the application
+      catches no longer use it up, so that reported ones keep their
+      variables.
+    - Backticks and qx// cost almost nothing more with the SDK loaded but
+      not initialized (or without the Subprocess integration): its
+      override of readpipe, which must exist from loading on, passes the
+      command on with goto instead of running the recording path (0.5
+      instead of 3 us per command besides starting the process).
+    - Mojo::IOLoop no longer binds the next tick through which a promise
+      settles: its callbacks are bound when registered with then, catch,
+      finally or await. Callbacks of the loop get one closure instead of
+      three. A promise with three callbacks costs some 30 instead of
+      48 us.
+    - Redis commands outside a transaction only build their breadcrumb
+      (nothing at all with breadcrumbs off), and the data scrubber of a
+      client is made once instead of per command and per outgoing HTTP
+      request.
+    - CGI::Application::Plugin::Sentry compares the options of every
+      request with those it initialized the SDK with by a canonical
+      string of its own instead of Data::Dumper: 47 -> 21 us per request.
     - The sender process loads only what sending needs: no longer the
       worker's half of the transport, IO::Compress::Gzip (envelopes are
       compressed with Compress::Raw::Zlib, loaded with the first large
@@ -120,6 +159,13 @@ Revision history for Sentry-SDK
       Perl code died with them. Errors other modules note there (e.g.
       mod_proxy failing to reach its backend) and errors the application
       captured itself are no longer reported as unhandled exceptions.
+    - The first backticks or qx// run at a place in the code no longer
+      reset $@ of the application's last eval.
+    - A blocking Mojo::UserAgent request that dies (e.g. in a start event
+      handler) finishes its span as failed instead of leaving it open.
+    - The spans of non-blocking Redis commands whose callback is never
+      called (the connection was lost, the client was destroyed before
+      reading the replies) end as failed instead of never.
 
     Tracing
 
@@ -199,6 +245,14 @@ Revision history for Sentry-SDK
       falling back to the default.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
+    - Sentry::SDK->monitor checks in error when the code exits with an
+      error status, and ok when it exits with status 0, instead of
+      leaving the check-in in progress.
+
+  Dependencies
+
+    - PadWalker, a dependency since 2.0.0, is loaded with the SDK: the SDK
+      no longer runs on without it (frames then lacked their variables).
 
   Dependencies
 

@@ -1,13 +1,14 @@
 package Sentry::DataScrubber;
 use Sentry::Base -base;
 
-use Hash::Util    qw(lock_hashref_recurse);
-use List::Util    qw(any);
-use Sentry::JSON  qw(decode_json encode_json);
-use Sentry::Scope ();
-use Sentry::URL   ();
-use Sentry::Try   qw(try_catch);
-use Sentry::Util  qw(parameterize_key);
+use Hash::Util            qw(lock_hashref_recurse);
+use Hash::Util::FieldHash qw(fieldhash);
+use List::Util            qw(any);
+use Sentry::JSON          qw(decode_json encode_json);
+use Sentry::Scope         ();
+use Sentry::URL           ();
+use Sentry::Try           qw(try_catch);
+use Sentry::Util          qw(parameterize_key);
 
 use constant _FILTERED => '[Filtered]';
 
@@ -76,9 +77,14 @@ has denylist              => sub { [] };
 has send_default_pii      => 0;
 has max_request_body_size => 'medium';
 
+# Asked for per command of instrumented clients (e.g. Redis): one per
+# client's options and sensitive names, forgotten with the options
+fieldhash my %Of_options;
+
 sub from_current_client ($package, @sensitive_names) {
-  return $package->from_options(Sentry::Scope->get_client->get_options,
-    @sensitive_names);
+  my $options = Sentry::Scope->get_client->get_options;
+  return $Of_options{$options}{ join "\0", @sensitive_names }
+    //= $package->from_options($options, @sensitive_names);
 }
 
 sub from_options ($package, $options, @sensitive_names) {
@@ -96,9 +102,14 @@ has _denylist => sub ($self)
     $self->denylist->@*
   ] };
 
-# Event scrubbing asks for the same few names over and over
+# Event scrubbing asks for the same few names over and over. Kept with the
+# client: names made of data (ids as keys) must not pile up.
+use constant _MAX_REMEMBERED_NAMES => 1000;
+
 sub is_sensitive ($self, $name) {
-  return $self->{_sensitive}{$name} //= $self->_is_sensitive($name);
+  my $known = $self->{_sensitive} //= {};
+  %$known = () if keys %$known >= _MAX_REMEMBERED_NAMES;
+  return $known->{$name} //= $self->_is_sensitive($name);
 }
 
 sub _is_sensitive ($self, $name) {

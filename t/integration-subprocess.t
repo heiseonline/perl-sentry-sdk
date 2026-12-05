@@ -336,4 +336,51 @@ describe 'With the SDK loaded first' => sub {
   };
 };
 
+# Until a client uses the integration, the override is perl's readpipe
+describe 'With the SDK loaded but not initialized' => sub {
+  my $run = sub ($prelude, $code) {
+    my ($out, $err, $exit) = capture {
+      system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', join "\n",
+        $prelude, '#line 1', $code;
+      $? >> 8;
+    };
+    return [$out, $err, $exit];
+  };
+  my $alike = sub ($code) {
+    is_deeply $run->('BEGIN { require Sentry::SDK }', $code),
+      $run->('', $code);
+  };
+
+  it 'leaves no frame of its own' => sub {
+    is_deeply $run->(
+      'BEGIN { no warnings "once";'
+        . ' *CORE::GLOBAL::readpipe = sub { join " ", (caller)[1, 2] } }'
+        . ' BEGIN { require Sentry::SDK }',
+      'print `true`'
+      ),
+      ['-e 1', '', 0];
+  };
+
+  it 'leaves context, $?, warnings and the layers of the open pragma' => sub {
+    $alike->(<<~'PERL');
+        use warnings;
+        use open IN => ':encoding(UTF-8)';
+        my @lines = `printf 'a\nb\n'`;
+        my $output = `printf '\\303\\244'`;
+        print scalar(@lines), ' ', length $output, " $?\n";
+        $output = `/nonexistent/program`;
+        print "$? ", 0+ $!, "\n";
+        $output = readpipe undef;
+        PERL
+  };
+
+  it "leaves \$@ of the application's last eval" => sub {
+    $alike->(<<~'PERL');
+        eval { die "earlier\n" };
+        my $output = `true`;
+        print $@;
+        PERL
+  };
+};
+
 runtests;

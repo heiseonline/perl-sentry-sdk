@@ -1146,9 +1146,8 @@ send no source code to Sentry.
 Stack trace frames of exceptions carry the values of the lexical (`my`)
 variables in scope where the exception was thrown, like sentry-python's
 option of that name; in a named subroutine, the lexicals of the file only
-if it uses them. Enabled by default; it needs [PadWalker](https://metacpan.org/pod/PadWalker), a dependency of
-the SDK, and frames carry no variables should it fail to load. Set to 0 to
-send none.
+if it uses them. Enabled by default (with [PadWalker](https://metacpan.org/pod/PadWalker), a dependency of
+the SDK). Set to 0 to send none.
 
 Frames taken where an event is captured carry them as well: those of
 messages with ["attach\_stacktrace"](#attach_stacktrace), and those of an exception that was
@@ -1160,20 +1159,23 @@ Perl unwinds the frames before an exception can be captured, so the
 values are taken when it is thrown, by the die handler (see
 [Sentry::Integration::DieHandler](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ADieHandler)), and copied right away, so that no
 object lives longer because of it. That happens at every `die`, also of
-exceptions caught right away, which bounds the work:
+exceptions caught right away, which must be cheap, like the
+LocalVariables integration of sentry-javascript:
 
-- Up to 5 frames per exception, application code (see
-["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude))
-first, the innermost first; never those of the SDK.
-- Up to 10 variables per frame, and 10 keys or items per structure, 5 levels
-deep, at most 50 values per frame; strings are cut after 1024 characters.
-Objects are sent as their string, without calling `TO_JSON`: an object
-overloading `""` as that string, others as `Class=HASH(0x...)`. No
-other overload is called (through `fallback`, stringifying a
-[DBIx::Class::ResultSet](https://metacpan.org/pod/DBIx%3A%3AClass%3A%3AResultSet) would count its rows in the database). Tied
-variables and hashes a loop iterates over with `each` are not looked into.
-- Variables are taken for up to 50 stacks (exceptions or captured events)
-per second and process; the frames of further ones carry none. A rethrown exception keeps the
+- The innermost 5 frames of application code (see
+["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude)); never those of libraries or the
+SDK.
+- Up to 10 variables per frame. Arrays and hashes are sent with their first
+10 items or keys, structures in them as `[Array]` or `[Object]`; strings
+are cut after 1024 characters. Objects are sent as their string, without
+calling `TO_JSON`: an object overloading `""` as that string, others as
+`Class=HASH(0x...)`. No other overload is called (through `fallback`,
+stringifying a [DBIx::Class::ResultSet](https://metacpan.org/pod/DBIx%3A%3AClass%3A%3AResultSet) would count its rows in the
+database). Tied variables and hashes a loop iterates over with `each` are
+not looked into.
+- Events send variables of up to 50 stacks (exceptions or captured events)
+per second and process; the frames of further ones carry none. Exceptions
+the application catches do not count. A rethrown exception keeps the
 variables of its first throw.
 
 The values are scrubbed like the other data of the event (see
@@ -1614,10 +1616,11 @@ the SDK warns, naming the caller, also without DSN, but does not die.
 
 Like sentry-python's `monitor`: checks in `in_progress` (with the
 optional monitor configuration, see ["capture\_check\_in"](#capture_check_in)), runs the code,
-then checks in `ok`, or `error` if the code died, with the duration.
-Invalid arguments only cost the check-ins (with a warning): the code runs
-anyway. Returns what the code returns (in the context of the call) and rethrows
-what it died with.
+then checks in `ok`, or `error` if the code died or exited with an
+error status, with the duration. Invalid arguments only cost the
+check-ins (with a warning): the code runs anyway. Returns what the code
+returns (in the context of the call); what it dies with passes unchanged,
+without being caught.
 
 ## start\_session, end\_session
 

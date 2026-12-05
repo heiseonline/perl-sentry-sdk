@@ -15,6 +15,7 @@ use Sentry::Logs             ();
 use Sentry::Metrics          ();
 use Sentry::Options          ();
 use Sentry::Runtime          ();
+use Sentry::Guard            ();
 use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
@@ -347,9 +348,10 @@ sub _capture_check_in (%arguments) {
   );
 }
 
-# Runs $cb between check-ins in_progress and ok, or error if it dies, like
-# sentry-python's monitor. Returns what $cb returns, rethrows what it dies
-# with. Invalid arguments only cost the check-ins.
+# Runs $cb between check-ins in_progress and ok, or error if it dies or
+# exits with an error status, like sentry-python's monitor. Returns what
+# $cb returns; what it dies with passes. Invalid arguments only cost the
+# check-ins.
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
   my %check_in = (monitor_slug => $monitor_slug, check_in_id => uuid4());
@@ -367,20 +369,12 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
       duration => Time::HiRes::time - $started,
     ) if defined $id;
   };
-  return try_catch(
-    sub {
-      my $context = wantarray;
-      my @result;
-      if    ($context)         { @result = $cb->() }
-      elsif (defined $context) { $result[0] = $cb->() }
-      else                     { $cb->() }
-      $ended->(Sentry::CheckIn::OK);
-      return $context ? @result : $result[0];
+  return Sentry::Guard->call(
+    $cb,
+    sub ($failed, $) {
+      $ended->($failed ? Sentry::CheckIn::ERROR : Sentry::CheckIn::OK);
     },
-    sub ($error) {
-      $ended->(Sentry::CheckIn::ERROR);
-      die $error;
-    }
+    sub (@) { $ended->(Sentry::CheckIn::OK) },
   );
 }
 
@@ -1696,9 +1690,8 @@ line of code itself.
 Stack trace frames of exceptions carry the values of the lexical (C<my>)
 variables in scope where the exception was thrown, like sentry-python's
 option of that name; in a named subroutine, the lexicals of the file only
-if it uses them. Enabled by default; it needs L<PadWalker>, a dependency of
-the SDK, and frames carry no variables should it fail to load. Set to 0 to
-send none.
+if it uses them. Enabled by default (with L<PadWalker>, a dependency of
+the SDK). Set to 0 to send none.
 
 Frames taken where an event is captured carry them as well: those of
 messages with L</attach_stacktrace>, and those of an exception that was
@@ -1710,30 +1703,37 @@ Perl unwinds the frames before an exception can be captured, so the
 values are taken when it is thrown, by the die handler (see
 L<Sentry::Integration::DieHandler>), and copied right away, so that no
 object lives longer because of it. That happens at every C<die>, also of
-exceptions caught right away, which bounds the work:
+exceptions caught right away, which must be cheap:
 
 =over
 
 =item *
 
-Up to 5 frames per exception, application code (see
-L</"in_app_include, in_app_exclude">)
-first, the innermost first; never those of the SDK.
+The innermost 5 frames of application code (see
+L</"in_app_include, in_app_exclude">); never those of libraries or the
+SDK.
 
 =item *
 
-Up to 10 variables per frame, and 10 keys or items per structure, 5 levels
-deep, at most 50 values per frame; strings are cut after 1024 characters.
-Objects are sent as their string, without calling C<TO_JSON>: an object
-overloading C<""> as that string, others as C<Class=HASH(0x...)>. No
-other overload is called (through C<fallback>, stringifying a
-L<DBIx::Class::ResultSet> would count its rows in the database). Tied
-variables and hashes a loop iterates over with C<each> are not looked into.
+Up to 10 variables per frame. Arrays and hashes are sent with their first
+10 items or keys, and so are the structures in them, up to 3 levels deep,
+while about 50 such nested values per frame last, shared among the
+variables; further ones are sent as C<[Array]> or C<[Object]>. Strings are
+cut after 1024 characters. Objects are sent as their string, without
+calling C<TO_JSON>: an object overloading C<""> as that string, others as
+C<Class=HASH(0x...)>. No other overload is called (through C<fallback>,
+stringifying a L<DBIx::Class::ResultSet> would count its rows in the
+database). Tied variables and hashes a loop iterates over with C<each> are
+not looked into.
 
 =item *
 
-Variables are taken for up to 50 stacks (exceptions or captured events)
-per second and process; the frames of further ones carry none. A rethrown exception keeps the
+Variables are taken for up to 200 exceptions thrown per second and
+process, also those caught right away; the frames of further exceptions
+carry none, so that code throwing and catching in a loop stays cheap.
+Events send variables of up to 50 stacks (exceptions or captured events)
+per second and process; the frames of further ones carry none. Exceptions
+the application catches do not count here. A rethrown exception keeps the
 variables of its first throw.
 
 =back
@@ -2219,10 +2219,11 @@ C<trace_id> is set by the SDK.
 
 Like sentry-python's C<monitor>: checks in C<in_progress> (with the
 optional monitor configuration, see L</capture_check_in>), runs the code,
-then checks in C<ok>, or C<error> if the code died, with the duration.
-Invalid arguments only cost the check-ins (with a warning): the code runs
-anyway. Returns what the code returns (in the context of the call) and rethrows
-what it died with.
+then checks in C<ok>, or C<error> if the code died or exited with an
+error status, with the duration. Invalid arguments only cost the
+check-ins (with a warning): the code runs anyway. Returns what the code
+returns (in the context of the call); what it dies with passes unchanged,
+without being caught.
 
 =head2 start_session, end_session
 

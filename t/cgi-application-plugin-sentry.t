@@ -384,6 +384,19 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       is_deeply [$first == $second, $second == $third], [1, ''];
     };
 
+    it 'tells options apart by value, also deep inside them' => sub {
+      my @clients = map {
+        local $My::Application::OPTIONS{traces_sample_rate} = $_->[0];
+        local $My::Application::OPTIONS{ignore_errors}      = $_->[1];
+        run_app('My::Application');
+        refaddr(Sentry::SDK->get_client);
+        } [1, [qr/a/, 'b']], ['1', [qr/a/, 'b']], [1, [qr/a/, 'c']],
+        [1, [qr/b/, 'c']];
+
+      is_deeply [map { $clients[$_] == $clients[$_ + 1] } 0 .. 2],
+        [!!1, !!0, !!0];
+    };
+
     it 'keeps the client but uses the code references of every request' =>
       sub {
         local @My::ApplicationWithClosure::SENT_BY;

@@ -1,6 +1,6 @@
 #!/usr/bin/perl
-# Job on a host without PadWalker (the test hides it): its error has the
-# stack trace as elsewhere, only without local variables
+# Job dying of an error no eval catches: reported with the stack trace and
+# the variables of the frame that died
 use v5.36;
 
 use Sentry::SDK;
