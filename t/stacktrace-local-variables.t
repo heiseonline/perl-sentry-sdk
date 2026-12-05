@@ -367,8 +367,11 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
   my $frames          = sub { Sentry::Stacktrace->from_caller->caller_frames };
 
   it 'takes the innermost 5 frames of the application only' => sub {
-    my $variables = Sentry::Stacktrace::LocalVariables->new(origin =>
-        Sentry::Stacktrace::Origin->new(in_app_exclude => ['My::Lib']));
+    my $variables = Sentry::Stacktrace::LocalVariables->new(
+      origin => Sentry::Stacktrace::Origin->new(
+        in_app_exclude => ['My::Lib', 'Local::Spec']
+      )
+    );
 
     package My::Lib {
 
