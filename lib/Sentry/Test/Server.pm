@@ -85,6 +85,7 @@ sub start ($class) {
     offset   => 0,
     unread   => '',
     requests => [],
+    closed   => [],
     store    => Sentry::Transport::Memory->new,
   }, $class;
 }
@@ -102,6 +103,10 @@ sub dsn ($self) {
 # Copies: what comes later must not change what the test holds
 sub requests ($self) {
   return [$self->_read->{requests}->@*];
+}
+
+sub closed_connections ($self) {
+  return [$self->_read->{closed}->@*];
 }
 
 sub envelopes          ($self) { [$self->_read->{store}->envelopes->@*] }
@@ -133,26 +138,41 @@ sub exceptions ($self, @event) {
 sub clear ($self) {
   $self->_read;
   $self->{requests} = [];
+  $self->{closed}   = [];
   $self->{store}->clear;
   return $self;
 }
 
 # Waits until $count envelopes came since the last clear, at most $timeout
-# seconds; returns whether they did. Woken by each request, no polling.
+# seconds; returns whether they did
 sub wait_for_envelopes ($self, $count, $timeout = 10) {
   croak "wait_for_envelopes needs a count, not '@{[ $count // 'undef' ]}'"
     if !defined $count || $count !~ /\A[0-9]+\z/;
-  croak "wait_for_envelopes needs seconds, not '@{[ $timeout // 'undef' ]}'"
+  return $self->_wait(
+    wait_for_envelopes => sub { $self->envelopes->@* >= $count },
+    $timeout
+  );
+}
+
+sub wait_until ($self, $condition, $timeout = 10) {
+  croak 'wait_until needs a code reference' if ref $condition ne 'CODE';
+  return $self->_wait(wait_until => $condition, $timeout);
+}
+
+# Checks the condition whenever the server tells that something came (a
+# request, a closed connection), no polling; returns its last result
+sub _wait ($self, $name, $condition, $timeout) {
+  croak "$name needs seconds, not '@{[ $timeout // 'undef' ]}'"
     if !is_finite_number($timeout) || $timeout < 0;
   my $until  = Time::HiRes::time() + $timeout;
   my $notify = IO::Select->new($self->{notify});
-  while ($self->envelopes->@* < $count) {
-    my $left = $until - Time::HiRes::time();
-    return !!0 if $left <= 0;
+  while (1) {
+    my $result = $condition->();
+    my $left   = $until - Time::HiRes::time();
+    return $result || !!0 if $result || $left <= 0;
     sysread $self->{notify}, my $ignored, _READ_SIZE
       if $notify->can_read($left);
   }
-  return !!1;
 }
 
 sub hold ($self) {
@@ -242,10 +262,15 @@ sub _read ($self) {
   while (length $self->{unread} >= _LENGTH_SIZE) {
     my $length = unpack 'N', $self->{unread};
     last if length $self->{unread} < _LENGTH_SIZE + $length;
-    my $request = Storable::thaw(substr $self->{unread}, _LENGTH_SIZE, $length);
+    my $record = Storable::thaw(substr $self->{unread}, _LENGTH_SIZE, $length);
     substr $self->{unread}, 0, _LENGTH_SIZE + $length, '';
-    push $self->{requests}->@*, $request;
-    my $envelope = _envelope($request) or next;
+    if (exists $record->{closed}) {
+      push $self->{closed}->@*, $record->{closed};
+      next;
+    }
+    push $self->{requests}->@*, $record;
+    my $envelope = _envelope($record) or next;
+    $record->{envelope} = $envelope;
     $self->{store}->send_envelope($envelope);
   }
   return $self;
@@ -305,8 +330,14 @@ sub _keep_only (@handles) {
 
 sub _serve ($parent, $listener, $control, $ack, $notify, $records) {
   my $select = IO::Select->new($listener, $control);
-  my (%buffer, @held, $holding, $response);
-  my $commands = '';
+  my (%buffer, %connection, @held, $holding, $response);
+  my ($commands, $connections) = ('', 0);
+  my $record = sub ($what) {
+    my $frozen = Storable::nfreeze($what);
+    print {$records} pack('N', length $frozen), $frozen
+      or die "Cannot record: $!";
+    syswrite $notify, '.';
+  };
 
   while (1) {
 
@@ -343,7 +374,8 @@ sub _serve ($parent, $listener, $control, $ack, $notify, $records) {
       if ($handle == $listener) {
         my $client = $listener->accept or next;
         $select->add($client);
-        $buffer{$client} = '';
+        $buffer{$client}     = '';
+        $connection{$client} = ++$connections;
         next;
       }
       my $read = sysread $handle, $buffer{$handle}, _READ_SIZE,
@@ -352,14 +384,12 @@ sub _serve ($parent, $listener, $control, $ack, $notify, $records) {
         $select->remove($handle);
         delete $buffer{$handle};
         @held = grep { $_->[0] != $handle } @held;
+        $record->({ closed => delete $connection{$handle} });
         _close($handle);
         next;
       }
       while (my $request = _take_request(\$buffer{$handle})) {
-        my $frozen = Storable::nfreeze($request);
-        print {$records} pack('N', length $frozen), $frozen
-          or die "Cannot record: $!";
-        syswrite $notify, '.';
+        $record->({ %$request, connection => $connection{$handle} });
 
         my @answer = ($handle, _response_bytes($response, $request));
         $holding ? push @held, \@answer : _write(@answer);
@@ -571,12 +601,25 @@ come yet: flush or close the client first, or end the program.
   my $requests = $sentry->requests;
   # [{ method => 'POST', path => '/api/1/envelope/',
   #    headers => { 'x-sentry-auth' => 'Sentry sentry_key=public, ...', ... },
-  #    body => '...' }]
+  #    body => '...', connection => 1, envelope => $envelope }]
 
 The HTTP requests that came, oldest first: the names of the headers in
 lowercase, the body uncompressed (C<content-encoding> tells whether it was
-compressed). Requests to the envelope endpoint that are no valid envelope
-are here, but not in L</envelopes>; reading them warns.
+compressed), the connection it came on (connections are numbered from 1 in
+the order they were accepted) and the L<Sentry::Envelope> of
+L</envelopes> it carried. Requests to the envelope endpoint that are no
+valid envelope are here, without an envelope; reading them warns.
+
+=head2 closed_connections
+
+  my ($request) = grep { $_->{envelope} } $sentry->requests->@*;
+  ok $sentry->wait_until(sub {
+    grep { $_ == $request->{connection} } $sentry->closed_connections->@*;
+  }), 'the worker closed its connection';
+
+The numbers of the connections the client closed, in the order it did,
+e.g. to tell whether a process kept its connection to Sentry or which
+process sent what over which one.
 
 =head2 wait_for_envelopes
 
@@ -589,12 +632,20 @@ at most the given seconds (10 by default), and returns whether they did.
 For envelopes sent in the background, e.g. by the SDK's sender process;
 returns as soon as they are there.
 
+=head2 wait_until
+
+  ok $sentry->wait_until(sub { $sentry->sessions->@* == 2 }, 30);
+
+Waits until the code returns true, at most the given seconds (10 by
+default), and returns what it returned last. The code is called at once
+and whenever a request comes or a connection is closed, not by polling.
+
 =head2 clear
 
   $sentry->clear;
 
-Forgets the requests and envelopes that came, e.g. between the cases of a
-test.
+Forgets the requests, envelopes and closed connections that came, e.g.
+between the cases of a test.
 
 =head2 hold
 

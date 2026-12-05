@@ -1,7 +1,6 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
-use Local::NeedsMojolicious;
 
 use Config;
 
@@ -14,9 +13,9 @@ BEGIN {
 
 use File::Temp qw(tempdir);
 use IO::Socket::INET;
-use Local::FakeSentry;
 use Local::Wait qw(wait_for_exit wait_until);
 use POSIX       ();
+use Sentry::Test::Server;
 
 use constant { _STARTUP_TIMEOUT => 20, _STOP_TIMEOUT => 20 };
 
@@ -94,11 +93,13 @@ sub stop_server ($pid) {
 
 describe 'Sentry::Integration::NetServer' => sub {
   it 'sends what the master of Starman logs while it runs, once' => sub {
-    my $sentry = Local::FakeSentry->start;
+    my $sentry = Sentry::Test::Server->start;
     my $pid    = start_server($sentry, free_port());
     my $logs   = sub {
-      return [grep { $_->{envelope}{items}[0]{header}{type} eq 'log' }
-          $sentry->received->@*];
+      return [
+        grep { $_->{envelope} && $_->{envelope}->items->[0]->type eq 'log' }
+          $sentry->requests->@*
+      ];
     };
 
     $sentry->wait_until(sub { $logs->()->@* }, 10);
@@ -108,7 +109,8 @@ describe 'Sentry::Integration::NetServer' => sub {
     # before it forks
     my $closed = sub {
       my ($log) = $logs->()->@*;
-      return $log && grep { $_ == $log->{port} } $sentry->closed->@*;
+      return $log && grep { $_ == $log->{connection} }
+        $sentry->closed_connections->@*;
     };
     my $closed_before = !!$closed->();
     my ($worker)      = split /\n/, `pgrep -P $pid`;
@@ -123,7 +125,8 @@ describe 'Sentry::Integration::NetServer' => sub {
       $closed_at_fork,
       [
         map { $_->{body} }
-        map { $_->{envelope}{items}[0]{payload}{items}->@* } $logs->()->@*
+        map { $_->{envelope}->items->[0]->payload->{items}->@* }
+          $logs->()->@*
       ],
       [grep {/\[Sentry\]| line \d+/} split /\n/, _slurp("$Dir/server.err")]
       ],

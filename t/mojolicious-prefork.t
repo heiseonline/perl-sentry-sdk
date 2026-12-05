@@ -8,10 +8,10 @@ use Fcntl      qw(F_GETFD F_SETFD FD_CLOEXEC);
 use File::Temp qw(tempdir);
 use HTTP::Tiny;
 use IO::Socket::INET;
-use List::Util qw(uniq);
-use Local::FakeSentry;
-use Local::Wait qw(wait_for_exit);
+use List::Util  qw(uniq);
+use Local::Wait qw(wait_for_exit wait_until);
 use POSIX       ();
+use Sentry::Test::Server;
 
 # A real Mojo::Server::Prefork: the SDK is initialized in the manager, the
 # workers fork from it and are stopped by it. Slow: each test starts and
@@ -85,11 +85,16 @@ sub slurp ($file) {
   return scalar <$fh>;
 }
 
+# The requests that carried envelopes, oldest first
+sub received ($sentry) {
+  return [grep { $_->{envelope} } $sentry->requests->@*];
+}
+
 # The workers that started so far
 sub workers ($sentry) {
   return
     scalar uniq map { payload($_)->{tags}{process} }
-    grep { (payload($_)->{message} // '') eq 'worker' } $sentry->received->@*;
+    grep { (payload($_)->{message} // '') eq 'worker' } received($sentry)->@*;
 }
 
 # Returns the pid of the manager and the server's URL once $workers workers
@@ -153,6 +158,11 @@ sub stop_server ($pid, $signal) {
   return slurp("$Dir/server.err");
 }
 
+# The requests of an envelope whose first item matches
+sub received_with ($sentry, $match) {
+  return grep { $match->(payload($_), item_type($_)) } received($sentry)->@*;
+}
+
 # A request in a child process; returns a sub waiting for its status
 sub request_in_background ($url) {
   my $pid = fork // die "Cannot fork: $!";
@@ -160,11 +170,12 @@ sub request_in_background ($url) {
   return sub { waitpid $pid, 0; $? == 0 ? 'ok' : 'failed' };
 }
 
-sub payload ($record) { $record->{envelope}{items}[0]{payload} }
+sub payload   ($request) { $request->{envelope}->items->[0]->payload }
+sub item_type ($request) { $request->{envelope}->items->[0]->type }
 
 sub describe_record ($record) {
   my $payload = payload($record);
-  my $item    = $record->{envelope}{items}[0]{header}{type};
+  my $item    = item_type($record);
   return [$item, $payload->{transaction}] if $item eq 'transaction';
   return [$item,
     $payload->{message}
@@ -187,17 +198,17 @@ sub processes_by ($received, $key) {
 
 describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   it 'keeps the manager and the workers apart' => sub {
-    my $sentry = Local::FakeSentry->start;
+    my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 2);
     get("$url/die") for 1 .. 4;
     my $stderr   = stop_server($pid, 'QUIT');
-    my $received = $sentry->received;
+    my $received = received($sentry);
 
     my @outside = grep { !defined payload($_)->{transaction} } $received->@*;
     is_deeply {
       messages => [sort map { payload($_)->{message} // () } @outside],
       processes_per_connection =>
-        processes_by($received, sub { $_[0]{port} }),
+        processes_by($received, sub { $_[0]{connection} }),
       processes_per_trace => processes_by(
         [grep { defined payload($_)->{message} } @outside],
         sub { payload($_[0])->{contexts}{trace}{trace_id} }
@@ -216,13 +227,14 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
 
   # Else each worker would hold a copy of it, open until it sends itself
   it 'closes the connection of the manager before the workers fork' => sub {
-    my $sentry = Local::FakeSentry->start;
+    my $sentry = Sentry::Test::Server->start;
     my ($pid)  = start_server($sentry, 1);
     my $closed = sub {
       my ($manager)
         = grep { (payload($_)->{message} // '') eq 'manager' }
-        $sentry->received->@*;
-      return $manager && grep { $_ == $manager->{port} } $sentry->closed->@*;
+        received($sentry)->@*;
+      return $manager && grep { $_ == $manager->{connection} }
+        $sentry->closed_connections->@*;
     };
     $sentry->wait_until($closed, 5);
     my $closed_while_running = !!$closed->();
@@ -234,15 +246,16 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   # It serves no requests: its logs would wait for its exit. The workers
   # fork after the log.
   it 'sends what the manager logs while it runs, once' => sub {
-    my $sentry = Local::FakeSentry->start;
+    my $sentry = Sentry::Test::Server->start;
     my ($pid)  = start_server($sentry, 2);
     my $logs   = sub {
-      return [grep { $_->{envelope}{items}[0]{header}{type} eq 'log' }
-          $sentry->received->@*];
+      return [received_with($sentry, sub ($payload, $type) { $type eq 'log' })
+      ];
     };
     my $closed = sub {
       my ($log) = $logs->()->@*;
-      return $log && grep { $_ == $log->{port} } $sentry->closed->@*;
+      return $log && grep { $_ == $log->{connection} }
+        $sentry->closed_connections->@*;
     };
     $sentry->wait_until($closed, 10);
     my $closed_while_running = !!$closed->();
@@ -257,35 +270,33 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   };
 
   it 'sends what a worker stopped gracefully has pending, once' => sub {
-
-    # Answers late: the worker exits while waiting for the response
-    my $sentry = Local::FakeSentry->start(
-      delay => sub ($envelope) {
-        ($envelope->{items}[0]{payload}{transaction} // '') eq 'GET /slow'
-          ? 1.5
-          : 0;
-      }
-    );
+    my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1);
     my $response = request_in_background("$url/slow");
-    $sentry->wait_until(sub { -e "$Dir/slow" });
+    wait_until(sub { -e "$Dir/slow" });
+
+    # Answers once the worker was told to stop and sent the transaction
+    $sentry->hold;
+    kill 'QUIT', $pid;
+    $sentry->wait_until(sub { of_requests(received($sentry))->@* });
+    $sentry->release;
     my $stderr = stop_server($pid, 'QUIT');
 
     is_deeply [
       $response->(),
-      of_requests($sentry->received),
-      [grep { payload($_)->{exception} } $sentry->received->@*], $stderr
+      of_requests(received($sentry)),
+      [grep { payload($_)->{exception} } received($sentry)->@*], $stderr
       ],
       ['ok', [['transaction', 'GET /slow']], [], ''];
   };
 
   it 'sends the events of a worker that reached its accepts limit' => sub {
-    my $sentry = Local::FakeSentry->start;
+    my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1, '-a', 1);
     my @statuses = map { get("$url/die") } 1 .. 2;
     my $stderr   = stop_server($pid, 'QUIT');
 
-    is_deeply [\@statuses, of_requests($sentry->received), $stderr],
+    is_deeply [\@statuses, of_requests(received($sentry)), $stderr],
       [
         [500, 500],
         [(['event', 'boom']) x 2, (['transaction', 'GET /die']) x 2], ''
@@ -297,28 +308,28 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   # manager, which has not learned yet that the worker is stopping
   it 'lets an exiting worker wait for Sentry, though told to stop' => sub {
 
-    # Answers late: the worker still waits for the answer at exit. Within
-    # shutdown_timeout: else the SDK would warn.
-    my $sentry = Local::FakeSentry->start(
-      delay => sub ($envelope) {
-        $envelope->{items}[0]{header}{type} eq 'event'
-          && ($envelope->{items}[0]{payload}{transaction} // '') eq 'GET /die'
-          ? 3
-          : 0;
-      }
-    );
+    # Answers only after the signal: the worker still waits for the
+    # answer at exit
+    my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1, '-a', 1);
     my ($worker)
       = map { payload($_)->{tags}{process} }
-      grep { (payload($_)->{message} // '') eq 'worker' } $sentry->received->@*;
+      received_with($sentry,
+        sub ($payload, $) { ($payload->{message} // '') eq 'worker' });
+    $sentry->hold;
     my $status = get("$url/die");
-    $sentry->wait_until(sub { -e "$Dir/exiting.$worker" });
+    $sentry->wait_until(sub {
+      received_with($sentry,
+        sub ($payload, $type) { $type eq 'event' && $payload->{exception} });
+    });
+    wait_until(sub { -e "$Dir/exiting.$worker" });
     kill 'QUIT', -$pid;
+    $sentry->release;
     my $stderr = stop_server($pid, 'QUIT');
 
     is_deeply {
       status   => $status,
-      requests => of_requests($sentry->received),
+      requests => of_requests(received($sentry)),
       exited   => !!-e "$Dir/exited.$worker",
       stderr   => $stderr,
       },
@@ -331,7 +342,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   };
 
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
-    my $sentry = Local::FakeSentry->start;
+    my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1, '-H', 2);
     my $response = request_in_background("$url/block");
 
@@ -342,7 +353,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
     my $status = $response->();
     my $stderr = stop_server($pid, 'QUIT');
 
-    is_deeply [$status, workers($sentry), of_requests($sentry->received),
+    is_deeply [$status, workers($sentry), of_requests(received($sentry)),
       $stderr],
       ['ok', 2, [['transaction', 'GET /block']], ''];
   };
