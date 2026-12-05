@@ -1,0 +1,93 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Sentry::AtExit;
+use Sentry::SDK;
+
+# Runs $program in a perl of its own with the SDK, whose END block runs the
+# steps: [exit status, lines of STDOUT and STDERR]
+sub exited ($program) {
+  my $preamble = 'use Sentry::Base; use feature "say"; use Sentry::SDK;';
+  open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC), '-e',
+    "open STDERR, '>&', STDOUT or die; $preamble $program"
+    or die "Cannot run perl: $!";
+  my @lines = map { chomp; $_ } readline $child;
+  close $child;
+  return [$? >> 8, \@lines];
+}
+
+describe 'Sentry::AtExit' => sub {
+  it 'runs the steps by priority, then in the order of registration' => sub {
+    is_deeply exited(<<~'PERL'),
+      my $step = sub ($name) { sub { say $name } };
+      Sentry::AtExit->register(300, 'flush', $step->('flush'));
+      Sentry::AtExit->register(100, 'first request', $step->('first request'));
+      Sentry::AtExit->register(200, 'session', $step->('session'));
+      Sentry::AtExit->register(100, 'second request', $step->('second request'));
+      Sentry::AtExit->register(200, 'session', $step->('session, replaced'));
+      END { say 'END block of the program' }
+      PERL
+      [
+        0,
+        [
+          'END block of the program',
+          'first request',
+          'second request',
+          'session, replaced',
+          'flush',
+        ]
+      ];
+  };
+
+  # The application's callbacks must not run, nor may a signal stopping
+  # the process gracefully end it while it sends
+  it 'runs them while exiting, ignoring graceful stops' => sub {
+    is_deeply exited(<<~'PERL'),
+      Sentry::Runtime->stops_gracefully_on('USR1');
+      Sentry::AtExit->register(100, 'stopped', sub {
+        say 'exiting: ', Sentry::AtExit::is_exiting() ? 'yes' : 'no';
+        kill USR1 => $$;
+        say 'not stopped';
+      });
+      say 'exiting: ', Sentry::AtExit::is_exiting() ? 'yes' : 'no';
+      PERL
+      [0, ['exiting: no', 'exiting: yes', 'not stopped']];
+  };
+
+  it 'runs the others if one fails, keeping the exit status' => sub {
+    is_deeply exited(<<~'PERL'),
+      Sentry::AtExit->register(100, 'failing step', sub { die "broken\n" });
+      Sentry::AtExit->register(200, 'later step', sub { say 'later step' });
+      exit 3;
+      PERL
+      [
+        3,
+        ['[Sentry] ERROR: At exit, failing step failed: broken', 'later step']
+      ];
+  };
+
+  it 'has the steps of the SDK in this order' => sub {
+    is_deeply [Sentry::AtExit->steps],
+      [
+        'Sentry::Integration::CGI', 'Sentry::Integration::FCGI',
+        'Sentry::SDK session',      'Sentry::SDK flush',
+      ];
+  };
+
+  it 'checks steps when registered' => sub {
+    my @errors = map {
+      my @arguments = $_->@*;
+      eval { Sentry::AtExit->register(@arguments); 1 };
+      $@ =~ s/ at .*//sr;
+    } ['high', 'x', sub { }], [undef, 'x', sub { }], [1, 'x', 'code'];
+    is_deeply \@errors,
+      [
+        'The priority of the exit step x is no integer',
+        'The priority of the exit step x is no integer',
+        'The exit step x is no code reference',
+      ];
+  };
+};
+
+runtests;

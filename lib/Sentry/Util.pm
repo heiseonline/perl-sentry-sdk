@@ -11,7 +11,7 @@ use Sentry::Logger qw(logger);
 our @EXPORT_OK
   = qw(uuid4 truncate trim parameterize_segment parameterize_key merge random
   random_hex
-  without_empty signal_handler at_exit is_exiting
+  without_empty signal_handler
   rfc3339 as_sdk_io is_sdk_io is_finite_number);
 
 use constant _URANDOM                 => '/dev/urandom';
@@ -204,21 +204,6 @@ sub signal_handler ($handler) {
   ## no critic (TestingAndDebugging::ProhibitNoStrict)
   no strict 'refs';
   return defined &{$handler} ? \&{$handler} : undef;
-}
-
-# Whether the SDK is sending what is pending at exit (see Sentry::SDK's END
-# block): the application has ended, its callbacks must not run anymore
-## no critic (Variables::ProhibitPackageVars)
-our $Exiting = 0;
-## use critic
-
-sub at_exit ($cb) {
-  local $Exiting = 1;    ## no critic (Variables::ProhibitLocalVars)
-  return $cb->();
-}
-
-sub is_exiting () {
-  return $Exiting;
 }
 
 # The time of an epoch as Sentry's timestamps write it, in UTC with
