@@ -709,7 +709,7 @@ sub _apply_feature_flags ($self, $event) {
 # Applies the scope data to the given event object. This also applies the event
 # processors stored in the scope internally. Some implementations might want to
 # set a max breadcrumbs count here.
-sub apply_to_event ($self, $event, $hint = undef) {
+sub apply_to_event ($self, $event, $hint = undef, $client = undef) {
   merge($event, $self, 'extra')    if $self->extra;
   merge($event, $self, 'tags')     if $self->tags;
   merge($event, $self, 'user')     if $self->user;
@@ -755,13 +755,16 @@ sub apply_to_event ($self, $event, $hint = undef) {
     ]
     unless ($event->{type} // '') eq 'transaction';
 
-  # Error processors first, like in sentry-python
+  # Error processors first, like in sentry-python; then the integrations,
+  # which sentry-python registers as the first global processors
   my @event_processors = (
     (
-      ref $event->{exception} eq 'HASH'
-      ? $self->error_event_processors->@*
+      ref $event->{exception} eq 'HASH' ? $self->error_event_processors->@*
       : ()
     ),
+    $client
+    ? sub ($event, $hint) { $client->apply_integrations($event, $hint) }
+    : (),
     get_global_event_processors()->@*,
     $self->event_processors->@*,
   );
@@ -1079,10 +1082,12 @@ See L<Sentry::SDK/"start_transaction">.
 
 =head2 apply_to_event
 
-  my $event = $scope->apply_to_event(\%event, \%hint);
+  my $event = $scope->apply_to_event(\%event, \%hint, $client);
 
-Applies the data of this scope to an event and runs the event processors.
-Used by the client.
+Applies the data of this scope to an event and runs the event processors,
+with L<Sentry::Integration::Base/"process_event"> of the integrations of
+C<$client> after the error processors (see there for the order). Used by
+the client.
 
 =head2 update
 
@@ -1094,6 +1099,11 @@ Applies a capture context (see L<Sentry::SDK/"capture_exception">).
 
 =head2 add_global_event_processor, get_global_event_processors
 
-Event processors for events of all scopes.
+  Sentry::Scope::add_global_event_processor(sub ($event, $hint) { ...; $event });
+
+Event processors for the events of all scopes and clients. The SDK's
+integrations add none: they process the events of the clients using them
+with L<Sentry::Integration::Base/"process_event">, which runs before the
+global event processors.
 
 =cut

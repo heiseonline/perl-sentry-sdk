@@ -33,6 +33,16 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Integrations add to or drop the events of the clients using them with
+      the method process_event($event, $hint, $client) (see
+      Sentry::Integration::Base), like sentry-javascript's processEvent.
+      It runs after the error processors and before the global and scope
+      event processors, in the order of the client's integrations; the
+      order is documented there. The SDK's integrations no longer add
+      global event processors, which ran for every client. setup_once is
+      called without arguments: own integrations declaring the processor
+      callback in its signature drop it and override process_event instead
+      (see MIGRATION.md).
     - The option trust_incoming_sampling (enabled by default) set to false
       continues incoming traces without the caller's sampling decision,
       sample_rand and dynamic sampling context: the service samples with
@@ -232,6 +242,10 @@ Revision history for Sentry-SDK
 
     Integrations
 
+    - GraphQL::Client: whether an event gets the GraphQL request that
+      failed is decided by the client capturing it, not by the client in
+      effect: a client without the GraphQLClient integration (e.g. one
+      created for tests) gave its events the request.
     - CGI::Application::Dispatch: a run mode the client asked for that the
       application lacks, which Dispatch answers with 404, is no longer
       reported as error ("No such run mode") and its transaction ends as

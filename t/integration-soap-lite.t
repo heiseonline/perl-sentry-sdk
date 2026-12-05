@@ -57,7 +57,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
       Sentry::Integration::LwpUserAgent);
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       _options => { integrations => \@integrations }));
-    $_->setup_once(sub { }) for @integrations;
+    $_->setup_once for @integrations;
 
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);

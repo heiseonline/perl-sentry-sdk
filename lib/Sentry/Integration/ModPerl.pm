@@ -46,7 +46,7 @@ sub missing_dsn_hint ($self) {
 # is enough. A phase handler on the server starts the request as early as
 # possible, a cleanup of the request's pool ends it after the response has
 # been sent.
-sub setup_once ($self, $add_global_event_processor) {
+sub setup_once ($self) {
   return if !_under_mod_perl2();
 
   my $problem = _load_api();

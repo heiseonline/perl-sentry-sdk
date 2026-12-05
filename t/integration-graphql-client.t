@@ -30,7 +30,7 @@ my @integrations = (
   Sentry::Integration::GraphQLClient->new,
   Sentry::Integration::HttpTiny->new
 );
-$_->setup_once(\&Sentry::Scope::add_global_event_processor) for @integrations;
+$_->setup_once for @integrations;
 
 use constant QUERY =>
   'query GetUser($id: ID!, $password: String) { user(id: $id) { name } }';
@@ -394,6 +394,31 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             response => { type => 'response', data => { errors => ERRORS } },
           }]
         ];
+    };
+
+    # The client applying the integration is the one capturing, not the
+    # one in effect: e.g. a client of its own for one kind of events
+    it 'not to events of a client without the integration' => sub {
+      my $other = Sentry::Client->new(
+        transport => $transport,
+        _options  => {
+          dsn                   => 'https://public@o42.ingest.example.com/1',
+          integrations          => [@integrations],
+          disabled_integrations => ['Sentry::Integration::GraphQLClient'],
+        }
+      );
+      my $scopes
+        = $unit->(sub { GraphQL::Client->new(url => $url)->execute(QUERY) });
+      $in_unit->(
+        $scopes,
+        sub {
+          $other->capture_exception("app failed\n", undef,
+            Sentry::Scope->get_current_scope);
+        }
+      );
+
+      is_deeply $events->(),
+        [{ exception => $app_error, request => undef, response => undef }];
     };
 
     it 'is forgotten once a later request succeeds' => sub {

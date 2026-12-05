@@ -7,6 +7,7 @@ use LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Integration;
 use Sentry::Integration::Base;
+use Sentry::Scope;
 use Sentry::SDK;
 
 {
@@ -25,7 +26,7 @@ use Sentry::SDK;
   has calls   => 0;
   has clients => sub { [] };
 
-  sub setup_once ($self, @) {
+  sub setup_once ($self) {
     $self->calls($self->calls + 1);
   }
 
@@ -39,8 +40,8 @@ use Sentry::SDK;
   package My::Hinting;
   use Sentry::Base 'Sentry::Integration::Base';
 
-  sub setup_once       ($self, @) { }
-  sub missing_dsn_hint ($self)    {'set it in the panel'}
+  sub setup_once       ($self) { }
+  sub missing_dsn_hint ($self) {'set it in the panel'}
 }
 
 describe 'default_integrations => 0' => sub {
@@ -115,6 +116,14 @@ describe 'An integration' => sub {
     Sentry::SDK->init({@options}) for 1 .. 2;
 
     is_deeply [$integration->calls, scalar $integration->clients->@*], [1, 2];
+  };
+
+  # A global one would also run for the events of clients without the
+  # integration: they process events with process_event instead
+  it 'of the SDK adds no global event processor' => sub {
+    Sentry::Integration->setup(Sentry::Integration->resolve({}));
+
+    is_deeply Sentry::Scope::get_global_event_processors(), [];
   };
 
   it 'dies on arguments that are no attribute, methods included' => sub {

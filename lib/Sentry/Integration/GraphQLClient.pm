@@ -11,12 +11,6 @@ use Sentry::Scope             ();
 # reports the application's line, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-sub setup_once ($self, $add_global_event_processor) {
-  $self->SUPER::setup_once($add_global_event_processor);
-  $add_global_event_processor->(\&_add_failed_request);
-  return;
-}
-
 # Like sentry-python's gql integration: the operation goes to the span of
 # the HTTP request, a request that failed to the events of the unit of work
 sub install ($self) {
@@ -233,10 +227,9 @@ sub _graphql_request ($scrubber, $client, $request) {
 }
 
 # Errors and messages, not transactions or feedback
-sub _add_failed_request ($event, $hint) {
+sub process_event ($self, $event, $hint, $client) {
   return $event if defined $event->{type};
   my $failed = $Failed{ Sentry::Scope->get_isolation_scope } or return $event;
-  return $event if !Sentry::Scope->get_client->get_integration(__PACKAGE__);
 
   $event->{request} = { ($event->{request} // {})->%*, $failed->{request}->%* };
   $event->{contexts}
@@ -317,10 +310,10 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 
 See L<Sentry::Integration::Base/"install">.
 
-=head2 setup_once
+=head2 process_event
 
-See L<Sentry::Integration::Base/"setup_once">. Also adds the event
-processor that gives events the GraphQL request that failed.
+Gives errors and messages the GraphQL request that failed. See
+L<Sentry::Integration::Base/"process_event">.
 
 =head2 incompatibility
 

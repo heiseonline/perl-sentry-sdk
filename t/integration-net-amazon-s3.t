@@ -26,7 +26,7 @@ my $init = sub (%options) {
   ));
 };
 $init->();
-$_->new->setup_once(sub { })
+$_->new->setup_once
   for qw(Sentry::Integration::NetAmazonS3 Sentry::Integration::LwpUserAgent);
 
 sub response ($status, $body = '', $type = 'text/plain') {
