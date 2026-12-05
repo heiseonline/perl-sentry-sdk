@@ -5,7 +5,7 @@ use Local::Spec;
 use Local::Options qw(set_options);
 use Local::NeedsMojolicious;
 
-use Capture::Tiny 'capture_stderr';
+use Local::Capture    qw(stderr_of);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
 use IO::Socket::IP;
@@ -382,7 +382,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       }
     );
 
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
     };
 
@@ -675,7 +675,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     local *Sentry::Tracing::Transaction::finish = sub { die "sdk broken\n" };
     local *Sentry::Client::capture_message      = sub { die "sdk broken\n" };
 
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
     };
     like $stderr, qr/sdk broken/;
@@ -849,7 +849,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   }
 
   it 'ends the transaction of a WebSocket with the handshake' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $t->websocket_ok('/echo')
         ->send_ok('hi')
         ->message_ok->message_is('echo hi')->finish_ok;

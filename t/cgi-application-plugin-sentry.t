@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use CGI;
-use Capture::Tiny qw(capture);
+use Local::Capture qw(capture);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
 use File::Temp   ();

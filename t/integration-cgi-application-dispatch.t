@@ -9,8 +9,8 @@ BEGIN {
 
 use CGI;
 use CGI::Application::Dispatch::Regexp;
-use Capture::Tiny qw(capture);
-use Local::Sent   qw(payloads_sent);
+use Local::Capture qw(capture);
+use Local::Sent    qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 

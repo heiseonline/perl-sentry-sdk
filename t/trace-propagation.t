@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny        qw(capture_stderr);
+use Local::Capture       qw(stderr_of);
 use Local::IncomingTrace qw(:all);
 use Local::Sent          qw(payloads_sent);
 use Sentry::SDK;
@@ -164,7 +164,7 @@ describe 'Continuing a trace' => sub {
   it 'starts a new trace for malformed headers, without complaint' => sub {
     init(traces_sample_rate => 1);
     my $transaction;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $transaction = $continued->(TRACE_ID . '-' . SPAN_ID . '-x');
     };
 

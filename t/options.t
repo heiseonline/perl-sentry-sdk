@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny 'capture_stderr';
+use Local::Capture qw(stderr_of);
 use Cwd            qw(getcwd);
 use JSON::PP       ();
 use Local::Options qw(unset_options);
@@ -12,7 +12,7 @@ use Sys::Hostname 'hostname';
 
 sub normalized_with_warnings ($options) {
   my $normalized;
-  my $stderr = capture_stderr { $normalized = Sentry::Options->new($options) };
+  my $stderr = stderr_of { $normalized = Sentry::Options->new($options) };
   return [$normalized, [split /\n/, $stderr]];
 }
 
@@ -97,7 +97,7 @@ describe 'Sentry::Options' => sub {
   it 'makes changed copies with the options validated again' => sub {
     my $options = Sentry::Options->new({ release => '1' });
     my $changed;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $changed = $options->with({ release => '2', max_spans => -1 })
     };
 
@@ -115,7 +115,7 @@ describe 'Sentry::Options' => sub {
     my $options  = Sentry::Options->new(
       { dist => '1', normalize_depth => 3, before_send => $callback });
     my $changed;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $changed = $options->with(
         { normalize_depth => 'deep', dist => [], before_send => undef })
     };
@@ -269,7 +269,7 @@ describe 'Sentry::Options' => sub {
 
   it 'reads flags from the environment as sentry-python does' => sub {
     my @flags;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       for my $value (qw(1 true YES On t y 0 false No OFF f n maybe)) {
         local $ENV{SENTRY_SEND_DEFAULT_PII} = $value;
         push @flags, Sentry::Options->with_env({})->{send_default_pii};
@@ -315,7 +315,7 @@ describe 'Sentry::Options' => sub {
     local $ENV{SENTRY_SEND_DEFAULT_PII} = 'maybe';
     my @stderr = map {
       my $options = $_;
-      capture_stderr { Sentry::Options->report_invalid_env($options) };
+      stderr_of { Sentry::Options->report_invalid_env($options) };
     } {}, { send_default_pii => 0 };
 
     is_deeply \@stderr,

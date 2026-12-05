@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture);
+use Local::Capture qw(capture);
 use Sentry::Guard;
 
 describe 'Sentry::Guard->call' => sub {

@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Capture::Tiny qw(capture);
+use Local::Capture qw(capture);
 use Test::More;
 
 # The spec runner of the other tests (Local::Spec), tested without itself:

@@ -5,7 +5,7 @@ use Local::IntegrationLogs qw(integration_logs);
 use Local::NeedsMojolicious;
 use Local::Recorded qw(breadcrumbs);
 
-use Capture::Tiny qw(capture);
+use Local::Capture qw(capture);
 use Mojo::Exception;
 use Mojo::Log;
 use Mojolicious;

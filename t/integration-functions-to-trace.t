@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny 'capture_stderr';
+use Local::Capture               qw(stderr_of);
 use Sentry::Integration::Patcher ();
 use Sentry::SDK;
 use Sentry::Scope;
@@ -134,7 +134,7 @@ describe 'functions_to_trace' => sub {
   };
 
   it 'warns once about names that are no function' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       init({ qualified_name => 'My::Jobs::gone' }) for 1 .. 2;
     };
 

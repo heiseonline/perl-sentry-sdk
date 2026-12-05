@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
-use Errno         ();
+use Local::Capture qw(stderr_of);
+use Errno          ();
 use Sentry::Client;
 use Sentry::Integration;
 use Sentry::Integration::Base;
@@ -70,7 +70,7 @@ describe 'An integration whose preconditions fail' => sub {
   };
 
   it 'is disabled with one warning and leaves the code alone' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       Sentry::SDK->init({
         dsn                  => 'https://key@example.com/1',
         default_integrations => 0,
@@ -88,7 +88,7 @@ describe 'An integration whose preconditions fail' => sub {
 
   it 'is disabled if the method to patch is missing' => sub {
     local $My::Library::VERSION = 2;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       My::Fragile->new(method => 'gone')->setup_once(sub { })
     };
 

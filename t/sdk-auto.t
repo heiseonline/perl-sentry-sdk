@@ -3,8 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Capture::Tiny qw(capture);
-use POSIX         ();
+use Local::Capture qw(capture);
+use POSIX          ();
 use Sentry::Test::Server;
 use Test::More;
 

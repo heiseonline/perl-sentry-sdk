@@ -12,7 +12,7 @@ BEGIN {
   Log::Log4perl::Logger::create_custom_level('NOTICE', 'WARN');
 }
 
-use Capture::Tiny qw(capture);
+use Local::Capture qw(capture);
 use Log::Log4perl::Appender::TestBuffer;
 use Sentry::Integration::Log4perl;
 use Sentry::Integration::Logging;

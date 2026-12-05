@@ -3,9 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Options qw(set_options);
-use Capture::Tiny 'capture_stderr';
-use Data::Dumper ();
-use Scalar::Util qw(refaddr);
+use Local::Capture qw(stderr_of);
+use Data::Dumper   ();
+use Scalar::Util   qw(refaddr);
 use Sentry::Attachment;
 use Sentry::Client::NoOp;
 use Sentry::FeatureFlags;
@@ -619,7 +619,7 @@ describe 'Sentry::Scope' => sub {
 
     it 'ignores unknown keys' => sub {
       my $before = $scope->clone;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         $scope->update({ unknown => 1, tags => { foo => 'bar' } })
       };
       like $stderr, qr/Ignoring unknown capture context key 'unknown'/;
@@ -685,8 +685,7 @@ describe 'Sentry::Scope' => sub {
     it 'drops the breadcrumb if before_breadcrumb dies' => sub {
       with_client_options(before_breadcrumb => sub { die "broken\n" });
 
-      my $stderr
-        = capture_stderr { $scope->add_breadcrumb({ message => 'foo' }) };
+      my $stderr = stderr_of { $scope->add_breadcrumb({ message => 'foo' }) };
 
       is_deeply [$scope->breadcrumbs, $stderr],
         [
@@ -1062,7 +1061,7 @@ describe 'Sentry::Scope' => sub {
 
       it 'takes booleans and samples nothing for other values' => sub {
         my @results;
-        my $stderr = capture_stderr {
+        my $stderr = stderr_of {
           for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
             'often', 2) {
             $sample_with->($rate);
@@ -1079,7 +1078,7 @@ describe 'Sentry::Scope' => sub {
         set_options(Sentry::Scope->get_client,
           traces_sampler => sub { die "broken\n" });
         my $sampled;
-        my $stderr = capture_stderr { $sampled = start({})->sampled };
+        my $stderr = stderr_of { $sampled = start({})->sampled };
 
         is_deeply [$sampled, $stderr],
           [0, "[Sentry] ERROR: traces_sampler failed, not sampling: broken\n"];

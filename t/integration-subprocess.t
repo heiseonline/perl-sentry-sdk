@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny   qw(capture);
+use Local::Capture  qw(capture);
 use IPC::Cmd        ();
 use IPC::Open2      qw(open2);
 use IPC::Open3      qw(open3);

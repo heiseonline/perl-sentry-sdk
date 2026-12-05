@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Local::HttpServer;
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
@@ -425,7 +425,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     it 'once it was disabled after subscribing to errors' => sub {
       Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
-      capture_stderr { Sentry::Integration::MojoIOLoop->disable('test') };
+      stderr_of { Sentry::Integration::MojoIOLoop->disable('test') };
       my $warnings = $warnings_of_failing_timer->();
       Sentry::Integration::Base->_reset_disabled;
 
@@ -643,7 +643,7 @@ PERL
         no warnings 'redefine';
         local *{"${class}::$method"};
 
-        my $stderr = capture_stderr {
+        my $stderr = stderr_of {
           $subclass->new->setup_once(sub { })
         };
 

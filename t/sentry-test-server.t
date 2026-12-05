@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use HTTP::Tiny;
 use POSIX ();
 use Sentry::Envelope;
@@ -95,7 +95,7 @@ describe 'Sentry::Test::Server' => sub {
 
   it 'responds as told, and as Sentry again' => sub {
     $server->respond_with(status => 429, headers => { 'Retry-After' => 60 });
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       Sentry::SDK->capture_message('limited');
       Sentry::SDK->flush;
       Sentry::SDK->capture_message('dropped by the SDK');

@@ -10,7 +10,7 @@ use Apache2::ServerRec;
 use Apache2::ServerUtil;
 use APR::Table;
 use CGI;
-use Capture::Tiny  qw(capture capture_stderr);
+use Local::Capture qw(capture stderr_of);
 use Local::ModPerl qw(serve);
 use Local::Sent    qw(payloads_sent);
 use Sentry::Runtime;
@@ -489,7 +489,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
     it 'leaves servers of other interpreters alone, and says so' => sub {
       my $registered;
-      my $stderr = capture_stderr { $registered = registered(servers()) };
+      my $stderr = stderr_of { $registered = registered(servers()) };
 
       is_deeply [$registered, $stderr =~ /(PerlPostReadRequestHandler)/],
         [[0, 0, 0], 'PerlPostReadRequestHandler'];
@@ -500,7 +500,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
       $servers[2]->push_handlers(
         PerlPostReadRequestHandler => 'Sentry::Integration::ModPerl');
 
-      is capture_stderr { registered(@servers) }, '';
+      is stderr_of { registered(@servers) }, '';
     };
 
     it 'serves the host of the <Perl> section it is set up in' => sub {
@@ -514,15 +514,15 @@ describe 'Sentry::Integration::ModPerl' => sub {
       local $Apache2::MPM::Threaded = 1;
       my ($main) = servers();
       $main->next(undef);
-      my $stderr = capture_stderr { registered($main) };
+      my $stderr = stderr_of { registered($main) };
 
       like $stderr, qr/supports only the prefork MPM/;
     };
   };
 
   it 'does nothing without a client, and says why once' => sub {
-    my $quiet  = capture_stderr { Sentry::SDK->init({ dsn => '' }) };
-    my $stderr = capture_stderr { Sentry::SDK->init({}) for 1 .. 2 };
+    my $quiet  = stderr_of { Sentry::SDK->init({ dsn => '' }) };
+    my $stderr = stderr_of { Sentry::SDK->init({}) for 1 .. 2 };
     my $in_request;
     serve(request(), sub ($r) { $in_request = in_process_scopes });
 

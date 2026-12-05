@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny 'capture_stderr';
+use Local::Capture qw(stderr_of);
 use Local::Options qw(set_options);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::JSON qw(decode_json encode_json false true);
@@ -384,7 +384,7 @@ describe 'Sentry::Client' => sub {
 
       my $event_id;
       my $stderr
-        = capture_stderr { $event_id = $client->capture_message('katze') };
+        = stderr_of { $event_id = $client->capture_message('katze') };
       is_deeply [$event_id, $transport->events_sent, $stderr],
         [undef, [], ''];
     };
@@ -901,7 +901,7 @@ describe 'Sentry::Client' => sub {
       $scope->add_event_processor(sub { die "processor broken\n" });
 
       my @event_ids;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         push @event_ids, $client->capture_message('x');
         push @event_ids, $client->capture_message('y', undef, undef, $scope);
       };
@@ -921,8 +921,7 @@ describe 'Sentry::Client' => sub {
       local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
 
       my $event_id;
-      my $stderr
-        = capture_stderr { $event_id = $client->capture_message('x') };
+      my $stderr = stderr_of { $event_id = $client->capture_message('x') };
 
       is_deeply [$event_id, $stderr],
         [undef, "[Sentry] ERROR: Capturing the event failed: sdk broken\n"];
@@ -998,10 +997,10 @@ describe 'Sentry::Client' => sub {
 
     it 'count failures of callbacks and of the SDK' => sub {
       set_options($client, before_send => sub { die "broken\n" });
-      capture_stderr { $client->capture_message('x') };
+      stderr_of { $client->capture_message('x') };
       no warnings 'redefine';
       local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
-      capture_stderr { $client->capture_event($transaction->('tx', 0)) };
+      stderr_of { $client->capture_event($transaction->('tx', 0)) };
 
       is_deeply $transport->discarded_events,
         [
@@ -1255,7 +1254,7 @@ describe 'Sentry::Client' => sub {
         my $dsn = $_;
         Sentry::Logger::logger()->_last_reported({});
         my $stderr
-        = capture_stderr { Sentry::Client->new(_options => { dsn => $dsn }) };
+        = stderr_of { Sentry::Client->new(_options => { dsn => $dsn }) };
         !!($stderr =~ /unencrypted/);
       } @dsns;
 
