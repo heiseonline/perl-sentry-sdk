@@ -23,6 +23,12 @@ Revision history for Sentry-SDK
     - Envelopes a sender process got and possibly did not send before it
       crashed are counted in client reports as internal_sdk_error instead
       of network_error, which made Sentry look unreachable.
+    - A DSN with a trailing slash after the project id (/sentry/42/) keeps
+      its path prefix; before, events went to /api/42 instead of
+      /sentry/api/42. The project id must be the whole last path segment,
+      as in sentry-python: init rejects e.g. /sentry42, which was read as
+      project 42. A transport made without init dies on a DSN without
+      project id instead of sending to project 0.
 
 2.0.0 2026-12-04T09:08:05Z
 

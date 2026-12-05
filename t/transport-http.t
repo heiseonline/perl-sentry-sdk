@@ -130,8 +130,18 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'keeps the path prefix of the DSN' => sub {
-      is sentry_url('https://key@example.com:9000/sentry/42'),
-        'https://example.com:9000/sentry/api/42';
+      is_deeply [
+        map { sentry_url("https://key\@example.com:9000/sentry/42$_") } '',
+        '/'
+        ],
+        [('https://example.com:9000/sentry/api/42') x 2];
+    };
+
+    # Not api/0: init rejects such a DSN, a transport made without init
+    # must not send elsewhere
+    it 'dies without project id' => sub {
+      eval { sentry_url('https://key@example.com/sentry') };
+      like $@, qr/\ADSN without project id/;
     };
   };
 

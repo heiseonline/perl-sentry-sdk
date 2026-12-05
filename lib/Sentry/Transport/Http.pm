@@ -111,9 +111,10 @@ has _headers => sub ($self) {
 has _sentry_url => sub ($self) {
   my $dsn = $self->dsn;
   die 'DSN missing' unless $dsn;
+  my $project_id = $dsn->project_id // die 'DSN without project id';
 
-  return sprintf('%s://%s%s/api/%d',
-    $dsn->protocol, $dsn->host_port, $dsn->path, $dsn->project_id);
+  return sprintf('%s://%s%s/api/%s',
+    $dsn->protocol, $dsn->host_port, $dsn->path, $project_id);
 };
 
 sub new ($class, @args) {
