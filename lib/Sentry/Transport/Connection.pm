@@ -1,11 +1,10 @@
 package Sentry::Transport::Connection;
 use Sentry::Base -base;
 
-use IO::Socket::SSL ();
-use List::Util      qw(any);
-use Sentry::Env     ();
-use Sentry::Logger  qw(logger);
-use Sentry::URL     ();
+use List::Util     qw(any);
+use Sentry::Env    ();
+use Sentry::Logger qw(logger);
+use Sentry::URL    ();
 
 # How the requests to one Sentry get there: through which proxy, trusting
 # which certificates. Shared by both senders, so that the path to Sentry
@@ -104,8 +103,12 @@ sub _valid_proxy ($value, $source) {
 # Options for IO::Socket::SSL: certificates are always verified, against
 # ca_certs or the CAs IO::Socket::SSL uses by default (SSL_CERT_FILE,
 # SSL_CERT_DIR, OpenSSL's, finally Mozilla::CA). HTTP::Tiny adds a bundle
-# file of its own choice where that is only a directory.
+# file of its own choice where that is only a directory. None for an http
+# Sentry: IO::Socket::SSL costs some MB in every process that loads it.
 has ssl_options => sub ($self) {
+  return {} if !$self->is_https;
+
+  require IO::Socket::SSL;
   my $ca_certs = $self->ca_certs;
   return {
     SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
@@ -140,6 +143,6 @@ The URL of the proxy, C<undef> for none.
 
 =head2 ssl_options
 
-The options for L<IO::Socket::SSL>.
+The options for L<IO::Socket::SSL>, none for an http Sentry.
 
 =cut

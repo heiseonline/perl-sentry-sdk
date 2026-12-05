@@ -16,6 +16,13 @@ Revision history for Sentry-SDK
       variables), no longer as objects of the SDK. Migration: hooks that
       called methods of frames read the fields of Sentry's protocol.
 
+  Dependencies
+
+    - IO::Compress::Gzip is no longer used; Compress::Raw::Zlib (core,
+      which IO::Compress::Gzip is built on) compresses envelopes. JSON::PP
+      is loaded only where Cpanel::JSON::XS is missing: code calling
+      JSON::PP's functions has to load it itself.
+
   New features
 
     - DBI: errors DBI raises (RaiseError) are reported with the type
@@ -39,6 +46,21 @@ Revision history for Sentry-SDK
       or a variable) are not inspected; server-side scrubbing is
       recommended as safety net. Sessions name the user by id, username or
       email address regardless of send_default_pii, as sentry-python does.
+
+  Performance
+
+    - The sender process loads only what sending needs: no longer the
+      worker's half of the transport, IO::Compress::Gzip (envelopes are
+      compressed with Compress::Raw::Zlib, loaded with the first large
+      one), JSON::PP where Cpanel::JSON::XS is installed, nor
+      IO::Socket::SSL for an http DSN. On macOS with perl 5.40, a sender
+      takes about 15.5 instead of 28 MB resident (footprint 12.5 instead
+      of 22.5 MB) for an http DSN and 25.5 instead of 29.5 MB (footprint
+      19 instead of 23 MB) for an https one, and starts in about 30
+      (http) or 40 (https) instead of 55 to 60 ms. Other processes are spared IO::Compress::Gzip,
+      JSON::PP (with Cpanel::JSON::XS) and, for an http DSN,
+      IO::Socket::SSL as well; for an https DSN, init loads it, so that
+      the workers of a preforking server share it.
 
   Fixes
 
