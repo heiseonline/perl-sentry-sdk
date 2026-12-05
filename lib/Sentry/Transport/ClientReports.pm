@@ -11,7 +11,6 @@ use constant {
   BACKPRESSURE       => 'backpressure',
   BEFORE_SEND        => 'before_send',
   BUFFER_OVERFLOW    => 'buffer_overflow',
-  CACHE_OVERFLOW     => 'cache_overflow',
   CALLBACK_ERROR     => 'callback_error',
   EVENT_PROCESSOR    => 'event_processor',
   INTERNAL_SDK_ERROR => 'internal_sdk_error',
@@ -22,8 +21,7 @@ use constant {
   SEND_ERROR         => 'send_error',
 };
 
-our @EXPORT_OK
-  = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CACHE_OVERFLOW CALLBACK_ERROR
+our @EXPORT_OK = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CALLBACK_ERROR
   EVENT_PROCESSOR INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
   RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
 
