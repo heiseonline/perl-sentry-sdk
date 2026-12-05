@@ -10,14 +10,16 @@ use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
 use List::Util                          qw(any max);
 use Sentry::Transport::Connection       ();
-use Sentry::Transport::Queue            ();
 use Sentry::Transport::Request          ();
 use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
-use Sentry::Transport::SenderProcess    ();
 use Sentry::Transport::State            ();
 use Sentry::Util                        qw(reject_unknown_attributes);
 use Time::HiRes;
+
+# Sentry::Transport::Queue and Sentry::Transport::SenderProcess are loaded
+# where they are used: only processes serving requests need them, not the
+# sender process, which sends with this transport too and should stay small.
 
 # The protocol: which envelopes may be sent, what responses mean, what was
 # lost. Posting them is up to the senders, the only parts tied to an HTTP
@@ -42,7 +44,7 @@ use constant _EVENT_TYPES =>
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
 
 # The servers that get a sender process without asking. Not mod_perl: its
-# many workers would each pay the 20 to 30 MB of a sender process. Not
+# many workers would each pay the 15 to 25 MB of a sender process. Not
 # Mojo::IOLoop, which sends in the background itself.
 use constant _SENDER_PROCESS_BY_DEFAULT =>
   { map { ($_ => 1) } Sentry::Runtime::FASTCGI, Sentry::Runtime::PSGI };
@@ -176,7 +178,9 @@ sub _sender_process ($self, $start = 0) {
   my $server = Sentry::Runtime->server // return undef;
   my $wanted = $self->background_sender
     // _SENDER_PROCESS_BY_DEFAULT->{$server};
-  return undef if !$wanted || !Sentry::Transport::SenderProcess->is_supported;
+  return undef if !$wanted;
+  require Sentry::Transport::SenderProcess;
+  return undef if !Sentry::Transport::SenderProcess->is_supported;
 
   my $config = $self->_sender_process_config;
   return Sentry::Transport::SenderProcess->existing($config) if !$start;
@@ -275,13 +279,16 @@ sub send_envelopes ($self, @envelopes) {
   return;
 }
 
+sub _queue () {
+  require Sentry::Transport::Queue;
+  return 'Sentry::Transport::Queue';
+}
+
 # Without sender process
 sub _send_here ($self, @envelopes) {
-  if (Sentry::Transport::Queue->is_held && !$self->_sends_in_background) {
+  if (_queue()->is_held && !$self->_sends_in_background) {
     for my $envelope (@envelopes) {
-      next
-        if Sentry::Transport::Queue->add($self, $envelope,
-          $self->transport_queue_size);
+      next if _queue()->add($self, $envelope, $self->transport_queue_size);
       logger->warn(
         'Too many envelopes held back, dropping ' . _describe($envelope),
         __PACKAGE__);
@@ -553,7 +560,7 @@ sub close_idle ($self, $now = Time::HiRes::time) {
 # pending in the background, all within $timeout
 sub flush ($self, $timeout = undef) {
   my $deadline = Time::HiRes::time + ($timeout // _DEFAULT_FLUSH_TIMEOUT);
-  my $drained  = Sentry::Transport::Queue->drain($deadline);
+  my $drained  = _queue()->drain($deadline);
   return $drained if !$self->dsn;
 
   # A sender that is not running is not started for the client report
