@@ -34,6 +34,13 @@ pod_coverage_ok($_) for qw(
 pod_coverage_ok($_)
   for qw(Sentry::Transport Sentry::Transport::Http Sentry::Transport::Memory);
 pod_coverage_ok($_) for qw(
+  Sentry::Clock
+  Sentry::Test
+  Sentry::Test::Clock
+  Sentry::Test::Ids
+  Sentry::Test::Server
+);
+pod_coverage_ok($_) for qw(
   Sentry::Integration::Base
   Sentry::Integration::DBI
   Sentry::Integration::FunctionsToTrace

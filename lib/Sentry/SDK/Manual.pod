@@ -1211,20 +1211,55 @@ DSN. Nothing is sent and nothing runs in the background.
   $sentry->clear;    # before the next case
 
 C<events> holds errors and messages, C<transactions> the transactions;
-C<logs>, C<metrics>, C<feedback> and C<attachments($event)> show the
-rest.
+C<logs>, C<metrics>, C<check_ins>, C<sessions>, C<feedback> and
+C<attachments($event)> show the rest, C<exceptions($event)> the
+exceptions of an event.
 Forked workers are not captured, so test in the test's process
 (L<Test::Mojo> and L<Plack::Test> do by default).
 
 =head2 Test helpers
 
-Keep tests independent of each other: clear the capture between cases and
-run code that sets scope data inside
-L<Sentry::SDK/"with_isolation_scope">, so that tags or users of one test
-do not reach the events of the next; L<Sentry::Test> does not reset
-scopes. Don't mock L<Sentry::SDK>'s functions: L<Sentry::Test> sees the
-events as they would be sent, after sampling, scrubbing and
-C<before_send>.
+Keep tests independent of each other: C<< $sentry->reset >> starts a case
+afresh (scopes, client and capture), and C<run> wraps a case in that:
+
+  my $sentry = Sentry::Test->run({ traces_sample_rate => 1 }, sub ($sentry) {
+    My::App->new->run_failing_job;
+  });
+  is_deeply [map { $_->{type} } $sentry->exceptions->@*],
+    ['My::Exception::Timeout'];
+
+Don't mock L<Sentry::SDK>'s functions: L<Sentry::Test> sees the events as
+they would be sent, after sampling, scrubbing and C<before_send>.
+
+=head2 Time and ids
+
+Timestamps and ids differ per run. L<Sentry::Test::Clock> stops the SDK's
+time and moves it on when the test says so, L<Sentry::Test::Ids> makes the
+ids count from 1: a test compares what was sent as a whole, and logs or
+sessions waiting for their batch are sent when due, without sleeping.
+
+  my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+  my $ids   = Sentry::Test::Ids->sequential;
+
+  Sentry::SDK->monitor(nightly => sub { $clock->advance(42) });
+  is $sentry->check_ins->[-1]{duration}, 42;
+  is $sentry->check_ins->[-1]{check_in_id}, Sentry::Test::Ids->check_in_id(1);
+
+  Sentry::SDK->logger->info('started');
+  $clock->advance(5)->run_due;    # the log batch is due after 5 seconds
+
+=head2 Over HTTP
+
+L<Sentry::Test> captures before anything is sent. To test the way to
+Sentry, e.g. of a program the test starts, L<Sentry::Test::Server> is a
+local Sentry: the program reports to its DSN, the test reads the events
+as with L<Sentry::Test>, and can hold Sentry's responses back or answer
+with a rate limit.
+
+  my $server = Sentry::Test::Server->start;
+  local $ENV{SENTRY_DSN} = $server->dsn;
+  system $^X, 'bin/nightly-job';
+  is $server->last_event->{exception}{values}[-1]{type}, 'My::Exception';
 
 =head1 TROUBLESHOOTING
 

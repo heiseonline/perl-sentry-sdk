@@ -107,6 +107,26 @@ Revision history for Sentry-SDK
       the context cgiapp (requested_run_mode, as for AUTOLOAD). The
       transaction stays named after the run mode that ran; before, all
       such requests looked alike.
+    - Sentry::Test grows into a test kit like the test helpers of vitest
+      or sentry-python, so that applications compare whole events
+      instead of picking fields, and control time instead of waiting:
+      check_ins, sessions, session_aggregates, last_transaction and
+      exceptions($event) show what was sent; reset starts a case afresh
+      (scopes, client, capture) without reaching into the SDK's
+      internals; run(\%options, sub {...}) wraps a case in start, reset
+      and stop.
+    - Sentry::Test::Clock stops the SDK's time and moves it on
+      (freeze, advance, run_due): timestamps and durations are exact, and
+      batches of logs, metrics and sessions get due when the test says
+      so, without sleeping.
+    - Sentry::Test::Ids makes event, check-in, session, trace and span
+      ids count from 1, each kind on its own, with class methods for the
+      ids to compare with.
+    - Sentry::Test::Server is a local Sentry for tests that go over HTTP,
+      e.g. of a program the test starts: it takes the envelopes on its
+      DSN (also compressed), shows them like Sentry::Test, holds its
+      responses back until released and answers as told (e.g. 429).
+      Built on perl's own modules, without Mojolicious.
 
   Documentation
 
@@ -453,6 +473,10 @@ Revision history for Sentry-SDK
 
     Other
 
+    - Batches of logs, metrics and sessions get due, and check-ins of
+      monitor are measured, by the monotonic clock: setting the system's
+      time (NTP, an administrator) no longer sends a batch early or holds
+      it back, or makes a check-in's duration wrong, even negative.
     - Message and log templates with a width or precision above 1024
       (%2000000000s), taken from a parameter (%*s) or of a vector
       directive (%v9d, per character of the parameter) are sent
@@ -493,6 +517,11 @@ Revision history for Sentry-SDK
 
   For developers
 
+    - The envelopes of events, transactions, check-ins, sessions, logs,
+      metrics and feedback are compared byte by byte with golden files
+      (t/golden/envelopes), so that a change of the wire format shows up
+      as a diff to review: UPDATE_GOLDEN_FILES=1 prove -l
+      t/envelope-golden.t writes them anew.
     - The tests wait for servers and processes by polling or for a signal
       instead of sleeping fixed times, and check that parsers take linear
       time by the growth of their CPU time with the input instead of an
