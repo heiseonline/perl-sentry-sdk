@@ -28,7 +28,16 @@ sub stderr_of : prototype(&) ($code) {
 # handles are restored, also if the code dies. $@ stays as the code left
 # it, e.g. for eval { ... } within.
 sub _capture ($code, @handles) {
-  my @captures = map { _redirect($_) } @handles;
+  my @captures;
+  for my $handle (@handles) {
+
+    # Those redirected already go back if the next one cannot
+    push @captures, eval { _redirect($handle) } // do {
+      my $error = $@;
+      _restore($_) for @captures;
+      die $error;
+    };
+  }
   my (@result, $left);
   my $ok     = eval { @result = $code->(); $left = $@; 1 };
   my $error  = $@;
