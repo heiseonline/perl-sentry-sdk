@@ -38,7 +38,7 @@ sub with_client () {
 }
 with_client();
 $integration->_send_due_interval(0.1);
-$integration->setup_once(sub { });
+$integration->setup_once;
 
 # The tag "unit" of the isolation scope in effect, e.g. in a callback
 sub unit () { Sentry::Scope->get_isolation_scope->tags->{unit} // 'process' }

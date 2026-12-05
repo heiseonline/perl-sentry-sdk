@@ -13,7 +13,7 @@ use Sentry::Integration::DieHandler;
 use Sentry::Stacktrace::Registry;
 use Sentry::Tracing::Span;
 
-Sentry::Integration::DBI->new->setup_once(sub { });
+Sentry::Integration::DBI->new->setup_once;
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
@@ -28,7 +28,7 @@ sub install_wrapping_handler () {
       die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
     };
   };
-  Sentry::Integration::DieHandler->new->setup_once(sub { });
+  Sentry::Integration::DieHandler->new->setup_once;
 }
 
 my $INSERT = 'INSERT INTO users VALUES (?, ?)';
@@ -581,7 +581,7 @@ describe 'Sentry::Integration::DBI' => sub {
     before each => sub {
       $SIG{__DIE__} = undef;
       Sentry::Stacktrace::Registry->clear;
-      Sentry::Integration::DieHandler->new->setup_once(sub { });
+      Sentry::Integration::DieHandler->new->setup_once;
       $dbh->do('CREATE TABLE ids (id INTEGER PRIMARY KEY)');
       $dbh->do('INSERT INTO ids VALUES (1)');
     };
@@ -719,7 +719,7 @@ describe 'Sentry::Integration::DBI' => sub {
         my $dies = 0;
         Sentry::Stacktrace::Registry->clear;
         local $SIG{__DIE__} = sub (@) { $dies++ };
-        Sentry::Integration::DieHandler->new->setup_once(sub { });
+        Sentry::Integration::DieHandler->new->setup_once;
         my $error = $error_of->(sub {
           $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
         });

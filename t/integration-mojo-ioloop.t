@@ -26,7 +26,7 @@ use Sentry::Transport::Http;
 use Sentry::Transport::Queue;
 
 my $integration = Sentry::Integration::MojoIOLoop->new;
-$integration->setup_once(\&Sentry::Scope::add_global_event_processor);
+$integration->setup_once;
 
 # The tag "unit" of the isolation scope in effect, e.g. in a callback
 sub unit () { Sentry::Scope->get_isolation_scope->tags->{unit} // 'process' }
@@ -641,7 +641,7 @@ PERL
         local *{"${class}::$method"};
 
         my $stderr = stderr_of {
-          $subclass->new->setup_once(sub { })
+          $subclass->new->setup_once
         };
 
         is_deeply [$subclass->is_disabled, $stderr],

@@ -43,7 +43,7 @@ our $Rethrowing_reported = 0;    ## no critic (Variables::ProhibitPackageVars)
 # die again with messages of their own ("BEGIN failed--compilation aborted")
 my $Program_ends = 0;
 
-sub setup_once ($self, $add_global_event_processor) {
+sub setup_once ($self) {
   $Handler = _handler_before($SIG{__DIE__});
   $SIG{__DIE__} = $Handler;                         ## no critic (Variables::RequireLocalizedPunctuationVars)
   $self->activate;

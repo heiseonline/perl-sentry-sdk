@@ -1,0 +1,342 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use B              ();
+use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
+use Scalar::Util   qw(blessed);
+use Sentry::Logs;
+use Sentry::Metrics;
+use Sentry::Scope;
+use Sentry::SDK;
+use Sentry::Transport::Memory;
+
+# Applications call the SDK whether it was initialized or not (tests,
+# commands, a DSN left empty on purpose), and after close at exit. Every
+# public function and method must then work as documented, without dying
+# or a word on STDERR, and send nothing. The methods are found in the
+# symbol table (subs defined in the package) and the POD (sections of
+# methods and functions): a new one fails here until it is added.
+
+# The =head2 names of the sections of functions and methods
+sub documented ($class) {
+  my $file = $INC{ ($class =~ s{::}{/}gr) . '.pm' };
+  open my $pod, '<', $file or die "$file: $!";
+  my ($section, @names);
+  while (my $line = <$pod>) {
+    $section = $1 if $line =~ /\A=head1 (.+)/;
+    next if ($section // '') !~ /\A(?:CLASS )?(?:METHODS|FUNCTIONS)\z/;
+    push @names, split /,\s*/, $1 if $line =~ /\A=head2 (.+?)\s*\z/;
+  }
+  return grep {/\A[a-z][a-z0-9_]*\z/} @names;    # not "Options" etc.
+}
+
+# The subs of $class, not those it imported or generated for attributes,
+# nor the keyword `has` of Sentry::Base
+sub defined_subs ($class) {
+  no strict 'refs';
+  my %attribute = map { ($_ => 1) } Sentry::Base::attributes($class);
+  return grep {
+         !/\A_/
+      && $_ ne 'has'
+      && !$attribute{$_}
+      && defined &{"${class}::$_"}
+      && B::svref_2object(\&{"${class}::$_"})->GV->STASH->NAME eq $class
+  } keys %{"${class}::"};
+}
+
+sub public_methods ($class) {
+  my %names = map { ($_ => 1) } documented($class), defined_subs($class);
+  return [sort keys %names];
+}
+
+# Objects as their class, for comparing what they returned
+sub shape ($value) {
+  return ref $value if blessed $value || ref $value eq 'CODE';
+  return [map { shape($_) } $value->@*] if ref $value eq 'ARRAY';
+  return { map { ($_ => shape($value->{$_})) } keys $value->%* }
+    if ref $value eq 'HASH';
+  return $value;
+}
+
+my $sdk   = 'Sentry::SDK';
+my $scope = sub { Sentry::Scope->get_current_scope };
+my $ok    = sub {'result'};
+
+# Unsampled: nothing is sent when it finishes
+my $transaction_of = sub ($start) {
+  my $transaction = $start->({ name => 'work' });
+  my @finished    = $transaction->finish;
+  return [ref $transaction, !$transaction->sampled, @finished];
+};
+my $unsampled = ['Sentry::Tracing::Transaction', !!1];
+
+# Per class and method: how it is called and what it returns, in list
+# context, objects replaced by their class (see shape)
+my %API = (
+  'Sentry::SDK' => {
+    init       => [sub { $sdk->init({ dsn => '' }) }, []],
+    get_client =>
+      [sub { (ref $sdk->get_client, !$sdk->get_client->is_active) }, \'client'],
+    get_global_scope    => [sub { $sdk->get_global_scope }, ['Sentry::Scope']],
+    get_isolation_scope =>
+      [sub { $sdk->get_isolation_scope }, ['Sentry::Scope']],
+    get_current_scope => [sub { $sdk->get_current_scope }, ['Sentry::Scope']],
+    with_scope        => [sub { $sdk->with_scope($ok) },   ['result']],
+    with_isolation_scope =>
+      [sub { $sdk->with_isolation_scope($ok) }, ['result']],
+    capture_message   => [sub { $sdk->capture_message('m') },   [undef]],
+    capture_exception => [sub { $sdk->capture_exception('e') }, [undef]],
+    capture_event     =>
+      [sub { $sdk->capture_event({ message => 'm' }) }, [undef]],
+    capture_feedback =>
+      [sub { $sdk->capture_feedback({ message => 'm' }) }, [undef]],
+    logger           => [sub { $sdk->logger },        ['Sentry::Logs']],
+    metrics          => [sub { $sdk->metrics },       ['Sentry::Metrics']],
+    last_event_id    => [sub { $sdk->last_event_id }, [undef]],
+    configure_scope  => [sub { $sdk->configure_scope($ok) },               []],
+    add_breadcrumb   => [sub { $sdk->add_breadcrumb({ message => 'm' }) }, []],
+    add_feature_flag => [sub { $sdk->add_feature_flag(flag => !!1) },      []],
+    set_tag          => [sub { $sdk->set_tag(a => 1) },                    []],
+    set_tags         => [sub { $sdk->set_tags({ a => 1 }) },               []],
+    set_extra        => [sub { $sdk->set_extra(a => 1) },                  []],
+    set_extras       => [sub { $sdk->set_extras({ a => 1 }) },             []],
+    set_context      => [sub { $sdk->set_context(a => { b => 1 }) },       []],
+    set_user         => [sub { $sdk->set_user({ id => 1 }) },              []],
+    set_level        => [sub { $sdk->set_level('warning') },               []],
+    set_transaction_name  => [sub { $sdk->set_transaction_name('work') }, []],
+    http_transaction_name =>
+      [sub { $sdk->http_transaction_name(GET => '/a') }, ['GET /a']],
+    get_current_span  => [sub { $sdk->get_current_span }, [undef]],
+    start_transaction => [
+      sub {
+        $transaction_of->(sub ($context) {
+          $sdk->start_transaction($context);
+        });
+      },
+      [$unsampled]
+    ],
+    start_span => [
+      sub {
+        $transaction_of->(sub ($context) {
+          $sdk->start_span($context);
+        });
+      },
+      [$unsampled]
+    ],
+    continue_trace   => [sub { $sdk->continue_trace({}, $ok) }, ['result']],
+    get_traceparent  => [sub { $sdk->get_traceparent },         [undef]],
+    get_baggage      => [sub { $sdk->get_baggage },             [undef]],
+    capture_check_in => [
+      sub {
+        $sdk->capture_check_in({ monitor_slug => 'job', status => 'ok' });
+      },
+      [undef]
+    ],
+    monitor       => [sub { $sdk->monitor(job => $ok) }, ['result']],
+    start_session => [sub { $sdk->start_session },       []],
+    end_session   => [sub { $sdk->end_session },         []],
+    flush         => [sub { $sdk->flush },               [!!1]],
+    close         => [sub { $sdk->close },               [!!1]],
+  },
+  'Sentry::Scope' => {
+    get_global_scope =>
+      [sub { Sentry::Scope->get_global_scope }, ['Sentry::Scope']],
+    get_isolation_scope =>
+      [sub { Sentry::Scope->get_isolation_scope }, ['Sentry::Scope']],
+    get_current_scope =>
+      [sub { Sentry::Scope->get_current_scope }, ['Sentry::Scope']],
+    get_client => [
+      sub {
+        (ref Sentry::Scope->get_client,
+          !Sentry::Scope->get_client->is_active);
+      },
+      \'client'
+    ],
+    get_active_span => [sub { Sentry::Scope->get_active_span }, [undef]],
+    with_scope      => [sub { Sentry::Scope->with_scope($ok) }, ['result']],
+    with_isolation_scope =>
+      [sub { Sentry::Scope->with_isolation_scope($ok) }, ['result']],
+    use_scopes => [
+      sub { Sentry::Scope->use_scopes(Sentry::Scope->new, $scope->(), $ok) },
+      ['result']
+    ],
+    set_scopes => [
+      sub {
+        Sentry::Scope->set_scopes(Sentry::Scope->new, Sentry::Scope->new);
+      },
+      ['Sentry::Scope', 'Sentry::Scope']
+    ],
+    bind_scopes => [sub { Sentry::Scope->bind_scopes($ok)->() }, ['result']],
+    trace_id    =>
+      [sub { Sentry::Scope->trace_id =~ /\A[0-9a-f]{32}\z/ }, [!!1]],
+    trace_propagation => [
+      sub {
+        my ($sentry_trace, $sampling_context)
+          = Sentry::Scope->trace_propagation;
+        return ($sentry_trace =~ /\A[0-9a-f]{32}-[0-9a-f]{16}\z/,
+          defined $sampling_context->{trace_id});
+      },
+      [!!1, !!1]
+    ],
+    (
+      map {
+        my ($method, @args) = $_->@*;
+        ($method => [sub { $scope->()->$method(@args) }, ['Sentry::Scope']])
+      } (
+        [set_tag                     => a => 1],
+        [set_tags                    => { a => 1 }],
+        [set_extra                   => a => 1],
+        [set_extras                  => { a => 1 }],
+        [set_context                 => a => { b => 1 }],
+        [set_user                    => { id => 1 }],
+        [set_level                   => 'warning'],
+        [set_fingerprint             => ['{{ default }}']],
+        [set_span                    => undef],
+        [set_client                  => undef],
+        [set_transaction_name        => 'work'],
+        [add_breadcrumb              => { message => 'm' }],
+        [add_feature_flag            => flag => !!1],
+        [clear_breadcrumbs           => ()],
+        [clear                       => ()],
+        [add_event_processor         => $ok],
+        [add_error_processor         => $ok],
+        [set_new_propagation_context => ()],
+        [continue_trace              => {}],
+        [clone                       => ()],
+        [add_attachment              => { bytes => 'x', filename => 'a.txt' }],
+        [clear_attachments           => ()],
+        [update                      => { tags => { a => 1 } }],
+      )
+    ),
+    session_cookie      => [sub { $scope->()->session_cookie }, []],
+    get_span            => [sub { $scope->()->get_span },       [undef]],
+    propagation_context => [
+      sub { $scope->()->propagation_context },
+      ['Sentry::Tracing::PropagationContext']
+    ],
+    trace_ids => [
+      sub {
+        my ($trace_id, $span_id) = $scope->()->trace_ids;
+        return ($trace_id =~ /\A[0-9a-f]{32}\z/, $span_id);
+      },
+      [!!1, undef]
+    ],
+    capture_message   => [sub { $scope->()->capture_message('m') }, [undef]],
+    capture_exception =>
+      [sub { $scope->()->capture_exception('e') }, [undef]],
+    capture_event =>
+      [sub { $scope->()->capture_event({ message => 'm' }) }, [undef]],
+    capture_feedback =>
+      [sub { $scope->()->capture_feedback({ message => 'm' }) }, [undef]],
+    capture_log =>
+      [sub { $scope->()->capture_log({ level => 'info', body => 'm' }) }, []],
+    capture_metric => [
+      sub {
+        $scope->()
+          ->capture_metric({ type => 'counter', name => 'jobs', value => 1 });
+      },
+      []
+    ],
+    start_transaction => [
+      sub {
+        $transaction_of->(sub ($context) {
+          $scope->()->start_transaction($context);
+        });
+      },
+      [$unsampled]
+    ],
+    apply_to_event => [
+      sub { [sort keys $scope->()->apply_to_event({})->%*] },
+      [[qw(breadcrumbs contexts extra tags)]]
+    ],
+    add_global_event_processor => [
+      sub {
+        Sentry::Scope::add_global_event_processor($ok);
+        return pop Sentry::Scope::get_global_event_processors()->@*;
+      },
+      ['CODE']
+    ],
+    get_global_event_processors =>
+      [sub { Sentry::Scope::get_global_event_processors() }, [[]]],
+  },
+  'Sentry::Logs' => {
+    map {
+      my $level = $_;
+      ($level => [sub { $sdk->logger->$level('m %s', [1]) }, []])
+    } qw(trace debug info warn error fatal)
+  },
+  'Sentry::Metrics' => {
+    count        => [sub { $sdk->metrics->count('jobs') },             []],
+    gauge        => [sub { $sdk->metrics->gauge(queue => 3) },         []],
+    distribution => [sub { $sdk->metrics->distribution(took => 0.5) }, []],
+  },
+);
+
+# What get_client returns (\'client' above): an inactive client, NoOp
+# unless closed
+my %CLIENT = (
+  'not initialized' => ['Sentry::Client::NoOp', !!1],
+  'without DSN'     => ['Sentry::Client::NoOp', !!1],
+  'closed'          => ['Sentry::Client',       !!1],
+);
+
+# Each returns the clients that could have sent anything: the closed one
+my %STATE = (
+  'not initialized' => sub { () },
+  'without DSN'     => sub { Sentry::SDK->init({ dsn => '' }); () },
+  'closed'          => sub {
+    Sentry::SDK->init({
+      transport   => Sentry::Transport::Memory->new,
+      enable_logs => 1,
+      release     => '1.0',                            # sessions
+    });
+    my $client = Sentry::SDK->get_client;
+    Sentry::SDK->close;
+    $client->transport->clear;                         # the session close sent
+    return $client;
+  },
+);
+
+# Also what waits in the buffers (logs, metrics, client reports)
+sub sent_by (@clients) {
+  return [map { $_->buffers->send_all; $_->transport->envelopes->@* } @clients];
+}
+
+describe 'The public API' => sub {
+  for my $class (sort keys %API) {
+    it "of $class is listed here completely" => sub {
+      is_deeply [sort keys $API{$class}->%*], public_methods($class);
+    };
+  }
+
+  for my $state (sort keys %STATE) {
+    describe $state => sub {
+      my @clients;
+      before each => sub {
+        fresh_scopes();
+        @clients = $STATE{$state}->();
+      };
+
+      for my $class (sort keys %API) {
+        for my $method (sort keys $API{$class}->%*) {
+          my ($call, $expected) = $API{$class}{$method}->@*;
+          $expected = $CLIENT{$state} if ref $expected eq 'SCALAR';
+
+          it "$class->$method returns its empty value, quietly" => sub {
+            my @result;
+            my $stderr = stderr_of {
+              @result = eval { shape([$call->()]) } // "died: $@";
+            };
+
+            is_deeply [@result, $stderr, sent_by(@clients)],
+              [$expected, '', []];
+          };
+        }
+      }
+    };
+  }
+};
+
+runtests;

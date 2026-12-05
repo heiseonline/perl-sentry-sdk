@@ -49,7 +49,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
         integrations       => [$integration],
       }
     ));
-    $integration->setup_once(sub { });
+    $integration->setup_once;
 
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);

@@ -26,7 +26,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   before each => sub {
     fresh_scopes(Sentry::Client->new);
 
-    Sentry::Integration::MojoUserAgent->new->setup_once(sub { });
+    Sentry::Integration::MojoUserAgent->new->setup_once;
 
     my $app = Mojolicious->new;
     $app->log->level('fatal');

@@ -20,7 +20,7 @@ my $peer   = {
   'network.peer.port'    => $server->port,
 };
 
-Sentry::Integration::CacheMemcached->new->setup_once(sub { });
+Sentry::Integration::CacheMemcached->new->setup_once;
 
 describe 'Sentry::Integration::CacheMemcached' => sub {
   my ($memd, $span);

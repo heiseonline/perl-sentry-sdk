@@ -69,7 +69,7 @@ describe 'Sentry::Guard->call' => sub {
 sub run_program ($program, %options) {
   my $die_handler = $options{die_handler} ? <<~'PERL' : '';
     use Sentry::Integration::DieHandler;
-    Sentry::Integration::DieHandler->new->setup_once(sub { });
+    Sentry::Integration::DieHandler->new->setup_once;
     PERL
   my ($stdout) = capture {
     system $^X, '-Ilib', '-e', <<~"PERL";

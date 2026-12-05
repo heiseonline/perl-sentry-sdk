@@ -13,7 +13,7 @@ use Sentry::Integration::NetLDAP;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
 
-Sentry::Integration::NetLDAP->new->setup_once(sub { });
+Sentry::Integration::NetLDAP->new->setup_once;
 
 my $server = Local::FakeServer->ldap;
 

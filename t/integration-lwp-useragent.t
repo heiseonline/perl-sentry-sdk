@@ -23,7 +23,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { integrations => [$integration] }));
 
-    $integration->setup_once(sub { });
+    $integration->setup_once;
 
     $http = Mock::LWP::UserAgent->new(next_status_code => HTTP_CREATED);
   };
