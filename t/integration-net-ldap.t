@@ -7,9 +7,8 @@ BEGIN {
 }
 
 use Local::FakeServer;
-use Sentry::Client;
+use Local::Client qw(init_db_client);
 use Sentry::Integration::NetLDAP;
-use Sentry::Options;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
 
@@ -20,14 +19,9 @@ my $server = Local::FakeServer->ldap;
 describe 'Sentry::Integration::NetLDAP' => sub {
   my ($span, $ldap);
 
-  my $init = sub (%options) {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => Sentry::Options->new(\%options)));
-  };
-
   before each => sub {
     Sentry::Scope->_reset;
-    $init->();
+    init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
     $ldap = Net::LDAP->new('127.0.0.1', port => $server->port, timeout => 5)
@@ -108,7 +102,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   };
 
   it 'records values with send_default_pii' => sub {
-    $init->(send_default_pii => 1);
+    init_db_client(send_default_pii => 1);
     $ldap->bind('cn=admin,dc=example,dc=com', password => 'secret');
     $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 

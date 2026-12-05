@@ -7,9 +7,8 @@ BEGIN {
     if !eval { require MongoDB::MongoClient; 1 };
 }
 
-use Sentry::Client;
+use Local::Client qw(init_db_client);
 use Sentry::Integration::MongoDB;
-use Sentry::Options;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
 use Tie::IxHash;
@@ -24,11 +23,6 @@ sub doc (@pairs) {
 
 describe 'Sentry::Integration::MongoDB' => sub {
   my ($span, @events, $client);
-
-  my $init = sub (%options) {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => Sentry::Options->new(\%options)));
-  };
 
   # What the driver sends to the callback for a command
   my $run = sub (
@@ -49,7 +43,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   before each => sub {
     Sentry::Scope->_reset;
-    $init->();
+    init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
     @events = ();
@@ -216,7 +210,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
   };
 
   it 'records values with send_default_pii' => sub {
-    $init->(send_default_pii => 1);
+    init_db_client(send_default_pii => 1);
     $run->(doc(find => 'users', filter => doc(name => 'jane')));
 
     is_deeply [map { $_->description } $span->spans->@*],
@@ -225,7 +219,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   # As everywhere in the SDK: credentials are no personal data
   it 'filters credentials also with send_default_pii' => sub {
-    $init->(send_default_pii => 1);
+    init_db_client(send_default_pii => 1);
     $run->(doc(
       insert    => 'users',
       documents => [
@@ -247,7 +241,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
   # "key" is a credential in data, but the syntax of commands
   it 'filters credentials in data only' => sub {
     for my $pii (0, 1) {
-      $init->(send_default_pii => $pii);
+      init_db_client(send_default_pii => $pii);
       $run->(doc(
         createIndexes => 'users',
         indexes       => [doc(key => doc(email => 1), name => 'email_1')],
@@ -269,7 +263,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
   # E.g. a bulk insert of big documents
   it 'limits the values shown with send_default_pii' => sub {
-    $init->(send_default_pii => 1, max_value_length => 5);
+    init_db_client(send_default_pii => 1, max_value_length => 5);
     my $deep = 'bottom';
     $deep = doc(level => $deep) for 1 .. 11;
     $run->(doc(
@@ -329,7 +323,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    $init->(default_integrations => 0);
+    init_db_client(default_integrations => 0);
     $run->(doc(find => 'users'));
 
     is_deeply [$recorded->(), [grep {/^command/} @events]],

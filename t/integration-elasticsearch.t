@@ -8,9 +8,8 @@ BEGIN {
 }
 
 use Local::HttpServer;
-use Sentry::Client;
+use Local::Client qw(init_db_client);
 use Sentry::Integration::Elasticsearch;
-use Sentry::Options;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
 
@@ -29,11 +28,6 @@ sub response ($status, $body) {
 describe 'Sentry::Integration::Elasticsearch' => sub {
   my $span;
 
-  my $init = sub (%options) {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => Sentry::Options->new(\%options)));
-  };
-
   my $client_of = sub ($server) {
     return Search::Elasticsearch->new(
       nodes    => '127.0.0.1:' . $server->port,
@@ -44,7 +38,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
 
   before each => sub {
     Sentry::Scope->_reset;
-    $init->();
+    init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
   };
@@ -113,7 +107,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
   };
 
   it 'shows ids with send_default_pii' => sub {
-    $init->(send_default_pii => 1);
+    init_db_client(send_default_pii => 1);
     my $server
       = Local::HttpServer->start(response('200 OK', '{"found":true}'));
     $client_of->($server)->get(index => 'articles', id => '4711');
