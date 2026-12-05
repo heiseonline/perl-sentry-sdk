@@ -12,6 +12,12 @@ Revision history for Sentry-SDK
       gone (e.g. after init was called again with the same options);
       before, they waited for the next event.
 
+    Sending
+
+    - A 429 response whose X-Sentry-Rate-Limits header has no readable
+      entry suspends sending like one without that header, for its
+      Retry-After or 60 seconds; before, it suspended nothing.
+
 2.0.0 2026-12-04T09:08:05Z
 
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the
