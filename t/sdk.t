@@ -5,9 +5,10 @@ use Local::Spec;
 use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Exception::Class ('My::SDK::Exception');
-use Capture::Tiny 'capture_stderr';
+use Local::Capture qw(stderr_of);
 use Cwd            ();
 use Local::Options qw(unset_options);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::Logger 'logger';
 use Sentry::Scope;
 use Sentry::SDK;
@@ -73,7 +74,7 @@ sub bind_client ($client) {
 
 describe 'Sentry::SDK' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   it 'has a $VERSION' => sub {
@@ -175,7 +176,7 @@ describe 'Sentry::SDK' => sub {
     it 'validates environment variables like options' => sub {
       local $ENV{SENTRY_SAMPLE_RATE} = 'often';
 
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         Sentry::SDK->init({ dsn => 'https://key@example.com/1' })
       };
 
@@ -192,7 +193,7 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_MAX_BREADCRUMBS}    = '';
       local $ENV{SENTRY_SEND_DEFAULT_PII}   = '';
 
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         Sentry::SDK->init({ dsn => 'https://key@example.com/1' })
       };
 
@@ -203,12 +204,12 @@ describe 'Sentry::SDK' => sub {
     # Without a DSN outside of requests is common, e.g. in development
     it 'warns once in a CGI request that it has no DSN' => sub {
       logger->active_contexts([]);    # enabled by tests before
-      my $outside   = capture_stderr { Sentry::SDK->init({}) };
-      my $debugging = capture_stderr { Sentry::SDK->init({ debug => 1 }) };
+      my $outside   = stderr_of { Sentry::SDK->init({}) };
+      my $debugging = stderr_of { Sentry::SDK->init({ debug => 1 }) };
       logger->active_contexts([]);
       local $ENV{GATEWAY_INTERFACE} = 'CGI/1.1';
-      my $in_request = capture_stderr { Sentry::SDK->init({}) for 1 .. 2 };
-      my $turned_off = capture_stderr { Sentry::SDK->init({ dsn => '' }) };
+      my $in_request = stderr_of { Sentry::SDK->init({}) for 1 .. 2 };
+      my $turned_off = stderr_of { Sentry::SDK->init({ dsn => '' }) };
 
       is_deeply [
         $outside,
@@ -222,7 +223,7 @@ describe 'Sentry::SDK' => sub {
     # A typo found while debugging is cheap; in production a warning must do
     it 'dies on unknown options with debug, at the call of init' => sub {
       my $line   = __LINE__ + 2;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         eval { Sentry::SDK->init({ debug => 1, traces_sample_rat => 1 }); 1 }
       };
       my $error = $@;
@@ -244,7 +245,7 @@ describe 'Sentry::SDK' => sub {
     it 'stays off, warning once, if its transport cannot be created' => sub {
       logger->active_contexts([]);    # enabled by tests before
       Sentry::SDK->init({ dsn => 'https://key@example.com/1' });
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         Sentry::SDK->init({
           dsn       => 'https://key@example.com/1',
           transport => 'Broken::Transport'

@@ -6,6 +6,7 @@ use Carp ();
 use Exception::Class ('My::TracedError');
 use File::Basename qw(dirname);
 use File::Spec     ();
+use Local::Mock    qw(stub);
 use Sentry::JSON   qw(decode_json encode_json);
 use Sentry::SDK;
 use Sentry::Stacktrace::LocalVariables;
@@ -481,9 +482,7 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
   it 'takes the stacks of up to 200 throws per second' => sub {
     my $variables = Sentry::Stacktrace::LocalVariables->new;
     my $now       = 1000;
-    no warnings qw(prototype redefine);
-    local *Sentry::Clock::system_monotonic
-      = sub : prototype() { return $now };
+    stub('Sentry::Clock', 'system_monotonic', sub () {$now});
     my @taken = map { $variables->capture($frames->()) } 1 .. 250;
     $now++;
     push @taken, $variables->capture($frames->());
@@ -497,9 +496,7 @@ describe 'Events' => sub {
 
   # Within one second
   my $events_with_variables = sub ($throws, $reported) {
-    no warnings qw(prototype redefine);
-    local *Sentry::Clock::system_monotonic
-      = sub : prototype() { return 1000 };
+    stub('Sentry::Clock', 'system_monotonic', sub () {1000});
     eval { calls_fails() } for 1 .. $throws;
     my @variables = map {
       eval { calls_fails() };

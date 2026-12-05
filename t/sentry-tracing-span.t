@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::Tracing::Span;
 use Sentry::Test::Clock;
 use Sentry::Tracing::Transaction;
@@ -52,7 +52,7 @@ describe 'Sentry::Tracing::Span' => sub {
   # A span context of the application with a key unknown to the SDK
   it 'leaves out unknown keys of span contexts, with a warning' => sub {
     my @children;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       push @children,
         $span->start_child({ op => 'db', descripton => 'SELECT 1' })
         for 1 .. 2;

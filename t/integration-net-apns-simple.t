@@ -9,8 +9,10 @@ BEGIN {
 
 use IO::Select       ();
 use IO::Socket::INET ();
+use Local::Mock      qw(spy);
 use Local::Options   qw(set_options);
 use Local::Recorded  qw(breadcrumbs);
+use Local::Scopes    qw(fresh_scopes);
 use POSIX            qw(_exit);
 use Sentry::Client;
 use Sentry::Integration::NetApnsSimple;
@@ -85,7 +87,7 @@ sub start_fake_apns () {
 my $integration;
 
 sub with_client (%options) {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::NetApnsSimple->new;
   my $client = Sentry::Client->new(
     _options => { integrations => [$integration], %options });
@@ -176,15 +178,10 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
   };
 
   it 'adds no headers' => sub {
-    my %sent;
-    my $request = Protocol::HTTP2::Client->can('request');
-    no warnings 'redefine';
-    local *Protocol::HTTP2::Client::request = sub ($client, %args) {
-      %sent = %args;
-      return $client->$request(%args);
-    };
+    my $requests = spy('Protocol::HTTP2::Client', 'request');
     $apns->prepare('good-token', {})->notify;
 
+    my (undef, %sent) = $requests->calls->[-1]->@*;
     is_deeply $sent{headers},
       ['apns-topic' => 'com.example.app', 'apns-priority' => 10];
   };

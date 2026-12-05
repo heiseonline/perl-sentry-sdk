@@ -1,9 +1,9 @@
 package Sentry::Integration::Future;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use overload      ();
-use Scalar::Util  qw(blessed reftype);
-use Sentry::Scope ();
+use overload               ();
+use Scalar::Util           qw(blessed reftype);
+use Sentry::Scope::Context ();
 
 sub origin ($self) {'auto.function.future'}
 
@@ -19,7 +19,9 @@ sub install ($self) {
 # The hook is experimental: what else it may get one day goes along
 sub _bound_callback ($integration, $orig, @args) {
   my $wrapped = $orig->(@args);
-  return _callable($wrapped) ? Sentry::Scope->bind_scopes($wrapped) : $wrapped;
+  return _callable($wrapped)
+    ? Sentry::Scope::Context->bind($wrapped)
+    : $wrapped;
 }
 
 sub _callable ($value) {

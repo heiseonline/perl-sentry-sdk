@@ -11,6 +11,7 @@ use Sentry::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
 use Local::LinearTime qw(linear_ok);
+use Local::Mock       qw(spy);
 use POSIX             ();
 
 # Mojolicious is optional
@@ -345,17 +346,11 @@ DUMP
     };
 
     it 'of an unblessed reference, dumped once for value and message' => sub {
-      my $dumped = 0;
-      my $dump   = \&Sentry::Exception::_dump_reference;
-      no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-      local *Sentry::Exception::_dump_reference = sub ($reference) {
-        $dumped++;
-        return $dump->($reference);
-      };
+      my $dumps     = spy('Sentry::Exception', '_dump_reference');
       my $exception = Sentry::Exception->new(thrown => { code => 42 });
 
-      is_deeply [$exception->value, $exception->message, $dumped],
-        [(qq({\n  "code" => 42\n}\n)) x 2, 1];
+      is_deeply [$exception->value, $exception->message, $dumps->calls],
+        [(qq({\n  "code" => 42\n}\n)) x 2, [[{ code => 42 }]]];
     };
 
     it 'of a cyclic unblessed reference' => sub {

@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Test::More;
 
 {
@@ -102,7 +102,7 @@ subtest 'unknown arguments' => sub {
 
 subtest 'unknown arguments of classes that ignore them' => sub {
   my @objects;
-  my $stderr = capture_stderr {
+  my $stderr = stderr_of {
     push @objects, My::Lenient->new(name => 'a', nmae   => 'b') for 1 .. 2;
     push @objects, My::Lenient->new(name => 'a', colour => 'c');
     push @objects, My::LenientChild->new(nmae => 'b');
@@ -122,7 +122,7 @@ subtest 'unknown arguments of classes that ignore them' => sub {
 
 # Unknown keys of span contexts may come from data
 subtest 'a bounded number of warnings about them' => sub {
-  my $stderr = capture_stderr {
+  my $stderr = stderr_of {
     My::Lenient->new("key$_" => 1) for 1 .. 200;
   };
   my $warnings =()= $stderr =~ /WARNING/g;

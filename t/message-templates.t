@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -91,7 +91,7 @@ describe 'capture_message' => sub {
     it 'formats a template not matching its parameters without warning' =>
       sub {
         my @messages;
-        my $stderr = capture_stderr {
+        my $stderr = stderr_of {
           @messages
           = map { sent_message($_->@*)->{logentry}{formatted} }
           ['%d items', ['many']], ['%s and %s', ['one']],
@@ -180,7 +180,7 @@ describe 'capture_message' => sub {
 
     it 'takes a level and a capture context' => sub {
       my @messages;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         @messages = (
           sent_message(
             'Payment provider slow',

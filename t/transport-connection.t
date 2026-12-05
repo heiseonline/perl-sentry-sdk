@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Capture::Tiny   qw(capture_stderr);
+use Local::Capture  qw(stderr_of);
 use IO::Socket::SSL ();
 use Sentry::Transport::Connection;
 use Test::More;
@@ -20,7 +20,7 @@ sub proxy_for ($url, $env, %options) {
   @ENV{ keys $env->%* } = values $env->%*;
 
   my $proxy;
-  my $stderr = capture_stderr {
+  my $stderr = stderr_of {
     $proxy = Sentry::Transport::Connection->new(url => $url, %options)->proxy;
   };
   return [$proxy, [split /\n/, $stderr]];

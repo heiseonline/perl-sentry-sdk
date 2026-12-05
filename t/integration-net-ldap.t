@@ -8,6 +8,7 @@ BEGIN {
 
 use Local::FakeServer;
 use Local::Client qw(init_db_client);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Integration::NetLDAP;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
@@ -20,7 +21,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   my ($span, $ldap);
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);

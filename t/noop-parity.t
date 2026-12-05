@@ -2,9 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use B             ();
-use Capture::Tiny qw(capture_stderr);
-use Scalar::Util  qw(blessed);
+use B              ();
+use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
+use Scalar::Util   qw(blessed);
 use Sentry::Logs;
 use Sentry::Metrics;
 use Sentry::Scope;
@@ -161,12 +162,6 @@ my %API = (
       sub { Sentry::Scope->use_scopes(Sentry::Scope->new, $scope->(), $ok) },
       ['result']
     ],
-    set_scopes => [
-      sub {
-        Sentry::Scope->set_scopes(Sentry::Scope->new, Sentry::Scope->new);
-      },
-      ['Sentry::Scope', 'Sentry::Scope']
-    ],
     bind_scopes => [sub { Sentry::Scope->bind_scopes($ok)->() }, ['result']],
     trace_id    =>
       [sub { Sentry::Scope->trace_id =~ /\A[0-9a-f]{32}\z/ }, [!!1]],
@@ -314,7 +309,7 @@ describe 'The public API' => sub {
     describe $state => sub {
       my @clients;
       before each => sub {
-        Sentry::Scope->_reset;
+        fresh_scopes();
         @clients = $STATE{$state}->();
       };
 
@@ -325,7 +320,7 @@ describe 'The public API' => sub {
 
           it "$class->$method returns its empty value, quietly" => sub {
             my @result;
-            my $stderr = capture_stderr {
+            my $stderr = stderr_of {
               @result = eval { shape([$call->()]) } // "died: $@";
             };
 

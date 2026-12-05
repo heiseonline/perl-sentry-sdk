@@ -21,6 +21,7 @@ use AnyEvent::HTTP;
 use Local::HttpServer;
 use Local::Options  qw(set_options);
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Scalar::Util    qw(weaken);
 use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
@@ -44,6 +45,15 @@ use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 sub spans ($span) {
   return [map { [$_->op, $_->description, $_->data, $_->status, $_->origin] }
       $span->spans->@*];
+}
+
+sub breadcrumb ($data) {
+  return {
+    timestamp => EPOCH,
+    type      => 'http',
+    category  => 'http',
+    data      => $data
+  };
 }
 
 sub header ($request, $name) {
@@ -89,7 +99,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $integration = Sentry::Integration::AnyEventHTTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       _options => {
@@ -136,12 +146,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           { $data->%*, 'http.response_content_length' => 9 },
           'not_found', 'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }]
+        [breadcrumb($data)]
       ];
   };
 
@@ -161,12 +166,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'internal_error',
           'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }]
+        [breadcrumb($data)]
       ];
   };
 
@@ -186,12 +186,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'internal_error',
           'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }]
+        [breadcrumb($data)]
       ];
   };
 
@@ -220,12 +215,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'cancelled',
           'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }],
+        [breadcrumb($data)],
       ];
     };
 
@@ -344,8 +334,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         in_unit(
           $name => sub {
             http_get $server->url("/$name"), sub (@) {
-              $seen{$name}
-                = [unit, [map { $_->{data}{url} } breadcrumbs()->@*]];
+              $seen{$name} = [unit, breadcrumbs()];
               $done->end;
             };
           }
@@ -354,14 +343,19 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       wait_for($done);
       $server->requests;
 
-      is_deeply [\%seen, breadcrumbs()],
-        [
-          {
-            first  => ['first',  [$server->url('/first')]],
-            second => ['second', [$server->url('/second')]],
-          },
-          []
-        ];
+      is_deeply [\%seen, breadcrumbs()], [
+        {
+          map {
+            my $data = {
+              url                         => $server->url("/$_"),
+              'http.request.method'       => 'GET',
+              'http.response.status_code' => 200,
+            };
+            ($_ => [$_, [breadcrumb($data)]]);
+          } qw(first second)
+        },
+        []
+      ];
     };
   };
 

@@ -5,6 +5,7 @@ use List::Util                        qw(any);
 use Sentry::Logger                    qw(logger);
 use Sentry::Runtime                   qw(MOD_PERL);
 use Sentry::Scope                     ();
+use Sentry::Scope::Context            ();
 use Sentry::Stacktrace::Registry      ();
 use Sentry::Try                       qw(try_catch);
 use Sentry::Web::Request              qw(guarded http_transaction_name);
@@ -72,7 +73,7 @@ sub setup_once ($self) {
   # mod_perl tells the request with GlobalRequest, the default of SetHandler
   # perl-script.
   my $r = try_catch(sub { Apache2::RequestUtil->request }, sub ($) {undef});
-  _post_read_request($r, adopted => 1) if $r;
+  _post_read_request($r) if $r;
   return;
 }
 
@@ -152,8 +153,8 @@ sub _load_api () {
   );
 }
 
-sub _post_read_request ($r, %options) {
-  guarded(sub { _start($r, %options) })
+sub _post_read_request ($r) {
+  guarded(sub { _start($r) })
     if $r->is_initial_req
     && !_is_dummy_connection($r)
     && !$r->pnotes(__PACKAGE__)
@@ -177,19 +178,15 @@ sub _is_dummy_connection ($r) {
 # scopes: they are set here and restored in a cleanup of the request's pool,
 # which runs however the request ends. A PerlCleanupHandler pushed here would
 # replace those the configuration has for the request's location.
-sub _start ($r, %options) {
-  my $state = { adopted => $options{adopted} };
+sub _start ($r) {
+  my $state = {};
   $r->pnotes(__PACKAGE__, 1);
   $r->pool->cleanup_register(\&_cleanup, [$r, $state]);
 
   # Only once the cleanup is sure to restore them
-  my $isolation = Sentry::Scope->get_isolation_scope->clone->request(undef);
-  $state->{previous} = [
-    Sentry::Scope->set_scopes(
-      $isolation, Sentry::Scope->get_current_scope->clone
-    )
-  ];
-  $state->{isolation} = $isolation;
+  my $context = Sentry::Scope::Context->active->clone;
+  $context->isolation->request(undef);
+  $state->{token} = Sentry::Scope::Context->enter($context);
 
   my $data = $state->{data} = Sentry::Web::RequestData::ModPerl->new(r => $r);
   # Forking a threaded process is not safe
@@ -213,11 +210,9 @@ sub _cleanup ($args) {
   $state->{data}->detach                 if $state->{data};
 
   # An adopted request may have been started in a block of the application
-  # (with_isolation_scope), which restored the scopes when it ended
-  Sentry::Scope->set_scopes($state->{previous}->@*)
-    if $state->{previous}
-    && (!$state->{adopted}
-      || Sentry::Scope->get_isolation_scope == $state->{isolation});
+  # (with_isolation_scope), which restored the scopes when it ended: then
+  # the token restores nothing
+  $state->{token}->restore if $state->{token};
 
   # The response is complete: sending no longer delays the client
   guarded(sub { $request->release }) if $request;
