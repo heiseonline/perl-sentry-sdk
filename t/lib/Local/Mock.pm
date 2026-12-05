@@ -1,0 +1,132 @@
+package Local::Mock;
+use Sentry::Base;
+
+use B    ();
+use Carp qw(croak);
+use Exporter 'import';
+use Local::Spec ();
+use mro         ();
+use Sub::Util   qw(set_subname);
+
+our @EXPORT_OK = qw(stub spy stub_env);
+
+# Replaces methods and environment variables until the end of the example
+# (or the group, from a before all hook): Local::Spec's on_finish restores
+# them, whatever happens. Instead of `local *Package::method`, which
+# leaves the method defined in the package afterwards, also where it was
+# inherited or served by AUTOLOAD.
+#
+#   my $calls = stub('Sentry::Client', 'capture_event', sub ($self, @) { 'id' });
+#   my $calls = spy('Sentry::Client', 'capture_event');    # calls through
+#   $calls->calls;    # [[$client, $event, ...], ...]
+#   stub_env(SENTRY_DSN => 'http://key@127.0.0.1/1', SENTRY_DEBUG => undef);
+
+# Its calls: the arguments of each, oldest first
+sub stub ($class, $method, $code) {
+  croak 'stub needs a class, a method name and a code reference'
+    if ref $code ne 'CODE';
+  return _replace($class, $method, sub ($original) {$code});
+}
+
+# Calls what the method would call without the spy: its own code, the
+# inherited method or AUTOLOAD, as found at the time of the call
+sub spy ($class, $method) {
+  return _replace(
+    $class, $method,
+    sub ($original) {
+      sub { my $code = $original->(@_); goto &$code }
+    }
+  );
+}
+
+sub _replace ($class, $method, $make) {
+  croak "No class '$class' to replace $method of"
+    if !defined $class || ref $class || !length $class;
+  my $name     = "${class}::$method";
+  my $own      = _own_code($class, $method);
+  my $original = sub (@args) {
+    return $own // _inherited($class, $method, $name, @args);
+  };
+  my $calls = Local::Mock::Calls->new;
+  my $code  = $make->($original);
+  _install($class, $method,
+    set_subname($name, sub { push $calls->{calls}->@*, [@_]; goto &$code }));
+  Local::Spec::on_finish(sub { _restore($class, $method, $own) });
+  return $calls;
+}
+
+sub _own_code ($class, $method) {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  my $glob = ${"${class}::"}{$method};
+  return undef if !$glob || ref \$glob ne 'GLOB';
+  return *{$glob}{CODE};
+}
+
+# The method of the classes $class inherits from, or the AUTOLOAD that
+# serves it, with $AUTOLOAD set as perl would
+sub _inherited ($class, $method, $name, @args) {
+  my $object = $args[0];
+  my $start  = ref $object || $object // $class;
+  for my $parent (mro::get_linear_isa($start)->@*) {
+    next if $parent eq $class;
+    my $code = _own_code($parent, $method);
+    return $code if $code && defined &$code;
+  }
+  my $autoload = $start->can('AUTOLOAD')
+    or croak qq{Can't locate object method "$method" via package "$start"};
+  my $package = B::svref_2object($autoload)->GV->STASH->NAME;
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  ${"${package}::AUTOLOAD"} = $name;
+  return $autoload;
+}
+
+sub _install ($class, $method, $code) {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no warnings 'redefine';
+  *{"${class}::$method"} = $code;
+  return;
+}
+
+# The own code back, or none, so that inheritance and AUTOLOAD serve the
+# method again; the glob's other slots (a package variable of the same
+# name) stay
+sub _restore ($class, $method, $own) {
+  return _install($class, $method, $own) if $own;
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  my $stash = \%{"${class}::"};
+  my $glob  = delete $stash->{$method} // return;
+  for my $slot (qw(SCALAR ARRAY HASH IO FORMAT)) {
+    my $value = *{$glob}{$slot} // next;
+    next if $slot eq 'SCALAR' && !defined $$value;
+    *{"${class}::$method"} = $value;
+  }
+  mro::method_changed_in($class);
+  return;
+}
+
+# Sets (or, with undef, deletes) environment variables
+sub stub_env (%variables) {
+  my %saved = map { ($_ => [exists $ENV{$_}, $ENV{$_}]) } keys %variables;
+  Local::Spec::on_finish(sub {
+    for my $name (keys %saved) {
+      my ($existed, $value) = $saved{$name}->@*;
+      $existed ? ($ENV{$name} = $value) : delete $ENV{$name};
+    }
+  });
+  for my $name (keys %variables) {
+    defined $variables{$name}
+      ? ($ENV{$name} = $variables{$name})
+      : delete $ENV{$name};
+  }
+  return;
+}
+
+package Local::Mock::Calls;
+use Sentry::Base;
+
+sub new ($class) { bless { calls => [] }, $class }
+
+# A copy: later calls must not change what the test holds
+sub calls ($self) { [$self->{calls}->@*] }
+
+1;
