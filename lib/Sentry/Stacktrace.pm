@@ -183,8 +183,13 @@ sub _stable_function ($function) {
   return _stable_package($package) . "::$name";
 }
 
+# The stack trace as sent
+sub to_payload ($self) {
+  return { frames => [map { $_->to_payload } $self->frames->@*] };
+}
+
 sub TO_JSON ($self) {
-  return { frames => $self->frames };
+  return $self->to_payload;
 }
 
 1;

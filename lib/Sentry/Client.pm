@@ -931,6 +931,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   $self->_apply_client_options(\%prepared);
   $self->_apply_integrations_metadata(\%prepared);
   $self->_attach_stacktrace(\%prepared);
+  _serialize_stacktraces(\%prepared);
 
   # If we have scope given to us, use it as the base for further modifications.
   # This allows us to prevent unnecessary copying of data if `capture_context`
@@ -953,6 +954,29 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $normalized = $self->_normalize_event($result);
   my $scrubber   = $self->_event_scrubber;
   return $scrubber ? $scrubber->event($normalized) : $normalized;
+}
+
+# Event processors and hooks must see the frames as they are sent, not the
+# objects of the SDK. Only now: building the frames reads source files,
+# which events dropped by sampling or ignore_errors don't need. Copies: the
+# exception may come from the caller of capture_event.
+sub _serialize_stacktraces ($event) {
+  for my $key (qw(exception threads)) {
+    my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
+    next if ref $values ne 'ARRAY';
+    $event->{$key} = {
+      $event->{$key}->%*,
+      values => [map { _with_serialized_stacktrace($_) } $values->@*],
+    };
+  }
+  return;
+}
+
+sub _with_serialized_stacktrace ($value) {
+  my $stacktrace = ref $value eq 'HASH' && $value->{stacktrace};
+  return $value
+    if !(blessed $stacktrace && $stacktrace->isa('Sentry::Stacktrace'));
+  return { $value->%*, stacktrace => $stacktrace->to_payload };
 }
 
 # Those given in the hint (e.g. to capture_feedback), then the scope's. One

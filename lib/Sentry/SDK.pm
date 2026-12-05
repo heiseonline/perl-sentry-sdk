@@ -1447,7 +1447,11 @@ precedence.
 Called for error and message events immediately before they are sent, so
 it's the final place where you can edit their data. Return the (modified)
 event, or C<undef> to drop it. For exceptions,
-C<< $hint->{original_exception} >> holds the captured exception.
+C<< $hint->{original_exception} >> holds the captured exception. The event
+is plain data as Sentry's protocol defines it, stack traces included
+(C<< $event->{exception}{values}[-1]{stacktrace}{frames} >>, each frame a
+hash with C<filename>, C<lineno>, C<function>, C<vars> ...); so it is for
+event processors of scopes.
 
 Without L</before_send_transaction>, C<before_send> also gets transactions
 (C<< type => 'transaction' >>), as in 1.x. This is deprecated and will be

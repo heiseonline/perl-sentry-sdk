@@ -409,6 +409,49 @@ describe 'Sentry::Client' => sub {
         };
     };
 
+    # Objects of the SDK would show other fields (line) and no source
+    it 'and event processors get the stack traces as they are sent' => sub {
+      my %seen;
+      my $record = sub ($by, $event) {
+        push $seen{$by}->@*, map {
+          my $stacktrace = $_->{stacktrace};
+          [ref $stacktrace, ref $stacktrace->{frames}[0]]
+        } map { (($event->{$_} // {})->{values} // [])->@* }
+          qw(exception threads);
+        $seen{last} = $event;
+        return $event;
+      };
+      set_options(
+        $client,
+        attach_stacktrace => 1,
+        before_send => sub ($event, $) { $record->(before_send => $event) }
+      );
+      my $scope = Sentry::Scope->new;
+      $scope->add_event_processor(
+        sub ($event, $) {
+          $record->(processor => $event);
+        }
+      );
+
+      $client->capture_exception(My::Error->new, undef, $scope);
+      $client->capture_message('stack', undef, undef, $scope);
+      my @sent
+        = map { decode_json(encode_json($_)) } $transport->events_sent->@*;
+      my $frame = $sent[0]{exception}{values}[0]{stacktrace}{frames}[-1];
+
+      is_deeply [
+        $seen{processor},     $seen{before_send},
+        $seen{last}{threads}, [sort grep { $_ ne 'vars' } keys $frame->%*]
+        ],
+        [
+          [[HASH => 'HASH'], [HASH => 'HASH']],
+          [[HASH => 'HASH'], [HASH => 'HASH']],
+          $sent[1]{threads},
+          [qw(abs_path context_line filename function in_app lineno module
+            post_context pre_context)]
+        ];
+    };
+
     it 'is not called for transactions with before_send_transaction' => sub {
       set_options(
         $client,

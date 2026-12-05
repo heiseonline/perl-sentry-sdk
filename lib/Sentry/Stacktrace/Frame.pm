@@ -9,7 +9,7 @@ has [qw(module abs_path filename line function in_app vars)];
 has include_source_context => 1;
 has _source_file_registry  => sub { Sentry::SourceFileRegistry->new };
 
-sub TO_JSON ($self) {
+sub to_payload ($self) {
   my %frame = (
     in_app   => $self->in_app ? true : false,
     abs_path => $self->abs_path,
@@ -27,6 +27,10 @@ sub TO_JSON ($self) {
   $frame{vars}     = $self->vars     if defined $self->vars;
 
   return \%frame;
+}
+
+sub TO_JSON ($self) {
+  return $self->to_payload;
 }
 
 1;

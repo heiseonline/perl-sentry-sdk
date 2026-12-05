@@ -84,6 +84,12 @@ Revision history for Sentry-SDK
       non-ASCII character as two or more wrong ones. They are sent as UTF-8 now, other byte
       strings as Latin-1 as before; strings are cut between characters.
 
+    - before_send, before_send_transaction and event processors got the
+      stack traces of exceptions and attach_stacktrace as objects of the
+      SDK (frames with "line" instead of "lineno", without source lines).
+      They get them as sent now. Migration: hooks reading frames through
+      methods read the hash fields of Sentry's protocol instead.
+
     Options
 
     - An invalid callback given per request (update_callbacks, e.g. by the
