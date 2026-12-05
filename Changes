@@ -100,6 +100,18 @@ Revision history for Sentry-SDK
 
     Grouping
 
+    - Errors at different code of the same function, and in particular of
+      different anonymous subroutines of a package (all route callbacks of
+      a Mojolicious::Lite application, Try::Tiny blocks, promise and event
+      loop callbacks), were one issue: Sentry groups the frames of Perl by
+      module or file and function, never by line or code. Events with a
+      stack trace now get the fingerprint ['{{ default }}', <source line of
+      each frame>], picked and trimmed as Sentry does it for Python. Issues
+      with such frames regroup once; as with Python, editing a line of a
+      frame starts a new issue. The new option group_by_context_line (on
+      by default) turns it off, e.g. once Sentry groups Perl by code
+      itself. A fingerprint of the application, also one set by
+      before_send, is left alone.
     - Frames of Try::Tiny blocks in scripts compiled into packages named
       after their path (Plack's .psgi files, ModPerl::Registry, CGI::Compile)
       named the encoded path in their function ("Plack::Sandbox::_2fapp_2f
