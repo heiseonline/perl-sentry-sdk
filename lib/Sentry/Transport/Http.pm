@@ -1,7 +1,6 @@
 package Sentry::Transport::Http;
 use Sentry::Base 'Sentry::Transport';
 
-use IO::Compress::Gzip     qw(gzip $GzipError);
 use Sentry::DSN            ();
 use Sentry::Envelope       ();
 use Sentry::Envelope::Item ();
@@ -423,12 +422,30 @@ sub _encode ($self, $body) {
   my $level = $self->transport_compression_level;
   return $body if !$level || length $body < _COMPRESSION_THRESHOLD;
 
-  my $compressed;
-  return ($compressed, 'Content-Encoding' => 'gzip')
-    if gzip(\$body => \$compressed, -Level => $level, Minimal => 1);
+  my ($compressed, $error) = _gzip($body, $level);
+  return ($compressed, 'Content-Encoding' => 'gzip') if defined $compressed;
 
-  logger->warn("Sending uncompressed, gzip failed: $GzipError", __PACKAGE__);
+  logger->warn("Sending uncompressed, gzip failed: $error", __PACKAGE__);
   return $body;
+}
+
+# Compress::Raw::Zlib rather than IO::Compress::Gzip, which loads several
+# MB more of modules, also into the sender process. Loaded on the first
+# large envelope only. Returns the compressed bytes, or undef and the error.
+sub _gzip ($body, $level) {
+  require Compress::Raw::Zlib;
+  my ($deflate, $status) = Compress::Raw::Zlib::Deflate->new(
+    -Level        => $level,
+    -WindowBits   => Compress::Raw::Zlib::WANT_GZIP(),
+    -AppendOutput => 1,
+  );
+  my $compressed = '';
+  $status = $deflate->deflate($body, $compressed) if $deflate;
+  $status = $deflate->flush($compressed)
+    if $status == Compress::Raw::Zlib::Z_OK();
+  return $status == Compress::Raw::Zlib::Z_OK()
+    ? $compressed
+    : (undef, "$status");
 }
 
 # Sends the pending client reports on their own, by $deadline (epoch) if
