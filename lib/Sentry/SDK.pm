@@ -21,6 +21,7 @@ use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
 use Sentry::Util             qw(uuid4);
+use Sentry::Uwe              ();
 use Sentry::Web::Request     ();
 
 our $VERSION = version->declare('2.0.0');
@@ -60,7 +61,8 @@ sub init ($package, $given_options = {}) {
   })
     if defined $trace;
 
-  $client->setup_integrations if $client;
+  $client->setup_integrations    if $client;
+  Sentry::Uwe->join_in($options) if $client;
 
   # The session of the program. A program serving requests has none, also
   # if found out only later (see Sentry::Client->capture_session); one
