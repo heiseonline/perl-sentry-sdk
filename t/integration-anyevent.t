@@ -355,20 +355,33 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
     cmp_ok scalar $send_due->calls->@*, '>=', 2;
   };
 
-  it 'checks as often as batch_flush_interval if that is shorter' => sub {
-    my $checks = 0;
-    no warnings 'redefine';
-    local *Sentry::Client::send_due = sub (@) { $checks++; !!0 };
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { batch_flush_interval => 0.01 }));
-    my $done = AE::cv;
-    my $wait = AE::timer 0.35, 0, sub { $done->send };
-    wait_for($done);
-    with_client();
+  # The timer is driven by hand: real loop time makes the count depend on
+  # the machine
+  it
+    'arms its check after the shorter of its interval and batch_flush_interval'
+    => sub {
+      my (@delays, $fire);
+      my $new_timer = sub ($after, $interval, $cb) {
+        push @delays, $after;
+        $fire = $cb;
+        return;
+      };
+      my $send_due    = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+      my $client_with = sub ($interval) {
+        Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+          _options => { batch_flush_interval => $interval }
+        ));
+      };
 
-    # Every 0.1 seconds, it would be 3 or 4 checks
-    cmp_ok $checks, '>=', 8;
-  };
+      $client_with->(0.5);
+      Sentry::Integration::AnyEvent::_check_due_after(5, $new_timer);
+      $fire->();
+      $client_with->(10);
+      $fire->();
+      with_client();
+
+      is_deeply [\@delays, scalar $send_due->calls->@*], [[0.5, 0.5, 5], 2];
+    };
 
   if ($ENV{PERL_ANYEVENT_MODEL} eq 'EV') {
     # Its loop ends once the application's watchers are gone
