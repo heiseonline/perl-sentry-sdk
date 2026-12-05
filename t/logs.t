@@ -323,11 +323,12 @@ describe 'Sentry::SDK->logger' => sub {
     my $stderr = capture_stderr {
       Sentry::SDK->logger->info;
       Sentry::SDK->logger->info('took %d ms', ['abc'], 'extra');
+      Sentry::SDK->logger->info('took %99999999999999999999d ms', [3]);
     };
 
     is_deeply [[map { $_->{body} } sent_logs->@*], [split /\n/, $stderr]],
       [
-        ['took 0 ms'],
+        ['took 0 ms', 'took %99999999999999999999d ms'],
         [
           '[Sentry] WARNING: Sentry::Logs: info without message',
           q{[Sentry] WARNING: Sentry::Logs: ignoring argument 'extra'},

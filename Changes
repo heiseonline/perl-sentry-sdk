@@ -115,6 +115,9 @@ Revision history for Sentry-SDK
 
     Other
 
+    - Sentry::SDK->logger no longer dies on a template sprintf cannot
+      format (e.g. a width beyond perl's integers): it sends the template
+      as body.
     - An invalid callback given per request (by
       CGI::Application::Plugin::Sentry) keeps the previous one instead of
       falling back to the default.
