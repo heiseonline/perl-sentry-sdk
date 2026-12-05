@@ -1,8 +1,9 @@
 package Sentry::Logs;
 use Sentry::Base -base;
 
-use Sentry::Logger qw(logger);
-use Sentry::Scope  ();
+use Sentry::LogEntry ();
+use Sentry::Logger   qw(logger);
+use Sentry::Scope    ();
 
 # https://develop.sentry.dev/sdk/telemetry/logs/#logger-api
 # Like sentry_sdk.logger: one method per level, fire and forget. The scope
@@ -34,26 +35,18 @@ sub _log ($level, @args) {
   my %attributes = ($given_attributes // {})->%*;
   my $body       = $template // '';
   if ($parameters && $parameters->@*) {
-    # Before formatting: Perls before 5.36 take a number put into a string
-    # for a string from then on
     $attributes{"sentry.message.parameter.$_"} = $parameters->[$_]
       for 0 .. $parameters->$#*;
     $attributes{'sentry.message.template'} = $template;
-    $body = _format($body, $parameters);
+    $body
+      = Sentry::LogEntry->new(template => $template, parameters => $parameters)
+      ->formatted;
   }
 
   logger->log("[$level] $body", __PACKAGE__);
   Sentry::Scope->get_current_scope->capture_log(
     { level => $level, body => $body, attributes => \%attributes });
   return;
-}
-
-# A template that does not match its parameters, or parameters that are no
-# numbers for %d, are no reason to warn in the application's log: the
-# parameters are attributes, too
-sub _format ($template, $parameters) {
-  no warnings;    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-  return sprintf $template, $parameters->@*;
 }
 
 1;
