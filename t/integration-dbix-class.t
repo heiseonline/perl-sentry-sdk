@@ -8,7 +8,7 @@ BEGIN {
 }
 
 use DBI;
-use Sentry::Client;
+use Local::Client qw(init_db_client);
 use Sentry::Integration::DBI;
 use Sentry::Integration::DBIxClass;
 use Sentry::Integration::DieHandler;
@@ -73,7 +73,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     );
 
     Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
   };
