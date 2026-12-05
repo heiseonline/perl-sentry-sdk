@@ -963,9 +963,11 @@ breadcrumbs, feature flags etc.) are copied one level deep, their values
 =head2 capture_message, capture_exception, capture_event, capture_feedback
 
   $scope->capture_exception($exception, \%hint);
+  $scope->capture_message($message, $level, \%hint);
 
 Captures with this scope as current scope. L<Sentry::SDK/"capture_exception">
-etc. call them on the current scope.
+etc. call them on the current scope. The message is text or a
+L<Sentry::LogEntry>.
 
 =head2 capture_log, capture_metric
 

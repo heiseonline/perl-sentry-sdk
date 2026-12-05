@@ -241,8 +241,12 @@ taken into account. What the logger writes, C<$!> and C<$?> stay as they
 are.
 
 Sentry groups the events by their message, which is the text as logged:
-messages with variable parts (ids, names) open an issue each. Log stable
-text, or put the variable parts into an exception, tags or the scope.
+messages with variable parts (ids, names) open an issue each. Unlike
+Python's logging, which sentry-python sends template and arguments of,
+L<Mojo::Log> and L<Log::Log4perl> get the finished text only. Log stable
+text, put the variable parts into an exception, tags or the scope, or
+capture the message with a template and parameters (see
+L<Sentry::SDK/"capture_message">).
 
 A message carrying an exception is reported as that exception (mechanism
 C<logging>), with the message as C<logentry>: an exception object passed

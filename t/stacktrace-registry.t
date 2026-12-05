@@ -144,6 +144,41 @@ describe 'Sentry::Stacktrace::Registry' => sub {
       [$original, undef];
   };
 
+  # E.g. `$template->process(...) or croak $template->error`: Carp's frames
+  # are part of the die
+  it 'keeps the original frames on a rethrow by croak' => sub {
+    my $exception = bless {}, 'My::Error';
+    $Registry->record($exception, $original);
+    $Registry->record(
+      $exception,
+      [
+        ['Carp', 'Carp.pm', 290, '__ANON__'],
+        ['My',   'My.pm',   9,   'Carp::croak'],
+        [@In_outer],
+      ]
+    );
+
+    is_deeply $Registry->frames_for($exception), $original;
+  };
+
+  # Try::Tiny calls the try block: a die there is no part of the rethrow
+  it 'replaces the frames of a reference thrown again after Try::Tiny' =>
+    sub {
+      my $exception = bless {}, 'My::Error';
+      my $in_try    = [
+        [@Die],
+        ['Try::Tiny', 'Try/Tiny.pm', 100, 'My::__ANON__'],
+        ['Try::Tiny', 'Try/Tiny.pm', 98,  '(eval)'],
+        ['My',        'My.pm',       7,   'Try::Tiny::try'],
+        [@In_outer],
+      ];
+      my $thrown_again = [['My', 'My.pm', 8, '__ANON__'], [@In_outer]];
+      $Registry->record($exception, $in_try);
+      $Registry->record($exception, $thrown_again);
+
+      is_deeply $Registry->frames_for($exception), $in_try;
+    };
+
   # E.g. an exception object kept in a constant
   it 'replaces the frames of the same reference thrown elsewhere' => sub {
     my $exception = bless {}, 'My::Error';

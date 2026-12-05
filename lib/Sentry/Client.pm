@@ -224,12 +224,15 @@ sub get_integration ($self, $class) {
   return $self->_integrations_by_class->{$class};
 }
 
-# Callers pass undef for the default level, too
+# Callers pass undef for the default level, too. $message is text or a
+# Sentry::LogEntry.
 sub event_from_message ($self, $message, $level = undef, $hint = undef) {
   my %event = (
     event_id => $hint && $hint->{event_id},
     level    => $level // Sentry::Severity->Info,
-    message  => $message,
+    blessed $message && $message->isa('Sentry::LogEntry')
+    ? (logentry => $message->to_payload)
+    : (message => $message),
   );
 
   return \%event;
@@ -804,7 +807,7 @@ sub _normalize_event ($self, $event) {
   );
   my %normalized = $event->%*;
 
-  for my $key (qw(contexts extra request user)) {
+  for my $key (qw(contexts extra logentry request user)) {
     $normalized{$key} = $normalizer->normalize($normalized{$key})
       if defined $normalized{$key};
   }
@@ -1276,7 +1279,8 @@ disabled.
 
 Capture with the data of C<$scope> only (none if not given) and return the
 event id, or C<undef> if the event was not sent. Use the functions of
-L<Sentry::SDK>, which pass the data of all scopes in effect.
+L<Sentry::SDK>, which pass the data of all scopes in effect. The message is
+text or a L<Sentry::LogEntry>.
 
 =head2 start_session, continue_application_session, end_session, end_application_session, capture_session
 
