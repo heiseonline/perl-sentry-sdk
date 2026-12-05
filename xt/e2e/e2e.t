@@ -247,17 +247,26 @@ PERL
 # Database transactions in the backend; two recounts at the same time, the
 # second waiting for the first's lock on the row
 is system(@compose, qw(exec -T backend perl -MHTTP::Tiny -e), <<'PERL', $run), 0, 'database transactions';
-my $http = HTTP::Tiny->new(timeout => 10, default_headers => { 'X-E2E-Run' => $ARGV[0] });
+# No keep-alive: Starman closes an idle connection after one second, the very
+# time the wait below comes, and HTTP::Tiny retries no reset connection
+my $http = HTTP::Tiny->new(timeout => 10, keep_alive => 0, default_headers => { 'X-E2E-Run' => $ARGV[0] });
 my %expected = ('/transfers/1' => 200, '/transfers/2' => 400, '/deliveries/3' => 200, '/stocktakes/4' => 200);
-my @failed = grep { $http->get("http://127.0.0.1:5000$_")->{status} != $expected{$_} } sort keys %expected;
+sub get { $http->get("http://127.0.0.1:5000$_[0]") }
+sub failure { my ($path, $response) = @_; "$path: $response->{status} $response->{content}" }
+my @failed = map { my $r = get($_); $r->{status} == $expected{$_} ? () : failure($_, $r) } sort keys %expected;
 my $pid = fork // die "fork: $!\n";
-if (!$pid) { exit($http->get('http://127.0.0.1:5000/recounts/3/hold')->{success} ? 0 : 1) }
+if (!$pid) {
+  my $response = get('/recounts/3/hold');
+  print STDERR failure('/recounts/3/hold', $response), "\n" if !$response->{success};
+  exit !$response->{success};
+}
 # Time for the first to lock the row, which it holds for three seconds
 select undef, undef, undef, 1;
-push @failed, 'wait' if !$http->get('http://127.0.0.1:5000/recounts/3/wait')->{success};
+my $wait = get('/recounts/3/wait');
+push @failed, failure('/recounts/3/wait', $wait) if !$wait->{success};
 waitpid $pid, 0;
-push @failed, 'hold' if $?;
-print STDERR "failed: @failed\n" if @failed;
+push @failed, 'hold (see above)' if $?;
+print STDERR map {"failed: $_\n"} @failed;
 exit !!@failed;
 PERL
 
@@ -474,11 +483,18 @@ subtest 'release health' => sub {
 # Check-ins of the jobs, the monitor created from their configuration
 subtest 'cron monitors' => sub {
   my %expected = ('stock-sync' => 'error', EXTENDED ? ('order-summary' => 'ok') : ());
+  # Sentry processes check-ins apart from events, so they may come later
+  my $deadline = time + WAIT_SENTRY;
   for my $slug (sort keys %expected) {
-    my ($check_in) = grep {
-      ($_->{environment} // '') eq $ENV{SENTRY_ENVIRONMENT}
-        && iso_time($_->{dateCreated}) >= $jobs_started - 5
-    } (eval { api("organizations/$org/monitors/$slug/checkins/") } // [])->@*;
+    my $check_in;
+    while (1) {
+      ($check_in) = grep {
+        ($_->{environment} // '') eq $ENV{SENTRY_ENVIRONMENT}
+          && iso_time($_->{dateCreated}) >= $jobs_started - 5
+      } (eval { api("organizations/$org/monitors/$slug/checkins/") } // [])->@*;
+      last if ($check_in && $check_in->{status} ne 'in_progress') || time > $deadline;
+      sleep POLL_SECONDS;
+    }
     is $check_in && $check_in->{status}, $expected{$slug}, "$slug: status of its check-in";
     ok $check_in && $check_in->{duration}, "$slug: with its duration";
   }
@@ -679,9 +695,11 @@ subtest 'objects in S3-compatible storage' => sub {
   my $stored = $json->encode(api("projects/$org/$project/events/$invoice->{id}/json/"));
   is_deeply [$stored =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'neither secret nor signature in the event';
 
-  # The error handler of the client API dies: the span has the status first
+  # The error handler of the client API dies: the span has the status first.
+  # A string, which Mojolicious wraps in a Mojo::Exception: reported as the
+  # string, as under any other server.
   my $error = $event{'frontend error /mirrors/'} or return fail 'no error of the mirror';
-  like $error->{title}, qr/\AMojo::Exception: SignatureDoesNotMatch: /, 'error: the answer of the storage';
+  like $error->{title}, qr/\AError: SignatureDoesNotMatch: /, 'error: the answer of the storage';
   my $mirror = $event{'frontend transaction /mirrors/'};
   my @refused = spans($mirror, origin => 'auto.http.net_amazon_s3');
   is_deeply [map { { $_->%{qw(description status)}, key => $_->{data}{'aws.s3.key'} } } @refused],

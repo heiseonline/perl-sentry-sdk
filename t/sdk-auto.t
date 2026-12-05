@@ -12,8 +12,7 @@ use Test::More;
 # Scripts report without a code change: the SDK is initialized from the
 # environment, an uncaught exception is sent before the process exits
 sub run_script ($code) {
-  my $server
-    = Local::HttpServer->start("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  my $server = Local::HttpServer->start(Local::HttpServer->ok);
   local $ENV{SENTRY_DSN} = 'http://key@127.0.0.1:' . $server->port . '/1';
   local $ENV{SENTRY_ENVIRONMENT} = 'cron';
 

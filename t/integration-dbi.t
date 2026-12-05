@@ -4,15 +4,36 @@ use Local::Spec;
 
 use DBI;
 use Local::LinearTime qw(linear_ok);
+use Scalar::Util      qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::Options;
 use Sentry::Scope;
 use Sentry::Integration::DBI;
+use Sentry::Integration::DieHandler;
+use Sentry::Stacktrace::Registry;
 use Sentry::Tracing::Span;
 
 Sentry::Integration::DBI->new->setup_once(sub { });
 
+# Mojolicious is optional
+my $Has_mojolicious = eval { require Mojo::Exception; 1 };
+
+# Like Mojolicious's die handler, which wraps strings in Mojo::Exception
+# objects
+sub install_wrapping_handler () {
+  $SIG{__DIE__} = do {
+
+    package Mojolicious;    ## no critic (Modules::ProhibitMultiplePackages)
+    sub ($thrown) {
+      die ref $thrown ? $thrown : Mojo::Exception->new($thrown);
+    };
+  };
+  Sentry::Integration::DieHandler->new->setup_once(sub { });
+}
+
 my $INSERT = 'INSERT INTO users VALUES (?, ?)';
+
+sub My::DBError::message ($self) { $self->{message} }
 
 describe 'Sentry::Integration::DBI' => sub {
   my $dbh;
@@ -555,6 +576,210 @@ describe 'Sentry::Integration::DBI' => sub {
     is_deeply $recorded->(), [[], []];
   };
 
+  # Under RaiseError, DBI dies with a string: deadlocks, duplicate keys and
+  # lost connections of one statement would be one issue
+  describe 'error types' => sub {
+    my $file = __FILE__;
+
+    before each => sub {
+      $SIG{__DIE__} = undef;
+      Sentry::Stacktrace::Registry->clear;
+      Sentry::Integration::DieHandler->new->setup_once(sub { });
+      $dbh->do('CREATE TABLE ids (id INTEGER PRIMARY KEY)');
+      $dbh->do('INSERT INTO ids VALUES (1)');
+    };
+
+    after each => sub { $SIG{__DIE__} = undef };
+
+    # DBD::SQLite reports no SQLSTATE; let it report one, as e.g. DBD::Pg
+    # and DBD::mysql do
+    my $with_state = sub ($state) {
+      $dbh->{HandleSetErr} = sub { $_[3] = $state; return 0 };
+    };
+
+    my $reported = sub ($error) {
+      my ($exception)
+        = reverse Sentry::Scope->get_client->event_from_exception($error)
+        ->{exception}{values}->@*;
+      return [$exception->@{qw(type value)}];
+    };
+
+    my $duplicate = sub {
+      my $line = __LINE__ + 1;
+      eval { $dbh->do('INSERT INTO ids VALUES (1)'); 1 } and die 'no error';
+      return ($@, $line);
+    };
+
+    # The application gets the exception and the handle's error as before
+    it 'is the SQLSTATE the driver reports' => sub {
+      $with_state->('23000');
+      my ($error, $line) = $duplicate->();
+      my @handle = ($dbh->err, $dbh->errstr, $dbh->state);
+      my @last   = ($DBI::err, $DBI::errstr, $DBI::state);
+
+      is_deeply [$error, \@handle, \@last, $reported->($error)],
+        [
+            'DBD::SQLite::db do failed: UNIQUE constraint failed: ids.id at'
+          . " $file line $line.\n",
+          ([19, 'UNIQUE constraint failed: ids.id', '23000']) x 2,
+          [
+            'DBI::Error[23000]',
+            'DBD::SQLite::db do failed: UNIQUE constraint failed: ids.id'
+          ]
+        ];
+    };
+
+    it "is the driver's error code without a specific SQLSTATE" => sub {
+      my @types;
+      for my $state (undef, '', 'S1000', 'HY000') {
+        $with_state->($state) if defined $state;
+        push @types, $reported->(($duplicate->())[0])->[0];
+      }
+
+      is_deeply \@types, [('DBI::Error[SQLite:19]') x 4];
+    };
+
+    # A copy, unlike $@ in a list
+    my $error_of = sub ($code) {
+      return eval { $code->(); 1 } ? undef : $@;
+    };
+
+    # $DBI::errstr is that of the handle used last, as without the SDK
+    it 'covers statement handles, prepare and connect' => sub {
+      $with_state->('42000');
+      my $sth = $dbh->prepare('INSERT INTO ids VALUES (?)');
+      my @errors;
+      for my $code (
+        sub { $sth->execute(1) },
+        sub { $dbh->prepare('SELEKT 1') },
+        sub { $dbh->selectrow_array('SELEKT 1') },
+        sub {
+          DBI->connect('dbi:SQLite:dbname=/nonexistent/dir/app.db',
+            '', '', { RaiseError => 1, PrintError => 0 });
+        },
+      ) {
+        my $error = $error_of->($code);
+        push @errors, [$reported->($error)->[0], $DBI::errstr];
+      }
+
+      is_deeply \@errors,
+        [
+          ['DBI::Error[42000]',     'UNIQUE constraint failed: ids.id'],
+          ['DBI::Error[42000]',     'near "SELEKT": syntax error'],
+          ['DBI::Error[42000]',     'near "SELEKT": syntax error'],
+          ['DBI::Error[SQLite:14]', 'unable to open database file'],
+        ];
+    };
+
+    it 'is the one of the string Mojolicious wrapped' => sub {
+      return pass 'needs Mojolicious' unless $Has_mojolicious;
+      $SIG{__DIE__} = undef;
+      install_wrapping_handler();
+      $with_state->('40001');
+      my ($error) = $duplicate->();
+
+      is_deeply [ref $error, $reported->($error)->[0]],
+        ['Mojo::Exception', 'DBI::Error[40001]'];
+    };
+
+    # Perl stores what the FETCH of the tied $DBI::lasth returns in it
+    it 'keeps no handle of a failed statement alive' => sub {
+      my $inner;
+      {
+        my $failing = DBI->connect('dbi:SQLite::memory:', '', '',
+          { RaiseError => 1, PrintError => 0 });
+        $inner = tied %$failing;
+        weaken $inner;
+        $error_of->(sub { $failing->do('SELEKT 1') });
+      }
+
+      ok !defined $inner;
+    };
+
+    # Noted while perl unwinds: catching and rethrowing would run the
+    # application's die handler once more
+    it 'leaves failing prepare and connect as without the SDK' => sub {
+      my %failing = (
+        prepare => sub ($handle_error) {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->prepare('SELEKT 1');
+        },
+        connect => sub ($handle_error) {
+          DBI->connect(
+            'dbi:SQLite:dbname=/nonexistent/dir/app.db',
+            '', '',
+            {
+              RaiseError  => 1,
+              PrintError  => 0,
+              HandleError => $handle_error
+            }
+          );
+        },
+      );
+
+      # What the application sees after the failure
+      my $seen = sub ($name) {
+        my $dies = 0;
+        Sentry::Stacktrace::Registry->clear;
+        local $SIG{__DIE__} = sub (@) { $dies++ };
+        Sentry::Integration::DieHandler->new->setup_once(sub { });
+        my $error = $error_of->(sub {
+          $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
+        });
+        my $last = $DBI::lasth;
+        return {
+          dies        => $dies,
+          error       => $error,
+          errsv       => $@,
+          errno       => 0+ $!,
+          child_error => $?,
+          last        => [$DBI::err, $DBI::errstr, $DBI::state],
+          handle      => [map { $last->$_ } qw(err errstr state)],
+          last_handle => refaddr $last,
+        };
+      };
+
+      my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+      Sentry::Scope->get_global_scope->set_client(
+        Sentry::Client->new(_options => { default_integrations => 0 }));
+      my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+
+      is_deeply \%with_sdk, \%without_sdk;
+    };
+
+    # Objects keep their class, which gets the code if they stand for the
+    # error, like those of DBIx::Class
+    it 'types objects only if they stand for the error' => sub {
+      $with_state->('23000');
+      my $insert  = 'INSERT INTO ids VALUES (1)';
+      my $raising = sub ($handle_error) {
+        return $error_of->(sub {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->do($insert);
+        });
+      };
+      my @errors = (
+        $error_of->(sub {
+          local $dbh->{RaiseError} = 0;
+          $dbh->do($insert) or die $dbh->errstr;
+        }),
+        $raising->(sub (@) { die bless {}, 'My::DBError' }),
+        $raising->(
+          sub (@) { die bless { message => 'failed' }, 'My::DBError' }
+        ),
+        $raising->(
+          sub ($message, @) {
+            die bless { message => $message }, 'My::DBError';
+          }
+        ),
+        $raising->(sub ($message, @) { die { message => $message } }),
+      );
+
+      is_deeply [map { $reported->($_)->[0] } @errors],
+        ['Error', 'My::DBError', 'My::DBError', 'My::DBError[23000]', 'HASH'];
+    };
+  };
+
   # DBI reports errors at the Perl statement running when its C code fails,
   # which would be the SDK's call of the original method
   describe 'messages of DBI' => sub {
@@ -605,6 +830,14 @@ describe 'Sentry::Integration::DBI' => sub {
             . " $warn_line.\n"
           ],
         ];
+    };
+
+    it 'name the prepare of the application' => sub {
+      my $line  = __LINE__ + 1;
+      my $error = eval { $dbh->prepare('SELEKT 1') } // $@;
+
+      is $error, 'DBD::SQLite::db prepare failed: near "SELEKT": syntax error'
+        . " at $file line $line.\n";
     };
 
     it 'name the failing connect of the application' => sub {

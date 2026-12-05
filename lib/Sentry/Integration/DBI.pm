@@ -2,9 +2,12 @@ package Sentry::Integration::DBI;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                   qw(sum0);
+use Sentry::Exception            ();
+use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
-use Scalar::Util                 qw(weaken);
+use Sentry::Stacktrace::Registry ();
+use Scalar::Util                 qw(blessed weaken);
 use Sentry::Util                 qw(trim);
 use Time::HiRes                  qw(time);
 
@@ -38,6 +41,11 @@ my %TRANSACTION_METHODS
   = (begin_work => 'BEGIN', commit => 'COMMIT', rollback => 'ROLLBACK');
 
 use constant _MS_PER_SECOND => 1000;
+
+# SQLSTATEs telling nothing about the error: none, success, and the
+# general errors of ODBC 2 and 3 (DBI's default, DBD::SQLite's only one,
+# MySQL's client errors and many of its server's)
+use constant _GENERIC_STATES => { map { ($_ => 1) } '', qw(00000 S1000 HY000) };
 
 # Statements that take or test locks: waiting for one looks like a slow
 # query otherwise. Named locks of MySQL and MariaDB, advisory locks of
@@ -219,14 +227,28 @@ sub install ($self) {
     }
   );
 
+  # Statements failing to compile, which some drivers (e.g. DBD::SQLite)
+  # find at prepare already. Those of do and select* are theirs.
+  $self->patch(
+    'DBI',
+    'DBI::db',
+    'prepare',
+    sub ($integration, $orig, $dbh, @args) {
+      return $orig->($dbh, @args) if $In_statement;
+      return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
+    }
+  );
+
   # Sets up the attributes passed: a handle starting with AutoCommit off is
-  # no transaction begun yet, and drivers may report it off until set
+  # no transaction begun yet, and drivers may report it off until set. A
+  # failing connect raises the error of the driver handle, the last one
+  # used.
   $self->patch(
     'DBI', 'DBI',
     'connect',
     sub ($integration, $orig, @args) {
       local $Connecting = 1;    ## no critic (Variables::ProhibitLocalVars)
-      return $orig->(@args);
+      return _noting_error(sub { $orig->(@args) });
     }
   );
 
@@ -344,6 +366,7 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     ),
     $code,
     sub ($span, $error, @result) {
+      _note_error($dbh, $error) if defined $error;
       $self->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
@@ -368,6 +391,8 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
     ),
     $code,
     sub ($span, $error, @result) {
+      _note_error($dbh, $error) if defined $error;
+
       # Without RaiseError, a failure returns false (unseen in void context)
       $span->status('internal_error')
         if $span && !defined $error && defined $want && !$result[0];
@@ -375,6 +400,92 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
       $self->_add_breadcrumb($description);
     }
   );
+}
+
+# Runs $code without a span, noting the error of $handle (by default the
+# last one used) if it dies. Guards take arguments rather than closures:
+# prepare is called often.
+sub _noting_error ($code, $handle = undef) {
+  my $want  = wantarray;
+  my $guard = Sentry::Guard->new(\&_unwound, $handle);
+  my @result;
+  if    ($want)         { @result = $code->() }
+  elsif (defined $want) { $result[0] = $code->() }
+  else                  { $code->() }
+  $guard->dismiss;
+  return $want ? @result : $result[0];
+}
+
+sub _unwound ($failed, $error, $handle) {
+  _note_error($handle // _last_handle(), $error) if defined $error;
+  return;
+}
+
+# Under RaiseError, DBI dies with a string naming the handle's error: the
+# same type for every error, so deadlocks, duplicate keys and lost
+# connections of a statement would be one issue. The handle knows which
+# error it was. Like the exception classes per SQLSTATE of psycopg2
+# (sentry-python), the event gets the type DBI::Error[<SQLSTATE>], or
+# DBI::Error[<driver>:<error code>] if the driver reports no specific
+# SQLSTATE. An object a HandleError callback throws for the error (e.g.
+# DBIx::Class::Exception) keeps its class: <class>[<code>]. The exception
+# the application gets stays as it was.
+sub _note_error ($handle, $error) {
+  my $exception = Sentry::Exception->new(thrown => $error);
+  my $raised    = $exception->reported;
+  return if !$handle || (ref $raised && !blessed $raised);
+
+  # Each method call makes its handle the one $DBI::err and friends read:
+  # the last one is called again with a method keeping its error
+  my $last = _last_handle();
+  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+  my ($err, $errstr, $state, $driver) = eval {
+    ($handle->err, $handle->errstr, $handle->state, _driver_name($handle));
+  };
+  Sentry::Integration::Base::guarded(sub { $last->FETCH('Type') }) if $last;
+
+  # Warnings and information (err 0 or "") are no errors; a message that
+  # does not name the error is none of DBI's, e.g. an exception of the
+  # application or one of DBIx::Class's own
+  return
+       if !$err
+    || !defined $errstr
+    || !length $errstr
+    || index(ref $raised ? $exception->message : $raised, $errstr) < 0;
+
+  my $code = _error_code($err, $state, $driver) // return;
+  Sentry::Stacktrace::Registry->record_type($raised,
+    (ref $raised || 'DBI::Error') . "[$code]");
+  return;
+}
+
+# The inner handle of $DBI::lasth. Reading the variable would keep the
+# handle alive until it is read again: perl stores what the FETCH of a tied
+# variable returns in the variable.
+sub _last_handle () {
+  my $tie = tied $DBI::lasth or return undef;    ## no critic (Variables::ProhibitPackageVars)
+  return DBI::var::FETCH($tie);
+}
+
+sub _error_code ($err, $state, $driver) {
+  return $state
+    if defined $state
+    && $state =~ /\A[0-9A-Z]{5}\z/
+    && !_GENERIC_STATES->{$state};
+  return "$driver:$err" if defined $driver && $err =~ /\A-?[0-9]+\z/;
+  return undef;
+}
+
+# Of database, statement and driver handles; FETCH also reads inner handles
+# such as $DBI::lasth
+sub _driver_name ($handle) {
+  my $type = $handle->FETCH('Type') // '';
+  my $driver
+    = $type eq 'dr' ? $handle
+    : $type eq 'db' ? $handle->FETCH('Driver')
+    : $type eq 'st' ? $handle->FETCH('Database')->FETCH('Driver')
+    :                 return undef;
+  return $driver->FETCH('Name');
 }
 
 sub _span_context ($dbh, $op, $description, $data) {
@@ -541,6 +652,50 @@ C<AutoCommit> on (ineffective) and the attributes passed to C<connect>
 are not recorded. No statement is added; storing other attributes costs
 some 0.2 microseconds more. Explicit SQL like
 C<< $dbh->do('COMMIT') >> is a statement like any other.
+
+=head2 Error types
+
+With C<RaiseError>, DBI dies with a string, which Sentry would report with
+the type C<Error> for every error of a statement: a deadlock, a duplicate
+key and a lost connection at the same C<< $dbh->do >> would be one issue.
+When DBI raises the error of a handle in C<do>, the C<select*> methods,
+C<prepare>, C<execute>, C<connect> (also C<connect_cached>) or the
+transaction methods, the exception is reported with a type naming the
+error, as sentry-python reports psycopg2's exception class per SQLSTATE:
+
+=over
+
+=item C<DBI::Error[40001]>
+
+The SQLSTATE of the error (C<< $h->state >>), unless it is a general one
+(C<S1000>, C<HY000>) or none.
+
+=item C<DBI::Error[mysql:2006]>
+
+Otherwise the driver and its error code (C<< $h->err >>):
+L<DBD::SQLite> reports no SQLSTATE (always C<S1000>), so its errors are
+told apart by SQLite's result code (e.g. C<SQLite:19> for constraints,
+C<SQLite:5> for a busy database); L<DBD::mysql> and L<DBD::MariaDB> report
+C<HY000> for client errors (e.g. C<mysql:2006>, server gone away) and some
+server errors (e.g. C<mysql:1205>, lock wait timeout). L<DBD::Pg> reports
+the SQLSTATE of the server (e.g. C<23505> for a duplicate key, C<40P01> for
+a deadlock).
+
+=back
+
+The exception the application catches, C<< $h->err >>, C<< $h->errstr >>
+and C<< $h->state >> stay as they are; only the event's type changes. The
+value is DBI's message. An object a C<HandleError> callback throws keeps
+its class, followed by the code if its message contains the error message:
+L<DBIx::Class> throws a duplicate key as a L<DBIx::Class::Exception>,
+reported as C<DBIx::Class::Exception[23505]> with L<DBD::Pg> or
+C<DBIx::Class::Exception[SQLite:19]> with L<DBD::SQLite>, while its own
+exceptions (e.g. a relationship that does not exist) stay
+C<DBIx::Class::Exception>. A string a C<HandleError> callback dies with
+gets the type if it contains the error message. Messages of the
+application, e.g. C<< $dbh->do($sql) or die $dbh->errstr >>, keep the type
+C<Error>. L<Sentry::SDK/"ignore_errors"> takes the full type, e.g.
+C<DBI::Error[40001]>.
 
 =head1 ATTRIBUTES
 

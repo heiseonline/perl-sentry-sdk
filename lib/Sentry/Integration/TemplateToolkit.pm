@@ -4,8 +4,9 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Hash::Util            qw(lock_hashref_recurse);
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
+use File::Spec            ();
 use Sentry::Integration::TemplateFrames
-  qw(current_frames name_below restore_throw_in_template);
+  qw(current_frames name_below restore_throw_in_template template_file);
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
@@ -224,27 +225,42 @@ sub _restore_throw ($context, $exception) {
   return
     defined $name
     ? restore_throw_in_template($exception, $frames, $variables,
-      _text_name($name), $line)
+      _parsed_file($context, $name), $line)
     : Sentry::Stacktrace::Registry->restore_throw($exception, $frames,
       $variables);
+}
+
+# A parse error names the template only: its file is the first one of that
+# name in INCLUDE_PATH, as Template::Provider looks it up
+sub _parsed_file ($context, $name) {
+  return template_file(_INLINE) if _is_text($name);
+  return template_file($name, $name)
+    if File::Spec->file_name_is_absolute($name);
+
+  # RELATIVE: relative to the working directory, which may have changed
+  return template_file($name) if $name =~ m{\A\.\.?/};
+  my ($path)
+    = grep {-f} map { File::Spec->catfile($_, $name) } _include_paths($context);
+  return template_file($name, $path);
 }
 
 # Compiled templates run with #line directives naming their file: their
 # frames are made to name the template as Template Toolkit does (relative
 # to INCLUDE_PATH), also as their module: Sentry groups frames without one
 # by the base name of the file only, which would put account/index.tt and
-# shop/index.tt together. The function of a frame is the BLOCK it is in,
-# none for the template's body.
+# shop/index.tt together. The file stays the source of the frame. The
+# function of a frame is the BLOCK it is in, none for the template's body.
 sub _template_frames ($context, $frames) {
   my @frames = map { [$_->@*] } $frames->@*;
-  my %name_of
-    = map { ($_ => _template_name($_, $context)) } _template_files(\@frames);
+  my %file_of
+    = map { ($_ => _template_file($_, $context)) } _template_files(\@frames);
 
   my %containing;
   for my $i (keys @frames) {
     my $frame = $frames[$i];
-    next if !defined $frame->[1] || !exists $name_of{ $frame->[1] };
-    $frame->@[0, 1] = ($name_of{ $frame->[1] }) x 2;
+    next if !defined $frame->[1] || !exists $file_of{ $frame->[1] };
+    my $file = $file_of{ $frame->[1] };
+    $frame->@[0, 1] = ($file->name, $file);
 
     # In caller() layout, the next outer frame names the code containing
     # this place: the template's body or a BLOCK
@@ -272,13 +288,16 @@ sub _template_files ($frames) {
   my %files;
   for my $i (keys $frames->@*) {
     my ($package, $file, undef, $subroutine) = $frames->[$i]->@*;
-    next if !defined $file;
+
+    # Frames of templates named before are no files
+    next if !defined $file || ref $file;
     $files{$file} = 1
       if ($package // '') eq 'Template::Document' && $file ne $document;
 
     my $inner = $i > 0 && $frames->[$i - 1][1];
     $files{$inner} = 1
       if defined $inner
+      && !ref $inner
       && (
         $file eq $document
         || ($file eq $context && ($subroutine // '') =~ /\A\Q${\_BLOCK_PREFIX}/)
@@ -296,15 +315,16 @@ sub _is_eval_block ($frame) {
     && !defined $frame->[Sentry::Stacktrace::CALLER_EVALTEXT];
 }
 
-# Templates compiled from text are named after the kind of text; those
-# loaded from an absolute path (ABSOLUTE) keep it
-sub _template_name ($file, $context) {
-  return _is_text($file) ? _INLINE : name_below($file, _include_paths($context))
-    // $file;
-}
+# Templates compiled from text are named after the kind of text and have no
+# file; those loaded from an absolute path (ABSOLUTE) keep it as name
+sub _template_file ($file, $context) {
+  return template_file(_INLINE) if _is_text($file);
+  my $name = name_below($file, _include_paths($context));
+  return template_file($name, $file) if defined $name;
 
-sub _text_name ($name) {
-  return _is_text($name) ? _INLINE : $name;
+  # Not read from INCLUDE_PATH: a provider's own name, unless absolute
+  return template_file($file,
+    File::Spec->file_name_is_absolute($file) ? $file : undef);
 }
 
 # Template::Provider names templates from text after the kind of text
@@ -385,10 +405,13 @@ a missing template or a parse error, the place in the template. Template
 frames name the template as Template Toolkit does (relative to
 C<INCLUDE_PATH>; templates from text C<< <inline> >>) as module and file
 name, and the C<BLOCK> they are in as function, none for a template's
-body; they are in-app. The module is what Sentry groups them by: by file
-name, it would only take the base name, the same for C<account/index.tt>
-and C<shop/index.tt>. So the errors of different templates, included
-templates and C<BLOCK>s make issues of their own.
+body; they are application code unless the template's file is in a
+library directory (see L<Sentry::SDK/"in_app_include, in_app_exclude">). Their source context (see
+L<Sentry::SDK/"include_source_context">) is that of the template's file,
+none for templates from text. The module is what Sentry groups them by: by
+file name, it would only take the base name, the same for
+C<account/index.tt> and C<shop/index.tt>. So the errors of different
+templates, included templates and C<BLOCK>s make issues of their own.
 
 Templates are found on the stack by the C<#line> directives of compiled
 templates (also those in C<COMPILE_DIR>), which the option C<FILE_INFO>

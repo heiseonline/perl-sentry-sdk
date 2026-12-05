@@ -10,6 +10,7 @@ use URI;
 use POSIX ();
 use Scalar::Util 'looks_like_number';
 use Sentry::Client;
+use Sentry::Stacktrace::Registry;
 use Sentry::DataScrubber;
 use Sentry::Scope;
 use Sentry::Severity;
@@ -447,7 +448,7 @@ describe 'Sentry::Client' => sub {
           [[HASH => 'HASH'], [HASH => 'HASH']],
           [[HASH => 'HASH'], [HASH => 'HASH']],
           $sent[1]{threads},
-          [qw(abs_path context_line filename function in_app lineno module
+          [qw(abs_path context_line filename function in_app lineno
             post_context pre_context)]
         ];
     };
@@ -750,6 +751,16 @@ describe 'Sentry::Client' => sub {
         [undef, []];
     };
 
+    # As before values lost the place perl appends
+    it 'matches regexes against the message with its place, too' => sub {
+      set_options($client, ignore_errors => [qr{ at /x/My/Db\.pm line}]);
+      is_deeply [
+        $client->capture_exception("timeout at /x/My/Db.pm line 3.\n"),
+        $transport->events_sent
+        ],
+        [undef, []];
+    };
+
     it 'sends other exceptions and messages' => sub {
       $client->capture_exception("keep me\n");
       $client->capture_message('ignore me');
@@ -770,6 +781,28 @@ describe 'Sentry::Client' => sub {
       });
 
       is scalar $transport->events_sent->@*, 2;
+    };
+
+    # As the event reports it, e.g. a string Mojolicious wrapped
+    it 'tests the string a die handler wrapped, not the wrapper' => sub {
+      set_options($client, ignore_errors => ['Error']);
+      my $wrapper = My::Error->new;
+      Sentry::Stacktrace::Registry->record_wrapping($wrapper, "boom\n");
+      is_deeply [$client->capture_exception($wrapper),
+        $transport->events_sent],
+        [undef, []];
+    };
+
+    # E.g. DBIx::Class::Exception[40001]: the class and the DBI error
+    it 'drops objects by the type an integration found out' => sub {
+      set_options($client, ignore_errors => ['My::Error[40001]']);
+      my ($deadlock, $other) = (My::Error->new, My::Error->new);
+      Sentry::Stacktrace::Registry->record_type($deadlock,
+        'My::Error[40001]');
+      $client->capture_exception($_) for $deadlock, $other;
+
+      is_deeply [map { $_->{exception}{values}[-1]{type} }
+          $transport->events_sent->@*], ['My::Error'];
     };
 
     it 'does not take objects for their reference type' => sub {

@@ -444,10 +444,11 @@ sub continue_trace ($self, $headers) {
   my $client = Sentry::Scope->get_client;
   $self->propagation_context(
     Sentry::Tracing::PropagationContext->from_incoming(
-      sentry_trace => ($incoming{'sentry-trace'} // [])->[0],
-      baggage      => _joined($incoming{baggage}),
-      org_id       => $client->org_id,
-      strict       => $client->get_options->{strict_trace_continuation},
+      sentry_trace   => ($incoming{'sentry-trace'} // [])->[0],
+      baggage        => _joined($incoming{baggage}),
+      org_id         => $client->org_id,
+      strict         => $client->get_options->{strict_trace_continuation},
+      trust_sampling => $client->get_options->{trust_incoming_sampling},
     ) // Sentry::Tracing::PropagationContext->new
   );
   return $self;

@@ -26,8 +26,20 @@ my $Dir = tempdir(CLEANUP => 1);
 # Each process tags its events, so that the test knows who captured what
 my $APP = <<'APP';
 use Mojolicious::Lite -signatures;
+
+# END blocks run in reverse order: this one after the SDK's, once the
+# process has completed its exit
+END { mark('exited') }
 use Sentry::SDK;
 use Time::HiRes;
+
+# Before the SDK's: the process has left its loop
+END { mark('exiting') }
+
+sub mark ($what) {
+  open my $fh, '>', "$ENV{SENTRY_TEST_DIR}/$what.$$" or die $!;
+  close $fh;
+}
 
 plugin SentrySDK => {
   dsn                => $ENV{SENTRY_TEST_DSN},
@@ -54,10 +66,12 @@ get '/slow' => sub ($c) {
   Mojo::IOLoop->timer(1 => sub { $c->render(text => 'slow') });
 };
 
-# Blocks the worker, so that it misses its heartbeats
+# Blocks the worker, so that it misses its heartbeats, until the test
+# unblocks it (at most 30 seconds, for a test that failed before)
 get '/block' => sub ($c) {
-  my $until = Time::HiRes::time + 4;
-  Time::HiRes::sleep(0.1) while Time::HiRes::time < $until;
+  my $until = Time::HiRes::time + 30;
+  Time::HiRes::sleep(0.01)
+    until -e $ENV{SENTRY_TEST_UNBLOCK} || Time::HiRes::time > $until;
   $c->render(text => 'blocked');
 };
 
@@ -86,7 +100,7 @@ sub start_server ($sentry, $workers, @options) {
   open my $fh, '>', $app or die $!;
   print {$fh} $APP;
   close $fh;
-  unlink "$Dir/server.err", "$Dir/slow";
+  unlink "$Dir/server.err", "$Dir/slow", "$Dir/unblock";
 
   my $listen = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
@@ -101,8 +115,10 @@ sub start_server ($sentry, $workers, @options) {
       or POSIX::_exit(1);
     open STDOUT, '>', '/dev/null'       or POSIX::_exit(1);
     open STDERR, '>', "$Dir/server.err" or POSIX::_exit(1);
-    local $ENV{SENTRY_TEST_DSN}  = $sentry->dsn;
-    local $ENV{SENTRY_TEST_SLOW} = "$Dir/slow";
+    local $ENV{SENTRY_TEST_DSN}     = $sentry->dsn;
+    local $ENV{SENTRY_TEST_SLOW}    = "$Dir/slow";
+    local $ENV{SENTRY_TEST_UNBLOCK} = "$Dir/unblock";
+    local $ENV{SENTRY_TEST_DIR}     = $Dir;
     exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'prefork', '-l',
       'http://127.0.0.1?fd=' . fileno($listen), '-P', "$Dir/prefork.pid", '-I',
       1, '-G', 10, '-w', $workers, @options
@@ -276,18 +292,59 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       ];
   };
 
+  # The worker exits at its accepts limit and gets QUIT while it sends:
+  # from systemd, which signals every process of the service, and from the
+  # manager, which has not learned yet that the worker is stopping
+  it 'lets an exiting worker wait for Sentry, though told to stop' => sub {
+
+    # Answers late: the worker still waits for the answer at exit. Within
+    # shutdown_timeout: else the SDK would warn.
+    my $sentry = Local::FakeSentry->start(
+      delay => sub ($envelope) {
+        $envelope->{items}[0]{header}{type} eq 'event'
+          && ($envelope->{items}[0]{payload}{transaction} // '') eq 'GET /die'
+          ? 3
+          : 0;
+      }
+    );
+    my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+    my ($worker)
+      = map { payload($_)->{tags}{process} }
+      grep { (payload($_)->{message} // '') eq 'worker' } $sentry->received->@*;
+    my $status = get("$url/die");
+    $sentry->wait_until(sub { -e "$Dir/exiting.$worker" });
+    kill 'QUIT', -$pid;
+    my $stderr = stop_server($pid, 'QUIT');
+
+    is_deeply {
+      status   => $status,
+      requests => of_requests($sentry->received),
+      exited   => !!-e "$Dir/exited.$worker",
+      stderr   => $stderr,
+      },
+      {
+        status   => 500,
+        requests => [['event', 'boom'], ['transaction', 'GET /die']],
+        exited   => !!1,
+        stderr   => '',
+      };
+  };
+
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
     my $sentry = Local::FakeSentry->start;
     my ($pid, $url) = start_server($sentry, 1, '-H', 2);
-    my $status = get("$url/block");
+    my $response = request_in_background("$url/block");
 
     # The manager replaces it, without being told to stop
     $sentry->wait_until(sub { workers($sentry) == 2 });
+    open my $fh, '>', "$Dir/unblock" or die $!;
+    close $fh;
+    my $status = $response->();
     my $stderr = stop_server($pid, 'QUIT');
 
     is_deeply [$status, workers($sentry), of_requests($sentry->received),
       $stderr],
-      [200, 2, [['transaction', 'GET /block']], ''];
+      ['ok', 2, [['transaction', 'GET /block']], ''];
   };
 };
 

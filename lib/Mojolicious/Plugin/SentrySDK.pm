@@ -36,6 +36,8 @@ sub register ($self, $app, $conf) {
   $app->hook(
     before_server_start => sub ($server, @) {
       return if !$server->isa('Mojo::Server::Prefork');
+      # At exit perl has undone Prefork's QUIT handler
+      Sentry::Runtime->stops_gracefully_on('QUIT');
       guarded(sub { Sentry::SDK->get_client->disconnect });
       $server->on(wait => \&_send_due)
         if !any { $_ == \&_send_due } $server->subscribers('wait')->@*;
@@ -43,7 +45,9 @@ sub register ($self, $app, $conf) {
   );
 
   # around_dispatch also covers hooks, bridges and rendering, not only the
-  # action
+  # action. Mojolicious turns string exceptions into Mojo::Exception objects
+  # with a die handler of its own, which hides the SDK's: where they were
+  # thrown, the variables of the frames and the string itself would be lost.
   $app->hook(
     around_dispatch => sub ($next, $c) {
 
@@ -52,19 +56,16 @@ sub register ($self, $app, $conf) {
       guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
       Sentry::Web::Request->in_scopes(sub ($isolation) {
         guarded(sub { _start_request($c, $isolation) });
-        $next->();
+        Sentry::Integration::DieHandler->in_front($next);
       });
     }
   );
 
-  # Mojolicious turns the exceptions of actions into Mojo::Exception objects
-  # with a die handler of its own, which hides the SDK's: the variables of
-  # their frames would be lost
   $app->hook(
     around_action => sub ($next, $c, $action, $last) {
       guarded(sub { _name_transaction($c) }) if $last;
       guarded(sub { _name_callbacks($c->app->routes, $action) });
-      return Sentry::Integration::DieHandler->in_front($next);
+      return $next->();
     }
   );
 
@@ -306,6 +307,13 @@ or a WebSocket, enter the request's scopes again:
     });
   });
 
+String exceptions of actions, hooks and bridges are reported
+as strings (type C<Error>, with the frames and variables of the place they
+were thrown), as without Mojolicious, although Mojolicious wraps them in
+L<Mojo::Exception> objects; the same failure groups into the same issue
+under any server. A L<Mojo::Exception> the application throws itself keeps
+its type.
+
 The request data (URL, headers, form parameters) is collected and scrubbed
 only when an event or a sampled transaction needs it.
 
@@ -344,8 +352,11 @@ it exits. The manager stops workers gracefully on C<QUIT> (C<hypnotoad
 -s>), on hot deployment (C<hypnotoad> again or C<USR2>), when a worker
 misses its heartbeats or has accepted its maximum of connections
 (C<accepts>), and with C<TTOU>. Callbacks of timers and requests of the
-application no longer run then. On C<INT> and C<TERM> the manager kills
-its workers right away: what they had not sent yet is lost.
+application no longer run then. Another C<QUIT> while it sends (from
+systemd, which signals every process of the service, or from the manager,
+which sends it to a worker already exiting at its C<accepts>) does not cut
+that short. On C<INT> and C<TERM> the manager kills its workers right
+away: what they had not sent yet is lost.
 
 systemd stops a service with C<TERM> (to all of its processes, or with
 C<KillMode=process> to the manager only), which kills the workers right

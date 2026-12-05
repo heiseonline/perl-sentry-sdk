@@ -7,10 +7,12 @@ BEGIN {
     or Test::More::plan(skip_all => 'HTML::Template is not installed');
 }
 
-use File::Temp qw(tempdir);
+use Cwd             qw(getcwd);
+use File::Temp      qw(tempdir);
+use Local::Recorded qw(recorded_spans);
+use Sentry::JSON    ();
 use Sentry::Integration::HTMLTemplate;
 use Sentry::SDK;
-use Sentry::Scope;
 use Sentry::Test;
 
 my $path      = tempdir(CLEANUP => 1);
@@ -32,32 +34,6 @@ for my $name (keys %templates) {
 }
 
 my $sentry;
-
-# [op, description, status, parent's description] of the spans
-sub recorded_spans ($code) {
-  my $transaction = Sentry::Scope->get_current_scope->start_transaction(
-    { name => 'GET /', op => 'http.server' });
-  my @result = Sentry::Scope->with_scope(sub ($scope) {
-    $scope->set_span($transaction);
-    return $code->();
-  });
-  $transaction->finish;
-
-  my ($event) = $sentry->transactions->@*;
-  my %description_of
-    = map { ($_->{span_id} => $_->{description}) } $event->{spans}->@*;
-  $description_of{ $event->{contexts}{trace}{span_id} } = 'transaction';
-
-  return [
-    [
-      map { [
-        $_->@{qw(op description status origin)},
-        $description_of{ $_->{parent_span_id} }
-      ] } $event->{spans}->@*
-    ],
-    @result
-  ];
-}
 
 sub template (@options) {
   return HTML::Template->new(path => [$path], @options);
@@ -87,6 +63,13 @@ sub frames_of_render (@options) {
         : [$_->@{qw(filename function lineno)}]
     } @frames
   ];
+}
+
+# The innermost frame, which is the template's
+sub template_frame_of_render (@options) {
+  $sentry->clear;
+  eval { My::View::render(@options); 1 } or Sentry::SDK->capture_exception($@);
+  return $sentry->last_event->{exception}{values}[-1]{stacktrace}{frames}[-1];
 }
 
 use constant RENDER => ['My::View', 'My::View::render'];
@@ -204,8 +187,38 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
         [
           [RENDER, ['syntax.tmpl',    undef, 2]],
           [RENDER, ['unmatched.tmpl', undef, 3]],
-          [RENDER, ['unclosed.tmpl',  undef, 0]],
+          [RENDER, ['unclosed.tmpl',  undef, undef]],
         ];
+    };
+
+    it 'have the source of the template file around the line' => sub {
+      is_deeply template_frame_of_render(filename => 'syntax.tmpl'),
+        {
+          in_app       => Sentry::JSON::true,
+          abs_path     => "$path/syntax.tmpl",
+          filename     => 'syntax.tmpl',
+          module       => 'syntax.tmpl',
+          lineno       => 2,
+          pre_context  => ['a'],
+          context_line => '<TMPL_VAR NAME=x ESCAPE=bogus>',
+          post_context => [],
+        };
+    };
+
+    # Line 0 showed the last line of a file named like the template in the
+    # working directory
+    it 'have no line and no source where HTML::Template tells none' => sub {
+      my $cwd = getcwd;
+      chdir $path or die $!;
+      my $frame = template_frame_of_render(filename => 'unclosed.tmpl');
+      chdir $cwd or die $!;
+
+      is_deeply $frame,
+        {
+          in_app   => Sentry::JSON::true,
+          filename => 'unclosed.tmpl',
+          module   => 'unclosed.tmpl',
+        };
     };
 
     it 'name the included template the error is in' => sub {

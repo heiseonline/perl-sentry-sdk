@@ -12,6 +12,7 @@ use IO::Socket::IP;
 use Mock::Sentry::Sender;
 use Mojo::JSON qw(false);
 use Mojo::Server::Daemon;
+use Mojo::Server::Prefork;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
@@ -44,6 +45,7 @@ my $slow_started;
     $self->hook(
       before_dispatch => sub ($c) {
         my $path = $c->req->url->path->to_string;
+        $MyApp::HOOK_DIE_LINE = __LINE__ + 1;
         die 'hook boom' if $path eq '/hook-dies';
         Sentry::SDK->get_isolation_scope->set_transaction_name('GET My::Page')
           if $path eq '/renamed-in-hook';
@@ -56,6 +58,7 @@ my $slow_started;
     $self->routes->get('/renamed-in-hook')->to('foo#index');
     $self->routes->get('/renamed-dies')->to('foo#renamed_dies');
     $self->routes->get('/delayed')->to('foo#delayed');
+    $self->routes->get('/throws')->to('foo#throws');
     $self->routes->post('/login')->to('foo#index');
     $self->routes->get('/sets-user')->to('foo#sets_user');
     $self->routes->get('/promise-rejects')->to('foo#promise_rejects');
@@ -226,9 +229,17 @@ my $slow_started;
     );
   }
 
+  our ($DIE_LINE, $THROW_LINE);
+
   sub dies ($self) {
     my $order_id = 42;
+    $DIE_LINE = __LINE__ + 1;
     die 'boom';
+  }
+
+  sub throws ($self) {
+    $THROW_LINE = __LINE__ + 1;
+    Mojo::Exception->throw('thrown');
   }
 }
 
@@ -431,6 +442,36 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       [!!1, 'GET'];
   };
 
+  # As without Mojolicious (e.g. under FastCGI), not as the Mojo::Exception
+  # Mojolicious wraps them in; one the application throws stays one (with
+  # the frames of its own trace, which Mojolicious 8 starts a frame further
+  # out)
+  it 'reports string exceptions of actions and hooks as strings' => sub {
+    $t->get_ok($_)->status_is(HTTP_INTERNAL_SERVER_ERROR)
+      for '/dies', '/hook-dies', '/throws';
+
+    my @exceptions
+      = map { $_->{body}{exception}{values}[-1] }
+      grep  { $_->{envelope}{items}[0]{header}{type} eq 'event' }
+      $http->requests->@*;
+    my @innermost = map { $_->{stacktrace}{frames}[-1] } @exceptions[0, 1];
+    is_deeply [
+      [map { [$_->@{qw(type value module)}] } @exceptions],
+      [map { [$_->@{qw(function lineno)}] } @innermost],
+      ],
+      [
+        [
+          ['Error',           'boom',      undef],
+          ['Error',           'hook boom', undef],
+          ['Mojo::Exception', 'thrown',    'Mojo::Exception'],
+        ],
+        [
+          ['MyApp::Controller::Foo::dies', $MyApp::Controller::Foo::DIE_LINE],
+          ['MyApp::__ANON__',              $MyApp::HOOK_DIE_LINE],
+        ],
+      ];
+  };
+
   it 'links the errors of each request' => sub {
 
     # The test's user agent propagates the trace of its scope
@@ -500,6 +541,21 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       $web, [map { $_->type } map { $_->items->@* } $transport->envelopes->@*]
       ],
       [1, []];
+  };
+
+  # So that a worker sending at exit survives another QUIT (see
+  # t/mojolicious-prefork.t)
+  it 'tells that QUIT stops the processes of preforking servers' => sub {
+    Sentry::Runtime->reset;
+    my $app        = MyApp->new;
+    my @signals_of = map {
+      $app->plugins->emit_hook(before_server_start => $_, $app);
+      [Sentry::Runtime->graceful_stop_signals]
+      } Mojo::Server::Daemon->new(app => $app),
+      Mojo::Server::Prefork->new(app => $app);
+    Sentry::Runtime->reset;
+
+    is_deeply \@signals_of, [[], ['QUIT']];
   };
 
   it 'filters the session cookie, whatever its name' => sub {

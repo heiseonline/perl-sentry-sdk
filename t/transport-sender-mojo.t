@@ -570,8 +570,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
   describe 'with a Sentry using TLS' => sub {
     my $send_with = sub (%options) {
-      my $server = Local::HttpServer->start_tls(
-        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+      my $server    = Local::HttpServer->start_tls(Local::HttpServer->ok);
       my $transport = Sentry::Transport::Http->new(
         dsn =>
           Sentry::DSN->parse('https://key@127.0.0.1:' . $server->port . '/1'),

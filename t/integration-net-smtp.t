@@ -3,7 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::LineServer;
-use Local::Options qw(set_options);
+use Local::Options  qw(set_options);
+use Local::Recorded qw(breadcrumbs);
 use Net::SMTP;
 use Sentry::Client;
 use Sentry::Integration::NetSMTP;
@@ -38,16 +39,6 @@ sub smtp_server () {
       return "502 Not implemented\r\n";
     }
   );
-}
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb;
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
 }
 
 # Spans as [description, status, [children]]

@@ -1,6 +1,7 @@
 package Sentry::LogEntry;
 use Sentry::Base -base;
 
+use List::Util  qw(any);
 use Sentry::Try qw(try_catch);
 
 # https://develop.sentry.dev/sdk/data-model/event-payloads/message/
@@ -21,7 +22,8 @@ sub new ($class, %args) {
 # lose the message: the parameters are sent, too. sprintf on copies: on
 # Perls before 5.36, a number formatted as string would be sent as string.
 sub formatted ($self) {
-  my $template   = $self->template // '';
+  my $template = $self->template // '';
+  return $template if !_is_bounded($template);
   my @parameters = $self->parameters->@*;
   return try_catch(
     sub {
@@ -30,6 +32,29 @@ sub formatted ($self) {
     },
     sub ($) {$template}
   );
+}
+
+# sprintf allocates what widths and precisions ask for (%2000000000s), also
+# those taken from parameters (%*s), and a vector directive's (%v9d) per
+# character of its parameter: templates asking for more than this, for
+# parameters' widths or for vectors of a width are not formatted
+use constant _MAX_FIELD => 1024;
+
+# A directive: parameter index, flags, vector flag, width and precision.
+# ASCII digits: sprintf takes no others.
+use constant _DIRECTIVE => qr{
+  %(?: % | (?:\d+\$)? [-+\ 0\#]* (\*(?:\d+\$)?)? (v?) ([*\d]*) (?:\.([*\d]*))? )
+}xa;
+
+sub _is_bounded ($template) {
+  while ($template =~ /@{[_DIRECTIVE]}/g) {
+    my ($join, $vector, $width, $precision) = ($1, $2, $3, $4);
+    next if !defined $vector;    # %%
+    my @sizes = grep { defined && length } $width, $precision;
+    return !!0 if defined $join || ($vector && @sizes);
+    return !!0 if any { index($_, '*') >= 0 || $_ > _MAX_FIELD } @sizes;
+  }
+  return !!1;
 }
 
 sub to_payload ($self) {

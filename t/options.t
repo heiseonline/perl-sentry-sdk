@@ -45,6 +45,7 @@ my %DEFAULTS = (
   server_name                 => hostname(),
   transport_compression_level => 6,
   transport_queue_size        => 100,
+  trust_incoming_sampling     => 1,
 
   db_query_source_threshold_ms => 100,
   enable_backpressure_handling => 1,
@@ -345,6 +346,7 @@ describe 'Sentry::Options' => sub {
       transport_compression_level =>  10,
       shutdown_timeout            => -1,
       transport_queue_size        =>  0,
+      trust_incoming_sampling     => 'maybe',
     });
 
     is_deeply $result,
@@ -386,6 +388,8 @@ describe 'Sentry::Options' => sub {
           . 'transport_compression_level: not an integer from 0 to 9',
           '[Sentry] WARNING: Ignoring invalid option transport_queue_size: '
           . 'not a positive integer',
+          '[Sentry] WARNING: Ignoring invalid option '
+          . "trust_incoming_sampling: $NO_FLAG",
         ]
       ];
   };

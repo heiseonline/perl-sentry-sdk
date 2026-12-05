@@ -96,6 +96,25 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ]];
   };
 
+  # Stages other than $match hold values, too: places, search terms
+  it 'shows only the fields of every stage of a pipeline' => sub {
+    $run->(doc(
+      aggregate => 'places',
+      pipeline  => [
+        doc('$geoNear' => doc(near => [9.73, 52.37], distanceField => 'd')),
+        doc('$search'  => doc(text => doc(query => 'jane', path => 'name'))),
+        doc('$skip'    => 10),
+        doc('$limit'   => 5),
+      ],
+    ));
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      [   '{"aggregate":"places","pipeline":[{"$geoNear":{"near":"%s",'
+        . '"distanceField":"%s"}},{"$search":{"text":"%s"}},{"$skip":10},'
+        . '{"$limit":5}]}'
+      ];
+  };
+
   it 'shows the fields of documents and pipelines' => sub {
     $run->(doc(
       insert    => 'users',
@@ -114,7 +133,8 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
     is_deeply [map { $_->description } $span->spans->@*],
       [
-          '{"insert":"users","documents":[{"name":"%s","password":"%s"}],'
+          '{"insert":"users","documents":[{"name":"%s",'
+        . '"password":"[Filtered]"}],'
         . '"ordered":1}',
         '{"aggregate":"users","pipeline":[{"$match":{"name":"%s"}},'
         . '{"$limit":5}],"cursor":"%s"}',
@@ -167,7 +187,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
         {
           %data,
           'db.operation.name' => 'aggregate',
-          'db.query.text' => '{"aggregate":1,"pipeline":[{"$currentOp":{}}]}'
+          'db.query.text' => '{"aggregate":1,"pipeline":[{"$currentOp":"%s"}]}'
         },
         {
           %data,
@@ -201,6 +221,90 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
     is_deeply [map { $_->description } $span->spans->@*],
       ['{"find":"users","filter":{"name":"jane"}}'];
+  };
+
+  # As everywhere in the SDK: credentials are no personal data
+  it 'filters credentials also with send_default_pii' => sub {
+    $init->(send_default_pii => 1);
+    $run->(doc(
+      insert    => 'users',
+      documents => [
+        doc(
+          name     => 'jane',
+          password => 'secret',
+          profile  => doc(api_key => { id => 1 }, city => 'Hanover'),
+        )
+      ],
+    ));
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      [   '{"insert":"users","documents":[{"name":"jane",'
+        . '"password":"[Filtered]","profile":{"api_key":"[Filtered]",'
+        . '"city":"Hanover"}}]}'
+      ];
+  };
+
+  # "key" is a credential in data, but the syntax of commands
+  it 'filters credentials in data only' => sub {
+    for my $pii (0, 1) {
+      $init->(send_default_pii => $pii);
+      $run->(doc(
+        createIndexes => 'users',
+        indexes       => [doc(key => doc(email => 1), name => 'email_1')],
+      ));
+      $run->(
+        doc(distinct => 'users', key => 'email', query => doc(key => 'k')));
+    }
+
+    is_deeply [map { $_->description } $span->spans->@*],
+      [
+          '{"createIndexes":"users","indexes":[{"key":{"email":1},'
+        . '"name":"email_1"}]}',
+        '{"distinct":"%s","key":"%s","query":{"key":"[Filtered]"}}',
+        '{"createIndexes":"users","indexes":[{"key":{"email":1},'
+        . '"name":"email_1"}]}',
+        '{"distinct":"users","key":"email","query":{"key":"[Filtered]"}}',
+      ];
+  };
+
+  # E.g. a bulk insert of big documents
+  it 'limits the values shown with send_default_pii' => sub {
+    $init->(send_default_pii => 1, max_value_length => 5);
+    my $deep = 'bottom';
+    $deep = doc(level => $deep) for 1 .. 11;
+    $run->(doc(
+      insert    => 'users',
+      documents => [map { doc(n => $_, text => 'long text') } 1 .. 101],
+    ));
+    $run->(doc(insert => 'users', documents => [$deep]));
+    $run->(doc(
+      insert    => 'users',
+      documents => [
+        map {
+          doc(map { ("f$_" => $_) } 1 .. 100)
+        } 1 .. 20
+      ],
+    ));
+
+    my $fields = sub ($n) {
+      join ',', map {qq("f$_":$_)} 1 .. $n;
+    };
+    my $nested_shown = '"[Object]"';
+    $nested_shown = "{\"level\":$nested_shown}" for 1 .. 9;
+
+    # 1000 values: 9 documents of 1 + 100 fields, 1 + 90
+    is_deeply [map { $_->description } $span->spans->@*],
+      [
+          '{"insert":"users","documents":['
+        . join(',', map {qq({"n":$_,"text":"lo..."})} 1 .. 100)
+        . ',"[MaxProperties ~]"]}',
+        qq({"insert":"users","documents":[$nested_shown]}),
+        '{"insert":"users","documents":['
+        . join(',',
+          (map { '{' . $fields->(100) . '}' } 1 .. 9),
+          '{' . $fields->(90) . ',"...":"[MaxProperties ~]"}')
+        . ',"[MaxProperties ~]"]}',
+      ];
   };
 
   it 'marks failed commands' => sub {
