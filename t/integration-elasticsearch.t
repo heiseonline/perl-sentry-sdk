@@ -8,9 +8,8 @@ BEGIN {
 }
 
 use Local::HttpServer;
-use Sentry::Client;
+use Local::Client qw(init_db_client);
 use Sentry::Integration::Elasticsearch;
-use Sentry::Options;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
 
@@ -29,11 +28,6 @@ sub response ($status, $body) {
 describe 'Sentry::Integration::Elasticsearch' => sub {
   my $span;
 
-  my $init = sub (%options) {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => Sentry::Options->new(\%options)));
-  };
-
   my $client_of = sub ($server) {
     return Search::Elasticsearch->new(
       nodes    => '127.0.0.1:' . $server->port,
@@ -44,7 +38,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
 
   before each => sub {
     Sentry::Scope->_reset;
-    $init->();
+    init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
   };
@@ -113,7 +107,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
   };
 
   it 'shows ids with send_default_pii' => sub {
-    $init->(send_default_pii => 1);
+    init_db_client(send_default_pii => 1);
     my $server
       = Local::HttpServer->start(response('200 OK', '{"found":true}'));
     $client_of->($server)->get(index => 'articles', id => '4711');
@@ -121,6 +115,28 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
 
     is_deeply [map { $_->description } $span->spans->@*],
       ['GET /articles/_doc/4711'];
+  };
+
+  it 'names the code of slow requests' => sub {
+    init_db_client(
+      enable_db_query_source       => 1,
+      db_query_source_threshold_ms => 0
+    );
+    my $server
+      = Local::HttpServer->start(response('200 OK', '{"found":true}'));
+    my $es   = $client_of->($server);
+    my $line = __LINE__ + 1;
+    $es->get(index => 'articles', id => '4711');
+    $server->requests;
+
+    my %data = $span->spans->[0]->data->%*;
+    my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
+    is_deeply \%code,
+      {
+        'code.filepath' => 't/integration-elasticsearch.t',
+        'code.lineno'   => $line,
+        'code.function' => 'main::__ANON__',
+      };
   };
 
   it 'takes the status of failed requests and rethrows' => sub {
