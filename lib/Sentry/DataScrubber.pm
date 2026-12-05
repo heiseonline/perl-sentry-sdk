@@ -19,23 +19,36 @@ use constant _FILTERED => '[Filtered]';
 # filtering "secretary". Credentials are always filtered, whatever
 # send_default_pii says.
 use constant _SENSITIVE_SUBSTRINGS => qr/
-    password|passwd|passphrase|passcode|passwort|kennwort
+    password|passwd|passphrase|passcode|passwort|kennwort|bindpw|dbpass|dbpw
   | secret|token|credential|bearer|csrf|xsrf|sessid|sessionid|sessionkey
-  | (?:access|api|client|encryption|license|private|signing|subscription)key
-  | oauthverifier|samlresponse|databaseurl|webhookurl
+  | (?:access|api|auth|client|encryption|license|private|signing|ssh
+    |subscription)key|privkey
+  | oauthverifier|codeverifier|clientassertion|saml(?:request|response|art)
+  | wpnonce|cardnumber|ccnumber
+  # Connection strings, which hold the password
+  | (?:database|db|redis|mongo|mongodb|amqp|rabbitmq|postgres|postgresql|pg
+    |mysql|mariadb|broker|webhook)ur[il]
 /x;
 
 # Matched against the words of a name, joined and enclosed by "_" (see
 # _words), so that e.g. "author" or "session_count" are not mistaken for
 # credentials
 use constant _SENSITIVE_WORDS => qr/
-    _(?:auth|authentication|authorization|dsn|jwt|otp|pass|pin|pw|pwd)_
-  # Too generic in other positions: "session_count", "signature_version".
-  # A number may follow: "X-Hub-Signature-256".
-  | _(?:session|sid|signature|sig)_(?:[0-9]+_)?\z
-  # Only on its own, e.g. API keys in URLs; "sort_key" is no credential
-  | \A_key_\z
+    _(?:auth|authentication|authorization|dsn|jwt|otp|totp|hotp|pass|pin|pw
+    |pwd|hmac|cvv|cvv2|cvc|cvc2|iban|ssn)_
+  | _conn(?:ection)?_?str(?:ing)?_
+  # Too generic in other positions: "session_count", "signature_version",
+  # "pem_file". A number may follow: "X-Hub-Signature-256".
+  | _(?:session|sid|signature|sig|nonce|pem)_(?:[0-9]+_)?\z
+  # Only on their own: API keys in URLs ("sort_key" is no credential), the
+  # session cookie of Symfony
+  | \A_(?:key|symfony)_\z
 /x;
+
+# "code" is a credential in OAuth flows only: the authorization code, sent
+# with these to the redirect URI or the token endpoint
+use constant _OAUTH_FLOW_NAMES =>
+  qw(state session_state redirect_uri grant_type code_verifier client_id);
 
 # Personal data (who is the user), only sent with send_default_pii: the
 # client's address as proxies and CDNs pass it on, and the identity that
@@ -311,14 +324,26 @@ sub url_and_query ($self, $url) {
 }
 
 sub _query ($self, $parsed) {
-  return $parsed->map_query_pairs($self->_query_pair);
+  my %names = map { ($_ => 1) } $parsed->query_names;
+  return $parsed->map_query_pairs($self->_query_pair(_is_oauth_flow(\%names)));
 }
 
-sub _query_pair ($self) {
+sub _query_pair ($self, $oauth_code) {
   return sub ($pair, $name) {
-    return $pair if !$self->is_sensitive($name);
+    return $pair if !$self->_is_sensitive_param($name, $oauth_code);
     return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
   };
+}
+
+# A parameter may be sensitive by the others: the code of an OAuth flow
+sub _is_sensitive_param ($self, $name, $oauth_code) {
+  return $self->is_sensitive($name) || ($oauth_code && $name eq 'code');
+}
+
+# Whether the names (keys of the hash) are those of an OAuth flow's
+# authorization code
+sub _is_oauth_flow ($names) {
+  return exists $names->{code} && any { exists $names->{$_} } _OAUTH_FLOW_NAMES;
 }
 
 # What the application sets on an event, like sentry-python's
@@ -405,13 +430,10 @@ sub _request ($self, $request) {
 
   my $query = $request->{query_string};
   $scrubbed{query_string}
-    = ref $query eq 'ARRAY'
-    ? $self->_pairs($query,
-      sub ($name, $value) { $self->is_sensitive($name) ? _FILTERED : $value })
-    : ref $query ? $self->_scrub_event_data($query)
-    : defined $query
-    ? Sentry::URL->new(query => $query)->map_query_pairs($self->_query_pair)
-    : undef;
+    = ref $query eq 'ARRAY' ? $self->_query_pairs($query)
+    : ref $query            ? $self->_scrub_event_data($query)
+    : defined $query        ? $self->_query(Sentry::URL->new(query => $query))
+    :                         undef;
 
   my $cookies = $request->{cookies};
   $scrubbed{cookies}
@@ -421,6 +443,17 @@ sub _request ($self, $request) {
 
   return { map { ($_ => $scrubbed{$_}) }
     grep { defined $scrubbed{$_} } keys %scrubbed };
+}
+
+sub _query_pairs ($self, $pairs) {
+  my %names      = map { ref $_ eq 'ARRAY' ? ($_->[0] => 1) : () } $pairs->@*;
+  my $oauth_code = _is_oauth_flow(\%names);
+  return $self->_pairs(
+    $pairs,
+    sub ($name, $value) {
+      $self->_is_sensitive_param($name, $oauth_code) ? _FILTERED : $value;
+    }
+  );
 }
 
 # Pairs as array refs, as Sentry's protocol allows for headers and query
@@ -459,9 +492,11 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   return [map { $self->_scrubbed($_, $scrubbed_value, $ancestors) } $data->@*]
     if $type eq 'ARRAY';
 
+  my $oauth_code = _is_oauth_flow($data);
   my %scrubbed;
   for my $name (keys $data->%*) {
-    my @value = $scrubbed_value->($name, $data->{$name});
+    my @value = $oauth_code
+      && $name eq 'code' ? _FILTERED : $scrubbed_value->($name, $data->{$name});
     $scrubbed{$name}
       = @value
       ? $value[0]
@@ -505,29 +540,46 @@ C<session_count> are kept. A name is sensitive if
 =over 4
 
 =item * without separators, it contains C<password>, C<passwd>,
-C<passphrase>, C<passcode>, C<passwort>, C<kennwort>, C<secret>, C<token>,
-C<credential>, C<bearer>, C<csrf>, C<xsrf>, C<sessid>, C<sessionid>,
-C<sessionkey>, C<oauthverifier>, C<samlresponse>, C<databaseurl>,
-C<webhookurl>, or C<key> preceded by C<access>, C<api>, C<client>,
-C<encryption>, C<license>, C<private>, C<signing> or C<subscription>; also
-inside a word (C<accesstoken>, C<PassWord>, C<AWSAccessKeyId>, C<PHPSESSID>;
-but also C<secretary> or C<token_count>),
+C<passphrase>, C<passcode>, C<passwort>, C<kennwort>, C<bindpw>, C<dbpass>,
+C<dbpw>, C<secret>, C<token>, C<credential>, C<bearer>, C<csrf>, C<xsrf>,
+C<sessid>, C<sessionid>, C<sessionkey>, C<oauthverifier>, C<codeverifier>,
+C<clientassertion>, C<samlrequest>, C<samlresponse>, C<samlart>,
+C<wpnonce>, C<cardnumber>, C<ccnumber>, C<privkey>, C<key> preceded by
+C<access>, C<api>, C<auth>, C<client>, C<encryption>, C<license>,
+C<private>, C<signing>, C<ssh> or C<subscription>, or C<url> or C<uri>
+preceded by C<database>, C<db>, C<redis>, C<mongo>, C<mongodb>, C<amqp>,
+C<rabbitmq>, C<postgres>, C<postgresql>, C<pg>, C<mysql>, C<mariadb>,
+C<broker> or C<webhook> (connection strings hold passwords); also inside a
+word (C<accesstoken>, C<PassWord>, C<AWSAccessKeyId>, C<PHPSESSID>,
+C<LDAP_BINDPW>; but also C<secretary> or C<token_count>),
 
-=item * one of its words is C<pass>, C<pw>, C<pwd>, C<pin>, C<otp>, C<dsn>,
-C<auth>, C<authorization>, C<authentication> or C<jwt>,
+=item * one of its words is C<pass>, C<pw>, C<pwd>, C<pin>, C<otp>,
+C<totp>, C<hotp>, C<dsn>, C<auth>, C<authorization>, C<authentication>,
+C<jwt>, C<hmac> (C<X-Shopify-Hmac-Sha256>), C<cvv>, C<cvv2>, C<cvc>,
+C<cvc2>, C<iban> or C<ssn>, or its words are C<conn str>,
+C<connection string> or similar,
 
-=item * its last word is C<session>, C<sid>, C<signature> or C<sig>,
-possibly followed by a number (e.g. C<laravel_session>, C<connect.sid>,
-C<X-Amz-Signature>, C<X-Hub-Signature-256>),
+=item * its last word is C<session>, C<sid>, C<signature>, C<sig>,
+C<nonce> or C<pem>, possibly followed by a number (e.g.
+C<laravel_session>, C<connect.sid>, C<X-Amz-Signature>,
+C<X-Hub-Signature-256>, C<_wpnonce>, C<ssl_pem>),
 
-=item * it is just C<key> (API keys in URLs),
+=item * it is just C<key> (API keys in URLs) or C<symfony> (a session
+cookie),
+
+=item * it is C<code> next to C<state>, C<session_state>,
+C<redirect_uri>, C<grant_type>, C<code_verifier> or C<client_id> in the
+same hash, query or list of pairs: the authorization code of an OAuth
+flow. Elsewhere C<code> is too common a name (error and status codes),
 
 =item * or it is on the L</"denylist">.
 
 =back
 
-This follows the default deny list of Sentry's Python SDK and Relay's default
-PII rules, with word boundaries for the ambiguous names.
+This covers the C<DEFAULT_DENYLIST> of Sentry's Python SDK (2.x,
+C<sentry_sdk/scrubber.py>) and Relay's default PII rules, with word
+boundaries for the ambiguous names, and further names of credentials and
+payment data that SDK leaves to the server.
 
 Without C<send_default_pii> the C<Cookie> and C<Set-Cookie> headers, cookies,
 client IP headers (C<X-Forwarded-For>, C<X-Real-IP>, C<Forwarded>,

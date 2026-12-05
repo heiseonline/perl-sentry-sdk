@@ -32,12 +32,21 @@ describe 'Sentry::DataScrubber' => sub {
         Ocp-Apim-Subscription-Key signing_key encryption_key client_key
         license_key session_key oauth_verifier SAMLResponse otp pin user_pin
         dsn SENTRY_DSN database_url DATABASE_URL webhook_url
-        X-Hub-Signature-256
+        X-Hub-Signature-256 symfony totp TOTP_SECRET hotp authkey AuthKey
+        bindpw LDAP_BINDPW ldap_bindpw dbpass DB_PASS dbpw privkey ssh_key
+        sshKey pem ssl_pem hmac X-Shopify-Hmac-Sha256 client_assertion
+        SAMLRequest SAMLart wpnonce _wpnonce nonce oauth_nonce code_verifier
+        db_url dburl DB_URI redis_url REDIS_URL mongodb_uri MONGO_URL
+        amqp_url rabbitmq_url conn_str ConnStr connstr connection_string
+        ConnectionString cvv cvc cvv2 card_number cardNumber cc_number iban
+        IBAN ssn
       );
       my @not_sensitive = qw(
         author authority session_count signature_version X-Amz-SignedHeaders
         sort_key primary_key keyword page passenger compass pinned
-        signature_256_count
+        signature_256_count code error_code zip_code status_code pem_file
+        nonce_count symfony_version connection_strategy ssh_port card_type
+        lesson
       );
 
       is_deeply [grep { !$scrubber->is_sensitive($_) } @names], [],
@@ -45,6 +54,24 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply [grep { $scrubber->is_sensitive($_) } @not_sensitive], [],
         'not sensitive';
     };
+  };
+
+  # Authorization codes are a credential, but "code" is a common name
+  it 'filters the code of OAuth flows only' => sub {
+    is_deeply [
+      $scrubber->params({ code       => 'c',                  state   => 's' }),
+      $scrubber->params({ grant_type => 'authorization_code', code    => 'c' }),
+      $scrubber->params({ code       => 'E42',                message => 'm' }),
+      $scrubber->url('https://example.com/cb?code=c&session_state=s'),
+      $scrubber->url('https://example.com/?code=E42'),
+      ],
+      [
+        { code       => '[Filtered]',         state   => 's' },
+        { grant_type => 'authorization_code', code    => '[Filtered]' },
+        { code       => 'E42',                message => 'm' },
+        'https://example.com/cb?code=[Filtered]&session_state=s',
+        'https://example.com/?code=E42',
+      ];
   };
 
   it 'keeps its tables unchanged' => sub {

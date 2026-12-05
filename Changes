@@ -199,6 +199,18 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - More names are taken for credentials and always filtered: the
+      symfony session cookie (the last name of sentry-python's
+      DEFAULT_DENYLIST that was missing), one-time passwords (totp, hotp),
+      authkey, LDAP and database passwords (bindpw, LDAP_BINDPW, dbpass),
+      SSH and PEM keys (ssh_key, privkey, ssl_pem), HMAC signatures
+      (X-Shopify-Hmac-Sha256), client_assertion, SAMLRequest, SAMLart,
+      nonces (_wpnonce), PKCE's code_verifier, connection strings (db_url,
+      redis_url, mongodb_uri, amqp_url, conn_str, connection_string ...)
+      and payment data (cvv, cvc, card_number, iban, ssn). "code" is
+      filtered where it is the authorization code of an OAuth flow: next to
+      state, session_state, redirect_uri, grant_type, code_verifier or
+      client_id.
     - The attributes of logs and metrics are scrubbed like the extra data
       of events (denylist, event_scrubber), before before_send_log and
       before_send_metric: logger->info("...", { password => ... }) sent the
