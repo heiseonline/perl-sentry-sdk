@@ -53,8 +53,39 @@ use Try::Tiny;
     touch($schema);
     die "failed\n";
   }
+
+  # The messages of failing statements, from here: the same with the SDK
+  sub failures ($class, $schema) {
+    my $users = $schema->resultset('User');
+    $users->search({ id => 1 })->delete;
+    $users->create({ id => 1, name => 'jane' });
+    return [
+      map {
+        eval { $_->(); 1 }
+          ? undef
+          : "$@"
+      } sub { $users->create({ id => 1, name => 'john' }) },
+      sub {
+        $schema->storage->dbh_do(
+          sub ($storage, $dbh) { $dbh->do('SELECT * FROM nope') });
+      },
+      sub {
+        $schema->txn_do(sub { $users->search({ nope => 1 })->all });
+      },
+    ];
+  }
 }
 ## use critic
+
+my $Unpatched_failures = do {
+  my $schema = Local::Schema->connect('dbi:SQLite::memory:');
+  $schema->storage->dbh_do(
+    sub ($storage, $dbh) {
+      $dbh->do('CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)');
+    }
+  );
+  Local::Schema->failures($schema);
+};
 
 $_->new->setup_once(sub { })
   for qw(Sentry::Integration::DBI Sentry::Integration::DBIxClass);
@@ -137,6 +168,19 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     );
 
     is_deeply $recorded->(), [['auto.db.dbi', 'DELETE', {}]];
+  };
+
+  # It prefixes them with the subroutine of DBIx::Class that failed and
+  # names the application's statement, as without the SDK, recording or not
+  it 'leaves the messages of its errors as they are' => sub {
+    my %messages;
+    for my $recording (0, 1) {
+      Sentry::Scope->get_current_scope->set_span($recording ? $span : undef);
+      $messages{$recording} = Local::Schema->failures($schema);
+    }
+
+    is_deeply \%messages,
+      { 0 => $Unpatched_failures, 1 => $Unpatched_failures };
   };
 
   # DBIx::Class's HandleError throws the errors of DBI as its exceptions,

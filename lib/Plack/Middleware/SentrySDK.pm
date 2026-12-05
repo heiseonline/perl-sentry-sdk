@@ -8,10 +8,14 @@ use Sentry::Integration::DieHandler    ();
 use Sentry::Runtime                    qw(PSGI);
 use Sentry::Scope                      ();
 use Sentry::SDK                        ();
+use Sentry::Stacktrace                 ();
 use Sentry::Web::Request               qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Env      ();
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
+
+Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
+  kind => Sentry::Stacktrace::SDK_CODE);
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 use constant _MECHANISM => { type => 'auto.http.plack', handled => 0 };

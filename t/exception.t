@@ -5,6 +5,8 @@ use Local::Spec;
 use Carp qw(confess longmess);
 use Devel::StackTrace;
 use Sentry::Exception;
+use Sentry::Integration::DieHandler;
+use Sentry::Integration::TemplateToolkit;
 use Sentry::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
@@ -64,6 +66,21 @@ my $Has_template_toolkit = eval { require Template::Exception; 1 };
   our $Fetched = 0;
   sub FETCH ($self, $key) { $Fetched++; $self->{$key} }
 
+  # Classes with adapters, see "adapters"
+  package My::Adapted;
+  use Sentry::Base -base;
+  has [qw(code frames_seen origin)];
+  sub message {'adapted'}
+
+  package My::Adapted::Refined;
+  use Sentry::Base 'My::Adapted';
+
+  package My::Adapted::Broken;
+  use Sentry::Base -base;
+  sub message {"broken adapter\n"}
+  sub frames  { [['My::App', 'app.pl', 3, 'My::App::go']] }
+  sub cause   {"own cause\n"}
+
   package My::Broken;
   sub new     { bless {}, shift }
   sub message { die "broken message\n" }
@@ -83,6 +100,20 @@ sub thrown ($code) {
 # [line, called subroutine] of the two innermost frames
 sub innermost_frames ($exception) {
   return [map { [$_->[2], $_->[3]] } $exception->caller_frames->@[0, 1]];
+}
+
+# All a Sentry::Exception tells of an exception, its cause included
+sub described ($exception) {
+  my $cause = $exception->cause;
+  return {
+    type    => $exception->type,
+    module  => $exception->module,
+    value   => $exception->value,
+    message => $exception->message,
+    frames  => $exception->caller_frames,
+    source  => $exception->source,
+    cause   => $cause && described($cause),
+  };
 }
 
 sub summary (@chain) {
@@ -147,20 +178,6 @@ describe 'Sentry::Exception' => sub {
         };
       }
 
-      # autodie's exceptions name it without the final dot
-      it 'of an autodie exception' => sub {
-        my $exception = thrown(sub {
-          eval q{use autodie; open my $fh, '<', '/nonexistent/x'; 1}
-            or die $@;
-        });
-        my $not_found = do { local $! = POSIX::ENOENT(); "$!" };
-        is_deeply [$exception->type, $exception->value],
-          [
-            'autodie::exception',
-            "Can't open '/nonexistent/x' for reading: '$not_found'"
-          ];
-      };
-
       it 'of a message method' => sub {
         my $exception = My::Chained->new(message => "chained at x line 1.\n");
         is(Sentry::Exception->new(thrown => $exception)->value, 'chained');
@@ -200,19 +217,6 @@ describe 'Sentry::Exception' => sub {
       my $exception = thrown(sub { My::Exception::Class->throw('ec') });
       is_deeply [$exception->type, $exception->module, $exception->value],
         ['My::Exception::Class', 'My::Exception::Class', 'ec'];
-    };
-
-    # One class for all of Template Toolkit's exceptions: its type tells a
-    # missing template from a syntax error
-    it 'of a Template::Exception, with its type' => sub {
-      return pass 'needs Template Toolkit' unless $Has_template_toolkit;
-      my $exception = Sentry::Exception->new(
-        thrown => Template::Exception->new('file', 'x.tt: not found'));
-      is_deeply [$exception->type, $exception->module, $exception->value],
-        [
-          'Template::Exception[file]', 'Template::Exception',
-          'file error - x.tt: not found'
-        ];
     };
 
     it 'of a Mojo::Exception, without its source context' => sub {
@@ -441,6 +445,168 @@ DUMP
       my $mojo = Mojo::Exception->new('not traced');
       Sentry::Exception->new(thrown => $mojo)->caller_frames;
       is_deeply $mojo->frames, [];
+    };
+  };
+
+  describe 'adapters' => sub {
+    Sentry::Exception->register_adapter(
+      'My::Adapted',
+      type =>
+        sub ($exception) { 'Adapted[' . $exception->reported->code . ']' },
+      value  => sub ($exception) { 'value of ' . $exception->message },
+      frames => sub ($exception) { $exception->reported->frames_seen },
+      cause  => sub ($exception) { ($exception->reported->origin, 'origin') },
+    );
+    Sentry::Exception->register_adapter('My::Adapted::Refined',
+      type => sub ($exception) {'Refined'});
+    Sentry::Exception->register_adapter(
+      'My::Adapted::Broken',
+      type   => sub ($) { die "broken type\n" },
+      value  => sub ($) { die "broken value\n" },
+      frames => sub ($) { die "broken frames\n" },
+      cause  => sub ($) { die "broken cause\n" },
+    );
+
+    before each => sub { Sentry::Stacktrace::Registry->clear };
+
+    it 'describe type, value, frames and cause of a class' => sub {
+      my $adapted = My::Adapted->new(
+        code        => 42,
+        frames_seen => [['My::App', 'app.pl', 7, 'My::App::run']],
+        origin      => "root cause\n",
+      );
+      is_deeply described(Sentry::Exception->new(thrown => $adapted)),
+        {
+          type    => 'Adapted[42]',
+          module  => 'My::Adapted',
+          value   => 'value of adapted',
+          message => 'adapted',
+          frames  => [['My::App', 'app.pl', 7, 'My::App::run']],
+          source  => undef,
+          cause   => {
+            type    => 'Error',
+            module  => undef,
+            value   => 'root cause',
+            message => 'root cause',
+            frames  => undef,
+            source  => 'origin',
+            cause   => undef,
+          },
+        };
+    };
+
+    it 'of a subclass refine only what they define' => sub {
+      my $refined = My::Adapted::Refined->new(code => 1, frames_seen => []);
+      Sentry::Stacktrace::Registry->record($refined, [['main', 'x', 1, 'f']]);
+      is_deeply described(Sentry::Exception->new(thrown => $refined)), {
+        type    => 'Refined',
+        module  => 'My::Adapted::Refined',
+        value   => 'value of adapted',
+        message => 'adapted',
+
+        # The parent's adapter knows none: where the die handler saw it
+        frames => [['main', 'x', 1, 'f']],
+        source => undef,
+        cause  => undef,
+      };
+    };
+
+    # The SDK asks the object as it would without adapter
+    it 'that die count as knowing nothing' => sub {
+      is_deeply described(
+        Sentry::Exception->new(thrown => My::Adapted::Broken->new)),
+        {
+          type    => 'My::Adapted::Broken',
+          module  => 'My::Adapted::Broken',
+          value   => 'broken adapter',
+          message => 'broken adapter',
+          frames  => [['My::App', 'app.pl', 3, 'My::App::go']],
+          source  => undef,
+          cause   => {
+            type    => 'Error',
+            module  => undef,
+            value   => 'own cause',
+            message => 'own cause',
+            frames  => undef,
+            source  => 'cause',
+            cause   => undef,
+          },
+        };
+    };
+
+    it 'registered again keep the hooks not given' => sub {
+      Sentry::Exception->register_adapter('My::Adapted::Again',
+        type => sub ($) {'Again'});
+      Sentry::Exception->register_adapter('My::Adapted::Again',
+        value => sub ($) {'again'});
+      my $exception
+        = Sentry::Exception->new(thrown => bless {}, 'My::Adapted::Again');
+      is_deeply [$exception->type, $exception->value], ['Again', 'again'];
+    };
+
+    it 'of the SDK: autodie' => sub {
+      my $line      = __LINE__ + 2;
+      my $exception = thrown(sub {
+        eval q{use autodie; open my $fh, '<', '/nonexistent/x'; 1} or die $@;
+      });
+      my $not_found = do { local $! = POSIX::ENOENT(); "$!" };
+      my $value     = "Can't open '/nonexistent/x' for reading: '$not_found'";
+      is_deeply described($exception),
+        {
+          type    => 'autodie::exception',
+          module  => 'autodie::exception',
+          value   => $value,
+          message => "$value at ${\ __FILE__} line $line",
+          frames  => undef,
+          source  => undef,
+          cause   => undef,
+        };
+    };
+
+    it 'of the SDK: Template Toolkit' => sub {
+      return pass 'needs Template Toolkit' unless $Has_template_toolkit;
+      my %described = map {
+        my $exception = Sentry::Exception->new(thrown => $_);
+        (scalar $_->type => described($exception))
+        } Template::Exception->new('file', 'x.tt: not found'),
+        Template::Exception->new("not\na type", 'odd');
+      is_deeply \%described,
+        {
+          file => {
+            type    => 'Template::Exception[file]',
+            module  => 'Template::Exception',
+            value   => 'file error - x.tt: not found',
+            message => 'file error - x.tt: not found',
+            frames  => undef,
+            source  => undef,
+            cause   => undef,
+          },
+          "not\na type" => {
+            type    => 'Template::Exception',
+            module  => 'Template::Exception',
+            value   => "not\na type error - odd",
+            message => "not\na type error - odd",
+            frames  => undef,
+            source  => undef,
+            cause   => undef,
+          },
+        };
+    };
+
+    it 'are checked when registered' => sub {
+      my @errors = map {
+        my @arguments = $_->@*;
+        eval { Sentry::Exception->register_adapter(@arguments); 1 };
+        $@ =~ s/ at .*//sr;
+        } [undef, type => sub {1}], ['My::X', typo => sub {1}],
+        ['My::X', type => 'Error'], ['My::X'];
+      is_deeply \@errors,
+        [
+          'register_adapter needs a class name',
+          'Unknown hook typo of the adapter of My::X',
+          'The hook type of the adapter of My::X is no code reference',
+          'The adapter of My::X has no hooks',
+        ];
     };
   };
 

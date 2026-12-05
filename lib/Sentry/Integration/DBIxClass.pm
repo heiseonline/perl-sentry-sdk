@@ -1,10 +1,11 @@
 package Sentry::Integration::DBIxClass;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util             qw(blessed);
-use Sentry::Integration::DBI ();
-use Sentry::Scope            ();
-use Sub::Util                qw(subname);
+use Scalar::Util                 qw(blessed);
+use Sentry::Integration::DBI     ();
+use Sentry::Integration::Patcher ();
+use Sentry::Scope                ();
+use Sub::Util                    qw(subname);
 
 # The statements of DBIx::Class are recorded by the DBI integration; this
 # one names the result source (table and class) they belong to, which the
@@ -104,7 +105,8 @@ sub install ($self) {
 # Named code (e.g. txn_do(\&save_order)) tells transactions apart
 sub _code_name ($code) {
   return undef if ref $code ne 'CODE';
-  my $name = subname($code);
+  my $name = Sentry::Integration::Patcher::wrapped_method($code)
+    // subname($code);
   return $name =~ /::__ANON__\z/ ? undef : $name;
 }
 

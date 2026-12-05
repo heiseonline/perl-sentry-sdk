@@ -1,15 +1,16 @@
 package Sentry::Integration::Patcher;
 use Sentry::Base;
 
-use B              ();
-use Exporter       qw(import);
-use List::Util     qw(any);
-use mro            ();
-use Sentry::Logger qw(logger);
-use Scalar::Util   qw(set_prototype);
-use Sub::Util      qw(set_subname);
-use Sentry::Try    qw(try_catch);
-use Sentry::Util   qw(signal_handler);
+use B                     ();
+use Exporter              qw(import);
+use Hash::Util::FieldHash qw(fieldhash);
+use List::Util            qw(any);
+use mro                   ();
+use Sentry::Logger        qw(logger);
+use Scalar::Util          qw(set_prototype);
+use Sub::Util             qw(set_subname);
+use Sentry::Try           qw(try_catch);
+use Sentry::Util          qw(signal_handler);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -25,6 +26,9 @@ my %Inherited;    # "Package::method" => 1, wrapped where it was inherited
 my %Wrapped;      # "Package::method owner" => 1
 my %Imported;     # "Package::function" => original, copies of wrapped ones
 my $Hook_installed;
+
+# Wrapper => the method it wraps, see _install
+fieldhash my %Wrapped_method;
 
 # The wrapped packages: Carp looks through the wrapper's frames to the
 # application's (see _in_package)
@@ -273,7 +277,7 @@ sub restore_all () {
     if (delete $Inherited{$name}) {
       _uninstall($package, $method);
     } else {
-      _install($package, $method, $orig);
+      _redefine($name, $orig);
     }
   }
   _redefine($_, delete $Imported{$_}) for keys %Imported;
@@ -282,7 +286,6 @@ sub restore_all () {
   return;
 }
 
-# Without renaming $code, unlike _install
 sub _redefine ($name, $code) {
   no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
   no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
@@ -290,18 +293,29 @@ sub _redefine ($name, $code) {
   return;
 }
 
+# The wrapper is anonymous: code naming the place of an error by the
+# subroutines on the stack (DBIx::Class, Carp::Clan) skips anonymous ones
+# and would otherwise name the wrapped method, which without the SDK has no
+# frame of its own if it is XS. In the wrapped package, as the method was:
+# Class::MOP and namespace::autoclean tell methods from imported functions
+# by the package of their name.
 sub _install ($package, $method, $code) {
   my $name = "${package}::$method";
-  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
-  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-  *{$name} = set_subname($name, $code);
+  _redefine($name, set_subname("${package}::__ANON__", $code));
+  $Wrapped_method{$code} = $name;
   return;
+}
+
+# Code that names anonymous subroutines (e.g. the routes the application
+# passes) must neither take a wrapper for one nor rename it for everyone
+sub wrapped_method ($code) {
+  return ref $code eq 'CODE' ? $Wrapped_method{$code} : undef;
 }
 
 # Lets $package inherit the method again. Takes the whole glob, which
 # holds nothing else for a method name.
 sub _uninstall ($package, $method) {
-  no strict 'refs';          ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
   delete ${"${package}::"}{$method};
   return;
 }
@@ -371,6 +385,13 @@ application loaded it (via an C<@INC> hook). Never loads the module.
 Whether a frame of C<caller()> belongs to a wrapper, although its package
 is the wrapped one: wrappers are called from code compiled in that package,
 so that Carp reports errors where it would without them.
+
+=head2 wrapped_method
+
+  my $name = Sentry::Integration::Patcher::wrapped_method($code);
+
+The name of the method C<$code> wraps, undef if it is no wrapper. Wrappers
+are anonymous subroutines of the wrapped package.
 
 =head2 location_pattern
 
