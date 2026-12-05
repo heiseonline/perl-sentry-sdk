@@ -9,10 +9,11 @@ use overload
   eq       => sub ($self, $other, @) { $self->to_string eq "$other" },
   fallback => 1;
 
-# Subclasses define _HEX_LENGTH, the length of the id in hex digits
+# Subclasses define _HEX_LENGTH, the length of the id in hex digits, and
+# _KIND, what it identifies (see Sentry::Util::uuid4)
 
 sub generate ($class) {
-  return $class->_new(random_hex($class->_HEX_LENGTH));
+  return $class->_new(random_hex($class->_HEX_LENGTH, $class->_KIND));
 }
 
 # Lenient about case like the W3C trace context, strict about everything else

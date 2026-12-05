@@ -3,8 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Local::HttpServer;
-use Mock::Sentry::Sender;
+use Sentry::Test::Server;
 use Test::More;
 
 # The pending events of a process are sent when it exits normally, e.g. an
@@ -21,21 +20,21 @@ exit 0;
 PERL
 
 sub run_application ($shutdown_timeout) {
-  my $server = Local::HttpServer->start(Local::HttpServer->ok);
-  my $dsn    = 'http://key@127.0.0.1:' . $server->port . '/1';
+  my $server = Sentry::Test::Server->start;
+
+  # Without time to wait, nothing must depend on how fast Sentry answers
+  $server->hold if !$shutdown_timeout;
 
   open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC),
     '-Mfeature=signatures', '-M-warnings=experimental::signatures', '-e',
-    "open STDERR, '>&', STDOUT or die; $Application", $dsn, $shutdown_timeout
+    "open STDERR, '>&', STDOUT or die; $Application", $server->dsn,
+    $shutdown_timeout
     or die "Cannot run perl: $!";
   my $output = do { local $/ = undef; readline $child };
   close $child;
   my $exit_code = $? >> 8;
-  $server->stop if !$shutdown_timeout;
-  my @messages = map {
-    my ($body) = /\r\n\r\n(.*)\z/s;
-    Mock::Sentry::Sender::parse_envelope($body)->{items}[0]{payload}{message}
-  } $shutdown_timeout ? $server->requests->@* : ();
+  my @messages
+    = $shutdown_timeout ? map { $_->{message} } $server->events->@* : ();
 
   return [$exit_code, $output, \@messages];
 }

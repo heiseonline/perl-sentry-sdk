@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use List::Util                          qw(first);
 use Sentry::Attachment                  ();
+use Sentry::Clock                       ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
@@ -12,7 +13,6 @@ use Sentry::Tracing::PropagationContext ();
 use Sentry::Tracing::SamplingMethod     ();
 use Sentry::Tracing::Transaction        ();
 use Sentry::Util                        qw(merge);
-use Time::HiRes                         qw(time);
 use Sentry::Try                         qw(try_catch);
 use sort 'stable';
 
@@ -351,7 +351,7 @@ sub clear ($self) {
 # may have to scrub personal data
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   my $options = Sentry::Scope->get_client->get_options;
-  $breadcrumb = { timestamp => time, $breadcrumb->%* };
+  $breadcrumb = { timestamp => Sentry::Clock::now(), $breadcrumb->%* };
 
   if (my $before_breadcrumb = $options->{before_breadcrumb}) {
     $breadcrumb = try_catch(
@@ -662,7 +662,10 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
 
   my $options     = $client->get_options;
   my $transaction = Sentry::Tracing::Transaction->new({
-    %context, start_timestamp => time, max_spans => $options->{max_spans}, });
+    %context,
+    start_timestamp => Sentry::Clock::now(),
+    max_spans       => $options->{max_spans},
+  });
 
   $transaction->decide_sampling(
     $options,

@@ -7,6 +7,7 @@ use version 0.77;
 use Sentry::AtExit           ();
 use Sentry::CheckIn          ();
 use Sentry::Client           ();
+use Sentry::Clock            ();
 use Sentry::Env              ();
 use Sentry::Integration      ();
 use Sentry::LogEntry         ();
@@ -21,7 +22,6 @@ use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
 use Sentry::Util             qw(uuid4);
 use Sentry::Web::Request     ();
-use Time::HiRes              ();
 
 our $VERSION = version->declare('2.0.0');
 
@@ -357,21 +357,28 @@ sub _capture_check_in (%arguments) {
 # exits with an error status, like sentry-python's monitor. Returns what
 # $cb returns; what it dies with passes. Invalid arguments only cost the
 # check-ins.
+# Microseconds are more than Sentry shows; finer digits are floating point
+# noise (0.30000000000000004)
+sub _microseconds ($seconds) {
+  return 0+ sprintf '%.6f', $seconds;
+}
+
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
-  my %check_in = (monitor_slug => $monitor_slug, check_in_id => uuid4());
-  my $id       = _capture_check_in(
+  my %check_in
+    = (monitor_slug => $monitor_slug, check_in_id => uuid4('check_in'));
+  my $id = _capture_check_in(
     %check_in,
     status => Sentry::CheckIn::IN_PROGRESS,
     defined $monitor_config ? (monitor_config => $monitor_config) : (),
   );
 
-  my $started = Time::HiRes::time;
+  my $started = Sentry::Clock::monotonic();
   my $ended   = sub ($status) {
     _capture_check_in(
       %check_in,
       status   => $status,
-      duration => Time::HiRes::time - $started,
+      duration => _microseconds(Sentry::Clock::monotonic() - $started),
     ) if defined $id;
   };
   return Sentry::Guard->call(

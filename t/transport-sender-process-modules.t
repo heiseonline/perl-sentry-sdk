@@ -21,6 +21,7 @@ use constant SENTRY_MODULES => [
   map {"Sentry/$_.pm"}
     qw(
     Base
+    Clock
     DSN
     Env
     Envelope

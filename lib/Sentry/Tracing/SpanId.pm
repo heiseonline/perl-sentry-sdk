@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Tracing::Id';
 
 # 8 random bytes
 use constant _HEX_LENGTH => 16;
+use constant _KIND       => 'span_id';
 
 1;
 

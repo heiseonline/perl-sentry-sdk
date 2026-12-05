@@ -5,7 +5,8 @@ use Local::Spec;
 use Sentry::JSON    qw(decode_json encode_json false true);
 use Sentry::Session qw(APPLICATION REQUEST);
 use Sentry::Client::Buffer::Sessions;
-use Time::HiRes ();
+use Sentry::Test::Clock;
+use Sentry::Test::Ids;
 
 # 2026-12-03T10:15:30Z
 use constant STARTED => 1_796_292_930;
@@ -37,6 +38,8 @@ sub json ($data) {
 
 describe 'Sentry::Session' => sub {
   it 'starts with an id, the time and the user of the scope' => sub {
+    my $clock   = Sentry::Test::Clock->freeze(STARTED);
+    my $ids     = Sentry::Test::Ids->sequential;
     my $session = Sentry::Session->start(
       mode    => REQUEST,
       release => 'app@1.0',
@@ -44,17 +47,13 @@ describe 'Sentry::Session' => sub {
     );
 
     is_deeply [
-      $session->sid
-        =~ /\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
-      ? 'uuid'
-      : $session->sid,
-      abs($session->started - time) < 5,
-      $session->mode,
-      $session->did,
-      $session->pid,
-      counted($session)
+      $session->sid, $session->started, $session->mode,
+      $session->did, $session->pid,     counted($session)
       ],
-      ['uuid', 1, REQUEST, 'jane@example.com', $$, ['ok', 0]];
+      [
+        Sentry::Test::Ids->session_id(1),
+        STARTED, REQUEST, 'jane@example.com', $$, ['ok', 0]
+      ];
   };
 
   describe 'counts' => sub {
@@ -252,25 +251,23 @@ describe 'Sentry::Client::Buffer::Sessions' => sub {
   };
 
   it 'is due a minute after the first session' => sub {
+    my $clock  = Sentry::Test::Clock->freeze;
     my $before = $buffer->is_due;
     $buffer->add($request->());
+    $clock->advance(59.9);
+    my $not_yet = $buffer->is_due;
+    $clock->advance(0.1);
 
-    # The buffer's clock: time() may lag it by a tick, e.g. on Linux
-    my $now = Time::HiRes::time();
-
-    is_deeply [
-      $before,
-      $buffer->is_due($now + 59),
-      $buffer->is_due($now + 61)
-      ],
-      ['', '', 1];
+    is_deeply [$before, $not_yet, $buffer->is_due], [!!0, !!0, !!1];
   };
 
   it 'forgets the sessions of the parent process' => sub {
+    my $clock = Sentry::Test::Clock->freeze;
     $buffer->add($request->());
     $buffer->_pid($$ + 1);
+    $clock->advance(120);
 
-    is_deeply [$payloads->(), $buffer->is_due(time + 120)], [[], ''];
+    is_deeply [$payloads->(), $buffer->is_due], [[], !!0];
   };
 };
 

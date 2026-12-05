@@ -10,11 +10,11 @@ use JSON::PP     ();
 use POSIX        ();
 use Sentry::SDK;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Sentry::Web::Request;
 use Sentry::Web::RequestData;
 use Sys::Hostname qw(hostname);
-use Time::HiRes;
 
 my $transport;
 
@@ -370,11 +370,16 @@ describe 'Sentry::SDK->logger' => sub {
 
   it 'sends a batch with the next log once the first waited long enough' =>
     sub {
-      Sentry::SDK->get_client->buffers->get('log')->interval(0);
-      Sentry::SDK->logger->info('at once');
+      my $clock = Sentry::Test::Clock->freeze;
+      Sentry::SDK->logger->info('first');
+      $clock->advance(4.9);
+      Sentry::SDK->logger->info('in time');
+      my $before = sent_batches;
+      $clock->advance(0.1);
+      Sentry::SDK->logger->info('the next');
 
-      is_deeply [map { $_->{body} } map { $_->@* } sent_batches->@*],
-      ['at once'];
+      is_deeply [$before, [map { [map { $_->{body} } @$_] } sent_batches->@*]],
+      [[], [['first', 'in time', 'the next']]];
     };
 
   it 'drops what a before_send_log logs itself, instead of recursing' => sub {
@@ -441,14 +446,16 @@ describe 'Sentry::Client->send_due' => sub {
 
   it 'sends the buffers that are due and tells whether it sent any' => sub {
     my $client = Sentry::SDK->get_client;
+    my $clock  = Sentry::Test::Clock->freeze;
     Sentry::SDK->logger->info('log');
     Sentry::SDK->metrics->count('metric');
-    my $now = Time::HiRes::time;
+    my @before = ($client->send_due, $sent_types->());
+    $clock->advance(5);
 
     is_deeply [
-      $client->send_due($now),     $sent_types->(),
-      $client->send_due($now + 5), $sent_types->(),
-      $client->send_due($now + 5), $sent_types->(),
+      @before,         $client->send_due,
+      $sent_types->(), $client->send_due,
+      $sent_types->(),
       ],
       [!!0, [], !!1, [['log'], ['trace_metric']], !!0, []];
   };

@@ -4,10 +4,15 @@ use Local::Spec;
 
 use CGI ();
 use Sentry::Options;
+use Sentry::Runtime;
 use Sentry::Scope;
+use Sentry::JSON qw(false true);
 use Sentry::SDK;
 use Sentry::Test;
+use Sentry::Test::Clock;
+use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
+use Sentry::Web::Request;
 
 {
 
@@ -24,6 +29,17 @@ use Sentry::Transport::Memory;
   sub setup ($self) {
     $self->run_modes(start => sub { die "Something failed\n" });
   }
+}
+
+sub serve_request ($cb = sub { }) {
+  Sentry::Web::Request->in_scopes(sub ($) {
+    my $request
+      = Sentry::Web::Request->begin(name => 'GET /', source => 'url');
+    $cb->();
+    $request->finish(200);
+    $request->release;
+  });
+  return;
 }
 
 sub run_cgi_app () {
@@ -206,6 +222,192 @@ describe 'Sentry::Test' => sub {
     is_deeply [$sentry->events,
       [map { $_->{message} } $app_transport->events->@*]],
       [[], ['hello']];
+  };
+
+  describe 'shows' => sub {
+    my ($clock, $ids);
+
+    # Frozen before start: the program's session starts then. A program
+    # that served requests (here: of the tests before) has none.
+    before each => sub {
+      Sentry::Runtime->reset;
+      $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+      $ids   = Sentry::Test::Ids->sequential;
+    };
+
+    after each => sub {
+      $clock->unfreeze;
+      $ids->restore;
+    };
+
+    it 'the check-ins sent' => sub {
+      my $sentry = Sentry::Test->start({ release => 'shop@1' });
+      Sentry::SDK->monitor(nightly => sub { $clock->advance(42) });
+
+      my %check_in = (
+        check_in_id  => Sentry::Test::Ids->check_in_id(1),
+        monitor_slug => 'nightly',
+        release      => 'shop@1',
+        environment  => 'production',
+        contexts     =>
+          { trace => { trace_id => Sentry::Test::Ids->trace_id(1) } },
+      );
+      is_deeply $sentry->check_ins,
+        [
+          { %check_in, status => 'in_progress' },
+          { %check_in, status => 'ok', duration => 42 }
+        ];
+    };
+
+    it 'the session of the program once it ended' => sub {
+      my $sentry = Sentry::Test->start({ release => 'shop@1' });
+      my $before = $sentry->sessions;
+      $clock->advance(3);
+      Sentry::SDK->capture_exception("failed\n");
+      Sentry::SDK->close;
+
+      is_deeply [$before, $sentry->sessions, $sentry->session_aggregates],
+        [
+          [],
+          [{
+            sid       => Sentry::Test::Ids->session_id(1),
+            init      => true,
+            started   => '2026-01-01T00:00:00.000Z',
+            timestamp => '2026-01-01T00:00:03.000Z',
+            duration  => 3,
+            status    => 'exited',
+            errors    => 1,
+            attrs     => { release => 'shop@1', environment => 'production' },
+          }],
+          []
+        ];
+    };
+
+    it 'the counts of request sessions, once due' => sub {
+      my $sentry = Sentry::Test->start({ release => 'shop@1' });
+      serve_request();
+      serve_request(sub { Sentry::SDK->capture_exception("failed\n") });
+      my $before = $sentry->session_aggregates;
+      $clock->advance(60)->run_due;
+
+      is_deeply [$before, $sentry->session_aggregates, $sentry->sessions],
+        [
+          [],
+          [{
+            attrs      => { release => 'shop@1', environment => 'production' },
+            aggregates => [{
+              started => '2026-01-01T00:00:00.000Z',
+              exited  => 1,
+              errored => 1
+            }],
+          }],
+          []
+        ];
+    };
+  };
+
+  it 'shows the exceptions of an event, of the last one by default' => sub {
+    my $sentry = Sentry::Test->start;
+    Sentry::SDK->capture_exception("first\n");
+    Sentry::SDK->capture_message('a message');
+    my $first = $sentry->events->[0];
+
+    is_deeply [
+      [map { [$_->@{qw(type value)}] } $sentry->exceptions($first)->@*],
+      $sentry->exceptions,
+      $sentry->exceptions(undef),
+      $sentry->exceptions({ exception => 'not a hash' }),
+      eval { $sentry->exceptions('an event'); 1 }
+      ? undef
+      : $@ =~ s/ at .*//sr,
+      ],
+      [[[Error => 'first']], [], [], [], 'exceptions needs an event (a hash)'];
+  };
+
+  it 'shows the last transaction' => sub {
+    my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    my $before = $sentry->last_transaction;
+    Sentry::SDK->start_transaction({ name => $_, op => 'task' })->finish
+      for qw(first second);
+
+    is_deeply [$before, $sentry->last_transaction->{transaction}],
+      [undef, 'second'];
+  };
+
+  it 'starts afresh on reset: scopes, client and capture' => sub {
+    my $sentry = Sentry::Test->start({ release => 'test@1' });
+    Sentry::SDK->set_tag(case => 'first');
+    Sentry::SDK->add_breadcrumb({ message => 'first case' });
+    my $client = Sentry::SDK->get_client;
+    Sentry::SDK->capture_message('first');
+    my $returned = $sentry->reset;
+    Sentry::SDK->capture_message('second');
+
+    is_deeply [
+      $returned == $sentry,
+      Sentry::SDK->get_client != $client,
+      [
+        map { [$_->@{qw(message release tags)}, $_->{breadcrumbs} // []] }
+          $sentry->events->@*
+      ],
+      ],
+      [!!1, !!1, [['second', 'test@1', undef, []]]];
+  };
+
+  describe 'run' => sub {
+    it 'runs a case of its own and keeps what it captured' => sub {
+      Sentry::SDK->set_tag(before => 1);
+      my $sentry = Sentry::Test->run(
+        { enable_logs => 1 },
+        sub ($sentry) {
+          Sentry::SDK->set_tag(case => 1);
+          Sentry::SDK->logger->info('held by the client');
+          Sentry::SDK->capture_message('hello');
+        }
+      );
+      Sentry::SDK->capture_message('after the case');
+
+      is_deeply [
+        [map { [$_->@{qw(message tags)}] } $sentry->events->@*],
+        [map { $_->{body} } $sentry->transport->logs->@*],
+        Sentry::Scope->get_isolation_scope->tags,
+        Sentry::Scope->get_global_scope->tags,
+        ],
+        [[['hello', { case => 1 }]], ['held by the client'], {}, {}];
+    };
+
+    it 'cleans up after a case that dies, and dies with it' => sub {
+      my $sentry;
+      my $died = !eval {
+        Sentry::Test->run(
+          {},
+          sub ($s) {
+            $sentry = $s;
+            Sentry::SDK->set_tag(case => 1);
+            die "case failed\n";
+          }
+        );
+        1;
+      };
+      my $error = $@;
+      Sentry::SDK->capture_message('after the case');
+
+      is_deeply [
+        $died,           $error,
+        $sentry->events, Sentry::Scope->get_isolation_scope->tags
+        ],
+        [!!1, "case failed\n", [], {}];
+    };
+
+    it 'needs options and a code reference' => sub {
+      my @errors = map {
+        my @args = $_->@*;
+        eval { Sentry::Test->run(@args); 1 } ? undef : $@ =~ s/ at .*//sr;
+      } [undef, sub { }], [{}, 'code'];
+
+      is_deeply \@errors,
+        [('run needs a hash of options and a code reference') x 2];
+    };
   };
 
   it 'captures afresh when started again' => sub {
