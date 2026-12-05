@@ -30,6 +30,7 @@ for my $class (sort keys %LENGTH) {
     my @invalid = (
       undef, '', [], "${hex}0", substr($hex, 1), "$hex\n", 'g' x $length,
       "\x{FF10}" x $length,    # fullwidth digit zero
+      '0' x $length,           # invalid in W3C trace context
     );
     is_deeply [map { $class->parse($_) } @invalid], [(undef) x @invalid],
       'invalid';

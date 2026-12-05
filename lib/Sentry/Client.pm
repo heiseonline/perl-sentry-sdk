@@ -9,7 +9,7 @@ use Sentry::Client::Buffer::Batch    ();
 use Sentry::Client::Buffer::Sessions ();
 use Sentry::Client::Monitor          ();
 use POSIX                            ();
-use Scalar::Util                     qw(blessed looks_like_number reftype);
+use Scalar::Util                     qw(blessed reftype);
 use Socket                           qw(AF_INET AF_INET6 inet_ntop inet_pton);
 use Sentry::DataScrubber             ();
 use Sentry::DSN                      ();
@@ -32,11 +32,16 @@ use Sentry::Session                     qw(APPLICATION);
 use Sentry::Transport::ClientReports
   qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
 use Sentry::Transport::Http ();
-use Sentry::Util            qw(random truncate uuid4 without_empty);
-use Time::HiRes             qw(time);
-use Sentry::Try             qw(try_catch);
+use Sentry::Util qw(is_finite_number random truncate uuid4 without_empty);
+use Time::HiRes  qw(time);
+use Sentry::Try  qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
+
+# Values of the data of an event (see Sentry::Normalizer): even a value per
+# few bytes is beyond the 1 MB of an event that sentry-python keeps to and
+# Relay accepts
+use constant _MAX_EVENT_NODES => 100_000;
 
 # Relay accepts at most 100 items per envelope
 use constant _MAX_ITEMS_PER_ENVELOPE => 100;
@@ -435,8 +440,10 @@ sub capture_log ($self, $log, $scope = undef) {
       severity_number => $number,
       body            => "$log->{body}",
       $self->_trace_fields($scope),
-      attributes =>
-        { $self->_default_attributes($scope), ($log->{attributes} // {})->%* },
+      attributes => {
+        $self->_default_attributes($scope),
+        $self->_scrubbed_attributes($log->{attributes})->%*
+      },
     }
   );
   return;
@@ -452,7 +459,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
   my $problem
     = !_METRIC_TYPES->{ $type // '' } ? "unknown type '@{[ $type // '' ]}'"
     : !defined $name || ref $name || !length $name ? 'no name'
-    : !_is_finite_number($value)                   ? 'no finite number as value'
+    : !is_finite_number($value)                    ? 'no finite number as value'
     :                                                undef;
   return logger->warn(sprintf q{Dropping the metric '%s': %s}, $name // '',
     $problem)
@@ -471,19 +478,11 @@ sub capture_metric ($self, $metric, $scope = undef) {
       attributes => {
         $self->_default_attributes($scope),
         'sentry.timestamp.sequence' => $sequence,
-        ($metric->{attributes} // {})->%*
+        $self->_scrubbed_attributes($metric->{attributes})->%*
       },
     }
   );
   return;
-}
-
-sub _is_finite_number ($value) {
-  return
-       defined $value
-    && !ref $value
-    && looks_like_number($value)
-    && $value - $value == 0;
 }
 
 # Without scope, the trace of the unit of work
@@ -511,6 +510,17 @@ sub _default_attributes ($self, $scope) {
   return
     map { ($_ => $attributes{$_}) }
     grep { defined $attributes{$_} } keys %attributes;
+}
+
+# The application's attributes are scrubbed like the extra data of an
+# event, by the event scrubber in effect: it may scrub nothing else
+sub _scrubbed_attributes ($self, $attributes) {
+  return {} if !$attributes;
+  my $scrubber = $self->_event_scrubber or return $attributes;
+  my $scrubbed = $scrubber->event({ extra => $attributes });
+  return
+       ref $scrubbed eq 'HASH'
+    && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {};
 }
 
 sub _sdk ($self) {
@@ -790,6 +800,7 @@ sub _normalize_event ($self, $event) {
     depth            => $options->{normalize_depth},
     max_breadth      => $options->{normalize_max_breadth},
     max_value_length => $options->{max_value_length},
+    node_budget      => _MAX_EVENT_NODES,
   );
   my %normalized = $event->%*;
 
@@ -818,6 +829,25 @@ sub _trace_context ($event) {
   my $contexts = $event->{contexts};
   my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
   return ref $trace eq 'HASH' ? $trace : {};
+}
+
+# Those of the event, of its spans and of a transaction's own span (in its
+# trace context). Copies: the callbacks may have returned data of others.
+sub _with_normalized_tags ($event) {
+  my %event = $event->%*;
+  $event{tags}  = _normalize_tags($event{tags}) if ref $event{tags} eq 'HASH';
+  $event{spans} = [map { _span_with_normalized_tags($_) } $event{spans}->@*]
+    if ref $event{spans} eq 'ARRAY';
+  my $trace = _trace_context(\%event);
+  $event{contexts}
+    = { $event{contexts}->%*, trace => _span_with_normalized_tags($trace) }
+    if ref $trace->{tags} eq 'HASH';
+  return \%event;
+}
+
+sub _span_with_normalized_tags ($span) {
+  return $span if ref $span ne 'HASH' || ref $span->{tags} ne 'HASH';
+  return { $span->%*, tags => _normalize_tags($span->{tags}) };
 }
 
 # Sentry's protocol: tag values are strings of at most 200 characters, longer
@@ -918,6 +948,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   $self->_apply_client_options(\%prepared);
   $self->_apply_integrations_metadata(\%prepared);
   $self->_attach_stacktrace(\%prepared);
+  _serialize_stacktraces(\%prepared);
 
   # If we have scope given to us, use it as the base for further modifications.
   # This allows us to prevent unnecessary copying of data if `capture_context`
@@ -940,6 +971,29 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my $normalized = $self->_normalize_event($result);
   my $scrubber   = $self->_event_scrubber;
   return $scrubber ? $scrubber->event($normalized) : $normalized;
+}
+
+# Event processors and hooks must see the frames as they are sent, not the
+# objects of the SDK. Only now: building the frames reads source files,
+# which events dropped by sampling or ignore_errors don't need. Copies: the
+# exception may come from the caller of capture_event.
+sub _serialize_stacktraces ($event) {
+  for my $key (qw(exception threads)) {
+    my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
+    next if ref $values ne 'ARRAY';
+    $event->{$key} = {
+      $event->{$key}->%*,
+      values => [map { _with_serialized_stacktrace($_) } $values->@*],
+    };
+  }
+  return;
+}
+
+sub _with_serialized_stacktrace ($value) {
+  my $stacktrace = ref $value eq 'HASH' && $value->{stacktrace};
+  return $value
+    if !(blessed $stacktrace && $stacktrace->isa('Sentry::Stacktrace'));
+  return { $value->%*, stacktrace => $stacktrace->to_payload };
 }
 
 # Those given in the hint (e.g. to capture_feedback), then the scope's. One
@@ -1019,8 +1073,7 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   }
 
   # After the callbacks, which often set tags
-  $prepared->{tags} = _normalize_tags($prepared->{tags})
-    if ref $prepared->{tags} eq 'HASH';
+  $prepared = _with_normalized_tags($prepared);
 
   _count_for_session($prepared, $scope, %how)
     if !$is_transaction && !$is_feedback;

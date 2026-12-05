@@ -20,6 +20,13 @@ has max_value_length => sub { Sentry::Options->default('max_value_length') };
 # called. Unlimited if undef.
 has max_nodes => undef;
 
+# The values visited by all calls of normalize, e.g. for the parts of an
+# event: shared references (a list holding the same list 1000 times, each
+# holding...) would otherwise expand exponentially within depth and
+# breadth. Beyond it, lists and hashes are left out. Unlimited if undef.
+has node_budget  => undef;
+has _budget_left => sub ($self) { \(my $left = $self->node_budget) };
+
 # Returns a copy of $data that can't bloat the event: cycles are broken,
 # depth, breadth and the length of strings are limited, objects become their
 # TO_JSON data or their string. Sentry::JSON encodes the rest.
@@ -28,6 +35,7 @@ sub normalize ($self, $data) {
     max_breadth      => $self->max_breadth,
     max_value_length => $self->max_value_length,
     nodes_left       => $self->max_nodes,
+    budget           => $self->_budget_left,
     ancestors        => {},
   );
   return _normalize(\%context, $data, $self->depth);
@@ -38,6 +46,8 @@ sub _normalize ($context, $value, $depth) {
   my $type       = ref $value;
   my $is_bounded = defined $context->{nodes_left};
   $depth = 0 if $is_bounded && $context->{nodes_left}-- <= 0;
+  my $budget = $context->{budget};
+  $depth = 0 if defined $$budget && $$budget-- <= 0;
   if (!$type) {
     # A glob itself, e.g. *STDERR in a PSGI environment
     return
@@ -153,7 +163,8 @@ Internal; not part of the public API, may change without notice. Copies
 arbitrary data of contexts, extra data, the user, request data,
 breadcrumbs and spans so that it cannot break serialization or bloat the event:
 cycles are broken, depth, breadth, string length and optionally the
-number of values are limited, objects become their C<TO_JSON> data or their
+number of values (per call or for all calls together) are limited,
+objects become their C<TO_JSON> data or their
 string. See
 L<Sentry::SDK/"normalize_depth and normalize_max_breadth"> and
 L<Sentry::SDK/"max_value_length">.

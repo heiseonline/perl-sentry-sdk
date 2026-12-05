@@ -104,6 +104,17 @@ subtest 'truncate()' => sub {
     ['ab...', 'abcdef', 'ab', 'abcdef', undef];
 };
 
+# Cutting the bytes of a character would make the rest look like Latin-1
+# (see Sentry::JSON)
+subtest 'truncate() counts the characters of UTF-8 bytes' => sub {
+  is_deeply [
+    map { truncate($_, 5) }
+      "\xc3\xa4\xc3\xb6\xc3\xbc\xc3\x9f\xc3\xa4\xc3\xb6",
+    "\xe4\xf6\xfc\xdf\xe4\xf6"
+    ],
+    ["\x{e4}\x{f6}...", "\xe4\xf6..."];
+};
+
 subtest 'truncate() keeps numbers' => sub {
   my @numbers = (1234567890, 0.123456789);
   is encode_json([map { truncate($_, 5) } @numbers]),

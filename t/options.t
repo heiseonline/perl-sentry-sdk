@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Capture::Tiny 'capture_stderr';
 use Cwd            qw(getcwd);
+use JSON::PP       ();
 use Local::Options qw(unset_options);
 use Sentry::Options;
 use Sentry::Transport::Memory;
@@ -14,6 +15,9 @@ sub normalized_with_warnings ($options) {
   my $stderr = capture_stderr { $normalized = Sentry::Options->new($options) };
   return [$normalized, [split /\n/, $stderr]];
 }
+
+my $NO_FLAG
+  = 'not a boolean or flag (true/false, t/f, yes/no, y/n, on/off, 1/0)';
 
 my %DEFAULTS = (
   unset_options(),
@@ -99,6 +103,26 @@ describe 'Sentry::Options' => sub {
         { %DEFAULTS, release => '1' },
         { %DEFAULTS, release => '2' },
         "[Sentry] WARNING: Ignoring invalid option max_spans: not a non-negative integer\n",
+      ];
+  };
+
+  # A callback of a request given wrongly must not reset what init set
+  it 'keeps the previous value when a changed one is invalid' => sub {
+    my $callback = sub { };
+    my $options  = Sentry::Options->new(
+      { dist => '1', normalize_depth => 3, before_send => $callback });
+    my $changed;
+    my $stderr = capture_stderr {
+      $changed = $options->with(
+        { normalize_depth => 'deep', dist => [], before_send => undef })
+    };
+
+    is_deeply [$changed, $stderr],
+      [
+        { %DEFAULTS, dist => '1', normalize_depth => 3 },
+        "[Sentry] WARNING: Ignoring invalid option dist: not a string\n"
+        . "[Sentry] WARNING: Ignoring invalid option normalize_depth: "
+        . "not a non-negative integer\n",
       ];
   };
 
@@ -215,8 +239,8 @@ describe 'Sentry::Options' => sub {
       [
         \%DEFAULTS,
         [
-            '[Sentry] WARNING: Ignoring invalid option attach_stacktrace: '
-          . 'not a boolean',
+          '[Sentry] WARNING: Ignoring invalid option attach_stacktrace: '
+          . $NO_FLAG,
           '[Sentry] WARNING: Ignoring invalid option before_send: '
           . 'not a code reference',
           '[Sentry] WARNING: Ignoring invalid option ca_certs: '
@@ -246,7 +270,39 @@ describe 'Sentry::Options' => sub {
       }
     };
 
-    is_deeply [\@flags, $stderr], [[(1) x 6, (0) x 6, undef], ''];
+    is_deeply [\@flags, $stderr], [[(!!1) x 6, (!!0) x 6, undef], ''];
+  };
+
+  # Perl's truth would turn "false" and "off" on
+  they 'take native and JSON booleans and the words of sentry-python' => sub {
+    my @given = (
+      'false', 'OFF', 'No',  'f', 'n', '0', 0, '',  !!0, JSON::PP::false,
+      'true',  'ON',  'Yes', 't', 'y', '1', 1, !!1, JSON::PP::true,
+    );
+    my @results = map {
+      my $result = normalized_with_warnings({ send_default_pii => $_ });
+      [$result->[0]{send_default_pii}, $result->[1]];
+    } @given;
+
+    is_deeply \@results, [([!!0, []]) x 10, ([!!1, []]) x 9];
+  };
+
+  they 'fall back to the default for other values' => sub {
+    my %given = (
+      include_source_context  => 'disabled',
+      include_local_variables => 2,
+      send_client_reports     => \0,
+    );
+
+    is_deeply normalized_with_warnings(\%given), [
+      \%DEFAULTS,
+      [
+        map {
+              "[Sentry] WARNING: Ignoring invalid option $_: "
+            . 'not a boolean or flag (true/false, t/f, yes/no, y/n, on/off, 1/0)'
+        } sort keys %given
+      ]
+    ];
   };
 
   it 'reports the invalid environment variables it ignores' => sub {
@@ -292,17 +348,16 @@ describe 'Sentry::Options' => sub {
       [
         { %DEFAULTS, send_default_pii => 1 },
         [
-            '[Sentry] WARNING: Ignoring invalid option background_sender: '
-          . 'not a boolean',
+          '[Sentry] WARNING: Ignoring invalid option background_sender: '
+          . $NO_FLAG,
           '[Sentry] WARNING: Ignoring invalid option before_send_log: '
           . 'not a code reference',
-          '[Sentry] WARNING: Ignoring invalid option debug: not a boolean',
+          "[Sentry] WARNING: Ignoring invalid option debug: $NO_FLAG",
           '[Sentry] WARNING: Ignoring invalid option disabled_integrations: '
           . 'not a list of integration classes or objects',
           '[Sentry] WARNING: Ignoring invalid option dsn: '
           . 'not a DSN (https://<key>@<host>/<project id>)',
-          '[Sentry] WARNING: Ignoring invalid option enable_logs: '
-          . 'not a boolean',
+          '[Sentry] WARNING: Ignoring invalid option enable_logs: ' . $NO_FLAG,
           '[Sentry] WARNING: Ignoring invalid option environment: '
           . 'not a string',
           '[Sentry] WARNING: Ignoring invalid option event_scrubber: '
@@ -323,7 +378,7 @@ describe 'Sentry::Options' => sub {
           '[Sentry] WARNING: Ignoring invalid option shutdown_timeout: '
           . 'not a non-negative number',
           '[Sentry] WARNING: Ignoring invalid option '
-          . 'strict_trace_continuation: not a boolean',
+          . "strict_trace_continuation: $NO_FLAG",
           '[Sentry] WARNING: Ignoring invalid option '
           . 'transport_compression_level: not an integer from 0 to 9',
           '[Sentry] WARNING: Ignoring invalid option transport_queue_size: '

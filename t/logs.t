@@ -176,6 +176,43 @@ describe 'Sentry::SDK->logger' => sub {
       ];
   };
 
+  # Like the extra data of events, before before_send_log
+  it 'scrubs the given attributes like event data' => sub {
+    my @seen;
+    init(
+      denylist        => ['customer_id'],
+      before_send_log => sub ($log, $hint) {
+        push @seen, $log->{attributes};
+        return $log;
+      }
+    );
+    Sentry::SDK->logger->info('Logged in',
+      { password => 'hunter2', customer_id => 7, user => 'jane' });
+    my $logs = sent_logs;
+    init(event_scrubber => 0);
+    Sentry::SDK->logger->info('Unscrubbed', { password => 'hunter2' });
+    push $logs->@*, sent_logs->@*;
+    my $defaults = attributes();
+
+    is_deeply [[map { $_->{attributes} } $logs->@*], $seen[0]],
+      [
+        [
+          attributes(
+            password    => '[Filtered]',
+            customer_id => '[Filtered]',
+            user        => 'jane'
+          ),
+          attributes(password => 'hunter2'),
+        ],
+        {
+          (map { ($_ => $defaults->{$_}{value}) } keys $defaults->%*),
+          password    => '[Filtered]',
+          customer_id => '[Filtered]',
+          user        => 'jane',
+        },
+      ];
+  };
+
   it 'passes logs to before_send_log, which may change or drop them' => sub {
     my $stderr = capture_stderr {
       init(

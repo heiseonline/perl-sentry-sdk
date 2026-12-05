@@ -3,6 +3,35 @@ Revision history for Sentry-SDK
 
 {{$NEXT}}
 
+  Incompatible changes
+
+    - Options that turn something on or off (send_default_pii, debug,
+      enable_logs ...) take Perl's and JSON booleans and the words
+      true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
+      SENTRY_SEND_DEFAULT_PII: send_default_pii => "false" sent personal
+      data. Other values are ignored with a warning. Migration: pass
+      booleans or one of those words.
+    - before_send, before_send_transaction and event processors get stack
+      traces as they are sent (hashes with "lineno", source lines and
+      variables), no longer as objects of the SDK. Migration: hooks that
+      called methods of frames read the fields of Sentry's protocol.
+
+  New features
+
+    - The options dist, server_name and sample_rate default to the
+      environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
+      SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,
+      on/off ... like SENTRY_SEND_DEFAULT_PII ("true" enabled no output).
+    - With the option debug, init dies on an unknown (e.g. misspelled)
+      option instead of warning once, as sentry-python does.
+
+  Documentation
+
+    - Scrubbing goes by names only, values (a password in a URL, a message
+      or a variable) are not inspected; server-side scrubbing is
+      recommended as safety net. Sessions name the user by id, username or
+      email address regardless of send_default_pii, as sentry-python does.
+
   Fixes
 
     Events that were lost
@@ -52,6 +81,45 @@ Revision history for Sentry-SDK
       db.system as well, as sentry-python 2 and sentry-ruby still send
       it: older Sentry versions (self-hosted) read only db.system for
       their Queries view.
+    - An incoming sentry-trace header with a trace or span id of all zeros
+      (invalid in the W3C trace context) starts a new trace instead of
+      being continued.
+    - Tags of spans are sent as strings of at most 200 characters, like
+      those of events: numbers, booleans and long values were sent as they
+      were.
+    - Unsampled transactions no longer keep their spans (up to max_spans)
+      only to count them for the client reports: a long job held up to
+      1000 span objects it would never send. They count all of them now.
+
+    Privacy
+
+    - The attributes of logs and metrics are scrubbed like the extra data
+      of events (denylist, event_scrubber), before before_send_log and
+      before_send_metric: logger->info("...", { password => ... }) sent the
+      password.
+
+    Event data
+
+    - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die
+      messages of code without "use utf8") arrived double encoded, each
+      non-ASCII character as two or more wrong ones. They are sent as
+      UTF-8 now, other byte strings as Latin-1 as before; strings are cut
+      between characters.
+    - Stack traces left out the frames of application packages named
+      Sentry::* and of application files under a lib/Sentry/ directory as
+      if they were the SDK's. Only the SDK's own modules are left out now.
+    - Events holding many references to the same data (e.g. a list of
+      1000 references to one list, nested) took exponential time and
+      memory to normalize. The data of an event is limited to 100,000
+      values.
+
+    Other
+
+    - An invalid callback given per request (by
+      CGI::Application::Plugin::Sentry) keeps the previous one instead of
+      falling back to the default.
+    - capture_check_in rejects an infinite duration (e.g. "inf"), which
+      Sentry cannot store, with a warning like other invalid arguments.
 
 2.0.0 2026-12-04T09:08:05Z
 

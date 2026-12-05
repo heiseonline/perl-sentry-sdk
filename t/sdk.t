@@ -142,19 +142,40 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_ENVIRONMENT}        = 'environment from env';
       local $ENV{SENTRY_MAX_BREADCRUMBS}    = '5';
       local $ENV{SENTRY_SEND_DEFAULT_PII}   = 'true';
+      local $ENV{SENTRY_SAMPLE_RATE}        = '0.25';
+      local $ENV{SENTRY_SERVER_NAME}        = 'web7';
+      local $ENV{SENTRY_DIST}               = '42';
 
       Sentry::SDK->init();
 
       is_deeply client->get_options,
         {
           default_options(),
+          dist               => '42',
           dsn                => 'https://env@example.com/1',
           environment        => 'environment from env',
           max_breadcrumbs    => 5,
           release            => 'release from env',
-          send_default_pii   => 1,
+          sample_rate        => 0.25,
+          send_default_pii   => !!1,
+          server_name        => 'web7',
           traces_sample_rate => 0.123,
         };
+    };
+
+    it 'validates environment variables like options' => sub {
+      local $ENV{SENTRY_SAMPLE_RATE} = 'often';
+
+      my $stderr = capture_stderr {
+        Sentry::SDK->init({ dsn => 'https://key@example.com/1' })
+      };
+
+      is_deeply [$stderr, client->get_options->{sample_rate}],
+        [
+            "[Sentry] WARNING: Ignoring invalid option sample_rate: "
+          . "not a number between 0 and 1\n",
+          1
+        ];
     };
 
     it 'ignores empty environment variables' => sub {
@@ -187,6 +208,20 @@ describe 'Sentry::SDK' => sub {
         $turned_off,
         ],
         ['', ['Sentry::SDK sends nothing'], ['Sentry::SDK sends nothing'], ''];
+    };
+
+    # A typo found while debugging is cheap; in production a warning must do
+    it 'dies on unknown options with debug, at the call of init' => sub {
+      my $line   = __LINE__ + 2;
+      my $stderr = capture_stderr {
+        eval { Sentry::SDK->init({ debug => 1, traces_sample_rat => 1 }); 1 }
+      };
+      my $error = $@;
+      logger->active_contexts([]);
+
+      is_deeply [$error, $stderr],
+        ["Unknown option traces_sample_rat at ${\ __FILE__ } line $line.\n",
+          ''];
     };
 
     it 'disables SDK if DSN is empty' => sub {

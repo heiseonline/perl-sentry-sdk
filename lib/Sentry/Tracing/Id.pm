@@ -19,8 +19,9 @@ sub generate ($class) {
 sub parse ($class, $string) {
   return undef if !defined $string || ref $string;
 
+  # All zeros is invalid in the W3C trace context: "no trace"
   my $length = $class->_HEX_LENGTH;
-  return undef if $string !~ /\A[0-9a-fA-F]{$length}\z/;
+  return undef if $string !~ /\A[0-9a-fA-F]{$length}\z/ || $string !~ /[^0]/;
 
   return $class->_new(lc $string);
 }
@@ -63,7 +64,8 @@ A new random id.
 
   my $id = Sentry::Tracing::TraceId->parse($hex) // die 'invalid';
 
-The id of the given hex string, or C<undef> if it is no valid id.
+The id of the given hex string, or C<undef> if it is no valid id (also if
+it is all zeros, which the W3C trace context reserves as invalid).
 
 =head2 to_string
 
