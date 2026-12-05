@@ -1831,7 +1831,8 @@ N.>, also with C<< , <FH> line N >>), on the last line only, C<...propagated>
 lines and appended stack traces (L<Carp>'s C<confess>, L<Devel::StackTrace>).
 An unblessed reference is dumped. A string exception a die handler
 wrapped in an object (Mojolicious, in a L<Mojo::Exception>) is reported as
-the string.
+the string. Errors DBI raises get a type naming the SQLSTATE or the
+driver's error code (see L<Sentry::Integration::DBI/"Error types">).
 
 Exceptions nobody catches, which end the program, are captured
 automatically (see L<Sentry::Integration::DieHandler>).

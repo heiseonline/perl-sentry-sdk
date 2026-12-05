@@ -19,6 +19,14 @@ use Sentry::Stacktrace    ();
 
 use constant _MAX_ENTRIES => 20;
 
+# Counts the entries made, so that a rethrow can tell a throw of the code
+# it ran from an older one
+my $Serial = 0;
+
+# While the SDK rethrows an exception of code it ran: the serial before
+# that code began, see rethrow
+our $Rethrowing_since;    ## no critic (Variables::ProhibitPackageVars)
+
 my @Entries;
 
 # A field hash forgets references with the exception
@@ -34,7 +42,8 @@ sub record ($package, $exception, $frames, $variables = undef) {
   my $existing = _entry_for($exception);
   my $entry
     = $existing
-    && (!$existing->{frames}
+    && ( !$existing->{frames}
+      || _is_rethrown_by_sdk($existing)
       || _is_rethrow($exception, $existing->{frames}, $frames))
     ? $existing
     : {};
@@ -44,6 +53,22 @@ sub record ($package, $exception, $frames, $variables = undef) {
   }
   _store($exception, $entry);
   return;
+}
+
+# For the SDK's code that caught an exception of code it ran (e.g. to
+# finish a span) and passes it on: no new throw, though the die handlers
+# in between may make it look like one. $since is the serial from before
+# the code ran: an entry older than that is not this exception's throw
+# (e.g. the code hid the die handler).
+sub rethrow ($package, $exception, $since) {
+  local $Rethrowing_since = $since;    ## no critic (Variables::ProhibitLocalVars)
+  die $exception;
+}
+
+sub serial ($package) { return $Serial }
+
+sub _is_rethrown_by_sdk ($entry) {
+  return defined $Rethrowing_since && $entry->{serial} > $Rethrowing_since;
 }
 
 sub frames_for ($package, $exception) {
@@ -76,6 +101,21 @@ sub record_wrapping ($package, $object, $message) {
 
 sub wrapped_message ($package, $exception) {
   return ref $exception ? $Wrapped_message{$exception} : undef;
+}
+
+# What an integration found out about the type of the exception thrown last
+# with this value, e.g. the SQLSTATE of a DBI error, which a string does
+# not tell
+sub record_type ($package, $exception, $type) {
+  my $entry = _entry_for($exception);
+  _store($exception, $entry = {}) if !$entry;
+  $entry->{type} = $type;
+  return;
+}
+
+sub type_for ($package, $exception) {
+  my $entry = _entry_for($exception);
+  return $entry && $entry->{type};
 }
 
 # The exception was captured: rethrowing it must not report it again. One
@@ -121,6 +161,7 @@ sub message_ending ($package, $text) {
 
 # The latest message last, the oldest one is forgotten
 sub _store ($exception, $entry) {
+  $entry->{serial} //= ++$Serial;
   return $By_reference{$exception} = $entry if ref $exception;
 
   $entry->{message} = $exception;
@@ -256,7 +297,7 @@ Internal; not part of the public API, may change without notice. Remembers
 the call stack of recently thrown exceptions that carry none themselves
 (recorded by L<Sentry::Integration::DieHandler>), the variables of its
 frames, whether an exception was captured since, so that a rethrown
-exception is not reported twice, and the string exceptions a die handler
-wrapped in objects.
+exception is not reported twice, the types integrations found out (e.g. of
+DBI errors) and the string exceptions a die handler wrapped in objects.
 
 =cut

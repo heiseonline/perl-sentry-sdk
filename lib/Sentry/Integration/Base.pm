@@ -8,6 +8,7 @@ use Sentry::Logger               qw(logger);
 use List::Util                   qw(first);
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
+use Sentry::Stacktrace::Registry ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
 use Sentry::Try                  qw(try_catch);
 use Sentry::Util                 qw(is_sdk_io);
@@ -232,6 +233,7 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
   # The eval must not change the $@ the code sees or leaves behind: callers
   # may inspect $@ of an earlier eval after an instrumented call
   my $errsv = $@;
+  my $since = Sentry::Stacktrace::Registry->serial;
   my @result;
   my $ok = eval {
     $@ = $errsv;    ## no critic (Variables::RequireLocalizedPunctuationVars)
@@ -255,7 +257,7 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
 
   ## no critic (Variables::RequireLocalizedPunctuationVars)
   ($@, $!, $?) = ($errsv, $errno, $child_error);
-  die $error unless $ok;
+  Sentry::Stacktrace::Registry->rethrow($error, $since) unless $ok;
   return $want ? @result : $result[0];
 }
 

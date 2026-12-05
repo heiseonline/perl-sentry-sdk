@@ -39,7 +39,9 @@ has reported => sub ($self) {
 };
 
 sub type ($self) {
-  return ref $self->reported || 'Error';
+  my $reported = $self->reported;
+  return ref $reported
+    || (Sentry::Stacktrace::Registry->type_for($reported) // 'Error');
 }
 
 # The package an exception class lives in is the class itself

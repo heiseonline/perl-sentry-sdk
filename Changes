@@ -39,6 +39,16 @@ Revision history for Sentry-SDK
 
   New features
 
+    - DBI: errors DBI raises (RaiseError) are reported with the type
+      DBI::Error[<SQLSTATE>], or DBI::Error[<driver>:<error code>] where
+      the driver reports no specific SQLSTATE (DBD::SQLite, MySQL's client
+      errors), instead of Error: deadlocks, duplicate keys and lost
+      connections of the same statement were one issue, as Sentry groups
+      by type and frames. Like sentry-python's exception classes per
+      SQLSTATE of psycopg2. The exception the application gets is
+      unchanged. Issues of DBI errors regroup once; before_send hooks,
+      fingerprint rules and alerts matching the type Error for them need
+      the new type.
     - The options dist, server_name and sample_rate default to the
       environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
       SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,
