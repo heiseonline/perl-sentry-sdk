@@ -278,6 +278,11 @@ sub default ($package, $name) {
   return $default->();
 }
 
+# The sdk metadata of events and envelopes, set by Sentry::SDK->init
+sub sdk_metadata ($self) {
+  return ($self->{_metadata} // {})->{sdk};
+}
+
 # hostname() dies if it finds no name, which must not break init
 sub _hostname () {
   return eval { Sys::Hostname::hostname() };
@@ -519,6 +524,11 @@ invalid environment variables.
 Options that win over those given to every later init or callback update,
 for L<Sentry::Test>; the given options with them applied; and the options
 given to the last init (before forcing).
+
+=head2 sdk_metadata
+
+The C<sdk> of events and envelopes (name, version, packages), C<undef> if
+not set.
 
 =head2 callback_names, default, with_env, report_invalid_env
 

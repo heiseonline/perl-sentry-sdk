@@ -1,0 +1,71 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Capture::Tiny qw(capture_stderr);
+use Sentry::Client::Sender;
+use Sentry::DSN;
+use Sentry::Envelope::Item;
+use Sentry::Transport::Memory;
+
+{
+
+  package Local::FailingTransport;
+  use parent -norequire, 'Sentry::Transport::Memory';
+
+  sub record_lost_item  ($self, @) { die "no item reports\n" }
+  sub record_lost_event ($self, @) { die "no event reports\n" }
+}
+
+sub log_item ($body) {
+  return Sentry::Envelope::Item->for_batch(log => [{ body => $body }]);
+}
+
+describe 'Sentry::Client::Sender' => sub {
+  my $transport;
+
+  before each => sub { $transport = Sentry::Transport::Memory->new };
+
+  it 'sends items in envelopes of at most 100, with the headers' => sub {
+    Sentry::Client::Sender->new(
+      transport => $transport,
+      dsn       => Sentry::DSN->parse('https://key@sentry.example/42'),
+      sdk       => { name => 'sentry.perl', version => '2.0.0' },
+    )->send_items(map { log_item($_) } 1 .. 150);
+
+    my $headers = {
+      dsn => 'https://key@sentry.example/42',
+      sdk => { name => 'sentry.perl', version => '2.0.0' },
+    };
+    is_deeply [map { [$_->headers, scalar $_->items->@*] }
+        $transport->envelopes->@*], [[$headers, 100], [$headers, 50]];
+  };
+
+  it 'records what was lost for the client reports' => sub {
+    my $sender = Sentry::Client::Sender->new(transport => $transport);
+    $sender->record_lost_item(
+      before_send => Sentry::Envelope::Item->for_event({}));
+    $sender->record_lost_event(sample_rate => transaction => 2);
+
+    is_deeply $transport->discarded_events,
+      [
+        { reason => 'before_send', category => 'error',       quantity => 1 },
+        { reason => 'sample_rate', category => 'transaction', quantity => 2 },
+      ];
+  };
+
+  it 'logs instead of dying if recording a loss fails' => sub {
+    my $sender
+      = Sentry::Client::Sender->new(transport => Local::FailingTransport->new);
+    my $stderr = capture_stderr {
+      $sender->record_lost_item(before_send => log_item('dropped'));
+      $sender->record_lost_event(sample_rate => 'transaction');
+    };
+
+    is $stderr,
+      "[Sentry] ERROR: Recording a discard failed: no item reports\n"
+      . "[Sentry] ERROR: Recording a discard failed: no event reports\n";
+  };
+};
+
+runtests;

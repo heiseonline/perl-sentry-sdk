@@ -1,5 +1,5 @@
 package Sentry::Client::ReleaseHealth;
-use Sentry::Base 'Sentry::Client::Part';
+use Sentry::Base -base;
 
 use Sentry::Logger  qw(logger);
 use Sentry::Runtime ();
@@ -9,15 +9,25 @@ use Sentry::Session qw(APPLICATION);
 # https://develop.sentry.dev/sdk/telemetry/sessions/. Like sentry-python's
 # SessionFlusher, ended sessions wait in the client's sessions buffer.
 
+# A Sentry::Client::Buffers. The options come with each call, as the
+# client has them then.
+has buffers => undef;
+
 has _application_session => undef;
+
+# Set when the client closes: sessions end with it
+has _closed => !!0;
+
+sub close ($self) {
+  $self->_closed(!!1);
+  return;
+}
 
 # A session on $scope, the isolation scope of the program (mode
 # application) or a request (mode request). Sessions belong to a release:
-# undef without one, and from a closed client: sessions end with it.
-sub start_session ($self, $scope, $mode = APPLICATION) {
-  my $client  = $self->client;
-  my $options = $client->get_options;
-  return undef if !$client->is_active || !defined $options->{release};
+# undef without one, and once closed.
+sub start_session ($self, $options, $scope, $mode = APPLICATION) {
+  return undef if $self->_closed || !defined $options->{release};
 
   my $session = Sentry::Session->start(
     mode        => $mode,
@@ -37,9 +47,8 @@ sub start_session ($self, $scope, $mode = APPLICATION) {
 # framework plugin after the application) continues the session of the
 # program. Otherwise the previous client ends it when it is closed: the
 # attributes of a session must not change.
-sub continue_application_session ($self, $scope, $previous) {
+sub continue_application_session ($self, $options, $scope, $previous) {
   my $session = $previous && $previous->_application_session;
-  my $options = $self->client->get_options;
   if ( $session
     && !$session->is_ended
     && $session->belongs_to_this_process
@@ -53,7 +62,7 @@ sub continue_application_session ($self, $scope, $previous) {
   }
 
   $scope->session(undef);
-  return $self->start_session($scope);
+  return $self->start_session($options, $scope);
 }
 
 sub end_session ($self, $session, $status = undef) {
@@ -71,8 +80,7 @@ sub end_application_session ($self, $status = undef) {
 
 # Ended sessions wait to be sent with others, at most a minute
 sub capture_session ($self, $session) {
-  my $client = $self->client;
-  return if !$client->is_active || !$session->belongs_to_this_process;
+  return if $self->_closed || !$session->belongs_to_this_process;
 
   # A program serving requests has no session of its own, see
   # https://develop.sentry.dev/sdk/telemetry/sessions/#server-mode
@@ -81,7 +89,7 @@ sub capture_session ($self, $session) {
 
   # At exit, e.g. a request a FastCGI loop left unfinished, which an END
   # block running after the flush of Sentry::SDK ends
-  $client->buffers->add(sessions => $session, ${^GLOBAL_PHASE} eq 'END');
+  $self->buffers->add(sessions => $session, ${^GLOBAL_PHASE} eq 'END');
   return;
 }
 
@@ -100,6 +108,7 @@ session methods of L<Sentry::Client> (C<start_session>,
 C<continue_application_session>, C<end_session>,
 C<end_application_session>, C<capture_session>): the session of the
 program, one per client, and those of requests, sent through the client's
-C<sessions> buffer (see L<Sentry::Client::Buffers>).
+C<sessions> buffer (see L<Sentry::Client::Buffers>). C<close> stops it
+from starting or sending sessions once the client is closed.
 
 =cut

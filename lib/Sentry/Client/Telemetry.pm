@@ -1,8 +1,10 @@
 package Sentry::Client::Telemetry;
-use Sentry::Base 'Sentry::Client::Part';
+use Sentry::Base -base;
 
 use Sentry::Attributes               qw(typed_attributes);
+use Sentry::DataScrubber             ();
 use Sentry::Envelope::Item           ();
+use Sentry::Hook                     qw(call_hook);
 use Sentry::Logger                   qw(logger);
 use Sentry::Scope                    ();
 use Sentry::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
@@ -14,6 +16,11 @@ use Time::HiRes                      qw(time);
 # client does in _capture_log and _capture_metric before its batchers take
 # over. Unlike events, they take only the trace, the span and the user of
 # the scope.
+
+# A Sentry::Client::Sender and Sentry::Client::Buffers. The options come
+# with each call: the client replaces them, e.g. with the callbacks of a
+# request (see Sentry::Client->update_callbacks).
+has [qw(sender buffers)];
 
 # sentry.timestamp.sequence of the metrics: their order within a
 # timestamp, counted from the init
@@ -31,13 +38,14 @@ use constant _METRIC_TYPES =>
 use constant _HOOK =>
   { log => 'before_send_log', trace_metric => 'before_send_metric' };
 
-sub capture_log ($self, $log, $scope = undef) {
+sub capture_log ($self, $options, $log, $scope = undef) {
   my $level  = $log->{level} // '';
   my $number = _SEVERITY_NUMBERS->{$level};
   return logger->warn("Dropping a log of unknown level '$level'") if !$number;
   return logger->warn('Dropping a log without body') if !defined $log->{body};
 
   $self->_buffer(
+    $options,
     log => {
       timestamp       => $log->{timestamp} // time,
       level           => $level,
@@ -45,15 +53,15 @@ sub capture_log ($self, $log, $scope = undef) {
       body            => "$log->{body}",
       $self->_trace_fields($scope),
       attributes => {
-        $self->_default_attributes($scope),
-        $self->_scrubbed_attributes($log->{attributes})->%*
+        $self->_default_attributes($options, $scope),
+        _scrubbed_attributes($options, $log->{attributes})->%*
       },
     }
   );
   return;
 }
 
-sub capture_metric ($self, $metric, $scope = undef) {
+sub capture_metric ($self, $options, $metric, $scope = undef) {
   my ($type, $name, $value) = $metric->@{qw(type name value)};
   my $problem
     = !_METRIC_TYPES->{ $type // '' } ? "unknown type '@{[ $type // '' ]}'"
@@ -67,6 +75,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
   my $sequence = $self->_metric_sequence;
   $self->_metric_sequence($sequence + 1);
   $self->_buffer(
+    $options,
     trace_metric => {
       timestamp => $metric->{timestamp} // time,
       type      => $type,
@@ -75,9 +84,9 @@ sub capture_metric ($self, $metric, $scope = undef) {
       defined $metric->{unit} ? (unit => "$metric->{unit}") : (),
       $self->_trace_fields($scope),
       attributes => {
-        $self->_default_attributes($scope),
+        $self->_default_attributes($options, $scope),
         'sentry.timestamp.sequence' => $sequence,
-        $self->_scrubbed_attributes($metric->{attributes})->%*
+        _scrubbed_attributes($options, $metric->{attributes})->%*
       },
     }
   );
@@ -92,11 +101,9 @@ sub _trace_fields ($self, $scope) {
 }
 
 # Like sentry-python, the user only with send_default_pii
-sub _default_attributes ($self, $scope) {
-  my $client  = $self->client;
-  my $options = $client->get_options;
-  my $sdk     = $client->sdk_metadata // {};
-  my $user    = ($options->{send_default_pii} && $scope && $scope->user) || {};
+sub _default_attributes ($self, $options, $scope) {
+  my $sdk  = $self->sender->sdk // {};
+  my $user = ($options->{send_default_pii} && $scope && $scope->user) || {};
   my %attributes = (
     'sentry.sdk.name'    => $sdk->{name},
     'sentry.sdk.version' => $sdk->{version},
@@ -114,9 +121,10 @@ sub _default_attributes ($self, $scope) {
 
 # The application's attributes are scrubbed like the extra data of an
 # event, by the event scrubber in effect: it may scrub nothing else
-sub _scrubbed_attributes ($self, $attributes) {
+sub _scrubbed_attributes ($options, $attributes) {
   return {} if !$attributes;
-  my $scrubber = $self->client->event_scrubber or return $attributes;
+  my $scrubber = Sentry::DataScrubber->in_effect($options)
+    or return $attributes;
   my $scrubbed = $scrubber->event({ extra => $attributes });
   return
        ref $scrubbed eq 'HASH'
@@ -127,16 +135,14 @@ sub _scrubbed_attributes ($self, $attributes) {
 # A hook logging through the SDK would log again and again: what it logs
 # is dropped, as in sentry-python. A metric recorded in before_send_log is
 # no recursion and is sent.
-sub _buffer ($self, $type, $telemetry) {
-  my $client    = $self->client;
+sub _buffer ($self, $options, $type, $telemetry) {
   my $in_hook   = $self->_in_hook;
   my $hook_name = _HOOK->{$type};
   return logger->log("Dropping a $type captured in $hook_name")
     if $in_hook->{$type};
-  if (my $hook = $client->get_options->{$hook_name}) {
+  if (my $hook = $options->{$hook_name}) {
     local $in_hook->{$type} = !!1;    ## no critic (Variables::ProhibitLocalVars)
-    my ($result, $failed)
-      = $client->call_hook($hook_name, $hook, $telemetry, {}, 'it');
+    my ($result, $failed) = call_hook($hook_name, $hook, $telemetry, {}, 'it');
     return $self->_discard(CALLBACK_ERROR, $type, $telemetry) if $failed;
     return $self->_discard(BEFORE_SEND,    $type, $telemetry)
       if ref $result ne 'HASH';
@@ -148,13 +154,13 @@ sub _buffer ($self, $type, $telemetry) {
     $telemetry = $result;
   }
 
-  $client->buffers->add($type => _serialized($telemetry));
+  $self->buffers->add($type => _serialized($telemetry));
   return;
 }
 
 sub _discard ($self, $reason, $type, $telemetry) {
   logger->log("A $type was discarded by " . _HOOK->{$type});
-  $self->client->record_lost_item($reason,
+  $self->sender->record_lost_item($reason,
     Sentry::Envelope::Item->for_batch($type, [_serialized($telemetry)]));
   return;
 }

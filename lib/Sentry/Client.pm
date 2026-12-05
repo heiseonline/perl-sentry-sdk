@@ -7,6 +7,7 @@ use Sentry::Attachment                  ();
 use Sentry::Client::Buffers             ();
 use Sentry::Client::Feedback            ();
 use Sentry::Client::ReleaseHealth       ();
+use Sentry::Client::Sender              ();
 use Sentry::Client::Telemetry           ();
 use Sentry::Client::Monitor             ();
 use POSIX                               ();
@@ -15,6 +16,7 @@ use Sentry::DataScrubber                ();
 use Sentry::DSN                         ();
 use Sentry::Exception                   ();
 use Sentry::Grouping                    ();
+use Sentry::Hook                        qw(call_hook);
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
@@ -43,9 +45,6 @@ use constant _MAX_TAG_VALUE_LENGTH => 200;
 # Relay accepts
 use constant _MAX_EVENT_NODES => 100_000;
 
-# Relay accepts at most 100 items per envelope
-use constant _MAX_ITEMS_PER_ENVELOPE => 100;
-
 has _dsn      => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 has _options  => sub { {} };
 has transport => sub ($self) {
@@ -59,12 +58,26 @@ has integrations =>
 
 # Like sentry-python's client with its batchers and session flusher: what
 # is sent in batches and how logs, metrics and sessions get there is kept
-# apart from the events
-has buffers => sub ($self) { Sentry::Client::Buffers->new(client => $self) };
-has _telemetry =>
-  sub ($self) { Sentry::Client::Telemetry->new(client => $self) };
+# apart from the events. The parts get what they use, not the client. The
+# sdk metadata, set by init, is the sender's for envelopes, events and logs
+# alike.
+has _sender => sub ($self) {
+  Sentry::Client::Sender->new(
+    transport => $self->transport,
+    dsn       => $self->_dsn,
+    sdk       => $self->_options->sdk_metadata,
+  );
+};
+has buffers =>
+  sub ($self) { Sentry::Client::Buffers->new(sender => $self->_sender) };
+has _telemetry => sub ($self) {
+  Sentry::Client::Telemetry->new(
+    sender  => $self->_sender,
+    buffers => $self->buffers,
+  );
+};
 has _release_health =>
-  sub ($self) { Sentry::Client::ReleaseHealth->new(client => $self) };
+  sub ($self) { Sentry::Client::ReleaseHealth->new(buffers => $self->buffers) };
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
@@ -313,25 +326,13 @@ sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
 # Logs and metrics, see Sentry::Client::Telemetry
 sub capture_log ($self, $log, $scope = undef) {
   return if $self->_closed;
-  $self->_telemetry->capture_log($log, $scope);
+  $self->_telemetry->capture_log($self->_options, $log, $scope);
   return;
 }
 
 sub capture_metric ($self, $metric, $scope = undef) {
   return if $self->_closed;
-  $self->_telemetry->capture_metric($metric, $scope);
-  return;
-}
-
-sub sdk_metadata ($self) {
-  return ($self->_options->{_metadata} // {})->{sdk};
-}
-
-sub record_lost_item ($self, $reason, $item) {
-  try_catch(
-    sub { $self->transport->record_lost_item($reason, $item) },
-    sub ($error) { logger->error("Recording a discard failed: $error") }
-  );
+  $self->_telemetry->capture_metric($self->_options, $metric, $scope);
   return;
 }
 
@@ -379,10 +380,7 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
 # For the client reports: what the SDK dropped instead of sending, e.g.
 # record_lost_event(sample_rate => 'transaction')
 sub record_lost_event ($self, $reason, $category, $quantity = 1) {
-  try_catch(
-    sub { $self->transport->record_lost_event($reason, $category, $quantity) },
-    sub ($error) { logger->error("Recording a discard failed: $error") }
-  );
+  $self->_sender->record_lost_event($reason, $category, $quantity);
   return;
 }
 
@@ -411,17 +409,18 @@ sub close ($self, $timeout = undef) {
   $self->end_application_session;
   my $flushed = $self->flush($timeout);
   $self->_closed(1);
+  $self->_release_health->close;
   return $flushed;
 }
 
 # Release health, see Sentry::Client::ReleaseHealth
 sub start_session ($self, $scope, $mode = APPLICATION) {
-  return $self->_release_health->start_session($scope, $mode);
+  return $self->_release_health->start_session($self->_options, $scope, $mode);
 }
 
 sub continue_application_session ($self, $scope, $previous) {
-  return $self->_release_health->continue_application_session($scope,
-    $previous->isa(__PACKAGE__) ? $previous->_release_health : undef);
+  return $self->_release_health->continue_application_session($self->_options,
+    $scope, $previous->isa(__PACKAGE__) ? $previous->_release_health : undef);
 }
 
 sub end_session ($self, $session, $status = undef) {
@@ -440,21 +439,13 @@ sub capture_session ($self, $session) {
   return;
 }
 
-sub send_items ($self, @items) {
-  while (my @batch = splice @items, 0, _MAX_ITEMS_PER_ENVELOPE) {
-    $self->transport->send_envelope(
-      Sentry::Envelope->for_items($self->_dsn, $self->sdk_metadata, @batch));
-  }
-  return;
-}
-
 # Returns the id of the check-in (a Sentry::CheckIn), or undef if it was
 # not sent. Check-ins pass no hooks: before_send is for errors (see
 # https://develop.sentry.dev/sdk/telemetry/check-ins/).
 sub capture_check_in ($self, $check_in) {
   return undef if $self->_closed;
   my $options = $self->_options;
-  $self->send_items($check_in->to_envelope_item(
+  $self->_sender->send_items($check_in->to_envelope_item(
     release     => $options->{release},
     environment => $options->{environment},
   ));
@@ -618,7 +609,7 @@ sub _apply_integrations_metadata ($self, $event) {
 sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my %prepared = (
     $event->%*,
-    sdk       => $self->sdk_metadata,
+    sdk       => $self->_sender->sdk,
     platform  => 'perl',
     event_id  => $event->{event_id}  // ($hint // {})->{event_id} // uuid4(),
     timestamp => $event->{timestamp} // time,
@@ -648,7 +639,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
 
   return undef if !$result;
   my $normalized = $self->_normalize_event($result);
-  my $scrubber   = $self->event_scrubber;
+  my $scrubber   = Sentry::DataScrubber->in_effect($self->_options);
   return $scrubber ? $scrubber->event($normalized) : $normalized;
 }
 
@@ -707,13 +698,6 @@ sub _attachment ($given) {
   );
 }
 
-# The application's scrubber, none if it turned scrubbing off, else one of
-# the options. Not kept: tests and update_callbacks replace the options.
-sub event_scrubber ($self) {
-  my $scrubber = $self->_options->{event_scrubber};
-  return $scrubber // Sentry::DataScrubber->from_options($self->_options);
-}
-
 use constant _BEFORE_SEND_OF_TYPE => {
   ''          => 'before_send',
   feedback    => 'before_send_feedback',
@@ -751,7 +735,7 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   if (my $callback = $options->{$callback_name}) {
     my $spans = _span_count($prepared);
     my ($result, $failed)
-      = $self->call_hook($callback_name, $callback, $prepared, $hint);
+      = call_hook($callback_name, $callback, $prepared, $hint);
     return $self->_discard(CALLBACK_ERROR, $callback_name, $prepared)
       if $failed;
     return $self->_discard(BEFORE_SEND, $callback_name, $prepared)
@@ -779,18 +763,6 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
 sub _span_count ($event) {
   my $spans = ref $event eq 'HASH' && $event->{spans};
   return ref $spans eq 'ARRAY' ? scalar $spans->@* : 0;
-}
-
-# Errors of the application's code must name it, or they look like SDK
-# bugs. Returns the result and whether the hook failed.
-sub call_hook ($self, $name, $hook, $data, $hint, $what = 'the event') {
-  return try_catch(
-    sub { (scalar $hook->($data, $hint), 0) },
-    sub ($error) {
-      logger->error("$name failed, dropping $what: $error");
-      return (undef, 1);
-    }
-  );
 }
 
 # Dropping events on purpose is no error, but it is counted
@@ -1061,24 +1033,9 @@ C<in_app_include>, C<in_app_exclude>, C<include_source_context>) imply.
 Records data the SDK dropped for the client reports, see
 L<Sentry::Transport/"record_lost_event">.
 
-=head2 buffers, send_items, record_lost_item
+=head2 buffers
 
-What is sent in batches (L<Sentry::Client::Buffers>), sending envelope
-items (at most 100 per envelope), and recording one that was dropped for
-the client reports.
-
-=head2 call_hook
-
-  my ($result, $failed) = $client->call_hook($name, $hook, $data, \%hint);
-
-Calls a hook of the application (L<Sentry::SDK/"before_send"> etc.) and
-returns its result and whether it died; an error is logged with the
-hook's name.
-
-=head2 event_scrubber, sdk_metadata
-
-The scrubber in effect (C<undef> if scrubbing is off), and the C<sdk> data
-of events and envelopes.
+What is sent in batches (L<Sentry::Client::Buffers>).
 
 =head1 SEE ALSO
 
