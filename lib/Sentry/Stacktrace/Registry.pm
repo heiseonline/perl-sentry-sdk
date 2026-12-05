@@ -215,10 +215,21 @@ sub _is_catching_eval ($frame) {
     && !!_CATCHING_PACKAGES->{ $frame->[0] };
 }
 
+# Calls into Carp are part of the die: `croak $exception` rethrows it
+use constant _DYING_PACKAGES => { map { ($_ => 1) } qw(Carp CGI::Carp) };
+
 sub _call_path ($frames) {
   my (undef, @callers) = $frames->@*;
+  shift @callers while @callers && _calls_dying_package($callers[0]);
   return
     map { _location($_) } grep { !_CATCHING_PACKAGES->{ $_->[0] } } @callers;
+}
+
+sub _calls_dying_package ($frame) {
+  my ($called)
+    = ($frame->[Sentry::Stacktrace::CALLER_SUBROUTINE] // '')
+    =~ /\A(.+)::[^:]+\z/;
+  return defined $called && exists _DYING_PACKAGES->{$called};
 }
 
 # package, file, line and the called subroutine locate a call

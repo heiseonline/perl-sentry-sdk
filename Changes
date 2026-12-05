@@ -119,6 +119,9 @@ Revision history for Sentry-SDK
       1000 references to one list, nested) took exponential time and
       memory to normalize. The data of an event is limited to 100,000
       values.
+    - An exception object rethrown by croak (e.g. a Template::Exception by
+      CGI::Application::Plugin::TT's tt_process) got the stack trace of
+      the croak instead of the one of its original throw.
 
     Other
 
