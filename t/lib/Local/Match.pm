@@ -51,9 +51,14 @@ sub number () {
   return _matcher('number()', sub ($got) { _is_number($got) });
 }
 
+# As JSON writes them: no sign but minus, no leading zeros
 sub integer () {
-  return _matcher('integer()',
-    sub ($got) { defined $got && !ref $got && $got =~ /\A-?[0-9]+\z/ });
+  return _matcher(
+    'integer()',
+    sub ($got) {
+      defined $got && !ref $got && $got =~ /\A-?(?:0|[1-9][0-9]*)\z/;
+    }
+  );
 }
 
 # A UUID as Sentry has them: 32 hex digits, lowercase, with or without
@@ -156,6 +161,10 @@ sub _difference ($got, $expected, $path) {
   my $type = reftype $expected;
   return [$path, _describe($got), _describe($expected)]
     if !ref $got || reftype $got ne $type;
+
+  # Unlike is_deeply: an object of another class is another object
+  return [$path, 'an object of ' . ref $got, 'an object of ' . ref $expected]
+    if (blessed $expected || blessed $got) && ref $got ne ref $expected;
   return _array_difference($got, $expected, $path) if $type eq 'ARRAY';
   return _hash_difference($got, $expected, $path)  if $type eq 'HASH';
   return _difference($$got, $$expected, "\${$path}")
@@ -182,7 +191,7 @@ sub _array_difference ($got, $expected, $path) {
 sub _hash_difference ($got, $expected, $path) {
   my %keys = map { ($_ => 1) } keys %$got, keys %$expected;
   for my $key (sort keys %keys) {
-    my $at = $path . '{' . ($key =~ /\A\w+\z/ ? $key : "'$key'") . '}';
+    my $at = $path . '{' . ($key =~ /\A\w+\z/ ? $key : _dump($key)) . '}';
     return [$at, _describe($got->{$key}), 'Does not exist']
       if !exists $expected->{$key};
     return [$at, 'Does not exist', _describe($expected->{$key})]
@@ -193,8 +202,10 @@ sub _hash_difference ($got, $expected, $path) {
   return undef;
 }
 
-# Strings compare as strings; a JSON boolean of decoded data equals
-# perl's own (!!1, !!0) and 1, 0 and ''
+# Strings compare as strings, as with is_deeply (!!0 is not 0). Only a
+# JSON boolean of decoded data compares by truth: it equals perl's own
+# (!!1, !!0) and 1, 0 and '', the forms the SDK's data has before it is
+# sent
 sub _scalar_difference ($got, $expected, $path) {
   return undef if _scalar_equal($got, $expected);
   return [$path, _describe($got), _describe($expected)];
@@ -230,7 +241,11 @@ sub _describe ($value) {
   return $value->{description}
     if blessed $value && $value->isa('Local::Match::Matcher');
   return $value ? 'true' : 'false' if _is_boolean($value);
-  return "'$value'"                if !ref $value;
+  return _dump(ref $value ? $value : "$value");
+}
+
+# On one line, escaped: a line break or quote would garble the diagnostics
+sub _dump ($value) {
   local $Data::Dumper::Indent   = 0;
   local $Data::Dumper::Terse    = 1;
   local $Data::Dumper::Sortkeys = 1;

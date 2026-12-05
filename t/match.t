@@ -62,60 +62,74 @@ describe 'is_matching' => sub {
       'the path of a different value',
       { a => [{ b => 'x' }] },
       { a => [{ b => 'y' }] },
-      differing('->{a}[0]{b}', q{'x'}, q{'y'})
+      differing('->{a}[0]{b}', q{"x"}, q{"y"})
     ],
     [
       'keys it did not expect, as whole objects differ',
       { a => 1, b => 2 },
       { a => 1 },
-      differing('->{b}', q{'2'}, 'Does not exist')
+      differing('->{b}', '2', 'Does not exist')
     ],
     [
       'missing keys', {},
       { 'a b' => 1 },
-      differing(q{->{'a b'}}, 'Does not exist', q{'1'})
+      differing(q{->{"a b"}}, 'Does not exist', '1')
     ],
     [
       'elements it did not expect',
-      [1, 2], [1], differing('->[1]', q{'2'}, 'Does not exist')
+      [1, 2], [1], differing('->[1]', '2', 'Does not exist')
     ],
     [
       'undef where a value was expected',
       [undef],
       [''],
-      differing('->[0]', 'undef', q{''})
+      differing('->[0]', 'undef', q{""})
     ],
     [
       'the matcher that failed',
       { id => 'abc' },
       { id => uuid() },
-      differing('->{id}', q{'abc'}, 'uuid()')
+      differing('->{id}', q{"abc"}, 'uuid()')
     ],
     [
       'a reference instead of a value',
       { a => [] },
       { a => 'x' },
-      differing('->{a}', '[]', q{'x'})
+      differing('->{a}', '[]', q{"x"})
     ],
     [
       'strings numbers do not match',
-      ['nan'], [number()], differing('->[0]', q{'nan'}, 'number()')
+      ['nan'], [number()], differing('->[0]', q{"nan"}, 'number()')
     ],
     [
       'bags with an element too many',
       [1, 2, 2],
       bag(1, 2),
-      differing('', '[1,2,2]', q{bag('1', '2')})
+      differing('', '[1,2,2]', q{bag(1, 2)})
     ],
     [
       'bags whose elements do not match',
       [1, 3],
       bag(1, 2),
-      differing('', '[1,3]', q{bag('1', '2')})
+      differing('', '[1,3]', q{bag(1, 2)})
+    ],
+    [
+      'objects of another class',
+      bless({}, 'My::A'),
+      bless({}, 'My::B'),
+      differing('', 'an object of My::A', 'an object of My::B')
+    ],
+    [
+      'line breaks escaped', ["a\nb"],
+      ['a'],                 differing('->[0]', q{"a\\nb"}, q{"a"})
+    ],
+    [
+      'integers with leading zeros',
+      ['007'], [integer()], differing('->[0]', q{"007"}, 'integer()')
     ],
     [
       'JSON booleans that differ', [JSON::PP::true],
-      [!!0],                       differing('->[0]', 'true', q{''})
+      [!!0],                       differing('->[0]', 'true', q{""})
     ],
   ] => sub ($case, $got, $expected, $outcome) {
     is_deeply outcome($got, $expected), $outcome;
