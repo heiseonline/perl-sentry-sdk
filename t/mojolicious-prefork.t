@@ -324,11 +324,13 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
         sub ($payload, $) { ($payload->{message} // '') eq 'worker' });
     $sentry->hold;
     my $status = get("$url/die");
-    $sentry->wait_until(sub {
-      received_with($sentry,
-        sub ($payload, $type) { $type eq 'event' && $payload->{exception} });
-    });
-    wait_until(sub { -e "$Dir/exiting.$worker" });
+
+    # The event or the transaction, whichever the worker sends first: the
+    # other waits for its connection, held as well
+    $sentry->wait_until(sub { of_requests(received($sentry))->@* })
+      or die "The worker sent nothing\n";
+    wait_until(sub { -e "$Dir/exiting.$worker" })
+      or die "The worker did not exit while waiting for Sentry\n";
     kill 'QUIT', -$pid;
     $sentry->release;
     my $stderr = stop_server($pid, 'QUIT');
