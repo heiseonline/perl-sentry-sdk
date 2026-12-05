@@ -4,7 +4,7 @@ use Local::Hermetic;
 use Sentry::Base;
 
 use Test::More;
-use Sentry::Try qw(try_catch);
+use Sentry::Try qw(try_catch try_wrapped);
 
 {
 
@@ -32,10 +32,49 @@ subtest 'returns what the catch code returns for the error' => sub {
 subtest 'leaves $@ of the caller alone' => sub {
   local $@ = 'before';
   try_catch(sub { die "inner\n" }, sub ($) { });
-  try_catch(sub {1},               sub ($) { });
+  try_catch(
+    sub {
+      eval {1}
+    },
+    sub ($) { }
+  );
 
   is $@, 'before';
 };
+
+# What it runs may be the application's code: it sees what it would
+# without the SDK
+subtest 'shows the code and the catch code the $@ of the caller' => sub {
+  local $@ = 'before';
+  my @seen;
+  try_catch(sub { push @seen, $@ }, sub ($) { });
+  try_catch(sub { die "inner\n" },  sub ($) { push @seen, $@ });
+
+  is_deeply \@seen, ['before', 'before'];
+};
+
+subtest 'try_wrapped runs code of the application as if called directly' =>
+  sub {
+    local $@ = 'before';
+    my @seen;
+    try_wrapped(
+      sub {
+        push @seen, $@;
+        eval { die "inner\n" };
+        1;
+      },
+      sub ($) { }
+    );
+    push @seen, $@;
+
+    $@ = 'before';
+    my $caught = try_wrapped(sub { die "oops\n" },
+      sub ($error) { push @seen, $@; "caught $error" });
+    push @seen, $@, $caught;
+
+    is_deeply \@seen,
+    ['before', "inner\n", 'before', 'before', "caught oops\n"];
+  };
 
 subtest 'lets the catch code rethrow' => sub {
   ok !eval {

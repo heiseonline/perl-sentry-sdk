@@ -16,7 +16,7 @@ use Sentry::Options          ();
 use Sentry::Runtime          ();
 use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Try              qw(try_catch);
+use Sentry::Try              qw(try_catch try_wrapped);
 use Sentry::Util             qw(at_exit uuid4);
 use Time::HiRes              ();
 
@@ -353,7 +353,7 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
       duration => Time::HiRes::time - $started,
     ) if defined $id;
   };
-  return try_catch(
+  return try_wrapped(
     sub {
       my $context = wantarray;
       my @result;

@@ -4,7 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(weaken);
 use Sentry::Scope         ();
-use Sentry::Try           qw(try_catch);
+use Sentry::Try           qw(try_wrapped);
 
 sub origin ($self) {'auto.http.anyevent_http'}
 
@@ -81,7 +81,7 @@ sub _http_request ($integration, $orig, @args) {
   # right away would cancel the request
   my $want = wantarray;
   my @result;
-  try_catch(
+  try_wrapped(
     sub {
       if    ($want)         { @result = $orig->(@call) }
       elsif (defined $want) { $result[0] = $orig->(@call) }

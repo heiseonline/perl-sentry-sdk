@@ -8,7 +8,7 @@ use List::Util                   qw(first);
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Tracing::Baggage     qw(with_sentry_entries);
-use Sentry::Try                  qw(try_catch);
+use Sentry::Try                  qw(attempt try_catch);
 use Sentry::Util                 qw(is_sdk_io);
 use Time::HiRes                  qw(time);
 
@@ -225,23 +225,11 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
       origin => $self->origin, $span_context->%* });
   });
 
-  # The eval must not change the $@ the code sees or leaves behind: callers
-  # may inspect $@ of an earlier eval after an instrumented call
-  my $errsv = $@;
-  my @result;
-  my $ok = eval {
-    $@ = $errsv;    ## no critic (Variables::RequireLocalizedPunctuationVars)
-    if    ($want)         { @result = $code->($span) }
-    elsif (defined $want) { $result[0] = $code->($span) }
-    else                  { $code->($span) }
-    $errsv = $@;
-    1;
-  };
-  my $error = $ok ? undef : $@;
-
-  # What the code left in $! and $? (e.g. a failed connect, the status of a
-  # command) is what the application checks, not what the SDK leaves
-  my ($errno, $child_error) = (0+ $!, $?);
+  # Callers may inspect $@ of an earlier eval after an instrumented call,
+  # and what the code left in $! and $? (e.g. a failed connect, the status
+  # of a command) is what the application checks, not what the SDK leaves
+  my ($failed, $error, @result)      = attempt(sub { $code->($span) }, $want);
+  my ($errsv,  $errno, $child_error) = ($@, 0+ $!, $?);
 
   guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
   guarded(sub {
@@ -251,7 +239,7 @@ sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
 
   ## no critic (Variables::RequireLocalizedPunctuationVars)
   ($@, $!, $?) = ($errsv, $errno, $child_error);
-  die $error unless $ok;
+  die $error if $failed;
   return $want ? @result : $result[0];
 }
 

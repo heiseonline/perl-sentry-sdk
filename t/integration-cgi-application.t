@@ -24,7 +24,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   sub setup ($self) {
     $self->start_mode('hello');
-    $self->run_modes([qw(hello dies throws)]);
+    $self->run_modes([qw(hello dies throws errsv)]);
   }
 
   sub hello ($self) {
@@ -33,6 +33,13 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
   }
 
   sub dies ($self) { die "oops\n" }
+
+  # Shows the $@ it got, leaves its own
+  sub errsv ($self) {
+    my $seen = $@;
+    eval { die "own\n" };
+    return "seen: $seen";
+  }
 
   # Carp trusts subclasses: croak in run reports their caller
   sub serve ($class) { return $class->new->run }
@@ -283,6 +290,26 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     my @frames = _exception($event)->{stacktrace}{frames}->@*;
     is_deeply [map { $_->{function} } @frames[-4 .. -1]],
       [map {"My::Plain::$_"} qw(throws level1 level2 level3)];
+  };
+
+  it 'leaves $@ to run modes and their caller as without it' => sub {
+    my $errsv = sub () {
+      local %ENV = (
+        %ENV,
+        CGI_APP_RETURN_ONLY => 1,
+        HTTP_HOST           => 'example.com',
+        REQUEST_METHOD      => 'GET',
+        QUERY_STRING        => 'rm=errsv',
+      );
+      CGI::initialize_globals();
+      local $@ = "earlier\n";
+      my $response = My::Plain->new->run;
+      return [$response =~ /(seen: .*)\z/s, $@];
+    };
+    my $with_sdk = $errsv->();
+    Sentry::SDK->init({ transport => $transport, default_integrations => 0 });
+
+    is_deeply $with_sdk, $errsv->();
   };
 
   it 'captures exceptions of run modes' => sub {

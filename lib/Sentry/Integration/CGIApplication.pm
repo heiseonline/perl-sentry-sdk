@@ -7,7 +7,7 @@ use Sentry::Integration::Patcher    ();
 use Sentry::Runtime                 qw(PSGI);
 use Sentry::Scope                   ();
 use Sentry::Stacktrace::Registry    ();
-use Sentry::Try                     qw(try_catch);
+use Sentry::Try                     qw(try_wrapped);
 use Sentry::Web::Request            qw(guarded);
 use Sentry::Web::RequestData::CGI   ();
 
@@ -85,7 +85,7 @@ sub _is_active () {
 # Exceptions in cgiapp_init or setup
 sub _new ($orig, @args) {
   return $orig->(@args) if !_is_active();
-  return try_catch(
+  return try_wrapped(
     sub { $orig->(@args) },
     sub ($error) {
       guarded(sub { _capture_unhandled($error); _fail_outer_request() });
@@ -99,7 +99,7 @@ sub _run ($orig, $c, @args) {
   $c->{ +__PACKAGE__ } = {};
 
   my $response = Sentry::Web::Request->in_scopes(sub ($) {
-    return try_catch(
+    return try_wrapped(
       sub { $orig->($c, @args) },
       sub ($error) {
         _end_failed_request($c, $error);

@@ -128,6 +128,12 @@ Revision history for Sentry-SDK
       falling back to the default.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
+    - Code of the application the SDK runs sees $@ as without the SDK:
+      CGI::Application's new and run, a Plack application,
+      Sentry::SDK->monitor's code, AnyEvent::HTTP requests and the hooks
+      (before_send ...) saw an empty $@, and after CGI::Application's run,
+      the Plack application, monitor and AnyEvent::HTTP requests the
+      caller found its own earlier $@ instead of what the code left.
     - Sentry::SDK->get_client->get_options->{environment} is the default
       "production" when no environment is set, as events always said;
       before, it was undef.
