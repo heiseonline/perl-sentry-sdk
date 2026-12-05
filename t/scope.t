@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Options qw(set_options);
+use Local::Options qw(with_options);
 use Local::Capture qw(stderr_of);
 use Local::Mock    qw(stub);
 use Local::Scopes  qw(fresh_scopes);
@@ -364,6 +364,7 @@ describe 'Sentry::Scope' => sub {
         level                  => 'fatal',
         propagation_context    => Sentry::Tracing::PropagationContext->new,
         request                => bless({}, 'My::Request'),
+        integration_data       => { 'My::Plugin' => { a => 1 } },
         session                => bless({}, 'My::Session'),
         span                   => $span,
         tags                   => { tenant => 'acme' },
@@ -410,6 +411,7 @@ describe 'Sentry::Scope' => sub {
           extra                  => 'copy',
           feature_flags          => 'copy',
           fingerprint            => 'copy',
+          integration_data       => 'copy',
           last_event_id          => 'same',
           level                  => 'same',
           propagation_context    => 'same',
@@ -438,6 +440,7 @@ describe 'Sentry::Scope' => sub {
           extra                  => 'none',
           feature_flags          => 'none',
           fingerprint            => 'none',
+          integration_data       => 'same',
           last_event_id          => 'same',
           level                  => 'none',
           propagation_context    => 'none',
@@ -1024,7 +1027,7 @@ describe 'Sentry::Scope' => sub {
     describe 'with traces_sampler' => sub {
       my @contexts;
       my $sample_with = sub ($rate) {
-        set_options(
+        with_options(
           Sentry::Scope->get_client,
           traces_sample_rate => undef,
           traces_sampler     => sub ($context) {
@@ -1078,7 +1081,7 @@ describe 'Sentry::Scope' => sub {
       };
 
       it 'samples nothing if it dies' => sub {
-        set_options(Sentry::Scope->get_client,
+        with_options(Sentry::Scope->get_client,
           traces_sampler => sub { die "broken\n" });
         my $sampled;
         my $stderr = stderr_of { $sampled = start({})->sampled };
@@ -1096,7 +1099,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'passes max_spans to the transaction' => sub {
-      set_options(Sentry::Scope->get_client, max_spans => 5);
+      with_options(Sentry::Scope->get_client, max_spans => 5);
 
       is start({})->max_spans, 5;
     };

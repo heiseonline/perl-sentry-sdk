@@ -98,6 +98,12 @@ my %ATTRIBUTES = (
   # isolation scope by the web integrations. Events get its request data.
   request => { clone => 'share', merge => 'last', clear => 0 },
 
+  # Data of integrations and plugins for their unit of work, by package,
+  # e.g. the callbacks CGI::Application::Plugin::Sentry gets per request.
+  # Not part of events.
+  integration_data =>
+    { default => sub { {} }, clone => 'hash', merge => 'none', clear => 0, },
+
   # The release health session (Sentry::Session) the errors of this scope
   # count for, set on the isolation scope: of the program or the request
   session => { clone => 'share', merge => 'last', clear => 0 },
@@ -940,6 +946,9 @@ C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
 (of L<Sentry::SDK/"RELEASE HEALTH">), C<span>, C<tags>,
 C<transaction_name> and C<user>. They hold the data of this scope only;
 events get the data of all scopes in effect.
+
+C<integration_data> holds what integrations keep for the unit of work, by
+package; internal to them.
 
 =head1 METHODS
 

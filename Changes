@@ -263,6 +263,20 @@ Revision history for Sentry-SDK
       IO::Socket::SSL as well; for an https DSN, init loads it, so that
       the workers of a preforking server share it.
 
+  Changes
+
+    - The options of a client never change after it is created, the
+      lists and hashes in them included: get_options returns copies of
+      what init was given, read-only throughout. The callbacks
+      CGI::Application::Plugin::Sentry gets per request (closures over
+      the application object) serve that request from its isolation
+      scope instead of replacing the client's options.
+      Sentry::Client->update_callbacks and Sentry::Options->with are
+      gone.
+    - Sentry::Test keeps the options it forces and those the application
+      gave last itself: Sentry::Options->force, with_forced and
+      last_given are gone.
+
   Fixes
 
     - The constructors of the SDK's classes die on unknown arguments, as
@@ -592,12 +606,12 @@ Revision history for Sentry-SDK
     - Sentry::SDK->logger no longer dies on a template sprintf cannot
       format (e.g. a width beyond perl's integers): it sends the template
       as body.
+    - A hook adding packages to the sdk metadata of an event (before_send,
+      event processors) changed that of every later event of the client;
+      each event gets a copy now.
     - init without the option debug leaves debug output to SENTRY_DEBUG,
       and debug => 0 turns it off: once an init had debug on, it stayed on
       for the rest of the process, also after later inits without it.
-    - An invalid callback given per request (by
-      CGI::Application::Plugin::Sentry) keeps the previous one instead of
-      falling back to the default.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
     - Hooks and callbacks the SDK runs (before_send, before_send_log,

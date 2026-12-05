@@ -20,7 +20,7 @@ sub crumbs_of ($epoch, %options) {
     $sentry = Sentry::Test->run(
       \%options,
       sub ($sentry) {
-        Sentry::SDK->init(Sentry::Options->last_given) if $again;
+        Sentry::SDK->init({}) if $again;
         Sentry::SDK->capture_message('Wer ist dabei?');
       }
     );

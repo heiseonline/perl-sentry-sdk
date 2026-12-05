@@ -94,7 +94,7 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'records bind values with record_sql_params' => sub {
-    local Sentry::Scope->get_client->_options->{record_sql_params} = 1;
+    init_db_client(record_sql_params => 1);
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
     is_matching [
@@ -115,7 +115,7 @@ describe 'Sentry::Integration::DBI' => sub {
 
   it 'records the bind values of selectall_hashref after its attributes' =>
     sub {
-      local Sentry::Scope->get_client->_options->{record_sql_params} = 1;
+      init_db_client(record_sql_params => 1);
       $dbh->selectall_hashref('SELECT ? AS k', 'k', {}, 42);
 
       is_deeply [map { $_->data->{'db.params'} } $span->spans->@*], [[42]];

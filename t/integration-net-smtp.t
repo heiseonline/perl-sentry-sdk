@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::LineServer;
-use Local::Options  qw(set_options);
+use Local::Options  qw(with_options);
 use Local::Recorded qw(breadcrumbs);
 use Local::Scopes   qw(fresh_scopes);
 use Net::SMTP;
@@ -120,7 +120,7 @@ describe 'Sentry::Integration::NetSMTP' => sub {
   };
 
   it 'records the addresses with send_default_pii' => sub {
-    set_options(Sentry::Scope->get_client, send_default_pii => 1);
+    with_options(Sentry::Scope->get_client, send_default_pii => 1);
 
     $send->('bob@example.com', 'carol@example.com', { SkipBad => 1 });
 

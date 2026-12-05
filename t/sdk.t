@@ -95,7 +95,7 @@ describe 'Sentry::SDK' => sub {
       });
     };
 
-    # Debug output, once enabled, stays for the process
+    # The examples' inits, debug => 0 aside, leave it to SENTRY_DEBUG
     after each => sub {
       logger->active_contexts([]);
     };

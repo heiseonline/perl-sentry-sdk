@@ -4,7 +4,7 @@ use Local::Spec;
 
 use File::Temp qw(tempdir);
 use Local::LineServer;
-use Local::Options  qw(set_options);
+use Local::Options  qw(with_options);
 use Local::Recorded qw(breadcrumbs);
 use Local::Scopes   qw(fresh_scopes);
 use Net::FTP;
@@ -213,7 +213,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
     my $path = '/exports/1234567/f3a9c2e1d4b5a6978877665544332211.csv';
 
     $ftp->cwd($path);
-    set_options(Sentry::Scope->get_client, send_default_pii => 1);
+    with_options(Sentry::Scope->get_client, send_default_pii => 1);
     $ftp->cwd($path);
 
     is_deeply [map { $_->description } $span->spans->@[1, 2]],

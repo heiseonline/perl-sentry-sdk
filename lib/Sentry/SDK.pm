@@ -1985,8 +1985,9 @@ variable: C<SENTRY_DEBUG=1> (or another of the words of
 L</send_default_pii>) enables all contexts, a comma separated list of
 context names only the matching ones, C<*> works as wildcard
 (e.g. C<SENTRY_DEBUG=Tracing,Sentry::Transport::*>). The C<debug> option
-takes precedence and enables all contexts; only the option makes C<init> die
-on unknown options.
+takes precedence: true enables all contexts, false none. Each C<init> sets
+debug printing anew, a later one without the option back to
+C<SENTRY_DEBUG>. Only the option makes C<init> die on unknown options.
 
 =head2 add_breadcrumb
 

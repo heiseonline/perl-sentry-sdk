@@ -42,8 +42,11 @@ use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
-has _dsn      => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
-has _options  => sub { {} };
+has _dsn => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
+
+# Read-only, given to new: what the client derives from them is built once
+sub _options ($self) { $self->{_options} }
+has '_options';
 has transport => sub ($self) {
   my $transport = $self->_options->{transport} // Sentry::Transport::Http::;
   return
@@ -82,9 +85,11 @@ has _release_health =>
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
-  my $options = $self->_options;
-  $self->_options(Sentry::Options->new($options))
-    if !(blessed $options && $options->isa('Sentry::Options'));
+  my $options = $self->{_options} // {};
+  $self->{_options}
+    = blessed $options && $options->isa('Sentry::Options')
+    ? $options
+    : Sentry::Options->new($options);
   $self->_warn_about_plain_http;
 
   # A transport that cannot be created fails here, not with every event.
@@ -101,16 +106,6 @@ sub _warn_about_plain_http ($self) {
   return if $dsn->protocol ne 'http' || $dsn->is_on_private_network;
 
   logger->warn('The DSN uses http: events are sent unencrypted');
-  return;
-}
-
-# Persistent processes recreate closures over request objects per request.
-# Replacing just them keeps the client, its transport and its integrations.
-sub update_callbacks ($self, $options) {
-  my $given = Sentry::Options->with_forced($options);
-  $self->_options($self->_options->with(
-    { map { ($_ => $given->{$_}) } Sentry::Options->callback_names }
-  ));
   return;
 }
 
@@ -619,15 +614,18 @@ sub get_options ($self) {
   return $self->_options;
 }
 
-# A copy: the sdk data of the event comes from the options. Like the
-# official SDKs, only integrations that instrument something are listed.
+# A copy down to its packages: the sdk data of the event comes from the
+# read-only options, and hooks may change it. Like the official SDKs, only
+# integrations that instrument something are listed.
 sub _apply_integrations_metadata ($self, $event) {
   my @integrations
     = grep { !$_->can('is_active') || $_->is_active } $self->integrations->@*;
-  $event->{sdk} = {
-    ($event->{sdk} // {})->%*,
-    (@integrations ? (integrations => [map { ref $_ } @integrations]) : ()),
-  };
+  my %sdk = ($event->{sdk} // {})->%*;
+  $sdk{packages} = [map { ref eq 'HASH' ? +{%$_} : $_ } $sdk{packages}->@*]
+    if ref $sdk{packages} eq 'ARRAY';
+  $sdk{integrations} = [map { ref $_ } @integrations] if @integrations;
+  $event->{sdk} = \%sdk;
+  return;
 }
 
 # Adds common information to events.
@@ -969,11 +967,10 @@ change without notice.
 Creates a client from the options of L<Sentry::SDK/"init">, with its
 transport; dies if the transport cannot be created.
 
-=head2 transport, integrations, setup_integrations, update_callbacks
+=head2 transport, integrations, setup_integrations
 
-The transport and the integrations of the client, installing the
-integrations, and replacing the callback options (L<Sentry::SDK/"before_send">
-etc.) of a persistent process per request.
+The transport and the integrations of the client, and installing the
+integrations.
 
 =head2 apply_integrations
 
