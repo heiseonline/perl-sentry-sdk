@@ -54,6 +54,11 @@ Revision history for Sentry-SDK
       50 stacks per second counts the events that send variables, not
       every die: exceptions the application catches no longer use it up,
       so that reported ones keep their variables.
+    - Backticks and qx// cost almost nothing more with the SDK loaded but
+      not initialized (or without the Subprocess integration): its
+      override of readpipe, which must exist from loading on, passes the
+      command on with goto instead of running the recording path (0.5
+      instead of 3 us per command besides starting the process).
 
   Fixes
 
@@ -97,6 +102,8 @@ Revision history for Sentry-SDK
       Perl code died with them. Errors other modules note there (e.g.
       mod_proxy failing to reach its backend) and errors the application
       captured itself are no longer reported as unhandled exceptions.
+    - The first backticks or qx// run at a place in the code no longer
+      reset $@ of the application's last eval.
     - A blocking Mojo::UserAgent request that dies (e.g. in a start event
       handler) finishes its span as failed instead of leaving it open.
 

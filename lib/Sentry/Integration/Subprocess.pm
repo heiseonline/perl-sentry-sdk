@@ -1,12 +1,11 @@
 package Sentry::Integration::Subprocess;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Exporter                     qw(import);
-use Sentry::DataScrubber         ();
-use Sentry::Integration::Patcher qw(call_with_messages_at location_pattern);
-use Sentry::Scope                ();
-use Sentry::Tracing::Baggage     qw(with_sentry_entries);
-use Sentry::Util                 qw(is_sdk_io);
+use Exporter                 qw(import);
+use Sentry::DataScrubber     ();
+use Sentry::Scope            ();
+use Sentry::Tracing::Baggage qw(with_sentry_entries);
+use Sentry::Util             qw(is_sdk_io);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -54,9 +53,15 @@ our $In_command;    ## no critic (Variables::ProhibitPackageVars)
 # calls instead of perl's
 my $Previous_readpipe;
 
+# Whether a client uses the integration: until then, the override only
+# runs perl's readpipe
+my $Recording = 0;
+
 # Backticks and qx// are compiled into calls of the override: it must exist
 # before the application's code is compiled, i.e. when the SDK is loaded,
-# not only at init. Without client or integration it only calls readpipe.
+# not only at init. (Perl's own &CORE::readpipe would cost nothing, but perl
+# compiles calls of it into the builtin, which stays when the override
+# changes.)
 _override_readpipe();
 
 sub _override_readpipe () {
@@ -73,6 +78,7 @@ sub _override_readpipe () {
 # Installed once, when loaded: installed again, it would call an override
 # the application installed later, which may call this one
 sub setup_once ($self, $add_global_event_processor) {
+  $Recording = 1;
   $self->activate;
   return $self->SUPER::setup_once($add_global_event_processor);
 }
@@ -123,36 +129,48 @@ sub install ($self) {
 
 # perl's readpipe, compiled with the lexical pragmas of the caller: its
 # warnings (e.g. "Can't exec" only under `use warnings`) and the I/O layers
-# of the open pragma, which decode the output
-my %Readpipe;    # caller's pragmas => readpipe
-my $Readpipe_line = __LINE__ + 1;
-my $Readpipe_at   = location_pattern(__FILE__, $Readpipe_line);
+# of the open pragma, which decode the output. Compiled at the caller's
+# file and line, which its messages name: one per place running commands.
+# Each string eval is a file of its own, so they are forgotten now and then.
+my %Readpipe;    # caller's place and pragmas => readpipe
+use constant _MAX_READPIPES => 1000;
 
-sub _core_readpipe ($hints, $warning_bits, $hint_hash) {
+sub _core_readpipe ($file, $line, $hints, $warning_bits, $hint_hash) {
   my %hint_hash = ($hint_hash // {})->%*;
-  my $key       = join "\0", $hints, $warning_bits // '',
+  my $key       = join "\0", $file, $line, $hints, $warning_bits // '',
     map {"$_=$hint_hash{$_}"} sort keys %hint_hash;
+  my $readpipe = $Readpipe{$key};
+  return $readpipe if $readpipe;
+
+  %Readpipe = () if keys %Readpipe >= _MAX_READPIPES;
 
   # shift instead of a named argument: perl names the variable in its
-  # warning about an undefined command, which must not be the SDK's
-  return $Readpipe{$key} //= eval <<~"PERL" // die $@;    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+  # warning about an undefined command, which must not be the SDK's.
+  # File names with a quote or a line break cannot be written in #line.
+  my $place = $file =~ /["\n]/ ? '' : qq{#line $line "$file"};
+
+  # The application may look at $@ of its last eval after the command
+  local $@;                                             ## no critic (Variables::RequireInitializationForLocalVars)
+  return $Readpipe{$key} = eval <<~"PERL" // die $@;    ## no critic (BuiltinFunctions::ProhibitStringyEval)
     BEGIN { \$^H = \$hints; %^H = %hint_hash; \${^WARNING_BITS} = \$warning_bits }
-    #line $Readpipe_line "${\ __FILE__}"
+    $place
     sub { CORE::readpipe(shift) }
     PERL
 }
 
+# Until a client uses the integration, a bare pass-through: goto leaves no
+# frame of the SDK, $! and $? stay untouched
 sub _readpipe : prototype(_) {    ## no critic (Subroutines::RequireArgUnpacking)
-  my ($errno, $child_error) = (0+ $!, $?);
-  my @frame = caller 0;
-  my ($file, $line) = @frame[_CALLER_FILE, _CALLER_LINE];
-  my $readpipe = $Previous_readpipe
-    // _core_readpipe(@frame[_CALLER_HINTS .. _CALLER_HINT_HASH]);
+  my @frame    = caller 0;
+  my $readpipe = $Previous_readpipe // _core_readpipe(
+    @frame[_CALLER_FILE, _CALLER_LINE, _CALLER_HINTS .. _CALLER_HINT_HASH]);
+  goto &$readpipe if !$Recording;
 
   # The command sees $! and $? as the application left them
+  my ($errno, $child_error) = (0+ $!, $?);
   my $run = sub {
     ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
-    return call_with_messages_at($Readpipe_at, $file, $line, $readpipe, @_);
+    return $readpipe->(@_);
   };
 
   my $integration = _current() or return $run->(@_);
@@ -353,6 +371,16 @@ the server. A L<Mojolicious::Lite> file loading the SDK with
 C<plugin SentrySDK> loads it too late: perl compiled the routes before the
 plugin ran. Add C<use Sentry::SDK;> above them, or start it with
 C<perl -MSentry::SDK app.pl daemon>.
+
+The override is installed when the SDK is loaded, also if it is never
+initialized or this integration is disabled: perl decides at compile time
+whether backticks call an override. Until a client uses the integration,
+it only passes the command on to perl's C<readpipe> (or to an override
+installed before), with C<goto>, leaving no frame of its own: about half a
+microsecond per command, which starts a process (milliseconds). Perl's
+C<readpipe> is compiled once per place in the code running commands, with
+its pragmas (C<warnings>, C<open>) and at its file and line, so that
+warnings, errors and decoding are as without the SDK.
 
 An override installed before by other code (e.g. a mock in tests) is
 called by this one; one installed later replaces it.
