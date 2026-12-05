@@ -410,6 +410,12 @@ END {
     # Restored when the block is left; "local $? = $?" would end the
     # process with 0, as local resets $? before the copy is taken
     local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
+
+    # Before END blocks run, perl has undone the handlers a server set with
+    # local (Mojo::Server::Prefork): the signal that stops the process
+    # gracefully would kill it while it sends.
+    my @signals = Sentry::Runtime->graceful_stop_signals;
+    local @SIG{@signals} = ('IGNORE') x @signals;
     try_catch(
       sub {
         # The request of a CGI process ends with it: sent with the rest
@@ -634,8 +640,10 @@ persistent process does not keep them until its next request; the error
 page waits for that at most L</http_timeout> seconds in all. Pending
 events are sent at a normal exit of the process (also of a prefork worker
 stopped gracefully), within L</shutdown_timeout>; with a sender process,
-the exit waits until it has sent them. Exits that skip C<END> blocks
-(C<POSIX::_exit>, C<exec>, C<kill -9>) lose what was not handed over yet.
+the exit waits until it has sent them. C<QUIT>, which stops the processes
+of Mojolicious' C<prefork> and C<hypnotoad> gracefully, is ignored
+meanwhile. Exits that skip C<END> blocks (C<POSIX::_exit>, C<exec>,
+C<kill -9>) lose what was not handed over yet.
 A forked child never sends events of its parent.
 
 Failed requests are not retried. While Sentry rate-limits the project

@@ -129,6 +129,13 @@ Revision history for Sentry-SDK
 
     Events that were lost
 
+    - Mojolicious prefork and hypnotoad: a worker that is sending what is
+      pending at exit no longer dies of a QUIT, which lost the events it
+      had not sent yet. Perl undoes the signal handlers the server set with
+      local before END blocks run, so QUIT killed the worker then; it got
+      QUIT e.g. from systemd (KillSignal=SIGQUIT signals every process) or from
+      the manager, when it stopped while the worker was exiting at its
+      accepts limit.
     - Envelopes that a sender process did not get before it ended are sent
       when the request ends also after the transport that started it is
       gone (e.g. after init was called again with the same options);

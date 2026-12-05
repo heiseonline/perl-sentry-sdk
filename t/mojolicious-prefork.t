@@ -26,8 +26,20 @@ my $Dir = tempdir(CLEANUP => 1);
 # Each process tags its events, so that the test knows who captured what
 my $APP = <<'APP';
 use Mojolicious::Lite -signatures;
+
+# END blocks run in reverse order: this one after the SDK's, once the
+# process has completed its exit
+END { mark('exited') }
 use Sentry::SDK;
 use Time::HiRes;
+
+# Before the SDK's: the process has left its loop
+END { mark('exiting') }
+
+sub mark ($what) {
+  open my $fh, '>', "$ENV{SENTRY_TEST_DIR}/$what.$$" or die $!;
+  close $fh;
+}
 
 plugin SentrySDK => {
   dsn                => $ENV{SENTRY_TEST_DSN},
@@ -103,6 +115,7 @@ sub start_server ($sentry, $workers, @options) {
     open STDERR, '>', "$Dir/server.err" or POSIX::_exit(1);
     local $ENV{SENTRY_TEST_DSN}  = $sentry->dsn;
     local $ENV{SENTRY_TEST_SLOW} = "$Dir/slow";
+    local $ENV{SENTRY_TEST_DIR}  = $Dir;
     exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'prefork', '-l',
       'http://127.0.0.1?fd=' . fileno($listen), '-P', "$Dir/prefork.pid", '-I',
       1, '-G', 10, '-w', $workers, @options
@@ -274,6 +287,44 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
         [500, 500],
         [(['event', 'boom']) x 2, (['transaction', 'GET /die']) x 2], ''
       ];
+  };
+
+  # The worker exits at its accepts limit and gets QUIT while it sends:
+  # from systemd, which signals every process of the service, and from the
+  # manager, which has not learned yet that the worker is stopping
+  it 'lets an exiting worker wait for Sentry, though told to stop' => sub {
+
+    # Answers late: the worker still waits for the answer at exit. Within
+    # shutdown_timeout: else the SDK would warn.
+    my $sentry = Local::FakeSentry->start(
+      delay => sub ($envelope) {
+        $envelope->{items}[0]{header}{type} eq 'event'
+          && ($envelope->{items}[0]{payload}{transaction} // '') eq 'GET /die'
+          ? 3
+          : 0;
+      }
+    );
+    my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+    my ($worker)
+      = map { payload($_)->{tags}{process} }
+      grep { (payload($_)->{message} // '') eq 'worker' } $sentry->received->@*;
+    my $status = get("$url/die");
+    $sentry->wait_until(sub { -e "$Dir/exiting.$worker" });
+    kill 'QUIT', -$pid;
+    my $stderr = stop_server($pid, 'QUIT');
+
+    is_deeply {
+      status   => $status,
+      requests => of_requests($sentry->received),
+      exited   => !!-e "$Dir/exited.$worker",
+      stderr   => $stderr,
+      },
+      {
+        status   => 500,
+        requests => [['event', 'boom'], ['transaction', 'GET /die']],
+        exited   => !!1,
+        stderr   => '',
+      };
   };
 
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
