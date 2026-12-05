@@ -162,12 +162,6 @@ my %API = (
       sub { Sentry::Scope->use_scopes(Sentry::Scope->new, $scope->(), $ok) },
       ['result']
     ],
-    set_scopes => [
-      sub {
-        Sentry::Scope->set_scopes(Sentry::Scope->new, Sentry::Scope->new);
-      },
-      ['Sentry::Scope', 'Sentry::Scope']
-    ],
     bind_scopes => [sub { Sentry::Scope->bind_scopes($ok)->() }, ['result']],
     trace_id    =>
       [sub { Sentry::Scope->trace_id =~ /\A[0-9a-f]{32}\z/ }, [!!1]],

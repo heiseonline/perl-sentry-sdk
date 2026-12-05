@@ -6,7 +6,7 @@ use List::Util                   qw(none);
 use mro                          ();
 use Scalar::Util                 qw(blessed);
 use Sentry::Integration::Patcher ();
-use Sentry::Scope                ();
+use Sentry::Scope::Context       ();
 
 sub origin ($self) {'auto.function.io_async'}
 
@@ -91,7 +91,7 @@ sub _with_bound_callbacks ($integration, $orig, $loop, @args) {
 # Callbacks in a hash of parameters are bound in a copy: the caller may
 # reuse it
 sub _bound ($value) {
-  return Sentry::Scope->bind_scopes($value) if ref $value eq 'CODE';
+  return Sentry::Scope::Context->bind($value) if ref $value eq 'CODE';
   return $value
     if ref $value ne 'HASH' || none { ref eq 'CODE' } values $value->%*;
   return { map { ($_ => _bound($value->{$_})) } keys $value->%* };
@@ -109,7 +109,7 @@ sub _new_notifier ($integration, $orig, $class, @params) {
 
   $integration->_patch_notifier_class(ref $notifier);
   $Runner{$notifier}
-    = Sentry::Scope->bind_scopes(sub ($code, @event) { $code->(@event) })
+    = Sentry::Scope::Context->bind(sub ($code, @event) { $code->(@event) })
     if $by_application;
   return $notifier;
 }
