@@ -45,6 +45,7 @@ plugin SentrySDK => {
   dsn                => $ENV{SENTRY_TEST_DSN},
   traces_sample_rate => 1,
   shutdown_timeout   => 5,
+  http_timeout       => 30,
 };
 Sentry::SDK->get_global_scope->add_event_processor(sub ($event, $hint) {
   $event->{tags}{process} = "$$";
