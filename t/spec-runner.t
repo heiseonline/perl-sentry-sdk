@@ -262,10 +262,10 @@ subtest 'skips examples and groups, without their hooks' => sub {
     [
       0,
       [
-        'ok 1 # skip not here',
-        'ok 2 # skip skipped',
-        'ok 3 # skip nor here',
-        'ok 4 # skip nor here',
+        'ok 1 # skip skipped: not here',
+        'ok 2 # skip skipped without reason: skipped',
+        'ok 3 # skip group example: nor here',
+        'ok 4 # skip group inner example: nor here',
         'before each',
         'ok 5 - runs',
         '1..5',
@@ -295,9 +295,26 @@ subtest 'runs todo examples without failing, reminds of those to write' => sub {
     ];
 };
 
+subtest 'fails the hooks of a todo group as todo' => sub {
+  my ($status, $output) = run_spec(<<~'SPEC');
+    describe 'group' => { todo => 'broken setup' } => sub {
+      before all => sub { die "no server\n" };
+      it 'example' => sub { pass };
+    };
+    runtests;
+    SPEC
+
+  is_deeply [$status, $output],
+    [0, ['not ok 1 - group (before all) # TODO broken setup', '1..1']];
+};
+
 subtest 'runs only the examples marked only, but fails in CI' => sub {
   my $spec = <<~'SPEC';
     it 'left out' => sub { pass };
+    describe 'other' => sub {
+      before all => sub { print "in CI only\n" };
+      it 'left out' => sub { pass };
+    };
     it 'marked' => { only => 1 } => sub { pass };
     describe 'group' => { only => 1 } => sub {
       it 'example' => sub { pass };
@@ -314,17 +331,20 @@ subtest 'runs only the examples marked only, but fails in CI' => sub {
     [
       0,
       [
-        'ok 1 # skip not marked only',
-        'ok 2 - marked',
-        'ok 3 - group example',
-        '1..3',
+        'ok 1 # skip left out: not marked only',
+        'ok 2 # skip other left out: not marked only',
+        'ok 3 - marked',
+        'ok 4 - group example', '1..4',
       ],
       1,
       [
         'not ok 1 - only is for development, not for CI',
         'ok 2 - left out',
-        'ok 3 - marked',
-        'ok 4 - group example', '1..4',
+        'in CI only',
+        'ok 3 - other left out',
+        'ok 4 - marked',
+        'ok 5 - group example',
+        '1..5',
       ],
       ['marked', 'group']
     ];
@@ -352,6 +372,45 @@ subtest 'runs the examples SPEC_FILTER matches, or none' => sub {
       [0, ['before all', 'ok 1 - group second', '1..1'],        ''],
       [0, ["1..0 # SKIP SPEC_FILTER 'fourth' matches nothing"], ''],
     ];
+};
+
+subtest 'fails an example whose error an around hook caught' => sub {
+  my ($status, $output, $stderr) = run_spec(<<~'SPEC');
+    around sub ($example) { eval { $example->() } };
+    it 'dies' => sub { pass; die "broken\n" };
+    runtests;
+    SPEC
+
+  is_deeply [$status, $output, [$stderr =~ /^\s*# (broken)$/mg]],
+    [1, ['not ok 1 - dies', '1..1'], ['broken']];
+};
+
+subtest 'tells where a failing example is defined' => sub {
+  my ($status, undef, $stderr) = run_spec(<<~'SPEC');
+    it 'fails' => sub { fail };
+    it_each 'fails %s' => [1] => sub ($) { fail };
+    it 'passes' => sub { pass };
+    runtests;
+    SPEC
+
+  is_deeply [
+    $status, [$stderr =~ /^\s*# (The example is defined at -e line \d+\.)$/mg]
+    ],
+    [
+      2,
+      [
+        'The example is defined at -e line 1.',
+        'The example is defined at -e line 2.',
+      ]
+    ];
+};
+
+subtest 'rejects a SPEC_FILTER that is no regex' => sub {
+  my ($status, undef, $stderr)
+    = run_spec(q{it 'x' => sub { pass }; runtests;}, SPEC_FILTER => '(');
+
+  is_deeply [$status, $stderr =~ /^(SPEC_FILTER is no regex): /m],
+    [255, 'SPEC_FILTER is no regex'];
 };
 
 subtest 'rejects unknown options' => sub {

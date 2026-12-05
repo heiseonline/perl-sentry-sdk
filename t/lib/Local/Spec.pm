@@ -29,8 +29,8 @@ use Test::More   ();
 # Options of an example or group, before its code:
 #
 #   it 'name' => { only => 1 } => sub {...}: runs only these examples of
-#     the file (and those of groups marked so); fails where CI is set, so
-#     that it is not committed by accident
+#     the file (and those of groups marked so); fails where CI is true (as CI
+#     services set it), so that it is not committed by accident
 #   { skip => 'reason' }: reported as skipped, hooks not run
 #   { todo => 'reason' }: failures do not fail the test; without code a
 #     reminder of an example to write
@@ -46,6 +46,10 @@ my $Root = _group('');
 our $Current;     # the group being defined
 our $Finally;     # the on_finish code of the running example or group
 our $Warnings;    # the warnings the running example did not catch
+
+# Of the examples todo: Test::Builder takes $TODO from the package calling
+# it
+our $TODO;
 
 # Warnings outside examples fail too, but not those of processes forked by
 # the test nor at exit, when there is no test left to fail
@@ -117,8 +121,25 @@ sub it ($name, @rest) {
   my ($options, $code) = _definition(it => $name, @rest);
   my $group = $Current // $Root;
   push $group->{children}->@*,
-    _child({ name => $name, code => $code, options => $options }, $group);
+    _child(
+      {
+        name    => $name,
+        code    => $code,
+        options => $options,
+        defined => _definer(),
+      },
+      $group
+    );
   return;
+}
+
+# Where the test defined the example, for its failures: Test::Builder
+# reports the runner's lines
+sub _definer () {
+  my $level = 0;
+  $level++ while (caller $level)[0] eq __PACKAGE__;
+  my (undef, $file, $line) = caller $level;
+  return "$file line $line";
 }
 
 sub they { goto &it }
@@ -189,8 +210,11 @@ sub runtests () {
   croak 'runtests belongs at the end of the file, outside describe' if $Current;
   my $root = $Root;
   $Root = _group('');
-  my $only = _only($root);
-  my %run  = (filter => $ENV{SPEC_FILTER}, only => $only);
+  my $only   = _only($root);
+  my $filter = $ENV{SPEC_FILTER};
+  $filter = eval {qr/$filter/} // croak "SPEC_FILTER is no regex: $@"
+    if defined $filter;
+  my %run = (filter => $filter, only => $only);
   _select($root, %run);
   return _done() if !_has_examples($root);
 
@@ -223,7 +247,7 @@ sub _select ($group, %run) {
       next;
     }
     $child->{selected}
-      = !defined $run{filter} || _full_name($child) =~ /$run{filter}/;
+      = !defined $run{filter} || _full_name($child) =~ $run{filter};
     $child->{options}{skip} //= 'not marked only'
       if $run{only} && !$child->{options}{only};
   }
@@ -245,6 +269,17 @@ sub _has_examples ($group) {
     $group->{children}->@*;
 }
 
+# Whether the group has an example to run, not only to report as skipped
+# or todo: its hooks run only then
+sub _has_runnable ($group) {
+  return !!0 if $group->{options}{skip};
+  return !!grep {
+    _is_example($_)
+      ? $_->{selected} && !$_->{options}{skip} && $_->{code}
+      : _has_runnable($_)
+  } $group->{children}->@*;
+}
+
 # The groups from the outermost to $node's own
 sub _lineage ($node) {
   my @lineage;
@@ -263,8 +298,15 @@ sub _run_group ($group) {
   return if !_has_examples($group);
   return _skip_group($group, $group->{options}{skip})
     if $group->{options}{skip};
+  if (!_has_runnable($group)) {
+    _is_example($_) ? _run_example($_) : _run_group($_)
+      for $group->{children}->@*;
+    return;
+  }
 
   local $Finally = [];
+  my $todo = _todo($group);
+  local $TODO = defined $todo ? _reason($todo, q{todo}) : undef;
   my $name = _full_name($group);
   if (_before_all($name, $group->{before_all}->@*)) {
     for my $child ($group->{children}->@*) {
@@ -294,15 +336,18 @@ sub _skip_group ($group, $reason) {
     if (!_is_example($child)) {
       _skip_group($child, $reason);
     } elsif ($child->{selected}) {
-      Test::More->builder->skip(_reason($reason, q{skipped}),
-        _full_name($child));
+      _skip($child, $reason);
     }
   }
   return;
 }
 
-# Test::Builder takes $TODO from the package calling it
-our $TODO;
+# With the name: Test::Builder's skip leaves it out
+sub _skip ($example, $reason) {
+  Test::More->builder->skip(
+    _full_name($example) . ': ' . _reason($reason, q{skipped}));
+  return;
+}
 
 sub _run_example ($example) {
   return if !$example->{selected};
@@ -310,8 +355,7 @@ sub _run_example ($example) {
   my $options = $example->{options};
   my $todo    = _todo($example);
   my $builder = Test::More->builder;
-  return $builder->skip(_reason($options->{skip}, q{skipped}), $name)
-    if $options->{skip};
+  return _skip($example, $options->{skip}) if $options->{skip};
   return $builder->todo_skip("$name: " . _reason($todo, q{todo}))
     if !$example->{code};
 
@@ -328,6 +372,8 @@ sub _run_example ($example) {
         _finish();
       _fail('lives',       join "\n", @errors)       if @errors;
       _fail('no warnings', join '',   $Warnings->@*) if $Warnings->@*;
+      Test::More::diag("The example is defined at $example->{defined}.")
+        if !Test::More->builder->is_passing;
     }
   );
   return;
@@ -359,6 +405,8 @@ sub _finish () {
 sub _wrapped ($code, $group = undef, @inner) {
   return $code->() if !$group;
 
+  # A before each hook that dies skips the after each hooks of its group,
+  # not those of the outer groups
   my $run = sub {
     $_->() for $group->{before_each}->@*;
     my @errors = grep {defined} _try(sub { _wrapped($code, @inner) }),
@@ -368,9 +416,16 @@ sub _wrapped ($code, $group = undef, @inner) {
   for my $around (reverse $group->{around}->@*) {
     my $inner = $run;
     $run = sub {
-      my $ran;
-      $around->(sub { $ran = 1; $inner->() });
+      my ($ran, $error);
+
+      # An around catching the example's error must not hide it
+      $around->(sub {
+        $ran   = 1;
+        $error = _try($inner);
+        die $error if defined $error;
+      });
       croak 'around did not run the example' if !$ran;
+      die $error                             if defined $error;
     };
   }
   $run->();
