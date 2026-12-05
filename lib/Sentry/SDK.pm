@@ -986,10 +986,14 @@ Calling C<init> again replaces the client; the previous one is flushed
 and closed.
 
 Options not given are read from C<SENTRY_*> environment variables where
-noted; empty ones count as unset. Variables missing from C<%ENV>, e.g. in a
-FastCGI request, whose parameters replace C<%ENV>, are taken from the
-environment of the process as it was when the SDK was loaded: deleting one
-from C<%ENV> does not unset it, setting it empty does.
+noted (C<SENTRY_DSN>, C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>,
+C<SENTRY_DIST>, C<SENTRY_SERVER_NAME>, C<SENTRY_SAMPLE_RATE>,
+C<SENTRY_TRACES_SAMPLE_RATE>, C<SENTRY_MAX_BREADCRUMBS>,
+C<SENTRY_SEND_DEFAULT_PII>; C<SENTRY_DEBUG> see L</debug>), and validated
+like options; empty ones count as unset. Variables missing from C<%ENV>,
+e.g. in a FastCGI request, whose parameters replace C<%ENV>, are taken from
+the environment of the process as it was when the SDK was loaded: deleting
+one from C<%ENV> does not unset it, setting it empty does.
 
 Without a DSN, C<init> says so in a CGI or FastCGI request (once per
 process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
@@ -1087,7 +1091,8 @@ C<SENTRY_ENVIRONMENT> environment variable, else C<production>.
 =head3 dist
 
 The distribution of the release, e.g. a build number, for releases that
-are built more than once. Unset by default.
+are built more than once. Defaults to the C<SENTRY_DIST> environment
+variable, else unset.
 
 =head3 auto_session_tracking
 
@@ -1394,12 +1399,15 @@ the process that captured it.
 
 =head3 server_name
 
-The name of the host, sent with every event. Defaults to the host name.
+The name of the host, sent with every event. Defaults to the
+C<SENTRY_SERVER_NAME> environment variable, else the host name (e.g. to
+name a container after its service instead of its random host name).
 
 =head3 sample_rate
 
 A number between 0 and 1: the share of error and message events that is
-sent. Defaults to 1 (all). Transactions are sampled with
+sent. Defaults to the C<SENTRY_SAMPLE_RATE> environment variable, else 1
+(all). Transactions are sampled with
 L</traces_sample_rate>.
 
 =head3 in_app_include, in_app_exclude
@@ -1717,10 +1725,12 @@ an application use L<Sentry::Test>, which does that for every C<init>.
 Enables debug printing of all contexts to STDERR.
 
 Debug printing can also be enabled with the C<SENTRY_DEBUG> environment
-variable: C<SENTRY_DEBUG=1> enables all contexts, a comma separated list of
+variable: C<SENTRY_DEBUG=1> (or another of the words of
+L</send_default_pii>) enables all contexts, a comma separated list of
 context names only the matching ones, C<*> works as wildcard
 (e.g. C<SENTRY_DEBUG=Tracing,Sentry::Transport::*>). The C<debug> option
-takes precedence and enables all contexts.
+takes precedence and enables all contexts; only the option makes C<init> die
+on unknown options.
 
 =head2 add_breadcrumb
 

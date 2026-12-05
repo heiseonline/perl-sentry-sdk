@@ -13,6 +13,10 @@ Revision history for Sentry-SDK
 
   New features
 
+    - The options dist, server_name and sample_rate default to the
+      environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
+      SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,
+      on/off ... like SENTRY_SEND_DEFAULT_PII (true enabled no output).
     - With the option debug, init dies on an unknown (e.g. misspelled)
       option instead of warning once, as sentry-python does.
 

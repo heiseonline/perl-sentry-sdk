@@ -16,12 +16,14 @@ has active_contexts =>
   sub { _contexts_from_env(Sentry::Env::get('SENTRY_DEBUG')) };
 has _last_reported => sub { {} };    # line => epoch
 
-# SENTRY_DEBUG=1 enables all contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::*
-# only matching ones. Contexts are matched as substrings with `*` as wildcard,
-# deliberately no regexes, so no value can make logging die.
+# SENTRY_DEBUG=1 (or another flag word of sentry-python) enables all
+# contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::* only matching ones.
+# Contexts are matched as substrings with `*` as wildcard, deliberately no
+# regexes, so no value can make logging die.
 sub _contexts_from_env ($value) {
-  return [] unless $value;
-  return ['*'] if $value eq '1';
+  return [] if !defined $value;
+  my $flag = Sentry::Env::flag($value);
+  return $flag ? ['*'] : [] if defined $flag;
   return [grep {length} split /,/, $value];
 }
 

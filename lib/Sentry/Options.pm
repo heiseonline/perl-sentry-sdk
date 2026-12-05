@@ -184,9 +184,12 @@ sub _validated ($name, $value) {
   );
 }
 
-# Options the SDK reads from SENTRY_* environment variables if not given
-use constant _ENV_OPTIONS => qw(dsn environment max_breadcrumbs release
-  send_default_pii traces_sample_rate);
+# Options the SDK reads from SENTRY_* environment variables if not given:
+# those of sentry-python (dsn, environment, release; debug is read by
+# Sentry::Logger) and of sentry-javascript (traces_sample_rate), and what a
+# deployment sets per host or build. Invalid values are reported by new().
+use constant _ENV_OPTIONS => qw(dist dsn environment max_breadcrumbs release
+  sample_rate send_default_pii server_name traces_sample_rate);
 
 my %ENV_PARSERS = (send_default_pii => \&_env_flag);
 

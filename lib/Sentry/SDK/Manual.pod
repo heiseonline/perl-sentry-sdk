@@ -324,13 +324,18 @@ Options not passed to C<init> are read from these environment variables:
   SENTRY_DSN                 dsn
   SENTRY_RELEASE             release
   SENTRY_ENVIRONMENT         environment
+  SENTRY_DIST                dist
+  SENTRY_SERVER_NAME         server_name
+  SENTRY_SAMPLE_RATE         sample_rate
   SENTRY_TRACES_SAMPLE_RATE  traces_sample_rate
   SENTRY_MAX_BREADCRUMBS     max_breadcrumbs
   SENTRY_SEND_DEFAULT_PII    send_default_pii (true/false, yes/no, on/off, 1/0)
-  SENTRY_DEBUG               debug output (see TROUBLESHOOTING)
+  SENTRY_DEBUG               debug output (1 or a list of contexts,
+                             see TROUBLESHOOTING)
   SENTRY_TRACE, SENTRY_BAGGAGE  continue a trace (see Distributed tracing)
 
-An empty variable counts as unset. Under FastCGI, variables the web server
+An empty variable counts as unset; an invalid one is ignored with a
+warning, like an invalid option. Under FastCGI, variables the web server
 passes with a request take precedence over those of the process. Options
 passed to C<init> take precedence over all of them; an empty C<dsn> turns
 the SDK off.
