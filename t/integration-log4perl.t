@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::IntegrationLogs qw(integration_logs);
+use Local::Match           qw(is_matching string_matching);
 use Local::Recorded        qw(breadcrumbs);
 
 BEGIN {
@@ -141,10 +142,21 @@ describe 'Sentry::Integration::Log4perl' => sub {
       eval { $log->$method("by $method"); 1 } and fail "$method must die";
     }
 
-    # logcroak and logconfess add where they were called
-    is_deeply [events(),
-      [map { $_->{message} =~ /\A(by \w+)/ } breadcrumbs()->@*]],
-      [[], [map {"by $_"} qw(logdie logcroak logconfess error_die)]];
+    # logcroak and logconfess add the stack, one line logged after the
+    # other, as deep as the test runner calls
+    my @written = map { [/\AMy\.App (\w+) (.*)\z/] } split /\n/, written();
+    is_matching [events(), breadcrumbs(),
+      [grep { !/\A\t/ } map { $_->[1] } @written]],
+      [
+        [],
+        [map { crumb(lc $_->[0] => $_->[1]) } @written],
+        [
+          'by logdie',
+          string_matching(qr/\Aby logcroak at \S+ line \d+\.\z/),
+          string_matching(qr/\Aby logconfess at \S+ line \d+\.\z/),
+          'by error_die'
+        ]
+      ];
   };
 
   it 'leaves what the application writes as it is' => sub {

@@ -302,14 +302,12 @@ describe 'Sentry::Integration::MojoLog' => sub {
     $log->error('failed with Bearer abc123');
     my $event = decode_json(encode_json($transport->events->[0]));
 
-    is_deeply [
-      summary($event),
-      [map { $_->{message} } $event->{breadcrumbs}->@*],
+    is_deeply [summary($event), $event->{breadcrumbs},
       integration_logs($transport),
       ],
       [
         message_event(error => 'failed with Bearer [Filtered]'),
-        ['fetching https://example.com/?token=[Filtered]'],
+        [crumb(info => 'fetching https://example.com/?token=[Filtered]')],
         [
           [
             info => 'fetching https://example.com/?token=[Filtered]',

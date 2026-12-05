@@ -98,6 +98,15 @@ describe 'Sentry::Integration::NetFTP' => sub {
   my $connect = sub () {
     return Net::FTP->new('127.0.0.1', Port => $server->port, Passive => 1);
   };
+  my $breadcrumb = sub ($message, %fields) {
+    return {
+      timestamp => EPOCH,
+      category  => 'ftp',
+      message   => $message,
+      data      => $server_data,
+      %fields
+    };
+  };
 
   it 'records a session as spans and breadcrumbs' => sub {
     my $dir = tempdir(CLEANUP => 1);
@@ -135,14 +144,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
           map { ['ftp.client', $_, $server_data, 'ok', 'auto.ftp.net_ftp'] }
           @descriptions
         ],
-        [
-          map { {
-            timestamp => EPOCH,
-            category  => 'ftp',
-            message   => $_,
-            data      => $server_data
-          } } @descriptions
-        ]
+        [map { $breadcrumb->($_) } @descriptions]
       ];
   };
 
@@ -150,8 +152,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
     my $ftp     = $connect->();
     my @results = ($ftp->login('user', 'wrong'), $ftp->cwd('/missing'));
 
-    is_deeply [\@results, tree($span),
-      [map { $_->{level} } breadcrumbs()->@*]],
+    is_deeply [\@results, tree($span), breadcrumbs()],
       [
         ['', ''],
         [
@@ -159,7 +160,11 @@ describe 'Sentry::Integration::NetFTP' => sub {
           ['login',        'internal_error', []],
           ['cwd /missing', 'internal_error', []]
         ],
-        [undef, 'error', 'error']
+        [
+          $breadcrumb->('connect'),
+          $breadcrumb->('login',        level => 'error'),
+          $breadcrumb->('cwd /missing', level => 'error')
+        ]
       ];
   };
 

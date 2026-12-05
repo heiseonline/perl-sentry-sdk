@@ -56,6 +56,15 @@ for my $client (@clients) {
     };
     my $peer
       = { 'network.peer.address' => $host, 'network.peer.port' => $port, };
+    my $breadcrumb = sub ($message) {
+      return {
+        timestamp => EPOCH,
+        type      => 'query',
+        category  => 'redis',
+        message   => $message,
+        data      => { 'db.operation' => $message =~ s/ .*//r },
+      };
+    };
 
     before each => sub {
       $clock = Sentry::Test::Clock->freeze(EPOCH);
@@ -85,20 +94,8 @@ for my $client (@clients) {
             ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:*'}), undef, []],
           ],
           [
-            {
-              timestamp => EPOCH,
-              type      => 'query',
-              category  => 'redis',
-              message   => q{SET 'user:*' [Filtered]},
-              data      => { 'db.operation' => 'SET' },
-            },
-            {
-              timestamp => EPOCH,
-              type      => 'query',
-              category  => 'redis',
-              message   => q{GET 'user:*'},
-              data      => { 'db.operation' => 'GET' },
-            },
+            $breadcrumb->(q{SET 'user:*' [Filtered]}),
+            $breadcrumb->(q{GET 'user:*'}),
           ]
         ];
     };
@@ -430,8 +427,8 @@ for my $client (@clients) {
       Sentry::Scope->get_current_scope->set_span(undef);
       $redis->get('user:1');
 
-      is_deeply [tree($span), [map { $_->{message} } breadcrumbs()->@*]],
-        [[], [q{GET 'user:*'}]];
+      is_deeply [tree($span), breadcrumbs()],
+        [[], [$breadcrumb->(q{GET 'user:*'})]];
     };
 
     it 'is inactive when the client does not use it' => sub {

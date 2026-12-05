@@ -431,9 +431,9 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'keeps breadcrumbs of hooks in the request scope' => sub {
     $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
 
-    my @root_categories = grep { $_ eq 'hook' || $_ eq 'foo' }
-      map { $_->{category} } Sentry::SDK->get_isolation_scope->breadcrumbs->@*;
-    is_matching [$http->requests->[0]{body}{breadcrumbs}, \@root_categories],
+    my @leftovers = grep { $_->{category} =~ /\A(?:hook|foo)\z/ }
+      Sentry::SDK->get_isolation_scope->breadcrumbs->@*;
+    is_matching [$http->requests->[0]{body}{breadcrumbs}, \@leftovers],
       [$adds_breadcrumb, []];
   };
 
@@ -788,13 +788,21 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     Mojo::IOLoop->start;
 
     my ($transaction, $event) = map { $_->{body} } $http->requests->@*;
-    is_deeply [
+    is_matching [
       $transaction->{contexts}{trace}{status}, $event->{message},
-      [map { $_->{message} } $event->{breadcrumbs}->@*],
+      $event->{breadcrumbs},
       ],
       [
-        'cancelled', 'too late',
-        ['/slow', 'The connection closed before the response was complete']
+        'cancelled',
+        'too late',
+        [
+          crumb(category => 'hook', message => '/slow'),
+          crumb(
+            category => 'http',
+            level    => 'info',
+            message  => 'The connection closed before the response was complete'
+          ),
+        ]
       ];
   };
 

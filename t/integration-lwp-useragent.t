@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Options    qw(set_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
+use Local::Recorded   qw(breadcrumbs);
 use Local::Scopes     qw(fresh_scopes);
 use Mock::LWP::UserAgent;
 use Sentry::Client;
@@ -14,6 +15,15 @@ use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+
+sub breadcrumb ($data) {
+  return {
+    timestamp => EPOCH,
+    type      => 'http',
+    category  => 'http',
+    data      => $data
+  };
+}
 
 describe 'Sentry::Integration::LwpUserAgent' => sub {
   my $clock;
@@ -34,29 +44,17 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
   after each => sub { $clock->unfreeze };
 
-  it 'adds a single breadcrumb' => sub {
-    $http->get('http://example.com/');
-
-    my @breadcrumbs = Sentry::Scope->get_isolation_scope->breadcrumbs->@*;
-    is scalar @breadcrumbs, 1;
-  };
-
   it 'sets request information as breadcrumb item' => sub {
     $http->get('http://example.com/');
 
-    is_deeply(
-      Sentry::Scope->get_isolation_scope->breadcrumbs,
-      [{
-        timestamp => EPOCH,
-        type      => 'http',
-        category  => 'http',
-        data      => {
+    is_deeply breadcrumbs(),
+      [
+        breadcrumb({
           url                         => 'http://example.com/',
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
-        },
-      }]
-    );
+        })
+      ];
   };
 
   it 'sets the Sentry-Trace request header' => sub {
@@ -127,11 +125,10 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.response.status_code' => HTTP_CREATED,
     };
     is_deeply [
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data},
-      $span->spans->[0]->description,
+      breadcrumbs(), $span->spans->[0]->description,
       $span->spans->[0]->data,
       ],
-      [$data, 'GET https://example.com/a', $data];
+      [[breadcrumb($data)], 'GET https://example.com/a', $data];
   };
 
   it 'records the length of the response on the span' => sub {
@@ -142,12 +139,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
-    is_deeply [
-      $span->spans->[0]->data->{'http.response_content_length'},
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}
-        {'http.response_content_length'}
-      ],
-      [5, undef];
+    my $data = {
+      url                         => 'http://example.com/',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => HTTP_OK,
+    };
+    is_deeply [$span->spans->[0]->data, breadcrumbs()],
+      [{ %$data, 'http.response_content_length' => 5 }, [breadcrumb($data)]];
   };
 
   # As parsed from the status line
@@ -158,12 +156,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
-    is encode_json([
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}
-        {'http.response.status_code'},
-      $span->spans->[0]->data->{'http.response.status_code'}
-      ]),
-      '[201,201]';
+    my $data = {
+      url                         => 'http://example.com/',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => 201,
+    };
+    is encode_json([breadcrumbs(), $span->spans->[0]->data]),
+      encode_json([[breadcrumb($data)], $data]);
   };
 
   it 'records serializable span data' => sub {
@@ -300,7 +299,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
-    is_deeply(Sentry::Scope->get_isolation_scope->breadcrumbs, []);
+    is_deeply breadcrumbs(), [];
   };
 };
 

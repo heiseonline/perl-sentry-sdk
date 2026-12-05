@@ -47,6 +47,15 @@ sub spans ($span) {
       $span->spans->@*];
 }
 
+sub breadcrumb ($data) {
+  return {
+    timestamp => EPOCH,
+    type      => 'http',
+    category  => 'http',
+    data      => $data
+  };
+}
+
 sub header ($request, $name) {
   return $request =~ /^\Q$name\E: ([^\r]*)\r$/mi ? $1 : undef;
 }
@@ -137,12 +146,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           { $data->%*, 'http.response_content_length' => 9 },
           'not_found', 'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }]
+        [breadcrumb($data)]
       ];
   };
 
@@ -162,12 +166,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'internal_error',
           'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }]
+        [breadcrumb($data)]
       ];
   };
 
@@ -187,12 +186,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'internal_error',
           'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }]
+        [breadcrumb($data)]
       ];
   };
 
@@ -221,12 +215,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
           $data,         'cancelled',
           'auto.http.anyevent_http'
         ]],
-        [{
-          timestamp => EPOCH,
-          type      => 'http',
-          category  => 'http',
-          data      => $data
-        }],
+        [breadcrumb($data)],
       ];
     };
 
@@ -345,8 +334,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         in_unit(
           $name => sub {
             http_get $server->url("/$name"), sub (@) {
-              $seen{$name}
-                = [unit, [map { $_->{data}{url} } breadcrumbs()->@*]];
+              $seen{$name} = [unit, breadcrumbs()];
               $done->end;
             };
           }
@@ -355,14 +343,19 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       wait_for($done);
       $server->requests;
 
-      is_deeply [\%seen, breadcrumbs()],
-        [
-          {
-            first  => ['first',  [$server->url('/first')]],
-            second => ['second', [$server->url('/second')]],
-          },
-          []
-        ];
+      is_deeply [\%seen, breadcrumbs()], [
+        {
+          map {
+            my $data = {
+              url                         => $server->url("/$_"),
+              'http.request.method'       => 'GET',
+              'http.response.status_code' => 200,
+            };
+            ($_ => [$_, [breadcrumb($data)]]);
+          } qw(first second)
+        },
+        []
+      ];
     };
   };
 
