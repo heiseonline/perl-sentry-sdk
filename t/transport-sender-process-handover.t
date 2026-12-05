@@ -1,0 +1,184 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Capture::Tiny qw(capture_stderr);
+use Local::HttpServer;
+use Local::SenderProcess qw(:all);
+use POSIX                ();
+use Sentry::Envelope;
+use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
+use Sentry::SDK;
+use Sentry::Transport::SenderProcess;
+
+# Where a sender is used, and how envelopes get to it and are sent
+describe_sender_process sub {
+  describe 'in a process serving requests' => sub {
+    before each => sub {
+      Sentry::Runtime->serves_requests(FASTCGI);
+    };
+
+    # Sentry answers the first after a second: the capturing takes less
+    # than half of it, the flush waits for the rest
+    it 'hands events over without waiting, and flush waits for them' => sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1),
+        Local::HttpServer->ok);
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+
+      my ($capturing) = timed(sub {
+        Sentry::SDK->capture_message($_) for qw(one two);
+      });
+      my ($flushing, $flushed) = timed(sub { Sentry::SDK->flush(5) });
+
+      is_deeply [
+        $capturing < 0.5, $flushing > 0.5,
+        $flushed,         sender()->failed,
+        sent($sentry)
+        ],
+        [1, 1, 1, undef, [qw(one two)]];
+    };
+
+    it 'names itself after its worker, whose name stays' => sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      local $0 = 'my worker';
+      Sentry::SDK->capture_message('named');
+      Sentry::SDK->flush(5);
+      my %names
+        = ($$ => 'my worker', sender()->_child => "sentry sender of $$");
+
+      # Only whether: some systems show the environment after the name.
+      # Unrecorded, the breadcrumb would end up in the events of later tests.
+      is_deeply [
+        map { index(CORE::readpipe("ps -o command= -p $_"), $names{$_}) == 0 }
+        sort keys %names
+        ],
+        [!!1, !!1];
+    };
+
+    # Sentry answers after a second, long after the flush gave up
+    it 'tells when flush runs out of time' => sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1));
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+
+      Sentry::SDK->capture_message('slow');
+      my ($flushing, $flushed) = timed(sub { Sentry::SDK->flush(0.3) });
+
+      is_deeply [$flushed, $flushing < 0.8, sent($sentry)],
+        [!!0, !!1, ['slow']];
+    };
+
+    it 'starts a sender of its own in a forked child' => sub {
+      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      Sentry::SDK->capture_message('parent');
+      Sentry::SDK->flush(5);
+      my $parents = sender()->_child;
+
+      pipe my $reader, my $writer or die "pipe: $!";
+      my $pid = fork // die "fork: $!";
+      if (!$pid) {
+        close $reader;
+
+        # As a prefork server's worker does when it serves a request
+        Sentry::Runtime->serves_requests(FASTCGI);
+        Sentry::SDK->capture_message('child');
+        Sentry::SDK->flush(5);
+        print {$writer} sender()->_child;
+        close $writer;
+        POSIX::_exit(0);
+      }
+      close $writer;
+      my $childs = <$reader>;
+      waitpid $pid, 0;
+
+      is_deeply [$childs ne $parents, sent($sentry)], [1, [qw(parent child)]];
+    };
+
+    it 'drops envelopes beyond transport_queue_size' => sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+      my (undef, $sender)
+        = stopped_sender($sentry, transport_queue_size => 1);
+
+      my $stderr = capture_stderr {
+        Sentry::SDK->capture_message($_) for qw(sent dropped dropped);
+      };
+      kill 'CONT', $sender->_child;
+      Sentry::SDK->flush(5);
+
+      is_deeply [discarded(), sent($sentry), $stderr =~ /busy, dropping/],
+        [
+          [{ reason => 'queue_overflow', category => 'error', quantity => 2 }],
+          ['sent'], 1
+        ];
+    };
+
+    # E.g. at exit, when Sentry is slow
+    it 'sends events before transactions it got meanwhile' => sub {
+      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 4);
+      my ($transport, $sender) = stopped_sender($sentry);
+
+      my $transaction = Sentry::Envelope->new->add_item(
+        Sentry::Envelope::Item->new(type => 'transaction'));
+      $transport->send_envelope($_)
+        for $transaction, event('first'), $transaction, event('second');
+      kill 'CONT', $sender->_child;
+      my $flushed = Sentry::SDK->flush(10);
+
+      is_deeply [$flushed, $sender->_inflight, sent($sentry)],
+        [1, [], [qw(first second transaction transaction)]];
+    };
+
+    it 'sends without a sender that cannot start' => sub {
+      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+
+      no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+      local *Sentry::Transport::SenderProcess::_perl
+        = sub () {'/nonexistent/perl'};
+      my $stderr = capture_stderr {
+        Sentry::SDK->capture_message($_) for qw(first second);
+        Sentry::SDK->flush(5);
+      };
+
+      is_deeply [sent($sentry), [$stderr =~ /(could not start)/]],
+        [[qw(first second)], ['could not start']];
+    };
+
+    it 'is not used with background_sender off' => sub {
+      Sentry::SDK->init({
+        dsn => 'http://key@127.0.0.1:9/1', background_sender => 0 });
+      is sender(), undef;
+    };
+  };
+
+  # Many workers (mod_perl), or a loop sending in the background already
+  it 'is used under mod_perl and Mojo::IOLoop with background_sender on' =>
+    sub {
+      my %used;
+      for my $server (MOD_PERL, MOJO, PSGI) {
+        Sentry::Runtime->serves_requests($server);
+        for my $on (undef, 1) {
+          Sentry::SDK->init({
+            dsn => 'http://key@127.0.0.1:9/1', background_sender => $on, });
+          my $transport = Sentry::SDK->get_client->transport;
+          $used{$server}{ $on // 'default' } = !!$transport->_sender_process(1);
+          Sentry::Transport::SenderProcess->reset_all;
+        }
+      }
+
+      is_deeply \%used,
+      {
+        mod_perl => { default => !!0, 1 => !!1 },
+        mojo     => { default => !!0, 1 => !!1 },
+        psgi     => { default => !!1, 1 => !!1 },
+      };
+    };
+
+  it 'is not used by short processes (CGI, scripts)' => sub {
+    Sentry::SDK->init({ dsn => 'http://key@127.0.0.1:9/1' });
+    is sender(), undef;
+  };
+};
+
+runtests;

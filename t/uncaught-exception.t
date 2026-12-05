@@ -47,8 +47,7 @@ sub without_sdk ($code) {
 # The events a program sends to a Sentry server before it exits; the SDK
 # is initialized from the environment (Sentry::SDK::Auto)
 sub sent_at_exit ($code) {
-  my $server
-    = Local::HttpServer->start("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  my $server = Local::HttpServer->start(Local::HttpServer->ok);
   local $ENV{SENTRY_DSN} = 'http://key@127.0.0.1:' . $server->port . '/1';
   capture {
     system $^X, (map {"-I$_"} grep { !ref } @INC), '-MSentry::SDK::Auto', '-e',
