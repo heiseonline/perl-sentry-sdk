@@ -235,7 +235,7 @@ describe 'Release health' => sub {
 
     it 'sends them at the end of a request at most every minute' => sub {
       init();
-      Sentry::SDK->get_client->_buffers->{sessions}->interval(0);
+      Sentry::SDK->get_client->buffers->get('sessions')->interval(0);
       request();
       my $after_one = scalar sessions->@*;
       request();

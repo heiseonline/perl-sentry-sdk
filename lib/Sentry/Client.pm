@@ -4,9 +4,10 @@ use Sentry::Base -base;
 use Sentry::JSON                        qw(false true);
 use List::Util                          qw(any);
 use Sentry::Attachment                  ();
-use Sentry::Attributes                  qw(typed_attributes);
-use Sentry::Client::Buffer::Batch       ();
-use Sentry::Client::Buffer::Sessions    ();
+use Sentry::Client::Buffers             ();
+use Sentry::Client::Feedback            ();
+use Sentry::Client::ReleaseHealth       ();
+use Sentry::Client::Telemetry           ();
 use Sentry::Client::Monitor             ();
 use POSIX                               ();
 use Scalar::Util                        qw(blessed reftype);
@@ -26,14 +27,13 @@ use Sentry::Stacktrace::Origin          ();
 use Sentry::Stacktrace::Registry        ();
 use Sentry::Envelope                    ();
 use Sentry::Envelope::Item              ();
-use Sentry::Runtime                     ();
 use Sentry::Session                     qw(APPLICATION);
 use Sentry::Transport::ClientReports
   qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
 use Sentry::Transport::Http ();
-use Sentry::Util qw(is_finite_number random truncate uuid4 without_empty);
-use Time::HiRes  qw(time);
-use Sentry::Try  qw(try_catch);
+use Sentry::Util            qw(random truncate uuid4 without_empty);
+use Time::HiRes             qw(time);
+use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
@@ -55,35 +55,15 @@ has transport => sub ($self) {
 has _closed => 0;
 has integrations =>
   sub ($self) { Sentry::Integration->resolve($self->_options) };
-has _application_session => undef;
 
-# By the type of the envelope items they send. Logs go in batches of at
-# most 100 (the most an envelope may carry), metrics of 1000, as in
-# sentry-python; sessions are counted for a minute.
-has _buffers => sub {
-  return {
-    sessions     => Sentry::Client::Buffer::Sessions->new,
-    log          => _batch(log          => 100),
-    trace_metric => _batch(trace_metric => 1000),
-  };
-};
-
-sub _batch ($item_type, $max_items) {
-  return Sentry::Client::Buffer::Batch->new(
-    item_type => $item_type,
-    max_items => $max_items
-  );
-}
-
-# The order in which they are sent at a flush
-use constant _BUFFERS => qw(sessions log trace_metric);
-
-# sentry.timestamp.sequence of the metrics: their order within a
-# timestamp, counted from the init
-has _metric_sequence => 0;
-
-# The item types whose before_send hook is running
-has _in_telemetry_hook => sub { {} };
+# Like sentry-python's client with its batchers and session flusher: what
+# is sent in batches and how logs, metrics and sessions get there is kept
+# apart from the events
+has buffers => sub ($self) { Sentry::Client::Buffers->new(client => $self) };
+has _telemetry =>
+  sub ($self) { Sentry::Client::Telemetry->new(client => $self) };
+has _release_health =>
+  sub ($self) { Sentry::Client::ReleaseHealth->new(client => $self) };
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
@@ -320,212 +300,30 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
   return $self->_capture_event($event, $hint, $scope);
 }
 
-# https://develop.sentry.dev/sdk/telemetry/feedbacks/
-use constant _FEEDBACK_FIELDS => {
-  associated_event_id => 'associated_event_id',
-  email               => 'contact_email',
-  message             => 'message',
-  name                => 'name',
-  url                 => 'url',
-};
-
-# Sentry rejects longer messages
-use constant _MAX_FEEDBACK_LENGTH => 4096;
-
 # Returns the event id, or undef if the feedback was not sent
 sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
-  my %feedback = $feedback->%*;
-  if (my @unknown = sort grep { !_FEEDBACK_FIELDS->{$_} } keys %feedback) {
-    logger->warn("Ignoring unknown feedback fields @unknown");
-    delete @feedback{@unknown};
-  }
-  if (!defined $feedback{message} || $feedback{message} !~ /\S/) {
-    logger->warn('Dropping feedback without message');
-    return undef;
-  }
-  if (length $feedback{message} > _MAX_FEEDBACK_LENGTH) {
-    logger->warn('Cutting the feedback message at '
-        . _MAX_FEEDBACK_LENGTH
-        . ' characters, Sentry rejects longer ones');
-    $feedback{message} = truncate("$feedback{message}", _MAX_FEEDBACK_LENGTH);
-  }
-  if (defined $feedback{associated_event_id}) {
-    my $id = $feedback{associated_event_id} =~ tr/-//dr;
-    if ($id =~ /\A[0-9a-fA-F]{32}\z/) {
-      $feedback{associated_event_id} = lc $id;
-    } else {
-      logger->warn(
-        "Ignoring associated_event_id '$feedback{associated_event_id}': no event id"
-      );
-      delete $feedback{associated_event_id};
-    }
-  }
-
-  return $self->_capture_event(
-    {
-      type     => 'feedback',
-      level    => Sentry::Severity->Info,
-      contexts => {
-        feedback => {
-          map  { (_FEEDBACK_FIELDS->{$_} => "$feedback{$_}") }
-          grep { defined $feedback{$_} } keys %feedback
-        }
-      },
-    },
-    $hint, $scope
-  );
+  my $event = Sentry::Client::Feedback->event($feedback) // return undef;
+  return $self->_capture_event($event, $hint, $scope);
 }
 
-# Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
-# https://develop.sentry.dev/sdk/telemetry/metrics/. Unlike events, they
-# take only the trace, the span and the user of $scope.
-
-use constant _SEVERITY_NUMBERS =>
-  { trace => 1, debug => 5, info => 9, warn => 13, error => 17, fatal => 21 };
-
+# Logs and metrics, see Sentry::Client::Telemetry
 sub capture_log ($self, $log, $scope = undef) {
   return if $self->_closed;
-
-  my $level  = $log->{level} // '';
-  my $number = _SEVERITY_NUMBERS->{$level};
-  return logger->warn("Dropping a log of unknown level '$level'") if !$number;
-  return logger->warn('Dropping a log without body') if !defined $log->{body};
-
-  $self->_buffer(
-    log => {
-      timestamp       => $log->{timestamp} // time,
-      level           => $level,
-      severity_number => $number,
-      body            => "$log->{body}",
-      $self->_trace_fields($scope),
-      attributes => {
-        $self->_default_attributes($scope),
-        $self->_scrubbed_attributes($log->{attributes})->%*
-      },
-    }
-  );
+  $self->_telemetry->capture_log($log, $scope);
   return;
 }
-
-use constant _METRIC_TYPES =>
-  { map { ($_ => 1) } qw(counter gauge distribution) };
 
 sub capture_metric ($self, $metric, $scope = undef) {
   return if $self->_closed;
-
-  my ($type, $name, $value) = $metric->@{qw(type name value)};
-  my $problem
-    = !_METRIC_TYPES->{ $type // '' } ? "unknown type '@{[ $type // '' ]}'"
-    : !defined $name || ref $name || !length $name ? 'no name'
-    : !is_finite_number($value)                    ? 'no finite number as value'
-    :                                                undef;
-  return logger->warn(sprintf q{Dropping the metric '%s': %s}, $name // '',
-    $problem)
-    if defined $problem;
-
-  my $sequence = $self->_metric_sequence;
-  $self->_metric_sequence($sequence + 1);
-  $self->_buffer(
-    trace_metric => {
-      timestamp => $metric->{timestamp} // time,
-      type      => $type,
-      name      => "$name",
-      value     => 0+ $value,
-      defined $metric->{unit} ? (unit => "$metric->{unit}") : (),
-      $self->_trace_fields($scope),
-      attributes => {
-        $self->_default_attributes($scope),
-        'sentry.timestamp.sequence' => $sequence,
-        $self->_scrubbed_attributes($metric->{attributes})->%*
-      },
-    }
-  );
+  $self->_telemetry->capture_metric($metric, $scope);
   return;
 }
 
-# Without scope, the trace of the unit of work
-sub _trace_fields ($self, $scope) {
-  my ($trace_id, $span_id)
-    = ($scope // Sentry::Scope->get_isolation_scope)->trace_ids;
-  return (trace_id => $trace_id, defined $span_id ? (span_id => $span_id) : ());
-}
-
-# Like sentry-python, the user only with send_default_pii
-sub _default_attributes ($self, $scope) {
-  my $options = $self->_options;
-  my $sdk     = $self->_sdk // {};
-  my $user    = ($options->{send_default_pii} && $scope && $scope->user) || {};
-  my %attributes = (
-    'sentry.sdk.name'    => $sdk->{name},
-    'sentry.sdk.version' => $sdk->{version},
-    'sentry.environment' => $options->{environment},
-    'sentry.release'     => $options->{release},
-    'server.address'     => $options->{server_name},
-    'user.id'            => defined $user->{id} ? "$user->{id}" : undef,
-    'user.name'          => $user->{username},
-    'user.email'         => $user->{email},
-  );
-  return
-    map { ($_ => $attributes{$_}) }
-    grep { defined $attributes{$_} } keys %attributes;
-}
-
-# The application's attributes are scrubbed like the extra data of an
-# event, by the event scrubber in effect: it may scrub nothing else
-sub _scrubbed_attributes ($self, $attributes) {
-  return {} if !$attributes;
-  my $scrubber = $self->_event_scrubber or return $attributes;
-  my $scrubbed = $scrubber->event({ extra => $attributes });
-  return
-       ref $scrubbed eq 'HASH'
-    && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {};
-}
-
-sub _sdk ($self) {
+sub sdk_metadata ($self) {
   return ($self->_options->{_metadata} // {})->{sdk};
 }
 
-use constant _TELEMETRY_HOOK =>
-  { log => 'before_send_log', trace_metric => 'before_send_metric' };
-
-# The hook sees attributes as they were given; they are typed after it
-# A hook logging through the SDK would log again and again: what it logs
-# is dropped, as in sentry-python. A metric recorded in before_send_log is
-# no recursion and is sent.
-sub _buffer ($self, $type, $telemetry) {
-  my $in_hook   = $self->_in_telemetry_hook;
-  my $hook_name = _TELEMETRY_HOOK->{$type};
-  return logger->log("Dropping a $type captured in $hook_name")
-    if $in_hook->{$type};
-  if (my $hook = $self->_options->{$hook_name}) {
-    local $in_hook->{$type} = !!1;    ## no critic (Variables::ProhibitLocalVars)
-    my ($result, $failed) = _call_hook($hook_name, $hook, $telemetry, {}, 'it');
-    return $self->_discard_telemetry(CALLBACK_ERROR, $type, $telemetry)
-      if $failed;
-    return $self->_discard_telemetry(BEFORE_SEND, $type, $telemetry)
-      if ref $result ne 'HASH';
-    if (defined $result->{attributes} && ref $result->{attributes} ne 'HASH') {
-      logger->error(
-        "$hook_name returned attributes that are no hash, dropping it");
-      return $self->_discard_telemetry(CALLBACK_ERROR, $type, $telemetry);
-    }
-    $telemetry = $result;
-  }
-
-  my $buffer = $self->_buffers->{$type};
-  $self->_send_buffer($buffer) if $buffer->add(_serialized($telemetry));
-  return;
-}
-
-sub _discard_telemetry ($self, $reason, $type, $telemetry) {
-  logger->log("A $type was discarded by " . _TELEMETRY_HOOK->{$type});
-  my $item
-    = Sentry::Envelope::Item->for_batch($type, [_serialized($telemetry)]);
-  $self->_record_lost_item($reason, $item);
-  return;
-}
-
-sub _record_lost_item ($self, $reason, $item) {
+sub record_lost_item ($self, $reason, $item) {
   try_catch(
     sub { $self->transport->record_lost_item($reason, $item) },
     sub ($error) { logger->error("Recording a discard failed: $error") }
@@ -533,36 +331,10 @@ sub _record_lost_item ($self, $reason, $item) {
   return;
 }
 
-# A hook may have broken the attributes of what it then dropped
-sub _serialized ($telemetry) {
-  my $attributes = $telemetry->{attributes};
-  return { $telemetry->%*,
-    attributes =>
-      typed_attributes(ref $attributes eq 'HASH' ? $attributes : {}), };
-}
-
-sub _send_buffer ($self, $buffer) {
-  my @items = $buffer->take_items or return;
-  try_catch(
-    sub { $self->_send_items(@items) },
-    sub ($error) {
-      my %types = map { ($_->type => 1) } @items;
-      logger->error(
-        "Sending buffered @{[ sort keys %types ]} failed: $error");
-      $self->_record_lost_item(INTERNAL_SDK_ERROR, $_) for @items;
-    }
-  );
-  return;
-}
-
 # Sends what must not wait for the next request, e.g. when a request has
 # ended: the logs and metrics collected. Only the named buffers if any.
 sub send_buffered ($self, @names) {
-  my $buffers = $self->_buffers;
-  @names = grep { $buffers->{$_}->sends_at_request_end } _BUFFERS if !@names;
-  for my $name (@names) {
-    $self->_send_buffer($buffers->{$name} // die "No buffer $name\n");
-  }
+  $self->buffers->send_buffered(@names);
   return;
 }
 
@@ -570,10 +342,7 @@ sub send_buffered ($self, @names) {
 # such as the manager of a preforking server, sends its logs, metrics and
 # sessions here instead of at exit. Returns whether anything was sent.
 sub send_due ($self, $now = time) {
-  my $buffers = $self->_buffers;
-  my @due     = grep { $buffers->{$_}->is_due($now) } _BUFFERS;
-  $self->_send_buffer($buffers->{$_}) for @due;
-  return !!@due;
+  return $self->buffers->send_due($now);
 }
 
 # Closes the connection the transport keeps open, e.g. before a server
@@ -627,7 +396,7 @@ sub _record_discard ($self, $reason, $event) {
 # shutdown_timeout, as in sentry-python). Returns whether all was sent. See
 # Sentry::SDK->flush.
 sub flush ($self, $timeout = undef) {
-  $self->_send_buffer($self->_buffers->{$_}) for _BUFFERS;
+  $self->buffers->send_all;
   return $self->transport->flush($timeout
       // $self->_options->{shutdown_timeout});
 }
@@ -641,86 +410,38 @@ sub close ($self, $timeout = undef) {
   return $flushed;
 }
 
-# A release health session on $scope, the isolation scope of the program
-# (mode application) or a request (mode request). Sessions belong to a
-# release: undef without one.
+# Release health, see Sentry::Client::ReleaseHealth. A closed client starts
+# no sessions; sessions end with it.
 sub start_session ($self, $scope, $mode = APPLICATION) {
   return undef if $self->_closed;
-  my $options = $self->_options;
-  return undef if !defined $options->{release};
-
-  my $session = Sentry::Session->start(
-    mode        => $mode,
-    release     => $options->{release},
-    environment => $options->{environment},
-    user        => $scope->user,
-  );
-  if ($mode eq APPLICATION) {
-    $self->end_application_session;
-    $self->_application_session($session);
-  }
-  $scope->session($session);
-  return $session;
+  return $self->_release_health->start_session($scope, $mode);
 }
 
-# Initializing again with the same release and environment (e.g. by a
-# framework plugin after the application) continues the session of the
-# program. Otherwise the previous client ends it when it is closed: the
-# attributes of a session must not change.
 sub continue_application_session ($self, $scope, $previous) {
-  my $session = $previous->isa(__PACKAGE__) && $previous->_application_session;
-  my $options = $self->_options;
-  if ( $session
-    && !$session->is_ended
-    && $session->belongs_to_this_process
-    && defined $options->{release}
-    && $session->release eq $options->{release}
-    && $session->environment eq $options->{environment}) {
-    $previous->_application_session(undef);
-    $self->_application_session($session);
-    $scope->session($session);
-    return $session;
-  }
-
-  $scope->session(undef);
-  return $self->start_session($scope);
+  return $self->_release_health->continue_application_session($scope,
+    $previous->isa(__PACKAGE__) ? $previous->_release_health : undef);
 }
 
 sub end_session ($self, $session, $status = undef) {
-  $session->end($status);
-  $self->capture_session($session);
+  $self->_release_health->end_session($session, $status);
   return;
 }
 
 # Ends the session of the program, see Sentry::SDK->end_session
 sub end_application_session ($self, $status = undef) {
-  my $session = $self->_application_session // return;
-  $self->_application_session(undef);
-  $self->end_session($session, $status);
+  $self->_release_health->end_application_session($status);
   return;
 }
 
-# Ended sessions wait to be sent with others, at most a minute
 sub capture_session ($self, $session) {
-  return if $self->_closed || !$session->belongs_to_this_process;
-
-  # A program serving requests has no session of its own, see
-  # https://develop.sentry.dev/sdk/telemetry/sessions/#server-mode
-  return logger->log('Not sending the session of a web application')
-    if $session->mode eq APPLICATION && Sentry::Runtime->is_web_application;
-
-  # At exit, e.g. a request a FastCGI loop left unfinished, which an END
-  # block running after the flush of Sentry::SDK ends
-  my $buffer = $self->_buffers->{sessions};
-  $self->_send_buffer($buffer)
-    if $buffer->add($session) || ${^GLOBAL_PHASE} eq 'END';
+  $self->_release_health->capture_session($session);
   return;
 }
 
-sub _send_items ($self, @items) {
+sub send_items ($self, @items) {
   while (my @batch = splice @items, 0, _MAX_ITEMS_PER_ENVELOPE) {
     $self->transport->send_envelope(
-      Sentry::Envelope->for_items($self->_dsn, $self->_sdk, @batch));
+      Sentry::Envelope->for_items($self->_dsn, $self->sdk_metadata, @batch));
   }
   return;
 }
@@ -731,12 +452,9 @@ sub _send_items ($self, @items) {
 sub capture_check_in ($self, $check_in) {
   return undef if $self->_closed;
   my $options = $self->_options;
-  $self->_send_items(Sentry::Envelope::Item->new(
-    type    => 'check_in',
-    payload => $check_in->to_payload(
-      release     => $options->{release},
-      environment => $options->{environment},
-    ),
+  $self->send_items($check_in->to_envelope_item(
+    release     => $options->{release},
+    environment => $options->{environment},
   ));
   return $check_in->check_in_id;
 }
@@ -897,7 +615,7 @@ sub _apply_integrations_metadata ($self, $event) {
 sub _prepare_event ($self, $event, $scope, $hint = undef) {
   my %prepared = (
     $event->%*,
-    sdk       => ($self->_options->{_metadata} // {})->{sdk},
+    sdk       => $self->sdk_metadata,
     platform  => 'perl',
     event_id  => $event->{event_id}  // ($hint // {})->{event_id} // uuid4(),
     timestamp => $event->{timestamp} // time,
@@ -927,7 +645,7 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
 
   return undef if !$result;
   my $normalized = $self->_normalize_event($result);
-  my $scrubber   = $self->_event_scrubber;
+  my $scrubber   = $self->event_scrubber;
   return $scrubber ? $scrubber->event($normalized) : $normalized;
 }
 
@@ -976,7 +694,7 @@ sub _attachment ($given) {
 
 # The application's scrubber, none if it turned scrubbing off, else one of
 # the options. Not kept: tests and update_callbacks replace the options.
-sub _event_scrubber ($self) {
+sub event_scrubber ($self) {
   my $scrubber = $self->_options->{event_scrubber};
   return $scrubber // Sentry::DataScrubber->from_options($self->_options);
 }
@@ -1018,7 +736,7 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   if (my $callback = $options->{$callback_name}) {
     my $spans = _span_count($prepared);
     my ($result, $failed)
-      = _call_hook($callback_name, $callback, $prepared, $hint);
+      = $self->call_hook($callback_name, $callback, $prepared, $hint);
     return $self->_discard(CALLBACK_ERROR, $callback_name, $prepared)
       if $failed;
     return $self->_discard(BEFORE_SEND, $callback_name, $prepared)
@@ -1049,7 +767,7 @@ sub _span_count ($event) {
 
 # Errors of the application's code must name it, or they look like SDK
 # bugs. Returns the result and whether the hook failed.
-sub _call_hook ($name, $hook, $data, $hint, $what = 'the event') {
+sub call_hook ($self, $name, $hook, $data, $hint, $what = 'the event') {
   return try_catch(
     sub { (scalar $hook->($data, $hint), 0) },
     sub ($error) {
@@ -1325,6 +1043,25 @@ C<in_app_include>, C<in_app_exclude>, C<include_source_context>) imply.
 
 Records data the SDK dropped for the client reports, see
 L<Sentry::Transport/"record_lost_event">.
+
+=head2 buffers, send_items, record_lost_item
+
+What is sent in batches (L<Sentry::Client::Buffers>), sending envelope
+items (at most 100 per envelope), and recording one that was dropped for
+the client reports.
+
+=head2 call_hook
+
+  my ($result, $failed) = $client->call_hook($name, $hook, $data, \%hint);
+
+Calls a hook of the application (L<Sentry::SDK/"before_send"> etc.) and
+returns its result and whether it died; an error is logged with the
+hook's name.
+
+=head2 event_scrubber, sdk_metadata
+
+The scrubber in effect (C<undef> if scrubbing is off), and the C<sdk> data
+of events and envelopes.
 
 =head1 SEE ALSO
 

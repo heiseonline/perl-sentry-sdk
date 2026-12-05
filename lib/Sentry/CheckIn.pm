@@ -1,9 +1,10 @@
 package Sentry::CheckIn;
 use Sentry::Base -base;
 
-use Exporter     qw(import);
-use List::Util   qw(any);
-use Sentry::Util qw(is_finite_number uuid4);
+use Exporter               qw(import);
+use List::Util             qw(any);
+use Sentry::Envelope::Item ();
+use Sentry::Util           qw(is_finite_number uuid4);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/
 
@@ -141,6 +142,13 @@ sub to_payload ($self, %client) {
   $payload{contexts}       = { trace => { trace_id => $self->trace_id } }
     if defined $self->trace_id;
   return \%payload;
+}
+
+sub to_envelope_item ($self, %client) {
+  return Sentry::Envelope::Item->new(
+    type    => 'check_in',
+    payload => $self->to_payload(%client),
+  );
 }
 
 1;
