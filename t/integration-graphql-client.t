@@ -15,7 +15,10 @@ use Sentry::Integration::GraphQLClient;
 use Sentry::Integration::HttpTiny;
 use Sentry::JSON qw(encode_json true);
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 # For GraphQL::Client with a user agent returning Futures
 my $Has_future = eval { require Future; 1 };
@@ -61,7 +64,7 @@ sub server ($body, $status = '200 OK', $count = 1) {
 }
 
 describe 'Sentry::Integration::GraphQLClient' => sub {
-  my ($transport, $span);
+  my ($transport, $span, $clock);
 
   my $init = sub (%options) {
     Sentry::Scope->_reset;
@@ -98,10 +101,14 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
     ];
   };
 
-  before each => sub { $init->() };
+  before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
+    $init->();
+  };
 
   after each => sub {
     Sentry::Scope->_reset;
+    $clock->unfreeze;
   };
 
   it 'adds the operation of the document to the span of the request' => sub {
@@ -261,21 +268,19 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       return $in_unit->(
         $scopes,
         sub {
-          return [
-            map  { my %crumb = $_->%*; delete $crumb{timestamp}; \%crumb }
-            grep { $_->{category} eq 'graphql' }
-              Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-          ];
+          return [grep { $_->{category} eq 'graphql' }
+              Sentry::Scope->get_isolation_scope->breadcrumbs->@*];
         }
       );
     };
     my $breadcrumb = sub (%data) {
       return {
-        type     => 'error',
-        category => 'graphql',
-        level    => 'error',
-        message  => 'GraphQL errors',
-        data     => {
+        timestamp => EPOCH,
+        type      => 'error',
+        category  => 'graphql',
+        level     => 'error',
+        message   => 'GraphQL errors',
+        data      => {
           'graphql.operation.name' => 'GetUser',
           'graphql.operation.type' => 'query',
           %data,

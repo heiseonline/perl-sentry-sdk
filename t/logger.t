@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Capture::Tiny qw(capture capture_stderr);
 use Sentry::Logger;
+use Sentry::Clock;
 
 sub printed_contexts ($sentry_debug, @contexts) {
   local $ENV{SENTRY_DEBUG} = $sentry_debug;
@@ -64,17 +65,18 @@ describe 'Sentry::Logger' => sub {
   };
 
   describe 'warn() and error()' => sub {
-    my $logger;
-    my $now;
+    my ($logger, $now);
 
     before each => sub {
       $now    = 1000;
       $logger = Sentry::Logger->new(active_contexts => []);
     };
 
+    # The system's monotonic clock: a test's frozen one does not count
     around sub ($example) {
-      no warnings 'redefine';
-      local *Time::HiRes::time = sub {$now};
+      no warnings qw(prototype redefine);
+      local *Sentry::Clock::system_monotonic
+        = sub : prototype() { return $now };
       $example->();
     };
 

@@ -4,9 +4,11 @@ use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
 use Sentry::Tracing::Span;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Transaction;
 use Test::More;
-use Time::HiRes;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 describe 'Sentry::Tracing::Span' => sub {
   my $span;
@@ -85,15 +87,52 @@ describe 'Sentry::Tracing::Span' => sub {
     is $span->status => 'ok';
   };
 
-  it 'start_timestamp defaults to the creation time' => sub {
-    my $before = Time::HiRes::time;
-    ok(Sentry::Tracing::Span->new->start_timestamp >= $before);
+  # Taken when first read, the start came after the end of a span read
+  # only once finished
+  it 'starts when made, ends after the time it took' => sub {
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
+    my $span  = Sentry::Tracing::Span->new;
+    $clock->advance(1.5);
+    $span->finish;
+    $clock->advance(1);
+
+    is_deeply [$span->start_timestamp, $span->timestamp],
+      [EPOCH, EPOCH + 1.5];
   };
 
-  it 'finish()' => sub {
-    ok !defined $span->timestamp;
-    $span->finish();
-    ok defined $span->timestamp;
+  it 'lasts what the monotonic clock says, whatever the wall clock shows' =>
+    sub {
+      my $clock = Sentry::Test::Clock->freeze(EPOCH);
+      my $span  = Sentry::Tracing::Span->new;
+      my $child = $span->start_child;
+      $clock->advance(2)->set_wall_clock(EPOCH - 3600);
+      $_->finish for $child, $span;
+
+      is_deeply [map { [$_->start_timestamp, $_->timestamp] } $span, $child],
+      [[EPOCH, EPOCH + 2], [EPOCH, EPOCH + 2]];
+    };
+
+  it 'ends by the wall clock when given its start' => sub {
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
+    my $given = Sentry::Tracing::Span->new(start_timestamp => EPOCH - 10);
+    my $set   = Sentry::Tracing::Span->new->start_timestamp(EPOCH - 5);
+    $clock->advance(1);
+    $_->finish for $given, $set;
+
+    is_deeply [map { [$_->start_timestamp, $_->timestamp] } $given, $set],
+      [[EPOCH - 10, EPOCH + 1], [EPOCH - 5, EPOCH + 1]];
+  };
+
+  it 'finishes once' => sub {
+    my $clock = Sentry::Test::Clock->freeze(EPOCH);
+    my $span  = Sentry::Tracing::Span->new;
+    my @ends  = ($span->timestamp);
+    $clock->advance(1);
+    $span->finish;
+    $clock->advance(1);
+    $span->finish;
+
+    is_deeply [@ends, $span->timestamp], [undef, EPOCH + 1];
   };
 
   describe 'TO_JSON()' => sub {

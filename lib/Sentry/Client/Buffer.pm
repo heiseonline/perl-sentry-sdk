@@ -1,7 +1,8 @@
 package Sentry::Client::Buffer;
 use Sentry::Base -base;
 
-use Sentry::Clock ();
+use Sentry::Clock   ();
+use Sentry::Process ();
 
 # What a client sends in batches instead of one by one, like the batchers
 # and the session flusher of sentry-python: a buffer is due once it holds
@@ -17,8 +18,8 @@ has interval             => 5;
 has sends_at_request_end => !!1;
 
 has _count  => 0;
-has _oldest => undef;                 # when the first item came
-has _pid    => sub {$$};
+has _oldest => undef;                         # when the first item came
+has _owner  => sub { Sentry::Process->id };
 
 # Returns whether the buffer should be sent now
 sub add ($self, $item, $now = Sentry::Clock::monotonic()) {
@@ -55,8 +56,8 @@ sub forget         ($self) { die ref($self) . " cannot forget\n" }
 
 # A forked child starts empty: its parent sends what it collected
 sub _forget_parent ($self) {
-  return if $self->_pid == $$;
-  $self->_pid($$);
+  return if Sentry::Process->owns($self->_owner);
+  $self->_owner(Sentry::Process->id);
   $self->_reset;
   return;
 }

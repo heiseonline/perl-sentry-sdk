@@ -13,6 +13,7 @@ use Mock::Sentry::Sender;
 use Sentry::DSN;
 use Sentry::JSON qw(decode_json encode_json);
 use Sentry::SDK;
+use Sentry::Test::Clock;
 use Sentry::Transport::Http;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
@@ -164,24 +165,21 @@ describe 'Plack::Middleware::SentrySDK' => sub {
 
   # Requests are the release health of a server, not its processes
   it 'counts the requests as sessions' => sub {
+    my $clock = Sentry::Test::Clock->freeze(1_767_225_630);
     Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
     serve(uri => '/');
     serve(uri => '/capture');
     eval { serve(uri => '/dies') };
     Sentry::SDK->close;
 
-    is_deeply [
-      map {
-        my $payload = decode_json(encode_json($_->payload));
-        delete $_->{started} for $payload->{aggregates}->@*;
-        [$_->type, $payload];
-      } grep { $_->type =~ /\Asessions?\z/ }
-      map { $_->items->@* } $transport->envelopes->@*
-      ],
+    is_deeply [map { [$_->type, decode_json(encode_json($_->payload))]; }
+      grep { $_->type =~ /\Asessions?\z/ }
+      map  { $_->items->@* } $transport->envelopes->@*],
       [[
         sessions => {
           attrs      => { release => 'app@1.0', environment => 'production' },
-          aggregates => [{ exited => 2, crashed => 1 }],
+          aggregates => [{
+            started => '2026-01-01T00:00:00.000Z', exited => 2, crashed => 1 }],
         }
       ]];
   };
@@ -541,7 +539,7 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       eval { serve(uri => '/dies'); 1 } and fail 'the request must die';
 
       is_deeply [$sent->(),
-        [map { defined $_->{deadline} } $sender->requests->@*]],
+        [map { defined $_->{seconds_left} } $sender->requests->@*]],
         [['event', 'transaction'], [!!1, !!1]];
     };
 

@@ -4,6 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Errno                            qw(ENOTCONN);
 use Sentry::AtExit                   ();
 use Sentry::Integration::CGI::Output ();
+use Sentry::Process                  ();
 use Sentry::Web::CGIHeader           ();
 use Sentry::Web::Request             qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Env    ();
@@ -60,7 +61,8 @@ sub _stdin_listens () {
 
 # Forked children inherit the request, but its end is the parent's
 sub _serving () {
-  return $Serving && $Serving->{pid} == $$ ? $Serving : undef;
+  return $Serving
+    && Sentry::Process->owns($Serving->{owner}) ? $Serving : undef;
 }
 
 # The environment is read now: the script may change %ENV, e.g. for
@@ -69,7 +71,7 @@ sub _begin () {
   my $data   = Sentry::Web::RequestData::Env->new(environment => \%ENV);
   my $header = Sentry::Web::CGIHeader->new;
   my $state  = {
-    pid     => $$,
+    owner   => Sentry::Process->id,
     header  => $header,
     request => Sentry::Web::Request->begin(
       data            => $data,

@@ -7,8 +7,10 @@ use File::Spec                       ();
 use IO::Select                       ();
 use List::Util                       qw(any first min);
 use POSIX                            ();
+use Sentry::Clock                    ();
 use Sentry::JSON                     qw(encode_json);
 use Sentry::Logger                   qw(logger);
+use Sentry::Process                  ();
 use Sentry::Runtime                  ();
 use Sentry::Transport::ClientReports qw(INTERNAL_SDK_ERROR QUEUE_OVERFLOW);
 use Sentry::Transport::SenderProcess::Frame qw(
@@ -20,10 +22,9 @@ use Sentry::Transport::SenderProcess::Frame qw(
   frame
   READY
   take_frames
-  THROTTLED
+  THROTTLED_FOR
 );
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
-use Time::HiRes;
 
 # Like the background thread of sentry-python: a process serving requests
 # hands its envelopes to a sender process of its own and returns at once.
@@ -62,7 +63,7 @@ has queue_size => 100;
 has on_pending => undef;
 
 has _socket     => undef;
-has _started_at => undef;
+has _started_at => undef;         # by Sentry::Clock::system_monotonic
 has _ready      => 0;
 has _child      => undef;         # its pid, once ready
 has _in         => '';
@@ -74,8 +75,8 @@ has _flushes    => 0;
 has _flushed    => 0;
 has _lost       => sub { [] };    # [reason, envelope]
 
-# Until when (epoch) the sender drops envelopes on its own, as it told. A
-# new sender starts unthrottled and tells once it is not.
+# Until when (monotonic) the sender drops envelopes on its own, as it told.
+# A new sender starts unthrottled and tells once it is not.
 has _throttled_until => 0;
 
 # Why the sender cannot work in this process
@@ -85,19 +86,10 @@ has failed => undef;
 # not start, else those not yet written when it ended
 has _unsent => sub { [] };
 
-# Per process: a forked child starts senders of its own
-my $Pid = $$;
-my %Senders;    # configuration => sender
-
-sub _detect_fork () {
-  return if $Pid == $$;
-  $Pid = $$;
-
-  # The parent's sender ends with the parent, not with its children
-  $_->_close for values %Senders;
-  %Senders = ();
-  return;
-}
+# Per process (configuration => sender): a forked child starts senders of
+# its own. The parent's sender ends with the parent, not with its children.
+my $Senders = Sentry::Process->per_process(sub { {} },
+  sub ($inherited) { $_->_close for values $inherited->%* });
 
 sub is_supported ($class) {
   return $^O ne 'MSWin32' && !!$Config{d_fork};
@@ -105,23 +97,20 @@ sub is_supported ($class) {
 
 # The sender of this process for $config, made (not started) if missing
 sub for_config ($class, $config, %args) {
-  _detect_fork();
   my $key = encode_json($config);
-  return $Senders{$key} //= $class->new(config => $config, %args);
+  return $Senders->get->{$key} //= $class->new(config => $config, %args);
 }
 
 # The one for $config if this process has it
 sub existing ($class, $config) {
-  _detect_fork();
-  return $Senders{ encode_json($config) };
+  return $Senders->get->{ encode_json($config) };
 }
 
 # For Sentry::Transport::Queue, when a request ends: writes what the socket
 # did not take at once. A sender found ended leaves its envelopes to
 # on_pending: there may be no next event for long.
 sub pump_all ($class) {
-  _detect_fork();
-  for my $sender (grep { $_->_socket } values %Senders) {
+  for my $sender (grep { $_->_socket } values $Senders->get->%*) {
     $sender->_poll;
     my $on_pending = $sender->on_pending or next;
     $on_pending->($sender) if $sender->_lost->@* || $sender->_unsent->@*;
@@ -131,8 +120,8 @@ sub pump_all ($class) {
 
 # For tests: forgets the senders, which end
 sub reset_all ($class) {
-  $_->_close for values %Senders;
-  %Senders = ();
+  $_->_close for values $Senders->get->%*;
+  $Senders->clear;
   return;
 }
 
@@ -165,7 +154,8 @@ sub send ($self, $envelope) {
 # _RESTART_INTERVAL seconds; until then, the caller sends
 sub _may_start ($self) {
   return !defined $self->_started_at
-    || Time::HiRes::time >= $self->_started_at + _RESTART_INTERVAL;
+    || Sentry::Clock::system_monotonic()
+    >= $self->_started_at + _RESTART_INTERVAL;
 }
 
 sub is_running ($self) {
@@ -177,13 +167,13 @@ sub is_running ($self) {
 # up with the envelopes it gets (its queue is not full, the socket takes
 # more) and sends them (no rate limit or backoff, as it told). One that is
 # not running leaves the sending to the caller.
-sub is_healthy ($self, $now = Time::HiRes::time) {
+sub is_healthy ($self) {
   $self->_poll;
   return !!1 if !$self->_socket;
   return
        $self->_inflight->@* < $self->queue_size
     && !$self->_out->@*
-    && $self->_throttled_until <= $now;
+    && $self->_throttled_until <= Sentry::Clock::monotonic();
 }
 
 # What the caller has to record as lost: [reason, envelope]
@@ -201,7 +191,8 @@ sub take_unsent ($self) {
 }
 
 # Waits until the sender has sent (or dropped) what it got so far, and its
-# client reports, until $deadline (epoch). Returns whether it has.
+# client reports, until $deadline (a Sentry::Deadline). Returns whether it
+# has.
 sub flush ($self, $deadline) {
   $self->_poll;
   return 1 if !$self->_socket;
@@ -214,12 +205,11 @@ sub flush ($self, $deadline) {
     $self->_poll;
     last if $self->_flushed >= $flush;
     my $socket = $self->_socket or last;
-    my $left   = $deadline - Time::HiRes::time;
-    last if $left <= 0;
+    last if $deadline->has_passed;
 
     my $select = IO::Select->new($socket);
-    IO::Select->select($select, $self->_out->@* ? $select : undef, undef,
-      $left);
+    IO::Select->select($select, $self->_out->@* ? $select : undef,
+      undef, $deadline->remaining);
   }
   return $self->_flushed >= $flush;
 }
@@ -257,7 +247,7 @@ sub _start ($self) {
   undef $theirs;
   $mine->blocking(0);
 
-  $self->_socket($mine)->_started_at(Time::HiRes::time);
+  $self->_socket($mine)->_started_at(Sentry::Clock::system_monotonic());
   $self->_ready(0)->_child(undef)->_in('');
   $self->_handed(0)->_throttled_until(0);
   $self->_out([frame(CONFIG, encode_json($self->config))])->_offset(0);
@@ -397,10 +387,15 @@ sub _fail ($self, $reason) {
 
 # What the sender tells, by message type
 use constant _HEARD => {
-  READY,     sub ($self, $pid) { $self->_ready(1)->_child($pid) },
-  DONE,      sub ($self, $number) { $self->_done($number) },
-  FLUSHED,   sub ($self, $flush) { $self->_flushed($flush) },
-  THROTTLED, sub ($self, $until) { $self->_throttled_until($until) },
+  READY()   => sub ($self, $pid) { $self->_ready(1)->_child($pid) },
+  DONE()    => sub ($self, $number) { $self->_done($number) },
+  FLUSHED() => sub ($self, $flush) { $self->_flushed($flush) },
+
+  # In seconds from now: the clocks of the two processes need not agree
+  # (e.g. a test froze the worker's)
+  THROTTLED_FOR() => sub ($self, $seconds) {
+    $self->_throttled_until(Sentry::Clock::monotonic() + $seconds);
+  },
 };
 
 # Reads the sender's messages and writes what is pending

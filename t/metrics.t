@@ -7,6 +7,7 @@ use Sentry::Envelope::Item;
 use Sentry::JSON qw(decode_json encode_json);
 use Sentry::SDK;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Sys::Hostname qw(hostname);
 
@@ -42,6 +43,7 @@ describe 'Sentry::SDK->metrics' => sub {
 
   it 'sends counters, gauges and distributions with the default attributes' =>
     sub {
+      my $clock   = Sentry::Test::Clock->freeze(1_767_225_600);
       my $metrics = Sentry::SDK->metrics;
       $metrics->count('orders');
       $metrics->gauge('queue.length', 3, { attributes => { queue => 'mail' } });
@@ -58,37 +60,33 @@ describe 'Sentry::SDK->metrics' => sub {
         return ('sentry.timestamp.sequence' =>
           { type => 'integer', value => $number });
       };
-      my @metrics    = sent_metrics->@*;
-      my @timestamps = map { delete $_->{timestamp} } @metrics;
-
-      is_deeply [\@metrics, $timestamps[2]],
+      is_deeply sent_metrics,
       [
-        [
-          {
-            type       => 'counter',
-            name       => 'orders',
-            value      => 1,
-            trace_id   => trace_id,
-            attributes => { %defaults, $sequence->(0) },
-          },
-          {
-            type       => 'gauge',
-            name       => 'queue.length',
-            value      => 3,
-            trace_id   => trace_id,
-            attributes =>
-            { %defaults, $sequence->(1), queue => string('mail') },
-          },
-          {
-            type       => 'distribution',
-            name       => 'response.time',
-            value      => 12.5,
-            unit       => 'millisecond',
-            trace_id   => trace_id,
-            attributes => { %defaults, $sequence->(2) },
-          },
-        ],
-        1_700_000_000
+        {
+          timestamp  => 1_767_225_600,
+          type       => 'counter',
+          name       => 'orders',
+          value      => 1,
+          trace_id   => trace_id,
+          attributes => { %defaults, $sequence->(0) },
+        },
+        {
+          timestamp  => 1_767_225_600,
+          type       => 'gauge',
+          name       => 'queue.length',
+          value      => 3,
+          trace_id   => trace_id,
+          attributes => { %defaults, $sequence->(1), queue => string('mail') },
+        },
+        {
+          timestamp  => 1_700_000_000,
+          type       => 'distribution',
+          name       => 'response.time',
+          value      => 12.5,
+          unit       => 'millisecond',
+          trace_id   => trace_id,
+          attributes => { %defaults, $sequence->(2) },
+        },
       ];
     };
 

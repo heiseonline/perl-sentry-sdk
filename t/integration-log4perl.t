@@ -19,7 +19,10 @@ use Sentry::Integration::Logging;
 use Sentry::JSON qw(decode_json encode_json true);
 use Sentry::SDK;
 use Sentry::Stacktrace::Registry;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 my $transport;
 
@@ -71,10 +74,11 @@ sub events () {
 
 sub crumb ($level, $message, $category = 'My.App') {
   return {
-    type     => 'log',
-    level    => $level,
-    category => $category,
-    message  => $message
+    timestamp => EPOCH,
+    type      => 'log',
+    level     => $level,
+    category  => $category,
+    message   => $message
   };
 }
 
@@ -87,12 +91,17 @@ sub message_event ($level, $message, $logger = 'My.App') {
 }
 
 describe 'Sentry::Integration::Log4perl' => sub {
+  my $clock;
+
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     Sentry::Stacktrace::Registry->clear;
     init();
     configure_log4perl();
     Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
   };
+
+  after each => sub { $clock->unfreeze };
 
   it 'records breadcrumbs from INFO and events from ERROR on' => sub {
     my $log = Log::Log4perl->get_logger('My::App');

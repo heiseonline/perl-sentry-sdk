@@ -15,6 +15,7 @@ use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Severity;
+use Local::Fork qw(in_child);
 use Sentry::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
 use Sentry::Tracing::Transaction;
@@ -217,29 +218,31 @@ describe 'Sentry::Scope' => sub {
       it 'starts a trace of its own in the scope of the process' => sub {
         my $request = $process->clone->set_new_propagation_context;
         my $parent  = trace_ids($process, $request);
-        local $$ = $$ + 1;
-        my $child = trace_ids($process, $request);
+        my ($child, $again)
+          = in_child(
+            sub { (trace_ids($process, $request), trace_ids($process)) });
 
-        is_deeply [$child->[0] ne $parent->[0],
-          $child->[1], trace_ids($process)],
-          [1, $parent->[1], [$child->[0]]];
+        is_deeply [$child->[0] ne $parent->[0], $child->[1], $again],
+          [!!1, $parent->[1], [$child->[0]]];
       };
 
       it 'keeps a trace the child set itself' => sub {
-        local $$ = $$ + 1;
-        my $own = Sentry::Tracing::PropagationContext->new;
-        $process->propagation_context($own);
-
-        is $process->propagation_context, $own;
+        is_deeply [
+          in_child(sub {
+            my $own = Sentry::Tracing::PropagationContext->new;
+            $process->propagation_context($own);
+            $process->propagation_context == $own;
+          })
+          ],
+          [!!1];
       };
 
       it 'goes on with a trace the parent continued' => sub {
         my $trace_id = '771a43a4192642f0b136d5159a501700';
         $process->continue_trace(
           { 'sentry-trace' => "$trace_id-b0e6f15b45c36b12" });
-        local $$ = $$ + 1;
 
-        is_deeply trace_ids($process), [$trace_id];
+        is_deeply [in_child(sub { trace_ids($process) })], [[$trace_id]];
       };
     };
 
@@ -365,7 +368,7 @@ describe 'Sentry::Scope' => sub {
         transaction_name       => 'import',
         user                   => { id => 1 },
         _hidden_breadcrumbs    => { 1  => { message => 'hidden' } },
-        _trace_pid             => $$,
+        _trace_owner           => Sentry::Process->id,
       );
     };
 
@@ -415,7 +418,7 @@ describe 'Sentry::Scope' => sub {
           transaction_name       => 'same',
           user                   => 'copy',
           _hidden_breadcrumbs    => 'copy',
-          _trace_pid             => 'none',
+          _trace_owner           => 'none',
         };
     };
 
@@ -443,7 +446,7 @@ describe 'Sentry::Scope' => sub {
           transaction_name       => 'none',
           user                   => 'none',
           _hidden_breadcrumbs    => 'other',
-          _trace_pid             => 'same',
+          _trace_owner           => 'same',
         };
     };
 

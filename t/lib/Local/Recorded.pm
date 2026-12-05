@@ -2,25 +2,16 @@ package Local::Recorded;
 use Sentry::Base;
 
 use Exporter 'import';
-use List::Util   qw(all);
-use Scalar::Util qw(looks_like_number);
 use Sentry::Scope;
-use Test::More ();
 
 our @EXPORT_OK = qw(breadcrumbs recorded_spans spans_of);
 
 # What the integration tests compare of what the SDK recorded
 
-# The breadcrumbs of the isolation scope, without their timestamps, which
-# must be numbers
+# Copies of the breadcrumbs of the isolation scope, timestamps included:
+# freeze the clock (Sentry::Test::Clock) to compare them whole
 sub breadcrumbs () {
-  my @crumbs
-    = map { +{%$_} } Sentry::Scope->get_isolation_scope->breadcrumbs->@*;
-  my @timestamps = map { delete $_->{timestamp} } @crumbs;
-  local $Test::Builder::Level = $Test::Builder::Level + 1;
-  Test::More::ok((all { looks_like_number($_) } @timestamps),
-    'the breadcrumbs have timestamps');
-  return \@crumbs;
+  return [map { +{%$_} } Sentry::Scope->get_isolation_scope->breadcrumbs->@*];
 }
 
 # The spans of the transaction (an event) as [op, description, status,

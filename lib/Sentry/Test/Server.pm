@@ -8,13 +8,14 @@ use IO::Socket::INET          ();
 use IO::Uncompress::Gunzip    qw(gunzip);
 use List::Util                qw(any);
 use POSIX                     ();
+use Sentry::Deadline          ();
 use Sentry::Envelope          ();
 use Sentry::JSON              qw(decode_json encode_json);
+use Sentry::Process           ();
 use Sentry::Transport::Memory ();
 use Sentry::Try               qw(try_catch);
 use Sentry::Util              qw(is_finite_number);
 use Storable                  ();
-use Time::HiRes               ();
 
 # A Sentry in a child process, which the SDK sends to over HTTP while the
 # test goes on. The child appends each request to a file, so that big
@@ -77,7 +78,7 @@ sub start ($class) {
   return bless {
     port     => $port,
     pid      => $pid,
-    owner    => $$,
+    owner    => Sentry::Process->id,
     control  => $control,
     ack      => $ack,
     notify   => $notify,
@@ -144,13 +145,12 @@ sub wait_for_envelopes ($self, $count, $timeout = 10) {
     if !defined $count || $count !~ /\A[0-9]+\z/;
   croak "wait_for_envelopes needs seconds, not '@{[ $timeout // 'undef' ]}'"
     if !is_finite_number($timeout) || $timeout < 0;
-  my $until  = Time::HiRes::time() + $timeout;
+  my $until  = Sentry::Deadline->after($timeout);
   my $notify = IO::Select->new($self->{notify});
   while ($self->envelopes->@* < $count) {
-    my $left = $until - Time::HiRes::time();
-    return !!0 if $left <= 0;
+    return !!0 if $until->has_passed;
     sysread $self->{notify}, my $ignored, _READ_SIZE
-      if $notify->can_read($left);
+      if $notify->can_read($until->remaining);
   }
   return !!1;
 }
@@ -198,7 +198,7 @@ sub stop ($self) {
   my $pid = $self->{pid} or return;
 
   # Not in children forked by the test, e.g. the SDK's sender process
-  return if $self->{owner} != $$;
+  return if !Sentry::Process->owns($self->{owner});
   kill 'TERM', $pid;
   waitpid $pid, 0;
   $self->{pid} = undef;

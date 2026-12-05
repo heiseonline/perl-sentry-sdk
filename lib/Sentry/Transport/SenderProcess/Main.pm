@@ -3,6 +3,8 @@ use Sentry::Base -base;
 
 use IO::Select                              ();
 use List::Util                              qw(max);
+use Sentry::Clock                           ();
+use Sentry::Deadline                        ();
 use Sentry::Envelope                        ();
 use Sentry::JSON                            qw(decode_json);
 use Sentry::Logger                          qw(logger);
@@ -16,10 +18,9 @@ use Sentry::Transport::SenderProcess::Frame qw(
   frame
   READY
   take_frames
-  THROTTLED
+  THROTTLED_FOR
 );
 use Sentry::Try qw(try_catch);
-use Time::HiRes;
 
 # The sender process (see Sentry::Transport::SenderProcess): reads
 # envelopes from the socket on STDIN and sends them one after the other with
@@ -29,14 +30,14 @@ use Time::HiRes;
 
 use constant _READ_SIZE => 65_536;
 
-has _socket    => undef;
-has _transport => undef;
-has _queue     => sub { [] };    # messages (see _read), oldest first
-has _received  => 0;             # envelopes
-has _in        => '';
-has _ended_at  => undef;         # when the socket ended
-has _throttled => 0;             # until when, as the worker was told
-has _dropped   => 0;             # envelopes past shutdown_timeout
+has _socket       => undef;
+has _transport    => undef;
+has _queue        => sub { [] };    # messages (see _read), oldest first
+has _received     => 0;             # envelopes
+has _in           => '';
+has _socket_ended => undef;         # a Sentry::Deadline passed when it did
+has _throttled    => 0;             # until when (monotonic), as told the worker
+has _dropped      => 0;             # envelopes past shutdown_timeout
 
 sub run ($class, $worker = undef) {
 
@@ -70,7 +71,7 @@ sub _serve ($self) {
     $self->_handle($message);
   }
   $self->_transport->send_client_report($self->_until)
-    if $self->_transport && Time::HiRes::time < $self->_until;
+    if $self->_transport && !$self->_until->has_passed;
 
   # Only logged, like sentry-python does: with the worker gone, nobody is
   # left to send a client report about them
@@ -110,7 +111,7 @@ sub _wait ($self) {
   return 0 if $self->_queue->@* || $self->_until;
   my $closes_at = $self->_transport && $self->_transport->closes_at;
   return undef if !defined $closes_at;
-  return max(0, $closes_at - Time::HiRes::time);
+  return max(0, $closes_at - Sentry::Clock::monotonic());
 }
 
 # Reads what is there, waiting $wait seconds (undef: for good) for the first
@@ -129,7 +130,7 @@ sub _read ($self, $wait) {
         if !$!{ECONNRESET};
     }
     if (!$read) {
-      $self->_ended_at(Time::HiRes::time);
+      $self->_socket_ended(Sentry::Deadline->after(0));
       return;
     }
     $self->{_in} .= $chunk;
@@ -185,26 +186,29 @@ sub _handle ($self, $message) {
 
 # Only the worker samples transactions: it sends fewer while this process
 # drops envelopes (see Sentry::Client::Monitor). Told on change only, not
-# with every envelope.
+# with every envelope, as the seconds left: the worker's monotonic clock
+# need not be this one's.
 sub _tell_throttling ($self) {
   my $until = 0+ sprintf '%.3f', $self->_transport->throttled_until;
   return if $until == $self->_throttled;
   $self->_throttled($until);
-  $self->_tell(THROTTLED, $until);
+  $self->_tell(THROTTLED_FOR, 0+ sprintf '%.3f',
+    max 0, $until - Sentry::Clock::monotonic());
   return;
 }
 
-# The epoch to be done by once the socket ended. The configuration comes
-# first, so its shutdown_timeout is known by then, also if the socket ended
-# right after it.
+# The Sentry::Deadline to be done by once the socket ended. The
+# configuration comes first, so its shutdown_timeout is known by then, also
+# if the socket ended right after it.
 sub _until ($self) {
-  my $ended_at  = $self->_ended_at // return undef;
+  my $ended_at  = $self->_socket_ended // return undef;
   my $transport = $self->_transport;
-  return $ended_at + ($transport ? $transport->shutdown_timeout : 0);
+  return $ended_at->extended_by($transport ? $transport->shutdown_timeout : 0);
 }
 
 sub _is_late ($self) {
-  return $self->_until && Time::HiRes::time >= $self->_until;
+  my $until = $self->_until;
+  return $until && $until->has_passed;
 }
 
 # The worker may be gone
