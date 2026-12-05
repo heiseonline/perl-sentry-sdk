@@ -4,6 +4,7 @@ use Local::Spec;
 
 use DBI;
 use Local::LinearTime qw(linear_ok);
+use Scalar::Util      qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::Options;
 use Sentry::Scope;
@@ -31,6 +32,8 @@ sub install_wrapping_handler () {
 }
 
 my $INSERT = 'INSERT INTO users VALUES (?, ?)';
+
+sub My::DBError::message ($self) { $self->{message} }
 
 describe 'Sentry::Integration::DBI' => sub {
   my $dbh;
@@ -679,25 +682,102 @@ describe 'Sentry::Integration::DBI' => sub {
         ['Mojo::Exception', 'DBI::Error[40001]'];
     };
 
-    it 'leaves exceptions of the application and of HandleError alone' =>
-      sub {
-        $with_state->('23000');
-        my $object = bless {}, 'My::DBError';
-        my $insert = 'INSERT INTO ids VALUES (1)';
-        my @errors = (
-          $error_of->(sub {
-            local $dbh->{RaiseError} = 0;
-            $dbh->do($insert) or die $dbh->errstr;
-          }),
-          $error_of->(sub {
-            local $dbh->{HandleError} = sub (@) { die $object };
-            $dbh->do($insert);
-          }),
-        );
+    # Perl stores what the FETCH of the tied $DBI::lasth returns in it
+    it 'keeps no handle of a failed statement alive' => sub {
+      my $inner;
+      {
+        my $failing = DBI->connect('dbi:SQLite::memory:', '', '',
+          { RaiseError => 1, PrintError => 0 });
+        $inner = tied %$failing;
+        weaken $inner;
+        $error_of->(sub { $failing->do('SELEKT 1') });
+      }
 
-        is_deeply [map { $reported->($_)->[0] } @errors],
-        ['Error', 'My::DBError'];
+      ok !defined $inner;
+    };
+
+    # Noted while perl unwinds: catching and rethrowing would run the
+    # application's die handler once more
+    it 'leaves failing prepare and connect as without the SDK' => sub {
+      my %failing = (
+        prepare => sub ($handle_error) {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->prepare('SELEKT 1');
+        },
+        connect => sub ($handle_error) {
+          DBI->connect(
+            'dbi:SQLite:dbname=/nonexistent/dir/app.db',
+            '', '',
+            {
+              RaiseError  => 1,
+              PrintError  => 0,
+              HandleError => $handle_error
+            }
+          );
+        },
+      );
+
+      # What the application sees after the failure
+      my $seen = sub ($name) {
+        my $dies = 0;
+        Sentry::Stacktrace::Registry->clear;
+        local $SIG{__DIE__} = sub (@) { $dies++ };
+        Sentry::Integration::DieHandler->new->setup_once(sub { });
+        my $error = $error_of->(sub {
+          $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
+        });
+        my $last = $DBI::lasth;
+        return {
+          dies        => $dies,
+          error       => $error,
+          errsv       => $@,
+          errno       => 0+ $!,
+          child_error => $?,
+          last        => [$DBI::err, $DBI::errstr, $DBI::state],
+          handle      => [map { $last->$_ } qw(err errstr state)],
+          last_handle => refaddr $last,
+        };
       };
+
+      my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+      Sentry::Scope->get_global_scope->set_client(
+        Sentry::Client->new(_options => { default_integrations => 0 }));
+      my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+
+      is_deeply \%with_sdk, \%without_sdk;
+    };
+
+    # Objects keep their class, which gets the code if they stand for the
+    # error, like those of DBIx::Class
+    it 'types objects only if they stand for the error' => sub {
+      $with_state->('23000');
+      my $insert  = 'INSERT INTO ids VALUES (1)';
+      my $raising = sub ($handle_error) {
+        return $error_of->(sub {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->do($insert);
+        });
+      };
+      my @errors = (
+        $error_of->(sub {
+          local $dbh->{RaiseError} = 0;
+          $dbh->do($insert) or die $dbh->errstr;
+        }),
+        $raising->(sub (@) { die bless {}, 'My::DBError' }),
+        $raising->(
+          sub (@) { die bless { message => 'failed' }, 'My::DBError' }
+        ),
+        $raising->(
+          sub ($message, @) {
+            die bless { message => $message }, 'My::DBError';
+          }
+        ),
+        $raising->(sub ($message, @) { die { message => $message } }),
+      );
+
+      is_deeply [map { $reported->($_)->[0] } @errors],
+        ['Error', 'My::DBError', 'My::DBError', 'My::DBError[23000]', 'HASH'];
+    };
   };
 
   # DBI reports errors at the Perl statement running when its C code fails,

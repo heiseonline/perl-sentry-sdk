@@ -38,11 +38,14 @@ has reported => sub ($self) {
   return Sentry::Stacktrace::Registry->wrapped_message($thrown) // $thrown;
 };
 
+# An integration may know more than the class (e.g. the SQLSTATE of the DBI
+# error an object of DBIx::Class stands for)
 sub type ($self) {
   my $reported = $self->reported;
-  return Sentry::Stacktrace::Registry->type_for($reported) // 'Error'
-    if !ref $reported;
-  return _template_exception_type($reported) // ref $reported;
+  return Sentry::Stacktrace::Registry->type_for($reported)
+    // (ref $reported
+      ? _template_exception_type($reported) // ref $reported
+      : 'Error');
 }
 
 # Template Toolkit has one class for all its exceptions; their type (file
