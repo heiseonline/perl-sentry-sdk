@@ -440,6 +440,18 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     };
   };
 
+  # Without CGI::Application::Dispatch the server answers the exception
+  it 'reports a run mode nothing serves as error of the request' => sub {
+    eval { run_app('My::Plain', QUERY_STRING => 'rm=x1234'); 1 }
+      and fail 'run must die';
+
+    is_deeply [map { [$_->@{qw(type mechanism status)}] } summaries->@*],
+      [
+        ['event',       'auto.http.cgi_application', undef],
+        ['transaction', undef,                       'internal_error'],
+      ];
+  };
+
   # Sentry groups frames by function: all would look alike
   it 'names anonymous run modes after them' => sub {
     for my $mode (qw(start other later)) {
@@ -459,11 +471,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
   describe 'names requests after the run mode key' => sub {
     it 'with the HTTP method, whatever code it runs' => sub {
       run_app('My::Keyed', QUERY_STRING => "rm=$_") for qw(show list nope);
-      run_app(
-        'My::Keyed',
-        QUERY_STRING   => 'rm=show',
-        REQUEST_METHOD => 'POST'
-      );
+      run_app('My::Keyed', QUERY_STRING => 'rm=show', REQUEST_METHOD => $_)
+        for qw(post FOO);
 
       is_deeply named,
         [
@@ -472,6 +481,7 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           'GET My::Keyed#list',
           'GET My::Keyed#AUTOLOAD',
           'POST My::Keyed#show',
+          '_OTHER My::Keyed#show',
         ];
     };
   };

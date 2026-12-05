@@ -10,13 +10,14 @@ use Sentry::Scope                                 ();
 use Sentry::Stacktrace                            ();
 use Sentry::Stacktrace::Registry                  ();
 use Sentry::Try                                   qw(try_catch);
-use Sentry::Web::Request                          qw(guarded);
-use Sentry::Web::RequestData::CGI                 ();
+use Sentry::Web::Request          qw(guarded http_method_for_name);
+use Sentry::Web::RequestData::CGI ();
 
 use constant {
   _HTTP_OK                    => 200,
   _HTTP_MULTIPLE_CHOICES      => 300,
   _HTTP_FOUND                 => 302,
+  _HTTP_NOT_FOUND             => 404,
   _HTTP_INTERNAL_SERVER_ERROR => 500,
 };
 
@@ -198,8 +199,7 @@ sub _transaction_name ($c, $state, $rm) {
 }
 
 sub _with_method ($state, $name) {
-  my $method = $state->{method};
-  return length($method // '') ? "$method $name" : $name;
+  return http_method_for_name($state->{method}) . " $name";
 }
 
 # A run mode the application lacks runs its AUTOLOAD mode, or fails: the
@@ -289,6 +289,8 @@ sub _capture_error ($state) {
 sub _end_failed_request ($c, $error) {
   my $state = delete $c->{ +__PACKAGE__ } // {};
   guarded(sub {
+    return _end_not_found($state->{request})
+      if _lacks_run_mode($c, $state, $error);
     if (exists $state->{error} && !$state->{answered}) {
       _capture_error($state);
     } elsif (defined $error) {
@@ -298,6 +300,27 @@ sub _end_failed_request ($c, $error) {
     $request->fail->finish(_HTTP_INTERNAL_SERVER_ERROR)
       ->release_before_response;
   });
+  return;
+}
+
+# CGI::Application::Dispatch answers a run mode the client asked for and
+# nothing serves with 404, as frameworks answer unknown routes: no error.
+# Elsewhere the exception leaves run and the server answers 500. Run modes
+# the application chose (start_mode, prerun_mode) are its own errors.
+sub _lacks_run_mode ($c, $state, $error) {
+  my $requested = $state->{requested_run_mode} // return !!0;
+  return
+       Sentry::Integration::CGIApplication::Dispatch->is_dispatching
+    && defined $error
+    && !ref $error
+    && $error =~ /\ANo such run mode /
+    && $requested ne $c->start_mode
+    && ($c->get_current_runmode // '') eq $requested
+    && _run_mode({ $c->run_modes }, $requested) eq _UNKNOWN_RUN_MODE;
+}
+
+sub _end_not_found ($request) {
+  $request->finish(_HTTP_NOT_FOUND)->release_before_response if $request;
   return;
 }
 

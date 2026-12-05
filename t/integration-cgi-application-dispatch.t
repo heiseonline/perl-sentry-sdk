@@ -30,7 +30,9 @@ my $Has_psgi
   }
 
   sub cgiapp_prerun ($self, $rm) {
-    $self->prerun_mode('login') if $self->query->param('logged_out');
+    my $query = $self->query;
+    $self->prerun_mode('login') if $query->param('logged_out');
+    $self->prerun_mode('lgoin') if $query->param('typo');
   }
 
   sub list ($self) {'list'}
@@ -41,6 +43,22 @@ my $Has_psgi
   }
 
   sub login ($self) {'login'}
+}
+
+{
+
+  # Starts with a run mode it lacks
+  package My::Broken;
+  use Sentry::Base 'CGI::Application';
+
+  BEGIN { $INC{'My/Broken.pm'} = __FILE__ }
+
+  sub setup ($self) {
+    $self->start_mode('strat');
+    $self->run_modes([qw(start)]);
+  }
+
+  sub start ($self) {'start'}
 }
 
 {
@@ -72,6 +90,7 @@ my @table = (
   '/pay[post]'   => { app => 'shop', rm => 'show' },
   ':app/:rm/:id' => {},
   ':app/:rm'     => {},
+  ':app'         => {},
 );
 
 sub dispatch ($class, $path, %env) {
@@ -123,6 +142,33 @@ describe 'CGI::Application::Dispatch' => sub {
 
     is_deeply [map { $_->[1] } named->@*],
       ['POST /order', 'POST /order', 'POST /pay', 'POST /pay'];
+  };
+
+  it 'answers a run mode nothing serves as not found, no error' => sub {
+    my $response = dispatch('CGI::Application::Dispatch', '/shop/nope/42');
+
+    is_deeply [
+      $response =~ /\A(Status: 404)/,
+      map { [$_->{type} // 'event', $_->{contexts}{trace}{status}] }
+        payloads_sent($transport)->@*
+      ],
+      ['Status: 404', ['transaction', 'not_found']];
+  };
+
+  # Dispatch answers 404, but the client asked for nothing wrong
+  it 'reports run modes the application chose and lacks as errors' => sub {
+    dispatch('CGI::Application::Dispatch', '/shop/show/42',
+      QUERY_STRING => 'typo=1');
+    dispatch('CGI::Application::Dispatch', '/broken');
+
+    is_deeply [map { [$_->{type} // 'event', $_->{contexts}{trace}{status}] }
+        payloads_sent($transport)->@*],
+      [
+        ['event',       undef],
+        ['transaction', 'internal_error'],
+        ['event',       undef],
+        ['transaction', 'internal_error'],
+      ];
   };
 
   it 'keeps the route when prerun chooses another run mode' => sub {

@@ -171,7 +171,12 @@ get the tags C<runmode> and C<cgiapp.class> (the application's class). A
 run mode the application lacks counts as C<AUTOLOAD>, which runs it, or as
 C<E<lt>unknownE<gt>> without one, so that no value of the run mode
 parameter makes names and tags of its own (Sentry groups performance data
-by transaction name). Whenever a run mode other than the one asked for
+by transaction name). Without AUTOLOAD, CGI::Application dies with "No
+such run mode", which the server answers with 500: an error of the
+request, which AUTOLOAD would answer. Under L<CGI::Application::Dispatch>,
+which answers a run mode the client asked for and nothing serves with
+404, as frameworks answer unknown routes, it is no error and the
+transaction ends as 404. Whenever a run mode other than the one asked for
 runs (also one C<prerun_mode> chose, e.g. a login page), the one asked for
 is in the context C<cgiapp> (C<requested_run_mode>), and in the tag
 C<runmode.requested> if the application has it. The transaction gets the
@@ -194,7 +199,9 @@ rule of the dispatch table that matched, source C<route>, e.g.
 C<GET /:app/:rm/:id> (without the C<[post]> a rule may be restricted to;
 the rules of C<::Regexp> as written, C<qr//> ones by their pattern).
 Requests of a subclass with a C<_parse_path> of its own that doesn't call
-the inherited one are named after the run mode.
+the inherited one are named after the run mode. The SDK has to be loaded
+before dispatching: initialize it in the dispatch script, or load the
+applications there when only this plugin sets it up.
 
 An application with a dispatch table of its own reports the route that
 matched with source C<route> in C<cgiapp_prerun> or later. The SDK's

@@ -13,10 +13,12 @@ use Sentry::Integration::Patcher ();
 # module that does not load) and a subclass may not ask the wrapped code.
 
 # matched_by: dispatcher (class) => route; running: the route of the
-# application being dispatched to
+# application being dispatched to; dispatching: whether one is
 my %Route = (matched_by => {});
 
 sub route ($class) { return $Route{running} }
+
+sub is_dispatching ($class) { return !!$Route{dispatching} }
 
 # Only the methods a package defines itself: wrapping inherited ones would
 # wrap the parent's code twice
@@ -65,8 +67,9 @@ sub _parse_path_by_rule ($route_of_rule) {
 }
 
 sub _run_app ($orig, $self, @args) {
-  local $Route{running}    ## no critic (Variables::ProhibitLocalVars)
-    = delete $Route{matched_by}{ _dispatcher($self) };
+  ## no critic (Variables::ProhibitLocalVars)
+  local $Route{running}     = delete $Route{matched_by}{ _dispatcher($self) };
+  local $Route{dispatching} = 1;
   return $orig->($self, @args);
 }
 
@@ -99,6 +102,8 @@ API, may change without notice.
 =head1 METHODS
 
 =head2 install
+
+=head2 is_dispatching
 
 =head2 route
 
