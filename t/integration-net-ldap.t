@@ -9,6 +9,7 @@ BEGIN {
 use Local::FakeServer;
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::NetLDAP;
 use Sentry::Scope;
 use Sentry::Tracing::Span;
@@ -38,7 +39,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
   my ($span, $ldap);
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     client();
     $span = start_root_span();
     $ldap = Net::LDAP->new('127.0.0.1', port => $server->port, timeout => 5)

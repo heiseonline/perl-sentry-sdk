@@ -2,10 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use B ();
 use DBI;
 use Local::LinearTime qw(linear_ok);
+use Local::Match      qw(is_matching timestamp);
 use Local::Client     qw(init_db_client);
+use Local::Mock       qw(spy);
 use Local::Recorded   qw(attributes_of sent_spans start_root_span);
+use Local::Scopes     qw(fresh_scopes);
 use Scalar::Util      qw(refaddr weaken);
 use Sentry::Scope;
 use Sentry::Integration::DBI;
@@ -57,6 +61,17 @@ sub forget_spans () {
 
 sub My::DBError::message ($self) { $self->{message} }
 
+# A breadcrumb of a query, as the integration records it
+sub query_crumb ($message, %fields) {
+  return {
+    type      => 'query',
+    category  => 'query',
+    message   => $message,
+    timestamp => timestamp(),
+    %fields,
+  };
+}
+
 describe 'Sentry::Integration::DBI' => sub {
   my $dbh;
   my $span;
@@ -66,17 +81,14 @@ describe 'Sentry::Integration::DBI' => sub {
       { RaiseError => 1, PrintError => 0 });
     $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
 
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init_client();
     $span = start_root_span();
   };
 
   my $recorded = sub {
     return [
-      [
-        map { $_->{message} }
-          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-      ],
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
       [
         map { [$_->{attributes}{'sentry.op'}, $_->{name}, attributes_of($_)] }
           children()->@*
@@ -94,9 +106,9 @@ describe 'Sentry::Integration::DBI' => sub {
   it 'records statements without bind values by default' => sub {
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_deeply $recorded->(),
+    is_matching $recorded->(),
       [
-        [$INSERT],
+        [query_crumb($INSERT)],
         [[
           'db', $INSERT,
           {
@@ -113,12 +125,12 @@ describe 'Sentry::Integration::DBI' => sub {
     local Sentry::Scope->get_client->_options->{record_sql_params} = 1;
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
-    is_deeply [
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[0]{data},
+    is_matching [
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
       attributes_of(children()->[0])
       ],
       [
-        { 'db.params' => ['jane', 'secret'] },
+        [query_crumb($INSERT, data => { 'db.params' => ['jane', 'secret'] })],
         {
           'db.system.name' => 'sqlite',
           'db.driver.name' => 'DBD::SQLite',
@@ -178,22 +190,16 @@ describe 'Sentry::Integration::DBI' => sub {
     );
     my %seen;
     for my $method (sort keys %calls) {
-      no strict 'refs';
-      no warnings 'redefine';
-
-      # Where the driver's method is defined: localized elsewhere, a stub
-      # would remain
-      my ($class)
-        = grep { defined &{"${_}::$method"} } qw(DBD::SQLite::db DBD::_::db);
-      my $driver = \&{"${class}::$method"};
-      local *{"${class}::$method"} = sub ($dbh, @args) {
-        $seen{$method} = \@args;
-        return $driver->($dbh, @args);
-      };
+      # Where the driver defines it: a spy in DBD::SQLite::db over an
+      # inherited method crashes DBI (segfault)
+      my $class
+        = B::svref_2object(DBD::SQLite::db->can($method))->GV->STASH->NAME;
+      my $driver = spy($class, $method);
       $dbh->$method($calls{$method}->@*);
+      $seen{$method} = [map { [$_->@[1 .. $#$_]] } $driver->calls->@*];
     }
 
-    is_deeply \%seen, \%calls;
+    is_deeply \%seen, { map { ($_ => [$calls{$_}]) } keys %calls };
   };
 
   it 'leaves $@ of an earlier eval alone' => sub {
@@ -246,9 +252,13 @@ describe 'Sentry::Integration::DBI' => sub {
       $dbh->begin_work;
       $dbh->rollback;
 
-      is_deeply $recorded->(),
+      is_matching $recorded->(),
         [
-          ['BEGIN', $insert, 'COMMIT', 'BEGIN', 'ROLLBACK'],
+          [
+            map { query_crumb($_) } 'BEGIN', $insert,
+            'COMMIT',                        'BEGIN',
+            'ROLLBACK'
+          ],
           [
             $operation->('BEGIN'),  $statement->($insert),
             $operation->('COMMIT'), $operation->('BEGIN'),

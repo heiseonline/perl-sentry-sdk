@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::HttpServer;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::LwpUserAgent;
 use Sentry::Integration::NetAmazonS3;
@@ -16,7 +17,7 @@ plan skip_all => 'Net::Amazon::S3 not installed'
 my $integration;
 
 my $init = sub (%options) {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::NetAmazonS3->new;
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
     _options => {

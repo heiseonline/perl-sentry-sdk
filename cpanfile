@@ -31,7 +31,6 @@ feature 'plack', 'PSGI middleware' => sub {
 suggests 'Cpanel::JSON::XS', '3.0201';
 
 on 'test' => sub {
-  requires 'Capture::Tiny';
   requires 'DBD::SQLite';
   requires 'CGI';
   requires 'CGI::Application';

@@ -2,9 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny   qw(capture_stderr);
 use Errno           ();
+use Local::Capture  qw(stderr_of);
 use Local::Recorded qw(sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration;
 use Sentry::Integration::Base;
@@ -72,7 +73,7 @@ describe 'An integration whose preconditions fail' => sub {
   };
 
   it 'is disabled with one warning and leaves the code alone' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       Sentry::SDK->init({
         dsn                  => 'https://key@example.com/1',
         default_integrations => 0,
@@ -90,7 +91,7 @@ describe 'An integration whose preconditions fail' => sub {
 
   it 'is disabled if the method to patch is missing' => sub {
     local $My::Library::VERSION = 2;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       My::Fragile->new(method => 'gone')->setup_once
     };
 
@@ -130,8 +131,7 @@ describe 'in_span()' => sub {
     my ($parent, @handled, @statuses, $error);
 
     before each => sub {
-      Sentry::Scope->_reset;
-      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+      fresh_scopes(Sentry::Client->new(
         _options => {
           traces_sample_rate => 1,
           transport          => Sentry::Transport::Memory->new,
@@ -211,8 +211,7 @@ describe 'in_active_span()' => sub {
   my $parent;
 
   before each => sub {
-    Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    fresh_scopes(Sentry::Client->new);
     $parent = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($parent);
   };

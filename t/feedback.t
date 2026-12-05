@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
-use Sentry::JSON  qw(decode_json);
+use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
+use Sentry::JSON   qw(decode_json);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -32,7 +33,7 @@ sub sent () {
 
 describe 'Sentry::SDK->capture_feedback' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init();
   };
 
@@ -146,7 +147,7 @@ describe 'Sentry::SDK->capture_feedback' => sub {
 
   it 'drops feedback without message, reports what it fixes' => sub {
     my (@ids, $stderr);
-    $stderr = capture_stderr {
+    $stderr = stderr_of {
       @ids = map { Sentry::SDK->capture_feedback($_) } { name => 'Jane' },
         { message => " \n" };
       Sentry::SDK->capture_feedback({

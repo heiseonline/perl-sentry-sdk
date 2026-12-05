@@ -10,6 +10,7 @@ BEGIN {
 use DBI;
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::DBI;
 use Sentry::Integration::DBIxClass;
 use Sentry::Integration::DieHandler;
@@ -108,7 +109,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
       }
     );
 
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init_db_client(
       traces_sample_rate => 1,
       transport          => Sentry::Transport::Memory->new

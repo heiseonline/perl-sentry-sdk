@@ -2,7 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny 'capture_stderr';
+use Local::Capture qw(stderr_of);
+use Local::Match   qw(is_matching);
+use Local::Mock    qw(stub);
 use Local::Options qw(set_options);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::JSON qw(decode_json encode_json false true);
@@ -409,7 +411,7 @@ describe 'Sentry::Client' => sub {
 
       my $event_id;
       my $stderr
-        = capture_stderr { $event_id = $client->capture_message('katze') };
+        = stderr_of { $event_id = $client->capture_message('katze') };
       is_deeply [$event_id, $transport->events_sent, $stderr],
         [undef, [], ''];
     };
@@ -465,7 +467,8 @@ describe 'Sentry::Client' => sub {
         = map { decode_json(encode_json($_)) } $transport->events_sent->@*;
       my $frame = $sent[0]{exception}{values}[0]{stacktrace}{frames}[-1];
 
-      is_deeply [
+      # JSON booleans of the decoded event equal perl's of the hook's
+      is_matching [
         $seen{processor},     $seen{before_send},
         $seen{last}{threads}, [sort grep { $_ ne 'vars' } keys $frame->%*]
         ],
@@ -879,7 +882,7 @@ describe 'Sentry::Client' => sub {
 
     it 'skips integrations without it' => sub {
       my $event_id;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         $event_id = $client_with->(
           My::Integration::Plain->new,
           $processing->('integration')
@@ -937,7 +940,7 @@ describe 'Sentry::Client' => sub {
       my $before = $transport->events_sent->@*;
       $setup->($scope);
       $logger->enable;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         $client->capture_event({ $event->%* }, undef, $scope);
       };
       $logger->active_contexts($active);
@@ -1026,8 +1029,7 @@ describe 'Sentry::Client' => sub {
       set_options($client, before_send => sub { die "broken\n" });
 
       my $event_id;
-      my $stderr
-        = capture_stderr { $event_id = $client->capture_message('x') };
+      my $stderr = stderr_of { $event_id = $client->capture_message('x') };
 
       is_deeply [$event_id, $stderr, $transport->events_sent],
         [
@@ -1037,12 +1039,10 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'of the SDK are logged and return undef' => sub {
-      no warnings 'redefine';
-      local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
+      stub('Sentry::Client', '_prepare_event', sub { die "sdk broken\n" });
 
       my $event_id;
-      my $stderr
-        = capture_stderr { $event_id = $client->capture_message('x') };
+      my $stderr = stderr_of { $event_id = $client->capture_message('x') };
 
       is_deeply [$event_id, $stderr],
         [undef, "[Sentry] ERROR: Capturing the event failed: sdk broken\n"];
@@ -1087,10 +1087,9 @@ describe 'Sentry::Client' => sub {
 
     it 'count failures of callbacks and of the SDK' => sub {
       set_options($client, before_send => sub { die "broken\n" });
-      capture_stderr { $client->capture_message('x') };
-      no warnings 'redefine';
-      local *Sentry::Client::_prepare_event = sub { die "sdk broken\n" };
-      capture_stderr { $client->capture_event({ message => 'y' }) };
+      stderr_of { $client->capture_message('x') };
+      stub('Sentry::Client', '_prepare_event', sub { die "sdk broken\n" });
+      stderr_of { $client->capture_event({ message => 'y' }) };
 
       is_deeply $transport->discarded_events,
         [
@@ -1326,7 +1325,7 @@ describe 'Sentry::Client' => sub {
         my $dsn = $_;
         Sentry::Logger::logger()->_last_reported({});
         my $stderr
-        = capture_stderr { Sentry::Client->new(_options => { dsn => $dsn }) };
+        = stderr_of { Sentry::Client->new(_options => { dsn => $dsn }) };
         !!($stderr =~ /unencrypted/);
       } @dsns;
 

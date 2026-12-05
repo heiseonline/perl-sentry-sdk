@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Mock qw(stub);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
@@ -303,9 +304,8 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'tags events with the id of the request' => sub {
-    no warnings 'redefine';
-    local *Local::RequestData::headers
-      = sub ($self) { { 'X-Request-ID' => 'abc-123' } };
+    stub('Local::RequestData', 'headers',
+      sub ($self) { { 'X-Request-ID' => 'abc-123' } });
     Sentry::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       Sentry::SDK->capture_message('oops');
@@ -322,11 +322,14 @@ describe 'Sentry::Web::Request' => sub {
 
   # Hash order differs between hashes: it must not pick the id
   it 'takes the first id of names differing in case only' => sub {
-    no warnings 'redefine';
-    local *Local::RequestData::headers = sub ($self) {
-      my %headers = ('X-Request-ID' => 'first', 'x-request-id' => 'second');
-      return { map { ($_ => $headers{$_}) } reverse sort keys %headers };
-    };
+    stub(
+      'Local::RequestData',
+      'headers',
+      sub ($self) {
+        my %headers = ('X-Request-ID' => 'first', 'x-request-id' => 'second');
+        return { map { ($_ => $headers{$_}) } reverse sort keys %headers };
+      }
+    );
     for (1 .. 20) {
       Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
     }

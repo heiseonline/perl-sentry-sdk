@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use CGI ();
+use Local::Scopes qw(fresh_scopes);
+use CGI           ();
 use Sentry::Options;
 use Sentry::Runtime;
 use Sentry::Scope;
@@ -54,7 +55,7 @@ describe 'Sentry::Test' => sub {
   before each => sub {
     Sentry::Test->stop;
     Sentry::SDK->init;    # as if the application never initialized
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   after all => sub {

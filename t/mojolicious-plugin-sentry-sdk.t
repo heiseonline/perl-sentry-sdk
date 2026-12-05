@@ -5,7 +5,9 @@ use Local::Spec;
 use Local::Options qw(set_options);
 use Local::NeedsMojolicious;
 
-use Capture::Tiny 'capture_stderr';
+use Local::Capture    qw(stderr_of);
+use Local::Match      qw(is_matching timestamp);
+use Local::Mock       qw(spy stub);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
 use IO::Socket::IP;
@@ -302,6 +304,17 @@ sub named ($requests) {
   ];
 }
 
+# A breadcrumb as sent, at any time
+sub crumb (%fields) {
+  return { timestamp => timestamp(), %fields };
+}
+
+# Those of a request to /adds-breadcrumb
+my $adds_breadcrumb = [
+  crumb(category => 'hook', message => '/adds-breadcrumb'),
+  crumb(category => 'foo',  message => 'hello'),
+];
+
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $t;
   my $http;
@@ -382,12 +395,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my %event = $http->requests->[0]{body}->%*;
 
-    is $event{message} => 'hello';
-    is $event{level}   => 'info';
-
-    # is $event{breadcrumbs}->@*           => 1;
-    is $event{breadcrumbs}[-1]{category} => 'foo';
-    is $event{breadcrumbs}[-1]{message}  => 'hello';
+    is_matching [@event{qw(message level breadcrumbs)}],
+      [
+        'hello', 'info',
+        [
+          crumb(category => 'hook', message => '/adds-breadcrumb'),
+          crumb(category => 'foo',  message => 'hello'),
+        ]
+      ];
   };
 
   it 'nested route has full transaction name' => sub {
@@ -418,8 +433,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'keeps the exception of the application when capturing fails' => sub {
-    no warnings 'redefine';
-    local *Sentry::Client::capture_exception = sub { die "sdk broken\n" };
+    stub('Sentry::Client', 'capture_exception', sub { die "sdk broken\n" });
     my $rendered_exception;
     $t->app->hook(
       before_render => sub ($c, $args) {
@@ -427,7 +441,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       }
     );
 
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $t->get_ok('/dies')->status_is(HTTP_INTERNAL_SERVER_ERROR);
     };
 
@@ -438,9 +452,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'keeps breadcrumbs of bridges in the request scope' => sub {
     $t->get_ok('/bridged')->status_is(HTTP_OK);
 
-    my @categories
-      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
-    is_deeply \@categories, ['hook', 'bridge', 'foo'];
+    is_matching $http->requests->[0]{body}{breadcrumbs},
+      [
+        crumb(category => 'hook',   message => '/bridged'),
+        crumb(category => 'bridge', message => 'x'),
+        crumb(category => 'foo',    message => 'hello'),
+      ];
   };
 
   it 'leaves the scopes of the process untouched' => sub {
@@ -459,11 +476,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'keeps breadcrumbs of hooks in the request scope' => sub {
     $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
 
-    my @categories
-      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
-    my @root_categories = grep { $_ eq 'hook' || $_ eq 'foo' }
-      map { $_->{category} } Sentry::SDK->get_isolation_scope->breadcrumbs->@*;
-    is_deeply [\@categories, \@root_categories], [['hook', 'foo'], []];
+    my @leftovers = grep { $_->{category} =~ /\A(?:hook|foo)\z/ }
+      Sentry::SDK->get_isolation_scope->breadcrumbs->@*;
+    is_matching [$http->requests->[0]{body}{breadcrumbs}, \@leftovers],
+      [$adds_breadcrumb, []];
   };
 
   it 'does not leak breadcrumbs of the root scope into requests' => sub {
@@ -471,9 +487,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
 
-    my @categories
-      = map { $_->{category} } $http->requests->[0]{body}{breadcrumbs}->@*;
-    is_deeply \@categories, ['hook', 'foo'];
+    is_matching $http->requests->[0]{body}{breadcrumbs}, $adds_breadcrumb;
   };
 
   it 'captures exceptions thrown in hooks' => sub {
@@ -717,11 +731,10 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'keeps the response when the SDK fails' => sub {
-    no warnings 'redefine';
-    local *Sentry::Tracing::Span::end      = sub { die "sdk broken\n" };
-    local *Sentry::Client::capture_message = sub { die "sdk broken\n" };
+    stub('Sentry::Tracing::Span', 'end',      sub { die "sdk broken\n" });
+    stub('Sentry::Client', 'capture_message', sub { die "sdk broken\n" });
 
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $t->get_ok('/')->status_is(HTTP_OK)->content_is('Hello World!');
     };
     like $stderr, qr/sdk broken/;
@@ -822,13 +835,18 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       Mojo::IOLoop->start;
 
       my ($root, $event) = map { $_->{body} } sent_items($http->requests)->@*;
-      is_deeply [
-        $root->{status}, $event->{message},
-        [map { $_->{message} } $event->{breadcrumbs}->@*],
-      ],
+      is_matching [$root->{status}, $event->{message}, $event->{breadcrumbs}],
       [
-        'ok', 'too late',
-        ['/slow', 'The connection closed before the response was complete']
+        'ok',
+        'too late',
+        [
+          crumb(category => 'hook', message => '/slow'),
+          crumb(
+            category => 'http',
+            level    => 'info',
+            message  => 'The connection closed before the response was complete'
+          ),
+        ]
       ];
     };
 
@@ -893,7 +911,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   }
 
   it 'ends the root span of a WebSocket with the handshake' => sub {
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $t->websocket_ok('/echo')
         ->send_ok('hi')
         ->message_ok->message_is('echo hi')->finish_ok;
@@ -949,31 +967,42 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       grep { ref $_ && $_->{message} } map { $_->{body} } $http->requests->@*;
     my $summary = sub ($event) {
       return {
-        breadcrumbs => [
-          map { ($_->{category} // '') eq 'http' ? 'http' : $_->{message} }
-            $event->{breadcrumbs}->@*
-        ],
-        contexts => $event->{contexts}{request},
-        tags     => $event->{tags},
-        user     => $event->{user},
+        breadcrumbs => $event->{breadcrumbs},
+        contexts    => $event->{contexts}{request},
+        tags        => $event->{tags},
+        user        => $event->{user},
       };
     };
 
-    is_deeply [
+    my $ping = crumb(
+      type     => 'http',
+      category => 'http',
+      data     => {
+        url                         => '/ping',
+        'http.request.method'       => 'GET',
+        'http.response.status_code' => HTTP_OK,
+      }
+    );
+    is_matching [
       \@bodies, map { $summary->($events{$_}) } 'done a',
       'done b', 'hello'
       ],
       [
         [qw(a b)],
         map({ {
-            breadcrumbs =>
-            ["/interleaved/$_", "timer $_", 'http', "promise $_", 'http'],
+            breadcrumbs => [
+              crumb(category => 'hook', message => "/interleaved/$_"),
+              crumb(message  => "timer $_"),
+              $ping,
+              crumb(message => "promise $_"),
+              $ping,
+            ],
             contexts => { id   => $_ },
             tags     => { step => "timer $_" },
             user     => { id   => $_ },
         } } qw(a b)),
         {
-          breadcrumbs => ['/adds-breadcrumb', 'hello'],
+          breadcrumbs => $adds_breadcrumb,
           contexts    => undef,
           tags        => undef,
           user        => undef,
@@ -993,17 +1022,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'collects the request data once per request' => sub {
-    my $collected = 0;
-    my $original  = \&Sentry::Web::RequestData::Mojo::body;
-    no warnings 'redefine';
-    local *Sentry::Web::RequestData::Mojo::body
-      = sub { $collected++; $original->(@_) };
+    my $bodies = spy('Sentry::Web::RequestData::Mojo', 'body');
 
     $t->get_ok('/')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 2;
 
     my ($root) = root_spans($http->requests)->@*;
-    is_deeply [$collected, $root->{attributes}{'http.request.method'}],
+    is_deeply [scalar $bodies->calls->@*,
+      $root->{attributes}{'http.request.method'}],
       [1, 'GET'];
   };
 

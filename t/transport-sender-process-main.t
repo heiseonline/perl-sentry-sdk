@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use IO::Handle;
 use POSIX                                   ();
 use Sentry::Clock                           ();
@@ -113,7 +113,7 @@ subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
       [map { { type => ENVELOPE, payload => '{}', number => $_ } } 1 .. 2],
   );
 
-  my $stderr = capture_stderr { $main->_serve };
+  my $stderr = stderr_of { $main->_serve };
   close $sender;
   my $told = do { local $/; <$worker> };
 

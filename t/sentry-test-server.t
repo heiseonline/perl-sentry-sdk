@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use HTTP::Tiny;
 use POSIX ();
 use Sentry::Envelope;
@@ -91,7 +91,7 @@ describe 'Sentry::Test::Server' => sub {
 
   it 'responds as told, and as Sentry again' => sub {
     $server->respond_with(status => 429, headers => { 'Retry-After' => 60 });
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       Sentry::SDK->capture_message('limited');
       Sentry::SDK->flush;
       Sentry::SDK->capture_message('dropped by the SDK');
@@ -176,6 +176,35 @@ describe 'Sentry::Test::Server' => sub {
       [!!1, !!0];
   };
 
+  it 'tells which connection sent what, and when it was closed' => sub {
+    my $url  = $server->url . '/api/1/envelope/';
+    my $kept = HTTP::Tiny->new(keep_alive => 1);
+    my $event
+      = encode_json({}) . "\n" . '{"type":"event","length":2}' . "\n{}";
+    $kept->post($url, { content => $event }) for 1 .. 2;
+    HTTP::Tiny->new->post($url, { content => $event });    # freed at once
+    $server->wait_until(sub { $server->closed_connections->@* });
+    my $while_kept = $server->closed_connections;
+    undef $kept;
+    $server->wait_until(sub { $server->closed_connections->@* == 2 });
+
+    is_deeply [
+      [map { [$_->{connection}, ref $_->{envelope}] } $server->requests->@*],
+      $while_kept,
+      $server->closed_connections
+      ],
+      [[map { [$_, 'Sentry::Envelope'] } 1, 1, 2], [2], [2, 1]];
+  };
+
+  it 'waits until a condition holds, checked as requests come' => sub {
+    my $pid = send_in_child($server->dsn, 'later');
+    my $message
+      = $server->wait_until(sub { ($server->last_event // {})->{message} });
+    waitpid $pid, 0;
+
+    is_deeply [$message, $server->wait_until(sub {0}, 0)], ['later', !!0];
+  };
+
   it 'refuses what would not work' => sub {
     my @errors
       = map { error_of($_) } sub { $server->respond_with(status => 99) },
@@ -185,7 +214,10 @@ describe 'Sentry::Test::Server' => sub {
       sub { $server->respond_with(body    => "\x{20ac}") },
       sub { $server->wait_for_envelopes(1, 'long') },
       sub { Sentry::Test::Server->start; 1 },
-      sub { $server->wait_for_envelopes('some') };
+      sub { $server->wait_for_envelopes('some') },
+      sub { $server->wait_until('ready') }, sub {
+        $server->wait_until(sub {1}, -1);
+      };
     $server->stop;
     push @errors, error_of(sub { $server->hold });
 
@@ -199,6 +231,8 @@ describe 'Sentry::Test::Server' => sub {
         q{wait_for_envelopes needs seconds, not 'long'},
         'Keep the server start returns: freed, it stops',
         q{wait_for_envelopes needs a count, not 'some'},
+        'wait_until needs a code reference',
+        q{wait_until needs seconds, not '-1'},
         'Sentry::Test::Server was stopped',
       ];
   };

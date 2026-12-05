@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Sentry::Client::Sender;
 use Sentry::DSN;
 use Sentry::Envelope::Item;
@@ -57,7 +57,7 @@ describe 'Sentry::Client::Sender' => sub {
   it 'logs instead of dying if recording a loss fails' => sub {
     my $sender
       = Sentry::Client::Sender->new(transport => Local::FailingTransport->new);
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $sender->record_lost_item(before_send => log_item('dropped'));
       $sender->record_lost_event(sample_rate => 'transaction');
     };

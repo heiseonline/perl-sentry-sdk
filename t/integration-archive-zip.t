@@ -12,6 +12,7 @@ use Cwd             qw(getcwd);
 use File::Temp      qw(tempdir);
 use Local::Options  qw(set_options);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::ArchiveZip;
 use Sentry::Scope;
@@ -20,7 +21,7 @@ use Sentry::Transport::Memory;
 my ($integration, $transport);
 
 sub with_client () {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::ArchiveZip->new;
   $transport   = Sentry::Transport::Memory->new;
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(

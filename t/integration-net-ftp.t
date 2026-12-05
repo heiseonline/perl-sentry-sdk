@@ -6,6 +6,7 @@ use File::Temp qw(tempdir);
 use Local::LineServer;
 use Local::Options  qw(set_options);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Net::FTP;
 use Sentry::Client;
 use Sentry::Integration::NetFTP;
@@ -98,7 +99,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    Sentry::Scope->_reset;
+    fresh_scopes();
     my $integration = Sentry::Integration::NetFTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       _options => {
@@ -119,6 +120,15 @@ describe 'Sentry::Integration::NetFTP' => sub {
 
   my $connect = sub () {
     return Net::FTP->new('127.0.0.1', Port => $server->port, Passive => 1);
+  };
+  my $breadcrumb = sub ($message, %fields) {
+    return {
+      timestamp => EPOCH,
+      category  => 'ftp',
+      message   => $message,
+      data      => $server_data,
+      %fields
+    };
   };
 
   it 'records a session as spans and breadcrumbs' => sub {
@@ -150,14 +160,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
           map { ['ftp.client', $_, $server_data, 'ok', 'auto.ftp.net_ftp'] }
           @descriptions
         ],
-        [
-          map { {
-            timestamp => EPOCH,
-            category  => 'ftp',
-            message   => $_,
-            data      => $server_data
-          } } @descriptions
-        ]
+        [map { $breadcrumb->($_) } @descriptions]
       ];
   };
 
@@ -165,8 +168,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
     my $ftp     = $connect->();
     my @results = ($ftp->login('user', 'wrong'), $ftp->cwd('/missing'));
 
-    is_deeply [\@results, tree($span),
-      [map { $_->{level} } breadcrumbs()->@*]],
+    is_deeply [\@results, tree($span), breadcrumbs()],
       [
         ['', ''],
         [
@@ -174,7 +176,11 @@ describe 'Sentry::Integration::NetFTP' => sub {
           ['login',        'error', []],
           ['cwd /missing', 'error', []]
         ],
-        [undef, 'error', 'error']
+        [
+          $breadcrumb->('connect'),
+          $breadcrumb->('login',        level => 'error'),
+          $breadcrumb->('cwd /missing', level => 'error')
+        ]
       ];
   };
 

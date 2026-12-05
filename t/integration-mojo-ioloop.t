@@ -3,8 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
 
-use Capture::Tiny qw(capture_stderr);
+use Local::Capture qw(stderr_of);
 use Local::HttpServer;
+use Local::Mock   qw(spy stub);
+use Local::Scopes qw(fresh_scopes);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
@@ -80,7 +82,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $transport = Mock::Sentry::Transport::HTTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       transport => $transport,
@@ -89,7 +91,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
   };
 
   after each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   describe 'runs callbacks in the scopes they were registered in:' => sub {
@@ -116,15 +118,11 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       my $settled = 0;
       $promise->then(sub (@) { $settled++ })->then(sub (@) { $settled++ });
 
-      my $bound = 0;
-      my $bind  = \&Sentry::Scope::bind_scopes;
-      no warnings 'redefine';
-      local *Sentry::Scope::bind_scopes
-        = sub (@args) { $bound++; $bind->(@args) };
+      my $bind_scopes = spy('Sentry::Scope', 'bind_scopes');
       $promise->resolve;
       Mojo::IOLoop->one_tick while $settled < 2;
 
-      is_deeply [$settled, $bound], [2, 0];
+      is_deeply [$settled, $bind_scopes->calls], [2, []];
     };
 
     it 'not once the process exits, neither those of promises' => sub {
@@ -133,8 +131,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       $promise->then(sub (@) { push @ran, 'then' });
       Mojo::IOLoop->timer(0 => sub { push @ran, 'timer' });
 
-      no warnings 'redefine';
-      local *Sentry::Integration::MojoIOLoop::is_exiting = sub {1};
+      stub('Sentry::Integration::MojoIOLoop', 'is_exiting', sub {1});
       $promise->resolve;
       Mojo::IOLoop->one_tick for 1 .. 3;
 
@@ -424,7 +421,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
 
     it 'once it was disabled after subscribing to errors' => sub {
       Mojo::IOLoop->next_tick(sub { });    # subscribes to errors
-      capture_stderr { Sentry::Integration::MojoIOLoop->disable('test') };
+      stderr_of { Sentry::Integration::MojoIOLoop->disable('test') };
       my $warnings = $warnings_of_failing_timer->();
       Sentry::Integration::Base->_reset_disabled;
 
@@ -650,7 +647,7 @@ PERL
         no warnings 'redefine';
         local *{"${class}::$method"};
 
-        my $stderr = capture_stderr {
+        my $stderr = stderr_of {
           $subclass->new->setup_once
         };
 

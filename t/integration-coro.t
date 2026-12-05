@@ -7,6 +7,8 @@ BEGIN {
 }
 
 use Coro;
+use Local::Event qw(message_event);
+use Local::Match qw(hex_id is_matching of_type timestamp);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -97,11 +99,8 @@ describe 'Sentry::Integration::Coro' => sub {
     );
     $_->join for @coros;
 
-    is_deeply [
-      [sort { $a->[0] cmp $b->[0] || 0 } @seen],
-      [map { [$_->{message}, $_->{tags}] } $sentry->events->@*],
-      unit
-      ],
+    is_matching [[sort { $a->[0] cmp $b->[0] || 0 } @seen],
+      $sentry->events, unit],
       [
         [
           [a    => 'a'],
@@ -113,7 +112,9 @@ describe 'Sentry::Integration::Coro' => sub {
           [main => 'main'],
         ],
         [
-          ['a inner', { unit => 'a inner' }], ['b inner', { unit => 'b inner' }]
+          map { message_event(message => $_, tags => { unit => $_ }) }
+          'a inner',
+          'b inner'
         ],
         'process'
       ];
@@ -174,8 +175,29 @@ describe 'Sentry::Integration::Coro' => sub {
       $coro->join;
       $root->end;
 
-      is_deeply [map { [$_->{name}, $_->{parent_span_id}] } $sentry->spans->@*],
-      [['job', "@{[ $root->span_id ]}"], ['jobs', undef]];
+      my %common = (
+        trace_id        => "@{[ $root->trace_id ]}",
+        status          => 'ok',
+        start_timestamp => timestamp(),
+        end_timestamp   => timestamp(),
+        attributes      => of_type('HASH'),
+      );
+      is_matching $sentry->spans,
+      [
+        {
+          %common,
+          name           => 'job',
+          span_id        => hex_id(16),
+          parent_span_id => "@{[ $root->span_id ]}",
+          is_segment     => !!0,
+        },
+        {
+          %common,
+          name       => 'jobs',
+          span_id    => "@{[ $root->span_id ]}",
+          is_segment => !!1,
+        },
+      ];
     };
 };
 

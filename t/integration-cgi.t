@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture);
-use File::Temp    qw(tempfile);
+use Local::Capture qw(capture);
+use File::Temp     qw(tempfile);
 use IO::Socket::INET;
 use Sentry::JSON qw(decode_json);
 

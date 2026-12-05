@@ -10,6 +10,7 @@ BEGIN {
 use HTTP::Tiny;
 use Local::HttpServer;
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Integration::GraphQLClient;
@@ -67,9 +68,8 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
   my ($transport, $span, $clock);
 
   my $init = sub (%options) {
-    Sentry::Scope->_reset;
     $transport = Mock::Sentry::Transport::HTTP->new;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+    fresh_scopes(Sentry::Client->new(
       transport => $transport,
       _options  => {
         dsn                => 'https://public@o42.ingest.example.com/1',
@@ -107,7 +107,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
   };
 
   after each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $clock->unfreeze;
   };
 

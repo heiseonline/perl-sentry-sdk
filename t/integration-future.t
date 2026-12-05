@@ -7,6 +7,8 @@ BEGIN {
 }
 
 use Future;
+use Local::Event qw(message_event);
+use Local::Match qw(is_matching timestamp);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -138,10 +140,14 @@ describe 'Sentry::Integration::Future with '
       );
       $future->done;
 
-      is_deeply [
-        map { [$_->{tags}, [map { $_->{message} } $_->{breadcrumbs}->@*]] }
-        $sentry->events->@*
-      ], [[{ unit => 'job' }, ['started']]];
+      is_matching $sentry->events,
+      [
+        message_event(
+          message     => 'finished',
+          tags        => { unit => 'job' },
+          breadcrumbs => [{ message => 'started', timestamp => timestamp() }],
+        )
+      ];
     };
 
     it 'leaves callbacks alone without a client' => sub {

@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny        qw(capture_stderr);
+use Local::Capture       qw(stderr_of);
 use Local::IncomingTrace qw(:all);
+use Local::Scopes        qw(fresh_scopes);
 use Sentry::SDK;
 use Sentry::Tracing::Baggage qw(sentry_entries);
 use Sentry::Transport::Memory;
@@ -30,7 +31,7 @@ sub envelopes_of ($type) {
 
 describe 'Continuing a trace' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   my $continued = sub ($sentry_trace, $baggage = undef) {
@@ -161,7 +162,7 @@ describe 'Continuing a trace' => sub {
   it 'starts a new trace for malformed headers, without complaint' => sub {
     init(traces_sample_rate => 1);
     my $transaction;
-    my $stderr = capture_stderr {
+    my $stderr = stderr_of {
       $transaction = $continued->(TRACE_ID . '-' . SPAN_ID . '-x');
     };
 
@@ -305,7 +306,7 @@ describe 'Continuing a trace' => sub {
 
 describe 'get_traceparent() and get_baggage()' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   it 'are of the active span while tracing is enabled' => sub {

@@ -9,6 +9,7 @@ BEGIN {
 
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::MongoDB;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -62,7 +63,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
   };
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     client();
     $span   = start_root_span();
     @events = ();

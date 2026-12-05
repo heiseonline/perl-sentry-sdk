@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::NeedsMojolicious;
+use Local::Scopes qw(fresh_scopes);
 
 use Mojolicious;
 use Sentry::Options;
@@ -45,7 +46,7 @@ describe 'Sentry::Test with Test::Mojo' => sub {
   before each => sub {
     Sentry::Options->force({});
     Sentry::SDK->init({ dsn => '' });
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   after all => sub {

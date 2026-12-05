@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
-use File::Temp    ();
+use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
+use File::Temp     ();
 use Sentry::Attachment;
 use Sentry::SDK;
 use Sentry::Scope;
@@ -36,7 +37,7 @@ sub temp_file ($content) {
 
 describe 'Attachments' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init();
   };
 
@@ -132,7 +133,7 @@ describe 'Attachments' => sub {
         ->add_attachment({ bytes => 'abcd', filename => 'big.bin' })
         ->add_attachment({ bytes => 'abc',  filename => 'fits.bin' });
     });
-    my $stderr = capture_stderr { Sentry::SDK->capture_message('partly') };
+    my $stderr = stderr_of { Sentry::SDK->capture_message('partly') };
 
     is_deeply [sent, [split /\n/, $stderr]],
       [

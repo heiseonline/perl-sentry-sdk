@@ -10,6 +10,7 @@ BEGIN {
 use Local::HttpServer;
 use Local::Client   qw(init_db_client);
 use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Integration::Elasticsearch;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -51,7 +52,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
   };
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init_client();
     start_root_span();
   };

@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::LinearTime qw(linear_ok);
+use Local::Mock       qw(spy);
 use Sentry::Client;
 use Sentry::DataScrubber;
 use Sentry::Scope;
@@ -619,16 +620,14 @@ describe 'Sentry::DataScrubber' => sub {
 
     # Like json_body(): a big body costs nothing to drop
     it 'leaves out a too big body before scrubbing it' => sub {
-      my $names = 0;
       my $small = Sentry::DataScrubber->new(max_request_body_size => 'small');
-      no warnings 'redefine';
-      my $is_sensitive = \&Sentry::DataScrubber::is_sensitive;
-      local *Sentry::DataScrubber::is_sensitive
-        = sub { $names++; $is_sensitive->(@_) };
+      my $is_sensitive = spy('Sentry::DataScrubber', 'is_sensitive');
 
-      is_deeply [$small->body({ map { ("field$_" => 'x' x 10) } 1 .. 1000 }),
-        $names],
-        [undef, 0];
+      is_deeply [
+        $small->body({ map { ("field$_" => 'x' x 10) } 1 .. 1000 }),
+        $is_sensitive->calls
+        ],
+        [undef, []];
     };
   };
 

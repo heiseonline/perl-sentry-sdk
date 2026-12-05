@@ -2,9 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Capture::Tiny qw(capture_stderr);
-use Scalar::Util  qw(weaken);
-use Sentry::JSON  qw(false true);
+use Local::Capture qw(stderr_of);
+use Scalar::Util   qw(weaken);
+use Sentry::JSON   qw(false true);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test;
@@ -151,7 +151,7 @@ describe 'Spans' => sub {
 
     it 'warns of options it does not know' => sub {
       my $span;
-      my $stderr = capture_stderr {
+      my $stderr = stderr_of {
         $span = Sentry::SDK->start_span({ name => 'job', atributes => {} })
       };
       is_deeply [ref $span, $stderr =~ /unknown options: atributes\b/],
@@ -254,7 +254,7 @@ describe 'Spans' => sub {
 
     it 'ignores statuses other than ok and error, with a warning' => sub {
       my $root   = Sentry::SDK->start_span({ name => 'job' });
-      my $stderr = capture_stderr { $root->set_status('not_found') };
+      my $stderr = stderr_of { $root->set_status('not_found') };
       is_deeply [$root->get_status, $root->has_status,
         $stderr =~ /ok or error/],
         ['ok', !!0, !!1];
@@ -643,7 +643,7 @@ describe 'Spans' => sub {
           my $root  = Sentry::SDK->start_span({ name => 'job' });
           my $child = Sentry::SDK->start_span({ name => 'step' });
           $clock->advance(1);
-          capture_stderr { $_->end for $child, $root };
+          stderr_of { $_->end for $child, $root };
           is_deeply [\@given,
             [map { [$_->@{qw(name status attributes)}] } sent()->@*]],
           [
@@ -663,7 +663,7 @@ describe 'Spans' => sub {
         })->reset;
         my $root = Sentry::SDK->start_span({ name => 'job' });
         $clock->advance(1);
-        capture_stderr { $root->end };
+        stderr_of { $root->end };
         is_deeply sent(), [root()];
       };
     };

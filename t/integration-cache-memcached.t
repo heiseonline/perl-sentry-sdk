@@ -3,7 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::FakeServer;
+use Local::Match    qw(is_matching string_matching);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
 use Sentry::JSON qw(false true);
@@ -30,8 +32,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+    fresh_scopes(Sentry::Client->new(
       _options => {
         traces_sample_rate => 1,
         transport          => Sentry::Transport::Memory->new
@@ -56,6 +57,15 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   };
   my $cache = sub ($op, $name, %attributes) {
     return [$op, $name, { %$peer, %attributes }, 'ok'];
+  };
+  my $breadcrumb = sub ($message, %data) {
+    return {
+      timestamp => EPOCH,
+      type      => 'query',
+      category  => 'memcached',
+      message   => $message,
+      data      => \%data,
+    };
   };
 
   it 'records reads with hits and sizes' => sub {
@@ -115,22 +125,36 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     $memd->remove('a');
     $memd->flush_all;
 
-    my @messages = map { $_->{message} } breadcrumbs()->@*;
-    is_deeply [
-      map { [
-        $_->{attributes}{'sentry.op'}, shift @messages,
-        $_->{attributes}{'cache.write'}
-      ] } sent_spans()->@*
-      ],
+    my $write = sub ($op, $key, $written, %data) {
+      return $cache->(
+        $op, $key,
+        'cache.key'   => [$key],
+        'cache.write' => $written,
+        %data
+      );
+    };
+    is_deeply [$spans->(), breadcrumbs()],
       [
-        ['cache.put',    'add a',        true],
-        ['cache.put',    'add a',        false],
-        ['cache.put',    'replace nope', false],
-        ['cache.put',    'incr a',       true],
-        ['cache.put',    'decr nope',    false],
-        ['cache.remove', 'delete a',     true],
-        ['cache.remove', 'remove a',     false],
-        ['cache.flush',  'flush_all',    true],
+        [
+          $write->('cache.put',    'a',    true,  'cache.item_size' => 1),
+          $write->('cache.put',    'a',    false, 'cache.item_size' => 1),
+          $write->('cache.put',    'nope', false, 'cache.item_size' => 1),
+          $write->('cache.put',    'a',    true),
+          $write->('cache.put',    'nope', false),
+          $write->('cache.remove', 'a',    true),
+          $write->('cache.remove', 'a',    false),
+          $cache->('cache.flush', 'flush_all', 'cache.write' => true),
+        ],
+        [
+          $breadcrumb->('add a',        'cache.write' => true),
+          $breadcrumb->('add a',        'cache.write' => false),
+          $breadcrumb->('replace nope', 'cache.write' => false),
+          $breadcrumb->('incr a',       'cache.write' => true),
+          $breadcrumb->('decr nope',    'cache.write' => false),
+          $breadcrumb->('delete a',     'cache.write' => true),
+          $breadcrumb->('remove a',     'cache.write' => false),
+          $breadcrumb->('flush_all',    'cache.write' => true),
+        ]
       ];
   };
 
@@ -159,11 +183,11 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   it 'records nothing about the cache for failed operations' => sub {
     my $error = eval { $memd->append('a', {}); 1 } ? undef : $@;
 
-    is_deeply [
-      $error =~ /\Aappend or prepend cannot take a reference/ ? 1 : $error,
-      $spans->()
-      ],
-      [1, [['cache.put', 'a', { 'cache.key' => ['a'], %$peer }, 'error']]];
+    is_matching [$error, $spans->()],
+      [
+        string_matching(qr/\Aappend or prepend cannot take a reference/),
+        [['cache.put', 'a', { 'cache.key' => ['a'], %$peer }, 'error']]
+      ];
   };
 
   it 'adds breadcrumbs' => sub {
@@ -173,27 +197,9 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
     is_deeply breadcrumbs(),
       [
-        {
-          timestamp => EPOCH,
-          type      => 'query',
-          category  => 'memcached',
-          message   => 'set a',
-          data      => { 'cache.write' => true },
-        },
-        {
-          timestamp => EPOCH,
-          type      => 'query',
-          category  => 'memcached',
-          message   => 'get_multi a b',
-          data      => { 'cache.hit' => true },
-        },
-        {
-          timestamp => EPOCH,
-          type      => 'query',
-          category  => 'memcached',
-          message   => 'flush_all',
-          data      => { 'cache.write' => true },
-        },
+        $breadcrumb->('set a',         'cache.write' => true),
+        $breadcrumb->('get_multi a b', 'cache.hit'   => true),
+        $breadcrumb->('flush_all',     'cache.write' => true),
       ];
   };
 

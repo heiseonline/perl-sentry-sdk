@@ -3,8 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Options    qw(set_options);
-use Local::Recorded   qw(attributes_of sent_spans start_root_span);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
+use Local::Recorded   qw(attributes_of breadcrumbs sent_spans start_root_span);
+use Local::Scopes     qw(fresh_scopes);
 use Mock::LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Scope;
@@ -20,6 +21,15 @@ sub children () {
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
+sub breadcrumb ($data) {
+  return {
+    timestamp => EPOCH,
+    type      => 'http',
+    category  => 'http',
+    data      => $data
+  };
+}
+
 describe 'Sentry::Integration::LwpUserAgent' => sub {
   my $clock;
   my $http;
@@ -27,7 +37,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
   before each => sub {
     $clock = Sentry::Test::Clock->freeze(EPOCH);
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $integration = Sentry::Integration::LwpUserAgent->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       _options => {
@@ -44,29 +54,17 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
   after each => sub { $clock->unfreeze };
 
-  it 'adds a single breadcrumb' => sub {
-    $http->get('http://example.com/');
-
-    my @breadcrumbs = Sentry::Scope->get_isolation_scope->breadcrumbs->@*;
-    is scalar @breadcrumbs, 1;
-  };
-
   it 'sets request information as breadcrumb item' => sub {
     $http->get('http://example.com/');
 
-    is_deeply(
-      Sentry::Scope->get_isolation_scope->breadcrumbs,
-      [{
-        timestamp => EPOCH,
-        type      => 'http',
-        category  => 'http',
-        data      => {
+    is_deeply breadcrumbs(),
+      [
+        breadcrumb({
           url                         => 'http://example.com/',
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
-        },
-      }]
-    );
+        })
+      ];
   };
 
   it 'sets the Sentry-Trace request header' => sub {
@@ -134,11 +132,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.response.status_code' => HTTP_CREATED,
     };
     my ($child) = children()->@*;
-    is_deeply [
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data},
-      $child->{name}, attributes_of($child),
-      ],
-      [$data, 'GET https://example.com/a', $data];
+    is_deeply [breadcrumbs(), $child->{name}, attributes_of($child)],
+      [[breadcrumb($data)], 'GET https://example.com/a', $data];
   };
 
   it 'records the length of the response on the span' => sub {
@@ -148,12 +143,13 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
-    is_deeply [
-      children()->[0]{attributes}{'http.response_content_length'},
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}
-        {'http.response_content_length'}
-      ],
-      [5, undef];
+    my $data = {
+      url                         => 'http://example.com/',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => HTTP_OK,
+    };
+    is_deeply [attributes_of(children()->[0]), breadcrumbs()],
+      [{ %$data, 'http.response_content_length' => 5 }, [breadcrumb($data)]];
   };
 
   # As parsed from the status line
@@ -163,14 +159,17 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
+    my $data = {
+      url                         => 'http://example.com/',
+      'http.request.method'       => 'GET',
+      'http.response.status_code' => 201,
+    };
     sent_spans();
     my $sent = Sentry::Scope->get_client->transport->spans->[0];
     is encode_json([
-      Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data}
-        {'http.response.status_code'},
-      $sent->{attributes}{'http.response.status_code'},
+      breadcrumbs(), $sent->{attributes}{'http.response.status_code'}
       ]),
-      '[201,{"type":"integer","value":201}]';
+      encode_json([[breadcrumb($data)], { type => 'integer', value => 201 }]);
   };
 
   it 'records serializable span attributes' => sub {
@@ -311,7 +310,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     $http->get('http://example.com/');
 
-    is_deeply(Sentry::Scope->get_isolation_scope->breadcrumbs, []);
+    is_deeply breadcrumbs(), [];
   };
 };
 
