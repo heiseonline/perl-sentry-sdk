@@ -7,6 +7,7 @@ use Sentry::Guard                      ();
 use Sentry::Integration::DieHandler    ();
 use Sentry::Runtime                    qw(PSGI);
 use Sentry::Scope                      ();
+use Sentry::Scope::Context             ();
 use Sentry::SDK                        ();
 use Sentry::Stacktrace                 ();
 use Sentry::Web::Request               qw(guarded http_transaction_name);
@@ -68,11 +69,11 @@ sub call ($self, $env) {
     # A delayed response and its writer are called after the scopes have
     # been left: what the application does there (and in the callbacks of
     # an event loop it sets up there) belongs to the request all the same
-    $response = Sentry::Scope->bind_scopes($response)
+    $response = Sentry::Scope::Context->bind($response)
       if ref $response eq 'CODE';
     return Plack::Util::response_cb(
       $response,
-      Sentry::Scope->bind_scopes(sub ($res) {
+      Sentry::Scope::Context->bind(sub ($res) {
         return _responded($env, $request, $res);
       })
     );

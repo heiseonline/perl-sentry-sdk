@@ -1,7 +1,7 @@
 package Sentry::Integration::Coro;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::Scope ();
+use Sentry::Scope::Context ();
 
 sub origin ($self) {'auto.function.coro'}
 
@@ -48,19 +48,16 @@ sub _unblocked_in_own_scopes ($integration, $orig, @args) {
 # sentry-python gives an isolation scope of its own: it starts with clones
 # of the scopes in effect when it was created. The scheduler does not
 # unwind `local`, so the coro puts its scopes in effect whenever it is
-# entered and the others' back whenever it is left, by value: whatever
-# variable a `local` of the coro or of others left in place. Its winders
-# go with the coro's code, also in a pooled coro.
+# entered and the others' back whenever it is left, with the blocks and
+# tokens each is in. Its winders go with the coro's code, also in a pooled
+# coro.
 sub _in_own_scopes ($code) {
   return $code if ref $code ne 'CODE';
-  my @own = (
-    Sentry::Scope->get_isolation_scope->clone,
-    Sentry::Scope->get_current_scope->clone
-  );
+  my $own = Sentry::Scope::Context->active->clone;
   return sub {
-    my @others;
-    Coro::on_enter(sub { @others = Sentry::Scope->set_scopes(@own) });
-    Coro::on_leave(sub { @own    = Sentry::Scope->set_scopes(@others) });
+    my $others;
+    Coro::on_enter(sub { $others = Sentry::Scope::Context->swap($own) });
+    Coro::on_leave(sub { $own    = Sentry::Scope::Context->swap($others) });
     return $code->(@_);
   };
 }

@@ -5,6 +5,7 @@ use Carp                      qw(croak);
 use Sentry::Clock             ();
 use Sentry::Options           ();
 use Sentry::Scope             ();
+use Sentry::Scope::Context    ();
 use Sentry::SDK               ();
 use Sentry::Transport::Memory ();
 
@@ -28,17 +29,31 @@ sub stop ($class) {
 }
 
 # A case of its own: what it captured stays in the returned object, the
-# scopes it changed do not reach the next case
+# scopes it changed do not reach what follows. The scopes before are in
+# effect again afterwards; the client is the application's again only
+# after stop, which closes the case's.
 sub run ($class, $options, $cb) {
   croak 'run needs a hash of options and a code reference'
     if ref $options ne 'HASH' || ref $cb ne 'CODE';
+
+  # Taken out as a whole, not with a token: whatever the case leaves in
+  # effect (a token it did not restore, a swap), what follows does not see
+  my $global = Sentry::Scope->get_global_scope;
+  my $before = Sentry::Scope::Context->swap(Sentry::Scope::Context->active);
   _fresh_scopes();
-  my $self  = $class->start($options);
-  my $ok    = eval { $cb->($self); 1 };
+  my $self  = eval          { $class->start($options) };
+  my $ok    = $self && eval { $cb->($self); 1 };
   my $error = $@;
 
   # A failing clean-up must not hide why the case failed
-  my $cleaned = eval { _fresh_scopes(); $class->stop; 1 };
+  my $cleaned = eval {
+    Sentry::Scope::Context->swap($before);
+    # stop closes the client of the global scope: the case's, not the one
+    # before, which start closed
+    $global->set_client(Sentry::Scope->_set_global_scope($global)->client);    ## no critic (Subroutines::ProtectPrivateSubs)
+    $class->stop;
+    1;
+  };
   die $error if !$ok;
   die $@     if !$cleaned;
   return $self;
@@ -53,7 +68,8 @@ sub reset ($self) {
   return $self->clear;
 }
 
-# The client stays, so that the next init closes it
+# Fresh scopes in place of those in effect. The client stays, so that the
+# next init closes it.
 sub _fresh_scopes () {
   my $client = Sentry::Scope->get_global_scope->client;
   Sentry::Scope->_reset;    ## no critic (Subroutines::ProtectPrivateSubs)
@@ -463,9 +479,10 @@ program).
   my $sentry = Sentry::Test->run(\%options, sub ($sentry) { ... });
 
 Runs a case on its own: L</start>s with the options and fresh scopes,
-calls the code with the object, and L</stop>s with fresh scopes again, also
-if the code dies (which C<run> then dies with). Scope data set before, e.g.
-tags of the test's setup, is dropped, not restored. Returns the object, with what was
+calls the code with the object, and L</stop>s, also if the code dies (which
+C<run> then dies with). The scopes in effect before, e.g. with tags of the
+test's setup, are not the case's, and are in effect again afterwards,
+whatever the case left in effect. Returns the object, with what was
 captured: everything the client still held as well, sent when L</stop>
 closed it, e.g. logs and the program's session.
 

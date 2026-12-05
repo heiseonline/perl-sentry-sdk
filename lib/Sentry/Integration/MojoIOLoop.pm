@@ -10,6 +10,7 @@ use Sentry::Integration::Patcher    ();
 use Sentry::Logger                  ();
 use Sentry::Process                 ();
 use Sentry::Scope                   ();
+use Sentry::Scope::Context          ();
 
 sub origin ($self) {'auto.function.mojo_ioloop'}
 
@@ -162,7 +163,7 @@ sub _bind ($self, $cb) {
     return $cb->(@_);
   };
   return $self->async_context
-    ? Sentry::Scope->bind_scopes($unless_exiting)
+    ? Sentry::Scope::Context->bind($unless_exiting)
     : $unless_exiting;
 }
 
@@ -188,17 +189,13 @@ sub _bind_loop_callback ($self, $loop, $cb) {
     return;
   };
   return $self->async_context
-    ? Sentry::Scope->bind_scopes($callback)
+    ? Sentry::Scope::Context->bind($callback)
     : $callback;
 }
 
 # While the reactor's eval unwinds the callback, in its scopes
 sub _note_failure ($failed, $error) {
-  $Failed_callback = [
-    $error, Sentry::Scope->get_isolation_scope,
-    Sentry::Scope->get_current_scope
-    ]
-    if defined $error;
+  $Failed_callback = [$error, Sentry::Scope::Context->active] if defined $error;
   return;
 }
 
@@ -236,18 +233,14 @@ sub _capture_reactor_error ($message, $failed) {
     || $integration->is_disabled;
 
   # Not ours: an I/O watcher of Mojo itself or one registered directly
-  my ($error, @scopes)
+  my ($error, $context)
     = $failed && _reports($message, $failed->[0])
     ? $failed->@*
-    : (
-      $message =~ s/\A[\w\/ ]+? failed: //r,
-      Sentry::Scope->get_isolation_scope,
-      Sentry::Scope->get_current_scope
-    );
+    : ($message =~ s/\A[\w\/ ]+? failed: //r, Sentry::Scope::Context->active);
 
   Sentry::Integration::Base::guarded(sub {
-    Sentry::Scope->use_scopes(
-      @scopes,
+    Sentry::Scope::Context->run(
+      $context,
       sub {
         Sentry::Scope->get_current_scope->capture_exception($error,
           { mechanism => { type => _MECHANISM_TYPE, handled => 0 } });

@@ -4,9 +4,11 @@ use Local::Spec;
 
 use Local::Scopes qw(fresh_scopes);
 use CGI           ();
+use Scalar::Util  qw(refaddr);
 use Sentry::Options;
 use Sentry::Runtime;
 use Sentry::Scope;
+use Sentry::Scope::Context;
 use Sentry::JSON qw(false true);
 use Sentry::SDK;
 use Sentry::Test;
@@ -49,6 +51,18 @@ sub run_cgi_app () {
   CGI::initialize_globals();
   eval { My::CgiApp->new->run };    # dies with the error it reported
   return;
+}
+
+# By address: the client of the global scope is the application's
+# again, not the one it had before
+sub scopes_in_effect () {
+  return [map { refaddr(Sentry::Scope->$_) }
+      qw(get_global_scope get_isolation_scope get_current_scope)];
+}
+
+sub tags_in_effect () {
+  return [map { +{ Sentry::Scope->$_->tags->%* } }
+      qw(get_global_scope get_isolation_scope get_current_scope)];
 }
 
 describe 'Sentry::Test' => sub {
@@ -357,7 +371,6 @@ describe 'Sentry::Test' => sub {
 
   describe 'run' => sub {
     it 'runs a case of its own and keeps what it captured' => sub {
-      Sentry::SDK->set_tag(before => 1);
       my $sentry = Sentry::Test->run(
         { enable_logs => 1 },
         sub ($sentry) {
@@ -371,10 +384,89 @@ describe 'Sentry::Test' => sub {
       is_deeply [
         [map { [$_->@{qw(message tags)}] } $sentry->events->@*],
         [map { $_->{body} } $sentry->transport->logs->@*],
-        Sentry::Scope->get_isolation_scope->tags,
-        Sentry::Scope->get_global_scope->tags,
         ],
-        [[['hello', { case => 1 }]], ['held by the client'], {}, {}];
+        [[['hello', { case => 1 }]], ['held by the client']];
+    };
+
+    describe 'the scopes before the case' => sub {
+      my $before;
+
+      before each => sub {
+        Sentry::Scope->get_global_scope->set_tag(global => 1);
+        Sentry::SDK->set_tag(isolation => 1);
+        $before = scopes_in_effect();
+      };
+
+      it 'are not the case\'s, and are in effect again after it' => sub {
+        my $inside;
+        Sentry::Test->run(
+          {},
+          sub ($) {
+            $inside = tags_in_effect();
+            Sentry::SDK->set_tag(case => 1);
+          }
+        );
+
+        is_deeply [$inside, scopes_in_effect(), tags_in_effect()],
+          [[{}, {}, {}], $before, [{ global => 1 }, { isolation => 1 }, {}]];
+      };
+
+      it 'are in effect again after a case that dies' => sub {
+        eval {
+          Sentry::Test->run({}, sub ($) { die "case failed\n" });
+        };
+
+        is_deeply scopes_in_effect(), $before;
+      };
+
+      it 'are in effect again after a case that reset' => sub {
+        Sentry::Test->run({}, sub ($sentry) { $sentry->reset });
+
+        is_deeply scopes_in_effect(), $before;
+      };
+
+      it 'are in effect again after nested cases' => sub {
+        my $outer;
+        Sentry::Test->run(
+          {},
+          sub ($) {
+            $outer = scopes_in_effect();
+            Sentry::Test->run({}, sub ($) { });
+            $outer = [$outer, scopes_in_effect()];
+          }
+        );
+
+        is_deeply [$outer->[0], scopes_in_effect()], [$outer->[1], $before];
+      };
+
+      it 'are in effect again after a case that left others in effect' =>
+        sub {
+          my $context = Sentry::Scope::Context->active->clone;
+          my @after   = map {
+            my $leave = $_;
+            Sentry::Test->run({}, sub ($) { $leave->() });
+            scopes_in_effect();
+          } sub { Sentry::Scope::Context->enter($context) },
+          sub { Sentry::Scope::Context->swap($context) };
+
+          is_deeply \@after, [$before, $before];
+        };
+
+      it 'get a client of the application again' => sub {
+        Sentry::SDK->init(
+          { transport => Sentry::Transport::Memory->new, release => 'app@1' }
+        );
+        my $inside;
+        Sentry::Test->run({ release => 'case@1' },
+          sub ($) { $inside = Sentry::SDK->get_client });
+        my $after = Sentry::SDK->get_client;
+
+        is_deeply [
+          map { $_->get_options->{release} } $inside, $after,
+          Sentry::Scope->get_global_scope->client
+          ],
+          [qw(case@1 app@1 app@1)];
+      };
     };
 
     it 'cleans up after a case that dies, and dies with it' => sub {
@@ -393,11 +485,7 @@ describe 'Sentry::Test' => sub {
       my $error = $@;
       Sentry::SDK->capture_message('after the case');
 
-      is_deeply [
-        $died,           $error,
-        $sentry->events, Sentry::Scope->get_isolation_scope->tags
-        ],
-        [!!1, "case failed\n", [], {}];
+      is_deeply [$died, $error, $sentry->events], [!!1, "case failed\n", []];
     };
 
     it 'needs options and a code reference' => sub {

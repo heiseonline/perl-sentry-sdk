@@ -7,6 +7,8 @@ use Sentry::Integration::Patcher  ();
 use Sentry::Process               ();
 use Sentry::Runtime               qw(FASTCGI);
 use Sentry::Scope                 ();
+use Sentry::Scope::Context        ();
+use Sentry::Try                   qw(try_catch);
 use Sentry::Web::CGIHeader        ();
 use Sentry::Web::Request          qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Env ();
@@ -130,11 +132,10 @@ sub _end ($state) {
 }
 
 # An adopted request may have been started in the block of an application
-# (CGI::Application's run), which restored the scopes when it ended
+# (CGI::Application's run), which restored the scopes when it ended: then
+# the token restores nothing
 sub _leave ($state) {
-  Sentry::Scope->set_scopes($state->{previous}->@*)
-    if !$state->{adopted}
-    || refaddr(Sentry::Scope->get_isolation_scope) == $state->{isolation};
+  $state->{token}->restore;
   my $request = $state->{request} // return;
   guarded(sub { $request->release });
   return;
@@ -223,9 +224,7 @@ sub _adopt_accepted () {
   $Adopted
     = exists $ENV{REQUEST_METHOD}
     ? _begin(\%ENV, \*STDOUT)
-    : { previous => [_set_own_scopes()], owner => Sentry::Process->id };
-  $Adopted->{adopted}   = 1;
-  $Adopted->{isolation} = refaddr(Sentry::Scope->get_isolation_scope);
+    : { token => _enter_own_scopes(), owner => Sentry::Process->id };
   return;
 }
 
@@ -236,11 +235,11 @@ sub _adopt_accepted () {
 # before the next one starts from them.
 sub _remember_scopes () {
   return if Sentry::Web::Request->current;
-  my $isolation = Sentry::Scope->get_isolation_scope;
+  my $context = Sentry::Scope::Context->active;
   $Before_init = {
     owner     => Sentry::Process->id,
-    isolation => refaddr $isolation,
-    scopes    => [$isolation->clone, Sentry::Scope->get_current_scope->clone],
+    isolation => refaddr $context->isolation,
+    context   => $context->clone,
   };
   return;
 }
@@ -256,7 +255,7 @@ sub _undo_unseen_request ($fcgi) {
   return if !$fcgi->IsFastCGI;
 
   my $environment = $fcgi->GetEnvironment;
-  Sentry::Scope->set_scopes($before->{scopes}->@*)
+  Sentry::Scope::Context->replace($before->{context})
     if ref $environment eq 'HASH' && exists $environment->{REQUEST_METHOD};
   return;
 }
@@ -273,17 +272,29 @@ sub _take_adopted () {
   return $state;
 }
 
-# Returns the scopes to restore
-sub _set_own_scopes () {
-  return Sentry::Scope->set_scopes(
-    Sentry::Scope->get_isolation_scope->clone->request(undef),
-    Sentry::Scope->get_current_scope->clone);
+# Returns the token restoring the scopes before
+sub _enter_own_scopes () {
+  my $context = Sentry::Scope::Context->active->clone;
+  $context->isolation->request(undef);
+  return Sentry::Scope::Context->enter($context);
 }
 
+# Without a request to end, nothing would restore the scopes before: the
+# request goes on in the process's, as without the integration
 sub _begin ($environment, $stdout) {
-  my $data = Sentry::Web::RequestData::Env->new(environment => $environment);
+  my $state = { token => _enter_own_scopes(), owner => Sentry::Process->id };
+  return try_catch(
+    sub { _begin_request($state, $environment, $stdout) },
+    sub ($error) {
+      delete $Reading_header{ $state->{stdout} } if $state->{stdout};
+      $state->{token}->restore;
+      die $error;
+    }
+  );
+}
 
-  my $state = { previous => [_set_own_scopes()], owner => Sentry::Process->id };
+sub _begin_request ($state, $environment, $stdout) {
+  my $data = Sentry::Web::RequestData::Env->new(environment => $environment);
 
   if (my $stream = tied *$stdout) {
     $state->{stdout}                    = refaddr $stream;

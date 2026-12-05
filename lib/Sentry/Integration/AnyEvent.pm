@@ -6,6 +6,7 @@ use List::Util                   qw(pairmap);
 use Scalar::Util                 ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
+use Sentry::Scope::Context       ();
 
 sub origin ($self) {'auto.function.anyevent'}
 
@@ -198,12 +199,12 @@ sub _new_handle ($integration, $orig, $class, @args) {
 }
 
 sub _bind ($cb) {
-  return ref $cb eq 'CODE' ? Sentry::Scope->bind_scopes($cb) : $cb;
+  return ref $cb eq 'CODE' ? Sentry::Scope::Context->bind($cb) : $cb;
 }
 
 sub _bind_kept ($cb) {
   return $cb if ref $cb ne 'CODE';
-  my $bound = Sentry::Scope->bind_scopes($cb);
+  my $bound = Sentry::Scope::Context->bind($cb);
   $Original{$bound} = $cb;
   return $bound;
 }

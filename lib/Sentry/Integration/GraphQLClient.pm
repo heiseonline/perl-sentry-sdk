@@ -6,6 +6,7 @@ use Scalar::Util              qw(blessed reftype);
 use Sentry::DataScrubber      ();
 use Sentry::GraphQL::Document ();
 use Sentry::Scope             ();
+use Sentry::Scope::Context    ();
 
 # Its wrapper sits between the application and GraphQL::Client: croak
 # reports the application's line, as without the SDK
@@ -102,7 +103,7 @@ sub _record ($self, $client, $request, $error, $result) {
     $self->_failed($client, $request, $error->{response})
       if _is_client_error($error);
   } elsif (blessed $result && $result->isa('Future')) {
-    my $in_scopes = Sentry::Scope->bind_scopes(sub ($code) {
+    my $in_scopes = Sentry::Scope::Context->bind(sub ($code) {
       $code->();
     });
     $result->on_ready(sub ($future) {
