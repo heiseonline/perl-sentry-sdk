@@ -336,6 +336,31 @@ describe 'Sentry::Integration::FCGI' => sub {
     is scalar <$fh>, 1;
   };
 
+  it 'leaves the scopes of a request it failed to begin' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        my $process_scope = Sentry::SDK->get_isolation_scope;
+        no warnings 'redefine';
+        local *Sentry::Web::Request::begin = sub { die "begin failed\n" };
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        my $accepted = Sentry::SDK->get_isolation_scope == $process_scope;
+        print "Content-Type: text/plain\r\n\r\nok";
+        $fcgi->Finish;
+        open my $fh, '>', "$dir/left" or die $!;
+        print {$fh} join ',', map { $_ ? 1 : 0 } $accepted,
+          Sentry::SDK->get_isolation_scope == $process_scope;
+      }
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    open my $fh, '<', "$dir/left" or die $!;
+    is scalar <$fh>, '1,1';
+  };
+
   it 'sends the last request of a loop left without Finish' => sub {
     my ($pid, $port) = start_worker(
       1,

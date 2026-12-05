@@ -565,7 +565,9 @@ and C<await> of L<Future::AsyncAwait> (see L<Sentry::Integration::Future>)
 and L<IO::Async> (see L<Sentry::Integration::IOAsync>); for others use
 L<Sentry::Scope/"bind_scopes">. Threads of L<Coro> start with clones of
 the scopes they were created in and keep them to themselves, whichever
-thread runs when (see L<Sentry::Integration::Coro>).
+thread runs when (see L<Sentry::Integration::Coro>). The isolation and
+current scope in effect are a L<Sentry::Scope::Context>, which code that
+runs later, but in no block of its own, can take along and put in effect.
 
 =head1 DISTRIBUTED TRACING
 
