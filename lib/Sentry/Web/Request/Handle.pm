@@ -27,11 +27,6 @@ sub fail ($self) {
   return $self;
 }
 
-sub cancel ($self) {
-  $self->request->cancel;
-  return $self;
-}
-
 # Adopting adapters end only the span: the owner ends the request
 sub finish ($self, $http_status = undef) {
   return $self if $self->finished;
@@ -103,11 +98,6 @@ See L<Sentry::Web::Request/drop_span>.
 
 Marks the request as failed: its span ends with status C<error>, whatever
 its HTTP status.
-
-=head2 cancel
-
-Marks the request as cancelled by the client; its span ends with status
-C<ok> unless it failed.
 
 =head2 finish
 

@@ -19,12 +19,11 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(guarded http_transaction_name);
 
-has data      => undef;    # Sentry::Web::RequestData
-has span      => undef;    # the root span of the request
-has session   => undef;    # of release health
-has failed    => 0;
-has cancelled => 0;
-has finished  => 0;
+has data     => undef;    # Sentry::Web::RequestData
+has span     => undef;    # the root span of the request
+has session  => undef;    # of release health
+has failed   => 0;
+has finished => 0;
 
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
@@ -229,10 +228,6 @@ sub drop_span ($self) {
 # A failed request ends with status error, whatever its HTTP status
 sub fail ($self) { return $self->failed(1) }
 
-# The client went away before the response was complete: no error of the
-# application, whatever the status of the response says
-sub cancel ($self) { return $self->cancelled(1) }
-
 # Ends the request with the HTTP status of the response, if known. Only
 # the adapter that began the request calls it, through its handle.
 sub finish ($self, $http_status = undef) {
@@ -258,12 +253,9 @@ sub finish_span ($self, $http_status = undef) {
   return $self if $span->has_ended;
 
   $http_status = _status_of($self->response_header) // $http_status;
+  # A request the client went away from keeps the status of its response
   $span->set_http_status($http_status) if $http_status;
-  if ($self->failed) {
-    $span->set_status('error');
-  } elsif ($self->cancelled) {
-    $span->set_status('ok');
-  }
+  $span->set_status('error')           if $self->failed;
   $span->end;
   return $self;
 }
@@ -382,11 +374,6 @@ file): it is neither ended nor sent.
 =head2 fail
 
 Marks the request as failed.
-
-=head2 cancel
-
-Marks the request as cancelled by the client: its span ends with status
-C<ok>, whatever the HTTP status.
 
 =head2 finish
 

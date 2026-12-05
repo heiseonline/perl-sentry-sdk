@@ -307,13 +307,13 @@ describe 'Sentry::Integration::ModPerl' => sub {
     is summaries->[0]{name}, '_OTHER /';
   };
 
-  it 'ends requests the client aborted as cancelled, no error' => sub {
+  it 'ends requests the client aborted with their HTTP status' => sub {
     my $r = request();
     $r->connection->aborted(1);
     $r->status(500);
     serve($r, sub ($r) { });
 
-    is summaries->[0]{status}, 'ok';
+    is summaries->[0]{status}, 'error';
   };
 
   # Apache's parent waking its children

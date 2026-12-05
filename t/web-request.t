@@ -380,12 +380,6 @@ describe 'Sentry::Web::Request' => sub {
     is summaries->[0]{status}, 'error';
   };
 
-  it 'is no error if the client went away, whatever the HTTP status' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) { begin()->cancel->finish(500) });
-
-    is summaries->[0]{status}, 'ok';
-  };
-
   it 'holds sending until it is released' => sub {
     my @held;
     Sentry::Web::Request->in_scopes(sub ($) {

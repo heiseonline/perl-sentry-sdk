@@ -155,8 +155,8 @@ sub _start_request ($c, $isolation) {
   $c->tx->on(
     finish => sub ($tx, @) {
       guarded(sub {
-        return                        if $request->finished;
-        _cancel($isolation, $request) if $lost->();
+        return                              if $request->finished;
+        _note_closed_connection($isolation) if $lost->();
         $request->finish($tx->res->code);
       });
     }
@@ -204,13 +204,12 @@ sub _server ($req) {
   return Mojo::IOLoop->is_running ? MOJO : undef;
 }
 
-sub _cancel ($isolation, $request) {
+sub _note_closed_connection ($isolation) {
   $isolation->add_breadcrumb({
     category => 'http',
     level    => 'info',
     message  => 'The connection closed before the response was complete',
   });
-  $request->cancel;
   return;
 }
 

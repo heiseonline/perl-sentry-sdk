@@ -237,7 +237,6 @@ sub _finish ($r, $request) {
       level    => 'info',
       message  => 'The client closed the connection',
     });
-    $request->cancel;
   } elsif ($status >= _HTTP_INTERNAL_SERVER_ERROR && !$request->failed) {
     _capture_handler_error($last, $r, $request);
   }
