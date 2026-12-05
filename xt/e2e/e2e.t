@@ -278,10 +278,10 @@ my $tracking = do {
   <$output>;
 };
 is system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock-alert.pl)), 0, 'stock alert';
-# Its output, the die message only: the SDK does without PadWalker silently
-my $without_padwalker = do {
+# Its output, the die message only
+my $price_export = do {
   open my $output, '-|', 'sh', '-c', 'exec "$@" 2>&1', 'sh', @compose, qw(exec -T -e), "E2E_RUN=$run",
-    qw(account perl -I cron/lib -MHidePadWalker cron/price-export.pl) or die "price-export: $!\n";
+    qw(account perl cron/price-export.pl) or die "price-export: $!\n";
   local $/;
   <$output>;
 };
@@ -692,15 +692,18 @@ subtest 'objects in S3-compatible storage' => sub {
   is_deeply [$raw =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'error: neither secret nor signature';
 };
 
-# A host without PadWalker: the same error, only without local variables
-subtest 'job without PadWalker' => sub {
-  is $without_padwalker, "price export: cannot write /srv/missing/prices.csv: No such file or directory\n",
+# An error ending a job: its stack trace with the variables of the frame
+# that died
+subtest 'job dying' => sub {
+  is $price_export, "price export: cannot write /srv/missing/prices.csv: No such file or directory\n",
     'no word of the SDK on its output';
   my $error = $event{'account error price-export'} or return fail 'no error of the job';
   my @frames = frames($error);
   is_deeply [map { $_->{function} } grep { $_->{function} } @frames], ['main::export_prices'],
     'its stack trace';
-  is_deeply [grep { $_->{vars} } @frames], [], 'without local variables';
+  my ($dying) = grep { ($_->{function} // '') eq 'main::export_prices' } @frames;
+  is_deeply [$dying && @{ $dying->{vars} // {} }{qw($file $skus)}],
+    ['/srv/missing/prices.csv', [qw(BOOK-1 CD-2)]], 'with local variables';
 };
 
 # The program gets the trace from the span of its command, in SENTRY_TRACE

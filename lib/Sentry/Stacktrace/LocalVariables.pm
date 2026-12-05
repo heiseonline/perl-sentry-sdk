@@ -1,38 +1,42 @@
 package Sentry::Stacktrace::LocalVariables;
 use Sentry::Base -base;
 
+use List::Util                 qw(min);
+use overload                   ();
+use PadWalker                  ();
+use Scalar::Util               qw(blessed looks_like_number weaken);
 use Sentry::Logger             qw(logger);
 use Sentry::Normalizer         ();
 use Sentry::Stacktrace         ();
 use Sentry::Stacktrace::Origin ();
 use Sentry::Try                qw(try_catch);
+use Sentry::Util               qw(truncate);
 use Time::HiRes                ();
 
 # The values of the lexical variables of the frames of a stack, as Sentry's
 # frame vars. Perl unwinds the frames of an exception before anything can
 # capture it, so they are taken where it is thrown: by the die handler, at
-# every die, also of exceptions caught right away. That bounds the work: a
-# few frames, application code first, a limited amount of data each, and
-# a limited number of stacks per second, like sentry-javascript's
-# LocalVariables integration. Stacks of the place an event is captured at
-# (messages with attach_stacktrace, exceptions thrown nowhere the die
-# handler saw) are taken there, as sentry-python does.
+# every die, also of exceptions caught right away. That must be cheap: the
+# innermost frames of the application only, values one level deep, like
+# sentry-javascript's LocalVariables integration unrolls objects and
+# arrays. The stacks sent per second are limited (as there), counted when
+# an event takes them, so that exceptions caught by the application do not
+# use up what reported ones may send. Stacks of the place an event is
+# captured at (messages with attach_stacktrace, exceptions thrown nowhere
+# the die handler saw) are taken there, as sentry-python does.
 #
-# The values are serialized at once. References to the variables would keep
+# The values are copied at once. References to the variables would keep
 # objects alive (and their destructors, e.g. releasing locks, from running)
-# as long as the exception is remembered.
-
-# Data bags are limited to a depth of 5 and a breadth of 10 like in
-# sentry-python. Objects are their string, not their TO_JSON data, as
+# as long as the exception is remembered. Objects are their string, as
 # sentry-python takes their repr(); only their own stringification is
 # called (see Sentry::Normalizer).
 use constant {
   _MAX_FRAMES          => 5,
   _MAX_PER_SECOND      => 50,
-  _DEPTH               => 5,
   _MAX_BREADTH         => 10,
-  _MAX_VALUES          => 50,
   _MAX_VALUE_LENGTH    => 1024,
+  _MAX_SORTED_KEYS     => 256,
+  _MORE                => '[MaxProperties ~]',
   _MAX_REMEMBERED_CODE => 1000,
 };
 
@@ -41,44 +45,29 @@ use constant { _SDK => 0, _HELPER => 1, _LIB => 2, _IN_APP => 3 };
 
 has origin => sub { Sentry::Stacktrace::Origin->new };
 
-has _normalizer => sub {
-  Sentry::Normalizer->new(
-    depth            => _DEPTH,
-    max_breadth      => _MAX_BREADTH,
-    max_value_length => _MAX_VALUE_LENGTH,
-    max_nodes        => _MAX_VALUES,
-  );
-};
-
-# An optional dependency. Searching it sets $! (perl's exit status if the
-# program dies) and $@, and a missing one would reach the application's die
-# handler.
-sub is_available ($package) {
-  state $available = do {
-    ## no critic (Variables::RequireInitializationForLocalVars)
-    local ($!, $@, $SIG{__DIE__});
-    ## use critic
-    my $loaded = eval { require PadWalker; PadWalker->VERSION('2.0'); 1 };
-    !!$loaded;
-  };
-  return $available;
-}
-
 # The variables of $frames, the current stack in caller() layout (see
 # Sentry::Stacktrace->from_caller) seen from a caller of this, where an
 # exception is thrown: [[file, line, {name => value}], ...], innermost
-# first, for the frames chosen. Undef if this cannot tell, too many were
-# taken lately or the SDK threw it: its own exceptions, e.g. of optional
-# modules it tries to load, must not use up what the application's may take.
+# first, for the frames chosen. Undef if this cannot tell or the SDK threw
+# it: its own exceptions, e.g. of optional modules it tries to load, have
+# none. Not counted: see admit.
 sub capture ($self, $frames) {
   return $self->_guarded_capture($frames, skip_sdk_callers => !!0);
 }
 
 # Like capture, for $frames of the place where the SDK was called to capture
 # an event: from the application's call on, the SDK's frames leading there
-# are no throw of its own
+# are no throw of its own. Counted, as the event takes them.
 sub capture_from_caller ($self, $frames) {
+  return undef if $self->_is_exhausted;
   return $self->_guarded_capture($frames, skip_sdk_callers => !!1);
+}
+
+# The variables taken at a throw, for an event: undef once too many were
+# sent lately
+sub admit ($self, $variables) {
+  return undef if !$variables || $self->_is_exhausted;
+  return $variables;
 }
 
 # An optional extra: failing, it must not cost the stack trace
@@ -93,16 +82,13 @@ sub _guarded_capture ($self, $frames, %options) {
 }
 
 sub _capture ($self, $frames, $skip_sdk_callers) {
-  return undef if !$self->is_available;
-
   my $first = $self->_first_frame_to_take($frames, $skip_sdk_callers)
     // return undef;
-  return undef if $self->_is_exhausted;
   $frames = [$frames->@[$first .. $frames->$#*]];
 
   my $level = _pad_level_of($frames->[0]) // return undef;
 
-  my (@in_app, @others);
+  my @chosen;
   for my $index (0 .. $#$frames) {
     my $frame = $frames->[$index];
     my ($package, $file, $line, $subroutine) = $frame->@*;
@@ -115,18 +101,12 @@ sub _capture ($self, $frames, $skip_sdk_callers) {
     # An eval's frame has no level of its own: an eval block's repeats the
     # place of the eval, whose variables the next inner frame has; those
     # of a string eval are not those of the code around it
-    next if $is_eval;
+    next if $is_eval || $self->_code_of($package, $file) != _IN_APP;
 
-    my $code = $self->_code_of($package, $file);
-    next if $code == _SDK || $code == _HELPER;
-    push @{ $code == _IN_APP ? \@in_app : \@others },
-      { index => $index, level => $level };
+    push @chosen, $self->_frame_variables($frames, $index, $level);
+    last if @chosen >= _MAX_FRAMES;
   }
-
-  my @chosen
-    = sort { $a->{level} <=> $b->{level} } splice @{ [@in_app, @others] }, 0,
-    _MAX_FRAMES;
-  return [map { $self->_frame_variables($frames, $_) } @chosen];
+  return \@chosen;
 }
 
 # The innermost frame not of the SDK: the thrower, or the application's call
@@ -142,12 +122,11 @@ sub _first_frame_to_take ($self, $frames, $skip_sdk_callers) {
   return undef;
 }
 
-sub _frame_variables ($self, $frames, $chosen) {
-  my ($index, $level) = $chosen->@{qw(index level)};
-  my ($file,  $line)  = $frames->[$index]->@[1, 2];
+sub _frame_variables ($self, $frames, $index, $level) {
+  my ($file, $line) = $frames->[$index]->@[1, 2];
   return [
     $file, $line,
-    $self->_variables($level + 2, _enclosing_subroutine($frames, $index))
+    _variables($level + 2, _enclosing_subroutine($frames, $index))
   ];
 }
 
@@ -198,41 +177,143 @@ sub _code_of ($self, $package, $file) {
     :                                                     _LIB;
 }
 
-# A PadWalker level of capture's caller, which is two more here. In scope are
-# also the lexicals of the file, e.g. caches, which would be sent with every
-# frame of it: of a named subroutine, only its own and those it uses are.
-sub _variables ($self, $level, $subroutine) {
+# A PadWalker level of _capture's caller, which is two more here. In scope
+# are also the lexicals of the file, e.g. caches, which would be sent with
+# every frame of it: of a named subroutine, only its own and those it uses
+# are.
+sub _variables ($level, $subroutine) {
   my $variables = PadWalker::peek_my($level);
-  my $own       = _own_variables($subroutine);
+  my $own       = _own_names($subroutine);
 
   # The first ones by name: a bigger hash would be sampled, varying
-  my @names = sort grep { /\A[\$\@%]/ && (!$own || exists $own->{$_}) }
-    keys $variables->%*;
+  my @names
+    = sort grep { $own ? exists $own->{$_} : /\A[\$\@%]/ } keys $variables->%*;
   my %values;
   if (@names > _MAX_BREADTH) {
     splice @names, _MAX_BREADTH - 1;
-    $values{'...'} = '[MaxProperties ~]';
+    $values{'...'} = _MORE;
   }
   for my $name (@names) {
-
-    # Reading a tied scalar runs its FETCH
     my $reference = $variables->{$name};
+
+    # Reading a tied scalar runs its FETCH. PadWalker hands some arrays and
+    # hashes (e.g. ours) over as scalar references.
     $values{$name}
-      = substr($name, 0, 1) ne '$' ? $reference
+      = substr($name, 0, 1) ne '$' ? _unrolled($reference)
       : tied $$reference           ? '[Object]'
-      :                              $$reference;
+      :                              _unrolled($$reference);
   }
-  return $self->_normalizer->normalize(\%values);
+  return \%values;
 }
 
-sub _own_variables ($subroutine) {
+# The names of the variables of a subroutine, which do not change while it
+# exists: remembered per subroutine
+my %Own_names;
+
+sub _own_names ($subroutine) {
   return undef if !defined $subroutine;
   my $code = do {
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     defined &$subroutine ? \&$subroutine : undef;
     }
     // return undef;
-  return PadWalker::peek_sub($code);
+  my $known = $Own_names{$subroutine};
+  return $known->[1] if $known && $known->[0] && $known->[0] == $code;
+
+  %Own_names = () if keys %Own_names >= _MAX_REMEMBERED_CODE;
+  my %names
+    = map { ($_ => 1) } grep {/\A[\$\@%]/} keys PadWalker::peek_sub($code)->%*;
+  $Own_names{$subroutine} = [$code, \%names];
+
+  # Not keeping a redefined subroutine alive
+  weaken $Own_names{$subroutine}[0];
+  return \%names;
+}
+
+# A plain array or hash with its first values, the others as their leaf
+sub _unrolled ($value) {
+  my $type = ref $value;
+  return _leaf($value)  if !$type || blessed $value;
+  return _array($value) if $type eq 'ARRAY';
+  return _hash($value)  if $type eq 'HASH';
+  return _leaf($value);
+}
+
+# The values of containers are mostly plain and short: they are copied
+# without a call per value, see _leaf
+sub _array ($array) {
+  return '[Array]' if tied @$array;
+  my $last = min($#$array, _MAX_BREADTH - 1);
+  return [
+    (
+      map {
+        ref $_ ? _leaf($_)
+          : !defined $_
+          || looks_like_number $_ || length $_ <= _MAX_VALUE_LENGTH ? $_
+          : _leaf($_)
+      } @$array[0 .. $last]
+    ),
+    $last < $#$array ? _MORE : ()
+  ];
+}
+
+# Neither a hash being iterated (listing its keys would restart the loop),
+# nor a tied one (whose methods may do I/O). The first keys in order, so
+# that the same data shows the same keys; of a huge hash, any.
+sub _hash ($hash) {
+  return '[Object]' if tied %$hash || Sentry::Normalizer::is_iterated($hash);
+
+  my @keys;
+  my $more = keys %$hash > _MAX_BREADTH;
+  if (keys %$hash <= _MAX_SORTED_KEYS) {
+    @keys = sort keys %$hash;
+    splice @keys, _MAX_BREADTH;
+  } else {
+    while (@keys < _MAX_BREADTH && defined(my $key = each %$hash)) {
+      push @keys, $key;
+    }
+    keys %$hash;    # resets the iterator
+    @keys = sort @keys;
+  }
+  my %values;
+  for my $key (@keys) {
+    my $value = $hash->{$key};
+    $values{$key}
+      = ref $value ? _leaf($value) : !defined $value
+      || looks_like_number $value
+      || length $value <= _MAX_VALUE_LENGTH ? $value : _leaf($value);
+  }
+  $values{'...'} = _MORE if $more;
+  return \%values;
+}
+
+# Numbers stay numbers: length would make them strings, also those of the
+# application (see Sentry::Util::truncate); they are short anyway. Objects
+# are their own string; whether a class has one is remembered. Booleans for
+# Sentry::JSON, as the Normalizer makes them.
+my %Has_own_string;
+
+sub _leaf ($value) {
+  my $type = ref $value;
+  if (!$type) {
+    return $value
+      if !defined $value
+      || looks_like_number $value
+      || length $value <= _MAX_VALUE_LENGTH;
+    return truncate($value, _MAX_VALUE_LENGTH);
+  }
+  if (blessed $value) {
+    return $value if $value->isa('JSON::PP::Boolean');
+    %Has_own_string = () if keys %Has_own_string >= _MAX_REMEMBERED_CODE;
+    my $own = $Has_own_string{$type} //= !!overload::Method($value, '""');
+    return overload::StrVal($value) if !$own;
+    return truncate(Sentry::Normalizer::own_string($value), _MAX_VALUE_LENGTH);
+  }
+  return '[Array]'  if $type eq 'ARRAY';
+  return '[Object]' if $type eq 'HASH';
+  return $$value ? \1 : \0
+    if $type eq 'SCALAR' && Sentry::Normalizer::is_boolean($$value);
+  return "$value";
 }
 
 1;
@@ -248,9 +329,9 @@ Sentry::Stacktrace::LocalVariables - Internal: the variables of the frames of a 
 Internal; not part of the public API, may change without notice. Takes the
 values of the lexical variables of the frames of the current stack with
 L<PadWalker>, for the C<vars> of stack trace frames (see
-L<Sentry::SDK/"include_local_variables">): of up to 5 frames, application
-code first, without those of the SDK, for up to 50 stacks per second. The
-values are copied right away, limited in depth, breadth, length and
-number.
+L<Sentry::SDK/"include_local_variables">): of the innermost 5 frames of the
+application, up to 10 variables each, arrays and hashes with their first
+10 values. The values are copied right away. Events take up to 50 stacks
+with variables per second.
 
 =cut

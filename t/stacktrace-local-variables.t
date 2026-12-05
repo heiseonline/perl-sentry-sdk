@@ -2,11 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-BEGIN {
-  eval { require PadWalker; 1 }
-    or Test::More::plan(skip_all => 'PadWalker is not installed');
-}
-
 use Carp ();
 use Exception::Class ('My::TracedError');
 use File::Basename qw(dirname);
@@ -235,25 +230,23 @@ describe 'Local variables of stack frames' => sub {
       };
   };
 
-  it 'are limited in depth, breadth and length, objects as strings' => sub {
-    my $object = bless {}, 'My::Object';
-    eval {
-      my $deep  = { a => { b => { c => { d => { e => 1 } } } } };
-      my @wide  = (1 .. 12);
-      my $long  = 'x' x 2000;
-      my $thing = $object;
-      die "failed\n";
-    };
+  it
+    'are one level deep, limited in breadth and length, objects as strings' =>
+    sub {
+      my $object = bless {}, 'My::Object';
+      eval {
+        my $deep  = { a => { b => { c => { d => { e => 1 } } } } };
+        my @wide  = (1 .. 12);
+        my $long  = 'x' x 2000;
+        my $thing = $object;
+        die "failed\n";
+      };
 
-    my $variables = variables_of($@)->[0];
-    is_deeply [@$variables{qw($deep @wide $thing)},
-      length $variables->{'$long'}],
-      [
-        { a => { b => { c => { d => q([Object]) } } } },
-        [1 .. 10, '[MaxProperties ~]'],
-        "$object", 1024,
-      ];
-  };
+      my $variables = variables_of($@)->[0];
+      is_deeply [@$variables{qw($deep @wide $thing)},
+        length $variables->{'$long'}],
+      [{ a => '[Object]' }, [1 .. 10, '[MaxProperties ~]'], "$object", 1024,];
+    };
 
   it 'leave a hash being iterated and tied ones alone' => sub {
     tie my %tied, 'Tie::StdHash';
@@ -272,15 +265,6 @@ describe 'Local variables of stack frames' => sub {
 
   it 'are not taken without include_local_variables' => sub {
     init(include_local_variables => 0);
-    eval { calls_fails() };
-
-    is_deeply [grep {defined} variables_of($@)->@*], [];
-  };
-
-  it 'are not taken without PadWalker' => sub {
-    no warnings 'redefine';
-    local *Sentry::Stacktrace::LocalVariables::is_available = sub {0};
-    init();
     eval { calls_fails() };
 
     is_deeply [grep {defined} variables_of($@)->@*], [];
@@ -377,7 +361,7 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
   my $local_variables = Sentry::Stacktrace::LocalVariables->new;
   my $frames          = sub { Sentry::Stacktrace->from_caller->caller_frames };
 
-  it 'takes up to 5 frames, application code first' => sub {
+  it 'takes the innermost 5 frames of the application only' => sub {
     my $variables = Sentry::Stacktrace::LocalVariables->new(origin =>
         Sentry::Stacktrace::Origin->new(in_app_exclude => ['My::Lib']));
 
@@ -394,12 +378,16 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
         sub { my $closed_over = $app_depth; $variables->capture($frames->()) }
       );
     };
-    my $captured = $app->(2);
+    my @captured = map { $app->($_) } 2, 0;
 
-    # The callback (closing over $app_depth), $app thrice, this test
-
-    is_deeply [map { [sort grep {/_depth\z/} keys $_->[2]->%*] } @$captured],
-      [(['$app_depth']) x 4, []];
+    # The callback (closing over $app_depth), $app thrice, this test; with
+    # fewer frames of the application, none of the library
+    is_deeply [
+      map {
+        [map { [sort grep {/_depth\z/} keys $_->[2]->%*] } @$_]
+      } @captured
+      ],
+      [[(['$app_depth']) x 4, []], [(['$app_depth']) x 2, [], []]];
   };
 
   it 'takes those of the application calling the SDK' => sub {
@@ -419,15 +407,35 @@ describe 'Sentry::Stacktrace::LocalVariables' => sub {
       [undef, [qw($application $frames $local_variables $method $takes)]];
   };
 
-  it 'takes up to 50 stacks per second' => sub {
-    no warnings 'redefine';
-    local *Time::HiRes::time = sub {1000};
+  it 'takes the stacks of every throw' => sub {
     my @taken
       = grep {defined} map { $local_variables->capture($frames->()) } 1 .. 60;
-    local *Time::HiRes::time = sub {1001};
 
-    is_deeply [scalar @taken, defined $local_variables->capture($frames->())],
-      [50, 1];
+    is scalar @taken, 60;
+  };
+};
+
+describe 'Events' => sub {
+  before each => sub { init() };
+
+  # Within one second
+  my $events_with_variables = sub ($throws, $reported) {
+    no warnings 'redefine';
+    local *Time::HiRes::time = sub {1000};
+    eval { calls_fails() } for 1 .. $throws;
+    my @variables = map {
+      eval { calls_fails() };
+      variables_of($@)->[0];
+    } 1 .. $reported;
+    return scalar grep {defined} @variables;
+  };
+
+  it 'send the variables of up to 50 stacks per second' => sub {
+    is $events_with_variables->(0, 60), 50;
+  };
+
+  it 'are not denied variables by exceptions caught before' => sub {
+    is $events_with_variables->(60, 1), 1;
   };
 };
 

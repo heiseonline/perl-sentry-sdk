@@ -47,6 +47,13 @@ Revision history for Sentry-SDK
       right away, takes the stack without copying its frames and tells a
       rethrow from another throw of the same message without building
       strings of every frame: about half the time it took per die.
+    - Local variables are still taken at every die (frames are gone once
+      perl unwinds), but cheaper: of the innermost 5 frames of the
+      application only, arrays and hashes one level deep (structures in
+      them as [Array] or [Object]), like sentry-javascript. The limit of
+      50 stacks per second counts the events that send variables, not
+      every die: exceptions the application catches no longer use it up,
+      so that reported ones keep their variables.
 
   Fixes
 
@@ -141,6 +148,11 @@ Revision history for Sentry-SDK
     - Sentry::SDK->monitor checks in error when the code exits with an
       error status, and ok when it exits with status 0, instead of
       leaving the check-in in progress.
+
+  Dependencies
+
+    - PadWalker, a dependency since 2.0.0, is loaded with the SDK: the SDK
+      no longer runs on without it (frames then lacked their variables).
 
 2.0.0 2026-12-04T09:08:05Z
 

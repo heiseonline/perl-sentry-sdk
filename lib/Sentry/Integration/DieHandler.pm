@@ -40,13 +40,6 @@ sub setup_once ($self, $add_global_event_processor) {
   return;
 }
 
-# Loads PadWalker now, not at the first die: in the parent of preforked
-# workers, before requests
-sub setup ($self, $client) {
-  $client->local_variables;
-  return;
-}
-
 sub _handler_before ($previous) {
   return sub {
     my ($exception) = @_;

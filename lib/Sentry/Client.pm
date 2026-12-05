@@ -294,9 +294,11 @@ sub _stacktrace_of ($self, $exception, $is_captured) {
   my $frames = $exception->caller_frames
     or return $is_captured ? $self->_current_stacktrace : undef;
 
+  my $local_variables = $self->local_variables;
   return Sentry::Stacktrace->new(
     caller_frames   => $frames,
-    local_variables => $exception->local_variables,
+    local_variables => $local_variables
+      && $local_variables->admit($exception->local_variables),
     $self->stacktrace_options,
   );
 }
@@ -325,12 +327,10 @@ sub _origin ($self) {
     grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
 }
 
-# Takes the variables of the frames of thrown exceptions, if enabled and
-# PadWalker is installed. Kept: the die handler asks at every die.
+# Takes the variables of the frames of thrown exceptions, if enabled. Kept:
+# the die handler asks at every die, events count what they send.
 has local_variables => sub ($self) {
-  return undef
-    if !$self->_options->{include_local_variables}
-    || !Sentry::Stacktrace::LocalVariables->is_available;
+  return undef if !$self->_options->{include_local_variables};
   return Sentry::Stacktrace::LocalVariables->new(origin => $self->_origin);
 };
 
@@ -1254,7 +1254,7 @@ etc.) of a persistent process per request.
 
 What takes the variables of the frames of thrown exceptions (a
 L<Sentry::Stacktrace::LocalVariables>), C<undef> if
-L<Sentry::SDK/"include_local_variables"> is off or L<PadWalker> is missing.
+L<Sentry::SDK/"include_local_variables"> is off.
 
 =head2 should_propagate_trace, org_id, is_tracing_enabled, dynamic_sampling_context
 

@@ -59,7 +59,7 @@ sub _normalize ($context, $value, $depth) {
   # Booleans for Sentry::JSON; copies, as the data may be the application's
   if ($type eq 'SCALAR') {
     return $value if !$is_bounded;
-    return _is_boolean($$value) ? ($$value ? \1 : \0) : "$value";
+    return is_boolean($$value) ? ($$value ? \1 : \0) : "$value";
   }
 
   my $ancestors = $context->{ancestors};
@@ -89,7 +89,7 @@ sub _object ($context, $object, $depth, $is_bounded) {
 
 sub _hash ($context, $hash, $depth, $is_bounded) {
   return '[Object]'
-    if $depth <= 0 || _is_iterated($hash) || ($is_bounded && tied $hash->%*);
+    if $depth <= 0 || is_iterated($hash) || ($is_bounded && tied $hash->%*);
 
   my ($keys, $more) = _keys($context, $hash, $is_bounded);
   my %normalized
@@ -108,13 +108,14 @@ sub _array ($context, $array, $depth, $is_bounded) {
   return \@normalized;
 }
 
-sub _is_boolean ($value) {
+# Also for Sentry::Stacktrace::LocalVariables, like is_iterated and own_string
+sub is_boolean ($value) {
   return !defined $value || $value eq '' || $value eq '0' || $value eq '1';
 }
 
 # Listing the keys resets the iterator of `each`: a loop iterating over the
 # hash would start again, endlessly
-sub _is_iterated ($hash) {
+sub is_iterated ($hash) {
   return B::svref_2object($hash)->RITER != -1;
 }
 
@@ -143,6 +144,10 @@ sub _keys ($context, $hash, $is_bounded) {
 # stringification is called: through fallback, Perl would convert it with
 # its other overloads, e.g. a DBIx::Class result set by counting its rows
 # in the database.
+sub own_string ($object) {
+  return _string($object, !!1);
+}
+
 sub _string ($object, $is_bounded = !!0) {
   return overload::StrVal($object)
     if $is_bounded && !overload::Method($object, '""');
