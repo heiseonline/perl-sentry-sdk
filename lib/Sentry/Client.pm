@@ -113,9 +113,13 @@ sub is_active ($self) {
   return !$self->_closed;
 }
 
+has _propagation_targets => sub ($self) {
+  Sentry::Tracing::PropagationTargets->new(
+    targets => $self->_options->{trace_propagation_targets});
+};
+
 sub should_propagate_trace ($self, $url) {
-  return Sentry::Tracing::PropagationTargets->matches(
-    $self->_options->{trace_propagation_targets}, $url);
+  return $self->_propagation_targets->matches($url);
 }
 
 # The organization traces may be continued from, see
@@ -313,11 +317,12 @@ sub stacktrace_options ($self) {
   );
 }
 
-sub _origin ($self) {
+# For every stack trace the client takes, and its local variables
+has _origin => sub ($self) {
   my $options = $self->_options;
   return Sentry::Stacktrace::Origin->new(map { ($_ => $options->{$_}) }
     grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
-}
+};
 
 # Takes the variables of the frames of thrown exceptions, if enabled. Kept:
 # the die handler asks at every die, events count what they send.
@@ -809,12 +814,21 @@ sub _discard ($self, $reason, $by, $event) {
   return undef;
 }
 
+# The classes and the regexes of ignore_errors, asked for every error
+has _ignored_errors => sub ($self) {
+  my @ignored = $self->_options->{ignore_errors}->@*;
+  return {
+    classes  => [grep { ref ne 'Regexp' } @ignored],
+    patterns => [grep { ref eq 'Regexp' } @ignored],
+  };
+};
+
 # The captured exception is the last value; those before it are its causes
 sub _is_ignored_error ($self, $event, $hint) {
   _first_exception($event) or return 0;
   my $exception = $event->{exception}{values}[-1];
   my $original  = $hint->{original_exception};
-  my @ignored   = $self->_options->{ignore_errors}->@*;
+  my $ignored   = $self->_ignored_errors;
 
   # Classes of what the event reports, e.g. a string Mojolicious wrapped as
   # the string; isa() is also true for the reference type: "HASH" is meant
@@ -829,9 +843,9 @@ sub _is_ignored_error ($self, $event, $hint) {
       ? ($reported->isa($_) && $_ ne reftype $reported)
       || ($exception->{type} // '') eq $_
       : ($exception->{type} // '') eq $_;
-  } grep { ref ne 'Regexp' } @ignored;
+  } $ignored->{classes}->@*;
 
-  my @patterns = grep { ref eq 'Regexp' } @ignored;
+  my @patterns = $ignored->{patterns}->@*;
   return !!0 if !@patterns;
 
   # Regexes written for messages with the place perl appends still match
