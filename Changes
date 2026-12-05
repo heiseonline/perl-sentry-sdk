@@ -25,14 +25,24 @@ Revision history for Sentry-SDK
 
   New features
 
+    - The option trust_incoming_sampling (enabled by default) set to false
+      continues incoming traces without the caller's sampling decision,
+      sample_rand and dynamic sampling context: the service samples with
+      its own rate. Anyone can send sentry-trace and baggage, so a client
+      of a public application could have all its requests sampled.
     - DBI: errors DBI raises (RaiseError) are reported with the type
       DBI::Error[<SQLSTATE>], or DBI::Error[<driver>:<error code>] where
       the driver reports no specific SQLSTATE (DBD::SQLite, MySQL's client
       errors), instead of Error: deadlocks, duplicate keys and lost
       connections of the same statement were one issue, as Sentry groups
       by type and frames. Like sentry-python's exception classes per
-      SQLSTATE of psycopg2. The exception the application gets is
-      unchanged. Issues of DBI errors regroup once.
+      SQLSTATE of psycopg2. Objects thrown for them (by a HandleError
+      callback) get the same detail after their class, e.g. DBIx::Class's
+      DBIx::Class::Exception[<SQLSTATE>] or
+      DBIx::Class::Exception[<driver>:<error code>]; its own exceptions
+      stay DBIx::Class::Exception. ignore_errors takes these types. The
+      exception the application gets is unchanged. Issues of DBI errors
+      and of such objects regroup once.
     - The options dist, server_name and sample_rate default to the
       environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
       SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,
@@ -50,8 +60,9 @@ Revision history for Sentry-SDK
       capture_message($message, 'warning', { tags => ... }) died before.
     - Errors in Template Toolkit templates are grouped by template: a
       Template::Exception gets the stack trace of the place the error came
-      from, with an in-app frame for each template on the way (module and
-      file name relative to INCLUDE_PATH, line, BLOCK), instead of ending in
+      from, with a frame for each template on the way (module and
+      file name relative to INCLUDE_PATH, line, BLOCK, the source lines of
+      the template's file), instead of ending in
       the application's render helper (e.g. CGI::Application::Plugin::TT's
       tt_process), which put the errors of all templates into one issue.
       Existing issues of template errors split up. BLOCKs are named
@@ -59,10 +70,28 @@ Revision history for Sentry-SDK
       Sentry::Integration::TemplateToolkit->new(fix_stacktrace => 0) keeps
       the old stack traces.
     - Errors in HTML::Template templates (syntax errors, unknown tags,
-      missing included files) get an in-app frame of the template, with
-      the line where HTML::Template names one, so that they are grouped by
-      template instead of by the code calling new. HTML::Template::Pro
-      only warns about errors in templates and tells no line.
+      missing included files) get a frame of the template, with the line
+      and source lines where HTML::Template names them, so that they are
+      grouped by template instead of by the code calling new.
+      HTML::Template::Pro only warns about errors in templates and tells
+      no line.
+    - Errors in Mojolicious templates are grouped by template: frames of
+      templates the renderer renders by name have the template's name
+      (relative to the renderer's paths) as module, so that a/index.html.ep
+      and b/index.html.ep no longer share an issue, and the source lines of
+      the file the template was read from, which group_by_context_line
+      takes into the fingerprint. Stack traces taken while a template runs
+      (attach_stacktrace, the query source of database spans) name it the
+      same way instead of by its sandbox namespace, which differs in every
+      process. A template that fails to compile gets a frame at the line
+      of the error. Existing issues of template errors split up. The
+      frames of the Mojo::Exception itself are left as Mojo::Template made
+      them, but for that frame of a compile error.
+    - Frames of templates shipped in a library directory (site_perl, a
+      dist's share directory ...) are no longer application code (in_app);
+      all others still are, wherever the templates live, as project_root
+      does not tell for templates. in_app_include/in_app_exclude take a
+      template by its name.
 
   Documentation
 
@@ -143,6 +172,20 @@ Revision history for Sentry-SDK
 
     Sending
 
+    - Rate limits (X-Sentry-Rate-Limits, Retry-After) last an hour at
+      most; before, any duration was taken, so a broken proxy could
+      silence the SDK until the process ended.
+    - A worker that changes its working directory after loading the SDK
+      starts its sender process with the modules it was loaded from:
+      relative directories in @INC (perl -Ilib) are taken as of the SDK's
+      loading. Before, the sender loaded other modules or failed to start,
+      and the worker tried again every 30 seconds. Where perl sets $^X to
+      a relative path (argv[0]), the sender is started with that perl,
+      found in PATH or the directory the SDK was loaded in, before falling
+      back to $Config{perlpath}, where a relocated perl is missing.
+    - Sender processes run without PERL5OPT: with Sentry::SDK::Auto in
+      it, each one set up the whole SDK and its integrations. They run in
+      taint mode where the worker does; before, they ran without it.
     - A 429 response whose X-Sentry-Rate-Limits header has no readable
       entry suspends sending like one without that header, for its
       Retry-After or 60 seconds; before, it suspended nothing.
@@ -200,6 +243,16 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - MongoDB: fields named like credentials (password, api_key ...) are
+      filtered from command descriptions also with send_default_pii, as
+      everywhere else in the SDK. With it, the documents of a command were
+      shown whole: a bulk insert made a description of any size. Now at
+      most 10 levels, 100 fields or elements per level and 1000 values
+      are shown, values cut at max_value_length.
+    - MongoDB: without send_default_pii, the stages of aggregation
+      pipelines other than $match were shown unmasked, e.g. the place of a
+      $geoNear or the terms of a $search. All stages keep only their field
+      names now, $limit and $skip their number.
     - The attributes of logs and metrics are scrubbed like the extra data
       of events (denylist, event_scrubber), before before_send_log and
       before_send_metric: logger->info("...", { password => ... }) sent the
@@ -249,6 +302,17 @@ Revision history for Sentry-SDK
     - An exception object rethrown by croak (e.g. a Template::Exception by
       CGI::Application::Plugin::TT's tt_process) got the stack trace of
       the croak instead of the one of its original throw.
+    - Frames of Mojolicious templates showed the source lines of a file
+      named like the template in the working directory, if there was one.
+      Template frames have no source lines but those of the template's
+      own file; a frame without known line is sent without lineno and
+      source lines. Frames without module (code of main) no longer send
+      "module": null.
+    - A die with an unblessed reference (die { ... }) shows at most 20
+      keys or elements per level, besides 3 levels, and does not read
+      tied hashes and arrays, whose methods may do I/O; it is dumped once
+      instead of once each for value and message. Before, a huge
+      structure was dumped whole, twice.
 
     Issue grouping
 
@@ -276,6 +340,11 @@ Revision history for Sentry-SDK
 
     Other
 
+    - Message and log templates with a width or precision above 1024
+      (%2000000000s), taken from a parameter (%*s) or of a vector
+      directive (%v9d, per character of the parameter) are sent
+      unformatted, as templates not matching their parameters are:
+      sprintf would allocate that much memory.
     - Sentry::SDK->logger no longer dies on a template sprintf cannot
       format (e.g. a width beyond perl's integers): it sends the template
       as body.

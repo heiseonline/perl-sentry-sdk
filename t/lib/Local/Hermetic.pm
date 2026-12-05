@@ -12,8 +12,9 @@ use Test::Builder    ();
 # Tests that need a variable set it with local; child processes inherit
 # the cleaned environment.
 #
-# The perls the tests start (the SDK's sender processes among them) get no
-# network either, but keep the environment the tests give them.
+# The perls the tests start get no network either, but keep the
+# environment the tests give them. The SDK's sender processes, which only
+# talk to the configured DSN, run without PERL5OPT and thus unguarded.
 sub import ($class, $what = 'all') {
   return if $what eq 'network';
 

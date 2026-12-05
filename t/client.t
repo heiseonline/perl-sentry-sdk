@@ -448,7 +448,7 @@ describe 'Sentry::Client' => sub {
           [[HASH => 'HASH'], [HASH => 'HASH']],
           [[HASH => 'HASH'], [HASH => 'HASH']],
           $sent[1]{threads},
-          [qw(abs_path context_line filename function in_app lineno module
+          [qw(abs_path context_line filename function in_app lineno
             post_context pre_context)]
         ];
     };
@@ -791,6 +791,18 @@ describe 'Sentry::Client' => sub {
       is_deeply [$client->capture_exception($wrapper),
         $transport->events_sent],
         [undef, []];
+    };
+
+    # E.g. DBIx::Class::Exception[40001]: the class and the DBI error
+    it 'drops objects by the type an integration found out' => sub {
+      set_options($client, ignore_errors => ['My::Error[40001]']);
+      my ($deadlock, $other) = (My::Error->new, My::Error->new);
+      Sentry::Stacktrace::Registry->record_type($deadlock,
+        'My::Error[40001]');
+      $client->capture_exception($_) for $deadlock, $other;
+
+      is_deeply [map { $_->{exception}{values}[-1]{type} }
+          $transport->events_sent->@*], ['My::Error'];
     };
 
     it 'does not take objects for their reference type' => sub {

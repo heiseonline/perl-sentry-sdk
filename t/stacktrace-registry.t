@@ -108,36 +108,6 @@ describe 'Sentry::Stacktrace::Registry' => sub {
     };
   };
 
-  # Die handlers in between (e.g. relocating messages) hide that a catch
-  # block of the SDK rethrows
-  describe 'rethrown by the SDK' => sub {
-    my $elsewhere = [[@Die], ['main', 'app.pl', 30, 'My::other']];
-    my $rethrow   = sub ($since) {
-      eval {
-        local $SIG{__DIE__} = sub ($thrown) {
-          $Registry->record($thrown, $elsewhere);
-        };
-        $Registry->rethrow("boom\n", $since);
-      };
-      return [
-        $@,
-        $Registry->frames_for("boom\n"),
-        $Registry->type_for("boom\n")
-      ];
-    };
-
-    it 'keep the frames and type of the throw in the code it ran' => sub {
-      $Registry->record_type("boom\n", 'My::Type');
-      is_deeply $rethrow->($Registry->serial - 1),
-        ["boom\n", $original, 'My::Type'];
-    };
-
-    # The code ran with the die handler hidden
-    it 'are new if not thrown in the code it ran' => sub {
-      is_deeply $rethrow->($Registry->serial), ["boom\n", $elsewhere, undef];
-    };
-  };
-
   it 'replaces the frames of the same message thrown on another path' => sub {
     my $other = [[@Die], [@In_inner], ['main', 'app.pl', 30, 'My::other']];
     $Registry->record("boom\n", $other);

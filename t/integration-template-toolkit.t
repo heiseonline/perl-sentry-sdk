@@ -93,7 +93,7 @@ sub tt (%config) {
 describe 'Sentry::Integration::TemplateToolkit' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
-    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
+    Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1, });
   };
 
   it 'records templates and those they include' => sub {

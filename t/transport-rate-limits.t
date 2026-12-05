@@ -48,6 +48,21 @@ describe 'Sentry::Transport::RateLimits' => sub {
     is_deeply until_of($limits, 'error'), [120];
   };
 
+  # A broken proxy (or one in the way) must not silence the SDK for good
+  it 'limits for an hour at most' => sub {
+    my @limits = (
+      limits_after(
+        200,
+        'X-Sentry-Rate-Limits' => '99999999999999999999:error:org, 7200::org'
+      ),
+      limits_after(429, 'Retry-After' => '99999999999999999999'),
+      limits_after(429, 'Retry-After' => 'Fri, 31 Dec 9999 23:59:59 GMT'),
+    );
+
+    is_deeply [map { until_of($_, qw(error transaction)) } @limits],
+      [[3600, 3600], [3600, 3600], [3600, 3600]];
+  };
+
   it 'ignores malformed entries' => sub {
     my $limits = limits_after(200,
       'X-Sentry-Rate-Limits' => 'garbage, :error, 10:error:org');

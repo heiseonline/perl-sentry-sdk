@@ -49,6 +49,57 @@ describe 'Sentry::Stacktrace::Frame' => sub {
     is_deeply decode_json(encode_json($frame))->{vars}, { '$id' => 7 };
   };
 
+  # E.g. a template whose engine tells no line: line 0 would show the last
+  # line of the file as its source
+  it 'sends neither line nor source context of a frame without a line' =>
+    sub {
+      $frame->line(undef);
+      is_deeply [decode_json(encode_json($frame)), $registry->requests],
+      [
+        {
+          in_app   => true,
+          abs_path => '/app/lib/My/Module.pm',
+          filename => 'lib/My/Module.pm',
+          module   => 'My::Module',
+          function => 'My::Module::run',
+        },
+        []
+      ];
+    };
+
+  it 'sends no path and no source context of a frame without a file' => sub {
+    $frame->abs_path(undef)
+      ->filename('page.tmpl')
+      ->module('page.tmpl')
+      ->function(undef);
+    is_deeply [decode_json(encode_json($frame)), $registry->requests],
+      [
+        {
+          in_app   => true,
+          filename => 'page.tmpl',
+          lineno   => 12,
+          module   => 'page.tmpl',
+        },
+        []
+      ];
+  };
+
+  # Sentry takes null as missing: no need to send it
+  it 'sends no module of a frame without one' => sub {
+    $frame->module(undef);
+    is_deeply decode_json(encode_json($frame)),
+      {
+        in_app       => true,
+        abs_path     => '/app/lib/My/Module.pm',
+        filename     => 'lib/My/Module.pm',
+        lineno       => 12,
+        function     => 'My::Module::run',
+        pre_context  => 'pre context',
+        context_line => 'context line',
+        post_context => 'post context',
+      };
+  };
+
   it 'omits the function of code outside of subroutines' => sub {
     $frame->function(undef)->in_app(0);
     my $json = decode_json(encode_json($frame));

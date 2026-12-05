@@ -50,6 +50,7 @@ sub default_options () {
     server_name                 => hostname(),
     transport_compression_level => 6,
     transport_queue_size        => 100,
+    trust_incoming_sampling     => 1,
 
     db_query_source_threshold_ms => 100,
     enable_backpressure_handling => 1,
