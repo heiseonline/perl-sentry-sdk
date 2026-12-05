@@ -20,6 +20,7 @@ use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
 use Sentry::Util             qw(at_exit uuid4);
+use Sentry::Web::Request     ();
 use Time::HiRes              ();
 
 our $VERSION = version->declare('2.0.0');
@@ -262,6 +263,10 @@ sub set_level ($package, $level) {
 
 sub set_transaction_name ($package, $name, $source = 'custom') {
   _configure_isolation_scope(set_transaction_name => $name, $source);
+}
+
+sub http_transaction_name ($package, $method, $target) {
+  return Sentry::Web::Request::http_transaction_name($method, $target);
 }
 
 sub get_current_span ($package) {
@@ -2043,6 +2048,18 @@ framework integrations keep a C<custom> name, and a C<route> name over
 their names after components (e.g. run modes) or URLs. Same as
 C<< Sentry::SDK->get_isolation_scope->set_transaction_name >>, see
 L<Sentry::Scope/"set_transaction_name">.
+
+=head2 http_transaction_name
+
+  Sentry::SDK->set_transaction_name(
+    Sentry::SDK->http_transaction_name($query->request_method, '/articles/:id'),
+    'route');
+
+The transaction name of an HTTP request as the web integrations make it:
+the method, then the route, run mode or path given. Methods of RFC 9110
+and C<PATCH> are named in upper case, others C<_OTHER> (so that clients
+can't invent names), none C<GET>. For applications that route requests
+themselves (see L<CGI::Application::Plugin::Sentry/Routes>).
 
 =head2 with_scope
 

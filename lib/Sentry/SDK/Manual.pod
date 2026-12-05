@@ -498,7 +498,8 @@ integrations keep their names few: a route or run mode where the framework
 has one, else the path with ids and tokens as C<*>. The HTTP method in
 front is one of RFC 9110 or C<PATCH> in upper case, others are C<_OTHER>
 (like OpenTelemetry's), so that clients can't invent names; request data
-keeps the method sent.
+keeps the method sent. Applications that route requests themselves name
+them alike with L<Sentry::SDK/http_transaction_name>.
 
 =head2 Transactions and spans of your own
 

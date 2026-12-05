@@ -10,7 +10,7 @@ use Sentry::Scope                                 ();
 use Sentry::Stacktrace                            ();
 use Sentry::Stacktrace::Registry                  ();
 use Sentry::Try                                   qw(try_catch);
-use Sentry::Web::Request          qw(guarded http_method_for_name);
+use Sentry::Web::Request          qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::CGI ();
 
 use constant {
@@ -199,7 +199,7 @@ sub _transaction_name ($c, $state, $rm) {
 }
 
 sub _with_method ($state, $name) {
-  return http_method_for_name($state->{method}) . " $name";
+  return http_transaction_name($state->{method}, $name);
 }
 
 # A run mode the application lacks runs its AUTOLOAD mode, or fails: the

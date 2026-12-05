@@ -218,7 +218,8 @@ names after the run mode don't replace it:
     for (@routes) {
       my ($pattern, $route, $run_mode) = @$_;
       next if $query->path_info !~ $pattern;
-      Sentry::SDK->set_transaction_name($query->request_method . " $route",
+      Sentry::SDK->set_transaction_name(
+        Sentry::SDK->http_transaction_name($query->request_method, $route),
         'route');
       return $self->prerun_mode($run_mode);
     }
@@ -239,7 +240,8 @@ later:
     my ($self)  = @_;
     my $content = My::Content->load($self->query->path_info);
     Sentry::SDK->set_transaction_name(
-      $self->query->request_method . ' ' . ref $content);
+      Sentry::SDK->http_transaction_name(
+        $self->query->request_method, ref $content));
     return $content->render;
   }
 

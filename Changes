@@ -68,6 +68,10 @@ Revision history for Sentry-SDK
       are measured apart; requests CGI::Application::Dispatch (also
       ::Regexp, ::PSGI) dispatches after method and the rule that matched,
       source route ("GET /:app/:rm/:id"). Their names change once.
+    - Sentry::SDK->http_transaction_name($method, $route) makes the
+      transaction names the web integrations make (method, "_OTHER" for
+      unknown ones, then route, run mode or path), for applications that
+      route requests themselves or serve all pages from one run mode.
     - Integrations no longer replace a transaction name of source route
       with names of their own after run modes or URLs: an application with
       a dispatch table of its own reports the route that matched with

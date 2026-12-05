@@ -4,7 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Errno                            qw(ENOTCONN);
 use Sentry::Integration::CGI::Output ();
 use Sentry::Web::CGIHeader           ();
-use Sentry::Web::Request             qw(guarded http_method_for_name);
+use Sentry::Web::Request             qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Env    ();
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
@@ -71,10 +71,10 @@ sub _begin () {
     pid     => $$,
     header  => $header,
     request => Sentry::Web::Request->begin(
-      data   => $data,
-      name   => http_method_for_name($data->method) . ' ' . $data->path,
-      source => 'url',
-      origin => 'auto.http.cgi',
+      data            => $data,
+      name            => http_transaction_name($data->method, $data->path),
+      source          => 'url',
+      origin          => 'auto.http.cgi',
       response_header => $header,
     ),
   };

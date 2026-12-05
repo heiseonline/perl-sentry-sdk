@@ -125,8 +125,10 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
     my ($route)
       = map { $_->value } grep { $query->path_info =~ $_->key } pairs @routes;
     return if !$route;
-    Sentry::SDK->set_transaction_name($query->request_method . " $route->[0]",
-      'route');
+    Sentry::SDK->set_transaction_name(
+      Sentry::SDK->http_transaction_name($query->request_method, $route->[0]),
+      'route'
+    );
     $self->prerun_mode($route->[1]);
   }
 
@@ -153,8 +155,9 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
   sub serve ($self) {
     my $query = $self->query;
     die "database down\n" if $query->param('fail_early');
-    Sentry::SDK->set_transaction_name(
-      $query->request_method . ' My::Content::Article');
+    Sentry::SDK->set_transaction_name(Sentry::SDK->http_transaction_name(
+      $query->request_method, 'My::Content::Article'
+    ));
     die "article broken\n" if $query->param('fail');
     return 'article';
   }
@@ -495,6 +498,17 @@ describe 'Sentry::Integration::CGIApplication' => sub {
           ['event',       'GET /articles/:id', undef],
           ['transaction', 'GET /articles/:id', { source => 'route' }],
         ];
+    };
+
+    it 'are named as the integrations name requests' => sub {
+      run_app(
+        'My::Routed',
+        PATH_INFO      => '/articles/42',
+        REQUEST_METHOD => $_
+      ) for qw(FOO post);
+
+      is_deeply [map { $_->[1] } named->@*],
+        [('_OTHER /articles/:id') x 2, ('POST /articles/:id') x 2];
     };
 
     it 'are named after the run mode without a route' => sub {
