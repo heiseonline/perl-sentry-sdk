@@ -34,6 +34,7 @@ sub default_options () {
     http_timeout                => 2,
     ignore_errors               => [],
     ignore_transactions         => [],
+    group_by_context_line       => 1,
     include_local_variables     => 1,
     include_source_context      => 1,
     max_attachment_size         => 20 * 1024 * 1024,
