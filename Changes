@@ -209,6 +209,12 @@ Revision history for Sentry-SDK
 
     Privacy
 
+    - MongoDB: fields named like credentials (password, api_key ...) are
+      filtered from command descriptions also with send_default_pii, as
+      everywhere else in the SDK. With it, the documents of a command were
+      shown whole: a bulk insert made a description of any size. Now at
+      most 10 levels, 100 fields or elements per level and 1000 values
+      are shown, values cut at max_value_length.
     - The attributes of logs and metrics are scrubbed like the extra data
       of events (denylist, event_scrubber), before before_send_log and
       before_send_metric: logger->info("...", { password => ... }) sent the
