@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Fork    qw(in_child);
 use Scalar::Util   qw(weaken);
 use Sentry::JSON   qw(false true);
 use Sentry::SDK;
@@ -781,20 +782,38 @@ describe 'Spans' => sub {
       is_deeply $sentry->transport->spans, [];
     };
 
-    it 'by the process that started the root span only' => sub {
-      my $root = Sentry::SDK->start_span({ name => 'job' });
-      my $pid  = fork // die "fork: $!";
-      if (!$pid) {
-        my $child = Sentry::SDK->start_span({ name => 'in the child' });
-        $child->end;
-        $root->end;
-        Sentry::SDK->flush;
-        POSIX::_exit(scalar $sentry->envelopes->@* ? 1 : 0);
-      }
-      waitpid $pid, 0;
-      my $sent_by_child = $? >> 8;
-      is $sent_by_child, 0;
-    };
+    it 'by the process that started them: a forked child sends its own'
+      . ' spans, not its copies of the parent\'s' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        my $step = Sentry::SDK->start_span({ name => 'step', active => !!0 });
+        $clock->advance(1);
+        my $sent_by_child = in_child(sub {
+          Sentry::SDK->start_span({ name => 'in the child' })->end;
+          $_->end for $step, $root;
+          return sent();
+        });
+        $_->end for $step, $root;
+
+        is_deeply [$sent_by_child, sent()],
+        [
+          [
+            span(
+              span_id         => span_id(3),
+              parent_span_id  => span_id(1),
+              name            => 'in the child',
+              start_timestamp => EPOCH + 1,
+            )
+          ],
+          [
+            span(
+              span_id        => span_id(2),
+              parent_span_id => span_id(1),
+              name           => 'step'
+            ),
+            root(),
+          ]
+        ];
+      };
   };
 };
 

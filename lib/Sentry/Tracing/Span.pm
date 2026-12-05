@@ -122,12 +122,11 @@ sub root_span ($self) { return $self->_root // $self }
 
 sub has_ended ($self) { return defined $self->end_timestamp }
 
-# Whether this process sends it: a forked child has copies of its parent's
-# span trees, whose spans (also those it starts in them) the parent sends
-# or not
+# Whether this process sends it: the one that started it. A forked child
+# has copies of its parent's spans, which the parent sends; spans the child
+# starts in them are its own.
 sub is_own ($self) {
-  return Sentry::Process->owns($self->_owner)
-    && ($self->is_root_span || $self->root_span->is_own);
+  return Sentry::Process->owns($self->_owner);
 }
 
 sub is_root_span ($self) { return !$self->_root }
@@ -488,8 +487,8 @@ The seconds since the span started, by the monotonic clock.
 
 =head2 is_own
 
-Whether this process sends the span: not in a forked child, which has
-copies of its parent's spans.
+Whether this process sends the span: the one that started it, not a
+forked child, which has copies of its parent's spans.
 
 =head2 get_trace_context, to_trace_parent, dynamic_sampling_context
 

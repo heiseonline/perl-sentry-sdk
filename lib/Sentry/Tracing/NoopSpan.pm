@@ -1,8 +1,6 @@
 package Sentry::Tracing::NoopSpan;
 use Sentry::Base 'Sentry::Tracing::Span';
 
-use Sentry::Process ();
-
 # https://develop.sentry.dev/sdk/telemetry/spans/#noop-span
 # A span that is not recorded: its trace is not sampled (or tracing is
 # disabled), or it matched ignore_spans. It has the interface of a span,
@@ -34,13 +32,6 @@ sub is_recording ($self) { !!0 }
 sub root_span ($self) {
   my $parent = $self->parent;
   return $parent ? $parent->root_span : $self->SUPER::root_span;
-}
-
-sub is_own ($self) {
-  my $parent = $self->parent;
-  return Sentry::Process->owns($self->_owner)
-    && ( $parent ? $parent->is_own : $self->is_root_span
-      || $self->root_span->is_own);
 }
 
 # Of the trace: the propagation context of the root, or the span an

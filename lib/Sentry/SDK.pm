@@ -594,10 +594,10 @@ integrations wait for work (see L<Sentry::Client/"send_due">), and
 L</flush> and L</close> (also at exit) send what is left. An envelope carries spans of one trace only, with
 its dynamic sampling context frozen when they are sent.
 
-A span is sent only by the process that started it and its root span: a
-child that a forked process starts under a span of its parent is not
-sent, and spans of a parent ending in a child (e.g. at its exit) are not
-sent twice.
+A span is sent only by the process that started it: spans a forked child
+starts under a span of its parent are sent by the child, as children of
+that span, while the copies of the parent's spans ending in the child
+(e.g. at its exit) are not sent twice.
 
   my $span = Sentry::SDK->start_span({ name => 'resize images' });
   ...;
@@ -2373,6 +2373,12 @@ L<Sentry::Tracing::NoopSpan> if it is not sampled, ignored (see
 L</ignore_spans>) or tracing is disabled. End it with
 C<< $span->end >>; it is sent then (see L</TRACING>). A span that is never
 ended is not sent.
+
+Always end a root span you start, also when the code dies (e.g. in a
+guard or C<finally>): an active root span and the scope it is active in
+hold each other, so one never ended stays in memory with its scope. Child
+spans hold their scope weakly; the root spans of requests are ended by the
+framework integrations.
 
 =head2 new_trace
 
