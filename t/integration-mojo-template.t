@@ -92,7 +92,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
     Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { integrations => [$integration] }));
 
-    $integration->setup_once(sub { });
+    $integration->setup_once;
   };
 
   after each => sub {

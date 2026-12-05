@@ -77,10 +77,10 @@ sub _override_readpipe () {
 
 # Installed once, when loaded: installed again, it would call an override
 # the application installed later, which may call this one
-sub setup_once ($self, $add_global_event_processor) {
+sub setup_once ($self) {
   $Recording = 1;
   $self->activate;
-  return $self->SUPER::setup_once($add_global_event_processor);
+  return $self->SUPER::setup_once;
 }
 
 sub install ($self) {

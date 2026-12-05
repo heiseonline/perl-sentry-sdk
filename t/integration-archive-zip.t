@@ -26,7 +26,7 @@ sub with_client () {
   return;
 }
 with_client();
-$integration->setup_once(sub { });
+$integration->setup_once;
 
 # Spans as [op, description, data, status, origin]
 sub spans ($span) {

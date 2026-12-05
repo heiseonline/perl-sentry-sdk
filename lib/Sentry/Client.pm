@@ -20,6 +20,7 @@ use Sentry::Hook                        qw(call_hook);
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
+use Sentry::Integration::Base           ();
 use Sentry::Integration::Patcher        ();
 use Sentry::Logger                      qw(logger);
 use Sentry::Normalizer                  ();
@@ -49,8 +50,12 @@ has transport => sub ($self) {
     ref $transport ? $transport : $transport->from_options($self->_options);
 };
 has _closed => 0;
-has integrations =>
+
+# Read-only: the lookups by class and the integrations processing events
+# are derived from them once
+has _integrations =>
   sub ($self) { Sentry::Integration->resolve($self->_options) };
+sub integrations ($self) { $self->_integrations }
 
 # Like sentry-python's client with its batchers and session flusher: what
 # is sent in batches and how logs, metrics and sessions get there is kept
@@ -165,6 +170,37 @@ sub setup_integrations ($self) {
 has _integrations_by_class => sub ($self) {
   +{ map { (ref $_ => $_) } $self->integrations->@* };
 };
+
+# Those overriding process_event: the others would return each event as is.
+# The option integrations does not require Sentry::Integration::Base.
+has _event_processing_integrations => sub ($self) {
+  my $as_is = Sentry::Integration::Base->can('process_event');
+  return [
+    grep {
+      my $process_event = $_->can('process_event');
+      $process_event && $process_event != $as_is
+    } $self->integrations->@*
+  ];
+};
+
+# Its own integrations only: the client may not be the one in effect, e.g.
+# one created for tests. As with event processors, undef drops the event,
+# an integration that dies costs its changes only.
+sub apply_integrations ($self, $event, $hint = undef) {
+  for my $integration ($self->_event_processing_integrations->@*) {
+    my $given = $event;
+    $event = try_catch(
+      sub { $integration->process_event($event, $hint, $self) },
+      sub ($error) {
+        logger->log(
+          ref($integration)
+            . " failed to process the event, keeping it as it was: $error");
+        return $given;
+      }
+    ) // return undef;
+  }
+  return $event;
+}
 
 # Modules the application loaded past the integrations' @INC hook (e.g.
 # from a directory put in front of it after init) are patched now, so that
@@ -633,9 +669,11 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   $self->_collect_attachments($hint, $final_scope)
     if ($event->{type} // '') ne 'transaction';
 
-  # Event processors of the scope get the finished event, so this comes last
-  my $result = \%prepared;
-  $result = $final_scope->apply_to_event(\%prepared, $hint) if $final_scope;
+  # Event processors get the finished event, so this comes last
+  my $result
+    = $final_scope
+    ? $final_scope->apply_to_event(\%prepared, $hint, $self)
+    : $self->apply_integrations(\%prepared, $hint);
 
   return undef if !$result;
   my $normalized = $self->_normalize_event($result);
@@ -936,6 +974,15 @@ transport; dies if the transport cannot be created.
 The transport and the integrations of the client, installing the
 integrations, and replacing the callback options (L<Sentry::SDK/"before_send">
 etc.) of a persistent process per request.
+
+=head2 apply_integrations
+
+  my $event = $client->apply_integrations(\%event, \%hint);
+
+Passes the event through L<Sentry::Integration::Base/"process_event"> of
+the client's integrations, in their order; returns it, or C<undef> if one
+dropped it. L<Sentry::Scope/"apply_to_event"> calls it after the error
+processors.
 
 =head2 local_variables
 

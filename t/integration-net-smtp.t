@@ -54,7 +54,7 @@ describe 'Sentry::Integration::NetSMTP' => sub {
     my $integration = Sentry::Integration::NetSMTP->new;
     Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { integrations => [$integration] }));
-    $integration->setup_once(sub { });
+    $integration->setup_once;
 
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);

@@ -13,7 +13,7 @@ use Sentry::Scope;
 use Sentry::Tracing::Span;
 use Tie::IxHash;
 
-Sentry::Integration::MongoDB->new->setup_once(sub { });
+Sentry::Integration::MongoDB->new->setup_once;
 
 # The driver's documents keep the order of their fields
 sub doc (@pairs) {

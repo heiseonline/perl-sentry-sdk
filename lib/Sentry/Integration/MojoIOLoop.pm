@@ -45,18 +45,12 @@ our $Forking_pid;
 our $In_child_callback = 0;
 ## use critic
 
-sub setup_once ($self, $add_global_event_processor) {
-  $add_global_event_processor->(\&_drop_phantom);
-  $self->install;
-  return;
-}
-
 # The child resets its loop before its callback starts. With Mojolicious
 # before 9.0, that closes the connections it inherited, and callbacks of
 # the parent's pending requests run in the child ("Premature connection
 # close"): whatever they capture never happened in the parent and is
 # dropped.
-sub _drop_phantom ($event, $hint) {
+sub process_event ($self, $event, $hint, $client) {
   return $event
     if !defined $Forking_pid || $Forking_pid == $$ || $In_child_callback;
 
@@ -375,11 +369,10 @@ Capture exceptions of event loop callbacks. Default: 1.
 
 =head1 METHODS
 
-=head2 setup_once
+=head2 process_event
 
-Registers the event processor dropping events of subprocess children
-captured before their callback starts, and calls C<install>. See
-L<Sentry::Integration::Base/"setup_once">.
+Drops events of subprocess children captured before their callback
+starts. See L<Sentry::Integration::Base/"process_event">.
 
 =head2 install
 

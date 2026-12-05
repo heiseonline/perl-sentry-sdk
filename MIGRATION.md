@@ -468,6 +468,18 @@ sub install ($self) {
 1;
 ```
 
+Event processors that a 1.x integration added with
+`$add_global_event_processor` ran for every client. An integration now
+overrides `process_event`, which only the clients using it call, with the
+client capturing the event; `setup_once` gets no arguments:
+
+```perl
+sub process_event ($self, $event, $hint, $client) {
+  $event->{tags}{queue} = current_queue() // return $event;
+  return $event;    # or undef to drop it
+}
+```
+
 SDK objects are no longer
 [`Mojo::Base`](https://metacpan.org/pod/Mojo::Base) objects: subclasses
 of SDK classes inherit with `use parent`, and Mojo::Base methods such as

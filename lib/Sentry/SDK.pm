@@ -472,6 +472,48 @@ FastCGI, mod_perl, PSGI, Mojolicious) and how to use it. Upgrading from
 1.x: see the migration guide,
 L<MIGRATION.md|https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRATION.md>.
 
+=head1 WITHOUT CLIENT
+
+Before L</init>, after an C<init> without DSN and after L</close>, every
+function of this module, of L<Sentry::Scope>, L</logger> and L</metrics>
+works without dying or warning and sends nothing. Scope data (tags, user,
+breadcrumbs ...) is kept as usual. Functions returning objects or names
+(the scopes, L</logger>, L</metrics>, L</http_transaction_name>) return
+them as with a client; the others return:
+
+=over
+
+=item *
+
+C<undef>: the C<capture_*> functions, L</capture_check_in>,
+L</last_event_id>, L</get_current_span>, L</get_traceparent>,
+L</get_baggage>
+
+=item *
+
+a transaction that is not sampled and sends nothing when it finishes:
+L</start_transaction>, L</start_span>
+
+=item *
+
+true: L</flush>, L</close> (nothing is pending)
+
+=item *
+
+what the callback returns: L</with_scope>, L</with_isolation_scope>,
+L</continue_trace>, L</monitor> (which sends no check-ins)
+
+=item *
+
+nothing: the functions setting data, L</add_breadcrumb>,
+L</start_session>, L</end_session>, the methods of L</logger> and
+L</metrics>
+
+=back
+
+L</get_client> returns a client that is not active: a
+L<Sentry::Client::NoOp>, or the closed client.
+
 =head1 SCOPES
 
 Data attached to events (tags, the user, contexts, extra data,

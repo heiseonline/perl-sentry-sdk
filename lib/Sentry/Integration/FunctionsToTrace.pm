@@ -16,7 +16,7 @@ has _by_name => sub ($self) {
 # The application's own code, like sentry-python's @trace
 sub origin ($self) {'manual'}
 
-sub setup_once ($self, $add_global_event_processor) {
+sub setup_once ($self) {
   return;
 }
 
