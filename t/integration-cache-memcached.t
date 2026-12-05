@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::FakeServer;
+use Local::Match    qw(is_matching string_matching);
 use Local::Recorded qw(breadcrumbs);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
@@ -174,12 +175,9 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   it 'records nothing about the cache for failed operations' => sub {
     my $error = eval { $memd->append('a', {}); 1 } ? undef : $@;
 
-    is_deeply [
-      $error =~ /\Aappend or prepend cannot take a reference/ ? 1 : $error,
-      $spans->()
-      ],
+    is_matching [$error, $spans->()],
       [
-        1,
+        string_matching(qr/\Aappend or prepend cannot take a reference/),
         [['cache.put', 'a', { 'cache.key' => ['a'], %$peer }, 'internal_error']]
       ];
   };

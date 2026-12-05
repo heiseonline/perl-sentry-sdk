@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture stderr_of);
+use Local::Mock    qw(stub);
 use Sentry::Logger;
 use Sentry::Clock;
 
@@ -73,11 +74,8 @@ describe 'Sentry::Logger' => sub {
     };
 
     # The system's monotonic clock: a test's frozen one does not count
-    around sub ($example) {
-      no warnings qw(prototype redefine);
-      local *Sentry::Clock::system_monotonic
-        = sub : prototype() { return $now };
-      $example->();
+    before each => sub {
+      stub('Sentry::Clock', 'system_monotonic', sub () {$now});
     };
 
     it 'print to STDERR without SENTRY_DEBUG' => sub {
