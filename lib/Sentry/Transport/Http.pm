@@ -17,7 +17,6 @@ use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
 use Sentry::Transport::SenderProcess    ();
 use Sentry::Transport::State            ();
-use Sentry::Util                        qw(reject_unknown_attributes);
 use Time::HiRes;
 
 # The protocol: which envelopes may be sent, what responses mean, what was
@@ -116,10 +115,6 @@ has _sentry_url => sub ($self) {
   return sprintf('%s://%s%s/api/%s',
     $dsn->protocol, $dsn->host_port, $dsn->path, $project_id);
 };
-
-sub new ($class, @args) {
-  return reject_unknown_attributes($class->SUPER::new(@args));
-}
 
 sub from_options ($class, $options) {
   return $class->new(
@@ -586,7 +581,7 @@ C<dsn> is a L<Sentry::DSN>; C<http_proxy>, C<https_proxy>, C<ca_certs>,
 C<http_timeout>, C<shutdown_timeout>, C<transport_compression_level>,
 C<send_client_reports>, C<transport_queue_size> and C<background_sender>
 are optional, see L<Sentry::SDK/"init">. Dies
-on unknown attributes.
+on unknown arguments.
 
 =head2 from_options
 

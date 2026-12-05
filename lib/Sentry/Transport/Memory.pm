@@ -2,13 +2,8 @@ package Sentry::Transport::Memory;
 use Sentry::Base 'Sentry::Transport';
 
 use Sentry::Transport::ClientReports ();
-use Sentry::Util                     qw(reject_unknown_attributes);
 
 has envelopes => sub { [] };
-
-sub new ($class, @args) {
-  return reject_unknown_attributes($class->SUPER::new(@args));
-}
 
 sub send_envelope ($self, $envelope) {
   push $self->envelopes->@*, $envelope;
@@ -108,7 +103,7 @@ The L<Sentry::Envelope> objects sent, oldest first.
 
   my $transport = Sentry::Transport::Memory->new;
 
-Dies on unknown attributes.
+Dies on unknown arguments.
 
 =head2 send_envelope
 

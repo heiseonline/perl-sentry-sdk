@@ -15,6 +15,14 @@ Revision history for Sentry-SDK
       traces as they are sent (hashes with "lineno", source lines and
       variables), no longer as objects of the SDK. Migration: hooks that
       called methods of frames read the fields of Sentry's protocol.
+    - The constructors of the SDK's classes die on unknown arguments, as
+      those of integrations and transports did: a misspelt argument, e.g.
+      Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.
+      Span contexts of start_transaction and start_child leave unknown
+      keys out with a warning (once per class and keys) instead of
+      keeping them unused. Subclasses made with `use parent` (e.g. own
+      transports) take any argument as before. Migration: fix the names
+      the error or warning shows.
 
   New features
 

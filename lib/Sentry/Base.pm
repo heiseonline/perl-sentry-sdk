@@ -18,6 +18,10 @@ use constant _FEATURES => qw(signatures state unicode_strings);
 # Attributes are hash entries, so moving to perl's `class` feature later
 # only changes the declarations.
 
+my %Declared;             # classes made by import, i.e. of the SDK
+my %Unknown_arguments;    # package => die or warn, for it and its subclasses
+my %Check;                # class => { policy, known arguments }; new is hot
+
 sub import ($class, $base = undef) {
 
   # Not for `use` of the classes inheriting it
@@ -29,6 +33,8 @@ sub import ($class, $base = undef) {
     $base = __PACKAGE__ if $base eq '-base';
     require(($base =~ s{::}{/}gr) . '.pm') unless $base->can('new');
 
+    $Declared{$caller} = !!1;
+    %Check = ();
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     push @{"${caller}::ISA"}, $base;
     *{"${caller}::has"} = set_subname("${caller}::has",
@@ -51,8 +57,66 @@ sub hide_from_carp ($package) {
   return;
 }
 
+# Unknown arguments are mistakes, e.g. a misspelt name that would silently
+# do nothing: see unknown_arguments
 sub new ($class, @args) {
-  return bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
+  my $self  = bless { @args == 1 ? $args[0]->%* : @args }, ref $class || $class;
+  my $check = _check(ref $self);
+  return $self if !$check->{policy};
+
+  my @unknown = grep { !$check->{known}{$_} } keys $self->%*;
+  $self->_reject_unknown_arguments(sort @unknown) if @unknown;
+  return $self;
+}
+
+# The names the constructor takes: the attributes. Classes taking others
+# override it.
+sub _arguments ($class) {
+  return attributes($class);
+}
+
+# What the constructors of a package and its subclasses do with unknown
+# arguments: die, or warn (once per class and names) and leave them out.
+# Classes of the SDK die by default; subclasses the application makes (e.g.
+# of Sentry::Transport, with `use parent`) take what they like.
+sub unknown_arguments ($package, $policy) {
+  croak "Unknown arguments either die or warn, not $policy"
+    if $policy ne 'die' && $policy ne 'warn';
+  $Unknown_arguments{$package} = $policy;
+  %Check = ();
+  return;
+}
+
+sub _check ($class) {
+  return $Check{$class} //= do {
+    my $policy = $Declared{$class} ? 'die' : undef;
+    for my $ancestor (mro::get_linear_isa($class)->@*) {
+      next if !$Unknown_arguments{$ancestor};
+      $policy = $Unknown_arguments{$ancestor};
+      last;
+    }
+    +{
+      policy => $policy,
+      known  => { map { ($_ => !!1) } $class->_arguments }
+    };
+  };
+}
+
+{
+  my %warned;
+
+  sub _reject_unknown_arguments ($self, @unknown) {
+    my $class = ref $self;
+    croak "$class: unknown arguments @unknown"
+      if $Check{$class}{policy} eq 'die';
+
+    delete $self->@{@unknown};
+    return if $warned{"$class @unknown"}++;
+    require Sentry::Logger;    # a class itself
+    Sentry::Logger::logger()
+      ->warn("$class: ignoring unknown arguments @unknown");
+    return;
+  }
 }
 
 # class => { name of an attribute declared with has => 'generated' or
@@ -89,6 +153,7 @@ sub _attr ($class, $names, $default) {
       croak
         qq{Attribute "$name" has an accessor of its own, it takes no default}
         if defined $default;
+      %Check = ();
       $Attributes{$class}{$name} = 'own';
       next;
     }
@@ -102,6 +167,7 @@ sub _attr ($class, $names, $default) {
       return $self->{$name} = ref $default ? $default->($self) : $default;
     };
 
+    %Check = ();
     $Attributes{$class}{$name} = 'generated';
     no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
     *{"${class}::$name"} = set_subname("${class}::$name", $accessor);
@@ -137,6 +203,18 @@ C<unicode_strings> and, with C<-base> or a base class, makes the caller a class 
 
 C<Sentry::Base::attributes($class)> returns the names of the attributes
 the class and its ancestors declared with C<has>, sorted.
+
+The constructor of a class declared with C<Sentry::Base> dies (with
+L<Carp/croak>) on arguments that are no attribute: a misspelt name would
+silently do nothing. C<unknown_arguments($package, 'warn')> makes the
+constructors of a package and its subclasses leave them out with a
+warning instead (once per class and names), for classes the application
+creates from data of its own (spans); C<unknown_arguments($package, 'die')>
+extends the check to subclasses made without C<Sentry::Base> (integrations
+of the application). Other subclasses made without it take any argument.
+Classes taking arguments other than their attributes override
+C<_arguments>, classes rejecting them their own way
+C<_reject_unknown_arguments($self, @names)>.
 
 C<hide_from_carp($package)> makes L<Carp> skip the frames of a package
 whose subroutines wrap calls of the application.

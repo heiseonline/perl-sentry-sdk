@@ -1,7 +1,6 @@
 package Sentry::Integration::Base;
 use Sentry::Base -base;
 
-use Carp                         qw(croak);
 use Sentry::DataScrubber         ();
 use Sentry::Integration::Patcher ();
 use Sentry::Logger               qw(logger);
@@ -29,19 +28,16 @@ sub name ($self) { ref $self || $self }
 
 # A misspelt argument would silently do nothing. Integrations are created
 # by the application's call of init, so this dies there, not in production
-# traffic.
-sub new ($class, @args) {
-  my $self    = $class->SUPER::new(@args);
-  my $package = ref $self;
-  my %known   = map       { ($_ => 1) } $package->arguments;
-  my @unknown = sort grep { !$known{$_} } keys $self->%*;
-  croak "$package: unknown arguments @unknown" if @unknown;
-  return $self;
-}
+# traffic. Also for those of the application.
+Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
 
 # Its attributes, not its methods: name or setup are no options
 sub arguments ($class) {
   return Sentry::Base::attributes($class);
+}
+
+sub _arguments ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  return $class->arguments;
 }
 
 # The origin of the integration's spans, auto.<category>.<name> as in the

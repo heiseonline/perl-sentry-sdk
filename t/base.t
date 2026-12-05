@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
+use Capture::Tiny qw(capture_stderr);
 use Test::More;
 
 {
@@ -37,6 +38,87 @@ use Test::More;
     return $self;
   }
 }
+
+{
+
+  package My::Lenient;
+  use Sentry::Base -base;
+
+  has 'name';
+  Sentry::Base::unknown_arguments(__PACKAGE__, 'warn');
+
+  package My::LenientChild;
+  use Sentry::Base 'My::Lenient';
+
+  package My::Wider;
+  use Sentry::Base -base;
+
+  has 'name';
+  sub _arguments ($class) { ($class->SUPER::_arguments, 'alias') }
+
+  package My::Strict;
+  use Sentry::Base -base;
+
+  has 'name';
+  Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
+
+  # Subclasses of the application, without Sentry::Base
+  package My::Free;
+  use parent -norequire, 'My::Thing';
+
+  package My::Checked;
+  use parent -norequire, 'My::Strict';
+}
+
+subtest 'unknown arguments' => sub {
+  my @errors = map {
+    my ($class, @args) = $_->@*;
+    eval { $class->new(@args); 1 } ? '' : $@;
+    } [qw(My::Thing nmae a)], ['My::Thing', { nmae => 'a', lfet => 1 }],
+    [qw(My::Child nmae a)], [qw(My::Checked nmae a)];
+  my $at = qr/ at \Q${\ __FILE__}\E line \d+\.\n\z/;
+
+  like $errors[0], qr/\AMy::Thing: unknown arguments nmae$at/, 'die';
+  like $errors[1], qr/\AMy::Thing: unknown arguments lfet nmae$at/,
+    'all of them, also in a hash ref';
+  like $errors[2], qr/\AMy::Child: unknown arguments nmae$at/,
+    'in subclasses';
+  like $errors[3], qr/\AMy::Checked: unknown arguments nmae$at/,
+    'in subclasses of the application if asked for';
+
+  is_deeply [
+    My::Free->new(nmae => 'a'),
+    My::Wider->new(name => 'a', alias => 'b'),
+    ],
+    [
+      bless({ nmae => 'a' },               'My::Free'),
+      bless({ name => 'a', alias => 'b' }, 'My::Wider'),
+    ],
+    'pass in subclasses of the application and as arguments of a class';
+
+  ok !eval { Sentry::Base::unknown_arguments('My::Thing', 'ignore'); 1 };
+  like $@, qr/\AUnknown arguments either die or warn, not ignore at /;
+};
+
+subtest 'unknown arguments of classes that ignore them' => sub {
+  my @objects;
+  my $stderr = capture_stderr {
+    push @objects, My::Lenient->new(name => 'a', nmae   => 'b') for 1 .. 2;
+    push @objects, My::Lenient->new(name => 'a', colour => 'c');
+    push @objects, My::LenientChild->new(nmae => 'b');
+  };
+
+  is_deeply [\@objects, $stderr],
+    [
+      [
+        (bless { name => 'a' }, 'My::Lenient') x 3,
+        bless({}, 'My::LenientChild'),
+      ],
+      "[Sentry] WARNING: My::Lenient: ignoring unknown arguments nmae\n"
+      . "[Sentry] WARNING: My::Lenient: ignoring unknown arguments colour\n"
+      . "[Sentry] WARNING: My::LenientChild: ignoring unknown arguments nmae\n"
+    ];
+};
 
 subtest 'constructor' => sub {
   is_deeply(My::Thing->new(name => 'a', left => 1),

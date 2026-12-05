@@ -10,9 +10,7 @@ use Sentry::Try            qw(try_catch);
 
 # https://develop.sentry.dev/sdk/telemetry/attachments/
 
-use constant _ARGUMENTS => qw(path bytes filename content_type attachment_type);
-
-has [_ARGUMENTS];
+has [qw(path bytes filename content_type attachment_type)];
 
 # Sentry shows text, JSON and images in its UI by their content type; it
 # assumes application/octet-stream for others
@@ -33,23 +31,21 @@ use constant _CONTENT_TYPES => {
   zip  => 'application/zip',
 };
 
-# Dies on wrong arguments: they are the application's mistake, made where
-# it adds the attachment, not where an event is captured
+# Dies on wrong arguments, unknown ones first (see Sentry::Base): they are
+# the application's mistake, made where it adds the attachment, not where
+# an event is captured
 sub new ($class, @args) {
-  my %args    = @args == 1 ? $args[0]->%* : @args;
-  my %known   = map       { ($_ => 1) } _ARGUMENTS;
-  my @unknown = sort grep { !$known{$_} } keys %args;
-  croak "$class: unknown arguments @unknown" if @unknown;
-  croak "$class: path or bytes required"
-    if !defined $args{path} && !defined $args{bytes};
+  my $self = $class->SUPER::new(@args);
+  my ($path, $bytes) = $self->@{qw(path bytes)};
+  croak "$class: path or bytes required" if !defined $path && !defined $bytes;
   croak "$class: bytes must be a string or a code reference"
-    if ref $args{bytes} && ref $args{bytes} ne 'CODE';
+    if ref $bytes && ref $bytes ne 'CODE';
 
-  $args{filename} //= defined $args{path} ? basename($args{path}) : undef;
-  croak "$class: filename required for bytes" if !defined $args{filename};
-  $args{content_type}
-    //= _CONTENT_TYPES->{ lc(($args{filename} =~ /\.(\w+)\z/)[0] // '') };
-  return $class->SUPER::new(%args);
+  my $filename = $self->{filename} //= defined $path ? basename($path) : undef;
+  croak "$class: filename required for bytes" if !defined $filename;
+  $self->{content_type}
+    //= _CONTENT_TYPES->{ lc(($filename =~ /\.(\w+)\z/)[0] // '') };
+  return $self;
 }
 
 # An attachment or the arguments of one; dies on anything else

@@ -122,10 +122,11 @@ describe 'Sentry::Transport::Memory' => sub {
     is_deeply [$transport->envelopes, $transport->discarded_events], [[], []];
   };
 
-  it 'rejects unknown attributes' => sub {
+  it 'rejects unknown arguments' => sub {
     eval { Sentry::Transport::Memory->new(envelope => []) };
 
-    like $@, qr/unknown attributes envelope/;
+    like $@,
+      qr/\ASentry::Transport::Memory: unknown arguments envelope at \Q${\ __FILE__}\E line/;
   };
 };
 
