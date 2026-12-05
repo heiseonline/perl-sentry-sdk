@@ -42,9 +42,9 @@ use constant _EVENT_TYPES =>
 # inside the event loop
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
 
-# Where a sender process is worth its memory (some 20 to 30 MB per worker)
-# without asking: mod_perl servers run many workers, Mojo::IOLoop sends in
-# the background itself
+# The servers that get a sender process without asking. Not mod_perl: its
+# many workers would each pay the 20 to 30 MB of a sender process. Not
+# Mojo::IOLoop, which sends in the background itself.
 use constant _SENDER_PROCESS_BY_DEFAULT =>
   { map { ($_ => 1) } Sentry::Runtime::FASTCGI, Sentry::Runtime::PSGI };
 
