@@ -12,10 +12,11 @@ use Time::HiRes;
 
 # A minimal HTTP(S) server in a child process, without Mojolicious: answers
 # each connection with the next of the given responses (undef: never
-# answers; a list: its parts with a pause in between) and reports the raw
+# answers, but goes on to the next once the client hangs up or after 5
+# seconds; a list: its parts with a pause in between) and reports the raw
 # requests it got, and when it got each.
 
-use constant _PAUSE => 0.5;
+use constant { _PAUSE => 0.5, _NEVER => 5 };
 
 has [qw(port _reader _got _pid)];
 has scheme => 'http';
@@ -119,7 +120,8 @@ sub _serve ($server, $writer, $tell, @responses) {
 
     if (!defined $response) {
       print {$writer} $record;
-      Time::HiRes::sleep(5);
+
+      _wait_for_hangup($client);
       next;
     }
     my @parts = ref $response ? $response->@* : $response;
@@ -139,6 +141,24 @@ sub _serve ($server, $writer, $tell, @responses) {
     print {$writer} $record;
   }
   return;
+}
+
+# Until the client closed the connection (e.g. it gave up), at most _NEVER
+# seconds; what else it sends is ignored
+sub _wait_for_hangup ($client) {
+  my $until  = Time::HiRes::time + _NEVER;
+  my $select = IO::Select->new($client);
+  while ((my $left = $until - Time::HiRes::time) > 0) {
+    $select->can_read($left) or return;
+    my $read = sysread $client, my $ignored, 4096;
+    return if defined $read ? !$read : !($!{EINTR} || $!{EAGAIN});
+  }
+  return;
+}
+
+# An empty 200 response
+sub ok ($class) {
+  return "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
 }
 
 # An empty 200 response taking $seconds (in steps of half a second)
