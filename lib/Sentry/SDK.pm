@@ -9,6 +9,7 @@ use Sentry::Client           ();
 use Sentry::Env              ();
 use Sentry::Integration      ();
 use Sentry::Integration::CGI ();
+use Sentry::LogEntry         ();
 use Sentry::Logger           ();
 use Sentry::Logs             ();
 use Sentry::Metrics          ();
@@ -155,10 +156,22 @@ sub _capture_context ($capture_context) {
   return { capture_context => ref $capture_context ? $capture_context : undef };
 }
 
-sub capture_message ($package, $message, $capture_context = undef) {
+# The capture context is never a list: one after the message is the
+# parameters of a template, as for Sentry::SDK->logger
+sub capture_message ($package, $message, @arguments) {
+  my $parameters = ref $arguments[0] eq 'ARRAY' ? shift @arguments : undef;
+  my ($capture_context, @ignored) = @arguments;
+  Sentry::Logger::logger()
+    ->warn('capture_message: ignoring the capture context after the level')
+    if @ignored;
+
   my $level = ref $capture_context ? undef : $capture_context;
-  return Sentry::Scope->get_current_scope->capture_message($message, $level,
-    _capture_context($capture_context));
+  return Sentry::Scope->get_current_scope->capture_message(
+    $parameters && $parameters->@*
+    ? Sentry::LogEntry->new(template => $message, parameters => $parameters)
+    : $message,
+    $level, _capture_context($capture_context)
+  );
 }
 
 sub capture_event ($package, $event, $capture_context = undef) {
@@ -1837,9 +1850,42 @@ the user. C<undef> if none was sent.
 
 =head2 capture_message
 
-  Sentry::SDK->capture_message("Something went wrong");
+  Sentry::SDK->capture_message('Payment provider slow');
+  Sentry::SDK->capture_message('Payment provider slow', 'warning');
+  Sentry::SDK->capture_message('Payment provider slow', \%capture_context);
 
-Another common operation is to capture a bare message. A message is textual information that should be sent to Sentry. Typically messages are not emitted, but they can be useful for some teams.
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count]);
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
+    'warning');
+  Sentry::SDK->capture_message('Cart %s has %d items', [$cart_id, $count],
+    \%capture_context);
+
+Captures a message (level C<info> unless given) and returns the event id,
+C<undef> if nothing was sent. The capture context is the data of this event
+only, as for L</capture_exception> (C<level>, C<tags>, C<extra>,
+C<contexts>, C<user>, C<fingerprint>).
+
+Sentry groups messages by their text, of which it ignores only numbers,
+UUIDs and the like, not names, product codes or paths:
+C<"Cart $cart_id is empty"> would open an issue for each cart id that is
+not a number. Pass the variable parts as a list after a template with
+C<sprintf> placeholders instead, the same way as for L</logger>: Sentry
+then groups by the template, and the event shows the formatted text. The
+event gets a
+L<logentry|https://develop.sentry.dev/sdk/data-model/event-payloads/message/>
+with the template as C<message>, the parameters as C<params> and the text
+as C<formatted>, which L</before_send> can change, e.g. to remove a
+parameter; such an event has no C<message>. The parameters are data of the event like C<extra>, limited by
+L</max_value_length> and the other limits. Scrubbing (see L</denylist>)
+goes by names, which they have none of: like the text of a message, they
+are sent as they are.
+
+A list is always the parameters, the capture context is never one. A
+template that does not match its parameters is sent formatted as well as
+C<sprintf> can, without a warning; an empty list sends the template as
+message without formatting it, so that C<%> needs no escaping there. The
+template is code: put input of users into the parameters, never into the
+template.
 
 =head2 capture_event
 

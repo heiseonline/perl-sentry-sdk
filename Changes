@@ -24,6 +24,13 @@ Revision history for Sentry-SDK
       on/off ... like SENTRY_SEND_DEFAULT_PII ("true" enabled no output).
     - With the option debug, init dies on an unknown (e.g. misspelled)
       option instead of warning once, as sentry-python does.
+    - capture_message takes a sprintf template and its parameters, like
+      Sentry::SDK->logger: capture_message('Cart %s is empty', [$id]).
+      Sentry groups such messages by the template instead of the text, of
+      which it ignores only numbers and the like, so that names, codes and
+      paths no longer open an issue each. The event carries template,
+      parameters and formatted text as logentry. A list after the message
+      is the parameters; the level or capture context follows it.
 
   Documentation
 
