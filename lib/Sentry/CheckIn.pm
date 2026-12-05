@@ -3,8 +3,7 @@ use Sentry::Base -base;
 
 use Exporter     qw(import);
 use List::Util   qw(any);
-use Scalar::Util qw(looks_like_number);
-use Sentry::Util qw(uuid4);
+use Sentry::Util qw(is_finite_number uuid4);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/
 
@@ -125,7 +124,7 @@ sub _schedule ($schedule) {
 }
 
 sub _is_non_negative ($value) {
-  return !ref $value && looks_like_number($value) && $value >= 0;
+  return is_finite_number($value) && $value >= 0;
 }
 
 # The check_in item; release and environment are the client's

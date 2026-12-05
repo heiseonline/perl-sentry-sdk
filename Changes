@@ -75,6 +75,8 @@ Revision history for Sentry-SDK
     - Tags of spans are sent as strings of at most 200 characters, like
       those of events: numbers, booleans and long values were sent as they
       were.
+    - capture_check_in rejects an infinite duration (e.g. "inf"), which
+      Sentry cannot store, with a warning like other invalid arguments.
 
     Privacy
 

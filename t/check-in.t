@@ -177,6 +177,14 @@ describe 'Cron monitoring' => sub {
           [{ monitor_slug => 'a', status => 'ok', duration => -1 }],
           'The duration of a check-in is a number of seconds'
         ],
+        'an infinite duration' => [
+          [{ monitor_slug => 'a', status => 'ok', duration => 'inf' }],
+          'The duration of a check-in is a number of seconds'
+        ],
+        'an infinite duration as number' => [
+          [{ monitor_slug => 'a', status => 'ok', duration => 9**9**9 }],
+          'The duration of a check-in is a number of seconds'
+        ],
         'unknown arguments' => [
           [{ monitor_slug => 'a', status => 'ok', slug => 'a' }],
           'Unknown check-in arguments: slug'

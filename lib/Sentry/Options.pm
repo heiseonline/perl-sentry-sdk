@@ -11,6 +11,7 @@ use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Sentry::Try    qw(try_catch);
+use Sentry::Util   qw(is_finite_number);
 
 # Unknown options die (with debug) where init or update_callbacks was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -297,13 +298,8 @@ sub _rate ($value) {
   return 0+ $value;
 }
 
-# NaN and infinity look like numbers, too; only finite ones equal
-# themselves after subtracting themselves
 sub _positive_number ($value) {
-  die "not a positive number\n"
-    if ref $value
-    || !looks_like_number($value)
-    || !($value > 0 && $value - $value == 0);
+  die "not a positive number\n" if !(is_finite_number($value) && $value > 0);
   return 0+ $value;
 }
 
@@ -315,9 +311,7 @@ sub _compression_level ($value) {
 
 sub _non_negative_number ($value) {
   die "not a non-negative number\n"
-    if ref $value
-    || !looks_like_number($value)
-    || !($value >= 0 && $value - $value == 0);
+    if !(is_finite_number($value) && $value >= 0);
   return 0+ $value;
 }
 

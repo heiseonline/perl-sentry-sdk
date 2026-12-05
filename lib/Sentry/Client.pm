@@ -9,7 +9,7 @@ use Sentry::Client::Buffer::Batch    ();
 use Sentry::Client::Buffer::Sessions ();
 use Sentry::Client::Monitor          ();
 use POSIX                            ();
-use Scalar::Util                     qw(blessed looks_like_number reftype);
+use Scalar::Util                     qw(blessed reftype);
 use Socket                           qw(AF_INET AF_INET6 inet_ntop inet_pton);
 use Sentry::DataScrubber             ();
 use Sentry::DSN                      ();
@@ -32,9 +32,9 @@ use Sentry::Session                     qw(APPLICATION);
 use Sentry::Transport::ClientReports
   qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
 use Sentry::Transport::Http ();
-use Sentry::Util            qw(random truncate uuid4 without_empty);
-use Time::HiRes             qw(time);
-use Sentry::Try             qw(try_catch);
+use Sentry::Util qw(is_finite_number random truncate uuid4 without_empty);
+use Time::HiRes  qw(time);
+use Sentry::Try  qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
@@ -459,7 +459,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
   my $problem
     = !_METRIC_TYPES->{ $type // '' } ? "unknown type '@{[ $type // '' ]}'"
     : !defined $name || ref $name || !length $name ? 'no name'
-    : !_is_finite_number($value)                   ? 'no finite number as value'
+    : !is_finite_number($value)                    ? 'no finite number as value'
     :                                                undef;
   return logger->warn(sprintf q{Dropping the metric '%s': %s}, $name // '',
     $problem)
@@ -483,14 +483,6 @@ sub capture_metric ($self, $metric, $scope = undef) {
     }
   );
   return;
-}
-
-sub _is_finite_number ($value) {
-  return
-       defined $value
-    && !ref $value
-    && looks_like_number($value)
-    && $value - $value == 0;
 }
 
 # Without scope, the trace of the unit of work
