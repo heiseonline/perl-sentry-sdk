@@ -247,6 +247,21 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
         }];
     };
 
+    it "running the application's die handler once" => sub {
+      my @handled;
+      local $SIG{__DIE__} = sub ($message) { push @handled, $message };
+      Mojo::IOLoop->timer(0 => sub { die "timer\n" });
+      quietly(sub {
+        run_loop_until(sub { $transport->events_sent->@* });
+      });
+
+      is_deeply [\@handled, exceptions_sent($transport)->[0]{exception}],
+        [
+          ["timer\n"],
+          [{ type => 'Error', value => 'timer', mechanism => $unhandled }]
+        ];
+    };
+
     it 'of non-blocking requests' => sub {
       my $app = Mojolicious::Lite->new;
       $app->log->level('fatal');

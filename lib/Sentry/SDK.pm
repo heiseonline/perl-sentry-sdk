@@ -14,6 +14,7 @@ use Sentry::Logs             ();
 use Sentry::Metrics          ();
 use Sentry::Options          ();
 use Sentry::Runtime          ();
+use Sentry::Guard            ();
 use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
@@ -333,9 +334,10 @@ sub _capture_check_in (%arguments) {
   );
 }
 
-# Runs $cb between check-ins in_progress and ok, or error if it dies, like
-# sentry-python's monitor. Returns what $cb returns, rethrows what it dies
-# with. Invalid arguments only cost the check-ins.
+# Runs $cb between check-ins in_progress and ok, or error if it dies or
+# exits with an error status, like sentry-python's monitor. Returns what
+# $cb returns; what it dies with passes. Invalid arguments only cost the
+# check-ins.
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
   my %check_in = (monitor_slug => $monitor_slug, check_in_id => uuid4());
@@ -353,20 +355,12 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
       duration => Time::HiRes::time - $started,
     ) if defined $id;
   };
-  return try_catch(
-    sub {
-      my $context = wantarray;
-      my @result;
-      if    ($context)         { @result = $cb->() }
-      elsif (defined $context) { $result[0] = $cb->() }
-      else                     { $cb->() }
-      $ended->(Sentry::CheckIn::OK);
-      return $context ? @result : $result[0];
+  return Sentry::Guard->call(
+    $cb,
+    sub ($failed, $) {
+      $ended->($failed ? Sentry::CheckIn::ERROR : Sentry::CheckIn::OK);
     },
-    sub ($error) {
-      $ended->(Sentry::CheckIn::ERROR);
-      die $error;
-    }
+    sub (@) { $ended->(Sentry::CheckIn::OK) },
   );
 }
 
@@ -2135,10 +2129,11 @@ C<trace_id> is set by the SDK.
 
 Like sentry-python's C<monitor>: checks in C<in_progress> (with the
 optional monitor configuration, see L</capture_check_in>), runs the code,
-then checks in C<ok>, or C<error> if the code died, with the duration.
-Invalid arguments only cost the check-ins (with a warning): the code runs
-anyway. Returns what the code returns (in the context of the call) and rethrows
-what it died with.
+then checks in C<ok>, or C<error> if the code died or exited with an
+error status, with the duration. Invalid arguments only cost the
+check-ins (with a warning): the code runs anyway. Returns what the code
+returns (in the context of the call); what it dies with passes unchanged,
+without being caught.
 
 =head2 start_session, end_session
 

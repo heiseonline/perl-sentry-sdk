@@ -92,7 +92,7 @@ sub from_caller ($package, @attributes) {
   my @frames;
   my $level = 1;
   while (my @caller = caller($level++)) {
-    push @frames, [@caller[0 .. CALLER_EVALTEXT]];
+    push @frames, [@caller[0 .. CALLER_IS_REQUIRE]];
   }
 
   return $package->new(caller_frames => \@frames, @attributes);

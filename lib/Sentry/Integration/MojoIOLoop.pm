@@ -4,6 +4,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 use List::Util                      qw(none);
 use Scalar::Util                    qw(blessed);
 use Sentry::Integration::DieHandler ();
+use Sentry::Guard                   ();
 use Sentry::Integration::Patcher    ();
 use Sentry::Logger                  ();
 use Sentry::Scope                   ();
@@ -170,15 +171,21 @@ sub _not_after_exit ($cb) {
 # The loop ignores what its callbacks return
 sub _noting_failure ($cb) {
   return sub {
-    return if eval { $cb->(@_); 1 };
-
-    my $error = $@;
-    $Failed_callback = [
-      $error, Sentry::Scope->get_isolation_scope,
-      Sentry::Scope->get_current_scope
-    ];
-    die $error;
+    my $guard = Sentry::Guard->new(\&_note_failure);
+    $cb->(@_);
+    $guard->dismiss;
+    return;
   };
+}
+
+# While the reactor's eval unwinds the callback, in its scopes
+sub _note_failure ($failed, $error) {
+  $Failed_callback = [
+    $error, Sentry::Scope->get_isolation_scope,
+    Sentry::Scope->get_current_scope
+    ]
+    if defined $error;
+  return;
 }
 
 # Mojo::IOLoop warns about errors of callbacks and keeps running. Checked
@@ -251,15 +258,14 @@ sub _in_child ($child, $trace) {
     local $In_child_callback = 1;    ## no critic (Variables::ProhibitLocalVars)
     return Sentry::Scope->with_isolation_scope(sub ($isolation) {
       $isolation->propagation_context($trace);
-      my @result;
-      my $ok    = eval { @result = $child->(@args); 1 };
-      my $error = $@;
-      Sentry::Integration::Base::guarded(
-        sub { Sentry::Scope->get_client->flush });
-      die $error if !$ok;
-      return @result;
+      return Sentry::Guard->call(sub { $child->(@args) }, \&_flush, \&_flush);
     });
   };
+}
+
+sub _flush (@) {
+  Sentry::Scope->get_client->flush;
+  return;
 }
 
 # The span ends when the parent gets the results

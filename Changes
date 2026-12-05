@@ -32,6 +32,18 @@ Revision history for Sentry-SDK
       recommended as safety net. Sessions name the user by id, username or
       email address regardless of send_default_pii, as sentry-python does.
 
+  Performance
+
+    - Instrumented calls, the requests of CGI::Application and of the Plack
+      middleware, the callbacks of Mojo::IOLoop and Sentry::SDK->monitor
+      no longer catch and rethrow exceptions to finish their spans: that
+      happens while perl unwinds the stack. The application's
+      $SIG{__DIE__} runs once per die again, not once more per
+      instrumented layer (e.g. twice instead of five times for a failing
+      DBI query of a CGI::Application behind the Plack middleware), each run
+      costing a stack walk of the SDK's die handler; $^S is as without
+      the SDK.
+
   Fixes
 
     Events that were lost
@@ -74,6 +86,8 @@ Revision history for Sentry-SDK
       Perl code died with them. Errors other modules note there (e.g.
       mod_proxy failing to reach its backend) and errors the application
       captured itself are no longer reported as unhandled exceptions.
+    - A blocking Mojo::UserAgent request that dies (e.g. in a start event
+      handler) finishes its span as failed instead of leaving it open.
 
     Tracing
 
@@ -120,6 +134,9 @@ Revision history for Sentry-SDK
       falling back to the default.
     - capture_check_in rejects an infinite duration (e.g. "inf"), which
       Sentry cannot store, with a warning like other invalid arguments.
+    - Sentry::SDK->monitor checks in error when the code exits with an
+      error status, and ok when it exits with status 0, instead of
+      leaving the check-in in progress.
 
 2.0.0 2026-12-04T09:08:05Z
 
