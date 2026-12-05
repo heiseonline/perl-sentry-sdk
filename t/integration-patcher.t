@@ -7,7 +7,8 @@ use Sentry::Integration::Patcher qw(restore_all when_loaded);
 # Test::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
 use Capture::Tiny 'capture_stderr';
-use List::Util ();
+use List::Util    ();
+use Sentry::Scope ();
 
 {
 
@@ -303,6 +304,15 @@ describe 'Sentry::Integration::Patcher' => sub {
       $INC{'Lazy/Elsewhere.pm'} = __FILE__;
       Sentry::Integration::Patcher::run_pending();
       Sentry::Integration::Patcher::run_pending();
+
+      is $ran, 1;
+    };
+
+    it 'catches up with them when a transaction starts' => sub {
+      my $ran = 0;
+      when_loaded('Lazy::BeforeTransaction' => sub { $ran++ });
+      $INC{'Lazy/BeforeTransaction.pm'} = __FILE__;
+      Sentry::Scope->get_current_scope->start_transaction({ name => 'job' });
 
       is $ran, 1;
     };

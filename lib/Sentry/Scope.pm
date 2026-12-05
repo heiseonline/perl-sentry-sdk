@@ -6,7 +6,6 @@ use Sentry::Attachment                  ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
-use Sentry::Integration::Patcher        ();
 use Sentry::Logger                      qw(logger);
 use Sentry::Severity                    ();
 use Sentry::Tracing::PropagationContext ();
@@ -608,11 +607,21 @@ sub _uniq_by_address (@scopes) {
   return grep { !$seen{ refaddr $_ }++ } @scopes;
 }
 
+# Code to run before a transaction starts, e.g. Sentry::Integration::Patcher
+# catching up with modules loaded behind its back, so that their calls get
+# spans. A hook: the scope must not depend on the integrations.
+my @Before_start_transaction;
+
+sub before_start_transaction ($class, $cb) {
+  push @Before_start_transaction, $cb;
+  return;
+}
+
 # A transaction without trace_id joins the trace its isolation scope
 # continues, e.g. of an incoming request. Others start a trace of their
 # own: a process starting one per job must not put all into one trace.
 sub start_transaction ($self, $context, $custom_sampling_context = undef) {
-  Sentry::Integration::Patcher::run_pending();
+  $_->() for @Before_start_transaction;
 
   my %context        = $context->%*;
   my $parent_sampled = delete $context{parent_sampled};
@@ -874,6 +883,13 @@ callback's result and rethrows its exceptions.
 
 Internal, for the integrations of servers whose requests span several
 callbacks (mod_perl, FastCGI). Use L</use_scopes>.
+
+=head2 before_start_transaction
+
+  Sentry::Scope->before_start_transaction(sub { ... });
+
+Internal: registers code to run whenever a transaction starts (see
+L<Sentry::Integration::Patcher/"run_pending">).
 
 =head2 trace_propagation
 

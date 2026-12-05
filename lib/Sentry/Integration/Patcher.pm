@@ -6,6 +6,7 @@ use Exporter       qw(import);
 use List::Util     qw(any);
 use mro            ();
 use Sentry::Logger qw(logger);
+use Sentry::Scope  ();
 use Scalar::Util   qw(set_prototype);
 use Sub::Util      qw(set_subname);
 use Sentry::Try    qw(try_catch);
@@ -54,6 +55,9 @@ sub run_pending () {
   }
   return;
 }
+
+# A transaction's spans of such modules would be missing otherwise
+Sentry::Scope->before_start_transaction(\&run_pending);
 
 # Installs $wrapper around $package::$method once per owner (e.g. an
 # integration class); wrappers of several owners stack. The wrapper receives
@@ -391,7 +395,8 @@ C<__DIE__> get the relocated messages.
 =head2 run_pending
 
 Runs callbacks of modules that were loaded without passing the C<@INC> hook,
-e.g. from a directory put in front of it after C<init>.
+e.g. from a directory put in front of it after C<init>. Runs whenever a
+transaction starts (see L<Sentry::Scope/"before_start_transaction">).
 
 =head2 around
 
