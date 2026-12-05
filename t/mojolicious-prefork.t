@@ -66,10 +66,12 @@ get '/slow' => sub ($c) {
   Mojo::IOLoop->timer(1 => sub { $c->render(text => 'slow') });
 };
 
-# Blocks the worker, so that it misses its heartbeats
+# Blocks the worker, so that it misses its heartbeats, until the test
+# unblocks it (at most 30 seconds, for a test that failed before)
 get '/block' => sub ($c) {
-  my $until = Time::HiRes::time + 4;
-  Time::HiRes::sleep(0.1) while Time::HiRes::time < $until;
+  my $until = Time::HiRes::time + 30;
+  Time::HiRes::sleep(0.01)
+    until -e $ENV{SENTRY_TEST_UNBLOCK} || Time::HiRes::time > $until;
   $c->render(text => 'blocked');
 };
 
@@ -98,7 +100,7 @@ sub start_server ($sentry, $workers, @options) {
   open my $fh, '>', $app or die $!;
   print {$fh} $APP;
   close $fh;
-  unlink "$Dir/server.err", "$Dir/slow";
+  unlink "$Dir/server.err", "$Dir/slow", "$Dir/unblock";
 
   my $listen = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
@@ -113,9 +115,10 @@ sub start_server ($sentry, $workers, @options) {
       or POSIX::_exit(1);
     open STDOUT, '>', '/dev/null'       or POSIX::_exit(1);
     open STDERR, '>', "$Dir/server.err" or POSIX::_exit(1);
-    local $ENV{SENTRY_TEST_DSN}  = $sentry->dsn;
-    local $ENV{SENTRY_TEST_SLOW} = "$Dir/slow";
-    local $ENV{SENTRY_TEST_DIR}  = $Dir;
+    local $ENV{SENTRY_TEST_DSN}     = $sentry->dsn;
+    local $ENV{SENTRY_TEST_SLOW}    = "$Dir/slow";
+    local $ENV{SENTRY_TEST_UNBLOCK} = "$Dir/unblock";
+    local $ENV{SENTRY_TEST_DIR}     = $Dir;
     exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'prefork', '-l',
       'http://127.0.0.1?fd=' . fileno($listen), '-P', "$Dir/prefork.pid", '-I',
       1, '-G', 10, '-w', $workers, @options
@@ -330,15 +333,18 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
     my $sentry = Local::FakeSentry->start;
     my ($pid, $url) = start_server($sentry, 1, '-H', 2);
-    my $status = get("$url/block");
+    my $response = request_in_background("$url/block");
 
     # The manager replaces it, without being told to stop
     $sentry->wait_until(sub { workers($sentry) == 2 });
+    open my $fh, '>', "$Dir/unblock" or die $!;
+    close $fh;
+    my $status = $response->();
     my $stderr = stop_server($pid, 'QUIT');
 
     is_deeply [$status, workers($sentry), of_requests($sentry->received),
       $stderr],
-      [200, 2, [['transaction', 'GET /block']], ''];
+      ['ok', 2, [['transaction', 'GET /block']], ''];
   };
 };
 

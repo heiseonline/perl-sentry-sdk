@@ -13,7 +13,6 @@ use IO::Socket::INET;
 use Local::HttpServer;
 use Local::Wait qw(wait_until);
 use POSIX       ();
-use Time::HiRes;
 
 use constant _STARTUP_TIMEOUT => 20;
 
@@ -49,7 +48,11 @@ builder {
       return $response;
     };
   };
-  enable 'SentrySDK', dsn => $ENV{SENTRY_TEST_DSN}, traces_sample_rate => 1;
+  # Longer than the test's client waits (see client() in the test)
+  enable 'SentrySDK',
+    dsn                => $ENV{SENTRY_TEST_DSN},
+    traces_sample_rate => 1,
+    http_timeout       => 60;
   sub {
     my $env = shift;
     return [200, ['Content-Type' => 'text/plain'], ['hello']]
@@ -111,6 +114,12 @@ sub warm_up ($port) {
   return;
 }
 
+# Gives up long before the SDK would on a Sentry not answering (its
+# http_timeout): a worker waiting for Sentry fails the request
+sub client () {
+  return HTTP::Tiny->new(keep_alive => 0, timeout => 10);
+}
+
 sub envelope_types ($requests) {
   return [map { /"type":"(\w+)"/ ? $1 : 'unknown' } $requests->@*];
 }
@@ -139,54 +148,49 @@ describe 'Plack::Middleware::SentrySDK under a real server' => sub {
         [500, '0 free', ['event', 'transaction']];
       };
 
+    # Sentry answers only once the test has the response: a worker sending
+    # before answering would wait for it until the client gave up
     it "answers before sending ($server->[0])" => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->ok,
-        Local::HttpServer->slow_ok(3));
+        Local::HttpServer->deferred);
       my $port = free_port();
       my $pid  = start_server($server, $port, $sentry);
 
-      my ($response, $seconds, $sent) = eval {
+      my ($response, $sent) = eval {
         warm_up($port);
-        my $start    = Time::HiRes::time;
-        my $response = HTTP::Tiny->new->get("http://127.0.0.1:$port/hello");
-        my $seconds  = Time::HiRes::time - $start;
-        ($response, $seconds, envelope_types($sentry->requests));
+        my $response = client()->get("http://127.0.0.1:$port/hello");
+        ($response, envelope_types($sentry->answer->requests));
       };
       my $error = $@;
       kill 'TERM', -$pid;
       waitpid $pid, 0;
       die $error if $error;
 
-      # Sending first would take 3 seconds
-      is_deeply [$response->@{qw(status content)}, $seconds < 1.5, $sent],
-        [200, 'hello', 1, [('transaction') x 2]];
+      is_deeply [$response->@{qw(status content)}, $sent],
+        [200, 'hello', [('transaction') x 2]];
     };
 
-    # Each worker hands its events to a sender process of its own
+    # Each worker hands its events to a sender process of its own, which
+    # waits for Sentry's first answer while the worker serves the others
     it "serves the next request while sending ($server->[0])" => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->ok,
-        (Local::HttpServer->slow_ok(1.5)) x 3);
+        (Local::HttpServer->deferred) x 3);
       my $port = free_port();
       my $pid  = start_server($server, $port, $sentry);
 
-      my ($statuses, $seconds, $sent) = eval {
+      my ($statuses, $sent) = eval {
         warm_up($port);
-        my $http  = HTTP::Tiny->new(keep_alive => 0);
-        my $start = Time::HiRes::time;
+        my $http = client();
         my @statuses
           = map { $http->get("http://127.0.0.1:$port/hello")->{status} } 1 .. 3;
-        my $seconds = Time::HiRes::time - $start;
-        (\@statuses, $seconds, envelope_types($sentry->requests));
+        (\@statuses, envelope_types($sentry->answer->requests));
       };
       my $error = $@;
       kill 'TERM', -$pid;
       waitpid $pid, 0;
       die $error if $error;
 
-      # Sending in the worker would delay the second and third request by
-      # 1.5 seconds each
-      is_deeply [$statuses, $seconds < 2.5, $sent],
-        [[200, 200, 200], 1, [('transaction') x 4]];
+      is_deeply [$statuses, $sent], [[200, 200, 200], [('transaction') x 4]];
     };
   }
 };

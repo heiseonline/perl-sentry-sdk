@@ -19,8 +19,9 @@ BEGIN {
 use AnyEvent;
 use AnyEvent::HTTP;
 use Local::HttpServer;
-use Local::Options qw(set_options);
-use Scalar::Util   qw(weaken);
+use Local::Options  qw(set_options);
+use Local::Recorded qw(breadcrumbs);
+use Scalar::Util    qw(weaken);
 use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
 use Sentry::Scope;
@@ -35,16 +36,6 @@ AnyEvent::HTTP::set_proxy(undef);
 
 use constant OK => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
   . "Connection: close\r\n\r\nok";
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb;
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
-}
 
 # Spans as [op, description, data, status, origin]
 sub spans ($span) {
@@ -219,7 +210,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
 
       # While the server waits with the response
       my $sent  = AE::cv;
-      my $timer = AE::timer 0.3, 0, sub { $sent->send };
+      my $timer = AE::timer 0, 0.01,
+        sub { $sent->send if $server->wait_for_request(0) };
       wait_for($sent);
       undef $guard;
       $server->stop;

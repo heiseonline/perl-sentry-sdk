@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::IntegrationLogs qw(integration_logs);
+use Local::Recorded        qw(breadcrumbs);
 
 BEGIN {
   plan skip_all => 'Log::Log4perl is not installed'
@@ -65,16 +66,6 @@ sub events () {
         if $event->{exception};
       \%summary;
     } $transport->events->@*
-  ];
-}
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
   ];
 }
 

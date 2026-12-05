@@ -8,9 +8,9 @@ BEGIN {
 }
 
 use CGI;
-use File::Temp qw(tempdir);
+use File::Temp      qw(tempdir);
+use Local::Recorded qw(recorded_spans spans_of);
 use Sentry::SDK;
-use Sentry::Scope;
 use Sentry::Transport::Memory;
 
 my $include_path = tempdir(CLEANUP => 1);
@@ -47,35 +47,16 @@ for my $name (keys %templates) {
 
 my $transport;
 
-# The spans of the transaction as [op, description, status, parent's
-# description], in the order they were started
-sub spans_of ($transaction) {
-  my %description_of
-    = map { ($_->{span_id} => $_->{description}) } $transaction->{spans}->@*;
-  $description_of{ $transaction->{contexts}{trace}{span_id} } = 'transaction';
-
-  return [
-    map { [
-      $_->@{qw(op description status)},
-      $description_of{ $_->{parent_span_id} }
-    ] } $transaction->{spans}->@*
-  ];
-}
-
 sub transactions () {
   return $transport->transactions;
 }
 
-sub recorded_spans ($code) {
-  my $transaction = Sentry::Scope->get_current_scope->start_transaction(
-    { name => 'GET /', op => 'http.server' });
-  my @result = Sentry::Scope->with_scope(sub ($scope) {
-    $scope->set_span($transaction);
-    return $code->();
-  });
-  $transaction->finish;
-
-  return [spans_of(transactions->[0]), @result];
+# The span of rendering $template, as spans_of() has it
+sub rendered ($template, $status, $parent) {
+  return [
+    'template.render', $template, $status, 'auto.template.template_toolkit',
+    $parent
+  ];
 }
 
 {
@@ -123,8 +104,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       }),
       [
         [
-          ['template.render', 'page.tt',         undef, 'transaction'],
-          ['template.render', 'parts/header.tt', undef, 'page.tt'],
+          rendered('page.tt',         undef, 'transaction'),
+          rendered('parts/header.tt', undef, 'page.tt'),
         ],
         'ok',
       ];
@@ -140,9 +121,9 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       }),
       [
         [
-          ['template.render', '<inline>',        undef, 'transaction'],
-          ['template.render', 'parts/header.tt', undef, '<inline>'],
-          ['template.render', 'layout.tt',       undef, '<inline>'],
+          rendered('<inline>',        undef, 'transaction'),
+          rendered('parts/header.tt', undef, '<inline>'),
+          rendered('layout.tt',       undef, '<inline>'),
         ],
         1,
       ];
@@ -157,8 +138,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       }),
       [
         [
-          ['template.render', 'blocks.tt', undef, 'transaction'],
-          ['template.render', 'lib.tt',    undef, 'blocks.tt'],
+          rendered('blocks.tt', undef, 'transaction'),
+          rendered('lib.tt',    undef, 'blocks.tt'),
         ],
         1,
       ];
@@ -182,8 +163,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       }),
       [
         [
-          ['template.render', 'empty.tt',  undef, 'transaction'],
-          ['template.render', 'layout.tt', undef, 'empty.tt'],
+          rendered('empty.tt',  undef, 'transaction'),
+          rendered('layout.tt', undef, 'empty.tt'),
         ],
         1,
       ];
@@ -203,7 +184,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       is_deeply recorded_spans(sub {
         tt->process('page.tt', { text => 'body' }, \$output);
       }),
-      [[['template.render', 'page.tt', undef, 'transaction']], 1];
+      [[rendered('page.tt', undef, 'transaction')], 1];
       is $output, '<h1>Hi</h1><p>body</p>';
     };
 
@@ -218,15 +199,9 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       }),
       [
         [
-          [
-            'template.render', 'includes-error.tt',
-            'internal_error',  'transaction'
-          ],
-          [
-            'template.render', 'broken.tt',
-            'internal_error',  'includes-error.tt'
-          ],
-          ['template.render', 'missing.tt', 'internal_error', 'transaction'],
+          rendered('includes-error.tt', 'internal_error', 'transaction'),
+          rendered('broken.tt',         'internal_error', 'includes-error.tt'),
+          rendered('missing.tt',        'internal_error', 'transaction'),
         ],
         'file',
       ];
@@ -238,8 +213,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       sub { tt->process('catches.tt', {}, \my $output) }),
       [
         [
-          ['template.render', 'catches.tt', undef,            'transaction'],
-          ['template.render', 'broken.tt',  'internal_error', 'catches.tt'],
+          rendered('catches.tt', undef,            'transaction'),
+          rendered('broken.tt',  'internal_error', 'catches.tt'),
         ],
         1,
       ];
@@ -251,9 +226,9 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
     is_deeply recorded_spans(sub { tt->process('stops.tt', {}, \$output) }),
       [
         [
-          ['template.render', 'stops.tt',   undef, 'transaction'],
-          ['template.render', 'stop-in.tt', 'ok',  'stops.tt'],
-          ['template.render', 'stop.tt',    'ok',  'stop-in.tt'],
+          rendered('stops.tt',   undef, 'transaction'),
+          rendered('stop-in.tt', 'ok',  'stops.tt'),
+          rendered('stop.tt',    'ok',  'stop-in.tt'),
         ],
         1,
       ];
@@ -269,12 +244,9 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       }),
       [
         [
-          ['template.render', 'variants.tt', undef, 'transaction'],
-          [
-            'template.render', 'parts/header.tt, layout.tt',
-            undef,             'variants.tt'
-          ],
-          ['template.render', 'layout.tt', undef, 'variants.tt'],
+          rendered('variants.tt',                undef, 'transaction'),
+          rendered('parts/header.tt, layout.tt', undef, 'variants.tt'),
+          rendered('layout.tt',                  undef, 'variants.tt'),
         ],
         1,
       ];
@@ -293,8 +265,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
       }),
       [
         [
-          ['template.render', 'nests.tt',        undef, 'transaction'],
-          ['template.render', 'parts/header.tt', undef, 'nests.tt'],
+          rendered('nests.tt',        undef, 'transaction'),
+          rendered('parts/header.tt', undef, 'nests.tt'),
         ],
         1,
       ];
@@ -305,7 +277,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
     is_deeply recorded_spans(sub {
       defined tt->service->process('empty.tt');
       }),
-      [[['template.render', 'empty.tt', undef, 'transaction']], 1];
+      [[rendered('empty.tt', undef, 'transaction')], 1];
   };
 
   it 'renders as without the SDK outside of a transaction' => sub {
@@ -334,8 +306,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
         [
           '<h1>Hi</h1><p>body</p>',
           [
-            ['template.render', 'page.tt',         undef, 'transaction'],
-            ['template.render', 'parts/header.tt', undef, 'page.tt'],
+            rendered('page.tt',         undef, 'transaction'),
+            rendered('parts/header.tt', undef, 'page.tt'),
           ],
         ];
     };
@@ -372,14 +344,8 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
             ['broken.tt',         undef, 1],
           ],
           [
-            [
-              'template.render', 'includes-error.tt',
-              'internal_error',  'transaction'
-            ],
-            [
-              'template.render', 'broken.tt',
-              'internal_error',  'includes-error.tt'
-            ],
+            rendered('includes-error.tt', 'internal_error', 'transaction'),
+            rendered('broken.tt', 'internal_error', 'includes-error.tt'),
           ],
         ];
     };

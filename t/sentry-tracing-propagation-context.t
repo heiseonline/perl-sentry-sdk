@@ -1,0 +1,171 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Local::IncomingTrace qw(:all);
+use Sentry::Client;
+use Sentry::Tracing::PropagationContext;
+
+sub incoming (%args) {
+  return Sentry::Tracing::PropagationContext->from_incoming(%args);
+}
+
+# The data of a propagation context that matters for the trace
+sub summary ($context) {
+  return $context
+    && { trace_id => $context->trace_id->to_string,
+      parent_span_id => $context->parent_span_id
+      && $context->parent_span_id->to_string,
+      parent_sampled => $context->parent_sampled,
+    };
+}
+
+describe 'Sentry::Tracing::PropagationContext' => sub {
+  describe 'from_incoming()' => sub {
+    it 'continues a trace with or without sampling decision' => sub {
+      is_deeply [
+        map { summary(incoming(sentry_trace => $_)) }
+          TRACE_ID . '-' . SPAN_ID . '-1',
+        TRACE_ID . '-' . SPAN_ID . '-0',
+        uc(TRACE_ID) . '-' . SPAN_ID
+        ],
+        [
+          map { {
+            trace_id       => TRACE_ID,
+            parent_span_id => SPAN_ID,
+            parent_sampled => $_
+          } } 1,
+          0, undef
+        ];
+    };
+
+    it 'ignores malformed headers' => sub {
+      is_deeply [
+        map { incoming(sentry_trace => $_) } undef,
+        '',
+        '1',
+        '-1',
+        TRACE_ID,
+        TRACE_ID . '-',
+        substr(TRACE_ID, 1) . '-' . SPAN_ID,
+        TRACE_ID . '0-' . SPAN_ID,
+        TRACE_ID . '-' . substr(SPAN_ID, 1),
+        TRACE_ID . '-' . SPAN_ID . '0',
+        TRACE_ID . '-' . SPAN_ID . '-2',
+        TRACE_ID . '-' . SPAN_ID . '-1-1',
+        ('x' x 32) . '-' . SPAN_ID,
+        TRACE_ID . '-' . ('g' x 16),
+        TRACE_ID . '_' . SPAN_ID,
+        ('0' x 32) . '-' . SPAN_ID,
+        TRACE_ID . '-' . ('0' x 16) . '-1',
+        ],
+        [(undef) x 17];
+    };
+
+    it 'freezes the dynamic sampling context of the head' => sub {
+      my $client  = Sentry::Client->new(_options => { dsn => DSN });
+      my $context = incoming(
+        sentry_trace => TRACE_ID . '-' . SPAN_ID . '-1',
+        baggage      => INCOMING_BAGGAGE
+      );
+
+      is_deeply [$context->dynamic_sampling_context($client),
+        $context->sample_rand],
+        [INCOMING_CONTEXT, 0.123456];
+    };
+
+    it 'adds a sample_rand matching the incoming decision' => sub {
+      my @rands = map {
+        my $context = incoming(
+          sentry_trace => TRACE_ID . '-' . SPAN_ID . "-$_",
+          baggage      => 'sentry-sample_rate=0.25,sentry-sample_rand=1.5'
+        );
+        [
+          $context->sample_rand,
+          $context->freeze_dynamic_sampling_context(undef)->{sample_rand}
+        ];
+      } (1, 0) x 50;
+
+      is_deeply [
+        grep {
+          my ($rand, $string) = $rands[$_]->@*;
+          ($_ % 2 ? $rand < 0.25 : $rand >= 0.25)
+            || $string ne sprintf('%.6f', $rand)
+        } 0 .. $#rands
+        ],
+        [];
+    };
+
+    it 'keeps sample_rand below 1' => sub {
+      my $context = incoming(
+        sentry_trace => TRACE_ID . '-' . SPAN_ID . '-0',
+        baggage      => 'sentry-sample_rate=1'
+      );
+
+      is_deeply [
+        $context->sample_rand,
+        $context->freeze_dynamic_sampling_context(undef)->{sample_rand}
+        ],
+        [0.999999, '0.999999'];
+    };
+
+    it 'ignores baggage of another trace' => sub {
+      my $client  = Sentry::Client->new(_options => { dsn => DSN });
+      my $context = incoming(
+        sentry_trace => TRACE_ID . '-' . SPAN_ID,
+        baggage      => 'sentry-trace_id=' . ('a' x 32) . ',sentry-release=x'
+      );
+
+      is $context->dynamic_sampling_context($client)->{release}, undef;
+    };
+
+    # https://develop.sentry.dev/sdk/foundations/trace-propagation/
+    it 'continues traces of other organizations as the spec says' => sub {
+      my @cases = (    # incoming, own, strict
+        [1,     1,     0], [1,     2,     0], [1, undef, 0], [undef, 1,     0],
+        [undef, undef, 0], [1,     1,     1], [1, 2,     1], [1,     undef, 1],
+        [undef, 1,     1], [undef, undef, 1],
+      );
+
+      is_deeply [
+        map {
+          my ($incoming, $own, $strict) = $_->@*;
+          !!incoming(
+            sentry_trace => TRACE_ID . '-' . SPAN_ID,
+            baggage      => defined $incoming ? "sentry-org_id=$incoming" : '',
+            org_id       => $own,
+            strict       => $strict
+          )
+        } @cases
+        ],
+        [!!1, !!0, !!1, !!1, !!1, !!1, !!0, !!0, !!0, !!1];
+    };
+  };
+
+  it 'hands out copies of the frozen dynamic sampling context' => sub {
+    my $client  = Sentry::Client->new(_options => { dsn => DSN });
+    my $context = Sentry::Tracing::PropagationContext->new;
+    $context->dynamic_sampling_context($client)->{release} = 'changed';
+
+    is_deeply $context->dynamic_sampling_context($client),
+      {
+        trace_id    => $context->trace_id->to_string,
+        public_key  => 'public',
+        org_id      => '42',
+        environment => 'production',
+        sample_rand => sprintf('%.6f', $context->sample_rand),
+      };
+  };
+
+  it 'passes on the incoming sampling decision' => sub {
+    my @contexts
+      = map { incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . $_) } '-1',
+      '-0', '';
+
+    is_deeply [map { $_->to_trace_parent } @contexts],
+      [map { TRACE_ID . '-' . $contexts[$_]->span_id . ('-1', '-0', '')[$_] }
+        0 .. 2];
+  };
+};
+
+runtests;

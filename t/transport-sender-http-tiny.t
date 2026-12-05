@@ -11,6 +11,9 @@ use Sentry::Transport::Sender::HttpTiny;
 use Test::More;
 use Time::HiRes;
 
+# For the real waits: far shorter than the default
+use constant TIMEOUT => 0.2;
+
 # The proxy of the developer's machine must not get in the way
 delete @ENV{
   qw(http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY),
@@ -136,31 +139,39 @@ subtest 'reports failures without response' => sub {
     [1, 1];
 };
 
-subtest 'gives up on a server that never answers after 2 seconds' => sub {
+subtest 'gives up on a server that never answers within the timeout' => sub {
   my $server = Local::HttpServer->start(undef);
 
   my $started    = Time::HiRes::time;
-  my ($response) = post($server->url);
+  my ($response) = post($server->url, timeout => TIMEOUT);
   my $waited     = Time::HiRes::time - $started;
   $server->stop;
 
   # The server hangs up after 5 seconds
-  is_deeply [$response->is_network_error, $waited >= 2 && $waited < 4.5],
+  is_deeply [$response->is_network_error, $waited >= TIMEOUT && $waited < 3],
     [1, 1];
 };
 
+subtest 'waits 2 seconds by default' => sub {
+  is sender('http://127.0.0.1/')->timeout, 2;
+};
+
 subtest 'limits the request as a whole, not each read' => sub {
-  my $server = Local::HttpServer->start(
-    ["HTTP/1.1 200 OK\r\n", map {"X-Slow: $_\r\n"} 1 .. 10]);
+
+  # Each header within a quarter of the timeout, all of them in 2 seconds
+  my $server = Local::HttpServer->start(Local::HttpServer->trickled(
+    TIMEOUT / 4,
+    "HTTP/1.1 200 OK\r\n",
+    map {"X-Slow: $_\r\n"} 1 .. 40
+  ));
 
   my $started    = Time::HiRes::time;
-  my ($response) = post($server->url, timeout => 1);
+  my ($response) = post($server->url, timeout => TIMEOUT);
   my $waited     = Time::HiRes::time - $started;
   $server->stop;
 
-  # The headers take 5 seconds
-  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 3.5],
-    [1, 1];
+  is_deeply [$response->is_network_error,
+    $waited >= TIMEOUT && $waited < 1.5], [1, 1];
 };
 
 subtest 'limits the TLS handshake' => sub {
@@ -168,12 +179,12 @@ subtest 'limits the TLS handshake' => sub {
 
   my $started = Time::HiRes::time;
   my ($response)
-    = post('https://127.0.0.1:' . $server->port . '/', timeout => 1);
+    = post('https://127.0.0.1:' . $server->port . '/', timeout => TIMEOUT);
   my $waited = Time::HiRes::time - $started;
   $server->stop;
 
   # The server hangs up after 5 seconds
-  is_deeply [$response->is_network_error, $waited >= 1 && $waited < 3.5],
+  is_deeply [$response->is_network_error, $waited >= TIMEOUT && $waited < 3],
     [1, 1];
 };
 

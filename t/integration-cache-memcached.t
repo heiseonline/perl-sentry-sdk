@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::FakeServer;
+use Local::Recorded qw(breadcrumbs);
 use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
 use Sentry::JSON qw(false true);
@@ -19,16 +20,6 @@ my $peer   = {
 };
 
 Sentry::Integration::CacheMemcached->new->setup_once(sub { });
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
-}
 
 describe 'Sentry::Integration::CacheMemcached' => sub {
   my ($memd, $span);
