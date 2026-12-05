@@ -31,7 +31,9 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 #   (the value's clone method), share (the value itself), none (left out)
 # merge: combine (the hashes of all scopes, later ones win), concat (the
 #   lists of all scopes), last (the last defined value), none (left out),
-#   or a code ref called with the scopes and the client
+#   or a code ref. Each is called with the name and the merge context:
+#   the scopes (global, isolation, current; each once), the client and its
+#   options, and the isolation scope.
 # clear: whether clear removes it, or a method doing it
 my %ATTRIBUTES = (
   attachments =>
@@ -44,7 +46,7 @@ my %ATTRIBUTES = (
   },
   client => {
     clone => 'share',
-    merge => sub ($scopes, $client) {$client},
+    merge => sub ($, $context) { $context->{client} },
     clear => 0,
   },
   contexts =>
@@ -62,16 +64,18 @@ my %ATTRIBUTES = (
   feature_flags => {
     default => sub { Sentry::FeatureFlags->new },
     clone   => 'clone',
-    merge   => sub ($scopes, $) {
-      Sentry::FeatureFlags->merged(map { $_->feature_flags } $scopes->@*);
+    merge   => sub ($, $context) {
+      Sentry::FeatureFlags->merged(map { $_->feature_flags }
+          $context->{scopes}->@*);
     },
     clear => 1,
   },
   fingerprint => {
     default => sub { [] },
     clone   => 'list',
-    merge   => sub ($scopes, $) {
-      (first { $_->@* } reverse map { $_->fingerprint } $scopes->@*) // [];
+    merge   => sub ($, $context) {
+      (first { $_->@* }
+          reverse map { $_->fingerprint } $context->{scopes}->@*) // [];
     },
     clear => 1,
   },
@@ -82,8 +86,9 @@ my %ATTRIBUTES = (
   # propagation_context below
   propagation_context => {
     clone => 'share',
-    merge =>
-      sub ($, $) { Sentry::Scope->get_isolation_scope->propagation_context },
+    merge => sub ($, $context) {
+      $context->{isolation_scope}->propagation_context;
+    },
     clear => 1,
   },
 
@@ -126,12 +131,14 @@ my %CLONE = (
 );
 
 my %MERGE = (
-  combine => sub ($name, $scopes) {
-    +{ map { $_->$name->%* } $scopes->@* };
+  combine => sub ($name, $context) {
+    +{ map { $_->$name->%* } $context->{scopes}->@* };
   },
-  concat => sub ($name, $scopes) { [map { $_->$name->@* } $scopes->@*] },
-  last   => sub ($name, $scopes) {
-    first {defined} reverse map { $_->$name } $scopes->@*;
+  concat => sub ($name, $context) {
+    [map { $_->$name->@* } $context->{scopes}->@*];
+  },
+  last => sub ($name, $context) {
+    first {defined} reverse map { $_->$name } $context->{scopes}->@*;
   },
 );
 
@@ -587,26 +594,31 @@ sub _telemetry_scope ($self, $client) {
 }
 
 sub _merged_attributes ($self, $client, @names) {
-  my $scopes = [_uniq_by_address($Global_scope, $Isolation_scope, $self)];
-  return Sentry::Scope->new(map { ($_ => _merged_value($_, $scopes, $client)) }
+  my %context = (
+    scopes  => [_uniq_by_address($Global_scope, $Isolation_scope, $self)],
+    client  => $client,
+    options => $client->get_options,
+    isolation_scope => $Isolation_scope,
+  );
+  return Sentry::Scope->new(map { ($_ => _merger($_)->($_, \%context)) }
       @names);
 }
 
-sub _merged_value ($name, $scopes, $client) {
+sub _merger ($name) {
   my $merge = $ATTRIBUTES{$name}{merge};
-  return
-    ref $merge ? $merge->($scopes, $client) : $MERGE{$merge}->($name, $scopes);
+  return ref $merge ? $merge : $MERGE{$merge};
 }
 
 # Combined in the order they were added
-sub _merged_breadcrumbs ($scopes, $client) {
+sub _merged_breadcrumbs ($, $context) {
+  my $scopes = $context->{scopes};
   my %hidden = map { $_->_hidden_breadcrumbs->%* } $scopes->@*;
   my @breadcrumbs
     = map { $_->[1] }
     sort  { $a->[0] <=> $b->[0] }
     grep  { !$hidden{ refaddr $_->[1] } }
     map   { _timed($_->breadcrumbs) } $scopes->@*;
-  my $max_breadcrumbs = $client->get_options->{max_breadcrumbs};
+  my $max_breadcrumbs = $context->{options}{max_breadcrumbs};
   splice @breadcrumbs, 0, @breadcrumbs - $max_breadcrumbs
     if @breadcrumbs > $max_breadcrumbs;
   return \@breadcrumbs;
