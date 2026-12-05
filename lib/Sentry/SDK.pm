@@ -1402,8 +1402,15 @@ Mozilla::CA or the system's. Certificates are always verified.
 
 The seconds an event may take to be sent where the application waits for
 it (with L<HTTP::Tiny>, see L</flush>), from connecting through the TLS
-handshake to the response: default 2. Name resolution is not limited. A
-request taking longer counts as failed, and after repeated failures the SDK
+handshake to the response: default 2. Name resolution is not limited:
+looking up the DSN's host takes as long as the system's resolver lets it
+(with glibc's defaults up to 5 seconds per name server and attempt, see
+C<timeout> and C<attempts> in L<resolv.conf(5)>), as L<HTTP::Tiny> asks
+it without timeout, and a timeout of its own would take a signal or a
+process per request. Workers with a sender process (see L</SENDING>)
+wait for it at most L</shutdown_timeout> at exit; elsewhere a reliable resolver, a short resolver
+timeout or an IP address in the DSN keep a failing DNS from holding the
+application. A request taking longer counts as failed, and after repeated failures the SDK
 drops events for a while (see L</SENDING>) instead of letting an
 unreachable Sentry slow down every request. A slow but successful response
 is no failure, as in the official SDKs. Requests in the background of
