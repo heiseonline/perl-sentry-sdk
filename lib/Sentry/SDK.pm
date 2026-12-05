@@ -593,9 +593,13 @@ once its worker has ended and it has sent what it got, within
 L</shutdown_timeout>; a child the worker forked without C<exec> keeps it
 until that child ends or sends an event itself. It is started detached,
 so it is no child of the worker: the application's C<wait> never sees it,
-and it leaves no zombie, also with C<$SIG{CHLD}> ignored. Under taint
-mode it runs with C<PATH> set to F</usr/bin:/bin>. C<ps> shows it as
-S<C<sentry sender of>> the worker's pid.
+and it leaves no zombie, also with C<$SIG{CHLD}> ignored. C<ps> shows it
+as S<C<sentry sender of>> the worker's pid.
+
+Relative directories in C<@INC> (C<perl -Ilib>) are taken as of the
+working directory when the SDK was loaded, so a worker changing its
+directory later starts its sender with the same modules. Under taint
+mode it runs with C<PATH> set to F</usr/bin:/bin>.
 
 The sender sends one envelope after the other, keeping the connection to
 Sentry open, and applies the rate limits and client reports itself. At

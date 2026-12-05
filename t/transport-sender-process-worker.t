@@ -3,6 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
+use File::Path    qw(make_path);
+use File::Spec    ();
+use File::Temp    qw(tempdir);
 use Local::HttpServer;
 use Local::SenderProcess qw(:all);
 use Local::Wait          qw(wait_for_exit);
@@ -67,6 +70,29 @@ describe_sender_process sub {
       = $worker->(['-T'], <<~"PERL", dsn($sentry), '/nowhere');
       # E.g. use lib "\$FindBin::Bin/lib"
       BEGIN { push \@INC, \$ARGV[1] }
+      $sending
+      PERL
+
+    is_deeply [$output, sent($sentry)], ['sender', ['worker']];
+  };
+
+  # A relative lib (perl -Ilib) means another directory once the worker
+  # changed its own; there, a decoy of the sender's module
+  it 'loads the SDK it was loaded from after changing its directory' => sub {
+    my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+    my $lib    = File::Spec->abs2rel(
+      File::Spec->rel2abs($INC{'Sentry/SDK.pm'}) =~ s{/Sentry/SDK\.pm\z}{}r);
+    return pass 'needs to run in the distribution' if $lib =~ /\A\.\./;
+
+    my $elsewhere = tempdir(CLEANUP => 1);
+    my $decoy     = "$elsewhere/$lib/Sentry/Transport/SenderProcess";
+    make_path($decoy);
+    open my $fh, '>', "$decoy/Main.pm" or die "Cannot write: $!";
+    print $fh qq{die "the decoy was loaded\\n";\n};
+    close $fh;
+
+    my (undef, $output) = $worker->(["-I$lib"], <<~"PERL", dsn($sentry));
+      chdir '$elsewhere' or die "chdir: \$!";
       $sending
       PERL
 

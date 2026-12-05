@@ -136,6 +136,14 @@ Revision history for Sentry-SDK
 
     Sending
 
+    - A worker that changes its working directory after loading the SDK
+      starts its sender process with the modules it was loaded from:
+      relative directories in @INC (perl -Ilib) are taken as of the SDK's
+      loading. Before, the sender loaded other modules or failed to start,
+      and the worker tried again every 30 seconds. Where perl sets $^X to
+      a relative path (argv[0]), the sender is started with that perl,
+      found in PATH or the directory the SDK was loaded in, before falling
+      back to $Config{perlpath}, where a relocated perl is missing.
     - A 429 response whose X-Sentry-Rate-Limits header has no readable
       entry suspends sending like one without that header, for its
       Retry-After or 60 seconds; before, it suspended nothing.
