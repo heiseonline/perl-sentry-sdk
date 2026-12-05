@@ -57,15 +57,18 @@ on 'test' => sub {
   recommends 'CGI::Application::Plugin::TT';
   recommends 'CGI::PSGI';
   recommends 'CGI::Fast';
+  recommends 'Coro';
   recommends 'Cache::Memcached';
   recommends 'DBIx::Class';
   recommends 'EV';
   recommends 'FCGI';
   recommends 'Future';
+  recommends 'Future::XS';
   recommends 'GraphQL::Client';
   recommends 'Image::Magick';
   recommends 'HTML::Template';
   recommends 'HTML::Template::Pro';
+  recommends 'IO::Async';
   recommends 'Log::Log4perl';
   recommends 'MIME::Lite';
   recommends 'Net::Amazon::S3';
