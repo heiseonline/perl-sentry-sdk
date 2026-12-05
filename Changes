@@ -303,6 +303,11 @@ Revision history for Sentry-SDK
 
     Other
 
+    - Message and log templates with a width or precision above 1024
+      (%2000000000s), taken from a parameter (%*s) or of a vector
+      directive (%v9d, per character of the parameter) are sent
+      unformatted, as templates not matching their parameters are:
+      sprintf would allocate that much memory.
     - Sentry::SDK->logger no longer dies on a template sprintf cannot
       format (e.g. a width beyond perl's integers): it sends the template
       as body.
