@@ -5,6 +5,7 @@ use Local::Spec;
 use DBI;
 use Local::LinearTime qw(linear_ok);
 use Local::Match      qw(is_matching timestamp);
+use Local::Mock       qw(spy);
 use Local::Client     qw(init_db_client);
 use Local::Scopes     qw(fresh_scopes);
 use Scalar::Util      qw(refaddr weaken);
@@ -163,22 +164,18 @@ describe 'Sentry::Integration::DBI' => sub {
     );
     my %seen;
     for my $method (sort keys %calls) {
-      no strict 'refs';
-      no warnings 'redefine';
 
-      # Where the driver's method is defined: localized elsewhere, a stub
-      # would remain
+      # Where the driver's method is defined: DBI dispatches to it
+      no strict 'refs';
       my ($class)
         = grep { defined &{"${_}::$method"} } qw(DBD::SQLite::db DBD::_::db);
-      my $driver = \&{"${class}::$method"};
-      local *{"${class}::$method"} = sub ($dbh, @args) {
-        $seen{$method} = \@args;
-        return $driver->($dbh, @args);
-      };
+      $seen{$method} = spy($class, $method);
       $dbh->$method($calls{$method}->@*);
     }
 
-    is_deeply \%seen, \%calls;
+    is_deeply {
+      map { ($_ => $seen{$_}->calls) } keys %seen
+    }, { map { ($_ => [[$dbh, $calls{$_}->@*]]) } keys %calls };
   };
 
   it 'leaves $@ of an earlier eval alone' => sub {

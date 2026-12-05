@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Mock qw(spy stub stub_env);
+use Local::Mock qw(hide spy stub stub_env wrap);
 use Time::HiRes ();
 
 # The test helpers replacing methods and environment variables
@@ -172,6 +172,40 @@ describe 'spy' => sub {
 
     is_deeply [My::Autoloaded->new->declared, scalar $calls->calls->@*],
       ['My::Autoloaded::declared()', 1];
+  };
+};
+
+describe 'wrap' => sub {
+  it 'calls the code with the original and the arguments, restored after' =>
+    sub {
+      my @during;
+      finishing(sub {
+        my $calls = wrap('My::Child', 'greet',
+          sub ($greet, $self, $name) { uc $self->$greet($name) });
+        @during = ($Child->greet('you'), $calls->calls);
+      });
+
+      is_deeply [@during, $Child->greet('you')],
+      ['HELLO YOU', [[$Child, 'you']], 'hello you'];
+    };
+};
+
+describe 'hide' => sub {
+  it 'removes an own method until the end, inherited ones stay' => sub {
+    my @during;
+    finishing(sub {
+      hide('My::Child',  'own');
+      hide('My::Parent', 'greet');
+      @during = (My::Child->can('own'), My::Child->can('greet'));
+    });
+
+    is_deeply [@during, $Child->own, $Child->greet('you')],
+      [undef, undef, 'own', 'hello you'];
+  };
+
+  it 'needs a method of the class itself' => sub {
+    like dies { hide('My::Child', 'greet') },
+      qr/\AMy::Child::greet is no method of its own to hide /;
   };
 };
 
