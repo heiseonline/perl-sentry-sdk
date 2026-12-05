@@ -103,7 +103,9 @@ sub _check ($class) {
 }
 
 {
+  # Bounded: span contexts may take their keys from data
   my %warned;
+  use constant _MAX_WARNINGS => 100;
 
   sub _reject_unknown_arguments ($self, @unknown) {
     my $class = ref $self;
@@ -111,7 +113,9 @@ sub _check ($class) {
       if $Check{$class}{policy} eq 'die';
 
     delete $self->@{@unknown};
-    return if $warned{"$class @unknown"}++;
+    my $key = "$class @unknown";
+    return if $warned{$key} || keys %warned >= _MAX_WARNINGS;
+    $warned{$key} = !!1;
     require Sentry::Logger;    # a class itself
     Sentry::Logger::logger()
       ->warn("$class: ignoring unknown arguments @unknown");

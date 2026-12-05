@@ -120,6 +120,16 @@ subtest 'unknown arguments of classes that ignore them' => sub {
     ];
 };
 
+# Unknown keys of span contexts may come from data
+subtest 'a bounded number of warnings about them' => sub {
+  my $stderr = capture_stderr {
+    My::Lenient->new("key$_" => 1) for 1 .. 200;
+  };
+  my $warnings =()= $stderr =~ /WARNING/g;
+
+  ok $warnings > 0 && $warnings <= 100, "$warnings warnings";
+};
+
 subtest 'constructor' => sub {
   is_deeply(My::Thing->new(name => 'a', left => 1),
     bless { name => 'a', left => 1 }, 'My::Thing');
