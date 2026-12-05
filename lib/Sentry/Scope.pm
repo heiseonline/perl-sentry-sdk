@@ -135,6 +135,16 @@ my %MERGE = (
   },
 );
 
+# A misspelt kind would leave the attribute out of clones, or fail only at
+# the first event
+for my $name (sort keys %ATTRIBUTES) {
+  my ($clone, $merge) = $ATTRIBUTES{$name}->@{qw(clone merge)};
+  die "Scope attribute $name: unknown clone $clone\n"
+    if $clone ne 'none' && !$CLONE{$clone};
+  die "Scope attribute $name: unknown merge $merge\n"
+    if !ref $merge && $merge ne 'none' && !$MERGE{$merge};
+}
+
 ## no critic (Variables::ProhibitPackageVars)
 # The scopes in effect. Switched with `local`: leaving a block restores
 # them, however it is left, and nested blocks need no bookkeeping.
