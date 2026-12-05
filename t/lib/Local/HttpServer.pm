@@ -13,12 +13,12 @@ use Time::HiRes;
 # A minimal HTTP(S) server in a child process, without Mojolicious: answers
 # each connection with the next of the given responses (undef: never
 # answers, but goes on to the next once the client hangs up or after 5
-# seconds; a list: its parts with a pause in between) and reports the raw
-# requests it got, and when it got each.
+# seconds; see also deferred() and trickled()) and reports the raw requests it
+# got, and when it got each.
 
-use constant { _PAUSE => 0.5, _NEVER => 5 };
+use constant { _NEVER => 5, _DEFER_AT_MOST => 30 };
 
-has [qw(port _reader _got _pid)];
+has [qw(port _reader _got _pid _answer _deferred)];
 has scheme => 'http';
 
 sub start ($class, @responses) {
@@ -78,35 +78,42 @@ sub _start ($class, $tls, @responses) {
   ) or die "Cannot listen: $! $IO::Socket::SSL::SSL_ERROR";
   pipe(my $reader, my $writer) or die "Cannot pipe: $!";
   pipe(my $got,    my $tell)   or die "Cannot pipe: $!";
+  pipe(my $wait,   my $answer) or die "Cannot pipe: $!";
   $tell->autoflush;
+  $answer->autoflush;
 
   my $pid = fork // die "Cannot fork: $!";
   if (!$pid) {
     close $reader;
     close $got;
+    close $answer;
 
     # A client that went away must not end the server before it recorded
     # the request
     local $SIG{PIPE} = 'IGNORE';
-    _serve($server, $writer, $tell, @responses);
+    _serve($server, $writer, $tell, $wait, @responses);
     close $writer;
     POSIX::_exit(0);
   }
 
   close $writer;
   close $tell;
+  close $wait;
   return $class->new(
-    port    => $server->sockport,
-    _reader => $reader,
-    _got    => $got,
-    _pid    => $pid
+    port      => $server->sockport,
+    _reader   => $reader,
+    _got      => $got,
+    _pid      => $pid,
+    _answer   => $answer,
+    _deferred => scalar grep { ref && $_->{deferred} } @responses,
   );
 }
 
-sub _serve ($server, $writer, $tell, @responses) {
+sub _serve ($server, $writer, $tell, $wait, @responses) {
   for my $response (@responses) {
 
     # A client rejecting the certificate ends the handshake, and the server
+    # with it
     my $client  = $server->accept or return;
     my $request = '';
     $request .= $_ while defined($_ = <$client>) && $_ ne "\r\n";
@@ -124,7 +131,11 @@ sub _serve ($server, $writer, $tell, @responses) {
       _wait_for_hangup($client);
       next;
     }
-    my @parts = ref $response ? $response->@* : $response;
+    my ($parts, $pause)
+      = ref $response ? $response->@{qw(parts pause)} : ([$response], 0);
+    my @parts = $parts->@*;
+
+    _wait_for_answer($wait) if ref $response && $response->{deferred};
 
     # The connection ends with the response: a client keeping it for the
     # next request would find it closed, when it has sent that already
@@ -132,7 +143,7 @@ sub _serve ($server, $writer, $tell, @responses) {
       if !grep {/^Connection:/mi} @parts;
     while (@parts) {
       print {$client} shift @parts;
-      Time::HiRes::sleep(_PAUSE) if @parts;
+      Time::HiRes::sleep($pause) if @parts;
     }
     close $client;
 
@@ -140,6 +151,14 @@ sub _serve ($server, $writer, $tell, @responses) {
     # read
     print {$writer} $record;
   }
+  return;
+}
+
+# A byte per deferred response, not the end of the pipe: children the test
+# forked keep it open
+sub _wait_for_answer ($wait) {
+  IO::Select->new($wait)->can_read(_DEFER_AT_MOST) && sysread $wait, my $byte,
+    1;
   return;
 }
 
@@ -161,13 +180,29 @@ sub ok ($class) {
   return "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
 }
 
-# An empty 200 response taking $seconds (in steps of half a second)
-sub slow_ok ($class, $seconds) {
-  return [
-    "HTTP/1.1 200 OK\r\n",
-    (map {"X-Slow: $_\r\n"} 1 .. $seconds / _PAUSE - 1),
-    "Content-Length: 0\r\n\r\n"
-  ];
+# $response (an empty 200 one by default), sent only once answer() was
+# called: e.g. a Sentry that has not answered yet while the test looks at
+# what the client did meanwhile. The server reads the request first, which
+# wait_for_request() tells. Answered anyway after 30 seconds, for a test
+# that failed before answer().
+sub deferred ($class, $response = undef) {
+  return { parts => [$response // $class->ok], pause => 0, deferred => 1 };
+}
+
+# @parts with $pause seconds in between, e.g. a response that is slow as a
+# whole, while each part arrives soon
+sub trickled ($class, $pause, @parts) {
+  return { parts => \@parts, pause => $pause };
+}
+
+# Lets the server send the deferred responses, those still to come too
+sub answer ($self) {
+
+  # The server may have ended already, e.g. stopped
+  local $SIG{PIPE} = 'IGNORE';
+  print { $self->_answer } '.' x $self->_deferred;
+  $self->_deferred(0);
+  return $self;
 }
 
 # Waits until the server has read the next request, before it answers, at
