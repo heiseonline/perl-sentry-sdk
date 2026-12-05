@@ -168,6 +168,13 @@ C<internal_error>. Frameworks instrumented on their own
 (L<Mojolicious::Plugin::SentrySDK>, L<CGI::Application>) adopt the request:
 they rename the transaction, and no second one is started.
 
+Sentry clusters names of source C<url> into patterns itself, also where
+the middleware leaves a part (e.g. slugs: C</articles/*>). To group by
+route regardless, name the transaction after it with
+C<< Sentry::SDK->set_transaction_name($route, 'route') >> (see
+L<Sentry::SDK/"set_transaction_name">): Sentry groups performance data by
+transaction name.
+
 Options given to C<enable> initialize the SDK (see L<Sentry::SDK/"init">)
 when the application is built. Without options, initialize it yourself
 before.

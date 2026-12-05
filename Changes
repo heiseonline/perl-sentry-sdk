@@ -63,6 +63,13 @@ Revision history for Sentry-SDK
       the line where HTML::Template names one, so that they are grouped by
       template instead of by the code calling new. HTML::Template::Pro
       only warns about errors in templates and tells no line.
+    - CGI::Application: events of a request that prerun_mode sends to
+      another run mode (e.g. a login page) carry the run mode asked for,
+      as tag runmode.requested (only run modes the application has, so
+      that the run mode parameter makes no tag values of its own) and in
+      the context cgiapp (requested_run_mode, as for AUTOLOAD). The
+      transaction stays named after the run mode that ran; before, all
+      such requests looked alike.
 
   Documentation
 
@@ -177,6 +184,11 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - CGI::Application: run modes registered in cgiapp_prerun or a prerun
+      callback (CGI::Application::Plugin::AutoRunmode with a delegate, or
+      without the CHECK phase, as for modules mod_perl loads at run time)
+      name the transaction and the tag runmode; they were "<unknown>" or
+      "AUTOLOAD".
     - Spans with db.system.name (all database integrations) carry
       db.system as well, as sentry-python 2 and sentry-ruby still send
       it: older Sentry versions (self-hosted) read only db.system for

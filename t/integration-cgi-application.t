@@ -70,6 +70,22 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
 {
 
+  # Registers run modes in prerun, as CGI::Application::Plugin::AutoRunmode
+  # does
+  package My::LateRunModes;
+  use Sentry::Base 'My::Plain';
+
+  sub setup ($self) { $self->run_modes([qw(hello)]) }
+
+  sub cgiapp_prerun ($self, $rm) {
+    $self->run_modes([$rm]) if $rm eq 'late';
+  }
+
+  sub late ($self) { return 'late' }
+}
+
+{
+
   # Groups its requests by page, renaming them the ways an application can
   package My::Renaming;
   use Sentry::Base 'My::Plain';
@@ -193,6 +209,31 @@ sub named () {
   ];
 }
 
+# How each event names the run mode
+sub run_modes () {
+  return [map { _run_mode_of($_) } payloads_sent($transport)->@*];
+}
+
+sub _run_mode_of ($event) {
+  my $tags = $event->{tags};
+  return {
+    type        => $event->{type} // 'event',
+    transaction => $event->{transaction},
+    source      => ($event->{transaction_info} // {})->{source},
+    tags        => {
+      map { exists $tags->{$_} ? ($_ => $tags->{$_}) : () }
+        qw(runmode runmode.requested cgiapp.class)
+    },
+    cgiapp => $event->{contexts}{cgiapp},
+  };
+}
+
+# Only transactions carry the source of their name
+sub event_and_transaction (%named) {
+  my %event = (%named, source => undef);
+  return [{ %event, type => 'event' }, { %named, type => 'transaction' }];
+}
+
 describe 'Sentry::Integration::CGIApplication' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
@@ -221,32 +262,101 @@ describe 'Sentry::Integration::CGIApplication' => sub {
       ];
   };
 
-  it 'names the request after the run mode prerun chose' => sub {
-    run_app('My::Redirecting', QUERY_STRING => 'rm=dies');
+  describe 'names requests after the run mode that runs' => sub {
+    it 'the one prerun chose, keeping the one asked for' => sub {
+      run_app('My::Redirecting', QUERY_STRING => 'rm=dies');
 
-    is_deeply [map { [$_->{transaction}, $_->{tags}{runmode}] }
-        payloads_sent($transport)->@*],
-      [['My::Redirecting#hello', 'hello'], ['My::Redirecting#hello', 'hello']];
-  };
+      is_deeply run_modes,
+        event_and_transaction(
+          transaction => 'My::Redirecting#hello',
+          source      => 'component',
+          tags        => {
+            runmode             => 'hello',
+            'runmode.requested' => 'dies',
+            'cgiapp.class'      => 'My::Redirecting',
+          },
+          cgiapp => { requested_run_mode => 'dies' },
+        );
+    };
 
-  it 'names a request for a run mode the application lacks AUTOLOAD' => sub {
-    my $response = run_app('My::Autoloading', QUERY_STRING => 'rm=x1234');
-    run_app('My::Autoloading', QUERY_STRING => 'rm=hello');
+    it 'the one asked for if prerun chose it, too' => sub {
+      run_app('My::Redirecting', QUERY_STRING => 'rm=hello');
 
-    is_deeply [
-      $response =~ /(no x1234)\z/,
-      map { [$_->{transaction}, $_->{tags}{runmode}, $_->{contexts}{cgiapp}] }
-        payloads_sent($transport)->@*
-      ],
-      [
-        'no x1234',
+      is_deeply run_modes,
+        event_and_transaction(
+          transaction => 'My::Redirecting#hello',
+          source      => 'component',
+          tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
+          cgiapp => undef,
+        );
+    };
+
+    it 'the one prerun chose, no tag for one the application lacks' => sub {
+      run_app('My::Redirecting', QUERY_STRING => 'rm=x1234');
+
+      is_deeply run_modes,
+        event_and_transaction(
+          transaction => 'My::Redirecting#hello',
+          source      => 'component',
+          tags   => { runmode => 'hello', 'cgiapp.class' => 'My::Redirecting' },
+          cgiapp => { requested_run_mode => 'x1234' },
+        );
+    };
+
+    it 'one prerun registered' => sub {
+      my $response = run_app('My::LateRunModes', QUERY_STRING => 'rm=late');
+
+      is_deeply [$response =~ /(late)\z/, run_modes->@*],
         [
-          'My::Autoloading#AUTOLOAD', 'AUTOLOAD',
-          { requested_run_mode => 'x1234' }
-        ],
-        ['My::Autoloading#hello', 'hello', undef],
-        ['My::Autoloading#hello', 'hello', undef],
-      ];
+          'late',
+          {
+            type        => 'transaction',
+            transaction => 'My::LateRunModes#late',
+            source      => 'component',
+            tags => { runmode => 'late', 'cgiapp.class' => 'My::LateRunModes' },
+            cgiapp => undef,
+          },
+        ];
+    };
+
+    # The run mode parameter is user input: scanners and typos must not make
+    # a name or tag of their own
+    it 'AUTOLOAD for a run mode the application lacks' => sub {
+      my $response = run_app('My::Autoloading', QUERY_STRING => 'rm=x1234');
+      run_app('My::Autoloading', QUERY_STRING => 'rm=hello');
+
+      is_deeply [$response =~ /(no x1234)\z/, run_modes->@*],
+        [
+          'no x1234',
+          {
+            type        => 'transaction',
+            transaction => 'My::Autoloading#AUTOLOAD',
+            source      => 'component',
+            tags        =>
+            { runmode => 'AUTOLOAD', 'cgiapp.class' => 'My::Autoloading' },
+            cgiapp => { requested_run_mode => 'x1234' },
+          },
+          event_and_transaction(
+            transaction => 'My::Autoloading#hello',
+            source      => 'component',
+            tags => { runmode => 'hello', 'cgiapp.class' => 'My::Autoloading' },
+            cgiapp => undef,
+          )->@*,
+        ];
+    };
+
+    it 'a fixed one for a run mode nothing serves' => sub {
+      eval { run_app('My::Plain', QUERY_STRING => 'rm=x1234'); 1 }
+        and fail 'run must die';
+
+      is_deeply run_modes,
+        event_and_transaction(
+          transaction => 'My::Plain#<unknown>',
+          source      => 'component',
+          tags   => { runmode => '<unknown>', 'cgiapp.class' => 'My::Plain' },
+          cgiapp => { requested_run_mode => 'x1234' },
+        );
+    };
   };
 
   # Sentry groups frames by function: all would look alike

@@ -164,11 +164,17 @@ or after calling the inherited C<run> happens in the scopes of the process.
 
 The transaction is named after the application's class and run mode (e.g.
 C<My::Article#show>, source C<component>), the one C<prerun_mode> chose if
-any; events get the tags C<runmode> and C<cgiapp.class> (the application's
-class). A run mode the application lacks counts as C<AUTOLOAD>, which runs
-it, or as C<E<lt>unknownE<gt>> without one, so that no value of the run mode
-parameter makes names and tags of its own; the one asked for is then in
-the context C<cgiapp> (C<requested_run_mode>). The transaction gets the HTTP status from C<header_props>
+any, also one registered in C<cgiapp_prerun> (as by
+L<CGI::Application::Plugin::AutoRunmode>); events get the tags C<runmode>
+and C<cgiapp.class> (the application's class). A run mode the application
+lacks counts as C<AUTOLOAD>, which runs it, or as C<E<lt>unknownE<gt>>
+without one, so that no value of the run mode parameter makes names and
+tags of its own (Sentry groups performance data by transaction name).
+Whenever a run mode other than the one asked for runs (also one
+C<prerun_mode> chose, e.g. a login page), the one asked for is in the
+context C<cgiapp> (C<requested_run_mode>), and in the tag
+C<runmode.requested> if the application has it. The transaction gets the
+HTTP status from C<header_props>
 (C<-status>, default 200, or 302 for redirects). With C<header_type('none')> it gets
 the status of the CGI header printed under CGI or FastCGI, none
 otherwise.

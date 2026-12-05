@@ -153,47 +153,48 @@ sub _prerun ($c, $rm) {
         if $env->{'psgix.cleanup'};
     }
 
+    $state->{requested_run_mode} = $rm;
+
     $state->{request} = Sentry::Web::Request->begin(
       data   => Sentry::Web::RequestData::CGI->new(cgi => $c->query),
       name   => _transaction_name($c, $rm),
       source => 'component',
       origin => 'auto.http.cgi_application',
     );
-    _describe_run_mode($c, $rm);
-    _name_run_modes($c);
+    _describe_run_mode($c, $rm, $rm);
 
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c));
   });
 }
 
-# A run mode set with prerun_mode (e.g. a login page instead of the one
-# asked for) is the one that runs
+# Prerun may choose another run mode (prerun_mode, e.g. a login page) or
+# register the one asked for (CGI::Application::Plugin::AutoRunmode)
 sub _after_prerun ($c, @) {
   my $state   = $c->{ +__PACKAGE__ } or return;
+  my $request = $state->{request}    or return;
   my $mode    = $c->prerun_mode;
-  my $request = $state->{request};
+  $mode = $state->{requested_run_mode} if !length $mode;
   guarded(sub {
     $request->set_name(_transaction_name($c, $mode), 'component');
-    _describe_run_mode($c, $mode);
-  }) if $request && length $mode;
+    _describe_run_mode($c, $state->{requested_run_mode}, $mode);
+    _name_run_modes($c);
+  });
   return;
 }
 
 sub _transaction_name ($c, $rm) {
-  return ref($c) . '#' . _run_mode($c, $rm);
+  return ref($c) . '#' . _run_mode({ $c->run_modes }, $rm);
 }
 
-# A run mode the application lacks runs its AUTOLOAD mode, or fails. Any
-# value of the run mode parameter would be a transaction name and tag of
-# its own; the one asked for is in the context cgiapp, as other SDKs keep
-# raw values out of names and tags.
+# A run mode the application lacks runs its AUTOLOAD mode, or fails: the
+# run mode parameter is user input, which must not make transaction names
+# (Sentry groups performance data by them) or tag values of its own
 use constant _UNKNOWN_RUN_MODE => '<unknown>';
 
-sub _run_mode ($c, $rm) {
-  my %modes = $c->run_modes;
-  return $rm if exists $modes{$rm};
-  return exists $modes{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
+sub _run_mode ($modes, $rm) {
+  return $rm if exists $modes->{$rm};
+  return exists $modes->{AUTOLOAD} ? 'AUTOLOAD' : _UNKNOWN_RUN_MODE;
 }
 
 # All of them, in order: a subroutine of several run modes is named after
@@ -205,12 +206,23 @@ sub _name_run_modes ($c) {
   return;
 }
 
-sub _describe_run_mode ($c, $rm) {
-  my $isolation = Sentry::Scope->get_isolation_scope;
-  my $mode      = _run_mode($c, $rm);
-  $isolation->set_tags({ runmode => $mode, 'cgiapp.class' => ref $c });
+# When a run mode other than the one asked for runs (AUTOLOAD, a login
+# page), events still tell which one was asked for: as tag only if the
+# application has it, the raw value in the context
+sub _describe_run_mode ($c, $requested, $rm) {
+  my %modes       = $c->run_modes;
+  my $mode        = _run_mode(\%modes, $rm);
+  my $substituted = !exists $modes{$rm} || $rm ne $requested;
+  my $isolation   = Sentry::Scope->get_isolation_scope;
+  $isolation->set_tags({
+    runmode        => $mode,
+    'cgiapp.class' => ref $c,
+    ($substituted && exists $modes{$requested})
+    ? ('runmode.requested' => $requested)
+    : (),
+  });
   $isolation->set_context(
-    cgiapp => $mode eq $rm ? undef : { requested_run_mode => $rm });
+    cgiapp => $substituted ? { requested_run_mode => $requested } : undef);
   return;
 }
 
