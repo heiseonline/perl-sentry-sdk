@@ -96,15 +96,19 @@ metrics and sessions) gets due when the test says so, without sleeping.
 The frozen time is that of the timestamps of what the SDK sends (events,
 transactions and spans, breadcrumbs, logs, metrics, sessions, client
 reports, envelopes), of durations (spans, sessions, check-ins), of when
-batches are due, and of how long the SDK keeps to the rate limits Sentry
-announced and to its backoff after network errors. Deadlines keep running
-(how long a flush, the exit or a request to Sentry may take, how long a
-connection stays open): a frozen clock must not make the application
-wait for good. So does the application's own time.
+batches are due, of how long the SDK keeps to the rate limits Sentry
+announced and to its backoff after network errors, and of when an idle
+connection is closed. Deadlines keep running (how long a flush, the exit
+or a request to Sentry may take): a frozen clock must not make the
+application wait for good. So do the SDK's own throttles (repeated
+warnings, local variables of at most 200 exceptions per second, restarts
+of the sender process) and the application's own time.
 
-Freeze before L<Sentry::Test/"start">, which begins the program's
-session: a session begun in real time and ended in an earlier frozen one
-would last less than nothing.
+The frozen monotonic clock starts at 0, so what the SDK began timing
+before (the program's session, a rate limit, when client reports were
+sent last) lies far in its future: a session would last less than
+nothing, a rate limit for good. Freeze before L<Sentry::Test/"start">,
+which begins the program's session.
 
 One clock at a time, for the whole process. Processes forked while it is
 frozen keep their copy of the frozen time. It unfreezes when the object

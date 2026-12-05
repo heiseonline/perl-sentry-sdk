@@ -43,13 +43,18 @@ sub uuid4_of ($bytes) {
 }
 
 # Forked workers must not repeat the sequence of their parent (and with it
-# its sampling decisions). Only in a child: reseeding in the process that
-# loads us would destroy an srand() of the application.
+# its sampling decisions). Only in a child, and only when the SDK draws:
+# reseeding earlier would destroy an srand() of the application.
+my $Reseed = 0;
 Sentry::Process->register_reset(Sentry::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { srand() });
+  __PACKAGE__, sub { $Reseed = 1 });
 
 sub random () {
   Sentry::Process->detect_fork;
+  if ($Reseed) {
+    srand();
+    $Reseed = 0;
+  }
   return rand;
 }
 

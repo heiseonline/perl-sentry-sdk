@@ -18,10 +18,12 @@ sub clear ($self) {
   return $self;
 }
 
-# Called by Sentry::Process in a forked child
-sub drop_inherited ($self) {
-  return if !exists $self->{value};
-  my $inherited = delete $self->{value};
+# Called by Sentry::Process in a forked child: the parent's value, if any
+sub take_inherited ($self) {
+  return exists $self->{value} ? delete $self->{value} : ();
+}
+
+sub let_go ($self, $inherited) {
   $self->inherited->($inherited) if $self->inherited;
   return;
 }
@@ -42,10 +44,11 @@ Internal, see L<Sentry::Process/"per_process">.
 
 The value of this process, built when first asked for.
 
-=head2 drop_inherited
+=head2 take_inherited, let_go
 
-Called by L<Sentry::Process> in a forked child: drops the value, given to
-C<inherited> first if that is set.
+Called by L<Sentry::Process> in a forked child: drops the parent's value
+and returns it (nothing if there was none), and later gives it to
+C<inherited>, if that is set.
 
 =head2 clear
 

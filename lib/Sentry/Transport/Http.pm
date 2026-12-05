@@ -10,7 +10,7 @@ use Sentry::Logger         qw(logger);
 use Sentry::Runtime        ();
 use Sentry::Transport::ClientReports
   qw(NETWORK_ERROR QUEUE_OVERFLOW RATELIMIT_BACKOFF SEND_ERROR);
-use List::Util                          qw(any);
+use List::Util                          qw(any max);
 use Sentry::Transport::Connection       ();
 use Sentry::Transport::Request          ();
 use Sentry::Transport::Sender::HttpTiny ();
@@ -562,8 +562,10 @@ sub close_idle ($self) {
 # Held back envelopes first, then the client report, then whatever is
 # pending in the background, all within $timeout
 sub flush ($self, $timeout = undef) {
-  my $deadline = Sentry::Deadline->after($timeout // _DEFAULT_FLUSH_TIMEOUT);
-  my $drained  = _queue()->drain($deadline);
+  # A timeout computed by the application may come out below 0: no waiting
+  my $deadline
+    = Sentry::Deadline->after(max 0, $timeout // _DEFAULT_FLUSH_TIMEOUT);
+  my $drained = _queue()->drain($deadline);
   return $drained if !$self->dsn;
 
   # A sender that is not running is not started for the client report
@@ -636,7 +638,7 @@ C<transport_queue_size> of them.
 
   $transport->send_now($envelope, $deadline);
 
-Sends the envelope without holding it back; the request ends by
+Internal: sends the envelope without holding it back; the request ends by
 C<$deadline>, a L<Sentry::Deadline>, at the latest, if given.
 
 =head2 client_reports
@@ -677,8 +679,8 @@ L<Sentry::Transport::SenderProcess>).
 
   $transport->send_client_report($deadline);
 
-Sends the pending client reports in an envelope of their own, the request
-ending by C<$deadline>, a L<Sentry::Deadline>, if given.
+Internal: sends the pending client reports in an envelope of their own,
+the request ending by C<$deadline>, a L<Sentry::Deadline>, if given.
 
 =head2 disconnect
 
@@ -696,8 +698,8 @@ it got; the next envelope starts a new one.
   my $closes_at = $transport->closes_at;
   $transport->close_idle;
 
-When the connection kept open for the next envelope is due to be closed,
-30 seconds after its last request, by the monotonic clock
+Internal: when the connection kept open for the next envelope is due to
+be closed, 30 seconds after its last request, by the monotonic clock
 (L<Sentry::Clock/"monotonic">), or undef if none is kept; C<close_idle>
 closes it once that time has come. Sending does so itself; a process
 waiting for envelopes, like the sender process, calls C<close_idle> then.
@@ -706,7 +708,7 @@ waiting for envelopes, like the sender process, calls C<close_idle> then.
 
   my $all_sent = $transport->flush($timeout);
 
-Within C<$timeout> seconds (default 2): sends the envelopes held back, the
+Within C<$timeout> seconds (default 2; below 0 is 0): sends the envelopes held back, the
 pending client reports, and waits for envelopes sent in the background, see
 L<Sentry::SDK/"flush">.
 

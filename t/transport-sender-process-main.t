@@ -106,10 +106,10 @@ subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
     or die "socketpair: $!";
   my $transport = Local::LateTransport->new;
   my $main      = Sentry::Transport::SenderProcess::Main->new(
-    _socket    => $sender,
-    _transport => $transport,
-    _ended_at  => Sentry::Deadline->after(0),
-    _queue     =>
+    _socket       => $sender,
+    _transport    => $transport,
+    _socket_ended => Sentry::Deadline->after(0),
+    _queue        =>
       [map { { type => ENVELOPE, payload => '{}', number => $_ } } 1 .. 2],
   );
 

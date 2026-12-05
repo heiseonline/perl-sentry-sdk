@@ -624,6 +624,14 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply sent_types($http), [qw(event event transaction transaction)];
     };
 
+    # E.g. flush($end - time) in an END block that came late
+    it 'takes a flush timeout below 0 as no waiting' => sub {
+      my $hold = Sentry::Transport::Queue->hold;
+      send_event($transport, {});
+
+      is_deeply [$transport->flush(-1), $sent->()], [!!0, 0];
+    };
+
     it 'drains the queue on flush also without DSN' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});

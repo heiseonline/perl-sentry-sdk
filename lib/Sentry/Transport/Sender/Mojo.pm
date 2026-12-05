@@ -1,7 +1,7 @@
 package Sentry::Transport::Sender::Mojo;
 use Sentry::Base -base;
 
-use List::Util                  qw(none);
+use List::Util                  qw(max none);
 use Sentry::Deadline            ();
 use Sentry::Logger              qw(logger);
 use Sentry::Process             ();
@@ -286,7 +286,7 @@ sub _read_response ($tx) {
 sub flush ($package, $timeout = undef) {
   return 1 if _pending() == 0;
 
-  my $deadline = Sentry::Deadline->after($timeout // _DEFAULT_TIMEOUT);
+  my $deadline = Sentry::Deadline->after(max 0, $timeout // _DEFAULT_TIMEOUT);
   while (_pending() > 0 && !Mojo::IOLoop->is_running) {
     last if $deadline->has_passed;
     my $remaining = $deadline->remaining;

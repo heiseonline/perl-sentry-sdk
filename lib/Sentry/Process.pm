@@ -1,7 +1,6 @@
 package Sentry::Process;
 use Sentry::Base;
 
-use Scalar::Util           qw(weaken);
 use Sentry::Logger         qw(logger);
 use Sentry::Process::Value ();
 use Sentry::Steps          ();
@@ -17,13 +16,9 @@ use Sentry::Try            qw(try_catch);
 # lets go of what belongs to the parent then, before anything uses it.
 
 # The order in which a child forgets what it inherited: first what the
-# process knows about itself, then what it collected, then the connections
-# it would send them through
-use constant {
-  RESET_RUNTIME     => 100,
-  RESET_TELEMETRY   => 200,
-  RESET_CONNECTIONS => 300,
-};
+# process knows about itself, then what it collected. The parent's
+# connections and sockets (per-process values) are let go of last.
+use constant { RESET_RUNTIME => 100, RESET_TELEMETRY => 200, };
 
 my $Pid = $$;
 
@@ -33,7 +28,9 @@ my $Pid = $$;
 my $Id = 1;
 
 my $Resets = Sentry::Steps->new(kind => 'fork reset');
-my @Values;    # Sentry::Process::Value, held weakly
+# Sentry::Process::Value; module state, made once per module, so held for
+# good
+my @Values;
 
 # Returns whether the process was found forked just now: once per child
 sub detect_fork ($class) {
@@ -43,13 +40,15 @@ sub detect_fork ($class) {
   my $on_error = sub ($name, $error) {
     logger->error("After the fork, $name failed: $error", __PACKAGE__);
   };
-  @Values = grep {defined} @Values;
-  weaken $_ for @Values;
-  for my $value (@Values) {
-    try_catch(sub { $value->drop_inherited },
+  # Taken out first: a reset asking for a value builds the child's own
+  my @inherited = map { [$_, $_->take_inherited] } @Values;
+  $Resets->run($on_error);
+  for my $taken (@inherited) {
+    my ($value, @parents) = $taken->@*;
+    next if !@parents;
+    try_catch(sub { $value->let_go(@parents) },
       sub ($error) { $on_error->('a per-process value', $error) });
   }
-  $Resets->run($on_error);
   return !!1;
 }
 
@@ -84,7 +83,6 @@ sub per_process ($class, $build, $inherited = undef) {
     defined $inherited ? (inherited => $inherited) : (),
   );
   push @Values, $value;
-  weaken $Values[-1];
   return $value;
 }
 
@@ -124,8 +122,10 @@ has no hook that runs in a forked child (Python has
 C<os.register_at_fork>), so the SDK notices the fork when it is next
 used in the child: L</detect_fork> compares the pid, and on a new one lets
 go of the per-process values and runs the resets, once, before the call
-that noticed goes on. Every function of this module detects a fork, as
-does C<get> of a per-process value.
+that noticed goes on. L</detect_fork>, L</id>, L</owns> and C<get> of a
+per-process value detect a fork. Objects marked with L</id> (connections,
+sessions, buffers, the trace) find out that they are the parent's when
+they are used next.
 
 =head1 CONSTANTS
 
@@ -142,11 +142,10 @@ serves, the random seed.
 
 What it collected for sending, e.g. envelopes held back.
 
-=item C<RESET_CONNECTIONS> (300)
-
-What it would send them through.
-
 =back
+
+The C<inherited> callbacks of per-process values (closing the parent's
+sockets) run after the resets.
 
 =head1 FUNCTIONS
 
@@ -155,16 +154,18 @@ What it would send them through.
   Sentry::Process->detect_fork;
 
 Lets go of what the process inherited if it was forked since the last
-call: per-process values are dropped (their C<inherited> callbacks get the
-parent's values) and the resets run. Returns whether it did, i.e. true
+call: per-process values are dropped, the resets run, then the
+C<inherited> callbacks get the parent's values. Returns whether it did, i.e. true
 once per forked child. A failing callback is logged; the others run
 nevertheless.
 
 =head2 id
 
 An integer that marks objects as belonging to this process, see L</owns>.
-Unlike the pid, it does not come back in a grandchild that got the pid of
-an ancestor.
+It grows with every fork the SDK notices along a line of descent, so,
+unlike the pid, it does not come back in a grandchild that got the pid of
+an ancestor (as long as the child in between used the SDK). Siblings may
+share it: they share no objects made after the fork.
 
 =head2 owns
 
@@ -189,8 +190,8 @@ The names of the resets, in the order they run.
 
   my $value = Sentry::Process->per_process($build, $inherited);
 
-A L<Sentry::Process::Value>: built with C<< $build->() >> when first asked
-for in a process. In a forked child, the parent's value is dropped, given
+A L<Sentry::Process::Value>, for module state (it is held for good):
+built with C<< $build->() >> when first asked for in a process. In a forked child, the parent's value is dropped, given
 to C<< $inherited->($value) >> first if that is given.
 
 =cut

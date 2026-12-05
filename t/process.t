@@ -156,16 +156,23 @@ describe 'Sentry::Process' => sub {
         [0];
     };
 
-    it 'is forgotten once the value is freed' => sub {
-      my $released = 0;
-      {
-        my $gone = Sentry::Process->per_process(sub {1},
-          sub ($inherited) { $released++ });
-        $gone->get;
-      }
+    # The parent's sockets go last; a reset sees the child's values
+    it 'lets go of the inherited values after the resets' => sub {
+      my @seen;
+      my $value
+        = Sentry::Process->per_process(sub { 'of ' . Sentry::Process->id },
+          sub ($inherited) { push @seen, "let go $inherited" });
+      Sentry::Process->register_reset(
+        -300,
+        'test: reads the value',
+        sub { push @seen, 'reset got ' . $value->get }
+      );
+      my $parent = $value->get;
+      my $child  = in_child(sub { Sentry::Process->detect_fork; [@seen] });
+      Sentry::Process->register_reset(-300, 'test: reads the value', sub { });
 
-      is_deeply [in_child(sub { Sentry::Process->detect_fork; $released })],
-        [0];
+      is_deeply [$child, \@seen],
+        [['reset got of ' . (Sentry::Process->id + 1), "let go $parent"], []];
     };
   };
 };

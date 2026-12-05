@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Capture::Tiny qw(capture capture_stderr);
 use Sentry::Logger;
-use Sentry::Test::Clock;
+use Sentry::Clock;
 
 sub printed_contexts ($sentry_debug, @contexts) {
   local $ENV{SENTRY_DEBUG} = $sentry_debug;
@@ -65,14 +65,20 @@ describe 'Sentry::Logger' => sub {
   };
 
   describe 'warn() and error()' => sub {
-    my ($logger, $clock);
+    my ($logger, $now);
 
     before each => sub {
-      $clock  = Sentry::Test::Clock->freeze(1_000_000);
+      $now    = 1000;
       $logger = Sentry::Logger->new(active_contexts => []);
     };
 
-    after each => sub { $clock->unfreeze };
+    # The system's monotonic clock: a test's frozen one does not count
+    around sub ($example) {
+      no warnings qw(prototype redefine);
+      local *Sentry::Clock::system_monotonic
+        = sub : prototype() { return $now };
+      $example->();
+    };
 
     it 'print to STDERR without SENTRY_DEBUG' => sub {
       my ($stdout, $stderr) = capture {
@@ -88,9 +94,9 @@ describe 'Sentry::Logger' => sub {
       my $stderr = capture_stderr {
         $logger->error('down');
         $logger->error('other');
-        $clock->advance(59);
+        $now += 59;
         $logger->error('down');
-        $clock->advance(2);
+        $now += 2;
         $logger->error('down');
       };
 
@@ -100,7 +106,7 @@ describe 'Sentry::Logger' => sub {
 
     it 'forget expired messages' => sub {
       capture_stderr { $logger->error("message $_") for 1 .. 100 };
-      $clock->advance(61);
+      $now += 61;
       capture_stderr { $logger->error('new') };
 
       is_deeply [keys $logger->_last_reported->%*], ['[Sentry] ERROR: new'];

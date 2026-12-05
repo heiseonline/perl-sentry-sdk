@@ -68,7 +68,8 @@ sub _report ($self, $level, $message, $context) {
 }
 
 sub _is_repeated ($self, $line) {
-  my $now           = Sentry::Clock::monotonic();
+  # Not a test's clock: a frozen one would keep repeated lines quiet
+  my $now           = Sentry::Clock::system_monotonic();
   my $last_reported = $self->_last_reported;
 
   my $last = $last_reported->{$line};

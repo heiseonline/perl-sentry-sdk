@@ -530,12 +530,13 @@ Revision history for Sentry-SDK
       (shutdown_timeout) or a request to Sentry short or makes them wait
       longer. Check-in durations are rounded to microseconds, without
       floating point noise like 0.30000000000000004.
-    - A forked child lets go of everything it inherited from its parent
-      (held back envelopes, the socket of the parent's sender process,
-      connections, the random seed, the parent's trace) at its first call
-      of the SDK, before anything uses it; before, each part did so only
-      when it was used next. A grandchild that gets the pid of an ended
-      ancestor no longer takes that ancestor's state for its own.
+    - A forked child lets go of the process state it inherited from its
+      parent (held back envelopes, the socket of the parent's sender
+      process, the server it served) at its first call of the SDK, before
+      anything uses it; before, each part did so only when it was used
+      next. A grandchild that gets the pid of an ended ancestor no longer
+      takes that ancestor's state for its own, if its parent used the
+      SDK.
     - Message and log templates with a width or precision above 1024
       (%2000000000s), taken from a parameter (%*s) or of a vector
       directive (%v9d, per character of the parameter) are sent

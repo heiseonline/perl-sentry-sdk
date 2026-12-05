@@ -663,8 +663,8 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
   }
 
   my $options     = $client->get_options;
-  my $transaction = Sentry::Tracing::Transaction->new({
-    %context, max_spans => $options->{max_spans}, });
+  my $transaction = Sentry::Tracing::Transaction->new(
+    { %context, max_spans => $options->{max_spans} });
 
   $transaction->decide_sampling(
     $options,

@@ -22,7 +22,7 @@ use Sentry::Transport::SenderProcess::Frame qw(
   frame
   READY
   take_frames
-  THROTTLED
+  THROTTLED_FOR
 );
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
 
@@ -63,7 +63,7 @@ has queue_size => 100;
 has on_pending => undef;
 
 has _socket     => undef;
-has _started_at => undef;         # monotonic
+has _started_at => undef;         # by Sentry::Clock::system_monotonic
 has _ready      => 0;
 has _child      => undef;         # its pid, once ready
 has _in         => '';
@@ -154,7 +154,8 @@ sub send ($self, $envelope) {
 # _RESTART_INTERVAL seconds; until then, the caller sends
 sub _may_start ($self) {
   return !defined $self->_started_at
-    || Sentry::Clock::monotonic() >= $self->_started_at + _RESTART_INTERVAL;
+    || Sentry::Clock::system_monotonic()
+    >= $self->_started_at + _RESTART_INTERVAL;
 }
 
 sub is_running ($self) {
@@ -246,7 +247,7 @@ sub _start ($self) {
   undef $theirs;
   $mine->blocking(0);
 
-  $self->_socket($mine)->_started_at(Sentry::Clock::monotonic());
+  $self->_socket($mine)->_started_at(Sentry::Clock::system_monotonic());
   $self->_ready(0)->_child(undef)->_in('');
   $self->_handed(0)->_throttled_until(0);
   $self->_out([frame(CONFIG, encode_json($self->config))])->_offset(0);
@@ -386,14 +387,13 @@ sub _fail ($self, $reason) {
 
 # What the sender tells, by message type
 use constant _HEARD => {
-  READY, sub ($self, $pid) { $self->_ready(1)->_child($pid) }, DONE,
-  sub ($self, $number) { $self->_done($number) }, FLUSHED,
-  sub ($self, $flush) { $self->_flushed($flush) },
+  READY()   => sub ($self, $pid) { $self->_ready(1)->_child($pid) },
+  DONE()    => sub ($self, $number) { $self->_done($number) },
+  FLUSHED() => sub ($self, $flush) { $self->_flushed($flush) },
 
   # In seconds from now: the clocks of the two processes need not agree
   # (e.g. a test froze the worker's)
-  THROTTLED,
-  sub ($self, $seconds) {
+  THROTTLED_FOR() => sub ($self, $seconds) {
     $self->_throttled_until(Sentry::Clock::monotonic() + $seconds);
   },
 };

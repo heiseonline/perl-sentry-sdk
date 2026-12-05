@@ -18,7 +18,7 @@ use Sentry::Transport::SenderProcess::Frame qw(
   frame
   READY
   take_frames
-  THROTTLED
+  THROTTLED_FOR
 );
 use Sentry::Try qw(try_catch);
 
@@ -30,14 +30,14 @@ use Sentry::Try qw(try_catch);
 
 use constant _READ_SIZE => 65_536;
 
-has _socket    => undef;
-has _transport => undef;
-has _queue     => sub { [] };    # messages (see _read), oldest first
-has _received  => 0;             # envelopes
-has _in        => '';
-has _ended_at  => undef;         # a Sentry::Deadline: when the socket ended
-has _throttled => 0;             # until when (monotonic), as told the worker
-has _dropped   => 0;             # envelopes past shutdown_timeout
+has _socket       => undef;
+has _transport    => undef;
+has _queue        => sub { [] };    # messages (see _read), oldest first
+has _received     => 0;             # envelopes
+has _in           => '';
+has _socket_ended => undef;         # a Sentry::Deadline passed when it did
+has _throttled    => 0;             # until when (monotonic), as told the worker
+has _dropped      => 0;             # envelopes past shutdown_timeout
 
 sub run ($class, $worker = undef) {
 
@@ -130,7 +130,7 @@ sub _read ($self, $wait) {
         if !$!{ECONNRESET};
     }
     if (!$read) {
-      $self->_ended_at(Sentry::Deadline->after(0));
+      $self->_socket_ended(Sentry::Deadline->after(0));
       return;
     }
     $self->{_in} .= $chunk;
@@ -192,7 +192,7 @@ sub _tell_throttling ($self) {
   my $until = 0+ sprintf '%.3f', $self->_transport->throttled_until;
   return if $until == $self->_throttled;
   $self->_throttled($until);
-  $self->_tell(THROTTLED, 0+ sprintf '%.3f',
+  $self->_tell(THROTTLED_FOR, 0+ sprintf '%.3f',
     max 0, $until - Sentry::Clock::monotonic());
   return;
 }
@@ -201,7 +201,7 @@ sub _tell_throttling ($self) {
 # configuration comes first, so its shutdown_timeout is known by then, also
 # if the socket ended right after it.
 sub _until ($self) {
-  my $ended_at  = $self->_ended_at // return undef;
+  my $ended_at  = $self->_socket_ended // return undef;
   my $transport = $self->_transport;
   return $ended_at->extended_by($transport ? $transport->shutdown_timeout : 0);
 }

@@ -151,9 +151,10 @@ sub _enclosing_subroutine ($frames, $index) {
 }
 
 # Counts one on the counter of that name: whether it is past $max this
-# second (of the monotonic clock, which setting the time cannot repeat)
+# second. Of the system's monotonic clock: setting the time cannot repeat a
+# second, nor can a test's frozen clock make it last for good.
 sub _counts_over ($self, $name, $max) {
-  my $second  = int Sentry::Clock::monotonic();
+  my $second  = int Sentry::Clock::system_monotonic();
   my $counter = $self->{$name} //= [-1, 0];
   @$counter = ($second, 0) if $counter->[0] != $second;
   return $counter->[1]++ >= $max;
