@@ -223,12 +223,37 @@ sub params ($self, $params) {
   return $self->_scrub($params);
 }
 
-# Returns undef if the body is empty or too big to be sent
+# Returns undef if the body is empty or too big to be sent. A body too big
+# as the client sent it is dropped before it is scrubbed and encoded, as
+# json_body and sentry-python drop one by its raw size, even if scrubbing
+# would have shortened it below the limit.
 sub body ($self, $params) {
   return undef unless $params && $params->%*;
+  return undef
+    if !$self->_fits(_least_json_length($params, $self->_max_body_size));
 
   my $body = $self->params($params);
   return $self->_fits(length encode_json($body)) ? $body : undef;
+}
+
+# A lower bound of the length of the unscrubbed data's JSON, counted only
+# until it passes $max (undef: unlimited, nothing counted). Each value
+# counts one at least, so that a cycle passes $max too.
+sub _least_json_length ($data, $max) {
+  return 0 if !defined $max;
+  my ($length, @todo) = (0, $data);
+  while (@todo && $length <= $max) {
+    my $value = pop @todo;
+    my $type  = ref $value;
+    if ($type eq 'HASH') {
+      $length += 1 + length for keys $value->%*;
+      push @todo, values $value->%*;
+    } elsif ($type eq 'ARRAY') {
+      push @todo, $value->@*;
+    }
+    $length += !$type && defined $value ? 1 + length $value : 1;
+  }
+  return $length;
 }
 
 # A raw JSON request body. Returns undef if it is empty, too big or no valid
@@ -241,10 +266,15 @@ sub json_body ($self, $json) {
 }
 
 sub _fits ($self, $length) {
+  my $max = $self->_max_body_size;
+  return !defined $max || $length <= $max;
+}
+
+# In bytes, undef if unlimited
+sub _max_body_size ($self) {
   my $size = $self->max_request_body_size;
-  return $size eq 'always'
-    || $length
-    <= (exists _MAX_BODY_SIZE->{$size} ? _MAX_BODY_SIZE->{$size} : 0);
+  return undef if $size eq 'always';
+  return exists _MAX_BODY_SIZE->{$size} ? _MAX_BODY_SIZE->{$size} : 0;
 }
 
 # Keys (of caches, objects in buckets) and file paths often hold ids and
@@ -605,7 +635,9 @@ Filters query or form parameters, recursively for nested structures.
   my $data = $scrubber->body(\%form_params);
 
 Like L</"params">, but returns undef if the parameters are empty or exceed
-C<max_request_body_size>.
+C<max_request_body_size>, as JSON. Parameters too big before scrubbing are
+left out without scrubbing them, as a raw body would be, even if
+scrubbing would have shortened them enough.
 
 =head2 json_body
 

@@ -73,6 +73,12 @@ Revision history for Sentry-SDK
 
   Performance
 
+    - A form body above max_request_body_size as the client sent it is
+      dropped before it is scrubbed and encoded, as a JSON body is by its
+      raw size and as in sentry-python: a big upload of form fields was
+      scrubbed and encoded in full only to be left out. A body that only
+      scrubbing (e.g. of a long token) brought below the limit is left out
+      now as well.
     - Instrumented calls, the requests of CGI::Application and of the Plack
       middleware, the callbacks of Mojo::IOLoop and Sentry::SDK->monitor
       no longer catch and rethrow exceptions to finish their spans: that
