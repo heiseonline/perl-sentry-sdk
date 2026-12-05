@@ -113,8 +113,12 @@ use constant {
 describe 'Sentry::Integration::TemplateToolkit' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
-    Sentry::SDK->init(
-      { dsn => 'https://key@sentry.example.com/1', transport => $transport });
+    # The templates are in a temporary directory, outside of the working one
+    Sentry::SDK->init({
+      dsn          => 'https://key@sentry.example.com/1',
+      transport    => $transport,
+      project_root => '/',
+    });
   };
 
   describe 'stack traces of template errors' => sub {
@@ -280,6 +284,7 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
     it 'are left as they were with fix_stacktrace disabled' => sub {
       Sentry::SDK->init({
         dsn          => 'https://key@sentry.example.com/1',
+        project_root => '/',
         transport    => $transport,
         integrations =>
           [Sentry::Integration::TemplateToolkit->new(fix_stacktrace => 0)],

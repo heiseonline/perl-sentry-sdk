@@ -122,6 +122,18 @@ sub _frames ($level) {
   return \@frames;
 }
 
+# Integrations that know code the frames of perl misname (template code
+# compiled into a namespace of its own): by name of the integration, a code
+# reference returning the frame (caller() layout) as it should be, a copy if
+# it differs. Applied when frames are built, so that frames recorded
+# earlier (the die handler's, those of exception objects) stay as they were.
+my %Frame_rewriters;
+
+sub set_frame_rewriter ($package, $name, $rewriter) {
+  $Frame_rewriters{$name} = $rewriter;
+  return;
+}
+
 # caller() reports the subroutine that was called at a location, Sentry wants
 # the one containing it: that is the subroutine of the next outer frame.
 # Eval blocks are skipped, their code belongs to the enclosing subroutine:
@@ -143,10 +155,13 @@ sub _build_frames ($self) {
       : shift(($variables_at{ _place($_->@[1, 2]) } // [])->@*)
   } $self->caller_frames->@*;
 
+  my @rewriters = values %Frame_rewriters;
   my (@frames, $enclosing, $outer);
   for my $caller_frame (reverse $self->caller_frames->@*) {
-    my $vars = pop @variables;
-    my ($module, $filename, $line, $subroutine) = $caller_frame->@*;
+    my $vars  = pop @variables;
+    my $frame = $caller_frame;
+    $frame = $_->($frame) for @rewriters;
+    my ($module, $filename, $line, $subroutine) = $frame->@*;
     $subroutine //= '';
     next if _is_eval_block($caller_frame);
 
@@ -155,6 +170,12 @@ sub _build_frames ($self) {
       = _is_template_file($filename)
       ? ($filename->path, $filename->name)
       : ($origin->abs_path($filename), $origin->filename($filename));
+
+    # Templates are application code by their file, as Perl files; those
+    # without one by their name, which is relative
+    my $code_file = _is_template_file($filename)
+      ? $abs_path // $name
+      : $filename;
     push @frames,
       Sentry::Stacktrace::Frame->new(
         module                 => _names_code($module) ? $package : undef,
@@ -162,7 +183,7 @@ sub _build_frames ($self) {
         filename               => $name,
         line                   => $line,
         function               => _function($enclosing, $outer),
-        in_app                 => $origin->is_in_app($package, "$filename"),
+        in_app                 => $origin->is_in_app($package, $code_file),
         include_source_context => $self->include_source_context,
         vars                   => $vars,
       );

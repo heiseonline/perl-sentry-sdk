@@ -102,7 +102,9 @@ use constant RENDER => ['My::View', 'My::View::render'];
 
 describe 'Sentry::Integration::HTMLTemplate' => sub {
   before each => sub {
-    $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    # The templates are in a temporary directory, outside of the working one
+    $sentry
+      = Sentry::Test->start({ traces_sample_rate => 1, project_root => '/' });
   };
 
   it 'records parsing and rendering, named after the file' => sub {
@@ -267,6 +269,7 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
 
     it 'are left as they were with fix_stacktrace disabled' => sub {
       $sentry = Sentry::Test->start({
+        project_root => '/',
         integrations =>
           [Sentry::Integration::HTMLTemplate->new(fix_stacktrace => 0)]
       });

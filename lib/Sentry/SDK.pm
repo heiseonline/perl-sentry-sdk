@@ -1447,7 +1447,9 @@ lies below L</project_root> and not in a library directory (perl's own, CPAN,
 local::lib or Carton's C<local/lib/perl5>). These options override that for
 the given module name prefixes: C<My::Shared> matches C<My::Shared> and
 C<My::Shared::Util>, but not C<My::SharedUtil>. C<in_app_include> takes
-precedence.
+precedence. Frames of templates (whose module is the template's name, e.g.
+C<shop/index.tt>) are told by the template's file the same way; those
+without a file (text, a C<DATA> section) are application code.
 
 =head3 before_send
 

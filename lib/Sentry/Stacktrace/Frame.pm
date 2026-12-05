@@ -14,7 +14,6 @@ sub to_payload ($self) {
   my %frame = (
     in_app   => $self->in_app ? true : false,
     filename => $self->filename,
-    module   => $self->module,
     $self->_has_source_context
     ? $self->_source_file_registry->get_context_lines($self->abs_path,
       $self->line)->%*
@@ -22,8 +21,10 @@ sub to_payload ($self) {
   );
 
   # Templates may have neither file nor known line, code outside of any
-  # subroutine has no function
+  # subroutine has no function, that of main no module. Sentry takes null
+  # as missing.
   my %optional = (
+    module   => $self->module,
     abs_path => $self->abs_path,
     lineno   => $self->line,
     function => $self->function,

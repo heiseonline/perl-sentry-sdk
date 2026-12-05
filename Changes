@@ -69,8 +69,17 @@ Revision history for Sentry-SDK
       (relative to the renderer's paths) as module, so that a/index.html.ep
       and b/index.html.ep no longer share an issue, and the source lines of
       the file the template was read from, which group_by_context_line
-      takes into the fingerprint. Existing issues of template errors split
-      up.
+      takes into the fingerprint. Stack traces taken while a template runs
+      (attach_stacktrace, the query source of database spans) name it the
+      same way instead of by its sandbox namespace, which differs in every
+      process. A template that fails to compile gets a frame at the line
+      of the error. Existing issues of template errors split up. The
+      frames of the Mojo::Exception itself are left as Mojo::Template made
+      them.
+    - Frames of templates are application code (in_app) by the template's
+      file, as Perl files are: below project_root and not in a library
+      directory, unless in_app_include/in_app_exclude name the template;
+      templates without a file are, as before.
 
   Documentation
 
@@ -254,7 +263,8 @@ Revision history for Sentry-SDK
       named like the template in the working directory, if there was one.
       Template frames have no source lines but those of the template's
       own file; a frame without known line is sent without lineno and
-      source lines.
+      source lines. Frames without module (code of main) no longer send
+      "module": null.
 
     Issue grouping
 

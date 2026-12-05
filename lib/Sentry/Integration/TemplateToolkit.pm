@@ -405,7 +405,9 @@ a missing template or a parse error, the place in the template. Template
 frames name the template as Template Toolkit does (relative to
 C<INCLUDE_PATH>; templates from text C<< <inline> >>) as module and file
 name, and the C<BLOCK> they are in as function, none for a template's
-body; they are in-app. Their source context (see
+body; they are application code by the template's file like Perl files
+(see L<Sentry::SDK/"in_app_include, in_app_exclude">), templates from text
+always. Their source context (see
 L<Sentry::SDK/"include_source_context">) is that of the template's file,
 none for templates from text. The module is what Sentry groups them by: by
 file name, it would only take the base name, the same for

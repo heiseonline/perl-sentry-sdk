@@ -198,8 +198,9 @@ file) dies in C<new>, so that its stack trace ends in the code calling it,
 often one render helper for all templates: Sentry, which groups errors by
 the in-app frames of their stack trace, would put the errors of all
 templates into one issue. With L</"fix_stacktrace">, the stack trace gets
-an in-app frame of the template as innermost frame, with module and file
-name like the span (also an included template the error is in, relative
+a frame of the template as innermost frame (application code by its
+file, see L<Sentry::SDK/"in_app_include, in_app_exclude">), with module
+and file name like the span (also an included template the error is in, relative
 to the option C<path>), with the line where HTML::Template's message names
 one, else none (e.g. for an unclosed C<TMPL_IF>), and the lines around it
 of the file HTML::Template names (see

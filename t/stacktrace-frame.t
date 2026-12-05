@@ -84,6 +84,22 @@ describe 'Sentry::Stacktrace::Frame' => sub {
       ];
   };
 
+  # Sentry takes null as missing: no need to send it
+  it 'sends no module of a frame without one' => sub {
+    $frame->module(undef);
+    is_deeply decode_json(encode_json($frame)),
+      {
+        in_app       => true,
+        abs_path     => '/app/lib/My/Module.pm',
+        filename     => 'lib/My/Module.pm',
+        lineno       => 12,
+        function     => 'My::Module::run',
+        pre_context  => 'pre context',
+        context_line => 'context line',
+        post_context => 'post context',
+      };
+  };
+
   it 'omits the function of code outside of subroutines' => sub {
     $frame->function(undef)->in_app(0);
     my $json = decode_json(encode_json($frame));

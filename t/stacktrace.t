@@ -304,6 +304,7 @@ describe 'Sentry::Stacktrace' => sub {
       open my $fh, '>', "$dir/shop/index.tt" or die $!;
       print {$fh} "a\nb\nc\n";
       close $fh or die $!;
+      $origin = Sentry::Stacktrace::Origin->new(project_root => $dir);
 
       is_deeply $template_frame->(
         Sentry::Stacktrace::TemplateFile->new(
@@ -362,6 +363,47 @@ describe 'Sentry::Stacktrace' => sub {
             []
           ],
         ];
+    };
+  };
+
+  # As for Perl files, and as sentry-python does for Django and Jinja2
+  # templates by their file: application code below the project root, not
+  # in library directories, unless in_app_include/in_app_exclude say so
+  describe 'frames of templates in the application' => sub {
+    my $in_app = sub (%origin) {
+      my $origin = Sentry::Stacktrace::Origin->new(
+        project_root => '/app',
+        library_dirs => ['/app/local/lib/perl5'],
+        %origin
+      );
+      return [
+        map {
+          my $file = Sentry::Stacktrace::TemplateFile->new($_->%*);
+          !!Sentry::Stacktrace->new(
+            origin        => $origin,
+            caller_frames => [[$file->name, $file, 1, '']],
+          )->frames->[0]->in_app
+        } { name => 'shop/index.tt', path => '/app/templates/shop/index.tt' },
+        {
+          name => 'mojo/debug.html.ep',
+          path => '/app/local/lib/perl5/Mojolicious/resources/templates/'
+            . 'mojo/debug.html.ep'
+        },
+        { name => 'mail.tt', path => '/srv/shared/mail.tt' },
+        { name => 'index.tmpl' },
+      ];
+    };
+
+    it 'are told by the file of the template' => sub {
+      is_deeply $in_app->(), [!!1, !!0, !!0, !!1];
+    };
+
+    it 'follow in_app_include and in_app_exclude by template name' => sub {
+      is_deeply $in_app->(
+        in_app_include => ['mojo/debug.html.ep'],
+        in_app_exclude => ['shop/index.tt']
+        ),
+        [!!0, !!1, !!0, !!1];
     };
   };
 

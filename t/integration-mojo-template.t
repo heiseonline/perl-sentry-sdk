@@ -13,6 +13,7 @@ use Sentry::JSON qw(decode_json encode_json true);
 use Sentry::Scope;
 use Sentry::Integration::MojoTemplate;
 use Sentry::Stacktrace;
+use Sentry::Stacktrace::Origin;
 use Sentry::Tracing::Span;
 use Sentry::Integration::Patcher qw(restore_all);
 
@@ -22,7 +23,10 @@ my %templates    = (
   'a/index.html.ep'      => qq{a\n% die "a failed\\n";\n},
   'b/index.html.ep'      => qq{b\n\n% die "b failed\\n";\n},
   'layouts/shop.html.ep' => qq{<main>\n<%= include 'a/index' %>\n</main>\n},
+  'live/stack.html.ep'   => qq{a\n% main::take_stack();\n},
+  'broken.html.ep'       => qq{a\n% my \$x = ;\nb\n},
 );
+
 for my $name (keys %templates) {
   mkdir "$template_dir/$1" if $name =~ m{\A(.+)/};
   open my $fh, '>', "$template_dir/$name" or die $!;
@@ -31,6 +35,20 @@ for my $name (keys %templates) {
 }
 
 my $HELPER_DIE_LINE;
+my $STACK;
+
+# Everything but libraries is application code
+my $origin = Sentry::Stacktrace::Origin->new(project_root => '/');
+
+# The frames of templates as sent, of frames in caller() layout
+sub template_frames ($caller_frames) {
+  my $frames = Sentry::Stacktrace->new(origin => $origin,
+    caller_frames => $caller_frames)->frames;
+  return [grep { ($_->{module} // '') =~ /\.html\.ep\z/ }
+    map { decode_json(encode_json($_)) } $frames->@*];
+}
+
+sub take_stack { $STACK = Sentry::Stacktrace->from_caller->caller_frames }
 
 # The spans of what the renderer renders, as [description, compiled], and
 # the output
@@ -57,10 +75,8 @@ sub rendered_by_app (@renderings) {
 # as sent
 sub template_frames_of_render (@rendering) {
   my (undef, $outputs) = rendered_by_app(@rendering)->@*;
-  my $frames = Sentry::Stacktrace->new(caller_frames =>
-      Sentry::Exception->new(thrown => $outputs->[0])->caller_frames)->frames;
-  return [grep { ($_->{module} // '') =~ /\.html\.ep\z/ }
-    map { decode_json(encode_json($_)) } $frames->@*];
+  return template_frames(
+    Sentry::Exception->new(thrown => $outputs->[0])->caller_frames);
 }
 
 sub fails_in_helper { $HELPER_DIE_LINE = __LINE__; die "boom\n" }
@@ -124,13 +140,14 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
 
     is_deeply [
       $spans,
-      map { [
-        map { $_->[0] } grep { $_->[1] =~ /fails\.html\.ep/ } $_->frames->@*
-      ] } @$exceptions
+      map {
+        [map { $_->{module} } template_frames($_->frames)->@*]
+      } @$exceptions
       ],
       [
         [['fails.html.ep', 'no'], ['fails.html.ep', 'yes']],
-        ['fails.html.ep'], ['fails.html.ep']
+        ['fails.html.ep'],
+        ['fails.html.ep']
       ];
   };
 
@@ -179,12 +196,76 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       ];
   };
 
-  # They belong to the application, too: plain strings
-  it 'leaves the frames of the exception plain' => sub {
+  # They belong to the application: the SDK names templates in its own
+  # copies only
+  it 'leaves the frames of the exception as Mojo::Template made them' => sub {
     my (undef, $outputs) = rendered_by_app(['a/index', format => 'html'])->@*;
-    is_deeply [map { [$_->@[0, 1]] }
+    is_deeply [map { [$_->[0] =~ s/[0-9a-f]{32}\z/<md5>/r, $_->[1]] }
       grep { $_->[1] =~ /index/ } $outputs->[0]->frames->@*],
-      [['a/index.html.ep', 'a/index.html.ep']];
+      [['Mojo::Template::Sandbox::<md5>', 'template a/index.html.ep']];
+  };
+
+  # E.g. attach_stacktrace or the query source of a database span: the
+  # namespace contains a value that differs in every process
+  it 'names templates in stacks taken while template code runs' => sub {
+    rendered_by_app(['live/stack', format => 'html']);
+    my @frames
+      = map { decode_json(encode_json($_)) }
+      Sentry::Stacktrace->new(origin => $origin, caller_frames => $STACK)
+      ->frames->@*;
+
+    is_deeply [
+      [grep { ($_->{module} // '') =~ /\.html\.ep\z/ } @frames],
+      [
+        grep {/Sandbox/}
+        map  { $_->{module} // (), $_->{function} // () } @frames
+      ]
+      ],
+      [
+        [{
+          in_app       => true,
+          module       => 'live/stack.html.ep',
+          filename     => 'live/stack.html.ep',
+          abs_path     => "$template_dir/live/stack.html.ep",
+          lineno       => 2,
+          pre_context  => ['a'],
+          context_line => '% main::take_stack();',
+          post_context => [],
+        }],
+        [],
+      ];
+  };
+
+  # As for parse errors of Template Toolkit: the stack of a compile error
+  # ends in Mojo::Template
+  it 'names the template and line of a compile error' => sub {
+    is_deeply template_frames_of_render(['broken', format => 'html']),
+      [{
+        in_app       => true,
+        module       => 'broken.html.ep',
+        filename     => 'broken.html.ep',
+        abs_path     => "$template_dir/broken.html.ep",
+        lineno       => 2,
+        pre_context  => ['a'],
+        context_line => '% my $x = ;',
+        post_context => ['b'],
+      }];
+  };
+
+  it 'names no file of a template rendered again from text' => sub {
+    my $mt = Mojo::Template->new(name => 'template "page.html.ep"');
+    $mt->render_file("$template_dir/page.html.ep");
+    my $output
+      = $mt->name('template "y.html.ep"')->render(qq{y\n% die "y\\n";\n});
+
+    is_deeply template_frames(
+      Sentry::Exception->new(thrown => $output)->caller_frames),
+      [{
+        in_app   => true,
+        module   => 'y.html.ep',
+        filename => 'y.html.ep',
+        lineno   => 2,
+      }];
   };
 
   # The renderer has no file of them: no file of that name is read
@@ -275,17 +356,15 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   }
 
   it 'strips a namespace with regex metacharacters literally' => sub {
-    my $exception = Mojo::Exception->new('x');
-    $exception->frames([
-      ['Other', 'file', 1, 'Foo.Bar::render'],
+    my %templates = ('Foo.Bar' => {});
+    is_deeply [
+      map {
+        Sentry::Integration::MojoTemplate::_rewritten_frame(\%templates, $_)
+          ->[3]
+      } ['Other', 'file', 1, 'Foo.Bar::render'],
       ['Other', 'file', 2, 'FooXBar::render'],
-      ['Other', 'file', 3, 'Foo.Bar::__ANON__'],
-    ]);
-
-    Sentry::Integration::MojoTemplate::_fix_template_stack_frames('Foo.Bar',
-      $exception);
-
-    is_deeply [map { $_->[3] } $exception->frames->@*],
+      ['Other', 'file', 3, 'Foo.Bar::__ANON__']
+      ],
       ['render', 'FooXBar::render', ''];
   };
 
@@ -300,15 +379,13 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
       namespace => 'Mojo::Template::Sandbox::deadbeef'
     );
     my $output = $mt->render('<% die "boom"; %>');
+    my $frame  = Sentry::Stacktrace->new(
+      origin        => $origin,
+      caller_frames => $output->frames
+    )->frames->[-1];
 
-    is_deeply [ref $output, [$output->frames->[0]->@[0, 1, 3]]],
-      [
-        'Mojo::Exception',
-        [
-          'Mojo::Template::Sandbox::deadbeef', 'tmpl foo',
-          'Mojo::Template::__ANON__'
-        ]
-      ];
+    is_deeply [ref $output, $frame->module, $frame->filename],
+      ['Mojo::Exception', 'Mojo::Template::Sandbox::deadbeef', 'tmpl foo'];
   };
 };
 
