@@ -137,6 +137,9 @@ Revision history for Sentry-SDK
       or a variable) are not inspected; server-side scrubbing is
       recommended as safety net. Sessions name the user by id, username or
       email address regardless of send_default_pii, as sentry-python does.
+    - Sentry::SDK (WITHOUT CLIENT) documents what its functions, those of
+      Sentry::Scope, logger and metrics return before init, without DSN
+      and after close: they work quietly and send nothing.
 
   Performance
 
