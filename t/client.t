@@ -448,7 +448,7 @@ describe 'Sentry::Client' => sub {
           [[HASH => 'HASH'], [HASH => 'HASH']],
           [[HASH => 'HASH'], [HASH => 'HASH']],
           $sent[1]{threads},
-          [qw(abs_path context_line filename function in_app lineno module
+          [qw(abs_path context_line filename function in_app lineno
             post_context pre_context)]
         ];
     };

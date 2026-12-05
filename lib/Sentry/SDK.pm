@@ -1494,7 +1494,11 @@ lies below L</project_root> and not in a library directory (perl's own, CPAN,
 local::lib or Carton's C<local/lib/perl5>). These options override that for
 the given module name prefixes: C<My::Shared> matches C<My::Shared> and
 C<My::Shared::Util>, but not C<My::SharedUtil>. C<in_app_include> takes
-precedence.
+precedence. Frames of templates (whose module is the template's name, e.g.
+C<shop/index.tt>) are application code wherever the template's file lies,
+also outside of L</project_root> (e.g. a template directory apart from
+the code), but in a library directory (templates shipped with a module).
+These options override that, taking a template by its whole name only.
 
 =head3 before_send
 
@@ -1704,8 +1708,12 @@ default. Only Perl files (C<.pm>, C<.pl>, C<.t>, C<.cgi>, C<.fcgi>,
 C<.psgi>, C<.plx>, and files without extension starting with a C<perl>
 shebang line) and templates (C<.ep>, C<.mt>, C<.tt>, C<.tt2>, C<.tmpl>,
 C<.tx>) of up to 1 MB are read; file names in stack traces can be set by
-code (C<#line>) and must not make the SDK send arbitrary files. Set to 0 to
-send no source code to Sentry.
+code (C<#line>) and must not make the SDK send arbitrary files. Frames of
+templates (see L<Sentry::Integration::TemplateToolkit>,
+L<Sentry::Integration::HTMLTemplate>, L<Sentry::Integration::MojoTemplate>)
+carry the lines of the file the template engine read, none for templates
+without a file (text, a C<DATA> section) or a known line. Set to 0 to send
+no source code to Sentry.
 
 =head3 group_by_context_line
 

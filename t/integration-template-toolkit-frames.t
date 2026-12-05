@@ -97,6 +97,14 @@ sub frames_from_render ($exception) {
   ];
 }
 
+# The frame of the template $module in the event of rendering $name
+sub template_frame ($name, $module) {
+  my ($frame)
+    = grep { ($_->{module} // '') eq $module }
+    exception_of_render($name)->{stacktrace}{frames}->@*;
+  return $frame;
+}
+
 use constant {
   RENDER => ['My::Shop::View', 'My::Shop::View::render'],
   FAIL   => ['My::Shop',       'My::Shop::fail'],
@@ -105,8 +113,8 @@ use constant {
 describe 'Sentry::Integration::TemplateToolkit' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
-    Sentry::SDK->init(
-      { dsn => 'https://key@sentry.example.com/1', transport => $transport });
+    Sentry::SDK->init({
+      dsn => 'https://key@sentry.example.com/1', transport => $transport, });
   };
 
   describe 'stack traces of template errors' => sub {
@@ -215,19 +223,40 @@ describe 'Sentry::Integration::TemplateToolkit' => sub {
     };
 
     it 'have in-app frames with the template as module and file name' => sub {
-      my ($frame)
-        = grep { ($_->{module} // '') eq 'account/invoice.tt' }
-        exception_of_render('account/invoice.tt')->{stacktrace}{frames}->@*;
-      is_deeply {
-        $frame->%{qw(module filename lineno in_app)},
-        function => $frame->{function}
-        },
+      is_deeply template_frame('account/invoice.tt', 'account/invoice.tt'),
         {
-          module   => 'account/invoice.tt',
-          filename => 'account/invoice.tt',
+          module       => 'account/invoice.tt',
+          filename     => 'account/invoice.tt',
+          abs_path     => "$include_path/account/invoice.tt",
+          lineno       => 2,
+          in_app       => Sentry::JSON::true,
+          pre_context  => ['Invoice'],
+          context_line => "[% shop.fail('invoice') %]",
+          post_context => [],
+        };
+    };
+
+    it 'have the source of the template of a parse error' => sub {
+      is_deeply template_frame('parse-error.tt', 'parse-error.tt'),
+        {
+          module       => 'parse-error.tt',
+          filename     => 'parse-error.tt',
+          abs_path     => "$include_path/parse-error.tt",
+          lineno       => 3,
+          in_app       => Sentry::JSON::true,
+          pre_context  => ['a', 'b'],
+          context_line => '[% IF %]',
+          post_context => [],
+        };
+    };
+
+    it 'have no file for templates from text' => sub {
+      is_deeply template_frame(\"\n[% shop.fail('text') %]", '<inline>'),
+        {
+          module   => '<inline>',
+          filename => '<inline>',
           lineno   => 2,
           in_app   => Sentry::JSON::true,
-          function => undef,
         };
     };
 
