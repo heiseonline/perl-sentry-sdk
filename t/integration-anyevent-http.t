@@ -210,7 +210,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
 
       # While the server waits with the response
       my $sent  = AE::cv;
-      my $timer = AE::timer 0.3, 0, sub { $sent->send };
+      my $timer = AE::timer 0, 0.01,
+        sub { $sent->send if $server->wait_for_request(0) };
       wait_for($sent);
       undef $guard;
       $server->stop;

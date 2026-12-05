@@ -18,24 +18,26 @@ describe_sender_process sub {
       Sentry::Runtime->serves_requests(FASTCGI);
     };
 
-    # Sentry answers the first after a second: the capturing takes less
-    # than half of it, the flush waits for the rest
+    # Sentry answers only once the events are handed over: capturing that
+    # waited for it would take until the server answers anyway (30 s)
     it 'hands events over without waiting, and flush waits for them' => sub {
-      my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1),
+      my $sentry = Local::HttpServer->start(Local::HttpServer->deferred,
         Local::HttpServer->ok);
-      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      Sentry::SDK->init({
+        dsn => dsn($sentry), send_client_reports => 0, http_timeout => 60 });
 
       my ($capturing) = timed(sub {
         Sentry::SDK->capture_message($_) for qw(one two);
       });
-      my ($flushing, $flushed) = timed(sub { Sentry::SDK->flush(5) });
+      $sentry->answer;
+      my $flushed = Sentry::SDK->flush(10);
 
-      is_deeply [
-        $capturing < 0.5, $flushing > 0.5,
-        $flushed,         sender()->failed,
-        sent($sentry)
-        ],
-        [1, 1, 1, undef, [qw(one two)]];
+      # Once flushed, Sentry has both, without waiting for them
+      my @got = map { $sentry->wait_for_request(0) } 1 .. 2;
+
+      is_deeply [$capturing < 5,
+        $flushed, \@got, sender()->failed, sent($sentry)],
+        [!!1, 1, [!!1, !!1], undef, [qw(one two)]];
     };
 
     it 'names itself after its worker, whose name stays' => sub {
@@ -56,15 +58,18 @@ describe_sender_process sub {
         [!!1, !!1];
     };
 
-    # Sentry answers after a second, long after the flush gave up
+    # Sentry answers only after the flush gave up: a flush overrunning its
+    # timeout would wait until the server answers anyway (30 s)
     it 'tells when flush runs out of time' => sub {
-      my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1));
-      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      my $sentry = Local::HttpServer->start(Local::HttpServer->deferred);
+      Sentry::SDK->init({
+        dsn => dsn($sentry), send_client_reports => 0, http_timeout => 60 });
 
       Sentry::SDK->capture_message('slow');
-      my ($flushing, $flushed) = timed(sub { Sentry::SDK->flush(0.3) });
+      my ($flushing, $flushed) = timed(sub { Sentry::SDK->flush(0.2) });
+      $sentry->answer;
 
-      is_deeply [$flushed, $flushing < 0.8, sent($sentry)],
+      is_deeply [$flushed, $flushing < 5, sent($sentry)],
         [!!0, !!1, ['slow']];
     };
 

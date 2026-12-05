@@ -89,14 +89,14 @@ describe_sender_process sub {
       ['sender', 1, ['worker']];
   };
 
-  # Sentry answers after half a second, which the exit waits for
-  # Sentry answers a second after it got the request: the worker exits
-  # only then, also on a slow host
+  # Sentry answers only when the test lets it: a worker not waiting for it
+  # would be gone within moments of handing over the event
   it 'is waited for at exit, which keeps the exit status' => sub {
-    my $sentry = Local::HttpServer->start(Local::HttpServer->slow_ok(1));
-    my $pid    = $exiting->($sentry, 2);
+    my $sentry = Local::HttpServer->start(Local::HttpServer->deferred);
+    my $pid    = $exiting->($sentry, 30);
     $sentry->wait_for_request or die "Sentry got no request\n";
     my $exited = wait_for_exit($pid, 0.5);
+    $sentry->answer;
 
     is_deeply [$exited, $status->($pid), sent($sentry)],
       [!!0, 3, ['at exit']];
