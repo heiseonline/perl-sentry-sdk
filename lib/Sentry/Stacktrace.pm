@@ -194,8 +194,11 @@ sub _function ($function, $outer) {
   return _stable_function($function);
 }
 
+# The package is the longest run of identifiers before "::": names may hold
+# other characters (Try::Tiny's "try {...} ", routes named by
+# Mojolicious::Plugin::SentrySDK)
 sub _stable_function ($function) {
-  my ($package, $name) = ($function // '') =~ /\A(.+)::(\w+)\z/
+  my ($package, $name) = ($function // '') =~ /\A(\w+(?:::\w+)*)::(.+)\z/s
     or return $function;
   return _stable_package($package) . "::$name";
 }

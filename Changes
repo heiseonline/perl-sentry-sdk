@@ -98,6 +98,15 @@ Revision history for Sentry-SDK
       before_send_metric: logger->info("...", { password => ... }) sent the
       password.
 
+    Grouping
+
+    - Frames of Try::Tiny blocks in scripts compiled into packages named
+      after their path (Plack's .psgi files, ModPerl::Registry, CGI::Compile)
+      named the encoded path in their function ("Plack::Sandbox::_2fapp_2f
+      ...::try {...} "), so each deploy directory started new issues. They
+      are named like other subroutines of those scripts now
+      ("Plack::Sandbox::try {...} ").
+
     Event data
 
     - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die
