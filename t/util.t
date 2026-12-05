@@ -3,8 +3,8 @@ use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
 use Sentry::Base;
 
-use Local::CpuTime qw(cpu_seconds);
-use Sentry::JSON   qw(encode_json);
+use Local::LinearTime qw(linear_ok);
+use Sentry::JSON      qw(encode_json);
 use Test::More;
 use Sentry::Util qw(
   uuid4 truncate trim merge random random_hex signal_handler
@@ -116,8 +116,13 @@ subtest 'trim()' => sub {
 };
 
 subtest 'trim() takes linear time on inner spaces' => sub {
-  my $string = 'x' . (' ' x 65536) . 'y';
-  cmp_ok cpu_seconds(sub { trim(" $string ") }), '<', 0.1;
+  linear_ok(
+    sub ($size) {
+      my $string = ' x' . (' ' x $size) . 'y ';
+      sub { trim($string) }
+    },
+    4096
+  );
 };
 
 subtest 'merge()' => sub {

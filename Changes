@@ -64,8 +64,10 @@ Revision history for Sentry-SDK
   For developers
 
     - The tests wait for servers and processes by polling or for a signal
-      instead of sleeping fixed times: faster on fast machines, no false
-      failures on slow ones.
+      instead of sleeping fixed times, and check that parsers take linear
+      time by the growth of their CPU time with the input instead of an
+      absolute budget: faster on fast machines, no false failures on slow
+      ones.
 
 2.0.0 2026-12-04T09:08:05Z
 
