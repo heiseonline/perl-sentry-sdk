@@ -12,6 +12,10 @@ Revision history for Sentry-SDK
       backend) call the parent's method as defined at the time of the
       call: methods the parent redefines later, e.g. AnyEvent::Base's
       signal on its first call, no longer run in their outdated version.
+    - DBI: do and the select* methods pass their arguments to the driver
+      as given; attributes left out were passed as undef. With
+      record_sql_params, the bind values of selectall_hashref no longer
+      include its attributes.
 
 2.0.0 2026-12-04T09:08:05Z
 

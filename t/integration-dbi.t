@@ -83,6 +83,14 @@ describe 'Sentry::Integration::DBI' => sub {
       ];
   };
 
+  it 'records the bind values of selectall_hashref after its attributes' =>
+    sub {
+      local Sentry::Scope->get_client->_options->{record_sql_params} = 1;
+      $dbh->selectall_hashref('SELECT ? AS k', 'k', {}, 42);
+
+      is_deeply [map { $_->data->{'db.params'} } $span->spans->@*], [[42]];
+    };
+
   it 'records one span for statements that run execute internally' => sub {
     $dbh->do($INSERT, undef, 'jane', 'secret');
     $dbh->selectall_arrayref('SELECT * FROM users');
@@ -111,6 +119,36 @@ describe 'Sentry::Integration::DBI' => sub {
       map { [$_->status, defined $_->timestamp] } $span->spans->@*
       ],
       [!!1, ['internal_error', 1]];
+  };
+
+  it 'passes the arguments of do and select* to the driver as given' => sub {
+    my %calls = (
+      do                 => ['SELECT 1'],
+      selectall_arrayref => ['SELECT 1'],
+      selectall_hashref  => ['SELECT 1 AS k', 'k'],
+      selectcol_arrayref => ['SELECT 1'],
+      selectrow_array    => ['SELECT 1'],
+      selectrow_arrayref => ['SELECT 1'],
+      selectrow_hashref  => ['SELECT 1'],
+    );
+    my %seen;
+    for my $method (sort keys %calls) {
+      no strict 'refs';
+      no warnings 'redefine';
+
+      # Where the driver's method is defined: localized elsewhere, a stub
+      # would remain
+      my ($class)
+        = grep { defined &{"${_}::$method"} } qw(DBD::SQLite::db DBD::_::db);
+      my $driver = \&{"${class}::$method"};
+      local *{"${class}::$method"} = sub ($dbh, @args) {
+        $seen{$method} = \@args;
+        return $driver->($dbh, @args);
+      };
+      $dbh->$method($calls{$method}->@*);
+    }
+
+    is_deeply \%seen, \%calls;
   };
 
   it 'leaves $@ of an earlier eval alone' => sub {
