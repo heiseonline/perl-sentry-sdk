@@ -182,7 +182,10 @@ C<db.operation.name>), also where the storage sets them through the driver
 rather than SQL (L<DBD::Pg>).
 
 Exceptions DBIx::Class throws name the application's code that called it,
-as without the SDK, not the SDK's wrappers.
+as without the SDK, not the SDK's wrappers. Those standing for an error of
+DBI are reported with its SQLSTATE or error code, e.g.
+C<DBIx::Class::Exception[23505]> (see
+L<Sentry::Integration::DBI/"Error types">).
 
 It relies on internals of L<DBIx::Class::Storage::DBI> (C<_execute> and
 C<_insert_bulk>) and L<DBIx::Class::Storage> (C<_svp_generate_name>); if

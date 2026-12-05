@@ -3,11 +3,13 @@ use Sentry::Base -base;
 
 use Config                           qw(%Config);
 use File::Basename                   qw(basename);
+use File::Spec                       ();
 use IO::Select                       ();
-use List::Util                       qw(any min);
+use List::Util                       qw(any first min);
 use POSIX                            ();
 use Sentry::JSON                     qw(encode_json);
 use Sentry::Logger                   qw(logger);
+use Sentry::Runtime                  ();
 use Sentry::Transport::ClientReports qw(INTERNAL_SDK_ERROR QUEUE_OVERFLOW);
 use Sentry::Transport::SenderProcess::Frame qw(
   CONFIG
@@ -243,14 +245,7 @@ sub _start ($self) {
   setsockopt($theirs, SOL_SOCKET, SO_RCVBUF, _SOCKET_BUFFER);
 
   my $perl    = _perl() // return $self->_fail('No perl to run found');
-  my @command = (
-    $perl,
-    (map { '-I' . _untainted($_) } grep { !ref } @INC),
-    '-MSentry::Transport::SenderProcess::Main',
-    '-e',
-    'Sentry::Transport::SenderProcess::Main->run(@ARGV)',
-    $$,
-  );
+  my @command = _command($perl);
 
   # With CHLD ignored (as daemons do), waitpid would wait for all children
   local $SIG{CHLD} = 'DEFAULT';
@@ -304,6 +299,28 @@ sub _exec ($mine, $theirs, @command) {
   exec { $command[0] } @command or die "exec: $!\n";
 }
 
+# The worker's perl and @INC, with its taint mode, which perl only takes
+# from its command line. Relative directories are meant as of the SDK's
+# loading: the worker may have changed its directory since.
+sub _command ($perl) {
+  my $directory = Sentry::Runtime->load_directory;
+  return (
+    $perl,
+    (${^TAINT} ? (${^TAINT} > 0 ? '-T' : '-t') : ()),
+    (map { '-I' . _untainted(_absolute($_, $directory)) } grep { !ref } @INC),
+    '-MSentry::Transport::SenderProcess::Main',
+    '-e',
+    'Sentry::Transport::SenderProcess::Main->run(@ARGV)',
+    $$,
+  );
+}
+
+# Relative to $directory; unknown (e.g. removed), as perl itself would
+# read it
+sub _absolute ($path, $directory) {
+  return defined $directory ? File::Spec->rel2abs($path, $directory) : $path;
+}
+
 # Taint mode: what the command consists of is the worker's own perl and
 # @INC, not input
 sub _untainted ($value) {
@@ -315,14 +332,29 @@ sub _exit_unless ($ok) {
   return;
 }
 
-# mod_perl's $^X is the web server. Absolute, for taint mode.
+# Absolute, for taint mode and the worker's changing directory. mod_perl's
+# $^X is the web server. perlpath, where perl was configured to be
+# installed, is no more than a fallback: a relocated perl lacks it.
 sub _perl () {
-  for my $perl ($^X, $Config{perlpath}) {
+  for my $perl (_running_perl(), $Config{perlpath}) {
     next if !defined $perl || basename($perl) !~ /perl/i;
     my ($path) = $perl =~ m{\A(/[^\0]+)\z} or next;
     return $path if -x $path;
   }
   return undef;
+}
+
+# Some systems leave $^X to argv[0]: relative to the directory the process
+# started in (taken to be the SDK's), or a name the shell found in PATH.
+# Under taint mode, PATH is the environment's, not to be trusted.
+sub _running_perl () {
+  return $^X if File::Spec->file_name_is_absolute($^X);
+  return _absolute($^X, Sentry::Runtime->load_directory) if $^X =~ m{/};
+  return undef                                           if ${^TAINT};
+  return
+    first { -f && -x }
+    map { File::Spec->catfile($_, $^X) }
+    grep { File::Spec->file_name_is_absolute($_) } File::Spec->path;
 }
 
 sub _open_fds () {
@@ -339,12 +371,16 @@ sub _open_fds () {
 }
 
 # Without what describes a request (CGI, FastCGI): its headers, HTTP_PROXY
-# among them. The proxy is part of the configuration. Under taint mode, what
-# perl refuses to exec with: the sender looks up no program.
+# among them. The proxy is part of the configuration. Without PERL5OPT,
+# whose modules (e.g. Sentry::SDK::Auto, setting up the whole SDK) are the
+# worker's business. The rest is kept, e.g. what TLS libraries read. Under
+# taint mode, what perl refuses to exec with: the sender looks up no
+# program.
 sub _environment () {
   my %environment = map { ($_ => $ENV{$_}) } grep {
     !/\A(?:HTTP_|CONTENT_|REQUEST_|REMOTE_|SERVER_|SCRIPT_|PATH_INFO|PATH_TRANSLATED|QUERY_STRING|GATEWAY_INTERFACE|AUTH_TYPE|DOCUMENT_|HTTPS|FCGI_|MOD_PERL)/
       && !/_proxy\z/i
+      && $_ ne 'PERL5OPT'
   } keys %ENV;
   if (${^TAINT}) {
     delete @environment{qw(IFS CDPATH ENV BASH_ENV)};

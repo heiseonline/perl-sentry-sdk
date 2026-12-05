@@ -73,6 +73,42 @@ describe 'Continuing a trace' => sub {
         [1, 'client_rate', TRACE_ID];
     };
 
+    it 'decides itself with trust_incoming_sampling off' => sub {
+      my %untrusted = (trust_incoming_sampling => 0);
+      init(traces_sample_rate => 0, %untrusted);
+      my $forced = $continued->(
+        TRACE_ID . '-' . SPAN_ID . '-1',
+        'sentry-sample_rand=0.000001,sentry-sampled=true'
+      );
+      init(traces_sample_rate => 1, %untrusted);
+      my $dropped = $continued->(TRACE_ID . '-' . SPAN_ID . '-0');
+      my @parents;
+      init(
+        traces_sampler => sub ($context) {
+          push @parents, $context->{parent_sampled};
+          return 1;
+        },
+        %untrusted
+      );
+      $continued->(TRACE_ID . '-' . SPAN_ID . '-1');
+
+      is_deeply [
+        (
+          map { [
+            $_->sampled,      $_->sampling_method,
+            "$_->{trace_id}", $_->parent_span_id
+          ] } $forced,
+          $dropped
+        ),
+        \@parents,
+        ],
+        [
+          [0, 'client_rate', TRACE_ID, SPAN_ID],
+          [1, 'client_rate', TRACE_ID, SPAN_ID],
+          [undef],
+        ];
+    };
+
     it 'samples nothing while tracing is disabled' => sub {
       init();
       my $transaction = $continued->(TRACE_ID . '-' . SPAN_ID . '-1');

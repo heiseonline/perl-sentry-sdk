@@ -11,6 +11,7 @@ use DBI;
 use Sentry::Client;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DBIxClass;
+use Sentry::Integration::DieHandler;
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Tracing::Span;
@@ -136,6 +137,79 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     );
 
     is_deeply $recorded->(), [['auto.db.dbi', 'DELETE', {}]];
+  };
+
+  # DBIx::Class's HandleError throws the errors of DBI as its exceptions,
+  # which would be one type for all of them
+  describe 'error types' => sub {
+    my $users;
+
+    before each => sub {
+      $SIG{__DIE__} = undef;
+      Sentry::Integration::DieHandler->new->setup_once(sub { });
+      $users = $schema->resultset('User');
+      $users->create({ id => 1, name => 'jane' });
+    };
+
+    after each => sub { $SIG{__DIE__} = undef };
+
+    my $error_of = sub ($code) {
+      return eval { $code->(); 1 } ? undef : $@;
+    };
+
+    my $type_of = sub ($error) {
+      my ($exception)
+        = reverse Sentry::Scope->get_client->event_from_exception($error)
+        ->{exception}{values}->@*;
+      return $exception->{type};
+    };
+
+    my $with_state = sub ($state) {
+      $schema->storage->dbh->{HandleSetErr}
+        = sub { $_[3] = $state; return 0 };
+    };
+
+    my $duplicate = sub { $users->create({ id => 1, name => 'john' }) };
+    my $syntax    = sub {
+      $schema->storage->dbh_do(sub ($storage, $dbh) { $dbh->do('SELEKT 1') });
+    };
+
+    it 'name the error of DBI an exception stands for' => sub {
+      my @types = map { $type_of->($error_of->($_)) } $duplicate, $syntax;
+      $with_state->('42000');
+      push @types, $type_of->($error_of->($syntax));
+
+      is_deeply \@types,
+        [
+          'DBIx::Class::Exception[SQLite:19]',
+          'DBIx::Class::Exception[SQLite:1]',
+          'DBIx::Class::Exception[42000]',
+        ];
+    };
+
+    it 'leave the own exceptions of DBIx::Class alone' => sub {
+      my @errors = map { $error_of->($_) } (
+        sub { $users->search_related('nope')->all },
+        sub { $schema->resultset('Nope') },
+
+        # Thrown for an error of DBI, but not standing for it
+        sub {
+          local $schema->storage->dbh->{HandleError}
+            = sub (@) { $schema->throw_exception('refused') };
+          $syntax->();
+        },
+      );
+
+      is_deeply [map { $type_of->($_) } @errors],
+        [('DBIx::Class::Exception') x 3];
+    };
+
+    it 'leave the exception the application gets as it was' => sub {
+      my $error = $error_of->($duplicate);
+
+      is_deeply [ref $error, [keys %$error], "$error" =~ /UNIQUE constraint/],
+        ['DBIx::Class::Exception', ['msg'], 1];
+    };
   };
 
   describe 'transactions' => sub {

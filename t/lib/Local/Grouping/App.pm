@@ -79,6 +79,9 @@ sub mojolicious_app () {
   my $shared = sub ($c) { die "gone\n" };
   $r->get('/old'   => $shared);
   $r->get('/older' => $shared);
+  $app->renderer->paths([__FILE__ =~ s{[^/]+\z}{templates}r]);
+  $r->get('/account/coupon' => sub ($c) { $c->render('account/coupon') });
+  $r->get('/shop/coupon'    => sub ($c) { $c->render('shop/coupon') });
   return $app;
 }
 

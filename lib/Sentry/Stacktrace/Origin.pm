@@ -43,6 +43,15 @@ sub is_in_app ($self, $module, $filename) {
   return _is_below(_path($filename), $self->_root);
 }
 
+# Templates are application code wherever the application keeps them
+# (a template root apart from the code, shared by several checkouts): the
+# project root does not tell. Only those shipped in a library are not.
+sub is_template_in_app ($self, $name, $file) {
+  return !!1 if _has_module_prefix($name, $self->in_app_include);
+  return !!0 if _has_module_prefix($name, $self->in_app_exclude);
+  return !defined $file || !defined $self->_library_dir_of($file);
+}
+
 # Relative names of existing files are made absolute; others (string eval,
 # -e, templates) are no file at all
 sub abs_path ($self, $filename) {

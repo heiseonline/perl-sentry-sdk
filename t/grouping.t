@@ -218,6 +218,34 @@ describe 'Grouping' => sub {
         ];
     };
 
+    # Templates of the same file name in different directories, too
+    it 'tells templates apart by their code' => sub {
+      return pass 'Mojolicious is not installed' if !has_mojolicious();
+      $t->get_ok("/$_/coupon")->status_is(500) for qw(account shop);
+      is_deeply [
+        fingerprints(),
+        [
+          map { $_->{exception}{values}[-1]{stacktrace}{frames}[-1]{module} }
+            $sentry->events->@*
+        ]
+        ],
+        [
+          [
+            [
+              '{{ default }}',
+              q{$r->get('/account/coupon' => sub ($c) { $c->render('account/coupon') });},
+              '% die "no account\n";'
+            ],
+            [
+              '{{ default }}',
+              q{$r->get('/shop/coupon' => sub ($c) { $c->render('shop/coupon') });},
+              '% die "sold out\n";'
+            ],
+          ],
+          ['account/coupon.html.ep', 'shop/coupon.html.ep'],
+        ];
+    };
+
     it 'names anonymous route callbacks after their route' => sub {
       return pass 'Mojolicious is not installed' if !has_mojolicious();
       $t->get_ok($_)->status_is(500)

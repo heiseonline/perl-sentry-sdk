@@ -2,11 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use File::Find ();
-use File::Path qw(make_path);
-use File::Spec ();
-use File::Temp qw(tempdir);
+use Cwd          qw(getcwd);
+use File::Find   ();
+use File::Path   qw(make_path);
+use File::Spec   ();
+use File::Temp   qw(tempdir);
+use Sentry::JSON qw(decode_json encode_json true);
 use Sentry::Stacktrace;
+use Sentry::Stacktrace::TemplateFile;
 use Sentry::Stacktrace::Origin;
 
 sub summary ($stacktrace) {
@@ -301,6 +304,129 @@ describe 'Sentry::Stacktrace' => sub {
           ['lib/My/App.pm', '/app/lib/My/App.pm',   !!1],
           ['JSON/PP.pm',    '/perl/lib/JSON/PP.pm', !!0]
         ];
+    };
+  };
+
+  describe 'frames of templates' => sub {
+    my $template_frame = sub ($file, $line) {
+      my @warnings;
+      local $SIG{__WARN__} = sub { push @warnings, @_ };
+      my $frame = Sentry::Stacktrace->new(
+        origin        => $origin,
+        caller_frames => [
+          [$file->name, $file,                 $line, ''],
+          ['My::View',  '/app/lib/My/View.pm', 9,     ''],
+        ],
+      )->frames->[-1];
+      return [decode_json(encode_json($frame)), \@warnings];
+    };
+
+    it 'name the template, and have the source of its file' => sub {
+      my $dir = tempdir(CLEANUP => 1);
+      mkdir "$dir/shop";
+      open my $fh, '>', "$dir/shop/index.tt" or die $!;
+      print {$fh} "a\nb\nc\n";
+      close $fh or die $!;
+      $origin = Sentry::Stacktrace::Origin->new(project_root => $dir);
+
+      is_deeply $template_frame->(
+        Sentry::Stacktrace::TemplateFile->new(
+          name => 'shop/index.tt',
+          path => "$dir/shop/index.tt"
+        ),
+        2
+        ),
+        [
+          {
+            in_app       => true,
+            abs_path     => "$dir/shop/index.tt",
+            filename     => 'shop/index.tt',
+            lineno       => 2,
+            module       => 'shop/index.tt',
+            pre_context  => ['a'],
+            context_line => 'b',
+            post_context => ['c'],
+          },
+          []
+        ];
+    };
+
+    # Not a file of the working directory named like it
+    it 'have no file and no line where unknown' => sub {
+      my $dir = tempdir(CLEANUP => 1);
+      open my $fh, '>', "$dir/index.tmpl" or die $!;
+      print {$fh} "a\n";
+      close $fh or die $!;
+      my $cwd = getcwd;
+      chdir $dir or die $!;
+      my @frames = map {
+        $template_frame->(
+          Sentry::Stacktrace::TemplateFile->new(name => 'index.tmpl'), $_
+        )
+      } 1, undef;
+      chdir $cwd or die $!;
+
+      is_deeply \@frames,
+        [
+          [
+            {
+              in_app   => true,
+              filename => 'index.tmpl',
+              module   => 'index.tmpl',
+              lineno   => 1,
+            },
+            []
+          ],
+          [
+            {
+              in_app   => true,
+              filename => 'index.tmpl',
+              module   => 'index.tmpl',
+            },
+            []
+          ],
+        ];
+    };
+  };
+
+  # Templates are application code, wherever the application keeps them
+  # (e.g. a template root shared by several checkouts), but those shipped in
+  # a library; in_app_include/in_app_exclude decide first
+  describe 'frames of templates in the application' => sub {
+    my $in_app = sub (%origin) {
+      my $origin = Sentry::Stacktrace::Origin->new(
+        project_root => '/app',
+        library_dirs => ['/app/local/lib/perl5'],
+        %origin
+      );
+      return [
+        map {
+          my $file = Sentry::Stacktrace::TemplateFile->new($_->%*);
+          !!Sentry::Stacktrace->new(
+            origin        => $origin,
+            caller_frames => [[$file->name, $file, 1, '']],
+          )->frames->[0]->in_app
+        } { name => 'shop/index.tt', path => '/app/templates/shop/index.tt' },
+        {
+          name => 'mojo/debug.html.ep',
+          path => '/app/local/lib/perl5/Mojolicious/resources/templates/'
+            . 'mojo/debug.html.ep'
+        },
+        { name => 'mail.tt', path => '/srv/shared/mail.tt' },
+        { name => 'index.tmpl' },
+      ];
+    };
+
+    it 'are application code unless in a library directory' => sub {
+      is_deeply $in_app->(), [!!1, !!0, !!1, !!1];
+    };
+
+    it 'follow in_app_include and in_app_exclude by template name' => sub {
+      is_deeply $in_app->(
+        in_app_include => ['mojo/debug.html.ep'],
+        in_app_exclude => ['shop/index.tt']
+        ),
+        [!!0, !!1, !!1, !!1];
     };
   };
 

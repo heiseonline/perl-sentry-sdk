@@ -3,7 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Scalar::Util qw(reftype);
 use Sentry::Integration::TemplateFrames
-  qw(current_frames name_below restore_throw_in_template);
+  qw(current_frames name_below restore_throw_in_template template_file);
 use Sentry::Scope                ();
 use Sentry::Stacktrace::Registry ();
 use Sentry::Try                  qw(try_catch);
@@ -134,29 +134,26 @@ sub _is_template_error ($error) {
 }
 
 sub _restore_throw ($error, $options) {
-  my ($file, $line) = $error =~ / at (.+?) : (?:line )?(\d+)[.!]/;
-  my $name
-    = defined $file
-    ? _name_in_path($file, $options)
-    : _name($options->{filename});
-
+  my ($path, $line) = $error =~ / at (.+?) : (?:line )?(\d+)[.!]/;
   my $frames = Sentry::Stacktrace::Registry->frames_for($error);
   restore_throw_in_template(
     $error,
     $frames // current_frames(),
     $frames && Sentry::Stacktrace::Registry->variables_for($error),
-    $name, $line // 0
+    _template_file($path, $options), $line
   );
   return;
 }
 
-# Errors name the path a template was found at: the name relative to the
+# Errors name the path a template was found at: named relative to the
 # directories of the option path, as for filename
-sub _name_in_path ($file, $options) {
-  return _INLINE if $file eq _FAKE_PATH;
+sub _template_file ($path, $options) {
+  return template_file(_name($options->{filename})) if !defined $path;
+  return template_file(_INLINE)                     if $path eq _FAKE_PATH;
+
   my $paths = $options->{path} // [];
-  return name_below($file, ref $paths eq 'ARRAY' ? $paths->@* : $paths)
-    // $file;
+  my $name  = name_below($path, ref $paths eq 'ARRAY' ? $paths->@* : $paths);
+  return template_file($name // $path, $path);
 }
 
 sub _name ($filename) {
@@ -201,10 +198,13 @@ file) dies in C<new>, so that its stack trace ends in the code calling it,
 often one render helper for all templates: Sentry, which groups errors by
 the in-app frames of their stack trace, would put the errors of all
 templates into one issue. With L</"fix_stacktrace">, the stack trace gets
-an in-app frame of the template as innermost frame, with module and file
+a frame of the template as innermost frame (application code, see
+L<Sentry::SDK/"in_app_include, in_app_exclude">), with module and file
 name like the span (also an included template the error is in, relative
 to the option C<path>), with the line where HTML::Template's message names
-one, else line 0 (e.g. for an unclosed C<TMPL_IF>). Errors of filters
+one, else none (e.g. for an unclosed C<TMPL_IF>), and the lines around it
+of the file HTML::Template names (see
+L<Sentry::SDK/"include_source_context">). Errors of filters
 passed to C<new> are those of the filter's code and get no such frame.
 To do so, C<new> catches the error and throws it again: a C<__DIE__>
 handler that does not check C<$^S> sees it twice.

@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use Hash::Util                 qw(lock_hashref_recurse);
 use List::Util                 qw(any);
+use Scalar::Util               qw(blessed);
 use Sub::Util                  qw(set_subname subname);
 use Sentry::Stacktrace::Frame  ();
 use Sentry::Stacktrace::Origin ();
@@ -89,9 +90,10 @@ has local_variables => undef;
 has frame_filter => sub ($self) {
   my $sdk_files = $self->_sdk_files;
   return sub ($frame) {
-    my $module = $frame->module // '';
+    my $module   = $frame->module // '';
+    my $abs_path = $frame->abs_path;
     return !(__PACKAGE__->is_sdk_package($module)
-      || exists $sdk_files->{ $frame->abs_path });
+      || (defined $abs_path && exists $sdk_files->{$abs_path}));
   };
 };
 
@@ -125,6 +127,19 @@ sub _frames ($level) {
   return \@frames;
 }
 
+# Integrations that know code the frames of perl misname (template code
+# compiled into a namespace of its own), by name of the integration: a code
+# reference asked once per stack trace, returning undef or one that returns
+# a frame (caller() layout) as it should be, a copy if it differs. Applied
+# when frames are built, so that frames recorded earlier (the die
+# handler's, those of exception objects) stay as they were.
+my %Frame_rewriters;
+
+sub set_frame_rewriter ($package, $name, $rewriter) {
+  $Frame_rewriters{$name} = $rewriter;
+  return;
+}
+
 # caller() reports the subroutine that was called at a location, Sentry wants
 # the one containing it: that is the subroutine of the next outer frame.
 # Eval blocks are skipped, their code belongs to the enclosing subroutine:
@@ -146,23 +161,33 @@ sub _build_frames ($self) {
       : shift(($variables_at{ _place($_->@[1, 2]) } // [])->@*)
   } $self->caller_frames->@*;
 
+  my @rewriters = grep {defined}
+    map { $Frame_rewriters{$_}->() } sort keys %Frame_rewriters;
   my (@frames, $enclosing, $outer);
   for my $caller_frame (reverse $self->caller_frames->@*) {
-    my $vars = pop @variables;
-    my ($module, $filename, $line, $subroutine) = $caller_frame->@*;
+    my $vars  = pop @variables;
+    my $frame = $caller_frame;
+    $frame = $_->($frame) for @rewriters;
+    my ($module, $filename, $line, $subroutine) = $frame->@*;
     $subroutine //= '';
     next if _is_eval_block($caller_frame);
 
-    my $package  = _stable_package($module);
-    my $abs_path = $origin->abs_path($filename);
+    my $package = _stable_package($module);
+    my ($abs_path, $name)
+      = _is_template_file($filename)
+      ? ($filename->path, $filename->name)
+      : ($origin->abs_path($filename), $origin->filename($filename));
+
     push @frames,
       Sentry::Stacktrace::Frame->new(
-        module                 => _names_code($module) ? $package : undef,
-        abs_path               => $abs_path,
-        filename               => $origin->filename($filename),
-        line                   => $line,
-        function               => _function($enclosing, $outer),
-        in_app                 => $origin->is_in_app($package, $filename),
+        module   => _names_code($module) ? $package : undef,
+        abs_path => $abs_path,
+        filename => $name,
+        line     => $line,
+        function => _function($enclosing, $outer),
+        in_app   => _is_template_file($filename)
+        ? $origin->is_template_in_app($package, $abs_path)
+        : $origin->is_in_app($package, $filename),
         include_source_context => $self->_includes_source_of($abs_path),
         vars                   => $vars,
       );
@@ -182,6 +207,11 @@ sub _includes_source_of ($self, $abs_path) {
     $self->source_context_exclude->@*;
 }
 
+sub _is_template_file ($filename) {
+  return blessed $filename
+    && $filename->isa('Sentry::Stacktrace::TemplateFile');
+}
+
 sub _is_eval_block ($caller_frame) {
   return ($caller_frame->[CALLER_SUBROUTINE] // '') eq '(eval)'
     && !defined $caller_frame->[CALLER_EVALTEXT];
@@ -190,7 +220,7 @@ sub _is_eval_block ($caller_frame) {
 # Frames of exceptions with a stack trace of their own are not those the die
 # handler saw: they are matched by their place, outermost first
 sub _place ($file, $line) {
-  return "$file\0$line";
+  return "$file\0" . ($line // '');
 }
 
 # Packages named after the encoded absolute path of a file: Plack::Util

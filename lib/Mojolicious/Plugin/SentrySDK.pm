@@ -36,6 +36,8 @@ sub register ($self, $app, $conf) {
   $app->hook(
     before_server_start => sub ($server, @) {
       return if !$server->isa('Mojo::Server::Prefork');
+      # At exit perl has undone Prefork's QUIT handler
+      Sentry::Runtime->stops_gracefully_on('QUIT');
       guarded(sub { Sentry::SDK->get_client->disconnect });
       $server->on(wait => \&_send_due)
         if !any { $_ == \&_send_due } $server->subscribers('wait')->@*;
@@ -350,8 +352,11 @@ it exits. The manager stops workers gracefully on C<QUIT> (C<hypnotoad
 -s>), on hot deployment (C<hypnotoad> again or C<USR2>), when a worker
 misses its heartbeats or has accepted its maximum of connections
 (C<accepts>), and with C<TTOU>. Callbacks of timers and requests of the
-application no longer run then. On C<INT> and C<TERM> the manager kills
-its workers right away: what they had not sent yet is lost.
+application no longer run then. Another C<QUIT> while it sends (from
+systemd, which signals every process of the service, or from the manager,
+which sends it to a worker already exiting at its C<accepts>) does not cut
+that short. On C<INT> and C<TERM> the manager kills its workers right
+away: what they had not sent yet is lost.
 
 systemd stops a service with C<TERM> (to all of its processes, or with
 C<KillMode=process> to the manager only), which kills the workers right

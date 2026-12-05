@@ -43,6 +43,44 @@ describe 'Sentry::LogEntry' => sub {
     is_deeply [$stderr, \@formatted],
       ['', ['0 ms', 'one and ', '1', '%99999999999999999999d ms']];
   };
+
+  # Templates may come from elsewhere (logs of a library, a translation):
+  # sprintf would allocate 2 GB for %2000000000s, or for %*s and 2000000000,
+  # and the width of a vector directive per character of its parameter
+  it 'formats templates of widths and precisions up to 1024 only' => sub {
+    my @formatted = map {
+      Sentry::LogEntry->new(template => $_->[0], parameters => $_->[1])
+        ->formatted
+      } ['%1024s|', ['x']], ['%-01024d|', [7]], ['%.1024f', [1]],
+      ['%1$1024s %1$.3s %%5000s', ['abcd']], ['%vd', ["\x01\x02"]],
+      ['%v2d',     ["\x01" x 100_000]], ['%1025s', ['x']], ['%.100000f', [1]],
+      ['%v5000d',  ["\x01"]], ['%*s', [100_000, 'x']], ['%.*f', [100_000, 1]],
+      ['%-2$*1$s', [100_000, 'x']], ['%*vd', [':', '1.2']];
+
+    is_deeply \@formatted,
+      [
+        (' ' x 1023) . 'x|', '7' . (' ' x 1023) . '|',
+        '1.' . ('0' x 1024), (' ' x 1020) . 'abcd abc %5000s',
+        '1.2',     '%v2d',
+        '%1025s',  '%.100000f',
+        '%v5000d', '%*s',
+        '%.*f',    '%-2$*1$s',
+        '%*vd',
+      ];
+  };
+
+  # Perl's \d matches them, sprintf does not
+  it 'formats templates with digits of other scripts without warning' => sub {
+    my $template = "%\x{661}\x{662}s";
+    my $formatted;
+    my $stderr = capture_stderr {
+      $formatted
+        = Sentry::LogEntry->new(template => $template, parameters => ['x'])
+        ->formatted;
+    };
+
+    is_deeply [$stderr, $formatted], ['', $template];
+  };
 };
 
 runtests;

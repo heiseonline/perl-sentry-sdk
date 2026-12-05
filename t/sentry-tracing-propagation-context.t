@@ -157,6 +157,38 @@ describe 'Sentry::Tracing::PropagationContext' => sub {
       };
   };
 
+  # A client could force sampling: sampled, or a tiny sample_rand
+  it 'continues the trace but not its sampling, if told so' => sub {
+    my $context = incoming(
+      sentry_trace   => TRACE_ID . '-' . SPAN_ID . '-1',
+      baggage        => INCOMING_BAGGAGE =~ s/0\.123456/0.000001/r,
+      org_id         => '42',
+      trust_sampling => 0,
+    );
+    my $client = Sentry::Client->new(_options => { dsn => DSN });
+
+    is_deeply [
+      summary($context),
+      $context->sample_rand != 0.000001,
+      $context->dynamic_sampling_context($client)
+      ],
+      [
+        {
+          trace_id       => TRACE_ID,
+          parent_span_id => SPAN_ID,
+          parent_sampled => undef
+        },
+        1,
+        {
+          trace_id    => TRACE_ID,
+          public_key  => 'public',
+          org_id      => '42',
+          environment => 'production',
+          sample_rand => sprintf('%.6f', $context->sample_rand),
+        },
+      ];
+  };
+
   it 'passes on the incoming sampling decision' => sub {
     my @contexts
       = map { incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . $_) } '-1',
