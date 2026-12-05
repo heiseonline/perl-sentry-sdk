@@ -1172,33 +1172,11 @@ describe 'Sentry::Client' => sub {
     is $event_id, $transport->events_sent->[0]{event_id};
   };
 
+  # Which hosts are private: see t/dsn.t
   it 'warns about DSNs without encryption, except for private networks' =>
     sub {
-      my %warns = (
-        'http://k@sentry.example.com/1'  => 1,
-        'https://k@sentry.example.com/1' => 0,
-        'http://k@localhost:9000/1'      => 0,
-        'http://k@127.0.0.1/1'           => 0,
-        'http://k@[::1]/1'               => 0,
-        'http://k@10.1.2.3/1'            => 0,
-        'http://k@172.16.0.1/1'          => 0,
-        'http://k@172.31.255.255/1'      => 0,
-        'http://k@172.32.0.1/1'          => 1,
-        'http://k@192.168.1.1/1'         => 0,
-        'http://k@192.169.1.1/1'         => 1,
-        'http://k@11.0.0.1/1'            => 1,
-        'http://k@[fd12:3456::1]/1'      => 0,
-        'http://k@[fe80::1]:9000/1'      => 0,
-        'http://k@[fe80::1%25eth0]/1'    => 0,
-        'http://k@[::ffff:10.0.0.1]/1'   => 0,
-        'http://k@[::ffff:a00:1]/1'      => 0,
-        'http://k@[::ffff:11.0.0.1]/1'   => 1,
-        'http://k@169.254.169.254/1'     => 0,
-        'http://k@169.255.0.1/1'         => 1,
-        'http://k@[2001:db8::1]/1'       => 1,
-        'http://k@10.example.com/1'      => 1,
-      );
-      my @dsns   = sort keys %warns;
+      my @dsns = qw(http://k@sentry.example.com/1 https://k@sentry.example.com/1
+      http://k@10.1.2.3/1);
       my @warned = map {
         my $dsn = $_;
         Sentry::Logger::logger()->_last_reported({});
@@ -1207,7 +1185,7 @@ describe 'Sentry::Client' => sub {
         !!($stderr =~ /unencrypted/);
       } @dsns;
 
-      is_deeply \@warned, [map { !!$_ } @warns{@dsns}];
+      is_deeply \@warned, [!!1, !!0, !!0];
     };
 
   describe 'flush()' => sub {
