@@ -1,12 +1,13 @@
 package Sentry::Util;
 use Sentry::Base;
 
-use B              ();
-use Exporter       qw(import);
-use List::Util     qw(any);
-use Scalar::Util   qw(looks_like_number);
-use POSIX          qw(strftime);
-use Sentry::Logger qw(logger);
+use B               ();
+use Exporter        qw(import);
+use List::Util      qw(any);
+use Scalar::Util    qw(looks_like_number);
+use POSIX           qw(strftime);
+use Sentry::Logger  qw(logger);
+use Sentry::Process ();
 
 our @EXPORT_OK
   = qw(uuid4 truncate trim parameterize_segment parameterize_key merge random
@@ -41,18 +42,14 @@ sub uuid4_of ($bytes) {
   return unpack 'H*', pack 'C*', @bytes;
 }
 
-# The process that last seeded rand(). Not 0: reseeding in the process that
+# Forked workers must not repeat the sequence of their parent (and with it
+# its sampling decisions). Only in a child: reseeding in the process that
 # loads us would destroy an srand() of the application.
-my $Seeded_pid = $$;
+Sentry::Process->register_reset(Sentry::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { srand() });
 
-# rand(), but forked workers don't repeat the sequence of their parent (and
-# with it its sampling decisions)
 sub random () {
-  if ($Seeded_pid != $$) {
-    srand();
-    $Seeded_pid = $$;
-  }
-
+  Sentry::Process->detect_fork;
   return rand;
 }
 

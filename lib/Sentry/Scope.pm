@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use List::Util                          qw(first);
 use Sentry::Attachment                  ();
 use Sentry::Clock                       ();
+use Sentry::Process                     ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
@@ -117,8 +118,9 @@ my %ATTRIBUTES = (
   },
 
   # Set on the isolation scope of the process (outside of units of work):
-  # the process its trace belongs to. Clones are units of work of their own.
-  _trace_pid => { clone => 'none', merge => 'none', clear => 0 },
+  # the process its trace belongs to (see Sentry::Process->id). Clones are
+  # units of work of their own.
+  _trace_owner => { clone => 'none', merge => 'none', clear => 0 },
 );
 
 has $_ => $ATTRIBUTES{$_}{default} for sort keys %ATTRIBUTES;
@@ -155,7 +157,7 @@ for my $name (sort keys %ATTRIBUTES) {
 ## no critic (Variables::ProhibitPackageVars)
 # The scopes in effect. Switched with `local`: leaving a block restores
 # them, however it is left, and nested blocks need no bookkeeping.
-our $Isolation_scope = Sentry::Scope->new(_trace_pid => $$);
+our $Isolation_scope = Sentry::Scope->new(_trace_owner => Sentry::Process->id);
 our $Current_scope   = Sentry::Scope->new;
 ## use critic
 my $Global_scope = Sentry::Scope->new;
@@ -228,7 +230,7 @@ sub set_scopes ($class, $isolation, $current) {
 # For tests
 sub _reset ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   $Global_scope    = Sentry::Scope->new;
-  $Isolation_scope = Sentry::Scope->new(_trace_pid => $$);
+  $Isolation_scope = Sentry::Scope->new(_trace_owner => Sentry::Process->id);
   $Current_scope   = Sentry::Scope->new;
   return;
 }
@@ -404,14 +406,14 @@ sub clear_breadcrumbs ($self) {
 sub propagation_context ($self, @value) {
   if (@value) {
     $self->{propagation_context} = $value[0];
-    $self->_trace_pid($$) if defined $self->_trace_pid;
+    $self->_trace_owner(Sentry::Process->id) if defined $self->_trace_owner;
     return $self;
   }
 
   my $context = $self->{propagation_context};
-  my $pid     = $self->_trace_pid;
-  if (defined $pid && $pid != $$) {
-    $self->_trace_pid($$);
+  my $owner   = $self->_trace_owner;
+  if (defined $owner && !Sentry::Process->owns($owner)) {
+    $self->_trace_owner(Sentry::Process->id);
     undef $context if $context && !$context->is_continued;
   }
   return $self->{propagation_context} = $context
@@ -662,10 +664,7 @@ sub start_transaction ($self, $context, $custom_sampling_context = undef) {
 
   my $options     = $client->get_options;
   my $transaction = Sentry::Tracing::Transaction->new({
-    %context,
-    start_timestamp => Sentry::Clock::now(),
-    max_spans       => $options->{max_spans},
-  });
+    %context, max_spans => $options->{max_spans}, });
 
   $transaction->decide_sampling(
     $options,

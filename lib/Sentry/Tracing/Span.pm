@@ -40,8 +40,14 @@ has description => undef;
 # either a string as defined in RFC 3339 or a numeric (integer or float) value
 # representing the number of seconds that have elapsed since the Unix epoch. The
 # start_timestamp value must be greater or equal the timestamp value, otherwise
-# the Span is discarded as invalid.
-has start_timestamp => sub { Sentry::Clock::now() };
+# the Span is discarded as invalid. Taken when the span is made, see new.
+has start_timestamp => undef;
+
+# When the span started by the monotonic clock, if it took its start
+# itself: its end is the start plus the duration measured with it, as in
+# sentry-python, so setting the system's time meanwhile cannot end it
+# before it began
+has _started_at => undef;
 
 # Required. A timestamp representing when the measuring finished. The format is
 # either a string as defined in RFC 3339 or a numeric (integer or float) value
@@ -69,13 +75,30 @@ has sampled => undef;
 has spans       => sub { [] };
 has transaction => undef;
 
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  if (!defined $self->{start_timestamp}) {
+    $self->{start_timestamp} = Sentry::Clock::now();
+    $self->{_started_at}     = Sentry::Clock::monotonic();
+  }
+  return $self;
+}
+
+# A start the application sets is no longer the one the duration is
+# measured from
+sub start_timestamp ($self, @value) {
+  return $self->{start_timestamp} if !@value;
+  $self->{start_timestamp} = $value[0];
+  delete $self->{_started_at};
+  return $self;
+}
+
 sub start_child ($self, $span_context = {}) {
   my $child_span = Sentry::Tracing::Span->new({
     $span_context->%*,
-    parent_span_id  => $self->span_id,
-    sampled         => $self->sampled,
-    trace_id        => $self->trace_id,
-    start_timestamp => Sentry::Clock::now(),
+    parent_span_id => $self->span_id,
+    sampled        => $self->sampled,
+    trace_id       => $self->trace_id,
   });
 
   # The transaction holds its spans; a strong reference back would be a cycle
@@ -191,8 +214,21 @@ sub set_http_status ($self, $status) {
 # Finishing again would move the end and, for transactions, send them twice
 sub finish ($self) {
   return if defined $self->timestamp;
-  $self->timestamp(Sentry::Clock::now());
+  my $started_at = $self->_started_at;
+  $self->timestamp(
+    defined $started_at
+    ? $self->start_timestamp + (Sentry::Clock::monotonic() - $started_at)
+    : Sentry::Clock::now());
   return;
+}
+
+# Seconds since it started, by the monotonic clock if it can
+sub elapsed ($self) {
+  my $started_at = $self->_started_at;
+  return
+    defined $started_at
+    ? Sentry::Clock::monotonic() - $started_at
+    : Sentry::Clock::now() - $self->start_timestamp;
 }
 
 1;
@@ -261,7 +297,12 @@ transactions of sentry-python 2 and sentry-ruby still carry.
 =head2 start_timestamp, timestamp
 
 Start and end as epoch seconds with fractions. C<timestamp> stays C<undef>
-until the span has finished.
+until the span has finished. The start is taken when the span is made,
+unless given; the end is the start plus the duration by the monotonic
+clock, so that setting the system's time meanwhile does not stretch,
+shrink or reverse the span (as in sentry-python). With a start the
+application gave or set, the end is the wall clock's time at
+L</finish>.
 
 =head2 trace_id, span_id, parent_span_id
 
@@ -345,6 +386,12 @@ Used by the SDK; not part of the public API, may change without notice.
 
 The C<trace> context of events, the dynamic sampling context of the trace
 and the span as sent to Sentry.
+
+=head2 new, elapsed
+
+The constructor (spans are started with L</start_child> or
+L<Sentry::SDK/"start_transaction">), and the seconds since the span
+started, by the monotonic clock unless its start was given.
 
 =head2 spans, transaction
 

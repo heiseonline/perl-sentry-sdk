@@ -1,13 +1,14 @@
 package Sentry::Transport::Backoff;
 use Sentry::Base -base;
 
-use List::Util qw(min);
-use Time::HiRes;
+use List::Util    qw(min);
+use Sentry::Clock ();
 
 # Consecutive failures of requests the application waited for. A single one
 # may be a hiccup; from the second on, sending is suspended with growing
 # delays, so that an unreachable Sentry costs the application the timeout of
-# one request now and then, not of every event.
+# one request now and then, not of every event. Measured with the monotonic
+# clock: setting the system's time must not end or prolong it.
 
 use constant _MAX_DELAY          => 300;
 use constant _TOLERATED_FAILURES => 1;
@@ -15,25 +16,25 @@ use constant _TOLERATED_FAILURES => 1;
 has _failures => 0;
 has _until    => 0;
 
-sub is_suspended ($self, $now = Time::HiRes::time) {
-  return $self->_until > $now;
+sub is_suspended ($self) {
+  return $self->_until > Sentry::Clock::monotonic();
 }
 
-# Epoch; in the past while sending goes on
+# By the monotonic clock; in the past while sending goes on
 sub suspended_until ($self) {
   return $self->_until;
 }
 
 # Returns the delay in seconds, or undef if sending goes on
-sub failure ($self, $now = Time::HiRes::time) {
-  return undef if $self->is_suspended($now);
+sub failure ($self) {
+  return undef if $self->is_suspended;
 
   my $failures = $self->_failures + 1;
   $self->_failures($failures);
   return undef if $failures <= _TOLERATED_FAILURES;
 
   my $delay = min 2**($failures - _TOLERATED_FAILURES), _MAX_DELAY;
-  $self->_until($now + $delay);
+  $self->_until(Sentry::Clock::monotonic() + $delay);
   return $delay;
 }
 

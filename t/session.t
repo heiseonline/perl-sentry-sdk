@@ -2,9 +2,11 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Fork     qw(in_child);
 use Sentry::JSON    qw(decode_json encode_json false true);
 use Sentry::Session qw(APPLICATION REQUEST);
 use Sentry::Client::Buffer::Sessions;
+use Sentry::Process;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 
@@ -15,7 +17,7 @@ sub session (%args) {
   return Sentry::Session->new(
     sid         => '11111111-2222-4333-8444-555555555555',
     started     => STARTED,
-    pid         => $$,
+    owner       => Sentry::Process->id,
     release     => 'app@1.0',
     environment => 'production',
     %args,
@@ -48,11 +50,12 @@ describe 'Sentry::Session' => sub {
 
     is_deeply [
       $session->sid, $session->started, $session->mode,
-      $session->did, $session->pid,     counted($session)
+      $session->did, $session->owner,   counted($session)
       ],
       [
-        Sentry::Test::Ids->session_id(1),
-        STARTED, REQUEST, 'jane@example.com', $$, ['ok', 0]
+        Sentry::Test::Ids->session_id(1), STARTED,
+        REQUEST,                          'jane@example.com',
+        Sentry::Process->id,              ['ok', 0]
       ];
   };
 
@@ -153,18 +156,25 @@ describe 'Sentry::Session' => sub {
   it 'tells whether it is the one of this process' => sub {
     is_deeply [
       session()->belongs_to_this_process,
-      session(pid => $$ + 1)->belongs_to_this_process
+      session(owner => Sentry::Process->id + 1)->belongs_to_this_process
       ],
-      [1, ''];
+      [!!1, !!0];
   };
 
   it 'is a session item' => sub {
-    my $session = session(did => '42', errors => 2)->end;
-    $session->ended(STARTED + 2.5);
+    my $clock   = Sentry::Test::Clock->freeze(STARTED);
+    my $session = Sentry::Session->start(
+      release     => 'app@1.0',
+      environment => 'production',
+      user        => { id => '42' },
+    );
+    $session->errors(2);
+    $clock->advance(2.5);
+    $session->end;
 
     is_deeply json($session->to_payload),
       {
-        sid       => '11111111-2222-4333-8444-555555555555',
+        sid       => $session->sid,
         init      => true,
         started   => '2026-12-03T10:15:30.000Z',
         timestamp => '2026-12-03T10:15:32.500Z',
@@ -177,17 +187,28 @@ describe 'Sentry::Session' => sub {
   };
 
   it 'leaves out what it does not know' => sub {
-    my $payload = json(session(environment => undef)->to_payload);
-    delete $payload->{timestamp};
+    my $clock = Sentry::Test::Clock->freeze(STARTED + 1);
 
-    is_deeply $payload,
+    is_deeply json(session(environment => undef)->to_payload),
       {
-        sid     => '11111111-2222-4333-8444-555555555555',
-        init    => true,
-        started => '2026-12-03T10:15:30.000Z',
-        status  => 'ok',
-        attrs   => { release => 'app@1.0' },
+        sid       => '11111111-2222-4333-8444-555555555555',
+        init      => true,
+        started   => '2026-12-03T10:15:30.000Z',
+        timestamp => '2026-12-03T10:15:31.000Z',
+        status    => 'ok',
+        attrs     => { release => 'app@1.0' },
       };
+  };
+
+  # Setting the system's time back must not end a session before it began
+  it 'lasts as long as the monotonic clock says' => sub {
+    my $clock   = Sentry::Test::Clock->freeze(STARTED);
+    my $session = Sentry::Session->start;
+    $clock->advance(3);
+    $clock->set_wall_clock(STARTED - 3600);
+    $session->end;
+
+    is_deeply [$session->duration, $session->ended], [3, STARTED + 3];
   };
 };
 
@@ -264,10 +285,9 @@ describe 'Sentry::Client::Buffer::Sessions' => sub {
   it 'forgets the sessions of the parent process' => sub {
     my $clock = Sentry::Test::Clock->freeze;
     $buffer->add($request->());
-    $buffer->_pid($$ + 1);
     $clock->advance(120);
 
-    is_deeply [$payloads->(), $buffer->is_due], [[], !!0];
+    is_deeply [in_child(sub { ($buffer->is_due, $payloads->()) })], [!!0, []];
   };
 };
 

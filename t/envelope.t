@@ -7,6 +7,11 @@ use Sentry::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
+use Sentry::Test::Clock;
+
+# Envelopes are stamped with the time they are sent at
+my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+use constant SENT_AT => '2026-01-01T00:00:00.000Z';
 
 my $dsn = Sentry::DSN->parse('https://public:secret@sentry.example.com/42');
 my %sdk = (name => 'sentry.perl', version => '2.0.0');
@@ -104,14 +109,11 @@ describe 'Sentry::Envelope' => sub {
       my $json       = encode_json({ message => "\x{263a}\nline" });
 
       is_deeply [
-        !!(
-          Sentry::JSON::decode_json($header)->{sent_at}
-          =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
-        ),
+        Sentry::JSON::decode_json($header)->{sent_at},
         substr($serialized, length $header),
         ],
         [
-          !!1,
+          SENT_AT,
           "\n"
           . encode_json({ type => 'event', length => length $json }) . "\n"
           . $json . "\n"
@@ -127,12 +129,14 @@ describe 'Sentry::Envelope' => sub {
       my $envelope = Sentry::Envelope->for_event($event, $dsn);
 
       my $parsed = Mock::Sentry::Sender::parse_envelope($envelope->serialize);
-      delete $parsed->{header}{sent_at};
 
       is_deeply $parsed,
         {
-          header =>
-          { event_id => 'abc', dsn => 'https://public@sentry.example.com/42' },
+          header => {
+            event_id => 'abc',
+            dsn      => 'https://public@sentry.example.com/42',
+            sent_at  => SENT_AT,
+          },
           items => [{
             header => { type => 'event', length => length encode_json($event) },
             payload => $event,
@@ -182,13 +186,12 @@ describe 'Sentry::Envelope->parse' => sub {
     ));
   my $bytes  = $original->serialize;
   my $parsed = Sentry::Envelope->parse($bytes);
-  my $strip  = sub ($serialized) { $serialized =~ s/"sent_at":"[^"]+"//r };
 
   it 'keeps the payloads as bytes, sent exactly as they came' => sub {
     is_deeply [
       $parsed->headers,
       [map { [$_->type, $_->headers, $_->payload] } $parsed->items->@*],
-      $strip->($parsed->serialize),
+      $parsed->serialize,
       ],
       [
         { event_id => 'abc' },
@@ -197,7 +200,7 @@ describe 'Sentry::Envelope->parse' => sub {
           [attachment    => { filename => 'a.txt' }, "line\nline"],
           [client_report => {}, { discarded_events => [] }],
         ],
-        $strip->($bytes)
+        $bytes
       ];
   };
 

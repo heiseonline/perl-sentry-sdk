@@ -6,6 +6,8 @@ use Sentry::Base;
 use Capture::Tiny qw(capture_stderr);
 use IO::Handle;
 use POSIX                                   ();
+use Sentry::Clock                           ();
+use Sentry::Deadline                        ();
 use Sentry::Transport::SenderProcess::Frame qw(DONE ENVELOPE take_frames);
 use Sentry::Transport::SenderProcess::Main;
 use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
@@ -22,13 +24,14 @@ package Local::KeptConnection {
   has log       => undef;
 
   sub start ($self) {
-    $self->closes_at(Time::HiRes::time + $self->closes_in)
+    $self->closes_at(Sentry::Clock::monotonic() + $self->closes_in)
       if defined $self->closes_in;
     print { $self->log } "started\n";
     return;
   }
 
-  sub close_idle ($self, $now = Time::HiRes::time) {
+  sub close_idle ($self) {
+    my $now = Sentry::Clock::monotonic();
     my $due = defined $self->closes_at && $self->closes_at <= $now;
     printf { $self->log } "%s %.3f\n", $due ? 'closed' : 'checked',
       $now - ($self->closes_at // $now);
@@ -105,7 +108,7 @@ subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
   my $main      = Sentry::Transport::SenderProcess::Main->new(
     _socket    => $sender,
     _transport => $transport,
-    _ended_at  => Time::HiRes::time - 1,
+    _ended_at  => Sentry::Deadline->after(0),
     _queue     =>
       [map { { type => ENVELOPE, payload => '{}', number => $_ } } 1 .. 2],
   );

@@ -4,6 +4,7 @@ use Local::Hermetic;
 use Sentry::Base;
 
 use Local::HttpServer;
+use Sentry::Test::Clock;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Request;
 use Sentry::Transport::Response;
@@ -271,18 +272,19 @@ subtest 'closes a connection unused for idle_timeout seconds' => sub {
   my $sender = sender($url);
   is $sender->closes_at, undef, 'none before the first request';
 
+  my $clock = Sentry::Test::Clock->freeze(1_000_000);
   post_with($sender, $url);
   my $client    = $sender->_client;
   my $closes_at = $sender->closes_at;
-  $sender->close_idle($closes_at - 1);
+  $clock->advance(29.9);
+  $sender->close_idle;
   my $kept = $sender->_client == $client;
-  $sender->close_idle($closes_at);
+  $clock->advance(0.1);
+  $sender->close_idle;
 
-  is_deeply [
-    $closes_at - Time::HiRes::time <= 30, $kept,
-    $sender->closes_at,                   $sender->_client == $client
-    ],
-    [1, 1, undef, ''];
+  is_deeply [$closes_at, $kept, $sender->closes_at,
+    $sender->_client == $client],
+    [30, !!1, undef, !!0];
   $server->stop;
 };
 

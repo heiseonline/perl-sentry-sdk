@@ -88,6 +88,28 @@ describe 'Sentry::Test::Clock' => sub {
       [EPOCH, 0, EPOCH + 2, 2, EPOCH + 2, 2];
   };
 
+  # As NTP stepping the system's time back does
+  it 'sets the wall clock alone' => sub {
+    my $clock       = Sentry::Test::Clock->freeze(EPOCH);
+    my $transaction = Sentry::SDK->start_transaction({ name => 'job' });
+    $clock->advance(2)->set_wall_clock(EPOCH - 3600);
+    my $timestamp = Sentry::Clock::now();
+    $transaction->finish;
+    my $sent = $sentry->last_transaction;
+
+    is_deeply [
+      $timestamp,
+      Sentry::Clock::monotonic(),
+      $sent->@{qw(start_timestamp timestamp)},
+      error_of(sub { $clock->set_wall_clock('yesterday') }),
+      ],
+      [
+        EPOCH - 3600,
+        2, EPOCH, EPOCH + 2,
+        q{set_wall_clock needs epoch seconds, not 'yesterday'}
+      ];
+  };
+
   it 'runs again once unfrozen or freed' => sub {
     my $clock  = Sentry::Test::Clock->freeze(EPOCH);
     my @frozen = ($clock->is_frozen, Sentry::Clock::now());

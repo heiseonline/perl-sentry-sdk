@@ -3,9 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Capture::Tiny qw(capture_stderr);
-use POSIX         ();
+use Local::Fork   qw(in_child);
 use Sentry::Client::Monitor;
 use Sentry::SDK;
+use Sentry::Test::Clock;
 use Sentry::Tracing::PropagationContext;
 
 # A transport whose health the test decides, counting the checks
@@ -25,12 +26,13 @@ package Local::GaugedTransport {
 # The factors asked for at the given seconds after the first, with the
 # transport healthy as given at each
 sub factors ($monitor, @healthy_at) {
-  my $start = 1000;
+  my $clock = Sentry::Test::Clock->freeze(1_000_000);
   return [
     map {
       my ($seconds, $healthy) = $_->@*;
+      $clock->advance($seconds - $clock->monotonic);
       $monitor->transport->healthy($healthy);
-      $monitor->downsample_factor($start + $seconds);
+      $monitor->downsample_factor;
     } @healthy_at
   ];
 }
@@ -92,35 +94,39 @@ describe 'Backpressure handling' => sub {
     };
 
     it 'takes a transport that fails to tell as healthy' => sub {
+      my $factors;
       my $stderr = capture_stderr {
-        factors($monitor, [0, 0], [10, 0]);
-        $monitor->transport->healthy('dies');
-        $monitor->downsample_factor(1020);
+        $factors = factors($monitor, [0, 0], [10, 0], [20, 'dies']);
       };
 
       is_deeply [
-        $monitor->downsample_factor(1020),
+        $factors,
         $stderr =~ /(Checking the transport's health failed: gauge broken)/
         ],
-        [0, "Checking the transport's health failed: gauge broken"];
+        [[1, 2, 0], "Checking the transport's health failed: gauge broken"];
     };
 
     it 'starts afresh in a forked child' => sub {
-      factors($monitor, [0, 0], [10, 0]);
-      pipe my $reader, my $writer or die "pipe: $!";
-      my $pid = fork // die "fork: $!";
-      if (!$pid) {
-        close $reader;
-        print {$writer} join ',', $monitor->downsample_factor(1015),
-          $monitor->downsample_factor(1025);
-        close $writer;
-        POSIX::_exit(0);
-      }
-      close $writer;
-      my $child = <$reader>;
-      waitpid $pid, 0;
+      my $clock = Sentry::Test::Clock->freeze(1_000_000);
+      $monitor->transport->healthy(0);
+      my @parent
+        = map { $clock->advance(10); $monitor->downsample_factor } 1 .. 2;
+      my @child = in_child(sub {
+        map { $clock->advance(10); $monitor->downsample_factor } 1 .. 2;
+      });
 
-      is_deeply [$child, $monitor->downsample_factor(1015)], ['1,2', 2];
+      is_deeply [\@parent, \@child, $monitor->downsample_factor],
+        [[1, 2], [1, 2], 2];
+    };
+
+    # Setting the system's time back must not stop the checks for that long
+    it 'checks by the monotonic clock' => sub {
+      my $clock = Sentry::Test::Clock->freeze(1_000_000);
+      $monitor->transport->healthy(0);
+      my @factors = ($monitor->downsample_factor);
+      $clock->set_wall_clock(1_000_000 - 3600)->advance(10);
+
+      is_deeply [@factors, $monitor->downsample_factor], [1, 2];
     };
   };
 

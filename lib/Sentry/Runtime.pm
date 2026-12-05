@@ -1,9 +1,10 @@
 package Sentry::Runtime;
 use Sentry::Base;
 
-use Carp     qw(croak);
-use Exporter qw(import);
-use POSIX    ();
+use Carp            qw(croak);
+use Exporter        qw(import);
+use POSIX           ();
+use Sentry::Process ();
 
 # What the SDK knows about the process it runs in, told by the integrations
 # that see it: whether it serves many requests, and with which server. A
@@ -19,7 +20,7 @@ use constant {
 };
 
 my %Servers = map { ($_ => 1) } FASTCGI, MOD_PERL, MOJO, PSGI;
-my ($Pid, $Server, $Web) = (0);
+my ($Server, $Web);
 my %Graceful_stop;
 
 # What relative entries of @INC meant when the SDK was loaded, after which
@@ -31,8 +32,9 @@ my $Load_directory = POSIX::getcwd();
 # one of the constants
 sub serves_requests ($class, $server) {
   croak "Unknown server $server" if !$Servers{$server};
-  ($Pid, $Server) = ($$, $server);
-  $Web = 1;
+  Sentry::Process->detect_fork;
+  $Server = $server;
+  $Web    = 1;
   return;
 }
 
@@ -52,8 +54,13 @@ sub is_web_application ($class) {
 # The server whose requests this process serves, undef for short processes
 # (CGI, scripts) and those not told yet
 sub server ($class) {
-  return $Pid == $$ ? $Server : undef;
+  Sentry::Process->detect_fork;
+  return $Server;
 }
+
+# A forked child is told anew whether it serves requests
+Sentry::Process->register_reset(Sentry::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { undef $Server });
 
 # Called by the integrations of servers that a signal stops gracefully,
 # e.g. QUIT for Mojo::Server::Prefork. Forked children inherit it: the
@@ -76,7 +83,7 @@ sub load_directory ($class) {
 
 # For tests
 sub reset ($class) {
-  ($Pid, $Server, $Web) = (0, undef, undef);
+  ($Server, $Web) = (undef, undef);
   %Graceful_stop = ();
   return;
 }

@@ -1,0 +1,55 @@
+package Sentry::Process::Value;
+use Sentry::Base -base;
+
+# Made by Sentry::Process->per_process, which loads this module
+
+has build     => sub { die 'build is required' };
+has inherited => undef;
+
+sub get ($self) {
+  Sentry::Process->detect_fork;
+  return $self->{value} if exists $self->{value};
+  return $self->{value} = $self->build->();
+}
+
+# For tests: the next get builds it anew
+sub clear ($self) {
+  delete $self->{value};
+  return $self;
+}
+
+# Called by Sentry::Process in a forked child
+sub drop_inherited ($self) {
+  return if !exists $self->{value};
+  my $inherited = delete $self->{value};
+  $self->inherited->($inherited) if $self->inherited;
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Process::Value - Internal: a value of the process, rebuilt in a forked child
+
+=head1 DESCRIPTION
+
+Internal, see L<Sentry::Process/"per_process">.
+
+=head2 get
+
+The value of this process, built when first asked for.
+
+=head2 drop_inherited
+
+Called by L<Sentry::Process> in a forked child: drops the value, given to
+C<inherited> first if that is set.
+
+=head2 clear
+
+Drops the value without calling C<inherited>, for tests: the next L</get>
+builds it anew.
+
+=cut

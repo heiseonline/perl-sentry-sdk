@@ -5,13 +5,13 @@ use List::Util                 qw(min);
 use overload                   ();
 use PadWalker                  ();
 use Scalar::Util               qw(blessed looks_like_number weaken);
+use Sentry::Clock              ();
 use Sentry::Logger             qw(logger);
 use Sentry::Normalizer         ();
 use Sentry::Stacktrace         ();
 use Sentry::Stacktrace::Origin ();
 use Sentry::Try                qw(try_catch);
 use Sentry::Util               qw(truncate);
-use Time::HiRes                ();
 
 # The values of the lexical variables of the frames of a stack, as Sentry's
 # frame vars. Perl unwinds the frames of an exception before anything can
@@ -151,9 +151,9 @@ sub _enclosing_subroutine ($frames, $index) {
 }
 
 # Counts one on the counter of that name: whether it is past $max this
-# second
+# second (of the monotonic clock, which setting the time cannot repeat)
 sub _counts_over ($self, $name, $max) {
-  my $second  = int Time::HiRes::time;
+  my $second  = int Sentry::Clock::monotonic();
   my $counter = $self->{$name} //= [-1, 0];
   @$counter = ($second, 0) if $counter->[0] != $second;
   return $counter->[1]++ >= $max;

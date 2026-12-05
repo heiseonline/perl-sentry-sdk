@@ -12,6 +12,7 @@ use Mock::Sentry::Sender;
 use Mojo::IOLoop;
 use Mojo::Server::Daemon;
 use Mojo::UserAgent ();
+use Sentry::Clock;
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Transport::Connection;
@@ -376,9 +377,10 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
     it 'forgets those that outlived their timeouts' => sub {
       in_loop(sub { send_event($transport) for 1 .. 30 });
-      my $later = Time::HiRes::time + 100;
-      no warnings 'redefine';
-      local *Time::HiRes::time = sub {$later};
+      my $later = Sentry::Clock::system_monotonic() + 100;
+      no warnings qw(prototype redefine);
+      local *Sentry::Clock::system_monotonic
+        = sub : prototype() { return $later };
       in_loop(sub { send_event($transport) });
 
       is_deeply $sent->(), [31, 0];

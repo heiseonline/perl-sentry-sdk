@@ -365,7 +365,7 @@ describe 'Sentry::Scope' => sub {
         transaction_name       => 'import',
         user                   => { id => 1 },
         _hidden_breadcrumbs    => { 1  => { message => 'hidden' } },
-        _trace_pid             => $$,
+        _trace_owner           => Sentry::Process->id,
       );
     };
 
@@ -415,7 +415,7 @@ describe 'Sentry::Scope' => sub {
           transaction_name       => 'same',
           user                   => 'copy',
           _hidden_breadcrumbs    => 'copy',
-          _trace_pid             => 'none',
+          _trace_owner           => 'none',
         };
     };
 
@@ -443,7 +443,7 @@ describe 'Sentry::Scope' => sub {
           transaction_name       => 'none',
           user                   => 'none',
           _hidden_breadcrumbs    => 'other',
-          _trace_pid             => 'same',
+          _trace_owner           => 'same',
         };
     };
 

@@ -1,10 +1,10 @@
 package Sentry::Logger;
 use Sentry::Base -base;
 
-use Exporter    qw(import);
-use List::Util  qw(any);
-use Sentry::Env ();
-use Time::HiRes ();
+use Exporter      qw(import);
+use List::Util    qw(any);
+use Sentry::Clock ();
+use Sentry::Env   ();
 
 our @EXPORT_OK = qw(logger);
 
@@ -68,10 +68,11 @@ sub _report ($self, $level, $message, $context) {
 }
 
 sub _is_repeated ($self, $line) {
-  my $now           = Time::HiRes::time;
+  my $now           = Sentry::Clock::monotonic();
   my $last_reported = $self->_last_reported;
 
-  return 1 if ($last_reported->{$line} // 0) > $now - _REPEAT_INTERVAL;
+  my $last = $last_reported->{$line};
+  return 1 if defined $last && $last > $now - _REPEAT_INTERVAL;
 
   # Messages contain variable data (e.g. exception texts), so forget expired
   # ones to keep memory bounded

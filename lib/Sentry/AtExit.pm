@@ -1,11 +1,11 @@
 package Sentry::AtExit;
 use Sentry::Base;
 
-use Carp            qw(croak);
 use Exporter        qw(import);
 use Sentry::Logger  qw(logger);
+use Sentry::Process ();
 use Sentry::Runtime ();
-use Sentry::Try     qw(try_catch);
+use Sentry::Steps   ();
 
 # What the SDK and its integrations do when the process exits normally, in
 # one END block (Sentry::SDK's): perl runs END blocks in the reverse order
@@ -28,7 +28,7 @@ use constant {
   FLUSH => 300,
 };
 
-my @Steps;    # [priority, name, code], in the order they run
+my $Steps = Sentry::Steps->new(kind => 'exit step');
 
 # Whether the steps run: the application has ended, its callbacks must not
 # run anymore (e.g. those of an event loop the SDK runs to finish sending)
@@ -38,20 +38,13 @@ our $Exiting = 0;
 
 # A step of the same name replaces the one registered before
 sub register ($class, $priority, $name, $code) {
-  croak "The priority of the exit step $name is no integer"
-    if !defined $priority || $priority !~ /\A-?\d+\z/;
-  croak "The exit step $name is no code reference" if ref $code ne 'CODE';
-
-  my @kept = grep { $_->[1] ne $name } @Steps;
-  my $at   = grep { $_->[0] <= $priority } @kept;
-  splice @kept, $at, 0, [$priority, $name, $code];
-  @Steps = @kept;
+  $Steps->register($priority, $name, $code);
   return;
 }
 
 # The names of the steps, in the order they run
 sub steps ($class) {
-  return map { $_->[1] } @Steps;
+  return $Steps->names;
 }
 
 sub is_exiting () {
@@ -72,11 +65,14 @@ sub run ($class) {
   local @SIG{@signals} = ('IGNORE') x @signals;
   local $Exiting = 1;                             ## no critic (Variables::ProhibitLocalVars)
 
-  for my $step (@Steps) {
-    my (undef, $name, $code) = $step->@*;
-    try_catch($code,
-      sub ($error) { logger->error("At exit, $name failed: $error") });
-  }
+  # Every process that exits runs the steps, also a forked child: each step
+  # leaves what belongs to another process alone (see Sentry::Process)
+  Sentry::Process->detect_fork;
+  $Steps->run(
+    sub ($name, $error) {
+      logger->error("At exit, $name failed: $error");
+    }
+  );
   return;
 }
 
@@ -104,6 +100,11 @@ whose order depends on when the modules were loaded. A step that dies is logged;
 nevertheless, and the exit status stays as it was. While the steps run, the
 signals that stop the process gracefully (see
 L<Sentry::Runtime/"stops_gracefully_on">) are ignored.
+
+A forked child that exits normally runs the steps, too, after the
+resets of L<Sentry::Process>: its own requests end, and what it captured
+is sent. What belongs to its parent (the parent's session, requests and
+queued envelopes) is left to the parent.
 
 =head1 PRIORITIES
 

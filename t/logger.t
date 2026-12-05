@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Capture::Tiny qw(capture capture_stderr);
 use Sentry::Logger;
+use Sentry::Test::Clock;
 
 sub printed_contexts ($sentry_debug, @contexts) {
   local $ENV{SENTRY_DEBUG} = $sentry_debug;
@@ -64,19 +65,14 @@ describe 'Sentry::Logger' => sub {
   };
 
   describe 'warn() and error()' => sub {
-    my $logger;
-    my $now;
+    my ($logger, $clock);
 
     before each => sub {
-      $now    = 1000;
+      $clock  = Sentry::Test::Clock->freeze(1_000_000);
       $logger = Sentry::Logger->new(active_contexts => []);
     };
 
-    around sub ($example) {
-      no warnings 'redefine';
-      local *Time::HiRes::time = sub {$now};
-      $example->();
-    };
+    after each => sub { $clock->unfreeze };
 
     it 'print to STDERR without SENTRY_DEBUG' => sub {
       my ($stdout, $stderr) = capture {
@@ -92,9 +88,9 @@ describe 'Sentry::Logger' => sub {
       my $stderr = capture_stderr {
         $logger->error('down');
         $logger->error('other');
-        $now += 59;
+        $clock->advance(59);
         $logger->error('down');
-        $now += 2;
+        $clock->advance(2);
         $logger->error('down');
       };
 
@@ -104,7 +100,7 @@ describe 'Sentry::Logger' => sub {
 
     it 'forget expired messages' => sub {
       capture_stderr { $logger->error("message $_") for 1 .. 100 };
-      $now += 61;
+      $clock->advance(61);
       capture_stderr { $logger->error('new') };
 
       is_deeply [keys $logger->_last_reported->%*], ['[Sentry] ERROR: new'];

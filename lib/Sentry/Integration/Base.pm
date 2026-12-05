@@ -1,7 +1,6 @@
 package Sentry::Integration::Base;
 use Sentry::Base -base;
 
-use Sentry::Clock                ();
 use Sentry::DataScrubber         ();
 use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
@@ -269,7 +268,7 @@ sub add_query_source ($self, $span) {
   my $options = $client->get_options;
   return
     if !$options->{enable_db_query_source}
-    || (Sentry::Clock::now() - $span->start_timestamp) * _MS_PER_SECOND
+    || $span->elapsed * _MS_PER_SECOND
     <= ($options->{db_query_source_threshold_ms} // 0);
 
   my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,

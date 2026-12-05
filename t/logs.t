@@ -24,19 +24,15 @@ sub init (%options) {
   return;
 }
 
-# The logs of each envelope as Sentry gets them, without their timestamp
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
+
+# The logs of each envelope as Sentry gets them
 sub sent_batches () {
   return [
     map {
       my $envelope = $_;
-      [
-        map {
-          my %log = $_->%*;
-          delete $log{timestamp};
-          \%log;
-        } map { decode_json(encode_json($_->payload))->{items}->@* }
-        grep { $_->type eq 'log' } $envelope->items->@*
-      ]
+      [map { decode_json(encode_json($_->payload))->{items}->@* }
+        grep { $_->type eq 'log' } $envelope->items->@*]
     } $transport->envelopes->@*
   ];
 }
@@ -72,16 +68,22 @@ sub trace_id () {
 }
 
 describe 'Sentry::SDK->logger' => sub {
+  my $clock;
+
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     Sentry::Scope->_reset;
     init();
   };
+
+  after each => sub { $clock->unfreeze };
 
   it 'sends logs with the trace and the default attributes' => sub {
     Sentry::SDK->logger->info('Cache warmed up');
 
     is_deeply sent_logs,
       [{
+        timestamp       => EPOCH,
         level           => 'info',
         severity_number => 9,
         body            => 'Cache warmed up',
@@ -112,6 +114,7 @@ describe 'Sentry::SDK->logger' => sub {
 
       is_deeply sent_logs,
       [{
+        timestamp       => EPOCH,
         level           => 'warn',
         severity_number => 13,
         body            => 'Order 42 of jane failed',
@@ -225,6 +228,7 @@ describe 'Sentry::SDK->logger' => sub {
     is_deeply sent_logs,
       [
         {
+          timestamp       => EPOCH,
           level           => 'warn',
           severity_number => 13,
           body       => 'Fetching https://example.com/?token=[Filtered] failed',
@@ -236,6 +240,7 @@ describe 'Sentry::SDK->logger' => sub {
           ),
         },
         {
+          timestamp       => EPOCH,
           level           => 'info',
           severity_number => 9,
           body            => 'Sent Authorization: Bearer [Filtered]',
@@ -370,7 +375,6 @@ describe 'Sentry::SDK->logger' => sub {
 
   it 'sends a batch with the next log once the first waited long enough' =>
     sub {
-      my $clock = Sentry::Test::Clock->freeze;
       Sentry::SDK->logger->info('first');
       $clock->advance(4.9);
       Sentry::SDK->logger->info('in time');

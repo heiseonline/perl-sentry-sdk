@@ -3,10 +3,10 @@ use Sentry::Base -base;
 
 # https://develop.sentry.dev/sdk/expected-features/rate-limiting/
 
-use List::Util qw(max min);
-use Time::HiRes;
-use Time::Local  qw(timegm);
-use Sentry::Util qw(trim);
+use List::Util    qw(max min);
+use Sentry::Clock ();
+use Sentry::Util  qw(trim);
+use Time::Local   qw(timegm);
 
 use constant _ALL_CATEGORIES      => '';
 use constant _DEFAULT_RETRY_AFTER => 60;
@@ -21,10 +21,12 @@ use constant _MONTH_INDEX => do {
   +{ map { ($months[$_] => $_) } 0 .. $#months };
 };
 
-has _until => sub { {} };    # category => epoch
+# category => until when, by the monotonic clock: setting the system's
+# time must not end or prolong a limit
+has _until => sub { {} };
 
-sub is_limited ($self, $category, $now = Time::HiRes::time) {
-  return $self->limited_until($category) > $now;
+sub is_limited ($self, $category) {
+  return $self->limited_until($category) > Sentry::Clock::monotonic();
 }
 
 sub limited_until ($self, $category) {
@@ -34,13 +36,13 @@ sub limited_until ($self, $category) {
 # Every response may carry rate limits, not only 429. A 429 whose header
 # has no entry to read limits all categories like one without header.
 # $response: a Sentry::Transport::Response
-sub update ($self, $response, $now = Time::HiRes::time) {
+sub update ($self, $response) {
+  my $now     = Sentry::Clock::monotonic();
   my $limits  = $response->rate_limits // '';
   my $applied = grep { $self->_apply_limit($now, $_) } split /,/, $limits;
   return if $applied || !$response->is_rate_limited;
 
-  $self->_limit(_ALL_CATEGORIES, $now,
-    _retry_after($response->retry_after, $now));
+  $self->_limit(_ALL_CATEGORIES, $now, _retry_after($response->retry_after));
   return;
 }
 
@@ -63,14 +65,14 @@ sub _limit ($self, $category, $now, $seconds) {
   return;
 }
 
-# Seconds or an HTTP-date
-sub _retry_after ($value, $now) {
+# Seconds or an HTTP-date, which only the wall clock can tell the time to
+sub _retry_after ($value) {
   return _DEFAULT_RETRY_AFTER unless defined $value;
   return $value if $value =~ /^\d+$/;
 
   my $epoch = _http_date($value);
   return _DEFAULT_RETRY_AFTER unless defined $epoch;
-  return max 0, $epoch - $now;
+  return max 0, $epoch - Sentry::Clock::now();
 }
 
 # IMF-fixdate, the format servers must send (RFC 9110), e.g.
