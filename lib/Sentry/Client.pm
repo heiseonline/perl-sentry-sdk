@@ -50,8 +50,12 @@ has transport => sub ($self) {
     ref $transport ? $transport : $transport->from_options($self->_options);
 };
 has _closed => 0;
-has integrations =>
+
+# Read-only: the lookups by class and the integrations processing events
+# are derived from them once
+has _integrations =>
   sub ($self) { Sentry::Integration->resolve($self->_options) };
+sub integrations ($self) { $self->_integrations }
 
 # Like sentry-python's client with its batchers and session flusher: what
 # is sent in batches and how logs, metrics and sessions get there is kept
