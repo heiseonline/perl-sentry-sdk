@@ -7,6 +7,7 @@ use Sentry::JSON  qw(decode_json encode_json false true);
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
 use Sentry::Web::Request;
@@ -246,13 +247,25 @@ describe 'Release health' => sub {
     };
 
     it 'sends them at the end of a request at most every minute' => sub {
+      my $clock = Sentry::Test::Clock->freeze(1_767_225_600);    # a minute
       init();
-      Sentry::SDK->get_client->buffers->get('sessions')->interval(0);
       request();
-      my $after_one = scalar sessions->@*;
+      $clock->advance(59.9);
+      request();
+      my $within_a_minute = sessions;
+      $clock->advance(0.1);
       request();
 
-      is_deeply [$after_one, scalar sessions->@*], [1, 2];
+      is_deeply [$within_a_minute, sessions],
+        [
+          [],
+          [[
+            sessions => {
+              attrs => { release => 'app@1.0', environment => 'production' },
+              aggregates => [{ exited => 2 }, { exited => 1 }],
+            }
+          ]]
+        ];
     };
 
     it 'keeps errors outside of requests out of them' => sub {
