@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                   qw(sum0);
 use Sentry::Exception            ();
+use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
 use Sentry::Stacktrace::Registry ();
@@ -234,8 +235,7 @@ sub install ($self) {
     'prepare',
     sub ($integration, $orig, $dbh, @args) {
       return $orig->($dbh, @args) if $In_statement;
-      return $integration->_noting_error(sub {$dbh},
-        sub { $orig->($dbh, @args) });
+      return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
     }
   );
 
@@ -248,8 +248,7 @@ sub install ($self) {
     'connect',
     sub ($integration, $orig, @args) {
       local $Connecting = 1;    ## no critic (Variables::ProhibitLocalVars)
-      return $integration->_noting_error(\&_last_handle,
-        sub { $orig->(@args) });
+      return _noting_error(sub { $orig->(@args) });
     }
   );
 
@@ -403,29 +402,23 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   );
 }
 
-# Runs $code without a span, noting the error of the handle $handle returns
-# if it dies. Lean, for prepare: the application's $@ stays, $! and $? are
-# what $code leaves.
-sub _noting_error ($self, $handle, $code) {
+# Runs $code without a span, noting the error of $handle (by default the
+# last one used) if it dies. Guards take arguments rather than closures:
+# prepare is called often.
+sub _noting_error ($code, $handle = undef) {
   my $want  = wantarray;
-  my $since = Sentry::Stacktrace::Registry->serial;
-  my ($ok, $error, @result);
-  {
-    local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
-    $ok = eval {
-      if    ($want)         { @result = $code->() }
-      elsif (defined $want) { $result[0] = $code->() }
-      else                  { $code->() }
-      1;
-    };
-    $error = $@;
-  }
-  return $want ? @result : $result[0] if $ok;
+  my $guard = Sentry::Guard->new(\&_unwound, $handle);
+  my @result;
+  if    ($want)         { @result = $code->() }
+  elsif (defined $want) { $result[0] = $code->() }
+  else                  { $code->() }
+  $guard->dismiss;
+  return $want ? @result : $result[0];
+}
 
-  my ($errno, $child_error) = (0+ $!, $?);
-  Sentry::Integration::Base::guarded(sub { _note_error($handle->(), $error) });
-  ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
-  Sentry::Stacktrace::Registry->rethrow($error, $since);
+sub _unwound ($failed, $error, $handle) {
+  _note_error($handle // _last_handle(), $error) if defined $error;
+  return;
 }
 
 # Under RaiseError, DBI dies with a string naming the handle's error: the

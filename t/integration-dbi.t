@@ -4,7 +4,7 @@ use Local::Spec;
 
 use DBI;
 use Local::LinearTime qw(linear_ok);
-use Scalar::Util      qw(weaken);
+use Scalar::Util      qw(refaddr weaken);
 use Sentry::Client;
 use Sentry::Options;
 use Sentry::Scope;
@@ -692,6 +692,57 @@ describe 'Sentry::Integration::DBI' => sub {
       }
 
       ok !defined $inner;
+    };
+
+    # Noted while perl unwinds: catching and rethrowing would run the
+    # application's die handler once more
+    it 'leaves failing prepare and connect as without the SDK' => sub {
+      my %failing = (
+        prepare => sub ($handle_error) {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->prepare('SELEKT 1');
+        },
+        connect => sub ($handle_error) {
+          DBI->connect(
+            'dbi:SQLite:dbname=/nonexistent/dir/app.db',
+            '', '',
+            {
+              RaiseError  => 1,
+              PrintError  => 0,
+              HandleError => $handle_error
+            }
+          );
+        },
+      );
+
+      # What the application sees after the failure
+      my $seen = sub ($name) {
+        my $dies = 0;
+        Sentry::Stacktrace::Registry->clear;
+        local $SIG{__DIE__} = sub (@) { $dies++ };
+        Sentry::Integration::DieHandler->new->setup_once(sub { });
+        my $error = $error_of->(sub {
+          $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
+        });
+        my $last = $DBI::lasth;
+        return {
+          dies        => $dies,
+          error       => $error,
+          errsv       => $@,
+          errno       => 0+ $!,
+          child_error => $?,
+          last        => [$DBI::err, $DBI::errstr, $DBI::state],
+          handle      => [map { $last->$_ } qw(err errstr state)],
+          last_handle => refaddr $last,
+        };
+      };
+
+      my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+      Sentry::Scope->get_global_scope->set_client(
+        Sentry::Client->new(_options => { default_integrations => 0 }));
+      my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+
+      is_deeply \%with_sdk, \%without_sdk;
     };
 
     it 'leaves exceptions of the application and of HandleError alone' =>
