@@ -8,7 +8,10 @@ use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
 use Sentry::JSON qw(false true);
 use Sentry::Scope;
+use Sentry::Test::Clock;
 use Sentry::Tracing::Span;
+
+use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
 plan skip_all => 'Cache::Memcached not installed'
   if !eval { require Cache::Memcached; 1 };
@@ -22,9 +25,11 @@ my $peer   = {
 Sentry::Integration::CacheMemcached->new->setup_once;
 
 describe 'Sentry::Integration::CacheMemcached' => sub {
+  my $clock;
   my ($memd, $span);
 
   before each => sub {
+    $clock = Sentry::Test::Clock->freeze(EPOCH);
     Sentry::Scope->_reset;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
     $memd = Cache::Memcached->new(servers => [$server->address],
@@ -34,6 +39,8 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
   };
+
+  after each => sub { $clock->unfreeze };
 
   my $spans = sub {
     return [map { [$_->op, $_->description, $_->data, $_->status] }
@@ -158,22 +165,25 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
     is_deeply breadcrumbs(),
       [
         {
-          type     => 'query',
-          category => 'memcached',
-          message  => 'set a',
-          data     => { 'cache.write' => true },
+          timestamp => EPOCH,
+          type      => 'query',
+          category  => 'memcached',
+          message   => 'set a',
+          data      => { 'cache.write' => true },
         },
         {
-          type     => 'query',
-          category => 'memcached',
-          message  => 'get_multi a b',
-          data     => { 'cache.hit' => true },
+          timestamp => EPOCH,
+          type      => 'query',
+          category  => 'memcached',
+          message   => 'get_multi a b',
+          data      => { 'cache.hit' => true },
         },
         {
-          type     => 'query',
-          category => 'memcached',
-          message  => 'flush_all',
-          data     => { 'cache.write' => true },
+          timestamp => EPOCH,
+          type      => 'query',
+          category  => 'memcached',
+          message   => 'flush_all',
+          data      => { 'cache.write' => true },
         },
       ];
   };
