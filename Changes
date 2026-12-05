@@ -366,6 +366,19 @@ Revision history for Sentry-SDK
     - The spans of non-blocking Redis commands whose callback is never
       called (the connection was lost, the client was destroyed before
       reading the replies) end as failed instead of never.
+    - Log4perl: logconfess, logcroak, logcluck and logcarp (and their easy
+      mode functions) are recorded as one breadcrumb, event or Sentry log
+      per call: the message as message, the frames of the stack trace as
+      stack in the breadcrumb's data and the event's extra, as
+      code.stacktrace in the Sentry log's attributes. Log4perl logs such a
+      call a line at a time, so a single logconfess filled the 100
+      breadcrumbs, and with event_level at warning a logcluck sent an event
+      per line. The call is recorded before it dies or warns, so that the
+      event of an exception no eval catches contains its breadcrumb (when
+      it exits, with :no_extra_logdie_message, as it ends). The method
+      record of Sentry::Integration::Logging takes its options as key-value
+      pairs (breadcrumb_only, stack) instead of a positional flag, and dies
+      on unknown ones.
 
     Tracing
 
