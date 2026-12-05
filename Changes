@@ -15,34 +15,6 @@ Revision history for Sentry-SDK
       traces as they are sent (hashes with "lineno", source lines and
       variables), no longer as objects of the SDK. Migration: hooks that
       called methods of frames read the fields of Sentry's protocol.
-    - Exception values lose the place perl appends to messages (" at FILE
-      line N.", also with ", <FH> line N", in Mojolicious templates and
-      autodie's without the dot), which the frames show, and the
-      "...propagated at" lines of a bare die: values no longer differ by
-      line number, issue titles read like those of other languages, and
-      exceptions without stack trace (causes) group across code changes.
-      Only the last line loses it. Regexes of ignore_errors match the
-      message with the place as well. Issues of string exceptions get new
-      titles, causes may regroup once. Migration: adapt before_send
-      hooks, fingerprint rules and alerts that match the place in
-      exception values.
-    - Mojolicious: string exceptions of actions, hooks and bridges are
-      reported as strings (type Error, the frames and variables of the
-      die), as under any other server, instead of as the Mojo::Exception
-      Mojolicious wraps them in; the same failure opened different issues
-      per server, and exceptions of hooks lacked the variables of their
-      frames. Mojo::Exception objects the application throws keep their
-      type, and get the frames of the place they were thrown if they
-      carry none. ignore_errors classes match what the event reports.
-      Their issues regroup once. Migration: adapt before_send hooks,
-      fingerprint rules, alerts and ignore_errors entries that match the
-      type Mojo::Exception for string exceptions.
-    - Template Toolkit: a Template::Exception has the type
-      Template::Exception[<its type>]: file (a template missing or failing
-      to compile), undef, plugin or one the template throws (THROW) are no
-      longer one issue for an application dying with $tt->error.
-      Migration: adapt before_send hooks, fingerprint rules and alerts
-      that match the type Template::Exception.
 
   New features
 
@@ -53,9 +25,7 @@ Revision history for Sentry-SDK
       connections of the same statement were one issue, as Sentry groups
       by type and frames. Like sentry-python's exception classes per
       SQLSTATE of psycopg2. The exception the application gets is
-      unchanged. Issues of DBI errors regroup once; before_send hooks,
-      fingerprint rules and alerts matching the type Error for them need
-      the new type.
+      unchanged. Issues of DBI errors regroup once.
     - The options dist, server_name and sample_rate default to the
       environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
       SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,
@@ -150,6 +120,30 @@ Revision history for Sentry-SDK
       1000 references to one list, nested) took exponential time and
       memory to normalize. The data of an event is limited to 100,000
       values.
+
+    Issue grouping
+
+    - Exception values lose the place perl appends to messages (" at FILE
+      line N.", also with ", <FH> line N", in Mojolicious templates and
+      autodie's without the dot), which the frames show, and the
+      "...propagated at" lines of a bare die: values no longer differ by
+      line number, issue titles read like those of other languages, and
+      exceptions without stack trace (causes) group across code changes.
+      Only the last line loses it. Regexes of ignore_errors match the
+      message with the place as well.
+    - Mojolicious: string exceptions of actions, hooks and bridges are
+      reported as strings (type Error, the frames and variables of the
+      die), as under any other server, instead of as the Mojo::Exception
+      Mojolicious wraps them in; the same failure opened different issues
+      per server, and exceptions of hooks lacked the variables of their
+      frames. Mojo::Exception objects the application throws keep their
+      type, and get the frames of the place they were thrown if they
+      carry none. ignore_errors classes match what the event reports.
+    - Template Toolkit: a Template::Exception has the type
+      Template::Exception[<its type>]: file (a template missing or failing
+      to compile), undef, plugin or one the template throws (THROW) are no
+      longer one issue for an application dying with $tt->error.
+    - Issues affected by these changes regroup once.
 
     Other
 
