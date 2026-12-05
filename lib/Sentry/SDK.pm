@@ -560,8 +560,12 @@ Callbacks of non-blocking code run after the block that registered them has
 been left. Callbacks of L<Mojo::Promise>, L<Mojo::IOLoop> timers and
 non-blocking L<Mojo::UserAgent> requests take the scopes along (see
 L<Sentry::Integration::MojoIOLoop>), as do those of L<AnyEvent> (see
-L<Sentry::Integration::AnyEvent>) and L<AnyEvent::HTTP> requests; for
-others use L<Sentry::Scope/"bind_scopes">.
+L<Sentry::Integration::AnyEvent>), L<AnyEvent::HTTP> requests, L<Future>s
+and C<await> of L<Future::AsyncAwait> (see L<Sentry::Integration::Future>)
+and L<IO::Async> (see L<Sentry::Integration::IOAsync>); for others use
+L<Sentry::Scope/"bind_scopes">. Threads of L<Coro> start with clones of
+the scopes they were created in and keep them to themselves, whichever
+thread runs when (see L<Sentry::Integration::Coro>).
 
 =head1 TRACING
 
@@ -961,6 +965,20 @@ L<Mojo::UserAgent> requests, and their errors.
 
 Scopes of callbacks of L<AnyEvent> watchers, condition variables,
 L<AnyEvent::Handle> and L<AnyEvent::DNS>, with any backend.
+
+=item L<Sentry::Integration::Future>
+
+Scopes of callbacks of L<Future>s and of C<await> in async subs of
+L<Future::AsyncAwait>.
+
+=item L<Sentry::Integration::IOAsync>
+
+Scopes of callbacks given to L<IO::Async> loops and of the event handlers
+of its notifiers, with any loop class.
+
+=item L<Sentry::Integration::Coro>
+
+Scopes of their own for every L<Coro> thread.
 
 =item L<Sentry::Integration::FunctionsToTrace>
 

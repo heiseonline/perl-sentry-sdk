@@ -78,15 +78,17 @@ case $set_name in
     optional="$(prereqs runtime recommends) $(prereqs runtime suggests)"
     optional="$optional $(prereqs test recommends)"
     # Bindings of C libraries the runner may lack or have in another major
-    # version (Image::Magick 7 needs ImageMagick 7): their tests skip
-    # without them, the rest must not fail with them
-    with_c_libraries="Image::Magick XML::LibXSLT"
-    for module in $with_c_libraries; do
+    # version (Image::Magick 7 needs ImageMagick 7), and Coro and
+    # Future::XS, which reach into perl's internals and may not build on the
+    # newest perl yet: their tests skip without them, the rest must not fail
+    # with them
+    may_not_build="Image::Magick XML::LibXSLT Coro Future::XS"
+    for module in $may_not_build; do
       optional=$(tr ' ' '\n' <<<"$optional" | grep -vx "$module" | tr '\n' ' ')
     done
     # shellcheck disable=SC2086 # module names contain no whitespace
     install $optional
-    for module in $with_c_libraries; do
+    for module in $may_not_build; do
       install "$module" ||
         echo "::warning::$module not installed, its tests are skipped"
     done
