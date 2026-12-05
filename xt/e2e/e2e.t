@@ -679,9 +679,11 @@ subtest 'objects in S3-compatible storage' => sub {
   my $stored = $json->encode(api("projects/$org/$project/events/$invoice->{id}/json/"));
   is_deeply [$stored =~ /(e2e-secret-\w+|AWS4-HMAC-SHA256)/g], [], 'neither secret nor signature in the event';
 
-  # The error handler of the client API dies: the span has the status first
+  # The error handler of the client API dies: the span has the status first.
+  # A string, which Mojolicious wraps in a Mojo::Exception: reported as the
+  # string, as under any other server.
   my $error = $event{'frontend error /mirrors/'} or return fail 'no error of the mirror';
-  like $error->{title}, qr/\AMojo::Exception: SignatureDoesNotMatch: /, 'error: the answer of the storage';
+  like $error->{title}, qr/\AError: SignatureDoesNotMatch: /, 'error: the answer of the storage';
   my $mirror = $event{'frontend transaction /mirrors/'};
   my @refused = spans($mirror, origin => 'auto.http.net_amazon_s3');
   is_deeply [map { { $_->%{qw(description status)}, key => $_->{data}{'aws.s3.key'} } } @refused],
