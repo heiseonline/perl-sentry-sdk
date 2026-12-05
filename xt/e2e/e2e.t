@@ -483,11 +483,18 @@ subtest 'release health' => sub {
 # Check-ins of the jobs, the monitor created from their configuration
 subtest 'cron monitors' => sub {
   my %expected = ('stock-sync' => 'error', EXTENDED ? ('order-summary' => 'ok') : ());
+  # Sentry processes check-ins apart from events, so they may come later
+  my $deadline = time + WAIT_SENTRY;
   for my $slug (sort keys %expected) {
-    my ($check_in) = grep {
-      ($_->{environment} // '') eq $ENV{SENTRY_ENVIRONMENT}
-        && iso_time($_->{dateCreated}) >= $jobs_started - 5
-    } (eval { api("organizations/$org/monitors/$slug/checkins/") } // [])->@*;
+    my $check_in;
+    while (1) {
+      ($check_in) = grep {
+        ($_->{environment} // '') eq $ENV{SENTRY_ENVIRONMENT}
+          && iso_time($_->{dateCreated}) >= $jobs_started - 5
+      } (eval { api("organizations/$org/monitors/$slug/checkins/") } // [])->@*;
+      last if ($check_in && $check_in->{status} ne 'in_progress') || time > $deadline;
+      sleep POLL_SECONDS;
+    }
     is $check_in && $check_in->{status}, $expected{$slug}, "$slug: status of its check-in";
     ok $check_in && $check_in->{duration}, "$slug: with its duration";
   }
