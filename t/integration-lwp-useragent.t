@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Options    qw(set_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
+use Local::Scopes     qw(fresh_scopes);
 use Scalar::Util 'looks_like_number';
 use Mock::LWP::UserAgent;
 use Sentry::Client;
@@ -17,7 +18,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   my $integration;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $integration = Sentry::Integration::LwpUserAgent->new;
     Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { integrations => [$integration] }));

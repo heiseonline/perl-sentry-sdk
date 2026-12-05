@@ -6,6 +6,7 @@ use File::Temp qw(tempdir);
 use Local::LineServer;
 use Local::Options  qw(set_options);
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Net::FTP;
 use Sentry::Client;
 use Sentry::Integration::NetFTP;
@@ -74,7 +75,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
   my ($server, $span, $server_data);
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     my $integration = Sentry::Integration::NetFTP->new;
     Sentry::Scope->get_global_scope->set_client(
       Sentry::Client->new(_options => { integrations => [$integration] }));

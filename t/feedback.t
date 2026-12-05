@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::JSON   qw(decode_json);
 use Sentry::SDK;
 use Sentry::Scope;
@@ -30,7 +31,7 @@ sub sent () {
 
 describe 'Sentry::SDK->capture_feedback' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init();
   };
 

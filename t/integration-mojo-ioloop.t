@@ -5,6 +5,7 @@ use Local::NeedsMojolicious;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
+use Local::Scopes qw(fresh_scopes);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
@@ -81,7 +82,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
   my $transport;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $transport = Mock::Sentry::Transport::HTTP->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       transport => $transport,
@@ -90,7 +91,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
   };
 
   after each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   describe 'runs callbacks in the scopes they were registered in:' => sub {

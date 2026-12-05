@@ -4,6 +4,7 @@ use Local::Spec;
 use Local::NeedsMojolicious;
 
 use Local::HttpStatus qw(HTTP_CREATED);
+use Local::Scopes     qw(fresh_scopes);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
 use Mojolicious;
@@ -23,8 +24,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
   my $span;
 
   before each => sub {
-    Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    fresh_scopes(Sentry::Client->new);
 
     Sentry::Integration::MojoUserAgent->new->setup_once(sub { });
 

@@ -7,6 +7,7 @@ use Sentry::Integration::Patcher qw(restore_all when_loaded);
 # Local::Spec exports its own around()
 sub patch_around { Sentry::Integration::Patcher::around(@_) }
 use Local::Capture            qw(stderr_of);
+use Local::Scopes             qw(fresh_scopes);
 use List::Util                ();
 use Sentry::Scope             ();
 use Sentry::SDK               ();
@@ -363,7 +364,7 @@ describe 'Sentry::Integration::Patcher' => sub {
       $INC{'Lazy/BeforeTransaction.pm'} = __FILE__;
       Sentry::Scope->get_current_scope->start_transaction({ name => 'job' });
       Sentry::SDK->close;
-      Sentry::Scope->_reset;
+      fresh_scopes();
 
       is $ran, 1;
     };

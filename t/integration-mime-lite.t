@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::LineServer;
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::MIMELite;
 use Sentry::Integration::NetSMTP;
@@ -22,7 +23,7 @@ describe 'Sentry::Integration::MIMELite' => sub {
   my ($span, $message);
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     my @integrations = map { $_->new }
       qw(Sentry::Integration::MIMELite Sentry::Integration::NetSMTP);
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(

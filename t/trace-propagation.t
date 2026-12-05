@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Capture       qw(stderr_of);
 use Local::IncomingTrace qw(:all);
+use Local::Scopes        qw(fresh_scopes);
 use Local::Sent          qw(payloads_sent);
 use Sentry::SDK;
 use Sentry::Tracing::Baggage qw(sentry_entries);
@@ -31,7 +32,7 @@ sub envelopes_of ($type) {
 
 describe 'Continuing a trace' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   my $continued = sub ($sentry_trace, $baggage = undef) {
@@ -302,7 +303,7 @@ describe 'Continuing a trace' => sub {
 
 describe 'get_traceparent() and get_baggage()' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   it 'are of the active span while tracing is enabled' => sub {

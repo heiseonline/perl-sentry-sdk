@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
 use Errno          ();
 use Sentry::Client;
 use Sentry::Integration;
@@ -128,8 +129,7 @@ describe 'in_span()' => sub {
     my ($parent, @handled, @statuses, $error);
 
     before each => sub {
-      Sentry::Scope->_reset;
-      Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+      fresh_scopes(Sentry::Client->new);
       $parent = Sentry::Tracing::Span->new;
       Sentry::Scope->get_current_scope->set_span($parent);
       (@handled, @statuses) = ();
@@ -201,8 +201,7 @@ describe 'in_active_span()' => sub {
   my $parent;
 
   before each => sub {
-    Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    fresh_scopes(Sentry::Client->new);
     $parent = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($parent);
   };

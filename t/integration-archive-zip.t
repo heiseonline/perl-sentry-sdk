@@ -11,6 +11,7 @@ use Archive::Zip   qw(:ERROR_CODES);
 use Cwd            qw(getcwd);
 use File::Temp     qw(tempdir);
 use Local::Options qw(set_options);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::ArchiveZip;
 use Sentry::Scope;
@@ -19,7 +20,7 @@ use Sentry::Tracing::Span;
 my $integration;
 
 sub with_client () {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::ArchiveZip->new;
   Sentry::Scope->get_global_scope->set_client(
     Sentry::Client->new(_options => { integrations => [$integration] }));

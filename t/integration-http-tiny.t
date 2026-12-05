@@ -6,6 +6,7 @@ use HTTP::Tiny;
 use Local::HttpServer;
 use Local::Options  qw(set_options);
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
@@ -38,7 +39,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
   my $span;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $integration = Sentry::Integration::HttpTiny->new;
     Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
       _options => {

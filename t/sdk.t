@@ -8,6 +8,7 @@ use Exception::Class ('My::SDK::Exception');
 use Local::Capture qw(stderr_of);
 use Cwd            ();
 use Local::Options qw(unset_options);
+use Local::Scopes  qw(fresh_scopes);
 use Sentry::Logger 'logger';
 use Sentry::Scope;
 use Sentry::SDK;
@@ -72,7 +73,7 @@ sub bind_client ($client) {
 
 describe 'Sentry::SDK' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
   };
 
   it 'has a $VERSION' => sub {

@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
 use File::Temp     ();
 use Sentry::Attachment;
 use Sentry::SDK;
@@ -36,7 +37,7 @@ sub temp_file ($content) {
 
 describe 'Attachments' => sub {
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init();
   };
 

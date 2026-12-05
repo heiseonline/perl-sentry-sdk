@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::NeedsMojolicious;
+use Local::Scopes qw(fresh_scopes);
 
 use File::Temp qw(tempdir);
 use Mojo::Exception;
@@ -84,7 +85,7 @@ describe 'Sentry::Integration::MojoTemplate' => sub {
   my $integration;
 
   before each => sub {
-    Sentry::Scope->_reset;
+    fresh_scopes();
     $integration = Sentry::Integration::MojoTemplate->new(
       tracing        => 1,
       fix_stacktrace => 1,

@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::FakeServer;
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::Redis;
 use Sentry::JSON qw(false true);
@@ -19,7 +20,7 @@ my ($host, $port) = ('127.0.0.1', $server->port);
 my $integration;
 
 my $init = sub (%options) {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::Redis->new(%options);
   Sentry::Scope->get_global_scope->set_client(
     Sentry::Client->new(_options => { integrations => [$integration] }));

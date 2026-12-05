@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::FakeServer;
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::CacheMemcached;
 use Sentry::JSON qw(false true);
@@ -25,8 +26,7 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
   my ($memd, $span);
 
   before each => sub {
-    Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    fresh_scopes(Sentry::Client->new);
     $memd = Cache::Memcached->new(servers => [$server->address],
       namespace => 'app:');
     $memd->flush_all;

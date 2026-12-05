@@ -7,6 +7,7 @@ use IPC::Cmd        ();
 use IPC::Open2      qw(open2);
 use IPC::Open3      qw(open3);
 use Local::Recorded qw(breadcrumbs);
+use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::Subprocess qw(command_description);
 use Sentry::Scope;
@@ -16,7 +17,7 @@ use Sentry::Util qw(as_sdk_io);
 my $integration;
 
 my $init = sub (%options) {
-  Sentry::Scope->_reset;
+  fresh_scopes();
   $integration = Sentry::Integration::Subprocess->new;
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
     _options => { integrations => [$integration], %options }

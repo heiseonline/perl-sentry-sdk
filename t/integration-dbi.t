@@ -5,6 +5,7 @@ use Local::Spec;
 use DBI;
 use Local::LinearTime qw(linear_ok);
 use Local::Client     qw(init_db_client);
+use Local::Scopes     qw(fresh_scopes);
 use Scalar::Util      qw(refaddr weaken);
 use Sentry::Scope;
 use Sentry::Integration::DBI;
@@ -43,7 +44,7 @@ describe 'Sentry::Integration::DBI' => sub {
       { RaiseError => 1, PrintError => 0 });
     $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
 
-    Sentry::Scope->_reset;
+    fresh_scopes();
     init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);

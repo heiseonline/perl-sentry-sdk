@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Options qw(set_options);
 use Local::Capture qw(stderr_of);
+use Local::Scopes  qw(fresh_scopes);
 use Data::Dumper   ();
 use Scalar::Util   qw(refaddr);
 use Sentry::Attachment;
@@ -208,7 +209,7 @@ describe 'Sentry::Scope' => sub {
       my $process;
 
       before each => sub {
-        Sentry::Scope->_reset;
+        fresh_scopes();
         $process = Sentry::Scope->get_isolation_scope;
       };
 
@@ -448,7 +449,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'are merged for events, but for those of a single scope' => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
       my $client = Sentry::Client::NoOp->new;
       my $merged = Sentry::Scope->new(%given)->_merged($client);
 
@@ -637,7 +638,7 @@ describe 'Sentry::Scope' => sub {
     }
 
     after each => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
     };
 
     it 'limits breadcrumb items' => sub {
@@ -719,7 +720,7 @@ describe 'Sentry::Scope' => sub {
     my $transport;
 
     before each => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
       $transport = Mock::Sentry::Transport::HTTP->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => $transport,
@@ -728,7 +729,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     after each => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
     };
 
     sub sent_event ($transport) {
@@ -926,7 +927,7 @@ describe 'Sentry::Scope' => sub {
       };
 
     it 'capture nothing with the client of an SDK not initialized' => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
       my $event_id = Sentry::Scope->get_current_scope->capture_message('no');
 
       is_deeply [ref Sentry::Scope->get_client, $event_id],
@@ -962,7 +963,7 @@ describe 'Sentry::Scope' => sub {
     }
 
     before each => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
       $transport = Mock::Sentry::Transport::HTTP->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         _options  => { traces_sample_rate => 1 },
@@ -971,7 +972,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     after each => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
     };
 
     it 'sends the transaction in the scopes it was started in' => sub {
@@ -1121,7 +1122,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'returns an unsampled transaction without a client' => sub {
-      Sentry::Scope->_reset;
+      fresh_scopes();
 
       is_deeply [ref start({ name => 'foo' }), start({})->sampled],
         ['Sentry::Tracing::Transaction', 0];
