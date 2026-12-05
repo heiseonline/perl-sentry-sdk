@@ -435,8 +435,10 @@ sub capture_log ($self, $log, $scope = undef) {
       severity_number => $number,
       body            => "$log->{body}",
       $self->_trace_fields($scope),
-      attributes =>
-        { $self->_default_attributes($scope), ($log->{attributes} // {})->%* },
+      attributes => {
+        $self->_default_attributes($scope),
+        $self->_scrubbed_attributes($log->{attributes})->%*
+      },
     }
   );
   return;
@@ -471,7 +473,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
       attributes => {
         $self->_default_attributes($scope),
         'sentry.timestamp.sequence' => $sequence,
-        ($metric->{attributes} // {})->%*
+        $self->_scrubbed_attributes($metric->{attributes})->%*
       },
     }
   );
@@ -511,6 +513,17 @@ sub _default_attributes ($self, $scope) {
   return
     map { ($_ => $attributes{$_}) }
     grep { defined $attributes{$_} } keys %attributes;
+}
+
+# The application's attributes are scrubbed like the extra data of an
+# event, by the event scrubber in effect: it may scrub nothing else
+sub _scrubbed_attributes ($self, $attributes) {
+  return {} if !$attributes;
+  my $scrubber = $self->_event_scrubber or return $attributes;
+  my $scrubbed = $scrubber->event({ extra => $attributes });
+  return
+       ref $scrubbed eq 'HASH'
+    && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {};
 }
 
 sub _sdk ($self) {

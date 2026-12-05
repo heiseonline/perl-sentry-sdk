@@ -149,6 +149,14 @@ describe 'Sentry::SDK->metrics' => sub {
       ];
     };
 
+  it 'scrubs the given attributes like event data' => sub {
+    Sentry::SDK->metrics->count('logins', 1,
+      { attributes => { api_key => 'k-123', method => 'form' } });
+
+    is_deeply [map { [$_->{attributes}->@{qw(api_key method)}] }
+        sent_metrics->@*], [[string('[Filtered]'), string('form')]];
+  };
+
   it 'sends batches of 1000 right away' => sub {
     Sentry::SDK->metrics->count('n') for 1 .. 1001;
     my $before_flush = scalar $transport->envelopes->@*;

@@ -1203,11 +1203,11 @@ host can send personal data without changing its code.
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by C<[Filtered]>, in addition to the built-in list (see
 L<Sentry::DataScrubber>): in the request data, C<extra>, C<user> and the
-data of breadcrumbs and spans, also those the application sets; not in
-contexts and tags, as in sentry-python. Strings match names equal to them
-apart from case and separators, regexes are matched against the name. The
-session cookie of L<Mojolicious::Plugin::SentrySDK> is filtered
-automatically.
+data of breadcrumbs and spans, also those the application sets, and the
+attributes of logs and metrics; not in contexts and tags, as in
+sentry-python. Strings match names equal to them apart from case and
+separators, regexes are matched against the name. The session cookie of
+L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
 
 =head3 event_scrubber
 
@@ -1215,14 +1215,17 @@ automatically.
     event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
   });
 
-What scrubs the data the application sets on events (C<extra>, C<user>,
-the data of breadcrumbs and spans, a request set on an event) before
+What scrubs the data the application sets on events (C<extra>, C<user>, the
+data of breadcrumbs and spans, a request set on an event) before
 L</before_send>, like sentry-python's option of that name: an object with
 an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
-event and returns the scrubbed copy. Defaults to a L<Sentry::DataScrubber>
-with L</denylist>, L</send_default_pii> and L</max_request_body_size>. A
-false value other than C<undef> (e.g. C<0>) turns this scrubbing off; the
-request data the SDK collects is scrubbed anyway, by those options.
+event and returns the scrubbed copy. The attributes of logs and metrics are
+passed to it as the C<extra> data of an event of their own, before
+L</before_send_log> and L</before_send_metric>. Defaults to a
+L<Sentry::DataScrubber> with L</denylist>, L</send_default_pii> and
+L</max_request_body_size>. A false value other than C<undef> (e.g. C<0>)
+turns this scrubbing off; the request data the SDK collects is scrubbed
+anyway, by those options.
 
 =head3 max_request_body_size
 
@@ -1516,8 +1519,9 @@ Called for each log (see L</LOGS>) before it is buffered for
 sending: return the (modified) log, or C<undef> to drop it. The log has the
 fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
 C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
-(while a span is active) and C<attributes>, a hash of plain values; the
-hint is empty.
+(while a span is active) and C<attributes>, a hash of plain values,
+scrubbed like the extra data of events (see L</denylist>); the hint is
+empty.
 
 =head3 before_send_metric
 

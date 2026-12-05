@@ -70,6 +70,13 @@ Revision history for Sentry-SDK
       it: older Sentry versions (self-hosted) read only db.system for
       their Queries view.
 
+    Privacy
+
+    - The attributes of logs and metrics are scrubbed like the extra data
+      of events (denylist, event_scrubber), before before_send_log and
+      before_send_metric: logger->info("...", { password => ... }) sent the
+      password.
+
     Options
 
     - An invalid callback given per request (update_callbacks, e.g. by the
