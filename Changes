@@ -144,6 +144,33 @@ Revision history for Sentry-SDK
       before_send_metric: logger->info("...", { password => ... }) sent the
       password.
 
+    Grouping
+
+    - Errors at different code of the same function, and in particular of
+      different anonymous subroutines of a package (all route callbacks of
+      a Mojolicious::Lite application, Try::Tiny blocks, promise and event
+      loop callbacks), were one issue: Sentry groups the frames of Perl by
+      module or file and function, never by line or code. Events with a
+      stack trace now get the fingerprint ['{{ default }}', <source line of
+      each frame>], picked and trimmed as Sentry does it for Python. Issues
+      with such frames regroup once; as with Python, editing a line of a
+      frame starts a new issue. The new option group_by_context_line (on
+      by default) turns it off, e.g. once Sentry groups Perl by code
+      itself. A fingerprint of the application, also one set by
+      before_send, is left alone.
+    - Anonymous route callbacks of Mojolicious (all those of a
+      Mojolicious::Lite application) and anonymous run modes of
+      CGI::Application were all named PACKAGE::__ANON__ in stack traces.
+      They are named after their route ("main::GET /users/:id") or run
+      mode ("My::App::start (run mode)") now, which stays when their code
+      is edited. The names show in Carp messages and profilers as well.
+    - Frames of Try::Tiny blocks in scripts compiled into packages named
+      after their path (Plack's .psgi files, ModPerl::Registry, CGI::Compile)
+      named the encoded path in their function ("Plack::Sandbox::_2fapp_2f
+      ...::try {...} "), so each deploy directory started new issues. They
+      are named like other subroutines of those scripts now
+      ("Plack::Sandbox::try {...} ").
+
     Event data
 
     - Byte strings that are valid UTF-8 (CGI parameters, DBI values, die

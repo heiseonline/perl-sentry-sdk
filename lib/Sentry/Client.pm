@@ -14,6 +14,7 @@ use Socket                           qw(AF_INET AF_INET6 inet_ntop inet_pton);
 use Sentry::DataScrubber             ();
 use Sentry::DSN                      ();
 use Sentry::Exception                ();
+use Sentry::Grouping                 ();
 use Sentry::Scope                    ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
@@ -976,6 +977,18 @@ sub _prepare_event ($self, $event, $scope, $hint = undef) {
   return $scrubber ? $scrubber->event($normalized) : $normalized;
 }
 
+# Until Sentry groups perl by the code of the frames, as it does Python.
+# After before_send: a fingerprint it sets wins, source lines it removes
+# stay out. A copy: before_send may have returned data of its own.
+sub _grouped_by_context_line ($self, $event) {
+  return $event
+    if !$self->_options->{group_by_context_line}
+    || defined $event->{type}
+    || defined $event->{fingerprint};
+  my @lines = Sentry::Grouping->context_lines($event) or return $event;
+  return { $event->%*, fingerprint => ['{{ default }}', @lines] };
+}
+
 # Event processors and hooks must see the frames as they are sent, not the
 # objects of the SDK. Only now: building the frames reads source files,
 # which events dropped by sampling or ignore_errors don't need. Copies: the
@@ -1077,6 +1090,7 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
 
   # After the callbacks, which often set tags
   $prepared = _with_normalized_tags($prepared);
+  $prepared = $self->_grouped_by_context_line($prepared);
 
   _count_for_session($prepared, $scope, %how)
     if !$is_transaction && !$is_feedback;
