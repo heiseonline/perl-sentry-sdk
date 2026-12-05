@@ -66,9 +66,9 @@ sub enter ($class, $context) {
   return $token;
 }
 
-# Internal (see Sentry::Scope->set_scopes): puts $context in effect in place
-# of the active one. The tokens entered before still restore what was in
-# effect before them.
+# Internal (Sentry::Scope->_reset, FastCGI): puts $context in effect in
+# place of the active one. The tokens entered before still restore what
+# was in effect before them.
 sub replace ($class, $context) {
   _check($context);
   my $previous = $Frame->{context};
@@ -239,7 +239,9 @@ blocks of L</run> and the tokens the thread is in.
 
 =head2 replace
 
-Internal, for L<Sentry::Scope/"set_scopes">.
+Internal: puts the context in effect in place of the one in effect, and
+returns that one. The tokens entered before still restore what was in
+effect before them.
 
 =head1 TOKENS
 

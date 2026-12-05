@@ -45,10 +45,12 @@ Revision history for Sentry-SDK
       Tokens are restored like nested blocks are left: restoring one also
       ends those entered after it, and one entered outside the block in
       effect, in a block that was left, or restored before, restores
-      nothing (logged with debug). with_scope now puts back both scopes
-      when it ends, also when set_scopes replaced them inside. The
-      integrations of mod_perl, FastCGI, AnyEvent, Mojo, Future, IO::Async,
-      Coro, Plack and GraphQL::Client use it.
+      nothing (logged with debug). The integrations of mod_perl, FastCGI,
+      AnyEvent, Mojo, Future, IO::Async, Coro, Plack and GraphQL::Client
+      use it. Sentry::Scope->set_scopes, which put a pair of scopes in
+      effect and returned the previous pair, is gone: tokens replace it
+      (Sentry::Scope::Context->enter and restore), or use_scopes where a
+      block encloses the work.
     - Integrations add to or drop the events of the clients using them with
       the method process_event($event, $hint, $client) (see
       Sentry::Integration::Base), like sentry-javascript's processEvent.

@@ -211,17 +211,6 @@ sub bind_scopes ($class, $cb) {
   return Sentry::Scope::Context->bind($cb);
 }
 
-# Puts the given scopes in effect in place of those in effect, and returns
-# those. Superseded by Sentry::Scope::Context->enter, whose token knows
-# whether it may restore.
-sub set_scopes ($class, $isolation, $current) {
-  my $previous
-    = Sentry::Scope::Context->replace(
-      Sentry::Scope::Context->new(isolation => $isolation, current => $current)
-    );
-  return ($previous->isolation, $previous->current);
-}
-
 # Fresh scopes in place of those in effect, see Sentry::Test
 sub _reset ($class = __PACKAGE__) {
   $Global_scope = Sentry::Scope->new;
@@ -916,14 +905,6 @@ Runs the callback with the given scopes in effect, e.g. a callback of
 non-blocking code in the scopes of the code that registered it. Returns the
 callback's result and rethrows its exceptions; dies unless given two
 L<Sentry::Scope> objects. See L<Sentry::Scope::Context/"run">.
-
-=head2 set_scopes
-
-  my @previous = Sentry::Scope->set_scopes($isolation, $current);
-
-Puts the given scopes in effect in place of those in effect, and returns
-those. Superseded by L<Sentry::Scope::Context/"enter">, whose token knows
-whether restoring is still right; use L</use_scopes> where a block does.
 
 =head2 trace_propagation
 

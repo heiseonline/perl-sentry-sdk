@@ -318,15 +318,6 @@ describe 'Sentry::Scope::Context' => sub {
 
       is_deeply $bound->(), scopes('bound');
     };
-
-    it 'switches the scopes with set_scopes, as before' => sub {
-      my $context = named('set');
-      my @previous
-        = Sentry::Scope->set_scopes($context->isolation, $context->current);
-
-      is_deeply [[map { $_->tags->{scope} } @previous], in_effect()],
-        [scopes('outer'), scopes('set')];
-    };
   };
 };
 
