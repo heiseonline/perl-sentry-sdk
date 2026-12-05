@@ -6,6 +6,7 @@ use Capture::Tiny qw(capture_stderr);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
 use Sentry::JSON qw(decode_json encode_json true);
+use JSON::PP     ();
 use POSIX        ();
 use Sentry::SDK;
 use Sentry::Scope;
@@ -212,6 +213,62 @@ describe 'Sentry::SDK->logger' => sub {
           user        => 'jane',
         },
       ];
+  };
+
+  it 'scrubs credentials in the body and the parameters' => sub {
+    Sentry::SDK->logger->warn('Fetching %s failed',
+      ['https://jane:pw@example.com/?token=t']);
+    Sentry::SDK->logger->info('Sent Authorization: Bearer abc123');
+
+    is_deeply sent_logs,
+      [
+        {
+          level           => 'warn',
+          severity_number => 13,
+          body       => 'Fetching https://example.com/?token=[Filtered] failed',
+          trace_id   => trace_id,
+          attributes => attributes(
+            'sentry.message.template'    => 'Fetching %s failed',
+            'sentry.message.parameter.0' =>
+            'https://example.com/?token=[Filtered]',
+          ),
+        },
+        {
+          level           => 'info',
+          severity_number => 9,
+          body            => 'Sent Authorization: Bearer [Filtered]',
+          trace_id        => trace_id,
+          attributes      => attributes(),
+        }
+      ];
+  };
+
+  it 'scrubs objects as their string, keeps booleans' => sub {
+
+    package My::Url {
+      use overload '""' => sub { $_[0]{url} }, fallback => 1;
+    }
+    Sentry::SDK->logger->info(
+      'Fetched',
+      {
+        endpoint =>
+          bless({ url => 'https://jane:pw@example.com/' }, 'My::Url'),
+        flag => JSON::PP::true,
+      }
+    );
+
+    is_deeply sent_logs->[0]{attributes},
+      attributes(
+        endpoint => 'https://example.com/',
+        flag     => { type => 'boolean', value => true },
+      );
+  };
+
+  it 'drops attributes that are no hash' => sub {
+    Sentry::Scope->get_current_scope->capture_log(
+      { level => 'info', body => 'Listed', attributes => [1, 2] });
+
+    is_deeply sent_logs->[0]{attributes}, attributes();
   };
 
   it 'sends cyclic attributes, scrubbed or not' => sub {

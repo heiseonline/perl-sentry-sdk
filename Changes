@@ -211,6 +211,11 @@ Revision history for Sentry-SDK
       sensitive query and fragment parameters, and bearer tokens, basic
       credentials, passwords of DBI data sources and private keys (PEM)
       become [Filtered]. New method Sentry::DataScrubber->text.
+    - The same applies to the message of events and breadcrumbs and to
+      the body of logs, e.g. what Mojo::Log or Log::Log4perl logged:
+      $log->info("fetching $url") sent the password in $url. Exception
+      values, span descriptions, tags and contexts are left alone, as in
+      sentry-python.
     - Named arguments in lists, e.g. the local variable
       @login = (user => 'jane', password => '...'), sent the password: only
       the keys of hashes were checked. A list whose elements at even
@@ -234,9 +239,10 @@ Revision history for Sentry-SDK
       password.
     - A log or metric whose attributes held a cyclic structure (a tree
       whose nodes point back to their parent) hung the process: scrubbing
-      recursed endlessly. Their lists and hashes are normalized like event
-      data now, cycles broken, before they are scrubbed; Sentry::DataScrubber
-      breaks cycles itself as well.
+      recursed endlessly. Their references are normalized like event data
+      now, cycles broken and objects (e.g. a URI) turned into their string
+      or TO_JSON data, before they are scrubbed; Sentry::DataScrubber breaks
+      cycles itself as well. Attributes that are no hash are left out.
 
     Grouping
 

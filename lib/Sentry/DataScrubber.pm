@@ -494,14 +494,13 @@ sub event ($self, $event) {
   }
   for my $key (qw(breadcrumbs spans)) {
     next if ref $event->{$key} ne 'ARRAY';
-    $scrubbed{$key} = [
-      map {
-        ref $_ eq 'HASH' && ref $_->{data} eq 'HASH'
-          ? { $_->%*, data => $self->_scrub_event_data($_->{data}) }
-          : $_
-      } $event->{$key}->@*
-    ];
+    $scrubbed{$key}
+      = [map { $self->_with_scrubbed_data($_) } $event->{$key}->@*];
   }
+  $scrubbed{logentry} = $self->_logentry($event->{logentry})
+    if ref $event->{logentry} eq 'HASH';
+  $scrubbed{message} = $self->text($event->{message})
+    if defined $event->{message};
   $scrubbed{request} = $self->_request($event->{request})
     if ref $event->{request} eq 'HASH';
   for my $key (qw(exception threads)) {
@@ -522,6 +521,32 @@ sub event ($self, $event) {
     trace => { $trace->%*, data => $self->_scrub_event_data($trace->{data}) }
     }
     if ref $trace eq 'HASH' && ref $trace->{data} eq 'HASH';
+  return \%scrubbed;
+}
+
+# Of breadcrumbs and spans; the message of breadcrumbs is often a log
+# message
+sub _with_scrubbed_data ($self, $item) {
+  return $item if ref $item ne 'HASH';
+  my %scrubbed = $item->%*;
+  $scrubbed{data} = $self->_scrub_event_data($item->{data})
+    if ref $item->{data} eq 'HASH';
+  $scrubbed{message} = $self->text($item->{message})
+    if defined $item->{message};
+  return \%scrubbed;
+}
+
+sub _logentry ($self, $logentry) {
+  my %scrubbed = $logentry->%*;
+  defined $logentry->{$_} and $scrubbed{$_} = $self->text($logentry->{$_})
+    for qw(message formatted);
+  # Positional: no list of named arguments
+  my $params = $logentry->{params};
+  $scrubbed{params}
+    = ref $params eq 'ARRAY'
+    ? [map { ref $_ ? $self->_scrub_event_data($_) : $self->text($_) } @$params]
+    : $self->_scrub_event_data($params)
+    if ref $params;
   return \%scrubbed;
 }
 
@@ -834,12 +859,14 @@ A copy of the event with what the application sets on it scrubbed, like
 the C<EventScrubber> of Sentry's Python SDK: the request (as described
 above; a C<query_string> may be a string), C<extra>, C<user> and the
 C<data> of breadcrumbs and spans (the transaction's own in its trace
-context too), recursively. Keys named like headers are scrubbed like them
-there, e.g. C<HTTP_COOKIE> in a copy of the environment; without
-C<send_default_pii>, keys of personal data (C<ip_address>,
-C<remote_addr>) are filtered as well. Headers and query strings may also
-be lists of pairs. Other contexts and tags are left alone, as in
-Sentry's Python SDK.
+context too), recursively, and the variables of stack trace frames. Keys
+named like headers are scrubbed like them there, e.g. C<HTTP_COOKIE> in a
+copy of the environment; without C<send_default_pii>, keys of personal
+data (C<ip_address>, C<remote_addr>) are filtered as well. Headers and
+query strings may also be lists of pairs. The message (C<logentry> and
+C<message>) and the messages of breadcrumbs are scrubbed by their form,
+see L</"text">. Other contexts and tags are left alone, as in Sentry's
+Python SDK.
 
 =head2 is_sensitive
 

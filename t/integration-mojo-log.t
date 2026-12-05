@@ -286,6 +286,34 @@ describe 'Sentry::Integration::MojoLog' => sub {
       ];
   };
 
+  it 'scrubs credentials in messages, breadcrumbs and Sentry logs' => sub {
+    init(sdk => { enable_logs => 1 }, logs_level => 'info');
+    my $log = new_log(level => 'debug');
+    $log->info('fetching', 'https://jane:pw@example.com/?token=t');
+    $log->error('failed with Bearer abc123');
+    my $event = decode_json(encode_json($transport->events->[0]));
+
+    is_deeply [
+      summary($event),
+      [map { $_->{message} } $event->{breadcrumbs}->@*],
+      integration_logs($transport),
+      ],
+      [
+        message_event(error => 'failed with Bearer [Filtered]'),
+        ['fetching https://example.com/?token=[Filtered]'],
+        [
+          [
+            info => 'fetching https://example.com/?token=[Filtered]',
+            'main', 'auto.log.mojo_log'
+          ],
+          [
+            error => 'failed with Bearer [Filtered]',
+            'main', 'auto.log.mojo_log'
+          ],
+        ]
+      ];
+  };
+
   it 'records nothing if not enabled' => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({ transport => $transport, default_integrations => 0 });

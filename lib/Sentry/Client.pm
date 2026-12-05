@@ -437,17 +437,16 @@ sub capture_log ($self, $log, $scope = undef) {
   return logger->warn("Dropping a log of unknown level '$level'") if !$number;
   return logger->warn('Dropping a log without body') if !defined $log->{body};
 
+  my ($attributes, $body)
+    = $self->_scrubbed_telemetry($log->{attributes}, "$log->{body}");
   $self->_buffer(
     log => {
       timestamp       => $log->{timestamp} // time,
       level           => $level,
       severity_number => $number,
-      body            => "$log->{body}",
+      body            => $body,
       $self->_trace_fields($scope),
-      attributes => {
-        $self->_default_attributes($scope),
-        $self->_scrubbed_attributes($log->{attributes})->%*
-      },
+      attributes => { $self->_default_attributes($scope), $attributes->%* },
     }
   );
   return;
@@ -469,6 +468,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
     $problem)
     if defined $problem;
 
+  my ($attributes) = $self->_scrubbed_telemetry($metric->{attributes});
   my $sequence = $self->_metric_sequence;
   $self->_metric_sequence($sequence + 1);
   $self->_buffer(
@@ -482,7 +482,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
       attributes => {
         $self->_default_attributes($scope),
         'sentry.timestamp.sequence' => $sequence,
-        $self->_scrubbed_attributes($metric->{attributes})->%*
+        $attributes->%*
       },
     }
   );
@@ -517,20 +517,26 @@ sub _default_attributes ($self, $scope) {
 }
 
 # The application's attributes are scrubbed like the extra data of an
-# event, by the event scrubber in effect: it may scrub nothing else. Lists
-# and hashes, sent as JSON, are normalized first like event data: cycles
-# would never end.
-sub _scrubbed_attributes ($self, $attributes) {
-  return {} if !$attributes;
+# event, and the body of a log like its message, by the event scrubber in
+# effect: it may scrub nothing else. References are normalized first like
+# event data: cycles would never end, objects (e.g. URIs) are scrubbed as
+# their string or TO_JSON data.
+sub _scrubbed_telemetry ($self, $attributes, $body = undef) {
   my $normalizer = $self->_normalizer;
-  my %normalized = $attributes->%*;
-  $_ = $normalizer->normalize($_)
-    for grep { ref eq 'ARRAY' || ref eq 'HASH' } values %normalized;
-  my $scrubber = $self->_event_scrubber or return \%normalized;
-  my $scrubbed = $scrubber->event({ extra => \%normalized });
-  return
-       ref $scrubbed eq 'HASH'
-    && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {};
+  my %normalized = ref $attributes eq 'HASH' ? $attributes->%* : ();
+  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
+  my $scrubber = $self->_event_scrubber or return (\%normalized, $body);
+
+  my $scrubbed = $scrubber->event({
+    extra => \%normalized,
+    defined $body ? (logentry => { formatted => $body }) : (),
+  });
+  return ({}, $body) if ref $scrubbed ne 'HASH';
+  my $logentry = $scrubbed->{logentry};
+  return (
+    ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra}              : {},
+    ref $logentry eq 'HASH'          ? $logentry->{formatted} // $body : $body
+  );
 }
 
 sub _sdk ($self) {

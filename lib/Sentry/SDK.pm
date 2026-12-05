@@ -1227,11 +1227,14 @@ L<Mojolicious::Plugin::SentrySDK> is filtered automatically.
 Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials
 only (see L<Sentry::DataScrubber/"text">): in the strings of the data
-scrubbed by name, URLs lose user info, fragment and the values of
-sensitive query parameters, and bearer tokens, basic credentials and
-private keys become C<[Filtered]>. Anything else is sent as it is: a
-password in a message or an exception, a token in free text, a credit card
-number under a harmless key. As the official SDKs recommend, configure
+scrubbed by name, in the message of events and breadcrumbs (e.g. what
+L<Mojo::Log> or L<Log::Log4perl> logged) and in the body of logs, URLs lose
+user info and the values of sensitive query and fragment parameters, and
+bearer tokens, basic credentials, passwords of DBI data sources and
+private keys become C<[Filtered]>.
+Anything else is sent as it is: a password in a message, the value of an
+exception, the description of a span, tags and contexts, a token in free
+text, a credit card number under a harmless key. As the official SDKs recommend, configure
 Sentry's server-side data scrubbing (the I<Security & Privacy> settings of
 the project, or rules of a Relay of your own) as the safety net for values.
 
@@ -1246,8 +1249,9 @@ data of breadcrumbs and spans, a request set on an event) before
 L</before_send>, like sentry-python's option of that name: an object with
 an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
 event and returns the scrubbed copy. The attributes of logs and metrics are
-passed to it as the C<extra> data of an event of their own, before
-L</before_send_log> and L</before_send_metric>. Defaults to a
+passed to it as the C<extra> data of an event of their own, the body of a
+log as its C<formatted> C<logentry>, before L</before_send_log> and
+L</before_send_metric>. Defaults to a
 L<Sentry::DataScrubber> with L</denylist>, L</send_default_pii> and
 L</max_request_body_size>. A false value other than C<undef> (e.g. C<0>)
 turns this scrubbing off; the request data the SDK collects is scrubbed
@@ -1934,9 +1938,9 @@ with the template as C<message>, the parameters as C<params> and the text
 as C<formatted>, which L</before_send> can change, e.g. to remove a
 parameter; such an event has no C<message>. The parameters are data of
 the event like C<extra>, limited by L</max_value_length> and the other
-limits. Scrubbing (see L</denylist>)
-goes by names, which they have none of: like the text of a message, they
-are sent as they are.
+limits. Scrubbing by name (see L</denylist>) does not apply, they have
+none: like the text of the message, they are scrubbed by their form only
+(see L<Sentry::DataScrubber/"text">).
 
 A list is always the parameters, the capture context is never one. A
 template that does not match its parameters is sent formatted as well as

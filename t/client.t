@@ -554,6 +554,28 @@ describe 'Sentry::Client' => sub {
         ];
     };
 
+    it 'scrubs credentials in messages and breadcrumb messages' => sub {
+      my $event = $sent->({
+        logentry => {
+          message   => 'Fetching %s failed',
+          params    => ['password', 'https://jane:pw@example.com/'],
+          formatted => 'Fetching https://jane:pw@example.com/ failed',
+        },
+        breadcrumbs =>
+          [{ message => 'Sent Bearer abc123', data => { a => 1 } }],
+      });
+
+      is_deeply [$event->{logentry}, $event->{breadcrumbs}],
+        [
+          {
+            message   => 'Fetching %s failed',
+            params    => ['password', 'https://example.com/'],
+            formatted => 'Fetching https://example.com/ failed',
+          },
+          [{ message => 'Sent Bearer [Filtered]', data => { a => 1 } }],
+        ];
+    };
+
     it 'filters headers in any data like those of the request' => sub {
       my %headers = (
         cookie => 'sessionid=abc',
