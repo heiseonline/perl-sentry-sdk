@@ -2,10 +2,11 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Config     qw(%Config);
-use Cwd        ();
-use File::Spec ();
-use File::Temp qw(tempdir);
+use Config      qw(%Config);
+use Cwd         ();
+use File::Spec  ();
+use Local::Mock qw(stub);
+use File::Temp  qw(tempdir);
 use Sentry::Runtime;
 use Sentry::Transport::SenderProcess;
 
@@ -45,8 +46,7 @@ describe 'Sentry::Transport::SenderProcess' => sub {
     # E.g. it was removed: nothing better than perl's own reading
     it 'keeps @INC relative without the SDK\'s directory' => sub {
       local @INC = ('relative/lib', '/absolute/lib');
-      no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-      local *Sentry::Runtime::load_directory = sub ($class) {undef};
+      stub('Sentry::Runtime', 'load_directory', sub ($class) {undef});
 
       is_deeply [
         (Sentry::Transport::SenderProcess::_command('/usr/bin/perl'))[1, 2]

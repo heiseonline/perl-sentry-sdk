@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(capture);
+use Local::Mock    qw(stub);
 use Local::Scopes  qw(fresh_scopes);
 use Sentry::JSON   qw(decode_json encode_json false true);
 use Sentry::Runtime;
@@ -118,9 +119,8 @@ describe 'Release health' => sub {
 
     it 'is counted as lost if sending it fails' => sub {
       init();
-      no warnings 'redefine';
-      local *Sentry::Transport::Memory::send_envelope
-        = sub { die "unreachable\n" };
+      stub('Sentry::Transport::Memory', 'send_envelope',
+        sub (@) { die "unreachable\n" });
       my ($stdout, $stderr) = capture { Sentry::SDK->close };
 
       is_deeply [$stderr, $transport->discarded_events],

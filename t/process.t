@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Fork    qw(in_child);
+use Local::Mock    qw(stub);
 use Sentry::Logger qw(logger);
 use Sentry::Process;
 use Sentry::SDK;
@@ -79,10 +80,8 @@ describe 'Sentry::Process' => sub {
         sub { die "broken\n" });
       my $child = in_child(sub {
         my @logged;
-        no warnings 'redefine';
-        local *Sentry::Logger::_print = sub ($self, $line) {
-          push @logged, $line;
-        };
+        stub('Sentry::Logger', '_print',
+          sub ($self, $line) { push @logged, $line });
         logger->set_debug(1);
         @ran = ();
         Sentry::Process->detect_fork;
