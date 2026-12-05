@@ -36,8 +36,13 @@ Revision history for Sentry-SDK
       errors), instead of Error: deadlocks, duplicate keys and lost
       connections of the same statement were one issue, as Sentry groups
       by type and frames. Like sentry-python's exception classes per
-      SQLSTATE of psycopg2. The exception the application gets is
-      unchanged. Issues of DBI errors regroup once.
+      SQLSTATE of psycopg2. Objects thrown for them (by a HandleError
+      callback) get the same detail after their class, e.g. DBIx::Class's
+      DBIx::Class::Exception[<SQLSTATE>] or
+      DBIx::Class::Exception[<driver>:<error code>]; its own exceptions
+      stay DBIx::Class::Exception. ignore_errors takes these types. The
+      exception the application gets is unchanged. Issues of DBI errors
+      and of such objects regroup once.
     - The options dist, server_name and sample_rate default to the
       environment variables SENTRY_DIST, SENTRY_SERVER_NAME and
       SENTRY_SAMPLE_RATE. SENTRY_DEBUG takes the words true/false, yes/no,

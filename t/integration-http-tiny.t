@@ -4,7 +4,8 @@ use Local::Spec;
 
 use HTTP::Tiny;
 use Local::HttpServer;
-use Local::Options qw(set_options);
+use Local::Options  qw(set_options);
+use Local::Recorded qw(breadcrumbs);
 use Sentry::Client;
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
@@ -21,16 +22,6 @@ delete @ENV{
 
 use constant OK =>
   "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb;
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
-}
 
 # Spans as [op, description, data, status, origin]
 sub spans ($span) {

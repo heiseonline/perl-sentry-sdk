@@ -1609,8 +1609,9 @@ C<value>, C<unit> (if given), C<trace_id>, C<span_id> and C<attributes>.
   });
 
 Exceptions to drop: a string is a class name, matching exceptions of that
-class and its subclasses (or, for exceptions that are no objects, the
-type the event reports, e.g. C<HASH>, C<Error> or C<DBI::Error[40001]>); a regex is matched against the exception's
+class and its subclasses, or the full type the event reports (e.g.
+C<HASH>, C<Error>, C<DBI::Error[40001]> or
+C<DBIx::Class::Exception[40001]>); a regex is matched against the exception's
 value (see L</capture_exception>) and its message as thrown, with the place
 perl appends.
 

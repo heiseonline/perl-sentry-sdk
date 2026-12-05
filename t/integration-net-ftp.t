@@ -4,7 +4,8 @@ use Local::Spec;
 
 use File::Temp qw(tempdir);
 use Local::LineServer;
-use Local::Options qw(set_options);
+use Local::Options  qw(set_options);
+use Local::Recorded qw(breadcrumbs);
 use Net::FTP;
 use Sentry::Client;
 use Sentry::Integration::NetFTP;
@@ -62,16 +63,6 @@ sub ftp_server () {
       return "502 Not implemented\r\n";
     }
   );
-}
-
-sub breadcrumbs () {
-  return [
-    map {
-      my %crumb = %$_;
-      delete $crumb{timestamp};
-      \%crumb;
-    } Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-  ];
 }
 
 # Spans as [description, status, [children]]
