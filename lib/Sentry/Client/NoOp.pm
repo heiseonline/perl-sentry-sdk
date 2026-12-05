@@ -34,6 +34,8 @@ sub is_tracing_enabled ($self) {0}
 
 sub downsample_factor ($self) {0}
 
+sub before_start_transaction ($self) {return}
+
 sub dynamic_sampling_context ($self, %trace) {
   return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };
 }

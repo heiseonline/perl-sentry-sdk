@@ -4,9 +4,8 @@ use Local::Spec;
 
 use DBI;
 use Local::LinearTime qw(linear_ok);
+use Local::Client     qw(init_db_client);
 use Scalar::Util      qw(refaddr weaken);
-use Sentry::Client;
-use Sentry::Options;
 use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
@@ -45,7 +44,7 @@ describe 'Sentry::Integration::DBI' => sub {
     $dbh->do('CREATE TABLE users (name TEXT, password TEXT)');
 
     Sentry::Scope->_reset;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new);
+    init_db_client();
     $span = Sentry::Tracing::Span->new;
     Sentry::Scope->get_current_scope->set_span($span);
   };
@@ -284,8 +283,7 @@ describe 'Sentry::Integration::DBI' => sub {
     };
 
     it 'is inactive when the client does not use it' => sub {
-      Sentry::Scope->get_global_scope->set_client(
-        Sentry::Client->new(_options => { default_integrations => 0 }));
+      init_db_client(default_integrations => 0);
       $dbh->begin_work;
       $dbh->commit;
       $dbh->{AutoCommit} = 0;
@@ -420,8 +418,7 @@ describe 'Sentry::Integration::DBI' => sub {
 
   describe 'query source' => sub {
     my $source = sub (%options) {
-      Sentry::Scope->get_global_scope->set_client(
-        Sentry::Client->new(_options => Sentry::Options->new(\%options)));
+      init_db_client(enable_db_query_source => 1, %options);
       my $line = __LINE__ + 1;
       $dbh->selectall_arrayref('SELECT name FROM users');
       my %data = $span->spans->[0]->data->%*;
@@ -439,8 +436,8 @@ describe 'Sentry::Integration::DBI' => sub {
         };
     };
 
-    it 'leaves fast queries alone' => sub {
-      my ($data) = $source->();
+    it 'leaves queries faster than the threshold alone' => sub {
+      my ($data) = $source->(db_query_source_threshold_ms => 3_600_000);
 
       is_deeply $data, {};
     };
@@ -569,8 +566,7 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'is inactive when the client does not use it' => sub {
-    Sentry::Scope->get_global_scope->set_client(
-      Sentry::Client->new(_options => { default_integrations => 0 }));
+    init_db_client(default_integrations => 0);
     $dbh->prepare($INSERT)->execute('jane', 'secret');
 
     is_deeply $recorded->(), [[], []];
@@ -740,8 +736,7 @@ describe 'Sentry::Integration::DBI' => sub {
       };
 
       my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
-      Sentry::Scope->get_global_scope->set_client(
-        Sentry::Client->new(_options => { default_integrations => 0 }));
+      init_db_client(default_integrations => 0);
       my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
 
       is_deeply \%with_sdk, \%without_sdk;

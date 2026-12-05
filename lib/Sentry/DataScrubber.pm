@@ -115,6 +115,14 @@ sub from_current_client ($package, @sensitive_names) {
     //= $package->from_options($options, @sensitive_names);
 }
 
+# What scrubs events under these options: the option event_scrubber (false
+# scrubs nothing), or one configured by them. Not kept: tests and
+# Sentry::Client->update_callbacks replace the options.
+sub in_effect ($package, $options, @sensitive_names) {
+  return $options->{event_scrubber}
+    // $package->from_options($options, @sensitive_names);
+}
+
 sub from_options ($package, $options, @sensitive_names) {
   return $package->new(
     denylist => [($options->{denylist} // [])->@*, @sensitive_names],
@@ -924,6 +932,14 @@ L</"denylist">.
   my $scrubber = Sentry::DataScrubber->from_options($client->get_options);
 
 Like L</"from_current_client">, with the options given.
+
+=head2 in_effect
+
+  my $scrubber = Sentry::DataScrubber->in_effect($options, @names);
+
+What scrubs events under the options: the option C<event_scrubber>, which
+may be false to scrub nothing, or else L</"from_options"> with the further
+sensitive names, e.g. the session cookie of the request.
 
 =head2 event
 

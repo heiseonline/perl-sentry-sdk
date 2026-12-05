@@ -32,9 +32,25 @@ subtest 'returns what the catch code returns for the error' => sub {
 subtest 'leaves $@ of the caller alone' => sub {
   local $@ = 'before';
   try_catch(sub { die "inner\n" }, sub ($) { });
-  try_catch(sub {1},               sub ($) { });
+  try_catch(
+    sub {
+      eval {1}
+    },
+    sub ($) { }
+  );
 
   is $@, 'before';
+};
+
+# What it runs may be the application's code: it sees what it would
+# without the SDK
+subtest 'shows the code and the catch code the $@ of the caller' => sub {
+  local $@ = 'before';
+  my @seen;
+  try_catch(sub { push @seen, $@ }, sub ($) { });
+  try_catch(sub { die "inner\n" },  sub ($) { push @seen, $@ });
+
+  is_deeply \@seen, ['before', 'before'];
 };
 
 subtest 'lets the catch code rethrow' => sub {

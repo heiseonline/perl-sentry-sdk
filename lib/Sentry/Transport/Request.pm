@@ -1,8 +1,6 @@
 package Sentry::Transport::Request;
 use Sentry::Base -base;
 
-use Sentry::Util qw(reject_unknown_attributes);
-
 # An envelope ready to be posted, for the HTTP client sending it
 has url     => sub { die 'url is required' };
 has headers => sub { {} };
@@ -24,10 +22,6 @@ has background => 0;
 # Epoch time the request must be done by, if earlier than the sender's
 # timeout allows (flush)
 has deadline => undef;
-
-sub new ($class, @args) {
-  return reject_unknown_attributes($class->SUPER::new(@args));
-}
 
 # For the senders
 sub respond ($self, $response) {

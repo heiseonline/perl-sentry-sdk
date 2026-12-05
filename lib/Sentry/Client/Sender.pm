@@ -1,0 +1,65 @@
+package Sentry::Client::Sender;
+use Sentry::Base -base;
+
+use Sentry::Envelope ();
+use Sentry::Logger   qw(logger);
+use Sentry::Try      qw(try_catch);
+
+# The client's way to its transport: envelopes of items, and the client
+# reports of what was lost. Shared with the client's parts, which need no
+# more of the client.
+
+use constant _MAX_ITEMS_PER_ENVELOPE => 100;
+
+has transport => undef;
+has dsn       => undef;    # a Sentry::DSN, undef without one
+has sdk       => undef;    # the sdk metadata of the envelope headers
+
+sub send_items ($self, @items) {
+  while (my @batch = splice @items, 0, _MAX_ITEMS_PER_ENVELOPE) {
+    $self->transport->send_envelope(
+      Sentry::Envelope->for_items($self->dsn, $self->sdk, @batch));
+  }
+  return;
+}
+
+# Never fails: recording a loss must not lose more
+sub record_lost_item ($self, $reason, $item) {
+  try_catch(
+    sub { $self->transport->record_lost_item($reason, $item) },
+    sub ($error) { logger->error("Recording a discard failed: $error") }
+  );
+  return;
+}
+
+sub record_lost_event ($self, $reason, $category, $quantity = 1) {
+  try_catch(
+    sub { $self->transport->record_lost_event($reason, $category, $quantity) },
+    sub ($error) { logger->error("Recording a discard failed: $error") }
+  );
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Client::Sender - Internal: sends items through a client's transport
+
+=head1 SYNOPSIS
+
+  my $sender = Sentry::Client::Sender->new(
+    transport => $transport, dsn => $dsn, sdk => \%sdk_metadata);
+  $sender->send_items(@items);
+  $sender->record_lost_item(before_send => $item);
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice.
+C<send_items> sends L<Sentry::Envelope::Item>s in envelopes of at most 100
+items. C<record_lost_item> and C<record_lost_event> pass a loss on to the
+transport's client reports and log instead of dying if that fails.
+
+=cut

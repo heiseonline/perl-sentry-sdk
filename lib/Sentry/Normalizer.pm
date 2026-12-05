@@ -27,6 +27,20 @@ has max_nodes => undef;
 has node_budget  => undef;
 has _budget_left => sub ($self) { \(my $left = $self->node_budget) };
 
+# Values of the data of an event: even a value per few bytes is beyond the
+# 1 MB of an event that sentry-python keeps to and Relay accepts
+use constant _MAX_EVENT_NODES => 100_000;
+
+# For the parts of one event, or the attributes of a log or metric
+sub for_event ($class, $options) {
+  return $class->new(
+    depth            => $options->{normalize_depth},
+    max_breadth      => $options->{normalize_max_breadth},
+    max_value_length => $options->{max_value_length},
+    node_budget      => _MAX_EVENT_NODES,
+  );
+}
+
 # Returns a copy of $data that can't bloat the event: cycles are broken,
 # depth, breadth and the length of strings are limited, objects become their
 # TO_JSON data or their string. Sentry::JSON encodes the rest.

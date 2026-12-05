@@ -14,6 +14,7 @@ use Tie::Hash  ();
 
   package My::Serializable;
   use Sentry::Base -base;
+  has 'nested';
   sub TO_JSON { { id => 7, nested => $_[0]{nested} } }
 
   package My::Broken;

@@ -370,7 +370,7 @@ describe 'Sentry::SDK->logger' => sub {
 
   it 'sends a batch with the next log once the first waited long enough' =>
     sub {
-      Sentry::SDK->get_client->_buffers->{log}->interval(0);
+      Sentry::SDK->get_client->buffers->get('log')->interval(0);
       Sentry::SDK->logger->info('at once');
 
       is_deeply [map { $_->{body} } map { $_->@* } sent_batches->@*],

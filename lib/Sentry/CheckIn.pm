@@ -1,9 +1,10 @@
 package Sentry::CheckIn;
 use Sentry::Base -base;
 
-use Exporter     qw(import);
-use List::Util   qw(any);
-use Sentry::Util qw(is_finite_number uuid4);
+use Exporter               qw(import);
+use List::Util             qw(any);
+use Sentry::Envelope::Item ();
+use Sentry::Util           qw(is_finite_number uuid4);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/
 
@@ -16,8 +17,6 @@ use constant _INTERVAL_UNITS => qw(year month week day hour minute);
 use constant _CONFIG_NUMBERS =>
   qw(checkin_margin max_runtime failure_issue_threshold recovery_threshold);
 use constant _CONFIG_STRINGS => qw(timezone owner);
-use constant _ARGUMENTS =>
-  qw(check_in_id monitor_slug status duration monitor_config trace_id);
 
 # Without location: Sentry::SDK names its caller
 sub _invalid ($reason) {
@@ -33,39 +32,37 @@ has trace_id       => undef;
 
 # Dies with the reason if the arguments do not make a check-in Sentry
 # accepts: Sentry::SDK warns, so mistakes show up at the first run, not as
-# missing check-ins.
+# missing check-ins. Unknown ones first, see _reject_unknown_arguments.
 # %args: monitor_slug, status, check_in_id (default: a new one), duration,
 # monitor_config, trace_id.
 sub new ($class, %args) {
-  my %known   = map       { ($_ => 1) } _ARGUMENTS;
-  my @unknown = sort grep { !$known{$_} } keys %args;
-  _invalid "Unknown check-in arguments: @unknown" if @unknown;
-
+  my $self = $class->SUPER::new(%args);
+  my $slug = $self->monitor_slug;
   _invalid 'A check-in needs a monitor_slug'
-    if !defined $args{monitor_slug}
-    || ref $args{monitor_slug}
-    || !length $args{monitor_slug};
+    if !defined $slug || ref $slug || !length $slug;
 
-  my $status = $args{status} // '';
+  my $status = $self->status // '';
   _invalid "Invalid check-in status '$status': one of " . join ', ', _STATUSES
     if !any { $status eq $_ } _STATUSES;
 
-  my $id = $args{check_in_id} // uuid4();
+  my $id = $self->check_in_id // uuid4();
   _invalid "Invalid check_in_id '$id': not a UUID"
     if ref $id
     || $id !~ /\A[[:xdigit:]]{8}(?:-?[[:xdigit:]]{4}){3}-?[[:xdigit:]]{12}\z/;
+  $self->check_in_id(lc($id =~ tr/-//dr));
 
+  my $duration = $self->duration;
   _invalid 'The duration of a check-in is a number of seconds'
-    if defined $args{duration} && !_is_non_negative($args{duration});
+    if defined $duration && !_is_non_negative($duration);
+  $self->duration(0+ $duration) if defined $duration;
 
-  return $class->SUPER::new(
-    %args,
-    check_in_id => lc($id =~ tr/-//dr),
-    defined $args{duration} ? (duration => 0+ $args{duration}) : (),
-    defined $args{monitor_config}
-    ? (monitor_config => _monitor_config($args{monitor_config}))
-    : (),
-  );
+  my $config = $self->monitor_config;
+  $self->monitor_config(_monitor_config($config)) if defined $config;
+  return $self;
+}
+
+sub _reject_unknown_arguments ($self, @unknown) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  _invalid "Unknown check-in arguments: @unknown";
 }
 
 # The configuration Sentry creates or updates the monitor with, as JSON
@@ -141,6 +138,13 @@ sub to_payload ($self, %client) {
   $payload{contexts}       = { trace => { trace_id => $self->trace_id } }
     if defined $self->trace_id;
   return \%payload;
+}
+
+sub to_envelope_item ($self, %client) {
+  return Sentry::Envelope::Item->new(
+    type    => 'check_in',
+    payload => $self->to_payload(%client),
+  );
 }
 
 1;
