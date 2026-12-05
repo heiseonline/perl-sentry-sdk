@@ -654,7 +654,10 @@ A forked child never sends events of its parent.
 
 Failed requests are not retried. While Sentry rate-limits the project
 (C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
-limited categories are dropped. After repeated network errors of requests
+limited categories are dropped, for at most an hour per response: a
+longer limit (e.g. of an exhausted quota) costs a rejected request per
+hour, while a broken proxy's header cannot silence the SDK for good. The
+official SDKs take any duration. After repeated network errors of requests
 the application waited for, events are dropped for a while (2 seconds,
 doubling up to 5 minutes). Requests in the background, and those cut
 short by the timeout of L</flush>, never suspend sending. A forked child

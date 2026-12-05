@@ -141,6 +141,9 @@ Revision history for Sentry-SDK
 
     Sending
 
+    - Rate limits (X-Sentry-Rate-Limits, Retry-After) last an hour at
+      most; before, any duration was taken, so a broken proxy could
+      silence the SDK until the process ended.
     - A worker that changes its working directory after loading the SDK
       starts its sender process with the modules it was loaded from:
       relative directories in @INC (perl -Ilib) are taken as of the SDK's
