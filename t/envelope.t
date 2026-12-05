@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Match qw(is_matching iso_timestamp);
 use Mock::Sentry::Sender;
 use Sentry::JSON 'encode_json';
 use Sentry::DSN;
@@ -127,12 +128,14 @@ describe 'Sentry::Envelope' => sub {
       my $envelope = Sentry::Envelope->for_event($event, $dsn);
 
       my $parsed = Mock::Sentry::Sender::parse_envelope($envelope->serialize);
-      delete $parsed->{header}{sent_at};
 
-      is_deeply $parsed,
+      is_matching $parsed,
         {
-          header =>
-          { event_id => 'abc', dsn => 'https://public@sentry.example.com/42' },
+          header => {
+            event_id => 'abc',
+            dsn      => 'https://public@sentry.example.com/42',
+            sent_at  => iso_timestamp(),
+          },
           items => [{
             header => { type => 'event', length => length encode_json($event) },
             payload => $event,

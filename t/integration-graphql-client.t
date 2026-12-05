@@ -2,6 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Match qw(is_matching timestamp);
+
 BEGIN {
   eval { require GraphQL::Client; 1 }
     or plan skip_all => 'GraphQL::Client not installed';
@@ -262,21 +264,19 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       return $in_unit->(
         $scopes,
         sub {
-          return [
-            map  { my %crumb = $_->%*; delete $crumb{timestamp}; \%crumb }
-            grep { $_->{category} eq 'graphql' }
-              Sentry::Scope->get_isolation_scope->breadcrumbs->@*
-          ];
+          return [grep { $_->{category} eq 'graphql' }
+              Sentry::Scope->get_isolation_scope->breadcrumbs->@*];
         }
       );
     };
     my $breadcrumb = sub (%data) {
       return {
-        type     => 'error',
-        category => 'graphql',
-        level    => 'error',
-        message  => 'GraphQL errors',
-        data     => {
+        type      => 'error',
+        category  => 'graphql',
+        level     => 'error',
+        message   => 'GraphQL errors',
+        timestamp => timestamp(),
+        data      => {
           'graphql.operation.name' => 'GetUser',
           'graphql.operation.type' => 'query',
           %data,
@@ -301,7 +301,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       $in_unit->($scopes, sub { $capture->("app failed\n") });
       $unit->(sub { $capture->("next request failed\n") });
 
-      is_deeply [
+      is_matching [
         $response,                       $sent_by_call,
         $graphql_breadcrumbs->($scopes), $events->()
         ],
@@ -380,7 +380,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       });
       $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-      is_deeply [$graphql_breadcrumbs->($scopes), $events->()],
+      is_matching [$graphql_breadcrumbs->($scopes), $events->()],
         [
           [$breadcrumb->('graphql.errors' => ['no such user'])],
           [{
@@ -417,7 +417,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       });
       $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-      is_deeply [
+      is_matching [
         $graphql_breadcrumbs->($scopes),
         [map { $_->{request} } $events->()->@*]
         ],
@@ -437,7 +437,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       });
       $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-      is_deeply [$graphql_breadcrumbs->($scopes), $events->()],
+      is_matching [$graphql_breadcrumbs->($scopes), $events->()],
         [[],
           [{ exception => $app_error, request => undef, response => undef }]];
     };
@@ -462,7 +462,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           $result->done({ response => { errors => ERRORS } });
           $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-          is_deeply [$future->get, $graphql_breadcrumbs->($scopes),
+          is_matching [$future->get, $graphql_breadcrumbs->($scopes),
             $events->()],
           [
             { errors => ERRORS },
@@ -485,7 +485,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
         });
         $in_unit->($scopes, sub { $capture->("app failed\n") });
 
-        is_deeply [
+        is_matching [
           [$future->failure]->[1],
           $graphql_breadcrumbs->($scopes),
           [map { $_->{request} } $events->()->@*]

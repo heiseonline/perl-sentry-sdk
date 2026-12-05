@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Match      qw(is_matching timestamp);
 use Local::Options    qw(set_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
 use Local::Scopes     qw(fresh_scopes);
-use Scalar::Util 'looks_like_number';
 use Mock::LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Scope;
@@ -38,18 +38,19 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
   it 'sets request information as breadcrumb item' => sub {
     $http->get('http://example.com/');
 
-    my %crumb = Sentry::Scope->get_isolation_scope->breadcrumbs->[0]->%*;
-    ok looks_like_number delete $crumb{timestamp};
-    is_deeply \%crumb,
+    is_matching(
+      Sentry::Scope->get_isolation_scope->breadcrumbs->[0],
       {
-        type     => 'http',
-        category => 'http',
-        data     => {
+        type      => 'http',
+        category  => 'http',
+        timestamp => timestamp(),
+        data      => {
           url                         => 'http://example.com/',
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
         },
-      };
+      }
+    );
   };
 
   it 'sets the Sentry-Trace request header' => sub {
