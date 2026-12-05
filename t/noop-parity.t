@@ -209,7 +209,8 @@ my %API = (
         [update                      => { tags => { a => 1 } }],
       )
     ),
-    get_span            => [sub { $scope->()->get_span }, [undef]],
+    session_cookie      => [sub { $scope->()->session_cookie }, []],
+    get_span            => [sub { $scope->()->get_span },       [undef]],
     propagation_context => [
       sub { $scope->()->propagation_context },
       ['Sentry::Tracing::PropagationContext']
