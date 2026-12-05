@@ -33,6 +33,8 @@ sub install_wrapping_handler () {
 
 my $INSERT = 'INSERT INTO users VALUES (?, ?)';
 
+sub My::DBError::message ($self) { $self->{message} }
+
 describe 'Sentry::Integration::DBI' => sub {
   my $dbh;
   my $span;
@@ -745,25 +747,37 @@ describe 'Sentry::Integration::DBI' => sub {
       is_deeply \%with_sdk, \%without_sdk;
     };
 
-    it 'leaves exceptions of the application and of HandleError alone' =>
-      sub {
-        $with_state->('23000');
-        my $object = bless {}, 'My::DBError';
-        my $insert = 'INSERT INTO ids VALUES (1)';
-        my @errors = (
-          $error_of->(sub {
-            local $dbh->{RaiseError} = 0;
-            $dbh->do($insert) or die $dbh->errstr;
-          }),
-          $error_of->(sub {
-            local $dbh->{HandleError} = sub (@) { die $object };
-            $dbh->do($insert);
-          }),
-        );
-
-        is_deeply [map { $reported->($_)->[0] } @errors],
-        ['Error', 'My::DBError'];
+    # Objects keep their class, which gets the code if they stand for the
+    # error, like those of DBIx::Class
+    it 'types objects only if they stand for the error' => sub {
+      $with_state->('23000');
+      my $insert  = 'INSERT INTO ids VALUES (1)';
+      my $raising = sub ($handle_error) {
+        return $error_of->(sub {
+          local $dbh->{HandleError} = $handle_error;
+          $dbh->do($insert);
+        });
       };
+      my @errors = (
+        $error_of->(sub {
+          local $dbh->{RaiseError} = 0;
+          $dbh->do($insert) or die $dbh->errstr;
+        }),
+        $raising->(sub (@) { die bless {}, 'My::DBError' }),
+        $raising->(
+          sub (@) { die bless { message => 'failed' }, 'My::DBError' }
+        ),
+        $raising->(
+          sub ($message, @) {
+            die bless { message => $message }, 'My::DBError';
+          }
+        ),
+        $raising->(sub ($message, @) { die { message => $message } }),
+      );
+
+      is_deeply [map { $reported->($_)->[0] } @errors],
+        ['Error', 'My::DBError', 'My::DBError', 'My::DBError[23000]', 'HASH'];
+    };
   };
 
   # DBI reports errors at the Perl statement running when its C code fails,

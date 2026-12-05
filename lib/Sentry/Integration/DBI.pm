@@ -7,7 +7,7 @@ use Sentry::Guard                ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
 use Sentry::Stacktrace::Registry ();
-use Scalar::Util                 qw(weaken);
+use Scalar::Util                 qw(blessed weaken);
 use Sentry::Util                 qw(trim);
 use Time::HiRes                  qw(time);
 
@@ -427,10 +427,13 @@ sub _unwound ($failed, $error, $handle) {
 # error it was. Like the exception classes per SQLSTATE of psycopg2
 # (sentry-python), the event gets the type DBI::Error[<SQLSTATE>], or
 # DBI::Error[<driver>:<error code>] if the driver reports no specific
-# SQLSTATE. The exception the application gets stays as it was.
+# SQLSTATE. An object a HandleError callback throws for the error (e.g.
+# DBIx::Class::Exception) keeps its class: <class>[<code>]. The exception
+# the application gets stays as it was.
 sub _note_error ($handle, $error) {
-  my $raised = Sentry::Exception->new(thrown => $error)->reported;
-  return if ref $raised || !$handle;
+  my $exception = Sentry::Exception->new(thrown => $error);
+  my $raised    = $exception->reported;
+  return if !$handle || (ref $raised && !blessed $raised);
 
   # Each method call makes its handle the one $DBI::err and friends read:
   # the last one is called again with a method keeping its error
@@ -442,15 +445,17 @@ sub _note_error ($handle, $error) {
   Sentry::Integration::Base::guarded(sub { $last->FETCH('Type') }) if $last;
 
   # Warnings and information (err 0 or "") are no errors; a message that
-  # does not name the error is none of DBI's
+  # does not name the error is none of DBI's, e.g. an exception of the
+  # application or one of DBIx::Class's own
   return
        if !$err
     || !defined $errstr
     || !length $errstr
-    || index($raised, $errstr) < 0;
+    || index(ref $raised ? $exception->message : $raised, $errstr) < 0;
 
   my $code = _error_code($err, $state, $driver) // return;
-  Sentry::Stacktrace::Registry->record_type($raised, "DBI::Error[$code]");
+  Sentry::Stacktrace::Registry->record_type($raised,
+    (ref $raised || 'DBI::Error') . "[$code]");
   return;
 }
 
@@ -680,11 +685,16 @@ a deadlock).
 
 The exception the application catches, C<< $h->err >>, C<< $h->errstr >>
 and C<< $h->state >> stay as they are; only the event's type changes. The
-value is DBI's message. Exceptions a C<HandleError> callback throws as
-objects (e.g. by L<DBIx::Class>) keep their class, and so do messages of
-the application, e.g. C<< $dbh->do($sql) or die $dbh->errstr >>; a string
-a C<HandleError> callback dies with gets the type if it contains the
-error message. L<Sentry::SDK/"ignore_errors"> takes the full type, e.g.
+value is DBI's message. An object a C<HandleError> callback throws keeps
+its class, followed by the code if its message contains the error message:
+L<DBIx::Class> throws a duplicate key as a L<DBIx::Class::Exception>,
+reported as C<DBIx::Class::Exception[23505]> with L<DBD::Pg> or
+C<DBIx::Class::Exception[SQLite:19]> with L<DBD::SQLite>, while its own
+exceptions (e.g. a relationship that does not exist) stay
+C<DBIx::Class::Exception>. A string a C<HandleError> callback dies with
+gets the type if it contains the error message. Messages of the
+application, e.g. C<< $dbh->do($sql) or die $dbh->errstr >>, keep the type
+C<Error>. L<Sentry::SDK/"ignore_errors"> takes the full type, e.g.
 C<DBI::Error[40001]>.
 
 =head1 ATTRIBUTES

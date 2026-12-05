@@ -27,6 +27,9 @@ fieldhash my %By_reference;
 # The string exception an object was made of, see record_wrapping
 fieldhash my %Wrapped_message;
 
+# The types of objects, see record_type
+fieldhash my %Type_of_object;
+
 # Frames in caller() layout, innermost (the die) first. $variables returns
 # the variables of the frames (see Sentry::Stacktrace::LocalVariables): only
 # called for a new throw, a rethrow keeps those of the original one.
@@ -78,10 +81,14 @@ sub wrapped_message ($package, $exception) {
   return ref $exception ? $Wrapped_message{$exception} : undef;
 }
 
-# What an integration found out about the type of the exception thrown last
-# with this value, e.g. the SQLSTATE of a DBI error, which a string does
-# not tell
+# What an integration found out about the type of an exception, e.g. the
+# SQLSTATE of a DBI error, which a string does not tell: for a string, that
+# of its latest throw; for an object, as long as it lives, apart from its
+# throws, since code catching and throwing it again elsewhere (e.g.
+# DBIx::Class retrying) makes a new throw of the same exception.
 sub record_type ($package, $exception, $type) {
+  return $Type_of_object{$exception} = $type if ref $exception;
+
   my $entry = _entry_for($exception);
   _store($exception, $entry = {}) if !$entry;
   $entry->{type} = $type;
@@ -89,6 +96,8 @@ sub record_type ($package, $exception, $type) {
 }
 
 sub type_for ($package, $exception) {
+  return $Type_of_object{$exception} if ref $exception;
+
   my $entry = _entry_for($exception);
   return $entry && $entry->{type};
 }
@@ -157,6 +166,7 @@ sub clear ($package) {
   @Entries         = ();
   %By_reference    = ();
   %Wrapped_message = ();
+  %Type_of_object  = ();
   return;
 }
 
