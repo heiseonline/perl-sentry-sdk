@@ -67,9 +67,8 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
   my ($transport, $span);
 
   my $init = sub (%options) {
-    fresh_scopes();
     $transport = Mock::Sentry::Transport::HTTP->new;
-    Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
+    fresh_scopes(Sentry::Client->new(
       transport => $transport,
       _options  => {
         dsn                => 'https://public@o42.ingest.example.com/1',

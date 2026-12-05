@@ -160,7 +160,8 @@ sub wait_until ($self, $condition, $timeout = 10) {
 }
 
 # Checks the condition whenever the server tells that something came (a
-# request, a closed connection), no polling; returns its last result
+# request, a closed connection), no polling; returns its true result, or
+# false
 sub _wait ($self, $name, $condition, $timeout) {
   croak "$name needs seconds, not '@{[ $timeout // 'undef' ]}'"
     if !is_finite_number($timeout) || $timeout < 0;
@@ -264,13 +265,14 @@ sub _read ($self) {
     last if length $self->{unread} < _LENGTH_SIZE + $length;
     my $record = Storable::thaw(substr $self->{unread}, _LENGTH_SIZE, $length);
     substr $self->{unread}, 0, _LENGTH_SIZE + $length, '';
-    if (exists $record->{closed}) {
-      push $self->{closed}->@*, $record->{closed};
+    my ($kind, $value) = $record->@*;
+    if ($kind eq 'closed') {
+      push $self->{closed}->@*, $value;
       next;
     }
-    push $self->{requests}->@*, $record;
-    my $envelope = _envelope($record) or next;
-    $record->{envelope} = $envelope;
+    push $self->{requests}->@*, $value;
+    my $envelope = _envelope($value) or next;
+    $value->{envelope} = $envelope;
     $self->{store}->send_envelope($envelope);
   }
   return $self;
@@ -332,8 +334,8 @@ sub _serve ($parent, $listener, $control, $ack, $notify, $records) {
   my $select = IO::Select->new($listener, $control);
   my (%buffer, %connection, @held, $holding, $response);
   my ($commands, $connections) = ('', 0);
-  my $record = sub ($what) {
-    my $frozen = Storable::nfreeze($what);
+  my $record = sub ($kind, $value) {
+    my $frozen = Storable::nfreeze([$kind, $value]);
     print {$records} pack('N', length $frozen), $frozen
       or die "Cannot record: $!";
     syswrite $notify, '.';
@@ -384,12 +386,12 @@ sub _serve ($parent, $listener, $control, $ack, $notify, $records) {
         $select->remove($handle);
         delete $buffer{$handle};
         @held = grep { $_->[0] != $handle } @held;
-        $record->({ closed => delete $connection{$handle} });
+        $record->(closed => delete $connection{$handle});
         _close($handle);
         next;
       }
       while (my $request = _take_request(\$buffer{$handle})) {
-        $record->({ %$request, connection => $connection{$handle} });
+        $record->(request => { %$request, connection => $connection{$handle} });
 
         my @answer = ($handle, _response_bytes($response, $request));
         $holding ? push @held, \@answer : _write(@answer);
@@ -607,8 +609,9 @@ The HTTP requests that came, oldest first: the names of the headers in
 lowercase, the body uncompressed (C<content-encoding> tells whether it was
 compressed), the connection it came on (connections are numbered from 1 in
 the order they were accepted) and the L<Sentry::Envelope> of
-L</envelopes> it carried. Requests to the envelope endpoint that are no
-valid envelope are here, without an envelope; reading them warns.
+L</envelopes> it carried (compare it with C<isa_ok>, or pick the
+fields). Requests to the envelope endpoint that are no valid envelope are
+here, without an envelope; reading them warns.
 
 =head2 closed_connections
 
@@ -637,8 +640,10 @@ returns as soon as they are there.
   ok $sentry->wait_until(sub { $sentry->sessions->@* == 2 }, 30);
 
 Waits until the code returns true, at most the given seconds (10 by
-default), and returns what it returned last. The code is called at once
-and whenever a request comes or a connection is closed, not by polling.
+default), and returns that true value, or false if the time ran out. The
+code is called (in scalar context) at once and whenever a request comes
+or a connection is closed, not by polling: a condition on anything else,
+e.g. a file, is checked again only then.
 
 =head2 clear
 

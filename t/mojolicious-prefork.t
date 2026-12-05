@@ -149,6 +149,11 @@ sub get ($url) {
 # if it takes too long. Returns what it wrote to STDERR.
 sub stop_server ($pid, $signal) {
   kill $signal, $pid;
+  return wait_for_stop($pid, $signal);
+}
+
+# Waits for the server signalled to stop, as stop_server
+sub wait_for_stop ($pid, $signal) {
   if (!wait_for_exit($pid, _STOP_TIMEOUT)) {
     kill 'KILL', -$pid;
     waitpid $pid, 0;
@@ -272,15 +277,15 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   it 'sends what a worker stopped gracefully has pending, once' => sub {
     my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1);
-    my $response = request_in_background("$url/slow");
-    wait_until(sub { -e "$Dir/slow" });
 
     # Answers once the worker was told to stop and sent the transaction
     $sentry->hold;
+    my $response = request_in_background("$url/slow");
+    wait_until(sub { -e "$Dir/slow" });
     kill 'QUIT', $pid;
     $sentry->wait_until(sub { of_requests(received($sentry))->@* });
     $sentry->release;
-    my $stderr = stop_server($pid, 'QUIT');
+    my $stderr = wait_for_stop($pid, 'QUIT');
 
     is_deeply [
       $response->(),
