@@ -235,6 +235,12 @@ describe "Sentry::Integration::AnyEvent with $ENV{PERL_ANYEVENT_MODEL}" => sub {
       }, sub ($fh, $host, $p) { $port = $p; 8 };
     };
 
+    # Its watchers would keep an EV loop running
+    after all => sub {
+      undef $server;
+      @connections = ();
+    };
+
     it 'runs the callbacks of tcp_connect in the scopes of their call' =>
       sub {
         my $done = AE::cv;

@@ -1,4 +1,4 @@
-# Configuration of perlimports (t/imports.t)
+# Configuration of perlimports (xt/author/imports.t)
 
 libs                = ["lib", "t/lib"]
 padding             = false

@@ -3,7 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use DBI;
-use Local::CpuTime qw(cpu_seconds);
+use Local::LinearTime qw(linear_ok);
 use Sentry::Client;
 use Sentry::Options;
 use Sentry::Scope;
@@ -519,13 +519,18 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 
   it 'reads the data source in linear time' => sub {
-    my %data;
-    cmp_ok cpu_seconds(sub {
-      %data = Sentry::Integration::DBI::_connection_data(
-        'dbname=x' . (' ' x 16384) . 'y host=db' . (' ' x 16384) . 'z');
-      }),
-      '<', 0.1;
-    is_deeply \%data,
+    my $source_of = sub ($size) {
+      'dbname=x' . (' ' x $size) . 'y host=db' . (' ' x $size) . 'z';
+    };
+    linear_ok(
+      sub ($size) {
+        my $source = $source_of->($size);
+        sub { Sentry::Integration::DBI::_connection_data($source) }
+      },
+      2048
+    );
+    is_deeply +{
+      Sentry::Integration::DBI::_connection_data($source_of->(16384)) },
       {
         'db.namespace'   => 'x' . (' ' x 16384) . 'y',
         'server.address' => 'db' . (' ' x 16384) . 'z'

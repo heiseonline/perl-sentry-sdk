@@ -2,20 +2,22 @@ package Local::HttpServer;
 use Sentry::Base -base;
 
 use File::Temp qw(tempdir);
+use IO::Select;
 use IO::Socket::INET;
 use IO::Socket::SSL        ();
 use IO::Socket::SSL::Utils qw(CERT_create PEM_cert2file PEM_key2file);
+use Local::Wait            ();
 use POSIX                  ();
 use Time::HiRes;
 
 # A minimal HTTP(S) server in a child process, without Mojolicious: answers
 # each connection with the next of the given responses (undef: never
 # answers; a list: its parts with a pause in between) and reports the raw
-# requests it got.
+# requests it got, and when it got each.
 
 use constant _PAUSE => 0.5;
 
-has [qw(port _reader _pid)];
+has [qw(port _reader _got _pid)];
 has scheme => 'http';
 
 sub start ($class, @responses) {
@@ -74,25 +76,33 @@ sub _start ($class, $tls, @responses) {
     %tls,
   ) or die "Cannot listen: $! $IO::Socket::SSL::SSL_ERROR";
   pipe(my $reader, my $writer) or die "Cannot pipe: $!";
+  pipe(my $got,    my $tell)   or die "Cannot pipe: $!";
+  $tell->autoflush;
 
   my $pid = fork // die "Cannot fork: $!";
   if (!$pid) {
     close $reader;
+    close $got;
 
     # A client that went away must not end the server before it recorded
     # the request
     local $SIG{PIPE} = 'IGNORE';
-    _serve($server, $writer, @responses);
+    _serve($server, $writer, $tell, @responses);
     close $writer;
     POSIX::_exit(0);
   }
 
   close $writer;
-  return $class->new(port => $server->sockport, _reader => $reader,
-    _pid => $pid);
+  close $tell;
+  return $class->new(
+    port    => $server->sockport,
+    _reader => $reader,
+    _got    => $got,
+    _pid    => $pid
+  );
 }
 
-sub _serve ($server, $writer, @responses) {
+sub _serve ($server, $writer, $tell, @responses) {
   for my $response (@responses) {
 
     # A client rejecting the certificate ends the handshake, and the server
@@ -104,6 +114,7 @@ sub _serve ($server, $writer, @responses) {
 
     # Reading nothing would wait for data on a TLS connection
     read($client, $body, $length) if $length;
+    print {$tell} '.';
     my $record = length("$request\r\n$body") . "\n$request\r\n$body";
 
     if (!defined $response) {
@@ -139,6 +150,13 @@ sub slow_ok ($class, $seconds) {
   ];
 }
 
+# Waits until the server has read the next request, before it answers, at
+# most $timeout seconds. Returns whether it has.
+sub wait_for_request ($self, $timeout = 10) {
+  return !!(IO::Select->new($self->_got)->can_read($timeout)
+    && sysread($self->_got, my $byte, 1));
+}
+
 sub url ($self, $path = '/') {
   return $self->scheme . '://127.0.0.1:' . $self->port . $path;
 }
@@ -160,6 +178,14 @@ sub stop ($self) {
   kill 'TERM', $self->_pid;
   waitpid $self->_pid, 0;
   return;
+}
+
+# Lets the server record what it answered (it does so after the response)
+# before stopping it, at most $timeout seconds. Not for requests bigger than
+# the pipe's buffer, which block the server until requests() reads them.
+sub finish ($self, $timeout = 5) {
+  $self->stop if !Local::Wait::wait_for_exit($self->_pid, $timeout);
+  return $self;
 }
 
 1;

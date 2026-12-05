@@ -102,13 +102,15 @@ jobs:
           DEPS: ${{ matrix.deps }}
           MOJOLICIOUS_VERSION: ${{ matrix.mojolicious }}
 
-      # Lint and POD tests skip themselves here, their own jobs run them. In
-      # parallel: the tests take their ports and files from the system.
+      # POD tests skip themselves here, the style tests are in xt/author:
+      # their own jobs run them. In parallel: the tests take their ports and
+      # files from the system.
       - name: prove
         run: .github/ci/prove-quietly -lr -j4 t
 
-  # One job per check, with the developer tools of the cpanfile; a test
-  # skips itself without its tool, so each job first loads it
+  # One job per check, with the developer tools of the cpanfile. The style
+  # tests fail in CI without the pinned version of their tool; the POD tests
+  # skip themselves without theirs, so that job first loads them.
   critic:
     name: Perl::Critic
     runs-on: ubuntu-latest
@@ -118,8 +120,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/develop-deps
-      - run: perl -e1 -MTest::Perl::Critic
-      - run: .github/ci/prove-quietly -l t/critic.t
+      - run: .github/ci/prove-quietly -l xt/author/critic.t
 
   tidy:
     name: Perl::Tidy
@@ -130,8 +131,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/develop-deps
-      - run: perl -e1 -MTest::PerlTidy
-      - run: .github/ci/prove-quietly -l t/tidy.t
+      - run: .github/ci/prove-quietly -l xt/author/tidy.t
 
   imports:
     name: perlimports
@@ -142,8 +142,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/develop-deps
-      - run: perl -e1 -MApp::perlimports::CLI
-      - run: .github/ci/prove-quietly -l t/imports.t
+      - run: .github/ci/prove-quietly -l xt/author/imports.t
 
   pod:
     name: POD
