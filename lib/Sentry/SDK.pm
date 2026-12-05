@@ -592,7 +592,7 @@ The sender sends one envelope after the other, keeping the connection to
 Sentry open, and applies the rate limits and client reports itself. At
 most L</transport_queue_size> envelopes wait for it; further ones are
 dropped (C<queue_overflow>). If it ends unexpectedly, the envelopes it got
-are lost (C<network_error>), those it did not get yet are sent by the
+are lost (C<internal_sdk_error>), those it did not get yet are sent by the
 worker itself, as are the following ones until another sender starts with
 the next event, at most every 30 seconds. When Sentry is slow (e.g. at
 exit), events are sent before transactions. If it cannot start at all

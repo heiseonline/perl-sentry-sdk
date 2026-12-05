@@ -172,8 +172,13 @@ describe 'Sentry::Transport::SenderProcess' => sub {
         # No new sender within 30 seconds of the last
         is_deeply [discarded(), sent($sentry)->[-1], $sender->is_running],
         [
-          [{ reason => 'network_error', category => 'error', quantity => 1 }],
-          'after', !!0
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'error',
+            quantity => 1
+          }],
+          'after',
+          !!0
         ];
       };
 
@@ -300,7 +305,11 @@ describe 'Sentry::Transport::SenderProcess' => sub {
 
       is_deeply [discarded(), sent($sentry)],
         [
-          [{ reason => 'network_error', category => 'error', quantity => 1 }],
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'error',
+            quantity => 1
+          }],
           ['unwritten']
         ];
     };

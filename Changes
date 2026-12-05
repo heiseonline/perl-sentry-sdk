@@ -20,6 +20,9 @@ Revision history for Sentry-SDK
     - The sender process warns how many envelopes it dropped because
       shutdown_timeout had passed after its worker ended; before, they
       were dropped silently.
+    - Envelopes a sender process got and possibly did not send before it
+      crashed are counted in client reports as internal_sdk_error instead
+      of network_error, which made Sentry look unreachable.
 
 2.0.0 2026-12-04T09:08:05Z
 
