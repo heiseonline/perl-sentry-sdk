@@ -7,6 +7,7 @@ use Scalar::Util          qw(blessed);
 use File::Spec            ();
 use Sentry::Integration::TemplateFrames
   qw(current_frames name_below restore_throw_in_template template_file);
+use Sentry::Exception            ();
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
@@ -25,6 +26,21 @@ use constant _BLOCK_PREFIX => 'Template::Document::BLOCK ';
 
 # Exceptions that end rendering on purpose
 use constant _FLOW_CONTROL => lock_hashref_recurse({ stop => 1, return => 1 });
+
+# Template Toolkit has one class for all its exceptions; their type (file
+# for templates missing or failing to compile, undef, plugin or one a
+# template throws) tells what failed
+Sentry::Exception->register_adapter(
+  'Template::Exception',
+  type => sub ($exception) {
+    my $object = $exception->reported;
+    my $type   = $object->type;
+    return
+         defined $type
+      && !ref $type
+      && $type =~ /\A[\w.:-]{1,64}\z/ ? ref($object) . "[$type]" : undef;
+  }
+);
 
 # Where Template Toolkit created its exceptions: [frames, variables]
 fieldhash my %Throw_of;

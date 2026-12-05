@@ -2,6 +2,7 @@ package Sentry::Integration::CGI;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use Errno                            qw(ENOTCONN);
+use Sentry::AtExit                   ();
 use Sentry::Integration::CGI::Output ();
 use Sentry::Web::CGIHeader           ();
 use Sentry::Web::Request             qw(guarded http_transaction_name);
@@ -89,9 +90,9 @@ sub _begin () {
 # The client has the response once the process exits, after the events
 # were sent: within http_timeout, as when a request of a persistent process
 # ends. What is left of the response is flushed first, a header buffered
-# by a layer above (e.g. :encoding) included. Sentry::SDK's END block calls
-# it before it flushes, which would otherwise wait for the held events
-# first, and for the transaction again in this END block, which runs later.
+# by a layer above (e.g. :encoding) included. Before the flush at exit,
+# which would otherwise wait for the held events first, and for the
+# transaction again afterwards.
 sub end_request ($class) {
   my $state = _serving() or return;
   undef $Serving;
@@ -104,10 +105,8 @@ sub end_request ($class) {
   return;
 }
 
-END {
-  local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
-  __PACKAGE__->end_request;
-}
+Sentry::AtExit->register(Sentry::AtExit::END_REQUESTS, __PACKAGE__,
+  sub { __PACKAGE__->end_request });
 
 # The server answers a script that died before the end of its header with
 # 500; one that printed none at all may have written it otherwise (e.g.

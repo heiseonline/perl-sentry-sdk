@@ -3,6 +3,7 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use B                            ();
 use List::Util                   qw(any);
+use Sentry::Exception            ();
 use Sentry::Guard                ();
 use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
@@ -25,6 +26,15 @@ use constant _UNCAUGHT_MECHANISM =>
 # the SDK (`ref $@`, `$@ eq ...`). A handler installed before is called
 # afterwards.
 my $Handler;    # ours, once installed
+
+# autodie names the place of its exceptions as perl does, without the
+# final dot
+Sentry::Exception->register_adapter(
+  'autodie::exception',
+  value => sub ($exception) {
+    Sentry::Exception::without_place($exception->message, dot_optional => 1);
+  }
+);
 
 # Set while an integration rethrows an exception it reported
 our $Rethrowing_reported = 0;    ## no critic (Variables::ProhibitPackageVars)
