@@ -41,7 +41,7 @@ Sentry::Internal::Id::Uuid - Internal: base class of ids that are UUIDs
 
 Internal; not part of the public API, may change without notice. A UUID,
 which stringifies to 32 hex digits without dashes, as Sentry writes event
-ids. Generated ones are random UUIDs (version 4). L</parse> also takes them
+ids. Generated ones are random UUIDs (version 4). L<Sentry::Internal::Id/parse> also takes them
 with dashes and of any version. See L<Sentry::Internal::Id::Event>,
 L<Sentry::Internal::Id::CheckIn> and L<Sentry::Internal::Id::Session>.
 

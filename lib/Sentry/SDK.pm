@@ -554,7 +554,8 @@ them as with a client; the others return:
 =item *
 
 C<undef>: the C<capture_*> functions, L</capture_check_in>,
-L</last_event_id>, L</get_traceparent>, L</get_baggage>, and
+L</last_event_id>, L<get_traceparent|/"get_traceparent, get_baggage">,
+L<get_baggage|/"get_traceparent, get_baggage">, and
 L</get_current_span> outside of a span (in a request served by a web
 integration: the request's L<Sentry::Tracing::NoopSpan>)
 
@@ -575,7 +576,8 @@ L</continue_trace>, L</new_trace>, L</monitor> (which sends no check-ins)
 =item *
 
 nothing: the functions setting data, L</add_breadcrumb>,
-L</start_session>, L</end_session>, the methods of L</logger> and
+L<start_session|/"start_session, end_session">,
+L<end_session|/"start_session, end_session">, the methods of L</logger> and
 L</metrics>
 
 =back
