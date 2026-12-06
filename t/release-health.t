@@ -304,14 +304,16 @@ describe 'Release health' => sub {
       is_deeply [$session, sessions], [undef, [application_session(1)]];
     };
 
-    it 'does not count log records' => sub {
+    # https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting
+    it 'counts events at level error, also log records' => sub {
       init();
       Sentry::SDK->capture_event(
         { level => 'error', logentry => { message => 'logged' } });
       Sentry::SDK->capture_event({ level => 'error', message => 'an event' });
+      Sentry::SDK->capture_message('a message', 'error');
       Sentry::SDK->close;
 
-      is_deeply sessions, [application_session(1, errors => 1)];
+      is_deeply sessions, [application_session(1, errors => 2)];
     };
 
     it 'can be ended and started again' => sub {

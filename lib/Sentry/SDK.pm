@@ -1143,9 +1143,10 @@ queue workers) send no session.
 =back
 
 Events at level C<error> or C<fatal> count as errors (an event without
-level is one at C<error>), but messages (L</capture_message>) and log
-records never do unless they carry an exception; an exception at level
-C<warning> does not count either (see
+level is one at C<error>), also log records the logging integrations
+capture as events, but messages (L</capture_message>) never do unless
+they carry an exception; an exception at level C<warning> does not count
+either (see
 L<error counting|https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting>).
 Events dropped by L</ignore_errors>, event processors or L</before_send> do
 not count (the session of a process that dies of an exception crashes all
