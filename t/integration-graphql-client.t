@@ -76,6 +76,9 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
         dsn                => 'https://public@o42.ingest.example.com/1',
         traces_sample_rate => 1,
         integrations       => [@integrations],
+
+        # The events of the unit of work, without those of its own
+        capture_failed_requests => 0,
         %options,
       }
     ));
@@ -440,12 +443,8 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
               mechanism => { type => 'auto.http.http_tiny', handled => true },
             },
             request  => { method => 'GET', url => $other->url('/other') },
-            response => {
-              type        => 'response',
-              status_code => 503,
-              body_size   => 0,
-              headers     => { 'content-length' => '0', connection => 'close' },
-            },
+            response =>
+            { type => 'response', status_code => 503, body_size => 0, },
           };
         };
 

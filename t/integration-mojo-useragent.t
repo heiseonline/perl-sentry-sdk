@@ -123,11 +123,12 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     my %hint;
     my $client = with_options(
       Sentry::Scope->get_client,
-      capture_failed_requests => 1,
-      before_send => sub ($event, $hint) { %hint = $hint->%*; $event },
+      send_default_pii => 1,
+      before_send      => sub ($event, $hint) { %hint = $hint->%*; $event },
     );
 
-    my $tx = $ua->get('/failing?page=2' => { Authorization => 'Bearer x' });
+    my $tx = $ua->get($ua->server->url->path('/failing')->query(page => 2) =>
+        { Authorization => 'Bearer x' });
 
     my ($event) = $client->transport->events->@*;
     is_matching [
@@ -137,10 +138,15 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       [
         {
           method       => 'GET',
-          url          => '/failing',
+          url          => $ua->server->url->path('/failing')->to_string,
           query_string => 'page=2',
-          headers      =>
-          { $tx->req->headers->to_hash->%*, Authorization => '[Filtered]' },
+          headers      => {
+            Authorization     => '[Filtered]',
+            'Accept-Encoding' => 'gzip',
+            'User-Agent'      => 'Mojolicious (Perl)',
+            Host              => $tx->req->headers->host,
+            'Content-Length'  => 0,
+          },
         },
         {
           type        => 'response',
@@ -152,6 +158,13 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
         $tx->req,
         $tx->res
       ];
+  };
+
+  # Test::Mojo's requests: the application reports its errors itself
+  it "captures no failed request to the application's own server" => sub {
+    $ua->get('/failing');
+
+    is_deeply(Sentry::Scope->get_client->transport->events, []);
   };
 
   describe 'non-blocking requests' => sub {

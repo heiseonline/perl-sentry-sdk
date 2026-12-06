@@ -1139,7 +1139,7 @@ C<warning> for 4xx and C<error> for 5xx.
 
 =item *
 
-with L</capture_failed_requests>, an error for a failed request.
+an error for a failed request (5xx), see L</capture_failed_requests>.
 
 =back
 
@@ -2133,33 +2133,40 @@ sent, default 20 MiB.
 
 =head3 capture_failed_requests
 
-  Sentry::SDK->init({ capture_failed_requests => 1 });
+  Sentry::SDK->init({ capture_failed_requests => 0 });
 
 Capture responses of outgoing HTTP requests with a status of
 L</failed_request_status_codes> to a URL of L</failed_request_targets> as
 errors, as
 L<HTTP client errors|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors>:
 with the exception C<HTTPClientError> (C<HTTP Client Error with status
-code: 503>, with the stack of the call), the request (method, URL and
-query, headers) and the C<response> context (status code, headers, body
-size). Sensitive headers (C<Authorization>, cookies) are filtered, as are
-sensitive query parameters and tokens in the path, like in spans and
-breadcrumbs. L</before_send> gets the client's request and response in
-the hint, as C<request> and C<response>: L<HTTP::Request> and
-L<HTTP::Response> of L<LWP::UserAgent>, L<Mojo::Message::Request> and
+code: 503>, with the stack of the call), the request (method, URL as
+spans record it, query) and the C<response> context (status code, body
+size).
+
+Enabled by default, unlike the spec, which keeps it off for privacy
+reasons until a major version: without L</send_default_pii>, the event
+carries no headers of request and response (so no cookies) and no values
+of the query, only its names (C<token=[Filtered]&page=[Filtered]>); tokens
+in the path are C<*>, as in spans. With L</send_default_pii>, it has the
+headers (without the trace headers; C<Authorization>, cookies and other
+sensitive ones filtered) and the query (sensitive parameters filtered).
+Bodies are never sent. Requests to relative URLs, the application's own
+(e.g. those of L<Test::Mojo>), are not captured: their errors are the
+application's own events.
+
+L</before_send> gets the client's request and response in the hint, as
+C<request> and C<response>: L<HTTP::Request> and L<HTTP::Response> of
+L<LWP::UserAgent>, L<Mojo::Message::Request> and
 L<Mojo::Message::Response> of L<Mojo::UserAgent>; for L<HTTP::Tiny> and
 L<AnyEvent::HTTP>, which have no request objects, a hash of C<method>,
 C<url> and C<headers>, and their response (HTTP::Tiny's hash, AnyEvent's
 C<[$body, \%headers]>). A GraphQL request whose response has errors is
 captured whatever its status (see L<Sentry::Integration::GraphQLClient>).
-Disabled by default, as the spec says.
 
 =head3 failed_request_status_codes
 
-  Sentry::SDK->init({
-    capture_failed_requests     => 1,
-    failed_request_status_codes => [[500, 599], 429],
-  });
+  Sentry::SDK->init({ failed_request_status_codes => [[500, 599], 429] });
 
 The statuses of responses L</capture_failed_requests> captures: codes and
 C<[min, max]> ranges of them. Default: C<[[500, 599]]>.
@@ -2167,8 +2174,7 @@ C<[min, max]> ranges of them. Default: C<[[500, 599]]>.
 =head3 failed_request_targets
 
   Sentry::SDK->init({
-    capture_failed_requests => 1,
-    failed_request_targets  => ['api.example.com', qr{^https://internal\.}],
+    failed_request_targets => ['api.example.com', qr{^https://internal\.}],
   });
 
 The URLs whose failed requests L</capture_failed_requests> captures,

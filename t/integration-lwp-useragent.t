@@ -207,8 +207,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     my %hint;
     my $client = with_options(
       Sentry::Scope->get_client,
-      capture_failed_requests => 1,
-      before_send => sub ($event, $hint) { %hint = $hint->%*; $event },
+      send_default_pii => 1,
+      before_send      => sub ($event, $hint) { %hint = $hint->%*; $event },
     );
     push $http->responses->@*,
       HTTP::Response->new(500, 'Oops', ['Set-Cookie' => 'sid=1']);
@@ -217,8 +217,6 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       = $http->get('http://example.com/a?page=2', Authorization => 'Bearer x');
 
     my ($event) = $client->transport->events->@*;
-    my $trace = { map { ($_ => scalar $http->requests->[0]->header($_)) }
-        qw(sentry-trace baggage) };
     is_deeply [
       $event->{request}, $event->{contexts}{response},
       $hint{request},    $hint{response}
@@ -228,11 +226,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
           method       => 'GET',
           url          => 'http://example.com/a',
           query_string => 'page=2',
-          headers      => {
-            Authorization  => '[Filtered]',
-            'Sentry-Trace' => $trace->{'sentry-trace'},
-            Baggage        => $trace->{baggage},
-          },
+          headers      => { Authorization => '[Filtered]' },
         },
         {
           type        => 'response',

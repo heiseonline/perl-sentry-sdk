@@ -20,12 +20,7 @@ sub answer ($status) {
 
 # The response context of an answer
 sub response ($status) {
-  return {
-    type        => 'response',
-    status_code => $status,
-    body_size   => 0,
-    headers     => { 'content-length' => '0', connection => 'close' },
-  };
+  return { type => 'response', status_code => $status, body_size => 0, };
 }
 
 describe 'Recipe: report failed calls to the APIs you depend on' => sub {

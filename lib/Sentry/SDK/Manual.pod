@@ -770,8 +770,8 @@ L<HTTP::Tiny> (L<Sentry::Integration::HttpTiny>), L<LWP::UserAgent>
 (L<Sentry::Integration::MojoUserAgent>) and L<AnyEvent::HTTP>
 (L<Sentry::Integration::AnyEventHTTP>) record requests and pass the trace
 on (see L</"Distributed tracing">), see
-L<Sentry::SDK/"Outgoing HTTP requests">. With
-L<Sentry::SDK/"capture_failed_requests">, failed responses become errors.
+L<Sentry::SDK/"Outgoing HTTP requests">. Failed responses (5xx) become
+errors, see L<Sentry::SDK/"capture_failed_requests">.
 Requests of the SDK itself to Sentry are not recorded.
 
   my $soap = SOAP::Lite->proxy('https://soap.example.com/quotes');
@@ -792,8 +792,8 @@ results.
 
 L<GraphQL::Client> (L<Sentry::Integration::GraphQLClient>): the HTTP
 client integration records the request, this one adds the operation and
-records a breadcrumb of type C<graphql>. Errors of the response create no
-event of their own (unless L<Sentry::SDK/"capture_failed_requests">); the
+records a breadcrumb of type C<graphql>. Errors of the response create an
+event of their own (see L<Sentry::SDK/"capture_failed_requests">); the
 events captured afterwards in the unit of work (e.g. the request served)
 get the GraphQL request. The document, the variables and the errors only
 with L<Sentry::SDK/"send_default_pii">.

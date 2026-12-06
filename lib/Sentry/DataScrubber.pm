@@ -558,6 +558,18 @@ sub _token_masked ($segment) {
     : parameterize_segment($segment);
 }
 
+# The query of a request in an event the SDK captures itself (e.g. of a
+# failed HTTP request): its values only with send_default_pii, as the names
+# alone say what the request was about
+sub event_query ($self, $query) {
+  return $query if !defined $query || $self->send_default_pii;
+  return Sentry::URL->new(query => $query)->map_query_pairs(
+    sub ($pair, $) {
+      index($pair, '=') < 0 ? $pair : ($pair =~ s/=.*//sr) . '=' . _FILTERED;
+    }
+  );
+}
+
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
 # the pairs of a fragment filtered like those of a query, those after its
 # first "?" if it has one (a hash route, e.g. "#/callback?token=..."); an
@@ -1088,6 +1100,16 @@ without user info, the values of sensitive parameters of its query and
 fragment replaced by C<[Filtered]> (see L</fragment>). Without
 L</send_default_pii>, path segments that look like tokens (UUIDs, hex ids,
 long random strings, see L</key>) become C<*>; numbers stay.
+
+=head2 event_query
+
+  $scrubber->event_query('token=[Filtered]&page=2');
+  # "token=[Filtered]&page=[Filtered]" without send_default_pii
+
+The query of a request in an event the SDK captures itself (e.g. of a
+failed HTTP request, see L<Sentry::SDK/"capture_failed_requests">): with
+L</send_default_pii> as it is, else with every value replaced by
+C<[Filtered]>, the names kept.
 
 =head2 fragment
 

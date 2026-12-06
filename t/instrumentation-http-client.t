@@ -239,7 +239,8 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
     my $sentry;
 
     # A response to a request with credentials in its headers
-    sub respond ($status, $url = 'https://api.example.com/v1/items?token=a') {
+    sub respond ($status,
+      $url = 'https://api.example.com/v1/items?token=a&page=2') {
       my $http    = http();
       my $request = $http->request(GET => $url);
       $http->record_response(
@@ -248,9 +249,15 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
         body_size => 12,
         for_event => sub {
           return (
+            # The trace headers are the SDK's, wherever a client has them
             request_headers => {
-              Authorization => 'Bearer secret',
-              Accept        => 'application/json'
+              Authorization  => 'Bearer secret',
+              Accept         => 'application/json',
+              'Sentry-Trace' =>
+                '0123456789abcdef0123456789abcdef-0123456789abcdef-1',
+              Baggage     => 'sentry-release=1.0',
+              traceparent =>
+                '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01',
             },
             response_headers =>
               { 'Content-Type' => 'text/plain', 'Set-Cookie' => 'sid=1' },
@@ -260,19 +267,38 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
       );
     }
 
-    it 'captures none by default' => sub {
+    # Personal data only with send_default_pii, as in spans: the URL as
+    # they record it, without the values of the query
+    it 'captures one by default, without headers and query values' => sub {
       $sentry = start();
+
+      respond(500);
+
+      my $event = $sentry->last_event;
+      is_deeply [$event->{request}, $event->{contexts}{response}],
+        [
+          {
+            method       => 'GET',
+            url          => 'https://api.example.com/v1/items',
+            query_string => 'token=[Filtered]&page=[Filtered]',
+          },
+          { type => 'response', status_code => 500, body_size => 12 },
+        ];
+    };
+
+    it 'captures none with capture_failed_requests off' => sub {
+      $sentry = start({ capture_failed_requests => 0 });
 
       respond(500);
 
       is_deeply $sentry->events, [];
     };
 
-    it 'captures one with a status of failed_request_status_codes' => sub {
+    it 'captures one with headers and query with send_default_pii' => sub {
       my %hint;
       $sentry = start({
-        capture_failed_requests => 1,
-        before_send             => sub ($event, $hint) {
+        send_default_pii => 1,
+        before_send      => sub ($event, $hint) {
           %hint = $hint->%{qw(request response)};
           return $event;
         },
@@ -299,7 +325,7 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           {
             method       => 'GET',
             url          => 'https://api.example.com/v1/items',
-            query_string => 'token=[Filtered]',
+            query_string => 'token=[Filtered]&page=2',
             headers      =>
             { Authorization => '[Filtered]', Accept => 'application/json' },
           },

@@ -230,7 +230,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
 
   it 'captures a failed request with capture_failed_requests' => sub {
     my $client
-      = with_options(Sentry::Scope->get_client, capture_failed_requests => 1);
+      = with_options(Sentry::Scope->get_client, send_default_pii => 1);
     my %hint;
     $client = with_options($client,
       before_send => sub ($event, $hint) { %hint = $hint->%*; $event });

@@ -244,7 +244,7 @@ L<Sentry::SDK/"trace_propagation_targets">) to each request of a redirect
 chain whose URL matches, keeping C<baggage> entries of other vendors. The
 headers are added to a copy: the application's hash keeps its headers.
 
-Failed requests become events with
+Failed requests (5xx) become events, see
 L<Sentry::SDK/"capture_failed_requests">.
 
 =head1 ATTRIBUTES

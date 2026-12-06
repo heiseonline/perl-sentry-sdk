@@ -253,7 +253,7 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 
 | Area | What you get | Code needed |
 |---|---|---|
-| **Errors** | uncaught exceptions; strings, [`Exception::Class`](https://metacpan.org/pod/Exception::Class), [`Throwable`](https://metacpan.org/pod/Throwable), [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception) and other objects with their stack traces; chained causes, mechanism, source context, local variables (with [`PadWalker`](https://metacpan.org/pod/PadWalker)); `ignore_errors`, `sample_rate`, `before_send`; failed HTTP requests with `capture_failed_requests` | automatic; noise and grouping: [expected errors](#recipe-expected-errors), [grouping](#recipe-grouping); failed HTTP calls: [recipe](#recipe-failed-requests) |
+| **Errors** | uncaught exceptions; strings, [`Exception::Class`](https://metacpan.org/pod/Exception::Class), [`Throwable`](https://metacpan.org/pod/Throwable), [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception) and other objects with their stack traces; chained causes, mechanism, source context, local variables (with [`PadWalker`](https://metacpan.org/pod/PadWalker)); `ignore_errors`, `sample_rate`, `before_send`; 5xx responses of outgoing HTTP requests | automatic; noise and grouping: [expected errors](#recipe-expected-errors), [grouping](#recipe-grouping); failed HTTP calls: [recipe](#recipe-failed-requests) |
 | **Tracing** | a root span per web request; spans for databases, caches, HTTP, templates, subprocesses and `functions_to_trace`; your own spans with `start_span` ([`Sentry::Tracing::Span`](https://metacpan.org/pod/Sentry::Tracing::Span)); `traces_sample_rate`, `traces_sampler`, `ignore_spans`, `before_send_span`, `ignore_current_request` | automatic with `traces_sample_rate`; `functions_to_trace` by option; own spans: [recipe](#recipe-custom-span), sampling: [recipe](#recipe-skip-health-checks) |
 | **Distributed tracing** | incoming and outgoing `sentry-trace` and `baggage`, W3C `traceparent` for OpenTelemetry services (`propagate_traceparent`), `continue_trace` for job queues, `SENTRY_TRACE` / `SENTRY_BAGGAGE` for child processes, `trace_propagation_targets` | automatic over HTTP and to child processes; job queues: [recipe](#recipe-job-queue) |
 | **Release health** | sessions of requests and program runs, crash-free rates per release (with `release` set) | automatic with a release: [recipe](#recipe-release) |
@@ -414,18 +414,17 @@ More: [`ignore_errors`](https://metacpan.org/pod/Sentry::SDK#ignore_errors) · [
 <details>
 <summary><a id="recipe-failed-requests"></a><b>Report failed calls to the APIs you depend on</b></summary>
 
-A payment provider answering 503 rarely raises an exception in your code: the client returns the response, and the error is lost in a retry or a vague message. `capture_failed_requests` turns such responses into errors, with the request and the response, as the [HTTP client spec](https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors) describes:
+A payment provider answering 503 rarely raises an exception in your code: the client returns the response, and the error is lost in a retry or a vague message. Sentry::SDK turns every 5xx response of an outgoing request into an `HTTPClientError` event, as the [HTTP client spec](https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors) describes. Limit it to the APIs you depend on, and add the statuses that matter to you:
 
 <!-- recipe: failed-requests -->
 ```perl
 Sentry::SDK->init({
-  capture_failed_requests     => 1,
   failed_request_targets      => ['api.payments.example'],
   failed_request_status_codes => [[500, 599], 429],
 });
 ```
 
-Each such response becomes an `HTTPClientError` event with method, URL and headers of the request and status, headers and size of the response; credentials and tokens are filtered as everywhere. A 404 of a customer that does not exist stays the application's business, and calls to other hosts are left alone.
+The event has the method and URL of the request and the status and size of the response, credentials and tokens filtered as everywhere. Headers and the values of the query come only with `send_default_pii`. A 404 of a customer that does not exist stays the application's business, and calls to other hosts are left alone; `capture_failed_requests => 0` turns it off.
 
 More: [`capture_failed_requests`](https://metacpan.org/pod/Sentry::SDK#capture_failed_requests)
 
@@ -738,6 +737,7 @@ For each specification, [`sentry-spec-compliance.json`](../sentry-spec-complianc
 Where Sentry::SDK deliberately deviates:
 
 - **A request dropped late takes its buffered spans along.** In the spec, a span that has ended is never dropped, so a request found unwanted after it started would still send the spans that ended before. `ignore_current_request` drops them, too, so that a health check leaves no spans without their request. Spans sent already cannot be recalled.
+- **Failed HTTP requests are captured by default.** The spec leaves `captureFailedRequests` off for privacy reasons until a major version. Here 5xx responses of outgoing requests become errors from the start; without `send_default_pii` they carry neither headers nor the values of the query, like spans. `capture_failed_requests => 0` turns it off.
 - **Integrations need no opt-in.** The spec asks for opt-in where an integration creates much data. Here an integration switches on only when your application loads the module it instruments; sampling limits the volume, `disabled_integrations` turns an integration off.
 - **Credentials are scrubbed by content, too.** The spec leaves content rules, and parsing payloads only to scrub them, to Sentry's server-side scrubbing. Sentry::SDK also filters bearer and basic credentials, private keys and the credentials in URLs and DBI data sources (such as DSNs) in the text it collects, masks tokens in the paths of outgoing requests (unless `send_default_pii`), and parses JSON request bodies to filter their keys. Raw text bodies, which the spec would send unchanged for server-side scrubbing, are not sent at all. Credentials then don't leave the host, whatever the scrubbing settings of the Sentry project.
 
@@ -769,7 +769,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `before_send_span` | | change spans |
 | `ignore_errors`, `ignore_spans` | | drop errors by class or message, spans by name or attributes |
 | `trace_propagation_targets` | all URLs | where outgoing requests carry the trace headers |
-| `capture_failed_requests` | off | responses with a status of `failed_request_status_codes` (500–599) become errors |
+| `capture_failed_requests` | on (the spec: off) | responses with a status of `failed_request_status_codes` (500–599) become errors; headers and query values only with `send_default_pii` |
 | `in_app_include` | | modules that are your application's code |
 | `enable_logs` | off | send what the application logs as Sentry logs |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |

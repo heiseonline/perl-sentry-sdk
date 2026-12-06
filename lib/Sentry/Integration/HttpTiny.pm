@@ -189,8 +189,8 @@ those of C<default_headers>. The headers are added to a copy of the
 options: the application's hash keeps its headers (nor does it get the
 state HTTP::Tiny keeps in the options of a redirect chain).
 
-The SDK's own requests to Sentry are not recorded. Failed requests become
-events with L<Sentry::SDK/"capture_failed_requests">.
+The SDK's own requests to Sentry are not recorded. Failed requests (5xx)
+become events, see L<Sentry::SDK/"capture_failed_requests">.
 
 =head1 ATTRIBUTES
 

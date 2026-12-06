@@ -30,8 +30,8 @@ changes in [Changes](Changes).
 11. `init` dies on invalid option values, also of `SENTRY_*` variables;
     `DEBUG` is no longer read, use `SENTRY_DEBUG`
     ([more](#options-and-debugging)).
-12. Sessions, local variables and more spans are sent by default
-    ([more](#new-data-by-default)).
+12. Sessions, local variables, more spans and failed HTTP requests (5xx)
+    are sent by default ([more](#new-data-by-default)).
 13. `Sentry::Severity->Warning` is `Sentry::Severity::WARNING`; feature
     flags take booleans only ([more](#hooks-and-capturing)).
 
@@ -374,11 +374,22 @@ POSIX::_exit(0);
   and spans once the SDK is initialized.
 - **Spans of incoming sampled traces,** also with
   `traces_sample_rate => 0`: a service follows its caller's decision.
+- **Failed outgoing HTTP requests:** a 5xx response of
+  [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent),
+  [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny),
+  [`Mojo::UserAgent`](https://metacpan.org/pod/Mojo::UserAgent) or
+  [`AnyEvent::HTTP`](https://metacpan.org/pod/AnyEvent::HTTP), and a
+  [`GraphQL::Client`](https://metacpan.org/pod/GraphQL::Client) response
+  with errors, is an error event of its own. Code that already reports
+  such failures itself now reports them twice: drop one, or narrow
+  `failed_request_targets` and `failed_request_status_codes`. Headers and
+  query values only with `send_default_pii`.
 
 ```perl
 Sentry::SDK->init({
   auto_session_tracking   => 0,
   include_local_variables => 0,
+  capture_failed_requests => 0,
   disabled_integrations   => ['Sentry::Integration::HttpTiny'],
 });
 ```

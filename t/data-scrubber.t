@@ -775,6 +775,21 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  describe 'event_query()' => sub {
+    it 'keeps only the names without send_default_pii' => sub {
+      is_deeply [
+        $scrubber->event_query('a=1;b=2&flag&c='),
+        Sentry::DataScrubber->new(send_default_pii => 1)
+          ->event_query('a=1;b=2&flag&c='),
+        $scrubber->event_query(undef),
+        ],
+        [
+          'a=[Filtered];b=[Filtered]&flag&c=[Filtered]', 'a=1;b=2&flag&c=',
+          undef
+        ];
+    };
+  };
+
   describe 'fragment()' => sub {
     it_each 'filters %s as %s' => [
       ['access_token=xyz&state=1',  'access_token=[Filtered]&state=1'],

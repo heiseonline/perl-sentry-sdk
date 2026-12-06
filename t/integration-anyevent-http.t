@@ -169,8 +169,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     my %hint;
     my $client = with_options(
       Sentry::Scope->get_client,
-      capture_failed_requests => 1,
-      before_send => sub ($event, $hint) { %hint = $hint->%*; $event },
+      send_default_pii => 1,
+      before_send      => sub ($event, $hint) { %hint = $hint->%*; $event },
     );
     my $server
       = Local::HttpServer->start("HTTP/1.1 500 Oops\r\n"

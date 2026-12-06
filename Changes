@@ -33,15 +33,20 @@ Revision history for Sentry-SDK
 
   New features
 
-    - capture_failed_requests (off by default), failed_request_status_codes
-      (500 to 599) and failed_request_targets (all URLs), as the HTTP
-      client spec offers them: responses of HTTP::Tiny, LWP::UserAgent,
-      Mojo::UserAgent, AnyEvent::HTTP and Net::APNS::Simple with such a
-      status become an HTTPClientError event with the request (headers
-      filtered) and the response context; before_send gets the client's
-      request and response in the hint. A GraphQL::Client request whose
+    - Failed outgoing HTTP requests are errors: responses of HTTP::Tiny,
+      LWP::UserAgent, Mojo::UserAgent, AnyEvent::HTTP and
+      Net::APNS::Simple with a status of failed_request_status_codes
+      (500 to 599) to a URL of failed_request_targets (all) become an
+      HTTPClientError event with the request and the response context;
+      before_send gets the client's request and response in the hint. On
+      by default (capture_failed_requests), unlike the HTTP client spec,
+      which keeps it off for privacy until a major version: without
+      send_default_pii the event has no headers and no values of the
+      query. Requests to relative URLs (the application's own) are left
+      out. A GraphQL::Client request whose
       response has errors becomes a GraphQLClientError event, fingerprinted
-      by operation and status, as the GraphQL spec asks.
+      by operation and status, as the GraphQL spec asks; the HTTP client
+      captures no second event for it.
     - propagate_traceparent (off by default) adds the W3C traceparent
       header to outgoing requests where sentry-trace goes, for services
       traced with OpenTelemetry, as the trace propagation spec offers.

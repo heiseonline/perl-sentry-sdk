@@ -115,9 +115,12 @@ sub record_response ($self, $span, $request, %response) {
     $self->add_breadcrumb($breadcrumb);
   }
 
+  # A relative URL is the application's own (e.g. Test::Mojo's requests):
+  # its errors are its own events already
   $self->_capture_failed($request, $status, $body_size, $response{for_event})
     if $status
     && $request->records_failure
+    && defined $request->server_address
     && Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
       Sentry::Scope->get_client->get_options)
     ->captures($status, $request->requested_url);
@@ -131,18 +134,35 @@ sub _level ($status) {
   return undef;
 }
 
+# The trace headers are the SDK's, not the application's: some clients
+# hand over the headers as sent, others those the application gave
+use constant _TRACE_HEADERS =>
+  { map { ($_ => 1) } qw(sentry-trace baggage traceparent) };
+
+sub _without_trace_headers ($headers) {
+  return $headers if !$headers;
+  return { map { ($_ => $headers->{$_}) }
+    grep { !_TRACE_HEADERS->{ lc $_ } } keys $headers->%* };
+}
+
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors:
 # a synthetic exception with the stack of the call (a snapshot), the
-# request and the response context, their sensitive headers filtered
+# request and the response context. Unlike the spec, on by default: the
+# headers and the values of the query come only with send_default_pii.
 sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
   my %details    = $for_event ? $for_event->() : ();
   my $scrubber   = $self->scrubber;
   my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
   $stacktrace->snapshot(!!1);
+  # Headers name the user (cookies, IPs, user headers of proxies): personal
+  # data, as in the request data of web frameworks
   my ($request_headers, $response_headers)
-    = map { $_ && $_->%* ? $scrubber->headers($_) : undef }
-    @details{qw(request_headers response_headers)};
-  my $query = $request->url->query;
+    = $scrubber->send_default_pii
+    ? map { $_ && $_->%* ? $scrubber->headers($_) : undef }
+    _without_trace_headers($details{request_headers}),
+    $details{response_headers}
+    : ();
+  my $query = $scrubber->event_query($request->url->query);
 
   Sentry::Scope->get_current_scope->capture_event(
     {
@@ -261,8 +281,10 @@ the span's status is left to the integration.
 
 A response L<Sentry::SDK/"capture_failed_requests"> asks for becomes an
 error event; C<for_event> returns what it gets beyond the request as
-recorded: the headers of request and response (repeated ones as lists,
-sensitive ones filtered) and the hint (see L<Sentry::SDK/"before_send">).
+recorded: the headers of request (without the trace headers
+C<sentry-trace>, C<baggage> and C<traceparent>) and response (repeated
+ones as lists, sensitive ones filtered), sent only with
+L<Sentry::SDK/"send_default_pii">, and the hint (see L<Sentry::SDK/"before_send">).
 It is called only then.
 
 =head2 with_request_details
