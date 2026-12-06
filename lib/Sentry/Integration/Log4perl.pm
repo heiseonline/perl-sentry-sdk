@@ -158,6 +158,21 @@ sub _record ($category, $level, $parts, $stack = undef) {
   return;
 }
 
+# https://develop.sentry.dev/sdk/foundations/client/configuration/#log-context:
+# the values of the Log4perl MDC that context_tags names, on errors and
+# messages. The context of the log line, more specific than the scopes:
+# its values win over their tags.
+sub process_event ($self, $event, $hint, $client) {
+  return $event if defined $event->{type} || !$INC{'Log/Log4perl/MDC.pm'};
+  my %tags;
+  for my $key ($client->get_options->{context_tags}->@*) {
+    my $value = Log::Log4perl::MDC->get($key);
+    $tags{$key} = "$value" if defined $value && !ref $value;
+  }
+  $event->{tags} = { ($event->{tags} // {})->%*, %tags } if %tags;
+  return $event;
+}
+
 # logdie and its kin die right after logging: the exception is captured
 # once, by the die handler or a framework, so the message is no event of
 # its own. Detected by the stack, as a wrapper would add frames to the
@@ -233,6 +248,10 @@ exception no C<eval> catches contains its breadcrumb; when the call exits
 instead (C<:no_extra_logdie_message>), as it ends. What a die or warn
 handler logs meanwhile is a message of its own.
 
+The values of the L<Log::Log4perl::MDC> that L<Sentry::SDK/context_tags>
+names become tags of errors and messages, also of those not logged, over
+tags of the same name of the scopes.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Logging/"ATTRIBUTES">.
@@ -250,5 +269,11 @@ See L<Sentry::Integration::Base/"setup_once">.
 =head2 incompatibility
 
 See L<Sentry::Integration::Base/"incompatibility">.
+
+=head2 process_event
+
+Tags errors and messages with the values of the
+L<Log::Log4perl::MDC> that L<Sentry::SDK/context_tags> names.
+See L<Sentry::Integration::Base/"process_event">.
 
 =cut

@@ -276,6 +276,47 @@ Revision history for Sentry-SDK
       traces_sampler that drops some requests and returns the rate of the
       options for the others; a misspelled name dies.
 
+    - The root span of a request starts with what describes the request,
+      scrubbed: http.request.method, url.full, url.path, url.scheme,
+      url.query, user_agent.original and the headers root spans carry,
+      as the spans spec asks of attributes known at the start
+      (https://develop.sentry.dev/sdk/telemetry/spans/#span-starting).
+      ignore_spans now matches requests by them, e.g.
+      { attributes => { 'url.path' => qr{/health\z} } }; traces_sampler
+      gets them as well, under the unscrubbed request with all headers
+      it got before. A framework adopting a server's request replaces
+      them with its view of the request.
+    - trace_ignore_status_codes: requests answered with one of these HTTP
+      statuses or ranges ([from, to]) are not sent, their spans waiting
+      in the buffer dropped as event_processor in the client reports,
+      with a debug log line
+      (https://develop.sentry.dev/sdk/telemetry/traces/#traceignorestatuscodes).
+      Empty by default, as the spec requires for a minor release.
+    - trace_options_requests: requests of method OPTIONS get a root span
+      only with it set
+      (https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests).
+    - The default integration Sentry::Integration::Modules sends the
+      modules loaded (%INC) and their $VERSION as modules of errors and
+      messages, as the modules spec asks. The list is rebuilt only once
+      more modules are loaded.
+    - Sentry::Integration::CGIApplication takes a route resolver,
+      route => sub ($app) { ... }, called as the request begins:
+      applications with a dispatch table of their own name their requests
+      after the route (source route). traces_sampler and ignore_spans see
+      it where the application starts the request; under a server
+      integration (FastCGI, mod_perl, CGI, Plack) the server's root span
+      has started with the URL, and the route renames it. It wins over the
+      rule of CGI::Application::Dispatch.
+    - A request's root span renamed to its route (a Mojolicious route, the
+      CGI::Application route resolver under a server integration) is
+      matched against ignore_spans again: a pattern matching the route
+      drops it with its spans, counted as ignored. ignore_spans decides
+      when a span starts, but server integrations start the request's
+      before the framework knows the route.
+    - context_tags names keys of the Log4perl MDC whose values become
+      tags of errors and messages, over tags of the scopes
+      (https://develop.sentry.dev/sdk/foundations/client/configuration/#log-context).
+
   Documentation
 
     - A process that dies of an exception ends its session as crashed even
@@ -404,6 +445,13 @@ Revision history for Sentry-SDK
       SAVEPOINT or START TRANSACTION, without the savepoint's name, as
       https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/
       asks.
+    - Requests of method OPTIONS (CORS preflights) are no longer traced:
+      nothing in them is recorded or counted as discarded, unless
+      trace_options_requests is set. Errors in them are reported as
+      before.
+    - Errors and messages carry modules, the modules loaded with their
+      versions. The Mojolicious plugin no longer adds Mojolicious to
+      them, nor to feedback, which gets no modules.
     - Sentry::Severity and Sentry::Unit are constants (FATAL, ..., DEBUG;
       MILLISECOND, BYTE, ...), exportable, instead of class methods: a
       misspelt level or unit dies when perl compiles the code, not when

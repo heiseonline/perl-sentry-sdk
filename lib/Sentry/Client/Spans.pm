@@ -1,14 +1,13 @@
 package Sentry::Client::Spans;
 use Sentry::Base -base;
 
-use POSIX                            qw(uname);
-use Sentry::Attributes               qw(header_attributes typed_attributes);
-use Sentry::Hook                     qw(call_hook);
-use Sentry::JSON                     qw(false true);
-use Sentry::Logger                   qw(logger);
-use Sentry::Normalizer               ();
-use Sentry::Transport::ClientReports qw(IGNORED);
-use Sentry::Try                      qw(try_catch);
+use POSIX              qw(uname);
+use Sentry::Attributes qw(request_attributes typed_attributes);
+use Sentry::Hook       qw(call_hook);
+use Sentry::JSON       qw(false true);
+use Sentry::Logger     qw(logger);
+use Sentry::Normalizer ();
+use Sentry::Try        qw(try_catch);
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#single-span-processing-pipeline
 # What a client does with a span that ended (captureSpan): the attributes
@@ -29,8 +28,9 @@ has integrations => sub { die 'integrations is required' };
 sub capture ($self, $span, $scope, $client) {
   my $options = $self->options;
   my $root    = $span->root_span;
-  return $self->sender->record_lost_event(IGNORED, span => 1)
-    if $root->is_ignored;
+  if (my $reason = $root->drop_reason) {
+    return $self->sender->record_lost_event($reason, span => 1);
+  }
 
   my $payload = $span->to_payload;
   my $request = _request($root, $scope);
@@ -67,11 +67,12 @@ sub capture ($self, $span, $scope, $client) {
   return;
 }
 
-# The spans of a root span ignored once started that wait in the buffer;
+# The spans of a root span dropped once started that wait in the buffer;
 # those sent already are beyond recall
 sub drop_buffered ($self, $root) {
   my $dropped = $self->buffers->get('span')->drop_spans_of($root);
-  $self->sender->record_lost_event(IGNORED, span => $dropped) if $dropped;
+  $self->sender->record_lost_event($root->drop_reason, span => $dropped)
+    if $dropped;
   return;
 }
 
@@ -129,7 +130,7 @@ sub _root_attributes ($self, $root, $scope, $request) {
     'process.runtime.name'      => $runtime->{name},
     'process.runtime.version'   => $runtime->{version},
     'http.response.status_code' => $response->{status_code},
-    _request_attributes($request),
+    request_attributes($request)->%*,
     (map { ($_ => $tags->{$_}) } keys $tags->%*),
   );
 }
@@ -150,35 +151,10 @@ sub _request ($root, $scope) {
   );
 }
 
-sub _request_attributes ($request) {
-  return () if ref $request ne 'HASH';
-  my $headers = ref $request->{headers} eq 'HASH' ? $request->{headers} : {};
-  return (
-    'url.full'            => $request->{url},
-    'http.request.method' => $request->{method},
-    'url.query'           => _query($request->{query_string}),
-    header_attributes($headers),
-  );
-}
-
 sub _header ($request, $name) {
   return undef if ref $request ne 'HASH' || ref $request->{headers} ne 'HASH';
   my $value = $request->{headers}{$name};
   return ref $value eq 'ARRAY' ? $value->[0] : $value;
-}
-
-# As the scrubber leaves it: text, or pairs
-sub _query ($query) {
-  return undef if !defined $query;
-  my $text = ref $query eq 'ARRAY'
-    ? join '&', map {
-      ref $_ eq 'ARRAY'
-      ? join('=', map { $_ // '' } $_->@*)
-      : $_
-    } $query->@*
-    : ref $query eq 'HASH' ? join '&',
-    map {"$_=$query->{$_}"} sort keys $query->%* : "$query";
-  return length $text ? $text : undef;
 }
 
 sub _os ($scope) {

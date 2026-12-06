@@ -16,6 +16,7 @@ use Sentry::Try                      qw(try_catch);
 # checks them against its install.
 my @Defaults = (
   'Sentry::Integration::DieHandler'   => \&_always,
+  'Sentry::Integration::Modules'      => \&_always,
   'Sentry::Integration::HiddenFrames' =>
     [qw(Carp Devel::StackTrace Mojo::Exception)],
   'Sentry::Integration::DBI'       => ['DBI'],

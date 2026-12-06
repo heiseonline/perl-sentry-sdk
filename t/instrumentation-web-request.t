@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Mock qw(stub);
+use Local::Capture qw(stderr_of);
+use Local::Mock    qw(stub);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
@@ -48,10 +49,10 @@ use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
   package Local::GivenData;
   use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
+  has method  => 'GET';
   has url     => 'https://example.com/';
   has headers => sub { {} };
   has env     => sub { {} };
-  sub method ($self) {'GET'}
 }
 
 my $transport;
@@ -103,6 +104,18 @@ my $full_request = {
   env  => { SERVER_NAME => 'example.com' },
 };
 
+# What the root span of a request by Local::RequestData starts with
+my %start_attributes = (
+  'url.full'                       => 'https://example.com/users/1',
+  'url.path'                       => '/users/1',
+  'url.scheme'                     => 'https',
+  'url.query'                      => 'page=2&token=[Filtered]',
+  'http.request.method'            => 'POST',
+  'http.request.header.host'       => ['example.com'],
+  'http.request.header.user-agent' => ['test'],
+  'user_agent.original'            => 'test',
+);
+
 describe 'Sentry::Instrumentation::Web::Request' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
@@ -127,8 +140,46 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       }];
   };
 
-  # As sentry-python 3: the attributes of the request, unscrubbed, so that
-  # it can drop requests by URL or header
+  # Spec: telemetry/spans/#span-starting, "Attributes at Span Start"
+  it 'starts its root span with what describes the request, scrubbed' => sub {
+    my $attributes;
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+      my $request = begin();
+      $attributes = $request->span->get_attributes;
+      $request->finish(200);
+    });
+
+    is_deeply $attributes,
+      {
+        'sentry.op'                  => 'http.server',
+        'sentry.origin'              => 'auto.http',
+        'sentry.segment.name.source' => 'url',
+        %start_attributes,
+      };
+  };
+
+  # Spec: telemetry/spans/#ignorespans, evaluated when the span starts
+  it 'is matched by ignore_spans on the request it starts with' => sub {
+    Sentry::SDK->init({
+      transport          => $transport,
+      traces_sample_rate => 1,
+      ignore_spans       => [{
+        attributes => {
+          'http.request.method' => 'POST',
+          'url.query'           => 'token=[Filtered]',
+        }
+      }],
+    });
+    Sentry::Instrumentation::Web::Request->in_scopes(
+      sub ($) { begin()->finish(200) });
+
+    is_deeply [summaries, $transport->discarded_events],
+      [[], [{ reason => 'ignored', category => 'span', quantity => 1 }]];
+  };
+
+  # The attributes it starts with, scrubbed; on top of them, as in
+  # sentry-python 3, the request unscrubbed, so that it can drop requests
+  # by any header. That stays in the process.
   it 'gives traces_sampler the request' => sub {
     my @contexts;
     Sentry::SDK->init({
@@ -141,6 +192,7 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       'sentry.op'                  => 'http.server',
       'sentry.origin'              => 'auto.http',
       'sentry.segment.name.source' => 'url',
+      %start_attributes,
     );
 
     is_deeply \@contexts,
@@ -148,9 +200,6 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
         %attributes,
         'url.full'                          => 'https://example.com/users/1',
         'url.query'                         => 'page=2&token=secret',
-        'http.request.method'               => 'POST',
-        'http.request.header.host'          => ['example.com'],
-        'http.request.header.user-agent'    => ['test'],
         'http.request.header.x-custom'      => ['custom'],
         'http.request.header.authorization' => ['Basic abc'],
         parent_sampled                      => undef,
@@ -243,6 +292,44 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     };
   };
 
+  # Spec: telemetry/spans/#ignorespans decides at the start; a route known
+  # only once a framework adopts the request is matched when it renames
+  describe 'renamed to its route' => sub {
+    my $serve = sub ($route) {
+      $transport = Sentry::Transport::Memory->new;
+      Sentry::SDK->init({
+        transport          => $transport,
+        traces_sample_rate => 1,
+        ignore_spans       => ['/internal/', { name => qr/:token\z/ }],
+      });
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = begin();
+        Sentry::SDK->start_span({ name => 'before' })->end;
+        $request->set_name("POST $route", 'route');
+        Sentry::SDK->start_span({ name => 'after' })->end;
+        $request->finish(200);
+      });
+      Sentry::SDK->flush;
+      return [
+        [map { $_->{name} } $transport->spans->@*],
+        $transport->discarded_events
+      ];
+    };
+
+    it 'is dropped with its spans by the names of ignore_spans' => sub {
+      is_deeply [map { $serve->($_) } '/internal/:page', '/reset/:token'],
+        [
+          [[], [{ reason => 'ignored', category => 'span', quantity => 3 }]],
+          [[], [{ reason => 'ignored', category => 'span', quantity => 3 }]],
+        ];
+    };
+
+    it 'is sent by other names' => sub {
+      is_deeply $serve->('/users/:id'),
+        [['before', 'after', 'POST /users/:id'], []];
+    };
+  };
+
   it 'sends the logs of the request when it ends, not later' => sub {
     my $sent_before_finish;
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
@@ -312,6 +399,8 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     is_deeply request_attributes(),
       {
         'url.full'                       => 'https://example.com/users/1',
+        'url.path'                       => '/users/1',
+        'url.scheme'                     => 'https',
         'url.query'                      => 'page=2&token=[Filtered]',
         'http.request.method'            => 'POST',
         'http.request.header.host'       => ['example.com'],
@@ -512,6 +601,88 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       [map { [$local->(@$_[1 .. $#$_]), @$_[1 .. $#$_]] } @cases];
   };
 
+  # Spec: telemetry/traces/#traceoptionsrequests
+  describe 'of method OPTIONS' => sub {
+    my $serve = sub () {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = begin(
+          data => Local::GivenData->new(method => 'OPTIONS'),
+          name => 'OPTIONS /',
+        );
+        Sentry::SDK->start_span({ name => 'step' })->end;
+        $request->finish(204);
+      });
+      Sentry::SDK->flush;
+      return [
+        [map { $_->{name} } $transport->spans->@*],
+        $transport->discarded_events
+      ];
+    };
+
+    it 'is not traced' => sub {
+      is_deeply $serve->(), [[], []];
+    };
+
+    it 'is traced with trace_options_requests' => sub {
+      Sentry::SDK->init({
+        transport              => $transport,
+        traces_sample_rate     => 1,
+        trace_options_requests => 1,
+      });
+
+      is_deeply $serve->(), [['step', 'OPTIONS /'], []];
+    };
+  };
+
+  # Spec: telemetry/traces/#traceignorestatuscodes
+  describe 'answered with a status of trace_ignore_status_codes' => sub {
+    my $serve = sub (@statuses) {
+      for my $status (@statuses) {
+        Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+          my $request = begin(name => 'GET /');
+          Sentry::SDK->start_span({ name => 'step' })->end;
+          $request->finish($status);
+        });
+      }
+      return [
+        [
+          map { attribute($_, 'http.response.status_code') }
+            summaries() && $transport->root_spans->@*
+        ],
+        $transport->discarded_events
+      ];
+    };
+
+    before each => sub {
+      Sentry::SDK->init({
+        transport                 => $transport,
+        traces_sample_rate        => 1,
+        trace_ignore_status_codes => [404, [500, 502]],
+      });
+    };
+
+    it 'is not sampled, with its spans' => sub {
+      is_deeply $serve->(200, 403, 404, 499, 500, 501, 502, 503),
+        [
+          [200, 403, 499, 503],
+          [{ reason => 'event_processor', category => 'span', quantity => 8 }]
+        ];
+    };
+
+    it 'tells why in the debug log' => sub {
+      Sentry::SDK->init({
+        transport                 => $transport,
+        traces_sample_rate        => 1,
+        trace_ignore_status_codes => [404],
+        debug                     => 1,
+      });
+      my $stderr = stderr_of { $serve->(404) };
+
+      like $stderr,
+        qr/Not sending 'GET \/': its HTTP status 404 is in trace_ignore_status_codes/;
+    };
+  };
+
   describe 'nested in another request' => sub {
     my (%state, @scopes);
 
@@ -587,7 +758,12 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     });
 
     is_deeply request_attributes(),
-      { 'url.full' => 'http://localhost/', 'http.request.method' => 'GET' };
+      {
+        'url.full'            => 'http://localhost/',
+        'url.path'            => '/',
+        'url.scheme'          => 'http',
+        'http.request.method' => 'GET',
+      };
   };
 
   it 'describes adopted requests as a server outliving them saw them' => sub {
@@ -606,6 +782,8 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
         $full_request,
         {
           'url.full'                       => 'https://example.com/users/1',
+          'url.path'                       => '/users/1',
+          'url.scheme'                     => 'https',
           'url.query'                      => 'page=2&token=[Filtered]',
           'http.request.method'            => 'POST',
           'http.request.header.host'       => ['example.com'],

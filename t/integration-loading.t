@@ -81,7 +81,7 @@ describe 'The default integrations' => sub {
     is_deeply $run->{reports},
       [[
         map {"Sentry/Integration/$_.pm"}
-        qw(Base DieHandler HiddenFrames HttpTiny Subprocess)
+        qw(Base DieHandler HiddenFrames HttpTiny Modules Subprocess)
       ]];
   };
 
