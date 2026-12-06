@@ -5,8 +5,9 @@ use Local::NeedsMojolicious;
 
 use Local::HttpStatus qw(HTTP_CREATED);
 use Local::Match      qw(is_matching timestamp);
-use Local::Recorded   qw(attributes_of sent_spans start_root_span);
-use Local::Scopes     qw(fresh_scopes);
+use Local::Recorded
+  qw(attributes_of http_attributes sent_spans start_root_span);
+use Local::Scopes qw(fresh_scopes);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
 use Mojolicious;
@@ -14,7 +15,7 @@ use Sentry::Client;
 use Sentry::Scope;
 use Sentry::Integration::MojoUserAgent;
 use Sentry::Transport::Memory;
-use Sentry::Integration::Patcher qw(restore_all);
+use Sentry::Instrumentation::Patcher qw(restore_all);
 
 # The breadcrumb of a request to the application's own server (relative)
 sub http_crumb (%data) {
@@ -107,7 +108,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       ],
       [
         [http_crumb(%$data)],
-        'GET /created', { %$data, 'http.response_content_length' => 2 }
+        'GET /created', http_attributes($data, 'http.response.body.size' => 2)
       ];
   };
 

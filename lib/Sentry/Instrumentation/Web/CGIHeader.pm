@@ -1,4 +1,4 @@
-package Sentry::Web::CGIHeader;
+package Sentry::Instrumentation::Web::CGIHeader;
 use Sentry::Base -base;
 
 # Servers running CGI or FastCGI applications do not tell them the HTTP
@@ -53,7 +53,7 @@ sub _http_status ($header) {
 
 =head1 NAME
 
-Sentry::Web::CGIHeader - Internal: the HTTP status of a CGI header
+Sentry::Instrumentation::Web::CGIHeader - Internal: the HTTP status of a CGI header
 
 =head1 DESCRIPTION
 

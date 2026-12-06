@@ -1,6 +1,8 @@
 package Sentry::Integration::NetLDAP;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Scalar::Util  qw(blessed);
 use Sentry::Scope ();
 
@@ -9,6 +11,8 @@ use Sentry::Scope ();
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.db.ldap'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 # The operations, with whether their first argument may be the DN
 my %OPERATIONS = (
@@ -42,9 +46,7 @@ sub install ($self) {
 }
 
 sub _operation ($self, $operation, $ldap, $args, $code) {
-  my $request
-    = Sentry::Integration::Base::guarded(
-      sub { $self->_describe($operation, $ldap, $args) })
+  my $request = guarded(sub { $self->_describe($operation, $ldap, $args) })
     or return $code->();
 
   # Asynchronous operations return before the server answered
@@ -53,13 +55,13 @@ sub _operation ($self, $operation, $ldap, $args, $code) {
   # The returned message tells the outcome, also when the application
   # ignores it (void context)
   my $want   = wantarray;
-  my @result = $self->in_span(
+  my @result = $self->instrumentation->in_span(
     $request,
     sub ($span) { $code->() },
     sub ($span, $error, $message = undef, @) {
       _set_result($span, $message) if $span && !defined $error;
-      $self->add_query_source($span);
-      $self->add_breadcrumb({
+      $self->instrumentation->add_query_source($span);
+      $self->instrumentation->add_breadcrumb({
         type     => 'query',
         category => 'ldap',
         message  => $request->{description},
@@ -194,6 +196,10 @@ recorded, as they return before the server answered.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head1 SPAN ORIGIN
 

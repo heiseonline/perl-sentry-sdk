@@ -804,8 +804,9 @@ describe 'Sentry::Transport::Http' => sub {
       is $sent->(), 1;
     };
 
-    # logs.mdx, buffering: "a hard limit of 1000 queued log events"
-    it 'holds back 1000 logs at most' => sub {
+    # logs.mdx, buffering: "a hard limit of 1000 queued log events", with
+    # the up to 99 the client buffers
+    it 'holds back 900 logs at most' => sub {
       my $hold   = Sentry::Transport::Queue->hold;
       my $stderr = stderr_of { send_logs($transport, 400) for 1 .. 3 };
       $hold->release;
@@ -829,6 +830,40 @@ describe 'Sentry::Transport::Http' => sub {
               reason   => 'buffer_overflow',
               category => 'log_item',
               quantity => 400
+            }
+          ]
+        ];
+    };
+
+    # Also those pending in the background count, until they are done
+    it 'keeps 900 logs pending in the background at most' => sub {
+      $http->in_loop(1);
+      $http->defer(1);
+      my $hold   = Sentry::Transport::Queue->hold;
+      my $stderr = stderr_of { send_logs($transport, $_) for 450, 450, 1 };
+      my $before = $sent->();
+      $http->respond;
+      send_logs($transport, 1);
+
+      is_deeply [
+        $before, $sent->(),
+        [$stderr =~ /(Too many logs pending, dropping envelope)/g],
+        $transport->client_reports->discarded_events
+        ],
+        [
+          2, 3,
+          ['Too many logs pending, dropping envelope'],
+          [
+            {
+              reason   => 'buffer_overflow',
+              category => 'log_byte',
+              quantity =>
+              length encode_json({ version => 2, log_batch(1)->%* }),
+            },
+            {
+              reason   => 'buffer_overflow',
+              category => 'log_item',
+              quantity => 1
             }
           ]
         ];

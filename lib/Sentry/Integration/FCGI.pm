@@ -1,17 +1,18 @@
 package Sentry::Integration::FCGI;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                  qw(blessed refaddr weaken);
-use Sentry::AtExit                ();
-use Sentry::Integration::Patcher  ();
-use Sentry::Process               ();
-use Sentry::Runtime               qw(FASTCGI);
-use Sentry::Scope                 ();
-use Sentry::Scope::Context        ();
-use Sentry::Try                   qw(try_catch);
-use Sentry::Web::CGIHeader        ();
-use Sentry::Web::Request          qw(guarded http_transaction_name);
-use Sentry::Web::RequestData::Env ();
+use Scalar::Util                                   qw(blessed refaddr weaken);
+use Sentry::AtExit                                 ();
+use Sentry::Instrumentation::Patcher               ();
+use Sentry::Process                                ();
+use Sentry::Runtime                                qw(FASTCGI);
+use Sentry::Scope                                  ();
+use Sentry::Scope::Context                         ();
+use Sentry::Try                                    qw(try_catch);
+use Sentry::Instrumentation::Web::CGIHeader        ();
+use Sentry::Instrumentation                        qw(guarded);
+use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
+use Sentry::Instrumentation::Web::RequestData::Env ();
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
@@ -36,7 +37,7 @@ my %Reading_header;
 # serves one request from Accept to Finish or the next Accept. Finish is
 # when the client gets the end of the response, so that is when to send.
 sub install ($self) {
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     FCGI => sub {
       return if $self->is_disabled;
 
@@ -53,17 +54,17 @@ sub install ($self) {
       # ends, and leaves the scopes it set, whatever the client is by then.
       # A request object dropped without Finish ends the response in its
       # DESTROY, which calls no Finish of Perl.
-      Sentry::Integration::Patcher::around('FCGI', 'Accept', \&_accept,
+      Sentry::Instrumentation::Patcher::around('FCGI', 'Accept', \&_accept,
         __PACKAGE__);
-      Sentry::Integration::Patcher::around('FCGI', 'Finish', \&_finish,
+      Sentry::Instrumentation::Patcher::around('FCGI', 'Finish', \&_finish,
         __PACKAGE__);
-      Sentry::Integration::Patcher::around('FCGI', 'DESTROY', \&_destroy,
+      Sentry::Instrumentation::Patcher::around('FCGI', 'DESTROY', \&_destroy,
         __PACKAGE__);
 
       # Every print of the response passes here: no message relocation,
       # whose cost would be paid per print
       for my $output ([PRINT => \&_print], [WRITE => \&_write]) {
-        Sentry::Integration::Patcher::around('FCGI::Stream', $output->@*,
+        Sentry::Instrumentation::Patcher::around('FCGI::Stream', $output->@*,
           __PACKAGE__, relocate_messages => 0);
       }
       $self->activate;
@@ -195,7 +196,7 @@ Sentry::AtExit->register(
 # localize the scopes
 sub _start ($fcgi) {
   # Run as CGI script, the process is the request: the CGI integration's
-  return if !$fcgi->IsFastCGI && Sentry::Web::Request->current;
+  return if !$fcgi->IsFastCGI && Sentry::Instrumentation::Web::Request->current;
 
   my (undef, $stdout) = $fcgi->GetHandles;
   my $state = $Serving{ refaddr $fcgi }
@@ -219,7 +220,7 @@ sub _adopt_accepted () {
   my $stream = tied *STDOUT;
   return _remember_scopes()
     if !blessed $stream || !$stream->isa('FCGI::Stream');
-  return if _adopted() || Sentry::Web::Request->current;
+  return if _adopted() || Sentry::Instrumentation::Web::Request->current;
 
   $Adopted
     = exists $ENV{REQUEST_METHOD}
@@ -234,7 +235,7 @@ sub _adopt_accepted () {
 # what that request set in the process's scopes (e.g. the user) is undone
 # before the next one starts from them.
 sub _remember_scopes () {
-  return if Sentry::Web::Request->current;
+  return if Sentry::Instrumentation::Web::Request->current;
   my $context = Sentry::Scope::Context->active;
   $Before_init = {
     owner     => Sentry::Process->id,
@@ -294,16 +295,17 @@ sub _begin ($environment, $stdout) {
 }
 
 sub _begin_request ($state, $environment, $stdout) {
-  my $data = Sentry::Web::RequestData::Env->new(environment => $environment);
+  my $data = Sentry::Instrumentation::Web::RequestData::Env->new(
+    environment => $environment);
 
   if (my $stream = tied *$stdout) {
-    $state->{stdout}                    = refaddr $stream;
-    $state->{header}                    = Sentry::Web::CGIHeader->new;
+    $state->{stdout} = refaddr $stream;
+    $state->{header} = Sentry::Instrumentation::Web::CGIHeader->new;
     $Reading_header{ $state->{stdout} } = $state;
   }
 
   Sentry::Runtime->serves_requests(FASTCGI);
-  $state->{request} = Sentry::Web::Request->begin(
+  $state->{request} = Sentry::Instrumentation::Web::Request->begin(
     data            => $data,
     name            => http_transaction_name($data->method, $data->path),
     source          => 'url',

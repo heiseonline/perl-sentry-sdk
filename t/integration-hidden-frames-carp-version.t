@@ -6,7 +6,7 @@ use Carp ();
 use CGI;
 use Devel::StackTrace;
 use Local::Capture qw(stderr_of);
-use Sentry::Integration::Patcher;
+use Sentry::Instrumentation::Patcher;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 
@@ -69,7 +69,7 @@ describe 'Sentry::Integration::HiddenFrames with a version of Carp unknown' =>
       is_deeply {
         log     => [grep {/HiddenFrames/} split /\n/, $log],
         patched =>
-        defined Sentry::Integration::Patcher::wrapped_method(\&Carp::_cgc),
+        defined Sentry::Instrumentation::Patcher::wrapped_method(\&Carp::_cgc),
         seen => $with_sdk,
       },
       {

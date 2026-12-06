@@ -132,7 +132,9 @@ Sentry stays in `before_send` for their errors; their spans are dropped by:
   `url.full` (without query), `url.query`, `http.request.method` and
   `http.request.header.<name>` (lowercase name, list of values). It
   returns a number from 0 to 1; booleans and `undef` sample nothing, with
-  a warning. `parent_sample_rate` is the rate of an incoming trace.
+  a warning. `default_sample_rate` is the rate the SDK would take
+  without a sampler: the decision of an incoming trace, which returning
+  it inherits fully, else `traces_sample_rate`.
 - `ignore_spans`, by span name (`GET /health`) or attributes.
 - `Sentry::SDK->ignore_current_request`, for decisions taken later in the
   request, e.g. by run mode.
@@ -150,8 +152,7 @@ traces_sampler     => sub ($context) {
   my $agents = $context->{'http.request.header.user-agent'} // [];
   return 0 if grep {/monitoring/} @$agents;
   # keep the caller's decision, so that traces across services stay whole
-  return $context->{parent_sample_rate} // $context->{parent_sampled}
-    // Sentry::SDK->get_client->get_options->traces_sample_rate;
+  return $context->{default_sample_rate};
 },
 
 # later in the request, e.g. in cgiapp_prerun
@@ -378,15 +379,17 @@ a global event processor. SDK classes are no longer
 [`Mojo::Base`](https://metacpan.org/pod/Mojo::Base) objects; inherit with
 `use parent`. Constructors die on unknown arguments (declare own ones in a
 class method `arguments`); `name` is a method, `initialized` is gone, and
-so is `Sentry::Integration::CaptureWarn`. See
-[`Sentry::Integration::Base`](https://metacpan.org/pod/Sentry::Integration::Base).
+so is `Sentry::Integration::CaptureWarn`. Spans and breadcrumbs go
+through `$integration->instrumentation`, which scrubs what it records. See
+[`Sentry::Integration::Base`](https://metacpan.org/pod/Sentry::Integration::Base)
+and [`Sentry::Instrumentation`](https://metacpan.org/pod/Sentry::Instrumentation).
 
 ```perl
 use parent 'Sentry::Integration::Base';
 
 sub install ($self) {
   $self->patch('Foo', 'Foo', 'fetch', sub ($integration, $orig, @args) {
-    $integration->add_breadcrumb({ message => 'fetch' });
+    $integration->instrumentation->add_breadcrumb({ message => 'fetch' });
     return $orig->(@args);
   });
 }

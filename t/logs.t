@@ -13,9 +13,9 @@ use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
-use Sentry::Web::Request;
-use Sentry::Web::RequestData;
-use Sentry::Web::RequestData::Env;
+use Sentry::Instrumentation::Web::Request;
+use Sentry::Instrumentation::Web::RequestData;
+use Sentry::Instrumentation::Web::RequestData::Env;
 use Sys::Hostname qw(hostname);
 
 my $transport;
@@ -232,12 +232,14 @@ describe 'Sentry::SDK->logger' => sub {
   # Spec: telemetry/logs/#default-attributes
   it 'tells whether the request being served is from localhost' => sub {
     my $served = sub ($address) {
-      Sentry::Scope->get_isolation_scope->request(Sentry::Web::Request->new(
-        data => Sentry::Web::RequestData::Env->new(
-          environment =>
-            { HTTP_HOST => 'example.com', REMOTE_ADDR => $address }
+      Sentry::Scope->get_isolation_scope->request(
+        Sentry::Instrumentation::Web::Request->new(
+          data => Sentry::Instrumentation::Web::RequestData::Env->new(
+            environment =>
+              { HTTP_HOST => 'example.com', REMOTE_ADDR => $address }
+          )
         )
-      ));
+      );
       Sentry::SDK->logger->info('Served');
     };
     $served->('127.0.0.1');
@@ -286,55 +288,44 @@ describe 'Sentry::SDK->logger' => sub {
       ];
     };
 
-  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
-  it 'scrubs the parameters and the body, not the template' => sub {
-    Sentry::SDK->logger->warn(
-      'GET https://example.com/?token=%s for %s failed',
-      ['abc', 'https://jane:pw@example.com/?token=t']
-    );
-    Sentry::SDK->logger->info('Sent Authorization: Bearer abc123');
-    my $logs = sent_logs;
-    init(event_scrubber => 0);
-    Sentry::SDK->logger->info('Unscrubbed: Bearer abc123');
-    push $logs->@*, sent_logs->@*;
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+  it 'sends the body, template and parameters as the application gave them' =>
+    sub {
+      Sentry::SDK->logger->warn(
+        'GET https://example.com/?token=%s for %s failed',
+        ['abc', 'https://jane:pw@example.com/?token=t']
+      );
+      Sentry::SDK->logger->info('Sent Authorization: Bearer abc123');
 
-    is_deeply $logs,
+      is_deeply sent_logs,
       [
         {
           timestamp       => EPOCH,
           level           => 'warn',
           severity_number => 13,
-          body            => 'GET https://example.com/?token=[Filtered] for '
-          . 'https://example.com/?token=[Filtered] failed',
+          body            => 'GET https://example.com/?token=abc for '
+          . 'https://jane:pw@example.com/?token=t failed',
           trace_id   => trace_id,
           attributes => attributes(
             'sentry.message.template' =>
             'GET https://example.com/?token=%s for %s failed',
             'sentry.message.parameter.0' => 'abc',
             'sentry.message.parameter.1' =>
-            'https://example.com/?token=[Filtered]',
+            'https://jane:pw@example.com/?token=t',
           ),
         },
         {
           timestamp       => EPOCH,
           level           => 'info',
           severity_number => 9,
-          body            => 'Sent Authorization: Bearer [Filtered]',
-          trace_id        => trace_id,
-          attributes      => attributes(),
-        },
-        {
-          timestamp       => EPOCH,
-          level           => 'info',
-          severity_number => 9,
-          body            => 'Unscrubbed: Bearer abc123',
+          body            => 'Sent Authorization: Bearer abc123',
           trace_id        => trace_id,
           attributes      => attributes(),
         },
       ];
-  };
+    };
 
-  it 'scrubs objects among the parameters as their string' => sub {
+  it 'sends objects among the parameters as their string' => sub {
 
     package My::Url {
       use overload '""' => sub { $_[0]{url} }, fallback => 1;
@@ -346,7 +337,7 @@ describe 'Sentry::SDK->logger' => sub {
     is_deeply sent_logs->[0]{attributes},
       attributes(
         'sentry.message.template'    => 'Fetched %s',
-        'sentry.message.parameter.0' => 'https://example.com/',
+        'sentry.message.parameter.0' => 'https://jane:pw@example.com/',
         endpoint                     => 'https://jane:pw@example.com/',
         flag                         => { type => 'boolean', value => true },
       );
@@ -357,17 +348,6 @@ describe 'Sentry::SDK->logger' => sub {
       { level => 'info', body => 'Listed', attributes => [1, 2] });
 
     is_deeply sent_logs->[0]{attributes}, attributes();
-  };
-
-  it 'filters the session cookie of the request being served' => sub {
-    Sentry::Scope->get_isolation_scope->request(Sentry::Web::Request->new(
-      data => Sentry::Web::RequestData::Env->new(session_cookie => 'my_app')
-    ));
-    Sentry::SDK->logger->info('Cookies %s',
-      [{ my_app => 'abc', lang => 'de' }]);
-
-    is_deeply sent_logs->[0]{attributes}{'sentry.message.parameter.0'},
-      { type => 'string', value => '{"lang":"de","my_app":"[Filtered]"}' };
   };
 
   it 'sends cyclic attributes and parameters' => sub {

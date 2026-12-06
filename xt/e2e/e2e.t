@@ -424,8 +424,8 @@ subtest 'integrations beyond the common stack' => sub {
   plan skip_all => 'not in Sentry' if @events != @expected_extended;
 
   my @statement = queries($event{'account transaction #statement'});
-  is_deeply [map { $_->{data}{'db.dbix_class.source'} // '' } @statement], [qw(Customer Order)],
-    'DBIx::Class: a span per query, with its result source';
+  is_deeply [map { $_->{data}{'db.collection.name'} // '' } @statement], [qw(customers orders)],
+    'DBIx::Class: a span per query, with the table of its result source';
 
   my $search = $event{'frontend transaction /search/'};
   my ($missing) = spans($search, op => 'db', description => 'HEAD /products');
@@ -452,9 +452,9 @@ subtest 'integrations beyond the common stack' => sub {
   ok $origins{$_}, "spans with origin $_" for qw(
     auto.http.http_tiny auto.image.image_magick auto.subprocess.ipc_open3
     auto.subprocess.ipc_cmd auto.template.html_template
-    auto.template.libxslt auto.ftp.net_ftp auto.smtp.net_smtp auto.mail.mime_lite
+    auto.template.libxslt auto.file.net_ftp auto.smtp.net_smtp auto.mail.mime_lite
     auto.rpc.soap_lite auto.db.dbix_class auto.db.elasticsearch auto.db.mongodb
-    auto.db.ldap auto.subprocess.readpipe auto.http.net_amazon_s3 auto.image.graphics_magick
+    auto.db.ldap auto.subprocess.readpipe auto.object.net_amazon_s3 auto.image.graphics_magick
   );
 };
 
@@ -689,7 +689,7 @@ subtest 'objects in S3-compatible storage' => sub {
   plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
   my $invoice = $event{'frontend transaction /invoices/'} or return fail 'no transaction of the invoice';
   my @operations = sort { $a->{start_timestamp} <=> $b->{start_timestamp} }
-    spans($invoice, origin => 'auto.http.net_amazon_s3');
+    spans($invoice, origin => 'auto.object.net_amazon_s3');
   my $operation = sub ($description, $status, $key = undef) {
     return { description => "S3 $description", status => $status, key => $key,
       bucket => $description eq 'ListBuckets' ? undef : 'invoices' };
@@ -706,8 +706,8 @@ subtest 'objects in S3-compatible storage' => sub {
     ],
     'a span per operation';
   my ($put) = grep { $_->{description} eq 'S3 PutObject' } @operations;
-  is_deeply $put && { $put->{data}->%{qw(http.request.method aws.request.url)} },
-    { 'http.request.method' => 'PUT', 'aws.request.url' => 'http://storage:9000/invoices/orders/*/*.pdf' },
+  is_deeply $put && { $put->{data}->%{qw(http.request.method url.full)} },
+    { 'http.request.method' => 'PUT', 'url.full' => 'http://storage:9000/invoices/orders/*/*.pdf' },
     'the request, its URL masked like the key';
   my @requests = spans($invoice, origin => 'auto.http.lwp_useragent');
   is_deeply [map { my $parent = $_->{span_id}; scalar grep { $_->{parent_span_id} eq $parent } @requests } @operations],
@@ -721,7 +721,7 @@ subtest 'objects in S3-compatible storage' => sub {
   my $error = $event{'frontend error /mirrors/'} or return fail 'no error of the mirror';
   like $error->{title}, qr/\AError: SignatureDoesNotMatch: /, 'error: the answer of the storage';
   my $mirror = $event{'frontend transaction /mirrors/'};
-  my @refused = spans($mirror, origin => 'auto.http.net_amazon_s3');
+  my @refused = spans($mirror, origin => 'auto.object.net_amazon_s3');
   is_deeply [map { { $_->%{qw(description status)}, key => $_->{data}{'aws.s3.key'} } } @refused],
     [{ description => 'S3 PutObject', status => 'error', key => 'mirror/orders/*.pdf' }],
     'error: the span of the refused request';
@@ -815,7 +815,7 @@ subtest 'images with Graphics::Magick and Image::Magick' => sub {
   ], 'Graphics::Magick: a span per method of the subclass, a failed Read an error';
   # The statement as the application wrote it, over several lines
   ok((grep { $_->{description} =~ /\ASELECT name\s+FROM customers\s/ } spans($avatar, op => 'db')), 'with the query');
-  is_deeply [map { $_->{description} } spans($avatar, origin => 'auto.http.net_amazon_s3')],
+  is_deeply [map { $_->{description} } spans($avatar, origin => 'auto.object.net_amazon_s3')],
     ['S3 CreateBucket', 'S3 PutObject'], 'with the storage';
 
   my ($watermark) = spans($event{'frontend transaction /thumbnails/'}, description => 'Read /app/watermark.png');
@@ -854,8 +854,8 @@ subtest 'locks, fetches and the source of slow statements' => sub {
   # The function qualified with its package; a script has no module, so no code.namespace
   is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function code.namespace) },
     { 'code.function' => 'main::valued_skus', 'code.namespace' => undef }, 'slow: its function';
-  like $slow && $slow->{data}{'code.filepath'}, qr{frontend\.pl\z}, 'slow: its file';
-  like $slow && $slow->{data}{'code.lineno'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
+  like $slow && $slow->{data}{'code.file.path'}, qr{frontend\.pl\z}, 'slow: its file';
+  like $slow && $slow->{data}{'code.line.number'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
 };
 
 # A span per BEGIN, COMMIT and ROLLBACK, and one over each txn_do with the
@@ -984,8 +984,8 @@ subtest 'ZIP archives' => sub {
     'file.zip.read last-month.zip error',
   ], 'a span per operation';
   my ($read) = grep { $_->{description} eq 'export.zip' && $_->{op} eq 'file.zip.read' } @operations;
-  ok $read && $read->{data}{'file.size'} > 0 && $read->{data}{'file.zip.member_count'} > 1,
-    'the size and the members of the archive' or diag explain $read && $read->{data};
+  ok $read && $read->{data}{'file.size'} > 0,
+    'the size of the archive' or diag explain $read && $read->{data};
   ok !(grep { exists $_->{data}{'file.path'} } @operations), 'no paths (no PII)';
 
 };
@@ -1035,7 +1035,7 @@ subtest 'origin of root spans and spans' => sub {
     'db.redis'        => qr/\Aauto\.db\.redis\z/,
     'cache.get'       => qr/\Aauto\.cache\.memcached\z/,
     'cache.put'       => qr/\Aauto\.cache\.memcached\z/,
-    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny|anyevent_http|net_amazon_s3)\z/,
+    'http.client'     => qr/\Aauto\.http\.(?:lwp_useragent|mojo_useragent|http_tiny|anyevent_http)\z/,
     'function'        => qr/\Amanual\z/,    # the applications' own spans
     'template.render' => qr/\Aauto\.template\.(?:mojo_template|template_toolkit|html_template|libxslt)\z/,
   );

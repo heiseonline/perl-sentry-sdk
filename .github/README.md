@@ -183,6 +183,52 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 | **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), feature flags evaluated (`add_feature_flag`), release and environment |
 | **Delivery** | sender process for persistent workers, rate limits, backoff, fewer traces while Sentry is slow or rate-limits (`enable_backpressure_handling`), client reports, gzip for large envelopes, proxies |
 
+### More than a failed span
+
+An error in Sentry is not a span with an error status and a stack trace as text. It is an issue with the code, the variables and the people behind it.
+
+<p align="center">
+  <img src="images/error-issues.png" alt="The issue list in Sentry: Perl exceptions such as My::Shop::PaymentDeclined, Template::Exception and Mojo::Exception, each grouped into one issue with its trend, number of events and users affected, marked unhandled and escalating">
+  <br>
+  <sub>The same error a thousand times is one issue, counted, with the users it hit and whether it is getting worse.</sub>
+</p>
+
+<p align="center">
+  <img src="images/error-frames.png" alt="A Perl stack trace in Sentry with the top frame collapsed and the two frames below it expanded, each with its own source lines and local variables such as $discount, $provider and the $order hash">
+  <br>
+  <sub>Every frame opens to its own source and local variables, not only the one that died.</sub>
+</p>
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="images/error-template.png" alt="A Mojo::Exception in Sentry whose top frame is line 2 of the template coupon.html.ep, followed by the log line and the trace of the request"></td>
+<td width="50%" valign="top"><img src="images/error-feedback.png" alt="User feedback in Sentry attached to an error: a customer's name, e-mail and message above the stack trace of the code that captured both"></td>
+</tr>
+<tr>
+<td valign="top"><sub>An error in a template points to the template line, with the request's logs and trace beside it.</sub></td>
+<td valign="top"><sub>What the user wrote, attached to the error they saw.</sub></td>
+</tr>
+</table>
+
+### Releases, crons and logs
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="images/release.png" alt="The release health of a release in Sentry: a crash-free session rate of 99.3 percent over an hour, adoption, and the new and unhandled issues of the release"></td>
+<td width="50%" valign="top"><img src="images/cron.png" alt="A cron monitor in Sentry: an hour of check-ins of a job that runs every minute, green with two failed runs, and the check-ins with their durations below"></td>
+</tr>
+<tr>
+<td valign="top"><sub>Crash-free sessions per release, from requests and program runs.</sub></td>
+<td valign="top"><sub>Every run of a cron job checks in; a failed or missed run opens an issue.</sub></td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="images/logs.png" width="820" alt="The logs of an application in Sentry: a count over an hour and an error log expanded with its logger, release, user and the trace and span it was logged in">
+  <br>
+  <sub>Logs from Mojo::Log, Log::Log4perl or the SDK's logger, each linked to the trace and span it was written in.</sub>
+</p>
+
 ## Integrations
 
 | Area | Integrations |
@@ -220,18 +266,18 @@ flowchart LR
 
   subgraph spans["Spans"]
     direction LR
-    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>scrubbing<br/>before_send_span"] --> s3["buffer per trace"]
+    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>before_send_span"] --> s3["buffer per trace"]
     s4["ignore_current_request"] -. "drops the request's spans" .-> s3
   end
 
   subgraph telemetry["Logs and metrics"]
     direction LR
-    t1["scrubbing"] --> t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
+    t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
   end
 
   scopes -.-> e1
   scopes -.-> s2
-  scopes -.-> t1
+  scopes -.-> t2
   e6 --> transport
   s3 --> transport
   t3 --> transport
@@ -290,7 +336,7 @@ More: [`release`](https://metacpan.org/pod/Sentry::SDK#release) · [Releases in 
 <details>
 <summary><b>Don't trace health checks, bots and static files</b></summary>
 
-Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0. A request that continues a trace keeps its caller's rate; all others get the configured rate:
+Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0. For all others it returns `default_sample_rate`, the decision the SDK would take without a sampler: a request that continues a trace keeps its caller's decision, all others get the configured rate:
 
 <!-- recipe: skip-health-checks -->
 ```perl
@@ -302,8 +348,7 @@ Sentry::SDK->init({
     return 0 if $url =~ m{/health\z};
     return 0 if $url =~ m{\.(?:css|js|png|svg|ico)\z};
     return 0 if grep {/bot|crawler|spider/i} @$agents;
-    return $context->{parent_sample_rate} // $context->{parent_sampled}
-      // Sentry::SDK->get_client->get_options->traces_sample_rate;
+    return $context->{default_sample_rate};
   },
 });
 ```
@@ -464,7 +509,7 @@ With one rate for everything, a rare but important request, such as the checkout
 ```perl
 Sentry::SDK->init({
   traces_sampler => sub ($context) {
-    return $context->{parent_sample_rate} // $context->{parent_sampled}
+    return $context->{default_sample_rate}
       if defined $context->{parent_sampled};
     my $url = $context->{'url.full'} // '';
     return 1    if $url =~ m{/checkout\b};
@@ -669,8 +714,8 @@ Where Sentry::SDK deliberately deviates:
 ## Privacy by default
 
 - **Never sent:** the process environment (apart from `SERVER_NAME` and `SERVER_PORT`), raw request bodies, SQL bind values (unless `record_sql_params`), files other than Perl code and templates as source context.
-- **Always filtered in what the SDK collects:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature; bearer and basic credentials, private keys and passwords in URLs and DBI data sources, e.g. in local variables.
-- **Sent as you set it:** what your application sets itself, e.g. with `set_user` or `set_extra`, goes out unchanged. Leave out what Sentry should not get, or remove it in `before_send`.
+- **Always filtered in what the SDK collects:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature, in request data, breadcrumbs, span attributes and what the logging integrations log; bearer and basic credentials, private keys and passwords in URLs and DBI data sources, e.g. in local variables.
+- **Sent as you set it:** what your application sets itself (`set_user`, `set_extra`, its own breadcrumbs, span attributes, messages and logs) goes out unchanged, as the [Sentry spec](https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing) requires. Leave out what Sentry should not get, or remove it in `before_send`, `before_send_span` or `before_send_log`.
 - **Only with `send_default_pii`:** cookies, client IP addresses, the user headers of authenticating proxies, unmasked ids in cache keys, paths and S3 keys, values in MongoDB commands and LDAP filters, mail addresses of SMTP.
 - **Sent unless you turn it off:** the values of local variables in stack traces of exceptions (with [`PadWalker`](https://metacpan.org/pod/PadWalker); those named like credentials are filtered), `include_local_variables => 0` sends none.
 - **Your choice:** `denylist` adds names to filter in what the SDK collects, `pii_denylist` names to filter there unless `send_default_pii` is on, `max_request_body_size` limits form and JSON bodies, `include_source_context => 0` sends no source code.

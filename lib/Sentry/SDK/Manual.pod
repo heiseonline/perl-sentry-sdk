@@ -560,8 +560,8 @@ traces. L<Sentry::SDK/"traces_sampler"> decides per root span:
 
   Sentry::SDK->init({
     traces_sampler => sub ($context) {
-      my $parent = $context->{parent_sample_rate} // $context->{parent_sampled};
-      return $parent if defined $parent;
+      return $context->{default_sample_rate}
+        if defined $context->{parent_sampled};
 
       my $name = $context->{transaction_context}{name} // '';
       return 0 if $name =~ m{/health\z};
@@ -570,11 +570,9 @@ traces. L<Sentry::SDK/"traces_sampler"> decides per root span:
     },
   });
 
-Returning the rate of a calling service first keeps its decision, so that
-traces stay complete: the random number a trace is sampled by comes with
-it, so the same rate gives the same decision, and Sentry extrapolates with
-the right rate. C<parent_sampled> (1 or 0) covers callers whose SDK sends
-no rate. Errors are sampled
+Returning C<default_sample_rate> for a calling service's trace keeps its
+decision fully, so that traces stay complete (see
+L<Sentry::SDK/"traces_sampler">). Errors are sampled
 separately with L<Sentry::SDK/"sample_rate">.
 
 =head2 Distributed tracing
@@ -799,17 +797,17 @@ document, the variables and the errors only with
 L<Sentry::SDK/"send_default_pii">.
 
   $s3->bucket('photos')->add_key_filename("users/$id/avatar.png", $file);
-  # span (op http.client): "S3 PutObject", with aws.s3.bucket and
+  # span (op object.put): "S3 PutObject", with aws.s3.bucket and
   # aws.s3.key "users/*/avatar.png" without send_default_pii
 
 L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>
 (L<Sentry::Integration::NetAmazonS3>), named after the S3 operation like
-sentry-python's boto3 integration.
+sentry-python's boto3 integration, with the ops of object storage.
 
   $apns->prepare($device_token, { aps => { alert => 'Shipped' } }, sub {...})
     ->notify;
   # span (op http.client) with the HTTP status and, if rejected,
-  # apns.reason; the device token only with send_default_pii
+  # error.type; the device token only with send_default_pii
 
 L<Net::APNS::Simple> (L<Sentry::Integration::NetApnsSimple>): push
 notifications, never their payload.
@@ -828,7 +826,7 @@ credentials; sender and recipients only with C<send_default_pii>.
   my $ftp = Net::FTP->new('ftp.example.com');
   $ftp->login($user, $password);
   $ftp->put($file, "/exports/$id/report.csv");
-  # spans (op ftp.client): "login", "put /exports/*/report.csv"
+  # spans (op file.ftp): "login", "put /exports/*/report.csv"
 
 L<Net::FTP> (L<Sentry::Integration::NetFTP>): commands with the remote
 path, never the user name or password.
@@ -860,8 +858,8 @@ operations; a call returning an error gets the status C<error>.
   my $zip = Archive::Zip->new;
   $zip->addTree('export/');
   $zip->writeToFileNamed('export.zip');
-  # spans file.zip.add and file.zip.write "export.zip", with file.size
-  # and file.zip.member_count; the path only with send_default_pii
+  # spans file.zip.add and file.zip.write "export.zip", with file.size;
+  # the path only with send_default_pii
 
 L<Archive::Zip> (L<Sentry::Integration::ArchiveZip>): reading, writing,
 extracting and adding whole trees.
@@ -1036,8 +1034,7 @@ Order for errors: L<Sentry::SDK/"sample_rate"> and
 L<Sentry::SDK/"ignore_errors">, then the event processors and the
 scrubbing, then C<before_send>; a C<before_send> that dies drops the event
 and logs the error. Spans: L<Sentry::SDK/"ignore_spans"> when they start,
-the scrubbing when they end, then C<before_send_span>, which cannot drop
-them. Whatever is dropped is counted in Sentry's statistics (see
+then C<before_send_span> when they end, which cannot drop them. Whatever is dropped is counted in Sentry's statistics (see
 L<Sentry::SDK/"send_client_reports">).
 
 Single integrations are turned off with
@@ -1057,8 +1054,8 @@ By default, events carry no personal data the SDK collects itself:
 request data leaves out cookies, client IP addresses and the headers of
 authenticating proxies; credentials (passwords, tokens, session ids,
 authorization headers...) are always replaced by C<[Filtered]> in what the
-SDK collects (request data, breadcrumbs, spans, variables in stack traces,
-the parameters of log templates); the ids and tokens in cache and Redis
+SDK collects (request data, breadcrumbs, spans, what the logging
+integrations log, variables in stack traces); the ids and tokens in cache and Redis
 keys become C<*>. What the application sets, e.g. with C<set_user>,
 C<set_extra>, C<set_context> or as attributes of logs and metrics, is sent
 as it is, as Sentry's specification demands; filter it in C<before_send>
@@ -1101,9 +1098,10 @@ without C<send_default_pii>.
 
   Sentry::SDK->init({ event_scrubber => 0 });
 
-Turns off the scrubbing of events, spans and log bodies, e.g. where
-breadcrumb data holds a key named like a credential that is none. Request
-data is scrubbed anyway. An own L<Sentry::DataScrubber> (or any object
+Turns off the scrubbing of the variables in stack traces, e.g. where one
+is named like a credential that is none. What the SDK collects otherwise
+(request data, breadcrumbs, spans, logged messages) is scrubbed anyway, by
+L</denylist> and its kin. An own L<Sentry::DataScrubber> (or any object
 with an C<event> method) replaces the scrubber.
 
 =item max_request_body_size

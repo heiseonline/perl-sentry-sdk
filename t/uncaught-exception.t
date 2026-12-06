@@ -282,13 +282,13 @@ PERL
 subtest 'web integrations' => sub {
   # E.g. in a FastCGI loop, whose integration finishes the request at exit
   my $in_request = run_program(<<'PERL');
-use Sentry::Web::Request;
-use Sentry::Web::RequestData::Env;
+use Sentry::Instrumentation::Web::Request;
+use Sentry::Instrumentation::Web::RequestData::Env;
 our $request;
 END { print STDERR 'failed: ', $request->failed, "\n" }
-Sentry::Web::Request->in_scopes(sub {
-  $request = Sentry::Web::Request->begin(
-    data => Sentry::Web::RequestData::Env->new(environment => {}));
+Sentry::Instrumentation::Web::Request->in_scopes(sub {
+  $request = Sentry::Instrumentation::Web::Request->begin(
+    data => Sentry::Instrumentation::Web::RequestData::Env->new(environment => {}));
   die "in a request\n";
 });
 PERL
@@ -302,13 +302,13 @@ PERL
   # E.g. logged by the application, which reports it
   my $reported = run_program(<<'PERL');
 use Sentry::SDK;
-use Sentry::Web::Request;
-use Sentry::Web::RequestData::Env;
+use Sentry::Instrumentation::Web::Request;
+use Sentry::Instrumentation::Web::RequestData::Env;
 our $request;
 END { print STDERR 'failed: ', $request->failed, "\n" }
-Sentry::Web::Request->in_scopes(sub {
-  $request = Sentry::Web::Request->begin(
-    data => Sentry::Web::RequestData::Env->new(environment => {}));
+Sentry::Instrumentation::Web::Request->in_scopes(sub {
+  $request = Sentry::Instrumentation::Web::Request->begin(
+    data => Sentry::Instrumentation::Web::RequestData::Env->new(environment => {}));
   eval { die "reported\n" };
   Sentry::SDK->capture_exception($@);
   die $@;

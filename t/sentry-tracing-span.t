@@ -822,8 +822,9 @@ describe 'Spans' => sub {
               },
               trace_id => trace_id(1),
             },
-            parent_sampled     => undef,
-            parent_sample_rate => undef,
+            parent_sampled      => undef,
+            parent_sample_rate  => undef,
+            default_sample_rate => 0,
           }],
           [{ reason => 'sample_rate', category => 'span', quantity => 1 }]
         ];
@@ -984,11 +985,12 @@ describe 'Spans' => sub {
         ];
     };
 
-    it 'scrubbed attributes' => sub {
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+    it 'the attributes the application set as it set them' => sub {
       my $root = Sentry::SDK->start_span(
         { name => 'job', attributes => { password => 'hunter2' } });
       $root->end;
-      is sent()->[0]{attributes}{password}, '[Filtered]';
+      is sent()->[0]{attributes}{password}, 'hunter2';
     };
 
     describe 'before_send_span' => sub {

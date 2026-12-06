@@ -10,7 +10,7 @@ use Sentry::JSON          qw(decode_json encode_json);
 use Sentry::Scope         ();
 use Sentry::URL           ();
 use Sentry::Try           qw(try_catch);
-use Sentry::Util          qw(parameterize_key trim);
+use Sentry::Util          qw(parameterize_key);
 
 use constant _FILTERED => '[Filtered]';
 
@@ -259,39 +259,6 @@ sub _header_value ($self, $name, $value) {
   return $self->text($value);
 }
 
-# Filters the values of sensitive cookies, like cookies() does. A value
-# ends at the next ";" only: browsers send commas in values. Commas may also
-# separate cookies (Mojo::Headers->to_hash joins repeated headers with them),
-# so from a sensitive name after a comma on, the rest up to the next ";" is
-# filtered as well. split and index, not a regex: a lazy name followed by
-# optional spaces backtracks quadratically on attacker data.
-sub _cookie_header ($self, $value) {
-  return join ';', map { $self->_cookie_segment($_) } split /;/, $value, -1;
-}
-
-# A segment, or the first part of one, without "=" (or with an empty name)
-# is a nameless cookie: the token is its value, which no name tells to be
-# harmless. Parts after
-# a comma without "=" belong to the value before.
-sub _cookie_segment ($self, $segment) {
-  my @kept;
-  for my $part (split /,/, $segment, -1) {
-    my $equals = index $part, '=';
-    if ($equals < 0 && !@kept && $part =~ /\S/) {
-      push @kept, ($part =~ /\A(\s*)/)[0] . _FILTERED;
-      next;
-    }
-    my $name = $equals >= 0 ? trim(substr $part, 0, $equals) : undef;
-    if (defined $name && ($name eq '' || $self->is_sensitive_http($name))) {
-      my ($spaces) = substr($part, $equals + 1) =~ /\A(\s*)/;
-      return join ',', @kept,
-        substr($part, 0, $equals + 1) . $spaces . _FILTERED;
-    }
-    push @kept, $part;
-  }
-  return join ',', @kept;
-}
-
 # Nameless cookies come under the empty name
 sub cookies ($self, $cookies) {
   return undef unless $self->send_default_pii;
@@ -315,10 +282,17 @@ sub data ($self, $data) {
   return $self->_scrub($data);
 }
 
-# Query string or form parameters, possibly nested (JSON)
+# Query string or form parameters, possibly nested (JSON): like event
+# data, with the names of HTTP data
 sub params ($self, $params) {
-  return $self->_scrub($params,
-    sub ($name, $) { $self->is_sensitive_http($name) ? _FILTERED : () });
+  return $self->_scrub(
+    $params,
+    sub ($name, $value) {
+      $self->is_sensitive_http($name)
+        ? _FILTERED
+        : $self->_event_value($name, $value);
+    }
+  );
 }
 
 # Returns undef if the body is empty or too big to be sent. A body too big
@@ -605,12 +579,9 @@ sub _is_oauth_flow ($names) {
   return exists $names->{code} && any { exists $names->{$_} } _OAUTH_FLOW_NAMES;
 }
 
-# What the SDK collected for an event: the request, the data and messages
-# of breadcrumbs, the message, the parameters of a message template, the
-# variables of stack trace frames, and the data of spans (as
-# sentry-python's EventScrubber gets them). Not what the application sets
-# on the scope: user, extra data, contexts and tags are sent as they are
-# set, as the spec demands:
+# The variables of stack trace frames: collected by the SDK. Everything
+# else is scrubbed where the SDK collects it (see breadcrumb, event_data
+# and the instrumentation), so what the application sets is sent as set:
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
 sub event ($self, $event) {
 
@@ -619,19 +590,6 @@ sub event ($self, $event) {
   $self->{_sensitive} = {};
   $self->{_key_kinds} = {};
   my %scrubbed = $event->%*;
-  $scrubbed{breadcrumbs}
-    = [map { $self->_with_scrubbed_data($_) } $event->{breadcrumbs}->@*]
-    if ref $event->{breadcrumbs} eq 'ARRAY';
-  $scrubbed{spans}
-    = [map { $self->_with_scrubbed_data($_) } $event->{spans}->@*]
-    if ref $event->{spans} eq 'ARRAY';
-  $scrubbed{logentry} = $self->_logentry($event->{logentry})
-    if ref $event->{logentry} eq 'HASH';
-  $scrubbed{message} = $self->text($event->{message})
-    if defined $event->{message};
-  $scrubbed{request} = $self->_request($event->{request})
-    if ref $event->{request} eq 'HASH';
-
   for my $key (qw(exception threads)) {
     my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
     next if ref $values ne 'ARRAY';
@@ -645,31 +603,13 @@ sub event ($self, $event) {
 }
 
 # The message of breadcrumbs is often a log message
-sub _with_scrubbed_data ($self, $item) {
-  return $item if ref $item ne 'HASH';
-  my %scrubbed = $item->%*;
-  $scrubbed{data} = $self->_scrub_event_data($item->{data})
-    if ref $item->{data} eq 'HASH';
-  $scrubbed{message} = $self->text($item->{message})
-    if defined $item->{message};
-  return \%scrubbed;
-}
-
-# With parameters, the message is their template: a parameterized form,
-# which must not be scrubbed (only the parameters and the text formatted
-# with them are).
-# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
-sub _logentry ($self, $logentry) {
-  my %scrubbed      = $logentry->%*;
-  my $params        = $logentry->{params};
-  my $parameterized = ref $params eq 'ARRAY' ? $params->@* : ref $params;
-  defined $logentry->{$_} and $scrubbed{$_} = $self->text($logentry->{$_})
-    for $parameterized ? 'formatted' : qw(message formatted);
-  $scrubbed{params}
-    = ref $params eq 'ARRAY'
-    ? [map { ref $_ ? $self->_scrub_event_data($_) : $self->text($_) } @$params]
-    : $self->_scrub_event_data($params)
-    if ref $params;
+sub breadcrumb ($self, $breadcrumb) {
+  return $breadcrumb if ref $breadcrumb ne 'HASH';
+  my %scrubbed = $breadcrumb->%*;
+  $scrubbed{data} = $self->event_data($breadcrumb->{data})
+    if ref $breadcrumb->{data} eq 'HASH';
+  $scrubbed{message} = $self->text($breadcrumb->{message})
+    if defined $breadcrumb->{message};
   return \%scrubbed;
 }
 
@@ -684,7 +624,7 @@ sub _with_scrubbed_frame_variables ($self, $value) {
       frames => [
         map {
           ref $_ eq 'HASH' && ref $_->{vars} eq 'HASH'
-            ? { $_->%*, vars => $self->_scrub_event_data($_->{vars}) }
+            ? { $_->%*, vars => $self->event_data($_->{vars}) }
             : $_
         } $frames->@*
       ],
@@ -692,76 +632,9 @@ sub _with_scrubbed_frame_variables ($self, $value) {
   };
 }
 
-sub _request ($self, $request) {
-  my %scrubbed = $request->%*;
-  $scrubbed{url} = $self->url($request->{url}) if defined $request->{url};
-  my $headers = $request->{headers};
-  $scrubbed{headers}
-    = ref $headers eq 'HASH'
-    ? $self->headers($headers)
-    : ref $headers eq 'ARRAY' ? $self->_pairs(
-      $headers,
-      sub ($name, $value) { $self->_header_value(_header_name($name), $value) }
-    )
-    : $headers;
-  $scrubbed{env} = $self->env($request->{env}) if ref $request->{env} eq 'HASH';
-  $scrubbed{data} = $self->_scrub_request_data($request->{data})
-    if ref $request->{data};
-
-  my $query = $request->{query_string};
-  $scrubbed{query_string}
-    = ref $query eq 'ARRAY' ? $self->_query_pairs($query)
-    : ref $query            ? $self->_scrub_request_data($query)
-    : defined $query        ? $self->_query(Sentry::URL->new(query => $query))
-    :                         undef;
-
-  my $cookies = $request->{cookies};
-  $scrubbed{cookies}
-    = !defined $cookies || !$self->send_default_pii ? undef
-    : ref $cookies ? $self->_scrub($cookies, $self->_cookie_value)
-    :                $self->_cookie_header($cookies);
-
-  return { map { ($_ => $scrubbed{$_}) }
-    grep { defined $scrubbed{$_} } keys %scrubbed };
-}
-
-sub _query_pairs ($self, $pairs) {
-  my %names      = map { ref $_ eq 'ARRAY' ? ($_->[0] => 1) : () } $pairs->@*;
-  my $oauth_code = _is_oauth_flow(\%names);
-  return $self->_pairs(
-    $pairs,
-    sub ($name, $value) {
-      $self->_is_sensitive_param($name, $oauth_code) ? _FILTERED : $value;
-    }
-  );
-}
-
-# Pairs as array refs, as Sentry's protocol allows for headers and query
-sub _pairs ($self, $pairs, $value_of) {
-  return [
-    map {
-      ref $_ eq 'ARRAY' && $_->@* == 2
-        ? [$_->[0], $value_of->($_->[0], $_->[1])]
-        : $_
-    } $pairs->@*
-  ];
-}
-
-sub _scrub_event_data ($self, $data) {
+sub event_data ($self, $data) {
   return $self->_scrub($data,
     sub ($name, $value) { $self->_event_value($name, $value) });
-}
-
-# Like event data, with the names of HTTP data
-sub _scrub_request_data ($self, $data) {
-  return $self->_scrub(
-    $data,
-    sub ($name, $value) {
-      $self->is_sensitive_http($name)
-        ? _FILTERED
-        : $self->_event_value($name, $value);
-    }
-  );
 }
 
 # $scrubbed_value returns the value of a key, or nothing to scrub inside it.
@@ -853,8 +726,9 @@ Sentry::DataScrubber - Removes credentials and personal data from request data
 
 =head1 DESCRIPTION
 
-Used by the framework plugins and HTTP client integrations before request
-data leaves the process, and by the client on every event (see L</"event">).
+Used by the integrations on the data they collect (see
+L<Sentry::Instrumentation>), and by the client on the data the
+application sets on events (see L</"event">).
 
 Values of sensitive names (keys, parameters, headers, cookies) are replaced
 by C<[Filtered]>, regardless of C<send_default_pii>. Names are compared in
@@ -1023,23 +897,31 @@ sensitive names, e.g. the session cookie of the request.
 
   my $scrubbed = $scrubber->event($event);
 
-A copy of the event with what the SDK collects scrubbed: the request (as
-described above;
-a C<query_string> may be a string), the C<data> of breadcrumbs and of
-C<spans>, recursively, the parameters of a message template and the
-variables of stack trace frames. Keys named like headers are scrubbed like
-them there, e.g. C<HTTP_COOKIE> in a copy of the environment; without
-C<send_default_pii>, keys of personal data (C<ip_address>, C<remote_addr>)
-are filtered as well. Headers and query strings may also be lists of
-pairs. The message (C<logentry> and C<message>) and the messages of
-breadcrumbs are scrubbed by their form, see L</"text">; a C<logentry>
-with parameters is the parameters' template, which is not scrubbed, only
-the parameters and the C<formatted> text are
-(L<parameterization|https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization>).
+A copy of the event with the variables of stack trace frames scrubbed
+like L</"event_data">. Nothing else: the request, the messages, the
+breadcrumbs and the span attributes the SDK collects are scrubbed when it
+collects them, and what the application sets (C<user>, C<extra>,
+C<contexts>, C<tags>, its own breadcrumbs, messages and span data) is sent
+as it set it, as the spec demands
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
 
-What the application sets on the scope, the C<user>, C<extra> data,
-C<contexts> and C<tags>, is sent as it was set, as the spec
-demands (L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
+=head2 event_data
+
+  my $scrubbed = $scrubber->event_data(\%data);
+
+A copy of the data with the values of sensitive keys filtered,
+recursively, and strings scrubbed by their form (see L</"text">). Keys
+named like headers are scrubbed like them, e.g. C<HTTP_COOKIE> in a copy
+of the environment; without C<send_default_pii>, keys of personal data
+(C<ip_address>, C<remote_addr>) are filtered as well.
+
+=head2 breadcrumb
+
+  my $scrubbed = $scrubber->breadcrumb(\%breadcrumb);
+
+A copy of the breadcrumb with its C<data> scrubbed like L</"event_data">
+and its C<message> by its form (see L</"text">), for those the SDK's
+integrations record.
 
 =head2 is_sensitive
 
@@ -1067,7 +949,7 @@ Accepts names in HTTP (C<Content-Type>) and CGI (C<HTTP_CONTENT_TYPE>) form.
 
 Filters the values of sensitive cookies, and the cookies without name,
 which come under the empty name (see
-L<Sentry::Web::RequestData/"parse_cookies">). Returns undef without
+L<Sentry::Instrumentation::Web::RequestData/"parse_cookies">). Returns undef without
 C<send_default_pii>.
 
 =head2 env
@@ -1084,8 +966,8 @@ L</"is_sensitive_http">) are for HTTP data only.
 
 =head2 params
 
-Filters query or form parameters, recursively for nested structures, with
-the names of HTTP data (see L</"is_sensitive_http">).
+Filters query or form parameters, recursively for nested structures, like
+L</"event_data"> with the names of HTTP data (see L</"is_sensitive_http">).
 
 =head2 body
 

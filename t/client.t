@@ -532,33 +532,21 @@ describe 'Sentry::Client' => sub {
       ip_address => '[Filtered]',
     );
 
-    it 'filters credentials and personal data before before_send' => sub {
-      my $event = $sent->({
-        message     => 'scrubbed',
-        breadcrumbs => [{ message => 'b', data => {%data} }],
-        request     => {
-          url          => 'https://example.com/?token=abc#t',
-          query_string => 'a=1&password=x',
-          headers      =>
-            { Authorization => 'Basic x', 'X-Real-IP' => '192.0.2.1' },
-          cookies => { sessionid => 'abc' },
-          data    => {%data},
-          env     => { SERVER_NAME => 'example.com', SECRET_KEY => 's' },
+    # The variables of the first frame of an exception, as sent
+    my $sent_vars = sub ($vars, %options) {
+      my $event = $sent->(
+        {
+          exception => {
+            values => [{
+              type       => 'Error',
+              stacktrace =>
+                { frames => [{ function => 'run', vars => $vars }] }
+            }]
+          }
         },
-      });
-
-      is_deeply [@$event{qw(breadcrumbs request)}],
-        [
-          [{ message => 'b', data => {%scrubbed} }],
-          {
-            url          => 'https://example.com/?token=[Filtered]',
-            query_string => 'a=1&password=[Filtered]',
-            headers      =>
-            { Authorization => '[Filtered]', 'X-Real-IP' => '[Filtered]' },
-            data => {%scrubbed},
-            env  => { SERVER_NAME => 'example.com' },
-          },
-        ];
+        %options
+      );
+      return $event->{exception}{values}[0]{stacktrace}{frames}[0]{vars};
     };
 
     it 'sends the user, extra data, contexts and tags as they were set' =>
@@ -584,47 +572,30 @@ describe 'Sentry::Client' => sub {
         ];
       };
 
-   # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
-    it 'scrubs the parameters of a message, not its template' => sub {
-      my $event = $sent->({
-        logentry => {
-          message   => 'GET https://example.com/?token=%s for %s failed',
-          params    => ['abc123', 'https://jane:pw@example.com/'],
-          formatted => 'GET https://example.com/?token=abc123 for '
-            . 'https://jane:pw@example.com/ failed',
-        },
-      });
-
-      is_deeply $event->{logentry},
-        {
-          message   => 'GET https://example.com/?token=%s for %s failed',
-          params    => ['abc123', 'https://example.com/'],
-          formatted => 'GET https://example.com/?token=[Filtered] for '
-          . 'https://example.com/ failed',
-        };
-    };
-
-    it 'scrubs credentials in messages and breadcrumb messages' => sub {
-      my $event = $sent->({
-        logentry => {
-          message   => 'Fetching https://jane:pw@example.com/ failed',
-          formatted => 'Fetching https://jane:pw@example.com/ failed',
-        },
-        breadcrumbs =>
-          [{ message => 'Sent Bearer abc123', data => { a => 1 } }],
-      });
-
-      is_deeply [$event->{logentry}, $event->{breadcrumbs}],
-        [
-          {
-            message   => 'Fetching https://example.com/ failed',
-            formatted => 'Fetching https://example.com/ failed',
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+    it 'leaves the messages, breadcrumbs and request the application sets' =>
+      sub {
+        my %set = (
+          logentry => {
+            message   => 'Fetching %s failed',
+            params    => ['password', 'https://jane:pw@example.com/'],
+            formatted => 'Fetching https://jane:pw@example.com/ failed',
           },
-          [{ message => 'Sent Bearer [Filtered]', data => { a => 1 } }],
-        ];
-    };
+          breadcrumbs => [{ message => 'Sent Bearer abc123', data => {%data} }],
+          request     => {
+            url     => 'https://example.com/?token=abc#t',
+            headers => [['Authorization', 'Basic x'], ['Accept', '*/*']],
+            cookies => 'sessionid=abc',
+          },
+        );
+        my $event = $sent->({%set});
 
-    it 'filters headers in any data like those of the request' => sub {
+        is_deeply {
+          map { ($_ => $event->{$_}) } keys %set
+        }, \%set;
+      };
+
+    it 'filters headers in variables like those of the request' => sub {
       my %headers = (
         cookie => 'sessionid=abc',
         env    => {
@@ -634,15 +605,10 @@ describe 'Sentry::Client' => sub {
         },
         'X-Forwarded-Email' => 'jane@example.com',
       );
-      my $event = $sent->({
-        message     => 'scrubbed',
-        breadcrumbs =>
-          [{ data => {%headers} }, { data => { set_cookie => 'id=1' } }],
-      });
 
-      is_deeply [map { $_->{data} } $event->{breadcrumbs}->@*],
-        [
-          {
+      is_deeply $sent_vars->({ '%headers' => {%headers} }),
+        {
+          '%headers' => {
             cookie => '[Filtered]',
             env    => {
               HTTP_COOKIE          => '[Filtered]',
@@ -650,25 +616,7 @@ describe 'Sentry::Client' => sub {
               HTTP_REFERER         => 'https://example.com/?token=[Filtered]',
             },
             'X-Forwarded-Email' => '[Filtered]',
-          },
-          { set_cookie => '[Filtered]' }
-        ];
-    };
-
-    # Forms of Sentry's protocol
-    it 'filters headers and query strings given as pairs' => sub {
-      my $event = $sent->({
-        message => 'scrubbed',
-        request => {
-          headers      => [['Authorization', 'Basic x'], ['Accept', '*/*']],
-          query_string => [['token',         'abc'],     ['a',      '1']],
-        },
-      });
-
-      is_deeply $event->{request},
-        {
-          headers      => [['Authorization', '[Filtered]'], ['Accept', '*/*']],
-          query_string => [['token',         '[Filtered]'], ['a',      '1']],
+          }
         };
     };
 
@@ -700,66 +648,43 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'keeps personal data with send_default_pii' => sub {
-      my $event = $sent->(
-        {
-          message     => 'scrubbed',
-          breadcrumbs =>
-            [{ data => { ip_address => '192.0.2.1', password => 'p' } }],
-        },
+      is_deeply $sent_vars->(
+        { '%h' => { ip_address => '192.0.2.1', password => 'p' } },
         send_default_pii => 1
-      );
-
-      is_deeply $event->{breadcrumbs}[0]{data},
-        { ip_address => '192.0.2.1', password => '[Filtered]' };
+        ),
+        { '%h' => { ip_address => '192.0.2.1', password => '[Filtered]' } };
     };
 
     it 'filters the pii_denylist only without send_default_pii' => sub {
-      my @data = map {
-        $sent->(
-          {
-            message => 'scrubbed',
-            request => { data => { birth_date => 'b', city => 'c' } },
-          },
+      my @vars = map {
+        $sent_vars->(
+          { '%h' => { birth_date => 'b', city => 'c' } },
           pii_denylist     => ['birth_date'],
           send_default_pii => $_
-        )->{request}{data}
-      } 0, 1;
+        )
+      } !!0, !!1;
 
-      is_deeply \@data,
+      is_deeply \@vars,
         [
-          { birth_date => '[Filtered]', city => 'c' },
-          { birth_date => 'b',          city => 'c' }
+          { '%h' => { birth_date => '[Filtered]', city => 'c' } },
+          { '%h' => { birth_date => 'b',          city => 'c' } }
         ];
     };
 
     it 'scrubs with the event_scrubber given instead' => sub {
       my $scrubber = Sentry::DataScrubber->new(denylist => ['customer']);
-      my $event    = $sent->(
-        {
-          message     => 'scrubbed',
-          breadcrumbs => [{ data => { customer => 'c', %data } }],
-        },
-        event_scrubber => $scrubber
-      );
 
-      is_deeply $event->{breadcrumbs}[0]{data},
-        { %scrubbed, customer => '[Filtered]' };
+      is_deeply $sent_vars->(
+        { '%h' => { customer => 'c', %data } },
+        event_scrubber => $scrubber
+        ),
+        { '%h' => { %scrubbed, customer => '[Filtered]' } };
     };
 
     it 'scrubs nothing with a false event_scrubber' => sub {
-      my $event = $sent->(
-        {
-          message     => 'scrubbed',
-          breadcrumbs => [{ data => {%data} }],
-          request     => { data => {%data} },
-        },
-        event_scrubber => 0
-      );
-
-      is_deeply [$event->{breadcrumbs}[0]{data}, $event->{request}{data}],
-        [{%data}, {%data}];
+      is_deeply $sent_vars->({ '%h' => {%data} }, event_scrubber => 0),
+        { '%h' => {%data} };
     };
-
   };
 
   describe 'ignore_errors' => sub {

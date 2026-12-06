@@ -1,6 +1,8 @@
 package Sentry::Integration::TemplateToolkit;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Hash::Util            qw(lock_hashref_recurse);
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
@@ -8,7 +10,6 @@ use File::Spec            ();
 use Sentry::Integration::TemplateFrames
   qw(current_frames name_below restore_throw_in_template template_file);
 use Sentry::Exception            ();
-use Sentry::Scope                ();
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
 use Sentry::Try                  qw(try_catch);
@@ -69,14 +70,12 @@ sub install ($self) {
           # Returns the output, or undef and sets error instead of dying.
           # A scalar in any context.
           my $rendered = $orig->($service, $template, @args);
-          Sentry::Integration::Base::guarded(
-            sub { $span->set_status('error') })
+          guarded(sub { $span->set_status('error') })
             if $span && !defined $rendered;
           return $rendered;
         },
       );
-      Sentry::Integration::Base::guarded(
-        sub { _restore_throw($service->context, $service->error) })
+      guarded(sub { _restore_throw($service->context, $service->error) })
         if !defined $output && $integration->fix_stacktrace;
       return $output;
     }
@@ -91,8 +90,7 @@ sub install ($self) {
     'new',
     sub ($integration, $orig, $class, $type = undef, $info = undef, @args) {
       my $exception = $orig->($class, $type, $info, @args);
-      Sentry::Integration::Base::guarded(
-        sub { _remember_throw($exception, $info) })
+      guarded(sub { _remember_throw($exception, $info) })
         if $integration->fix_stacktrace
         && !exists _FLOW_CONTROL->{ $type // '' };
       return $exception;
@@ -105,7 +103,7 @@ sub install ($self) {
     'new',
     sub ($integration, $orig, @args) {
       my $document = $orig->(@args);
-      Sentry::Integration::Base::guarded(sub { _name_blocks($document) })
+      guarded(sub { _name_blocks($document) })
         if $integration->fix_stacktrace && blessed $document;
       return $document;
     }
@@ -147,7 +145,7 @@ sub install ($self) {
 sub _render ($self, $description, $code) {
   return $code->(undef) if !$self->_is_recording;
 
-  return $self->in_active_span(
+  return $self->instrumentation->in_active_span(
     { op => 'template.render', description => $description },
     $code,
     sub ($span, $error, @) {
@@ -159,7 +157,7 @@ sub _render ($self, $description, $code) {
 }
 
 sub _is_recording ($self) {
-  return $self->tracing && Sentry::Scope->get_active_span;
+  return $self->instrumentation->parent_span;
 }
 
 # Compiles $templates as Template::Context->process would, and returns the

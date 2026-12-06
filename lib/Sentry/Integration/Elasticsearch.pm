@@ -1,6 +1,8 @@
 package Sentry::Integration::Elasticsearch;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Scalar::Util  qw(blessed);
 use Sentry::Scope ();
 use Sentry::Util  qw(parameterize_segment);
@@ -10,6 +12,8 @@ use Sentry::Util  qw(parameterize_segment);
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.db.elasticsearch'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 # The connection classes of Search::Elasticsearch: each request to a node,
 # also each retry on another node, passes their perform_request
@@ -31,12 +35,10 @@ sub install ($self) {
 }
 
 sub _request ($self, $cxn, $params, $code) {
-  my $request
-    = Sentry::Integration::Base::guarded(
-      sub { $self->_describe($cxn, $params) })
+  my $request = guarded(sub { $self->_describe($cxn, $params) })
     or return $code->();
 
-  return $self->in_span(
+  return $self->instrumentation->in_span(
     $request,
     sub ($span) { $code->() },
     sub ($span, $error, $status = undef, @) {
@@ -46,8 +48,8 @@ sub _request ($self, $cxn, $params, $code) {
         if blessed $error && ref $error->{vars} eq 'HASH';
       $span->set_http_status($status)
         if $span && defined $status && $status =~ /\A\d+\z/;
-      $self->add_query_source($span);
-      $self->add_breadcrumb({
+      $self->instrumentation->add_query_source($span);
+      $self->instrumentation->add_breadcrumb({
         type     => 'query',
         category => 'elasticsearch',
         message  => $request->{description},
@@ -130,6 +132,10 @@ C<NetCurl> and C<Hijk> are recorded; the asynchronous client
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head1 SPAN ORIGIN
 

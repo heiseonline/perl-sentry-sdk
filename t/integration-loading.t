@@ -17,7 +17,7 @@ use constant _PREAMBLE => <<~'PERL';
   use Sentry::Base;
   use JSON::PP ();
   use POSIX ();
-  use Sentry::Integration::Patcher ();
+  use Sentry::Instrumentation::Patcher ();
   use Sentry::SDK;
   use Sentry::Transport::Memory;
   $| = 1;
@@ -33,7 +33,7 @@ use constant _PREAMBLE => <<~'PERL';
     my $integration = Sentry::SDK->get_client->get_integration($class);
     return {
       code     => $INC{ file_of($class) } ? 'loaded' : 'not loaded',
-      wrapped  => Sentry::Integration::Patcher::wrapped_method($package->can($method)),
+      wrapped  => Sentry::Instrumentation::Patcher::wrapped_method($package->can($method)),
       instance => $integration ? { class => ref $integration, %$integration } : undef,
     };
   }
@@ -81,7 +81,7 @@ describe 'The default integrations' => sub {
     is_deeply $run->{reports},
       [[
         map {"Sentry/Integration/$_.pm"}
-        qw(Base DieHandler HiddenFrames HttpTiny Patcher Subprocess)
+        qw(Base DieHandler HiddenFrames HttpTiny Subprocess)
       ]];
   };
 
@@ -253,7 +253,7 @@ describe 'The default integrations' => sub {
           require $module;
           report([
             mismatches(),
-            [map { Sentry::Integration::Patcher::wrapped_method(\$_->[0]->can(\$_->[1])) } $methods],
+            [map { Sentry::Instrumentation::Patcher::wrapped_method(\$_->[0]->can(\$_->[1])) } $methods],
             [grep { \$_->can('is_disabled') && \$_->is_disabled } Sentry::Integration->default_classes],
           ]);
           PERL
@@ -333,7 +333,7 @@ describe 'Sentry::Integration' => sub {
   # would leave it unloaded
   it 'loads each default integration with the modules it patches' => sub {
     my (%patched, $class);
-    stub('Sentry::Integration::Patcher',
+    stub('Sentry::Instrumentation::Patcher',
       'when_loaded', sub ($module, $cb) { $patched{$class}{$module} = 1 });
     for (grep { Sentry::Integration->modules($_) }
       Sentry::Integration->default_classes) {
@@ -352,7 +352,7 @@ describe 'Sentry::Integration' => sub {
 
   it 'knows all integrations of the SDK' => sub {
     my %not_default = map { ($_ => 1) }
-      qw(Base CacheSpan FunctionsToTrace Logging NetCmd Patcher TemplateFrames);
+      qw(Base FunctionsToTrace Logging NetCmd TemplateFrames);
     my @files = map { basename($_, '.pm') }
       glob "$FindBin::RealBin/../lib/Sentry/Integration/*.pm";
 

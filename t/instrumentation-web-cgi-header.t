@@ -2,11 +2,11 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Web::CGIHeader;
+use Sentry::Instrumentation::Web::CGIHeader;
 
 # What each part left the header as, whether its end was seen, its status
 sub read_header (@parts) {
-  my $header = Sentry::Web::CGIHeader->new;
+  my $header = Sentry::Instrumentation::Web::CGIHeader->new;
   return [
     [map { $header->add_output($_) ? 'complete' : 'reading' } @parts],
     $header->ended ? 'ended' : 'no end',
@@ -14,7 +14,7 @@ sub read_header (@parts) {
   ];
 }
 
-describe 'Sentry::Web::CGIHeader' => sub {
+describe 'Sentry::Instrumentation::Web::CGIHeader' => sub {
   it 'reads the Status header, also printed in parts' => sub {
     is_deeply read_header(
       "Content-Type: text/html\r\nSta",

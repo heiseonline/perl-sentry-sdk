@@ -83,6 +83,7 @@
       "version": "0.0.0",
       "sections": {
         "continue-trace": "1.9.0",
+        "default-propagation": "1.9.0",
         "deferred-sampling": "1.9.0",
         "environment-variables": "1.9.0",
         "get-trace-data": "1.9.0",
@@ -103,6 +104,7 @@
       "version": "0.0.0",
       "sections": {
         "baggage-header": "1.4.0",
+        "dsc-specification": "1.4.0",
         "envelope-header": "1.4.0"
       }
     },
@@ -191,6 +193,7 @@
       "sections": {
         "auto-emitted-logs": "4.0.0",
         "backend-attributes": "4.0.0",
+        "buffering": "4.0.0",
         "client-reports": "4.0.0",
         "data-category-rate-limiting": "4.0.0",
         "debug-mode": "4.0.0",
@@ -243,6 +246,7 @@
         "attribute-immutability": "1.7.1",
         "auto-session-tracking": "1.7.1",
         "end-session": "1.7.1",
+        "error-counting": "1.7.1",
         "session-aggregates-payload": "1.7.1",
         "session-lifecycle": "1.7.1",
         "session-modes": "1.7.1",

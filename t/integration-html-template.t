@@ -116,6 +116,13 @@ describe 'Sentry::Integration::HTMLTemplate' => sub {
       ];
     };
 
+  it 'counts the spans it starts none of outside of a span' => sub {
+    template(filename => 'head.tmpl')->output;
+
+    is_deeply $sentry->discarded_events,
+      [{ reason => 'no_parent_span', category => 'span', quantity => 2 }];
+  };
+
   it 'gives the rows of a loop no spans' => sub {
     my $template = template(filename => 'loop.tmpl');
     $template->param(rows => [map { { n => $_ } } 1 .. 3]);

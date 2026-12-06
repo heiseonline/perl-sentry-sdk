@@ -143,21 +143,29 @@ describe 'Sentry::Session' => sub {
       is_deeply counted($session), ['crashed', 2];
     };
 
-    # Without level, Sentry takes an event as error
+    # Without level, Sentry takes an event as error. Only capture_message
+    # does not count, a log record captured as event does.
     it 'events at level error, fatal or none, but no messages' => sub {
       my $session = session();
       record($session, { message => 'a', level => $_ })
         for qw(error fatal warning info);
-      record($session, { message  => 'b' });
-      record($session, { message  => 'c', level => 'error' }, message => 1);
+      record($session, { message => 'b' });
+      record($session, { message => 'c', level => 'error' }, message => 1);
+      record(
+        $session,
+        { %{ exception() }, message => 'c', level => 'error' },
+        message => 1
+      );
       record($session, { logentry => { message => 'd' }, level => 'error' });
+      record($session,
+        { logentry => { message => 'e' }, level => 'warning' });
 
-      is_deeply counted($session), ['ok', 3];
+      is_deeply counted($session), ['ok', 4];
     };
 
     # The synthetic exception of attach_stacktrace carries a stack trace,
-    # nothing thrown
-    it 'no messages with the stack of their capture' => sub {
+    # nothing thrown: a log record with it counts as error, but handled
+    it 'a synthetic exception is not unhandled' => sub {
       my $session   = session();
       my $synthetic = {
         exception => {
@@ -182,7 +190,7 @@ describe 'Sentry::Session' => sub {
         }
       );
 
-      is_deeply counted($session), ['ok', 0];
+      is_deeply counted($session), ['ok', 1];
     };
 
     it 'the user of every event, the last one winning' => sub {

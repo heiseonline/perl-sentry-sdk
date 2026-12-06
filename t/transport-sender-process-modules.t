@@ -32,6 +32,7 @@ use constant SENTRY_MODULES => [
     Logger
     Process
     Process/Value
+    Session/Aggregates
     Steps
     Transport/Backoff
     Transport/ClientReports

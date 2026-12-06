@@ -13,7 +13,7 @@ use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
-use Sentry::Web::Request;
+use Sentry::Instrumentation::Web::Request;
 
 use constant EPOCH => 1_767_225_630;    # 2026-01-01T00:00:30Z
 
@@ -78,9 +78,11 @@ sub request_sessions (@aggregates) {
 }
 
 sub request ($cb = sub ($request) { }) {
-  Sentry::Web::Request->in_scopes(sub ($) {
-    my $request
-      = Sentry::Web::Request->begin(name => 'GET /', source => 'url');
+  Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+    my $request = Sentry::Instrumentation::Web::Request->begin(
+      name   => 'GET /',
+      source => 'url'
+    );
     $cb->($request);
     $request->finish(200);
     $request->release;
@@ -304,14 +306,16 @@ describe 'Release health' => sub {
       is_deeply [$session, sessions], [undef, [application_session(1)]];
     };
 
-    it 'does not count log records' => sub {
+    # https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting
+    it 'counts events at level error, also log records' => sub {
       init();
       Sentry::SDK->capture_event(
         { level => 'error', logentry => { message => 'logged' } });
       Sentry::SDK->capture_event({ level => 'error', message => 'an event' });
+      Sentry::SDK->capture_message('a message', 'error');
       Sentry::SDK->close;
 
-      is_deeply sessions, [application_session(1, errors => 1)];
+      is_deeply sessions, [application_session(1, errors => 2)];
     };
 
     it 'can be ended and started again' => sub {
@@ -373,6 +377,19 @@ describe 'Release health' => sub {
 
       is_deeply [$before, sessions],
         [[], [request_sessions({ exited => 3, errored => 1, unhandled => 1 })]];
+    };
+
+    # Its sender process counts them on and sends them every minute, also
+    # while the worker waits for its next request
+    it 'hands them over at once to a transport that counts them' => sub {
+      stub('Sentry::Transport::Memory', 'aggregates_sessions',
+        sub ($) { !!1 });
+      init();
+      request();
+      request(sub ($) { Sentry::SDK->capture_exception("handled\n") });
+
+      is_deeply sessions,
+        [request_sessions({ exited => 1 }), request_sessions({ errored => 1 })];
     };
 
     # E.g. a CGI script dying, which ends its process
@@ -562,10 +579,10 @@ describe 'Release health' => sub {
         END { $request->finish(200) }
         use Sentry::SDK;
         use Sentry::Transport::Memory;
-        use Sentry::Web::Request;
+        use Sentry::Instrumentation::Web::Request;
         $transport = Sentry::Transport::Memory->new;
         Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
-        $request = Sentry::Web::Request->begin(name => 'GET /');
+        $request = Sentry::Instrumentation::Web::Request->begin(name => 'GET /');
         PERL
       my ($stdout) = capture {
         system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;

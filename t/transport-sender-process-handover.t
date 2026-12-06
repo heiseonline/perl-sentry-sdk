@@ -8,10 +8,12 @@ use Local::Mock          qw(stub);
 use Local::SenderProcess qw(:all);
 use POSIX                ();
 use Sentry::Envelope;
+use Sentry::JSON qw(decode_json);
 use Sentry::Envelope::Item;
 use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
 use Sentry::Transport::SenderProcess;
+use Sentry::Instrumentation::Web::Request;
 
 # Where a sender is used, and how envelopes get to it and are sent
 describe_sender_process sub {
@@ -40,6 +42,44 @@ describe_sender_process sub {
       is_deeply [$capturing < 5,
         $flushed, \@got, sender()->failed, sent($sentry)],
         [!!1, 1, [!!1, !!1], undef, [qw(one two)]];
+    };
+
+    # https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation:
+    # the worker hands over each request's count, the sender counts on
+    it 'counts the sessions of requests in the sender' => sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+      Sentry::SDK->init({
+        dsn                 => dsn($sentry),
+        release             => 'app@1.0',
+        send_client_reports => 0
+      });
+      for (1 .. 3) {
+        Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+          my $request
+            = Sentry::Instrumentation::Web::Request->begin(name => 'GET /');
+          $request->finish(200);
+          $request->release;
+        });
+      }
+      # Not queued: neither waiting behind events nor taking their place
+      my @queued = (sender()->_handed, sender()->is_healthy);
+      Sentry::SDK->flush(5);
+      my @sessions
+        = map { decode_json($_->payload) }
+        grep  { $_->type eq 'sessions' }
+        map { Sentry::Envelope->parse((split /\r\n\r\n/, $_, 2)[1])->items->@* }
+        $sentry->finish->requests->@*;
+
+      is_deeply [@queued, \@sessions],
+        [
+          0,
+          !!1,
+          [{
+            attrs      => { release => 'app@1.0', environment => 'production' },
+            aggregates =>
+            [{ started => $sessions[0]{aggregates}[0]{started}, exited => 3 }],
+          }]
+        ];
     };
 
     it 'names itself after its worker, whose name stays' => sub {
@@ -112,8 +152,9 @@ describe_sender_process sub {
       is_deeply [$childs ne $parents, sent($sentry)], [1, [qw(parent child)]];
     };
 
-    # logs.mdx, buffering: "a hard limit of 1000 queued log events"
-    it 'hands over 1000 logs at most' => sub {
+    # logs.mdx, buffering: "a hard limit of 1000 queued log events", with
+    # the up to 99 the client buffers
+    it 'hands over 900 logs at most' => sub {
       my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
       my ($transport, $sender) = stopped_sender($sentry);
       my $logs = sub ($count) {

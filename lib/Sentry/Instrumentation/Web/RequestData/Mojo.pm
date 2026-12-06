@@ -1,5 +1,5 @@
-package Sentry::Web::RequestData::Mojo;
-use Sentry::Base 'Sentry::Web::RequestData';
+package Sentry::Instrumentation::Web::RequestData::Mojo;
+use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
 use Mojo::Parameters;
 
@@ -67,11 +67,11 @@ sub body ($self, $scrubber) {
 
 =head1 NAME
 
-Sentry::Web::RequestData::Mojo - Internal: request data of a Mojolicious request
+Sentry::Instrumentation::Web::RequestData::Mojo - Internal: request data of a Mojolicious request
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Web::RequestData>. Reads a
+Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a
 L<Mojo::Message::Request>; the body only as form parameters.
 
 =cut

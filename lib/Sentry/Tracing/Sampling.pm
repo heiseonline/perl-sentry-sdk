@@ -23,11 +23,13 @@ our @EXPORT_OK = qw(decide_sampling);
 #
 # As in sentry-python, traces_sampler takes precedence over the decision
 # of an incoming trace, which takes precedence over traces_sample_rate.
+# A sampler returning default_sample_rate decides as if there was none.
 sub decide_sampling ($options, %root) {
   return (sampled => !!0) if !Sentry::Options->is_tracing_enabled($options);
 
   my $propagation    = $root{propagation_context};
   my $parent_sampled = $propagation->parent_sampled;
+  my $default        = _default_sample_rate($options, $propagation);
   my ($sample_rate, $method, $reason);
   if (my $sampler = $options->{traces_sampler}) {
     ($sample_rate, my $failed) = _sampler_rate(
@@ -36,15 +38,17 @@ sub decide_sampling ($options, %root) {
         ($root{attributes} // {})->%*, ($root{sampling_context} // {})->%*,
         parent_sampled      => $parent_sampled,
         parent_sample_rate  => $propagation->parent_sample_rate,
+        default_sample_rate => $default,
         transaction_context => _transaction_context(\%root, $parent_sampled),
       }
     );
     $method = Sentry::Tracing::SamplingMethod->Sampler;
     $reason = CALLBACK_ERROR if $failed;
-  } elsif (defined $parent_sampled) {
-    return _inherited($root{name}, $parent_sampled);
-  } else {
-    $sample_rate = $options->{traces_sample_rate};
+    undef $method if !$failed && $sample_rate == $default;
+  }
+  if (!defined $method) {
+    return _inherited($root{name}, $parent_sampled) if defined $parent_sampled;
+    $sample_rate = $default;
     $method      = Sentry::Tracing::SamplingMethod->Rate;
   }
 
@@ -79,6 +83,15 @@ sub decide_sampling ($options, %root) {
     'Tracing'
   );
   return (%decision, sampled => !!0, reason => SAMPLE_RATE);
+}
+
+# The rate without traces_sampler: of an incoming decision, which is
+# inherited (the rate the caller sampled with, else 1 or 0), else
+# traces_sample_rate, else none
+sub _default_sample_rate ($options, $propagation) {
+  my $sampled = $propagation->parent_sampled;
+  return $options->{traces_sample_rate}   // 0 if !defined $sampled;
+  return $propagation->parent_sample_rate // ($sampled ? 1 : 0);
 }
 
 # Fully, as the spec of trace propagation demands: neither sample_rand nor

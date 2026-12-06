@@ -17,8 +17,8 @@ use Sentry::Integration::MojoTemplate;
 use Sentry::Stacktrace;
 use Sentry::Stacktrace::Origin;
 use Sentry::Transport::Memory;
-use Local::Recorded              qw(attributes_of sent_spans start_root_span);
-use Sentry::Integration::Patcher qw(restore_all);
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Sentry::Instrumentation::Patcher qw(restore_all);
 
 my $template_dir = tempdir(CLEANUP => 1);
 my %templates    = (

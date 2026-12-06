@@ -1,4 +1,4 @@
-package Sentry::Integration::CacheSpan;
+package Sentry::Instrumentation::Cache;
 use Sentry::Base;
 
 use Exporter             qw(import);
@@ -48,7 +48,7 @@ sub host_and_port ($server) {
 
 =head1 NAME
 
-Sentry::Integration::CacheSpan - Internal: span data of cache and key-value store clients
+Sentry::Instrumentation::Cache - Internal: span data of cache and key-value store clients
 
 =head1 DESCRIPTION
 

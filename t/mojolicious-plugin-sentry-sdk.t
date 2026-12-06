@@ -15,6 +15,7 @@ use Mock::Sentry::Delivery;
 use Mojo::JSON qw(false);
 use Mojo::Server::Daemon;
 use Mojo::Server::Prefork;
+use Mojo::Server::PSGI;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
@@ -315,6 +316,18 @@ my $adds_breadcrumb = [
   crumb(category => 'foo',  message => 'hello'),
 ];
 
+# Records the timers set on it: [seconds, callback]
+package Local::RecordingLoop {
+  use Sentry::Base -base;
+
+  has timers => sub { [] };
+
+  sub timer ($self, $after, $cb) {
+    push $self->timers->@*, [$after, $cb];
+    return;
+  }
+}
+
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $t;
   my $http;
@@ -322,16 +335,13 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   before each => sub {
     $http = Mock::Sentry::Delivery->new;
 
+    # The client of the application, set up before any request records
+    # something (e.g. a client report): a transport fixes its deliveries
+    # with its first use
     $t = Test::Mojo->new('MyApp');
-
-    $t->app->hook(
-      before_server_start => sub {
-        my $client = Sentry::SDK->get_client;
-        $client->transport->_delivery($http)
-          ->_loop_delivery($http->loop)
-          ->background_sender(0);
-      }
-    );
+    Sentry::SDK->get_client->transport->_delivery($http)
+      ->_loop_delivery($http->loop)
+      ->background_sender(0);
   };
 
   it 'initializes the SDK when it is registered' => sub {
@@ -617,6 +627,60 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     Sentry::Runtime->reset;
 
     is_deeply \@signals_of, [[], ['QUIT']];
+  };
+
+  # A worker waiting for requests sends its sessions, logs and spans once
+  # they are due, not with its next request
+  it 'checks what is due while a server waits for requests' => sub {
+    my $app = MyApp->new;
+    my @timers;
+    my $loop     = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    stub('Sentry::Transport::Delivery::Mojo', 'is_usable', sub ($) { !!1 });
+    $app->plugins->emit_hook(before_server_start => $_, $app)
+      for map { Mojo::Server::Daemon->new(app => $app, ioloop => $loop) } 1, 2;
+    $app->plugins->emit_hook(before_server_start => $_, $app)
+      for Mojo::Server::PSGI->new(app => $app);
+    $timers[0][1]->($loop);
+
+    is_deeply [[map { $_->[0] } @timers], scalar $send_due->calls->@*],
+      [[5, 5], 1];
+  };
+
+  # Before the loop delivery takes requests (e.g. in a worker that served
+  # none yet), the blocking one would send and keep its connection for good
+  it 'leaves the check out until the loop sends in the background' => sub {
+    my $app = MyApp->new;
+    my @timers;
+    my $loop     = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    stub('Sentry::Transport::Delivery::Mojo', 'is_usable', sub ($) { !!0 });
+    $app->plugins->emit_hook(
+      before_server_start =>
+        Mojo::Server::Daemon->new(app => $app, ioloop => $loop),
+      $app
+    );
+    $timers[0][1]->($loop);
+
+    is_deeply [scalar @timers, scalar $send_due->calls->@*], [2, 0];
+  };
+
+  # Its sends would run alongside on a second connection; they wait for
+  # the next check
+  it 'leaves the check out while requests to Sentry are pending' => sub {
+    my $app = MyApp->new;
+    my @timers;
+    my $loop     = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    stub('Sentry::Transport::Delivery::Mojo', 'is_idle', sub ($) { !!0 });
+    $app->plugins->emit_hook(
+      before_server_start =>
+        Mojo::Server::Daemon->new(app => $app, ioloop => $loop),
+      $app
+    );
+    $timers[0][1]->($loop);
+
+    is_deeply [scalar @timers, scalar $send_due->calls->@*], [2, 0];
   };
 
   it 'gives traces_sampler the request' => sub {
@@ -1067,7 +1131,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'collects the request data once per request' => sub {
-    my $bodies = spy('Sentry::Web::RequestData::Mojo', 'body');
+    my $bodies
+      = spy('Sentry::Instrumentation::Web::RequestData::Mojo', 'body');
 
     $t->get_ok('/')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 2;

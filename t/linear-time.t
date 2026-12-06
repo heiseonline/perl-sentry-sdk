@@ -12,7 +12,7 @@ sub results ($code_for, $size) {
     grep { $_->isa('Test2::Event::Ok') } $events->@*];
 }
 
-# Splitting at ";" with the spaces around it, as Sentry::Web::RequestData
+# Splitting at ";" with the spaces around it, as Sentry::Instrumentation::Web::RequestData
 # once did: the spaces before a ";" are tried from each of them
 sub split_cookies ($separator) {
   return sub ($size) {

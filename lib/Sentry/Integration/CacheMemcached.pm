@@ -1,7 +1,9 @@
 package Sentry::Integration::CacheMemcached;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::Integration::CacheSpan
+use Sentry::Instrumentation qw(guarded);
+
+use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port);
 use Sentry::JSON qw(false true);
 
@@ -47,21 +49,19 @@ sub install ($self) {
 }
 
 sub _record ($self, $method, $memd, $args, $call) {
-  my $context
-    = Sentry::Integration::Base::guarded(
-      sub { _span_context($method, $memd, $args) })
+  my $context = guarded(sub { _span_context($method, $memd, $args) })
     or return $call->(undef);
 
   # Cache::Memcached returns one value in any context. Called in void
   # context, its result still tells whether there was a hit or a write.
-  my $result = $self->in_span(
+  my $result = $self->instrumentation->in_span(
     $context, $call,
     sub ($span, $error, @result) {
       my %outcome
         = defined $error ? () : _outcome($method, $args, $result[0]);
-      $span->set_attribute($_ => $outcome{$_}) for $span ? keys %outcome : ();
+      $self->instrumentation->set_attributes($span, \%outcome);
 
-      $self->add_breadcrumb({
+      $self->instrumentation->add_breadcrumb({
         type     => 'query',
         category => 'memcached',
         message  =>

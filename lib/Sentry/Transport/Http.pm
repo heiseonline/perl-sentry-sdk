@@ -1,7 +1,7 @@
 package Sentry::Transport::Http;
 use Sentry::Base 'Sentry::Transport';
 
-use List::Util                            qw(all max);
+use List::Util                            qw(all any max);
 use Sentry::Clock                         ();
 use Sentry::Deadline                      ();
 use Sentry::DSN                           ();
@@ -28,9 +28,10 @@ Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
 
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
 
-# logs.mdx, buffering: the logs waiting in envelopes held back, or handed to
-# the sender process, at most
-use constant _MAX_QUEUED_LOGS => 1000;
+# logs.mdx, buffering: the logs waiting in envelopes held back, handed to
+# the sender process or pending in the background, at most. With the up to
+# 99 the client buffers until it has a batch of 100, below the spec's 1000.
+use constant _MAX_QUEUED_LOGS => 900;
 
 # The servers that get a sender process without asking. Not mod_perl: its
 # many workers would each pay the 15 to 25 MB of a sender process. Not
@@ -228,6 +229,15 @@ sub is_healthy ($self) {
   return !$self->_loop_delivery->is_full;
 }
 
+# The sender process counts the sessions items of request sessions and
+# sends them every minute (see Sentry::Transport::SenderProcess::Main),
+# also while this process waits for requests
+sub aggregates_sessions ($self) {
+  return !!0 if !$self->dsn || $self->_loop_delivery->is_usable;
+  my $process = $self->_sender_process(1) or return !!0;
+  return $process->is_usable;
+}
+
 sub send_envelope ($self, $envelope) {
   $self->send_envelopes($envelope);
   return;
@@ -241,10 +251,19 @@ sub send_envelopes ($self, @envelopes) {
   # Mojo::IOLoop sends in the background already, without another process
   my $process = !$self->_loop_delivery->is_usable && $self->_sender_process(1);
   for my $envelope (@envelopes) {
+    next
+      if $process
+      && _has_only_sessions($envelope)
+      && $process->send_sessions($envelope);
     next if $process && $self->_hand_over($process, $envelope);
     $self->_send_here($envelope);
   }
   return;
+}
+
+sub _has_only_sessions ($envelope) {
+  my $items = $envelope->items;
+  return $items->@* && !any { $_->type ne 'sessions' } $items->@*;
 }
 
 sub _queue () {
@@ -254,34 +273,38 @@ sub _queue () {
 
 # Without sender process
 sub _send_here ($self, @envelopes) {
-  if (_queue()->is_held && !$self->_loop_delivery->is_usable) {
-    for my $envelope (@envelopes) {
-      if ($self->_too_many_logs($envelope)) {
-        $self->_drop_logs($envelope, 'Too many logs held back');
-        next;
-      }
-      next if _queue()->add($self, $envelope, $self->transport_queue_size);
-      logger->warn(
-        'Too many envelopes held back, dropping '
-          . Sentry::Transport::Protocol->describe($envelope),
-        __PACKAGE__
-      );
-      $self->_protocol->record_lost(QUEUE_OVERFLOW, $envelope);
+  my $holds = _queue()->is_held && !$self->_loop_delivery->is_usable;
+  for my $envelope (@envelopes) {
+    if ($self->_too_many_logs($envelope)) {
+      $self->_drop_logs($envelope,
+        $holds ? 'Too many logs held back' : 'Too many logs pending');
+      next;
     }
-    return;
+    if (!$holds) {
+      $self->send_now($envelope);
+      next;
+    }
+    next if _queue()->add($self, $envelope, $self->transport_queue_size);
+    logger->warn(
+      'Too many envelopes held back, dropping '
+        . Sentry::Transport::Protocol->describe($envelope),
+      __PACKAGE__
+    );
+    $self->_protocol->record_lost(QUEUE_OVERFLOW, $envelope);
   }
-
-  $self->send_now($_) for @envelopes;
   return;
 }
 
-# Whether the logs in the envelope would make too many wait, held back
-# and handed over together. Those posted in the background of Mojo::IOLoop
-# are on their way, not waiting.
+# Whether the logs in the envelope would make too many wait in this
+# process: held back, handed to the sender process or pending in the
+# background of Mojo::IOLoop
 sub _too_many_logs ($self, $envelope) {
   my $logs    = Sentry::Transport::Protocol->logs_in($envelope) or return !!0;
   my $process = $self->_sender_process;
-  my $waiting = _queue()->logs + ($process ? $process->logs : 0);
+  my $waiting
+    = _queue()->logs
+    + ($process ? $process->logs : 0)
+    + $self->_protocol->pending_logs;
   return $waiting + $logs > _MAX_QUEUED_LOGS;
 }
 
@@ -420,6 +443,13 @@ categories count: a limit of e.g. logs does not sample traces down that
 Sentry still takes. Sending without sender process and event loop, a
 slow Sentry that still answers within L<Sentry::SDK/"http_timeout"> does
 not count; only its network errors do, by the backoff they cause.
+
+=head2 aggregates_sessions
+
+True while envelopes go to a sender process (see
+L<Sentry::Transport/"aggregates_sessions">): it counts the sessions of
+requests and sends them once a minute, at a flush and when the process
+ends, also while the process waits for requests.
 
 =head2 throttled_until
 

@@ -1,15 +1,16 @@
 package Sentry::Integration::Redis;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
-use Sentry::Integration::CacheSpan
+use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port);
-use Sentry::DataScrubber         ();
-use Sentry::Guard                ();
-use Sentry::Integration::Patcher ();
-use Sentry::JSON                 qw(false true);
-use Sentry::Scope                ();
+use Sentry::DataScrubber             ();
+use Sentry::Guard                    ();
+use Sentry::Instrumentation::Patcher ();
+use Sentry::JSON                     qw(false true);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
@@ -102,15 +103,14 @@ sub install ($self) {
   }
 
   # Recorded also without client, as connections are usually made before
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     'Redis::Fast' => sub {
       return if $self->is_disabled;
-      Sentry::Integration::Patcher::around(
+      Sentry::Instrumentation::Patcher::around(
         'Redis::Fast',
         '__connection_info',
         sub ($orig, $redis, @args) {
-          Sentry::Integration::Base::guarded(
-            sub { $Fast_server{$redis} = join ':', @args[0, 1] });
+          guarded(sub { $Fast_server{$redis} = join ':', @args[0, 1] });
           return $orig->($redis, @args);
         },
         ref $self
@@ -138,26 +138,23 @@ sub _callback ($args) {
 
 sub _command ($self, $client, $redis, $name, $args, $cb, $call,
   $reply_of = $CLIENT{$client}{reply}) {
-  my $parent
-    = $self->tracing
-    && Sentry::Integration::Base::guarded(
-      sub { Sentry::Scope->get_active_span });
+  my $instrumentation = $self->instrumentation;
+  my $parent          = $instrumentation->parent_span;
 
   # Commands may be sent by the thousand: described only for what records
   # them
-  my $command = ($parent || $self->breadcrumbs)
-    && Sentry::Integration::Base::guarded(sub {
-      my $described
+  my $command = ($parent || $self->breadcrumbs) && guarded(sub {
+    my $described
       = $self->_describe($client, $redis, $name, $args, !!$parent);
-      $self->add_breadcrumb({
-        type     => 'query',
-        category => 'redis',
-        message  => $described->{query},
-        data     => { 'db.operation' => $described->{name} },
-      })
+    $self->instrumentation->add_breadcrumb({
+      type     => 'query',
+      category => 'redis',
+      message  => $described->{query},
+      data     => { 'db.operation.name' => $described->{name} },
+    })
       if $self->breadcrumbs;
-      return $described;
-    });
+    return $described;
+  });
   return $cb ? $call->($cb) : $call->() if !$parent || !$command;
 
   return $self->_send_non_blocking($command, $parent, $cb, $call) if $cb;
@@ -176,8 +173,7 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
 # callbacks, the client went away before reading the replies) ends them as
 # failed when it is freed.
 sub _send_non_blocking ($self, $command, $parent, $cb, $call) {
-  my $on_reply = Sentry::Integration::Base::guarded(
-    sub { $self->_start($command, $parent, $cb) });
+  my $on_reply = guarded(sub { $self->_start($command, $parent, $cb) });
   return $call->($on_reply // $cb);
 }
 
@@ -191,12 +187,14 @@ sub _send ($self, $command, $call, $reply_of) {
     my (undef, $reply_error) = $reply_of->($name, $want, @result);
     $span->set_status('error') if $span && defined $reply_error;
   };
-  return $self->in_span($command->{db}, $send, $on_db_finish) if !$cache;
+  return $self->instrumentation->in_span($command->{db}, $send, $on_db_finish)
+    if !$cache;
 
-  return $self->in_span(
+  return $self->instrumentation->in_span(
     $cache,
     sub ($cache_span) {
-      $self->in_child_span($cache_span, $command->{db}, $send, $on_db_finish);
+      $self->instrumentation->in_child_span($cache_span, $command->{db},
+        $send, $on_db_finish);
     },
     sub ($span, $error, @result) {
       return if !$span;
@@ -211,9 +209,10 @@ sub _send ($self, $command, $call, $reply_of) {
 # A non-blocking command: its spans end when the reply arrives. Returns
 # the callback ending them.
 sub _start ($self, $command, $parent, $cb) {
-  my $cache_span
-    = $command->{cache} && $self->start_child_span($parent, $command->{cache});
-  my $db_span = $self->start_child_span($cache_span || $parent, $command->{db});
+  my $cache_span = $command->{cache}
+    && $self->instrumentation->start_child_span($parent, $command->{cache});
+  my $db_span = $self->instrumentation->start_child_span($cache_span || $parent,
+    $command->{db});
 
   my $finish = sub ($failed, $reply = undef) {
     _set_cache_data($cache_span, $command->{name}, $command->{args}, $failed,
@@ -228,8 +227,7 @@ sub _start ($self, $command, $parent, $cb) {
   return sub (@reply) {
     my ($reply, $error) = @reply;
     $unanswered->dismiss;
-    Sentry::Integration::Base::guarded(
-      sub { $finish->(defined $error, $reply) });
+    guarded(sub { $finish->(defined $error, $reply) });
     return $cb->(@reply);
   };
 }
@@ -357,8 +355,7 @@ Spans carry the attributes sentry-python sends: C<db.system.name>
 (C<redis>), C<db.driver.name> (the client class), C<db.operation.name> (the
 command), C<db.namespace> (the database index), C<db.query.text> (the
 span's name) and C<server.address> and C<server.port> of TCP connections;
-cache spans C<db.query.text> as well. Breadcrumbs carry C<db.operation>, as
-in sentry-python. Failed commands
+cache spans C<db.query.text> as well. Breadcrumbs carry C<db.operation.name>. Failed commands
 get the status C<error>.
 
 Commands with a callback (pipelining) are recorded as well: their spans end
