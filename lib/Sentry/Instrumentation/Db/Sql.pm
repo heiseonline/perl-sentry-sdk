@@ -10,36 +10,52 @@ our @EXPORT_OK = qw(parameterize_sql sql_operation);
 # fixed start: linear time for any statement. Unterminated strings and
 # comments run to the end, so that nothing of them shows.
 
-my $COMMENT = qr{--[^\n]*+|/\*(?:[^*]++|\*(?!/))*+(?:\*/|\z)};
+# Comments of PostgreSQL nest
+my $COMMENT = qr{
+  --[^\n]*+
+  | (?<comment>/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?&comment))*+(?:\*/|\z))
+}x;
 
-# Backslashes escape in strings of MySQL and in E'' of PostgreSQL. Taken
-# as escapes everywhere: a backslash ending a string of another database
-# hides more than needed, never less.
+# Whether a backslash escapes the quote after it depends on the database
+# and its settings (MySQL, standard_conforming_strings of PostgreSQL): a
+# string with one hides the rest of the statement, which is right for
+# either reading. Introducers (_utf8mb4'', DATE'') belong to the string.
 my $SINGLE_QUOTED = qr{
-  (?<![\w\$])(?:[NnEeBbXx]|[Uu]&)?'(?:[^'\\]++|''|\\.?)*+(?:'|\z)
+  (?:(?<![\w\$])(?:[NnEeBbXx]|[Uu]&))?
+  '(?:[^'\\]++|''|\\(?!'))*+(?:'|\\'.*+|\z)
 }xs;
+my $DOUBLE_QUOTED = qr{"(?:[^"\\]++|""|\\(?!"))*+(?:"|\\".*+|\z)}s;
 my $DOLLAR_QUOTED
   = qr{(?<![\w\$])\$((?:[A-Za-z_]\w*+)?)\$(?:[^\$]++|\$(?!\g{-1}\$))*+(?:\$\g{-1}\$|\z)}s;
+
+# Not the digits of names or of placeholders ($1, :1, ?1)
 my $NUMBER = qr{
-  (?<![\w\$.])
-  (?:0[xX][[:xdigit:]]++
-    | [0-9]++(?:\.[0-9]*+)?(?:[eE][+-]?[0-9]++)?
+  (?<![\w\$.:?])
+  (?:0[xX][[:xdigit:]_]++
+    | 0[bB][01_]++
+    | 0[oO][0-7_]++
+    | [0-9][0-9_]*+(?:\.[0-9_]*+)?(?:[eE][+-]?[0-9]++)?
     | \.[0-9]++(?:[eE][+-]?[0-9]++)?)
   (?![\w\$])
 }x;
-my $DOUBLE_QUOTED = qr{"(?:[^"\\]++|""|\\.?)*+(?:"|\z)}s;
+
 # Unterminated, the rest is tokenized as usual
 my $BACKQUOTED  = qr{`(?:[^`]++|``)*+`};
 my $QUOTED_NAME = qr{"(?:[^"]++|"")*+"|$BACKQUOTED};
 
 # MySQL and MariaDB take double quotes for strings (unless ANSI_QUOTES)
-# and # for comments as well
-my %MYSQL = map { ($_ => 1) } qw(mysql mariadb);
+# and # for comments as well. SQLite takes a double-quoted word for a
+# string if no column has its name.
+my %DIALECT = (mysql => 'mysql', mariadb => 'mysql', sqlite => 'sqlite');
 
 my %TOKENS = (
   standard => qr{
     (?<dropped>$COMMENT) | (?<literal>$SINGLE_QUOTED|$DOLLAR_QUOTED|$NUMBER)
     | (?<kept>$QUOTED_NAME)
+  }x,
+  sqlite => qr{
+    (?<dropped>$COMMENT) | (?<literal>$SINGLE_QUOTED|$DOUBLE_QUOTED|$NUMBER)
+    | (?<kept>$BACKQUOTED)
   }x,
   mysql => qr{
     (?<dropped>$COMMENT|\#[^\n]*+)
@@ -49,21 +65,28 @@ my %TOKENS = (
 );
 
 # The statements an application runs are few: those parameterized last are
-# kept, rather than parsed for each run
-use constant _MAX_CACHED => 1000;
+# kept, rather than parsed for each run. Long ones (bulk inserts with their
+# values) are not: they are seldom run again and would hold memory.
+use constant { _MAX_CACHED => 1000, _MAX_CACHED_LENGTH => 2048 };
 my %Parameterized;
 
 sub parameterize_sql ($sql, $system = undef) {
-  my $tokens = $TOKENS{ $MYSQL{ $system // '' } ? 'mysql' : 'standard' };
-  my $key    = ($system // '') . "\0$sql";
+  my $tokens = $TOKENS{ $DIALECT{ $system // '' } // 'standard' };
+  return _parameterize($sql, $tokens) if length $sql > _MAX_CACHED_LENGTH;
+
+  my $key = ($system // '') . "\0$sql";
   return $Parameterized{$key} //= do {
     %Parameterized = () if keys %Parameterized >= _MAX_CACHED;
-    my $parameterized = $sql =~ s{$tokens|\s++}{
-      defined $+{literal} ? '?' : $+{kept} // ' '
-    }gre;
-    $parameterized =~ tr/ //s;
-    $parameterized =~ s/\A | \z//gr;
+    _parameterize($sql, $tokens);
   };
+}
+
+sub _parameterize ($sql, $tokens) {
+  my $parameterized = $sql =~ s{$tokens|\s++}{
+    defined $+{literal} ? '?' : $+{kept} // ' '
+  }gre;
+  $parameterized =~ tr/ //s;
+  return $parameterized =~ s/\A | \z//gr;
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/: the
@@ -98,7 +121,7 @@ sub sql_operation ($sql) {
     my ($verb, $modes) = ($1, $2);
     return $modes =~ /\A[\w\s,]*+\z/ ? $TRANSACTION{$verb} : undef;
   }
-  my ($verb) = $statement =~ /\A(\w++)/;
+  my ($verb) = $statement =~ /\A(\w++)/ or return undef;
   return $VERBS{$verb} ? $verb : undef;
 }
 
@@ -125,8 +148,8 @@ The statement with each literal (string, number) replaced by C<?>,
 comments left out and whitespace collapsed, as
 L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>
 asks for. Placeholders stay. The second argument is the
-C<db.system.name>: MySQL and MariaDB take double quotes for strings, other
-databases for names.
+C<db.system.name>: MySQL, MariaDB and SQLite take double quotes for
+strings, other databases for names.
 
 =head2 sql_operation
 

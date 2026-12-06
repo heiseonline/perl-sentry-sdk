@@ -11,7 +11,7 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
       return [map { parameterize_sql($_, $system) } @statements];
     };
 
-    it 'replaces strings, also with escaped quotes' => sub {
+    it 'replaces strings, also with quotes in them' => sub {
       is_deeply $parameterized->(
         'postgresql',
         q{SELECT * FROM users WHERE name = 'jane' AND motto = 'it''s'},
@@ -22,11 +22,31 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         ),
         [
           'SELECT * FROM users WHERE name = ? AND motto = ?',
-          'SELECT ?, ?',
-          'SELECT ?, ?, ?, ?, ?',
-          'SELECT ?, ?',
-          'UPDATE users SET password = ?',
+          'SELECT ?',    'SELECT ?, ?, ?, ?, ?',
+          'SELECT ?, ?', 'UPDATE users SET password = ?',
         ];
+    };
+
+    # Whether a backslash escapes depends on the database and its settings
+    it 'hides the rest after a quote a backslash may escape' => sub {
+      is_deeply [
+        map { parameterize_sql(q{WHERE a = 'C:\temp\' AND b = 'secret'}, $_) }
+          qw(postgresql sqlite mysql)
+        ],
+        ['WHERE a = ?', 'WHERE a = ?', 'WHERE a = ?'];
+    };
+
+    it 'replaces strings after names and introducers' => sub {
+      is_deeply $parameterized->(
+        'mysql',
+        q{SELECT _utf8mb4'secret', DATE'2020-01-01', interval'1 day'},
+        ),
+        ['SELECT _utf8mb4?, DATE?, interval?'];
+    };
+
+    it 'replaces numbers of other bases and with separators' => sub {
+      is parameterize_sql('SELECT 0b1010, 0o17, 1_000_000, 0x_ff',
+        'postgresql'), 'SELECT ?, ?, ?, ?';
     };
 
     it 'replaces numbers, not digits of names' => sub {
@@ -59,6 +79,7 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         'SELECT * FROM users WHERE id = $1 AND name = $2',
         'SELECT * FROM users WHERE id = :id OR id = :c0',
         'SELECT * FROM users WHERE id = %s',
+        'SELECT * FROM users WHERE id = :1 OR id = ?2',
       );
       is_deeply $parameterized->('postgresql', @statements), \@statements;
     };
@@ -69,24 +90,25 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         "SELECT 1 -- for jane\nFROM t /* 'secret' */ WHERE a = 2",
         "SELECT a # of jane\nFROM t",
         "SELECT a FROM t /* unterminated 'x'",
+        '/* a /* nested */ secret */ SELECT a FROM t',
         ),
-        ['SELECT ? FROM t WHERE a = ?', 'SELECT a FROM t', 'SELECT a FROM t'];
-    };
-
-    it 'takes double quotes for strings of MySQL, names elsewhere' => sub {
-      my $sql = 'SELECT "name" FROM t WHERE a = "jane"';
-      is_deeply [
-        parameterize_sql($sql, 'mysql'),
-        parameterize_sql($sql, 'mariadb'),
-        parameterize_sql($sql, 'postgresql'),
-        parameterize_sql($sql, 'sqlite'),
-        ],
         [
           'SELECT ? FROM t WHERE a = ?',
-          'SELECT ? FROM t WHERE a = ?',
-          $sql, $sql,
+          'SELECT a FROM t',
+          'SELECT a FROM t',
+          'SELECT a FROM t'
         ];
     };
+
+    # SQLite takes a double-quoted word for a string if no column has its name
+    it
+      'takes double quotes for strings of MySQL and SQLite, names elsewhere' =>
+      sub {
+        my $sql = 'SELECT "name" FROM t WHERE a = "jane"';
+        is_deeply [map { parameterize_sql($sql, $_) }
+          qw(mysql mariadb sqlite postgresql)],
+        [('SELECT ? FROM t WHERE a = ?') x 3, $sql];
+      };
 
     it 'keeps quoted names of other kinds' => sub {
       my $sql = 'SELECT `order`, [group] FROM `t1`';
@@ -96,7 +118,7 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
     it 'keeps no strings after an unterminated name' => sub {
       is_deeply [
         parameterize_sql(q{SELECT "a, 'secret'}, 'postgresql'),
-        parameterize_sql(q{SELECT `a, 'secret'}, 'mysql'),
+        parameterize_sql(q{SELECT `a, 'secret'}, 'postgresql'),
         ],
         [q{SELECT "a, ?}, q{SELECT `a, ?}];
     };
@@ -179,9 +201,10 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         'BEGIN import_orders; END;',
         'BEGIN; INSERT INTO t VALUES (1); COMMIT',
         'PRAGMA foreign_keys = ON',
+        '(SELECT 1) UNION (SELECT 2)',
         '',
         ),
-        [undef, undef, undef, undef, undef];
+        [undef, undef, undef, undef, undef, undef];
     };
   };
 };

@@ -568,14 +568,16 @@ The span is named after the statement with each literal replaced by C<?>,
 as L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>
 asks: strings (also with escaped quotes, C<E''>, C<N''>, C<X''> and
 dollar quoting of PostgreSQL), numbers and each value of an C<IN> list.
-Placeholders (C<?>, C<$1>, C<:name>) stay, comments are left out and
-whitespace is collapsed:
+Placeholders (C<?>, C<?1>, C<$1>, C<:1>, C<:name>) stay, comments are
+left out and whitespace is collapsed:
 
   $dbh->do(q{UPDATE users SET plan = 'pro' WHERE id IN (17, 23) -- admin});
   # span "UPDATE users SET plan = ? WHERE id IN (?, ?)"
 
-MySQL and MariaDB take double quotes for strings, other databases for
-names. The name never holds the values, as server-side scrubbing does not
+MySQL, MariaDB and SQLite take double quotes for strings, other databases
+for names. Whether a backslash escapes a quote depends on the database and
+its settings: a string with a backslash before a quote hides the rest of
+the statement, whichever reading is right. The name never holds the values, as server-side scrubbing does not
 read span names. C<db.query.text> and the breadcrumb are the same text,
 with L<Sentry::SDK/"send_default_pii"> the statement as it is. The values
 bound to placeholders are recorded only with
