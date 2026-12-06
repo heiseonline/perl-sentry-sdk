@@ -455,7 +455,10 @@ subtest 'integrations beyond the common stack' => sub {
 };
 
 # A session per request, none of the processes that serve them, and one per
-# run of a job; those with an error event errored, unhandled or crashed
+# run of a job; those with an error event errored or crashed. Sentry counts
+# unhandled sessions among the errored ones too (errored: all with errors
+# but crashed and abnormal), so they are a part of them, not a status of
+# their own in the sum.
 subtest 'release health' => sub {
   # The jobs that send no root span: the failing ones and the stock alert,
   # whose message (event type default) leaves its session healthy
@@ -469,14 +472,17 @@ subtest 'release health' => sub {
   my $deadline = time + WAIT_SENTRY;
   while (1) {
     %status = sessions($ENV{SENTRY_RELEASE});
-    last if sum0(@status{qw(healthy errored unhandled crashed abnormal)}) >= $expected{total}
+    last if sum0(@status{qw(healthy errored crashed abnormal)}) >= $expected{total}
       || time > $deadline;
     sleep POLL_SECONDS;
   }
-  is sum0(@status{qw(healthy errored unhandled crashed abnormal)}), $expected{total}, 'one session per root span of a request or job'
+  is sum0(@status{qw(healthy errored crashed abnormal)}), $expected{total}, 'one session per root span of a request or job'
     or diag explain \%status;
-  is sum0(@status{qw(errored unhandled crashed)}), $expected{unhealthy},
-    'errored, unhandled or crashed: one per error event' or diag explain \%status;
+  is $status{errored} + $status{crashed}, $expected{unhealthy},
+    'errored or crashed: one per error event' or diag explain \%status;
+  # Requests died while their process went on
+  ok $status{unhandled} > 0 && $status{unhandled} <= $status{errored},
+    'unhandled: some of the errored' or diag explain \%status;
   is $status{abnormal}, 0, 'none abnormal';
 
   my %control = sessions("$ENV{SENTRY_RELEASE}-control");
