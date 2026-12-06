@@ -4,6 +4,7 @@ use Local::Spec;
 
 use CGI;
 use Local::Capture qw(capture stderr_of);
+use Sentry::Integration::CGIApplication;
 use Sentry::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
@@ -626,6 +627,72 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 
       is_deeply named, [['root', 'GET My::Routed#home', 'component']];
     };
+  };
+
+  # Owner of the routes: the application's own table, known before the
+  # run mode runs. The sampler and ignore_spans see the route the request
+  # is named after.
+  describe 'requests a route resolver names' => sub {
+    my @sampled;
+    my $init = sub ($route) {
+      @sampled = ();
+      Sentry::SDK->init({
+        transport    => $transport,
+        integrations =>
+          [Sentry::Integration::CGIApplication->new(route => $route)],
+        traces_sampler => sub ($context) {
+          push @sampled,
+            [$context->{transaction_context}->@{qw(name source)}];
+          return 1;
+        },
+      });
+    };
+
+    it 'are named after the route from the start' => sub {
+      $init->(sub ($app) {
+        return $app->query->path_info =~ m{\A/articles/}
+          ? '/articles/:id'
+          : undef;
+      });
+      run_app('My::Plain', PATH_INFO => '/articles/42');
+      run_app('My::Plain', PATH_INFO => '/nowhere');
+
+      is_deeply [\@sampled, named],
+        [
+          [
+            ['GET /articles/:id', 'route'], ['GET My::Plain#hello', 'component']
+          ],
+          [
+            ['event', 'GET /articles/:id',   undef],
+            ['root',  'GET /articles/:id',   'route'],
+            ['event', 'GET My::Plain#hello', undef],
+            ['root',  'GET My::Plain#hello', 'component'],
+          ]
+        ];
+    };
+
+    it 'need a resolver that is code' => sub {
+      is dies { Sentry::Integration::CGIApplication->new(route => '/x') },
+        "The route of Sentry::Integration::CGIApplication is no code reference\n";
+    };
+
+    it 'are named after the run mode if it dies, with an error logged' =>
+      sub {
+        $init->(sub ($app) {
+          die "no table\n";
+        });
+        local %ENV = (
+          %ENV,
+          CGI_APP_RETURN_ONLY => 1,
+          HTTP_HOST           => 'example.com',
+          REQUEST_METHOD      => 'GET',
+        );
+        CGI::initialize_globals();
+        my (undef, $stderr) = capture { My::Plain->new->run };
+
+        is_deeply [\@sampled, !!($stderr =~ /route resolver failed: no table/)],
+        [[['GET My::Plain#hello', 'component']], !!1];
+      };
   };
 
   describe 'front controllers naming requests at run time' => sub {
