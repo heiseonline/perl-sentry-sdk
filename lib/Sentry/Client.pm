@@ -18,7 +18,7 @@ use Sentry::DataScrubber                ();
 use Sentry::DSN                         ();
 use Sentry::Exception                   ();
 use Sentry::Grouping                    ();
-use Sentry::Hook                        qw(call_hook);
+use Sentry::Hook                        qw(call_hook returned_event);
 use Sentry::Scope                       ();
 use Sentry::Tracing::PropagationTargets ();
 use Sentry::Integration                 ();
@@ -214,7 +214,9 @@ sub apply_integrations ($self, $event, $hint = undef) {
   for my $integration ($self->_event_processing_integrations->@*) {
     my $given = $event;
     $event = try_catch(
-      sub { $integration->process_event($event, $hint, $self) },
+      sub {
+        returned_event($integration->process_event($event, $hint, $self));
+      },
       sub ($error) {
         logger->log(
           ref($integration)
@@ -792,7 +794,8 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   my $callback_name = _BEFORE_SEND_OF_TYPE->{$type} // 'before_send';
   if (my $callback = $options->{$callback_name}) {
     my ($result, $failed)
-      = call_hook($callback_name, $callback, $prepared, $hint);
+      = call_hook($callback_name, sub { returned_event($callback->(@_)) },
+        $prepared, $hint);
     return $self->_discard(CALLBACK_ERROR, $callback_name, $prepared)
       if $failed;
     return $self->_discard(BEFORE_SEND, $callback_name, $prepared)

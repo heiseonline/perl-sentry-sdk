@@ -1011,6 +1011,25 @@ describe 'Sentry::Client' => sub {
           []
         ];
       };
+
+    it 'returns no event: the event goes on as it was' => sub {
+      my ($expected) = $sent_with->($plain->())->@*;
+
+      is_deeply $sent_with->(
+        $plain->(),
+        sub ($scope) {
+          $scope->add_event_processor(sub {'not an event'});
+        }
+        ),
+        [
+          $expected,
+          [
+              '[Sentry] An event processor failed, keeping the event as it was:'
+            . ' it returned no event'
+          ],
+          []
+        ];
+    };
   };
 
   describe 'failures' => sub {
@@ -1024,6 +1043,25 @@ describe 'Sentry::Client' => sub {
         [
           undef,
           "[Sentry] ERROR: before_send failed, dropping the event: broken\n", []
+        ];
+    };
+
+    it 'of callbacks returning no event are callback errors' => sub {
+      $client = with_options($client, before_send => sub {'not an event'});
+
+      my $event_id;
+      my $stderr = stderr_of { $event_id = $client->capture_message('x') };
+
+      is_deeply [
+        $event_id,               $stderr,
+        $transport->events_sent, $transport->discarded_events
+        ],
+        [
+          undef,
+          "[Sentry] ERROR: before_send failed, dropping the event:"
+          . " it returned no event\n",
+          [],
+          [{ reason => 'callback_error', category => 'error', quantity => 1 }]
         ];
     };
 

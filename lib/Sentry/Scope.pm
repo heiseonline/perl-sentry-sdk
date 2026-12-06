@@ -9,6 +9,7 @@ use Sentry::Scope::Context              ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
+use Sentry::Hook                        qw(returned_event);
 use Sentry::Logger                      qw(logger);
 use Sentry::Severity                    ();
 use Sentry::Options                     ();
@@ -878,12 +879,13 @@ sub apply_to_event ($self, $event, $hint = undef, $client = undef) {
     $self->event_processors->@*,
   );
 
-  # Returning undef drops the event. A processor that dies costs its changes,
-  # not the event, like sentry-python's capture_internal_exceptions.
+  # Returning undef drops the event. A processor that dies or returns no
+  # event costs its changes, not the event, like sentry-python's
+  # capture_internal_exceptions.
   foreach my $processor (@event_processors) {
     my $given = $event;
     $event = try_catch(
-      sub { $processor->($event, $hint) },
+      sub { returned_event($processor->($event, $hint)) },
       sub ($error) {
         logger->log(
           "An event processor failed, keeping the event as it was: $error");
