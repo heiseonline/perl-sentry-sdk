@@ -158,9 +158,10 @@ C<flush_all>, with C<cache.write>.
 =back
 
 The name of the span and C<cache.key> are the keys, without the client's
-namespace; values are never recorded. Without
-L<Sentry::SDK/send_default_pii>, the parts of keys that look like ids or
-tokens (e.g. session ids) are replaced by C<*>.
+namespace; values are never recorded. The parts of keys that look like ids
+or tokens (e.g. session ids) are replaced by C<*>: in the name always, as
+span names are not scrubbed on the server, in C<cache.key> without
+L<Sentry::SDK/send_default_pii>.
 Failed operations (the client died) get status C<error> and
 neither C<cache.hit> nor C<cache.write>. C<cache.item_size> is the size in
 bytes of plain values; references, which

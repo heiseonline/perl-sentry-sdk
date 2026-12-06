@@ -30,21 +30,24 @@ describe 'Sentry::Instrumentation::Cache' => sub {
       ];
   };
 
-  # Session stores use the session id as key, e.g. Plack::Session::Store::Cache
-  it 'shows ids and tokens of keys only with send_default_pii' => sub {
-    my $key     = 'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60';
-    my $context = sub { cache_span_context('cache.get', [$key]) };
+  # Session stores use the session id as key, e.g.
+  # Plack::Session::Store::Cache. Span names are not scrubbed on the server.
+  it
+    'shows ids and tokens of keys only with send_default_pii, not in names' =>
+    sub {
+      my $key     = 'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60';
+      my $context = sub { cache_span_context('cache.get', [$key]) };
 
-    is_deeply [with_pii(0, $context), with_pii(1, $context)],
+      is_deeply [with_pii(0, $context), with_pii(1, $context)],
       [
         map { {
           op          => 'cache.get',
-          description => $_,
+          description => 'session:*',
           data        => { 'cache.key' => [$_] },
         } } 'session:*',
         $key
       ];
-  };
+    };
 
   it 'counts bytes, not characters, and knows no size of references' => sub {
     is_deeply [

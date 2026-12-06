@@ -11,6 +11,7 @@ use Sentry::DataScrubber             ();
 use Sentry::Guard                    ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::JSON                     qw(false true);
+use Sentry::Util                     qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
@@ -22,8 +23,8 @@ sub origin ($self) {'auto.db.redis'}
 # SETEX, DEL and UNLINK get a span for Sentry's Caches insight as well
 has cache_prefixes => sub { [] };
 
-# Spans follow sentry-python's Redis integration: the command with its key,
-# never the values, which may be anything the application stores
+# Spans name the command with its key, never the values, which may be
+# anything the application stores
 use constant { _FILTERED => '[Filtered]', _MAX_ARGS => 10, };
 
 # Commands whose first argument is no key, but a credential
@@ -239,7 +240,8 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
     my ($subcommand, @rest) = $args->@*;
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
   }
-  my $query   = _safe_command($name, $args);
+  my $scrubber = Sentry::DataScrubber->from_current_client;
+  my $query = _safe_command($name, $args, sub ($key) { $scrubber->key($key) });
   my %command = (name => $name, args => $args, query => $query);
   return \%command if !$spans;
 
@@ -247,7 +249,7 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
   my $database = $CLIENT{$client}{database}->($redis) // 0;
   $command{db} = {
     op          => 'db.redis',
-    description => $query,
+    description => _safe_command($name, $args, \&parameterize_key),
     data        => {
       'db.system.name'    => 'redis',
       'db.driver.name'    => $client,
@@ -278,16 +280,15 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
   return \%command;
 }
 
-# As shown in Sentry: the key (see Sentry::DataScrubber), but neither
-# values nor credentials
-sub _safe_command ($name, $args) {
-  my $scrubber = Sentry::DataScrubber->from_current_client;
-  my $shown    = min(scalar $args->@*, _MAX_ARGS);
+# As shown in Sentry: the key as $shown->($key), but neither values nor
+# credentials
+sub _safe_command ($name, $args, $shown) {
+  my $count = min(scalar $args->@*, _MAX_ARGS);
   return join ' ', $name, map {
     $_ == 0 && !$SECRET_ARGS{$name}
-      ? "'" . ($scrubber->key($args->[0]) // '') . "'"
+      ? "'" . ($shown->($args->[0]) // '') . "'"
       : _FILTERED
-  } 0 .. $shown - 1;
+  } 0 .. $count - 1;
 }
 
 # Failed commands tell nothing about the cache: a hit rate counting them as
@@ -344,19 +345,22 @@ Sentry::Integration::Redis - Spans and breadcrumbs for Redis commands
 =head1 DESCRIPTION
 
 Enabled by default. Records every command sent by L<Redis> or
-L<Redis::Fast> as span (op C<db.redis>) and breadcrumb (category C<redis>),
-like sentry-python. The span is named after the command with its first
-argument, usually the key; further arguments, i.e. values, are replaced by
-C<[Filtered]>, as are the arguments of C<AUTH>. Without
-L<Sentry::SDK/send_default_pii>, the parts of the key that look like ids or
-tokens (e.g. session ids) are replaced by C<*>. Commands with a
+L<Redis::Fast> as span (op C<db.redis>) and breadcrumb (category C<redis>).
+The span is named after the command with its first argument, usually the
+key; further arguments, i.e. values, are replaced by C<[Filtered]>, as are
+the arguments of C<AUTH>. In the name, the parts of the key that look like
+ids or tokens (e.g. session ids) are replaced by C<*>, as span names are
+not scrubbed on the server (see
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#unscrubbable-fields>);
+C<db.query.text> and the breadcrumb are the same text, with
+L<Sentry::SDK/send_default_pii> with the key as it is. Commands with a
 subcommand count it to the command, e.g. C<OBJECT ENCODING 'user:*'>.
-Spans carry the attributes sentry-python sends: C<db.system.name>
-(C<redis>), C<db.driver.name> (the client class), C<db.operation.name> (the
-command), C<db.namespace> (the database index), C<db.query.text> (the
-span's name) and C<server.address> and C<server.port> of TCP connections;
-cache spans C<db.query.text> as well. Breadcrumbs carry C<db.operation.name>. Failed commands
-get the status C<error>.
+Spans carry the attributes C<db.system.name> (C<redis>), C<db.driver.name>
+(the client class), C<db.operation.name> (the command), C<db.namespace>
+(the database index), C<db.query.text> and C<server.address> and
+C<server.port> of TCP connections; cache spans C<db.query.text> as well.
+Breadcrumbs carry C<db.operation.name>. Failed commands get the status
+C<error>.
 
 Commands with a callback (pipelining) are recorded as well: their spans end
 when the reply has been read, e.g. by C<wait_all_responses>. Each command

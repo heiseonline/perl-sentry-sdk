@@ -24,12 +24,14 @@ my $integration;
 
 my $init = sub (%options) {
   fresh_scopes();
+  my $pii = delete $options{send_default_pii};
   $integration = Sentry::Integration::Redis->new(%options);
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
     _options => {
       integrations       => [$integration],
       traces_sample_rate => 1,
       transport          => Sentry::Transport::Memory->new,
+      send_default_pii   => $pii,
     }
   ));
 };
@@ -112,6 +114,35 @@ for my $client (@clients) {
             $breadcrumb->(q{SET 'user:*' [Filtered]}),
             $breadcrumb->(q{GET 'user:*'}),
           ]
+        ];
+    };
+
+    # Span names are not scrubbed on the server
+    it 'records ids of keys with send_default_pii, not in names' => sub {
+      $init->(send_default_pii => 1, cache_prefixes => ['session:']);
+      Sentry::Scope->get_current_scope->set_span($span);
+      $redis->get('user:4711');
+      $redis->get('session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60');
+
+      my $session = q{GET 'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60'};
+      is_deeply [tree($span), breadcrumbs()],
+        [
+          [
+            ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:4711'}), 'ok', []],
+            [
+              'cache.get',
+              'session:*',
+              {
+                'cache.key'     => ['session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60'],
+                'cache.hit'     => false,
+                'db.query.text' => $session,
+                %$peer
+              },
+              'ok',
+              [['db.redis', q{GET 'session:*'}, $db->($session), 'ok', []]]
+            ],
+          ],
+          [$breadcrumb->(q{GET 'user:4711'}), $breadcrumb->($session)]
         ];
     };
 
