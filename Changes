@@ -33,6 +33,18 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Attributes on scopes, as the attributes spec requires:
+      Sentry::Scope->set_attribute, set_attributes and remove_attribute,
+      and Sentry::SDK->set_attributes for the isolation scope. Logs,
+      metrics and spans get the attributes of the global, the isolation
+      and the current scope, those given with them taking precedence. A
+      value may come as a hash of value and unit; Sentry::Unit has
+      constants of the units Sentry supports.
+    - Logs, metrics and spans carry sentry.is_localhost, the default
+      attribute the logs and metrics specs require for Sentry's localhost
+      filter: whether the request being served came from localhost.
+    - Sentry::SDK->metrics takes the option scope, the scope to capture a
+      value with, as the metrics spec asks.
     - Scopes reach asynchronous code beyond Mojolicious and AnyEvent, so
       that tags, breadcrumbs and spans set in an asynchronous step land in
       the unit of work and the root span that started it, and parallel
@@ -339,6 +351,39 @@ Revision history for Sentry-SDK
       the client reports, no longer as internal_sdk_error. Fields of an
       event in the wrong shape (e.g. tags that are no hash) are left out
       with a warning.
+    - Scrubbing leaves what the application sets alone, as the data
+      collection spec demands for user-set data: the user, extra data,
+      contexts, and the attributes of logs and metrics are sent as set;
+      denylist and pii_denylist apply to what the SDK collects (request
+      data, breadcrumb and span data, variables of stack traces, the
+      parameters of message and log templates). Filter the application's
+      own data in before_send, before_send_log or before_send_metric.
+    - The user set with set_user is sent with logs and metrics also
+      without send_default_pii, as with events.
+    - Header, cookie and parameter names containing a term of the spec's
+      sensitive denylist (auth, token, secret, password, passwd, pwd,
+      key, jwt, bearer, sso, saml, csrf, xsrf, credentials, session, sid,
+      identity) are filtered, anywhere in the name and in any case, as
+      the spec demands: also e.g. "keyword" or "author".
+    - Metrics are sent in batches of 100, the size the metrics spec
+      suggests, instead of 1000.
+    - Empty attributes ('' and []) are left out, as the spans spec
+      demands.
+    - max_request_body_size takes "none", the value of the configuration
+      spec, instead of "never".
+    - Sentry::SDK->init dies on invalid option values, and on invalid
+      values of the SENTRY_* variables it takes, with one line per option
+      or variable naming it, the value and what it takes. They were
+      replaced by the default with a warning, so a misconfigured SDK ran
+      on as if configured, e.g. sending bodies an invalid
+      max_request_body_size meant to keep back. Unknown options still
+      only warn (and die with debug).
+    - CGI::Application::Plugin::Sentry, which initializes the SDK at the
+      first request, serves the request without Sentry if init dies on
+      its options: it logs the error once per process and error, also
+      without debug, turns the SDK off and tries again only with changed
+      options. A misconfiguration is no reason to fail the request, nor
+      to retry at every request.
     - trace_propagation_targets: a string matches URLs containing it, as
       the spec says
       (https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets),
@@ -443,6 +488,13 @@ Revision history for Sentry-SDK
     - Errors are sampled after before_send, as the spec orders it: an
       error that sampling dropped counted for the session even if an event
       processor or before_send would have dropped it.
+    - The template of a message or log with parameters was scrubbed:
+      "token=%s" lost its placeholder, and Sentry grouped by the broken
+      template. The data scrubbing spec forbids scrubbing a parameterized
+      form; only the parameters and the formatted text are scrubbed.
+    - A cookie without "=" (a value without name) was sent as it was, or
+      as the name of a cookie; it is filtered, as the data collection
+      spec demands.
     - Backpressure halved the rate of an incoming trace's decision as
       well: a sampled caller's trace lost this service's spans, the
       outgoing sentry-trace said -0 while the baggage said sampled=true,

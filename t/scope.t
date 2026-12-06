@@ -16,6 +16,7 @@ use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Scope;
+use Sentry::Scope::Attributes;
 use Sentry::Severity;
 use Local::Fork qw(in_child);
 use Sentry::Tracing::PropagationContext;
@@ -345,6 +346,8 @@ describe 'Sentry::Scope' => sub {
       %given = (
         attachments =>
           [Sentry::Attachment->new(bytes => 'x', filename => 'a.txt')],
+        attributes =>
+          Sentry::Scope::Attributes->new->set('app.tenant' => 'acme'),
         breadcrumbs            => [{ message => 'crumb', timestamp => 1 }],
         client                 => Sentry::Client::NoOp->new,
         contexts               => { order => { id => 42 } },
@@ -397,6 +400,7 @@ describe 'Sentry::Scope' => sub {
       is_deeply $compared->(Sentry::Scope->new(%given)->clone),
         {
           attachments            => 'copy',
+          attributes             => 'copy',
           breadcrumbs            => 'copy',
           client                 => 'same',
           contexts               => 'copy',
@@ -427,6 +431,7 @@ describe 'Sentry::Scope' => sub {
       is_deeply $compared->($scope),
         {
           attachments            => 'none',
+          attributes             => 'none',
           breadcrumbs            => 'other',
           client                 => 'same',
           contexts               => 'none',
@@ -464,13 +469,44 @@ describe 'Sentry::Scope' => sub {
         {
           (
             map { ($_ => $given{$_}) }
-            qw(attachments breadcrumbs contexts error_event_processors
+            qw(attachments attributes breadcrumbs contexts error_event_processors
             event_processors extra feature_flags fingerprint level request
             session span tags transaction_name transaction_source user)
           ),
           client              => $client,
           propagation_context => !!1,
         };
+    };
+  };
+
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#setting-attributes
+  describe 'set_attribute(), set_attributes(), remove_attribute()' => sub {
+    it 'set and remove attributes, values as given' => sub {
+      my $scope    = Sentry::Scope->new;
+      my @duration = (value => 3600, unit => 'second');
+      my $list     = [1, 2];
+      my @returned = (
+        $scope->set_attribute('app.flag' => !!1),
+        $scope->set_attributes(
+          { 'app.duration' => {@duration}, 'app.list' => $list, x => 1 }
+        ),
+        $scope->remove_attribute('x'),
+        $scope->remove_attribute('unknown'),
+        $scope->set_attribute('app.gone' => 1)
+          ->set_attribute('app.gone' => undef),
+      );
+      push $list->@*, 3;
+
+      is_deeply [(map { $_ == $scope } @returned),
+        $scope->attributes->to_hash],
+        [
+          (!!1) x 5,
+          {
+            'app.flag'     => !!1,
+            'app.duration' => {@duration},
+            'app.list'     => [1, 2],
+          }
+        ];
     };
   };
 

@@ -303,7 +303,7 @@ sub _is_propagated ($line) {
 # Unblessed references (`die { code => 42 }`): the structure is all there is
 # to tell, but it may contain credentials
 sub _dump_reference ($reference) {
-  my $scrubbed = Sentry::DataScrubber->from_current_client->params(
+  my $scrubbed = Sentry::DataScrubber->from_current_client->data(
     _limit_depth($reference, _MAX_DUMP_DEPTH));
 
   return Data::Dumper->new([$scrubbed])

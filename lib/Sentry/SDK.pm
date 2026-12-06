@@ -245,6 +245,11 @@ sub set_tags ($package, $tags) {
   _configure_isolation_scope(set_tags => $tags);
 }
 
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#public-api
+sub set_attributes ($package, $attributes) {
+  _configure_isolation_scope(set_attributes => $attributes);
+}
+
 sub set_extra ($package, $name, $value) {
   _configure_isolation_scope(set_extra => $name, $value);
 }
@@ -1206,11 +1211,13 @@ logs apply, discarded logs are counted in the client reports.
 
 L</metrics> sends
 L<metric values|https://develop.sentry.dev/sdk/telemetry/metrics/>:
-counters, gauges and distributions like C<sentry_sdk.metrics> of
-sentry-python, linked to the trace and the active span like logs, and shown
-in Sentry's Metrics view. L</before_send_metric> filters and changes them.
-They are sent in batches of up to 1000, at the same times as logs (see
-L</LOGS>); Sentry's rate limits for metrics apply.
+counters, gauges and distributions, linked to the trace and the active
+span like logs, and shown in Sentry's Metrics view. L</before_send_metric>
+filters and changes them. They are sent in batches of up to 100, the size
+the L<spec|https://develop.sentry.dev/sdk/telemetry/metrics/#buffering>
+suggests, at the same times as logs (see L</LOGS>); Sentry's rate limits
+for metrics apply. L<Sentry::Unit> has constants of the units Sentry
+supports.
 
 =head1 FUNCTIONS
 
@@ -1242,12 +1249,17 @@ Without a DSN, C<init> says so in a CGI or FastCGI request (once per
 process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
 option turns the SDK off without that message.
 
-Invalid values are replaced by the default and unknown options are ignored,
-each with a warning (unknown ones once per process): a library loaded in
-production must not die over its configuration, unlike sentry-python, which
-raises an error. With L</debug>, C<init> dies on an unknown option instead,
-so that a misspelled one is noticed while developing. The client keeps the
-options it uses, see L<Sentry::Client/"get_options">.
+C<init> dies on invalid values, of options and of the C<SENTRY_*>
+variables it takes (those of options not given), naming each option or
+variable, its value and what it takes, e.g. C<Invalid option
+max_request_body_size, 'never': not one of none, small, medium, always>: a
+misconfigured SDK would run on as if configured. Unknown options are
+ignored with a warning (once per process); with L</debug>, C<init> dies on
+them, so that a misspelled one is noticed while developing. The
+L<CGI::Application::Plugin::Sentry>, which initializes the SDK at the
+first request, logs the error instead and serves the request without
+Sentry. The client keeps the options it uses, see
+L<Sentry::Client/"get_options">.
 
 Options that turn something on or off take Perl's booleans (C<1>, C<0>,
 C<''>, C<undef>, C<!!1>, C<!!0>), JSON booleans (L<JSON::PP::Boolean>, as
@@ -1464,8 +1476,9 @@ which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
 of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
 without. Disabled by default. Credentials (authorization headers, and
-parameters or headers whose names contain e.g. C<password>, C<secret>,
-C<token> or C<session>) are always replaced by C<[Filtered]>. Of the
+parameters, headers or cookies whose names contain e.g. C<password>,
+C<secret>, C<token>, C<key> or C<session>, see L<Sentry::DataScrubber>)
+are always replaced by C<[Filtered]>. Of the
 process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
 C<REMOTE_ADDR> with this option) are sent. Sessions name their user
 regardless of this option, by id, username or email address (see
@@ -1483,19 +1496,26 @@ host can send personal data without changing its code.
 
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by C<[Filtered]>, in addition to the built-in list (see
-L<Sentry::DataScrubber>): in the request data, C<extra>, C<user> and the
-data of breadcrumbs and spans, also those the application sets, and the
-attributes of logs and metrics; not in contexts and tags, as in
-sentry-python. Strings match names equal to them apart from case and
+L<Sentry::DataScrubber>), in what the SDK collects: the request data, the
+data of breadcrumbs and spans, the variables of stack traces and the
+parameters of message and log templates. Not in what the application
+sets: the user, C<extra>, contexts, tags and the attributes of logs and
+metrics are sent as they are set, as the spec demands
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>);
+use L</before_send>, L</before_send_log> or L</before_send_metric> to
+filter them. Strings match names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
 L<Mojolicious::Plugin::SentrySDK>, whatever its name, is filtered
-automatically in the events and logs of its requests.
+automatically in what the SDK collects of its requests, and in the
+parameters of their logs.
 
 Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials
 only (see L<Sentry::DataScrubber/"text">): in the strings of the data
 scrubbed by name, in the message of events and breadcrumbs (e.g. what
-L<Mojo::Log> or L<Log::Log4perl> logged) and in the body of logs, URLs lose
+L<Mojo::Log> or L<Log::Log4perl> logged) and in the body of logs; never
+in the template of a message or log with parameters, which Sentry groups
+by. URLs lose
 user info and the values of sensitive query and fragment parameters, and
 bearer tokens, basic credentials, passwords of DBI data sources and
 private keys become C<[Filtered]>.
@@ -1510,15 +1530,16 @@ the project, or rules of a Relay of your own) as the safety net for values.
   Sentry::SDK->init({ pii_denylist => ['birth_date', qr/\Aphone/i] });
 
 Names of personal data, matched like those of L</denylist> and filtered
-in the same places, but only without L</send_default_pii>; with it they
-are sent. Like the C<pii_denylist> of sentry-python's C<EventScrubber>.
-Empty by default: what sentry-python's C<DEFAULT_PII_DENYLIST> holds
-(C<x_forwarded_for>, C<x_real_ip>, C<ip_address>, C<remote_addr>) is
-built in already, together with the other client IP and proxy user
-headers (see L<Sentry::DataScrubber>). The user the application sets
-(L</set_user>) is scrubbed like C<extra>: its
-C<username> or C<email> is sent as it is set unless the list names it,
-and then C<[Filtered]> without L</send_default_pii>.
+in the same places, in what the SDK collects, but only without
+L</send_default_pii>; with it they are sent. Empty by default: the keys
+C<ip_address> and C<remote_addr>, the client IP headers (e.g.
+C<X-Forwarded-For>, C<X-Real-IP>) and the proxy user headers are built in
+already (see L<Sentry::DataScrubber>).
+What the application sets is sent as it is set, whatever
+L</send_default_pii> says: the user of L</set_user> (e.g. its
+C<username>, C<email> or C<ip_address>, also in the attributes of logs and
+metrics), L<set_extra|/"set_extra, set_extras">, L</set_context>, tags
+and attributes.
 
 =head3 event_scrubber
 
@@ -1526,14 +1547,15 @@ and then C<[Filtered]> without L</send_default_pii>.
     event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
   });
 
-What scrubs the data the application sets on events (C<extra>, C<user>, the
-data of breadcrumbs and spans, a request set on an event) before
-L</before_send>, like sentry-python's option of that name: an object with
-an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
-event and returns the scrubbed copy. The attributes of logs and metrics are
-passed to it as the C<extra> data of an event of their own, the body of a
-log as its C<formatted> C<logentry>, before L</before_send_log> and
-L</before_send_metric>. Defaults to a
+What scrubs the data the SDK collected for events before
+L</before_send> (the data of breadcrumbs and spans, the parameters of a
+message template, the variables of stack traces, a request): an object
+with an C<event> method
+(see L<Sentry::DataScrubber/"event">), which gets the event and returns
+the scrubbed copy. The attributes of a span are passed to it as the
+C<data> of a span of an event of their own, before L</before_send_span>;
+the body of a log, with the parameters of its template, as the
+C<logentry> of one, before L</before_send_log>. Defaults to a
 L<Sentry::DataScrubber> with L</denylist>, L</send_default_pii> and
 L</max_request_body_size>. A false value other than C<undef> (e.g. C<0>)
 turns this scrubbing off; the request data the SDK collects is scrubbed
@@ -1541,8 +1563,10 @@ anyway, by those options.
 
 =head3 max_request_body_size
 
-How much of a request body (form parameters, JSON) to send: C<never>, C<small>
-(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>.
+How much of a request body (form parameters, JSON) to send: C<none>, C<small>
+(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>,
+the values of the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/configuration/#request-body-size>.
 Bodies above the limit are left out entirely.
 
 =head3 record_sql_params
@@ -1864,9 +1888,10 @@ Called for each log (see L</LOGS>) before it is buffered for
 sending: return the (modified) log, or C<undef> to drop it. The log has the
 fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
 C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
-(while a span is active) and C<attributes>, a hash of plain values,
-scrubbed like the extra data of events (see L</denylist>); the hint is
-empty.
+(while a span is active) and C<attributes>, a hash of the values as
+they were set, also those of the scopes (a value with its unit as a hash
+of C<value> and C<unit>); only the body and the parameters of a template
+are scrubbed (see L</denylist>). The hint is empty.
 
 =head3 before_send_metric
 
@@ -2398,6 +2423,17 @@ searched and filtered by.
   Sentry::SDK->set_extras({ order => { id => 42 }, cart => [...] });
 
 Sets additional data on the isolation scope. It is not indexed.
+
+=head2 set_attributes
+
+  Sentry::SDK->set_attributes({
+    'app.tenant'     => 'acme',
+    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+  });
+
+Sets attributes on the isolation scope, which the logs, metrics and spans
+of the request or job get: see L<Sentry::Scope/"set_attribute, set_attributes, remove_attribute">
+for values, removal and precedence. Events do not get them.
 
 =head2 set_context
 

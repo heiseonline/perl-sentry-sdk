@@ -21,6 +21,8 @@ no warnings 'experimental::signatures';
 # The token needs the scopes org:read, project:read and event:read. The DSN
 # is read from the project's first client key. E2E_KEEP=1 leaves the
 # containers running; E2E_SDK_LIB=/path/to/lib tests another checkout.
+# Runs at the same time need their own E2E_COMPOSE_PROJECT and
+# E2E_FRONTEND_PORT; the tag e2e_run keeps their events apart in Sentry.
 
 use Cwd            qw(abs_path);
 use File::Basename qw(dirname);
@@ -94,7 +96,8 @@ my $dsn        = api("projects/$org/$project/keys/")->[0]{dsn}{public}
 my $run_started = time;
 my $run = sprintf 'e2e-%d-%d', $run_started, $$;
 my $dir = abs_path(dirname(__FILE__));
-my @compose = (qw(docker compose -p sentry-sdk-e2e -f), "$dir/compose.yaml",
+my @compose = (qw(docker compose -p), $ENV{E2E_COMPOSE_PROJECT} // q{sentry-sdk-e2e},
+  q{-f}, "$dir/compose.yaml",
   EXTENDED ? qw(--profile extended) : ());
 
 # Not local: compose needs them for "down" in END, too

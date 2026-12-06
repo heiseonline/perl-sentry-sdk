@@ -209,6 +209,8 @@ describe 'command_description()' => sub {
       command_description([
         qw(curl --token abc -u me:pw --password=secret API_KEY=x -H),
         'Authorization: Bearer abc',
+        '-H',
+        'X-Identity-Hint: jane',
         'https://user:pw@example.com/a?api_key=1&page=2',
         ['sort', '--user=me:pw'],
       ]),
@@ -221,6 +223,7 @@ describe 'command_description()' => sub {
       [
           'curl --token [Filtered] -u me:[Filtered] --password=[Filtered]'
         . ' API_KEY=[Filtered] -H Authorization: [Filtered]'
+        . ' -H X-Identity-Hint: [Filtered]'
         . ' https://example.com/a?api_key=[Filtered]&page=2'
         . ' sort --user=me:[Filtered]',
         'mysql --password [Filtered]  --host db PGPASSWORD=[Filtered] run'

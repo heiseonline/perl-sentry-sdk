@@ -1,6 +1,7 @@
 package Sentry::Metrics;
 use Sentry::Base -base;
 
+use Scalar::Util   qw(blessed);
 use Sentry::Logger qw(logger);
 use Sentry::Scope  ();
 
@@ -8,7 +9,7 @@ use Sentry::Scope  ();
 # Like sentry_sdk.metrics: the trace-connected metrics, not the statsd
 # metrics Sentry has dropped
 
-use constant _OPTIONS => qw(attributes timestamp unit);
+use constant _OPTIONS => qw(attributes scope timestamp unit);
 
 sub count ($self, $name = undef, $value = 1, @args) {
   return _capture(counter => $name, $value, @args);
@@ -40,9 +41,16 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
     delete @options{@unknown};
   }
 
+  my $scope = delete $options{scope};
+  if (defined $scope && !(blessed $scope && $scope->isa('Sentry::Scope'))) {
+    logger->warn("Sentry::Metrics: ignoring scope '$scope', no Sentry::Scope");
+    undef $scope;
+  }
+
   logger->log("[$type] @{[ $name // '' ]}: @{[ $value // '' ]}", __PACKAGE__);
-  Sentry::Scope->get_current_scope->capture_metric(
-    { %options, type => $type, name => $name, value => $value });
+  ($scope // Sentry::Scope->get_current_scope)
+    ->capture_metric(
+      { %options, type => $type, name => $name, value => $value });
   return;
 }
 
@@ -108,10 +116,16 @@ Records C<$value> in the distribution C<$name>, e.g. a duration.
 =item unit
 
 The unit of the value, e.g. C<millisecond>, C<byte> or C<percent>; any text.
+L<Sentry::Unit> has constants of the units Sentry supports.
 
 =item attributes
 
 A hash of attributes, as for L<Sentry::Logs>.
+
+=item scope
+
+The L<Sentry::Scope> to capture the value with, as current scope: its
+attributes and trace apply. Default: the current scope.
 
 =item timestamp
 
