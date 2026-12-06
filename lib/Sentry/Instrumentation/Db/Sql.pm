@@ -125,6 +125,8 @@ sub sql_operation ($sql) {
   return $VERBS{$verb} ? $verb : undef;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

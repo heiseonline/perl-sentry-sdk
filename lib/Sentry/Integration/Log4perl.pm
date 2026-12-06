@@ -220,6 +220,8 @@ sub log ($self, $params, $category, $level) {
   return 0;
 }
 
+Sentry::Internal::Base::clean_namespace('Sentry::Integration::Log4perl');
+
 1;
 
 =encoding utf8

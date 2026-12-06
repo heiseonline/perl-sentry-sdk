@@ -49,6 +49,8 @@ sub _log ($level, @args) {
   return;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

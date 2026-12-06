@@ -248,6 +248,8 @@ sub _rewritten_frame ($templates, $frame) {
   return \@rewritten;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

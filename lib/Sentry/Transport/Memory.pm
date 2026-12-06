@@ -91,6 +91,8 @@ sub _payloads ($self, $type) {
     grep { $_->type eq $type } map { $_->items->@* } $self->envelopes->@*];
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

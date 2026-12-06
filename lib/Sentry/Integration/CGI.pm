@@ -114,6 +114,8 @@ sub _http_status ($header, $failed) {
   return $failed ? _HTTP_INTERNAL_SERVER_ERROR : undef;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

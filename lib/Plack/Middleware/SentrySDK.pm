@@ -152,6 +152,8 @@ sub _release_after_response ($env, $request) {
   return 1;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

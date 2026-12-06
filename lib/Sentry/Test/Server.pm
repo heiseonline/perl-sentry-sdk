@@ -514,6 +514,8 @@ sub _event_id_body ($request, $status) {
   return encode_json(defined $event_id ? { id => $event_id } : {});
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

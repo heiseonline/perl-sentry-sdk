@@ -131,7 +131,7 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
       $promise->then(sub (@) { push @ran, 'then' });
       Mojo::IOLoop->timer(0 => sub { push @ran, 'timer' });
 
-      stub('Sentry::Integration::MojoIOLoop', 'is_exiting', sub {1});
+      stub('Sentry::Internal::AtExit', 'is_exiting', sub {1});
       $promise->resolve;
       Mojo::IOLoop->one_tick for 1 .. 3;
 

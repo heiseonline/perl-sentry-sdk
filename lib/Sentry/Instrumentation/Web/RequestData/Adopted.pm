@@ -26,6 +26,8 @@ sub env          ($self) { $self->server->env }
 # Servers leave the body to the application
 sub body ($self, $scrubber) { $self->framework->body($scrubber) }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

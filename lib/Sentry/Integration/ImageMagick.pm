@@ -157,6 +157,8 @@ sub _failed (@result) {
     any { _is_name($_) && /\AException ([0-9]+)/ && $1 >= _ERROR_CODE } @result;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

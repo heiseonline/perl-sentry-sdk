@@ -78,6 +78,8 @@ sub record_response ($self, $span, $request, %response) {
   return;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

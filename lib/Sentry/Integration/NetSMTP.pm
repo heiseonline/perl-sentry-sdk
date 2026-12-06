@@ -48,6 +48,8 @@ sub _with_addresses ($name, @addresses) {
   return join ' ', $name, @shown;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

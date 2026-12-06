@@ -962,6 +962,8 @@ sub add_global_event_processor ($processor) {
   push get_global_event_processors()->@*, $processor;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

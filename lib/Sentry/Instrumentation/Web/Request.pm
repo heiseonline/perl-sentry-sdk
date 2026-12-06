@@ -440,6 +440,8 @@ sub _parameterize ($name, $source) {
   return join '/', map { parameterize_segment($_) } split m{/}, $name, -1;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

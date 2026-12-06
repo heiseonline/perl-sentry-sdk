@@ -85,6 +85,8 @@ sub _number ($n) {
   return $n;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

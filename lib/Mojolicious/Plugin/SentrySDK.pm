@@ -323,6 +323,8 @@ sub _in_request_scope ($c, $cb) {
   return $scopes ? Sentry::Scope->use_scopes($scopes->@*, $cb) : $cb->();
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

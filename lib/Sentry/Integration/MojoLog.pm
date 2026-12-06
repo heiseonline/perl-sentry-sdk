@@ -73,6 +73,8 @@ sub _caller_package () {
   return $package // 'main';
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

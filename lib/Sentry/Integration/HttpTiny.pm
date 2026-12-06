@@ -131,6 +131,8 @@ sub _is_internal_error ($response) {
     && ($response->{reason} // '') eq _INTERNAL_ERROR_REASON;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

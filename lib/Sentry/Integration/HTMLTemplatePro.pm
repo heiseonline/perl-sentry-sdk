@@ -35,6 +35,8 @@ sub _name_of_template ($template) {
   return defined $filename && !ref $filename ? $filename : _INLINE;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

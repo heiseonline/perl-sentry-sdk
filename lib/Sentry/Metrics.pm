@@ -87,6 +87,8 @@ sub _epoch_of ($timestamp) {
   return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

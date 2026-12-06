@@ -249,6 +249,8 @@ sub in_front ($class, $code) {
   return $code->();
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

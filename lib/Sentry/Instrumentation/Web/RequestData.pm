@@ -197,6 +197,8 @@ sub env ($self) { return {} }
 # request does not (see Sentry::Instrumentation::Web::Request/begin)
 sub outlives_frameworks ($self) { return 0 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

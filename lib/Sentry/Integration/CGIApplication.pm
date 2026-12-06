@@ -404,6 +404,8 @@ sub _http_status ($c) {
   return $code // ($type eq 'redirect' ? _HTTP_FOUND : _HTTP_OK);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

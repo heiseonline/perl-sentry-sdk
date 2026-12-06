@@ -56,6 +56,8 @@ sub _release ($self, %args) {
   return $self;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

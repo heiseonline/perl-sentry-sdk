@@ -378,6 +378,8 @@ sub flush ($self, $timeout = undef) {
   return !!($drained && $handed_over && all {$_} @flushed);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

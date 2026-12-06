@@ -120,6 +120,8 @@ sub dynamic_sampling_context ($self, $client) {
 
 sub to_payload ($self) { die "A span that is not recorded is never sent\n" }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

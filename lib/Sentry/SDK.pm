@@ -488,6 +488,8 @@ END {
   Sentry::Internal::AtExit->run;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 __END__

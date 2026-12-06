@@ -182,6 +182,8 @@ sub _masked_filter ($filter) {
   return $masked =~ /=(?![?*]\))/ ? '?' : $masked;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

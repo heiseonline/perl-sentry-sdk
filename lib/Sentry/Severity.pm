@@ -14,6 +14,8 @@ use constant {
 our @EXPORT_OK   = qw(FATAL ERROR WARNING INFO DEBUG);
 our %EXPORT_TAGS = (all => \@EXPORT_OK);
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

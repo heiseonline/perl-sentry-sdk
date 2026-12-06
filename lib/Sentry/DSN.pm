@@ -97,6 +97,8 @@ has _path_parts => sub ($self) {
   return [$path, undef];
 };
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

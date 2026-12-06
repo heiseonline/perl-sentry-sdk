@@ -703,6 +703,8 @@ sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {
   return \@scrubbed;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

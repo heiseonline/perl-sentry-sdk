@@ -239,6 +239,8 @@ sub process_event ($self, $event, $hint, $client) {
   return $event;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

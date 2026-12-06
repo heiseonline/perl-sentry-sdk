@@ -51,6 +51,8 @@ sub record_lost_envelope ($self, $reason, $envelope) {
   return;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

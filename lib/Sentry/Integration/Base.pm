@@ -205,6 +205,8 @@ sub missing_api (@api) {
   return @missing ? "missing @missing" : undef;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

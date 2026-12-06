@@ -57,6 +57,8 @@ sub host_and_port ($server) {
   return ($host, 0+ $port);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

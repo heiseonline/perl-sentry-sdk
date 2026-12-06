@@ -62,6 +62,8 @@ sub _in_own_scopes ($code) {
   };
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

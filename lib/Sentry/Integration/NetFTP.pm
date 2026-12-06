@@ -55,6 +55,8 @@ sub _described ($name, $path) {
     defined $path ? Sentry::DataScrubber->from_current_client->key($path) : ();
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

@@ -5,7 +5,7 @@ use Sentry::Instrumentation qw(guarded);
 
 use List::Util                       qw(none);
 use Scalar::Util                     qw(blessed);
-use Sentry::Internal::AtExit         qw(is_exiting);
+use Sentry::Internal::AtExit         ();
 use Sentry::Integration::DieHandler  ();
 use Sentry::Internal::Guard          ();
 use Sentry::Instrumentation::Patcher ();
@@ -161,7 +161,7 @@ sub _is_request_to_sentry ($tx = undef, @) {
 sub _bind ($self, $cb) {
   return $cb if ref $cb ne 'CODE';
   my $unless_exiting = sub {
-    return if is_exiting();
+    return if Sentry::Internal::AtExit::is_exiting();
     return $cb->(@_);
   };
   return $self->async_context
@@ -183,7 +183,7 @@ sub _bind_loop_callback ($self, $loop, $cb) {
 
   # The loop ignores what its callbacks return
   my $callback = sub {
-    return           if is_exiting();
+    return           if Sentry::Internal::AtExit::is_exiting();
     return $cb->(@_) if !$capture_errors;
     my $guard = Sentry::Internal::Guard->new(\&_note_failure);
     $cb->(@_);
@@ -297,6 +297,8 @@ sub _subprocess_span ($self, $parent) {
     return $subprocess->$parent($error, @results);
   };
 }
+
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
 

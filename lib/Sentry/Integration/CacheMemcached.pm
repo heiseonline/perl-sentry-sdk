@@ -151,6 +151,8 @@ sub _ttl ($exptime) {
     $seconds > _MAX_RELATIVE_EXPIRY ? (at => $seconds) : (in => $seconds));
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

@@ -131,6 +131,8 @@ sub Sentry::Scope::Context::Token::restore ($token) {
 # this module alone
 require Sentry::Scope;
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

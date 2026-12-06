@@ -4,6 +4,7 @@ use warnings;
 use feature 'signatures';
 no warnings 'experimental::signatures';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
 
+use B         ();
 use Carp      qw(croak);
 use mro       ();
 use Sub::Util qw(set_subname);
@@ -46,6 +47,36 @@ sub import ($class, $base = undef) {
   feature->import(_FEATURES);
   warnings->unimport('experimental::signatures');
   return;
+}
+
+# Imported functions (and `has`) are callable as methods of the package
+# that imported them, e.g. Sentry::Scope->try_catch. Public packages remove
+# them once compiled; the calls compiled until then hold the functions
+# themselves and keep working.
+sub clean_namespace ($package) {
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  my $stash = \%{"${package}::"};
+  for my $name (keys $stash->%*) {
+    next if $name eq 'import' || ref \$stash->{$name} ne 'GLOB';
+    my $code = *{ $stash->{$name} }{CODE} or next;
+    next if !_is_import($package, $name, $code);
+
+    # Only the subroutine: a variable of the same name stays
+    my $glob = delete $stash->{$name};
+    for my $slot (qw(SCALAR ARRAY HASH IO)) {
+      my $ref = *{$glob}{$slot} // next;
+      next if $slot eq 'SCALAR' && !defined $$ref;
+      *{"${package}::$name"} = $ref;
+    }
+  }
+  return;
+}
+
+# A named subroutine of another package, or the declarator `has`
+sub _is_import ($package, $name, $code) {
+  return !!1 if $name eq 'has';
+  my $gv = B::svref_2object($code)->GV;
+  return $gv->NAME eq $name && $gv->STASH->NAME ne $package;
 }
 
 # For packages whose subroutines wrap the application's calls: Carp skips
@@ -219,6 +250,10 @@ of the application). Other subclasses made without it take any argument.
 Classes taking arguments other than their attributes override
 C<_arguments>, classes rejecting them their own way
 C<_reject_unknown_arguments($self, @names)>.
+
+C<clean_namespace($package)> removes the functions a public package
+imported, and C<has>, once it is compiled: they would be callable as its
+methods. Calls compiled before keep working.
 
 C<hide_from_carp($package)> makes L<Carp> skip the frames of a package
 whose subroutines wrap calls of the application.

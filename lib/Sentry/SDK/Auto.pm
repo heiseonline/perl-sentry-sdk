@@ -17,6 +17,8 @@ Sentry::SDK->init;
   INIT { Sentry::Integration::DieHandler->to_front }
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

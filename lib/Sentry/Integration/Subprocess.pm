@@ -322,6 +322,8 @@ sub _shown_word ($scrubber, $value, $previous) {
   return undef;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

@@ -61,6 +61,8 @@ sub body ($self, $scrubber) {
   return $scrubber->body($self->req->body_params->to_hash);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

@@ -71,6 +71,8 @@ sub _r ($self) {
   return $self->r // die "the request has ended\n";
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

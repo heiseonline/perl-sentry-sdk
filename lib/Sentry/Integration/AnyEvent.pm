@@ -224,6 +224,8 @@ sub _original ($value) {
   return ref $value eq 'CODE' ? $Original{$value} // $value : $value;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

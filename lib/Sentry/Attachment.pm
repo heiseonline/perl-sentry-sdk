@@ -104,6 +104,8 @@ sub _slurp ($path, $max_size) {
   return $bytes // die "reading it failed: $!\n";
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

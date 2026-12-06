@@ -26,6 +26,8 @@ sub join_in ($class, $options) {
   return;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

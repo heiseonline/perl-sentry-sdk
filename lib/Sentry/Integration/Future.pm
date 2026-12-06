@@ -29,6 +29,8 @@ sub _callable ($value) {
     || !!(blessed $value && overload::Method($value, '&{}'));
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

@@ -550,6 +550,8 @@ sub _fetch ($handle, $key) {
   return eval { $handle->FETCH($key) };
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

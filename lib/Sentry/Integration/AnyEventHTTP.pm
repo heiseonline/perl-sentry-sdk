@@ -188,6 +188,8 @@ sub _is_internal_error ($headers) {
     && (!defined $headers->{HTTPVersion} || defined $headers->{OrigStatus});
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

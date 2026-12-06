@@ -318,6 +318,8 @@ sub _begin_request ($state, $environment, $stdout) {
   return $state;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

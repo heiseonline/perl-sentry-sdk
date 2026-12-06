@@ -47,6 +47,8 @@ sub _http_status ($header) {
   return $header =~ /^Location:/mi ? undef : _HTTP_OK;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

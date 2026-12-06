@@ -371,6 +371,8 @@ sub _description ($templates) {
     && $name !~ /\Ainput (?:text|file handle)\z/ ? $name : _INLINE;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

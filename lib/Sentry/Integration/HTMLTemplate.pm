@@ -160,6 +160,8 @@ sub _name ($filename) {
   return defined $filename && !ref $filename ? $filename : _INLINE;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

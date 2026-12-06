@@ -60,6 +60,8 @@ sub is_frozen ($self) {
   return !!($source && $source == $self);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

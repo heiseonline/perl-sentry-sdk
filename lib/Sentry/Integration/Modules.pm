@@ -61,6 +61,8 @@ sub _version_of ($module) {
   return $version;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

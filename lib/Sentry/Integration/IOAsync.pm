@@ -173,6 +173,8 @@ sub _created_by_application () {
   return !!0;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

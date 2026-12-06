@@ -79,6 +79,8 @@ sub flush ($self, $timeout = undef) {1}
 
 sub close ($self, $timeout = undef) {1}
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

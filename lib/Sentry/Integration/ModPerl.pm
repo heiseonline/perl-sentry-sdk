@@ -270,6 +270,8 @@ sub _unreported_error ($r) {
   return $thrown // (_PERL_HANDLERS->{ $r->handler // '' } ? $error : undef);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

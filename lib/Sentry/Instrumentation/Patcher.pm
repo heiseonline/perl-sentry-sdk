@@ -360,6 +360,8 @@ sub _module_file ($module) {
   return $module =~ s{::}{/}gr . '.pm';
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

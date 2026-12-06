@@ -44,6 +44,8 @@ sub flag ($value) {
   return length $value ? $FLAGS{ lc $value } : !!0;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

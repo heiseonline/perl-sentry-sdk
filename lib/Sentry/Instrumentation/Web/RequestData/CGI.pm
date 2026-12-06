@@ -113,6 +113,8 @@ sub _single_or_list ($values) {
   return $values->@* == 1 ? $values->[0] : $values;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

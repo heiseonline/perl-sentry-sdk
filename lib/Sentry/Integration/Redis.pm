@@ -367,6 +367,8 @@ sub _written ($name, $args, $reply) {
   return defined $reply;
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

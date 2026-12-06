@@ -120,6 +120,8 @@ sub _request ($self, $apns, $token) {
       . ($pii && defined $token ? $token : '*'));
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

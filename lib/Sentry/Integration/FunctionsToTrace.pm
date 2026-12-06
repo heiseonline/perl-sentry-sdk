@@ -103,6 +103,8 @@ sub _traced ($self, $spec, $parent, $orig, $args) {
   );
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

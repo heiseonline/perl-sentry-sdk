@@ -43,6 +43,8 @@ our %EXPORT_TAGS = (
 our @EXPORT_OK = map { $EXPORT_TAGS{$_}->@* } qw(duration information fraction);
 $EXPORT_TAGS{all} = \@EXPORT_OK;
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8

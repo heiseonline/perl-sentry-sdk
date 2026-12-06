@@ -205,6 +205,8 @@ sub scrubber ($self, @sensitive_names) {
     @sensitive_names);
 }
 
+Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+
 1;
 
 =encoding utf8
