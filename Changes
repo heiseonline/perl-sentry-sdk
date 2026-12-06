@@ -396,6 +396,8 @@ Revision history for Sentry-SDK
     - capture_feedback takes the fields of the spec
       (https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback):
       contact_email instead of email, and replay_id.
+    - The associated_event_id of feedback must be an event id: the nil
+      UUID and dashes outside the places of a UUID are rejected.
     - before_send and event processors no longer see
       contexts.trace.dynamic_sampling_context: the dynamic sampling
       context goes into the envelope header directly. A trace context a
