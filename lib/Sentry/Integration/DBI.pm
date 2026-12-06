@@ -560,7 +560,29 @@ methods and C<execute> as spans (op C<db>) and breadcrumbs (category
 C<query>). Connections made (by C<connect>, C<connect_cached> when it
 connects, or L<Apache::DBI>) get a span C<connect> (op C<db>) with the
 attributes of the data source and the user name passed (C<db.user>, never the
-password), like sentry-python's Django integration.
+password).
+
+=head2 Parameterized statements
+
+The span is named after the statement with each literal replaced by C<?>,
+as L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>
+asks: strings (also with escaped quotes, C<E''>, C<N''>, C<X''> and
+dollar quoting of PostgreSQL), numbers and each value of an C<IN> list.
+Placeholders (C<?>, C<$1>, C<:name>) stay, comments are left out and
+whitespace is collapsed:
+
+  $dbh->do(q{UPDATE users SET plan = 'pro' WHERE id IN (17, 23) -- admin});
+  # span "UPDATE users SET plan = ? WHERE id IN (?, ?)"
+
+MySQL and MariaDB take double quotes for strings, other databases for
+names. The name never holds the values, as server-side scrubbing does not
+read span names. C<db.query.text> and the breadcrumb are the same text,
+with L<Sentry::SDK/"send_default_pii"> the statement as it is. The values
+bound to placeholders are recorded only with
+L<Sentry::SDK/"record_sql_params">. Spans carry the C<db.operation.name> of
+the statement: the verb (C<SELECT>, C<INSERT>, C<UPDATE>, C<DELETE>,
+C<REPLACE>, C<MERGE>, C<CALL>, C<CREATE>, C<ALTER>, C<DROP>, C<TRUNCATE>),
+or that of a transaction statement (see L</Transactions>).
 
 Spans of the C<select*> methods carry the number of rows returned
 (C<db.response.returned_rows>), unless called in void context. Rows fetched
@@ -575,12 +597,11 @@ locks of MySQL and MariaDB (C<GET_LOCK>, C<RELEASE_LOCK>,
 C<RELEASE_ALL_LOCKS>, C<IS_FREE_LOCK>, C<IS_USED_LOCK>), advisory locks of
 PostgreSQL (C<pg_advisory_lock> and its variants) and C<LOCK TABLES> /
 C<UNLOCK TABLES> (C<LOCK TABLE> of PostgreSQL). They still count as queries
-in Sentry's Queries insight. Spans carry the attributes sentry-python's
-SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>),
-C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text> (the statement)
-and, as far as the data source names them, C<db.namespace> (the
-database), C<server.address> and C<server.port>; never its credentials. Bind values are only recorded with
-L<Sentry::SDK/"record_sql_params">.
+in Sentry's Queries insight. Spans carry the attributes C<db.system.name>
+(e.g. C<mysql>), C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text>,
+C<db.operation.name> and, as far as the data source names them,
+C<db.namespace> (the database), C<server.address> and C<server.port>;
+never its credentials.
 
   use Sentry::Integration::DBI;
 
@@ -594,10 +615,10 @@ Where a database transaction begins and ends, how long its commit or rollback to
 (e.g. syncing to disk, waiting for locks) and whether it was rolled back:
 C<begin_work>, C<commit> and C<rollback> are spans C<BEGIN>, C<COMMIT>
 and C<ROLLBACK> (op C<db>, with C<db.operation.name> and the attributes of
-the connection) and breadcrumbs, like the transaction spans of sentry-python's
-Django integration (C<db_transaction_spans>) and sentry-java's JDBC
-integration, though on by default. So is turning C<AutoCommit> off
-(C<BEGIN>) and on again, which commits (C<COMMIT>):
+the connection) and breadcrumbs, as
+L<https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/>
+asks. So is turning C<AutoCommit> off (C<BEGIN>) and on again, which
+commits (C<COMMIT>):
 
   my $was = $dbh->{AutoCommit};
   $dbh->{AutoCommit} = 0;    # span BEGIN
@@ -610,8 +631,16 @@ when it returns false without C<RaiseError> (unless called in void
 context); a rollback itself is no error. C<commit> and C<rollback> with
 C<AutoCommit> on (ineffective) and the attributes passed to C<connect>
 are not recorded. No statement is added; storing other attributes costs
-some 0.2 microseconds more. Explicit SQL like
-C<< $dbh->do('COMMIT') >> is a statement like any other.
+some 0.2 microseconds more.
+
+Transaction statements the application runs as SQL are statements like
+any other, with the C<db.operation.name> the same spec names: C<BEGIN>
+(also for C<BEGIN TRANSACTION>, C<BEGIN DEFERRED> and the like),
+C<START TRANSACTION>, C<COMMIT> (also for C<END>), C<ROLLBACK> (also for
+C<ABORT>), C<SAVEPOINT>, C<RELEASE SAVEPOINT> and
+C<ROLLBACK TO SAVEPOINT>, without the name of the savepoint:
+
+  $dbh->do('SAVEPOINT before_import');    # db.operation.name SAVEPOINT
 
 =head2 Error types
 
@@ -621,7 +650,7 @@ key and a lost connection at the same C<< $dbh->do >> would be one issue.
 When DBI raises the error of a handle in C<do>, the C<select*> methods,
 C<prepare>, C<execute>, C<connect> (also C<connect_cached>) or the
 transaction methods, the exception is reported with a type naming the
-error, as sentry-python reports psycopg2's exception class per SQLSTATE:
+error:
 
 =over
 

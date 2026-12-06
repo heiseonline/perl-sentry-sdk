@@ -247,7 +247,7 @@ Form and JSON bodies are sent up to `max_request_body_size`: `medium`
 |---|---|---|
 | Mojolicious request | `/users/:id` | `GET /users/:id` |
 | [`CGI::Application`](https://metacpan.org/pod/CGI::Application) request | `GET show` | `GET My::App#show` |
-| SQL span | op `sql.query`, data `args` | op `db`, `db.query.text`; bind values only with `record_sql_params` |
+| SQL span | op `sql.query`, named after the statement, data `args` | op `db`, named after the statement with its literals as `?`, `db.query.text`; bind values only with `record_sql_params` |
 | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) span | op `http` | op `http.client` |
 | Mojo template span | op `mojo.template` | op `template.render`, named `x.html.ep` |
 | CGI::Application request header | `HTTP_USER_AGENT` | `User-Agent` |

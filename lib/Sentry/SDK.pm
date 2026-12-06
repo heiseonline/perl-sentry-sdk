@@ -1517,9 +1517,12 @@ Set to a true value to send personal data with request data: cookies
 headers, which hold them all, are always filtered, as in sentry-python),
 forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
-C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
+C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
 of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
-without. Disabled by default. Credentials (authorization headers, and
+without; and the queries of database spans and breadcrumbs as they are, in
+C<db.query.text> (SQL with its literals, MongoDB commands and LDAP filters
+with their values), parameterized without. Span names never hold them,
+as server-side scrubbing does not read names. Disabled by default. Credentials (authorization headers, and
 parameters, headers or cookies whose names contain e.g. C<password>,
 C<secret>, C<token>, C<key> or C<session>, see L<Sentry::DataScrubber>)
 are always replaced by C<[Filtered]>. Of the
