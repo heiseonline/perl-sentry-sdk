@@ -63,7 +63,7 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#sensitive-denylist
+  # Spec: foundations/client/data-collection/#sensitive-denylist
   describe 'names of HTTP data' => sub {
     my @spec = qw(
       X-Auth-Token author sort_key keyword monkey session_count inside
@@ -210,7 +210,7 @@ describe 'Sentry::DataScrubber' => sub {
         $user_sent->(),
         ],
         [map { { id => 7, username => 'jane', email => 'jane@example.com' } }
-            1 .. 3];
+          1 .. 3];
     };
 
     it 'is taken from the client options' => sub {
@@ -378,7 +378,7 @@ describe 'Sentry::DataScrubber' => sub {
         ];
     };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#cookies-and-url-query-params
+    # Spec: foundations/client/data-collection/#cookies-and-url-query-params
     it 'have nameless ones filtered: the token is a value' => sub {
       is_deeply [
         $cookies->('user_session=abc; theme=dark-mode;opaque-token'),

@@ -6,17 +6,19 @@ use Sentry::Clock                    ();
 use Sentry::DataScrubber             ();
 use Sentry::Envelope::Item           ();
 use Sentry::Hook                     qw(call_hook);
+use Sentry::JSON                     qw(false true);
 use Sentry::Logger                   qw(logger);
 use Sentry::Normalizer               ();
 use Sentry::Scope                    ();
+use Sentry::Scope::Attributes        ();
 use Sentry::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
 use Sentry::Util                     qw(is_finite_number);
 
 # Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
 # https://develop.sentry.dev/sdk/telemetry/metrics/: what sentry-python's
 # client does in _capture_log and _capture_metric before its batchers take
-# over. Unlike events, they take only the trace, the span and the user of
-# the scope.
+# over. Unlike events, they take only the attributes, the trace, the span,
+# the user and the request of the scope.
 
 # The client's options (read-only), its Sentry::Client::Sender and
 # Sentry::Client::Buffers
@@ -46,7 +48,8 @@ sub capture_log ($self, $log, $scope = undef) {
   return logger->warn('Dropping a log without body') if !defined $log->{body};
 
   my ($attributes, $body)
-    = _scrubbed($self->options, $scope, $log->{attributes}, "$log->{body}");
+    = _scrubbed($self->options, $scope, _with_scope_attributes($scope, $log),
+      "$log->{body}");
   $self->_buffer(
     log => {
       timestamp       => $log->{timestamp} // Sentry::Clock::now(),
@@ -71,7 +74,9 @@ sub capture_metric ($self, $metric, $scope = undef) {
     $problem)
     if defined $problem;
 
-  my ($attributes) = _scrubbed($self->options, $scope, $metric->{attributes});
+  my ($attributes)
+    = _scrubbed($self->options, $scope,
+      _with_scope_attributes($scope, $metric));
   my $sequence = $self->_metric_sequence;
   $self->_metric_sequence($sequence + 1);
   $self->_buffer(
@@ -99,24 +104,39 @@ sub _trace_fields ($self, $scope) {
   return (trace_id => $trace_id, defined $span_id ? (span_id => $span_id) : ());
 }
 
-# Like sentry-python, the user only with send_default_pii
+# https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes and
+# https://develop.sentry.dev/sdk/telemetry/metrics/#default-attributes. The
+# user as the application set it, whatever send_default_pii says:
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
 sub _default_attributes ($self, $scope) {
-  my $options = $self->options;
-  my $sdk     = $self->sender->sdk // {};
-  my $user    = ($options->{send_default_pii} && $scope && $scope->user) || {};
+  my $options    = $self->options;
+  my $sdk        = $self->sender->sdk // {};
+  my $user       = ($scope && $scope->user) || {};
+  my $request    = $scope && $scope->request;
   my %attributes = (
-    'sentry.sdk.name'    => $sdk->{name},
-    'sentry.sdk.version' => $sdk->{version},
-    'sentry.environment' => $options->{environment},
-    'sentry.release'     => $options->{release},
-    'server.address'     => $options->{server_name},
-    'user.id'            => defined $user->{id} ? "$user->{id}" : undef,
-    'user.name'          => $user->{username},
-    'user.email'         => $user->{email},
+    'sentry.sdk.name'     => $sdk->{name},
+    'sentry.sdk.version'  => $sdk->{version},
+    'sentry.environment'  => $options->{environment},
+    'sentry.release'      => $options->{release},
+    'sentry.is_localhost' => $request
+      && $request->is_localhost ? true : false,
+    'server.address' => $options->{server_name},
+    'user.id'        => defined $user->{id} ? "$user->{id}" : undef,
+    'user.name'      => $user->{username},
+    'user.email'     => $user->{email},
   );
   return
     map { ($_ => $attributes{$_}) }
     grep { defined $attributes{$_} } keys %attributes;
+}
+
+# The attributes of the scopes (merged in their order of precedence, see
+# Sentry::Scope) and those given, which take precedence; as set, so the
+# hooks see them so:
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#scope-precedence
+sub _with_scope_attributes ($scope, $telemetry) {
+  return ($scope ? $scope->attributes : Sentry::Scope::Attributes->new)
+    ->with($telemetry->{attributes});
 }
 
 # Attributes are the application's: sent as given, as the spec demands
@@ -157,7 +177,9 @@ sub _scrubbed ($options, $scope, $attributes, $body = undef) {
   return (\%normalized, $logentry->{formatted} // $body);
 }
 
-# The names of the attributes of a template's parameters, by position
+# The names of the attributes of a template's parameters, by position.
+# Sentry::Logs names them so; named ones (sentry.message.parameter.user_id)
+# are the application's own attributes, sent as given.
 sub _parameters ($attributes) {
   my %position
     = map { /\Asentry\.message\.parameter\.(\d+)\z/ ? ($_ => $1) : () }

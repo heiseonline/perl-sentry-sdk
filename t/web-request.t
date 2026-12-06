@@ -43,6 +43,15 @@ use Sentry::Web::Request qw(http_transaction_name);
   sub method ($self)            {'GET'}
   sub url    ($self)            {'http://localhost/'}
   sub body   ($self, $scrubber) { $scrubber->body({ name => 'jane' }) }
+
+  # URL, headers and environment as given
+  package Local::GivenData;
+  use Sentry::Base 'Sentry::Web::RequestData';
+
+  has url     => 'https://example.com/';
+  has headers => sub { {} };
+  has env     => sub { {} };
+  sub method ($self) {'GET'}
 }
 
 my $transport;
@@ -445,6 +454,53 @@ describe 'Sentry::Web::Request' => sub {
     });
 
     ok !$held;
+  };
+
+  # Spec: telemetry/logs/#default-attributes, as Relay's localhost filter
+  it 'is from localhost by the client address, URL or host' => sub {
+    my @cases = (
+      [!!1, env     => { REMOTE_ADDR       => '127.0.0.1' }],
+      [!!1, env     => { REMOTE_ADDR       => '::1' }],
+      [!!1, headers => { 'X-Forwarded-For' => '127.0.0.1, 192.0.2.1' }],
+      [!!1, headers => { 'X-Real-IP'       => '::1' }],
+      [!!1, url     => 'http://localhost:3000/'],
+      [!!1, url     => 'http://app.localhost/'],
+      [!!1, url     => 'http://127.0.0.1/'],
+      [!!1, headers => { Host => 'localhost:8080' }],
+      [!!1, headers => { 'X-Forwarded-Host' => '127.0.0.1' }], [!!0],
+      [!!0, env     => { REMOTE_ADDR => '192.0.2.1' }],
+      [!!0, url     => 'http://localhost.example.com/'],
+      [!!0, headers => { Host => 'app.localhost' }],
+      [!!0, headers => { Host => '[::1]:8080' }],
+      # A proxy on the same host connects from there, to there: the client
+      # and the host it asked for are in its headers
+      [
+        !!0,
+        env     => { REMOTE_ADDR       => '127.0.0.1' },
+        headers => { 'X-Forwarded-For' => '192.0.2.1' }
+      ],
+      [
+        !!0,
+        url     => 'http://127.0.0.1:8080/',
+        headers => {
+          Host               => '127.0.0.1:8080',
+          'X-Forwarded-For'  => '203.0.113.5',
+          'X-Forwarded-Host' => 'www.example.com',
+        }
+      ],
+      [
+        !!0,
+        headers =>
+          { Host => 'localhost', 'X-Forwarded-Host' => 'www.example.com' }
+      ],
+    );
+    my $local = sub (%data) {
+      Sentry::Web::Request->new(data => Local::GivenData->new(%data))
+        ->is_localhost;
+    };
+
+    is_deeply [map { [$_->[0], @$_[1 .. $#$_]] } @cases],
+      [map { [$local->(@$_[1 .. $#$_]), @$_[1 .. $#$_]] } @cases];
   };
 
   describe 'nested in another request' => sub {

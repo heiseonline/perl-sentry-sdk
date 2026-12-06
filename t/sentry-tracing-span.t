@@ -30,7 +30,8 @@ use constant COMMON => {
   map { ($_ => 1) }
     qw(sentry.environment sentry.platform sentry.release sentry.sdk.name
     sentry.sdk.version sentry.trace_lifecycle os.name os.version
-    process.runtime.name process.runtime.version server.address)
+    process.runtime.name process.runtime.version server.address
+    sentry.is_localhost)
 };
 
 sub sent (%args) {
@@ -669,6 +670,7 @@ describe 'Spans' => sub {
         'sentry.sdk.name'        => 'sentry.perl',
         'sentry.sdk.version'     => "$Sentry::SDK::VERSION",
         'sentry.trace_lifecycle' => 'stream',
+        'sentry.is_localhost'    => false,
         'user.id'                => '42',
         'user.email'             => 'jane@example.com',
       );
@@ -680,6 +682,37 @@ describe 'Spans' => sub {
         } @sent
         ],
         [\%common, \%common];
+    };
+
+    # Spec: foundations/state-management/scopes/attributes/#scope-precedence
+    it 'the attributes of the scopes, those of the span first' => sub {
+      Sentry::SDK->get_global_scope->set_attributes({
+        'app.a'               => 'global',
+        'app.b'               => 'global',
+        'sentry.release'      => 'r',
+        'sentry.segment.name' => 'not the segment',
+      });
+      Sentry::SDK->set_attributes({ 'app.b' => 'isolation' });
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      Sentry::SDK->with_scope(sub ($scope) {
+        $scope->set_attributes({
+          'app.c' => 'current', 'app.d' => 'current' });
+        Sentry::SDK->start_span(
+          { name => 'step', attributes => { 'app.d' => 'span' } })->end;
+      });
+      $root->end;
+
+      is_deeply [
+        map {
+          my $attributes = $_->{attributes};
+          [map { $attributes->{$_} }
+              qw(app.a app.b app.c app.d sentry.release sentry.segment.name)]
+        } sent(all => 1)->@*
+        ],
+        [
+          [qw(global isolation current span r job)],
+          [qw(global isolation), undef, undef, 'r', 'job'],
+        ];
     };
 
     it 'the server and the runtime on the root span' => sub {

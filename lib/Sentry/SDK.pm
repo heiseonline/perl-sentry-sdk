@@ -245,6 +245,11 @@ sub set_tags ($package, $tags) {
   _configure_isolation_scope(set_tags => $tags);
 }
 
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#public-api
+sub set_attributes ($package, $attributes) {
+  _configure_isolation_scope(set_attributes => $attributes);
+}
+
 sub set_extra ($package, $name, $value) {
   _configure_isolation_scope(set_extra => $name, $value);
 }
@@ -1183,11 +1188,13 @@ logs apply, discarded logs are counted in the client reports.
 
 L</metrics> sends
 L<metric values|https://develop.sentry.dev/sdk/telemetry/metrics/>:
-counters, gauges and distributions like C<sentry_sdk.metrics> of
-sentry-python, linked to the trace and the active span like logs, and shown
-in Sentry's Metrics view. L</before_send_metric> filters and changes them.
-They are sent in batches of up to 1000, at the same times as logs (see
-L</LOGS>); Sentry's rate limits for metrics apply.
+counters, gauges and distributions, linked to the trace and the active
+span like logs, and shown in Sentry's Metrics view. L</before_send_metric>
+filters and changes them. They are sent in batches of up to 100, the size
+the L<spec|https://develop.sentry.dev/sdk/telemetry/metrics/#buffering>
+suggests, at the same times as logs (see L</LOGS>); Sentry's rate limits
+for metrics apply. L<Sentry::Unit> has constants of the units Sentry
+supports.
 
 =head1 FUNCTIONS
 
@@ -1448,7 +1455,8 @@ use L</before_send>, L</before_send_log> or L</before_send_metric> to
 filter them. Strings match names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
 L<Mojolicious::Plugin::SentrySDK>, whatever its name, is filtered
-automatically in the events and logs of its requests.
+automatically in what the SDK collects of its requests, and in the
+parameters of their logs.
 
 Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials
@@ -1472,11 +1480,10 @@ the project, or rules of a Relay of your own) as the safety net for values.
 
 Names of personal data, matched like those of L</denylist> and filtered
 in the same places, in what the SDK collects, but only without
-L</send_default_pii>; with it they are sent. Like the C<pii_denylist> of
-sentry-python's C<EventScrubber>. Empty by default: what sentry-python's
-C<DEFAULT_PII_DENYLIST> holds (C<x_forwarded_for>, C<x_real_ip>,
-C<ip_address>, C<remote_addr>) is built in already, together with the
-other client IP and proxy user headers (see L<Sentry::DataScrubber>).
+L</send_default_pii>; with it they are sent. Empty by default: the keys
+C<ip_address> and C<remote_addr>, the client IP headers (e.g.
+C<X-Forwarded-For>, C<X-Real-IP>) and the proxy user headers are built in
+already (see L<Sentry::DataScrubber>).
 What the application sets is sent as it is set, whatever
 L</send_default_pii> says: the user of L</set_user> (e.g. its
 C<username>, C<email> or C<ip_address>, also in the attributes of logs and
@@ -1490,8 +1497,8 @@ metrics), L</set_extra>, L</set_context>, tags and attributes.
 
 What scrubs the data the SDK collected for events before
 L</before_send> (the data of breadcrumbs and spans, the parameters of a
-message template, the variables of stack traces, a request), like
-sentry-python's option of that name: an object with an C<event> method
+message template, the variables of stack traces, a request): an object
+with an C<event> method
 (see L<Sentry::DataScrubber/"event">), which gets the event and returns
 the scrubbed copy. The attributes of a span are passed to it as the
 C<data> of a span of an event of their own, before L</before_send_span>;
@@ -1819,9 +1826,10 @@ Called for each log (see L</LOGS>) before it is buffered for
 sending: return the (modified) log, or C<undef> to drop it. The log has the
 fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
 C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
-(while a span is active) and C<attributes>, a hash of plain values,
-scrubbed like the extra data of events (see L</denylist>); the hint is
-empty.
+(while a span is active) and C<attributes>, a hash of the values as
+they were set, also those of the scopes (a value with its unit as a hash
+of C<value> and C<unit>); only the body and the parameters of a template
+are scrubbed (see L</denylist>). The hint is empty.
 
 =head3 before_send_metric
 
@@ -2339,6 +2347,17 @@ searched and filtered by.
   Sentry::SDK->set_extras({ order => { id => 42 }, cart => [...] });
 
 Sets additional data on the isolation scope. It is not indexed.
+
+=head2 set_attributes
+
+  Sentry::SDK->set_attributes({
+    'app.tenant'     => 'acme',
+    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+  });
+
+Sets attributes on the isolation scope, which the logs, metrics and spans
+of the request or job get: see L<Sentry::Scope/"set_attribute, set_attributes, remove_attribute">
+for values, removal and precedence. Events do not get them.
 
 =head2 set_context
 

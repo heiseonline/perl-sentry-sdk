@@ -1023,8 +1023,8 @@ sensitive names, e.g. the session cookie of the request.
 
   my $scrubbed = $scrubber->event($event);
 
-A copy of the event with what the SDK collects scrubbed, like the
-C<EventScrubber> of Sentry's Python SDK: the request (as described above;
+A copy of the event with what the SDK collects scrubbed: the request (as
+described above;
 a C<query_string> may be a string), the C<data> of breadcrumbs and of
 C<spans>, recursively, the parameters of a message template and the
 variables of stack trace frames. Keys named like headers are scrubbed like

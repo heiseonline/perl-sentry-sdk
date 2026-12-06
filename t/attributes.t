@@ -28,7 +28,7 @@ describe 'Sentry::Attributes' => sub {
         };
     };
 
-# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#setting-attributes
+    # Spec: foundations/state-management/scopes/attributes/#setting-attributes
     it 'takes a hash of value and unit for a value with its unit' => sub {
       is_deeply typed_attributes({
         duration => { value => 3600,   unit => 'second' },

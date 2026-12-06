@@ -5,11 +5,12 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Local::Scopes  qw(fresh_scopes);
 use Sentry::Envelope::Item;
-use Sentry::JSON qw(decode_json encode_json);
+use Sentry::JSON qw(decode_json encode_json false);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
+use Sentry::Unit;
 use Sys::Hostname qw(hostname);
 
 my $transport;
@@ -52,10 +53,11 @@ describe 'Sentry::SDK->metrics' => sub {
         { unit => 'millisecond', timestamp => 1_700_000_000 });
 
       my %defaults = (
-        'sentry.sdk.name'    => string('sentry.perl'),
-        'sentry.sdk.version' => string("$Sentry::SDK::VERSION"),
-        'sentry.environment' => string('production'),
-        'server.address'     => string(hostname()),
+        'sentry.sdk.name'     => string('sentry.perl'),
+        'sentry.sdk.version'  => string("$Sentry::SDK::VERSION"),
+        'sentry.environment'  => string('production'),
+        'server.address'      => string(hostname()),
+        'sentry.is_localhost' => { type => 'boolean', value => false },
       );
       my $sequence = sub ($number) {
         return ('sentry.timestamp.sequence' =>
@@ -148,7 +150,7 @@ describe 'Sentry::SDK->metrics' => sub {
       ];
     };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
   it 'sends the given attributes as they are' => sub {
     Sentry::SDK->metrics->count('logins', 1,
       { attributes => { api_key => 'k-123', method => 'form' } });
@@ -175,13 +177,60 @@ describe 'Sentry::SDK->metrics' => sub {
       ['', [string('{"children":["[Circular ~]"],"name":"a"}')]];
   };
 
-  it 'sends batches of 1000 right away' => sub {
-    Sentry::SDK->metrics->count('n') for 1 .. 1001;
+  # https://develop.sentry.dev/sdk/telemetry/metrics/#buffering
+  it 'sends batches of 100 right away' => sub {
+    Sentry::SDK->metrics->count('n') for 1 .. 101;
     my $before_flush = scalar $transport->envelopes->@*;
     my $sent         = scalar sent_metrics->@*;
 
     is_deeply [$before_flush, $sent, scalar $transport->envelopes->@*],
-      [1, 1001, 2];
+      [1, 101, 2];
+  };
+
+  # https://develop.sentry.dev/sdk/telemetry/metrics/#metrics-module
+  it 'captures with the scope given as option' => sub {
+    my $scope = Sentry::Scope->get_current_scope->clone;
+    $scope->set_attributes(
+      { tenant => 'acme', 'sentry.timestamp.sequence' => 42 });
+    my $stderr = stderr_of {
+      Sentry::SDK->metrics->count('with', 1, { scope => $scope });
+      Sentry::SDK->metrics->count('without');
+      Sentry::SDK->metrics->count('wrong', 1, { scope => 'scope' });
+    };
+
+    is_deeply [
+      [
+        map { [
+          $_->{name},
+          $_->{attributes}->@{qw(tenant sentry.timestamp.sequence)}
+        ] } sent_metrics->@*
+      ],
+      $stderr
+      ],
+      [
+        [
+          [with    => string('acme'), { type => 'integer', value => 0 }],
+          [without => undef,          { type => 'integer', value => 1 }],
+          [wrong   => undef,          { type => 'integer', value => 2 }],
+        ],
+        "[Sentry] WARNING: Sentry::Metrics: ignoring scope 'scope',"
+        . " no Sentry::Scope\n",
+      ];
+  };
+
+  it 'offers constants of the units Sentry supports' => sub {
+    Sentry::SDK->metrics->distribution('response.time', 12,
+      { unit => Sentry::Unit->Millisecond });
+    Sentry::SDK->metrics->gauge('pool', 3, { unit => 'connection' });
+
+    is_deeply [
+      [map { $_->{unit} } sent_metrics->@*],
+      [map { Sentry::Unit->$_ } qw(Nanosecond Week Exbibyte Ratio Percent)],
+      ],
+      [
+        ['millisecond', 'connection'],
+        [qw(nanosecond week exbibyte ratio percent)]
+      ];
   };
 
   it 'sends envelope items of the trace_metric type, rate limited as such' =>

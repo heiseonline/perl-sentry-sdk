@@ -18,7 +18,7 @@ use Local::Capture qw(capture);
 use Log::Log4perl::Appender::TestBuffer;
 use Sentry::Integration::Log4perl;
 use Sentry::Integration::Logging;
-use Sentry::JSON qw(decode_json encode_json true);
+use Sentry::JSON qw(decode_json encode_json false true);
 use Sentry::SDK;
 use Sentry::Stacktrace::Registry;
 use Sentry::Test::Clock;
@@ -271,9 +271,10 @@ describe 'Sentry::Integration::Log4perl' => sub {
           attributes      => {
             'code.stacktrace' =>
             { type => 'string', value => join "\n", $stack->@* },
-            'logger.name'        => { type => 'string', value => 'My.App' },
-            'sentry.environment' => { type => 'string', value => 'test' },
-            'sentry.origin'      =>
+            'logger.name'         => { type => 'string',  value => 'My.App' },
+            'sentry.environment'  => { type => 'string',  value => 'test' },
+            'sentry.is_localhost' => { type => 'boolean', value => false },
+            'sentry.origin'       =>
             { type => 'string', value => 'auto.log.log4perl' },
             'sentry.sdk.name' => { type => 'string', value => 'sentry.perl' },
             'sentry.sdk.version' => { type => 'string', value => anything() },

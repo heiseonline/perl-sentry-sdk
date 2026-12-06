@@ -484,8 +484,8 @@ describe 'Sentry::Client' => sub {
 
   };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
-# what the SDK collected is scrubbed, what the application set is not
+  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+  # What the SDK collected is scrubbed, what the application set is not
   describe 'scrubbing' => sub {
     my $sent = sub ($event, %options) {
       my $seen;

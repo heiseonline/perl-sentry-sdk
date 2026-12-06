@@ -9,7 +9,8 @@ use Scalar::Util qw(blessed);
 use Sentry::JSON qw(encode_json false true);
 use Sentry::Try  qw(try_catch);
 
-our @EXPORT_OK = qw(header_attributes typed_attribute typed_attributes);
+our @EXPORT_OK
+  = qw(header_attributes is_reserved typed_attribute typed_attributes);
 
 # https://develop.sentry.dev/sdk/telemetry/attributes/
 # Perl does not tell 42 from "42" by type, but by how the value was made:
@@ -43,6 +44,16 @@ sub _is_empty ($value) {
        !defined $value
     || (ref $value eq 'ARRAY' && !$value->@*)
     || (!ref $value && $value eq '');
+}
+
+# What the SDK owns of the protocol, which the attributes of scopes do not
+# replace: the SDK, the segment of a span, the order of metrics. The scope
+# precedence is over the default attributes, not over these.
+use constant _RESERVED =>
+  qr/\Asentry\.(?:sdk\.|segment\.|trace_lifecycle\z|timestamp\.sequence\z)/;
+
+sub is_reserved ($key) {
+  return $key =~ _RESERVED;
 }
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#http-headers: lowercase

@@ -6,7 +6,7 @@ use Local::Capture qw(stderr_of);
 use Local::Scopes  qw(fresh_scopes);
 use Sentry::Envelope;
 use Sentry::Envelope::Item;
-use Sentry::JSON qw(decode_json encode_json true);
+use Sentry::JSON qw(decode_json encode_json false true);
 use JSON::PP     ();
 use POSIX        ();
 use Sentry::SDK;
@@ -15,6 +15,7 @@ use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Sentry::Web::Request;
 use Sentry::Web::RequestData;
+use Sentry::Web::RequestData::Env;
 use Sys::Hostname qw(hostname);
 
 my $transport;
@@ -45,11 +46,12 @@ sub sent_logs () {
 
 sub attributes (%attributes) {
   my %defaults = (
-    'sentry.sdk.name'    => 'sentry.perl',
-    'sentry.sdk.version' => "$Sentry::SDK::VERSION",
-    'sentry.environment' => 'production',
-    'sentry.release'     => '1.0',
-    'server.address'     => hostname(),
+    'sentry.sdk.name'     => 'sentry.perl',
+    'sentry.sdk.version'  => "$Sentry::SDK::VERSION",
+    'sentry.environment'  => 'production',
+    'sentry.release'      => '1.0',
+    'server.address'      => hostname(),
+    'sentry.is_localhost' => { type => 'boolean', value => false },
   );
   my %all = (%defaults, %attributes);
   return {
@@ -164,27 +166,103 @@ describe 'Sentry::SDK->logger' => sub {
       ["@{[ $transaction->trace_id ]}", "@{[ $transaction->span_id ]}"];
   };
 
-  it 'sends the user only with send_default_pii' => sub {
-    Sentry::SDK->set_user(
-      { id => 7, username => 'jane', email => 'jane@example.com' });
-    Sentry::SDK->logger->info('without');
-    my @logs = sent_logs->@*;
-    init(send_default_pii => 1);
-    Sentry::SDK->logger->info('with');
-    push @logs, sent_logs->@*;
+  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+  it 'sends the user the application set, whatever send_default_pii says' =>
+    sub {
+      Sentry::SDK->set_user(
+        { id => 7, username => 'jane', email => 'jane@example.com' });
+      Sentry::SDK->logger->info('without');
+      my @logs = sent_logs->@*;
+      init(send_default_pii => 1);
+      Sentry::SDK->logger->info('with');
+      push @logs, sent_logs->@*;
+      my $user = attributes(
+        'user.id'    => '7',
+        'user.name'  => 'jane',
+        'user.email' => 'jane@example.com',
+      );
 
-    is_deeply [map { $_->{attributes} } @logs],
+      is_deeply [map { $_->{attributes} } @logs], [$user, $user];
+    };
+
+  # Spec: foundations/state-management/scopes/attributes/#scope-precedence
+  it 'gets the attributes of the scopes, those given with it first' => sub {
+    Sentry::SDK->get_global_scope->set_attributes({
+      'app.a'          => 'global',
+      'app.b'          => 'global',
+      'app.c'          => 'global',
+      'app.d'          => 'global',
+      'server.address' => 'web-1',
+    });
+    Sentry::SDK->set_attributes({
+      'app.b' => 'isolation',
+      'app.c' => 'isolation',
+      'app.d' => 'isolation'
+    });
+    Sentry::SDK->with_scope(sub ($scope) {
+      $scope->set_attributes({
+        'app.c'    => 'current',
+        'app.d'    => 'current',
+        'app.size' => { value => 2, unit => 'kibibyte' },
+      });
+      Sentry::SDK->logger->info('Scoped', { 'app.d' => 'log' });
+    });
+    Sentry::SDK->logger->info('Outside');
+
+    is_deeply [map { $_->{attributes} } sent_logs->@*],
       [
-        attributes(),
         attributes(
-          'user.id'    => '7',
-          'user.name'  => 'jane',
-          'user.email' => 'jane@example.com',
+          'app.a'    => 'global',
+          'app.b'    => 'isolation',
+          'app.c'    => 'current',
+          'app.d'    => 'log',
+          'app.size' => { type => 'integer', value => 2, unit => 'kibibyte' },
+          'server.address' => 'web-1',
+        ),
+        attributes(
+          'app.a'          => 'global',
+          'app.b'          => 'isolation',
+          'app.c'          => 'isolation',
+          'app.d'          => 'isolation',
+          'server.address' => 'web-1',
         ),
       ];
   };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+  # Spec: telemetry/logs/#default-attributes
+  it 'tells whether the request being served is from localhost' => sub {
+    my $served = sub ($address) {
+      Sentry::Scope->get_isolation_scope->request(Sentry::Web::Request->new(
+        data => Sentry::Web::RequestData::Env->new(
+          environment =>
+            { HTTP_HOST => 'example.com', REMOTE_ADDR => $address }
+        )
+      ));
+      Sentry::SDK->logger->info('Served');
+    };
+    $served->('127.0.0.1');
+    $served->('192.0.2.1');
+
+    is_deeply [map { $_->{attributes}{'sentry.is_localhost'} } sent_logs->@*],
+      [
+        { type => 'boolean', value => true },
+        { type => 'boolean', value => false }
+      ];
+  };
+
+  it 'passes the attributes of the scopes to before_send_log as set' => sub {
+    my $seen;
+    init(before_send_log => sub ($log, $hint) { $seen = $log; $log });
+    Sentry::SDK->set_attributes(
+      { 'app.size' => { value => 2, unit => 'kibibyte' } });
+    Sentry::SDK->logger->info('Hooked');
+    sent_logs;
+
+    is_deeply $seen->{attributes}{'app.size'},
+      { value => 2, unit => 'kibibyte' };
+  };
+
+  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
   it 'sends the given attributes as they are, also to before_send_log' =>
     sub {
       my @seen;
@@ -283,7 +361,7 @@ describe 'Sentry::SDK->logger' => sub {
 
   it 'filters the session cookie of the request being served' => sub {
     Sentry::Scope->get_isolation_scope->request(Sentry::Web::Request->new(
-      data => Sentry::Web::RequestData->new(session_cookie => 'my_app')
+      data => Sentry::Web::RequestData::Env->new(session_cookie => 'my_app')
     ));
     Sentry::SDK->logger->info('Cookies %s',
       [{ my_app => 'abc', lang => 'de' }]);
