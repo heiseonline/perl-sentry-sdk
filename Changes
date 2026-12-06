@@ -664,10 +664,10 @@ Revision history for Sentry-SDK
       local before END blocks run, so QUIT killed the worker then; it got
       QUIT e.g. from systemd (KillSignal=SIGQUIT signals every process) or from
       the manager, when it stopped while the worker was exiting at its
-      accepts limit. That held only once the SDK's END block ran; a QUIT
-      right after the worker left its loop, or while END blocks of the
-      application ran, still killed it. QUIT is now ignored from the first
-      END block on, before those of the application.
+      accepts limit. A worker now ignores QUIT from the moment it stops
+      gracefully (on QUIT or at its accepts limit) until it exits, and so do
+      programs it starts from then on; other processes of the server from
+      the first END block on.
     - Envelopes that a sender process did not get before it ended are sent
       when the request ends also after the transport that started it is
       gone (e.g. after init was called again with the same options);

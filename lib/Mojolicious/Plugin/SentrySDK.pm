@@ -59,6 +59,9 @@ sub register ($self, $app, $conf) {
       guarded(sub { Sentry::SDK->get_client->disconnect });
       $server->on(wait => \&_send_due)
         if !any { $_ == \&_send_due } $server->subscribers('wait')->@*;
+      my $loop = $server->ioloop;
+      $loop->on(finish => \&_ignore_quit)
+        if !any { $_ == \&_ignore_quit } $loop->subscribers('finish')->@*;
     }
   );
 
@@ -183,6 +186,24 @@ sub _send_due ($server) {
     my $client = Sentry::SDK->get_client;
     $client->disconnect if $client->send_due;
   });
+  return;
+}
+
+# The value of $SIG{QUIT} that Prefork's local saves, and that perl puts
+# back as a worker leaves the server's code, before any END block: the
+# default, so QUIT would kill the worker there (see Sentry::Runtime). Taken
+# at load: before_server_start runs after that local. If the application
+# localizes $SIG{QUIT} itself around the server, this is another value and
+# only Sentry::Runtime's END block helps.
+my $Quit_outside_server = \$SIG{QUIT};
+
+# Set through that value, IGNORE takes effect at once and outlasts perl's
+# restore: a worker stopping gracefully (on QUIT, at its accepts limit)
+# cannot be killed by a further QUIT, e.g. from systemd or from the manager
+# stopping, before it has sent what is pending. A worker exiting without
+# graceful stop (its manager gone) is covered only from the END blocks on.
+sub _ignore_quit ($loop, @) {
+  $$Quit_outside_server = 'IGNORE';
   return;
 }
 
@@ -434,7 +455,8 @@ misses its heartbeats or has accepted its maximum of connections
 application no longer run then. Another C<QUIT> while it exits (from
 systemd, which signals every process of the service, or from the manager,
 which sends it to a worker already exiting at its C<accepts>) does not cut
-that short. On C<INT> and C<TERM> the manager kills its workers right
+that short: from the start of its graceful stop, the worker ignores
+C<QUIT>, as do programs it starts from then on. On C<INT> and C<TERM> the manager kills its workers right
 away: what they had not sent yet is lost.
 
 systemd stops a service with C<TERM> (to all of its processes, or with
