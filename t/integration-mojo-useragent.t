@@ -148,10 +148,7 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
           query_string => 'page=2',
           # What Mojolicious sent (Content-Length differs by version), less
           # the trace headers
-          headers => {
-            (sent_headers($tx)),
-            Authorization => '[Filtered]',
-          },
+          headers => { (sent_headers($tx)), Authorization => '[Filtered]', },
         },
         {
           type        => 'response',
