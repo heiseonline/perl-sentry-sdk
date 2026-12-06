@@ -71,7 +71,25 @@ Mojo::IOLoop->next_tick(sub { Sentry::SDK->capture_message('worker') });
 # manager shuts down
 hook before_server_start => sub ($server, $) {
   $server->on(heartbeat => sub ($server, $pid) { mark('counted', $pid) });
+  $server->{'test.unwinding'} = bless { manager => $$ }, 'Unwinding';
 };
+
+# Freed with the server as a worker leaves the server's code: perl has
+# undone the handlers Prefork set with local, no END block has run yet.
+# Stays there while the test holds it (at most 30 seconds). Marks
+# "unwinding" only if the handlers are undone already.
+my $quit_outside_server = \$SIG{QUIT};
+
+package Unwinding {
+  sub DESTROY ($self) {
+    return if $$ == $self->{manager};
+    main::mark(\$SIG{QUIT} == $quit_outside_server ? 'unwinding' : 'too_early');
+    my $until = Time::HiRes::time + 30;
+    Time::HiRes::sleep(0.01)
+      while -e "$ENV{SENTRY_TEST_DIR}/hold_unwinding"
+      && Time::HiRes::time < $until;
+  }
+}
 
 get '/die' => sub ($c) { die "boom\n" };
 # Tells the test that the worker has the request
@@ -127,7 +145,8 @@ sub start_server ($sentry, $workers, @options) {
   print {$fh} $APP;
   close $fh;
   unlink "$Dir/server.err", "$Dir/slow", "$Dir/unblock", "$Dir/hold_exit",
-    glob "$Dir/{counted,exiting,exited}.*";
+    "$Dir/hold_unwinding",
+    glob "$Dir/{counted,unwinding,too_early,exiting,exited}.*";
 
   my $listen = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
@@ -402,6 +421,39 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       or die "The worker did not reach its exit\n";
     kill 'QUIT', $worker;
     unlink "$Dir/hold_exit";
+    my $stderr = stop_server($pid, 'QUIT');
+
+    is_deeply {
+      status   => $status,
+      requests => of_requests(received($sentry)),
+      exited   => !!-e "$Dir/exited.$worker",
+      stderr   => $stderr,
+      },
+      {
+        status   => 500,
+        requests => [['event', 'boom'], ['root_span', 'GET /die']],
+        exited   => !!1,
+        stderr   => '',
+      };
+  };
+
+  # Earlier still: between leaving the server's code, where perl undid the
+  # handler, and the first END block. Under load, the QUIT the manager
+  # sends on its own stop lands there.
+  it 'lets a worker leaving the server send, though told to stop' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+    my ($worker) = workers($sentry);
+    open my $fh, '>', "$Dir/hold_unwinding" or die $!;
+    close $fh;
+    my $status = get("$url/die");
+    wait_until(sub { -e "$Dir/unwinding.$worker" })
+      or die "The worker did not leave the server after perl undid its "
+      . "handlers\n";
+    die "The worker left the server after its END blocks\n"
+      if -e "$Dir/exiting.$worker";
+    kill 'QUIT', $worker;
+    unlink "$Dir/hold_unwinding";
     my $stderr = stop_server($pid, 'QUIT');
 
     is_deeply {

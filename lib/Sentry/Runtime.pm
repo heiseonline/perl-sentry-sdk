@@ -83,6 +83,8 @@ sub stops_gracefully_on ($class, $signal) {
 # SDK's END block, such a signal would kill the process before it sent what
 # is pending. END blocks run in the reverse order of their compilation, so
 # one compiled now, after the application, runs before the application's.
+# The gap before the first END block only an integration can close, as the
+# Mojolicious plugin does for workers stopping gracefully.
 my $Ignores_at_end;
 
 sub _ignore_graceful_stops_at_end () {
@@ -173,7 +175,9 @@ parent it was forked from. The SDK ignores them once the process exits:
 from the first END block on (one compiled by the first call, so that it
 runs before those of the application loaded until then), and while it
 sends what is pending (see L<Sentry::SDK/"SENDING">). Programs that END
-blocks start inherit the ignored signals.
+blocks start inherit the ignored signals. An integration may ignore them
+earlier, e.g. L<Mojolicious::Plugin::SentrySDK> in a worker from the start
+of its graceful stop.
 
 =head2 has_cgi_environment, started_as_cgi
 
