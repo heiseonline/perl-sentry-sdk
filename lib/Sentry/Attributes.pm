@@ -126,12 +126,16 @@ sub _is_boolean ($value) {
 }
 
 # B tells from Perl 5.38 on; Perl 5.36 (e.g. of Debian 12) has only the
-# experimental builtin::is_bool, which warns where a call is compiled, not
-# when it is called through a reference
+# experimental builtin::is_bool. "experimental" holds its warnings category
+# and is known to older Perls, which never call it.
 my $Is_bool
-  = B::SV->can('IsBOOL') ? sub ($value) { B::svref_2object(\$value)->IsBOOL }
-  : defined &builtin::is_bool ? \&builtin::is_bool
-  :                             undef;
+  = B::SV->can('IsBOOL')
+  ? sub ($value) { B::svref_2object(\$value)->IsBOOL }
+  : defined &builtin::is_bool ? sub ($value) {
+    no warnings 'experimental';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+    builtin::is_bool($value);
+  }
+  : undef;
 
 sub _is_native_boolean ($value) {
   return !!0 if ref $value || !defined $value || !$Is_bool;
