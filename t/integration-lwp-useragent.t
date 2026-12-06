@@ -178,6 +178,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
           'url.full'                  => 'http://example.com/',
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
+          'sentry.status_code'        => '201',
         },
         'ok'
       ];

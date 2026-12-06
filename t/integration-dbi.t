@@ -117,6 +117,7 @@ describe 'Sentry::Integration::DBI' => sub {
             'db.namespace'      => ':memory:',
             'db.operation.name' => 'INSERT',
             'db.query.text'     => $INSERT,
+            'sentry.domain'     => ',users,',
           }
         ]]
       ];
@@ -147,7 +148,8 @@ describe 'Sentry::Integration::DBI' => sub {
           'db.operation.name'    => 'INSERT',
           'db.query.text'        => $INSERT,
           'db.query.parameter.0' => 'jane',
-          'db.query.parameter.1' => 'secret'
+          'db.query.parameter.1' => 'secret',
+          'sentry.domain'        => ',users,',
         },
       ];
   };
@@ -169,6 +171,7 @@ describe 'Sentry::Integration::DBI' => sub {
           'db.operation.name'         => 'SELECT',
           'db.query.text'             => $text,
           'db.response.returned_rows' => 0,
+          'sentry.domain'             => ',users,',
         }
       ];
     };
@@ -310,7 +313,8 @@ describe 'Sentry::Integration::DBI' => sub {
       {
         %sqlite,
         'db.query.text'     => $INSERT,
-        'db.operation.name' => 'INSERT'
+        'db.operation.name' => 'INSERT',
+        'sentry.domain'     => ',users,',
       }
     ];
 

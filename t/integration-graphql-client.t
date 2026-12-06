@@ -136,6 +136,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             'url.full'                  => $url,
             'http.request.method'       => 'POST',
             'http.response.status_code' => 200,
+            'sentry.status_code'        => '200',
             'http.response.body.size'   =>
             length encode_json({ data => { user => { name => 'Ada' } } }),
             'graphql.operation.name' => 'GetUser',
@@ -160,6 +161,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       'url.full'                  => $url,
       'http.request.method'       => 'POST',
       'http.response.status_code' => 200,
+      'sentry.status_code'        => '200',
       'http.response.body.size'   => length encode_json({ data => {} }),
       %data,
     };
@@ -231,7 +233,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       'graphql.document'       => QUERY,
     );
     my %breadcrumb = $data->%*;
-    delete $breadcrumb{'http.response.body.size'};
+    delete @breadcrumb{qw(http.response.body.size sentry.status_code)};
     $breadcrumb{url} = delete $breadcrumb{'url.full'};
     is_deeply [
       $spans->(),
