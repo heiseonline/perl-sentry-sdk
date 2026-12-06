@@ -360,9 +360,10 @@ sub _capture_check_in (%arguments) {
   return _invalid_check_in($invalid) if defined $invalid;
   return try_catch(
     sub {
-      my (undef, $sampling_context) = Sentry::Scope->trace_propagation;
+      my (undef, $dynamic_sampling_context)
+        = Sentry::Scope->trace_propagation;
       Sentry::Scope->get_client->capture_check_in($check_in,
-        $sampling_context);
+        $dynamic_sampling_context);
     },
     sub ($error) {
       Sentry::Logger::logger()
@@ -1152,9 +1153,9 @@ queue workers) send no session.
 
 Events at level C<error> or C<fatal> count as errors (an event without
 level is one at C<error>), also log records the logging integrations
-capture as events, but messages (L</capture_message>) never do unless
-they carry an exception; an exception at level C<warning> does not count
-either (see
+capture as events, but messages (L</capture_message>) never do, not even
+with an exception; an exception at level C<warning> does not count either
+(see
 L<error counting|https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting>).
 Events dropped by L</ignore_errors>, event processors or L</before_send> do
 not count, those dropped by rate limits do, and so do those dropped by

@@ -47,7 +47,10 @@ Revision history for Sentry-SDK
       traces_sample_rate, else 0). Returned unchanged, the SDK decides as
       without sampler: an incoming decision is inherited fully, also under
       backpressure. A sampler that drops some requests returns it for the
-      others instead of rebuilding the rule.
+      others instead of rebuilding the rule. A sampler returning the
+      caller's rate or decision as before (parent_sample_rate //
+      parent_sampled) now inherits that decision too, no longer lowered
+      under backpressure.
     - Attributes on scopes, as the attributes spec requires:
       Sentry::Scope->set_attribute, set_attributes and remove_attribute,
       and Sentry::SDK->set_attributes for the isolation scope. Logs,
@@ -349,7 +352,7 @@ Revision history for Sentry-SDK
     - Events with a log entry at level error or fatal (e.g. records the
       logging integrations capture) count as errors of the session, as
       the sessions spec demands for every captured event but those of
-      capture_message.
+      capture_message, which no longer count even with an exception.
     - Fewer than 1000 logs wait in all, also those pending in the
       background of Mojo::IOLoop, which could hold up to 3000; the rest is
       dropped as buffer_overflow.

@@ -165,7 +165,8 @@ sub to_trace_parent ($self) {
 
 # Of a trace without recorded span: tracing is disabled, or errors are
 # captured outside of spans, e.g. before the root span. A caller's decision
-# without dynamic sampling context is the one root spans inherit, see
+# without dynamic sampling context goes into it as root spans inherit it
+# (and as it is passed on while tracing is disabled), see
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#incoming-trace-without-dsc
 sub dynamic_sampling_context ($self, $client) {
   my $sampled = $self->parent_sampled;

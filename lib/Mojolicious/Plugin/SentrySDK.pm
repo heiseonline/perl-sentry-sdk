@@ -37,10 +37,6 @@ sub register ($self, $app, $conf) {
   Sentry::SDK->init({ project_root => $app->home->to_string, $conf->%* })
     if $conf->%* || !Sentry::Scope->get_client->is_active;
 
-  # The manager of a preforking server (prefork, hypnotoad) forks its
-  # workers after this; each would keep a copy of the connection the
-  # manager opened for events at startup. It serves no requests: what it
-  # logs is sent while it waits for heartbeats, not only at exit.
   # Its event loop serves the requests of a daemon, or of each worker of a
   # preforking one, which inherits the timer of the manager
   $app->hook(
@@ -50,6 +46,10 @@ sub register ($self, $app, $conf) {
     }
   );
 
+  # The manager of a preforking server (prefork, hypnotoad) forks its
+  # workers after this; each would keep a copy of the connection the
+  # manager opened for events at startup. It serves no requests: what it
+  # logs is sent while it waits for heartbeats, not only at exit.
   $app->hook(
     before_server_start => sub ($server, @) {
       return if !$server->isa('Mojo::Server::Prefork');
@@ -137,7 +137,12 @@ use constant _SEND_DUE_INTERVAL => 5;
 fieldhash my %Sends_due;
 
 sub _send_due_while_waiting ($loop) {
-  _check_due_after($loop) if !$Sends_due{$loop}++;
+  return if $Sends_due{$loop}++;
+
+  # A reset drops the timer; the next server start arms it again
+  $loop->once(reset => sub ($loop, @) { delete $Sends_due{$loop} })
+    if $loop->can('once');
+  _check_due_after($loop);
   return;
 }
 

@@ -464,11 +464,11 @@ sub capture_session ($self, $session) {
 # https://develop.sentry.dev/sdk/telemetry/check-ins/). The dynamic
 # sampling context of its trace becomes the trace header, see
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/#default-propagation
-sub capture_check_in ($self, $check_in, $sampling_context = undef) {
+sub capture_check_in ($self, $check_in, $dynamic_sampling_context = undef) {
   return undef if $self->_closed;
   my $options = $self->_options;
   $self->_sender->send_items_in_trace(
-    $sampling_context,
+    $dynamic_sampling_context,
     $check_in->to_envelope_item(
       release     => $options->{release},
       environment => $options->{environment},
@@ -621,7 +621,8 @@ C<start_session> returns C<undef> without release.
 
 =head2 capture_check_in
 
-  my $check_in_id = $client->capture_check_in($check_in, $sampling_context);
+  my $check_in_id
+    = $client->capture_check_in($check_in, $dynamic_sampling_context);
 
 Sends a L<Sentry::CheckIn> with release and environment of the client and
 the dynamic sampling context of its trace (a hash reference, optional) as
