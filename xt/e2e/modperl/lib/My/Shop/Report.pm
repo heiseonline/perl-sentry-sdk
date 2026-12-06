@@ -28,7 +28,7 @@ sub report {
   my $items = $dbh->selectrow_array('SELECT SUM(quantity) FROM order_lines WHERE order_id = ?', undef, $id);
 
   my $memcached = Cache::Memcached->new({ servers => ['memcached:11211'] });
-  $memcached->set("report:$id", $items, 60) if !defined $memcached->get("report:$id");
+  $memcached->set("report:$id", $items, 600) if !defined $memcached->get("report:$id");
 
   my $views = Redis->new(server => 'redis:6379')->incr("report:views:$id");
 
