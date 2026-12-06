@@ -215,13 +215,27 @@ has frame_filter => sub ($self) {
   };
 };
 
-sub _sdk_files ($self) {
-  my $origin = $self->origin;
-  my @files  = (
-    keys %Sdk_files,
-    map { $INC{$_} } grep { m{\ASentry/} && _is_sdk_module($_) } keys %INC
-  );
-  return { map { ($origin->abs_path($_) => 1) } @files };
+# The same for every stack trace until modules are loaded or registered:
+# built per error, it took a file test per module of the SDK when it was
+# loaded through a relative @INC (perl -Ilib, Carton's -Ilocal/lib/perl5).
+# Paths are absolute to the working directory Sentry::Stacktrace::Origin
+# was loaded in, whatever the origin.
+{
+  my ($paths, $built_for) = ({}, q{});
+
+  sub _sdk_files ($self) {
+    my $state = keys(%INC) . q{ } . keys %Sdk_files;
+    return $paths if $state eq $built_for;
+
+    my $origin = $self->origin;
+    my @files  = (
+      keys %Sdk_files,
+      map { $INC{$_} } grep { m{\ASentry/} && _is_sdk_module($_) } keys %INC
+    );
+    ($paths, $built_for)
+      = ({ map { ($origin->abs_path($_) => 1) } @files }, $state);
+    return $paths;
+  }
 }
 
 # Sentry's order: outermost first
