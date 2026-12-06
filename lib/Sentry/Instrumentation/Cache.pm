@@ -3,10 +3,12 @@ use Sentry::Base;
 
 use Exporter             qw(import);
 use List::Util           qw(any);
+use POSIX                qw(ceil);
+use Sentry::Clock        ();
 use Sentry::DataScrubber ();
 use Sentry::Util         qw(parameterize_key);
 
-our @EXPORT_OK = qw(byte_size cache_span_context host_and_port);
+our @EXPORT_OK = qw(byte_size cache_span_context host_and_port ttl);
 
 # Spans of cache operations as Sentry's Caches insight reads them, see
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/caches/. Ids in
@@ -33,6 +35,15 @@ sub byte_size (@values) {
     $size += length $octets;
   }
   return $size;
+}
+
+# https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
+# whole seconds from now, rounded up; 0 for an entry that expired already.
+# Of an expiry in seconds ($in) or at a Unix time ($at).
+sub ttl (%expiry) {
+  my $seconds
+    = exists $expiry{at} ? $expiry{at} - Sentry::Clock::now() : $expiry{in};
+  return $seconds > 0 ? ceil($seconds) : 0;
 }
 
 # "host:port" or "[ipv6]:port"; anything else (e.g. a Unix socket) is no
@@ -73,6 +84,14 @@ by C<*>, as description; plus the given data.
   my $size = byte_size(@values);
 
 The size of the values in bytes, undef if one is a reference.
+
+=head2 ttl
+
+  my $seconds = ttl(in => 1.5);           # 2
+  my $seconds = ttl(at => time + 60);     # 60
+
+The C<cache.ttl> of an expiry in or at seconds: whole seconds from now,
+rounded up, 0 if it is past.
 
 =head2 host_and_port
 

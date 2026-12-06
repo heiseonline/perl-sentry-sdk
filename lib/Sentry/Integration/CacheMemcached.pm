@@ -4,7 +4,8 @@ use Sentry::Base 'Sentry::Integration::Base';
 use Sentry::Instrumentation qw(guarded);
 
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_span_context host_and_port);
+  qw(byte_size cache_span_context host_and_port ttl);
+use Storable     ();
 use Sentry::JSON qw(false true);
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
@@ -24,6 +25,12 @@ my %COUNTER = map { $_ => 1 } qw(incr decr);
 
 # Methods storing their second argument
 my %STORES_VALUE = map { $_ => 1 } qw(set add replace append prepend);
+
+# Methods whose third argument is the expiry
+my %EXPIRES = map { $_ => 1 } qw(set add replace);
+
+# Memcached takes expiry times beyond 30 days as Unix time
+use constant _MAX_RELATIVE_EXPIRY => 30 * 24 * 60 * 60;
 
 # Set while an operation is recorded: get calls get_multi. Dynamically
 # scoped, so that it is reset however the operation ends.
@@ -105,20 +112,41 @@ sub _outcome ($method, $args, $result) {
   if ($OP{$method} eq 'cache.get') {
     my @values = grep {defined}
       $method eq 'get_multi' ? values(($result // {})->%*) : $result;
-    my $size = byte_size(@values);
+    my $size = _stored_size(@values);
     return (
       'cache.hit' => @values ? true : false,
       @values && defined $size ? ('cache.item_size' => $size) : (),
     );
   }
 
-  my $written = $COUNTER{$method}      ? defined $result   : $result;
-  my $value   = $STORES_VALUE{$method} ? $args->[1]        : undef;
-  my $size    = defined $value         ? byte_size($value) : undef;
+  my $written = $COUNTER{$method}      ? defined $result      : $result;
+  my $value   = $STORES_VALUE{$method} ? $args->[1]           : undef;
+  my $size    = defined $value         ? _stored_size($value) : undef;
+  my $ttl     = $EXPIRES{$method}      ? _ttl($args->[2])     : undef;
   return (
     'cache.write' => $written ? true : false,
     defined $size ? ('cache.item_size' => $size) : (),
+    defined $ttl  ? ('cache.ttl' => $ttl)        : (),
   );
+}
+
+# The client stores references frozen by Storable
+sub _stored_size (@values) {
+  return byte_size(map { ref ? _frozen($_) : $_ } @values);
+}
+
+sub _frozen ($value) {
+  local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
+  return eval { Storable::nfreeze($value) } // $value;
+}
+
+# As the client sends it, a whole number: 0 never expires, a negative one
+# has expired
+sub _ttl ($exptime) {
+  my $seconds = int($exptime || 0);
+  return undef if !$seconds;
+  return ttl(
+    $seconds > _MAX_RELATIVE_EXPIRY ? (at => $seconds) : (in => $seconds));
 }
 
 1;
@@ -164,8 +192,11 @@ span names are not scrubbed on the server, in C<cache.key> without
 L<Sentry::SDK/send_default_pii>.
 Failed operations (the client died) get status C<error> and
 neither C<cache.hit> nor C<cache.write>. C<cache.item_size> is the size in
-bytes of plain values; references, which
-the client serializes itself, have no size. With a single server, spans
+bytes of the value read on a hit or written, references frozen by
+L<Storable> as the client stores them. Writes with an expiry (C<set>,
+C<add>, C<replace>) carry C<cache.ttl>, its seconds from the write; an
+expiry beyond 30 days is a Unix time to Memcached, a negative one has
+expired (0). With a single server, spans
 carry its C<network.peer.address> and C<network.peer.port>.
 
 =head1 ATTRIBUTES

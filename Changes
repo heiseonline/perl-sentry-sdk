@@ -384,6 +384,20 @@ Revision history for Sentry-SDK
       so do cache.key (Redis, Cache::Memcached) and the new url.path of
       Elasticsearch spans. Redacted MongoDB commands are named after the
       command and the database (e.g. createUser admin).
+    - Parameterized query texts are not scrubbed, as the data scrubbing
+      spec demands
+      (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization):
+      without send_default_pii, db.query.text and the breadcrumbs of DBI,
+      MongoDB, Net::LDAP and Redis keep e.g. a MongoDB filter on
+      password_hash as "?", no longer [Filtered]. The text as it is, with
+      send_default_pii, is scrubbed as before.
+    - Cache spans carry cache.ttl, the seconds from the write to the
+      expiry: Redis SET with EX, PX, EXAT or PXAT, SETEX and PSETEX (now
+      a cache.put as well), and Cache::Memcached set, add and replace with
+      an expiry (Unix times beyond 30 days included). cache.item_size of
+      Cache::Memcached counts references too, frozen by Storable as the
+      client stores them: Sentry's Caches insight showed no value size for
+      cached hashes and arrays.
     - DBI spans carry db.operation.name: the verb of the statement
       (SELECT, INSERT, ...) and, for transaction statements run as SQL,
       BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE SAVEPOINT, ROLLBACK TO

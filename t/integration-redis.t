@@ -348,7 +348,8 @@ for my $client (@clients) {
                 'cache.put', ['cache:b'],
                 q{SETEX 'cache:b' [Filtered] [Filtered]},
                 'cache.write'     => true,
-                'cache.item_size' => 2
+                'cache.item_size' => 2,
+                'cache.ttl'       => 60
               )->@*,
               [[
                 'db.redis',
@@ -415,6 +416,22 @@ for my $client (@clients) {
             ],
             ['db.redis', q{GET 'other'}, $db->(q{GET 'other'}), 'ok', []],
           ];
+      };
+
+   # https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
+   # seconds from the write, rounded up; none if unknown or never
+      it 'records the time to live of writes' => sub {
+        $redis->set('cache:a', 'v', 'EX',   10);
+        $redis->set('cache:a', 'v', 'PX',   1500);
+        $redis->set('cache:a', 'v', 'EXAT', EPOCH + 30);
+        $redis->set('cache:a', 'v', 'PXAT', (EPOCH + 2) * 1000 + 1);
+        $redis->set('cache:a', 'v', 'EXAT', EPOCH - 5);
+        $redis->set('cache:a', 'v', 'KEEPTTL');
+        $redis->set('cache:a', 'v');
+        $redis->psetex('cache:a', 250, 'v');
+
+        is_deeply [map { $_->{attributes}{'cache.ttl'} } children($span)],
+          [10, 2, 30, 3, 0, undef, undef, 1];
       };
 
       it 'records whether a conditional write happened' => sub {

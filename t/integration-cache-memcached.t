@@ -12,6 +12,7 @@ use Sentry::JSON qw(false true);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
+use Storable ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -158,27 +159,52 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
       ];
   };
 
-  it 'records the keys of the application, not their size of references' =>
-    sub {
-      $memd->set([42, 'hashed'], { a => 1 });
-      $memd->get('hashed');
-      $memd->flush_all;
+  # The client stores references frozen by Storable
+  it 'records the keys of the application and the size of references' => sub {
+    my $size = length Storable::nfreeze({ a => 1 });
+    $memd->set([42, 'hashed'], { a => 1 });
+    $memd->get('hashed');
+    $memd->get_multi('hashed', 'b');
+    $memd->flush_all;
 
-      is_deeply $spans->(),
+    is_deeply $spans->(),
       [
         $cache->(
           'cache.put', 'hashed',
-          'cache.key'   => ['hashed'],
-          'cache.write' => true
+          'cache.key'       => ['hashed'],
+          'cache.write'     => true,
+          'cache.item_size' => $size
         ),
         $cache->(
           'cache.get', 'hashed',
-          'cache.key' => ['hashed'],
-          'cache.hit' => true
+          'cache.key'       => ['hashed'],
+          'cache.hit'       => true,
+          'cache.item_size' => $size
+        ),
+        $cache->(
+          'cache.get', 'hashed, b',
+          'cache.key'       => ['hashed', 'b'],
+          'cache.hit'       => true,
+          'cache.item_size' => $size
         ),
         $cache->('cache.flush', 'flush_all', 'cache.write' => true),
       ];
-    };
+  };
+
+  # https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
+  # seconds from the write; none if never. Memcached takes times beyond 30
+  # days as Unix time, negative ones as expired.
+  it 'records the time to live of writes' => sub {
+    $memd->set('a', 'x', 60);
+    $memd->add('b', 'x', EPOCH + 120);
+    $memd->replace('a', 'x', -1);
+    $memd->set('a', 'x', 0.5);
+    $memd->set('a', 'x');
+    $memd->append('a', 'y');
+
+    is_deeply [map { $_->{attributes}{'cache.ttl'} } sent_spans()->@*],
+      [60, 120, 0, undef, undef, undef];
+  };
 
   it 'records nothing about the cache for failed operations' => sub {
     my $error = eval { $memd->append('a', {}); 1 } ? undef : $@;

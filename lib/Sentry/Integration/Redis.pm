@@ -6,7 +6,7 @@ use Sentry::Instrumentation qw(guarded);
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_span_context host_and_port);
+  qw(byte_size cache_span_context host_and_port ttl);
 use Sentry::DataScrubber             ();
 use Sentry::Guard                    ();
 use Sentry::Instrumentation::Patcher ();
@@ -20,7 +20,8 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 sub origin ($self) {'auto.db.redis'}
 
 # Keys starting with one of these are cache entries: their GET, MGET, SET,
-# SETEX, DEL and UNLINK get a span for Sentry's Caches insight as well
+# SETEX, PSETEX, DEL and UNLINK get a span for Sentry's Caches insight as
+# well
 has cache_prefixes => sub { [] };
 
 # Spans name the command with its key, never the values, which may be
@@ -44,12 +45,25 @@ my %CACHE_OP = (
   MGET   => 'cache.get',
   SET    => 'cache.put',
   SETEX  => 'cache.put',
+  PSETEX => 'cache.put',
   DEL    => 'cache.remove',
   UNLINK => 'cache.remove',
 );
 
-# The value of SET key value [options] and SETEX key seconds value
-my %VALUE_INDEX = (SET => 1, SETEX => 2);
+# The value of SET key value [options], SETEX key seconds value and PSETEX
+# key milliseconds value
+my %VALUE_INDEX = (SET => 1, SETEX => 2, PSETEX => 2);
+
+use constant _MS_PER_SECOND => 1000;
+
+# The expiry options of SET, as ttl() of Sentry::Instrumentation::Cache
+# takes them
+my %SET_EXPIRY = (
+  EX   => sub ($n) { (in => $n) },
+  PX   => sub ($n) { (in => $n / _MS_PER_SECOND) },
+  EXAT => sub ($n) { (at => $n) },
+  PXAT => sub ($n) { (at => $n / _MS_PER_SECOND) },
+);
 
 # Redis::Fast keeps the server in C; it is recorded when the client sets it
 fieldhash my %Fast_server;
@@ -318,10 +332,29 @@ sub _set_cache_data ($span, $name, $args, $failed, $reply) {
     my $value = $args->[$VALUE_INDEX{$name}];
     $span->set_attribute('cache.item_size' => byte_size($value))
       if defined $value;
+    my $ttl = _ttl($name, $args);
+    $span->set_attribute('cache.ttl' => $ttl) if defined $ttl;
   } else {
     $span->set_attribute('cache.write' => $reply ? true : false);
   }
   return;
+}
+
+# Of the expiry a write sets; none for a key that never expires or keeps
+# its time to live (KEEPTTL)
+sub _ttl ($name, $args) {
+  my $number = qr/\A[0-9]+\z/;
+  if ($name eq 'SET') {
+    for my $i (2 .. $#$args - 1) {
+      my $expiry = $SET_EXPIRY{ uc($args->[$i] // '') } or next;
+      my $n      = $args->[$i + 1];
+      return defined $n && $n =~ $number ? ttl($expiry->($n)) : undef;
+    }
+    return undef;
+  }
+  my $n = $args->[1];    # SETEX and PSETEX: key, time, value
+  return undef if !defined $n || $n !~ $number;
+  return ttl(in => $name eq 'PSETEX' ? $n / _MS_PER_SECOND : $n);
 }
 
 # SET with NX or XX replies nil if it did not write; with GET, it replies the
@@ -395,8 +428,10 @@ See also L<Sentry::Integration::Base/"ATTRIBUTES">.
 Redis used as cache: commands on keys starting with one of these prefixes
 get a span for Sentry's Caches insight as well, around their C<db.redis>
 span: C<cache.get> for C<GET> and C<MGET> (with C<cache.hit> and
-C<cache.item_size>), C<cache.put> for C<SET> and C<SETEX> (with
-C<cache.write> and C<cache.item_size>), C<cache.remove> for C<DEL> and
+C<cache.item_size>), C<cache.put> for C<SET>, C<SETEX> and C<PSETEX> (with
+C<cache.write>, C<cache.item_size> and, if they set an expiry,
+C<cache.ttl>: seconds from the write, rounded up, also of C<EXAT> and
+C<PXAT>; none with C<KEEPTTL>), C<cache.remove> for C<DEL> and
 C<UNLINK> (with C<cache.write>). Their name and C<cache.key> are
 the keys. Failed commands record neither C<cache.hit> nor C<cache.write>,
 and C<SET> with C<NX> or C<XX> and C<GET> no C<cache.write>, as its reply

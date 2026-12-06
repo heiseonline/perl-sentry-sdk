@@ -5,7 +5,8 @@ use Local::Spec;
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_span_context host_and_port);
+  qw(byte_size cache_span_context host_and_port ttl);
+use Sentry::Test::Clock;
 use Sentry::Scope;
 
 sub with_pii ($send_default_pii, $code) {
@@ -55,6 +56,20 @@ describe 'Sentry::Instrumentation::Cache' => sub {
       byte_size(), byte_size('abc', { a => 1 }),
       ],
       [4, 3, 0, undef];
+  };
+
+  it 'counts the time to live in whole seconds from now, rounded up' => sub {
+    my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+    my @ttl   = (
+      ttl(in => 60),
+      ttl(in => 0.3),
+      ttl(in => -1),
+      ttl(at => 1_767_225_660.5),
+      ttl(at => 1_767_225_000),
+    );
+    $clock->unfreeze;
+
+    is_deeply \@ttl, [60, 1, 0, 61, 0];
   };
 
   it 'splits network addresses only' => sub {
