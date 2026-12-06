@@ -524,13 +524,21 @@ sub _trace ($client, $span, $propagation_context) {
   return $span && $client->is_tracing_enabled ? $span : $propagation_context;
 }
 
-sub _trace_context ($self) {
+# The trace apply_to_event links events by, and the client
+sub _event_trace ($self) {
   my $client = $self->client // Sentry::Scope->get_client;
-  my $trace  = _trace($client, $self->span, $self->propagation_context);
-  return {
-    $trace->get_trace_context->%*,
-    dynamic_sampling_context => $trace->dynamic_sampling_context($client),
-  };
+  return (_trace($client, $self->span, $self->propagation_context), $client);
+}
+
+# The dynamic sampling context of that trace if it is the one of
+# $trace_id, for the envelope header of an event linked by it. Compared
+# by the trace, not by the context: one frozen from incoming baggage may
+# lack the trace id.
+sub dynamic_sampling_context_of ($self, $trace_id) {
+  my ($trace, $client) = $self->_event_trace;
+  return undef
+    if !defined $trace_id || $trace->get_trace_context->{trace_id} ne $trace_id;
+  return $trace->dynamic_sampling_context($client);
 }
 
 # The trace of the code running now, as trace_propagation tells it
@@ -885,10 +893,11 @@ sub apply_to_event ($self, $event) {
     if $self->request && $self->request->data;
 
   # Errors are linked by the trace of the scope: of the active span, or the
-  # propagation context. Its dynamic sampling context goes into the
-  # envelope.
+  # propagation context. A copy, which hooks may change.
   my $contexts = $event->{contexts} // {};
-  $event->{contexts} = { trace => $self->_trace_context, $contexts->%* }
+  my ($trace) = $self->_event_trace;
+  $event->{contexts}
+    = { trace => { $trace->get_trace_context->%* }, $contexts->%* }
     if !$contexts->{trace};
 
   $self->_apply_fingerprint($event);
@@ -1266,6 +1275,14 @@ in effect; this scope stays as it is.
 Applies the data of this scope to an event and returns it. Its event
 processors run in the steps of L<Sentry::Client::EventPipeline>, as do
 the error processors and the global event processors.
+
+=head2 dynamic_sampling_context_of
+
+  my $context = $scope->dynamic_sampling_context_of($trace_id);
+
+The dynamic sampling context of the trace C<apply_to_event> links events
+by, if it is the trace of C<$trace_id> (else C<undef>): the envelope of an
+event linked by it carries it as header.
 
 =head2 update
 

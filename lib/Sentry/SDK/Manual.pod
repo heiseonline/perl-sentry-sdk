@@ -463,7 +463,7 @@ A feedback form can send what users report, linked to the error they saw:
   Sentry::SDK->capture_feedback({
     message             => $form->{message},
     name                => $form->{name},
-    email               => $form->{email},
+    contact_email       => $form->{email},
     associated_event_id => $form->{event_id},
   });
 

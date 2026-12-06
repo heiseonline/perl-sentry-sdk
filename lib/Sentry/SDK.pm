@@ -1882,10 +1882,6 @@ is plain data as Sentry's protocol defines it, stack traces included
 hash with C<filename>, C<lineno>, C<function>, C<vars> ...); so it is for
 event processors of scopes.
 
-C<< $event->{contexts}{trace}{dynamic_sampling_context} >> is internal: the
-SDK moves it into the envelope header after the callback. A callback that
-replaces C<< $event->{contexts}{trace} >> should keep it.
-
 =head3 before_send_span
 
   Sentry::SDK->init({
@@ -2007,12 +2003,15 @@ errors and messages, not to spans.
 
 =head3 max_value_length
 
-Strings in events are cut after this many characters, default 8192:
-messages, exception values, breadcrumbs (e.g. SQL statements), span
-descriptions and data, request data (e.g. header values), contexts, extra
-data and the user. 0 disables the limit, except for exception values,
-which are always cut at 65,536 characters. Tag values, also those of
-spans, are always sent as strings of at most 200 characters.
+Strings of the data in events are cut after this many characters, default
+8192: breadcrumbs (e.g. SQL statements), span descriptions and data,
+request data (e.g. header values), contexts, extra data, the user and the
+parameters of messages. 0 disables the limit. Messages and exception
+values are sent whole: Sentry limits them, and
+L<the spec|https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/>
+asks SDKs not to; only exception values beyond 65,536 characters are cut.
+Tag values, also those of spans, are always sent as strings of at most
+200 characters.
 
 Text in events, logs and metrics may be Perl characters or bytes. Byte
 strings (without Perl's UTF-8 flag, e.g. CGI parameters, values from DBI
@@ -2034,9 +2033,14 @@ billions of values. Beyond that, structures are replaced as well.
 
 =head3 attach_stacktrace
 
-Messages (L</capture_message>) get the stack trace of the place they were
-captured at. Disabled by default, as in the official SDKs: Sentry groups
-messages by their text then, otherwise by the stack trace.
+Messages (L</capture_message>, and events with a message but no stack
+trace) get the stack trace of the place they were captured at, as
+L<synthetic exception|https://develop.sentry.dev/sdk/telemetry/errors/#capturemessage>:
+Sentry groups them by its frames and titles them by the function of the
+top frame of the application. The message stays the event's message; the
+synthetic exception is no error of the session, nor does
+L</ignore_errors> apply to it. Disabled by default, as in the official
+SDKs: Sentry groups messages by their text then.
 
 =head3 enable_logs
 
@@ -2405,14 +2409,18 @@ Captures a manually created event and sends it to Sentry.
   my $event_id = Sentry::SDK->capture_feedback({
     message             => 'The checkout button does nothing',
     name                => 'Jane Doe',
-    email               => 'jane@example.com',
+    contact_email       => 'jane@example.com',
     url                 => 'https://example.com/checkout',
     associated_event_id => Sentry::SDK->last_event_id,
   });
 
 Sends L<feedback|https://develop.sentry.dev/sdk/telemetry/feedbacks/> of a
 user, e.g. from a feedback form, which Sentry shows under User Feedback and
-with the event of C<associated_event_id>. Only C<message> is required.
+with the event of C<associated_event_id>. The fields are those of
+L<the spec|https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback>:
+C<message> (required), C<contact_email>, C<name>, C<url>,
+C<associated_event_id> and C<replay_id>; others are left out with a
+warning.
 Feedback gets the data of the scopes, their attachments, and those of the
 optional hint:
 

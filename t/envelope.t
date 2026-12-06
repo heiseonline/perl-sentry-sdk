@@ -6,6 +6,7 @@ use Mock::Sentry::Delivery;
 use Sentry::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
+use Sentry::Event;
 use Sentry::Envelope::Item;
 use Sentry::Test::Clock;
 
@@ -17,78 +18,6 @@ my $dsn = Sentry::DSN->parse('https://public:secret@sentry.example.com/42');
 my %sdk = (name => 'sentry.perl', version => '2.0.0');
 
 describe 'Sentry::Envelope' => sub {
-  describe 'for_event()' => sub {
-    it 'wraps an error event' => sub {
-      my $event = {
-        event_id => 'abc',
-        message  => 'hi',
-        sdk      => { %sdk, integrations => ['Foo'] },
-      };
-      my $envelope = Sentry::Envelope->for_event($event, $dsn);
-
-      is_deeply [
-        $envelope->headers,
-        [map { [$_->type, $_->category, $_->payload] } $envelope->items->@*]
-        ],
-        [
-          {
-            event_id => 'abc',
-            dsn      => 'https://public@sentry.example.com/42',
-            sdk      => \%sdk,
-          },
-          [['event', 'error', $event]]
-        ];
-    };
-
-    # It is frozen: the head of the trace may run another release
-    it 'carries the dynamic sampling context of the trace as it is' => sub {
-      my %context = (
-        trace_id    => 'trace',
-        public_key  => 'public',
-        release     => 'head-1.0',
-        environment => 'staging',
-        transaction => 'GET /users',
-        sampled     => 'true',
-        sample_rate => '0.5',
-        sample_rand => '0.123456',
-      );
-      my $envelope = Sentry::Envelope->for_event(
-        {
-          event_id    => 'abc',
-          transaction => '/users',
-          release     => '1.0',
-          environment => 'production',
-          contexts    => { trace => { trace_id => 'trace', span_id => 's' } },
-        },
-        $dsn,
-        {%context}
-      );
-
-      is_deeply [$envelope->headers, $envelope->items->[0]->type],
-        [
-          {
-            event_id => 'abc',
-            dsn      => 'https://public@sentry.example.com/42',
-            trace    => \%context,
-          },
-          'event'
-        ];
-    };
-
-    it 'adds what is known of the trace to errors' => sub {
-      my $envelope = Sentry::Envelope->for_event(
-        {
-          event_id => 'abc',
-          contexts => { trace => { trace_id => 'trace' } }
-        },
-        $dsn
-      );
-
-      is_deeply $envelope->headers->{trace},
-        { trace_id => 'trace', public_key => 'public' };
-    };
-  };
-
   describe 'serialize()' => sub {
     it 'writes headers, item headers with byte lengths and payloads' => sub {
       my $envelope
@@ -125,7 +54,7 @@ describe 'Sentry::Envelope' => sub {
 
     it 'can be parsed' => sub {
       my $event    = { event_id => 'abc', message => 'hi' };
-      my $envelope = Sentry::Envelope->for_event($event, $dsn);
+      my $envelope = Sentry::Event->from_hash($event)->to_envelope($dsn);
 
       my $parsed
         = Mock::Sentry::Delivery::parse_envelope($envelope->serialize);

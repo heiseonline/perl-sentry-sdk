@@ -1,0 +1,105 @@
+package Sentry::Event::Feedback;
+use Sentry::Base 'Sentry::Event';
+
+use Sentry::Logger   ();
+use Sentry::Severity ();
+
+# User feedback: a feedback item, its fields in the feedback context
+# (https://develop.sentry.dev/sdk/telemetry/feedbacks/#feedback-payload)
+
+sub implied_fields ($class) { return (type => 'feedback') }
+
+sub item_type ($self) {'feedback'}
+
+# https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback
+use constant _FIELDS => { map { ($_ => 1) }
+    qw(message contact_email name url associated_event_id replay_id) };
+
+# The feedback of capture_feedback. Unknown fields are left out with a
+# warning; whether it can be sent is decided as it is sent (see validate),
+# after the hooks.
+sub from_feedback ($class, $feedback) {
+  my %feedback = $feedback->%*;
+  if (my @unknown = sort grep { !_FIELDS->{$_} } keys %feedback) {
+    Sentry::Logger::logger()->warn("Ignoring unknown feedback fields @unknown");
+    delete @feedback{@unknown};
+  }
+
+  return $class->new(
+    level    => Sentry::Severity::INFO,
+    contexts => {
+      feedback => {
+        map  { ($_ => "$feedback{$_}") }
+        grep { defined $feedback{$_} } keys %feedback
+      }
+    },
+  );
+}
+
+# The feedback context, empty if there is none
+sub feedback ($self) {
+  my $feedback = ($self->contexts // {})->{feedback};
+  return ref $feedback eq 'HASH' ? $feedback : {};
+}
+
+# Sentry rejects longer messages
+use constant _MAX_LENGTH => 4096;
+
+# https://develop.sentry.dev/sdk/telemetry/feedbacks/#input-validation:
+# the feedback as it is sent, with the associated event id in the form
+# Sentry takes. Returns undef and why if it cannot be sent.
+sub validate ($self) {
+  my $feedback = ($self->contexts // {})->{feedback};
+  return (undef, 'it has no feedback context') if ref $feedback ne 'HASH';
+
+  my $message = $feedback->{message};
+  return (undef, 'it has no message')
+    if !defined $message || ref $message || $message !~ /\S/;
+  return (undef,
+        'its message is longer than '
+      . _MAX_LENGTH
+      . ' characters, which Sentry rejects')
+    if length $message > _MAX_LENGTH;
+
+  my $associated = $feedback->{associated_event_id};
+  return $self if !defined $associated;
+  my $id = ref $associated ? '' : $associated =~ tr/-//dr;
+  return (undef, "its associated_event_id '$associated' is no event id")
+    if $id !~ /\A[0-9a-fA-F]{32}\z/;
+  return $self->contexts({
+    $self->contexts->%*,
+    feedback => { $feedback->%*, associated_event_id => lc $id }
+  });
+}
+
+# The message has the limit of the spec (see validate), not
+# max_value_length
+sub normalize ($self, $normalizer) {
+  my $message = $self->feedback->{message};
+  $self->SUPER::normalize($normalizer);
+  return $self if !defined $message || ref $message;
+  return $self->contexts({
+    $self->contexts->%*,
+    feedback => { $self->feedback->%*, message => $message }
+  });
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Event::Feedback - Internal: user feedback on its way through the client
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. A
+L<Sentry::Event> of the item type C<feedback>.
+C<< Sentry::Event::Feedback->from_feedback(\%feedback) >> makes it of the
+fields of L<Sentry::SDK/"capture_feedback">; C<validate> returns it as it
+can be sent, or C<undef> and the reason why it cannot (no message, a
+message of more than 4096 characters, an associated event id that is
+none).
+
+=cut

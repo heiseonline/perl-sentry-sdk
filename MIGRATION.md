@@ -267,7 +267,8 @@ alerts that match them.
 - Frames have `filename` (was `file_name`), relative to `project_root`.
 - The captured exception is the last of `exception.values`
   (`[-1]`, was `[0]`); causes come before it.
-- `max_value_length` defaults to 8192 (was 250).
+- `max_value_length` defaults to 8192 (was 250) and no longer cuts
+  messages and exception values, which are sent whole.
 - `project_root` (default: the working directory at `init`; Mojolicious:
   the application's home) decides which frames are application code.
   Daemons that change to `/` set it, e.g. `project_root => '/opt/my-app'`.

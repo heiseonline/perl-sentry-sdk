@@ -130,22 +130,45 @@ describe 'Sentry::Client' => sub {
         ['info', 'warning'];
     };
 
-    it 'attaches the stack of the capturing code as current thread' => sub {
-      $client = with_options($client, attach_stacktrace => 1);
-      my $capture_line = __LINE__ + 1;
-      $client->capture_message('hello');
+    # https://develop.sentry.dev/sdk/telemetry/errors/#capturemessage
+    it 'attaches the stack of the capturing code as synthetic exception' =>
+      sub {
+        $client = with_options($client, attach_stacktrace => 1);
+        my $capture_line = __LINE__ + 1;
+        $client->capture_message('hello');
 
-      my $threads
-        = decode_json(encode_json($transport->events_sent->[0]{threads}))
-        ->{values};
-      my $innermost = $threads->[0]{stacktrace}{frames}[-1];
-      is_deeply [
-        scalar $threads->@*,
-        $threads->[0]->@{qw(crashed current)},
-        $innermost->@{qw(abs_path lineno)},
-        defined $innermost->{context_line}
+        my $event = decode_json(encode_json($transport->events_sent->[0]));
+        my ($exception) = $event->{exception}{values}->@*;
+        my $innermost   = delete($exception->{stacktrace})->{frames}[-1];
+        is_deeply [
+          $event->{message},
+          $exception,
+          $innermost->@{qw(abs_path lineno)},
+          defined $innermost->{context_line},
+          exists $event->{threads}
         ],
-        [1, false, true, $ABS_FILE, $capture_line, !!1];
+        [
+          'hello',
+          {
+            value     => 'hello',
+            mechanism =>
+            { type => 'generic', handled => true, synthetic => true },
+          },
+          $ABS_FILE,
+          $capture_line,
+          !!1,
+          !!0
+        ];
+      };
+
+    it 'attaches no stack trace to events that carry one' => sub {
+      $client = with_options($client, attach_stacktrace => 1);
+      my $threads
+        = { values => [{ id => '1', stacktrace => { frames => [] } }] };
+      $client->capture_event({ message => 'mine', threads => $threads });
+
+      is_deeply [map { $transport->events_sent->[0]{$_} }
+          qw(exception threads)], [undef, $threads];
     };
 
     # Messages are grouped by their text then; exceptions keep the stack of
@@ -155,7 +178,7 @@ describe 'Sentry::Client' => sub {
       $client->capture_exception(My::Chained->new(message => 'oops'));
 
       is_deeply [
-        exists $transport->events_sent->[0]{threads},
+        exists $transport->events_sent->[0]{exception},
         exists $transport->events_sent->[1]{exception}{values}[0]{stacktrace}
         ],
         [!!0, !!1];
@@ -1253,19 +1276,21 @@ describe 'Sentry::Client' => sub {
         encode_json({ count => '3' });
     };
 
-    it 'truncates exception values' => sub {
+ # https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/:
+ # Relay limits messages, SDKs should not
+    it 'sends messages and exception values whole' => sub {
       $client = with_options($client, max_value_length => 5);
-      my $event
-        = { exception => { values => [{ type => 'X', value => 'too long' }] } };
 
-      $client->capture_event($event);
+      $client->capture_message('too long');
+      $client->capture_event(
+        { exception => { values => [{ type => 'X', value => 'too long' }] } }
+      );
 
-      is_deeply [$transport->events_sent->[0]{exception},
-        $event->{exception}],
-        [
-          { values => [{ type => 'X', value => 'to...' }] },
-          { values => [{ type => 'X', value => 'too long' }] }
-        ];
+      is_deeply [
+        $transport->events_sent->[0]{message},
+        $transport->events_sent->[1]{exception}
+        ],
+        ['too long', { values => [{ type => 'X', value => 'too long' }] }];
     };
   };
 

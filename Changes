@@ -381,6 +381,30 @@ Revision history for Sentry-SDK
       decided, so a flag service's 'off' recorded the flag as on.
     - batch_flush_interval is at most 30 seconds, the limit of the batch
       processor spec; init dies on larger values.
+    - attach_stacktrace adds the stack of a message's capture as synthetic
+      exception (mechanism synthetic), no longer as current thread, as the
+      spec asks (https://develop.sentry.dev/sdk/telemetry/errors/#capturemessage):
+      Sentry titles such messages by the function of the top frame, and
+      they are regrouped once. The synthetic exception is no error of the
+      session, and ignore_errors does not apply to it. Events without
+      message (capture_event with other data) no longer get a stack trace.
+    - Messages and exception values are no longer cut at
+      max_value_length: Relay limits them, and the spec asks SDKs not to
+      (https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/).
+      This covers the formatted text and template of message templates;
+      their parameters are still limited.
+    - capture_feedback takes the fields of the spec
+      (https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback):
+      contact_email instead of email, and replay_id.
+    - before_send and event processors no longer see
+      contexts.trace.dynamic_sampling_context: the dynamic sampling
+      context goes into the envelope header directly. A trace context a
+      hook replaces with that of another trace gets a header of that
+      trace.
+    - capture_event with data that is no hash is counted as invalid in
+      the client reports, no longer as internal_sdk_error. Fields of an
+      event in the wrong shape (e.g. tags or a logentry that are no hash)
+      are left out with a warning.
     - Events with a log entry at level error or fatal (e.g. records the
       logging integrations capture) count as errors of the session, as
       the sessions spec demands for every captured event but those of
@@ -526,11 +550,10 @@ Revision history for Sentry-SDK
       queue_overflow).
     - The way of an event through the client is a pipeline of named steps
       (Sentry::Client::EventPipeline) in the order of the spec's event
-      pipeline: defaults, attach_stacktrace, serialize_stacktraces,
-      capture_context, attachments, scope, error_processors,
-      event_processors, integrations, global_processors, ignore_errors,
-      normalize, scrub, before_send, tags, grouping, session, sample_rate
-      and send; feedback skips filtering, sampling, stack traces, grouping
+      pipeline: defaults, attach_stacktrace, capture_context,
+      attachments, scope, error_processors, event_processors,
+      integrations, global_processors, ignore_errors, normalize, scrub,
+      before_send, grouping, session, sample_rate and send; feedback skips filtering, sampling, stack traces, grouping
       and sessions and is validated after before_send_feedback. The debug
       log names the step that dropped an event, the error log the step or
       processor that failed. Sentry::Scope->apply_to_event only applies the

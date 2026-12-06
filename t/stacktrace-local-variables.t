@@ -113,7 +113,7 @@ describe 'Local variables of the place an event is captured at' => sub {
     init(attach_stacktrace => 1);
 
     is_deeply captured_variables(
-      sub ($event) { $event->{threads}{values}[0]{stacktrace} },
+      sub ($event) { $event->{exception}{values}[0]{stacktrace} },
       sub { Sentry::SDK->capture_message('hello') }
       ),
       \@At_capture;
@@ -133,7 +133,7 @@ describe 'Local variables of the place an event is captured at' => sub {
     init(attach_stacktrace => 1, include_local_variables => 0);
 
     is_deeply captured_variables(
-      sub ($event) { $event->{threads}{values}[0]{stacktrace} },
+      sub ($event) { $event->{exception}{values}[0]{stacktrace} },
       sub { Sentry::SDK->capture_message('hello') }
       ),
       [(undef) x 3];

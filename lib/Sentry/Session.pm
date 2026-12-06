@@ -81,22 +81,22 @@ sub set_user ($self, $user) {
   return $self;
 }
 
-# Every event names the user (protocol: session updates). One at level
-# error or fatal counts as error, unless capture_message captured it (pass
-# message => 1), also with an exception, see
-# https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting. An
-# unhandled exception ends the session as unhandled, or as crashed while the
-# process dies of it: the crash itself is an error, whatever its level.
+# Every event (a Sentry::Event::Error) names the user (protocol: session
+# updates). One at level error or fatal counts as error, unless
+# capture_message captured it (pass message => 1), also with an exception,
+# see https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting.
+# An unhandled exception ends the session as unhandled, or as crashed while
+# the process dies of it: the crash itself is an error, whatever its level.
 sub record_event ($self, $event, %how) {
-  return $self                    if $self->is_ended;
-  $self->set_user($event->{user}) if $event->{user};
+  return $self if $self->is_ended;
+  my $user = $event->user;
+  $self->set_user($user) if $user;
 
-  my @exceptions = _exceptions($event);
-  my $unhandled  = any { _is_unhandled($_) } @exceptions;
+  my $unhandled = $event->is_unhandled;
   return $self->_crash if $unhandled && Sentry::Process->is_dying;
 
   # Sentry's default for events without level
-  my $level = $event->{level} // _ERROR_LEVEL;
+  my $level = $event->level // _ERROR_LEVEL;
   return $self if $how{message} || !any { $level eq $_ } _ERROR_LEVELS;
 
   $self->errors($self->errors + 1);
@@ -108,21 +108,6 @@ sub record_event ($self, $event, %how) {
 sub _crash ($self) {
   return $self if $self->status eq CRASHED;
   return $self->errors($self->errors + 1)->status(CRASHED);
-}
-
-sub _exceptions ($event) {
-  my $exception = $event->{exception};
-  my $values    = ref $exception eq 'HASH' && $exception->{values};
-  return ref $values eq 'ARRAY' ? grep { ref eq 'HASH' } $values->@* : ();
-}
-
-# Not handled only if the mechanism says so
-sub _is_unhandled ($exception) {
-  my $mechanism = $exception->{mechanism};
-  return
-       ref $mechanism eq 'HASH'
-    && defined $mechanism->{handled}
-    && !$mechanism->{handled};
 }
 
 # Ends the session, as exited unless an unhandled error ended it already

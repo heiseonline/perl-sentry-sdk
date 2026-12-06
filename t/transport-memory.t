@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Envelope;
+use Sentry::Event;
 use Sentry::Envelope::Item;
 use Sentry::Scope;
 use Sentry::SDK;
@@ -70,12 +71,11 @@ describe 'Sentry::Transport::Memory' => sub {
       headers => { filename => 'a.txt' },
       payload => 'abc'
     );
-    $transport->send_envelope(Sentry::Envelope->for_event(
-      { event_id => 'e1', type => 'feedback' },
-      undef, undef, $attachment
-    ));
     $transport->send_envelope(
-      Sentry::Envelope->for_event({ event_id => 'e2' }, undef));
+      Sentry::Event->from_hash({ event_id => 'e1', type => 'feedback' })
+        ->to_envelope(undef, undef, $attachment));
+    $transport->send_envelope(
+      Sentry::Event->from_hash({ event_id => 'e2' })->to_envelope(undef));
 
     is_deeply [
       $transport->logs,
@@ -117,7 +117,8 @@ describe 'Sentry::Transport::Memory' => sub {
   };
 
   it 'forgets everything on clear' => sub {
-    $transport->send_envelope(Sentry::Envelope->for_event({}, undef));
+    $transport->send_envelope(
+      Sentry::Event->from_hash({})->to_envelope(undef));
     $transport->record_lost_event(before_send => 'error');
     $transport->clear;
 
