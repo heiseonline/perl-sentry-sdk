@@ -48,13 +48,15 @@ sub _bucket ($self, $attributes, $started, $did) {
 # The payloads of sessions items, one per release and environment
 sub payloads ($self) {
   my $groups = $self->_groups;
-  return map {
-    my ($attributes, $buckets) = $groups->{$_}->@{qw(attrs buckets)};
-    {
-      attrs      => $attributes,
-      aggregates => [map { $buckets->{$_} } sort keys $buckets->%*],
-    }
-  } sort keys $groups->%*;
+  return map { _payload($groups->{$_}) } sort keys $groups->%*;
+}
+
+sub _payload ($group) {
+  my ($attributes, $buckets) = $group->@{qw(attrs buckets)};
+  return {
+    attrs      => $attributes,
+    aggregates => [map { $buckets->{$_} } sort keys $buckets->%*],
+  };
 }
 
 sub clear ($self) {

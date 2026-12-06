@@ -435,6 +435,13 @@ Sentry still takes. Sending without sender process and event loop, a
 slow Sentry that still answers within L<Sentry::SDK/"http_timeout"> does
 not count; only its network errors do, by the backoff they cause.
 
+=head2 aggregates_sessions
+
+True while envelopes go to a sender process (see
+L<Sentry::Transport/"aggregates_sessions">): it counts the sessions of
+requests and sends them once a minute, at a flush and when the process
+ends, also while the process waits for requests.
+
 =head2 throttled_until
 
 Internal: until when, by the monotonic clock

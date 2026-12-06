@@ -136,6 +136,15 @@ L<Sentry::SDK/"enable_backpressure_handling">). It is asked at most every
 10 seconds, when a root span starts, so it must be cheap and must not
 wait. The default returns true.
 
+=head2 aggregates_sessions
+
+  my $aggregates = $transport->aggregates_sessions;
+
+Whether the transport counts the C<sessions> items it gets and sends them
+in its own time (e.g. once a minute), so that the client hands over the
+sessions of requests as they end instead of collecting them for a minute
+itself. The default returns false.
+
 =head2 record_lost_event
 
   $transport->record_lost_event($reason, $category, $quantity);

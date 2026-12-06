@@ -157,11 +157,9 @@ sub _keep_sessions ($self, $envelope) {
   $self->_sessions_since(Sentry::Clock::monotonic())
     if !defined $self->_sessions_since;
   my $headers = $envelope->headers;
-  $self->_sessions_headers(
-    {
-      map { exists $headers->{$_} ? ($_ => $headers->{$_}) : () } qw(dsn sdk)
-    }
-  );
+  $self->_sessions_headers({
+    map { exists $headers->{$_} ? ($_ => $headers->{$_}) : () } qw(dsn sdk)
+  });
   return;
 }
 
