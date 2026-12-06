@@ -270,9 +270,12 @@ sub _link ($link) {
     sampled  => $link->sampled ? true : false,
     }
     if blessed $link && $link->can('span_id');
-  my %link     = ref $link eq 'HASH' ? $link->%* : ();
-  my $trace_id = Sentry::Internal::Id::Trace->parse($link{trace_id});
-  my $span_id  = Sentry::Internal::Id::Span->parse($link{span_id});
+  my %link = ref $link eq 'HASH' ? $link->%* : ();
+  # Objects that stringify to hex (ids of other libraries) count as hex
+  my ($trace_id, $span_id)
+    = map { defined $_ ? "$_" : undef } @link{qw(trace_id span_id)};
+  $trace_id = Sentry::Internal::Id::Trace->parse($trace_id);
+  $span_id  = Sentry::Internal::Id::Span->parse($span_id);
   if (!$trace_id || !$span_id) {
     my $given = ref $link eq 'HASH'
       ? join ', ', map {"$_ @{[ $link{$_} // 'undef' ]}"} qw(trace_id span_id)

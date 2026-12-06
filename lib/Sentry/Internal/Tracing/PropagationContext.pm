@@ -5,6 +5,7 @@ use Scalar::Util                              qw(looks_like_number);
 use Sentry::Internal::Id::Span                ();
 use Sentry::Internal::Id::Trace               ();
 use Sentry::Internal::Logger                  qw(logger);
+use Sentry::Internal::Text                    qw(truncate);
 use Sentry::Internal::Random                  qw(random);
 use Sentry::Internal::Tracing::Baggage        qw(sentry_entries);
 use Sentry::Internal::Tracing::SamplingMethod ();
@@ -37,6 +38,9 @@ has _dynamic_sampling_context => undef;
 
 use constant _SAMPLE_RAND_PRECISION => 1_000_000;
 
+# A header comes from anywhere: the log shows its start
+use constant _MAX_LOGGED_HEADER => 100;
+
 # traceid-spanid[-sampled]; the ids are checked by their classes
 use constant _SENTRY_TRACE => qr/\A\s*(\w+)-(\w+)(?:-([01]))?\s*\z/a;
 
@@ -52,8 +56,11 @@ sub from_incoming ($class, %args) {
   $trace_id       = Sentry::Internal::Id::Trace->parse($trace_id);
   $parent_span_id = Sentry::Internal::Id::Span->parse($parent_span_id);
   if (!$trace_id || !$parent_span_id) {
-    logger->log("Invalid sentry-trace header, starting a new trace: $header",
-      __PACKAGE__);
+    logger->log(
+      'Invalid sentry-trace header, starting a new trace: '
+        . truncate($header, _MAX_LOGGED_HEADER),
+      __PACKAGE__
+    );
     return undef;
   }
 
