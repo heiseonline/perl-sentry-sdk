@@ -868,10 +868,16 @@ subtest 'locks, fetches and the source of slow statements' => sub {
 # The code that sent an outgoing request (threshold 0 in frontend.pl): of a
 # blocking request, and of one whose response came in the event loop
 subtest 'source of outgoing requests' => sub {
-  for my $call (['LWP::UserAgent', $lwp], ['Mojo::UserAgent', $mojo]) {
-    my ($client, $span) = $call->@*;
+  # The plugin names route actions after their route (Sub::Util); the
+  # Mojo::UserAgent call sits in a callback inside the action
+  for my $call (
+    ['LWP::UserAgent',  $lwp,  'main::GET /orders/:id'],
+    ['Mojo::UserAgent', $mojo, 'main::__ANON__'],
+    )
+  {
+    my ($client, $span, $function) = $call->@*;
     my $data = $span ? $span->{data} : {};
-    is $data->{'code.function.name'}, 'main::__ANON__', "$client: the function that sent it";
+    is $data->{'code.function.name'}, $function, "$client: the function that sent it";
     like $data->{'code.file.path'}, qr{frontend\.pl\z}, "$client: its file";
     like $data->{'code.line.number'}, qr/\A[1-9][0-9]*\z/, "$client: its line";
   }
