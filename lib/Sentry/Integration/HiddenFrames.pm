@@ -19,6 +19,10 @@ use constant {
 # closure of _carp_caller: the reader, the iterator, _carp_visible
 use constant _READER_DEPTH => 3;
 
+# The versions of Carp whose internals (_cgc, the entries below) the tests
+# run with: those of the perls 5.30 to 5.44 and of CPAN
+use constant _CARP_VERSIONS => { map { ($_ => 1) } qw(1.50 1.52 1.54) };
+
 # The entries of Carp's messages: carp, croak, confess, cluck, longmess and
 # shortmess all call one of them by name
 use constant _CARP_ENTRIES => qw(shortmess_heavy longmess_heavy);
@@ -39,25 +43,7 @@ our $Carp_stack;    ## no critic (Variables::ProhibitPackageVars)
 # target on its own: one that changed does not take the others along.
 sub install ($self) {
 
-  # Carp walks the stack by the caller() _cgc returns (a
-  # CORE::GLOBAL::caller if there is one), frame by frame, from the
-  # innermost each time: the stack is folded once per message
-  for my $entry (_CARP_ENTRIES) {
-    _wrap(
-      'Carp', $entry,
-      sub ($orig, @args) {
-        local $Carp_stack = _is_on() ? {} : undef;    ## no critic (Variables::ProhibitLocalVars)
-        return $orig->(@args);
-      }
-    );
-  }
-  _wrap(
-    'Carp', '_cgc',
-    sub ($orig) {
-      my ($caller) = $orig->();
-      return $Carp_stack ? _carp_caller($Carp_stack, $caller) : $caller;
-    }
-  );
+  Sentry::Integration::Patcher::when_loaded(Carp => \&_install_carp);
 
   # Devel::StackTrace records the stack when it is created, a wrapper of
   # its constructor would be part of it; its frames are made of the
@@ -89,17 +75,47 @@ sub install ($self) {
   return;
 }
 
-sub _wrap ($package, $method, $wrapper) {
-  Sentry::Integration::Patcher::when_loaded(
-    $package => sub {
-      return logger->warn(__PACKAGE__
-          . ": $package has no $method, its stack traces keep the SDK's"
-          . ' frames')
-        if !$package->can($method);
-      Sentry::Integration::Patcher::around($package, $method, $wrapper,
-        __PACKAGE__);
+# Carp walks the stack by the caller() _cgc returns (a CORE::GLOBAL::caller
+# if there is one), frame by frame, from the innermost each time: the stack
+# is folded once per message. These are internals of Carp, so only the
+# versions the tests ran with are changed.
+sub _install_carp () {
+  return logger->log(__PACKAGE__
+      . ": Carp $Carp::VERSION is none of the versions known, its messages"
+      . " keep the SDK's frames")
+    if !_CARP_VERSIONS->{ $Carp::VERSION // '' };
+
+  for my $entry (_CARP_ENTRIES) {
+    _around(
+      'Carp', $entry,
+      sub ($orig, @args) {
+        local $Carp_stack = _is_on() ? {} : undef;    ## no critic (Variables::ProhibitLocalVars)
+        return $orig->(@args);
+      }
+    );
+  }
+  _around(
+    'Carp', '_cgc',
+    sub ($orig) {
+      my ($caller) = $orig->();
+      return $Carp_stack ? _carp_caller($Carp_stack, $caller) : $caller;
     }
   );
+  return;
+}
+
+sub _wrap ($package, $method, $wrapper) {
+  Sentry::Integration::Patcher::when_loaded(
+    $package => sub { _around($package, $method, $wrapper) });
+  return;
+}
+
+sub _around ($package, $method, $wrapper) {
+  return logger->warn(__PACKAGE__
+      . ": $package has no $method, its stack traces keep the SDK's frames")
+    if !$package->can($method);
+  Sentry::Integration::Patcher::around($package, $method, $wrapper,
+    __PACKAGE__);
   return;
 }
 
@@ -319,11 +335,22 @@ message, as far as Carp asks. A C<croak> takes some 0.04 ms longer at a
 depth of 30 frames, growing with the depth of the stack.
 
 Sentry's own stack traces leave the SDK's frames out with or without this
-integration. Those of exceptions with a stack trace of their own
-(L<Devel::StackTrace>, L<Mojo::Exception>) lose the frame of the
-framework's glue for the Plack middleware and the Mojolicious plugin
-(C<Plack::Component>'s C<to_app> closure, the closures of Mojolicious' hook
-chain), as without the SDK.
+integration, and the frame of the framework's glue for the Plack
+middleware and the Mojolicious plugin (C<Plack::Component>'s C<to_app>
+closure, the closures of Mojolicious' hook chain) as well.
+
+=head2 Versions of Carp
+
+The integration changes internals of L<Carp> (C<_cgc>, C<shortmess_heavy>,
+C<longmess_heavy>), so only in the versions the SDK's tests run with: 1.50,
+1.52 and 1.54, those of perl 5.30 to 5.44 and of CPAN. With another
+version Carp stays as it is, its messages keep the SDK's frames, and the
+SDK logs so when debugging (see L<Sentry::SDK/"debug">);
+L<Devel::StackTrace> and L<Mojo::Exception> are cleaned anyway.
+
+A new version of Carp is added to C<_CARP_VERSIONS> in this module once
+the tests (F<t/integration-hidden-frames.t>) pass with it, e.g. in CI with
+the new perl.
 
 The Mojolicious plugin names anonymous actions after their route (see
 L<Mojolicious::Plugin::SentrySDK>), also in these stack traces.

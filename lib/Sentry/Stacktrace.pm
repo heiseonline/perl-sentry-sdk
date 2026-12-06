@@ -299,6 +299,9 @@ sub _build_frames ($self) {
       ? ($filename->path, $filename->name)
       : ($origin->abs_path($filename), $origin->filename($filename));
 
+    # The framework's glue calling a layer of the SDK, which would not be
+    # on the stack without it (see register_frame_filter), as in the stack
+    # traces of the application (see Sentry::Integration::HiddenFrames)
     push @frames,
       Sentry::Stacktrace::Frame->new(
         module   => _names_code($module) ? $package : undef,
@@ -311,7 +314,7 @@ sub _build_frames ($self) {
         : $origin->is_in_app($package, $filename),
         include_source_context => $self->_includes_source_of($abs_path),
         vars                   => $vars,
-      );
+      ) if !exists $Layer_entries{$subroutine};
 
     ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
       if $subroutine ne '(eval)';
@@ -447,7 +450,8 @@ C<dies>: calling it is part of a die (C<croak $error> rethrows C<$error>).
 
 With C<SDK_CODE>: the subroutines a framework calls in front of the
 application's code through glue of its own (a middleware's C<call>, hooks).
-Without the SDK neither would be on the stack, see L</"is_sdk_call">.
+Without the SDK neither would be on the stack: the frame of the glue is
+left out of stack traces, see L</"is_sdk_call">.
 
 =back
 

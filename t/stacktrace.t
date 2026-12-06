@@ -513,6 +513,24 @@ describe 'Sentry::Stacktrace' => sub {
         [[2, 0]];
     };
 
+    # Also in Sentry's stack traces, which recorded the stack unfolded
+    it 'leaves the framework\'s glue out of Sentry\'s frames' => sub {
+      my $stacktrace = Sentry::Stacktrace->new(
+        caller_frames => [
+          ['My::Layer', '/sdk/My/Layer.pm', 1, 'My::App::handler'],
+          [
+            'Plack::Component', '/lib/Plack/Component.pm',
+            2,                  'My::Layer::call'
+          ],
+          ['main', '/app/app.pl', 3, 'Plack::Component::__ANON__'],
+          ['main', '/app/app.pl', 4, 'main::serve'],
+        ]
+      );
+
+      is_deeply summary($stacktrace),
+        [[undef, 4, undef], [undef, 3, 'main::serve']];
+    };
+
     it 'knows only the subroutines of a layer the framework calls' => sub {
       is_deeply $visible->(
         ['My::App', 'app.pl', 1, 'My::Layer::__ANON__'],

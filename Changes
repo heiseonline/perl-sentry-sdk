@@ -368,10 +368,14 @@ Revision history for Sentry-SDK
       of such frames into the application's call that entered it, so that
       the stack traces are the same as without the SDK; calls of the SDK's
       API with a callback keep its frames. Disable it to see the SDK's
-      frames, e.g. when debugging the SDK. Sentry's own stack traces left
-      these frames out already; those of exceptions with a stack trace of
-      their own now also lack the frame of Plack's or Mojolicious' glue
-      for the SDK's middleware or hook, which is not in the application.
+      frames, e.g. when debugging the SDK. Carp is changed only in the
+      versions the tests run with (those of perl 5.30 to 5.44 and of
+      CPAN), others stay as they are. Sentry's own stack traces left these
+      frames out already; they now also leave out the frame of Plack's or
+      Mojolicious' glue for the SDK's middleware or hooks
+      (Plack::Component's to_app closure, Mojolicious' hook chain), which
+      is no code of the application. Issues whose stack traces had such a
+      frame may be grouped anew once.
     - FastCGI: a request a loop left without Finish ends at exit before
       the pending events are sent, so that its transaction goes out with
       them within shutdown_timeout, instead of afterwards. The SDK's work

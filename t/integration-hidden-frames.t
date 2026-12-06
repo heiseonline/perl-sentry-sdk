@@ -65,15 +65,21 @@ my $Has_log4perl = eval {
   }
 
   # Exceptions with a stack trace of their own
-  sub throw ($self) {
-    @main::Errors = (
-      (eval { My::Error->throw('thrown'); 1 } ? () : $@),
-      $Has_mojo
-      ? (eval { Mojo::Exception->throw('thrown'); 1 } ? () : $@)
-      : (),
-    );
-    return 'ok';
-  }
+  sub throw ($self) { main::throw(); return 'ok' }
+}
+
+# Exceptions with a stack trace of their own, and a string, whose stack the
+# SDK's die handler records
+sub throw () {
+  @main::Errors = map { _error_of($_) } sub { My::Error->throw('thrown') },
+    $Has_mojo ? sub { Mojo::Exception->throw('thrown') } : (),
+    sub { die "thrown\n" };
+  return;
+}
+
+# A copy: $@ itself would change with the next eval
+sub _error_of ($code) {
+  return eval { $code->(); 1 } ? undef : $@;
 }
 
 # What the application sees of the stack, the same code in each framework:
@@ -194,10 +200,10 @@ sub _without_request_details ($seen) {
     =~ s/(EV::IO=SCALAR\(0xADDR\)'?), \d+/$1, EVENTS/gr;
 }
 
-# Thrown in a run mode, as sent: without variables differing per call on
+# Thrown in a request, as sent: without variables differing per call on
 # the stack
-sub sent_exceptions () {
-  cgiapp_request('throw');
+sub sent_exceptions ($request) {
+  $request->();
   return [
     map {
       decode_json(_without_addresses(encode_json(
@@ -249,12 +255,21 @@ describe 'Sentry::Integration::HiddenFrames' => sub {
   # The SDK's frames are left out of Sentry's stack traces anyway: those
   # of exceptions with a Devel::StackTrace are the same with the frames
   # folded
+  # Including the framework's glue for the Plack middleware, which the
+  # stack traces of the exceptions lack with the integration
   it 'leaves the stack traces sent to Sentry alone' => sub {
+    my $plack = $Has_plack && Plack::Builder::builder(sub {
+      Plack::Builder::enable('SentrySDK');
+      sub ($env) { throw(); [200, [], ['ok']] };
+    });
     my @sent = map {
       init(disabled_integrations => $_
         ? ['Sentry::Integration::HiddenFrames']
         : []);
-      sent_exceptions();
+      [
+        sent_exceptions(sub { cgiapp_request('throw') }),
+        $plack ? sent_exceptions(sub { psgi_request($plack) }) : (),
+      ];
     } 0, 1;
 
     is_deeply $sent[0], $sent[1];
