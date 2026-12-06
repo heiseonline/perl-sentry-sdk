@@ -542,10 +542,10 @@ it started, as L<Sentry::SDK/"ignore_current_request"> does for the unit of
 work running now; on other spans it warns and does nothing. C<is_ignored> tells whether the
 span's root span was ignored that way.
 
-=head2 sampled, is_recording, is_root_span, has_ended
+=head2 sampled, is_recording, has_ended
 
-True for recorded spans (false for L<Sentry::Tracing::NoopSpan>s), whether
-the span is a root span, and whether it has ended.
+True for recorded spans (false for L<Sentry::Tracing::NoopSpan>s), and
+whether the span has ended.
 
 =head1 CONSTANTS
 
@@ -565,11 +565,12 @@ Spans are started with L<Sentry::SDK/"start_span">.
 
 The seconds since the span started, by the monotonic clock.
 
-=head2 root_span
+=head2 root_span, is_root_span
 
 The span started without parent in this service (the segment of the
 protocol) whose tree the span belongs to: the span of the request or job,
-the span itself if it has no parent here.
+the span itself if it has no parent here; and whether the span is that
+one.
 
 =head2 is_own
 
