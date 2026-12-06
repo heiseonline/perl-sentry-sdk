@@ -19,7 +19,7 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 # (see DBIx::Class::Carp)
 sub _skip_namespace_frames ($class) {'^Sentry::'}    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
 
-our @EXPORT_OK = qw(guarded);
+our @EXPORT_OK = qw(guarded run_in_span);
 
 # Of the integration recording with it (see Sentry::Integration::Base)
 has origin      => 'auto';
@@ -88,6 +88,12 @@ sub _in_span ($self, $parent, $span_context, $active, $code, $on_finish) {
     = $parent
     && $self->tracing
     && guarded(sub { $self->_start_span($parent, $span_context, $active) });
+  return run_in_span($span, $code, $on_finish);
+}
+
+# Calls $code->($span) in the caller's context and finishes $span (if any)
+# as in_span does, also for a span the application started
+sub run_in_span ($span, $code, $on_finish = undef) {
 
   # Finishes the span while perl unwinds, without catching the exception:
   # a rethrow would call the application's die handler once more
@@ -289,6 +295,15 @@ response attributes, before the span ends; failures in it are logged.
 C<$error> is the exception C<$code> died with, if perl tells (it does not
 for one ending the program while the die handler is disabled). C<$!> and
 C<$?> are left as C<$code> left them.
+
+=head2 run_in_span
+
+  use Sentry::Instrumentation qw(run_in_span);
+  my @result = run_in_span($span, $code, $on_finish);
+
+A function: calls C<< $code->($span) >> and ends C<$span> as L</"in_span">
+does, for a span already started (e.g. by L<Sentry::SDK/"start_span">).
+C<$span> and C<$on_finish> may be undef.
 
 =head2 in_active_span
 

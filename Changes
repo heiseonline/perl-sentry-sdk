@@ -33,6 +33,15 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Sentry::SDK->start_span takes a block: start_span(\%options,
+      sub ($span) { ... }) runs it with the new span (active, unless
+      active => 0) and ends the
+      span when the block is left, also if it dies or loop control leaves
+      it. A block that dies gives the span status error; its exception
+      passes unchanged, without being caught and rethrown. Returns what
+      the block returns, in the caller's context. The block runs also
+      while the span is not recorded or the SDK is not initialized.
+
     - A periodic session flusher for workers waiting for requests, as
       pre-aggregation in the sessions spec asks: where a sender process
       sends (PSGI servers, FastCGI loops), the worker hands over the count
