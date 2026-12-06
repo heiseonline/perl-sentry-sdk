@@ -435,14 +435,16 @@ DSN; with C<send_client_reports> off, they record nothing.
 
 See L<Sentry::Transport/"is_healthy">. False while Sentry rate-limits any
 category, while sending is suspended after network errors (see
-L<Sentry::SDK/"SENDING">), while the sender process reported either of
-them or its queue (L<Sentry::SDK/"transport_queue_size">) or socket is
-full, and while L<Mojo::IOLoop> has as many requests pending as it takes.
-Unlike sentry-python, only rate limits of transactions, spans or all
-categories count: a limit of e.g. logs does not sample traces down that
-Sentry still takes. Sending without sender process and event loop, a
-slow Sentry that still answers within L<Sentry::SDK/"http_timeout"> does
-not count; only its network errors do, by the backoff they cause.
+L<Sentry::SDK/"SENDING">), while the sender process reported either of them
+or its queue (L<Sentry::SDK/"transport_queue_size">) or socket is full, and
+while L<Mojo::IOLoop> has as many requests pending as it takes. Of the rate
+limits
+L<backpressure|https://develop.sentry.dev/sdk/telemetry/traces/backpressure/#conditions>
+checks, only those of transactions, spans or all categories count: a limit
+of e.g. logs does not sample traces down that Sentry still takes. Sending
+without sender process and event loop, a slow Sentry that still answers
+within L<Sentry::SDK/"http_timeout"> does not count; only its network
+errors do, by the backoff they cause.
 
 =head2 aggregates_sessions
 

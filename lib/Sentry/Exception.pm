@@ -372,8 +372,8 @@ for a class know better.
   );
 
 Registers how exceptions of a class (and its subclasses) are described,
-like the integrations of sentry-python and sentry-ruby know the exceptions
-of their libraries. Each hook gets the L<Sentry::Exception>, whose
+so that integrations describe the exceptions of their libraries.
+Each hook gets the L<Sentry::Exception>, whose
 C<reported> is the thrown object. A hook returning undef (or an empty
 list), or dying, knows nothing: the SDK finds out by itself, as for any
 object. For each hook, that of the closest class in the object's

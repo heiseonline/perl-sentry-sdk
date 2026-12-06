@@ -855,9 +855,9 @@ subtest 'locks, fetches and the source of slow statements' => sub {
   my ($stock) = grep { $_->{description} =~ /\ASELECT sku, quantity\s+FROM stock/ } spans($report, op => 'db');
   ok $stock, 'fetched: the span of the statement';
   my ($slow) = grep { $_->{description} =~ /SLEEP/ } spans($report, op => 'db');
-  # The function qualified with its package; a script has no module, so no code.namespace
-  is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function code.namespace) },
-    { 'code.function' => 'main::valued_skus', 'code.namespace' => undef }, 'slow: its function';
+  # The function qualified with its package, as code.function.name
+  is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function.name code.function code.namespace) },
+    { 'code.function.name' => 'main::valued_skus', 'code.function' => undef, 'code.namespace' => undef }, 'slow: its function';
   like $slow && $slow->{data}{'code.file.path'}, qr{frontend\.pl\z}, 'slow: its file';
   like $slow && $slow->{data}{'code.line.number'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
 };

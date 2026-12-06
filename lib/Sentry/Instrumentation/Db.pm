@@ -27,11 +27,12 @@ sub add_query_source ($self, $span) {
     include_source_context => 0);
   my $frame = first { $_->in_app } reverse $stacktrace->frames->@* or return;
 
+  # https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource:
+  # the function's name is fully qualified, so it holds the package
   my %source = (
-    'code.file.path'   => $frame->filename,
-    'code.line.number' => $frame->line,
-    'code.function'    => $frame->function,
-    'code.namespace'   => $frame->module,
+    'code.file.path'     => $frame->filename,
+    'code.line.number'   => $frame->line,
+    'code.function.name' => $frame->function,
   );
   $span->set_attribute($_ => $source{$_})
     for grep { defined $source{$_} } sort keys %source;
@@ -59,7 +60,7 @@ sub span_name ($self, $data, $parameterized = undef) {
 # section allows it in db.query.text, which server-side scrubbing reads.
 # Code making the query is called only then. Also returns whether the text
 # is the parameterized query, which is never scrubbed:
-# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
 sub query_text ($self, $parameterized, $query) {
   return ($parameterized, !!1)
     if !Sentry::Scope->get_client->get_options->{send_default_pii};
@@ -115,8 +116,10 @@ If the query took longer than
 L<Sentry::SDK/"enable_db_query_source, db_query_source_threshold_ms">, adds
 the innermost frame of the application's code (see
 L<Sentry::SDK/"in_app_include, in_app_exclude">) to the span, as
-C<code.file.path>, C<code.line.number>, C<code.function> and
-C<code.namespace>. Call it from the code ending the span, while the
+C<code.file.path>, C<code.line.number> and C<code.function.name> (fully
+qualified, e.g. C<My::Repository::find>), the attributes
+L<enableDbQuerySource|https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource>
+names. Call it from the code ending the span, while the
 application's call is still on the stack. Does nothing without span.
 
 =head2 span_name

@@ -248,7 +248,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ]];
   };
 
-  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization:
+  # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk:
   # the parameterized command is never scrubbed, the one with values is
   it 'leaves the parameterized command as it is' => sub {
     my $texts = sub ($pii) {
@@ -276,9 +276,9 @@ describe 'Sentry::Integration::MongoDB' => sub {
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.file.path'   => 't/integration-mongodb.t',
-        'code.line.number' => $outcome_line,
-        'code.function'    => 'main::__ANON__',
+        'code.file.path'     => 't/integration-mongodb.t',
+        'code.line.number'   => $outcome_line,
+        'code.function.name' => 'main::__ANON__',
       };
   };
 

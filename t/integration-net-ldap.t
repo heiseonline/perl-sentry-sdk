@@ -149,7 +149,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       ];
   };
 
-  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+  # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk
   it 'leaves the masked operation as it is' => sub {
     $ldap->search(
       base   => 'ou=Basic dXNlcjpwYXNz,dc=example,dc=com',
@@ -170,9 +170,9 @@ describe 'Sentry::Integration::NetLDAP' => sub {
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.file.path'   => 't/integration-net-ldap.t',
-        'code.line.number' => $line,
-        'code.function'    => 'main::__ANON__',
+        'code.file.path'     => 't/integration-net-ldap.t',
+        'code.line.number'   => $line,
+        'code.function.name' => 'main::__ANON__',
       };
   };
 

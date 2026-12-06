@@ -5,7 +5,7 @@ use Local::Spec;
 use Sentry::SDK  ();
 use Sentry::Test ();
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing:
 # what the application sets itself is sent as it set it. What integrations
 # collect is scrubbed when they collect it (t/instrumentation.t).
 
