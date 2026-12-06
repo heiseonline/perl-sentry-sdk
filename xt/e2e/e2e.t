@@ -315,6 +315,7 @@ my @expected = (
   [frontend => 'transaction', '/recommendations/'],
   [account  => 'transaction', '#redeem'],
   [account  => 'error',       '#redeem'],
+  [account  => 'client_error', '#redeem'],
   [frontend => 'transaction', '/vouchers/'],
   [frontend => 'error',       '/vouchers/'],
   [account  => 'transaction', '#recycle'],
@@ -359,6 +360,7 @@ my @expected = (
   [frontend => 'transaction', '/parcels/'],
   [account  => 'transaction', '#export'],
   [frontend => 'error',       '/parcels/'],
+  [frontend => 'client_error', '/parcels/'],
   [backend  => 'transaction', '/graphql'],
   (map { [backend => 'transaction', $_] }
     qw(/transfers/1 /transfers/2 /deliveries/3 /stocktakes/4 /recounts/3/hold /recounts/3/wait)),
@@ -919,8 +921,8 @@ subtest 'database transactions' => sub {
     'lock: over once the holder commits';
 };
 
-# GraphQL errors are no event of their own: the application's error after
-# them is, with the GraphQL request
+# GraphQL errors are an event of their own (capture_failed_requests), and
+# the application's error after them has the GraphQL request
 subtest 'GraphQL client' => sub {
   my $parcel = $event{'frontend transaction /parcels/'} or return fail 'no transaction of the parcel';
   my ($call) = spans($parcel, op => 'http.client');
@@ -939,10 +941,18 @@ subtest 'GraphQL client' => sub {
     'error: the GraphQL request';
   ok !exists $stored->{request}{data}, 'error: without its document and variables (no PII)';
   like $stored->{exception}{values}[-1]{value}, qr/"message":"no shipment 7"/, 'error: the application\'s, with the errors';
-  my ($crumb) = grep { ($_->{category} // '') eq 'graphql' } ($stored->{breadcrumbs}{values} // [])->@*;
-  is_deeply $crumb && { $crumb->%{qw(type)}, map { ($_ => $crumb->{data}{$_}) } qw(graphql.operation.type graphql.operation.name) },
-    { type => 'error', 'graphql.operation.type' => 'query', 'graphql.operation.name' => 'ShipmentStatus' },
+  my ($crumb) = grep { ($_->{type} // '') eq 'graphql' } ($stored->{breadcrumbs}{values} // [])->@*;
+  is_deeply $crumb && { $crumb->%{qw(category level)}, map { ($_ => $crumb->{data}{$_}) } qw(operation_type operation_name) },
+    { category => 'query', level => 'error', operation_type => 'query', operation_name => 'ShipmentStatus' },
     'error: breadcrumb of the failed request';
+
+  is $count{'frontend client_error /parcels/'}, 1, 'client error: one event';
+  my $client_error = $event{'frontend client_error /parcels/'} or return fail 'no client error of the parcel';
+  my $client = api("projects/$org/$project/events/$client_error->{id}/json/");
+  is_deeply [ $client->{exception}{values}[-1]->@{qw(type value)}, $client->{fingerprint} ],
+    [ 'GraphQLClientError', 'GraphQL request failed: query ShipmentStatus', ['ShipmentStatus', 'query', '200'] ],
+    'client error: the operation, fingerprinted by operation and status';
+  is $client->{contexts}{trace}{trace_id}, $error->{contexts}{trace}{trace_id}, 'client error: in the trace of the request';
   is_deeply [$json->encode($stored) =~ /(e2e-secret-\w+)/g], [], 'error: without the credentials';
 };
 
@@ -1276,6 +1286,7 @@ subtest 'hypnotoad hot deployment' => sub {
 subtest 'error across Mojolicious and FastCGI' => sub {
   my $redeem   = $event{'account transaction #redeem'};
   my $error    = $event{'account error #redeem'};
+  my $failed   = $event{'account client_error #redeem'};
   my $voucher  = $event{'frontend error /vouchers/'};
   my $vouchers = $event{'frontend transaction /vouchers/'};
   plan skip_all => 'not in Sentry' if !$redeem || !$error || !$voucher || !$vouchers;
@@ -1292,6 +1303,16 @@ subtest 'error across Mojolicious and FastCGI' => sub {
     'Mojolicious: in the root span of its request';
   is $voucher->{contexts}{trace}{trace_id}, $error->{contexts}{trace}{trace_id},
     'both in one trace';
+
+  # The failed call of the FastCGI application, without personal data
+  my $stored = $failed && api("projects/$org/$project/events/$failed->{id}/json/");
+  is_deeply $stored && [
+    $stored->{exception}{values}[-1]->@{qw(type value)},
+    exists $stored->{request}{headers}, $stored->{contexts}{response}{status_code},
+    $stored->{contexts}{trace}{trace_id},
+  ],
+  [ 'HTTPClientError', 'HTTP Client Error with status code: 500', !!0, 500, $error->{contexts}{trace}{trace_id} ],
+    'FastCGI: the failed call as client error, without headers';
 };
 
 subtest 'backend requests continue the trace of the calls' => sub {
@@ -1409,9 +1430,20 @@ done_testing;
 # Messages never count (https://develop.sentry.dev/sdk/telemetry/sessions/,
 # since 1.7.0), but one with attach_stacktrace is of type error by its
 # synthetic exception, e.g. the warning of the stock alert. Its level tells
-# it apart; Sentry's search has no field for synthetic exceptions.
+# it apart; Sentry's search has no field for synthetic exceptions. Client
+# errors (see is_client_error) are left out: here each comes with the
+# application's own error of its request, whose session errs once.
 sub is_session_error ($row) {
   return $row->{'event.type'} eq 'error' && any { ($row->{level} // '') eq $_ } qw(error fatal);
+}
+
+# The error the SDK captures for a failed outgoing request, as type
+# "client_error": apart from the application's own error of the request
+sub is_client_error ($row) {
+  my $types = $row->{'error.type'} // [];
+  return $row->{'event.type'} eq 'error'
+    && any { $_ eq 'HTTPClientError' || $_ eq 'GraphQLClientError' }
+    ref $types ? $types->@* : $types;
 }
 
 # The events (errors, messages, feedback) and root spans of @expected found
@@ -1420,7 +1452,8 @@ sub wait_for_events () {
   my $deadline = time + WAIT_SENTRY;
   my $events   = join '&', "project=$project_id", 'statsPeriod=1h',
     'per_page=100', "query=e2e_run:$run",
-    map {"field=$_"} qw(id event.type transaction url server_name product_kind level);
+    map {"field=$_"}
+    qw(id event.type error.type transaction url server_name product_kind level);
   my $roots = $http->www_form_urlencode({
     project => $project_id, statsPeriod => '1h', per_page => 100, dataset => 'spans',
     query   => "e2e_run:$run is_transaction:true",
@@ -1439,6 +1472,7 @@ sub wait_for_events () {
       } } api_rows("organizations/$org/events/?$roots"),
     );
     for my $row (@rows) {
+      $row->{'event.type'} = 'client_error' if is_client_error($row);
       $ids{"$row->{server_name} $row->{'event.type'}"}{ $row->{id} } = 1;
       $session_errors{ $row->{id} } = 1 if is_session_error($row);
       for my $expected (@expected) {
