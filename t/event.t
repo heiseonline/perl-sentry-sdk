@@ -38,6 +38,20 @@ describe 'Sentry::Event' => sub {
         [qw(Sentry::Event::Feedback Sentry::Event::Error Sentry::Event::Error)];
     };
 
+    it 'has an accessor for each field it knows' => sub {
+      my %data = (
+        logger      => 'cron',
+        level       => 'warning',
+        tags        => { a => 1 },
+        fingerprint => ['x'],
+      );
+      my $event = Sentry::Event->from_hash(\%data);
+
+      is_deeply {
+        map { ($_ => $event->$_) } keys %data
+      }, \%data;
+    };
+
     it 'dies for data that is no hash' => sub {
       is_deeply [
         map {
@@ -239,22 +253,16 @@ describe 'Sentry::Event' => sub {
         ];
     };
 
-    it
-      'adds what is known of its trace, if the context given is of another' =>
+    it 'adds what is known of its trace without dynamic sampling context' =>
       sub {
-        my $event = Sentry::Event->from_hash({
+        my $envelope = Sentry::Event->from_hash({
           event_id => 'abc',
           release  => '1.0',
           contexts => { trace => { trace_id => 'mine' } }
-        });
+        })->to_envelope($dsn);
 
-        is_deeply [
-          map { $event->to_envelope($dsn, $_)->headers->{trace} } undef,
-          { trace_id => 'other', release => 'head-1.0' }
-        ],
-        [({ trace_id => 'mine', public_key => 'public', release => '1.0' })
-          x 2
-        ];
+        is_deeply $envelope->headers->{trace},
+        { trace_id => 'mine', public_key => 'public', release => '1.0' };
       };
 
     it 'has no trace header without trace context' => sub {

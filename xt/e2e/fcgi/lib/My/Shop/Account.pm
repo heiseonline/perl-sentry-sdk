@@ -340,7 +340,7 @@ sub feedback {
   my $event_id = Sentry::SDK->capture_exception($@);
   my $feedback_id = Sentry::SDK->capture_feedback(
     { message => "I was charged twice for order $id", name => 'Jane Doe',
-      email => 'jane@example.com', associated_event_id => $event_id },
+      contact_email => 'jane@example.com', associated_event_id => $event_id },
     { attachments => [{ bytes => "\x89PNG", filename => 'screen.png', content_type => 'image/png' }] });
   Sentry::SDK->logger->warn('Order %s charged twice', [$id], { 'order.id' => 0 + $id });
   Sentry::SDK->metrics->count('support.feedback');

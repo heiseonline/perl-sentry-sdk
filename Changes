@@ -331,9 +331,10 @@ Revision history for Sentry-SDK
     - attach_stacktrace adds the stack of a message's capture as synthetic
       exception (mechanism synthetic), no longer as current thread, as the
       spec asks (https://develop.sentry.dev/sdk/telemetry/errors/#capturemessage):
-      Sentry titles such messages by the function of the top frame. The
-      synthetic exception is no error of the session, and ignore_errors
-      does not apply to it.
+      Sentry titles such messages by the function of the top frame, and
+      they are regrouped once. The synthetic exception is no error of the
+      session, and ignore_errors does not apply to it. Events without
+      message (capture_event with other data) no longer get a stack trace.
     - Messages and exception values are no longer cut at
       max_value_length: Relay limits them, and the spec asks SDKs not to
       (https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/).
@@ -349,8 +350,8 @@ Revision history for Sentry-SDK
       trace.
     - capture_event with data that is no hash is counted as invalid in
       the client reports, no longer as internal_sdk_error. Fields of an
-      event in the wrong shape (e.g. tags that are no hash) are left out
-      with a warning.
+      event in the wrong shape (e.g. tags or a logentry that are no hash)
+      are left out with a warning.
     - Scrubbing leaves what the application sets alone, as the data
       collection spec demands for user-set data: the user, extra data,
       contexts, and the attributes of logs and metrics are sent as set;
@@ -440,11 +441,10 @@ Revision history for Sentry-SDK
       queue_overflow).
     - The way of an event through the client is a pipeline of named steps
       (Sentry::Client::EventPipeline) in the order of the spec's event
-      pipeline: defaults, attach_stacktrace, serialize_stacktraces,
-      capture_context, attachments, scope, error_processors,
-      event_processors, integrations, global_processors, ignore_errors,
-      normalize, scrub, before_send, tags, grouping, session, sample_rate
-      and send; feedback skips filtering, sampling, stack traces, grouping
+      pipeline: defaults, attach_stacktrace, capture_context,
+      attachments, scope, error_processors, event_processors,
+      integrations, global_processors, ignore_errors, normalize, scrub,
+      before_send, grouping, session, sample_rate and send; feedback skips filtering, sampling, stack traces, grouping
       and sessions and is validated after before_send_feedback. The debug
       log names the step that dropped an event, the error log the step or
       processor that failed. Sentry::Scope->apply_to_event only applies the

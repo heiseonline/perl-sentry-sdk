@@ -10,6 +10,7 @@ use Sentry::Client::EventPipeline;
 use Sentry::JSON qw(true);
 use Sentry::Logger;
 use Sentry::Scope;
+use Sentry::Tracing::PropagationContext;
 use Sentry::Transport::Memory;
 
 describe 'Sentry::Client::EventPipeline' => sub {
@@ -78,34 +79,71 @@ describe 'Sentry::Client::EventPipeline' => sub {
   };
 
   # https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/:
-  # the envelope header, no field of the event
+  # the envelope header, no field of the event. The one the head of the
+  # trace made is passed on as it is, also without trace_id.
   it 'sends the dynamic sampling context of the scope in the header only' =>
     sub {
       my $memory = Sentry::Transport::Memory->new;
-      my $seen;
+      my @seen;
       $client = Sentry::Client->new(
         transport => $memory,
         _options  => {
           default_integrations => 0,
           release              => '1.0',
-          before_send          => sub ($event, $) { $seen = $event; $event },
+          before_send          => sub ($event, $) {
+            push @seen, { $event->{contexts}{trace}->%* };
+            $event->{contexts}{trace} = { trace_id => 'f' x 32 }
+            if $event->{message} eq 'relinked';
+            return $event;
+          },
         }
       );
-      my $scope = Sentry::Scope->new(client => $client);
-      $client->capture_message('linked', undef, undef, $scope);
-      my ($envelope) = $memory->envelopes->@*;
-      my $trace = $scope->propagation_context;
+      my $trace_id = 'a' x 32;
+      my $scope    = Sentry::Scope->new(client => $client);
+      $scope->propagation_context(
+        Sentry::Tracing::PropagationContext->from_incoming(
+          sentry_trace => "$trace_id-bbbbbbbbbbbbbbbb-1",
+          baggage      =>
+          'sentry-sample_rate=0.5,sentry-sample_rand=0.250000,sentry-release=head',
+        )
+      );
+      $client->capture_message($_, undef, undef, $scope)
+      for qw(linked relinked);
+      my $span_id = $scope->propagation_context->span_id->to_string;
 
       is_deeply [
-        $envelope->headers->{trace}, $memory->events->[0]{contexts}{trace},
-        $seen->{contexts}{trace}
+        [map { $_->headers->{trace} } $memory->envelopes->@*],
+        [map { $_->{contexts}{trace} } $memory->events->@*],
+        \@seen
       ],
       [
-        $scope->dynamic_sampling_context,
-        ({
-          trace_id => $trace->trace_id->to_string,
-          span_id  => $trace->span_id->to_string
-        }) x 2
+        [
+          {
+            sample_rate => '0.5',
+            sample_rand => '0.250000',
+            release     => 'head'
+          },
+          {
+            trace_id    => 'f' x 32,
+            release     => '1.0',
+            environment => 'production'
+          },
+        ],
+        [
+          {
+            trace_id       => $trace_id,
+            span_id        => $span_id,
+            parent_span_id => 'b' x 16
+          },
+          { trace_id => 'f' x 32 },
+        ],
+        [
+          ({
+            trace_id       => $trace_id,
+            span_id        => $span_id,
+            parent_span_id => 'b' x 16
+          }) x 2
+        ],
       ];
     };
 

@@ -524,9 +524,14 @@ sub _event_trace ($self) {
   return (_trace($client, $self->span, $self->propagation_context), $client);
 }
 
-# The dynamic sampling context of that trace, for the envelope header
-sub dynamic_sampling_context ($self) {
+# The dynamic sampling context of that trace if it is the one of
+# $trace_id, for the envelope header of an event linked by it. Compared
+# by the trace, not by the context: one frozen from incoming baggage may
+# lack the trace id.
+sub dynamic_sampling_context_of ($self, $trace_id) {
   my ($trace, $client) = $self->_event_trace;
+  return undef
+    if !defined $trace_id || $trace->get_trace_context->{trace_id} ne $trace_id;
   return $trace->dynamic_sampling_context($client);
 }
 
@@ -1257,12 +1262,13 @@ Applies the data of this scope to an event and returns it. Its event
 processors run in the steps of L<Sentry::Client::EventPipeline>, as do
 the error processors and the global event processors.
 
-=head2 dynamic_sampling_context
+=head2 dynamic_sampling_context_of
 
-  my $context = $scope->dynamic_sampling_context;
+  my $context = $scope->dynamic_sampling_context_of($trace_id);
 
 The dynamic sampling context of the trace C<apply_to_event> links events
-by, which the envelope of the event carries as header.
+by, if it is the trace of C<$trace_id> (else C<undef>): the envelope of an
+event linked by it carries it as header.
 
 =head2 update
 

@@ -1,7 +1,7 @@
 package Sentry::Event::Feedback;
 use Sentry::Base 'Sentry::Event';
 
-use Sentry::Logger   qw(logger);
+use Sentry::Logger   ();
 use Sentry::Severity ();
 
 # User feedback: a feedback item, its fields in the feedback context
@@ -21,7 +21,7 @@ use constant _FIELDS => { map { ($_ => 1) }
 sub from_feedback ($class, $feedback) {
   my %feedback = $feedback->%*;
   if (my @unknown = sort grep { !_FIELDS->{$_} } keys %feedback) {
-    logger->warn("Ignoring unknown feedback fields @unknown");
+    Sentry::Logger::logger()->warn("Ignoring unknown feedback fields @unknown");
     delete @feedback{@unknown};
   }
 

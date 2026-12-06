@@ -139,10 +139,10 @@ describe 'Sentry::Scope' => sub {
       $tx->sample_rate(1)->set_name('/users', 'route');
       $scope->set_client($tracing);
 
-      is_deeply [
-        $scope->apply_to_event({})->{contexts}{trace},
-        $scope->dynamic_sampling_context
-        ],
+      my $trace = $scope->apply_to_event({})->{contexts}{trace};
+
+      is_deeply [$trace,
+        $scope->dynamic_sampling_context_of($trace->{trace_id})],
         [
           $span->get_trace_context,
           {
@@ -162,7 +162,7 @@ describe 'Sentry::Scope' => sub {
 
       is_deeply [
         $scope->apply_to_event({})->{contexts}{trace},
-        $scope->dynamic_sampling_context,
+        $scope->dynamic_sampling_context_of($context->trace_id->to_string),
         map { /\A[0-9a-f]+\z/ ? length : 0 } $context->trace_id,
         $context->span_id
         ],
@@ -187,7 +187,7 @@ describe 'Sentry::Scope' => sub {
 
       is_deeply [
         $scope->apply_to_event({})->{contexts}{trace},
-        $scope->dynamic_sampling_context
+        $scope->dynamic_sampling_context_of($context->trace_id->to_string)
         ],
         [
           {

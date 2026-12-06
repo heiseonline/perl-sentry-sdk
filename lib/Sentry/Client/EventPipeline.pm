@@ -209,12 +209,8 @@ sub _step_attachments ($self, $event, $capture) {
   return $event;
 }
 
-# Errors are linked by the trace of the scope (of the active span, or the
-# propagation context): its dynamic sampling context goes into the
-# envelope header (see the step send)
 sub _step_scope ($self, $event, $capture) {
   my $scope = $capture->scope or return $event;
-  $capture->dynamic_sampling_context($scope->dynamic_sampling_context);
   return $event->through(sub ($data) {
     $scope->apply_to_event($data);
   });
@@ -345,8 +341,9 @@ sub _step_session ($self, $event, $capture) {
 }
 
 # The envelope, with the attachments in the hint (before_send may have
-# added some as hashes, too) and the dynamic sampling context of the
-# scope's trace as header
+# added some as hashes, too) and, for an event linked by the scope's trace
+# (see Sentry::Scope/apply_to_event), its dynamic sampling context as
+# header: never a field of the event
 sub _step_send ($self, $event, $capture) {
   my $max_size = $self->options->{max_attachment_size};
   my @items    = (
@@ -355,7 +352,10 @@ sub _step_send ($self, $event, $capture) {
       map { _attachment_item($_, $max_size) }
       ($capture->hint->{attachments} // [])->@*
   );
-  $self->sender->send_event($event, $capture->dynamic_sampling_context, @items);
+  my $scope = $capture->scope;
+  my $sampling_context
+    = $scope && $scope->dynamic_sampling_context_of($event->trace_id);
+  $self->sender->send_event($event, $sampling_context, @items);
   return $event;
 }
 
@@ -500,8 +500,7 @@ the attachments of the hint and the scope, into the hint
 
 =item C<scope>
 
-the data of the scope (L<Sentry::Scope/"apply_to_event">), and the
-dynamic sampling context of its trace for the envelope header
+the data of the scope (L<Sentry::Scope/"apply_to_event">)
 
 =item C<error_processors>, C<event_processors>, C<integrations>, C<global_processors>
 
@@ -543,15 +542,16 @@ session alone
 =item C<send>
 
 the envelope (see L<Sentry::Event/"to_envelope">), with the crashed
-session, the attachments and the dynamic sampling context, to the
-transport
+session, the attachments and the dynamic sampling context of the scope's
+trace if the event is linked by it, to the transport
 
 =back
 
 Feedback passes C<defaults>, C<capture_context>, C<attachments>, C<scope>,
 C<event_processors>, C<integrations>, C<global_processors>, C<normalize>,
 C<scrub>, C<before_send_feedback>, C<validate> (drops feedback that
-L<Sentry::Event::Feedback> finds invalid, C<invalid>) and C<send>. A step of the SDK that dies drops the event with an error in the
+L<Sentry::Event::Feedback> finds invalid, C<invalid>) and C<send>. A step
+of the SDK that dies drops the event with an error in the
 log naming it (C<internal_sdk_error>); drops are logged with debug, naming
 the step. C<< Sentry::Client::EventPipeline->steps($type) >> returns the
 names of the steps of the item type C<event> or C<feedback>.

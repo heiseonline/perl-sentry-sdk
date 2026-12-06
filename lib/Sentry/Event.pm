@@ -4,7 +4,7 @@ use Sentry::Base -base;
 use Scalar::Util           qw(blessed);
 use Sentry::Envelope       ();
 use Sentry::Envelope::Item ();
-use Sentry::Logger         qw(logger);
+use Sentry::Logger         ();
 use Sentry::Util           qw(truncate without_empty);
 
 # An event on its way through the client (see
@@ -106,13 +106,15 @@ sub _checked ($kind, $name, $value) {
       && exists $value->{values} ? $value->{values} : $value;
     if (ref $values eq 'ARRAY') {
       my @hashes = grep { ref eq 'HASH' } $values->@*;
-      logger->warn("Leaving out the values of $name that are no hashes")
+      Sentry::Logger::logger()
+        ->warn("Leaving out the values of $name that are no hashes")
         if @hashes < $values->@*;
       return \@hashes;
     }
   }
   my $expected = $kind eq HASH_FIELD ? 'hash' : 'list';
-  logger->warn("Leaving out the event field $name, which is no $expected");
+  Sentry::Logger::logger()
+    ->warn("Leaving out the event field $name, which is no $expected");
   return undef;
 }
 
@@ -170,6 +172,12 @@ sub trace_context ($self) {
   return ref $trace eq 'HASH' ? $trace : undef;
 }
 
+# The id of the trace the event is linked by, undef if it is linked by none
+sub trace_id ($self) {
+  my $trace_id = ($self->trace_context // {})->{trace_id};
+  return defined $trace_id && !ref $trace_id ? "$trace_id" : undef;
+}
+
 # The parts filled with arbitrary data by the application or integrations
 # must not break serialization or bloat the event, e.g. SQL statements of
 # breadcrumbs or header values (see Sentry::Normalizer)
@@ -187,7 +195,8 @@ sub normalize ($self, $normalizer) {
 }
 
 # The envelope of the event, its item first, then those that come with it
-# (attachments)
+# (attachments). $sampling_context: the dynamic sampling context of the
+# event's trace, if the SDK has one (see Sentry::Scope/dynamic_sampling_context_of).
 sub to_envelope ($self, $dsn, $sampling_context = undef, @items) {
   my $envelope
     = Sentry::Envelope->for_items($dsn, $self->sdk, $self->to_envelope_item,
@@ -200,13 +209,10 @@ sub to_envelope ($self, $dsn, $sampling_context = undef, @items) {
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
-# Of the trace the event is linked by: the one given, which is frozen, if
-# it is of that trace; else what the event tells, e.g. if a hook linked it
-# to another trace
+# The one given, which is frozen; else what the event tells of its trace
 sub _dynamic_sampling_context ($self, $dsn, $sampling_context) {
-  my $trace_id = ($self->trace_context // {})->{trace_id} or return undef;
-  return $sampling_context
-    if $sampling_context && ($sampling_context->{trace_id} // '') eq $trace_id;
+  my $trace_id = $self->trace_id // return undef;
+  return $sampling_context if $sampling_context;
 
   my %context = (
     trace_id    => $trace_id,

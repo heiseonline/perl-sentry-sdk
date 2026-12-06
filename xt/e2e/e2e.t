@@ -352,7 +352,7 @@ my @expected = (
   [account  => 'error',       'price-export'],
   [backend  => 'transaction', '/returns/5'],
   [backend  => 'error',       '/returns/5'],
-  [account  => 'default',     'stock-alert'],
+  [account  => 'error',       'stock-alert'],
   [frontend => 'transaction', '/labels/'],
   [frontend => 'transaction', '/offers/'],
   [frontend => 'transaction', '/stock-report'],
@@ -783,14 +783,19 @@ subtest 'error caught and rethrown' => sub {
   ], 'the error and its cause';
 };
 
-# A message with attach_stacktrace: the stack of where it was captured
+# A message with attach_stacktrace: the stack of where it was captured, as
+# synthetic exception, which Sentry titles by the function of the top frame
+# (https://develop.sentry.dev/sdk/telemetry/errors/#synthetic-exceptions)
 subtest 'message with stack trace' => sub {
-  my $message = $event{'account default stock-alert'} or return fail 'no message of the job';
-  is_deeply { $message->%{qw(title message)} }, { title => 'stock of BOOK-1 low: 2 left', message => 'stock of BOOK-1 low: 2 left' },
+  my $message = $event{'account error stock-alert'} or return fail 'no message of the job';
+  is_deeply { $message->%{qw(title message)} }, { title => 'main::check_stock', message => 'stock of BOOK-1 low: 2 left' },
     'the message';
-  my $thread = ((entry($message, 'threads') // {})->{values} // [])->[0] // {};
-  is_deeply [map { $_->{function} } grep { $_->{function} } ($thread->{stacktrace}{frames} // [])->@*],
-    ['main::check_stock'], 'the stack of its place';
+  my $exception = ((entry($message, 'exception') // {})->{values} // [])->[0] // {};
+  is_deeply [
+    $exception->{value}, $exception->{mechanism}{synthetic},
+    [map { $_->{function} } grep { $_->{function} } ($exception->{stacktrace}{frames} // [])->@*],
+  ], ['stock of BOOK-1 low: 2 left', JSON::PP::true, ['main::check_stock']],
+    'the stack of its place as synthetic exception';
 };
 
 # Graphics::Magick through a subclass, under FastCGI, next to the database
