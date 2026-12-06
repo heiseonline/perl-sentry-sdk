@@ -238,7 +238,7 @@ Scrubbing filters credentials and, without `send_default_pii`, personal data in 
 
 ## Recipes
 
-Each recipe is run by a test in [`t/cookbook`](../t/cookbook), so the code works as shown.
+Each recipe is run by a test in [`xt/cookbook`](../xt/cookbook), so the code works as shown.
 
 <details>
 <summary><b>Attach the user and the tenant to every error</b></summary>

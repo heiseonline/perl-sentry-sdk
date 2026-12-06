@@ -7,11 +7,11 @@ use Cwd qw(abs_path);
 our @EXPORT_OK = qw(recipe recipe_names);
 
 # The recipes of the README are its code blocks marked
-# <!-- recipe: name -->. The tests of t/cookbook run them as they are
+# <!-- recipe: name -->. The tests of xt/cookbook run them as they are
 # written there, so the README cannot drift from what works.
 
 use constant README => abs_path(__FILE__)
-  =~ s{t/lib/Local/Recipe\.pm\z}{.github/README.md}r;
+  =~ s{xt/cookbook/lib/Local/Recipe\.pm\z}{.github/README.md}r;
 
 sub _readme () {
   open my $fh, '<:encoding(UTF-8)', README

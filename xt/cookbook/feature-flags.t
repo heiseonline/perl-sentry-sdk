@@ -1,11 +1,11 @@
 use FindBin ();
-use lib "$FindBin::RealBin/../lib";
+use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../t/lib";
 use Local::Spec;
 
-use Local::Event  qw(error_event);
-use Local::Match  qw(hex_id is_matching of_type uuid);
-use Local::Recipe qw(recipe);
-use Sentry::JSON  qw(true);
+use Local::Cookbook qw(error_event);
+use Local::Match    qw(hex_id is_matching of_type uuid);
+use Local::Recipe   qw(recipe);
+use Sentry::JSON    qw(true);
 use Sentry::SDK;
 use Sentry::Test;
 

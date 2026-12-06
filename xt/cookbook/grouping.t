@@ -1,10 +1,10 @@
 use FindBin ();
-use lib "$FindBin::RealBin/../lib";
+use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../t/lib";
 use Local::Spec;
 
-use Local::Event  qw(error_event);
-use Local::Match  qw(is_matching);
-use Local::Recipe qw(recipe);
+use Local::Cookbook qw(error_event);
+use Local::Match    qw(is_matching);
+use Local::Recipe   qw(recipe);
 use Sentry::SDK;
 use Sentry::Test;
 

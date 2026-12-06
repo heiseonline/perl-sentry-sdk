@@ -155,6 +155,19 @@ jobs:
       - uses: ./.github/actions/develop-deps
       - run: .github/ci/prove-quietly -l xt/author/spec-compliance.t
 
+  # The recipes of the README, run as written there: they read the README,
+  # which the tarball leaves out, so they are not in t/
+  cookbook:
+    name: README recipes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/develop-deps
+      - run: .github/ci/prove-quietly -lr xt/cookbook
+
   pod:
     name: POD
     runs-on: ubuntu-latest

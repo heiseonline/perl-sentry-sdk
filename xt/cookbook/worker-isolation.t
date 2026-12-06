@@ -1,9 +1,8 @@
 use FindBin ();
-use lib "$FindBin::RealBin/../lib";
+use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../t/lib";
 use Local::Spec;
 
-use Local::Cookbook qw(request_root_span);
-use Local::Event    qw(error_event);
+use Local::Cookbook qw(error_event request_root_span);
 use Local::Match    qw(is_matching of_type);
 use Local::Recipe   qw(recipe);
 use Sentry::SDK;

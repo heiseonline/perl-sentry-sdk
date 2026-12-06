@@ -2,12 +2,32 @@ package Local::Cookbook;
 use Sentry::Base;
 
 use Exporter 'import';
-use Local::Event qw(error_event);
+use Local::Event qw(message_event);
 use Local::Match qw(anything hex_id integer number of_type string_matching
   timestamp uuid);
 
-our @EXPORT_OK = qw(child_span log_record metric mojo_app request_error_event
+our @EXPORT_OK = qw(child_span error_event log_record metric mojo_app
+  request_error_event
   request_root_span);
+
+# The whole event of a captured exception, as Local::Event's message_event.
+# $exception: the exception value without its stack trace and the
+# fingerprint of its context lines (group_by_context_line), which depend on
+# the caller.
+sub error_event ($exception, %fields) {
+  return message_event(
+    level       => 'error',
+    fingerprint => of_type('ARRAY'),
+    exception   => {
+      values => [{
+        mechanism  => { handled => !!1, type => 'generic' },
+        stacktrace => of_type('HASH'),
+        $exception->%*,
+      }]
+    },
+    %fields,
+  );
+}
 
 # A Mojolicious application with the plugin, initialized by the recipe or
 # the test, and quiet: the errors of the recipes are expected

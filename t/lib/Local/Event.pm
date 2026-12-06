@@ -4,7 +4,7 @@ use Sentry::Base;
 use Exporter 'import';
 use Local::Match qw(anything hex_id of_type timestamp uuid);
 
-our @EXPORT_OK = qw(message_event error_event);
+our @EXPORT_OK = qw(message_event);
 
 # The whole event of a captured message as Sentry::Test has it, to compare
 # with is_matching: what the test names, the rest as the SDK fills it in.
@@ -26,24 +26,6 @@ sub message_event (%fields) {
     timestamp   => timestamp(),
     %fields,
   };
-}
-
-# The whole event of a captured exception, likewise. $exception: the
-# exception value without its stack trace and the fingerprint of its
-# context lines (group_by_context_line), which depend on the caller.
-sub error_event ($exception, %fields) {
-  return message_event(
-    level       => 'error',
-    fingerprint => of_type('ARRAY'),
-    exception   => {
-      values => [{
-        mechanism  => { handled => !!1, type => 'generic' },
-        stacktrace => of_type('HASH'),
-        $exception->%*,
-      }]
-    },
-    %fields,
-  );
 }
 
 1;
