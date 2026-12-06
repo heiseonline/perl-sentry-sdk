@@ -617,7 +617,7 @@ sub _is_oauth_flow ($names) {
 # The variables of stack trace frames: collected by the SDK. Everything
 # else is scrubbed where the SDK collects it (see breadcrumb, event_data
 # and the instrumentation), so what the application sets is sent as set:
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing
 sub event ($self, $event) {
 
   # The answers of is_sensitive of one event: a scrubber given as option
@@ -837,10 +837,10 @@ count. A list of words of even length may lose the word following a
 sensitive one; lists with a number, a reference, C<undef> or a longer text
 at an even position are never taken for named arguments.
 
-This covers the C<DEFAULT_DENYLIST> of Sentry's Python SDK (2.x,
-C<sentry_sdk/scrubber.py>) and Relay's default PII rules, with word
-boundaries for the ambiguous names, and further names of credentials and
-payment data that SDK leaves to the server.
+This covers the L<sensitive
+denylist|https://develop.sentry.dev/sdk/foundations/client/data-collection/#sensitive-denylist>
+and Relay's default PII rules, with word boundaries for the ambiguous
+names, and further names of credentials and payment data.
 
 A cookie without name, a token without C<=> (C<Cookie: a=1; token>), is
 a value (RFC 6265bis) and always filtered: as C<[Filtered]> in a C<Cookie>
@@ -938,7 +938,7 @@ breadcrumbs and the span attributes the SDK collects are scrubbed when it
 collects them, and what the application sets (C<user>, C<extra>,
 C<contexts>, C<tags>, its own breadcrumbs, messages and span data) is sent
 as it set it, as the spec demands
-(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing>).
 
 =head2 event_data
 

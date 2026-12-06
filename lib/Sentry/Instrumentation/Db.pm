@@ -59,7 +59,7 @@ sub span_name ($self, $data, $parameterized = undef) {
 # section allows it in db.query.text, which server-side scrubbing reads.
 # Code making the query is called only then. Also returns whether the text
 # is the parameterized query, which is never scrubbed:
-# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
 sub query_text ($self, $parameterized, $query) {
   return ($parameterized, !!1)
     if !Sentry::Scope->get_client->get_options->{send_default_pii};

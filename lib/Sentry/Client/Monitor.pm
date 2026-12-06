@@ -76,12 +76,12 @@ Sentry::Client::Monitor - Internal: samples fewer traces while the transport is 
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. The
-backpressure handling of L<Sentry::SDK/"enable_backpressure_handling">,
-like sentry-python's C<Monitor>: when asked for the downsample factor, at
-first and then at most every 10 seconds, it checks
-L<Sentry::Transport/"is_healthy">. Each
-negative check raises the factor by one, up to 10; a positive one resets it
-to 0. Root spans are sampled with their rate divided by 2 to the power
-of the factor.
+backpressure handling of L<Sentry::SDK/"enable_backpressure_handling">, the
+health check monitor of
+L<backpressure|https://develop.sentry.dev/sdk/telemetry/traces/backpressure/#health-check-monitor>:
+when asked for the downsample factor, at first and then at most every 10
+seconds, it checks L<Sentry::Transport/"is_healthy">. Each negative check
+raises the factor by one, up to 10; a positive one resets it to 0. Root
+spans are sampled with their rate divided by 2 to the power of the factor.
 
 =cut

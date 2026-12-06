@@ -105,7 +105,7 @@ sub render {
 sub customer {
   my ($self) = @_;
   my $id       = $self->query->param('id');
-  my $customer = $self->cache->get_or_create("customer:$id", 60, sub {
+  my $customer = $self->cache->get_or_create("customer:$id", 600, sub {
     $self->dbh->selectrow_hashref('SELECT id, name FROM customers WHERE id = ?', undef, $id)
       or die "no customer $id\n";
   });
@@ -122,7 +122,7 @@ sub profile {
   my $orders = $self->dbh->selectall_arrayref(
     'SELECT id, total FROM orders WHERE customer_id = ? ORDER BY id', { Slice => {} }, $id);
   $self->redis->incr("profile:views:$id");
-  my $recommendations = $self->cache->get_or_create("recommendations:$id", 60, sub {
+  my $recommendations = $self->cache->get_or_create("recommendations:$id", 600, sub {
     my $response = $self->frontend("/recommendations/$id");
     die 'recommendations: ' . $response->status_line . "\n" unless $response->is_success;
     JSON::PP::decode_json($response->content);

@@ -187,7 +187,7 @@ describe 'Sentry::DataScrubber' => sub {
         ];
     };
 
-    # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+    # Spec: foundations/client/data-collection/#user-set-data-and-scrubbing
     it 'leaves the user the application set alone' => sub {
       my $user_sent = sub (%options) {
         my $sentry = Sentry::Test->run(
@@ -342,7 +342,7 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing:
 # integrations scrub what they collect when they collect it
   it 'event() leaves what integrations collect alone' => sub {
     my %event = (

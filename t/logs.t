@@ -166,7 +166,7 @@ describe 'Sentry::SDK->logger' => sub {
       ["@{[ $transaction->trace_id ]}", "@{[ $transaction->span_id ]}"];
   };
 
-  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+  # Spec: foundations/client/data-collection/#user-set-data-and-scrubbing
   it 'sends the user the application set, whatever send_default_pii says' =>
     sub {
       Sentry::SDK->set_user(
@@ -264,7 +264,7 @@ describe 'Sentry::SDK->logger' => sub {
       { value => 2, unit => 'kibibyte' };
   };
 
-  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+  # Spec: foundations/client/data-collection/#user-set-data-and-scrubbing
   it 'sends the given attributes as they are, also to before_send_log' =>
     sub {
       my @seen;
@@ -288,7 +288,7 @@ describe 'Sentry::SDK->logger' => sub {
       ];
     };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing
   it 'sends the body, template and parameters as the application gave them' =>
     sub {
       Sentry::SDK->logger->warn(

@@ -5,7 +5,7 @@ use Sentry::LogEntry ();
 use Sentry::Logger   qw(logger);
 use Sentry::Scope    ();
 
-# https://develop.sentry.dev/sdk/telemetry/logs/#logger-api
+# https://develop.sentry.dev/sdk/telemetry/logs/#logger-module
 # Like sentry_sdk.logger: one method per level, fire and forget. The scope
 # and the client have only the generic capture_log.
 
@@ -72,8 +72,8 @@ Sends L<logs|https://develop.sentry.dev/sdk/telemetry/logs/> to Sentry, which
 shows them in its Logs view, linked to the trace (and the span, while one is
 active) they were written in. L<Sentry::SDK/"logger"> returns the logger.
 
-Every call sends a log: the call is the decision to send it, as in
-sentry-python. To filter or change logs, use
+Every call sends a log: the call is the decision to send it. To filter or
+change logs, use
 L<Sentry::SDK/"before_send_log">. What the application logs with
 L<Mojo::Log> or L<Log::Log4perl> becomes Sentry logs only with
 L<Sentry::SDK/"enable_logs">.
@@ -86,7 +86,7 @@ being served came from localhost, see
 L<Sentry::Instrumentation::Web::Request/"is_localhost">) and C<server.address> (the
 option C<server_name>); C<user.id>, C<user.name> and C<user.email> of the
 user the application set (L<Sentry::SDK/"set_user">), as
-L<the spec|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>
+L<the spec|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing>
 demands whatever L<Sentry::SDK/"send_default_pii"> says; and the
 attributes of the scopes in effect (see L<Sentry::SDK/"set_attributes">).
 Attributes given with a log take precedence over those of the scopes,
@@ -115,7 +115,7 @@ C<value> and C<unit> (see L<Sentry::Unit>); numbers are sent as numbers
 unless they were used as strings, other data as text, empty values not at
 all. They are sent as given, like the body, the template and its
 parameters, as the spec demands for what the application sets
-(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing>).
 Returns nothing.
 
 =head1 SEE ALSO

@@ -157,18 +157,18 @@ Sentry::Scope::Context - The isolation and current scope in effect
 =head1 DESCRIPTION
 
 The scopes code running now writes to and captures with (see
-L<https://develop.sentry.dev/sdk/telemetry/scopes/>): an isolation scope
+L<https://develop.sentry.dev/sdk/foundations/state-management/scopes/>): an isolation scope
 (per request, job or other unit of work) and a current scope (per block of
 L<Sentry::SDK/"with_scope">). A context is a value: which scopes it holds
 never changes, the scopes themselves do.
 
 Code that runs later than it was set up (callbacks of non-blocking code,
-the phases of a server's request) takes the context along: like the
-contexts of sentry-python's C<contextvars>, put in effect for a block with
-L</run>, or with a token that L</enter> returns and its C<restore> ends.
-The SDK's integrations do this for the requests of web servers, the
-callbacks of L<AnyEvent>, L<Mojo::IOLoop>, L<Future> and L<IO::Async>, and
-the threads of L<Coro>; L<Sentry::Scope/"bind_scopes"> is L</bind>.
+the phases of a server's request) takes the context along, put in effect
+for a block with L</run>, or with a token that L</enter> returns and its
+C<restore> ends. The SDK's integrations do this for the requests of web
+servers, the callbacks of L<AnyEvent>, L<Mojo::IOLoop>, L<Future> and
+L<IO::Async>, and the threads of L<Coro>; L<Sentry::Scope/"bind_scopes"> is
+L</bind>.
 
 The global scope is not part of a context: it is the process's.
 

@@ -506,8 +506,8 @@ Sentry::SDK - sentry.io integration
 =head1 DESCRIPTION
 
 Captures errors and messages and records performance data (spans)
-and sends them to L<Sentry|https://sentry.io>, following the behavior of
-Sentry's official SDKs.
+and sends them to L<Sentry|https://sentry.io>, following
+L<Sentry's SDK specification|https://develop.sentry.dev/sdk/>.
 
 This is the reference of the API and the options. L<Sentry::SDK::Manual>
 shows how to set the SDK up for each kind of application (scripts, CGI,
@@ -563,10 +563,9 @@ L<Sentry::Client::NoOp>, or the closed client.
 =head1 SCOPES
 
 Data attached to events (tags, the user, contexts, extra data,
-breadcrumbs, feature flags, the active span) lives in scopes. Like the other
-Sentry SDKs (see
-L<Sentry's scope model|https://develop.sentry.dev/sdk/telemetry/scopes/>),
-this SDK has three of them in effect at any time:
+breadcrumbs, feature flags, the active span) lives in scopes. As
+L<Sentry's scope model|https://develop.sentry.dev/sdk/foundations/state-management/scopes/>
+describes, this SDK has three of them in effect at any time:
 
 =over
 
@@ -622,7 +621,7 @@ runs later, but in no block of its own, can take along and put in effect.
 With L</traces_sample_rate> or L</traces_sampler> set, the SDK records
 spans and sends them as
 L<spans|https://develop.sentry.dev/sdk/telemetry/spans/> (version 2,
-streamed), like sentry-python 3.0: there are no transactions. A unit of
+streamed): there are no transactions. A unit of
 work (a request, a job, a script) is a root span, a span without parent;
 the framework integrations start one per request and child spans for
 outgoing HTTP requests, database queries, templates etc. L</start_span>
@@ -651,7 +650,7 @@ The root span of a request starts with what describes the request,
 scrubbed: C<http.request.method>, C<url.full>, C<url.path>,
 C<url.scheme>, C<url.query>, C<user_agent.original> and a few headers as
 C<< http.request.header.<name> >> (see
-L<attributes at span start|https://develop.sentry.dev/sdk/telemetry/spans/#span-starting>).
+L<attributes at span start|https://develop.sentry.dev/sdk/telemetry/spans/#attributes-at-span-start>).
 L</ignore_spans> drops spans by name and these attributes;
 L</traces_sampler> gets them, too, and the request unscrubbed with all its
 headers, and can return 0. Requests of method C<OPTIONS> get no root span
@@ -734,7 +733,7 @@ keep or drop a trace together. With tracing disabled (no
 L</traces_sample_rate>), a service still passes the trace on, and its
 errors are linked to it.
 
-The L<dynamic sampling context|https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/>
+The L<dynamic sampling context|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/>
 (release, environment, name of the root span, sample rate etc. of the
 service that started the trace) is passed on in the C<baggage> header
 unchanged and sent with every event of the trace, so that Sentry samples
@@ -745,19 +744,20 @@ Traces of other Sentry organizations are not continued (see L</org_id>).
 
 =head1 SENDING
 
-Where an application serves many requests in one process, a sender
-process sends its events, like the background thread of sentry-python:
-the SDK hands each envelope to it through a socket and returns at once, so
-neither the response nor the worker waits for Sentry. That is the case
-under L<Plack::Middleware::SentrySDK> (unless the server runs the
+Where an application serves many requests in one process, a sender process
+sends its events in the background, as the L<transport
+spec|https://develop.sentry.dev/sdk/foundations/transport/#background-sending>
+asks: the SDK hands each envelope to it through a socket and returns at
+once, so neither the response nor the worker waits for Sentry. That is the
+case under L<Plack::Middleware::SentrySDK> (unless the server runs the
 application once, as L<Plack::Handler::CGI> does), also with the
-Mojolicious plugin or L<CGI::Application> served by a PSGI server, and
-with a FastCGI loop (L<Sentry::Integration::FCGI>); each of them tells the SDK when it starts
-serving a request. Under mod_perl (L<Sentry::Integration::ModPerl>) events
-are sent in the cleanup phase after the response instead, unless
-L</background_sender> is 1: a sender per worker costs memory (see below),
-and an Apache runs many workers. The daemons of Mojolicious send in the
-background of their event loop anyway.
+Mojolicious plugin or L<CGI::Application> served by a PSGI server, and with
+a FastCGI loop (L<Sentry::Integration::FCGI>); each of them tells the SDK
+when it starts serving a request. Under mod_perl
+(L<Sentry::Integration::ModPerl>) events are sent in the cleanup phase
+after the response instead, unless L</background_sender> is 1: a sender per
+worker costs memory (see below), and an Apache runs many workers. The
+daemons of Mojolicious send in the background of their event loop anyway.
 
 Each process gets its own sender on its first event, also each worker a
 preforking server forks; a worker never uses the sender of its parent. The
@@ -864,19 +864,18 @@ envelope may arrive twice if Sentry took it but the connection broke
 before its response: Sentry discards an event whose id it already has,
 logs, metrics and spans would arrive twice.
 
-While Sentry rate-limits the project
-(C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
-limited categories are dropped, for at most an hour per response: a
-longer limit (e.g. of an exhausted quota) costs a rejected request per
-hour, while a broken proxy's header cannot silence the SDK for good. The
-official SDKs take any duration. After repeated network errors, events
-are dropped for a while (2 seconds, doubling up to 5 minutes), whichever
-way they are sent: by the application, by a sender process or in the
-background of L<Mojo::IOLoop>. Timeouts in the background of the loop,
+While Sentry rate-limits the project (C<X-Sentry-Rate-Limits>, or
+C<Retry-After> on status 429), events of the limited categories are
+dropped, for at most an hour per response: a longer limit (e.g. of an
+exhausted quota) costs a rejected request per hour, while a broken proxy's
+header cannot silence the SDK for good. After repeated network errors,
+events are dropped for a while (2 seconds, doubling up to 5 minutes),
+whichever way they are sent: by the application, by a sender process or in
+the background of L<Mojo::IOLoop>. Timeouts in the background of the loop,
 which a handler blocking it causes as well, and requests cut short by the
-timeout of L</flush> never suspend sending. A forked child
-keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
-L</send_client_reports>).
+timeout of L</flush> never suspend sending. A forked child keeps the
+suspensions of its parent. Whatever is dropped is counted and reported to
+Sentry (see L</send_client_reports>).
 
 While Sentry rate-limits, sending is suspended or envelopes pile up, the
 SDK also samples fewer traces, so that it adds less to the load on
@@ -1182,7 +1181,7 @@ an error event captured during the request makes it errored, an exception
 the request died with (which the integrations capture as unhandled)
 C<unhandled>, as the process went on; C<crashed> only if the process died
 of it (e.g. under CGI, or a FastCGI loop without C<eval>; see
-L<terminal states|https://develop.sentry.dev/sdk/telemetry/sessions/#terminal-states>
+L<terminal states|https://develop.sentry.dev/sdk/telemetry/sessions/#terminal-session-states>
 and L<Sentry::Integration::DieHandler>). Sessions are counted per minute,
 user (see L</"set_user">), release and environment and sent as
 C<sessions> items once a minute, with every L</flush> and at exit, like the
@@ -1285,8 +1284,8 @@ counted in client reports as data category C<monitor>.
 =head1 LOGS
 
 L</logger> sends L<logs|https://develop.sentry.dev/sdk/telemetry/logs/>,
-like C<sentry_sdk.logger> of sentry-python: each linked to the trace and
-the active span, with attributes, and searchable in Sentry's Logs view.
+each linked to the trace and the active span, with attributes, and
+searchable in Sentry's Logs view.
 Calling it is the decision to send; the logging integrations send what the
 application logs only with L</enable_logs>. L</before_send_log> filters and
 changes them.
@@ -1359,9 +1358,9 @@ L<Sentry::Client/"get_options">.
 
 Options that turn something on or off take Perl's booleans (C<1>, C<0>,
 C<''>, C<undef>, C<!!1>, C<!!0>), JSON booleans (L<JSON::PP::Boolean>, as
-configuration files decode them) and the words of sentry-python's
-environment variables: C<true>, C<t>, C<yes>, C<y>, C<on>, C<false>, C<f>,
-C<no>, C<n>, C<off> (any case). Other values, e.g. C<"disabled"> or C<2>,
+configuration files decode them) and the words C<true>, C<t>, C<yes>, C<y>,
+C<on>, C<false>, C<f>, C<no>, C<n>, C<off> (any case).
+Other values, e.g. C<"disabled"> or C<2>,
 are invalid: a string like C<"false"> would otherwise be true.
 
 The options by topic:
@@ -1453,8 +1452,9 @@ variable, else unset.
 =head3 auto_session_tracking
 
 Whether the SDK sends sessions for L</"RELEASE HEALTH"> on its own, of the
-program and of each web request. Default: 1, as in sentry-python. Sessions
-need a L</release>.
+program and of each web request (L<auto session
+tracking|https://develop.sentry.dev/sdk/telemetry/sessions/#auto-session-tracking>).
+Default: 1. Sessions need a L</release>.
 
 =head3 traces_sample_rate
 
@@ -1477,7 +1477,7 @@ an incoming trace follows the caller's decision instead.
   });
 
 Functions to record a span for whenever they are called while a span is
-active, like sentry-python's option of that name: C<qualified_name>, and
+active: C<qualified_name>, and
 optionally the C<op> (default C<function>) and C<description> (default the
 qualified name) of the span. The span is the active one during the call,
 so spans of what the function does nest in it. Functions are wrapped at
@@ -1496,24 +1496,25 @@ L<Sentry::Integration::FunctionsToTrace>).
     },
   });
 
-Decides per root span with which rate it is sampled, like sentry-python's
-option of that name, and enables tracing. Called with the sampling context,
-like sentry-python 3's: the attributes the root span starts with (e.g.
-C<sentry.op>), C<transaction_context> (C<name>, C<op>, C<source>,
-C<origin>, C<data> (those attributes), C<trace_id>, C<parent_span_id> of
-an incoming trace and C<parent_sampled>), C<parent_sampled> (the decision
-of an incoming trace, 1 or 0, if any), C<parent_sample_rate> (the rate
-the incoming trace was sampled with, from its C<baggage>, if any),
-C<default_sample_rate> (the rate the SDK would take without sampler, see
-below) and, for
-a request the framework integrations serve, the request: the scrubbed
-attributes its root span starts with (see L</TRACING>), and over them the
-request unscrubbed, which stays in the process: C<url.full> (without query
-string), C<url.query>, C<http.request.method> and
-C<< http.request.header.<name> >> of every header (lowercase names, lists
-of strings). This is where requests are dropped by headers the root span
-does not carry, or by their unscrubbed values; L</ignore_spans> drops them
-by the attributes the root span starts with.
+Decides per root span with which rate it is sampled, and enables tracing
+(L<tracesSampler|https://develop.sentry.dev/sdk/telemetry/spans/#tracessampler>).
+Called with the L<sampling
+context|https://develop.sentry.dev/sdk/telemetry/traces/#sampling-context>:
+the attributes the root span starts with (e.g. C<sentry.op>),
+C<transaction_context> (C<name>, C<op>, C<source>, C<origin>, C<data>
+(those attributes), C<trace_id>, C<parent_span_id> of an incoming trace and
+C<parent_sampled>), C<parent_sampled> (the decision of an incoming trace, 1
+or 0, if any), C<parent_sample_rate> (the rate the incoming trace was
+sampled with, from its C<baggage>, if any), C<default_sample_rate> (the
+rate the SDK would take without sampler, see below) and, for a request the
+framework integrations serve, the request: the scrubbed attributes its root
+span starts with (see L</TRACING>), and over them the request unscrubbed,
+which stays in the process: C<url.full> (without query string),
+C<url.query>, C<http.request.method> and C<< http.request.header.<name> >>
+of every header (lowercase names, lists of strings). This is where requests
+are dropped by headers the root span does not carry, or by their unscrubbed
+values; L</ignore_spans> drops them by the attributes the root span starts
+with.
 
 Returns a rate from 0 to 1. Anything else samples nothing with a warning:
 C<undef>, strings, and booleans (JSON booleans and Perl's false C<''>;
@@ -1528,7 +1529,7 @@ only drops some requests returns C<default_sample_rate> for the others.
 Its rate and decision go into the dynamic sampling
 context of the trace, also into an incoming one. That deviates on purpose
 from
-L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing>,
+L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing-dsc>,
 which passes an incoming context on as it is: then its C<sampled> could
 contradict C<sample_rand> and the rate, which
 L<footnote 4|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification>
@@ -1549,29 +1550,28 @@ under backpressure (see L</enable_backpressure_handling>).
 
   Sentry::SDK->init({ enable_backpressure_handling => 0 });
 
-While the transport is unhealthy, traces are sampled less, like
-sentry-python's option of that name: with the first root span and then at
-most every 10 seconds, when a root span starts, the SDK checks whether
-Sentry rate-limits spans or everything (unlike sentry-python, not a limit of
-other categories such as logs, which would sample traces down that Sentry
-still takes), sending is
-suspended after network errors (see L</SENDING>), or envelopes
-pile up: the sender process has L</transport_queue_size> of them waiting
-or its socket takes no more, or L<Mojo::IOLoop> has as many requests
-pending as it takes. Each check that finds one of these halves the sample
-rate once more, down to 1/1024 of it; the first check that finds none
-restores it. The rate of L</traces_sample_rate> and of L</traces_sampler>
-is lowered alike; the dynamic sampling context carries the lowered rate,
-also an incoming one. An incoming trace's decision is followed as it is
-(also by a L</traces_sampler> returning C<default_sample_rate>),
-as L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value>
-demands: incoming decisions are fully inherited. Root spans
-dropped that way, which the
-rate alone would have kept, are counted as C<backpressure> in the client
-reports (see L</send_client_reports>). Each process, also each worker a
-server forks, judges its own transport. Enabled by default; 0 samples as
-configured whatever the state of the transport. Custom transports report
-their health with L<Sentry::Transport/"is_healthy">.
+While the transport is unhealthy, traces are sampled less, as
+L<backpressure|https://develop.sentry.dev/sdk/telemetry/traces/backpressure/>
+describes: with the first root span and then at most every 10 seconds, when
+a root span starts, the SDK checks whether Sentry rate-limits spans or
+everything (not a limit of other categories such as logs, which would
+sample traces down that Sentry still takes), sending is suspended after
+network errors (see L</SENDING>), or envelopes pile up: the sender process
+has L</transport_queue_size> of them waiting or its socket takes no more,
+or L<Mojo::IOLoop> has as many requests pending as it takes. Each check
+that finds one of these halves the sample rate once more, down to 1/1024 of
+it; the first check that finds none restores it. The rate of
+L</traces_sample_rate> and of L</traces_sampler> is lowered alike; the
+dynamic sampling context carries the lowered rate, also an incoming one. An
+incoming trace's decision is followed as it is (also by a
+L</traces_sampler> returning C<default_sample_rate>), as L<the
+spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value>
+demands: incoming decisions are fully inherited. Root spans dropped that
+way, which the rate alone would have kept, are counted as C<backpressure>
+in the client reports (see L</send_client_reports>). Each process, also
+each worker a server forks, judges its own transport. Enabled by default; 0
+samples as configured whatever the state of the transport. Custom
+transports report their health with L<Sentry::Transport/"is_healthy">.
 
 =head3 send_default_pii
 
@@ -1592,11 +1592,13 @@ C<secret>, C<token>, C<key> or C<session>, see L<Sentry::DataScrubber>)
 are always replaced by C<[Filtered]>. Of the
 process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
 C<REMOTE_ADDR> with this option) are sent. Sessions name their user
-regardless of this option, by id, username or email address (see
-L</"RELEASE HEALTH">), as the official SDKs do.
+regardless of this option, by id, username or email address, as their
+distinct id (C<did> of the
+L<sessions spec|https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-payload>,
+see L</"RELEASE HEALTH">).
 
 Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
-the words of sentry-python: C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and
+the words C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and
 C<false>, C<f>, C<no>, C<n>, C<off> or C<0> (any case); other values make
 C<init> die, unless the option is given. So one application of a
 host can send personal data without changing its code.
@@ -1613,7 +1615,7 @@ of its spans, what its logging integrations log, and the variables of
 stack traces. Not in what the application sets: the user, C<extra>,
 contexts, tags, its own breadcrumbs, span attributes, messages, logs and
 metrics are sent as they are set, as the spec demands
-(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>);
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing>);
 use L</before_send>, L</before_send_span>, L</before_breadcrumb>,
 L</before_send_log> or L</before_send_metric> to filter them. Strings match
 names equal to them apart from case and
@@ -1625,16 +1627,17 @@ Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials
 only (see L<Sentry::DataScrubber/"text">): in the strings of the data
 scrubbed by name, in the message of the events and breadcrumbs of the
-integrations (e.g. what L<Mojo::Log> or L<Log::Log4perl> logged) and in
-the body of their logs, URLs lose
-user info and the values of sensitive query and fragment parameters, and
-bearer tokens, basic credentials, passwords of DBI data sources and
-private keys become C<[Filtered]>.
-Anything else is sent as it is: a password in a message, the value of an
-exception, the description of a span, tags and contexts, a token in free
-text, a credit card number under a harmless key. As the official SDKs recommend, configure
-Sentry's server-side data scrubbing (the I<Security & Privacy> settings of
-the project, or rules of a Relay of your own) as the safety net for values.
+integrations (e.g. what L<Mojo::Log> or L<Log::Log4perl> logged) and in the
+body of their logs, URLs lose user info and the values of sensitive query
+and fragment parameters, and bearer tokens, basic credentials, passwords of
+DBI data sources and private keys become C<[Filtered]>. Anything else is
+sent as it is: a password in a message, the value of an exception, the
+description of a span, tags and contexts, a token in free text, a credit
+card number under a harmless key. The spec leaves such content rules to
+L<server-side scrubbing|https://develop.sentry.dev/sdk/foundations/data-scrubbing/#server-side-scrubbing>:
+configure Sentry's server-side data scrubbing (the I<Security & Privacy>
+settings of the project, or rules of a Relay of your own) as the safety net
+for values.
 
 =head3 pii_denylist
 
@@ -1686,12 +1689,14 @@ issue.
 
   Sentry::SDK->init({ db_query_source_threshold_ms => 50 });
 
-Like sentry-python's options of these names: spans of database queries
-taking longer than C<db_query_source_threshold_ms> (default 100) name the
-code of the application that ran them, the innermost frame of application
-code (see L</"in_app_include, in_app_exclude">), as C<code.file.path>,
-C<code.line.number>, C<code.function> and C<code.namespace>. Sentry's Queries
-insight shows it with the query. Enabled by default; set
+As the L<tracing
+options|https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource>
+of these names describe: spans of database queries taking longer than
+C<db_query_source_threshold_ms> (default 100) name the code of the
+application that ran them, the innermost frame of application code (see
+L</"in_app_include, in_app_exclude">), as C<code.file.path>,
+C<code.line.number>, C<code.function> and C<code.namespace>. Sentry's
+Queries insight shows it with the query. Enabled by default; set
 C<enable_db_query_source> to 0 to disable it.
 
 =head3 trace_propagation_targets
@@ -1704,7 +1709,7 @@ The outgoing HTTP integrations add the C<sentry-trace> and C<baggage>
 headers to requests, so that the receiving service can continue the trace
 (see L</DISTRIBUTED TRACING>). This option limits them to URLs matching
 one of the given targets, as
-L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets>
+L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#tracepropagationtargets>
 says: a string matches URLs containing it (case-sensitive), a regex
 matches URLs it matches. An empty list (C<< [] >>) sends the headers
 nowhere.
@@ -1780,8 +1785,7 @@ C<parent_sample_rate> (and a C<default_sample_rate> of
 L</traces_sample_rate>), and passes on a
 dynamic sampling context of its own. Unlike L</org_id> and
 L</strict_trace_continuation>, which decide whether a trace is continued
-at all, this decides only its sampling. The official SDKs have no such
-option.
+at all, this decides only its sampling. The spec has no such option.
 
 =head3 project_root
 
@@ -1796,15 +1800,17 @@ initializes the SDK, to the application's home.
 
   Sentry::SDK->init({ https_proxy => 'http://proxy.example.com:3128' });
 
-The HTTP proxy to send through, as with sentry-python: an https DSN uses
-C<https_proxy>, else C<http_proxy>; a plain http DSN uses C<http_proxy>.
-An empty string means no proxy. Unset, the proxy comes from the environment
-of the DSN's scheme: C<https_proxy> or C<HTTPS_PROXY>, C<http_proxy> or
-C<HTTP_PROXY>, then C<all_proxy> or C<ALL_PROXY>, unless C<no_proxy> or
-C<NO_PROXY> lists the Sentry host. In CGI requests clients can set
-C<HTTP_PROXY>, so C<CGI_HTTP_PROXY> takes its place, as in L<HTTP::Tiny>;
-on Windows, whose environment ignores case, also that of C<http_proxy>.
-Only C<http://> proxies are supported; others are ignored with a warning.
+The HTTP proxy to send through (L<HTTP
+proxy|https://develop.sentry.dev/sdk/foundations/transport/#http-proxy>):
+an https DSN uses C<https_proxy>, else C<http_proxy>; a plain http DSN uses
+C<http_proxy>. An empty string means no proxy. Unset, the proxy comes from
+the environment of the DSN's scheme: C<https_proxy> or C<HTTPS_PROXY>,
+C<http_proxy> or C<HTTP_PROXY>, then C<all_proxy> or C<ALL_PROXY>, unless
+C<no_proxy> or C<NO_PROXY> lists the Sentry host. In CGI requests clients
+can set C<HTTP_PROXY>, so C<CGI_HTTP_PROXY> takes its place, as in
+L<HTTP::Tiny>; on Windows, whose environment ignores case, also that of
+C<http_proxy>. Only C<http://> proxies are supported; others are ignored
+with a warning.
 
 =head3 ca_certs
 
@@ -1821,25 +1827,24 @@ Mozilla::CA or the system's. Certificates are always verified.
 
   Sentry::SDK->init({ http_timeout => 1 });
 
-The seconds an event may take to be sent where the application waits for
-it (with L<HTTP::Tiny>, see L</flush>), from connecting through the TLS
+The seconds an event may take to be sent where the application waits for it
+(with L<HTTP::Tiny>, see L</flush>), from connecting through the TLS
 handshake to the response: default 2. Name resolution is not limited:
 looking up the DSN's host takes as long as the system's resolver lets it
 (with glibc's defaults up to 5 seconds per name server and attempt, see
-C<timeout> and C<attempts> in L<resolv.conf(5)>), as L<HTTP::Tiny> asks
-it without timeout, and a timeout of its own would take a signal or a
-process per request. Workers with a sender process (see L</SENDING>)
-wait for it at most L</shutdown_timeout> at exit; elsewhere a reliable resolver, a short resolver
-timeout or an IP address in the DSN keep a failing DNS from holding the
-application. All retries of a request (see L</SENDING>) stay within this time as well,
-but for name resolution.
-A request taking longer counts as failed, and after repeated failures the SDK
-drops events for a while (see L</SENDING>) instead of letting an
-unreachable Sentry slow down every request. A slow but successful response
-is no failure, as in the official SDKs. Requests in the background of
-L<Mojo::IOLoop> get generous timeouts instead (10 seconds to connect, 30
-for the response), since a handler blocking the loop for a while must not
-make them fail.
+C<timeout> and C<attempts> in L<resolv.conf(5)>), as L<HTTP::Tiny> asks it
+without timeout, and a timeout of its own would take a signal or a process
+per request. Workers with a sender process (see L</SENDING>) wait for it at
+most L</shutdown_timeout> at exit; elsewhere a reliable resolver, a short
+resolver timeout or an IP address in the DSN keep a failing DNS from
+holding the application. All retries of a request (see L</SENDING>) stay
+within this time as well, but for name resolution. A request taking longer
+counts as failed, and after repeated failures the SDK drops events for a
+while (see L</SENDING>) instead of letting an unreachable Sentry slow down
+every request. A slow but successful response is no failure. Requests in
+the background of L<Mojo::IOLoop> get generous timeouts instead (10 seconds
+to connect, 30 for the response), since a handler blocking the loop for a
+while must not make them fail.
 
 =head3 transport_compression_level
 
@@ -1848,7 +1853,7 @@ make them fail.
 Envelopes of 30 KB or more are sent gzip-compressed
 (C<Content-Encoding: gzip>) with this level, from 1 (fastest) to 9
 (smallest); the default is zlib's 6. Smaller ones, the usual events, are
-sent as they are, like sentry-ruby does: Sentry mostly runs close to the
+sent as they are: Sentry mostly runs close to the
 applications, where compressing them would cost CPU time for nothing. 0
 sends every envelope uncompressed.
 
@@ -1872,14 +1877,14 @@ also stops counting.
   Sentry::SDK->init({ shutdown_timeout => 5 });
 
 The seconds the SDK waits at exit (and by default in L</flush> and
-L</close>) for pending events to be sent, as in sentry-python: default 2. 0
+L</close>) for pending events to be sent, default 2. 0
 does not wait; what is pending then is lost, with a warning.
 
 =head3 transport_queue_size
 
 The number of events waiting for the sender process, or held back during a
-request without one (see L</SENDING>), as in sentry-python:
-default 100. Further events are dropped and counted as C<queue_overflow>.
+request without one (see L</SENDING>), default 100. Further events are
+dropped and counted as C<queue_overflow>.
 Logs travel 100 to an envelope; of them, fewer than 1000 wait in all
 (buffered, held back, handed to the sender process or on their way in
 the background of L<Mojo::IOLoop>), as
@@ -1894,9 +1899,8 @@ Whether a process serving many requests hands its events to a sender
 process of its own instead of waiting for Sentry (see
 L</SENDING>). Unset (the default), it does under PSGI servers
 and FastCGI loops; 1 also under mod_perl, and in the daemons of Mojolicious
-when their event loop cannot send. Like setting
-C<background_worker_threads> to 0 in sentry-ruby, 0 sends every event in
-the process that captured it.
+when their event loop cannot send. 0 sends every event in the process
+that captured it.
 
 =head3 server_name
 
@@ -2310,13 +2314,14 @@ apply to the default grouping only, not to these lines. Without source lines
 (L</include_source_context> off, files not readable) the event is left to
 Sentry's grouping.
 
-It is set after L</before_send>, from the frames it leaves: a fingerprint of
-the application (set on the scope, the event or by C<before_send>) is kept as
-it is, source lines C<before_send> removes stay out. Data scrubbing rules of
-the Sentry server for source code don't reach the fingerprint; the lines are
-those sent, hard-coded credentials masked (see L</include_source_context>).
-Turn this off if the source code must not be sent at all. Editing a line of a frame starts
-a new issue for its errors, as with Python.
+It is set after L</before_send>, from the frames it leaves: a fingerprint
+of the application (set on the scope, the event or by C<before_send>) is
+kept as it is, source lines C<before_send> removes stay out. Data scrubbing
+rules of the Sentry server for source code don't reach the fingerprint; the
+lines are those sent, hard-coded credentials masked (see
+L</include_source_context>). Turn this off if the source code must not be
+sent at all. Editing a line of a frame starts a new issue for its errors,
+as Sentry's grouping by code does for Python, JavaScript, PHP and Ruby.
 
 Set to 0 to leave grouping to Sentry, e.g. once your Sentry groups Perl by
 line of code itself.
@@ -2324,15 +2329,15 @@ line of code itself.
 =head3 include_local_variables
 
 Stack trace frames of exceptions carry the values of the lexical (C<my>)
-variables in scope where the exception was thrown, like sentry-python's
-option of that name; in a named subroutine, the lexicals of the file only
-if it uses them. Enabled by default (with L<PadWalker>, a dependency of
+variables in scope where the exception was thrown; in a named subroutine,
+the lexicals of the file only if it uses them.
+Enabled by default (with L<PadWalker>, a dependency of
 the SDK). Set to 0 to send none.
 
 Frames taken where an event is captured carry them as well: those of
 messages with L</attach_stacktrace>, and those of an exception that was
 never thrown where the die handler saw it (L</capture_exception> takes the
-stack of its caller then), as in sentry-python. These frames are still live,
+stack of its caller then). These frames are still live,
 their values are taken right then, within the same limits.
 
 Perl unwinds the frames before an exception can be captured, so the
@@ -2417,9 +2422,9 @@ C<init> with other integration options therefore takes effect.
     disabled_integrations => ['Sentry::Integration::Redis'],
   });
 
-Integrations not to use, as class names or instances, like sentry-python's
-option of that name: e.g. one default integration, keeping the others. A
-class that is neither an integration of the SDK nor one of
+Integrations not to use, as class names or instances: e.g. one default
+integration, keeping the others.
+A class that is neither an integration of the SDK nor one of
 L</integrations> (e.g. misspelt) is ignored with a warning.
 
 =head3 transport
@@ -2477,7 +2482,7 @@ span, if any, gets the attribute C<flag.evaluation.new-checkout>, for the first 
 in it (see L<Sentry::Tracing::Span/"set_flag">).
 
 The result must be a boolean, as the
-L<spec|https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#add-feature-flag>
+L<spec|https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#the-add_feature_flag-api>
 demands: the result of a comparison (C<!!1>, C<< $variant eq 'b' >>), a
 JSON boolean, C<\1> or C<\0>, or C<1> or C<0>. Other values, e.g.
 C<'off'>, C<''> or C<undef>, are ignored with a warning, as Perl's truth
@@ -2567,14 +2572,14 @@ not a number. Pass the variable parts as a list after a template with
 C<sprintf> placeholders instead, the same way as for L</logger>: Sentry
 then groups by the template, and the event shows the formatted text. The
 event gets a
-L<logentry|https://develop.sentry.dev/sdk/data-model/event-payloads/message/>
+L<logentry|https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/>
 with the template as C<message>, the parameters as C<params> and the text
 as C<formatted>, which L</before_send> can change, e.g. to remove a
 parameter; such an event has no C<message>. The parameters are data of
 the event like C<extra>, limited by L</max_value_length> and the other
 limits. Like the text of the message, they are sent as given, as the
 spec demands for what the application sets
-(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing>).
 
 A list is always the parameters, the capture context is never one. A
 template that does not match its parameters is sent formatted as well as
@@ -2614,7 +2619,7 @@ optional hint:
 
 It is neither sampled nor passed to L</before_send>, but to
 L</before_send_feedback>. Then it is validated as it would be sent, as
-L<the spec|https://develop.sentry.dev/sdk/telemetry/feedbacks/#input-validation>
+L<the spec|https://develop.sentry.dev/sdk/telemetry/feedbacks/#client-side-input-validation>
 says: feedback without message, with a message of more than 4096
 characters (which Sentry rejects) or with an C<associated_event_id> that
 is no event id is dropped with a warning (client report reason
@@ -2965,7 +2970,7 @@ Sends a check-in (see L</"CRON MONITORING">) and returns its id (a new
 one unless given), or C<undef> if it was not sent, e.g. without DSN. The
 optional monitor configuration, best sent with C<in_progress> only, has
 the keys of
-L<monitor_config|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload>:
+L<monitor_config|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-configuration-payload>:
 C<schedule> (required: C<< { type => 'crontab', value => '0 2 * * *' } >>
 or C<< { type => 'interval', value => 2, unit => 'hour' } >>, units
 C<year>, C<month>, C<week>, C<day>, C<hour>, C<minute>), C<checkin_margin>

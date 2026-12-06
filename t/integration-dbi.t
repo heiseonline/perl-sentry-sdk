@@ -187,8 +187,8 @@ describe 'Sentry::Integration::DBI' => sub {
       is_matching $recorded->(), [[query_crumb($sql)], [$span->($sql)]];
     };
 
-  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization:
-  # never scrubbed, unlike the statement as it is
+    # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk:
+    # never scrubbed, unlike the statement as it is
     it 'leave the parameterized statement as it is' => sub {
       my $named
         = q{SELECT name AS `Basic dXNlcjpwYXNz` FROM users WHERE name = 'x'};
