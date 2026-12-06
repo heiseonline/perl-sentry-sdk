@@ -152,6 +152,9 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
       category => 'redis',
       message  => $described->{query},
       data     => { 'db.operation.name' => $described->{name} },
+      $described->{parameterized}
+      ? (parameterized => { message => $described->{query} })
+      : (),
     })
       if $self->breadcrumbs;
     return $described;
@@ -240,38 +243,45 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
     my ($subcommand, @rest) = $args->@*;
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
   }
-  my $scrubber = Sentry::DataScrubber->from_current_client;
-  my $query = _safe_command($name, $args, sub ($key) { $scrubber->key($key) });
-  my %command = (name => $name, args => $args, query => $query);
+  # Without send_default_pii, the query is parameterized and not scrubbed:
+  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+  my $parameterized = _safe_command($name, $args, \&parameterize_key);
+  my $as_is = !Sentry::DataScrubber->from_current_client->send_default_pii;
+  my $query
+    = $as_is ? $parameterized : _safe_command($name, $args, sub ($key) {$key});
+  my %command
+    = (name => $name, args => $args, query => $query, parameterized => $as_is,);
   return \%command if !$spans;
+  my %text = ('db.query.text' => $query);
 
   my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
   $command{db} = {
     op          => 'db.redis',
-    description => _safe_command($name, $args, \&parameterize_key),
+    description => $parameterized,
     data        => {
       'db.system.name'    => 'redis',
       'db.driver.name'    => $client,
       'db.operation.name' => $name,
       'db.namespace'      => "$database",
-      'db.query.text'     => $query,
+      $as_is ? () : %text,
       defined $host
       ? ('server.address' => $host, 'server.port' => $port)
       : (),
     },
+    parameterized => $as_is ? \%text : {},
   };
 
   my $op       = $CACHE_OP{$name};
   my @keys     = !$op ? () : $MULTI_KEY{$name} ? $args->@* : $args->[0];
   my $prefixes = $self->cache_prefixes;
-  $command{cache} = cache_span_context(
-    $op, \@keys,
-    'db.query.text' => $query,
-    defined $host
-    ? ('network.peer.address' => $host, 'network.peer.port' => $port)
-    : ()
-    )
+  $command{cache} = {
+    cache_span_context($op, \@keys, $as_is ? () : %text,
+      defined $host
+      ? ('network.peer.address' => $host, 'network.peer.port' => $port)
+      : ())->%*,
+    parameterized => $as_is ? \%text : {},
+    }
     if any {
       my $key = $_;
       defined $key && any { index($key, $_) == 0 } $prefixes->@*

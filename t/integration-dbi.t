@@ -186,6 +186,35 @@ describe 'Sentry::Integration::DBI' => sub {
 
       is_matching $recorded->(), [[query_crumb($sql)], [$span->($sql)]];
     };
+
+  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization:
+  # never scrubbed, unlike the statement as it is
+    it 'leave the parameterized statement as it is' => sub {
+      my $named
+        = q{SELECT name AS `Basic dXNlcjpwYXNz` FROM users WHERE name = 'x'};
+      my $parameterized_named
+        = 'SELECT name AS `Basic dXNlcjpwYXNz` FROM users WHERE name = ?';
+      my $scrubbed
+        = q{SELECT name AS `Basic [Filtered]` FROM users WHERE name = 'x'};
+      my $texts = sub ($pii) {
+        init_client(send_default_pii => $pii);
+        Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
+        my $rows = $dbh->selectall_arrayref($named);
+        my ($span) = children()->@*;
+        forget_spans();
+        return [
+          $span->{name},
+          $span->{attributes}{'db.query.text'},
+          Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{message},
+        ];
+      };
+
+      is_deeply [$texts->(0), $texts->(1)],
+        [
+          [($parameterized_named) x 3],
+          [$parameterized_named, $scrubbed, $scrubbed],
+        ];
+    };
   };
 
   it 'records the bind values of selectall_hashref after its attributes' =>

@@ -60,11 +60,17 @@ sub _operation ($self, $operation, $ldap, $args, $code) {
     sub ($span, $error, $message = undef, @) {
       _set_result($span, $message) if $span && !defined $error;
       $self->instrumentation->add_query_source($span);
+      my %as_is = $request->{parameterized}->%*;
       $self->instrumentation->add_breadcrumb({
         type     => 'query',
         category => 'ldap',
-        message  => $request->{data}{'db.query.text'},
-        data     => { $request->{data}->%* },
+        message  => $request->{data}{'db.query.text'}
+          // $as_is{'db.query.text'},
+        data          => { $request->{data}->%* },
+        parameterized => {
+          %as_is ? (message => $as_is{'db.query.text'}) : (),
+          data => \%as_is,
+        },
       })
         if $self->breadcrumbs;
     }
@@ -97,28 +103,11 @@ sub _failed ($code) {
 # send_default_pii. Passwords and the values of entries are never
 # recorded.
 sub _describe ($self, $operation, $ldap, $args) {
-  my @args = $args->@*;
-  my $dn   = $OPERATIONS{$operation} && @args % 2 ? shift @args : undef;
-  my %options;
-  while (my ($name, $value) = splice @args, 0, 2) {
-    $options{ $name =~ s/\A-//r } = $value;
-  }
-  $dn //= $options{dn} // $options{base};
-  $dn = $dn->dn if blessed $dn && $dn->can('dn');
-  my $filter = $operation eq 'search' ? $options{filter} : undef;
-  $filter = $filter->as_string if blessed $filter && $filter->can('as_string');
-
-  my $text = sub ($masked) {
-    my @parts = ($operation);
-    push @parts, $masked ? _masked_dn("$dn") : "$dn"
-      if defined $dn && length $dn;
-    push @parts, "scope=$options{scope}"
-      if $operation eq 'search' && defined $options{scope};
-    push @parts, $masked ? _masked_filter("$filter") : "$filter"
-      if defined $filter;
-    return join ' ', @parts;
-  };
-  my $masked = $text->(1);
+  my %request = _request($operation, $args->@*);
+  my $masked  = _text(\%request, 1);
+  my ($query, $parameterized)
+    = $self->instrumentation->query_text($masked, sub { _text(\%request, 0) });
+  my %query = ('db.query.text' => $query);
 
   my ($host, $port) = map { $ldap->can($_) ? $ldap->$_ : undef } qw(host port);
   return {
@@ -127,13 +116,44 @@ sub _describe ($self, $operation, $ldap, $args) {
     data        => {
       'db.system.name'    => 'ldap',
       'db.operation.name' => $operation,
-      'db.query.text'     =>
-        $self->instrumentation->query_text($masked, sub { $text->(0) }),
-      defined $host ? ('server.address' => $host) : (),
+      $parameterized ? ()                          : %query,
+      defined $host  ? ('server.address' => $host) : (),
       defined $port
         && $port =~ /\A[0-9]+\z/ ? ('server.port' => 0+ $port) : (),
     },
+    parameterized => $parameterized ? \%query : {},
   };
+}
+
+# The operation, the DN it works on and, of searches, scope and filter
+sub _request ($operation, @args) {
+  my $dn = $OPERATIONS{$operation} && @args % 2 ? shift @args : undef;
+  my %options;
+  while (my ($name, $value) = splice @args, 0, 2) {
+    $options{ $name =~ s/\A-//r } = $value;
+  }
+  $dn //= $options{dn} // $options{base};
+  $dn = $dn->dn if blessed $dn && $dn->can('dn');
+  my $search = $operation eq 'search';
+  my $filter = $search ? $options{filter} : undef;
+  $filter = $filter->as_string if blessed $filter && $filter->can('as_string');
+  return (
+    operation => $operation,
+    dn        => $dn,
+    scope     => $search ? $options{scope} : undef,
+    filter    => $filter,
+  );
+}
+
+sub _text ($request, $masked) {
+  my ($operation, $dn, $scope, $filter)
+    = $request->@{qw(operation dn scope filter)};
+  my @parts = ($operation);
+  push @parts, $masked ? _masked_dn("$dn") : "$dn" if defined $dn && length $dn;
+  push @parts, "scope=$scope"                      if defined $scope;
+  push @parts, $masked ? _masked_filter("$filter") : "$filter"
+    if defined $filter;
+  return join ' ', @parts;
 }
 
 # RDNs are separated by unescaped commas, their attributes by plus signs

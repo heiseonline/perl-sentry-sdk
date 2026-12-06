@@ -57,11 +57,13 @@ sub span_name ($self, $data, $parameterized = undef) {
 
 # The query as it is may hold any value of the application; the same
 # section allows it in db.query.text, which server-side scrubbing reads.
-# Code making the query is called only then.
+# Code making the query is called only then. Also returns whether the text
+# is the parameterized query, which is never scrubbed:
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
 sub query_text ($self, $parameterized, $query) {
-  return $parameterized
+  return ($parameterized, !!1)
     if !Sentry::Scope->get_client->get_options->{send_default_pii};
-  return ref $query eq 'CODE' ? $query->() : $query;
+  return (ref $query eq 'CODE' ? $query->() : $query, !!0);
 }
 
 # https://conventions.sentry.dev/attributes/db/#db-query-parameter-key:
@@ -131,12 +133,17 @@ the application ran it.
 
 =head2 query_text
 
-  my $text = $db->query_text($parameterized_query, $query);
-  my $text = $db->query_text($parameterized_query, sub { make_query() });
+  my ($text, $is_parameterized)
+    = $db->query_text($parameterized_query, $query);
+  my ($text, $is_parameterized)
+    = $db->query_text($parameterized_query, sub { make_query() });
 
 The C<db.query.text> of a span: the query as it is with
 L<Sentry::SDK/"send_default_pii">, else the parameterized one. C<$query>
-may be code returning it, called only with C<send_default_pii>.
+may be code returning it, called only with C<send_default_pii>. The
+second value tells whether the text is the parameterized query, which
+goes into C<parameterized> of the span context and breadcrumb (see
+L<Sentry::Instrumentation/"in_span">) rather than into the scrubbed data.
 
 =head2 query_parameters
 

@@ -149,6 +149,18 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       ];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+  it 'leaves the masked operation as it is' => sub {
+    $ldap->search(
+      base   => 'ou=Basic dXNlcjpwYXNz,dc=example,dc=com',
+      filter => '(uid=jane)'
+    );
+
+    my $text = 'search ou=Basic dXNlcjpwYXNz,dc=example,dc=com (uid=?)';
+    is_deeply [map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
+        children($span)], [[$text, $text]];
+  };
+
   it 'names the code of slow operations' => sub {
     client(enable_db_query_source => 1, db_query_source_threshold_ms => 0);
     my $line = __LINE__ + 1;

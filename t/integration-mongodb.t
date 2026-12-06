@@ -151,7 +151,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
     is_deeply [map { $_->{name} } children($span)],
       [
           '{"insert":"users","documents":[{"name":"?",'
-        . '"password":"[Filtered]"}],'
+        . '"password":"?"}],'
         . '"ordered":1}',
         '{"aggregate":"users","pipeline":[{"$match":{"name":"?"}},'
         . '{"$limit":5}],"cursor":"?"}',
@@ -248,6 +248,26 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ]];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization:
+  # the parameterized command is never scrubbed, the one with values is
+  it 'leaves the parameterized command as it is' => sub {
+    my $texts = sub ($pii) {
+      client(send_default_pii => $pii);
+      $run->(doc(find => 'users', filter => doc(password_hash => 'x')));
+      my $last = (children($span))[-1];
+      return [$last->{name}, $last->{attributes}{q{db.query.text}}];
+    };
+
+    is_deeply [$texts->(0), $texts->(1)],
+      [
+        [('{"find":"users","filter":{"password_hash":"?"}}') x 2],
+        [
+          '{"find":"users","filter":{"password_hash":"?"}}',
+          '{"find":"users","filter":{"password_hash":"[Filtered]"}}'
+        ],
+      ];
+  };
+
   it 'names the code of slow commands' => sub {
     client(enable_db_query_source => 1, db_query_source_threshold_ms => 0);
     $run->(doc(find => 'users'));
@@ -301,7 +321,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       [
           '{"createIndexes":"users","indexes":[{"key":{"email":1},'
         . '"name":"email_1"}]}',
-        '{"distinct":"?","key":"?","query":{"key":"[Filtered]"}}',
+        '{"distinct":"?","key":"?","query":{"key":"?"}}',
         '{"createIndexes":"users","indexes":[{"key":{"email":1},'
         . '"name":"email_1"}]}',
         '{"distinct":"users","key":"email","query":{"key":"[Filtered]"}}',

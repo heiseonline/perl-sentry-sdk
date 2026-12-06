@@ -146,6 +146,14 @@ for my $client (@clients) {
         ];
     };
 
+   # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+    it 'leaves the parameterized command as it is' => sub {
+      $redis->get('Basic dXNlcjpwYXNz');
+
+      is_deeply [map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
+          children($span)], [[(q{GET 'Basic dXNlcjpwYXNz'}) x 2]];
+    };
+
     it 'filters credentials and shortens long commands' => sub {
       eval { $redis->auth('secret') };
       $redis->mget(map {"k$_"} 1 .. 12);

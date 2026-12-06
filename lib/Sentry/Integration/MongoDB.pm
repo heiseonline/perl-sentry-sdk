@@ -147,25 +147,37 @@ sub _started ($self, $spans, $event) {
   );
 
   # The driver redacts commands of user management to an empty one
-  my $parameterized;
+  my ($parameterized, $text, $text_parameterized, %text);
   if (@command) {
     $parameterized = _json_command(\@command, 0);
-    $data{'db.query.text'}
+    ($text, $text_parameterized)
       = $db->query_text($parameterized, sub { _json_command(\@command, 1) });
+    %text = ('db.query.text' => $text);
   }
+  my %as_is       = $text_parameterized ? %text : ();
+  my %scrubbed    = (%data, $text_parameterized ? () : %text);
   my $description = $db->span_name(\%data, $parameterized);
 
   $db->add_breadcrumb({
-    type     => 'query',
-    category => 'query',
-    message  => $data{'db.query.text'} // $description,
-    data     => {%data},
+    type          => 'query',
+    category      => 'query',
+    message       => $text // $description,
+    data          => {%scrubbed},
+    parameterized =>
+      { $text_parameterized ? (message => $text) : (), data => {%as_is}, },
   })
     if $self->breadcrumbs;
 
   my $parent = $db->parent_span or return;
-  $spans->{ $event->{requestId} // '' } = $db->start_child_span($parent,
-    { op => 'db', description => $description, data => \%data });
+  $spans->{ $event->{requestId} // '' } = $db->start_child_span(
+    $parent,
+    {
+      op            => 'db',
+      description   => $description,
+      data          => \%scrubbed,
+      parameterized => \%as_is,
+    }
+  );
   return;
 }
 
@@ -185,15 +197,19 @@ sub _collection ($name, @command) {
 # command's name. Parameterized (without $with_values), values are "?" as
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/ asks,
 # but for names of collections and indexes and options; filters, documents
-# and the stages of pipelines keep their fields. Credentials in the data
-# are filtered also with values, as everywhere in the SDK; the command's
-# syntax (its fields, the safe ones' values, e.g. an index's key) holds
-# none. Commands may carry huge documents (bulk inserts): like event data,
-# what is shown is limited in depth, breadth, length and number of values.
+# and the stages of pipelines keep their fields; it is not scrubbed
+# (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization).
+# With values, credentials in the data are filtered, as everywhere in the
+# SDK; the command's syntax (its fields, the safe ones' values, e.g. an
+# index's key) holds none. Commands may carry huge documents (bulk
+# inserts): like event data, what is shown is limited in depth, breadth,
+# length and number of values.
 sub _json_command ($command, $with_values) {
   my $options = Sentry::Scope->get_client->get_options;
   my $context = {
-    scrubber         => Sentry::DataScrubber->from_current_client,
+      scrubber => $with_values
+    ? Sentry::DataScrubber->from_current_client
+    : undef,
     max_value_length => $options->{max_value_length},
     values_left      => _MAX_VALUES,
   };

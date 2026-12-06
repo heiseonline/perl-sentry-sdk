@@ -306,13 +306,13 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     : ();
 
   my %data = $self->handle_data($dbh);
-  my ($parameterized, $text);
+  my ($parameterized, $text, $text_parameterized, %text);
   if (defined $sql) {
     $parameterized = parameterize_sql($sql, $data{'db.system.name'});
-    $text          = $db->query_text($parameterized, $sql);
+    ($text, $text_parameterized) = $db->query_text($parameterized, $sql);
     my $operation = sql_operation($parameterized);
     $data{'db.operation.name'} = $operation if defined $operation;
-    $data{'db.query.text'}     = $text;
+    %text = ('db.query.text' => $text);
   }
 
   my $want = wantarray;
@@ -320,8 +320,9 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     _span_context(
       $db,
       defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
-      { %data, %params },
+      { %data, %params, $text_parameterized ? () : %text },
       $parameterized,
+      $text_parameterized ? \%text : {},
     ),
     $code,
     sub ($span, $error, @result) {
@@ -329,7 +330,8 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
       $db->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
-      $self->_add_breadcrumb($text, %params ? \%params : ());
+      $self->_add_breadcrumb($text, %params ? \%params : undef,
+        $text_parameterized);
     }
   );
 }
@@ -349,7 +351,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
     _span_context(
       $db, 'db',
       { $self->handle_data($dbh), 'db.operation.name' => $operation },
-      $description
+      $description, {}
     ),
     $code,
     sub ($span, $error, @result) {
@@ -450,25 +452,28 @@ sub _driver_name ($handle) {
   return $driver->FETCH('Name');
 }
 
-# Named after the parameterized statement, see Sentry::Instrumentation::Db
-sub _span_context ($db, $op, $data, $parameterized) {
+# Named after the parameterized statement, see Sentry::Instrumentation::Db.
+# $as_is: attributes holding it, which are not scrubbed.
+sub _span_context ($db, $op, $data, $parameterized, $as_is) {
   my $context = $Context // {};
   my %data    = ($data->%*, ($context->{data} // {})->%*);
   return {
-    op          => $op,
-    description => $db->span_name(\%data, $parameterized),
-    data        => \%data,
+    op            => $op,
+    description   => $db->span_name({ %data, $as_is->%* }, $parameterized),
+    data          => \%data,
+    parameterized => $as_is,
     defined $context->{origin} ? (origin => $context->{origin}) : (),
   };
 }
 
-sub _add_breadcrumb ($self, $message, $data = undef) {
+sub _add_breadcrumb ($self, $message, $data = undef, $parameterized = !!0) {
   return unless $self->breadcrumbs;
   $self->instrumentation->add_breadcrumb({
     type     => 'query',
     category => 'query',
     message  => $message,
-    $data ? (data => $data) : (),
+    $data          ? (data          => $data)                   : (),
+    $parameterized ? (parameterized => { message => $message }) : (),
   });
   return;
 }
