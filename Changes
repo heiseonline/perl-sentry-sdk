@@ -1132,6 +1132,11 @@ Revision history for Sentry-SDK
     - CGI::Application::Plugin::Sentry compares the options of every
       request with those it initialized the SDK with by a canonical
       string of its own instead of Data::Dumper: 47 -> 21 us per request.
+    - Scopes are cloned without making the defaults of the fields they
+      never had (2-3 instead of 11 us per clone): every request clones
+      its scopes, and its root span forks the current scope once more.
+      A request of the Plack middleware costs some 40 us less, with or
+      without client.
     - The sender process loads only what sending needs: no longer the
       worker's half of the transport, IO::Compress::Gzip (envelopes are
       compressed with Compress::Raw::Zlib, loaded with the first large
