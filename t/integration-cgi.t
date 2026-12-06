@@ -124,8 +124,10 @@ PERL
 
     is_deeply decode_json($run->{stderr}),
       {
-        'url.full'  => 'http://example.com/cgi-bin/hello.pl/users/12345',
-        'url.query' => 'page=2',
+        'url.full'   => 'http://example.com/cgi-bin/hello.pl/users/12345',
+        'url.path'   => '/cgi-bin/hello.pl/users/12345',
+        'url.scheme' => 'http',
+        'url.query'  => 'page=2',
         'http.request.method'         => 'GET',
         'http.request.header.host'    => ['example.com'],
         'http.request.header.x-probe' => ['health'],

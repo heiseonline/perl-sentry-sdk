@@ -178,6 +178,33 @@ describe 'Sentry::Integration::Log4perl' => sub {
       ];
   };
 
+  # Spec: foundations/client/configuration/#log-context
+  describe 'with context_tags' => sub {
+    after each => sub { Log::Log4perl::MDC->remove };
+
+    it 'tags events with the values of the MDC it names' => sub {
+      init(sdk => { context_tags => [qw(request_id tenant absent)] });
+      Log::Log4perl::MDC->put(request_id => 'abc-123');
+      Log::Log4perl::MDC->put(tenant     => 'acme');
+      Log::Log4perl::MDC->put(user       => 'jane');
+      Sentry::Scope->with_isolation_scope(sub ($scope) {
+        $scope->set_tags({ tenant => 'of the scope', shard => 2 });
+        Log::Log4perl->get_logger('My::App')->error('failed');
+        Sentry::SDK->capture_message('captured');
+      });
+
+      is_deeply [map { $_->{tags} } $transport->events->@*],
+        [({ request_id => 'abc-123', tenant => 'acme', shard => 2 }) x 2];
+    };
+
+    it 'tags nothing without' => sub {
+      Log::Log4perl::MDC->put(request_id => 'abc-123');
+      Log::Log4perl->get_logger('My::App')->error('failed');
+
+      is_deeply [map { $_->{tags} } $transport->events->@*], [undef];
+    };
+  };
+
   it 'sends no events by default, as sentry-python 3' => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({

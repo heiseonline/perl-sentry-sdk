@@ -210,7 +210,6 @@ sub _start_request ($c, $isolation) {
 
   # Taken once the request's span runs: it forked the current scope
   $c->stash->{'sentry.scopes'} = [$isolation, Sentry::Scope->get_current_scope];
-  $isolation->add_event_processor(\&_add_modules);
   $request->span->set_attribute(
     'sentry.module.Mojolicious' => "$Mojolicious::VERSION");
 
@@ -278,11 +277,6 @@ sub _note_closed_connection ($isolation) {
     message  => 'The connection closed before the response was complete',
   });
   return;
-}
-
-sub _add_modules ($event, $hint) {
-  $event->{modules}{Mojolicious} = $Mojolicious::VERSION;
-  return $event;
 }
 
 sub _name_transaction ($c) {

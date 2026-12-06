@@ -286,9 +286,34 @@ the inherited one are named after the run mode. The SDK has to be loaded
 before dispatching: initialize it in the dispatch script, or load the
 applications there when only this plugin sets it up.
 
-An application with a dispatch table of its own reports the route that
-matched with source C<route> in C<cgiapp_prerun> or later. The SDK's
-names after the run mode don't replace it:
+An application with a dispatch table of its own names the request after
+the route that matched with a route resolver: a code reference given to
+the integration, called with the application object as the request
+begins (source C<route>); the SDK's names after the run mode don't replace
+it. Where the application starts the request, as a CGI script without the
+CGI integration or a PSGI application without middleware,
+L<Sentry::SDK/traces_sampler> and L<Sentry::SDK/ignore_spans> see the
+route. Under a server integration (FastCGI, mod_perl, CGI, Plack), the
+server has started the root span before the application exists:
+C<traces_sampler> sees the URL, and the route renames the span, which is
+then matched against the names of C<ignore_spans> and, if one matches,
+dropped with its spans (counted as C<ignored>). A resolver returning
+C<undef> leaves the name to the dispatch table of
+L<CGI::Application::Dispatch> or the run mode; one that dies is logged.
+
+  sub cgiapp_init {
+    my ($self) = @_;
+    $self->param(sentry_options => {
+      integrations => [
+        Sentry::Integration::CGIApplication->new(
+          route => sub { my ($app) = @_; $app->route_of($app->query->path_info) }),
+      ],
+    });
+  }
+
+Without resolver, it reports the route that matched with source C<route>
+in C<cgiapp_prerun> or later; the request's root span has started by then,
+with the name of the run mode:
 
   my @routes = (
     [qr{\A/articles/\d+\z} => '/articles/:id', 'article'],
