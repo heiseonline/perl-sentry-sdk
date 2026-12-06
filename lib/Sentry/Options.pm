@@ -474,6 +474,10 @@ sub _span_patterns ($value) {
   return \@patterns;
 }
 
+sub _has_regex ($value) {
+  return ref $value eq 'ARRAY' && any { ref $_ eq 'Regexp' } $value->@*;
+}
+
 sub _span_filter ($filter) {
   my %filter = $filter->%*;
   my ($name, $attributes) = delete @filter{qw(name attributes)};
@@ -483,6 +487,10 @@ sub _span_filter ($filter) {
     if !defined $name && !defined $attributes;
   die "the attributes of a filter of ignore_spans are no hash\n"
     if defined $attributes && ref $attributes ne 'HASH';
+
+  # The spec compares lists strictly: a regex in one would never match
+  die "lists in a filter of ignore_spans match equal lists, without regexes\n"
+    if any { _has_regex($_) } values(($attributes // {})->%*);
   return {
     defined $name ? (name => _patterns($name)->[0]) : (),
     attributes => { ($attributes // {})->%* },

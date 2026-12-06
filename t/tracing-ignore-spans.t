@@ -39,18 +39,32 @@ describe 'is_ignored_span' => sub {
           x => $value);
       }
       is_deeply [
-        attribute('42',     'x42y'),
-        attribute(qr/\d/,   'x42y'),
-        attribute(42,       42),
-        attribute(42,       '42'),
-        attribute(42,       '1420'),
-        attribute('42',     42),
-        attribute(true,     true),
-        attribute(['a', 1], ['a', 1]),
-        attribute(['a', 1], ['a', '1']),
+        attribute('42',   'x42y'),
+        attribute(qr/\d/, 'x42y'),
+        attribute(42,     42),
+        attribute(42,     '42'),
+        attribute(42,     '1420'),
+        attribute('42',   42),
+        attribute(true,   true),
       ],
-      [!!1, !!1, !!1, !!0, !!0, !!0, !!1, !!1, !!0];
+      [!!1, !!1, !!1, !!0, !!0, !!0, !!1];
     };
+
+  it 'matches lists only if equal, element by element' => sub {
+    my sub attribute ($expected, $value) {
+      return ignored({ attributes => { x => $expected } }, 'span',
+        x => $value);
+    }
+    is_deeply [
+      attribute(['a', 1],   ['a', 1]),
+      attribute(['a', 1],   ['a', '1']),
+      attribute(['a'],      ['abc']),
+      attribute([qr/a/],    ['a']),
+      attribute(['a', 'b'], ['a']),
+      attribute(['a'],      'a'),
+      ],
+      [!!1, !!0, !!0, !!0, !!0, !!0];
+  };
 };
 
 runtests;

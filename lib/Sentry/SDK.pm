@@ -1856,7 +1856,9 @@ hash with C<name> and/or C<attributes> spans matching all of them. In
 C<attributes>, strings and regexes match string values like names;
 other values must be equal with the type they are sent with (C<42>
 matches the number 42, not the string C<"42">), lists element by
-element. An ignored span is a L<Sentry::Tracing::NoopSpan>: an ignored
+element, strings in them exactly (C<< ['GET'] >> does not match
+C<< ['GET /'] >>), without regexes (with one, C<init> ignores
+the option with a warning). An ignored span is a L<Sentry::Tracing::NoopSpan>: an ignored
 root span drops its whole unit of work and passes on a negative sampling
 decision, so that the services it calls do not record the trace either;
 an ignored child makes its children children of its parent. Each is counted as C<ignored> in the
