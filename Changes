@@ -33,6 +33,24 @@ Revision history for Sentry-SDK
 
   New features
 
+    - A periodic session flusher for workers waiting for requests, as
+      pre-aggregation in the sessions spec asks: where a sender process
+      sends (PSGI servers, FastCGI loops), the worker hands over the count
+      of each request as it ends, and the sender process counts on and
+      sends once a minute, at a flush and when the worker ends, also while
+      the worker idles or after it was killed. Mojolicious daemons and
+      preforking workers send their due sessions, logs and spans from a
+      timer of their event loop. mod_perl workers without sender process
+      still keep them until their next request or exit.
+    - traces_sampler gets default_sample_rate in its sampling context: the
+      rate the SDK takes without sampler (an incoming decision, else
+      traces_sample_rate, else 0). Returned unchanged, the SDK decides as
+      without sampler: an incoming decision is inherited fully, also under
+      backpressure. A sampler that drops some requests returns it for the
+      others instead of rebuilding the rule. A sampler returning the
+      caller's rate or decision as before (parent_sample_rate //
+      parent_sampled) now inherits that decision too, no longer lowered
+      under backpressure.
     - Sentry::Env is public: framework plugins that combine their own
       configuration with SENTRY_* variables read them with
       Sentry::Env::get, which also finds the variables of the process in
@@ -254,6 +272,9 @@ Revision history for Sentry-SDK
 
   Documentation
 
+    - A process that dies of an exception ends its session as crashed even
+      if a filter dropped the exception's event: a deliberate deviation
+      from session update filtering, documented in RELEASE HEALTH.
     - What scrubbing does not catch (a password in a message or an
       exception, a token in free text, a credit card number under a
       harmless key) is documented; server-side scrubbing is recommended as
@@ -343,6 +364,13 @@ Revision history for Sentry-SDK
 
   Changes
 
+    - Events with a log entry at level error or fatal (e.g. records the
+      logging integrations capture) count as errors of the session, as
+      the sessions spec demands for every captured event but those of
+      capture_message, which no longer count even with an exception.
+    - Fewer than 1000 logs wait in all, also those pending in the
+      background of Mojo::IOLoop, which could hold up to 3000; the rest is
+      dropped as buffer_overflow.
     - Scrubbing leaves what the application sets alone, as the data
       collection spec demands for user-set data: the user, extra data,
       contexts, and the attributes of logs and metrics are sent as set;
@@ -470,6 +498,12 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Check-ins carry the dynamic sampling context of their trace as trace
+      envelope header.
+    - A trace continued from a sentry-trace header without baggage froze
+      its dynamic sampling context with the local rate and without sampled
+      when an error came before the root span; it now carries the caller's
+      decision (rate 1 or 0).
     - Rate limits with fractions of a second (X-Sentry-Rate-Limits,
       Retry-After) were ignored as malformed; the protocol allows them.
     - Client report items stay within the protocol's 4 KiB; what does not

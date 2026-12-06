@@ -25,6 +25,12 @@ sub flush ($self, $timeout = undef) {
   return 1;
 }
 
+# Whether it counts the sessions items it gets and sends them in its own
+# time, so that the client hands them over at once
+sub aggregates_sessions ($self) {
+  return !!0;
+}
+
 # For backpressure handling (see Sentry::Client::Monitor)
 sub is_healthy ($self) {
   return !!1;
@@ -129,6 +135,15 @@ samples fewer traces, like sentry-python (see
 L<Sentry::SDK/"enable_backpressure_handling">). It is asked at most every
 10 seconds, when a root span starts, so it must be cheap and must not
 wait. The default returns true.
+
+=head2 aggregates_sessions
+
+  my $aggregates = $transport->aggregates_sessions;
+
+Whether the transport counts the C<sessions> items it gets and sends them
+in its own time (e.g. once a minute), so that the client hands over the
+sessions of requests as they end instead of collecting them for a minute
+itself. The default returns false.
 
 =head2 record_lost_event
 

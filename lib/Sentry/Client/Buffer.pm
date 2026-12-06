@@ -8,9 +8,11 @@ use Sentry::Process ();
 # and the session flusher of sentry-python: a buffer is due once it holds
 # max_items, or with the next item once the oldest has waited interval
 # seconds (of the monotonic clock: setting the system's time must not
-# hold a batch back or send it early). Perl has no flusher thread; the client sends the rest when it
-# is flushed and at exit, and at the end of a request what must not wait
-# for the next one. Subclasses hold the content: keep($item),
+# hold a batch back or send it early). Perl has no flusher thread: event
+# loop integrations send what is due while they wait (see
+# Sentry::Client->send_due), the client sends the rest when it is flushed
+# and at exit, and at the end of a request what must not wait for the next
+# one. Subclasses hold the content: keep($item),
 # envelope_items and forget.
 
 # undef: no limit
@@ -56,6 +58,12 @@ sub take_items ($self) {
 sub take_batches ($self, %args) {
   my @items = $self->take_items or return ();
   return ({ items => \@items });
+}
+
+# Whether what it collects goes to $sender (a Sentry::Client::Sender) as
+# soon as it comes, as its transport batches it itself
+sub hands_over_at_once ($self, $sender) {
+  return !!0;
 }
 
 # The content, kept by subclasses

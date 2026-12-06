@@ -1086,6 +1086,7 @@ describe 'Sentry::Scope' => sub {
               'sentry.segment.name.source' => 'custom',
               parent_sampled               => 0,
               parent_sample_rate           => undef,
+              default_sample_rate          => 0,
               queue                        => 'jobs',
               transaction_context          => {
                 name   => 'GET /',
