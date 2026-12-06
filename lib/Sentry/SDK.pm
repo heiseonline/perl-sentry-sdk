@@ -741,7 +741,8 @@ would miss. Under taint mode it runs with C<PATH> set to F</usr/bin:/bin>
 and without C<IFS>, C<CDPATH>, C<ENV> and C<BASH_ENV>.
 
 The sender sends one envelope after the other, keeping the connection to
-Sentry open, and applies the rate limits and client reports itself. At
+Sentry open, and applies the rate limits, the suspension after network
+errors and the client reports itself, as the worker does without it. At
 most L</transport_queue_size> envelopes wait for it; further ones are
 dropped (C<queue_overflow>). If it ends unexpectedly, the envelopes it got
 are lost (C<internal_sdk_error>), those it did not get yet are sent by the
@@ -819,10 +820,12 @@ While Sentry rate-limits the project
 limited categories are dropped, for at most an hour per response: a
 longer limit (e.g. of an exhausted quota) costs a rejected request per
 hour, while a broken proxy's header cannot silence the SDK for good. The
-official SDKs take any duration. After repeated network errors of requests
-the application waited for, events are dropped for a while (2 seconds,
-doubling up to 5 minutes). Requests in the background, and those cut
-short by the timeout of L</flush>, never suspend sending. A forked child
+official SDKs take any duration. After repeated network errors, events
+are dropped for a while (2 seconds, doubling up to 5 minutes), whichever
+way they are sent: by the application, by a sender process or in the
+background of L<Mojo::IOLoop>. Timeouts in the background of the loop,
+which a handler blocking it causes as well, and requests cut short by the
+timeout of L</flush> never suspend sending. A forked child
 keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
 L</send_client_reports>).
 
