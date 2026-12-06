@@ -29,6 +29,8 @@ pod_coverage_ok($_) for qw(
   Sentry::Logs
   Sentry::Metrics
   Sentry::Severity
+  Sentry::Unit
+  Sentry::Unit
   Sentry::Tracing::Span
 );
 pod_coverage_ok($_)

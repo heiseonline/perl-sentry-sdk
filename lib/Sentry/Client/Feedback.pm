@@ -28,7 +28,7 @@ sub event ($class, $feedback) {
 
   return {
     type     => 'feedback',
-    level    => Sentry::Severity->Info,
+    level    => Sentry::Severity::INFO,
     contexts => {
       feedback => {
         map  { (_FIELDS->{$_} => "$feedback{$_}") }

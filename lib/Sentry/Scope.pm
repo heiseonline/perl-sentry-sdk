@@ -560,7 +560,7 @@ sub trace_propagation ($class, $span = undef) {
 sub capture_message ($self, $message, $level = undef, $hint = undef) {
   return $self->_remember_event_id($self->_capture(
     capture_message => $message,
-    $level // Sentry::Severity->Info, $hint
+    $level // Sentry::Severity::INFO, $hint
   ));
 }
 
@@ -1063,7 +1063,7 @@ the context.
   $scope->set_attribute('app.tenant' => 'acme');
   $scope->set_attributes({
     'app.feature.enabled' => \1,
-    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+    'app.cache.size' => { value => 512, unit => Sentry::Unit::KIBIBYTE },
   });
   $scope->remove_attribute('app.tenant');
 

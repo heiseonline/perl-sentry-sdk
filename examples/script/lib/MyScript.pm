@@ -23,7 +23,7 @@ sub main {
   });
   Sentry::SDK->add_breadcrumb({
     message => 'my breadcrumb (warning)',
-    level   => Sentry::Severity->Warning,
+    level   => Sentry::Severity::WARNING,
   });
 
   my $transaction = Sentry::SDK->start_transaction(

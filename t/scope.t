@@ -118,11 +118,11 @@ describe 'Sentry::Scope' => sub {
       };
 
       it 'overrides the event level' => sub {
-        $scope->set_level(Sentry::Severity->Warning);
+        $scope->set_level(Sentry::Severity::WARNING);
         my $event
-          = $scope->apply_to_event({ level => Sentry::Severity->Fatal });
+          = $scope->apply_to_event({ level => Sentry::Severity::FATAL });
 
-        is $event->{level}, Sentry::Severity->Warning;
+        is $event->{level}, Sentry::Severity::WARNING;
       };
     };
   };
@@ -604,7 +604,7 @@ describe 'Sentry::Scope' => sub {
         contexts    => { os  => { name => 'Linux' } },
         extra       => { foo => 'bar' },
         fingerprint => ['my-group'],
-        level       => Sentry::Severity->Warning,
+        level       => Sentry::Severity::WARNING,
         tags        => { tag => 'value' },
         user        => { id  => 1 },
       });
@@ -621,7 +621,7 @@ describe 'Sentry::Scope' => sub {
           contexts    => { os  => { name => 'Linux' } },
           extra       => { foo => 'bar' },
           fingerprint => ['my-group'],
-          level       => Sentry::Severity->Warning,
+          level       => Sentry::Severity::WARNING,
           tags        => { tag => 'value' },
           user        => { id  => 1 },
         };

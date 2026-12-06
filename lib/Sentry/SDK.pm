@@ -2213,7 +2213,7 @@ C<SENTRY_DEBUG>. Only the option makes C<init> die on unknown options.
   Sentry::SDK->add_breadcrumb({
     category => "auth",
     message => "Authenticated user " . user->{email},
-    level => Sentry::Severity->Info,
+    level => Sentry::Severity::INFO,
   });
 
   Sentry::SDK->add_breadcrumb(\%breadcrumb, \%hint);
@@ -2422,7 +2422,7 @@ Sets additional data on the isolation scope. It is not indexed.
 
   Sentry::SDK->set_attributes({
     'app.tenant'     => 'acme',
-    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+    'app.cache.size' => { value => 512, unit => Sentry::Unit::KIBIBYTE },
   });
 
 Sets attributes on the isolation scope, which the logs, metrics and spans
@@ -2444,7 +2444,7 @@ Sets the user on the isolation scope. Mind your privacy obligations.
 
 =head2 set_level
 
-  Sentry::SDK->set_level(Sentry::Severity->Warning);
+  Sentry::SDK->set_level(Sentry::Severity::WARNING);
 
 Sets the level of all events captured in the isolation scope.
 

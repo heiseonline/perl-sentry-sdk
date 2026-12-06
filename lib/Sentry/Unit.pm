@@ -1,34 +1,47 @@
 package Sentry::Unit;
-use Sentry::Base -base;
+use Sentry::Base;
+
+use Exporter qw(import);
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#units
+use constant {
+  NANOSECOND  => 'nanosecond',
+  MICROSECOND => 'microsecond',
+  MILLISECOND => 'millisecond',
+  SECOND      => 'second',
+  MINUTE      => 'minute',
+  HOUR        => 'hour',
+  DAY         => 'day',
+  WEEK        => 'week',
 
-sub Nanosecond  {'nanosecond'}
-sub Microsecond {'microsecond'}
-sub Millisecond {'millisecond'}
-sub Second      {'second'}
-sub Minute      {'minute'}
-sub Hour        {'hour'}
-sub Day         {'day'}
-sub Week        {'week'}
+  BIT      => 'bit',
+  BYTE     => 'byte',
+  KILOBYTE => 'kilobyte',
+  KIBIBYTE => 'kibibyte',
+  MEGABYTE => 'megabyte',
+  MEBIBYTE => 'mebibyte',
+  GIGABYTE => 'gigabyte',
+  GIBIBYTE => 'gibibyte',
+  TERABYTE => 'terabyte',
+  TEBIBYTE => 'tebibyte',
+  PETABYTE => 'petabyte',
+  PEBIBYTE => 'pebibyte',
+  EXABYTE  => 'exabyte',
+  EXBIBYTE => 'exbibyte',
 
-sub Bit      {'bit'}
-sub Byte     {'byte'}
-sub Kilobyte {'kilobyte'}
-sub Kibibyte {'kibibyte'}
-sub Megabyte {'megabyte'}
-sub Mebibyte {'mebibyte'}
-sub Gigabyte {'gigabyte'}
-sub Gibibyte {'gibibyte'}
-sub Terabyte {'terabyte'}
-sub Tebibyte {'tebibyte'}
-sub Petabyte {'petabyte'}
-sub Pebibyte {'pebibyte'}
-sub Exabyte  {'exabyte'}
-sub Exbibyte {'exbibyte'}
+  RATIO   => 'ratio',
+  PERCENT => 'percent',
+};
 
-sub Ratio   {'ratio'}
-sub Percent {'percent'}
+our %EXPORT_TAGS = (
+  duration =>
+    [qw(NANOSECOND MICROSECOND MILLISECOND SECOND MINUTE HOUR DAY WEEK)],
+  information => [qw(BIT BYTE KILOBYTE KIBIBYTE MEGABYTE MEBIBYTE GIGABYTE
+    GIBIBYTE TERABYTE TEBIBYTE PETABYTE PEBIBYTE EXABYTE EXBIBYTE)],
+  fraction => [qw(RATIO PERCENT)],
+);
+our @EXPORT_OK = map { $EXPORT_TAGS{$_}->@* } qw(duration information fraction);
+$EXPORT_TAGS{all} = \@EXPORT_OK;
 
 1;
 
@@ -40,20 +53,31 @@ Sentry::Unit - The units Sentry supports for metrics and attributes
 
 =head1 SYNOPSIS
 
+  use Sentry::Unit qw(MILLISECOND BYTE);
+
   Sentry::SDK->metrics->distribution('response.time', $elapsed,
-    { unit => Sentry::Unit->Millisecond });
+    { unit => MILLISECOND });
 
   Sentry::SDK->set_attributes(
-    { 'upload.size' => { value => $bytes, unit => Sentry::Unit->Byte } });
+    { 'upload.size' => { value => $bytes, unit => BYTE } });
+
+  # Or without importing
+  use Sentry::Unit ();
+  Sentry::SDK->metrics->gauge('disk.free', $free,
+    { unit => Sentry::Unit::GIBIBYTE });
 
 =head1 DESCRIPTION
 
-Each class method returns the name of a
-L<unit Sentry supports|https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#units>,
-so that a typo dies (no such method) instead of sending a unit Sentry
-does not know. Units are not restricted to these, as the
+Constants of the
+L<units Sentry supports|https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#units>,
+so that a typo dies when perl compiles the code (under C<use strict>)
+instead of sending a unit Sentry does not know. Units are not restricted
+to these, as the
 L<metrics spec|https://develop.sentry.dev/sdk/telemetry/metrics/#metrics-module>
 demands: any text may be given, e.g. C<connection>.
+
+Nothing is exported by default. The tags C<:duration>, C<:information>,
+C<:fraction> and C<:all> export the constants of the lists below.
 
 =head1 CONSTANTS
 
@@ -61,20 +85,23 @@ demands: any text may be given, e.g. C<connection>.
 
 =item Durations
 
-C<Nanosecond>, C<Microsecond>, C<Millisecond>, C<Second>, C<Minute>,
-C<Hour>, C<Day>, C<Week>
+C<NANOSECOND>, C<MICROSECOND>, C<MILLISECOND>, C<SECOND>, C<MINUTE>,
+C<HOUR>, C<DAY>, C<WEEK>
 
 =item Information
 
-C<Bit>, C<Byte>, C<Kilobyte>, C<Kibibyte>, C<Megabyte>, C<Mebibyte>,
-C<Gigabyte>, C<Gibibyte>, C<Terabyte>, C<Tebibyte>, C<Petabyte>,
-C<Pebibyte>, C<Exabyte>, C<Exbibyte>
+C<BIT>, C<BYTE>, C<KILOBYTE>, C<KIBIBYTE>, C<MEGABYTE>, C<MEBIBYTE>,
+C<GIGABYTE>, C<GIBIBYTE>, C<TERABYTE>, C<TEBIBYTE>, C<PETABYTE>,
+C<PEBIBYTE>, C<EXABYTE>, C<EXBIBYTE>
 
 =item Fractions
 
-C<Ratio>, C<Percent>
+C<RATIO>, C<PERCENT>
 
 =back
+
+Each is the unit's name in lowercase, e.g. C<MILLISECOND> is
+C<millisecond>.
 
 =head1 SEE ALSO
 

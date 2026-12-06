@@ -29,8 +29,8 @@ use constant {
 our @EXPORT_OK = qw(APPLICATION REQUEST OK EXITED UNHANDLED CRASHED ABNORMAL);
 
 use constant _SECONDS_PER_MINUTE => 60;
-use constant _ERROR_LEVEL        => Sentry::Severity->Error;
-use constant _ERROR_LEVELS       => (_ERROR_LEVEL, Sentry::Severity->Fatal);
+use constant _ERROR_LEVEL        => Sentry::Severity::ERROR;
+use constant _ERROR_LEVELS       => (_ERROR_LEVEL, Sentry::Severity::FATAL);
 
 has mode        => APPLICATION;
 has release     => undef;

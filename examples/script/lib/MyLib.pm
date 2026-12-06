@@ -42,7 +42,7 @@ sub foo3 {
   Sentry::SDK->add_breadcrumb({
     type     => 'http',
     category => 'xhr',
-    level    => Sentry::Severity->Debug,
+    level    => Sentry::Severity::DEBUG,
     data     => {
       url         => "http://example.com/api/1.0/users",
       method      => "GET",

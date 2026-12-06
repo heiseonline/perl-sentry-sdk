@@ -95,7 +95,7 @@ describe 'Sentry::Client' => sub {
 
   describe 'event_from_message()' => sub {
     it 'sets the event_id' => sub {
-      my $event = $client->event_from_message('hello', Sentry::Severity->Info,
+      my $event = $client->event_from_message('hello', Sentry::Severity::INFO,
         { event_id => 'abc' });
 
       is_deeply $event =>
