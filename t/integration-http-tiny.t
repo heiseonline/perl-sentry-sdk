@@ -4,7 +4,7 @@ use Local::Spec;
 
 use HTTP::Tiny;
 use Local::HttpServer;
-use Local::Options  qw(set_options);
+use Local::Options  qw(with_options);
 use Local::Recorded qw(breadcrumbs);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
@@ -177,7 +177,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
         = Local::HttpServer->start("HTTP/1.1 302 Found\r\nLocation: "
           . $target->url('/b')
           . "\r\nContent-Length: 0\r\n\r\n");
-        set_options(Sentry::Scope->get_client,
+        with_options(Sentry::Scope->get_client,
           trace_propagation_targets => [$server->url('/')]);
 
         HTTP::Tiny->new->get($server->url('/a'));

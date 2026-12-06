@@ -6,7 +6,8 @@ use Sentry::Logger               qw(logger);
 use Sentry::Scope                ();
 
 # The function specs of the option functions_to_trace, validated by
-# Sentry::Options: { qualified_name => 'Pkg::sub', op => ..., description => ... }
+# Sentry::Options: { qualified_name => 'Pkg::sub', op => ..., description => ... },
+# keys not given undef
 has functions => sub { [] };
 
 has _by_name => sub ($self) {

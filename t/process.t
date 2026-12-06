@@ -82,7 +82,7 @@ describe 'Sentry::Process' => sub {
         my @logged;
         stub('Sentry::Logger', '_print',
           sub ($self, $line) { push @logged, $line });
-        logger->enable;
+        logger->set_debug(1);
         @ran = ();
         Sentry::Process->detect_fork;
         [\@ran, [grep {/broken/} @logged]];

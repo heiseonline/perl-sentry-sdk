@@ -1,5 +1,5 @@
 package Sentry::Tracing::PropagationTargets;
-use Sentry::Base;
+use Sentry::Base -base;
 
 use List::Util  qw(any);
 use Sentry::URL ();
@@ -7,30 +7,37 @@ use Sentry::URL ();
 use constant _HTTP_PORT  => 80;
 use constant _HTTPS_PORT => 443;
 
-# Whether $url matches one of the trace_propagation_targets (all URLs
-# without targets). A string is a host or a URL prefix: as substring,
-# "api.example.com" would also match "https://evil.example/?api.example.com"
-# and hand out the trace.
-sub matches ($package, $targets, $url) {
-  return 1 unless $targets;
+# The trace_propagation_targets: strings and regexes, undef for all URLs
+has 'targets';
 
-  my $parsed = Sentry::URL->parse($url);
-  return
-    any { ref $_ eq 'Regexp' ? $url =~ $_ : _matches_target($parsed, $_) }
-    $targets->@*;
+# Parsed once: matches runs for every outgoing request. A string is a host
+# or a URL prefix: as substring, "api.example.com" would also match
+# "https://evil.example/?api.example.com" and hand out the trace.
+has _matchers => sub ($self) {
+  my $targets = $self->targets or return undef;
+  return [
+    map { ref $_ eq 'Regexp' ? $_ : m{://} ? Sentry::URL->parse($_) : lc }
+      $targets->@*
+  ];
+};
+
+sub matches ($self, $url) {
+  my $matchers = $self->_matchers // return 1;
+  my $parsed   = Sentry::URL->parse($url);
+  return any {
+        ref $_ eq 'Regexp' ? $url =~ $_
+      : ref $_             ? _has_prefix($parsed, $_)
+      : $_ eq lc($parsed->host // '')
+  } $matchers->@*;
 }
 
 # A prefix is compared by parts: as text, "https://api.example.com" would
 # also be a prefix of "https://api.example.com.evil.example/" and of
 # "https://api.example.com@evil.example/"
-sub _matches_target ($url, $target) {
-  my $host = lc($url->host // '');
-  return lc $target eq $host if $target !~ m{://};
-
-  my $prefix = Sentry::URL->parse($target);
+sub _has_prefix ($url, $prefix) {
   return 0
     if $url->protocol ne $prefix->protocol
-    || $host ne lc($prefix->host // '')
+    || lc($url->host // '') ne lc($prefix->host // '')
     || _port($url) ne _port($prefix);
 
   my $path = $prefix->path;
