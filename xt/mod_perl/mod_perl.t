@@ -293,7 +293,7 @@ subtest 'a virtual host naming the handler in its configuration' => sub {
     [['event', 'perlrun', 'vhost-test'], ['root_span', undef, 'vhost-test'],];
 };
 
-# Like sentry-python: the status of the response, not that the client left.
+# The status of the response counts, not that the client left.
 # Writing to the closed connection fails the handler.
 subtest 'a request the client aborted keeps the status of its response' => sub {
   my $socket = IO::Socket::INET->new("127.0.0.1:$port") or die $!;

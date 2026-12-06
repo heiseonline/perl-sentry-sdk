@@ -4,8 +4,7 @@ use Sentry::Internal::Base -base;
 # A way to post the requests of Sentry::Internal::Transport::Protocol, tied to one
 # HTTP client. All deliveries keep the same contract, so that the protocol
 # (rate limits, backoff, retries, client reports) is the same on each. The
-# spec leaves the split to the SDK; this one follows createTransport and
-# makeRequest of sentry-javascript.
+# spec leaves the split to the SDK.
 
 # Whether the application waits for the requests it posts: the retries
 # pause less where it does (see Sentry::Internal::Transport::Retry)

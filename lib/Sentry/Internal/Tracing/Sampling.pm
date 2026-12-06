@@ -21,9 +21,10 @@ our @EXPORT_OK = qw(decide_sampling);
 # Returns sampled, sample_rate, sampling_method and the discard reason of
 # the client reports if not sampled (none while tracing is disabled).
 #
-# As in sentry-python, traces_sampler takes precedence over the decision
-# of an incoming trace, which takes precedence over traces_sample_rate.
-# A sampler returning default_sample_rate decides as if there was none.
+# traces_sampler takes precedence over the decision of an incoming trace,
+# which takes precedence over traces_sample_rate. A sampler returning
+# default_sample_rate decides as if there was none.
+# Spec: telemetry/traces/#sampling
 sub decide_sampling ($options, %root) {
   return (sampled => !!0) if !Sentry::Options->is_tracing_enabled($options);
 
@@ -61,7 +62,8 @@ sub decide_sampling ($options, %root) {
     return (%decision, sampled => !!0, reason => $reason // SAMPLE_RATE);
   }
 
-  # The rate of the dynamic sampling context, as in sentry-python
+  # Lowered by backpressure (Spec: telemetry/traces/#backpressure), also
+  # in the dynamic sampling context
   my $downsampled = $sample_rate / 2**($root{downsample_factor} // 0);
   $decision{sample_rate} = $downsampled;
 
@@ -71,8 +73,8 @@ sub decide_sampling ($options, %root) {
   my $sample_rand = $propagation->sample_rand;
   return (%decision, sampled => !!1) if $sample_rand < $downsampled;
 
-  # Like sentry-python 3: backpressure only where the rate alone would have
-  # kept it
+  # Backpressure only where the rate alone would have kept it
+  # Spec: telemetry/traces/backpressure/#client-report
   if ($sample_rand < $sample_rate) {
     logger->log("Not sampling '$root{name}' because of backpressure",
       'Tracing');
@@ -108,9 +110,9 @@ sub _inherited ($name, $sampled) {
   return (%decision, reason => SAMPLE_RATE);
 }
 
-# What traces_sampler gets of the root span, as sentry-python's
-# transaction_context: name, op, source, origin, ids and the attributes
-# known at its start (data)
+# What traces_sampler gets of the root span as transaction_context: name,
+# op, source, origin, ids and the attributes known at its start (data)
+# Spec: telemetry/traces/#sampling-context
 sub _transaction_context ($root, $parent_sampled) {
   my $attributes  = $root->{attributes} // {};
   my $propagation = $root->{propagation_context};

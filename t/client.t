@@ -184,7 +184,6 @@ describe 'Sentry::Client' => sub {
         [!!0, !!1];
     };
 
-    # Like sentry-python, which leaves out None
     it 'sends no fields without a value' => sub {
       $client
         = with_options($client, traces_sample_rate => 1);    # trace of the span
@@ -1314,8 +1313,7 @@ describe 'Sentry::Client' => sub {
       [undef, [$integration], undef];
   };
 
-  # Like the official SDKs: not those whose module the application never
-  # loaded
+  # Not those whose module the application never loaded
   it 'lists the active integrations in a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,

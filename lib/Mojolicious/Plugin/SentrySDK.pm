@@ -26,9 +26,10 @@ Sentry::Internal::Stacktrace->register_frame_filter(
 );
 
 sub register ($self, $app, $conf) {
-  # The release health of the application is that of its requests, as with
-  # sentry-python's web frameworks: commands serving none (hypnotoad hot
-  # deploys and stops, routes, eval, job workers) would each add a session
+  # The release health of the application is that of its requests:
+  # commands serving none (hypnotoad hot deploys and stops, routes, eval,
+  # job workers) would each add a session
+  # Spec: telemetry/sessions/#session-modes
   Sentry::Internal::Runtime->runs_web_application;
 
   # Right away, not when a server starts: commands, job queue workers and

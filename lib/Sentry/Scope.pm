@@ -68,8 +68,9 @@ sub with_scope ($class, $cb) {
   return Sentry::Scope::Context->run($context, $cb, $context->current);
 }
 
-# Like other SDKs, clones the current scope as well: data of the current
-# scope must not leak out of the isolated unit of work either
+# Clones the current scope as well: data of the current scope must not
+# leak out of the isolated unit of work either
+# Spec: foundations/state-management/scopes/#isolation-scope
 sub with_isolation_scope ($class, $cb) {
   my $context = Sentry::Scope::Context->active->clone;
   return Sentry::Scope::Context->run($context, $cb, $context->isolation);
@@ -223,8 +224,8 @@ sub clear_attachments ($self) {
   return $self;
 }
 
-# Keeps the event processors, like other Sentry SDKs: they are set up by
-# integrations, not by the application
+# Keeps the event processors: they are set up by integrations, not by the
+# application. Spec: foundations/state-management/scopes/#scope-data-methods
 sub clear ($self) {
   Sentry::Internal::Scope::Fields::clear($self);
   return $self;

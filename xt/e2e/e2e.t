@@ -1179,7 +1179,7 @@ subtest 'FastCGI application' => sub {
 };
 
 # Applications name the request after what it turned out to serve, through
-# the scope, as with the other SDKs
+# the scope
 subtest 'request named by the application' => sub {
   my $books = $event{'account transaction Books'};
   my $music = $event{'account transaction Music'};

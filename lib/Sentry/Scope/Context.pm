@@ -10,10 +10,9 @@ use Sentry::Internal::Logger qw(logger);
 # report its frames, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-# The isolation and the current scope of a unit of work, like the context
-# of sentry-python's contextvars. The global scope is not part of it: it is
-# the process's, and a callback bound before init must see the client init
-# gave it.
+# The isolation and the current scope of a unit of work. The global scope
+# is not part of it: it is the process's, and a callback bound before init
+# must see the client init gave it.
 
 sub new ($class, %scopes) {
   my @names = sort keys %scopes;

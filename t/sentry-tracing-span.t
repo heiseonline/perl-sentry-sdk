@@ -826,7 +826,7 @@ describe 'Spans' => sub {
 
   describe 'sampling' => sub {
     it 'traces_sampler decides with name, trace and the attributes, also'
-      . ' at the top as in sentry-python 3' => sub {
+      . ' at the top level of its context' => sub {
         my @contexts;
         $sentry
         = Sentry::Test->start({

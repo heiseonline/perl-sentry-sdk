@@ -160,7 +160,9 @@ options: the application's hash keeps its headers (nor does it get the
 state HTTP::Tiny keeps in the options of a redirect chain).
 
 The SDK's own requests to Sentry are not recorded. Failed requests are no
-events, as in sentry-python's HTTP client integrations.
+events: the spec has
+L<capturing them|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors>
+off by default.
 
 =head1 ATTRIBUTES
 

@@ -5,8 +5,8 @@ use Sentry::Envelope::Item                      ();
 use Sentry::Internal::ReleaseHealth::Session    qw(REQUEST);
 use Sentry::Internal::ReleaseHealth::Aggregates ();
 
-# Like sentry-python's SessionFlusher: ended sessions wait here until they
-# are sent, those of requests as counts per release, minute and user (the
+# Spec: telemetry/sessions/#pre-aggregation. Ended sessions wait here until
+# they are sent, those of requests as counts per release, minute and user (the
 # protocol's bucket, which the crash-free rate of users needs), at most a
 # minute. Sent at the end of a request only when due: counting requests is
 # what the waiting is for. A transport whose sender process counts them

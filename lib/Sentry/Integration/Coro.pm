@@ -44,13 +44,13 @@ sub _unblocked_in_own_scopes ($integration, $orig, @args) {
   return sub { $unblocked->(_in_own_scopes($cb), @_) };
 }
 
-# A coro is a thread of its own, like a task of Python's asyncio, which
-# sentry-python gives an isolation scope of its own: it starts with clones
-# of the scopes in effect when it was created. The scheduler does not
-# unwind `local`, so the coro puts its scopes in effect whenever it is
-# entered and the others' back whenever it is left, with the blocks and
-# tokens each is in. Its winders go with the coro's code, also in a pooled
-# coro.
+# A coro is a thread of its own, a unit of work with an isolation scope of
+# its own: it starts with clones of the scopes in effect when it was
+# created. The scheduler does not unwind `local`, so the coro puts its
+# scopes in effect whenever it is entered and the others' back whenever it
+# is left, with the blocks and tokens each is in. Its winders go with the
+# coro's code, also in a pooled coro.
+# Spec: foundations/state-management/scopes/#isolation-scope
 sub _in_own_scopes ($code) {
   return $code if ref $code ne 'CODE';
   my $own = Sentry::Scope::Context->active->clone;

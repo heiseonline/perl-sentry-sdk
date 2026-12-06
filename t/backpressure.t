@@ -238,8 +238,7 @@ describe 'Backpressure handling' => sub {
         is_deeply \@propagated, [[1, 'true', '0.5'], [1, 'true', '1']];
       };
 
-    # As sentry-python: the incoming rate stays where the incoming decision
-    # was followed
+    # The incoming rate stays where the incoming decision was followed
     it 'puts the lowered rate into an incoming dynamic sampling context' =>
       sub {
         my @rates;

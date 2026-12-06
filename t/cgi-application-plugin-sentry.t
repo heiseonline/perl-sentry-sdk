@@ -828,7 +828,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [2, $mechanism, 'error', 1];
     };
 
-    # Like sentry-python, which counts only server errors as failures
+    # Only server errors count as failures
     it 'are answers if error_mode answers with a client error' => sub {
       run_app('My::ApplicationWithNotFoundErrors', QUERY_STRING => 'rm=dies');
 

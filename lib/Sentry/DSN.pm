@@ -87,9 +87,8 @@ sub _parse_pass ($self, $auth) {
   return defined $pass ? Sentry::Internal::URL::unescape($pass) : undef;
 }
 
-# Like sentry-python: the project id is the last segment, all digits, the
-# path what comes before it. Unlike there, a trailing slash is tolerated, as
-# it always was.
+# The project id is the last segment, all digits, the path what comes
+# before it. A trailing slash is tolerated, as it always was.
 has _path_parts => sub ($self) {
   my $path = ($self->_url->path // '') =~ s{/\z}{}r;
   my ($prefix, $last) = $path =~ m{\A(.*)/([^/]*)\z}s;

@@ -20,17 +20,16 @@ use Sentry::Internal::Text               qw(truncate);
 # innermost frames of the application only, values three levels deep
 # within a budget of values per frame, and none at all beyond 200 throws a
 # second (a loop catching its own exceptions). The stacks sent per second
-# are limited too, as in sentry-javascript, counted when an event takes
+# are limited too, counted when an event takes
 # them, so that exceptions caught by the application do not use up what
 # reported ones may send. Stacks of the place an event is captured at
 # (messages with attach_stacktrace, exceptions thrown nowhere the die
-# handler saw) are taken there, as sentry-python does.
+# handler saw) are taken there.
 #
 # The values are copied at once. References to the variables would keep
 # objects alive (and their destructors, e.g. releasing locks, from running)
-# as long as the exception is remembered. Objects are their string, as
-# sentry-python takes their repr(); only their own stringification is
-# called (see Sentry::Internal::Normalizer).
+# as long as the exception is remembered. Objects are their string; only
+# their own stringification is called (see Sentry::Internal::Normalizer).
 use constant {
   _MAX_FRAMES            => 5,
   _MAX_SENT_PER_SECOND   => 50,

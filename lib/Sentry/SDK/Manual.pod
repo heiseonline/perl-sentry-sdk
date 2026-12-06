@@ -789,9 +789,8 @@ results.
   die encode_json($result->{errors}) if $result->{errors};
   # the event of the die has the GraphQL request as request
 
-L<GraphQL::Client> (L<Sentry::Integration::GraphQLClient>), like
-sentry-python's gql integration: the HTTP client integration records the
-request, this one adds the operation. Errors of the response create no
+L<GraphQL::Client> (L<Sentry::Integration::GraphQLClient>): the HTTP
+client integration records the request, this one adds the operation. Errors of the response create no
 event of their own, but a breadcrumb; the events captured afterwards in the
 unit of work (e.g. the request served) get the GraphQL request. The
 document, the variables and the errors only with

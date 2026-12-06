@@ -16,7 +16,7 @@ has active_contexts =>
   sub { _contexts_from_env(Sentry::Env::get('SENTRY_DEBUG')) };
 has _last_reported => sub { {} };    # line => epoch
 
-# SENTRY_DEBUG=1 (or another flag word of sentry-python) enables all
+# SENTRY_DEBUG=1 (or another flag word, see Sentry::Env) enables all
 # contexts, SENTRY_DEBUG=Tracing,Sentry::Transport::* only matching ones.
 # Contexts are matched as substrings with `*` as wildcard, deliberately no
 # regexes, so no value can make logging die.
@@ -96,8 +96,8 @@ sub _is_repeated ($self, $line) {
 }
 
 # The option debug of an init: all contexts, none, or (undef) those of
-# SENTRY_DEBUG. Each init sets it anew, like sentry-python's: the debug of
-# an earlier one must not outlive it.
+# SENTRY_DEBUG. Each init sets it anew: the debug of an earlier one must
+# not outlive it.
 sub set_debug ($self, $debug) {
   $self->active_contexts(
     defined $debug

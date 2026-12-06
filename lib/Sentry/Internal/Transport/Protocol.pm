@@ -24,19 +24,19 @@ use Sentry::Internal::Transport::State               ();
 # may be sent of an envelope (rate limits, backoff), the request for it
 # (headers, compression, retries, client reports) and what its response
 # means. Posting it is up to the deliveries (Sentry::Internal::Transport::Delivery),
-# the only parts tied to an HTTP client. Like createTransport of
-# sentry-javascript, which gets the function making the request.
+# the only parts tied to an HTTP client.
 
 use constant _SENTRY_API_VERSION => '7';
 
-# Like sentry-python: pending discards travel with the next envelope at most
-# this often, and on flush in an envelope of their own
+# Pending discards travel with the next envelope at most this often, and
+# on flush in an envelope of their own
+# Spec: telemetry/client-reports/#sdk-recommendations
 use constant _CLIENT_REPORT_INTERVAL => 30;
 
 # The items attachments belong to
 use constant _EVENT_TYPES => { map { ($_ => 1) } qw(event feedback) };
 
-# Like sentry-ruby: Sentry usually runs close to the applications, so small
+# Sentry usually runs close to the applications, so small
 # envelopes are not worth the CPU time, which in the Mojo delivery is spent
 # inside the event loop
 use constant _COMPRESSION_THRESHOLD => 30 * 1024;
@@ -356,8 +356,9 @@ sub _handle_response ($self, $state, $response, $request) {
     return;
   }
 
-  # Like the official SDKs, only the server suspends sending: by rate limits
-  # on any response, Retry-After on 429
+  # Only the server suspends sending: by rate limits on any response,
+  # Retry-After on 429
+  # Spec: foundations/transport/rate-limiting/#rate-limit-enforcement
   $state->rate_limits->update($response);
   $state->backoff->success;
 

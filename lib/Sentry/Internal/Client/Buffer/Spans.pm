@@ -131,8 +131,8 @@ sub _chunks ($payloads) {
   return @chunks;
 }
 
-# Spans end before their root is named after its route, as the JavaScript
-# SDK knows: the name it has now, unless before_send_span chose another
+# Spans end before their root is named after its route: the name it has
+# now, unless before_send_span chose another
 sub _with_current_segment_name ($item) {
   my $payload   = $item->{payload};
   my $attribute = $payload->{attributes}{'sentry.segment.name'};
@@ -152,7 +152,7 @@ sub _with_current_segment_name ($item) {
   };
 }
 
-# Like sentry-python: quick, not exact
+# Quick, not exact
 sub _estimated_bytes ($payload) {
   my $bytes = _SPAN_BYTES;
   for my $attribute (values(($payload->{attributes} // {})->%*)) {

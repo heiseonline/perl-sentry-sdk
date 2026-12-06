@@ -25,7 +25,7 @@ use constant _DEPTH =>
 # The type and name of the operation a request of $document executes, as
 # a GraphQL server picks it: the one named $operation_name, else the only
 # one. Known parts only: a document with several operations and no name
-# given has none. Without a full parser, as the JavaScript SDK does it.
+# given has none. Without a full parser.
 sub operation ($package, $document, $operation_name = undef) {
   my @operations = defined $document ? _operations($document) : ();
   my $operation

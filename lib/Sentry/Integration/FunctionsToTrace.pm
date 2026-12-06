@@ -14,7 +14,7 @@ has _by_name => sub ($self) {
   +{ map { ($_->{qualified_name} => $_) } $self->functions->@* };
 };
 
-# The application's own code, like sentry-python's @trace
+# The application's own code. Spec: telemetry/traces/trace-origin/
 sub origin ($self) {'manual'}
 
 sub setup_once ($self) {
