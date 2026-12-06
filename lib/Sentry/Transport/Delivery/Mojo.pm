@@ -103,10 +103,11 @@ sub _drop_body ($tx, @) {
   return;
 }
 
-# The requests sent in the background (id => Sentry::Deadline by which
-# they have called back), of all Mojo deliveries of the process. A callback whose
-# requests are no longer these is one of a parent process or of a loop
-# since reset: a forked child starts afresh.
+# The requests sent in the background (id => [Sentry::Deadline by which
+# they have called back, the request]), of all Mojo deliveries of the
+# process. A callback whose requests are no longer these is one of a parent
+# process or of a loop since reset: a forked child starts afresh, leaving
+# the parent's requests to the parent.
 my $Requests = Sentry::Process->per_process(sub { {} });
 my $Last_id  = 0;
 
@@ -120,20 +121,28 @@ my $Loop
 my ($Loop_api_checked, $Client_api_checked);
 my $Unusable;    # why the blocking delivery sends everything
 
-# Requests sent before are forgotten: their callbacks are ignored
-sub _start_afresh () {
-  $Requests->clear;
-  return;
-}
-
 # Mojo::IOLoop->reset drops the requests without calling back. Mojolicious
 # 8.0 does not tell (no reset event); there they are counted until their
 # timeouts must have expired.
 sub _pending () {
   my $requests = $Requests->get;
-  delete $requests->@{ grep { $requests->{$_}->has_passed }
-      keys $requests->%* };
+  _give_up($requests,
+    grep { $requests->{$_}[0]->has_passed } keys $requests->%*);
   return scalar keys $requests->%*;
+}
+
+# Ends requests the loop will not call back for: each request taken gets
+# its response (see Sentry::Transport::Delivery). That the loop dropped
+# them says nothing about Sentry.
+sub _give_up ($requests, @ids) {
+  for my $id (@ids) {
+    my (undef, $request) = (delete $requests->{$id})->@*;
+    $request->respond(Sentry::Transport::Response->new(
+      error        => 'dropped by Mojo::IOLoop',
+      inconclusive => !!1
+    ));
+  }
+  return;
 }
 
 sub _watch_reset () {
@@ -144,14 +153,17 @@ sub _watch_reset () {
   return;
 }
 
+# Callbacks of requests sent before are ignored from now on
 sub _on_reset ($loop) {
-  _start_afresh();
+  my $requests = $Requests->get;
+  $Requests->clear;
+  _give_up($requests, keys $requests->%*);
   return;
 }
 
 # For tests: forgets everything this process learned
 sub reset_process_state ($package) {
-  _start_afresh();
+  $Requests->clear;
   $Loop->clear;
   undef $Unusable;
   undef $Loop_api_checked;
@@ -244,7 +256,7 @@ sub send ($self, $request) {
     die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
       if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
     _watch_reset();
-    $pending->{$id} = Sentry::Deadline->after(_GIVE_UP_AFTER);
+    $pending->{$id} = [Sentry::Deadline->after(_GIVE_UP_AFTER), $request];
     $self->_post($request, $pending, $id);
     1;
   };
@@ -264,8 +276,9 @@ sub _post ($self, $request, $pending, $id) {
     $request->body,
     sub ($ua, $tx) {
 
-      # A request of the parent process or of a loop since reset
-      return unless $pending == $Requests->get;
+      # A request of the parent process, of a loop since reset, or given
+      # up on
+      return unless _is_pending($pending, $id);
 
       my $response = _response($tx);
       return if $self->_retry_later($request, $pending, $id, $response);
@@ -290,7 +303,7 @@ sub _retry_later ($self, $request, $pending, $id, $response) {
       ),
       __PACKAGE__
     );
-    $pending->{$id} = Sentry::Deadline->after($pause + _GIVE_UP_AFTER);
+    $pending->{$id}[0] = Sentry::Deadline->after($pause + _GIVE_UP_AFTER);
     $self->_later($pause,
       sub { $self->_retry($request, $pending, $id, $response) });
     $pause;
@@ -303,13 +316,17 @@ sub _retry_later ($self, $request, $pending, $id, $response) {
 # On a timer, where dying would reach the loop: a failure ends the request
 # with the response that made it retry
 sub _retry ($self, $request, $pending, $id, $failed) {
-  return unless $pending == $Requests->get;
+  return unless _is_pending($pending, $id);
   return if eval { $self->_post($request, $pending, $id); 1 };
 
   __PACKAGE__->disable("Sending again failed: $@");
   delete $pending->{$id};
   $request->respond($failed);
   return;
+}
+
+sub _is_pending ($pending, $id) {
+  return $pending == $Requests->get && exists $pending->{$id};
 }
 
 sub _later ($self, $seconds, $cb) {

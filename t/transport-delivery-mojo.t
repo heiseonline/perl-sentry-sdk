@@ -290,7 +290,7 @@ describe 'Sentry::Transport::Delivery::Mojo' => sub {
 
       $http->responses([$refused->(), response()]);
       in_loop(sub { send_event($transport) });
-      Mojo::IOLoop->reset;
+      stderr_of { Mojo::IOLoop->reset };
       $run_due->();
 
       is_deeply $sent->(), [1, 0];
@@ -620,17 +620,53 @@ describe 'Sentry::Transport::Delivery::Mojo' => sub {
       return pass 'Mojolicious emits no reset event' if !$emits_reset;
 
       in_loop(sub { send_event($transport) for 1 .. 30 });
-      Mojo::IOLoop->reset;
+      stderr_of { Mojo::IOLoop->reset };
       in_loop(sub { send_event($transport) });
 
       is_deeply $sent->(), [31, 0];
+    };
+
+    # The delivery contract: every request taken gets its response
+    it 'counts those a reset of the loop dropped as lost' => sub {
+      my $emits_reset;
+      Mojo::IOLoop->singleton->once(reset => sub { $emits_reset = 1 });
+      Mojo::IOLoop->reset;
+      return pass 'Mojolicious emits no reset event' if !$emits_reset;
+
+      in_loop(sub { send_event($transport) for 1 .. 2 });
+      my $stderr = stderr_of { Mojo::IOLoop->reset };
+
+      is_deeply [
+        $transport->client_reports->discarded_events,
+        $transport->_protocol->state->backoff->_failures
+        ],
+        [[{ reason => 'network_error', category => 'error', quantity => 2 }],
+          0];
+    };
+
+    it 'counts those that outlived their timeouts as lost' => sub {
+      in_loop(sub { send_event($transport) for 1 .. 2 });
+      my $later = Sentry::Clock::system_monotonic() + 100;
+      stub('Sentry::Clock', 'system_monotonic', sub () {$later});
+      my $stderr = stderr_of {
+        in_loop(sub { send_event($transport) })
+      };
+
+      is_deeply [
+        $transport->client_reports->discarded_events,
+        $transport->_protocol->state->backoff->_failures
+        ],
+        [[{ reason => 'network_error', category => 'error', quantity => 2 }],
+          0];
     };
 
     it 'forgets those that outlived their timeouts' => sub {
       in_loop(sub { send_event($transport) for 1 .. 30 });
       my $later = Sentry::Clock::system_monotonic() + 100;
       stub('Sentry::Clock', 'system_monotonic', sub () {$later});
-      in_loop(sub { send_event($transport) });
+      stderr_of {
+        in_loop(sub { send_event($transport) })
+      };
 
       is_deeply $sent->(), [31, 0];
     };
