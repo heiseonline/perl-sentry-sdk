@@ -191,15 +191,16 @@ Further names to filter go into `denylist`:
 Sentry::SDK->init({ denylist => ['customer_number'] });
 ```
 
-### Data the application sets is filtered, too
+### Data the SDK collects is filtered everywhere
 
-1.x sent `extra`, `user` and breadcrumb data unfiltered. 2.x filters
-credentials (and, without `send_default_pii`, keys such as `ip_address`)
-there and in span data and a request set on an event; keys named like
-headers (e.g. `HTTP_COOKIE` in a copy of `%ENV`) are treated like those
-headers. If data is filtered that must not be, turn this scrubbing off
-(the request data the SDK collects is still scrubbed), or pass an object
-of your own with an `event` method:
+1.x sent breadcrumb data unfiltered. 2.x filters credentials (and, without
+`send_default_pii`, keys such as `ip_address`) there and in span data, the
+parameters of message templates and a request set on an event; keys named
+like headers (e.g. `HTTP_COOKIE` in a copy of `%ENV`) are treated like
+those headers. What the application sets on the scope (`user`, `extra`,
+contexts, tags) is sent as set, as in 1.x. If data is filtered that must
+not be, turn this scrubbing off (the request data the SDK collects is
+still scrubbed), or pass an object of your own with an `event` method:
 
 ```perl
 # 2.x
@@ -830,8 +831,9 @@ decision instead of its own `traces_sample_rate`.
 
 ## Options and API
 
-- Options are validated at `init`: invalid values are replaced by the
-  default and unknown options dropped, each with a warning on STDERR. Fix
+- Options are validated at `init`: an invalid value (also of a `SENTRY_*`
+  variable `init` takes) makes it die with the option, the value and what
+  it takes; unknown options are dropped with a warning on STDERR. Fix
   what is reported. `init` no longer changes the hash it gets.
 - `get_options` of the client returns an immutable
   [`Sentry::Options`](https://metacpan.org/pod/Sentry::Options) with every
@@ -867,7 +869,7 @@ decision instead of its own `traces_sample_rate`.
   ```
 
 - Warnings and errors of the SDK (Sentry unreachable, a failing
-  integration, an invalid option) are always printed to STDERR, the same
+  integration, an unknown option) are always printed to STDERR, the same
   one at most once a minute.
 - `init` warns about `http://` DSNs, except for localhost and private
   networks: events would travel unencrypted. Use an https DSN.

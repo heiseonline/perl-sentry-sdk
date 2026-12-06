@@ -291,6 +291,13 @@ sub summaries () {
 
 # Runs a new object of the class, or the given object with a new query
 sub run_app ($class, %env) {
+  my ($result, $err) = run_app_with_stderr($class, %env);
+  die $err if $err;
+  return $result;
+}
+
+# The output and what went to STDERR
+sub run_app_with_stderr ($class, %env) {
   my $body = delete $env{body} // '';
   local %ENV = (
     %ENV,
@@ -309,8 +316,7 @@ sub run_app ($class, %env) {
 
   my $app = ref $class ? $class->query(CGI->new) && $class : $class->new;
   my ($out, $err, $result) = capture { $app->run };
-  die $err if $err;
-  return $result;
+  return ($result, $err);
 }
 
 describe 'CGI::Application::Plugin::Sentry' => sub {
@@ -491,6 +497,89 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         $transport->events->[-1]{release}
         ],
         [1, '', '2.0'];
+    };
+
+    # The request goes on; a misconfiguration in a request is told once
+    # per process, not at every request
+    it 'lets requests answer without Sentry if init fails, telling it once' =>
+      sub {
+        Sentry::SDK->init({ dsn => '' });
+        my $inits = spy('Sentry::SDK', 'init');
+        local $My::Application::OPTIONS{max_request_body_size} = 'never';
+        local $My::Application::OPTIONS{traces_sample_rate}    = 'often';
+        my @runs = map { [run_app_with_stderr('My::Application')] } 1 .. 2;
+
+        is_deeply [
+          @runs, scalar $inits->calls->@*,
+          !!Sentry::SDK->get_client->is_active
+        ],
+        [
+          [
+            "Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc",
+            '[Sentry] ERROR: CGI::Application::Plugin::Sentry could not '
+            . 'initialize Sentry::SDK, serving requests without it: '
+            . q{Invalid option max_request_body_size, 'never': }
+            . "not one of none, small, medium, always\n"
+            . q{Invalid option traces_sample_rate, 'often': }
+            . "not a number between 0 and 1\n"
+          ],
+          ["Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc", ''],
+          1,
+          !!0,
+        ];
+      };
+
+    it 'turns the SDK off if init fails on changed options' => sub {
+      run_app('My::Application');
+      my $previous = Sentry::SDK->get_client;
+      my $closes   = spy('Sentry::Client', 'close');
+      local $My::Application::OPTIONS{traces_sample_rate} = 'seldom';
+      my @run = run_app_with_stderr('My::Application');
+
+      is_deeply [
+        \@run,
+        [map { refaddr $_->[0] } $closes->calls->@*],
+        !!Sentry::SDK->get_client->is_active
+        ],
+        [
+          [
+            "Content-Type: text/html; charset=ISO-8859-1\r\n\r\nabc",
+            '[Sentry] ERROR: CGI::Application::Plugin::Sentry could not '
+            . 'initialize Sentry::SDK, serving requests without it: '
+            . q{Invalid option traces_sample_rate, 'seldom': }
+            . "not a number between 0 and 1\n"
+          ],
+          [refaddr $previous],
+          !!0,
+        ];
+    };
+
+    # init dies after it replaced the client: the previous one would keep
+    # its queued events
+    it 'closes the previous client as well if init fails late' => sub {
+      run_app('My::Application');
+      my $previous = Sentry::SDK->get_client;
+      my $closes   = spy('Sentry::Client', 'close');
+      stub('Sentry::Client', 'setup_integrations', sub { die "broken\n" });
+      local $My::Application::OPTIONS{release} = 'late';
+      run_app_with_stderr('My::Application');
+
+      is_deeply [
+        scalar(
+          grep { refaddr $_->[0] == refaddr $previous } $closes->calls->@*
+        ),
+        !!Sentry::SDK->get_client->is_active
+        ],
+        [1, !!0];
+    };
+
+    it 'initializes the SDK again once the options are fixed' => sub {
+      local $My::Application::OPTIONS{traces_sample_rate} = 'rarely';
+      run_app_with_stderr('My::Application');
+      $My::Application::OPTIONS{traces_sample_rate} = 1;
+      run_app('My::Application');
+
+      is !!Sentry::SDK->get_client->is_active, !!1;
     };
 
     it 'is left to other applications without options' => sub {
