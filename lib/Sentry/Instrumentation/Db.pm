@@ -15,7 +15,7 @@ use constant _MS_PER_SECOND => 1000;
 # of the application that ran it, which Sentry's Queries insight shows.
 # Called before the span finishes, inside the call of the application.
 sub add_query_source ($self, $span) {
-  return if !$span;
+  return if !$span || !$span->is_recording;
   my $client  = Sentry::Scope->get_client;
   my $options = $client->get_options;
   return

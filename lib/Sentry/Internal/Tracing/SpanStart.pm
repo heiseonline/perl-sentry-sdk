@@ -35,10 +35,7 @@ sub start ($scope, $options) {
   logger->warn("start_span ignores unknown options: @{[ sort keys %options ]}")
     if %options;
 
-  # A span ignored stands in for its parent
-  $parent = $parent->parent
-    while $parent && $parent->can('parent') && $parent->parent;
-
+  $parent = standing_parent($parent) if $parent;
   my $span
     = $parent
     ? _child_span($client, $parent, $name, $attributes)
@@ -47,10 +44,30 @@ sub start ($scope, $options) {
   return $span->_start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
 }
 
-sub _child_span ($client, $parent, $name, $attributes) {
+# A span ignored stands in for its parent
+sub standing_parent ($parent) {
+  $parent = $parent->parent while $parent->can('parent') && $parent->parent;
+  return $parent;
+}
+
+# For instrumented calls in a tree that is not recorded: a child of
+# $parent (whose standing_parent does not record), started without
+# describing it. It records nothing, counts as discarded when it ends and
+# passes the trace on, as any span of the tree.
+sub start_unrecorded ($scope, $parent, $active) {
+  return _unrecorded_child($parent)
+    ->_start_in(Sentry::Scope->get_isolation_scope, $scope, $active);
+}
+
+sub _unrecorded_child ($parent) {
   my $root = $parent->root_span;
-  return Sentry::Tracing::NoopSpan->new(_root => $root, reason => $root->reason)
-    if !$parent->is_recording;
+  return Sentry::Tracing::NoopSpan->new(_root => $root,
+    reason => $root->reason);
+}
+
+sub _child_span ($client, $parent, $name, $attributes) {
+  return _unrecorded_child($parent) if !$parent->is_recording;
+  my $root = $parent->root_span;
   return Sentry::Tracing::NoopSpan->new(
     parent => $parent,
     reason => Sentry::Internal::Transport::ClientReports::IGNORED

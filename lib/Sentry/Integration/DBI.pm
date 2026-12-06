@@ -305,25 +305,34 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     ? $db->query_parameters($bind)->%*
     : ();
 
-  my %data = $self->handle_data($dbh);
+  # The system for the breadcrumb's query, the rest for a recorded span
+  my %data = _driver_data(_attribute($dbh, 'Driver', 'Name'));
   my ($parameterized, $text, $text_parameterized, %text);
   if (defined $sql) {
     $parameterized = parameterize_sql($sql, $data{'db.system.name'});
     ($text, $text_parameterized) = $db->query_text($parameterized, $sql);
-    my $operation = sql_operation($parameterized);
-    $data{'db.operation.name'} = $operation if defined $operation;
     %text = ('db.query.text' => $text);
   }
 
   my $want = wantarray;
   return $db->in_span(
-    _span_context(
-      $db,
-      defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
-      { %data, %params, $text_parameterized ? () : %text },
-      $parameterized,
-      $text_parameterized ? \%text : {},
-    ),
+    sub {
+      my $operation
+        = defined $parameterized ? sql_operation($parameterized) : undef;
+      _span_context(
+        $db,
+        defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
+        {
+          %data,
+          _connection_data(_attribute($dbh, 'Name')),
+          %params,
+          defined $operation  ? ('db.operation.name' => $operation) : (),
+          $text_parameterized ? ()                                  : %text
+        },
+        $parameterized,
+        $text_parameterized ? \%text : {},
+      );
+    },
     $code,
     sub ($span, $error, @result) {
       _note_error($dbh, $error) if defined $error;
@@ -348,11 +357,11 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   my $db   = $self->instrumentation;
   my $want = wantarray;
   return $db->in_span(
-    _span_context(
-      $db, 'db',
-      { $self->handle_data($dbh), 'db.operation.name' => $operation },
-      $description, {}
-    ),
+    sub {
+      _span_context($db, 'db',
+        { $self->handle_data($dbh), 'db.operation.name' => $operation },
+        $description, {});
+    },
     $code,
     sub ($span, $error, @result) {
       _note_error($dbh, $error) if defined $error;

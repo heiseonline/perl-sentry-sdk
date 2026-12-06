@@ -729,6 +729,10 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - The span of an instrumented call in a span ignored by ignore_spans,
+      recorded as a child of the span the ignored one stands in for, has
+      its attributes again (e.g. db.system.name, db.query.text); it had
+      only op and origin.
     - HTTP methods other than those of RFC 9110 and PATCH are "_OTHER" in
       the names of requests of all web integrations, as in OpenTelemetry's
       semantic conventions, so that clients cannot make names of their own
@@ -1147,6 +1151,15 @@ Revision history for Sentry-SDK
       request_id tag then, as before; its root span records nothing, as
       before. Overhead per request without client: Plack middleware 112
       -> 73 us, CGI::Application 236 -> 96 us, Mojolicious 130 -> 86 us.
+    - An instrumented call in a span tree that is not recorded (a trace
+      sampled out, e.g. at traces_sample_rate 0) starts its span without
+      describing the call: integrations may pass the span context as a
+      code reference, called only for a recorded span, and DBI parses the
+      DSN and the SQL operation only then. What stays observable stays:
+      the breadcrumb, the trace headers, one discarded span per call in
+      the client reports. A DBI query at rate 0 costs 38 instead of
+      51 us, an HTTP::Tiny request 74 instead of 78 us (its trace headers
+      and breadcrumb are most of it).
     - The sender process loads only what sending needs: no longer the
       worker's half of the transport, IO::Compress::Gzip (envelopes are
       compressed with Compress::Raw::Zlib, loaded with the first large
