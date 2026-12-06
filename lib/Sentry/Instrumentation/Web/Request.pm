@@ -1,18 +1,22 @@
 package Sentry::Instrumentation::Web::Request;
 use Sentry::Base -base;
 
-use Exporter                 qw(import);
-use Scalar::Util             qw(weaken);
-use Sentry::Instrumentation  qw(guarded);
-use Sentry::Logger           qw(logger);
-use Sentry::Runtime          ();
-use Sentry::Attributes       qw(header_attributes);
-use Sentry::Scope            ();
-use Sentry::Session          qw(REQUEST);
-use Sentry::Transport::Queue ();
-use Sentry::Try              qw(try_catch);
-use Sentry::URL              ();
-use Sentry::Util             qw(parameterize_segment trim without_empty);
+use Exporter                         qw(import);
+use List::Util                       qw(any);
+use Scalar::Util                     qw(weaken);
+use Sentry::Instrumentation          qw(guarded);
+use Sentry::Logger                   qw(logger);
+use Sentry::Options                  ();
+use Sentry::Runtime                  ();
+use Sentry::Attributes               qw(header_attributes);
+use Sentry::Scope                    ();
+use Sentry::Session                  qw(REQUEST);
+use Sentry::Tracing::NoopSpan        ();
+use Sentry::Transport::ClientReports qw(EVENT_PROCESSOR);
+use Sentry::Transport::Queue         ();
+use Sentry::Try                      qw(try_catch);
+use Sentry::URL                      ();
+use Sentry::Util qw(parameterize_segment trim without_empty);
 use Sentry::Instrumentation::Web::Request::Handle      ();
 use Sentry::Instrumentation::Web::RequestData::Adopted ();
 
@@ -95,18 +99,9 @@ sub begin ($class, %args) {
   $isolation->transaction_name($name)->transaction_source($source);
 
   # Also without incoming trace: errors outside the span belong to its trace
-  my $span = $current->start_span({
-    name        => $name,
-    parent_span => undef,
-    attributes  => {
-      'sentry.op'                  => 'http.server',
-      'sentry.origin'              => $args{origin} // 'auto.http',
-      'sentry.segment.name.source' => $source,
-    },
-    propagation_context => $isolation->propagation_context,
-    sampling_context    => _sampling_context($args{data}),
-  });
-  $self->span($span);
+  $self->span($self->_start_span(
+    $current, $isolation, $name, $source, $args{origin} // 'auto.http'
+  ));
 
   # The hold stays with the adapter: the scope and the span refer to each
   # other until the span ends, and an abandoned request must not hold
@@ -115,6 +110,52 @@ sub begin ($class, %args) {
     request => $self,
     owner   => 1,
     ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
+  );
+}
+
+# https://develop.sentry.dev/sdk/telemetry/spans/#span-starting: with the
+# request as known at its start, which ignore_spans and traces_sampler
+# see. OPTIONS requests (CORS preflights) get none unless asked for:
+# https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests
+sub _start_span ($self, $current, $isolation, $name, $source, $origin) {
+  my $options = Sentry::Scope->get_client->get_options;
+  return Sentry::Tracing::NoopSpan->start_untraced(
+    name                => $name,
+    propagation_context => $isolation->propagation_context,
+    scopes              => [$isolation, $current],
+  ) if !$options->{trace_options_requests} && $self->_method eq 'OPTIONS';
+
+  return $current->start_span({
+    name        => $name,
+    parent_span => undef,
+    attributes  => {
+      $self->_start_attributes($options)->%*,
+      'sentry.op'                  => 'http.server',
+      'sentry.origin'              => $origin,
+      'sentry.segment.name.source' => $source,
+    },
+    propagation_context => $isolation->propagation_context,
+    sampling_context    => _sampling_context($self->data),
+  });
+}
+
+sub _method ($self) {
+  my $data = $self->data or return '';
+  return uc(try_catch(sub { $data->method }, sub ($) {undef}) // '');
+}
+
+# Read only for root spans that may be recorded: reading and scrubbing the
+# request costs
+sub _start_attributes ($self, $options) {
+  my $data = $self->data;
+  return {} if !$data || !Sentry::Options->is_tracing_enabled($options);
+  return try_catch(
+    sub { $data->span_attributes },
+    sub ($error) {
+      logger->error(
+        "Sentry::SDK failed to read the request for its span: $error");
+      return {};
+    }
   );
 }
 
@@ -133,9 +174,10 @@ sub _start_session ($isolation) {
   );
 }
 
-# For traces_sampler, which may sample by URL or header: the request as
-# span attributes, like sentry-python 3. Unscrubbed: it stays in the
-# process. Only made for a sampler, as reading the request costs.
+# For traces_sampler, which may sample by any header: the request as span
+# attributes, like sentry-python 3, over the scrubbed ones the span starts
+# with. Unscrubbed: it stays in the process. Only made for a sampler, as
+# reading the request costs.
 sub _sampling_context ($data) {
   return undef
     if !$data || !Sentry::Scope->get_client->get_options->{traces_sampler};
@@ -174,14 +216,27 @@ sub _headers ($data) {
 # outlives the framework's, the server describes the request.
 sub _adopt_data ($self, $framework) {
   my $server = $self->data;
-  return $self->data(
-    $server && $server->outlives_frameworks
-    ? Sentry::Instrumentation::Web::RequestData::Adopted->new(
+  if ($server && $server->outlives_frameworks) {
+
+    # The span keeps describing the request as the server saw it
+    return $self->data(Sentry::Instrumentation::Web::RequestData::Adopted->new(
       server    => $server,
       framework => $framework
-      )
-    : $framework
-  );
+    ));
+  }
+  my $span   = $self->span;
+  my $before = $span && $span->is_recording && $self->_span_attributes;
+  $self->data($framework);
+  return $self if !$before;
+
+  # Known only now: the span describes the request as the framework does
+  $span->remove_attribute($_) for keys $before->%*;
+  $span->set_attributes($self->_span_attributes);
+  return $self;
+}
+
+sub _span_attributes ($self) {
+  return $self->_start_attributes(Sentry::Scope->get_client->get_options);
 }
 
 # sentry.is_localhost of logs, metrics and spans, the request judged as by
@@ -320,8 +375,29 @@ sub finish_span ($self, $http_status = undef) {
   # A request the client went away from keeps the status of its response
   $span->set_http_status($http_status) if $http_status;
   $span->set_status('error')           if $self->failed;
+  _drop_of_ignored_status($span);
   $span->end;
   return $self;
+}
+
+# https://develop.sentry.dev/sdk/telemetry/traces/#traceignorestatuscodes:
+# by the status of the span, whoever set it
+sub _drop_of_ignored_status ($span) {
+  my $status = $span->get_attribute('http.response.status_code') // return;
+  my $codes
+    = Sentry::Scope->get_client->get_options->{trace_ignore_status_codes};
+  return
+    if !
+    any { ref $_ ? $status >= $_->[0] && $status <= $_->[1] : $status == $_ }
+    $codes->@*;
+
+  logger->log(
+    "Not sending '@{[ $span->get_name ]}': its HTTP status $status is in "
+      . 'trace_ignore_status_codes',
+    'Tracing'
+  );
+  $span->drop(EVENT_PROCESSOR);
+  return;
 }
 
 sub _status_of ($header) {

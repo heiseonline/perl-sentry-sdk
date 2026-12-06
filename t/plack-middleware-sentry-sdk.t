@@ -237,6 +237,8 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     is_deeply \@requests,
       [{
         'url.full'                    => 'http://example.com/missing',
+        'url.path'                    => '/missing',
+        'url.scheme'                  => 'http',
         'url.query'                   => 'page=2',
         'http.request.method'         => 'GET',
         'http.request.header.host'    => ['example.com'],

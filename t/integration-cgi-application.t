@@ -433,6 +433,8 @@ describe 'Sentry::Integration::CGIApplication' => sub {
     is_deeply \@requests,
       [{
         'url.full'                    => 'http://example.com/app.cgi',
+        'url.path'                    => '/app.cgi',
+        'url.scheme'                  => 'http',
         'url.query'                   => 'rm=hello',
         'http.request.method'         => 'GET',
         'http.request.header.host'    => ['example.com'],

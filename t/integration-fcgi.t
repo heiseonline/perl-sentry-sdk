@@ -503,6 +503,8 @@ describe 'Sentry::Integration::FCGI' => sub {
     is_deeply [map { decode_json($_) } <$fh>],
       [{
         'url.full'                    => 'http://example.com/app.fcgi',
+        'url.path'                    => '/app.fcgi',
+        'url.scheme'                  => 'http',
         'url.query'                   => 'user=jane',
         'http.request.method'         => 'GET',
         'http.request.header.host'    => ['example.com'],
