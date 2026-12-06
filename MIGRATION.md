@@ -389,15 +389,17 @@ a global event processor. SDK classes are no longer
 [`Mojo::Base`](https://metacpan.org/pod/Mojo::Base) objects; inherit with
 `use parent`. Constructors die on unknown arguments (declare own ones in a
 class method `arguments`); `name` is a method, `initialized` is gone, and
-so is `Sentry::Integration::CaptureWarn`. See
-[`Sentry::Integration::Base`](https://metacpan.org/pod/Sentry::Integration::Base).
+so is `Sentry::Integration::CaptureWarn`. Spans and breadcrumbs go
+through `$integration->instrumentation`, which scrubs what it records. See
+[`Sentry::Integration::Base`](https://metacpan.org/pod/Sentry::Integration::Base)
+and [`Sentry::Instrumentation`](https://metacpan.org/pod/Sentry::Instrumentation).
 
 ```perl
 use parent 'Sentry::Integration::Base';
 
 sub install ($self) {
   $self->patch('Foo', 'Foo', 'fetch', sub ($integration, $orig, @args) {
-    $integration->add_breadcrumb({ message => 'fetch' });
+    $integration->instrumentation->add_breadcrumb({ message => 'fetch' });
     return $orig->(@args);
   });
 }

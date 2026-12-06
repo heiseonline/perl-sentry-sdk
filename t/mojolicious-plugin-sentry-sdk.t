@@ -335,16 +335,13 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   before each => sub {
     $http = Mock::Sentry::Delivery->new;
 
+    # The client of the application, set up before any request records
+    # something (e.g. a client report): a transport fixes its deliveries
+    # with its first use
     $t = Test::Mojo->new('MyApp');
-
-    $t->app->hook(
-      before_server_start => sub {
-        my $client = Sentry::SDK->get_client;
-        $client->transport->_delivery($http)
-          ->_loop_delivery($http->loop)
-          ->background_sender(0);
-      }
-    );
+    Sentry::SDK->get_client->transport->_delivery($http)
+      ->_loop_delivery($http->loop)
+      ->background_sender(0);
   };
 
   it 'initializes the SDK when it is registered' => sub {
@@ -1134,7 +1131,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   };
 
   it 'collects the request data once per request' => sub {
-    my $bodies = spy('Sentry::Web::RequestData::Mojo', 'body');
+    my $bodies
+      = spy('Sentry::Instrumentation::Web::RequestData::Mojo', 'body');
 
     $t->get_ok('/')->status_is(HTTP_OK);
     Mojo::IOLoop->one_tick while $http->requests->@* < 2;

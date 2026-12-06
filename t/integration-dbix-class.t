@@ -125,14 +125,15 @@ describe 'Sentry::Integration::DBIxClass' => sub {
           $data{'sentry.origin'},
           $_->{name} =~ s/\s.*//sr,
           {
-            map { ($_ => $data{$_}) } grep {/^db\.(?:dbix|coll)/} keys %data
+            map  { ($_ => $data{$_}) }
+            grep {/^db\.collection\.name\z/} keys %data
           }
         ]
       } children_of($span->span_id)->@*
     ];
   };
 
-  it 'names the result source of statements' => sub {
+  it 'names the table of the result source of statements' => sub {
     my $users = $schema->resultset('User');
     my $user  = $users->create({ name => 'jane' });
     my @found = $users->search({ name => 'jane' })->all;
@@ -142,10 +143,8 @@ describe 'Sentry::Integration::DBIxClass' => sub {
       ->all;
     $user->delete;
 
-    my $users_source
-      = { 'db.dbix_class.source' => 'User', 'db.collection.name' => 'users' };
-    my $posts_source
-      = { 'db.dbix_class.source' => 'Post', 'db.collection.name' => 'posts' };
+    my $users_source = { 'db.collection.name' => 'users' };
+    my $posts_source = { 'db.collection.name' => 'posts' };
     is_deeply $recorded->(), [
       ['auto.db.dbix_class', 'INSERT', $users_source],
       ['auto.db.dbix_class', 'SELECT', $users_source],
@@ -159,13 +158,13 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     ];
   };
 
-  it 'names the source of bulk inserts' => sub {
+  it 'names the table of bulk inserts' => sub {
     $schema->resultset('User')->populate([['name'], ['jane'], ['john']]);
 
     # Including its transaction
-    is_deeply [map { [$_->[1], $_->[2]{'db.dbix_class.source'}] }
+    is_deeply [map { [$_->[1], $_->[2]{'db.collection.name'}] }
         $recorded->()->@*],
-      [map { [$_, 'User'] } qw(BEGIN INSERT INSERT COMMIT)];
+      [map { [$_, 'users'] } qw(BEGIN INSERT INSERT COMMIT)];
   };
 
   it 'leaves statements run by DBI alone' => sub {

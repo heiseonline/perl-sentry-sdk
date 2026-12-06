@@ -1,8 +1,10 @@
 package Sentry::Integration::Log4perl;
 use Sentry::Base 'Sentry::Integration::Logging';
 
+use Sentry::Instrumentation ();
+
 use Sentry::Integration::Log4perl::TracingCall ();
-use Sentry::Integration::Patcher               ();
+use Sentry::Instrumentation::Patcher           ();
 use Sentry::Scope                              ();
 use Sentry::Severity                           ();
 
@@ -44,14 +46,14 @@ sub setup_once ($self) {
   my $appender = bless { on_log => \&_on_log },
     'Sentry::Integration::Log4perl::Appender';
 
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     'Log::Log4perl::Logger' => sub {
       return if $self->is_disabled;
 
       my $problem = $self->incompatibility('Log::Log4perl::Logger');
       return $self->disable($problem) if defined $problem;
 
-      Sentry::Integration::Patcher::around(
+      Sentry::Instrumentation::Patcher::around(
         'Log::Log4perl::Logger',
         'generate_coderef',
         sub ($orig, $appenders, @rest) {
@@ -61,7 +63,7 @@ sub setup_once ($self) {
       );
 
       for my $method (sort keys _TRACING_CALLS->%*) {
-        Sentry::Integration::Patcher::around('Log::Log4perl::Logger',
+        Sentry::Instrumentation::Patcher::around('Log::Log4perl::Logger',
           $method, _collecting_lines(_TRACING_CALLS->{$method}->@*), $class);
       }
 
@@ -112,7 +114,7 @@ sub _collecting_lines ($level, $hand_over_name) {
     # the method: the wrapper's frames count, too
     my $frames = 1;
     $frames++
-      while Sentry::Integration::Patcher::is_wrapper_file(
+      while Sentry::Instrumentation::Patcher::is_wrapper_file(
         (caller($frames - 1))[1] // '');
     ## no critic (Variables::ProhibitLocalVars)
     local $Log::Log4perl::caller_depth
@@ -198,7 +200,7 @@ package Sentry::Integration::Log4perl::Appender;    ## no critic (Modules::Prohi
 # Called as Log4perl calls appenders. Returns false: Log4perl counts the
 # appenders that wrote the message, which this one is not.
 sub log ($self, $params, $category, $level) {
-  Sentry::Integration::Base::guarded(
+  Sentry::Instrumentation::guarded(
     sub { $self->{on_log}->($category, $level, $params->{message}) });
   return 0;
 }

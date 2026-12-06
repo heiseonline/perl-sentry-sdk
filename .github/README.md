@@ -188,6 +188,12 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 An error in Sentry is not a span with an error status and a stack trace as text. It is an issue with the code, the variables and the people behind it.
 
 <p align="center">
+  <img src="images/error-issues.png" alt="The issue list in Sentry: Perl exceptions such as My::Shop::PaymentDeclined, Template::Exception and Mojo::Exception, each grouped into one issue with its trend, number of events and users affected, marked unhandled and escalating">
+  <br>
+  <sub>The same error a thousand times is one issue, counted, with the users it hit and whether it is getting worse.</sub>
+</p>
+
+<p align="center">
   <img src="images/error-frames.png" alt="A Perl stack trace in Sentry with the top frame collapsed and the two frames below it expanded, each with its own source lines and local variables such as $discount, $provider and the $order hash">
   <br>
   <sub>Every frame opens to its own source and local variables, not only the one that died.</sub>
@@ -203,6 +209,25 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 <td valign="top"><sub>What the user wrote, attached to the error they saw.</sub></td>
 </tr>
 </table>
+
+### Releases, crons and logs
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="images/release.png" alt="The release health of a release in Sentry: a crash-free session rate of 99.3 percent over an hour, adoption, and the new and unhandled issues of the release"></td>
+<td width="50%" valign="top"><img src="images/cron.png" alt="A cron monitor in Sentry: an hour of check-ins of a job that runs every minute, green with two failed runs, and the check-ins with their durations below"></td>
+</tr>
+<tr>
+<td valign="top"><sub>Crash-free sessions per release, from requests and program runs.</sub></td>
+<td valign="top"><sub>Every run of a cron job checks in; a failed or missed run opens an issue.</sub></td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="images/logs.png" width="820" alt="The logs of an application in Sentry: a count over an hour and an error log expanded with its logger, release, user and the trace and span it was logged in">
+  <br>
+  <sub>Logs from Mojo::Log, Log::Log4perl or the SDK's logger, each linked to the trace and span it was written in.</sub>
+</p>
 
 ## Integrations
 
@@ -241,18 +266,18 @@ flowchart LR
 
   subgraph spans["Spans"]
     direction LR
-    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>scrubbing<br/>before_send_span"] --> s3["buffer per trace"]
+    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>before_send_span"] --> s3["buffer per trace"]
     s4["ignore_current_request"] -. "drops the request's spans" .-> s3
   end
 
   subgraph telemetry["Logs and metrics"]
     direction LR
-    t1["scrubbing"] --> t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
+    t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
   end
 
   scopes -.-> e1
   scopes -.-> s2
-  scopes -.-> t1
+  scopes -.-> t2
   e6 --> transport
   s3 --> transport
   t3 --> transport
@@ -689,8 +714,8 @@ Where Sentry::SDK deliberately deviates:
 ## Privacy by default
 
 - **Never sent:** the process environment (apart from `SERVER_NAME` and `SERVER_PORT`), raw request bodies, SQL bind values (unless `record_sql_params`), files other than Perl code and templates as source context.
-- **Always filtered in what the SDK collects:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature; bearer and basic credentials, private keys and passwords in URLs and DBI data sources, e.g. in local variables.
-- **Sent as you set it:** what your application sets itself, e.g. with `set_user` or `set_extra`, goes out unchanged. Leave out what Sentry should not get, or remove it in `before_send`.
+- **Always filtered in what the SDK collects:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature, in request data, breadcrumbs, span attributes and what the logging integrations log; bearer and basic credentials, private keys and passwords in URLs and DBI data sources, e.g. in local variables.
+- **Sent as you set it:** what your application sets itself (`set_user`, `set_extra`, its own breadcrumbs, span attributes, messages and logs) goes out unchanged, as the [Sentry spec](https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing) requires. Leave out what Sentry should not get, or remove it in `before_send`, `before_send_span` or `before_send_log`.
 - **Only with `send_default_pii`:** cookies, client IP addresses, the user headers of authenticating proxies, unmasked ids in cache keys, paths and S3 keys, values in MongoDB commands and LDAP filters, mail addresses of SMTP.
 - **Sent unless you turn it off:** the values of local variables in stack traces of exceptions (with [`PadWalker`](https://metacpan.org/pod/PadWalker); those named like credentials are filtered), `include_local_variables => 0` sends none.
 - **Your choice:** `denylist` adds names to filter in what the SDK collects, `pii_denylist` names to filter there unless `send_default_pii` is on, `max_request_body_size` limits form and JSON bodies, `include_source_context => 0` sends no source code.

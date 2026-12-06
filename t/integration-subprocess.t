@@ -79,7 +79,7 @@ describe 'Backticks' => sub {
     is_deeply spans($root),
       [[
         'subprocess', $command,
-        'auto.subprocess.readpipe', { 'process.exit.code' => 3 },
+        'auto.subprocess.readpipe', { 'error.type' => '3' },
         'error'
       ]];
   };
@@ -196,7 +196,7 @@ describe 'IPC::Cmd' => sub {
         !!0,
         [[
           'subprocess', join(' ', $command->@*),
-          'auto.subprocess.ipc_cmd', { 'process.exit.code' => 2 },
+          'auto.subprocess.ipc_cmd', { 'error.type' => '2' },
           'error'
         ]]
       ];

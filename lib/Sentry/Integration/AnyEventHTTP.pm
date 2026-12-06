@@ -1,13 +1,15 @@
 package Sentry::Integration::AnyEventHTTP;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash  qw(fieldhash);
-use Scalar::Util           qw(weaken);
-use Sentry::Guard          ();
-use Sentry::Scope          ();
-use Sentry::Scope::Context ();
+use Hash::Util::FieldHash   qw(fieldhash);
+use Scalar::Util            qw(weaken);
+use Sentry::Guard           ();
+use Sentry::Instrumentation qw(guarded);
+use Sentry::Scope::Context  ();
 
 sub origin ($self) {'auto.http.anyevent_http'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
 use constant {
 
@@ -60,16 +62,14 @@ sub _http_request ($integration, $orig, @args) {
   # makes it from callbacks of its handle, which may run in other scopes:
   # without span, the trace headers come from the request's.
   if (my $request = $headers && $Request{$headers}) {
-    Sentry::Integration::Base::guarded(sub {
+    guarded(sub {
       $request->{in_scopes}
         ->(sub { $integration->_propagate($request, $url, $headers) });
     });
     return $orig->(@args);
   }
 
-  my $copy
-    = Sentry::Integration::Base::guarded(
-      sub { $integration->_start($method, $url, $headers) })
+  my $copy = guarded(sub { $integration->_start($method, $url, $headers) })
     or return $orig->(@args);
   my $request = $Request{$copy};
   my @call    = (
@@ -93,17 +93,17 @@ sub _http_request ($integration, $orig, @args) {
 # Starts the span and returns the copy of the headers that carries the
 # trace headers, by which the request is found
 sub _start ($self, $method, $url, $headers) {
-  $method = uc $method;
-  my $span_context = $self->http_client_span_context($method, $url);
-  my $data         = $span_context->{data};
-  my $parent       = $self->tracing && Sentry::Scope->get_active_span;
-  my $span         = $parent && $self->start_child_span($parent, $span_context);
+  my $http     = $self->instrumentation;
+  my $recorded = $http->request(uc $method, $url);
+  my $parent   = $http->parent_span;
+  my $span
+    = $parent && $http->start_child_span($parent, $recorded->span_context);
 
   # Whatever the application changes in its hash later, the requests of the
   # chain start from the headers it passed
   my $request = {
     span      => $span,
-    data      => $data,
+    recorded  => $recorded,
     headers   => { ($headers // {})->%* },
     in_scopes => Sentry::Scope::Context->bind(sub ($code) {
       $code->();
@@ -119,7 +119,7 @@ sub _start ($self, $method, $url, $headers) {
 # trace_propagation_targets. Names are case-insensitive.
 sub _propagate ($self, $request, $url, $copy) {
   $copy->%* = $request->{headers}->%*;
-  $self->propagate_trace(
+  $self->instrumentation->propagate_trace(
     $request->{span},
     $url,
     sub ($name, @value) {
@@ -136,8 +136,7 @@ sub _propagate ($self, $request, $url, $copy) {
 # in the scopes of the request, wherever AnyEvent::HTTP calls it from.
 sub _on_response ($self, $request, $cb) {
   return Sentry::Scope::Context->bind(sub (@response) {
-    Sentry::Integration::Base::guarded(
-      sub { $self->_record($request, $response[1]) });
+    guarded(sub { $self->_record($request, $response[1]) });
     return $cb->(@response);
   });
 }
@@ -146,7 +145,7 @@ sub _cancel_with ($self, $request, $guard) {
   return if $request->{done} || !ref $guard;
   my $on_cancel = Sentry::Scope::Context->bind(sub {
     return if ${^GLOBAL_PHASE} eq 'DESTRUCT';
-    Sentry::Integration::Base::guarded(sub { $self->_record($request) });
+    guarded(sub { $self->_record($request) });
   });
   $On_cancel{$guard} = AnyEvent::Util::guard(\&$on_cancel);
 
@@ -161,28 +160,17 @@ sub _record ($self, $request, $headers = undef) {
   $request->{done} = !!1;
   delete $On_cancel{ $request->{guard} } if $request->{guard};
 
-  my ($span, $data) = $request->@{qw(span data)};
+  my ($span, $recorded) = $request->@{qw(span recorded)};
   my $status
     = $headers && !_is_internal_error($headers) ? $headers->{Status} : undef;
 
-  if ($span) {
-    if ($status) {
-      $span->set_http_status($status);
-      $self->set_response_length($span, $headers->{'content-length'});
-    } else {
-      $span->set_status(_failure($headers));
-    }
-    $span->end;
-  }
-
-  $self->add_breadcrumb({
-    type     => 'http',
-    category => 'http',
-    data     => {
-      $data->%*, $status ? ('http.response.status_code' => 0+ $status) : (),
-    },
-  })
-    if $self->breadcrumbs;
+  $span->set_status(_failure($headers)) if $span && !$status;
+  $self->instrumentation->record_response(
+    $span, $recorded,
+    status    => $status,
+    body_size => $status && $headers->{'content-length'},
+  );
+  $span->end if $span;
   return;
 }
 
@@ -218,7 +206,7 @@ client integration does the same. The span starts with the call and ends
 when the response arrives, before the application's callback runs; that
 callback runs in the scopes of the call (see L<Sentry::SDK/"SCOPES">), so
 requests made in it are children of the same span. Credentials in URLs are
-filtered. The span gets C<http.response_content_length> from the
+filtered. The span gets C<http.response.body.size> from the
 C<Content-Length> of the response.
 
 A request whose redirects AnyEvent::HTTP follows is one span, with the
@@ -252,6 +240,10 @@ C<http_request> imported before L<Sentry::SDK/"init"> are wrapped, too.
 
 See L<Sentry::Integration::Base/"incompatibility">: relies on
 C<guard> of L<AnyEvent::Util>.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head1 SPAN ORIGIN
 

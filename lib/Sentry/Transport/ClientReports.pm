@@ -19,6 +19,7 @@ use constant {
   INTERNAL_SDK_ERROR => 'internal_sdk_error',
   INVALID            => 'invalid',
   NETWORK_ERROR      => 'network_error',
+  NO_PARENT_SPAN     => 'no_parent_span',
   QUEUE_OVERFLOW     => 'queue_overflow',
   RATELIMIT_BACKOFF  => 'ratelimit_backoff',
   SAMPLE_RATE        => 'sample_rate',
@@ -26,7 +27,7 @@ use constant {
 };
 
 our @EXPORT_OK = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CALLBACK_ERROR
-  EVENT_PROCESSOR IGNORED INTERNAL_SDK_ERROR INVALID NETWORK_ERROR QUEUE_OVERFLOW
+  EVENT_PROCESSOR IGNORED INTERNAL_SDK_ERROR INVALID NETWORK_ERROR NO_PARENT_SPAN QUEUE_OVERFLOW
   RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
 
 # client-reports.mdx, envelope item

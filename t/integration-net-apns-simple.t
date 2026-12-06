@@ -11,9 +11,10 @@ use IO::Select       ();
 use IO::Socket::INET ();
 use Local::Mock      qw(spy);
 use Local::Options   qw(with_options);
-use Local::Recorded  qw(attributes_of breadcrumbs start_root_span);
-use Local::Scopes    qw(fresh_scopes);
-use POSIX            qw(_exit);
+use Local::Recorded
+  qw(attributes_of breadcrumbs http_attributes start_root_span);
+use Local::Scopes qw(fresh_scopes);
+use POSIX         qw(_exit);
 use Sentry::Client;
 use Sentry::Integration::NetApnsSimple;
 use Sentry::Scope;
@@ -132,6 +133,10 @@ sub request_data (%data) {
   return { url => $url, 'http.request.method' => 'POST', %data };
 }
 
+sub request_attributes (%data) {
+  return http_attributes(request_data(%data));
+}
+
 describe 'Sentry::Integration::NetApnsSimple' => sub {
   my $clock;
   my ($pid, $span, $apns);
@@ -170,10 +175,19 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
           ],
         ],
         [
-          ['http.client', "POST $url", $ok, 'ok', 'auto.http.net_apns_simple'],
           [
-            'http.client', "POST $url",
-            $rejected,     'error',
+            'http.client',        "POST $url",
+            http_attributes($ok), 'ok',
+            'auto.http.net_apns_simple'
+          ],
+          [
+            'http.client',
+            "POST $url",
+            request_attributes(
+              'http.response.status_code' => 400,
+              'error.type'                => 'BadDeviceToken'
+            ),
+            'error',
             'auto.http.net_apns_simple'
           ],
         ],
@@ -227,8 +241,8 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
       [
         undef,
         [[
-          'http.client',  "POST $url",
-          request_data(), 'error',
+          'http.client',        "POST $url",
+          request_attributes(), 'error',
           'auto.http.net_apns_simple'
         ]]
       ];
@@ -241,8 +255,8 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
 
     is_deeply spans($span),
       [[
-        'http.client',                                    "POST $url",
-        request_data('http.response.status_code' => 200), 'ok',
+        'http.client',                                          "POST $url",
+        request_attributes('http.response.status_code' => 200), 'ok',
         'auto.http.net_apns_simple'
       ]];
   };

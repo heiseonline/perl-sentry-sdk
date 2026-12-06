@@ -27,13 +27,13 @@ sub install ($self) {
 
 sub _send ($self, $transport, $send) {
   # The SMTP commands of the transport are children
-  return $self->in_active_span(
+  return $self->instrumentation->in_active_span(
     { op => 'mail.send', description => $transport },
     sub ($) { $send->() },
     sub ($span, $error, $sent = undef, @) {
       my $ok = !defined $error && $sent;
       $span->set_status($ok ? 'ok' : 'error') if $span;
-      $self->add_breadcrumb({
+      $self->instrumentation->add_breadcrumb({
         category => 'mail',
         message  => "sent by $transport",
         $ok ? () : (level => 'error'),

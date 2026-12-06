@@ -13,7 +13,7 @@ use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
-use Sentry::Web::Request;
+use Sentry::Instrumentation::Web::Request;
 
 use constant EPOCH => 1_767_225_630;    # 2026-01-01T00:00:30Z
 
@@ -78,9 +78,11 @@ sub request_sessions (@aggregates) {
 }
 
 sub request ($cb = sub ($request) { }) {
-  Sentry::Web::Request->in_scopes(sub ($) {
-    my $request
-      = Sentry::Web::Request->begin(name => 'GET /', source => 'url');
+  Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+    my $request = Sentry::Instrumentation::Web::Request->begin(
+      name   => 'GET /',
+      source => 'url'
+    );
     $cb->($request);
     $request->finish(200);
     $request->release;
@@ -577,10 +579,10 @@ describe 'Release health' => sub {
         END { $request->finish(200) }
         use Sentry::SDK;
         use Sentry::Transport::Memory;
-        use Sentry::Web::Request;
+        use Sentry::Instrumentation::Web::Request;
         $transport = Sentry::Transport::Memory->new;
         Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
-        $request = Sentry::Web::Request->begin(name => 'GET /');
+        $request = Sentry::Instrumentation::Web::Request->begin(name => 'GET /');
         PERL
       my ($stdout) = capture {
         system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;

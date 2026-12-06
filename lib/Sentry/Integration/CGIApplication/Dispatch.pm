@@ -1,8 +1,8 @@
 package Sentry::Integration::CGIApplication::Dispatch;
 use Sentry::Base;
 
-use re                           qw(regexp_pattern);
-use Sentry::Integration::Patcher ();
+use re                               qw(regexp_pattern);
+use Sentry::Instrumentation::Patcher ();
 
 # CGI::Application::Dispatch does not tell which rule of its table matched.
 # _parse_path, which subclasses override with a syntax of their own (as
@@ -38,10 +38,10 @@ my %Wrappers = (
 sub install ($class, $owner) {
   for my $package (sort keys %Wrappers) {
     my $wrappers = $Wrappers{$package};
-    Sentry::Integration::Patcher::when_loaded(
+    Sentry::Instrumentation::Patcher::when_loaded(
       $package => sub {
-        Sentry::Integration::Patcher::around($package, $_, $wrappers->{$_},
-          $owner)
+        Sentry::Instrumentation::Patcher::around($package, $_,
+          $wrappers->{$_}, $owner)
           for sort keys $wrappers->%*;
       }
     );

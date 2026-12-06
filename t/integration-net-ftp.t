@@ -157,7 +157,7 @@ describe 'Sentry::Integration::NetFTP' => sub {
       [
         [1, 1, ['a.txt', 'b.txt'], "$dir/report.csv", 'upload.txt', 1],
         [
-          map { ['ftp.client', $_, $server_data, 'ok', 'auto.ftp.net_ftp'] }
+          map { ['file.ftp', $_, $server_data, 'ok', 'auto.file.net_ftp'] }
           @descriptions
         ],
         [map { $breadcrumb->($_) } @descriptions]

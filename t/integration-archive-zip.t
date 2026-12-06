@@ -76,9 +76,9 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
       [
         AZ_OK,
         [[
-          'file.zip.write', 'out.zip',
-          { 'file.size' => -s "$dir/out.zip", 'file.zip.member_count' => 1 },
-          'ok', 'auto.file.archive_zip'
+          'file.zip.write',                     'out.zip',
+          { 'file.size' => -s "$dir/out.zip" }, 'ok',
+          'auto.file.archive_zip'
         ]]
       ];
   };
@@ -86,7 +86,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
   it 'records reading an archive, also by the constructor' => sub {
     my $file = $make_zip->('in.zip');
     my $zip  = Archive::Zip->new($file);
-    my $data = { 'file.size' => -s $file, 'file.zip.member_count' => 2 };
+    my $data = { 'file.size' => -s $file };
 
     is_deeply [$zip->numberOfMembers, spans()],
       [2, [['file.zip.read', 'in.zip', $data, 'ok', 'auto.file.archive_zip']]];
@@ -105,8 +105,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
     );
     chdir $cwd or die $!;
 
-    my $archive
-      = { 'file.size' => -s "$dir/in.zip", 'file.zip.member_count' => 2 };
+    my $archive = { 'file.size' => -s "$dir/in.zip" };
     is_deeply [\@status, spans(), -s "$dir/tree/one.txt"],
       [
         [AZ_OK, AZ_OK],
@@ -136,14 +135,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
     my $zip = Archive::Zip->new;
 
     is_deeply [$zip->addTree("$dir/src", 'src'), spans()],
-      [
-        AZ_OK,
-        [[
-          'file.zip.add',                   'src',
-          { 'file.zip.member_count' => 3 }, 'ok',
-          'auto.file.archive_zip'
-        ]]
-      ];
+      [AZ_OK, [['file.zip.add', 'src', {}, 'ok', 'auto.file.archive_zip']]];
   };
 
   it 'sets the status error for status codes other than AZ_OK' => sub {
@@ -154,11 +146,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
     is_deeply [$status, spans()],
       [
         AZ_IO_ERROR,
-        [[
-          'file.zip.read',                  'missing.zip',
-          { 'file.zip.member_count' => 0 }, 'error',
-          'auto.file.archive_zip'
-        ]]
+        [['file.zip.read', 'missing.zip', {}, 'error', 'auto.file.archive_zip']]
       ];
   };
 
@@ -192,11 +180,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
     $zip->writeToFileNamed("$dir/out.zip");
 
     is_deeply attributes_of(sent_spans()->[0]),
-      {
-        'file.path'             => "$dir/out.zip",
-        'file.size'             => -s "$dir/out.zip",
-        'file.zip.member_count' => 0
-      };
+      { 'file.path' => "$dir/out.zip", 'file.size' => -s "$dir/out.zip", };
   };
 
   # The span is named after its op then
@@ -209,9 +193,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
       [
         AZ_OK,
         [[
-          'file.zip.write',                 'file.zip.write',
-          { 'file.zip.member_count' => 1 }, 'ok',
-          'auto.file.archive_zip'
+          'file.zip.write', 'file.zip.write', {}, 'ok', 'auto.file.archive_zip'
         ]]
       ];
   };

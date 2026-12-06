@@ -4,8 +4,9 @@ use Local::Spec;
 
 use Local::Options    qw(with_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
-use Local::Recorded   qw(attributes_of breadcrumbs sent_spans start_root_span);
-use Local::Scopes     qw(fresh_scopes);
+use Local::Recorded
+  qw(attributes_of breadcrumbs http_attributes sent_spans start_root_span);
+use Local::Scopes qw(fresh_scopes);
 use Mock::LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Scope;
@@ -119,7 +120,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
     my ($child) = children()->@*;
     is_deeply [breadcrumbs(), $child->{name}, attributes_of($child)],
-      [[breadcrumb($data)], 'GET https://example.com/a', $data];
+      [[breadcrumb($data)], 'GET https://example.com/a',
+        http_attributes($data)];
   };
 
   it 'records the length of the response on the span' => sub {
@@ -135,7 +137,10 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       'http.response.status_code' => HTTP_OK,
     };
     is_deeply [attributes_of(children()->[0]), breadcrumbs()],
-      [{ %$data, 'http.response_content_length' => 5 }, [breadcrumb($data)]];
+      [
+        http_attributes($data, 'http.response.body.size' => 5),
+        [breadcrumb($data)]
+      ];
   };
 
   # As parsed from the status line
@@ -170,7 +175,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       [
         'http.client',
         {
-          url                         => 'http://example.com/',
+          'url.full'                  => 'http://example.com/',
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
         },

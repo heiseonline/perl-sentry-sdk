@@ -1,18 +1,21 @@
 package Sentry::Integration::DBIxClass;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                 qw(blessed);
-use Sentry::Integration::DBI     ();
-use Sentry::Integration::Patcher ();
-use Sentry::Scope                ();
-use Sub::Util                    qw(subname);
+use Scalar::Util                     qw(blessed);
+use Sentry::Instrumentation          qw(guarded);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Integration::DBI         ();
+use Sentry::Scope                    ();
+use Sub::Util                        qw(subname);
 
 # The statements of DBIx::Class are recorded by the DBI integration; this
-# one names the result source (table and class) they belong to, which the
+# one names the table of the result source they belong to, which the
 # generated SQL of joins and prefetches hardly shows, and records its
 # transactions
 
 sub origin ($self) {'auto.db.dbix_class'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 # Every statement of the storage passes _execute (select, insert, update,
 # delete) or _insert_bulk (populate); their first argument after the
@@ -45,9 +48,8 @@ sub install ($self) {
       $method,
       sub ($integration, $orig, $storage, @args) {
         ## no critic (Variables::ProhibitLocalVars, Variables::ProhibitPackageVars)
-        local $Sentry::Integration::DBI::Context
-          = Sentry::Integration::Base::guarded(
-            sub { $integration->_context($args[$SOURCE_INDEX{$method}]) });
+        local $Sentry::Integration::DBI::Context = guarded(
+          sub { $integration->_context($args[$SOURCE_INDEX{$method}]) });
         ## use critic
         return $orig->($storage, @args);
       }
@@ -61,8 +63,8 @@ sub install ($self) {
     'DBIx::Class::Storage',
     'txn_do',
     sub ($integration, $orig, $storage, @args) {
-      my $dbh = Sentry::Integration::Base::guarded(sub { $storage->_dbh });
-      return $integration->in_active_span(
+      my $dbh = guarded(sub { $storage->_dbh });
+      return $integration->instrumentation->in_active_span(
         {
           op          => 'db.sql.transaction',
           description => _code_name($args[0]) // 'txn_do',
@@ -84,12 +86,12 @@ sub install ($self) {
         # Recorded like the statements, by the DBI integration
         my $dbi = Sentry::Scope->get_client->get_integration(
           'Sentry::Integration::DBI');
-        my $dbh = Sentry::Integration::Base::guarded(sub { $storage->_dbh });
+        my $dbh = guarded(sub { $storage->_dbh });
         return $code->() if !$dbi || !$dbh;
 
         my $operation = $SAVEPOINT_METHODS{$method}{operation};
-        my $name      = $args[0] // Sentry::Integration::Base::guarded(
-          sub { $SAVEPOINT_METHODS{$method}{name}->($storage) });
+        my $name      = $args[0]
+          // guarded(sub { $SAVEPOINT_METHODS{$method}{name}->($storage) });
         ## no critic (Variables::ProhibitLocalVars, Variables::ProhibitPackageVars)
         local $Sentry::Integration::DBI::Context
           = { origin => $integration->origin };
@@ -105,7 +107,7 @@ sub install ($self) {
 # Named code (e.g. txn_do(\&save_order)) tells transactions apart
 sub _code_name ($code) {
   return undef if ref $code ne 'CODE';
-  my $name = Sentry::Integration::Patcher::wrapped_method($code)
+  my $name = Sentry::Instrumentation::Patcher::wrapped_method($code)
     // subname($code);
   return $name =~ /::__ANON__\z/ ? undef : $name;
 }
@@ -121,10 +123,8 @@ sub _context ($self, $ident) {
   my $table  = $source->name;
   return {
     origin => $self->origin,
-    data   => {
-      'db.dbix_class.source' => $source->source_name,
-      defined $table && !ref $table ? ('db.collection.name' => $table) : (),
-    },
+    data   =>
+      { defined $table && !ref $table ? ('db.collection.name' => $table) : () },
   };
 }
 
@@ -153,10 +153,10 @@ Sentry::Integration::DBIxClass - Result sources and transactions of DBIx::Class
 Enabled by default, active once L<DBIx::Class> runs a statement. The
 statements themselves are recorded by L<Sentry::Integration::DBI> (without
 it, there are no spans); this integration adds to their spans what the
-generated SQL hardly shows: the result source a statement belongs to, as
-C<db.dbix_class.source> (e.g. C<User>) and its table as
-C<db.collection.name>, and the origin C<auto.db.dbix_class>. Selects with
-joins or prefetches name the source of the result set. Statements DBI
+generated SQL hardly shows: the table of the result source a statement
+belongs to, as C<db.collection.name>, and the origin
+C<auto.db.dbix_class>. Selects with joins or prefetches name the table of
+the result set's source. Statements DBI
 runs on behalf of such a statement (e.g. fetching an inserted id, or those
 of C<on_connect_do> when it connects) are attributed to its source as well.
 
@@ -199,6 +199,10 @@ a release lacks them, it warns and disables itself.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head1 SPAN ORIGIN
 

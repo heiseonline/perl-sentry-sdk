@@ -83,7 +83,7 @@ L<default attributes|https://develop.sentry.dev/sdk/telemetry/logs/#default-attr
 C<sentry.sdk.name>, C<sentry.sdk.version>, C<sentry.environment>,
 C<sentry.release> (if set), C<sentry.is_localhost> (whether the request
 being served came from localhost, see
-L<Sentry::Web::Request/"is_localhost">) and C<server.address> (the
+L<Sentry::Instrumentation::Web::Request/"is_localhost">) and C<server.address> (the
 option C<server_name>); C<user.id>, C<user.name> and C<user.email> of the
 user the application set (L<Sentry::SDK/"set_user">), as
 L<the spec|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>
@@ -113,10 +113,9 @@ Attributes are strings, numbers, booleans (C<\1> and C<\0>, or JSON
 booleans like C<JSON::PP::true>) and lists of one of them, or a hash of
 C<value> and C<unit> (see L<Sentry::Unit>); numbers are sent as numbers
 unless they were used as strings, other data as text, empty values not at
-all. They are sent as given; the parameters and the message formatted
-with them are scrubbed (see L<Sentry::SDK/"denylist">), the template is
-not
-(L<parameterization|https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization>).
+all. They are sent as given, like the body, the template and its
+parameters, as the spec demands for what the application sets
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
 Returns nothing.
 
 =head1 SEE ALSO

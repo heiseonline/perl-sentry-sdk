@@ -1,0 +1,346 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Errno                       ();
+use Local::Recorded             qw(attributes_of sent_spans start_root_span);
+use Local::Scopes               qw(fresh_scopes);
+use Sentry::Client              ();
+use Sentry::Instrumentation     ();
+use Sentry::Instrumentation::Db ();
+use Sentry::Instrumentation::Patcher               ();
+use Sentry::Instrumentation::Web::Request          ();
+use Sentry::Instrumentation::Web::RequestData::Env ();
+use Sentry::Integration                            ();
+use Sentry::Integration::Base                      ();
+use Sentry::Scope                                  ();
+use Sentry::SDK                                    ();
+use Sentry::Test                                   ();
+use Sentry::Tracing::Span                          ();
+use Sentry::Transport::Memory                      ();
+
+{
+
+  # Croaks at its caller, like most CPAN modules
+  package My::Remote;
+  use Sentry::Base -base;
+  use Carp qw(croak);
+  $INC{'My/Remote.pm'} = __FILE__;
+
+  sub fetch ($self) { croak 'no answer' }
+
+  # Records its calls in a span, as the SDK's integrations do
+  package My::RemoteIntegration;
+  use Sentry::Base 'Sentry::Integration::Base';
+
+  sub install ($self) {
+    $self->patch(
+      'My::Remote',
+      'My::Remote',
+      'fetch',
+      sub ($integration, $orig, @args) {
+        return $integration->instrumentation->in_span({ op => 'remote' },
+          sub ($) { $orig->(@args) });
+      }
+    );
+  }
+}
+
+my $credentials = 'https://jane:hunter2@example.com/?token=abc';
+my $scrubbed    = 'https://example.com/?token=[Filtered]';
+
+describe 'in_span()' => sub {
+  it "keeps the code's \$! and \$?, whatever the SDK does afterwards" => sub {
+    my $instrumentation = Sentry::Instrumentation->new;
+    my @status          = do {
+      $instrumentation->in_span(
+        { op => 'test' },
+        sub ($) { ($!, $?) = (Errno::ENOENT(), 256) },
+        sub (@) { ($!, $?) = (0, 0) }
+      );
+      (0+ $!, $?);
+    };
+
+    is_deeply \@status, [Errno::ENOENT(), 256];
+  };
+
+  context 'with code that dies inside nested spans' => sub {
+    my ($parent, @handled, @statuses, $error);
+
+    before each => sub {
+      fresh_scopes(Sentry::Client->new(
+        _options => {
+          traces_sample_rate => 1,
+          transport          => Sentry::Transport::Memory->new,
+        }
+      ));
+      $parent = start_root_span();
+      (@handled, @statuses) = ();
+
+      my $instrumentation = Sentry::Instrumentation->new;
+      local $SIG{__DIE__} = sub ($message) { push @handled, $message };
+      my $nested = sub ($op, $code) {
+        $instrumentation->in_active_span({ op => $op },
+          $code, sub ($span, $error, @) { push @statuses, [$op, $error] });
+      };
+      $error = eval {
+        $nested->(
+          outer => sub ($) {
+            $nested->(inner => sub ($) { die "failed\n" });
+          }
+        );
+        1;
+      } ? undef : $@;
+    };
+
+    it "runs the application's die handler once" => sub {
+      is_deeply [\@handled, $error], [["failed\n"], "failed\n"];
+    };
+
+    it 'ends every span as failed, innermost first' => sub {
+      is_deeply [
+        \@statuses,
+        [
+          map { [$_->{name}, $_->{status}, $_->{parent_span_id}] }
+            sent_spans()->@*
+        ]
+        ],
+        [
+          [[inner => "failed\n"], [outer => "failed\n"]],
+          [
+            ['inner', 'error', sent_spans()->[1]{span_id}],
+            ['outer', 'error', "@{[ $parent->span_id ]}"]
+          ]
+        ];
+    };
+  };
+
+  it "leaves \$@ to the caller's code, as without the SDK" => sub {
+    my $instrumentation = Sentry::Instrumentation->new;
+    my @seen;
+    $@ = "earlier\n";
+    $instrumentation->in_span({ op => 'test' }, sub ($) { push @seen, $@ });
+    push @seen, $@;
+    $instrumentation->in_span(
+      { op => 'test' },
+      sub ($) {
+        eval { die "inner\n" }
+      }
+    );
+    push @seen, $@;
+
+    is_deeply \@seen, ["earlier\n", "earlier\n", "inner\n"];
+  };
+
+  it 'keeps the calling context' => sub {
+    my $instrumentation = Sentry::Instrumentation->new;
+    my @contexts;
+    my $code   = sub ($) { push @contexts, wantarray; return (1, 2) };
+    my @list   = $instrumentation->in_span({ op => 'test' }, $code);
+    my $scalar = $instrumentation->in_span({ op => 'test' }, $code);
+    $instrumentation->in_span({ op => 'test' }, $code);
+
+    is_deeply [\@contexts, \@list, $scalar], [[!!1, !!0, undef], [1, 2], 2];
+  };
+};
+
+describe 'in_active_span()' => sub {
+  my $parent;
+
+  before each => sub {
+    fresh_scopes(Sentry::Client->new);
+    $parent = Sentry::Tracing::Span->new;
+    Sentry::Scope->get_current_scope->set_span($parent);
+  };
+
+  it 'makes its span the active one while the code runs' => sub {
+    my $instrumentation = Sentry::Instrumentation->new;
+    my $finished;
+    my ($span, $active) = $instrumentation->in_active_span(
+      { op => 'outer' },
+      sub ($span) { ($span, Sentry::Scope->get_active_span) },
+      sub ($span, $error, @result) { $finished = [$error, @result] },
+    );
+
+    is_deeply [
+      $active == $span,                          $span->parent_span_id,
+      Sentry::Scope->get_active_span == $parent, $finished,
+      ],
+      [!!1, $parent->span_id, !!1, [undef, $span, $active]];
+  };
+
+  it 'calls the code and on_finish without a span when not tracing' => sub {
+    my $instrumentation = Sentry::Instrumentation->new(tracing => 0);
+    my @calls;
+    my $result = $instrumentation->in_active_span(
+      { op => 'outer' },
+      sub ($span) { push @calls, [$span, Sentry::Scope->get_active_span]; 7 },
+      sub ($span, $error, @result) { push @calls, [$span, $error, @result] },
+    );
+
+    is_deeply [$result, @calls], [7, [undef, $parent], [undef, undef, 7]];
+  };
+};
+
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
+# what integrations collect is scrubbed when they collect it; what the
+# application sets is sent as it set it (t/user-set-data.t)
+describe 'Data an integration collects' => sub {
+  my $sentry;
+
+  before each => sub {
+    Sentry::SDK->init({
+      dsn                  => 'https://key@example.com/1',
+      default_integrations => 0,
+      traces_sample_rate   => 1,
+    });
+    $sentry = Sentry::Test->start;
+  };
+
+  after each => sub { Sentry::Test->stop };
+
+  it 'is scrubbed in breadcrumbs' => sub {
+    Sentry::Instrumentation->new->add_breadcrumb({
+      category => 'remote',
+      message  => "Fetched $credentials",
+      data     => { password => 'hunter2', url => $credentials },
+    });
+
+    is_deeply [map { +{ %$_{qw(category message data)} } }
+        Sentry::Scope->get_isolation_scope->breadcrumbs->@*],
+      [{
+        category => 'remote',
+        message  => "Fetched $scrubbed",
+        data     => { password => '[Filtered]', url => $scrubbed },
+      }];
+  };
+
+  # Its name may be any, only the framework knows it
+  it 'has the session cookie of the request being served filtered' => sub {
+    Sentry::Scope->get_isolation_scope->request(
+      Sentry::Instrumentation::Web::Request->new(
+        data => Sentry::Instrumentation::Web::RequestData::Env->new(
+          session_cookie => 'my_app'
+        )
+      )
+    );
+    Sentry::Instrumentation->new->add_breadcrumb(
+      { category => 'remote', data => { my_app => 'abc', lang => 'de' } });
+
+    is_deeply(Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data},
+      { my_app => '[Filtered]', lang => 'de' });
+  };
+
+  it 'is scrubbed in the attributes of spans' => sub {
+    my $instrumentation = Sentry::Instrumentation->new(origin => 'auto.test');
+    my $root            = start_root_span();
+    $instrumentation->in_span(
+      {
+        op   => 'remote',
+        data => { password => 'hunter2', 'url.full' => $credentials }
+      },
+      sub ($span) {
+        $instrumentation->set_attributes($span, { api_key => 'abc', n => 1 });
+      }
+    );
+    $root->end;
+
+    is_deeply attributes_of(sent_spans()->[0]),
+      {
+        password   => '[Filtered]',
+        'url.full' => $scrubbed,
+        api_key    => '[Filtered]',
+        n          => 1,
+      };
+  };
+};
+
+describe 'parent_span()' => sub {
+  my $sentry;
+
+  after each => sub { Sentry::Test->stop };
+
+  it 'counts the span an instrumented call without parent did not get' =>
+    sub {
+      $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+      fresh_scopes(Sentry::SDK->get_client);
+      my $instrumentation = Sentry::Instrumentation->new;
+      $instrumentation->in_span({ op => 'remote' }, sub ($) {1});
+      my $parent = $instrumentation->parent_span;
+
+      is_deeply [$parent, $sentry->discarded_events],
+      [
+        undef,
+        [{ reason => 'no_parent_span', category => 'span', quantity => 2 }]
+      ];
+    };
+
+  it 'counts nothing if there would be no span anyway' => sub {
+    $sentry = Sentry::Test->start({ traces_sample_rate => undef });
+    Sentry::Instrumentation->new->in_span({ op => 'remote' }, sub ($) {1});
+    Sentry::Test->start({ traces_sample_rate => 1 });
+    Sentry::Instrumentation->new(tracing => 0)
+      ->in_span({ op => 'remote' }, sub ($) {1});
+
+    is_deeply $sentry->discarded_events, [];
+  };
+};
+
+describe 'parent_span() of several spans' => sub {
+  after each => sub { Sentry::Test->stop };
+
+  it 'counts each of them' => sub {
+    my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    fresh_scopes(Sentry::SDK->get_client);
+    Sentry::Instrumentation->new->parent_span(3);
+
+    is_deeply $sentry->discarded_events,
+      [{ reason => 'no_parent_span', category => 'span', quantity => 3 }];
+  };
+};
+
+describe 'Sentry::Instrumentation::Db->query_parameters()' => sub {
+  it 'keeps references for the normalizer, stringifies the rest' => sub {
+    my $list = [1, 2];
+    is_deeply(
+      Sentry::Instrumentation::Db->new->query_parameters([42, undef, $list]),
+      { 'db.query.parameter.0' => '42', 'db.query.parameter.2' => $list }
+    );
+  };
+};
+
+describe 'A call in a span of an integration' => sub {
+  before each => sub {
+    Sentry::Instrumentation::Patcher::restore_all();
+    Sentry::Integration->reset_installed;
+    Sentry::Test->start({
+      traces_sample_rate => 1,
+      integrations       => [My::RemoteIntegration->new],
+    });
+  };
+
+  after each => sub { Sentry::Test->stop };
+
+  it "croaks at the application's line, as without the SDK" => sub {
+    my $root  = start_root_span();
+    my $line  = __LINE__ + 1;
+    my $error = eval { My::Remote->new->fetch; 1 } ? undef : $@;
+    $root->end;
+
+    is $error, "no answer at @{[ __FILE__ ]} line $line.\n";
+  };
+};
+
+describe 'in_active_span()' => sub {
+  before each => sub { fresh_scopes(Sentry::Client->new) };
+
+  it 'keeps what the code sets on the current scope to its span' => sub {
+    Sentry::Scope->get_current_scope->set_span(Sentry::Tracing::Span->new);
+    Sentry::Instrumentation->new->in_active_span({ op => 'outer' },
+      sub ($) { Sentry::Scope->get_current_scope->set_tag(inner => 1) });
+
+    is_deeply(Sentry::Scope->get_current_scope->tags // {}, {});
+  };
+};
+
+runtests;

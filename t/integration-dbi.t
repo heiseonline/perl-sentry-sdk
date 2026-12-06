@@ -130,13 +130,22 @@ describe 'Sentry::Integration::DBI' => sub {
       attributes_of(children()->[0])
       ],
       [
-        [query_crumb($INSERT, data => { 'db.params' => ['jane', 'secret'] })],
+        [
+          query_crumb(
+            $INSERT,
+            data => {
+              'db.query.parameter.0' => 'jane',
+              'db.query.parameter.1' => 'secret'
+            }
+          )
+        ],
         {
-          'db.system.name' => 'sqlite',
-          'db.driver.name' => 'DBD::SQLite',
-          'db.namespace'   => ':memory:',
-          'db.query.text'  => $INSERT,
-          'db.params'      => ['jane', 'secret']
+          'db.system.name'       => 'sqlite',
+          'db.driver.name'       => 'DBD::SQLite',
+          'db.namespace'         => ':memory:',
+          'db.query.text'        => $INSERT,
+          'db.query.parameter.0' => 'jane',
+          'db.query.parameter.1' => 'secret'
         },
       ];
   };
@@ -146,7 +155,8 @@ describe 'Sentry::Integration::DBI' => sub {
       init_client(record_sql_params => 1);
       $dbh->selectall_hashref('SELECT ? AS k', 'k', {}, 42);
 
-      is_deeply [map { $_->{attributes}{'db.params'} } children()->@*], [[42]];
+      is_deeply [map { $_->{attributes}{'db.query.parameter.0'} }
+        children()->@*], [42];
     };
 
   it 'records one span for statements that run execute internally' => sub {
@@ -410,9 +420,9 @@ describe 'Sentry::Integration::DBI' => sub {
 
       is_deeply $data,
         {
-          'code.filepath' => 't/integration-dbi.t',
-          'code.lineno'   => $line,
-          'code.function' => 'main::__ANON__',
+          'code.file.path'   => 't/integration-dbi.t',
+          'code.line.number' => $line,
+          'code.function'    => 'main::__ANON__',
         };
     };
 

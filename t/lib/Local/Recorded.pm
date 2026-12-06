@@ -5,8 +5,8 @@ use Exporter 'import';
 use List::Util qw(first);
 use Sentry::Scope;
 
-our @EXPORT_OK = qw(attributes_of breadcrumbs recorded_spans sent_spans
-  spans_of start_root_span);
+our @EXPORT_OK = qw(attributes_of breadcrumbs http_attributes recorded_spans
+  sent_spans spans_of start_root_span);
 
 # What the integration tests compare of what the SDK recorded
 
@@ -59,6 +59,14 @@ sub attributes_of ($span) {
   my $attributes = $span->{attributes};
   return { map { ($_ => $attributes->{$_}) }
     grep { !_COMMON->{$_} } keys $attributes->%* };
+}
+
+# The attributes of the span of an outgoing HTTP request whose breadcrumb
+# has $data: its url is url.full there
+sub http_attributes ($data, %more) {
+  my %attributes = ($data->%*, %more);
+  $attributes{'url.full'} = delete $attributes{url} if exists $attributes{url};
+  return \%attributes;
 }
 
 # The spans of the trace of a root span (see sent_spans) but that root as

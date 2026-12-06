@@ -1,8 +1,8 @@
 package Sentry::Integration::MojoLog;
 use Sentry::Base 'Sentry::Integration::Logging';
 
-use Sentry::Integration::Patcher ();
-use Sentry::Severity             ();
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Severity                 ();
 
 # The origin of its Sentry logs
 sub origin ($self) {'auto.log.mojo_log'}
@@ -23,7 +23,7 @@ sub install ($self) {
   $self->_patch_level($_) for qw(debug info warn error fatal);
 
   # Since Mojolicious 9.0
-  Sentry::Integration::Patcher::when_loaded('Mojo::Log' =>
+  Sentry::Instrumentation::Patcher::when_loaded('Mojo::Log' =>
       sub { $self->_patch_level('trace') if Mojo::Log->can('trace') });
   return;
 }
@@ -69,7 +69,7 @@ sub _caller_package () {
   do { ($package, $file) = caller $level++ }
     while defined $package
     && ($package =~ /\ASentry::Integration::/
-      || Sentry::Integration::Patcher::is_wrapper_file($file));
+      || Sentry::Instrumentation::Patcher::is_wrapper_file($file));
   return $package // 'main';
 }
 

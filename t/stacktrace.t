@@ -451,7 +451,7 @@ describe 'Sentry::Stacktrace' => sub {
       return \@visible;
     };
 
-    my $wrapper_file = $INC{'Sentry/Integration/Patcher.pm'};
+    my $wrapper_file = $INC{'Sentry/Instrumentation/Patcher.pm'};
 
     # E.g. a callback of an event loop the SDK bound to the scopes
     it 'folds the SDK\'s calls into the call that entered the SDK' => sub {
@@ -492,12 +492,12 @@ describe 'Sentry::Stacktrace' => sub {
       is_deeply $visible->(
         ['CGI::Application', 'App.pm', 1, 'My::App::hello'],
         [
-          'Sentry::Integration::Patcher', $wrapper_file,
-          2,                              'CGI::Application::run'
+          'Sentry::Instrumentation::Patcher', $wrapper_file,
+          2,                                  'CGI::Application::run'
         ],
         [
           'CGI::Application', $wrapper_file,
-          3,                  'Sentry::Integration::Patcher::__ANON__'
+          3,                  'Sentry::Instrumentation::Patcher::__ANON__'
         ],
         ['main', 'app.pl', 4, 'CGI::Application::__ANON__'],
         ),

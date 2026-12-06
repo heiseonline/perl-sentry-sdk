@@ -3,7 +3,6 @@ use Sentry::Base -base;
 
 use POSIX                            qw(uname);
 use Sentry::Attributes               qw(header_attributes typed_attributes);
-use Sentry::DataScrubber             ();
 use Sentry::Hook                     qw(call_hook);
 use Sentry::JSON                     qw(false true);
 use Sentry::Logger                   qw(logger);
@@ -15,7 +14,7 @@ use Sentry::Try                      qw(try_catch);
 # What a client does with a span that ended (captureSpan): the attributes
 # every span gets (of the client and the scopes), the data of the scopes
 # the root span gets (contexts, request, tags), the integrations'
-# process_span, scrubbing, before_send_span (which cannot drop a span),
+# process_span, before_send_span (which cannot drop a span),
 # and into the buffer. What is not to be sent was never recorded (see
 # ignore_spans), unless its root span was ignored later.
 
@@ -56,7 +55,7 @@ sub capture ($self, $span, $scope, $client) {
     );
   }
 
-  $payload->{attributes} = _scrubbed($options, $scope, $payload->{attributes});
+  $payload->{attributes} = _normalized($options, $payload->{attributes});
   $payload = _before_send_span($options, $payload);
   $self->buffers->add(
     span => {
@@ -209,26 +208,15 @@ sub _set_missing ($attributes, %add) {
   return;
 }
 
-# Like the data of events: normalized (no cycles, objects as their
-# string or TO_JSON data), then scrubbed by the event scrubber in effect,
-# as the data of a span of an event (as sentry-python's EventScrubber
-# gets them)
-sub _scrubbed ($options, $scope, $attributes) {
+# No cycles, objects as their string or TO_JSON data. Not scrubbed: what
+# integrations collect was scrubbed when they collected it, what the
+# application sets is sent as it set it (see
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing).
+sub _normalized ($options, $attributes) {
   my $normalizer = Sentry::Normalizer->for_event($options);
   my %normalized = $attributes->%*;
   $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
-  my $scrubber
-    = Sentry::DataScrubber->in_effect($options,
-      $scope->request ? $scope->session_cookie : ())
-    or return \%normalized;
-  my $scrubbed = $scrubber->event({ spans => [{ data => \%normalized }] });
-  my $span
-    = ref $scrubbed eq 'HASH'
-    && ref $scrubbed->{spans} eq 'ARRAY'
-    && $scrubbed->{spans}[0];
-  return
-       ref $span eq 'HASH'
-    && ref $span->{data} eq 'HASH' ? $span->{data} : \%normalized;
+  return \%normalized;
 }
 
 # The hook gets a copy with plain attributes and may change name and

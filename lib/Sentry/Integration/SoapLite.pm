@@ -1,9 +1,8 @@
 package Sentry::Integration::SoapLite;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util         qw(blessed);
-use Sentry::DataScrubber ();
-use Sentry::Scope        ();
+use Scalar::Util            qw(blessed);
+use Sentry::Instrumentation qw(guarded);
 
 # Its wrappers sit between the application and SOAP::Lite: croak (e.g. of
 # the default on_fault) reports the application's line, as without the SDK
@@ -21,17 +20,18 @@ sub install ($self) {
     # its arguments, the caller's variables
     sub {
       my ($integration, $orig, $soap, $method) = @_;
-      my $args = \@_;
-      my $call = sub { $orig->($args->@[2 .. $args->$#*]) };
+      my $args            = \@_;
+      my $call            = sub { $orig->($args->@[2 .. $args->$#*]) };
+      my $instrumentation = $integration->instrumentation;
+      my $parent          = $instrumentation->parent_span;
       my $span_context
-        = $integration->tracing
-        && Sentry::Scope->get_active_span
-        && Sentry::Integration::Base::guarded(
-          sub { _span_context($soap, $method) })
+        = $parent
+        && guarded(sub { $integration->_span_context($soap, $method) })
         or return $call->();
 
       # The request of the transport (e.g. LWP::UserAgent's) is a child
-      return $integration->in_active_span(
+      return $instrumentation->in_active_child_span(
+        $parent,
         $span_context,
         sub ($) { $call->() },
         sub ($span, $error, $result = undef, @) {
@@ -50,7 +50,7 @@ sub incompatibility ($self, $module) {
     ['SOAP::Lite', qw(endpoint proxy transport)]);
 }
 
-sub _span_context ($soap, $method) {
+sub _span_context ($self, $soap, $method) {
   my $name
     = blessed $method && $method->isa('SOAP::Data') ? $method->name : $method;
 
@@ -62,10 +62,10 @@ sub _span_context ($soap, $method) {
     op          => 'rpc',
     description => $name,
     data        => {
-      'rpc.system' => 'soap',
+      'rpc.system.name' => 'soap',
       defined $name ? ('rpc.method' => $name) : (),
       defined $endpoint
-      ? (url => Sentry::DataScrubber->from_current_client->url($endpoint))
+      ? ('url.full' => $self->instrumentation->scrubber->url($endpoint))
       : (),
     },
   };
@@ -92,7 +92,7 @@ Sentry::Integration::SoapLite - Spans for SOAP::Lite calls
 Enabled by default. Records every call of a remote method with
 L<SOAP::Lite> (C<< $soap->call('getQuote', ...) >>, C<< $soap->getQuote(...) >>
 and autodispatched calls) as span with op C<rpc>, named after the method,
-with the attributes C<rpc.system> (C<soap>), C<rpc.method> and C<url>, the
+with the attributes C<rpc.system.name> (C<soap>), C<rpc.method> and C<url.full>, the
 endpoint without credentials and with sensitive query parameters filtered.
 Neither parameters nor results are recorded.
 

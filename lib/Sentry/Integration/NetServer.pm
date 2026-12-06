@@ -1,6 +1,8 @@
 package Sentry::Integration::NetServer;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Sentry::Scope ();
 
 # The parent of a preforking Net::Server (e.g. Starman's master) serves no
@@ -13,8 +15,7 @@ sub install ($self) {
     'Net::Server::PreForkSimple',
     'idle_loop_hook',
     sub ($integration, $orig, @args) {
-      Sentry::Integration::Base::guarded(
-        sub { Sentry::Scope->get_client->send_due });
+      guarded(sub { Sentry::Scope->get_client->send_due });
       return $orig->(@args);
     }
   );
@@ -26,8 +27,7 @@ sub install ($self) {
     'Net::Server',
     'pre_fork_hook',
     sub ($integration, $orig, @args) {
-      Sentry::Integration::Base::guarded(
-        sub { Sentry::Scope->get_client->disconnect });
+      guarded(sub { Sentry::Scope->get_client->disconnect });
       return $orig->(@args);
     }
   );

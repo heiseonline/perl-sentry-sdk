@@ -1,6 +1,8 @@
 package Sentry::Integration::Subprocess;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Exporter                 qw(import);
 use Sentry::DataScrubber     ();
 use Sentry::Scope            ();
@@ -186,8 +188,8 @@ sub _readpipe : prototype(_) {    ## no critic (Subroutines::RequireArgUnpacking
 # Not while perl destroys everything at exit: the SDK's objects may be gone
 sub _current () {
   return undef if is_sdk_io() || ${^GLOBAL_PHASE} eq 'DESTRUCT';
-  my $integration = Sentry::Integration::Base::guarded(
-    sub { Sentry::Scope->get_client->get_integration(__PACKAGE__) });
+  my $integration
+    = guarded(sub { Sentry::Scope->get_client->get_integration(__PACKAGE__) });
   return $integration && !$integration->is_disabled ? $integration : undef;
 }
 
@@ -197,10 +199,9 @@ sub _current () {
 sub _record ($self, $origin, $command, $start, $outcome) {
   return $start->() if $In_command;
 
-  my $description
-    = Sentry::Integration::Base::guarded(sub { command_description($command) });
+  my $description = guarded(sub { command_description($command) });
 
-  return $self->in_span(
+  return $self->instrumentation->in_span(
     { op => _OP, description => $description, origin => $origin },
     sub ($span) {
       my $env = $self->_trace_env($span);
@@ -211,13 +212,11 @@ sub _record ($self, $origin, $command, $start, $outcome) {
     sub ($span, $error, @result) {
       my %outcome = defined $error ? () : $outcome->(@result);
       my $data    = _data(%outcome);
-      if ($span) {
-        $span->set_attribute($_ => $data->{$_}) for sort keys $data->%*;
-        $span->set_status(_failed(%outcome) ? 'error' : 'ok')
-          if exists $outcome{status};
-      }
+      $self->instrumentation->set_attributes($span, _attributes($data));
+      $span->set_status(_failed(%outcome) ? 'error' : 'ok')
+        if $span && exists $outcome{status};
 
-      $self->add_breadcrumb({
+      $self->instrumentation->add_breadcrumb({
         type     => _OP,
         category => _OP,
         message  => $description,
@@ -238,6 +237,19 @@ sub _data (%outcome) {
   };
 }
 
+# https://conventions.sentry.dev/attributes/error/#error-type: the exit
+# code of a process that failed, which the conventions have no key of its
+# own for
+sub _attributes ($data) {
+  my $code = $data->{'process.exit.code'};
+  return {
+    defined $data->{'process.pid'}
+    ? ('process.pid' => $data->{'process.pid'})
+    : (),
+    $code ? ('error.type' => "$code") : (),
+  };
+}
+
 sub _failed (%outcome) {
   return !!$outcome{status};
 }
@@ -246,7 +258,7 @@ sub _failed (%outcome) {
 # a Sentry SDK continues it from (as SENTRY_TRACE and SENTRY_BAGGAGE in
 # sentry-python and this SDK)
 sub _trace_env ($self, $span) {
-  return Sentry::Integration::Base::guarded(sub {
+  return guarded(sub {
     my ($trace_parent, $sampling_context)
       = Sentry::Scope->trace_propagation($span);
     return {
@@ -327,8 +339,8 @@ sentry-python's stdlib integration:
 =over
 
 =item * backticks, C<qx//> and C<readpipe>: the span lasts until the
-command has ended, with its exit code (C<process.exit.code>) and status
-C<error> if it failed;
+command has ended, with status C<error> and the exit code as C<error.type>
+if it failed (the breadcrumb has the exit code as C<process.exit.code>);
 
 =item * L<IPC::Open2>'s C<open2> and L<IPC::Open3>'s C<open3>: the span
 covers starting the process, with its id (C<process.pid>); the application
