@@ -13,7 +13,6 @@ use Sentry::Event                          ();
 use Sentry::Exception                      ();
 use Sentry::Hook                           qw(returned_event);
 use Sentry::Id::Event                      ();
-use Sentry::JSON                           qw(false true);
 use Sentry::Logger                         qw(logger);
 use Sentry::Normalizer                     ();
 use Sentry::Random                         qw(random);
