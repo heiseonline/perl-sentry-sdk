@@ -112,6 +112,12 @@ system(@compose, qw(up -d --build --wait --force-recreate)) == 0
   or BAIL_OUT('docker compose up failed');
 END {
   my $status = $?;    # the test's exit status, which system() would replace
+
+  # What the SDK warned about in the services, e.g. why it could not send
+  if (@compose && !Test::More->builder->is_passing) {
+    my @warnings = grep { /\[Sentry[^\]]*\] (?:WARNING|ERROR)/ } qx{@compose logs --no-color 2>&1};
+    diag "SDK warnings of the services:\n", @warnings ? @warnings : "none\n";
+  }
   if (@compose && !$ENV{E2E_KEEP}) {
     system(@compose, qw(down -v)) == 0 or diag 'docker compose down failed';
   }
@@ -410,6 +416,7 @@ for my $expected (@expected) {
   my ($service, $type, $path) = $expected->@*;
   ok $event{"$service $type $path"}, "$service sent the $type of $path";
 }
+diag_discards() if grep { !$event{"$_->[0] $_->[1] $_->[2]"} } @expected;
 
 subtest 'Sentry processed every event without errors' => sub {
   is_deeply $event{$_}{errors} // [], [], $_ for sort keys %event;
@@ -1720,6 +1727,22 @@ sub tag ($event, $key) {
 
 # hypnotoad run to deploy again or to stop the server: under a release of
 # its own, so that what it sends stays apart from the requests' sessions
+# What the SDKs reported as dropped since the run started, for a missing
+# event: a network error to Sentry is no loss of the SDK's making. Of the
+# project, so runs at the same time count as well.
+sub diag_discards () {
+  my $query = $http->www_form_urlencode({
+    project => $project_id, field => 'sum(quantity)', interval => '1m',
+    groupBy => [qw(outcome reason category)], start => utc_time($run_started - 60), end => utc_time(time + 60),
+  });
+  my @discards = map { "$_->{by}{category} $_->{by}{reason}: $_->{totals}{'sum(quantity)'}" }
+    grep { $_->{by}{outcome} eq 'client_discard' } api("organizations/$org/stats_v2/?$query")->{groups}->@*;
+  diag 'dropped by the SDKs meanwhile: ' . (@discards ? join(', ', sort @discards) : 'nothing');
+  return;
+}
+
+sub utc_time ($epoch) { POSIX::strftime('%Y-%m-%dT%H:%M:%SZ', gmtime $epoch) }
+
 sub hypnotoad_control () { (-e => "SENTRY_RELEASE=$ENV{SENTRY_RELEASE}-control") }
 
 # hypnotoad -s only signals the manager. Stopping the container right after

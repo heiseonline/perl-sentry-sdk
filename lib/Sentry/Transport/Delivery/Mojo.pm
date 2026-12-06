@@ -295,7 +295,7 @@ sub send ($self, $request) {
       if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
     _watch_reset();
     $pending->{$id} = [Sentry::Deadline->after(_GIVE_UP_AFTER), $request];
-    $self->_post($request, $pending, $id);
+    $self->_post($request, _headers($request), $pending, $id);
     1;
   };
   return !!1 if $sent;
@@ -305,14 +305,20 @@ sub send ($self, $request) {
   return !!0;
 }
 
+# Taken when the request is sent: its retries keep them, also after
+# without_keep_alive returned
+sub _headers ($request) {
+  my %headers = $request->headers->%*;
+  $headers{Connection} = 'close' if $Without_keep_alive;
+  return \%headers;
+}
+
 # A request failing without response may be posted again after a pause
 # (Sentry::Transport::Retry), on a timer: the loop goes on meanwhile. It
 # stays pending until it is done.
-sub _post ($self, $request, $pending, $id) {
-  my %headers = $request->headers->%*;
-  $headers{Connection} = 'close' if $Without_keep_alive;
+sub _post ($self, $request, $headers, $pending, $id) {
   $self->_http->post(
-    $request->url => \%headers,
+    $request->url => {%$headers},
     $request->body,
     sub ($ua, $tx) {
 
@@ -321,7 +327,8 @@ sub _post ($self, $request, $pending, $id) {
       return unless _is_pending($pending, $id);
 
       my $response = _response($tx);
-      return if $self->_retry_later($request, $pending, $id, $response);
+      return
+        if $self->_retry_later($request, $headers, $pending, $id, $response);
 
       delete $pending->{$id};
       $request->respond($response);
@@ -332,7 +339,7 @@ sub _post ($self, $request, $pending, $id) {
 
 # Whether the request is to be posted again. In a callback of the loop,
 # which a failure must not reach: the request then ends.
-sub _retry_later ($self, $request, $pending, $id, $response) {
+sub _retry_later ($self, $request, $headers, $pending, $id, $response) {
   my $scheduled = eval {
     my $pause = $request->retry_pause($response, $self->waited)
       // return undef;
@@ -345,7 +352,7 @@ sub _retry_later ($self, $request, $pending, $id, $response) {
     );
     $pending->{$id}[0] = Sentry::Deadline->after($pause + _GIVE_UP_AFTER);
     $self->_later($pause,
-      sub { $self->_retry($request, $pending, $id, $response) });
+      sub { $self->_retry($request, $headers, $pending, $id, $response) });
     $pause;
   };
   logger->error("Retrying failed: $@", __PACKAGE__)
@@ -355,9 +362,9 @@ sub _retry_later ($self, $request, $pending, $id, $response) {
 
 # On a timer, where dying would reach the loop: a failure ends the request
 # with the response that made it retry
-sub _retry ($self, $request, $pending, $id, $failed) {
+sub _retry ($self, $request, $headers, $pending, $id, $failed) {
   return unless _is_pending($pending, $id);
-  return if eval { $self->_post($request, $pending, $id); 1 };
+  return if eval { $self->_post($request, $headers, $pending, $id); 1 };
 
   __PACKAGE__->disable("Sending again failed: $@");
   delete $pending->{$id};
