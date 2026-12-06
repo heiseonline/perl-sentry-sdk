@@ -143,6 +143,11 @@ sub should_propagate_trace ($self, $url) {
   return $self->_propagation_targets->matches($url);
 }
 
+sub is_sentry_url ($self, $url) {
+  my $dsn = $self->_dsn or return !!0;
+  return $dsn->is_endpoint($url);
+}
+
 # The organization traces may be continued from, see
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 sub org_id ($self) {
@@ -570,6 +575,12 @@ variables if L<Sentry::SDK/"include_local_variables"> is on.
 What takes the variables of the frames of thrown exceptions (a
 L<Sentry::Stacktrace::LocalVariables>), C<undef> if
 L<Sentry::SDK/"include_local_variables"> is off.
+
+=head2 is_sentry_url
+
+Whether a URL is an endpoint of the client's DSN (see
+L<Sentry::DSN/"is_endpoint">): the HTTP client integrations leave
+requests to it alone.
 
 =head2 should_propagate_trace, org_id, is_tracing_enabled, dynamic_sampling_context
 

@@ -7,7 +7,8 @@ use Local::HttpStatus qw(HTTP_CREATED);
 use Local::Match      qw(is_matching timestamp);
 use Local::Recorded
   qw(attributes_of http_attributes sent_spans start_root_span);
-use Local::Scopes qw(fresh_scopes);
+use Local::Options qw(with_options);
+use Local::Scopes  qw(fresh_scopes);
 use Mojo::IOLoop;
 use Mojo::UserAgent;
 use Mojolicious;
@@ -23,10 +24,12 @@ sub http_crumb (%data) {
     type      => 'http',
     category  => 'http',
     timestamp => timestamp(),
+    level     => 'info',
     data      => {
       url                         => '/created',
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
+      'http.response.body.size'   => 2,
       %data,
     },
   };
@@ -36,6 +39,12 @@ sub http_crumb (%data) {
 sub children ($root) {
   return [grep { ($_->{parent_span_id} // '') eq $root->span_id }
       sent_spans()->@*];
+}
+
+sub sent_headers ($tx) {
+  my $headers = $tx->req->headers->to_hash;
+  delete $headers->@{qw(sentry-trace baggage traceparent)};
+  return $headers->%*;
 }
 
 describe 'Sentry::Integration::MojoUserAgent' => sub {
@@ -57,6 +66,12 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
     $app->routes->get(
       '/created' => sub ($c) {
         $c->render(text => 'ok', status => HTTP_CREATED);
+      }
+    );
+    $app->routes->get(
+      '/failing' => sub ($c) {
+        $c->res->headers->header('Set-Cookie' => 'sid=1');
+        $c->render(text => 'no', status => 500);
       }
     );
     $ua = Mojo::UserAgent->new;
@@ -97,19 +112,82 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
 
     my $data = {
       url                         => '/created',
-      'http.query'                => 'token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=2',
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
+      'http.response.body.size'   => 2,
     };
     my ($child) = children($span)->@*;
     is_matching [
       Sentry::Scope->get_isolation_scope->breadcrumbs, $child->{name},
       attributes_of($child),
       ],
+      [[http_crumb(%$data)], 'GET /created', http_attributes($data)];
+  };
+
+  it 'captures a failed request with capture_failed_requests' => sub {
+    my %hint;
+    my $client = with_options(
+      Sentry::Scope->get_client,
+      send_default_pii => 1,
+      before_send      => sub ($event, $hint) { %hint = $hint->%*; $event },
+    );
+
+    my $tx = $ua->get($ua->server->url->path('/failing')->query(page => 2) =>
+        { Authorization => 'Bearer x' });
+
+    my ($event) = $client->transport->events->@*;
+    is_matching [
+      $event->{request}, $event->{contexts}{response},
+      $hint{request},    $hint{response}
+      ],
       [
-        [http_crumb(%$data)],
-        'GET /created', http_attributes($data, 'http.response.body.size' => 2)
+        {
+          method       => 'GET',
+          url          => $ua->server->url->path('/failing')->to_string,
+          query_string => 'page=2',
+          # What Mojolicious sent (Content-Length differs by version), less
+          # the trace headers
+          headers => { (sent_headers($tx)), Authorization => '[Filtered]', },
+        },
+        {
+          type        => 'response',
+          status_code => 500,
+          body_size   => 2,
+          headers     =>
+          { $tx->res->headers->to_hash->%*, 'Set-Cookie' => '[Filtered]' },
+        },
+        $tx->req,
+        $tx->res
       ];
+  };
+
+  # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+  # integrations exclude requests matching the DSN, whoever sends them
+  it 'leaves requests to the endpoints of the DSN alone' => sub {
+    $ua->server->app->routes->post(
+      '/api/1/envelope/' => sub ($c) { $c->render(text => '', status => 500) }
+    );
+    my $url    = $ua->server->url->path('/api/1/envelope/');
+    my $client = with_options(Sentry::Scope->get_client,
+      dsn => 'http://public@' . $url->host_port . '/1');
+
+    my $tx = $ua->post($url => '{}');
+
+    is_deeply [
+      children($span),
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
+      scalar $tx->req->headers->header('sentry-trace'),
+      $client->transport->events
+      ],
+      [[], [], undef, []];
+  };
+
+  # Test::Mojo's requests: the application reports its errors itself
+  it "captures no failed request to the application's own server" => sub {
+    $ua->get('/failing');
+
+    is_deeply(Sentry::Scope->get_client->transport->events, []);
   };
 
   describe 'non-blocking requests' => sub {
