@@ -32,7 +32,8 @@ my %VALIDATORS = (
     map { ($_ => \&_flag) }
       qw(attach_stacktrace auto_session_tracking background_sender
       capture_failed_requests debug default_integrations enable_backpressure_handling
-      enable_db_query_source enable_logs group_by_context_line
+      enable_db_query_source enable_http_request_source enable_logs
+      group_by_context_line
       include_local_variables
       include_source_context propagate_traceparent record_sql_params
       send_client_reports send_default_pii strict_trace_continuation
@@ -78,21 +79,25 @@ my %VALIDATORS = (
 
   # Spec: telemetry/traces/#dbquerysourcethresholdms
   db_query_source_threshold_ms => \&_non_negative_number,
+
+ # https://develop.sentry.dev/sdk/telemetry/traces/#httprequestsourcethresholdms
+  http_request_source_threshold_ms => \&_non_negative_number,
 );
 
 use constant _BODY_SIZES => qw(none small medium always);
 
-use constant _DEFAULT_BATCH_FLUSH_INTERVAL  => 5;
-use constant _DEFAULT_COMPRESSION_LEVEL     => 6;
-use constant _DEFAULT_DB_QUERY_SOURCE_MS    => 100;
-use constant _DEFAULT_MAX_ATTACHMENT_SIZE   => 20 * 1024 * 1024;
-use constant _DEFAULT_HTTP_TIMEOUT          => 2;
-use constant _DEFAULT_MAX_BREADCRUMBS       => 100;
-use constant _DEFAULT_MAX_VALUE_LENGTH      => 8192;
-use constant _DEFAULT_NORMALIZE_DEPTH       => 10;
-use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
-use constant _DEFAULT_SHUTDOWN_TIMEOUT      => 2;
-use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
+use constant _DEFAULT_BATCH_FLUSH_INTERVAL   => 5;
+use constant _DEFAULT_COMPRESSION_LEVEL      => 6;
+use constant _DEFAULT_DB_QUERY_SOURCE_MS     => 100;
+use constant _DEFAULT_HTTP_REQUEST_SOURCE_MS => 100;
+use constant _DEFAULT_MAX_ATTACHMENT_SIZE    => 20 * 1024 * 1024;
+use constant _DEFAULT_HTTP_TIMEOUT           => 2;
+use constant _DEFAULT_MAX_BREADCRUMBS        => 100;
+use constant _DEFAULT_MAX_VALUE_LENGTH       => 8192;
+use constant _DEFAULT_NORMALIZE_DEPTH        => 10;
+use constant _DEFAULT_NORMALIZE_MAX_BREADTH  => 1000;
+use constant _DEFAULT_SHUTDOWN_TIMEOUT       => 2;
+use constant _DEFAULT_TRANSPORT_QUEUE_SIZE   => 100;
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors
 use constant _DEFAULT_FAILED_REQUEST_STATUS_CODES => [[500, 599]];
@@ -105,6 +110,7 @@ my %DEFAULTS = (
   context_tags                => sub { [] },
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
+  enable_http_request_source  => sub {1},
   environment                 => sub {'production'},
   group_by_context_line       => sub {1},
   http_timeout                => \&_DEFAULT_HTTP_TIMEOUT,
@@ -135,6 +141,10 @@ my %DEFAULTS = (
   # telemetry/traces/backpressure/#configuration
   db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
   enable_backpressure_handling => sub {1},
+
+  # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
+  # the same threshold as for database queries
+  http_request_source_threshold_ms => \&_DEFAULT_HTTP_REQUEST_SOURCE_MS,
 );
 
 # The validated options with defaults, every known option present (undef

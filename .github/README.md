@@ -785,6 +785,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `trace_propagation_targets` | all URLs | where outgoing requests carry the trace headers |
 | `capture_failed_requests` | on (the spec: off) | responses with a status of `failed_request_status_codes` (500–599) become errors; headers and query values only with `send_default_pii` |
 | `in_app_include` | | modules that are your application's code |
+| `db_query_source_threshold_ms`, `http_request_source_threshold_ms` | 100 | slower queries and outgoing requests name the line of your code that made them |
 | `enable_logs` | `SENTRY_ENABLE_LOGS`, else off | send what the application logs as Sentry logs |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
 

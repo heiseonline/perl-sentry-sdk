@@ -60,9 +60,11 @@ my %DEFAULTS = (
   transport_queue_size        => 100,
   trust_incoming_sampling     => 1,
 
-  db_query_source_threshold_ms => 100,
-  enable_backpressure_handling => 1,
-  enable_db_query_source       => 1,
+  db_query_source_threshold_ms     => 100,
+  enable_backpressure_handling     => 1,
+  enable_db_query_source           => 1,
+  enable_http_request_source       => 1,
+  http_request_source_threshold_ms => 100,
 );
 
 describe 'Sentry::Options' => sub {

@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Recorded                     qw(breadcrumbs start_root_span);
-use Local::Match                        qw(is_matching anything);
+use Local::Recorded qw(breadcrumbs sent_spans start_root_span);
+use Local::Match    qw(is_matching anything);
 use Sentry::Instrumentation::HttpClient ();
 use Sentry::Internal::JSON              qw(true);
 use Sentry::Options                     ();
@@ -169,6 +169,62 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
           data      =>
           { url => 'https://example.com/a', 'http.request.method' => 'POST', },
         }];
+    };
+  };
+
+  # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
+  # the code that sent a request whose response took longer than the
+  # threshold, taken where the request starts (the response of an
+  # asynchronous client arrives in the event loop, without that code)
+  describe 'request source' => sub {
+    # The code.* attributes of the span of a request whose response took
+    # $seconds, and the line the request started at
+    my $source = sub ($seconds, %options) {
+      start({ traces_sample_rate => 1, %options });
+      start_root_span();
+      my $span
+        = Sentry::SDK->start_span({ name => 'GET https://example.com/a' });
+      my $http    = http();
+      my $line    = __LINE__ + 1;
+      my $request = $http->request(GET => 'https://example.com/a');
+      $clock->advance($seconds);
+      $http->record_response($span, $request, status => 200);
+      $span->end;
+
+      my ($sent) = grep { $_->{span_id} eq $span->span_id } sent_spans()->@*;
+      my %attributes = $sent->{attributes}->%*;
+      return { map { ($_ => $attributes{$_}) }
+        grep {/^code\./} keys %attributes }, $line;
+    };
+
+    it 'names the code that sent a slow request' => sub {
+      my ($attributes, $line) = $source->(0.2);
+
+      is_deeply $attributes,
+        {
+          'code.file.path'     => 't/instrumentation-http-client.t',
+          'code.line.number'   => $line,
+          'code.function.name' => 'main::__ANON__',
+        };
+    };
+
+    it 'leaves requests within the threshold of 100 ms alone' => sub {
+      my ($attributes) = $source->(0.1);
+
+      is_deeply $attributes, {};
+    };
+
+    it 'takes http_request_source_threshold_ms' => sub {
+      my ($attributes)
+        = $source->(0.2, http_request_source_threshold_ms => 500);
+
+      is_deeply $attributes, {};
+    };
+
+    it 'can be disabled' => sub {
+      my ($attributes) = $source->(0.2, enable_http_request_source => 0);
+
+      is_deeply $attributes, {};
     };
   };
 

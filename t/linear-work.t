@@ -150,6 +150,23 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
       128
     );
   };
+
+  it 'parameterizes SQLite in linear time' => sub {
+    linear_ok(
+      sub ($size) {
+        my $sql
+          = 'UPDATE "t" SET '
+          . join(', ', map {qq{"c$_" = "v$_", "t"."d" = 'x'}} 1 .. $size)
+          . ' WHERE "id" = "unterminated';
+        my $run = 0;
+        return sub {
+          Sentry::Instrumentation::Db::Sql::parameterize_sql($sql . $run++,
+            'sqlite');
+        };
+      },
+      128
+    );
+  };
 };
 
 describe 'Sentry::Instrumentation::Db::Sql tables' => sub {

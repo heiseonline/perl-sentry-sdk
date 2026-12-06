@@ -842,6 +842,7 @@ The options by topic:
     ["ignore\_spans"](#ignore_spans), ["trace\_ignore\_status\_codes"](#trace_ignore_status_codes),
     ["trace\_options\_requests"](#trace_options_requests), ["functions\_to\_trace"](#functions_to_trace),
     ["enable\_db\_query\_source, db\_query\_source\_threshold\_ms"](#enable_db_query_source-db_query_source_threshold_ms),
+    ["enable\_http\_request\_source, http\_request\_source\_threshold\_ms"](#enable_http_request_source-http_request_source_threshold_ms),
     ["trace\_propagation\_targets"](#trace_propagation_targets), ["propagate\_traceparent"](#propagate_traceparent), ["org\_id"](#org_id),
     ["strict\_trace\_continuation"](#strict_trace_continuation),
     ["trust\_incoming\_sampling"](#trust_incoming_sampling), ["enable\_backpressure\_handling"](#enable_backpressure_handling)
@@ -1151,6 +1152,22 @@ application that ran them, the innermost frame of application code (see
 `code.line.number` and `code.function.name` (fully qualified). Sentry's
 Queries insight shows it with the query. Enabled by default; set
 `enable_db_query_source` to 0 to disable it.
+
+### enable\_http\_request\_source, http\_request\_source\_threshold\_ms
+
+    Sentry::SDK->init({ http_request_source_threshold_ms => 500 });
+
+As the [tracing
+options](https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource)
+of these names describe: spans of outgoing HTTP requests whose response
+took longer than `http_request_source_threshold_ms` (default 100) name the
+code of the application that sent them, like
+["enable\_db\_query\_source, db\_query\_source\_threshold\_ms"](#enable_db_query_source-db_query_source_threshold_ms): the innermost
+frame of application code where the request started, also for clients
+whose response arrives in an event loop ([Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent),
+[AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP)), as `code.file.path`, `code.line.number` and
+`code.function.name` (fully qualified). Enabled by default; set
+`enable_http_request_source` to 0 to disable it.
 
 ### trace\_propagation\_targets
 
