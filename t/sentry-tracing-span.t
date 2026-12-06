@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(stderr_of);
+use Local::Capture qw(debug_log_of stderr_of);
 use Local::Fork    qw(in_child);
 use Scalar::Util   qw(weaken);
 use Sentry::JSON   qw(false true);
@@ -240,6 +240,33 @@ describe 'Spans' => sub {
             span_id  => "@{[ $previous->span_id ]}",
             sampled  => true,
           },
+        ];
+    };
+
+    it 'sends only links with valid ids, as lowercase hex' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my $log  = debug_log_of {
+        $root->add_links([
+          { trace_id => 'A' x 32, span_id => 'B' x 16 },
+          { trace_id => 'a' x 31, span_id => 'b' x 16 },
+          { trace_id => 'a' x 32, span_id => '0' x 16 },
+          { trace_id => 'a' x 32 },
+          'no link',
+        ]);
+      };
+      $root->end;
+
+      my ($sent) = grep { $_->{name} eq 'job' } sent()->@*;
+      is_deeply [$sent->{links}, [split /\n/, $log]],
+        [
+          [{ trace_id => 'a' x 32, span_id => 'b' x 16 }],
+          [
+            map {"[Sentry::Tracing::Span] Ignored a link without valid ids: $_"}
+            "trace_id @{['a' x 31]}, span_id @{['b' x 16]}",
+            "trace_id @{['a' x 32]}, span_id @{['0' x 16]}",
+            "trace_id @{['a' x 32]}, span_id undef",
+            "no link",
+          ]
         ];
     };
   };

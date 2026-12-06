@@ -5,7 +5,7 @@ use Exporter 'import';
 use File::Temp ();
 use IO::Handle ();
 
-our @EXPORT_OK = qw(capture stdout_of stderr_of);
+our @EXPORT_OK = qw(capture debug_log_of stdout_of stderr_of);
 
 # What code writes to STDOUT and STDERR, by file descriptor: also what
 # programs it starts write, and XS code. Test::More writes to copies of
@@ -22,6 +22,19 @@ sub stdout_of : prototype(&) ($code) {
 
 sub stderr_of : prototype(&) ($code) {
   return (_capture($code, \*STDERR))[0];
+}
+
+# What the SDK logs while code runs with debug on
+sub debug_log_of : prototype(&) ($code) {
+  require Sentry::Logger;
+  my $logger = Sentry::Logger::logger();
+  my $active = $logger->active_contexts;
+  $logger->set_debug(1);
+  my ($log) = eval { _capture($code, \*STDERR) };
+  my $error = $@;
+  $logger->active_contexts($active);
+  die $error if $error;
+  return $log;
 }
 
 # The output to each handle, followed by what the code returned; the

@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use Scalar::Util                    qw(looks_like_number);
 use Sentry::Id::Span                ();
 use Sentry::Id::Trace               ();
+use Sentry::Logger                  qw(logger);
 use Sentry::Random                  qw(random);
 use Sentry::Tracing::Baggage        qw(sentry_entries);
 use Sentry::Tracing::SamplingMethod ();
@@ -36,9 +37,8 @@ has _dynamic_sampling_context => undef;
 
 use constant _SAMPLE_RAND_PRECISION => 1_000_000;
 
-# traceid-spanid[-sampled]
-use constant _SENTRY_TRACE =>
-  qr/\A\s*([0-9a-fA-F]{32})-([0-9a-fA-F]{16})(?:-([01]))?\s*\z/;
+# traceid-spanid[-sampled]; the ids are checked by their classes
+use constant _SENTRY_TRACE => qr/\A\s*(\w+)-(\w+)(?:-([01]))?\s*\z/a;
 
 # The context continuing the trace of incoming sentry-trace and baggage
 # headers, or undef if there is none to continue: no or a malformed
@@ -46,11 +46,16 @@ use constant _SENTRY_TRACE =>
 # baggage, org_id (of this SDK), strict (strict_trace_continuation),
 # trust_sampling (trust_incoming_sampling, default true).
 sub from_incoming ($class, %args) {
-  my ($trace_id, $parent_span_id, $sampled)
-    = ($args{sentry_trace} // '') =~ _SENTRY_TRACE
-    or return undef;
-  $trace_id       = Sentry::Id::Trace->parse($trace_id)      // return undef;
-  $parent_span_id = Sentry::Id::Span->parse($parent_span_id) // return undef;
+  my $header = $args{sentry_trace};
+  return undef if !defined $header || $header eq '';
+  my ($trace_id, $parent_span_id, $sampled) = $header =~ _SENTRY_TRACE;
+  $trace_id       = Sentry::Id::Trace->parse($trace_id);
+  $parent_span_id = Sentry::Id::Span->parse($parent_span_id);
+  if (!$trace_id || !$parent_span_id) {
+    logger->log("Invalid sentry-trace header, starting a new trace: $header",
+      __PACKAGE__);
+    return undef;
+  }
 
   # Baggage of another trace says nothing about this one
   my $baggage = sentry_entries($args{baggage});
@@ -258,7 +263,8 @@ L</SYNOPSIS>; C<org_id> and C<strict> (C<strict_trace_continuation>)
 decide whether a trace of another organization is continued. With a false
 C<trust_sampling> (C<trust_incoming_sampling>), only the trace id and the
 parent span are continued, none of the caller's sampling. Returns undef
-if there is no valid trace to continue.
+if there is no valid trace to continue; an invalid C<sentry-trace> header
+is logged for debugging.
 
 =head2 fix_ids
 

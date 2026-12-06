@@ -2,6 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Capture       qw(debug_log_of);
 use Local::IncomingTrace qw(:all);
 use Sentry::Client;
 use Sentry::Tracing::PropagationContext;
@@ -60,6 +61,24 @@ describe 'Sentry::Tracing::PropagationContext' => sub {
         TRACE_ID . '-' . ('0' x 16) . '-1',
         ],
         [(undef) x 17];
+    };
+
+    it 'logs why it ignores a header, for debugging' => sub {
+      my $log = debug_log_of {
+        incoming(sentry_trace => ('0' x 32) . '-' . SPAN_ID);
+        incoming(sentry_trace => TRACE_ID . '-' . SPAN_ID . '-x');
+        incoming(sentry_trace => $_) for undef, '';
+      };
+
+      is $log,
+          "[Sentry::Tracing::PropagationContext] Invalid sentry-trace header,"
+        . " starting a new trace: "
+        . ('0' x 32) . '-'
+        . SPAN_ID . "\n"
+        . "[Sentry::Tracing::PropagationContext] Invalid sentry-trace header,"
+        . " starting a new trace: "
+        . TRACE_ID . '-'
+        . SPAN_ID . "-x\n";
     };
 
     it 'freezes the dynamic sampling context of the head' => sub {

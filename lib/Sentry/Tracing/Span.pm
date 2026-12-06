@@ -268,8 +268,17 @@ sub _link ($link) {
     sampled  => $link->sampled ? true : false,
     }
     if blessed $link && $link->can('span_id');
-  my %link = ref $link eq 'HASH' ? $link->%* : ();
-  $_ = "$_" for grep {defined} @link{qw(trace_id span_id)};
+  my %link     = ref $link eq 'HASH' ? $link->%* : ();
+  my $trace_id = Sentry::Id::Trace->parse($link{trace_id});
+  my $span_id  = Sentry::Id::Span->parse($link{span_id});
+  if (!$trace_id || !$span_id) {
+    my $given = ref $link eq 'HASH'
+      ? join ', ', map {"$_ @{[ $link{$_} // 'undef' ]}"} qw(trace_id span_id)
+      : $link // 'undef';
+    logger->log("Ignored a link without valid ids: $given", __PACKAGE__);
+    return;
+  }
+  @link{qw(trace_id span_id)} = ("$trace_id", "$span_id");
   $link{sampled} = $link{sampled} ? true : false if exists $link{sampled};
   return \%link;
 }
@@ -519,7 +528,9 @@ L<Sentry::FeatureFlags/checked>).
   $span->add_link({ trace_id => $trace_id, span_id => $span_id,
     attributes => { 'sentry.link.type' => 'previous_trace' } });
 
-Links to other spans, e.g. of other traces.
+Links to other spans, e.g. of other traces. A link given as hash needs a
+valid C<trace_id> and C<span_id> (hex, in any case); others are left out,
+with a debug message.
 
 =head2 trace_id, span_id, parent_span_id
 
