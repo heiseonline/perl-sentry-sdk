@@ -1648,7 +1648,7 @@ of these names describe: spans of database queries taking longer than
 C<db_query_source_threshold_ms> (default 100) name the code of the
 application that ran them, the innermost frame of application code (see
 L</"in_app_include, in_app_exclude">), as C<code.file.path>,
-C<code.line.number>, C<code.function> and C<code.namespace>. Sentry's
+C<code.line.number> and C<code.function.name> (fully qualified). Sentry's
 Queries insight shows it with the query. Enabled by default; set
 C<enable_db_query_source> to 0 to disable it.
 
