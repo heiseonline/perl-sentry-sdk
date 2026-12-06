@@ -334,6 +334,7 @@ my @expected = (
   [hypnotoad => 'transaction', '/slow'],
   [hypnotoad => 'transaction', '/loyalty/'],
   [frontend => 'transaction', '/checkout'],
+  [frontend => 'client_error', '/checkout'],
   [backend  => 'transaction', '/prices/1'],
   [backend  => 'transaction', '/stock/'],
   [backend  => 'transaction', '/pay'],
@@ -342,6 +343,7 @@ my @expected = (
   [backend  => 'error',       '/refunds'],
   [frontend => 'transaction', '/reports/'],
   [frontend => 'transaction', '/report-crash'],
+  [frontend => 'client_error', '/report-crash'],
   [modperl  => 'transaction', '#report'],
   [modperl  => 'transaction', '#crash http://modperl:8080/'],
   [modperl  => 'error',       '#crash http://modperl:8080/'],
@@ -403,7 +405,7 @@ my @expected_extended = (
 );
 push @expected, @expected_extended if EXTENDED;
 my %count;    # events per "service type path" and per "service type"
-my %session_errors;    # ids of the events that count as errors of their session
+my %session_errors;    # the sessions with errors (see session_of)
 my %event = wait_for_events();
 for my $expected (@expected) {
   my ($service, $type, $path) = $expected->@*;
@@ -483,7 +485,7 @@ subtest 'release health' => sub {
   is sum0(@status{qw(healthy errored crashed abnormal)}), $expected{total}, 'one session per root span of a request or job'
     or diag explain \%status;
   is $status{errored} + $status{crashed}, $expected{unhealthy},
-    'errored or crashed: one per error event' or diag explain \%status;
+    'errored or crashed: one per session with an error event' or diag explain \%status;
   # Requests that died while their process went on: the events of
   # unhandled errors but those of a process dying of one, whose session
   # crashed (one event each; every error event has its session, see above)
@@ -1431,10 +1433,18 @@ done_testing;
 # since 1.7.0), but one with attach_stacktrace is of type error by its
 # synthetic exception, e.g. the warning of the stock alert. Its level tells
 # it apart; Sentry's search has no field for synthetic exceptions. Client
-# errors (see is_client_error) are left out: here each comes with the
-# application's own error of its request, whose session errs once.
+# errors (see is_client_error) count, too: the checkout and the report
+# whose call failed have no other.
 sub is_session_error ($row) {
-  return $row->{'event.type'} eq 'error' && any { ($row->{level} // '') eq $_ } qw(error fatal);
+  return (any { $row->{'event.type'} eq $_ } qw(error client_error))
+    && any { ($row->{level} // '') eq $_ } qw(error fatal);
+}
+
+# The session of an event: its request or run, by service, trace and root
+# span. A session with several errors (the application's and that of a
+# failed call) errs once.
+sub session_of ($row) {
+  return join ' ', map { $_ // '' } $row->@{qw(server_name trace transaction)};
 }
 
 # The error the SDK captures for a failed outgoing request, as type
@@ -1453,7 +1463,8 @@ sub wait_for_events () {
   my $events   = join '&', "project=$project_id", 'statsPeriod=1h',
     'per_page=100', "query=e2e_run:$run",
     map {"field=$_"}
-    qw(id event.type error.type transaction url server_name product_kind level);
+    qw(id event.type error.type trace transaction url server_name product_kind
+    level);
   my $roots = $http->www_form_urlencode({
     project => $project_id, statsPeriod => '1h', per_page => 100, dataset => 'spans',
     query   => "e2e_run:$run is_transaction:true",
@@ -1474,7 +1485,7 @@ sub wait_for_events () {
     for my $row (@rows) {
       $row->{'event.type'} = 'client_error' if is_client_error($row);
       $ids{"$row->{server_name} $row->{'event.type'}"}{ $row->{id} } = 1;
-      $session_errors{ $row->{id} } = 1 if is_session_error($row);
+      $session_errors{ session_of($row) } = 1 if is_session_error($row);
       for my $expected (@expected) {
         my ($service, $type, $path) = $expected->@*;
         next if $row->{'event.type'} ne $type
