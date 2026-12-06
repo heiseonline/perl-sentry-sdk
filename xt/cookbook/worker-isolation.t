@@ -35,8 +35,16 @@ describe 'Recipe: keep the jobs of a long-running worker apart' => sub {
     my ($first, $second) = $sentry->root_spans->@*;
     is_matching [$first, $second],
       [
-        request_root_span('job export', parent_span_id => undef),
-        request_root_span('job import', parent_span_id => undef),
+        request_root_span(
+          'job export',
+          parent_span_id => undef,
+          status         => 'error'
+        ),
+        request_root_span(
+          'job import',
+          parent_span_id => undef,
+          status         => 'error'
+        ),
       ];
     isnt $first->{trace_id}, $second->{trace_id}, 'a trace per job';
 

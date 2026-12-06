@@ -39,11 +39,18 @@ describe 'Recipe: show an error id on the error page and collect feedback' =>
       $t->get_ok('/fails')->status_is(500);
       my $event_id = $sentry->last_event->{event_id};
       $t->content_like(qr/Error id: \Q$event_id\E/);
-      my $field = $t->tx->res->dom->at('input[name=event_id]')->attr('value');
-      $t->post_ok('/feedback',
-        form => { event_id => $field, message => 'I only clicked Pay' })
-      ->status_is(200)
-      ->content_is('Thank you!');
+      my $dom   = $t->tx->res->dom;
+      my $field = $dom->at('input[name=event_id]')->attr('value');
+      my $token = $dom->at('input[name=csrf_token]')->attr('value');
+      $t->post_ok('/feedback', form => { message => 'forged' })->status_is(403);
+      $t->post_ok(
+        '/feedback',
+        form => {
+          csrf_token => $token,
+          event_id   => $field,
+          message    => 'I only clicked Pay'
+        }
+      )->status_is(200)->content_is('Thank you!');
 
       is $field, $event_id, 'the form holds the id';
       is_matching $sentry->events,
@@ -67,8 +74,12 @@ describe 'Recipe: show an error id on the error page and collect feedback' =>
           },
           modules => { Mojolicious => anything() },
           request => {
-            data => { event_id => $event_id, message => 'I only clicked Pay' },
-            env  => of_type('HASH'),
+            data => {
+              csrf_token => '[Filtered]',
+              event_id   => $event_id,
+              message    => 'I only clicked Pay'
+            },
+            env     => of_type('HASH'),
             headers => of_type('HASH'),
             method  => 'POST',
             url     => string_matching(qr{/feedback\z}),

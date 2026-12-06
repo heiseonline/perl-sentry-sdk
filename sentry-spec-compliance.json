@@ -37,7 +37,6 @@
     "sdk/foundations/client/integrations/feature-flags": {
       "version": "0.0.0",
       "sections": {
-        "feature-flag-integrations": "1.0.2",
         "feature-flag-tracking": "1.0.2"
       }
     },
@@ -115,7 +114,6 @@
     "sdk/telemetry/check-ins": {
       "version": "0.0.0",
       "sections": {
-        "auto-instrumentation": "1.6.0",
         "capture-check-in": "1.6.0",
         "check-in-lifecycle": "1.6.0",
         "check-in-payload": "1.6.0",

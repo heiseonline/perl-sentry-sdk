@@ -2,7 +2,8 @@ package Local::Recipe;
 use Sentry::Base;
 
 use Exporter 'import';
-use Cwd qw(abs_path);
+use Cwd            qw(abs_path);
+use File::Basename qw(dirname);
 
 our @EXPORT_OK = qw(recipe recipe_names);
 
@@ -10,10 +11,12 @@ our @EXPORT_OK = qw(recipe recipe_names);
 # <!-- recipe: name -->. The tests of xt/cookbook run them as they are
 # written there, so the README cannot drift from what works.
 
-use constant README => abs_path(__FILE__)
-  =~ s{xt/cookbook/lib/Local/Recipe\.pm\z}{.github/README.md}r;
+use constant README =>
+  abs_path(dirname(__FILE__) . '/../../../../.github/README.md');
 
 sub _readme () {
+  die "No README at @{[ README // 'its place' ]}\n"
+    if !defined README || !-f README;
   open my $fh, '<:encoding(UTF-8)', README
     or die 'Cannot read ' . README . ": $!\n";
   local $/;

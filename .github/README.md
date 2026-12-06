@@ -228,7 +228,7 @@ flowchart LR
   transport["<b>Transport</b><br/>rate limits<br/>retries<br/>in the background"] --> sentry[("Sentry")]
 ```
 
-Data you set (user, tags, breadcrumbs, attributes) goes into **scopes**. The *global* scope holds what applies to the whole process, the *isolation* scope what belongs to one request or job (each web request gets its own, so nothing leaks into the next one), the *current* scope what belongs to one block of code, such as the active span. Errors, spans, logs and metrics get the data of all three.
+Data you set (user, tags, breadcrumbs, attributes) goes into **scopes**. The *global* scope holds what applies to the whole process, the *isolation* scope what belongs to one request or job (each web request gets its own, so nothing leaks into the next one), the *current* scope what belongs to one block of code, such as the active span. Errors get the data of all three; spans, logs and metrics the trace, the user and the attributes.
 
 - **Errors and messages** pass the event processors, `ignore_errors`, `before_send` and `sample_rate` in this order; feedback skips `ignore_errors` and `sample_rate` and has `before_send_feedback`. A hook that dies drops the event, counted in the client reports.
 - **Spans** are filtered when they start: `traces_sampler` decides for a root span (a request, a job), `ignore_spans` for any span. When a span ends, `before_send_span` can change it, then it waits in a buffer per trace. `ignore_current_request` is the way out for decisions taken later (see the [recipes](#recipes)).
@@ -261,19 +261,19 @@ In Sentry, each issue shows how many users it affected, and you can search and f
 <details>
 <summary><b>Don't trace health checks, bots and static files</b></summary>
 
-Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0; for all other requests it returns the configured rate:
+Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0. A request that continues a trace keeps its caller's rate; all others get the configured rate:
 
 <!-- recipe: skip-health-checks -->
 ```perl
 Sentry::SDK->init({
   traces_sample_rate => 0.2,
   traces_sampler     => sub ($context) {
-    my $path   = $context->{'url.full'} // '';
+    my $url    = $context->{'url.full'} // '';    # without the query
     my $agents = $context->{'http.request.header.user-agent'} // [];
-    return 0 if $path =~ m{/health\z};
-    return 0 if $path =~ m{\.(?:css|js|png|svg|ico)\z};
+    return 0 if $url =~ m{/health\z};
+    return 0 if $url =~ m{\.(?:css|js|png|svg|ico)\z};
     return 0 if grep {/bot|crawler|spider/i} @$agents;
-    return $context->{parent_sampled}
+    return $context->{parent_sample_rate} // $context->{parent_sampled}
       // Sentry::SDK->get_client->get_options->traces_sample_rate;
   },
 });
@@ -295,7 +295,7 @@ sub cgiapp_prerun ($self, $run_mode) {
 }
 ```
 
-Sentry shows no trace for these requests. Spans sent before the decision (after 5 seconds or 1000 spans) cannot be recalled.
+Sentry shows no trace for these requests. Spans sent before the decision cannot be recalled: the buffer is sent after `batch_flush_interval` (5 seconds by default), 1000 spans or 5 MB.
 
 </details>
 
@@ -306,14 +306,15 @@ A "not found" or a failed validation is part of the business, not a bug; as issu
 
 <!-- recipe: expected-errors -->
 ```perl
+use Scalar::Util qw(blessed);
+
 Sentry::SDK->init({
-  enable_logs   => 1,
   ignore_errors => ['MyApp::Error::Expected', qr/^Client closed connection/],
 });
 
 # Where the application turns them into a 404 or 422 response
 Sentry::SDK->logger->info('Rejected: %s', [$error->message])
-  if $error->isa('MyApp::Error::Expected');
+  if blessed $error && $error->isa('MyApp::Error::Expected');
 ```
 
 The issues list only shows what needs fixing. The expected errors are in Sentry's logs, searchable and linked to their request's trace.
@@ -338,7 +339,8 @@ Sentry::SDK->init({
     $event->{fingerprint} = ['timeout', $error->service]
       if $error->isa('MyApp::Error::Timeout');
 
-    # Database errors: one issue per statement, as well as per place
+    # Database errors: one issue per statement (with placeholders, not
+    # values) and place
     $event->{fingerprint} = ['{{ default }}', $error->statement]
       if $error->isa('MyApp::Error::Database');
     return $event;
@@ -353,7 +355,7 @@ Sentry shows one issue per service for the timeouts, with all the places they oc
 <details>
 <summary><b>Mask your own personal data</b></summary>
 
-The SDK filters credentials and, unless `send_default_pii` is on, the personal data it knows about. Names that only your application uses go into `pii_denylist`, and `before_send` masks values in error messages:
+The SDK filters credentials and, unless `send_default_pii` is on, the personal data it knows about. Names that only your application uses go into `pii_denylist`, which filters parameters, data keys and local variables of that name; `before_send` masks values in error messages:
 
 <!-- recipe: mask-personal-data -->
 ```perl
@@ -380,12 +382,16 @@ A user who reports a problem should be able to point to the error. The error pag
 
 <!-- recipe: error-feedback/template -->
 ```html
-<p>Something went wrong. Error id: <%= Sentry::SDK->last_event_id %></p>
+<p>Something went wrong.</p>
+% if (my $id = Sentry::SDK->last_event_id) {
+<p>Error id: <%= $id %></p>
 <form method="post" action="/feedback">
-  <input type="hidden" name="event_id" value="<%= Sentry::SDK->last_event_id %>">
+  %= csrf_field
+  <input type="hidden" name="event_id" value="<%= $id %>">
   <textarea name="message"></textarea>
   <button>Send</button>
 </form>
+% }
 ```
 
 And the route the form posts to:
@@ -393,6 +399,9 @@ And the route the form posts to:
 <!-- recipe: error-feedback -->
 ```perl
 $app->routes->post('/feedback' => sub ($c) {
+  my $v = $c->validation;
+  return $c->render(text => 'Please try again', status => 403)
+    if $v->csrf_protect->has_error('csrf_token');
   Sentry::SDK->capture_feedback({
     message             => $c->param('message'),
     associated_event_id => $c->param('event_id'),
@@ -414,10 +423,11 @@ With one rate for everything, a rare but important request, such as the checkout
 ```perl
 Sentry::SDK->init({
   traces_sampler => sub ($context) {
-    return $context->{parent_sampled} if defined $context->{parent_sampled};
-    my $path = $context->{'url.full'} // '';
-    return 1    if $path =~ m{/checkout\b};
-    return 0.01 if $path =~ m{/search\b};
+    return $context->{parent_sample_rate} // $context->{parent_sampled}
+      if defined $context->{parent_sampled};
+    my $url = $context->{'url.full'} // '';
+    return 1    if $url =~ m{/checkout\b};
+    return 0.01 if $url =~ m{/search\b};
     return 0.1;
   },
 });
@@ -438,10 +448,12 @@ my $span = Sentry::SDK->start_span({
   name       => 'render invoice PDF',
   attributes => { 'sentry.op' => 'function', 'invoice.pages' => $invoice->pages },
 });
-my $pdf = eval { render_pdf($invoice) };
-$span->set_status('error') if !defined $pdf;
+my $pdf;
+my $ok    = eval { $pdf = render_pdf($invoice); 1 };
+my $error = $@;
+$span->set_status('error') if !$ok;
 $span->end;
-die $@ if !defined $pdf;
+die $error if !$ok;
 ```
 
 The span appears in the request's trace with its duration. In Sentry's trace explorer, you can compare the durations by `invoice.pages`.
@@ -473,8 +485,6 @@ A cron job that stops running fails silently. `monitor` checks in when the job s
 
 <!-- recipe: cron-job -->
 ```perl
-Sentry::SDK->init({ enable_logs => 1 });
-
 Sentry::SDK->monitor('nightly-import', sub {
   my $count = import_records();
   Sentry::SDK->metrics->count('import.records', $count);
@@ -513,7 +523,10 @@ Sentry::SDK->continue_trace(
       name       => "job $job->{type}",
       attributes => { 'sentry.op' => 'queue.process' },
     });
-    run_job($job);
+    eval { run_job($job); 1 } or do {
+      $span->set_status('error');
+      Sentry::SDK->capture_exception($@);
+    };
     $span->end;
   }
 );
@@ -537,7 +550,10 @@ while (my $job = $queue->next) {
       name       => "job $job->{type}",
       attributes => { 'sentry.op' => 'queue.process' },
     });
-    eval { run_job($job); 1 } or Sentry::SDK->capture_exception($@);
+    eval { run_job($job); 1 } or do {
+      $span->set_status('error');
+      Sentry::SDK->capture_exception($@);
+    };
     $span->end;
   });
 }
@@ -572,7 +588,7 @@ Where Sentry::SDK deliberately deviates:
 
 - **A request dropped late takes its buffered spans along.** In the spec, a span that has ended is never dropped, so a request found unwanted after it started would still send the spans that ended before. `ignore_current_request` drops them, too, so that a health check leaves no spans without their request. Spans sent already cannot be recalled.
 - **Integrations need no opt-in.** The spec asks for opt-in where an integration creates much data. Here an integration switches on only when your application loads the module it instruments; sampling limits the volume, `disabled_integrations` turns an integration off.
-- **Credentials are scrubbed by content, too.** The spec leaves content rules, and parsing payloads only to scrub them, to Sentry's server-side scrubbing. Sentry::SDK also filters bearer and basic credentials, private keys and the credentials in URLs and DBI data sources (such as DSNs) in the text it collects, and parses JSON request bodies to filter their keys. They don't leave the host, whatever the scrubbing settings of the Sentry project.
+- **Credentials are scrubbed by content, too.** The spec leaves content rules, and parsing payloads only to scrub them, to Sentry's server-side scrubbing. Sentry::SDK also filters bearer and basic credentials, private keys and the credentials in URLs and DBI data sources (such as DSNs) in the text it collects, and parses JSON request bodies to filter their keys. Raw text bodies, which the spec would send unchanged for server-side scrubbing, are not sent at all. Credentials then don't leave the host, whatever the scrubbing settings of the Sentry project.
 
 ## Privacy by default
 

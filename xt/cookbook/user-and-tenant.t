@@ -28,6 +28,7 @@ describe 'Recipe: attach the user and the tenant to every error' => sub {
     $t->get_ok('/fails')->status_is(500);
     $t->get_ok('/login')->status_is(200);
     $t->get_ok('/fails')->status_is(500);
+    $t->reset_session->get_ok('/fails')->status_is(500);
 
     is_matching $sentry->events,
       [
@@ -38,6 +39,7 @@ describe 'Recipe: attach the user and the tenant to every error' => sub {
           tags => { tenant => 'acme' },
           user => { id     => 42 },
         ),
+        request_error_event(GET => '/fails', 'Something failed'),
       ];
   };
 };
