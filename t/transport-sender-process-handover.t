@@ -112,8 +112,9 @@ describe_sender_process sub {
       is_deeply [$childs ne $parents, sent($sentry)], [1, [qw(parent child)]];
     };
 
-    # logs.mdx, buffering: "a hard limit of 1000 queued log events"
-    it 'hands over 1000 logs at most' => sub {
+    # logs.mdx, buffering: "a hard limit of 1000 queued log events", with
+    # the up to 99 the client buffers
+    it 'hands over 900 logs at most' => sub {
       my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
       my ($transport, $sender) = stopped_sender($sentry);
       my $logs = sub ($count) {

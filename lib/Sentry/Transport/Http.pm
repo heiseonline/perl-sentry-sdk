@@ -28,9 +28,10 @@ Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
 
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
 
-# logs.mdx, buffering: the logs waiting in envelopes held back, or handed to
-# the sender process, at most
-use constant _MAX_QUEUED_LOGS => 1000;
+# logs.mdx, buffering: the logs waiting in envelopes held back, handed to
+# the sender process or pending in the background, at most. With the up to
+# 99 the client buffers until it has a batch of 100, below the spec's 1000.
+use constant _MAX_QUEUED_LOGS => 900;
 
 # The servers that get a sender process without asking. Not mod_perl: its
 # many workers would each pay the 15 to 25 MB of a sender process. Not
@@ -254,34 +255,38 @@ sub _queue () {
 
 # Without sender process
 sub _send_here ($self, @envelopes) {
-  if (_queue()->is_held && !$self->_loop_delivery->is_usable) {
-    for my $envelope (@envelopes) {
-      if ($self->_too_many_logs($envelope)) {
-        $self->_drop_logs($envelope, 'Too many logs held back');
-        next;
-      }
-      next if _queue()->add($self, $envelope, $self->transport_queue_size);
-      logger->warn(
-        'Too many envelopes held back, dropping '
-          . Sentry::Transport::Protocol->describe($envelope),
-        __PACKAGE__
-      );
-      $self->_protocol->record_lost(QUEUE_OVERFLOW, $envelope);
+  my $holds = _queue()->is_held && !$self->_loop_delivery->is_usable;
+  for my $envelope (@envelopes) {
+    if ($self->_too_many_logs($envelope)) {
+      $self->_drop_logs($envelope,
+        $holds ? 'Too many logs held back' : 'Too many logs pending');
+      next;
     }
-    return;
+    if (!$holds) {
+      $self->send_now($envelope);
+      next;
+    }
+    next if _queue()->add($self, $envelope, $self->transport_queue_size);
+    logger->warn(
+      'Too many envelopes held back, dropping '
+        . Sentry::Transport::Protocol->describe($envelope),
+      __PACKAGE__
+    );
+    $self->_protocol->record_lost(QUEUE_OVERFLOW, $envelope);
   }
-
-  $self->send_now($_) for @envelopes;
   return;
 }
 
-# Whether the logs in the envelope would make too many wait, held back
-# and handed over together. Those posted in the background of Mojo::IOLoop
-# are on their way, not waiting.
+# Whether the logs in the envelope would make too many wait in this
+# process: held back, handed to the sender process or pending in the
+# background of Mojo::IOLoop
 sub _too_many_logs ($self, $envelope) {
   my $logs    = Sentry::Transport::Protocol->logs_in($envelope) or return !!0;
   my $process = $self->_sender_process;
-  my $waiting = _queue()->logs + ($process ? $process->logs : 0);
+  my $waiting
+    = _queue()->logs
+    + ($process ? $process->logs : 0)
+    + $self->_protocol->pending_logs;
   return $waiting + $logs > _MAX_QUEUED_LOGS;
 }
 

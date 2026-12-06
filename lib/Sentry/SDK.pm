@@ -1770,7 +1770,9 @@ does not wait; what is pending then is lost, with a warning.
 The number of events waiting for the sender process, or held back during a
 request without one (see L</SENDING>), as in sentry-python:
 default 100. Further events are dropped and counted as C<queue_overflow>.
-Logs travel 100 to an envelope; of them, at most 1000 wait in all, as
+Logs travel 100 to an envelope; of them, fewer than 1000 wait in all
+(buffered, held back, handed to the sender process or on their way in
+the background of L<Mojo::IOLoop>), as
 L<the log spec|https://develop.sentry.dev/sdk/telemetry/logs/#buffering>
 demands, further ones are dropped as C<buffer_overflow>.
 
