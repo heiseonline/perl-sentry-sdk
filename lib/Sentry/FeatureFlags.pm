@@ -5,6 +5,7 @@ use B              ();
 use Scalar::Util   qw(blessed);
 use Sentry::JSON   qw(false true);
 use Sentry::Logger qw(logger);
+use Sentry::Util   qw(described);
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/
 # As sentry-python's FlagBuffer: the flags evaluated last, at most CAPACITY.
@@ -38,16 +39,10 @@ sub checked ($class, $flag, $result) {
   }
   my $boolean = _boolean_of($result);
   logger->warn("Ignoring the feature flag '$name': its result "
-      . _described($result)
+      . described($result)
       . ' is no boolean')
     if !defined $boolean;
   return $boolean;
-}
-
-sub _described ($value) {
-  return 'undef'                           if !defined $value;
-  return 'a ' . ref($value) . ' reference' if ref $value;
-  return "'$value'";
 }
 
 sub _boolean_of ($value) {

@@ -3,6 +3,7 @@ use Sentry::Base -base;
 
 use Exporter               qw(import);
 use List::Util             qw(any);
+use Scalar::Util           qw(blessed);
 use Sentry::Envelope::Item ();
 use Sentry::Id::CheckIn    ();
 use Sentry::Util           qw(is_finite_number);
@@ -55,6 +56,10 @@ sub new ($class, %args) {
     if defined $duration && !_is_non_negative($duration);
   $self->duration(0+ $duration) if defined $duration;
 
+  my $config = $self->monitor_config;
+  _invalid 'monitor_config is a Sentry::CheckIn::MonitorConfig'
+    if defined $config
+    && !(blessed $config && $config->isa('Sentry::CheckIn::MonitorConfig'));
   return $self;
 }
 

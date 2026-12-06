@@ -3,7 +3,7 @@ use Sentry::Base;
 
 use List::Util   qw(any);
 use POSIX        ();
-use Sentry::Util qw(is_finite_number);
+use Sentry::Util qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload
 # and #schedule-config. The spec types the numbers as Number, while Relay
@@ -14,6 +14,9 @@ use constant _INTERVAL_UNITS => qw(year month week day hour minute);
 use constant _NUMBERS =>
   qw(checkin_margin max_runtime failure_issue_threshold recovery_threshold);
 use constant _STRINGS => qw(timezone owner);
+
+# Larger numbers lose digits, which JSON would write with an exponent
+use constant _MAX_WHOLE => 2**53;
 
 # The configuration of the given hash, as JSON needs it (numbers as
 # numbers), and the problems found. A mistake in a key leaves out that key;
@@ -29,6 +32,9 @@ sub parse ($class, $given) {
   if ($schedule->{type} eq 'interval') {
     ($schedule->{value}, @problems)
       = _whole('the interval', $schedule->{value});
+    return (undef,
+      'Sending the check-in without monitor_config: the interval is too long')
+      if !defined $schedule->{value};
   }
   my %payload = (schedule => $schedule);
 
@@ -41,7 +47,8 @@ sub parse ($class, $given) {
   for my $name (_STRINGS) {
     my $value = delete $config{$name} // next;
     if (ref $value || !length $value) {
-      push @problems, _ignoring($name, $value, 'no string');
+      push @problems,
+        _ignoring($name, $value, ref $value ? 'no string' : 'empty');
       next;
     }
     $payload{$name} = "$value";
@@ -93,6 +100,7 @@ sub _schedule ($config) {
 sub _whole ($name, $value) {
   return (undef, _ignoring($name, $value, 'no positive number'))
     if !_is_positive($value);
+  return (undef, _ignoring($name, $value, 'too large')) if $value > _MAX_WHOLE;
   my $whole = int POSIX::ceil($value);
   return ($whole,
     $whole == $value
@@ -106,8 +114,7 @@ sub _is_positive ($value) {
 }
 
 sub _ignoring ($name, $value, $reason) {
-  my $shown = ref $value ? '' : " '$value'";
-  return "monitor_config: ignoring $name$shown, $reason";
+  return "monitor_config: ignoring $name " . described($value) . ", $reason";
 }
 
 1;

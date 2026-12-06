@@ -1266,7 +1266,7 @@ takes precedence and enables all contexts.
     Sentry::SDK->add_breadcrumb({
       category => "auth",
       message => "Authenticated user " . user->{email},
-      level => Sentry::Severity::INFO,
+      level => Sentry::Severity->Info,
     });
 
     Sentry::SDK->add_breadcrumb(\%breadcrumb, \%hint);
@@ -1426,7 +1426,7 @@ Sets the user on the isolation scope. Mind your privacy obligations.
 
 ## set\_level
 
-    Sentry::SDK->set_level(Sentry::Severity::WARNING);
+    Sentry::SDK->set_level(Sentry::Severity->Warning);
 
 Sets the level of all events captured in the isolation scope.
 

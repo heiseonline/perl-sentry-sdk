@@ -7,10 +7,6 @@ use constant BYTES => 16;
 # (RFC 4122)
 use constant _VERSION_4_BITS => ([6, 0x0f, 0x40], [8, 0x3f, 0x80]);
 
-# The nil UUID updates the latest check-in in progress:
-# https://develop.sentry.dev/sdk/telemetry/check-ins/#zero-uuid-update
-use constant _ZERO_IS_VALID => !!1;
-
 sub from_bytes ($class, $bytes) {
   my @bytes = unpack 'C*', $bytes;
   for my $bits (_VERSION_4_BITS) {
@@ -46,7 +42,7 @@ Sentry::Id::Uuid - Internal: base class of ids that are UUIDs
 Internal; not part of the public API, may change without notice. A UUID,
 which stringifies to 32 hex digits without dashes, as Sentry writes event
 ids. Generated ones are random UUIDs (version 4). L</parse> also takes them
-with dashes, of any version, and the nil UUID. See L<Sentry::Id::Event>,
+with dashes and of any version. See L<Sentry::Id::Event>,
 L<Sentry::Id::CheckIn> and L<Sentry::Id::Session>.
 
 =head1 METHODS

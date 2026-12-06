@@ -1,13 +1,19 @@
 package Sentry::Id;
 use Sentry::Base;
 
-use Scalar::Util   qw(weaken);
+use Carp           qw(croak);
+use Scalar::Util   qw(blessed weaken);
 use Sentry::Random qw(random_bytes);
 
-# Ids end up in headers and JSON, where they must be plain hex strings
+# Ids end up in headers and JSON, where they must be plain hex strings. An
+# id of another kind is never equal; as numbers, long hex strings would be.
 use overload
-  '""'     => sub ($self, @) { $self->to_string },
-  eq       => sub ($self, $other, @) { $self->to_string eq "$other" },
+  '""' => sub ($self, @) { $self->to_string },
+  eq => sub ($self, $other, @) {
+    return (!blessed $other || ref $other eq ref $self)
+    && $self->to_string eq "$other";
+  },
+  '=='     => sub (@) { croak 'Ids are compared with eq' },
   fallback => 1;
 
 # Subclasses define BYTES, the length of the id, and KIND, what it
@@ -39,12 +45,15 @@ sub generate ($class) {
 }
 
 sub from_bytes ($class, $bytes) {
+  croak "$class needs @{[ $class->BYTES ]} bytes, not @{[ length $bytes ]}"
+    if length $bytes != $class->BYTES;
   return $class->_new(unpack 'H*', $bytes);
 }
 
 # Lenient about case, strict about everything else
 sub parse ($class, $string) {
-  return undef if !defined $string || ref $string;
+  return $string if blessed $string && ref $string eq $class;
+  return undef   if !defined $string || ref $string;
   my $hex    = $class->_hex_of($string) // return undef;
   my $digits = 2 * $class->BYTES;
   return undef if $hex                            !~ /\A[0-9a-fA-F]{$digits}\z/;
@@ -100,12 +109,16 @@ kind.
 =head2 parse
 
 The id of the given string, or C<undef> if it is no valid id (also if it
-is all zeros, which the W3C trace context reserves as invalid; UUIDs may be
-all zeros).
+is all zeros, which the W3C trace context reserves as invalid; only
+check-in ids may be all zeros). An id of the class itself is returned as
+it is.
+
+Ids compare with C<eq>, to ids of the same class and to strings; C<==>
+dies.
 
 =head2 from_bytes
 
-The id of the given bytes, which must be L</BYTES> long.
+The id of the given bytes; dies unless they are L</BYTES> long.
 
 =head2 to_string
 

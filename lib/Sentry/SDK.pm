@@ -359,10 +359,10 @@ sub _warn_check_in ($warning) {
 # A mistake in the monitor configuration costs only the mistaken part:
 # without the check-in, Sentry would report the job as missed
 sub _capture_check_in (%arguments) {
+  my @problems;
   if (defined(my $given = $arguments{monitor_config})) {
-    my ($config, @problems) = Sentry::CheckIn::MonitorConfig->parse($given);
-    _warn_check_in($_) for @problems;
-    $arguments{monitor_config} = $config;
+    ($arguments{monitor_config}, @problems)
+      = Sentry::CheckIn::MonitorConfig->parse($given);
   }
 
   # Outside of try_catch, which Carp skips, so would not name the caller
@@ -374,6 +374,7 @@ sub _capture_check_in (%arguments) {
     sub ($error) { $invalid = $error; undef }
   );
   return _invalid_check_in($invalid) if defined $invalid;
+  _warn_check_in($_) for @problems;
   return try_catch(
     sub { Sentry::Scope->get_client->capture_check_in($check_in) },
     sub ($error) {
@@ -385,7 +386,7 @@ sub _capture_check_in (%arguments) {
 }
 
 # Runs $cb between check-ins in_progress and ok, or error if it dies or
-# exits with an error status, like sentry-python's monitor. Returns what
+# exits with an error status. Returns what
 # $cb returns; what it dies with passes. Invalid arguments only cost the
 # check-ins.
 # Microseconds are more than Sentry shows; finer digits are floating point
@@ -2028,11 +2029,14 @@ with L</logger> do not need it.
 
 The seconds after which a batch of logs or metrics is due (see L</LOGS>),
 and the spans waiting for the end of their root span (see L</TRACING>),
-default 5 as in the official SDKs: shorter gets them to Sentry sooner,
-longer sends fewer envelopes. A number of seconds above 0, at most 30:
-longer would trouble Sentry in grouping the spans of a trace
-(L<spec|https://develop.sentry.dev/sdk/foundations/processing/batch-processor/>). A due batch is sent with the next log or metric value, at the end
-of a request, or when an integration checks while the loop waits (see
+default 5 as the
+L<spec|https://develop.sentry.dev/sdk/foundations/processing/batch-processor/>
+suggests: shorter gets them to Sentry sooner, longer sends fewer envelopes.
+A number of seconds above 0, at most 30: longer would trouble Sentry in
+grouping the spans of a trace
+(L<spec|https://develop.sentry.dev/sdk/foundations/processing/batch-processor/>).
+A due batch is sent with the next log or metric value, at the end of a
+request, or when an integration checks while the loop waits (see
 L<Sentry::Integration::AnyEvent>); a script that idles sends it at exit.
 
 =head3 max_attachment_size
@@ -2244,9 +2248,9 @@ You can manually add breadcrumbs whenever something interesting happens. For exa
   my $enabled = $flags->is_enabled('new-checkout');
   Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
 
-Records the result of a feature flag evaluation: call it wherever the application evaluates a flag. Sentry shows the flags of an
-error in its Feature Flags section and can tell which flags errors come
-with.
+Records the result of a feature flag evaluation: call it wherever the
+application evaluates a flag. Sentry shows the flags of an error in its
+Feature Flags section and can tell which flags errors come with.
 
 The result is recorded in the isolation scope, which keeps the 100 flags
 evaluated last (see L<Sentry::FeatureFlags>); the errors and messages
@@ -2759,13 +2763,13 @@ not report the job as missed. C<trace_id> is set by the SDK.
 
   my $result = Sentry::SDK->monitor($monitor_slug, sub { ... }, \%monitor_config);
 
-Like sentry-python's C<monitor>: checks in C<in_progress> (with the
-optional monitor configuration, see L</capture_check_in>), runs the code,
-then checks in C<ok>, or C<error> if the code died or exited with an
-error status, with the duration. Invalid arguments only cost the
-check-ins (with a warning, see L</capture_check_in>): the code runs anyway. Returns what the code
-returns (in the context of the call); what it dies with passes unchanged,
-without being caught.
+Checks in C<in_progress> (with the optional monitor configuration, see
+L</capture_check_in>), runs the code, then checks in C<ok>, or C<error> if
+the code died or exited with an error status, with the duration. Invalid
+arguments only cost the check-ins (with a warning, see
+L</capture_check_in>): the code runs anyway. Returns what the code returns
+(in the context of the call); what it dies with passes unchanged, without
+being caught.
 
 =head2 start_session, end_session
 

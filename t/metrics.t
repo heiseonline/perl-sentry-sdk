@@ -131,18 +131,19 @@ describe 'Sentry::SDK->metrics' => sub {
     my $clock  = Sentry::Test::Clock->freeze(1_767_225_600);
     my $stderr = stderr_of {
       Sentry::SDK->metrics->count('a', 1, { timestamp => $_ })
-        for 'yesterday', -1, 9**9**9, [], Local::Epoch->new('soon');
+        for 'yesterday', -1, 9**9**9, [], Local::Epoch->new('soon'),
+        Local::Epoch->new(sub { die "broken\n" });
     };
 
     is_deeply [[map { $_->{timestamp} } sent_metrics->@*], $stderr], [
-      [(1_767_225_600) x 5],
+      [(1_767_225_600) x 6],
       join '',
       map {
             "[Sentry] WARNING: Sentry::Metrics: ignoring timestamp $_, neither"
           . " epoch seconds nor a date and time object\n"
       } q{'yesterday'},
       q{'-1'}, q{'Inf'},
-      'a ARRAY reference',
+      'an ARRAY reference',
       'a Local::Epoch object',
     ];
   };

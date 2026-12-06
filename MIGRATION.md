@@ -32,6 +32,8 @@ changes in [Changes](Changes).
     ([more](#options-and-debugging)).
 12. Sessions, local variables and more spans are sent by default
     ([more](#new-data-by-default)).
+13. `Sentry::Severity->Warning` is `Sentry::Severity::WARNING`; feature
+    flags take booleans only ([more](#hooks-and-capturing)).
 
 ## Dependencies
 
@@ -196,6 +198,15 @@ Sentry::SDK->init({
 - The capture context (second argument) takes only `contexts`, `extra`,
   `fingerprint`, `level`, `tags` and `user`; other keys, e.g.
   `transaction_name`, are ignored. Set those on a scope in `with_scope`.
+- The levels of [`Sentry::Severity`](https://metacpan.org/pod/Sentry::Severity)
+  are constants: `Sentry::Severity->Warning` becomes
+  `Sentry::Severity::WARNING`, or `WARNING` after
+  `use Sentry::Severity qw(WARNING)`. The old class methods die when the
+  line runs, so search the code for `Sentry::Severity->`; a misspelt
+  constant stops compilation.
+- `add_feature_flag` takes booleans only (a comparison, a JSON boolean,
+  `1` or `0`). Others, e.g. `'off'` or `undef`, are ignored with a
+  warning instead of counting by Perl's truth.
 
 ## Personal data
 

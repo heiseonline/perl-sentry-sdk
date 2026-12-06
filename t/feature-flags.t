@@ -115,7 +115,7 @@ describe 'Sentry::FeatureFlags' => sub {
             q{''},
             'undef',
             q{'2'},
-            'a ARRAY reference',
+            'an ARRAY reference',
             'a SCALAR reference'
           ),
           ("[Sentry] WARNING: Ignoring a feature flag without name\n") x 3,

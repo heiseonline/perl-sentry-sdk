@@ -8,6 +8,7 @@ use Sentry::Id::Event;
 use Sentry::Id::Session;
 use Sentry::Id::Span;
 use Sentry::Id::Trace;
+use Scalar::Util ();
 use Sentry::JSON qw(encode_json);
 use Test::More;
 
@@ -81,7 +82,8 @@ subtest 'UUIDs' => sub {
   is_deeply [
     $id->to_string,
     $id->to_uuid,
-    Sentry::Id::Event->parse('0' x 32)->to_string,
+    Sentry::Id::CheckIn->parse('0' x 32)->to_string,
+    [map { $_->parse('0' x 32) } 'Sentry::Id::Event', 'Sentry::Id::Session'],
     [map { !!/$UUID_V4/ } @generated],
     Sentry::Id::Event->from_bytes("\xff" x 16)->to_string,
     Sentry::Id::Event->parse('83a7c03e-d0a04e1b97e2-e3b18d38f244')->to_string,
@@ -91,11 +93,33 @@ subtest 'UUIDs' => sub {
       '83a7c03ed0a04e1b97e2e3b18d38f244',
       '83a7c03e-d0a0-4e1b-97e2-e3b18d38f244',
       '0' x 32,
-      [!!1, !!1, !!1],
+      [undef, undef],
+      [!!1,   !!1, !!1],
       'ffffffffffff4fffbfffffffffffffff',
       '83a7c03ed0a04e1b97e2e3b18d38f244',
       undef,
     ];
+};
+
+subtest 'ids of another kind are not equal, and == dies' => sub {
+  my $hex   = 'ab' x 16;
+  my $trace = Sentry::Id::Trace->parse($hex);
+  my $event = Sentry::Id::Event->parse($hex);
+
+  is_deeply [
+    $trace eq $event,
+    $trace eq Sentry::Id::Trace->parse($hex),
+    Scalar::Util::refaddr(Sentry::Id::Trace->parse($trace))
+      == Scalar::Util::refaddr($trace),
+    eval { my $same = $trace == $trace; 1 } ? 'compared' : $@ =~ s/ at .*//sr,
+    ],
+    [!!0, !!1, !!1, 'Ids are compared with eq'];
+};
+
+subtest 'from_bytes takes the length of the id only' => sub {
+  my $error = eval { Sentry::Id::Trace->from_bytes('abc'); 1 } ? undef : $@;
+
+  is $error =~ s/ at .*//sr, 'Sentry::Id::Trace needs 16 bytes, not 3';
 };
 
 subtest 'ids are independent of rand()' => sub {

@@ -496,8 +496,9 @@ for codes from 400 on.
 
 Records the result of a feature flag evaluated in the span as attribute
 C<flag.evaluation.new-checkout>. A span records the first L</MAX_FLAGS>
-flags; a flag recorded already takes the new result even then. L<Sentry::SDK/"add_feature_flag"> calls it for the
-active span. Results that are no boolean are ignored with a warning (see
+flags; a flag recorded already takes the new result even then.
+L<Sentry::SDK/"add_feature_flag"> calls it for the active span. Results that
+are no boolean are ignored with a warning (see
 L<Sentry::FeatureFlags/checked>).
 
 =head2 add_link, add_links, get_links

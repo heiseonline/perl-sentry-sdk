@@ -4,7 +4,8 @@ use Sentry::Base -base;
 use Scalar::Util   qw(blessed);
 use Sentry::Logger qw(logger);
 use Sentry::Scope  ();
-use Sentry::Util   qw(is_finite_number);
+use Sentry::Try    qw(try_catch);
+use Sentry::Util   qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/
 # Like sentry_sdk.metrics: the trace-connected metrics, not the statsd
@@ -55,7 +56,7 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
       $options{timestamp} = $epoch;
     } elsif (defined $timestamp) {
       logger->warn('Sentry::Metrics: ignoring timestamp '
-          . _described($timestamp)
+          . described($timestamp)
           . ', neither epoch seconds nor a date and time object');
     }
   }
@@ -72,18 +73,18 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
 # of its own; DateTime has hires_epoch, Time::Piece and Time::Moment have
 # epoch.
 sub _epoch_of ($timestamp) {
-  my $epoch
-    = !blessed $timestamp            ? $timestamp
-    : $timestamp->can('hires_epoch') ? $timestamp->hires_epoch
-    : $timestamp->can('epoch')       ? $timestamp->epoch
-    :                                  undef;
-  return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
-}
+  my $method
+    = !blessed $timestamp            ? undef
+    : $timestamp->can('hires_epoch') ? 'hires_epoch'
+    : $timestamp->can('epoch')       ? 'epoch'
+    :                                  return undef;
 
-sub _described ($value) {
-  return 'a ' . ref($value) . ' object'    if blessed $value;
-  return 'a ' . ref($value) . ' reference' if ref $value;
-  return "'$value'";
+  # A class of its own may die, recording a metric must not
+  my $epoch
+    = defined $method
+    ? try_catch(sub { scalar $timestamp->$method }, sub (@) {undef})
+    : $timestamp;
+  return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
 }
 
 1;

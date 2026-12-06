@@ -157,6 +157,10 @@ describe 'Cron monitoring' => sub {
         ],
         'no slug' =>
           [[{ status => 'ok' }], 'A check-in needs a monitor_slug'],
+        'an unknown status, whatever the configuration' => [
+          [{ monitor_slug => 'a', status => 'done' }, { margin => 1 }],
+          "Invalid check-in status 'done': one of in_progress, ok, error"
+        ],
         'an unknown status' => [
           [{ monitor_slug => 'a', status => 'done' }],
           "Invalid check-in status 'done': one of in_progress, ok, error"
@@ -270,12 +274,23 @@ describe 'Cron monitoring' => sub {
             q{monitor_config: ignoring checkin_margin '0', no positive number},
             q{monitor_config: ignoring max_runtime 'long', no positive number},
             q{monitor_config: ignoring failure_issue_threshold '-1', no positive number},
-            q{monitor_config: ignoring recovery_threshold, no positive number},
-            q{monitor_config: ignoring timezone, no string},
-            q{monitor_config: ignoring owner '', no string},
+            q{monitor_config: ignoring recovery_threshold an ARRAY reference,}
+            . ' no positive number',
+            q{monitor_config: ignoring timezone a HASH reference, no string},
+            q{monitor_config: ignoring owner '', empty},
             'monitor_config: ignoring unknown keys margin',
           ],
           !!1
+        ];
+      };
+
+      # Beyond 2**53, JSON would write it with an exponent, which Sentry
+      # rejects with the check-in
+      it 'leaves out numbers too large to send exactly' => sub {
+        is_deeply $sent_with->({ schedule => $crontab, max_runtime => 1e20 }),
+        [
+          { schedule => $crontab },
+          [q{monitor_config: ignoring max_runtime '1e+20', too large}], !!1
         ];
       };
 
@@ -299,6 +314,10 @@ describe 'Cron monitoring' => sub {
         'an interval of 0' => [
           { schedule => { type => 'interval', value => 0, unit => 'day' } },
           'An interval schedule needs a positive number as value'
+        ],
+        'an interval too long' => [
+          { schedule => { type => 'interval', value => 1e20, unit => 'day' } },
+          'the interval is too long'
         ],
         'unknown schedule keys' => [
           { schedule => { %$crontab, unit => 'day' } },

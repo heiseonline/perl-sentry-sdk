@@ -39,6 +39,8 @@ Sentry::Severity - The levels of events and breadcrumbs
 Constants of the levels Sentry knows, so that a typo dies when perl
 compiles the code (under C<use strict>) instead of sending a level Sentry
 does not know. Nothing is exported by default; C<:all> exports all.
+L<Sentry::CheckIn> has an C<ERROR> of its own: import at most one of
+them.
 
 Mind that C<< => >> quotes a bare word on its left: write
 C<< WARNING() => ... >> or C<< Sentry::Severity::WARNING => ... >> for a

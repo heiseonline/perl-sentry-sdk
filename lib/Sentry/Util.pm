@@ -4,11 +4,12 @@ use Sentry::Base;
 use B            ();
 use Exporter     qw(import);
 use List::Util   qw(any);
-use Scalar::Util qw(looks_like_number);
+use Scalar::Util qw(blessed looks_like_number);
 use POSIX        qw(strftime);
 
 our @EXPORT_OK = qw(truncate trim parameterize_segment parameterize_key merge
-  without_empty signal_handler rfc3339 as_sdk_io is_sdk_io is_finite_number);
+  without_empty signal_handler rfc3339 as_sdk_io is_sdk_io is_finite_number
+  described);
 
 use constant _ELLIPSIS                => '...';
 use constant _MILLISECONDS_PER_SECOND => 1000;
@@ -69,6 +70,15 @@ sub _is_identifier ($segment) {
   return 1 if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
   return 0 if _is_slug($segment);
   return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%=+-]+\z/;
+}
+
+# A value as a warning or error message shows it
+sub described ($value) {
+  return 'undef'                            if !defined $value;
+  return "'$value'"                         if !ref $value;
+  return 'a ' . blessed($value) . ' object' if blessed $value;
+  my $type = ref $value;
+  return ($type =~ /\A[AEIOU]/ ? 'an' : 'a') . " $type reference";
 }
 
 # NaN and infinity look like numbers, too ("inf", 9**9**9); only finite

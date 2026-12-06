@@ -11,7 +11,7 @@ use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Sentry::Try    qw(try_catch);
-use Sentry::Util   qw(is_finite_number);
+use Sentry::Util   qw(described is_finite_number);
 use Sub::Util      qw(set_subname);
 
 # Unknown options die (with debug) where init was called
@@ -130,8 +130,8 @@ sub new ($class, $given = {}) {
   my (%options, @invalid);
   for my $name (sort keys %VALIDATORS) {
     my ($value, $error) = _validated($name, $given->{$name});
-    push @invalid, join '', "Invalid option $name, ", _shown($given->{$name}),
-      ": $error"
+    push @invalid, join '', "Invalid option $name, ",
+      described($given->{$name}), ": $error"
       if defined $error;
     $options{$name} = _frozen($value // scalar _default($name));
   }
@@ -204,14 +204,6 @@ sub _validated ($name, $value) {
     sub { scalar $VALIDATORS{$name}->($value) },
     sub ($error) { (undef, $error =~ s/\n\z//r) }
   );
-}
-
-# A value as an error message shows it
-sub _shown ($value) {
-  return "'$value'"                         if !ref $value;
-  return 'a ' . blessed($value) . ' object' if blessed $value;
-  my $type = ref $value;
-  return ($type =~ /\A[AEIOU]/ ? 'an' : 'a') . " $type reference";
 }
 
 # Options the SDK reads from SENTRY_* environment variables if not given:

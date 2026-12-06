@@ -14,6 +14,6 @@ Sentry::Id::Event - Internal: event id
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. The id
-of a event, a UUID, see L<Sentry::Id::Uuid>.
+of an event, a UUID, see L<Sentry::Id::Uuid>.
 
 =cut

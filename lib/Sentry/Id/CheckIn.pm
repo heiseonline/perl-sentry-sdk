@@ -3,6 +3,10 @@ use Sentry::Base 'Sentry::Id::Uuid';
 
 use constant KIND => 'check_in';
 
+# The nil UUID updates the latest check-in in progress:
+# https://develop.sentry.dev/sdk/telemetry/check-ins/#zero-uuid-update
+use constant _ZERO_IS_VALID => !!1;
+
 1;
 
 =encoding utf8
@@ -14,6 +18,7 @@ Sentry::Id::CheckIn - Internal: check-in id
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. The id
-of a check-in, a UUID, see L<Sentry::Id::Uuid>.
+of a check-in, a UUID, see L<Sentry::Id::Uuid>. The nil UUID is valid: it
+updates the latest check-in in progress.
 
 =cut
