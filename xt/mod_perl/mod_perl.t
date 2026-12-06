@@ -293,14 +293,15 @@ subtest 'a virtual host naming the handler in its configuration' => sub {
     [['event', 'perlrun', 'vhost-test'], ['root_span', undef, 'vhost-test'],];
 };
 
-# Like sentry-python: the status of the response, not that the client left
+# Like sentry-python: the status of the response, not that the client left.
+# Writing to the closed connection fails the handler.
 subtest 'a request the client aborted keeps the status of its response' => sub {
   my $socket = IO::Socket::INET->new("127.0.0.1:$port") or die $!;
   print {$socket} "GET /handler/slow HTTP/1.1\r\nHost: localhost\r\n\r\n";
   close $socket;
 
   is_deeply [map { [$_->{type}, $_->{name}, $_->{status}, $_->{status_code}] }
-      summaries(1)->@*], [['root_span', 'GET /handler/slow', 'ok', 200]];
+      summaries(1)->@*], [['root_span', 'GET /handler/slow', 'error', 500]];
 };
 
 subtest 'a graceful restart keeps the requests traced' => sub {
