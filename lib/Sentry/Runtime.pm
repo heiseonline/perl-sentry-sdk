@@ -63,11 +63,31 @@ Sentry::Process->register_reset(Sentry::Process::RESET_RUNTIME,
   __PACKAGE__, sub { undef $Server });
 
 # Called by the integrations of servers that a signal stops gracefully,
-# e.g. QUIT for Mojo::Server::Prefork. Forked children inherit it: the
-# workers of such a server are stopped alike.
+# e.g. QUIT for Mojo::Server::Prefork, once the server starts. Forked
+# children inherit it: the workers of such a server are stopped alike.
 sub stops_gracefully_on ($class, $signal) {
   croak "Unknown signal $signal" if !exists $SIG{$signal};
   $Graceful_stop{$signal} = 1;
+  _ignore_graceful_stops_at_end();
+  return;
+}
+
+# Perl undoes a handler the server set with local (Mojo::Server::Prefork)
+# as soon as the process leaves the server's code: from then on, until the
+# SDK's END block, such a signal would kill the process before it sent what
+# is pending. END blocks run in the reverse order of their compilation, so
+# one compiled now, after the application, runs before the application's.
+my $Ignores_at_end;
+
+sub _ignore_graceful_stops_at_end () {
+  return if $Ignores_at_end++;
+  eval <<~'PERL' or die $@;    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+    END {
+      my @signals = Sentry::Runtime->graceful_stop_signals;
+      @SIG{@signals} = ('IGNORE') x @signals;
+    }
+    1;
+    PERL
   return;
 }
 
@@ -126,9 +146,12 @@ L<Sentry::SDK/"RELEASE HEALTH">).
   Sentry::Runtime->stops_gracefully_on('QUIT');
 
 Called by the integrations of servers that the signal stops gracefully,
-and the signals they named, in this process or the parent it was forked
-from. The SDK ignores them while it sends what is pending at exit (see
-L<Sentry::SDK/"SENDING">).
+once the server starts, and the signals they named, in this process or the
+parent it was forked from. The SDK ignores them once the process exits:
+from the first END block on (one compiled by the first call, so that it
+runs before those of the application loaded until then), and while it
+sends what is pending (see L<Sentry::SDK/"SENDING">). Programs that END
+blocks start inherit the ignored signals.
 
 =head2 load_directory
 
