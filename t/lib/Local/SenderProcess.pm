@@ -92,8 +92,9 @@ sub sender () {
   return Sentry::SDK->get_client->transport->_sender_process;
 }
 
-# What the transport counted as lost since the example started, as client
-# reports would tell, though they are off (see sender_options)
+# The envelopes the transport counted as lost since the example started
+# (Sentry::Transport::Protocol's record_lost), as discarded events; client
+# reports are off (see sender_options)
 sub discarded () {
   my $reports = Sentry::Transport::ClientReports->new;
   $reports->record_envelope($_->@[1, 2]) for $Losses->calls->@*;

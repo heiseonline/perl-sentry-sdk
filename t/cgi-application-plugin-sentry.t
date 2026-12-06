@@ -990,9 +990,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       stub(
         'Mock::Sentry::Delivery',
         'send',
-        sub ($self, @requests) {
+        sub ($self, $request) {
           push @printed_when_sending, -s $out->filename;
-          return $self->$send(@requests);
+          return $self->$send($request);
         }
       );
 
@@ -1019,9 +1019,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
       stub(
         'Mock::Sentry::Delivery',
         'send',
-        sub ($self, @requests) {
+        sub ($self, $request) {
           push @torn_down_when_sending, $torn_down;
-          return $self->$send(@requests);
+          return $self->$send($request);
         }
       );
 

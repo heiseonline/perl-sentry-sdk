@@ -560,9 +560,9 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'gives each request retries within http_timeout and the deadline' =>
       sub {
-        my $now  = 0;
-        my $left = $retry_deadlines->(\$now);
-        $transport->http_timeout(0.5);
+        my $now       = 0;
+        my $left      = $retry_deadlines->(\$now);
+        my $transport = transport_with($http, http_timeout => 0.5);
         with_system_clock(
           \$now,
           sub {
@@ -853,7 +853,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'spends at most http_timeout on release, flush sends the rest' => sub {
       my $now = 1_000;
       $http->clock(\$now);
-      $transport->http_timeout(0.2);
+      my $transport = transport_with($http, http_timeout => 0.2);
       $http->delay(0.15);
       my ($on_release, $flushed) = with_system_clock(
         \$now,
@@ -872,7 +872,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'ends every request within http_timeout before the response' => sub {
       my $now = 0;
       $http->clock(\$now);
-      $transport->http_timeout(0.2);
+      my $transport = transport_with($http, http_timeout => 0.2);
       $http->delay(0.15);
       with_system_clock(
         \$now,

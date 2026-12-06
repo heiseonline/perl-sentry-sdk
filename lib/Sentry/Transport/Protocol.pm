@@ -76,6 +76,9 @@ has _headers => sub ($self) {
   };
 };
 
+# Records nothing, so one serves all
+my $No_client_reports = Sentry::Transport::ClientReports::NoOp->new;
+
 # Looked up for every use: a forked child gets a state of its own
 sub state ($self) {
   return Sentry::Transport::State->for_dsn($self->dsn);
@@ -86,7 +89,7 @@ sub state ($self) {
 sub client_reports ($self) {
   return $self->send_client_reports
     ? $self->state->client_reports
-    : Sentry::Transport::ClientReports::NoOp->new;
+    : $No_client_reports;
 }
 
 # Until when (monotonic) this process drops traces for this Sentry on its

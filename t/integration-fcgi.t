@@ -94,10 +94,10 @@ sub start_worker ($count, $serve, %options) {
   my $sender = Mock::Sentry::Delivery->new;
   my $send   = \&Mock::Sentry::Delivery::send;
   no warnings 'redefine';
-  *Mock::Sentry::Delivery::send = sub ($self, @requests) {
-    my @result = $self->$send(@requests);
+  *Mock::Sentry::Delivery::send = sub ($self, $request) {
+    my $taken = $self->$send($request);
     open my $fh, '>>', "$dir/sent" or die $!;
-    for my $sent (@{ $self->requests }[-@requests .. -1]) {
+    for my $sent ($self->requests->[-1]) {
       print {$fh} encode_json({
         time => time,
         type => $sent->{envelope}{items}[0]{header}{type},
@@ -106,7 +106,7 @@ sub start_worker ($count, $serve, %options) {
         "\n";
     }
     close $fh;
-    return @result;
+    return $taken;
   };
   my %sdk_options = (
     traces_sample_rate => 1,
