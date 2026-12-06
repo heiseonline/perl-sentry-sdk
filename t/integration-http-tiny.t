@@ -9,6 +9,7 @@ use Local::Recorded
   qw(attributes_of breadcrumbs http_attributes sent_spans start_root_span);
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
+use Sentry::JSON qw(true);
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
 use Sentry::Test::Clock;
@@ -80,9 +81,10 @@ describe 'Sentry::Integration::HttpTiny' => sub {
 
     my $data = {
       url                         => $server->url('/a'),
-      'http.query'                => 'token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=2',
       'http.request.method'       => 'GET',
       'http.response.status_code' => 404,
+      'http.response.body.size'   => 0,
     };
     is_deeply [$response->{status}, spans($span), breadcrumbs()],
       [
@@ -90,13 +92,17 @@ describe 'Sentry::Integration::HttpTiny' => sub {
         [[
           'http.client',
           'GET ' . $server->url('/a'),
-          http_attributes($data, 'http.response.body.size' => 0),
-          'error', 'auto.http.http_tiny'
+          http_attributes(
+            $data, 'url.full' => $server->url('/a?token=[Filtered]&page=2#frag')
+          ),
+          'error',
+          'auto.http.http_tiny'
         ]],
         [{
           timestamp => EPOCH,
           type      => 'http',
           category  => 'http',
+          level     => 'warning',
           data      => $data
         }]
       ];
@@ -123,6 +129,31 @@ describe 'Sentry::Integration::HttpTiny' => sub {
           type      => 'http',
           category  => 'http',
           data      => $data
+        }]
+      ];
+  };
+
+  # The application need not look at the response
+  it 'records the response to a request called in void context' => sub {
+    my $server = Local::HttpServer->start(OK);
+
+    HTTP::Tiny->new->get($server->url('/a'));
+    $server->requests;
+
+    is_deeply [[map { $_->[3] } spans($span)->@*], breadcrumbs()],
+      [
+        ['ok'],
+        [{
+          timestamp => EPOCH,
+          type      => 'http',
+          category  => 'http',
+          level     => 'info',
+          data      => {
+            url                         => $server->url('/a'),
+            'http.request.method'       => 'GET',
+            'http.response.status_code' => 200,
+            'http.response.body.size'   => 2,
+          }
         }]
       ];
   };
@@ -195,6 +226,72 @@ describe 'Sentry::Integration::HttpTiny' => sub {
         ],
         [!!1, !!0];
       };
+  };
+
+  it 'captures a failed request with capture_failed_requests' => sub {
+    my $client
+      = with_options(Sentry::Scope->get_client, send_default_pii => 1);
+    my %hint;
+    $client = with_options($client,
+      before_send => sub ($event, $hint) { %hint = $hint->%*; $event });
+    my $server
+      = Local::HttpServer->start("HTTP/1.1 503 Service Unavailable\r\n"
+        . "Set-Cookie: sid=1\r\nContent-Length: 0\r\n\r\n");
+
+    my $response
+      = HTTP::Tiny->new(default_headers => { Accept => 'text/plain' })
+      ->get($server->url('/a'), { headers => { Authorization => 'Bearer x' } });
+    $server->requests;
+
+    my ($event) = $client->transport->events->@*;
+    is_deeply [
+      $event->{request},
+      $event->{contexts}{response},
+      $event->{exception}{values}[0]{mechanism},
+      $hint{response},
+      [sort keys $hint{request}->%*]
+      ],
+      [
+        {
+          method  => 'GET',
+          url     => $server->url('/a'),
+          headers => { Accept => 'text/plain', Authorization => '[Filtered]' },
+        },
+        {
+          type        => 'response',
+          status_code => 503,
+          body_size   => 0,
+          headers     => {
+            'set-cookie'     => '[Filtered]',
+            'content-length' => '0',
+            connection       => 'close',
+          },
+        },
+        { type => 'auto.http.http_tiny', handled => true },
+        $response,
+        [qw(headers method url)]
+      ];
+  };
+
+  it 'records no span without parent and counts it' => sub {
+    $span->end;
+    fresh_scopes(Sentry::Scope->get_client);
+    my $server = Local::HttpServer->start(OK);
+
+    HTTP::Tiny->new->get($server->url('/'));
+    my ($request) = $server->requests->@*;
+
+    my $client = Sentry::Scope->get_client;
+    $client->flush;
+    is_deeply [
+      scalar(grep { !$_->{is_segment} } sent_spans()->@*),
+      defined header($request, 'sentry-trace'),
+      $client->transport->discarded_events
+      ],
+      [
+        0, !!1,
+        [{ reason => 'no_parent_span', category => 'span', quantity => 1 }]
+      ];
   };
 
   it 'leaves the requests of the SDK to Sentry alone' => sub {

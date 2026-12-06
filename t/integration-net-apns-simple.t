@@ -196,11 +196,29 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
             timestamp => EPOCH,
             type      => 'http',
             category  => 'http',
-            data      => $_
-          } } $ok,
-          $rejected
+            level     => $_->[0],
+            data      => $_->[1]
+          } } ['info', $ok],
+          ['warning', $rejected]
         ],
       ];
+  };
+
+  it 'captures a rejected notification with capture_failed_requests' => sub {
+    with_client(
+      capture_failed_requests     => 1,
+      failed_request_status_codes => [400]
+    );
+    $apns->prepare('good-token', { aps => { alert => 'Hi' } }, sub (@) { })
+      ->prepare('bad-token', { aps => { alert => 'Hi' } }, sub (@) { });
+    $apns->notify;
+
+    is_deeply [map { [$_->{request}, $_->{contexts}{response}] }
+        $transport->events->@*],
+      [[
+        { method => 'POST',     url         => $url },
+        { type   => 'response', status_code => 400 }
+      ]];
   };
 
   it 'names the device token with send_default_pii only' => sub {

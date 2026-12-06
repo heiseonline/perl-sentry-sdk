@@ -770,8 +770,10 @@ L<HTTP::Tiny> (L<Sentry::Integration::HttpTiny>), L<LWP::UserAgent>
 (L<Sentry::Integration::LwpUserAgent>), L<Mojo::UserAgent>
 (L<Sentry::Integration::MojoUserAgent>) and L<AnyEvent::HTTP>
 (L<Sentry::Integration::AnyEventHTTP>) record requests and pass the trace
-on (see L</"Distributed tracing">). Requests of the SDK itself to Sentry
-are not recorded.
+on (see L</"Distributed tracing">), see
+L<Sentry::SDK/"Outgoing HTTP requests">. Failed responses (5xx) become
+errors, see L<Sentry::SDK/"capture_failed_requests">.
+Requests of the SDK itself to Sentry are not recorded.
 
   my $soap = SOAP::Lite->proxy('https://soap.example.com/quotes');
   $soap->call('getQuote', $symbol);
@@ -789,13 +791,13 @@ results.
   die encode_json($result->{errors}) if $result->{errors};
   # the event of the die has the GraphQL request as request
 
-L<GraphQL::Client> (L<Sentry::Integration::GraphQLClient>), like
-sentry-python's gql integration: the HTTP client integration records the
-request, this one adds the operation. Errors of the response create no
-event of their own, but a breadcrumb; the events captured afterwards in the
-unit of work (e.g. the request served) get the GraphQL request. The
-document, the variables and the errors only with
-L<Sentry::SDK/"send_default_pii">.
+L<GraphQL::Client> (L<Sentry::Integration::GraphQLClient>): the HTTP
+client integration records the request, this one adds the operation and
+records a breadcrumb of type C<graphql>. Errors of the response create an
+event of their own (see L<Sentry::SDK/"capture_failed_requests">); the
+events captured afterwards in the unit of work (e.g. the request served)
+get the GraphQL request. The document, the variables and the errors only
+with L<Sentry::SDK/"send_default_pii">.
 
   $s3->bucket('photos')->add_key_filename("users/$id/avatar.png", $file);
   # span (op object.put): "S3 PutObject", with aws.s3.bucket and
