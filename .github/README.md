@@ -155,17 +155,21 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 ## What you get
 
 <p align="center">
-  <img src="images/trace.png" alt="The trace of one request in Sentry: database, Redis, cache and template spans, and HTTP calls to other services with their own spans">
+  <img src="images/trace.png" alt="The waterfall of one request in Sentry: database queries through DBIx::Class, an XSLT template, a gzip subprocess, an FTP upload and the SMTP dialogue of a mail, each a span with its duration">
   <br>
-  <sub>One request across several services: database, Redis, cache and template spans, and the HTTP calls between them.</sub>
+  <sub>One request, every call it makes: database, template, subprocess, FTP and SMTP spans.</sub>
 </p>
 
-<details>
-<summary>More: the breadcrumbs of the error above</summary>
-<p align="center">
-  <img src="images/breadcrumbs.png" width="700" alt="The breadcrumbs of the error in Sentry: SQL queries, an HTTP call with its status and log messages of the application, newest first">
-</p>
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="images/breadcrumbs.png" alt="The breadcrumbs of the error at the top in Sentry: log messages of the application, an HTTP call with method and status, and an SQL query, newest first"></td>
+<td width="50%" valign="top"><img src="images/trace-span.png" alt="A trace across two services in Sentry: the frontend request with the error, its HTTP call to the backend and the backend's own request and query spans; the details of the HTTP call open beside it"></td>
+</tr>
+<tr>
+<td valign="top"><sub>The breadcrumbs of the error at the top: logs, HTTP calls and queries that led to it.</sub></td>
+<td valign="top"><sub>The same error in its trace: the backend request continues the frontend's trace.</sub></td>
+</tr>
+</table>
 
 | | |
 |---|---|
