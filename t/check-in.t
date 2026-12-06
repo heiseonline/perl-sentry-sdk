@@ -125,8 +125,57 @@ describe 'Cron monitoring' => sub {
 
       is_deeply [map { $_->headers } $transport->envelopes->@*],
         [{
-          sdk => { name => 'sentry.perl', version => "$Sentry::SDK::VERSION" }
+          sdk => { name => 'sentry.perl', version => "$Sentry::SDK::VERSION" },
+          trace => (Sentry::Scope->trace_propagation)[1],
         }];
+    };
+
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#default-propagation
+    it 'carries the dynamic sampling context of its trace' => sub {
+      Sentry::SDK->init({
+        transport             => $transport,
+        dsn                   => 'https://key@sentry.example/42',
+        release               => 'app@1.0',
+        auto_session_tracking => 0,
+      });
+      Sentry::SDK->continue_trace(
+        {
+          'sentry-trace' => ['a' x 32 . '-' . 'b' x 16 . '-1'],
+          baggage        => [
+            'sentry-trace_id=' . 'a' x 32,
+            'sentry-public_key=key,sentry-sample_rate=0.5,sentry-sampled=true',
+            'sentry-sample_rand=0.25'
+          ],
+        },
+        sub ($) {
+          Sentry::SDK->capture_check_in(
+            { monitor_slug => 'nightly', status => 'ok' });
+        }
+      );
+
+      is_deeply $transport->envelopes->[0]->headers->{trace},
+        {
+          trace_id    => 'a' x 32,
+          public_key  => 'key',
+          sample_rate => '0.5',
+          sampled     => 'true',
+          sample_rand => '0.25',
+        };
+    };
+
+    it 'carries the trace it starts without incoming one' => sub {
+      Sentry::SDK->init({
+        transport             => $transport,
+        dsn                   => 'https://key@sentry.example/42',
+        release               => 'app@1.0',
+        environment           => 'production',
+        auto_session_tracking => 0,
+      });
+      Sentry::SDK->capture_check_in(
+        { monitor_slug => 'nightly', status => 'ok' });
+
+      is_deeply $transport->envelopes->[0]->headers->{trace},
+        (Sentry::Scope->trace_propagation)[1];
     };
 
     it 'is not sent without client' => sub {

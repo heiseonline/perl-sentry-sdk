@@ -359,7 +359,11 @@ sub _capture_check_in (%arguments) {
   );
   return _invalid_check_in($invalid) if defined $invalid;
   return try_catch(
-    sub { Sentry::Scope->get_client->capture_check_in($check_in) },
+    sub {
+      my (undef, $sampling_context) = Sentry::Scope->trace_propagation;
+      Sentry::Scope->get_client->capture_check_in($check_in,
+        $sampling_context);
+    },
     sub ($error) {
       Sentry::Logger::logger()
         ->error("Capturing the check-in failed: $error");
