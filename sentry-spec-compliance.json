@@ -16,7 +16,8 @@
       "sections": {
         "debug-mode": "1.0.0",
         "environment-variables": "1.0.0",
-        "event-sampling": "1.0.0"
+        "event-sampling": "1.0.0",
+        "log-context": "1.0.0"
       }
     },
     "sdk/foundations/client/hooks": {
@@ -54,6 +55,14 @@
       "version": "0.0.0",
       "sections": {
         "http-breadcrumbs": "1.0.0"
+      }
+    },
+    "sdk/foundations/client/integrations/modules": {
+      "version": "1.0.0",
+      "sections": {
+        "event-enrichment": "1.0.0",
+        "event-type-filtering": "1.0.0",
+        "module-sources": "1.0.0"
       }
     },
     "sdk/foundations/state-management/scopes": {

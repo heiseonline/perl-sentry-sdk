@@ -716,6 +716,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         'http.request.header.sentry-trace'    => [anything],
         'http.request.header.baggage'         => [anything],
         'url.full'                            => "$url",
+        'url.path'                            => '/',
+        'url.scheme'                          => 'http',
         'url.query'                           => 'page=2',
         'http.request.method'                 => 'GET',
         'http.request.header.host'            => [$url->host_port],

@@ -647,18 +647,24 @@ its dynamic sampling context frozen when they are sent.
 
 Without transactions, L</before_send> no longer sees the traces of
 requests; what it dropped by URL, header or tag is decided elsewhere.
-What is known when a root span starts (method, URL, query string and
-headers of a request) goes to L</traces_sampler>, which can return 0;
-L</ignore_spans> drops spans by name and the attributes they start with,
-which do not include the request's. A decision taken
+The root span of a request starts with what describes the request,
+scrubbed: C<http.request.method>, C<url.full>, C<url.path>,
+C<url.scheme>, C<url.query>, C<user_agent.original> and a few headers as
+C<< http.request.header.<name> >> (see
+L<attributes at span start|https://develop.sentry.dev/sdk/telemetry/spans/#span-starting>).
+L</ignore_spans> drops spans by name and these attributes;
+L</traces_sampler> gets them, too, and the request unscrubbed with all its
+headers, and can return 0. Requests of method C<OPTIONS> get no root span
+(see L</trace_options_requests>), and L</trace_ignore_status_codes> drops
+those answered with a status of no interest. A decision taken
 later, e.g. once the run mode of a request is known, ignores the request's
 spans with L</ignore_current_request>.
 
   Sentry::SDK->init({
     traces_sample_rate => 0.2,
+    ignore_spans       => [{ attributes => { 'url.path' => qr{/health\z} } }],
     traces_sampler     => sub ($context) {
       my $agent = $context->{'http.request.header.user-agent'} // [];
-      return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return 0 if grep {/\bmonitoring\b/} @$agent;
       return $context->{default_sample_rate};
     },
@@ -1067,6 +1073,11 @@ Runtime (default):
 
 Stack traces of string exceptions, and exceptions that end the program.
 
+=item L<Sentry::Integration::Modules>
+
+The modules loaded and their versions, as C<modules> of errors and
+messages.
+
 =item L<Sentry::Integration::HiddenFrames>
 
 The application's own stack traces (L<Carp>, L<Devel::StackTrace>,
@@ -1373,7 +1384,8 @@ L</failed_request_status_codes>, L</failed_request_targets>
 =item Tracing
 
 L</traces_sample_rate>, L</traces_sampler>, L</before_send_span>,
-L</ignore_spans>, L</functions_to_trace>,
+L</ignore_spans>, L</trace_ignore_status_codes>,
+L</trace_options_requests>, L</functions_to_trace>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
 L</trace_propagation_targets>, L</propagate_traceparent>, L</org_id>,
 L</strict_trace_continuation>,
@@ -1382,7 +1394,7 @@ L</trust_incoming_sampling>, L</enable_backpressure_handling>
 =item Logs and metrics
 
 L</enable_logs>, L</before_send_log>, L</before_send_metric>,
-L</batch_flush_interval>
+L</batch_flush_interval>, L</context_tags>
 
 =item User feedback
 
@@ -1493,10 +1505,14 @@ of an incoming trace, 1 or 0, if any), C<parent_sample_rate> (the rate
 the incoming trace was sampled with, from its C<baggage>, if any),
 C<default_sample_rate> (the rate the SDK would take without sampler, see
 below) and, for
-a request the framework integrations serve, the request, unscrubbed:
-C<url.full> (without query string), C<url.query>, C<http.request.method>
-and C<< http.request.header.<name> >> (lowercase names, lists of strings).
-This is where requests are dropped by URL or header (see L</TRACING>).
+a request the framework integrations serve, the request: the scrubbed
+attributes its root span starts with (see L</TRACING>), and over them the
+request unscrubbed, which stays in the process: C<url.full> (without query
+string), C<url.query>, C<http.request.method> and
+C<< http.request.header.<name> >> of every header (lowercase names, lists
+of strings). This is where requests are dropped by headers the root span
+does not carry, or by their unscrubbed values; L</ignore_spans> drops them
+by the attributes the root span starts with.
 
 Returns a rate from 0 to 1. Anything else samples nothing with a warning:
 C<undef>, strings, and booleans (JSON booleans and Perl's false C<''>;
@@ -2039,6 +2055,42 @@ decision, so that the services it calls do not record the trace either;
 an ignored child makes its children children of its parent. Each is counted as C<ignored> in the
 client reports.
 
+A request's root span renamed to its route once a framework knows it
+(e.g. a Mojolicious route, or the route resolver of
+L<Sentry::Integration::CGIApplication> under a server integration) is
+matched again with its new name: if a pattern matches, it is dropped with
+the spans it has so far, also counted as C<ignored>. Spans already sent
+and the decision passed on to the services called are beyond recall.
+
+=head3 trace_ignore_status_codes
+
+  Sentry::SDK->init({ trace_ignore_status_codes => [404, [301, 303]] });
+
+HTTP status codes, and inclusive ranges of them as C<[from, to]>, of
+requests whose spans are not sent (see
+L<traceIgnoreStatusCodes|https://develop.sentry.dev/sdk/telemetry/traces/#traceignorestatuscodes>):
+once the response status of a request served by a framework or server
+integration is known, its root span and the spans waiting with it are
+dropped, which the debug log tells and the client reports count as
+C<event_processor>. Spans sent before, e.g. after
+L</batch_flush_interval>, and the decision passed on to the services
+called are beyond recall. Empty by default, as the spec requires for an
+option introduced in a minor release; the spec recommends
+C<[[301, 303], [305, 399], [401, 404]]> for most frameworks, which scanning
+bots fill with requests of no use for debugging.
+
+=head3 trace_options_requests
+
+  Sentry::SDK->init({ trace_options_requests => 1 });
+
+Whether requests of method C<OPTIONS> (e.g. CORS preflight requests) get
+a root span; off by default (see
+L<traceOptionsRequests|https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests>).
+Without one, nothing in such a request is recorded or counted as
+discarded; errors are captured as in any other request, and outgoing
+requests pass on the caller's sampling decision, if any, else leave it to
+the services they call.
+
 =head3 before_breadcrumb
 
   Sentry::SDK->init({
@@ -2108,6 +2160,21 @@ the logging integration on (default C<info>, see
 L<Sentry::Integration::Logging/"logs_level">). Off by default: logs count
 against a quota of their own, and an application may log a lot. Logs sent
 with L</logger> do not need it.
+
+=head3 context_tags
+
+  Sentry::SDK->init({ context_tags => ['request_id', 'tenant'] });
+
+  Log::Log4perl::MDC->put(tenant => 'acme');
+
+Keys of the logging context whose values become tags of errors and
+messages (see
+L<log context|https://develop.sentry.dev/sdk/foundations/client/configuration/#log-context>):
+those of the L<Log::Log4perl::MDC>, over tags of the same name of the
+scopes, also on events not logged through Log4perl. Values that are not
+plain strings or numbers are left out. L<Mojo::Log> has no context of
+named values (its C<context> is a list of strings), so it has none to
+take.
 
 =head3 batch_flush_interval
 

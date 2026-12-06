@@ -216,6 +216,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
     is_deeply \@requests,
       [{
         'url.full'                    => 'http://example.com/users',
+        'url.path'                    => '/users',
+        'url.scheme'                  => 'http',
         'url.query'                   => 'page=2',
         'http.request.method'         => 'GET',
         'http.request.header.host'    => ['example.com'],
@@ -404,6 +406,8 @@ describe 'Sentry::Integration::ModPerl' => sub {
         'GET My::App#hello',
         {
           'url.full'                 => 'http://example.com/cgi-bin/app.pl',
+          'url.path'                 => '/cgi-bin/app.pl',
+          'url.scheme'               => 'http',
           'http.request.method'      => 'GET',
           'url.query'                => 'page=2',
           'http.request.header.host' => ['example.com'],

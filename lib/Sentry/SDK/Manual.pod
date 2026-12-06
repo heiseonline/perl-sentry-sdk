@@ -1009,8 +1009,16 @@ See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
     # Exceptions to drop: class names (and subclasses) or message patterns
     ignore_errors => ['My::Exception::NotFound', qr/^Client closed connection/],
 
-    # Spans not to record; strings match names containing them
-    ignore_spans => ['/health', qr{^GET /static/}],
+    # Spans not to record; strings match names containing them, filters
+    # the attributes spans start with (of requests: URL, method, headers)
+    ignore_spans => [
+      '/health',
+      qr{^GET /static/},
+      { attributes => { 'user_agent.original' => qr/bot/i } },
+    ],
+
+    # Requests answered with these HTTP statuses are not sent
+    trace_ignore_status_codes => [[401, 404]],
 
     # The last word on errors and messages
     before_send => sub ($event, $hint) {

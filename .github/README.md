@@ -275,7 +275,7 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 | Files and images | [`Image::Magick`](https://metacpan.org/pod/Sentry::Integration::ImageMagick) / `Graphics::Magick`, [`Archive::Zip`](https://metacpan.org/pod/Sentry::Integration::ArchiveZip) |
 | Logging | [`Mojo::Log`](https://metacpan.org/pod/Sentry::Integration::MojoLog), [`Log::Log4perl`](https://metacpan.org/pod/Sentry::Integration::Log4perl) |
 | Async | [`Mojo::IOLoop`](https://metacpan.org/pod/Sentry::Integration::MojoIOLoop), [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), [`Mojo::IOLoop::Subprocess`](https://metacpan.org/pod/Mojo::IOLoop::Subprocess), [`AnyEvent`](https://metacpan.org/pod/Sentry::Integration::AnyEvent), [`Future`](https://metacpan.org/pod/Sentry::Integration::Future) (incl. [`Future::AsyncAwait`](https://metacpan.org/pod/Future::AsyncAwait)), [`IO::Async`](https://metacpan.org/pod/Sentry::Integration::IOAsync), [`Coro`](https://metacpan.org/pod/Sentry::Integration::Coro) |
-| Runtime | [uncaught exceptions](https://metacpan.org/pod/Sentry::Integration::DieHandler), [commands](https://metacpan.org/pod/Sentry::Integration::Subprocess) (backticks, [`IPC::Open3`](https://metacpan.org/pod/IPC::Open3), [`IPC::Cmd`](https://metacpan.org/pod/IPC::Cmd)), [`functions_to_trace`](https://metacpan.org/pod/Sentry::Integration::FunctionsToTrace) |
+| Runtime | [uncaught exceptions](https://metacpan.org/pod/Sentry::Integration::DieHandler), [loaded modules](https://metacpan.org/pod/Sentry::Integration::Modules), [commands](https://metacpan.org/pod/Sentry::Integration::Subprocess) (backticks, [`IPC::Open3`](https://metacpan.org/pod/IPC::Open3), [`IPC::Cmd`](https://metacpan.org/pod/IPC::Cmd)), [`functions_to_trace`](https://metacpan.org/pod/Sentry::Integration::FunctionsToTrace) |
 
 <p align="center">
   <img src="images/trace-integrations.png" alt="The waterfall of one request in Sentry: DBIx::Class queries, an XSLT template, a gzip subprocess, an FTP upload and the SMTP dialogue of a mail, each a span with its duration">
@@ -346,26 +346,23 @@ More: [`release`](https://metacpan.org/pod/Sentry::SDK#release) · [Releases in 
 <details>
 <summary><a id="recipe-skip-health-checks"></a><b>Don't trace health checks, bots and static files</b></summary>
 
-Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0. For all others it returns `default_sample_rate`, the decision the SDK would take without a sampler: a request that continues a trace keeps its caller's decision, all others get the configured rate:
+Monitoring probes and crawlers fill the performance views and use up the span quota. The root span of a request starts with what describes the request (`url.path`, `user_agent.original`, `http.request.method` …), so `ignore_spans` drops these requests before anything of them is recorded. `trace_ignore_status_codes` drops those answered with a redirect or "not found", which scanners cause in masses:
 
 <!-- recipe: skip-health-checks -->
 ```perl
 Sentry::SDK->init({
   traces_sample_rate => 0.2,
-  traces_sampler     => sub ($context) {
-    my $url    = $context->{'url.full'} // '';    # without the query
-    my $agents = $context->{'http.request.header.user-agent'} // [];
-    return 0 if $url =~ m{/health\z};
-    return 0 if $url =~ m{\.(?:css|js|png|svg|ico)\z};
-    return 0 if grep {/bot|crawler|spider/i} @$agents;
-    return $context->{default_sample_rate};
-  },
+  ignore_spans       => [
+    { attributes => { 'url.path' => qr{/health\z|\.(?:css|js|png|svg|ico)\z} } },
+    { attributes => { 'user_agent.original' => qr/bot|crawler|spider/i } },
+  ],
+  trace_ignore_status_codes => [[301, 303], [305, 399], [401, 404]],
 });
 ```
 
-These requests no longer appear in Sentry's traces; errors in them are still reported.
+These requests no longer appear in Sentry's traces; errors in them are still reported. Requests of method `OPTIONS` (CORS preflights) are not traced anyway, unless `trace_options_requests` is set. To drop requests by headers their root span does not carry, `traces_sampler` gets the request unscrubbed, with all its headers.
 
-More: [`traces_sampler`](https://metacpan.org/pod/Sentry::SDK#traces_sampler) · [Sample rates in Sentry](https://docs.sentry.io/concepts/key-terms/sample-rates/)
+More: [`ignore_spans`](https://metacpan.org/pod/Sentry::SDK#ignore_spans) · [`trace_ignore_status_codes`](https://metacpan.org/pod/Sentry::SDK#trace_ignore_status_codes) · [`traces_sampler`](https://metacpan.org/pod/Sentry::SDK#traces_sampler)
 
 </details>
 

@@ -1,6 +1,7 @@
 package Sentry::Instrumentation::Web::RequestData;
 use Sentry::Base -base;
 
+use Sentry::Attributes   qw(request_attributes);
 use Sentry::DataScrubber ();
 use Sentry::Logger       qw(logger);
 use Sentry::Try          qw(try_catch);
@@ -49,6 +50,12 @@ sub reduced ($self) {
       },
     };
   });
+}
+
+# What its root span starts with (the reduced request as attributes), so
+# that ignore_spans and traces_sampler see it
+sub span_attributes ($self) {
+  return $self->{_span_attributes} //= request_attributes($self->reduced);
 }
 
 sub _basic ($self, $scrubber) {
@@ -221,7 +228,7 @@ C<env>); this class scrubs the data and collects it only when an event needs
 it.
 
 Errors get all of it, root spans only method, URL, query string and a
-few headers (see L</"full, reduced">). C<query_string> is the query string
+few headers (see L</"full, reduced">, L</span_attributes>). C<query_string> is the query string
 as sent, for L<Sentry::SDK/"traces_sampler">.
 
 =head1 METHODS
@@ -255,5 +262,11 @@ filters.
 =head2 full, reduced
 
 The request data, collected once. C<{}> if collecting it failed.
+
+=head2 span_attributes
+
+The reduced request data as attributes of a span (C<url.full>,
+C<url.path>, C<http.request.method>, C<< http.request.header.<name> >> ...),
+which the root span of the request starts with.
 
 =cut

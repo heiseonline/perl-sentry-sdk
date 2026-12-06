@@ -5,6 +5,7 @@ use Scalar::Util                                   qw(blessed weaken);
 use Sentry::Guard                                  ();
 use Sentry::Integration::CGIApplication::Dispatch  ();
 use Sentry::Instrumentation::Patcher               ();
+use Sentry::Logger                                 qw(logger);
 use Sentry::Runtime                                qw(PSGI);
 use Sentry::Scope                                  ();
 use Sentry::Stacktrace                             ();
@@ -32,6 +33,18 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 # Set by CGI::Application::Plugin::Sentry, which initializes the SDK at the
 # first request: until then there is no client to have this integration
 my $Before_request;
+
+# Of applications that route requests themselves: returns the route of the
+# request (e.g. '/articles/:id'), or undef. Called as the request begins:
+# before its span starts unless a server integration started it.
+has route => undef;
+
+sub new ($class, @args) {
+  my $self = $class->SUPER::new(@args);
+  die "The route of $class is no code reference\n"
+    if defined $self->route && ref $self->route ne 'CODE';
+  return $self;
+}
 
 # Every CGI::Application subclass of the process is instrumented, whether it
 # loads the plugin or not: applications that cannot be changed get the
@@ -163,7 +176,8 @@ sub _prerun ($c, $rm) {
     $state->{method} = try_catch(sub { $data->method }, sub ($) {undef});
     $state->{requested_run_mode} = $rm;
 
-    my $route = Sentry::Integration::CGIApplication::Dispatch->route;
+    my $route = _resolved_route($c)
+      // Sentry::Integration::CGIApplication::Dispatch->route;
     $state->{request} = Sentry::Instrumentation::Web::Request->begin(
       data => $data,
       defined $route
@@ -176,6 +190,19 @@ sub _prerun ($c, $rm) {
     Sentry::Scope->get_isolation_scope->add_event_processor(
       _app_hint_processor($c));
   });
+}
+
+sub _resolved_route ($c) {
+  my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__);
+  my $resolver    = $integration && $integration->route or return undef;
+  my $route       = try_catch(
+    sub { $resolver->($c) },
+    sub ($error) {
+      logger->error("The route resolver failed: $error");
+      return undef;
+    }
+  );
+  return defined $route && length $route ? "$route" : undef;
 }
 
 # Prerun may choose another run mode (prerun_mode, e.g. a login page) or
@@ -414,13 +441,32 @@ Inside a request of another integration (e.g. L<Sentry::Integration::ModPerl>
 or L<Plack::Middleware::SentrySDK>) the application adopts that request:
 its span is renamed after the class and run mode and no second one is
 started. Requests L<CGI::Application::Dispatch> dispatches are named after
-the rule that matched (see L<CGI::Application::Plugin::Sentry/Routes>).
+the rule that matched, those of applications routing requests themselves
+after the route a resolver returns (see
+L<CGI::Application::Plugin::Sentry/Routes>):
+
+  Sentry::SDK->init({
+    integrations => [
+      Sentry::Integration::CGIApplication->new(
+        route => sub { my ($app) = @_; $app->route_of($app->query->path_info) }),
+    ],
+  });
 
 Run modes given as anonymous subroutines are named after them with
 L<Sub::Util/set_subname>, e.g. C<My::App::start (run mode)>: Sentry groups
 stack frames by function, and the frames of all anonymous subroutines of
 a package look alike. One of several run modes is named after the first of
 them in alphabetical order.
+
+=head1 ARGUMENTS
+
+=head2 route
+
+A code reference returning the route of a request (e.g.
+C<'/articles/:id'>) or C<undef>, called with the application object as
+the request begins: before its root span starts, unless a server
+integration (FastCGI, mod_perl, CGI, Plack) started it already (see
+L<CGI::Application::Plugin::Sentry/Routes>).
 
 =head1 METHODS
 
