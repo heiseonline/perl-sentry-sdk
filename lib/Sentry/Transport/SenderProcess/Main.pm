@@ -85,7 +85,7 @@ sub run ($class, $worker = undef) {
 sub _serve ($self) {
   while (1) {
     $self->_read($self->_wait);
-    $self->_send_sessions if $self->_sessions_are_due && !$self->_is_late;
+    $self->_send_due_sessions if $self->_sessions_are_due && !$self->_is_late;
     my $message = $self->_next;
     if (!$message) {
       last                         if $self->_until;
@@ -183,6 +183,14 @@ sub _take_sessions ($self, $bytes) {
     sub { $self->_keep_sessions(Sentry::Envelope->parse($bytes)) },
     sub ($error) { logger->error("Dropping malformed sessions: $error") }
   );
+  return;
+}
+
+# Sent while waiting: the next counts are a minute away, so no connection
+# is kept for them unless envelopes wait to be sent
+sub _send_due_sessions ($self) {
+  $self->_send_sessions;
+  $self->_delivery->disconnect if $self->_delivery && !$self->_queue->@*;
   return;
 }
 

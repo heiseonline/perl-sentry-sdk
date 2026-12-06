@@ -276,6 +276,17 @@ package Local::ClosingProtocol {
   }
 }
 
+# Counts its disconnects; keeps no connection to close when idle
+package Local::DisconnectingDelivery {
+  use Sentry::Base -base;
+
+  has disconnects => 0;
+
+  sub disconnect ($self) { $self->{disconnects}++; return }
+  sub closes_at  ($self) { return undef }
+  sub close_idle ($self) {return}
+}
+
 subtest 'sends the counts once due while it waits for messages' => sub {
   my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
@@ -312,6 +323,35 @@ subtest 'sends the counts once due while it waits for messages' => sub {
         ]
       ]]
     ];
+};
+
+# The next counts are a minute away: a connection kept for them would only
+# idle
+subtest 'keeps no connection after sending the counts while idle' => sub {
+  my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
+    or die "socketpair: $!";
+  my $protocol = Local::ClosingProtocol->new(worker => $worker);
+  my $delivery = Local::DisconnectingDelivery->new;
+  my $main     = Sentry::Transport::SenderProcess::Main->new(
+    _socket         => $sender,
+    _protocol       => $protocol,
+    _delivery       => $delivery,
+    _shutdown       =>  5,
+    _sessions_since => -60,
+  );
+  $protocol->main($main);
+  $main->_sessions->add_payload({
+    attrs      => { release => 'app@1.0' },
+    aggregates => [{ started => '2026-12-06T10:00:00.000Z', exited => 1 }],
+  });
+  {
+    local $SIG{PIPE} = 'IGNORE';
+    $main->_serve;
+  }
+  $clock->unfreeze;
+
+  is_deeply [scalar $protocol->sent->@*, $delivery->disconnects], [1, 1];
 };
 
 subtest 'drops the counts past shutdown_timeout, with a warning' => sub {

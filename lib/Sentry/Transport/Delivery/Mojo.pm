@@ -247,6 +247,21 @@ sub disable ($package, $reason) {
 }
 
 # False if full, or if it cannot send at all: it is disabled then
+# Whether no request is pending in the background of this process
+sub is_idle ($package) {
+  return _pending() == 0;
+}
+
+# Runs $cb; the requests it sends close their connection once answered,
+# e.g. those of an idle flusher, after which nothing may come for long.
+# Package variable for local.
+our $Without_keep_alive = !!0;    ## no critic (Variables::ProhibitPackageVars)
+
+sub without_keep_alive ($package, $cb) {
+  local $Without_keep_alive = !!1;    ## no critic (Variables::ProhibitLocalVars)
+  return $cb->();
+}
+
 sub send ($self, $request) {
   return !!0 if $self->is_full;
 
@@ -271,8 +286,10 @@ sub send ($self, $request) {
 # (Sentry::Transport::Retry), on a timer: the loop goes on meanwhile. It
 # stays pending until it is done.
 sub _post ($self, $request, $pending, $id) {
+  my %headers = $request->headers->%*;
+  $headers{Connection} = 'close' if $Without_keep_alive;
   $self->_http->post(
-    $request->url => $request->headers,
+    $request->url => \%headers,
     $request->body,
     sub ($ua, $tx) {
 

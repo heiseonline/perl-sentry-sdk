@@ -153,10 +153,22 @@ sub _check_due_after ($loop) {
   $loop->timer(
     min(_SEND_DUE_INTERVAL, $batches // _SEND_DUE_INTERVAL),
     sub ($loop, @) {
-      guarded(sub { Sentry::SDK->get_client->send_due });
+      _send_due_when_idle();
       _check_due_after($loop);
     }
   );
+  return;
+}
+
+# Not while a request to Sentry is pending: what is due would go out on a
+# second connection, and soon after anyway. What it sends keeps no
+# connection: the next send may be a minute away.
+sub _send_due_when_idle () {
+  return if !Sentry::Transport::Delivery::Mojo->is_idle;
+  guarded(sub {
+    Sentry::Transport::Delivery::Mojo->without_keep_alive(
+      sub { Sentry::SDK->get_client->send_due });
+  });
   return;
 }
 

@@ -649,6 +649,24 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       [[5, 5], 1];
   };
 
+  # Its sends would run alongside on a second connection; they wait for
+  # the next check
+  it 'leaves the check out while requests to Sentry are pending' => sub {
+    my $app = MyApp->new;
+    my @timers;
+    my $loop     = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    stub('Sentry::Transport::Delivery::Mojo', 'is_idle', sub ($) { !!0 });
+    $app->plugins->emit_hook(
+      before_server_start =>
+        Mojo::Server::Daemon->new(app => $app, ioloop => $loop),
+      $app
+    );
+    $timers[0][1]->($loop);
+
+    is_deeply [scalar @timers, scalar $send_due->calls->@*], [2, 0];
+  };
+
   it 'gives traces_sampler the request' => sub {
     my @requests;
     $t->app->hook(
