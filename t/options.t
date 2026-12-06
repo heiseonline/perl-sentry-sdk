@@ -253,6 +253,7 @@ describe 'Sentry::Options' => sub {
         { nmae => 'typo' },
       {},
       { attributes => ['db.system'] },
+      { attributes => { 'http.request.method' => [qr/GET/] } },
       ],
       [
         map { [
@@ -261,6 +262,7 @@ describe 'Sentry::Options' => sub {
         ] } 'unknown keys nmae in a filter of ignore_spans',
         'a filter of ignore_spans needs a name or attributes',
         'the attributes of a filter of ignore_spans are no hash',
+        'lists in a filter of ignore_spans match equal lists, without regexes',
       ];
   };
 

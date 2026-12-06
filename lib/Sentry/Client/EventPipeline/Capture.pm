@@ -18,6 +18,10 @@ has scope => undef;
 # Captured by capture_message, see Sentry::Session/record_event
 has is_message => !!0;
 
+# The envelope items of the session update the step session made (a
+# crash), sent with the event, or alone if sampling drops it
+has session_update => sub { [] };
+
 1;
 
 =encoding utf8
@@ -31,6 +35,7 @@ Sentry::Client::EventPipeline::Capture - Internal: one event in the pipeline
 Internal; not part of the public API, may change without notice. What the
 steps of L<Sentry::Client::EventPipeline> share while an event passes
 them: the C<client> capturing it, the C<hint> (a copy of the one given),
-the C<scope> and whether the event C<is_message>.
+the C<scope>, whether the event C<is_message> and the C<session_update>
+to send with it.
 
 =cut

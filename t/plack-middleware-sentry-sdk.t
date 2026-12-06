@@ -213,7 +213,10 @@ describe 'Plack::Middleware::SentrySDK' => sub {
         sessions => {
           attrs      => { release => 'app@1.0', environment => 'production' },
           aggregates => [{
-            started => '2026-01-01T00:00:00.000Z', exited => 2, crashed => 1 }],
+            started   => '2026-01-01T00:00:00.000Z',
+            exited    => 2,
+            unhandled => 1
+          }],
         }
       ]];
   };

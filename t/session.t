@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Fork     qw(in_child);
+use Local::Mock     qw(stub);
 use Sentry::JSON    qw(decode_json encode_json false true);
 use Sentry::Session qw(APPLICATION REQUEST);
 use Sentry::Client::Buffer::Sessions;
@@ -27,6 +28,12 @@ sub session (%args) {
 sub exception (%mechanism) {
   return { exception =>
       { values => [{ type => 'Error', mechanism => \%mechanism }] } };
+}
+
+# As once an exception no eval catches ends the process
+sub dying () {
+  stub('Sentry::Process', 'is_dying', sub ($) { !!1 });
+  return;
 }
 
 sub counted ($session) {
@@ -60,39 +67,101 @@ describe 'Sentry::Session' => sub {
   };
 
   describe 'counts' => sub {
-    it 'exceptions as errors' => sub {
+    it 'exceptions at level error, fatal or none as errors' => sub {
       my $session = session();
-      $session->record_event(exception(handled => true));
-      $session->record_event(exception(type    => 'generic'));
+      $session->record_event({ %{ exception(handled => true) }, level => $_ })
+        for qw(error fatal);
+      $session->record_event(exception(type => 'generic'));
 
-      is_deeply counted($session), ['ok', 2];
+      is_deeply counted($session), ['ok', 3];
     };
 
-    it 'an unhandled exception as crash' => sub {
+    it 'no event below level error' => sub {
+      my $session = session();
+      $session->record_event({
+        %{ exception(handled => false) }, level => $_ })
+        for qw(warning info debug);
+
+      is_deeply counted($session), ['ok', 0];
+    };
+
+    # The request or the program went on: only the end of the process is a
+    # crash
+    it 'an unhandled exception as unhandled' => sub {
+      my $session = session();
+      $session->record_event(exception(handled => false));
+
+      is_deeply counted($session), ['unhandled', 1];
+    };
+
+    it 'a fatal unhandled exception as unhandled while the process lives' =>
+      sub {
+        my $session = session();
+        $session->record_event(
+          { %{ exception(handled => false) }, level => 'fatal' });
+
+        is_deeply counted($session), ['unhandled', 1];
+      };
+
+    it 'an unhandled exception as crash while the process dies' => sub {
+      dying();
       my $session = session();
       $session->record_event(exception(handled => false));
 
       is_deeply counted($session), ['crashed', 1];
     };
 
-    it 'events at level error or fatal, but no messages' => sub {
+    # The crash itself is always an error
+    it 'the crash as error at any level' => sub {
+      dying();
+      my $session = session();
+      $session->record_event(
+        { %{ exception(handled => false) }, level => 'warning' });
+
+      is_deeply counted($session), ['crashed', 1];
+    };
+
+    it 'a handled exception as error only while the process dies' => sub {
+      dying();
+      my $session = session();
+      $session->record_event(exception(handled => true));
+
+      is_deeply counted($session), ['ok', 1];
+    };
+
+    it 'a crash after an unhandled exception' => sub {
+      my $session = session();
+      $session->record_event(exception(handled => false));
+      dying();
+      $session->record_event(exception(handled => false));
+
+      is_deeply counted($session), ['crashed', 2];
+    };
+
+    # Without level, Sentry takes an event as error
+    it 'events at level error, fatal or none, but no messages' => sub {
       my $session = session();
       $session->record_event({ message => 'a', level => $_ })
         for qw(error fatal warning info);
-      $session->record_event({ message => 'b', level => 'error' },
+      $session->record_event({ message => 'b' });
+      $session->record_event({ message => 'c', level => 'error' },
         message => 1);
       $session->record_event({
-        logentry => { message => 'c' }, level => 'error' });
+        logentry => { message => 'd' }, level => 'error' });
 
-      is_deeply counted($session), ['ok', 2];
+      is_deeply counted($session), ['ok', 3];
     };
 
-    it 'the user of an error event' => sub {
+    it 'the user of every event, the last one winning' => sub {
       my $session = session();
       $session->record_event({ %{ exception() }, user => { id => 7 } });
-      $session->record_event({ message => 'a', user => { id => 8 } });
+      my $by_error = $session->did;
+      $session->record_event(
+        { message => 'a', level => 'info', user => { id => 8 } },
+        message => 1);
 
-      is $session->did, '7';
+      is_deeply [$by_error, $session->did, counted($session)],
+        ['7', '8', ['ok', 1]];
     };
 
     # The hash slice of an alias like grep's would add the keys missing in it
@@ -128,6 +197,7 @@ describe 'Sentry::Session' => sub {
     };
 
     it 'as crashed, counting a captured crash once' => sub {
+      dying();
       my $session = session();
       $session->record_event(exception(handled => false));
       $session->end('crashed');
@@ -136,7 +206,28 @@ describe 'Sentry::Session' => sub {
         [['crashed', 1], 'crashed'];
     };
 
+    it
+      'as unhandled after an unhandled exception, whatever the status given' =>
+      sub {
+        my $session = session();
+        $session->record_event(exception(handled => false));
+        $session->end('exited');
+
+        is_deeply [counted($session), $session->outcome],
+        [['unhandled', 1], 'unhandled'];
+      };
+
+    # E.g. a process dying of an exception reported before
+    it 'as crashed after an unhandled exception if told so' => sub {
+      my $session = session();
+      $session->record_event(exception(handled => false));
+      $session->end('crashed');
+
+      is_deeply counted($session), ['crashed', 2];
+    };
+
     it 'as crashed after a crash, whatever the status given' => sub {
+      dying();
       my $session = session();
       $session->record_event(exception(handled => false));
       $session->end('exited');
@@ -232,6 +323,7 @@ describe 'Sentry::Client::Buffer::Sessions' => sub {
     $buffer->add($request->(started => STARTED + 29));
     $buffer->add($request->(errors  => 1));
     $buffer->add($request->(status  => 'crashed'));
+    $buffer->add($request->(status  => 'unhandled', errors => 1));
     $buffer->add($request->(started => STARTED + 30));
     $buffer->add($request->(release => 'app@2.0', status => 'abnormal'));
 
@@ -243,10 +335,11 @@ describe 'Sentry::Client::Buffer::Sessions' => sub {
               attrs => { release => 'app@1.0', environment => 'production' },
               aggregates => [
                 {
-                  started => '2026-12-03T10:15:00.000Z',
-                  exited  => 2,
-                  errored => 1,
-                  crashed => 1
+                  started   => '2026-12-03T10:15:00.000Z',
+                  exited    => 2,
+                  errored   => 1,
+                  crashed   => 1,
+                  unhandled => 1,
                 },
                 { started => '2026-12-03T10:16:00.000Z', exited => 1 },
               ],
@@ -262,6 +355,31 @@ describe 'Sentry::Client::Buffer::Sessions' => sub {
         ],
         []
       ];
+  };
+
+  # For the crash-free rate of users
+  it 'counts them per user, too' => sub {
+    $buffer->add($request->(did => '7'));
+    $buffer->add($request->(did => '7', errors => 1));
+    $buffer->add($request->(did => '8'));
+    $buffer->add($request->());
+
+    is_deeply $payloads->(),
+      [[
+        sessions => {
+          attrs      => { release => 'app@1.0', environment => 'production' },
+          aggregates => [
+            { started => '2026-12-03T10:15:00.000Z', exited => 1 },
+            {
+              started => '2026-12-03T10:15:00.000Z',
+              did     => '7',
+              exited  => 1,
+              errored => 1
+            },
+            { started => '2026-12-03T10:15:00.000Z', did => '8', exited => 1 },
+          ],
+        }
+      ]];
   };
 
   it 'keeps application sessions as they are' => sub {

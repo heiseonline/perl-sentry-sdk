@@ -5,7 +5,9 @@ use B                            ();
 use List::Util                   qw(any);
 use Sentry::Exception            ();
 use Sentry::Guard                ();
+use Sentry::Process              ();
 use Sentry::Scope                ();
+use Sentry::Session              qw(CRASHED);
 use Sentry::Stacktrace           ();
 use Sentry::Stacktrace::Registry ();
 use Sentry::Util                 qw(signal_handler);
@@ -127,8 +129,21 @@ sub _on_die ($exception, $frames) {
 # (see Sentry::Guard), with the request's data: it captures this one, too
 sub _end_program ($exception) {
   $Program_ends = 1;
+  Sentry::Process->dies;
   _capture_uncaught($exception)
     if !Sentry::Guard->hand_over_uncaught($exception);
+  _crash_session();
+  return;
+}
+
+# The event of the exception crashed the session (see Sentry::Session),
+# unless there is none yet: it was reported before, or an integration
+# captures it as perl unwinds. The process dies of it all the same.
+sub _crash_session () {
+  my ($session)
+    = grep {defined} map { $_->session } Sentry::Scope->get_current_scope,
+    Sentry::Scope->get_isolation_scope;
+  Sentry::Scope->get_client->end_session($session, CRASHED) if $session;
   return;
 }
 
@@ -256,13 +271,15 @@ It records where exceptions without a stack trace of their own (strings,
 objects of most classes) were thrown, so that capturing them reports that
 place (see L<Sentry::SDK/"capture_exception">).
 
-An exception no C<eval> catches ends the program, e.g. a CGI or cron script,
-or a server failing to start: it is captured as unhandled, with the
-mechanism C<auto.perl.uncaught_exception> and level C<error>, like
-sentry-python's excepthook integration does, in the scopes of the place it
-was thrown. The event is sent before the process exits (see
-L<Sentry::SDK/"shutdown_timeout">); the exit status is the same as without
-the SDK. A web request it happens in counts as failed.
+An exception no C<eval> catches ends the program, e.g. a CGI or cron
+script, or a server failing to start: it is captured as unhandled, with the
+mechanism C<auto.perl.uncaught_exception> and level C<error>, in the scopes
+of the place it was thrown. The session of the program or request crashed,
+also if the exception was reported before or a framework integration
+captures it (see L<Sentry::SDK/"RELEASE HEALTH">). The event is sent before
+the process exits (see L<Sentry::SDK/"shutdown_timeout">); the exit status
+is the same as without the SDK. A web request it happens in counts as
+failed.
 
 =over
 
@@ -315,7 +332,8 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
 
 =head2 capture_uncaught
 
-Capture exceptions that end the program. Default: 1.
+Capture exceptions that end the program. Default: 1. Without, the session
+of the program or request still crashes (see L<Sentry::SDK/"RELEASE HEALTH">).
 
 =head1 METHODS
 

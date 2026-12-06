@@ -83,32 +83,18 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       return defined $http->requests->[-1]->header('Sentry-Trace');
     };
 
+    # How targets match: t/sentry-tracing-propagation-targets.t
     it 'adds the header only for matching URLs' => sub {
-      with_options(
-        Sentry::Scope->get_client,
-        trace_propagation_targets => [
-          'api.example.com',     'https://example.com/api',
-          'https://example.org', qr{^https://internal\.}
-        ]
-      );
+      with_options(Sentry::Scope->get_client,
+        trace_propagation_targets =>
+          ['api.example.com', qr{^https://internal\.}]);
 
       is_deeply [
         map { $sentry_trace_header_for->($_) } 'http://api.example.com/x',
-        'https://API.Example.com:8443/',
-        'https://example.com/api',
-        'https://example.com/api/v1',
-        'https://EXAMPLE.org:443/any?query',
         'https://internal.example.org/',
-        'http://third-party.example.net/?api.example.com',
-        'http://api.example.com.example.net/',
-        'https://example.com/apis',
-        'http://example.com/api/',
-        'https://example.com:8443/api/',
-        'https://example.org.example.net/',
-        'https://example.org@example.net/',
-        'https://user@example.org.example.net/'
+        'http://example.com/'
         ],
-        [(!!1) x 6, (!!0) x 8];
+        [!!1, !!1, !!0];
     };
 
     it 'adds no header without a client' => sub {
