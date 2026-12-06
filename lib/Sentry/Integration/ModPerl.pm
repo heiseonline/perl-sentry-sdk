@@ -28,15 +28,10 @@ use constant _API_MODULES => qw(
   Apache2::PerlSections APR::Table APR::Pool
 );
 
-sub _under_mod_perl2 () {
-  return ($ENV{MOD_PERL_API_VERSION} // 0) == 2
-    || ($ENV{MOD_PERL} // '') =~ m{\Amod_perl/2\b};
-}
-
 # A SENTRY_DSN set for the server only reaches Perl through PerlPassEnv or
 # PerlSetEnv; without, init would silently send nothing
 sub missing_dsn_hint ($self) {
-  return undef if !_under_mod_perl2();
+  return undef if !Sentry::Runtime->is_mod_perl2;
   return 'mod_perl hides the environment from Perl, pass SENTRY_DSN with'
     . ' "PerlPassEnv SENTRY_DSN"';
 }
@@ -48,7 +43,7 @@ sub missing_dsn_hint ($self) {
 # possible, a cleanup of the request's pool ends it after the response has
 # been sent.
 sub setup_once ($self) {
-  return if !_under_mod_perl2();
+  return if !Sentry::Runtime->is_mod_perl2;
 
   my $problem = _load_api();
   return $self->disable($problem) if defined $problem;

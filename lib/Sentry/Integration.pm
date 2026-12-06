@@ -1,140 +1,161 @@
 package Sentry::Integration;
 use Sentry::Base;
 
-use Sentry::Logger                        qw(logger);
-use Sentry::Integration::Base             ();
-use Sentry::Integration::CacheMemcached   ();
-use Sentry::Integration::CGI              ();
-use Sentry::Integration::CGIApplication   ();
-use Sentry::Integration::FCGI             ();
-use Sentry::Integration::FunctionsToTrace ();
-use Sentry::Integration::ModPerl          ();
-use Sentry::Integration::DBI              ();
-use Sentry::Integration::DBIxClass        ();
-use Sentry::Integration::MongoDB          ();
-use Sentry::Integration::Elasticsearch    ();
-use Sentry::Integration::NetLDAP          ();
-use Sentry::Integration::DieHandler       ();
-use Sentry::Integration::HiddenFrames     ();
-use Sentry::Integration::Log4perl         ();
-use Sentry::Integration::LwpUserAgent     ();
-use Sentry::Integration::MojoIOLoop       ();
-use Sentry::Integration::MojoLog          ();
-use Sentry::Integration::MojoTemplate     ();
-use Sentry::Integration::TemplateToolkit  ();
-use Sentry::Integration::MojoUserAgent    ();
-use Sentry::Integration::Redis            ();
-use Sentry::Integration::Subprocess       ();
-use Sentry::Integration::HttpTiny         ();
-use Sentry::Integration::SoapLite         ();
-use Sentry::Integration::NetFTP           ();
-use Sentry::Integration::NetSMTP          ();
-use Sentry::Integration::MIMELite         ();
-use Sentry::Integration::HTMLTemplate     ();
-use Sentry::Integration::HTMLTemplatePro  ();
-use Sentry::Integration::LibXSLT          ();
-use Sentry::Integration::ImageMagick      ();
-use Sentry::Integration::NetAmazonS3      ();
-use Sentry::Integration::AnyEvent         ();
-use Sentry::Integration::AnyEventHTTP     ();
-use Sentry::Integration::Future           ();
-use Sentry::Integration::IOAsync          ();
-use Sentry::Integration::Coro             ();
-use Sentry::Integration::ArchiveZip       ();
-use Sentry::Integration::NetApnsSimple    ();
-use Sentry::Integration::NetServer        ();
-use Sentry::Integration::GraphQLClient    ();
+use Hash::Util::FieldHash        qw(fieldhash);
+use List::Util                   qw(any pairkeys);
+use Scalar::Util                 qw(weaken);
+use Sentry::Integration::Patcher ();
+use Sentry::Logger               qw(logger);
+use Sentry::Runtime              ();
+use Sentry::Try                  qw(try_catch);
 
-# Class names as `Package::` barewords: a misspelled or not loaded class is a
-# compile-time error, unlike a quoted string
-use warnings FATAL => 'bareword';
-my @Default_integrations = (
-  Sentry::Integration::DieHandler::,
-  Sentry::Integration::HiddenFrames::,
-  Sentry::Integration::DBI::,
-  Sentry::Integration::DBIxClass::,
-  Sentry::Integration::MongoDB::,
-  Sentry::Integration::Elasticsearch::,
-  Sentry::Integration::NetLDAP::,
-  Sentry::Integration::Redis::,
-  Sentry::Integration::CacheMemcached::,
-  Sentry::Integration::MojoUserAgent::,
-  Sentry::Integration::MojoTemplate::,
-  Sentry::Integration::TemplateToolkit::,
-  Sentry::Integration::LwpUserAgent::,
-  Sentry::Integration::MojoIOLoop::,
-  Sentry::Integration::CGIApplication::,
-  Sentry::Integration::ModPerl::,
-  Sentry::Integration::NetServer::,
-  Sentry::Integration::FCGI::,
-  Sentry::Integration::CGI::,
-  Sentry::Integration::MojoLog::,
-  Sentry::Integration::Log4perl::,
-  Sentry::Integration::Subprocess::,
-  Sentry::Integration::HttpTiny::,
-  Sentry::Integration::SoapLite::,
-  Sentry::Integration::NetFTP::,
-  Sentry::Integration::NetSMTP::,
-  Sentry::Integration::MIMELite::,
-  Sentry::Integration::HTMLTemplate::,
-  Sentry::Integration::HTMLTemplatePro::,
-  Sentry::Integration::LibXSLT::,
-  Sentry::Integration::ImageMagick::,
-  Sentry::Integration::NetAmazonS3::,
-  Sentry::Integration::AnyEvent::,
-  Sentry::Integration::AnyEventHTTP::,
-  Sentry::Integration::Future::,
-  Sentry::Integration::IOAsync::,
-  Sentry::Integration::Coro::,
-  Sentry::Integration::ArchiveZip::,
-  Sentry::Integration::NetApnsSimple::,
-  Sentry::Integration::GraphQLClient::,
+# The default integrations, each with what it instruments: the modules
+# whose loading loads it, or a condition of the process. The code of the
+# others is never compiled, which CGI scripts and workers would pay for
+# at every start. The modules are those the integration patches; t/
+# checks them against its install.
+my @Defaults = (
+  'Sentry::Integration::DieHandler'   => \&_always,
+  'Sentry::Integration::HiddenFrames' =>
+    [qw(Carp Devel::StackTrace Mojo::Exception)],
+  'Sentry::Integration::DBI'       => ['DBI'],
+  'Sentry::Integration::DBIxClass' =>
+    [qw(DBIx::Class::Storage DBIx::Class::Storage::DBI)],
+  'Sentry::Integration::MongoDB'       => ['MongoDB::MongoClient'],
+  'Sentry::Integration::Elasticsearch' =>
+    [map {"Search::Elasticsearch::Cxn::$_"} qw(HTTPTiny LWP NetCurl Hijk)],
+  'Sentry::Integration::NetLDAP'         => ['Net::LDAP'],
+  'Sentry::Integration::Redis'           => [qw(Redis Redis::Fast)],
+  'Sentry::Integration::CacheMemcached'  => ['Cache::Memcached'],
+  'Sentry::Integration::MojoUserAgent'   => ['Mojo::UserAgent'],
+  'Sentry::Integration::MojoTemplate'    => ['Mojo::Template'],
+  'Sentry::Integration::TemplateToolkit' => [
+    qw(Template::Context Template::Document Template::Exception Template::Service)
+  ],
+  'Sentry::Integration::LwpUserAgent' => ['LWP::UserAgent'],
+  'Sentry::Integration::MojoIOLoop'   =>
+    [qw(Mojo::Promise Mojo::IOLoop Mojo::UserAgent Mojo::IOLoop::Subprocess)],
+  'Sentry::Integration::CGIApplication' => [
+    qw(CGI::Application CGI::Application::Dispatch
+      CGI::Application::Dispatch::PSGI CGI::Application::Dispatch::Regexp)
+  ],
+  'Sentry::Integration::ModPerl'   => sub { Sentry::Runtime->is_mod_perl2 },
+  'Sentry::Integration::NetServer' =>
+    [qw(Net::Server Net::Server::PreForkSimple)],
+  'Sentry::Integration::FCGI'     => ['FCGI'],
+  'Sentry::Integration::CGI'      => sub { Sentry::Runtime->started_as_cgi },
+  'Sentry::Integration::MojoLog'  => ['Mojo::Log'],
+  'Sentry::Integration::Log4perl' => ['Log::Log4perl::Logger'],
+
+  # Also backticks, through CORE::GLOBAL::readpipe, which it overrides
+  # when loaded (see below)
+  'Sentry::Integration::Subprocess'      => \&_always,
+  'Sentry::Integration::HttpTiny'        => ['HTTP::Tiny'],
+  'Sentry::Integration::SoapLite'        => ['SOAP::Lite'],
+  'Sentry::Integration::NetFTP'          => ['Net::FTP'],
+  'Sentry::Integration::NetSMTP'         => ['Net::SMTP'],
+  'Sentry::Integration::MIMELite'        => ['MIME::Lite'],
+  'Sentry::Integration::HTMLTemplate'    => ['HTML::Template'],
+  'Sentry::Integration::HTMLTemplatePro' => ['HTML::Template::Pro'],
+  'Sentry::Integration::LibXSLT'         => ['XML::LibXSLT'],
+  'Sentry::Integration::ImageMagick' => [qw(Image::Magick Graphics::Magick)],
+  'Sentry::Integration::NetAmazonS3' => ['Net::Amazon::S3'],
+  'Sentry::Integration::AnyEvent'    =>
+    [qw(AnyEvent AnyEvent::DNS AnyEvent::Handle)],
+  'Sentry::Integration::AnyEventHTTP' => ['AnyEvent::HTTP'],
+  'Sentry::Integration::Future'       => ['Future'],
+  'Sentry::Integration::IOAsync'      => [
+    qw(IO::Async::Loop IO::Async::Notifier IO::Async::Loop::Poll
+      IO::Async::Loop::Select)
+  ],
+  'Sentry::Integration::Coro'          => ['Coro'],
+  'Sentry::Integration::ArchiveZip'    => ['Archive::Zip'],
+  'Sentry::Integration::NetApnsSimple' => ['Net::APNS::Simple'],
+  'Sentry::Integration::GraphQLClient' => ['GraphQL::Client'],
 );
+my @Default_classes = pairkeys @Defaults;
+my %Instruments     = @Defaults;
+
+sub _always () { !!1 }
 
 my %Installed;
 
-# The integrations of the options: the defaults, each replaced by a custom
-# instance of the same class (that is how integrations are configured), and
-# the one tracing functions_to_trace, without the disabled ones
-sub resolve ($package, $options) {
-  my $custom = $options->{integrations} // [];
-  my %disabled
-    = map { ($_ => 1) } ($options->{disabled_integrations} // [])->@*;
-  my %custom_by_class = map { (ref $_ => $_) } $custom->@*;
-  _warn_about_unknown_disabled(\%disabled, keys %custom_by_class);
+# Default integration class => the clients waiting for its module, in a
+# field hash: an entry goes with its client
+my %Waiting;
 
-  my @defaults
-    = ($options->{default_integrations} // 1)
-    ? map { delete $custom_by_class{$_} // $_->new } @Default_integrations
-    : ();
+# Integrations that failed to compile, logged once
+my %Unloadable;
 
-  my $functions = $options->{functions_to_trace} // [];
-  return [
-    grep { !$disabled{ ref $_ } } @defaults,
-    (grep { $custom_by_class{ ref $_ } } $custom->@*),
-    (
-      $functions->@*
-      ? Sentry::Integration::FunctionsToTrace->new(functions => $functions)
-      : ()
-    )
-  ];
+sub default_classes ($package) {
+  return @Default_classes;
 }
 
-# A misspelt class would leave the integration on without notice. Once per
-# name and process, as unknown options: CGI applications initialize per
-# request.
-{
-  my %warned;
+sub is_default ($package, $class) {
+  return exists $Instruments{$class};
+}
 
-  sub _warn_about_unknown_disabled ($disabled, @custom_classes) {
-    my %known = map { ($_ => 1) } @Default_integrations,
-      Sentry::Integration::FunctionsToTrace::, @custom_classes;
-    logger->warn(
-          "Ignoring disabled integration $_: not an integration of the SDK or"
-        . ' of the option integrations')
-      for grep { !$known{$_} && !$warned{$_}++ } sort keys $disabled->%*;
-    return;
+# The modules the default integration $class instruments, none if a
+# condition of the process decides
+sub modules ($package, $class) {
+  my $instruments = $Instruments{$class};
+  return ref $instruments eq 'ARRAY' ? $instruments->@* : ();
+}
+
+# Whether the default integration $class has something to instrument in
+# this process now
+sub is_due ($package, $class) {
+  my $instruments = $Instruments{$class} // return !!0;
+  return !!0 if $Unloadable{$class};
+  return
+    ref $instruments eq 'CODE'
+    ? $instruments->()
+    : any { $INC{ _module_file($_) } } $instruments->@*;
+}
+
+# Compiles the integration $class, whose failure must not take the
+# application down: false then
+sub load ($package, $class) {
+  return !!0 if $Unloadable{$class};
+  return try_catch(
+    sub { require(_module_file($class)); !!1 },
+    sub ($error) {
+      logger->error("Cannot load $class: $error");
+      $Unloadable{$class} = 1;
+      !!0;
+    }
+  );
+}
+
+# Sets $client's instance of the default integration $class up once one
+# of its modules is loaded, also after init (e.g. by a require during a
+# request). Conditions of the process are checked at each init instead.
+sub defer ($package, $class, $client) {
+  my @modules = $package->modules($class) or return;
+
+  my $armed   = exists $Waiting{$class};
+  my $waiting = $Waiting{$class} //= do { fieldhash my %clients; \%clients };
+  weaken($waiting->{$client} = $client);
+  return if $armed;
+
+  Sentry::Integration::Patcher::when_loaded(
+    $_ => sub { $package->_loaded($class) })
+    for @modules;
+  return;
+}
+
+# The first of $class's modules is loaded. The clients waiting for it may
+# be gone since: a later init without the integration does not load it.
+sub _loaded ($package, $class) {
+  my $waiting = delete $Waiting{$class} or return;
+  my @clients = grep {defined} values $waiting->%*;
+  return if !@clients || !$package->load($class);
+
+  for my $client (@clients) {
+    my $integration = $client->integrations->instance($class) or next;
+    $package->setup([$integration], $client);
   }
+  return;
 }
 
 # Patches are process-wide and installed once per integration class (which
@@ -148,38 +169,29 @@ sub setup ($package, $integrations, $client = undef) {
   return;
 }
 
-# Those of $integrations overriding $method of Sentry::Integration::Base:
-# the others would do nothing. The option integrations does not require
-# Sentry::Integration::Base.
-sub overriding ($package, $integrations, $method) {
-  my $as_is = Sentry::Integration::Base->can($method);
-  return [
-    grep {
-      my $own = $_->can($method);
-      $own && $own != $as_is
-    } $integrations->@*
-  ];
-}
-
-# Those instrumenting something now, as the sdk metadata lists them
-sub active ($package, $integrations) {
-  return grep { !$_->can('is_active') || $_->is_active } $integrations->@*;
-}
-
-# Why the SDK got no DSN, if an integration of the options knows, e.g. that
-# the server hides the environment
-sub missing_dsn_hint ($package, $options) {
-  my ($hint)
-    = grep {defined}
-    map { $_->missing_dsn_hint } $package->resolve($options)->@*;
-  return $hint;
+sub _module_file ($module) {
+  return $module =~ s{::}{/}gr . '.pm';
 }
 
 # For tests
 sub reset_installed ($package) {
-  %Installed = ();
+  %Installed  = ();
+  %Waiting    = ();
+  %Unloadable = ();
   return;
 }
+
+# For tests
+sub _waiting_clients ($package, $class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+  return scalar keys(($Waiting{$class} // {})->%*);
+}
+
+# Loaded with the SDK, as before the application's code is compiled:
+# applications initializing at their first request (FastCGI workers) have
+# compiled their backticks by then, which only an override existing at
+# that time records
+__PACKAGE__->load($_)
+  for grep { $Instruments{$_} == \&_always } @Default_classes;
 
 1;
 
@@ -187,19 +199,18 @@ sub reset_installed ($package) {
 
 =head1 NAME
 
-Sentry::Integration - Internal: the integrations a client uses
+Sentry::Integration - Internal: the default integrations and their installation
 
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Holds the
-list of default integrations, combines it with the C<integrations>,
-C<default_integrations> and C<disabled_integrations> options, installs each
-integration class once per process and sets the integrations up for each
-client. The options are
-documented in L<Sentry::SDK/"integrations">, L<Sentry::SDK/"default_integrations"> and
+default integrations with the modules each instruments, loads an
+integration once one of its modules is loaded (also after C<init>), and
+installs each integration class once per process. Which integrations a
+client uses is L<Sentry::Client::Integrations>; the options are
+documented in L<Sentry::SDK/"integrations">,
+L<Sentry::SDK/"default_integrations"> and
 L<Sentry::SDK/"disabled_integrations">; integrations are written with
-L<Sentry::Integration::Base>. C<overriding> and C<active> select those
-overriding a method of L<Sentry::Integration::Base> (e.g. C<process_event>)
-and those instrumenting something.
+L<Sentry::Integration::Base>.
 
 =cut

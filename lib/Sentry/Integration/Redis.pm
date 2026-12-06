@@ -335,6 +335,8 @@ Sentry::Integration::Redis - Spans and breadcrumbs for Redis commands
 
 =head1 SYNOPSIS
 
+  use Sentry::Integration::Redis;
+
   Sentry::SDK->init({
     integrations => [
       Sentry::Integration::Redis->new(cache_prefixes => ['cache:']),

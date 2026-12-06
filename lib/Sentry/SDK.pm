@@ -4,25 +4,25 @@ use Sentry::Base -base;
 use Carp ();
 
 use version 0.77;
-use Sentry::AtExit           ();
-use Sentry::CheckIn          ();
-use Sentry::Client           ();
-use Sentry::Clock            ();
-use Sentry::Env              ();
-use Sentry::Integration      ();
-use Sentry::LogEntry         ();
-use Sentry::Logger           ();
-use Sentry::Logs             ();
-use Sentry::Metrics          ();
-use Sentry::Options          ();
-use Sentry::Runtime          ();
-use Sentry::Guard            ();
-use Sentry::Scope            ();
-use Sentry::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Try              qw(try_catch);
-use Sentry::Util             qw(uuid4);
-use Sentry::Uwe              ();
-use Sentry::Web::Request     ();
+use Sentry::AtExit               ();
+use Sentry::CheckIn              ();
+use Sentry::Client               ();
+use Sentry::Client::Integrations ();
+use Sentry::Clock                ();
+use Sentry::Env                  ();
+use Sentry::LogEntry             ();
+use Sentry::Logger               ();
+use Sentry::Logs                 ();
+use Sentry::Metrics              ();
+use Sentry::Options              ();
+use Sentry::Runtime              ();
+use Sentry::Guard                ();
+use Sentry::Scope                ();
+use Sentry::Tracing::Baggage     qw(with_sentry_entries);
+use Sentry::Try                  qw(try_catch);
+use Sentry::Util                 qw(uuid4);
+use Sentry::Uwe                  ();
+use Sentry::Web::Request         ();
 
 our $VERSION = version->declare('2.0.0');
 
@@ -118,7 +118,8 @@ use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
   my $warned;
 
   sub _report_missing_dsn ($options) {
-    my $hint = Sentry::Integration->missing_dsn_hint($options);
+    my $hint
+      = Sentry::Client::Integrations->from_options($options)->missing_dsn_hint;
     my $message
       = _NO_DSN
       . (
@@ -871,7 +872,9 @@ instead:
 
 Integrations instrument other modules. The default ones are enabled by
 L</init> and become active once the application loads the module they
-instrument, before or after C<init>; they never load it themselves. An
+instrument, before or after C<init>; they never load it themselves. Their
+own code is loaded only then, too: a CGI script compiles only those it
+needs. An
 integration that does not fit the installed version of its module warns
 once and switches itself off. See L</integrations>,
 L</disabled_integrations> and L</default_integrations> to configure them.
@@ -2174,7 +2177,11 @@ sent as C<[Filtered]>.
   });
 
 Adds custom integrations and configures the default ones: an instance of a
-default integration class replaces the default instance.
+default integration class replaces the default instance. Load the class
+first: the SDK loads the code of a default integration only once the
+application loads a module it instruments.
+
+  use Sentry::Integration::DBI;
 
   Sentry::SDK->init({
     integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)],
