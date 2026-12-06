@@ -41,8 +41,7 @@ sub decide_sampling ($options, %root) {
     $method = Sentry::Tracing::SamplingMethod->Sampler;
     $reason = CALLBACK_ERROR if $failed;
   } elsif (defined $parent_sampled) {
-    $sample_rate = $parent_sampled ? 1 : 0;
-    $method      = Sentry::Tracing::SamplingMethod->Inheritance;
+    return _inherited($root{name}, $parent_sampled);
   } else {
     $sample_rate = $options->{traces_sample_rate};
     $method      = Sentry::Tracing::SamplingMethod->Rate;
@@ -51,7 +50,7 @@ sub decide_sampling ($options, %root) {
   my %decision = (sample_rate => $sample_rate, sampling_method => $method);
   if (!$sample_rate) {
     logger->log(
-      "Not sampling '$root{name}': a negative decision was inherited, traces_sampler returned 0 or traces_sample_rate is 0",
+      "Not sampling '$root{name}': traces_sampler returned 0 or traces_sample_rate is 0",
       'Tracing'
     );
     return (%decision, sampled => !!0, reason => $reason // SAMPLE_RATE);
@@ -79,6 +78,20 @@ sub decide_sampling ($options, %root) {
     'Tracing'
   );
   return (%decision, sampled => !!0, reason => SAMPLE_RATE);
+}
+
+# Fully, as the spec of trace propagation demands: neither sample_rand nor
+# backpressure may break the trace
+sub _inherited ($name, $sampled) {
+  my %decision = (
+    sampled         => !!$sampled,
+    sample_rate     => $sampled ? 1 : 0,
+    sampling_method => Sentry::Tracing::SamplingMethod->Inheritance,
+  );
+  return %decision if $sampled;
+  logger->log("Not sampling '$name': the incoming trace is not sampled",
+    'Tracing');
+  return (%decision, reason => SAMPLE_RATE);
 }
 
 # What traces_sampler gets of the root span, as sentry-python's

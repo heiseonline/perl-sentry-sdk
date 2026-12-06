@@ -1397,10 +1397,12 @@ pile up: the sender process has L</transport_queue_size> of them waiting
 or its socket takes no more, or L<Mojo::IOLoop> has as many requests
 pending as it takes. Each check that finds one of these halves the sample
 rate once more, down to 1/1024 of it; the first check that finds none
-restores it. The rate of L</traces_sample_rate>, of L</traces_sampler>
-and of an incoming trace's decision is lowered alike. The dynamic
-sampling context carries the lowered rate, also an incoming one, unless the
-root span follows the incoming decision, as in sentry-python. Root spans
+restores it. The rate of L</traces_sample_rate> and of L</traces_sampler>
+is lowered alike; the dynamic sampling context carries the lowered rate,
+also an incoming one. An incoming trace's decision is followed as it is,
+as L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value>
+demands (sentry-python lowers it too): dropping a trace the caller
+records would leave it without this service's part. Root spans
 dropped that way, which the
 rate alone would have kept, are counted as C<backpressure> in the client
 reports (see L</send_client_reports>). Each process, also each worker a
