@@ -419,6 +419,15 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - The options enable_http_request_source (enabled by default) and
+      http_request_source_threshold_ms (default 100):
+      https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource.
+      Spans of outgoing HTTP requests whose response took longer name the
+      code of the application that sent them (code.file.path,
+      code.line.number, code.function.name), like the query source of
+      database spans, also for Mojo::UserAgent and AnyEvent::HTTP, whose
+      responses arrive in the event loop: the frames are taken when the
+      request starts, cheaply, and resolved only for slow requests.
     - Sentry::SDK->start_span takes a block: start_span(\%options,
       sub ($span) { ... }) runs it with the new span (active, unless
       active => 0) and ends the span when the block is left, also if it
@@ -1023,6 +1032,18 @@ Revision history for Sentry-SDK
 
     Integrations
 
+    - DBI: names in double quotes of SQLite statements became "?" in span
+      names and db.query.text, e.g. those DBIx::Class writes with
+      quote_names: SELECT ?.? FROM ? ?. SQLite takes a double-quoted word
+      for a name, as the SQL standard, but for a string where an
+      expression may stand and no name matches
+      (https://www.sqlite.org/quirks.html#dblquote). It stays where only a
+      name may stand (qualified, after FROM, JOIN, INTO, UPDATE and AS, as
+      alias, as the columns of INSERT and SET), and is hidden where SQLite
+      could read it either way (e.g. WHERE "name" = ?). Brackets quote
+      names in SQL Server, Sybase and SQLite. The tables of the Queries
+      insight (sentry.domain) read the quotes of each database the same
+      way.
     - An HTTP::Tiny request whose response the application did not use
       (called in void context) was recorded as failed, without status.
     - GraphQL::Client: whether an event gets the GraphQL request that

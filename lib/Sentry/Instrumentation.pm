@@ -2,11 +2,13 @@ package Sentry::Instrumentation;
 use Sentry::Internal::Base -base;
 
 use Exporter                                   qw(import);
+use List::Util                                 qw(first);
 use Sentry::DataScrubber                       ();
 use Sentry::Internal::Guard                    ();
 use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Normalizer               ();
 use Sentry::Scope                              ();
+use Sentry::Internal::Stacktrace               ();
 use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
 use Sentry::Internal::Try                      qw(try_catch);
 
@@ -211,6 +213,33 @@ sub scrubber ($self, @sensitive_names) {
     @sensitive_names);
 }
 
+# https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource and
+# #enablehttprequestsource: the same attributes, the function's name fully
+# qualified, so that it holds the package
+sub add_code_source ($self, $span, $caller_frames) {
+  my $client     = Sentry::Scope->get_client;
+  my $stacktrace = Sentry::Internal::Stacktrace->new(
+    caller_frames => $caller_frames,
+    $client->stacktrace_options, include_source_context => 0
+  );
+# Code of string evals counts as the application's (see
+# Sentry::Internal::Stacktrace::Origin), also that of libraries such as HTTP::Tiny,
+# whose get and friends are made with one: it names no file to go to
+  my $frame
+    = first { $_->in_app && $_->filename !~ /\A\(eval [0-9]+\)\z/ }
+    reverse $stacktrace->frames->@*
+    or return;
+
+  my %source = (
+    'code.file.path'     => $frame->filename,
+    'code.line.number'   => $frame->line,
+    'code.function.name' => $frame->function,
+  );
+  $span->set_attribute($_ => $source{$_})
+    for grep { defined $source{$_} } sort keys %source;
+  return;
+}
+
 Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 
 1;
@@ -406,5 +435,22 @@ by the options L<Sentry::SDK/"denylist">, L<Sentry::SDK/"pii_denylist">,
 L<Sentry::SDK/"send_default_pii"> and
 L<Sentry::SDK/"max_request_body_size"> of the current client, with the
 session cookie of the request served and C<@sensitive_names>.
+
+=head2 add_code_source
+
+  $instrumentation->add_code_source($span,
+    Sentry::Internal::Stacktrace->frames_from_caller);
+
+Adds the innermost frame of the application's code (see
+L<Sentry::SDK/"in_app_include, in_app_exclude">) among C<$caller_frames>
+(frames in the layout of C<caller>, as
+C<< Sentry::Internal::Stacktrace->frames_from_caller >> returns them) to the span, as
+C<code.file.path>, C<code.line.number> and C<code.function.name> (fully
+qualified, e.g. C<My::Repository::find>), the attributes
+L<enableDbQuerySource|https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource>
+and
+L<enableHttpRequestSource|https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource>
+name. Frames are cheap to take where the code runs; resolving them costs
+more, so that it is done only for spans that need it.
 
 =cut

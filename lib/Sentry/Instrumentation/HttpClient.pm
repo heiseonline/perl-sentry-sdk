@@ -5,6 +5,7 @@ use Sentry::Instrumentation::HttpClient::FailedRequests ();
 use Sentry::Instrumentation::HttpClient::Request        ();
 use Sentry::Internal::JSON                              qw(true);
 use Sentry::Scope                                       ();
+use Sentry::Internal::Stacktrace                        ();
 use Sentry::Internal::Tracing::Baggage                  qw(with_sentry_entries);
 
 # Its frames sit between the application and the code it calls: carp and
@@ -34,10 +35,16 @@ sub is_to_sentry ($self, $url) {
 
 # An outgoing request as recorded: its URL scrubbed (see
 # Sentry::DataScrubber->outgoing_url), with the details of
-# with_request_details
+# with_request_details and, with enable_http_request_source, the frames of
+# the code sending it: the response of an asynchronous client arrives in
+# the event loop, without them. Resolving them costs, so record_response
+# does it only for slow requests.
 sub request ($self, $method, $url) {
   my $details = $Request_details // {};
   return Sentry::Instrumentation::HttpClient::Request->new(
+    Sentry::Scope->get_client->get_options->{enable_http_request_source}
+    ? (caller_frames => Sentry::Internal::Stacktrace->frames_from_caller)
+    : (),
     method => $method,
     url => $self->scrubber(($details->{sensitive_query_parameters} // [])->@*)
       ->outgoing_url($url),
@@ -100,6 +107,7 @@ sub record_response ($self, $span, $request, %response) {
   my ($status, $body_size) = @response{qw(status body_size)};
   $body_size
     = defined $body_size && $body_size =~ /\A[0-9]+\z/ ? 0+ $body_size : undef;
+  $self->_add_request_source($span, $request) if $span;
   if ($span && $status) {
     $span->set_http_status($status);
     $span->set_attribute('http.response.body.size' => $body_size)
@@ -133,6 +141,19 @@ sub record_response ($self, $span, $request, %response) {
     && Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
       Sentry::Scope->get_client->get_options)
     ->captures($status, $request->requested_url);
+  return;
+}
+
+use constant _MS_PER_SECOND => 1000;
+
+# https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
+# only where the response took longer than the threshold
+sub _add_request_source ($self, $span, $request) {
+  my $frames = $request->caller_frames or return;
+  return
+    if $span->elapsed * _MS_PER_SECOND <= Sentry::Scope->get_client->get_options
+    ->{http_request_source_threshold_ms} // 0;
+  $self->add_code_source($span, $frames);
   return;
 }
 
