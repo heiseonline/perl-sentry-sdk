@@ -6,7 +6,8 @@ use Local::Event qw(message_event);
 use Local::Match qw(anything hex_id integer number of_type string_matching
   timestamp uuid);
 
-our @EXPORT_OK = qw(child_span error_event log_record metric mojo_app
+our @EXPORT_OK
+  = qw(child_span error_event log_record log_template metric mojo_app
   request_error_event
   request_root_span);
 
@@ -102,7 +103,11 @@ sub child_span ($name, $attributes, %fields) {
     sentry.trace_lifecycle);
   return request_root_span(
     $name,
-    attributes => { %common, $attributes->%* },
+    attributes => {
+      %common,
+      'sentry.is_localhost' => { type => 'boolean', value => anything() },
+      $attributes->%*,
+    },
     is_segment => !!0,
     %fields,
   );
@@ -111,30 +116,35 @@ sub child_span ($name, $attributes, %fields) {
 # The attributes every log and metric gets, matched by kind
 sub _telemetry_attributes () {
   return (
-    'sentry.environment' => { type => 'string', value => 'production' },
-    'sentry.sdk.name'    => { type => 'string', value => 'sentry.perl' },
-    'sentry.sdk.version' => { type => 'string', value => anything() },
-    'server.address'     => { type => 'string', value => anything() },
+    'sentry.environment'  => { type => 'string',  value => 'production' },
+    'sentry.sdk.name'     => { type => 'string',  value => 'sentry.perl' },
+    'sentry.sdk.version'  => { type => 'string',  value => anything() },
+    'server.address'      => { type => 'string',  value => anything() },
+    'sentry.is_localhost' => { type => 'boolean', value => anything() },
   );
 }
 
-# The whole log of the given level, body and message template, with the
-# parameters of the template
-sub log_record ($level, $body, $template, $parameters, %fields) {
+# The whole log of the given level and body. $attributes: its own, e.g.
+# the message template and its parameters (see log_template)
+sub log_record ($level, $body, $attributes, %fields) {
   my %numbers = (info => 9, warn => 13, error => 17);
-  my $index   = 0;
   return {
-    attributes => {
-      _telemetry_attributes(),
-      'sentry.message.template' => { type => 'string', value => $template },
-      map { ('sentry.message.parameter.' . $index++ => $_) } $parameters->@*,
-    },
+    attributes      => { _telemetry_attributes(), $attributes->%* },
     body            => $body,
     level           => $level,
     severity_number => $numbers{$level},
     timestamp       => timestamp(),
     trace_id        => uuid(),
     %fields,
+  };
+}
+
+# The attributes of a log's message template and its parameters
+sub log_template ($template, @parameters) {
+  my $index = 0;
+  return {
+    'sentry.message.template' => { type => 'string', value => $template },
+    map { ('sentry.message.parameter.' . $index++ => $_) } @parameters,
   };
 }
 

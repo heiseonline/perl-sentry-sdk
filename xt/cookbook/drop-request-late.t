@@ -46,27 +46,23 @@ sub request ($run_mode) {
 }
 
 describe 'Recipe: drop a request once you know it is not worth tracing' => sub {
-  it 'drops the request of the run mode, with its spans' =>
-    { skip => Sentry::SDK->can('ignore_current_request')
-      ? undef
-      : 'needs Sentry::SDK->ignore_current_request (the tracing spec fixes)' }
-    => sub {
+  it 'drops the request of the run mode, with its spans' => sub {
 
-      package My::App;
-      eval main::recipe('drop-request-late') . "\n;1" or die $@;
+    package My::App;
+    eval main::recipe('drop-request-late') . "\n;1" or die $@;
 
-      package main;
+    package main;
 
-      my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
-      request('ping');
-      request('list');
+    my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    request('ping');
+    request('list');
 
-      is_matching $sentry->spans,
+    is_matching $sentry->spans,
       [
         request_root_span('list work',        is_segment     => !!0),
         request_root_span('GET My::App#list', parent_span_id => undef),
       ];
-    };
+  };
 };
 
 runtests;

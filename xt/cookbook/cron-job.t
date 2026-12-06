@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../t/lib";
 use Local::Spec;
 
-use Local::Cookbook qw(log_record metric);
+use Local::Cookbook qw(log_record log_template metric);
 use Local::Match    qw(is_matching number uuid);
 use Local::Recipe   qw(recipe);
 use Sentry::SDK;
@@ -42,7 +42,11 @@ describe 'Recipe: monitor a cron job' => sub {
       [
         log_record(
           info => 'Imported 42 records',
-          'Imported %s records', [{ type => 'integer', value => 42 }], %trace
+          log_template(
+            'Imported %s records',
+            { type => 'integer', value => 42 }
+          ),
+          %trace
         )
       ];
   };

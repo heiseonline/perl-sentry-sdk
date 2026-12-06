@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib", "$FindBin::RealBin/../../t/lib";
 use Local::Spec;
 
-use Local::Cookbook qw(error_event);
-use Local::Match    qw(anything is_matching timestamp uuid);
+use Local::Cookbook qw(error_event log_record log_template);
+use Local::Match    qw(is_matching);
 use Local::Recipe   qw(recipe);
 use Sentry::SDK;
 use Sentry::Test;
@@ -33,23 +33,14 @@ describe 'Recipe: keep expected errors out of the issues' => sub {
     is_deeply $sentry->discarded_events,
       [{ reason => 'event_processor', category => 'error', quantity => 2 }];
     is_matching $sentry->logs,
-      [{
-        body            => 'Rejected: no order 42',
-        level           => 'info',
-        severity_number => 9,
-        timestamp       => timestamp(),
-        trace_id        => uuid(),
-        attributes      => {
-          'sentry.environment' => { type => 'string', value => 'production' },
-          'sentry.message.template' =>
-          { type => 'string', value => 'Rejected: %s' },
-          'sentry.message.parameter.0' =>
-          { type => 'string', value => 'no order 42' },
-          'sentry.sdk.name'    => { type => 'string', value => 'sentry.perl' },
-          'sentry.sdk.version' => { type => 'string', value => anything() },
-          'server.address'     => { type => 'string', value => anything() },
-        },
-      }];
+      [
+        log_record(
+          info => 'Rejected: no order 42',
+          log_template(
+            'Rejected: %s', { type => 'string', value => 'no order 42' }
+          )
+        )
+      ];
 
     Sentry::SDK->capture_exception("Out of memory\n");
     is_matching $sentry->events,

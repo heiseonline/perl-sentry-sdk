@@ -25,7 +25,7 @@
 - **Tracing.** Spans for requests, database queries, caches, HTTP calls and templates, streamed in batches per trace as they end. Requests continue the trace of incoming `sentry-trace` and `baggage` headers, outgoing requests carry them on.
 - **Correct under concurrency.** Every request gets its own scope, also across [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), timers and non-blocking HTTP callbacks.
 - **Private by default.** Request data leaves out cookies, client IPs and the process environment unless you enable `send_default_pii` (or set `SENTRY_SEND_DEFAULT_PII=1`, e.g. for one application of a host). Credentials and session cookies the SDK collects are always filtered.
-- **Never in the way.** Workers of PSGI and FastCGI servers hand their events to a sender process, Mojolicious sends in the background of its event loop, CGI::Application and mod_perl after the response, scripts with a 2-second limit. An integration that doesn't fit your versions switches itself off instead of breaking your app.
+- **Never in the way.** Workers of PSGI and FastCGI servers hand their events to a sender process, Mojolicious sends in the background of its event loop, CGI::Application and mod_perl after the response, scripts with a 2-second limit. An integration that doesn't fit your versions switches itself off instead of breaking your app. Invalid option values make `init` die, so that a typo cannot send what it was meant to keep back; the CGI::Application plugin, which initializes at the first request, then serves requests without Sentry and logs why.
 - **Built to the spec.** The behaviour follows Sentry's [SDK specification](https://develop.sentry.dev/sdk/). A [manifest](../sentry-spec-compliance.json) declares what is fully implemented, and the few deliberate deviations are [listed with their reasons](#follows-sentrys-sdk-specification).
 - **Small footprint.** At runtime the core needs Perl core modules plus [`IO::Socket::SSL`](https://metacpan.org/pod/IO::Socket::SSL) for https. [`Mojolicious`](https://metacpan.org/pod/Mojolicious) is optional.
 
@@ -259,6 +259,21 @@ In Sentry, each issue shows how many users it affected, and you can search and f
 </details>
 
 <details>
+<summary><b>Tag every error with the deployed version</b></summary>
+
+Without a release, Sentry cannot tell whether an error is new in this deployment or was fixed in an older one. The deploy script sets the release from the commit it deploys, and the SDK reads it from the environment:
+
+<!-- recipe: release-from-git -->
+```sh
+# In the deploy script, in the checkout that is deployed
+export SENTRY_RELEASE="shop@$(git rev-parse --short=12 HEAD)"
+```
+
+Sentry shows in which release an issue first appeared, marks regressions, and gives the crash-free rate per release. Setting it at deploy time works where the deployed files have no `.git`.
+
+</details>
+
+<details>
 <summary><b>Don't trace health checks, bots and static files</b></summary>
 
 Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0. A request that continues a trace keeps its caller's rate; all others get the configured rate:
@@ -475,6 +490,25 @@ Sentry::SDK->metrics->gauge('cache.hit_ratio', $hits / ($hits + $misses),
 ```
 
 Sentry charts the metrics over time, can split them by attribute, and leads from a value to the traces behind it.
+
+</details>
+
+<details>
+<summary><b>Send Log4perl warnings as Sentry logs</b></summary>
+
+The warnings an application logs tell what went wrong before an error, but they are scattered over servers. With `enable_logs`, the [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) integration sends them as Sentry logs; configured with an instance, it sends only warnings and worse:
+
+<!-- recipe: log4perl-logs -->
+```perl
+use Sentry::Integration::Log4perl;
+
+Sentry::SDK->init({
+  enable_logs  => 1,
+  integrations => [Sentry::Integration::Log4perl->new(logs_level => 'warning')],
+});
+```
+
+Sentry's logs show each warning with its logger, linked to the trace of the request that logged it. Messages below `warning` still become breadcrumbs of errors.
 
 </details>
 
