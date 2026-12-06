@@ -2,7 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::LinearTime                qw(linear_ok);
 use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
 
 describe 'Sentry::Instrumentation::Db::Sql' => sub {
@@ -126,22 +125,6 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
     it 'collapses whitespace' => sub {
       is parameterize_sql("  SELECT\n  a,\tb\n FROM t ;\n", 'sqlite'),
         'SELECT a, b FROM t ;';
-    };
-
-    it 'takes linear time' => sub {
-      linear_ok(
-        sub ($size) {
-          my $sql
-            = 'SELECT '
-            . join(', ', map {qq{'a\\'$_', 1.5, "x" /* c */}} 1 .. $size)
-            . q{ 'unterminated \\};
-
-          # Statements parsed once are not parsed again
-          my $run = 0;
-          return sub { parameterize_sql($sql . $run++, 'mysql') };
-        },
-        2_000
-      );
     };
   };
 

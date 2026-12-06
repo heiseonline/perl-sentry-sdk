@@ -10,9 +10,8 @@ use Sentry::Integration::TemplateToolkit;
 use Sentry::Stacktrace::Registry;
 
 use Exception::Class ('My::Exception::Class');
-use Local::LinearTime qw(linear_ok);
-use Local::Mock       qw(spy);
-use POSIX             ();
+use Local::Mock qw(spy);
+use POSIX       ();
 
 # Mojolicious is optional
 my $Has_mojolicious = eval { require Mojo::Exception; 1 };
@@ -182,22 +181,6 @@ describe 'Sentry::Exception' => sub {
       it 'of a message method' => sub {
         my $exception = My::Chained->new(message => "chained at x line 1.\n");
         is(Sentry::Exception->new(thrown => $exception)->value, 'chained');
-      };
-
-      it 'in linear time' => sub {
-        for my $message_of (
-          sub ($size) { ' at' x $size . ' line 1' x $size . ".\n" },
-          sub ($size) { 'x' x $size . " line 1.\n" },
-        ) {
-          linear_ok(
-            sub ($size) {
-              my $message = $message_of->($size);
-              sub { Sentry::Exception->new(thrown => $message)->value }
-            },
-            4096,
-            'linear'
-          );
-        }
       };
     };
 

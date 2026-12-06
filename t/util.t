@@ -2,9 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::LinearTime qw(linear_ok);
-use Sentry::JSON      qw(encode_json);
-use Sentry::Util      qw(
+use Sentry::JSON qw(encode_json);
+use Sentry::Util qw(
   truncate trim merge signal_handler
 );
 
@@ -39,16 +38,6 @@ it 'truncate() keeps numbers' => sub {
 it 'trim()' => sub {
   is_deeply [map { trim($_) } " \t a b \n", 'a', " \n ", ''],
     ['a b', 'a', '', ''];
-};
-
-it 'trim() takes linear time on inner spaces' => sub {
-  linear_ok(
-    sub ($size) {
-      my $string = ' x' . (' ' x $size) . 'y ';
-      sub { trim($string) }
-    },
-    4096
-  );
 };
 
 it 'merge()' => sub {

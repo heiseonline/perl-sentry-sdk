@@ -2,8 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use List::Util        qw(max);
-use Local::LinearTime qw(linear_ok);
+use List::Util qw(max);
 use Sentry::Clock;
 use Sentry::Test::Clock;
 use Sentry::Transport::RateLimits;
@@ -86,18 +85,14 @@ describe 'Sentry::Transport::RateLimits' => sub {
     is_deeply until_of($limits, qw(error transaction)), [10, 0];
   };
 
-  it 'reads entries in linear time' => sub {
-    my $header_of = sub ($size) { '10:error:' . (' ' x $size) . 'x' };
-    linear_ok(
-      sub ($size) {
-        my $header = $header_of->($size);
-        sub { limits_after(200, 'X-Sentry-Rate-Limits' => $header) }
-      },
-      4096
-    );
+  # Linear time: t/linear-work.t
+  it 'reads entries with long runs of spaces' => sub {
     is_deeply until_of(
-      limits_after(200, 'X-Sentry-Rate-Limits' => $header_of->(65536)),
-      'error'),
+      limits_after(
+        200, 'X-Sentry-Rate-Limits' => '10:error:' . (' ' x 65536) . 'x'
+      ),
+      'error'
+      ),
       [10];
   };
 

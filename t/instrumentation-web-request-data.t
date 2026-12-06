@@ -2,7 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::LinearTime qw(linear_ok);
 use Sentry::Instrumentation::Web::RequestData;
 use Sentry::Instrumentation::Web::RequestData::CGI;
 
@@ -26,20 +25,11 @@ describe 'Sentry::Instrumentation::Web::RequestData' => sub {
       );
     };
 
-    it 'takes linear time on inner spaces' => sub {
-      my $header_of = sub ($size) { 'a' . (' ' x $size) . 'b=1;c=2' };
-      linear_ok(
-        sub ($size) {
-          my $header = $header_of->($size);
-          sub {
-            Sentry::Instrumentation::Web::RequestData->parse_cookies($header);
-          }
-        },
-        4096
-      );
+    # Linear time: t/linear-work.t
+    it 'keeps inner spaces' => sub {
       is_deeply(
         Sentry::Instrumentation::Web::RequestData->parse_cookies(
-          $header_of->(65536)
+          'a' . (' ' x 65536) . 'b=1;c=2'
         ),
         { 'a' . (' ' x 65536) . 'b' => 1, c => 2 }
       );

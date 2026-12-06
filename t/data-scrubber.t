@@ -2,8 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::LinearTime qw(linear_ok);
-use Local::Mock       qw(spy);
+use Local::Mock qw(spy);
 use Sentry::Client;
 use Sentry::DataScrubber;
 use Sentry::Scope;
@@ -555,38 +554,6 @@ describe 'Sentry::DataScrubber' => sub {
       is_deeply [map { $scrubber->text($_) } @values], \@values;
     };
 
-    it 'takes linear time' => sub {
-      for my $text_of (
-        sub ($size) { 'a' x $size },
-        sub ($size) { ('a+' x $size) . ':/' },
-        sub ($size) { 'Bearer' . (' ' x $size) },
-        sub ($size) { ('bearer ' x $size) },
-        sub ($size) { '-----BEGIN ' . ('A' x $size) },
-        sub ($size) { '-----BEGIN ' . ('PRIVATE KEY ' x $size) },
-        sub ($size) {
-          "-----BEGIN PRIVATE KEY-----\n-----END " . ('PRIVATE KEY ' x $size);
-        },
-        sub ($size) { 'https://example.com/?a=1' . (')' x $size) . 'x' },
-        sub ($size) { 'dbi:Pg:' . ('a=b;' x $size) },
-        sub ($size) { 'Bearer ' . ('a' x $size) },
-        sub ($size) { '-----BEGIN PRIVATE KEY-----' x $size },
-        sub ($size) {
-          "-----BEGIN PRIVATE KEY-----\n" . ('-----END A' x $size);
-        },
-        sub ($size) { 'https://' . ('@' x $size) },
-        sub ($size) { 'Basic ' . ('A' x $size) },
-      ) {
-        linear_ok(
-          sub ($size) {
-            my $text = $text_of->($size);
-            sub { $scrubber->text($text) }
-          },
-          2048,
-          substr($text_of->(3), 0, 40)
-        );
-      }
-    };
-
     it 'scrubs the values of params() and breadcrumbs' => sub {
       my %data = (
         endpoint => 'https://admin:hunter2@api.example.com/v1?token=abc&x=1',
@@ -641,25 +608,6 @@ describe 'Sentry::DataScrubber' => sub {
           q{$args{password} //= '[Filtered]'; $o->{token} ||= "[Filtered]"; }
           . q{$pin .= '[Filtered]';},
         ];
-    };
-
-    it 'takes linear time' => sub {
-      for my $code_of (
-        sub ($size) { 'a-' x $size },
-        sub ($size) { 'password=q(' x $size },
-        sub ($size) { q{token='\'} x $size },
-        sub ($size) { q{a="b='c=q(} x $size },
-        sub ($size) { 'x' . (' ' x $size) . '=' },
-      ) {
-        linear_ok(
-          sub ($size) {
-            my $code = $code_of->($size);
-            sub { $scrubber->source_code($code) }
-          },
-          2048,
-          substr($code_of->(3), 0, 40)
-        );
-      }
     };
   };
 

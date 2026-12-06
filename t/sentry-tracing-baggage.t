@@ -2,7 +2,6 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::LinearTime        qw(linear_ok);
 use Sentry::Tracing::Baggage qw(sentry_entries with_sentry_entries);
 
 describe 'Sentry::Tracing::Baggage' => sub {
@@ -18,15 +17,8 @@ describe 'Sentry::Tracing::Baggage' => sub {
       is_deeply [sentry_entries(undef), sentry_entries('')], [{}, {}];
     };
 
-    # Within the 8192 bytes that are read
-    it 'parses members in linear time' => sub {
-      linear_ok(
-        sub ($size) {
-          my $member = 'sentry-a=x' . (' ' x $size) . 'y';
-          sub { sentry_entries($member) }
-        },
-        2000
-      );
+    # Within the 8192 bytes that are read; linear time: t/linear-work.t
+    it 'parses members with long runs of spaces' => sub {
       is_deeply sentry_entries('sentry-a=x' . (' ' x 8100) . 'y'),
         { a => 'x' . (' ' x 8100) . 'y' };
     };

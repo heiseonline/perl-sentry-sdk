@@ -3,7 +3,6 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use DBI;
-use Local::LinearTime qw(linear_ok);
 use Local::Match      qw(is_matching timestamp);
 use Local::Mock       qw(spy);
 use Local::Client     qw(init_db_client);
@@ -629,19 +628,13 @@ describe 'Sentry::Integration::DBI' => sub {
       ];
   };
 
-  it 'reads the data source in linear time' => sub {
-    my $source_of = sub ($size) {
-      'dbname=x' . (' ' x $size) . 'y host=db' . (' ' x $size) . 'z';
-    };
-    linear_ok(
-      sub ($size) {
-        my $source = $source_of->($size);
-        sub { Sentry::Integration::DBI::_connection_data($source) }
-      },
-      2048
-    );
+  # Linear time: t/linear-work.t
+  it 'reads a data source with long runs of spaces' => sub {
+    my $spaces = ' ' x 16384;
     is_deeply +{
-      Sentry::Integration::DBI::_connection_data($source_of->(16384)) },
+      Sentry::Integration::DBI::_connection_data(
+        "dbname=x${spaces}y host=db${spaces}z")
+      },
       {
         'db.namespace'   => 'x' . (' ' x 16384) . 'y',
         'server.address' => 'db' . (' ' x 16384) . 'z'
