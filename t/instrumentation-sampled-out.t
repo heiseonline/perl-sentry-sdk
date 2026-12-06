@@ -90,8 +90,9 @@ describe 'An instrumented call in a trace sampled out' => sub {
           {
             url                         => 'http://api.example.com/items/1',
             'http.request.method'       => 'GET',
-            'http.query'                => 'token=[Filtered]',
+            'http.query'                => '?token=[Filtered]',
             'http.response.status_code' => 200,
+            'http.response.body.size'   => 2,
           }
         ]],
         [{ reason => 'sample_rate', category => 'span', quantity => 2 }],
