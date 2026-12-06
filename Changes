@@ -321,9 +321,23 @@ Revision history for Sentry-SDK
     - Sentry::Test keeps the options it forces and those the application
       gave last itself: Sentry::Options->force, with_forced and
       last_given are gone.
+    - The way of an event through the client is a pipeline of named steps
+      (Sentry::Client::EventPipeline): ignore_errors, sample_rate,
+      defaults, attach_stacktrace, serialize_stacktraces, capture_context,
+      attachments, scope, error_processors, integrations,
+      event_processors, normalize, scrub, before_send, tags, grouping,
+      session and send; feedback skips filtering, sampling, stack traces,
+      grouping and sessions. The debug log names the step that dropped an
+      event, the error log the step that failed. Sentry::Scope->apply_to_event
+      only applies the data of the scope, the processors are steps of the
+      client; Sentry::Client->apply_integrations is gone.
 
   Fixes
 
+    - An event processor or process_event returning something other than
+      the event or undef no longer drops the event as an internal SDK
+      error: it costs its changes only, as when it dies. before_send
+      doing so drops the event as a callback error, as when it dies.
     - A request that failed in the SDK or its HTTP client rather than on
       the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
       URL, proxy or CA bundle, a response body beyond what the SDK keeps,

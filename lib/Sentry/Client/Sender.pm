@@ -15,6 +15,15 @@ has transport => undef;
 has dsn       => undef;    # a Sentry::DSN, undef without one
 has sdk       => undef;    # the sdk metadata of the envelope headers
 
+# An error, message or feedback, with the items that come with it
+# (attachments) and the dynamic sampling context of its trace
+sub send_event ($self, $event, $sampling_context, @items) {
+  $self->transport->send_envelope(Sentry::Envelope->for_event(
+    $event, $self->dsn, $sampling_context, @items
+  ));
+  return;
+}
+
 sub send_items ($self, @items) {
   while (my @batch = splice @items, 0, _MAX_ITEMS_PER_ENVELOPE) {
     $self->transport->send_envelope(
@@ -72,7 +81,9 @@ Sentry::Client::Sender - Internal: sends items through a client's transport
 Internal; not part of the public API, may change without notice.
 C<send_items> sends L<Sentry::Envelope::Item>s in envelopes of at most 100
 items, C<send_items_in_trace($dynamic_sampling_context, @items)> with the
-C<trace> envelope header. C<record_lost_item> and C<record_lost_event> pass a loss on to the
+C<trace> envelope header. C<send_event($event, $dynamic_sampling_context,
+@items)> sends an event with the items that come with it (attachments).
+C<record_lost_item> and C<record_lost_event> pass a loss on to the
 transport's client reports and log instead of dying if that fails.
 
 =cut

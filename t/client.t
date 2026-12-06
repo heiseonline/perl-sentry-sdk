@@ -858,6 +858,22 @@ describe 'Sentry::Client' => sub {
         is_deeply $processed_by->(), [[qw(error first second global scope)]];
       };
 
+    it 'runs without the error processors for events without exception' =>
+      sub {
+        my $scope = Sentry::Scope->new;
+        $scope->add_error_processor(
+          sub ($event, $) {
+            push $event->{extra}{processed_by}->@*, 'error';
+            return $event;
+          }
+        );
+
+        $client_with->($processing->('integration'))
+        ->capture_message('hello', undef, undef, $scope);
+
+        is_deeply $processed_by->(), [['integration']];
+      };
+
     it 'gets the client; other clients do not apply it' => sub {
       my ($integration) = $processing->('integration');
       my $client        = $client_with->($integration);
@@ -966,8 +982,8 @@ describe 'Sentry::Client' => sub {
         [
           $expected,
           [
-              '[Sentry] My::Integration::Dropping failed to process the event,'
-            . ' keeping it as it was: broken'
+              '[Sentry] My::Integration::Dropping failed, keeping the event as'
+            . ' it was: broken'
           ],
           []
         ];
@@ -1066,13 +1082,17 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'of the SDK are logged and return undef' => sub {
-      stub('Sentry::Client', '_prepare_event', sub { die "sdk broken\n" });
+      stub('Sentry::Client::EventPipeline',
+        '_step_normalize', sub { die "sdk broken\n" });
 
       my $event_id;
       my $stderr = stderr_of { $event_id = $client->capture_message('x') };
 
       is_deeply [$event_id, $stderr],
-        [undef, "[Sentry] ERROR: Capturing the event failed: sdk broken\n"];
+        [
+          undef,
+          "[Sentry] ERROR: normalize failed, dropping the event: sdk broken\n"
+        ];
     };
   };
 
@@ -1115,7 +1135,8 @@ describe 'Sentry::Client' => sub {
     it 'count failures of callbacks and of the SDK' => sub {
       $client = with_options($client, before_send => sub { die "broken\n" });
       stderr_of { $client->capture_message('x') };
-      stub('Sentry::Client', '_prepare_event', sub { die "sdk broken\n" });
+      stub('Sentry::Client::EventPipeline',
+        '_step_normalize', sub { die "sdk broken\n" });
       stderr_of { $client->capture_event({ message => 'y' }) };
 
       is_deeply $transport->discarded_events,

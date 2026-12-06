@@ -268,19 +268,6 @@ describe 'Sentry::Scope' => sub {
 
       is_deeply Sentry::Scope::get_global_event_processors, [$processor];
     };
-
-    it 'uses the global event processor' => sub {
-      my $processor = sub ($event, $hint = undef) {
-        $event->{foo} = 'bar';
-        return $event;
-      };
-      Sentry::Scope::add_global_event_processor($processor);
-
-      my $event
-        = $scope->apply_to_event({ level => Sentry::Severity->Fatal });
-
-      is $event->{foo}, 'bar';
-    };
   };
 
   describe 'set_transaction_name()' => sub {
@@ -547,27 +534,6 @@ describe 'Sentry::Scope' => sub {
           },
           1
         ];
-    };
-  };
-
-  describe 'error processors' => sub {
-    before each => sub {
-      $scope->add_error_processor(
-        sub ($event, $hint) {
-          $event->{processed} = 1;
-          return $event;
-        }
-      );
-    };
-
-    it 'process events with an exception' => sub {
-      my $event = $scope->apply_to_event({ exception => { values => [] } });
-
-      is $event->{processed}, 1;
-    };
-
-    it 'ignore other events' => sub {
-      ok !exists $scope->apply_to_event({ message => 'foo' })->{processed};
     };
   };
 

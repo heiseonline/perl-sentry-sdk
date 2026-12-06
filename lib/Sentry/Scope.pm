@@ -9,7 +9,6 @@ use Sentry::Scope::Context              ();
 use Scalar::Util                        qw(looks_like_number refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
-use Sentry::Hook                        qw(returned_event);
 use Sentry::Logger                      qw(logger);
 use Sentry::Severity                    ();
 use Sentry::Options                     ();
@@ -829,10 +828,9 @@ sub _apply_feature_flags ($self, $event) {
   return;
 }
 
-# Applies the scope data to the given event object. This also applies the event
-# processors stored in the scope internally. Some implementations might want to
-# set a max breadcrumbs count here.
-sub apply_to_event ($self, $event, $hint = undef, $client = undef) {
+# The data of the scope; its processors are steps of the client's
+# Sentry::Client::EventPipeline. In place: the client passes a copy.
+sub apply_to_event ($self, $event) {
   merge($event, $self, 'extra')    if $self->extra;
   merge($event, $self, 'tags')     if $self->tags;
   merge($event, $self, 'user')     if $self->user;
@@ -864,36 +862,6 @@ sub apply_to_event ($self, $event, $hint = undef, $client = undef) {
     ($event->{breadcrumbs} // [])->@*,
     map { +{ $_->%* } } $self->breadcrumbs->@*
   ];
-
-  # Error processors first, like in sentry-python; then the integrations,
-  # which sentry-python registers as the first global processors
-  my @event_processors = (
-    (
-      ref $event->{exception} eq 'HASH' ? $self->error_event_processors->@*
-      : ()
-    ),
-    $client
-    ? sub ($event, $hint) { $client->apply_integrations($event, $hint) }
-    : (),
-    get_global_event_processors()->@*,
-    $self->event_processors->@*,
-  );
-
-  # Returning undef drops the event. A processor that dies or returns no
-  # event costs its changes, not the event, like sentry-python's
-  # capture_internal_exceptions.
-  foreach my $processor (@event_processors) {
-    my $given = $event;
-    $event = try_catch(
-      sub { returned_event($processor->($event, $hint)) },
-      sub ($error) {
-        logger->log(
-          "An event processor failed, keeping the event as it was: $error");
-        return $given;
-      }
-    );
-    return undef if !defined $event;
-  }
 
   return $event;
 }
@@ -1219,12 +1187,11 @@ Starts a span as this scope's span, see L<Sentry::SDK/"start_span">.
 
 =head2 apply_to_event
 
-  my $event = $scope->apply_to_event(\%event, \%hint, $client);
+  my $event = $scope->apply_to_event(\%event);
 
-Applies the data of this scope to an event and runs the event processors,
-with L<Sentry::Integration::Base/"process_event"> of the integrations of
-C<$client> after the error processors (see there for the order). Used by
-the client.
+Applies the data of this scope to an event and returns it. Its event
+processors run in the steps of L<Sentry::Client::EventPipeline>, as do
+the error processors and the global event processors.
 
 =head2 update
 
