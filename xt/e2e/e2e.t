@@ -114,7 +114,7 @@ END {
   my $status = $?;    # the test's exit status, which system() would replace
 
   # What the SDK warned about in the services, e.g. why it could not send
-  if (@compose && $status) {
+  if (@compose && !Test::More->builder->is_passing) {
     my @warnings = grep { /\[Sentry[^\]]*\] (?:WARNING|ERROR)/ } qx{@compose logs --no-color 2>&1};
     diag "SDK warnings of the services:\n", @warnings ? @warnings : "none\n";
   }
