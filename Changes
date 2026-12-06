@@ -972,6 +972,22 @@ Revision history for Sentry-SDK
 
     Event data
 
+    - Frames of code compiled by a string eval (perl names their file
+      "(eval N)") were all application code (in_app), also those of
+      subroutines a library makes with one, e.g. HTTP::Tiny's get and
+      friends: Sentry showed them among the application's frames and
+      grouped by them. They are application code now if the code that
+      compiled them is: the file in their name ("(eval N)[FILE:LINE]"), else
+      the file of their package if loaded, else the code running the eval on
+      the stack. Templates Template Toolkit compiles without FILE_INFO stay
+      application code (new Sentry::Stacktrace->register_template_package
+      for integrations of template engines). Such frames no longer get
+      source lines, which a file named like the eval in the working
+      directory supplied. Issues whose frames include library evals may
+      regroup once.
+    - A frame at a line past the end of its file (or of a file that does
+      not exist) made later frames of the same file get empty lines as
+      post-context.
     - Perl's native booleans (!!1, builtin::true) are boolean attributes
       of spans and logs on Perl 5.36 as well, e.g. Debian 12's: they were
       sent as the string "1", as only Perl 5.38 on tells them apart

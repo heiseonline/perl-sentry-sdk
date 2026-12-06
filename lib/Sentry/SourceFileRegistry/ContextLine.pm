@@ -16,7 +16,11 @@ sub _get_lower_bound ($self, $line) {
   return [] if $to < 0;
 
   my @line_range = uniq(map { $_ >= 0 ? $_ : 0 } ($from .. $to));
-  return [grep {defined} @{ $self->_lines }[@line_range]];
+
+  # Not grep over a slice: it aliases the elements, which creates those past
+  # the end, and later contexts of the file would list them as lines
+  my $lines = $self->_lines;
+  return [grep {defined} map { $lines->[$_] } @line_range];
 }
 
 sub _get_upper_bound ($self, $line) {

@@ -53,6 +53,26 @@ describe 'Sentry::SourceFileRegistry::ContextLine' => sub {
       }
     );
   };
+
+  # A line past the end (a stale frame, a file that does not exist) must not
+  # make lines up for later frames of the same file
+  it 'leaves lines past the end alone' => sub {
+    $context->get(12);
+
+    is_deeply [$context->get(8), $context->get(1)],
+      [
+        {
+          pre_context  => [qw(line6 line7)],
+          context_line => 'line8',
+          post_context => [qw(line9)],
+        },
+        {
+          pre_context  => [],
+          context_line => 'line1',
+          post_context => [qw(line2 line3)],
+        }
+      ];
+  };
 };
 
 runtests;
