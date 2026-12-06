@@ -4,7 +4,7 @@
 
 **Errors, traces, logs and metrics from Perl applications to Sentry, built to Sentry's SDK specification.**
 
-One line of setup, no instrumentation code: errors arrive, and with a sample rate, a release and `enable_logs` set, so do traces with spans from 25 libraries, release health and your logs.
+One line of setup, no instrumentation code. Errors arrive right away; traces, release health and logs as soon as you set a sample rate, a release and `enable_logs`.
 
 [![CI](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml)
 [![CPAN](https://img.shields.io/cpan/v/Sentry-SDK?label=CPAN)](https://metacpan.org/dist/Sentry-SDK)
