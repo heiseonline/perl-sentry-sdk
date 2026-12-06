@@ -13,6 +13,7 @@ use Sentry::Transport::ClientReports
 use List::Util                          qw(any max);
 use Sentry::Transport::Connection       ();
 use Sentry::Transport::Request          ();
+use Sentry::Transport::Retry            ();
 use Sentry::Transport::Sender::HttpTiny ();
 use Sentry::Transport::Sender::Mojo     ();
 use Sentry::Transport::State            ();
@@ -73,6 +74,9 @@ has background_sender => undef;
 
 # What the sender process may take to send what it got when it ends
 has shutdown_timeout => 2;
+
+# Whether this is the transport of a sender process
+has _is_sender_process => !!0;
 
 has _connection => sub ($self) {
   return Sentry::Transport::Connection->new(
@@ -146,9 +150,10 @@ sub from_options ($class, $options) {
 # _sender_process_config of a transport of the worker
 sub for_sender_process ($class, $config) {
   my $self = $class->new(
-    dsn               => Sentry::DSN->parse($config->{dsn}),
-    background_sender => 0,
-    _sentry_client    => $config->{sentry_client},
+    dsn                => Sentry::DSN->parse($config->{dsn}),
+    background_sender  => 0,
+    _is_sender_process => !!1,
+    _sentry_client     => $config->{sentry_client},
     map { ($_ => $config->{$_}) }
       qw(http_timeout shutdown_timeout transport_compression_level),
     qw(send_client_reports transport_queue_size)
@@ -313,8 +318,7 @@ sub _sends_in_background ($self) {
 # Sends without holding back, the request ending by $deadline (a
 # Sentry::Deadline) at the latest. Also called by Sentry::Transport::Queue.
 sub send_now ($self, $envelope, $deadline = undef) {
-  my @requests = map { $_->deadline($deadline) } $self->_request_for($envelope);
-  for my $request ($self->_send(@requests)) {
+  for my $request ($self->_send($self->_request_for($envelope, $deadline))) {
     logger->warn(
       'Too many envelopes pending, dropping ' . $request->description,
       __PACKAGE__);
@@ -373,8 +377,9 @@ sub _send_blocking ($self, @requests) {
   return;
 }
 
-# The request for what may be sent of the envelope, if anything
-sub _request_for ($self, $envelope) {
+# The request for what may be sent of the envelope, if anything, done by
+# $deadline (a Sentry::Deadline) if given
+sub _request_for ($self, $envelope, $deadline) {
   my $state       = $self->_state;
   my $description = _describe($envelope);
   my $rate_limits = $state->rate_limits;
@@ -409,10 +414,24 @@ sub _request_for ($self, $envelope) {
     body        => $body,
     description => $description,
     envelope    => $envelope,
+    deadline    => $deadline,
+
+    retry       => $self->_retry($deadline),
     on_response => sub ($response, $request) {
       $self->_handle_response($state, $response, $request);
     },
   );
+}
+
+# Within http_timeout and the request's deadline. Longer only where the
+# application does not wait for it.
+sub _retry ($self, $deadline) {
+  $deadline
+    = Sentry::Deadline->earliest(Sentry::Deadline->after($self->http_timeout),
+      $deadline);
+  return $self->_is_sender_process || $self->_sends_in_background
+    ? Sentry::Transport::Retry->in_background($deadline)
+    : Sentry::Transport::Retry->waited($deadline);
 }
 
 sub _attach_client_report ($self, $state, $envelope, $now_or_never = 0) {
@@ -602,8 +621,9 @@ Sentry::Transport::Http - Sends envelopes to Sentry via HTTP
 =head1 DESCRIPTION
 
 The default L<Sentry::Transport>. It posts envelopes to the envelope
-endpoint of the DSN's Sentry, honors rate limits and suspends sending while
-Sentry fails. In processes serving many requests (see
+endpoint of the DSN's Sentry, honors rate limits, retries requests that
+failed without response for a transient reason (L<Sentry::Transport::Retry>)
+and suspends sending while Sentry fails. In processes serving many requests (see
 L<Sentry::SDK/"background_sender">) it hands envelopes to a sender process
 of its own (L<Sentry::Transport::SenderProcess>), inside
 a running L<Mojo::IOLoop> of an application using Mojolicious it sends in

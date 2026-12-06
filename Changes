@@ -195,6 +195,19 @@ Revision history for Sentry-SDK
       connection of its parent), and wait_until waits for a condition,
       checked as requests come instead of by polling. Built on perl's own
       modules, without Mojolicious.
+    - An envelope whose request fails without response for a reason that
+      may be gone a moment later (a refused, reset or unreachable
+      connection, one closed without response such as a kept connection
+      Sentry closed meanwhile) is sent again instead of being lost to the
+      first network error: in a sender process or Mojo::IOLoop after
+      about 0.2 and 1 second, where the application waits once after
+      about 0.2 seconds. All attempts stay within http_timeout from the
+      first one (or what flush or shutdown_timeout leave), so waiting for
+      a request is still bounded by http_timeout. Only an envelope whose
+      last attempt failed counts as lost (network_error) and towards
+      suspending sending. Responses of Sentry, failed name resolution,
+      TLS failures and failures the SDK causes itself are not retried. No
+      option: http_timeout already bounds it.
 
   Documentation
 

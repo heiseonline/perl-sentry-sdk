@@ -4,7 +4,8 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::Fork    qw(in_child);
-use Local::Mock    qw(stub wrap);
+use Local::HttpServer;
+use Local::Mock qw(stub wrap);
 use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
@@ -408,6 +409,112 @@ describe 'Sentry::Transport::Http' => sub {
       send_event(transport_with($other_http), {});
 
       is scalar $other_http->requests->@*, 0;
+    };
+  };
+
+  describe 'retrying' => sub {
+
+    # The deadline of each request's retries, by the system's clock at $now
+    my $retry_deadlines = sub ($now) {
+      my @left;
+      wrap(
+        'Mock::Sentry::Sender',
+        'send',
+        sub ($send, $sender, @requests) {
+          push @left, map { $_->retry->deadline->remaining } @requests;
+          return $send->($sender, @requests);
+        }
+      );
+      return \@left;
+    };
+
+    it 'gives each request retries within http_timeout and the deadline' =>
+      sub {
+        my $now  = 0;
+        my $left = $retry_deadlines->(\$now);
+        $transport->http_timeout(0.5);
+        with_system_clock(
+          \$now,
+          sub {
+            send_event($transport, {});
+            $transport->send_now(
+              Sentry::Envelope->for_event({}, $transport->dsn),
+              Sentry::Deadline->after(0.2));
+          }
+        );
+
+        is_deeply $left, [0.5, 0.2];
+      };
+
+    describe 'with HTTP::Tiny' => sub {
+      my $pauses;
+
+      before each => sub {
+        stub('Sentry::Util', 'random', sub () {0.5});
+        $pauses
+          = stub('Sentry::Transport::Sender::HttpTiny', '_pause', sub (@) { });
+      };
+
+      my $transport_for = sub ($server) {
+        return Sentry::Transport::Http->new(dsn =>
+            Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1'));
+      };
+
+      it 'sends an envelope again whose connection closed, losing nothing' =>
+        sub {
+          my $server    = Local::HttpServer->start('', Local::HttpServer->ok);
+          my $transport = $transport_for->($server);
+
+          send_event($transport, { message => 'retried' });
+
+          is_deeply [
+            scalar $server->requests->@*,
+            scalar $pauses->calls->@*,
+            $transport->client_reports->discarded_events,
+            $transport->_state->backoff->_failures
+          ],
+          [2, 1, [], 0];
+        };
+
+      # Where the application waits, once only
+      it 'counts an envelope lost once all attempts failed, as one failure' =>
+        sub {
+          my $server    = Local::HttpServer->start('', '');
+          my $transport = $transport_for->($server);
+
+          my $stderr = stderr_of { send_event($transport, {}) };
+
+          is_deeply [
+            scalar $server->requests->@*,
+            [map { $_->[1] } $pauses->calls->@*],
+            !!(
+              $stderr
+              =~ /\A\[Sentry::Transport::Http\] WARNING: Sending envelope failed: Unexpected end of stream[^\n]*\n\z/
+            ),
+            $transport->client_reports->discarded_events,
+            $transport->_state->backoff->_failures
+          ],
+          [
+            2,
+            [0.2],
+            !!1,
+            [{ reason => 'network_error', category => 'error', quantity => 1 }],
+            1
+          ];
+        };
+
+      it 'retries twice in a sender process' => sub {
+        my $server    = Local::HttpServer->start('', '', '');
+        my $transport = Sentry::Transport::Http->new(
+          dsn =>
+            Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1'),
+          _is_sender_process => !!1,
+        );
+
+        stderr_of { send_event($transport, {}) };
+
+        is_deeply [map { $_->[1] } $pauses->calls->@*], [0.2, 1];
+      };
     };
   };
 

@@ -1,6 +1,8 @@
 package Sentry::Transport::Request;
 use Sentry::Base -base;
 
+use Sentry::Deadline ();
+
 # An envelope ready to be posted, for the HTTP client sending it
 has url     => sub { die 'url is required' };
 has headers => sub { {} };
@@ -23,6 +25,23 @@ has background => 0;
 # sender's timeout allows (flush)
 has deadline => undef;
 
+# A Sentry::Transport::Retry if a failure without response may be retried
+has retry => undef;
+
+# For the senders: seconds to pause before sending again after $response,
+# undef if it is the last
+sub retry_pause ($self, $response) {
+  my $retry = $self->retry // return undef;
+  return $retry->pause_after($response);
+}
+
+# For the senders: the Sentry::Deadline an attempt must be done by, given
+# the seconds the sender allows a request
+sub attempt_deadline ($self, $timeout) {
+  return Sentry::Deadline->earliest(Sentry::Deadline->after($timeout),
+    $self->deadline, $self->retry ? $self->retry->deadline : ());
+}
+
 # For the senders
 sub respond ($self, $response) {
   $self->on_response->($response, $self);
@@ -42,6 +61,6 @@ Sentry::Transport::Request - Internal: an envelope ready to be posted
 Internal; not part of the public API, may change without notice. URL,
 headers and body of an envelope for the senders of
 L<Sentry::Transport::Http>, and the callback that gets the
-L<Sentry::Transport::Response>.
+L<Sentry::Transport::Response>, and its L<Sentry::Transport::Retry>.
 
 =cut

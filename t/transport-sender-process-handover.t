@@ -61,6 +61,16 @@ describe_sender_process sub {
 
     # Sentry answers only after the flush gave up: a flush overrunning its
     # timeout would wait until the server answers anyway (30 s)
+    # With a real pause, of at most a quarter of a second
+    it 'retries a connection closed without response itself' => sub {
+      my $sentry = Local::HttpServer->start('', Local::HttpServer->ok);
+      Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
+      Sentry::SDK->capture_message('retried');
+      my $flushed = Sentry::SDK->flush(10);
+
+      is_deeply [$flushed, sent($sentry)], [1, [qw(retried retried)]];
+    };
+
     it 'tells when flush runs out of time' => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->deferred);
       Sentry::SDK->init({

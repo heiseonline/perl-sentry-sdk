@@ -4,11 +4,13 @@ use Local::Spec;
 
 use Local::HttpServer;
 use Local::Fork qw(in_child);
-use Local::Mock qw(wrap);
+use Local::Mock qw(stub wrap);
 use Sentry::Test::Clock;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Request;
+use Sentry::Deadline;
 use Sentry::Transport::Response;
+use Sentry::Transport::Retry;
 use Sentry::Transport::Sender::HttpTiny;
 use Time::HiRes;
 
@@ -34,9 +36,10 @@ sub post ($url, %connection) {
   return post_with(sender($url, %connection), $url);
 }
 
-sub post_with ($sender, $url, $body = 'envelope') {
+sub post_with ($sender, $url, $body = 'envelope', %request) {
   my @responses;
   my $request = Sentry::Transport::Request->new(
+    %request,
     url         => $url,
     headers     => { 'X-Sentry-Auth' => 'Sentry sentry_key=key' },
     body        => $body,
@@ -248,6 +251,166 @@ it 'trusts the certificates of ca_certs' => sub {
   $server->requests;
 
   is $response->status, 200;
+};
+
+describe 'tells transient failures from final ones' => sub {
+  my $transient = sub ($response) {
+    return [$response->is_network_error, $response->is_transient];
+  };
+
+  it 'a refused connection is transient' => sub {
+    my $server = Local::HttpServer->start;
+    $server->requests;
+
+    my ($response) = post($server->url);
+
+    is_deeply $transient->($response), [1, !!1];
+  };
+
+  it 'a connection closed without response is transient' => sub {
+    my $server = Local::HttpServer->start('');
+
+    my ($response) = post($server->url);
+    $server->requests;
+
+    is_deeply $transient->($response), [1, !!1];
+  };
+
+  it 'a timeout is transient' => sub {
+    my $server = Local::HttpServer->start(undef);
+
+    my ($response) = post($server->url, timeout => TIMEOUT);
+    $server->stop;
+
+    is_deeply $transient->($response), [1, !!1];
+  };
+
+  it 'a certificate it does not trust is final' => sub {
+    my $server = Local::HttpServer->start_tls(Local::HttpServer->ok);
+
+    my ($response) = post($server->url);
+    $server->stop;
+
+    is_deeply $transient->($response), [1, !!0];
+  };
+
+  it 'failed name resolution is final' => sub {
+    is_deeply [
+      map { Sentry::Transport::Sender::HttpTiny::_is_transient($_) }
+        "Could not connect to 'sentry.invalid:443': nodename nor servname provided, or not known\n",
+      "Could not connect to 'sentry.invalid:443': Name or service not known\n",
+      ],
+      [!!0, !!0];
+  };
+
+  # The limit is the SDK's own: the same response would exceed it again
+  it 'a body beyond what it keeps is final' => sub {
+    my ($response) = kept_body('HTTP/1.1 429 Too Many Requests')->@*;
+
+    is_deeply $transient->($response), [1, !!0];
+  };
+};
+
+my $pauses;
+
+describe 'retrying' => sub {
+  before each => sub {
+    stub('Sentry::Util', 'random', sub () {0.5});
+    $pauses
+      = stub('Sentry::Transport::Sender::HttpTiny', '_pause', sub (@) { });
+  };
+
+  sub retry ($seconds = 10) {
+    return (
+      retry => Sentry::Transport::Retry->in_background(
+        Sentry::Deadline->after($seconds)
+      )
+    );
+  }
+
+  sub paused () {
+    return [map { $_->[1] } $pauses->calls->@*];
+  }
+
+  sub statuses (@responses) {
+    return [map { $_->status // $_->is_transient } @responses];
+  }
+
+  it 'sends again after a transient failure, on a new connection' => sub {
+    my $server = Local::HttpServer->start('', Local::HttpServer->ok);
+    my $url    = $server->url;
+
+    my @responses = post_with(sender($url), $url, 'envelope', retry());
+
+    is_deeply [statuses(@responses), scalar $server->requests->@*, paused()],
+      [[200], 2, [0.2]];
+  };
+
+  it 'responds with the last failure after two retries' => sub {
+    my $server = Local::HttpServer->start('', '', '', Local::HttpServer->ok);
+    my $url    = $server->url;
+
+    my @responses = post_with(sender($url), $url, 'envelope', retry());
+    $server->stop;
+
+    is_deeply [statuses(@responses), paused()], [[!!1], [0.2, 1]];
+  };
+
+  it 'does not retry what Sentry answered' => sub {
+    my $server
+      = Local::HttpServer->start(
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+        Local::HttpServer->ok);
+    my $url = $server->url;
+
+    my @responses = post_with(sender($url), $url, 'envelope', retry());
+    $server->stop;
+
+    is_deeply [statuses(@responses), paused()], [[503], []];
+  };
+
+  it 'does not retry a request without retry' => sub {
+    my $server = Local::HttpServer->start('', Local::HttpServer->ok);
+    my $url    = $server->url;
+
+    my @responses = post_with(sender($url), $url);
+    $server->stop;
+
+    is_deeply [statuses(@responses), paused()], [[!!1], []];
+  };
+
+  it 'does not retry once the pause would end past the deadline' => sub {
+    my $server = Local::HttpServer->start('', Local::HttpServer->ok);
+    my $url    = $server->url;
+
+    my @responses = post_with(sender($url), $url, 'envelope', retry(0.1));
+    $server->stop;
+
+    is_deeply [statuses(@responses), paused()], [[!!1], []];
+  };
+
+  # The application waits no longer than it would without retries
+  it 'ends every attempt by the deadline of the retries' => sub {
+    my $server = Local::HttpServer->start(undef);
+    my $url    = $server->url;
+
+    my $started = Time::HiRes::time;
+    my @responses
+      = post_with(sender($url, timeout => 5), $url, 'envelope', retry(TIMEOUT));
+    my $waited = Time::HiRes::time - $started;
+    $server->stop;
+
+    is_deeply [statuses(@responses), $waited >= TIMEOUT && $waited < 3],
+      [[!!1], !!1];
+  };
+};
+
+it 'pauses for real' => sub {
+  my $sender  = sender('http://127.0.0.1/');
+  my $started = Time::HiRes::time;
+  $sender->_pause(0.05);
+
+  ok Time::HiRes::time - $started >= 0.05;
 };
 
 it 'uses a client of its own in a forked child' => sub {

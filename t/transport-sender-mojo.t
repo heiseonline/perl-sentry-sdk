@@ -13,7 +13,9 @@ use Mojo::IOLoop;
 use Mojo::Server::Daemon;
 use Mojo::UserAgent ();
 use Local::Fork     qw(in_child);
-use Local::Mock     qw(hide stub);
+use Local::Mock     qw(hide stub wrap);
+use Mock::Mojo::Transaction;
+use POSIX ();
 use Sentry::Clock;
 use Sentry::DSN;
 use Sentry::Envelope;
@@ -159,6 +161,210 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     };
 
     like $stderr, qr/Sentry rejected envelope: 503/;
+  };
+
+  describe 'retrying' => sub {
+    my ($later, @due);
+
+    # The retries wait for the example instead of their pause
+    before each => sub {
+      @due = ();
+      stub('Sentry::Util', 'random', sub () {0.5});
+      $later = stub('Sentry::Transport::Sender::Mojo',
+        '_later', sub ($sender, $seconds, $cb) { push @due, $cb });
+      $http->defer(0);
+    };
+
+    my $run_due = sub () {
+      (shift @due)->() while @due;
+    };
+    my $refused = sub () {
+      return response(code => undef,
+        error => { message => 'Connection refused' });
+    };
+    my $paused = sub () {
+      return [map { $_->[1] } $later->calls->@*];
+    };
+
+    it 'sends again after the pause, pending until then' => sub {
+      $http->responses([$refused->(), response()]);
+      in_loop(sub { send_event($transport) });
+      my @before = ($sent->(), Sentry::Transport::Sender::Mojo::_pending());
+      $run_due->();
+
+      is_deeply [
+        @before, $sent->(), $paused->(),
+        Sentry::Transport::Sender::Mojo::_pending(),
+        $transport->client_reports->discarded_events
+        ],
+        [[1, 0], 1, [2, 0], [0.2], 0, []];
+    };
+
+    it 'counts the envelope lost once two retries failed' => sub {
+      $http->next_response($refused->());
+      my $stderr = stderr_of {
+        in_loop(sub { send_event($transport) });
+        $run_due->();
+      };
+
+      is_deeply [
+        $sent->(),
+        $paused->(),
+        [$stderr =~ /WARNING: Sending envelope failed/g],
+        $transport->client_reports->discarded_events
+        ],
+        [
+          [3, 0], [0.2, 1],
+          ['WARNING: Sending envelope failed'],
+          [{ reason => 'network_error', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    it 'does not retry what Sentry answered' => sub {
+      $http->next_response(response(code => 503));
+      stderr_of {
+        in_loop(sub { send_event($transport) })
+      };
+
+      is_deeply [$sent->(), $paused->()], [[1, 0], []];
+    };
+
+    it 'ends the request if scheduling the retry dies' => sub {
+      $http->responses([$refused->()]);
+      stub('Sentry::Transport::Sender::Mojo',
+        '_later', sub (@) { die "no timer\n" });
+      my $stderr = stderr_of {
+        in_loop(sub { send_event($transport) })
+      };
+
+      is_deeply [
+        $sent->(),
+        [$stderr =~ /Retrying failed: no timer/g],
+        Sentry::Transport::Sender::Mojo::_pending(),
+        $transport->client_reports->discarded_events
+        ],
+        [
+          [1, 0], ['Retrying failed: no timer'],
+          0, [{ reason => 'network_error', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    it 'counts the envelope lost and gives up if posting again dies' => sub {
+      $http->responses([$refused->()]);
+      my $posts = 0;
+      wrap(
+        'Mock::Mojo::UserAgent',
+        'post',
+        sub ($post, @arguments) {
+          die "broken\n" if ++$posts > 1;
+          return $post->(@arguments);
+        }
+      );
+      my $stderr = stderr_of {
+        in_loop(sub { send_event($transport) });
+        $run_due->();
+      };
+      my ($usable)
+        = in_loop(sub { Sentry::Transport::Sender::Mojo->is_usable });
+
+      is_deeply [
+        $posts,
+        $usable,
+        [$stderr =~ /Sending again failed: broken/g],
+        Sentry::Transport::Sender::Mojo::_pending(),
+        $transport->client_reports->discarded_events
+        ],
+        [
+          2, 0, ['Sending again failed: broken'],
+          0, [{ reason => 'network_error', category => 'error', quantity => 1 }]
+        ];
+    };
+
+    # Without reset event the reset drops the timer, which the stub is not
+    it 'forgets a retry due in a loop since reset' => sub {
+      my $emits_reset;
+      Mojo::IOLoop->singleton->once(reset => sub { $emits_reset = 1 });
+      Mojo::IOLoop->reset;
+      return pass 'Mojolicious emits no reset event' if !$emits_reset;
+
+      $http->responses([$refused->(), response()]);
+      in_loop(sub { send_event($transport) });
+      Mojo::IOLoop->reset;
+      $run_due->();
+
+      is_deeply $sent->(), [1, 0];
+    };
+
+    describe 'tells transient failures from final ones' => sub {
+      my $transient = sub ($message, $code = undef) {
+        return Sentry::Transport::Sender::Mojo::_response(
+          Mock::Mojo::Transaction->new(
+            req => undef,
+            res => response(code => $code, error => { message => $message })
+          )
+        )->is_transient;
+      };
+
+      it 'connecting, resets, closes and timeouts are transient' => sub {
+        my @errors = (
+          (
+            map { local $! = $_; "$!" } POSIX::ECONNREFUSED(),
+            POSIX::ECONNRESET(), POSIX::EHOSTUNREACH(), POSIX::ETIMEDOUT()
+          ),
+          'Connect timeout',
+          "Can't connect: Connection refused",
+          'Premature connection close',
+          'Inactivity timeout',
+          'Request timeout',
+        );
+
+        is_deeply [map { $transient->($_) } @errors], [(!!1) x @errors];
+      };
+
+      it 'name resolution, TLS failures, limits and answers are final' =>
+        sub {
+          is_deeply [
+            $transient->(
+            'SSL connect attempt failed error:0A000086:SSL routines::certificate verify failed'
+            ),
+            $transient->('Maximum message size exceeded'),
+            $transient->(
+              "Can't connect: nodename nor servname provided, or not known"),
+            $transient->("Can't resolve: no such host"),
+            $transient->('Service Unavailable', 503),
+          ],
+          [!!0, !!0, !!0, !!0, !!0];
+        };
+    };
+  };
+
+  it 'pauses before a retry on a timer of the loop' => sub {
+    my $timers = stub('Mojo::IOLoop', 'timer', sub (@) {'id'});
+    my $cb     = sub { };
+    Sentry::Transport::Sender::Mojo->new(connection => connection())
+      ->_later(0.2, $cb);
+
+    is_deeply $timers->calls, [['Mojo::IOLoop', 0.2, $cb]];
+  };
+
+  it 'retries a connection closed without response, losing nothing' => sub {
+    my $server = Local::HttpServer->start('', Local::HttpServer->ok);
+    stub('Sentry::Transport::Sender::Mojo',
+      '_later',
+      sub ($sender, $seconds, $cb) { Mojo::IOLoop->timer(0 => $cb) });
+    my $transport = Sentry::Transport::Http->new(
+      dsn =>
+        Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1'),
+      _sender => $blocking,
+    );
+    in_loop(sub { send_event($transport) });
+    my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
+
+    is_deeply [
+      $flushed,  scalar $server->requests->@*,
+      $sent->(), $transport->client_reports->discarded_events
+      ],
+      [!!1, 2, [0, 0], []];
   };
 
   describe 'if Mojolicious does not work as expected' => sub {

@@ -8,8 +8,11 @@ use constant {
 };
 
 # What the transport needs to know of a response to an envelope, whatever
-# HTTP client sent it. Without status the request failed: error says why.
+# HTTP client sent it. Without status the request failed: error says why,
+# transient whether it may be gone a moment later (only the sender knows
+# its client's errors).
 has [qw(status error rate_limits retry_after)];
+has transient => !!0;
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -31,6 +34,11 @@ sub is_success ($self) {
 
 sub is_network_error ($self) {
   return !defined $self->status;
+}
+
+# Worth sending again (see Sentry::Transport::Retry)
+sub is_transient ($self) {
+  return $self->is_network_error && !!$self->transient;
 }
 
 sub is_rate_limited ($self) {
@@ -55,6 +63,9 @@ Sentry::Transport::Response - Internal: the response to an envelope
 Internal; not part of the public API, may change without notice. What
 L<Sentry::Transport::Http> needs to know of a response, whatever HTTP
 client sent the request: status, rate limit headers, or the error of a
-failed request (without the credentials it may quote).
+failed request (without the credentials it may quote) and whether that
+failure is transient, such as a refused or reset connection or a timeout,
+rather than one that would happen again, such as a certificate that is
+not trusted.
 
 =cut
