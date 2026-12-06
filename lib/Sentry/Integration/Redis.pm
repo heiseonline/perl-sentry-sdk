@@ -6,11 +6,12 @@ use Sentry::Instrumentation qw(guarded);
 use Hash::Util::FieldHash qw(fieldhash);
 use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
-  qw(byte_size cache_span_context host_and_port);
+  qw(byte_size cache_span_context host_and_port ttl);
 use Sentry::DataScrubber             ();
 use Sentry::Guard                    ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::JSON                     qw(false true);
+use Sentry::Util                     qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
@@ -19,11 +20,12 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 sub origin ($self) {'auto.db.redis'}
 
 # Keys starting with one of these are cache entries: their GET, MGET, SET,
-# SETEX, DEL and UNLINK get a span for Sentry's Caches insight as well
+# SETEX, PSETEX, DEL and UNLINK get a span for Sentry's Caches insight as
+# well
 has cache_prefixes => sub { [] };
 
-# Spans follow sentry-python's Redis integration: the command with its key,
-# never the values, which may be anything the application stores
+# Spans name the command with its key, never the values, which may be
+# anything the application stores
 use constant { _FILTERED => '[Filtered]', _MAX_ARGS => 10, };
 
 # Commands whose first argument is no key, but a credential
@@ -43,12 +45,25 @@ my %CACHE_OP = (
   MGET   => 'cache.get',
   SET    => 'cache.put',
   SETEX  => 'cache.put',
+  PSETEX => 'cache.put',
   DEL    => 'cache.remove',
   UNLINK => 'cache.remove',
 );
 
-# The value of SET key value [options] and SETEX key seconds value
-my %VALUE_INDEX = (SET => 1, SETEX => 2);
+# The value of SET key value [options], SETEX key seconds value and PSETEX
+# key milliseconds value
+my %VALUE_INDEX = (SET => 1, SETEX => 2, PSETEX => 2);
+
+use constant _MS_PER_SECOND => 1000;
+
+# The expiry options of SET, as ttl() of Sentry::Instrumentation::Cache
+# takes them
+my %SET_EXPIRY = (
+  EX   => sub ($n) { (in => $n) },
+  PX   => sub ($n) { (in => $n / _MS_PER_SECOND) },
+  EXAT => sub ($n) { (at => $n) },
+  PXAT => sub ($n) { (at => $n / _MS_PER_SECOND) },
+);
 
 # Redis::Fast keeps the server in C; it is recorded when the client sets it
 fieldhash my %Fast_server;
@@ -151,6 +166,9 @@ sub _command ($self, $client, $redis, $name, $args, $cb, $call,
       category => 'redis',
       message  => $described->{query},
       data     => { 'db.operation.name' => $described->{name} },
+      $described->{parameterized}
+      ? (parameterized => { message => $described->{query} })
+      : (),
     })
       if $self->breadcrumbs;
     return $described;
@@ -239,37 +257,45 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
     my ($subcommand, @rest) = $args->@*;
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
   }
-  my $query   = _safe_command($name, $args);
-  my %command = (name => $name, args => $args, query => $query);
+  # Without send_default_pii, the query is parameterized and not scrubbed:
+  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+  my $parameterized = _safe_command($name, $args, \&parameterize_key);
+  my $as_is = !Sentry::DataScrubber->from_current_client->send_default_pii;
+  my $query
+    = $as_is ? $parameterized : _safe_command($name, $args, sub ($key) {$key});
+  my %command
+    = (name => $name, args => $args, query => $query, parameterized => $as_is,);
   return \%command if !$spans;
+  my %text = ('db.query.text' => $query);
 
   my ($host, $port) = host_and_port($CLIENT{$client}{server}->($redis));
   my $database = $CLIENT{$client}{database}->($redis) // 0;
   $command{db} = {
     op          => 'db.redis',
-    description => $query,
+    description => $parameterized,
     data        => {
       'db.system.name'    => 'redis',
       'db.driver.name'    => $client,
       'db.operation.name' => $name,
       'db.namespace'      => "$database",
-      'db.query.text'     => $query,
+      $as_is ? () : %text,
       defined $host
       ? ('server.address' => $host, 'server.port' => $port)
       : (),
     },
+    parameterized => $as_is ? \%text : {},
   };
 
   my $op       = $CACHE_OP{$name};
   my @keys     = !$op ? () : $MULTI_KEY{$name} ? $args->@* : $args->[0];
   my $prefixes = $self->cache_prefixes;
-  $command{cache} = cache_span_context(
-    $op, \@keys,
-    'db.query.text' => $query,
-    defined $host
-    ? ('network.peer.address' => $host, 'network.peer.port' => $port)
-    : ()
-    )
+  $command{cache} = {
+    cache_span_context($op, \@keys, $as_is ? () : %text,
+      defined $host
+      ? ('network.peer.address' => $host, 'network.peer.port' => $port)
+      : ())->%*,
+    parameterized => $as_is ? \%text : {},
+    }
     if any {
       my $key = $_;
       defined $key && any { index($key, $_) == 0 } $prefixes->@*
@@ -278,16 +304,15 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
   return \%command;
 }
 
-# As shown in Sentry: the key (see Sentry::DataScrubber), but neither
-# values nor credentials
-sub _safe_command ($name, $args) {
-  my $scrubber = Sentry::DataScrubber->from_current_client;
-  my $shown    = min(scalar $args->@*, _MAX_ARGS);
+# As shown in Sentry: the key as $shown->($key), but neither values nor
+# credentials
+sub _safe_command ($name, $args, $shown) {
+  my $count = min(scalar $args->@*, _MAX_ARGS);
   return join ' ', $name, map {
     $_ == 0 && !$SECRET_ARGS{$name}
-      ? "'" . ($scrubber->key($args->[0]) // '') . "'"
+      ? "'" . ($shown->($args->[0]) // '') . "'"
       : _FILTERED
-  } 0 .. $shown - 1;
+  } 0 .. $count - 1;
 }
 
 # Failed commands tell nothing about the cache: a hit rate counting them as
@@ -307,10 +332,29 @@ sub _set_cache_data ($span, $name, $args, $failed, $reply) {
     my $value = $args->[$VALUE_INDEX{$name}];
     $span->set_attribute('cache.item_size' => byte_size($value))
       if defined $value;
+    my $ttl = _ttl($name, $args);
+    $span->set_attribute('cache.ttl' => $ttl) if defined $ttl;
   } else {
     $span->set_attribute('cache.write' => $reply ? true : false);
   }
   return;
+}
+
+# Of the expiry a write sets; none for a key that never expires or keeps
+# its time to live (KEEPTTL)
+sub _ttl ($name, $args) {
+  my $number = qr/\A[0-9]+\z/;
+  if ($name eq 'SET') {
+    for my $i (2 .. $#$args - 1) {
+      my $expiry = $SET_EXPIRY{ uc($args->[$i] // '') } or next;
+      my $n      = $args->[$i + 1];
+      return defined $n && $n =~ $number ? ttl($expiry->($n)) : undef;
+    }
+    return undef;
+  }
+  my $n = $args->[1];    # SETEX and PSETEX: key, time, value
+  return undef if !defined $n || $n !~ $number;
+  return ttl(in => $name eq 'PSETEX' ? $n / _MS_PER_SECOND : $n);
 }
 
 # SET with NX or XX replies nil if it did not write; with GET, it replies the
@@ -344,19 +388,22 @@ Sentry::Integration::Redis - Spans and breadcrumbs for Redis commands
 =head1 DESCRIPTION
 
 Enabled by default. Records every command sent by L<Redis> or
-L<Redis::Fast> as span (op C<db.redis>) and breadcrumb (category C<redis>),
-like sentry-python. The span is named after the command with its first
-argument, usually the key; further arguments, i.e. values, are replaced by
-C<[Filtered]>, as are the arguments of C<AUTH>. Without
-L<Sentry::SDK/send_default_pii>, the parts of the key that look like ids or
-tokens (e.g. session ids) are replaced by C<*>. Commands with a
+L<Redis::Fast> as span (op C<db.redis>) and breadcrumb (category C<redis>).
+The span is named after the command with its first argument, usually the
+key; further arguments, i.e. values, are replaced by C<[Filtered]>, as are
+the arguments of C<AUTH>. In the name, the parts of the key that look like
+ids or tokens (e.g. session ids) are replaced by C<*>, as span names are
+not scrubbed on the server (see
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#unscrubbable-fields>);
+C<db.query.text> and the breadcrumb are the same text, with
+L<Sentry::SDK/send_default_pii> with the key as it is. Commands with a
 subcommand count it to the command, e.g. C<OBJECT ENCODING 'user:*'>.
-Spans carry the attributes sentry-python sends: C<db.system.name>
-(C<redis>), C<db.driver.name> (the client class), C<db.operation.name> (the
-command), C<db.namespace> (the database index), C<db.query.text> (the
-span's name) and C<server.address> and C<server.port> of TCP connections;
-cache spans C<db.query.text> as well. Breadcrumbs carry C<db.operation.name>. Failed commands
-get the status C<error>.
+Spans carry the attributes C<db.system.name> (C<redis>), C<db.driver.name>
+(the client class), C<db.operation.name> (the command), C<db.namespace>
+(the database index), C<db.query.text> and C<server.address> and
+C<server.port> of TCP connections; cache spans C<db.query.text> as well.
+Breadcrumbs carry C<db.operation.name>. Failed commands get the status
+C<error>.
 
 Commands with a callback (pipelining) are recorded as well: their spans end
 when the reply has been read, e.g. by C<wait_all_responses>. Each command
@@ -381,8 +428,10 @@ See also L<Sentry::Integration::Base/"ATTRIBUTES">.
 Redis used as cache: commands on keys starting with one of these prefixes
 get a span for Sentry's Caches insight as well, around their C<db.redis>
 span: C<cache.get> for C<GET> and C<MGET> (with C<cache.hit> and
-C<cache.item_size>), C<cache.put> for C<SET> and C<SETEX> (with
-C<cache.write> and C<cache.item_size>), C<cache.remove> for C<DEL> and
+C<cache.item_size>), C<cache.put> for C<SET>, C<SETEX> and C<PSETEX> (with
+C<cache.write>, C<cache.item_size> and, if they set an expiry,
+C<cache.ttl>: seconds from the write, rounded up, also of C<EXAT> and
+C<PXAT>; none with C<KEEPTTL>), C<cache.remove> for C<DEL> and
 C<UNLINK> (with C<cache.write>). Their name and C<cache.key> are
 the keys. Failed commands record neither C<cache.hit> nor C<cache.write>,
 and C<SET> with C<NX> or C<XX> and C<GET> no C<cache.write>, as its reply

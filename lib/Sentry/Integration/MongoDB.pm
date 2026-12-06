@@ -18,8 +18,8 @@ sub origin ($self) {'auto.db.mongodb'}
 
 sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
-# Command fields shown also without send_default_pii, as sentry-python:
-# names of collections and indexes, options
+# Command fields shown also parameterized: names of collections and
+# indexes, options
 my %SAFE_FIELDS = map { ($_ => 1) } qw(
   insert ordered find limit singleBatch aggregate createIndexes indexes
   delete findAndModify renameCollection to drop
@@ -57,7 +57,7 @@ my %COLLECTION_FIELD = (
 my %SAFE_STAGES = map { ($_ => 1) } qw($limit $skip);
 
 use constant {
-  _MASKED      => '"%s"',
+  _MASKED      => '"?"',
   _FILTERED    => '"[Filtered]"',
   _MORE        => '"[MaxProperties ~]"',         # as Sentry::Normalizer
   _MORE_FIELDS => '"...":"[MaxProperties ~]"',
@@ -134,13 +134,11 @@ sub _started ($self, $spans, $event) {
   my ($host, $port)
     = ($event->{connectionId} // '') =~ /\A\[?(.*?)\]?:([0-9]+)\z/;
 
-  # The driver redacts commands of user management to an empty one
-  my $description = @command ? _json_command(\@command) : $name;
-  my %data        = (
+  my $db   = $self->instrumentation;
+  my %data = (
     'db.system.name'    => 'mongodb',
     'db.driver.name'    => 'MongoDB',
     'db.operation.name' => $name,
-    'db.query.text'     => $description,
     defined $event->{databaseName}
     ? ('db.namespace' => $event->{databaseName})
     : (), defined $collection ? ('db.collection.name' => $collection) : (),
@@ -148,18 +146,38 @@ sub _started ($self, $spans, $event) {
     : (),
   );
 
-  $self->instrumentation->add_breadcrumb({
-    type     => 'query',
-    category => 'query',
-    message  => $description,
-    data     => {%data},
+  # The driver redacts commands of user management to an empty one
+  my ($parameterized, $text, $text_parameterized, %text);
+  if (@command) {
+    $parameterized = _json_command(\@command, 0);
+    ($text, $text_parameterized)
+      = $db->query_text($parameterized, sub { _json_command(\@command, 1) });
+    %text = ('db.query.text' => $text);
+  }
+  my %as_is       = $text_parameterized ? %text : ();
+  my %scrubbed    = (%data, $text_parameterized ? () : %text);
+  my $description = $db->span_name(\%data, $parameterized);
+
+  $db->add_breadcrumb({
+    type          => 'query',
+    category      => 'query',
+    message       => $text // $description,
+    data          => {%scrubbed},
+    parameterized =>
+      { $text_parameterized ? (message => $text) : (), data => {%as_is}, },
   })
     if $self->breadcrumbs;
 
-  my $parent = $self->instrumentation->parent_span or return;
-  $spans->{ $event->{requestId} // '' }
-    = $self->instrumentation->start_child_span($parent,
-      { op => 'db', description => $description, data => \%data });
+  my $parent = $db->parent_span or return;
+  $spans->{ $event->{requestId} // '' } = $db->start_child_span(
+    $parent,
+    {
+      op            => 'db',
+      description   => $description,
+      data          => \%scrubbed,
+      parameterized => \%as_is,
+    }
+  );
   return;
 }
 
@@ -176,22 +194,26 @@ sub _collection ($name, @command) {
 }
 
 # The command as JSON, in the order of its fields, which starts with the
-# command's name. Without send_default_pii, values are "%s" as in
-# sentry-python, but for names of collections and indexes and options;
-# filters, documents and the stages of pipelines keep their fields.
-# Credentials in the data are filtered also with send_default_pii, as
-# everywhere in the SDK; the command's syntax (its fields, the safe ones'
-# values, e.g. an index's key) holds none. Commands may carry huge
-# documents (bulk inserts): like event data,
-# what is shown is limited in depth, breadth, length and number of values.
-sub _json_command ($command) {
+# command's name. Parameterized (without $with_values), values are "?" as
+# https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/ asks,
+# but for names of collections and indexes and options; filters, documents
+# and the stages of pipelines keep their fields; it is not scrubbed
+# (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization).
+# With values, credentials in the data are filtered, as everywhere in the
+# SDK; the command's syntax (its fields, the safe ones' values, e.g. an
+# index's key) holds none. Commands may carry huge documents (bulk
+# inserts): like event data, what is shown is limited in depth, breadth,
+# length and number of values.
+sub _json_command ($command, $with_values) {
   my $options = Sentry::Scope->get_client->get_options;
   my $context = {
-    scrubber         => Sentry::DataScrubber->from_current_client,
+      scrubber => $with_values
+    ? Sentry::DataScrubber->from_current_client
+    : undef,
     max_value_length => $options->{max_value_length},
     values_left      => _MAX_VALUES,
   };
-  my $shown = $options->{send_default_pii}
+  my $shown = $with_values
     ? sub ($field, $value) {
       return $SAFE_FIELDS{$field}
       ? _json_syntax($context, $value)
@@ -217,7 +239,7 @@ sub _member ($context, $field, $shown) {
       : $shown->($name, $value));
 }
 
-# How a field of a command is shown without send_default_pii. The field
+# How a field of a command is shown parameterized. The field
 # update of findAndModify is a document, else the collection.
 sub _value_shown ($context, $find_and_modify) {
   return sub ($field, $value) {
@@ -244,7 +266,7 @@ sub _json_list ($context, $value, $json_of) {
       sub ($v) { $json_of->($context, $v) }, _MORE) . ']';
 }
 
-# A stage of an aggregation, e.g. {"$match":{"name":"%s"}}: the arguments
+# A stage of an aggregation, e.g. {"$match":{"name":"?"}}: the arguments
 # of all stages may hold values ($geoNear's places, $search's terms), but
 # those of $limit and $skip
 sub _json_stage ($context, $stage) {
@@ -342,36 +364,36 @@ Sentry::Integration::MongoDB - Spans and breadcrumbs for MongoDB commands
 
 Enabled by default, active once the official driver L<MongoDB> is loaded.
 Records every command sent to the server as span (op C<db>) and breadcrumb
-(category C<query>), from the driver's command monitoring, like
-sentry-python's PyMongo integration. Every L<MongoDB::MongoClient> gets a
+(category C<query>), from the driver's command monitoring. Every L<MongoDB::MongoClient> gets a
 C<monitoring_callback> for it, also those made before
 L<Sentry::SDK/"init">; a callback the application passes is called as
 well.
 
-The span is named after the command as JSON. Without
-L<Sentry::SDK/"send_default_pii">, values are replaced by C<%s>, as in
-sentry-python: but for the names of collections and indexes and options
-like C<limit>, C<ordered> and C<singleBatch>; filters (C<filter>, C<query>,
-C<update>), inserted C<documents> and the arguments of the stages of
-pipelines keep their field names (C<$limit> and C<$skip> their number).
-sentry-python shows stages other than C<$match> unmasked, e.g. the place
-of a C<$geoNear> or the terms of a C<$search>. Fields named like
-credentials (e.g. C<password>, C<api_key>, see
+The span is named after the command as JSON, parameterized as
+L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/>
+asks: values are C<"?">, but for the names of collections and indexes and
+options like C<limit>, C<ordered> and C<singleBatch>; filters (C<filter>,
+C<query>, C<update>), inserted C<documents> and the arguments of the
+stages of pipelines keep their field names (C<$limit> and C<$skip> their
+number). The span name never holds values, as server-side scrubbing does
+not read it. The attribute C<db.query.text> and the breadcrumb are the
+same JSON, with L<Sentry::SDK/"send_default_pii"> with the values. Fields
+named like credentials (e.g. C<password>, C<api_key>, see
 L<Sentry::SDK/"send_default_pii">) in documents, filters and pipelines are
-C<[Filtered]>, also with send_default_pii; the command's own fields and
-safe values (e.g. the C<key> of an index) are not. Big commands (e.g.
-bulk inserts) are shown in part: at
-most 10 levels deep, 100 fields or elements per document or list and
-1000 in all, with values cut at L<Sentry::SDK/"max_value_length">.
-Commands of the driver itself are not recorded: the handshake and
-the heartbeats of server monitoring (C<hello>, C<isMaster>) and
-authentication. Commands of user management, which the driver redacts,
-are described by their name only. Spans and breadcrumbs carry the attributes sentry-python
-sends: C<db.system.name> (C<mongodb>), C<db.driver.name> (C<MongoDB>),
+C<[Filtered]> also then; the command's own fields and safe values (e.g.
+the C<key> of an index) are not. Big commands (e.g. bulk inserts) are
+shown in part: at most 10 levels deep, 100 fields or elements per document
+or list and 1000 in all, with values cut at
+L<Sentry::SDK/"max_value_length">. Commands of the driver itself are not
+recorded: the handshake and the heartbeats of server monitoring
+(C<hello>, C<isMaster>) and authentication. Commands of user management,
+which the driver redacts, are named after the command and the database
+(e.g. C<createUser admin>). Spans and breadcrumbs carry the attributes
+C<db.system.name> (C<mongodb>), C<db.driver.name> (C<MongoDB>),
 C<db.namespace> (the database), C<db.operation.name> (the command),
-C<db.collection.name> (if the command names one), C<db.query.text> (the
-span's name), C<server.address> and C<server.port>. Failed commands get the
-status C<error>, the others C<ok>.
+C<db.collection.name> (if the command names one), C<db.query.text>,
+C<server.address> and C<server.port>. Failed commands get the status
+C<error>, the others C<ok>.
 
 It relies on internals of the driver: C<BUILD> of
 L<MongoDB::MongoClient> and the hash key its C<monitoring_callback> is

@@ -636,19 +636,22 @@ subtest 'error raised in a module of the application' => sub {
   is tag($payment, 'payment_provider'), 'acme-pay', 'tag';
 };
 
-# The span of a bind names the entry only with send_default_pii, and never
-# carries the password
+# The span of a bind never names the entry, which server-side scrubbing
+# would not reach in a name; db.query.text does with send_default_pii. No
+# attribute carries the password.
 subtest 'failed LDAP binds' => sub {
   plan skip_all => 'needs E2E_EXTENDED' if !EXTENDED;
-  my %expected = (
-    '#login'     => 'bind uid=*,ou=people,dc=example,dc=com',
+  my $masked = 'bind uid=*,ou=people,dc=example,dc=com';
+  my %text   = (
+    '#login'     => $masked,
     'staff-sync' => 'bind uid=jane,ou=people,dc=example,dc=com',
   );
-  for my $name (sort keys %expected) {
+  for my $name (sort keys %text) {
     my $transaction = $event{"account transaction $name"} or next;
-    is_deeply [map { +{ description => $_->{description}, status => $_->{status},
-          code => $_->{data}{'db.response.status_code'} } } spans($transaction, op => 'db.ldap')],
-      [{ description => $expected{$name}, status => 'error', code => '49' }],
+    is_deeply [map { +{ description => $_->{description}, text => $_->{data}{'db.query.text'},
+          status => $_->{status}, code => $_->{data}{'db.response.status_code'} } }
+        spans($transaction, op => 'db.ldap')],
+      [{ description => $masked, text => $text{$name}, status => 'error', code => '49' }],
       "$name: span of the bind";
     my @leaked = $json->encode($transaction) =~ /(e2e-secret-\w+)/g;
     is_deeply \@leaked, [], "$name: no password in any attribute of its spans";
@@ -841,13 +844,14 @@ subtest 'feature flags' => sub {
     { 'flag.evaluation.new-pricing' => JSON::PP::true }, 'span: its flag';
 };
 
-# A named lock is no slow query; a statement whose rows are fetched one by
-# one has its span (sent when it ends, before the fetches: no rows); a slow
-# statement tells where in the code it was run
+# A named lock is no slow query, its name a literal like any other; a
+# statement whose rows are fetched one by one has its span (sent when it
+# ends, before the fetches: no rows); a slow statement tells where in the
+# code it was run
 subtest 'locks, fetches and the source of slow statements' => sub {
   my $report = $event{'frontend transaction /stock-report'} or return fail 'no transaction of the report';
-  is_deeply [map { $_->{description} } spans($report, op => 'db.lock')],
-    [q{SELECT GET_LOCK('stock-report', 5)}, q{SELECT RELEASE_LOCK('stock-report')}], 'locks: op db.lock';
+  is_deeply [map { [$_->{description}, $_->{data}{'db.query.text'}] } spans($report, op => 'db.lock')],
+    [(map { [$_, $_] } 'SELECT GET_LOCK(?, ?)', 'SELECT RELEASE_LOCK(?)')], 'locks: op db.lock';
   my ($stock) = grep { $_->{description} =~ /\ASELECT sku, quantity\s+FROM stock/ } spans($report, op => 'db');
   ok $stock, 'fetched: the span of the statement';
   my ($slow) = grep { $_->{description} =~ /SLEEP/ } spans($report, op => 'db');

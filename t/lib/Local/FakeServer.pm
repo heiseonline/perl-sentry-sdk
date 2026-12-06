@@ -105,12 +105,12 @@ sub _redis ($buffer, $store) {
   return $bulk->("redis_version:7.0.0\r\n") if $name eq 'INFO';
   return $bulk->($values->{ $args[0] })     if $name eq 'GET';
 
-  if ($name eq 'SET' || $name eq 'SETEX') {
+  if ($name eq 'SET' || $name eq 'SETEX' || $name eq 'PSETEX') {
     return "\$-1\r\n"
       if $name eq 'SET'
       && ($args[2] // '') eq 'NX'
       && exists $values->{ $args[0] };
-    $values->{ $args[0] } = $args[-1];
+    $values->{ $args[0] } = $name eq 'SET' ? $args[1] : $args[-1];
     return "+OK\r\n";
   }
   if ($name eq 'MGET') {

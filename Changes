@@ -415,6 +415,40 @@ Revision history for Sentry-SDK
 
   Changes
 
+    - Database spans are named after the parameterized query, as the
+      queries module asks
+      (https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization):
+      DBI replaces the literals of statements (strings, numbers, each
+      value of an IN list) by ?, leaves out comments and collapses
+      whitespace; MongoDB commands show "?" for values (was "%s"). Span
+      names never hold values, also with send_default_pii, as server-side
+      scrubbing does not read names: the names of MongoDB, Net::LDAP,
+      Elasticsearch, Redis and cache spans always mask values, document
+      ids and the ids in keys. db.query.text and the breadcrumb hold the
+      query as it is only with send_default_pii, parameterized without;
+      so do cache.key (Redis, Cache::Memcached) and the new url.path of
+      Elasticsearch spans. Redacted MongoDB commands are named after the
+      command and the database (e.g. createUser admin).
+    - Parameterized query texts are not scrubbed, as the data scrubbing
+      spec demands
+      (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization):
+      without send_default_pii, db.query.text and the breadcrumbs of DBI,
+      MongoDB, Net::LDAP and Redis keep e.g. a MongoDB filter on
+      password_hash as "?", no longer [Filtered]. The text as it is, with
+      send_default_pii, is scrubbed as before.
+    - Cache spans carry cache.ttl, the seconds from the write to the
+      expiry: Redis SET with EX, PX, EXAT or PXAT, SETEX and PSETEX (now
+      a cache.put as well), and Cache::Memcached set, add and replace with
+      an expiry (Unix times beyond 30 days included). cache.item_size of
+      Cache::Memcached counts references too, frozen by Storable as the
+      client stores them: Sentry's Caches insight showed no value size for
+      cached hashes and arrays.
+    - DBI spans carry db.operation.name: the verb of the statement
+      (SELECT, INSERT, ...) and, for transaction statements run as SQL,
+      BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE SAVEPOINT, ROLLBACK TO
+      SAVEPOINT or START TRANSACTION, without the savepoint's name, as
+      https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/
+      asks.
     - Requests of method OPTIONS (CORS preflights) are no longer traced:
       nothing in them is recorded or counted as discarded, unless
       trace_options_requests is set. Errors in them are reported as
@@ -641,6 +675,10 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Perl's native booleans (!!1, builtin::true) are boolean attributes
+      of spans and logs on Perl 5.36 as well, e.g. Debian 12's: they were
+      sent as the string "1", as only Perl 5.38 on tells them apart
+      through B.
     - A mistake in the monitor configuration of a check-in no longer
       drops the check-in, which made Sentry report the job as missed.
       Numbers may have fractions, as the check-ins spec types them as

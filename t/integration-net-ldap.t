@@ -112,6 +112,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       {
         'db.system.name'            => 'ldap',
         'db.operation.name'         => 'search',
+        'db.query.text'             => 'search dc=example,dc=com (uid=?)',
         'server.address'            => '127.0.0.1',
         'server.port'               => $server->port,
         'db.response.status_code'   => '0',
@@ -119,16 +120,45 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       };
   };
 
-  it 'records values with send_default_pii' => sub {
+  # Span names are not scrubbed on the server
+  it 'records values with send_default_pii, not in names' => sub {
     client(send_default_pii => 1);
     $ldap->bind('cn=admin,dc=example,dc=com', password => 'secret');
     $ldap->search(base => 'dc=example,dc=com', filter => '(uid=jane)');
 
-    is_deeply $recorded->(),
+    my @texts = (
+      'bind cn=admin,dc=example,dc=com',
+      'search dc=example,dc=com (uid=jane)'
+    );
+    is_deeply [
       [
-        ['bind cn=admin,dc=example,dc=com',     'ok'],
-        ['search dc=example,dc=com (uid=jane)', 'ok'],
+        map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
+          children($span)
+      ],
+      [
+        map { $_->{message} }
+          Sentry::Scope->get_isolation_scope->breadcrumbs->@*
+      ],
+      ],
+      [
+        [
+          ['bind cn=*,dc=example,dc=com',      $texts[0]],
+          ['search dc=example,dc=com (uid=?)', $texts[1]],
+        ],
+        \@texts,
       ];
+  };
+
+  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+  it 'leaves the masked operation as it is' => sub {
+    $ldap->search(
+      base   => 'ou=Basic dXNlcjpwYXNz,dc=example,dc=com',
+      filter => '(uid=jane)'
+    );
+
+    my $text = 'search ou=Basic dXNlcjpwYXNz,dc=example,dc=com (uid=?)';
+    is_deeply [map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
+        children($span)], [[$text, $text]];
   };
 
   it 'names the code of slow operations' => sub {
