@@ -95,13 +95,13 @@ describe 'Sentry::Integration::MongoDB' => sub {
     is_deeply $recorded->(),
       [[
         'db',
-        '{"find":"users","filter":{"name":"%s","age":"%s"},"limit":1,'
-        . '"lsid":"%s"}',
+        '{"find":"users","filter":{"name":"?","age":"?"},"limit":1,'
+        . '"lsid":"?"}',
         {
           'db.system.name' => 'mongodb',
           'db.driver.name' => 'MongoDB',
-          'db.query.text'  => '{"find":"users","filter":{"name":"%s",'
-          . '"age":"%s"},"limit":1,"lsid":"%s"}',
+          'db.query.text'  => '{"find":"users","filter":{"name":"?",'
+          . '"age":"?"},"limit":1,"lsid":"?"}',
           'db.namespace'       => 'app',
           'db.operation.name'  => 'find',
           'db.collection.name' => 'users',
@@ -126,8 +126,8 @@ describe 'Sentry::Integration::MongoDB' => sub {
     ));
 
     is_deeply [map { $_->{name} } children($span)],
-      [   '{"aggregate":"places","pipeline":[{"$geoNear":{"near":"%s",'
-        . '"distanceField":"%s"}},{"$search":{"text":"%s"}},{"$skip":10},'
+      [   '{"aggregate":"places","pipeline":[{"$geoNear":{"near":"?",'
+        . '"distanceField":"?"}},{"$search":{"text":"?"}},{"$skip":10},'
         . '{"$limit":5}]}'
       ];
   };
@@ -150,12 +150,12 @@ describe 'Sentry::Integration::MongoDB' => sub {
 
     is_deeply [map { $_->{name} } children($span)],
       [
-          '{"insert":"users","documents":[{"name":"%s",'
+          '{"insert":"users","documents":[{"name":"?",'
         . '"password":"[Filtered]"}],'
         . '"ordered":1}',
-        '{"aggregate":"users","pipeline":[{"$match":{"name":"%s"}},'
-        . '{"$limit":5}],"cursor":"%s"}',
-        '{"update":"users","updates":"%s"}',
+        '{"aggregate":"users","pipeline":[{"$match":{"name":"?"}},'
+        . '{"$limit":5}],"cursor":"?"}',
+        '{"update":"users","updates":"?"}',
       ];
   };
 
@@ -176,7 +176,10 @@ describe 'Sentry::Integration::MongoDB' => sub {
           Sentry::Scope->get_isolation_scope->breadcrumbs->@*
       ],
       ],
-      [['createUser', '{"find":"users"}'], ['createUser', '{"find":"users"}']];
+      [
+        ['createUser app', '{"find":"users"}'],
+        ['createUser app', '{"find":"users"}']
+      ];
   };
 
   it 'names the collection only of commands on one' => sub {
@@ -199,29 +202,29 @@ describe 'Sentry::Integration::MongoDB' => sub {
         {
           %data,
           'db.operation.name' => 'ping',
-          'db.query.text'     => '{"ping":"%s"}'
+          'db.query.text'     => '{"ping":"?"}'
         },
         {
           %data,
           'db.operation.name' => 'aggregate',
-          'db.query.text' => '{"aggregate":1,"pipeline":[{"$currentOp":"%s"}]}'
+          'db.query.text' => '{"aggregate":1,"pipeline":[{"$currentOp":"?"}]}'
         },
         {
           %data,
           'db.operation.name' => 'endSessions',
-          'db.query.text'     => '{"endSessions":"%s"}'
+          'db.query.text'     => '{"endSessions":"?"}'
         },
         {
           %data,
           'db.operation.name'  => 'getMore',
           'db.collection.name' => 'users',
-          'db.query.text'      => '{"getMore":"%s","collection":"%s"}'
+          'db.query.text'      => '{"getMore":"?","collection":"?"}'
         },
         {
           %data,
           'db.operation.name'  => 'killCursors',
           'db.collection.name' => 'users',
-          'db.query.text'      => '{"killCursors":"%s","cursors":"%s"}'
+          'db.query.text'      => '{"killCursors":"?","cursors":"?"}'
         },
         {
           %data,
@@ -232,12 +235,17 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ];
   };
 
-  it 'records values with send_default_pii' => sub {
+  # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/
+  it 'records values with send_default_pii, not in names' => sub {
     client(send_default_pii => 1);
     $run->(doc(find => 'users', filter => doc(name => 'jane')));
 
-    is_deeply [map { $_->{name} } children($span)],
-      ['{"find":"users","filter":{"name":"jane"}}'];
+    is_deeply [map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
+        children($span)],
+      [[
+        '{"find":"users","filter":{"name":"?"}}',
+        '{"find":"users","filter":{"name":"jane"}}'
+      ]];
   };
 
   it 'names the code of slow commands' => sub {
@@ -268,7 +276,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ],
     ));
 
-    is_deeply [map { $_->{name} } children($span)],
+    is_deeply [map { $_->{attributes}{'db.query.text'} } children($span)],
       [   '{"insert":"users","documents":[{"name":"jane",'
         . '"password":"[Filtered]","profile":{"api_key":"[Filtered]",'
         . '"city":"Hanover"}}]}'
@@ -286,14 +294,14 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ));
       $run->(
         doc(distinct => 'users', key => 'email', query => doc(key => 'k')));
-      push @names, map { $_->{name} } children($span);
+      push @names, map { $_->{attributes}{'db.query.text'} } children($span);
     }
 
     is_deeply \@names,
       [
           '{"createIndexes":"users","indexes":[{"key":{"email":1},'
         . '"name":"email_1"}]}',
-        '{"distinct":"%s","key":"%s","query":{"key":"[Filtered]"}}',
+        '{"distinct":"?","key":"?","query":{"key":"[Filtered]"}}',
         '{"createIndexes":"users","indexes":[{"key":{"email":1},'
         . '"name":"email_1"}]}',
         '{"distinct":"users","key":"email","query":{"key":"[Filtered]"}}',
@@ -326,7 +334,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
     $nested_shown = "{\"level\":$nested_shown}" for 1 .. 9;
 
     # 1000 values: 9 documents of 1 + 100 fields, 1 + 90
-    is_deeply [map { $_->{name} } children($span)],
+    is_deeply [map { $_->{attributes}{'db.query.text'} } children($span)],
       [
           '{"insert":"users","documents":['
         . join(',', map {qq({"n":$_,"text":"lo..."})} 1 .. 100)

@@ -56,11 +56,12 @@ sub span_name ($self, $data, $parameterized = undef) {
 }
 
 # The query as it is may hold any value of the application; the same
-# section allows it in db.query.text, which server-side scrubbing reads
+# section allows it in db.query.text, which server-side scrubbing reads.
+# Code making the query is called only then.
 sub query_text ($self, $parameterized, $query) {
-  return Sentry::Scope->get_client->get_options->{send_default_pii}
-    ? $query
-    : $parameterized;
+  return $parameterized
+    if !Sentry::Scope->get_client->get_options->{send_default_pii};
+  return ref $query eq 'CODE' ? $query->() : $query;
 }
 
 # https://conventions.sentry.dev/attributes/db/#db-query-parameter-key:
@@ -131,9 +132,11 @@ the application ran it.
 =head2 query_text
 
   my $text = $db->query_text($parameterized_query, $query);
+  my $text = $db->query_text($parameterized_query, sub { make_query() });
 
 The C<db.query.text> of a span: the query as it is with
-L<Sentry::SDK/"send_default_pii">, else the parameterized one.
+L<Sentry::SDK/"send_default_pii">, else the parameterized one. C<$query>
+may be code returning it, called only with C<send_default_pii>.
 
 =head2 query_parameters
 
