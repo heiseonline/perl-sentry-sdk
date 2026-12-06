@@ -623,6 +623,10 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Perl's native booleans (!!1, builtin::true) are boolean attributes
+      of spans and logs on Perl 5.36 as well, e.g. Debian 12's: they were
+      sent as the string "1", as only Perl 5.38 on tells them apart
+      through B.
     - A mistake in the monitor configuration of a check-in no longer
       drops the check-in, which made Sentry report the job as missed.
       Numbers may have fractions, as the check-ins spec types them as
