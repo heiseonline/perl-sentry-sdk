@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use List::Util                       qw(any sum0);
 use Sentry::Clock                    ();
 use Sentry::Deadline                 ();
+use Sentry::DSN                      ();
 use Sentry::Envelope                 ();
 use Sentry::Envelope::Item           ();
 use Sentry::Logger                   qw(logger);
@@ -49,12 +50,14 @@ has sentry_client => sub { die 'sentry_client is required' };
 # posts a request
 has deliveries => sub { die 'deliveries is required' };
 
-# Seconds all attempts of a request may take together (option http_timeout)
-has http_timeout => 2;
-
-# 0 sends envelopes uncompressed
-has compression_level   => 6;
-has send_client_reports => 1;
+# The options of the same name (see Sentry::SDK): seconds all attempts of
+# a request may take together, the gzip level (0: uncompressed), whether
+# client reports are sent
+use constant OPTIONS =>
+  qw(http_timeout transport_compression_level send_client_reports);
+has http_timeout                => 2;
+has transport_compression_level => 6;
+has send_client_reports         => 1;
 
 # The endpoint the requests go to, e.g. https://o1.ingest.sentry.io/api/1
 has url => sub ($self) { __PACKAGE__->url_for($self->dsn) };
@@ -96,6 +99,26 @@ sub client_reports ($self) {
 # own, see Sentry::Transport::State
 sub throttled_until ($self) {
   return $self->state->throttled_until;
+}
+
+# What makes this protocol but its deliveries, as data, e.g. for the sender
+# process to send alike (see from_config)
+sub config ($self) {
+  return {
+    dsn           => $self->dsn->to_string,
+    sentry_client => $self->sentry_client,
+    map { ($_ => $self->$_) } OPTIONS,
+  };
+}
+
+# The protocol of a config, posting with @deliveries
+sub from_config ($class, $config, @deliveries) {
+  return $class->new(
+    dsn           => Sentry::DSN->parse($config->{dsn}),
+    sentry_client => $config->{sentry_client},
+    (map { ($_ => $config->{$_}) } grep { exists $config->{$_} } OPTIONS),
+    deliveries => \@deliveries,
+  );
 }
 
 sub url_for ($class, $dsn) {
@@ -232,7 +255,7 @@ sub _request_for ($self, $envelope, $deadline) {
 }
 
 sub _encode ($self, $body) {
-  my $level = $self->compression_level;
+  my $level = $self->transport_compression_level;
   return $body if !$level || length $body < _COMPRESSION_THRESHOLD;
 
   my ($compressed, $error) = _gzip($body, $level);
@@ -425,6 +448,17 @@ own.
   my $count = Sentry::Transport::Protocol->logs_in($envelope);
 
 The number of logs in the envelope.
+
+=head2 config, from_config
+
+  my $config   = $protocol->config;
+  my $protocol = Sentry::Transport::Protocol->from_config($config, @deliveries);
+
+What makes the protocol but its deliveries, as plain data (the DSN as
+string, C<sentry_client>, the options C<http_timeout>,
+C<transport_compression_level> and C<send_client_reports>), and the
+protocol made of such data, posting with C<@deliveries>: how the sender
+process sends like the transport of its worker.
 
 =head2 url, url_for
 

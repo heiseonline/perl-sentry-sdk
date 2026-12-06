@@ -206,25 +206,18 @@ sub _tell_throttling ($self) {
 # and the certificates were resolved by the worker, whose environment may
 # be a request's.
 sub _configure ($self, $config) {
-  my $dsn      = Sentry::DSN->parse($config->{dsn});
-  my $protocol = Sentry::Transport::Protocol->new(
-    dsn                 => $dsn,
-    sentry_client       => $config->{sentry_client},
-    http_timeout        => $config->{http_timeout},
-    compression_level   => $config->{transport_compression_level},
-    send_client_reports => $config->{send_client_reports},
-    deliveries          => [
-      Sentry::Transport::Delivery::HttpTiny->new(
-        waited     => !!0,
-        timeout    => $config->{http_timeout},
-        connection => Sentry::Transport::Connection->new(
-          url => Sentry::Transport::Protocol->url_for($dsn),
-          map { ($_ => $config->{$_}) } qw(proxy ssl_options)
-        ),
-      )
-    ],
+  my $delivery = Sentry::Transport::Delivery::HttpTiny->new(
+    waited     => !!0,
+    timeout    => $config->{http_timeout},
+    connection => Sentry::Transport::Connection->new(
+      url => Sentry::Transport::Protocol->url_for(
+        Sentry::DSN->parse($config->{dsn})
+      ),
+      map { ($_ => $config->{$_}) } qw(proxy ssl_options)
+    ),
   );
-  $self->_protocol($protocol)->_delivery($protocol->deliveries->[0]);
+  $self->_delivery($delivery)
+    ->_protocol(Sentry::Transport::Protocol->from_config($config, $delivery));
   $self->_shutdown($config->{shutdown_timeout});
   return;
 }

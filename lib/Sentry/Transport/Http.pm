@@ -80,12 +80,10 @@ has _loop_delivery => sub ($self) {
 
 has _protocol => sub ($self) {
   Sentry::Transport::Protocol->new(
-    dsn                 => $self->dsn,
-    sentry_client       => $self->_sentry_client,
-    http_timeout        => $self->http_timeout,
-    compression_level   => $self->transport_compression_level,
-    send_client_reports => $self->send_client_reports,
-    deliveries          => [$self->_loop_delivery, $self->_delivery],
+    dsn           => $self->dsn,
+    sentry_client => $self->_sentry_client,
+    (map { ($_ => $self->$_) } Sentry::Transport::Protocol::OPTIONS),
+    deliveries => [$self->_loop_delivery, $self->_delivery],
   );
 };
 
@@ -127,13 +125,10 @@ sub from_options ($class, $options) {
 has _sender_process_config => sub ($self) {
   my $connection = $self->_connection;
   return {
-    dsn           => $self->dsn->to_string,
-    sentry_client => $self->_sentry_client,
-    proxy         => $connection->proxy,
-    ssl_options   => $connection->ssl_options,
-    map { ($_ => $self->$_) }
-      qw(http_timeout shutdown_timeout transport_compression_level),
-    qw(send_client_reports transport_queue_size)
+    $self->_protocol->config->%*,
+    proxy       => $connection->proxy,
+    ssl_options => $connection->ssl_options,
+    map { ($_ => $self->$_) } qw(shutdown_timeout transport_queue_size),
   };
 };
 
