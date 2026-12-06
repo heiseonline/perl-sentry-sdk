@@ -183,6 +183,27 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 | **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), feature flags evaluated (`add_feature_flag`), release and environment |
 | **Delivery** | sender process for persistent workers, rate limits, backoff, fewer traces while Sentry is slow or rate-limits (`enable_backpressure_handling`), client reports, gzip for large envelopes, proxies |
 
+### More than a failed span
+
+An error in Sentry is not a span with an error status and a stack trace as text. It is an issue with the code, the variables and the people behind it.
+
+<p align="center">
+  <img src="images/error-frames.png" alt="A Perl stack trace in Sentry with the top frame collapsed and the two frames below it expanded, each with its own source lines and local variables such as $discount, $provider and the $order hash">
+  <br>
+  <sub>Every frame opens to its own source and local variables, not only the one that died.</sub>
+</p>
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="images/error-template.png" alt="A Mojo::Exception in Sentry whose top frame is line 2 of the template coupon.html.ep, followed by the log line and the trace of the request"></td>
+<td width="50%" valign="top"><img src="images/error-feedback.png" alt="User feedback in Sentry attached to an error: a customer's name, e-mail and message above the stack trace of the code that captured both"></td>
+</tr>
+<tr>
+<td valign="top"><sub>An error in a template points to the template line, with the request's logs and trace beside it.</sub></td>
+<td valign="top"><sub>What the user wrote, attached to the error they saw.</sub></td>
+</tr>
+</table>
+
 ## Integrations
 
 | Area | Integrations |
