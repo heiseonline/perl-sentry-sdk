@@ -1096,9 +1096,9 @@ with an C<event> method) replaces the scrubber.
 
 =item max_request_body_size
 
-  Sentry::SDK->init({ max_request_body_size => 'never' });
+  Sentry::SDK->init({ max_request_body_size => 'none' });
 
-How much of a request body (form parameters, JSON) to send: C<never>,
+How much of a request body (form parameters, JSON) to send: C<none>,
 C<small> (1000 bytes), C<medium> (10000 bytes, default) or C<always>.
 
 =item record_sql_params

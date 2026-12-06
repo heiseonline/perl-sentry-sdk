@@ -108,7 +108,7 @@ use constant _ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
 use constant _PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
 
 use constant _MAX_BODY_SIZE =>
-  lock_hashref_recurse({ never => 0, small => 1_000, medium => 10_000 });
+  lock_hashref_recurse({ none => 0, small => 1_000, medium => 10_000 });
 
 has denylist              => sub { [] };
 has pii_denylist          => sub { [] };

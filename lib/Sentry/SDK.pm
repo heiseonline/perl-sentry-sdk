@@ -1511,8 +1511,10 @@ anyway, by those options.
 
 =head3 max_request_body_size
 
-How much of a request body (form parameters, JSON) to send: C<never>, C<small>
-(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>.
+How much of a request body (form parameters, JSON) to send: C<none>, C<small>
+(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>,
+the values of the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/configuration/#request-body-size>.
 Bodies above the limit are left out entirely.
 
 =head3 record_sql_params

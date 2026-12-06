@@ -715,7 +715,7 @@ describe 'Sentry::DataScrubber' => sub {
           ->body(\%body),
         Sentry::DataScrubber->new(max_request_body_size => 'small')
           ->body(\%body),
-        Sentry::DataScrubber->new(max_request_body_size => 'never')
+        Sentry::DataScrubber->new(max_request_body_size => 'none')
           ->body({ a => 1 }),
         $scrubber->body({}),
         ],

@@ -74,7 +74,7 @@ my %VALIDATORS = (
   db_query_source_threshold_ms => \&_non_negative_number,
 );
 
-use constant _BODY_SIZES => qw(never small medium always);
+use constant _BODY_SIZES => qw(none small medium always);
 
 use constant _DEFAULT_BATCH_FLUSH_INTERVAL  => 5;
 use constant _DEFAULT_COMPRESSION_LEVEL     => 6;

@@ -422,7 +422,7 @@ describe 'Sentry::Options' => sub {
           '[Sentry] WARNING: Ignoring invalid option max_attachment_size: '
           . 'not a positive integer',
           '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
-          . 'not one of never, small, medium, always',
+          . 'not one of none, small, medium, always',
           '[Sentry] WARNING: Ignoring invalid option org_id: not a number',
           '[Sentry] WARNING: Ignoring invalid option pii_denylist: '
           . 'not a string or regex',
