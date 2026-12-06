@@ -173,6 +173,11 @@ my %MERGE = (
   },
 );
 
+# What clone copies, and how: name, copy, whether it has a default
+my @CLONED = map {
+  [$_, $CLONE{ $ATTRIBUTES{$_}{clone} }, defined $ATTRIBUTES{$_}{default}]
+} grep { $ATTRIBUTES{$_}{clone} ne 'none' } sort keys %ATTRIBUTES;
+
 # A misspelt kind would leave the attribute out of clones, or fail only at
 # the first event
 for my $name (sort keys %ATTRIBUTES) {
@@ -913,10 +918,13 @@ sub apply_to_event ($self, $event) {
 
 # Copies the containers, not their content. A deep copy would also copy the
 # span and the client, with its transport and user agent, on every clone.
+# Every request clones scopes: containers still unset (their default is a
+# new empty one) stay unset rather than being made and copied.
 sub clone ($self) {
   my %attributes;
-  for my $name (keys %ATTRIBUTES) {
-    my $copy = $CLONE{ $ATTRIBUTES{$name}{clone} } // next;
+  for my $cloned (@CLONED) {
+    my ($name, $copy, $has_default) = $cloned->@*;
+    next if $has_default && !exists $self->{$name};
     $attributes{$name} = $copy->($self->$name);
   }
   return Sentry::Scope->new(%attributes);
