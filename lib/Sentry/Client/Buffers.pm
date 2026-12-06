@@ -10,9 +10,10 @@ use Sentry::Try                      qw(try_catch);
 
 # The client's buffers by the type of the envelope items they send, like
 # the log and metrics batchers and the session flusher sentry-python's
-# client holds. Logs go in batches of at most 100 (the most an envelope may
-# carry), metrics of 1000, as in sentry-python; sessions are counted for a
-# minute. Spans go by trace (see Sentry::Client::Buffer::Spans).
+# client holds. Logs and metrics go in batches of at most 100: the most a
+# log envelope may carry, the size the metrics spec suggests
+# (https://develop.sentry.dev/sdk/telemetry/metrics/#buffering). Sessions
+# are counted for a minute. Spans go by trace (see Sentry::Client::Buffer::Spans).
 
 # A Sentry::Client::Sender
 has sender => undef;
@@ -28,7 +29,7 @@ has _by_name => sub ($self) {
   return {
     sessions     => Sentry::Client::Buffer::Sessions->new,
     log          => $self->_batch(log          => 100),
-    trace_metric => $self->_batch(trace_metric => 1000),
+    trace_metric => $self->_batch(trace_metric => 100),
     span         => Sentry::Client::Buffer::Spans->new(
       interval            => $self->batch_flush_interval,
       sampling_context_of => $self->sampling_context_of,

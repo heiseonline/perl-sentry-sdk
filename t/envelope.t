@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use Sentry::JSON 'encode_json';
 use Sentry::DSN;
 use Sentry::Envelope;
@@ -127,7 +127,8 @@ describe 'Sentry::Envelope' => sub {
       my $event    = { event_id => 'abc', message => 'hi' };
       my $envelope = Sentry::Envelope->for_event($event, $dsn);
 
-      my $parsed = Mock::Sentry::Sender::parse_envelope($envelope->serialize);
+      my $parsed
+        = Mock::Sentry::Delivery::parse_envelope($envelope->serialize);
 
       is_deeply $parsed,
         {

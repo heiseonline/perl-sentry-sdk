@@ -20,8 +20,10 @@ describe 'Sentry::Web::RequestData' => sub {
   describe 'parse_cookies' => sub {
     it 'splits at semicolons' => sub {
       is_deeply(
-        Sentry::Web::RequestData->parse_cookies(' a=1 ;b=x=y;  a=2; ;flag'),
-        { a => [1, 2], b => 'x=y', flag => '' });
+        Sentry::Web::RequestData->parse_cookies(
+          ' a=1 ;b=x=y;  a=2; ;flag; e='),
+        { a => [1, 2], b => 'x=y', e => '', '' => 'flag' }
+      );
     };
 
     it 'takes linear time on inner spaces' => sub {
@@ -37,6 +39,20 @@ describe 'Sentry::Web::RequestData' => sub {
         { 'a' . (' ' x 65536) . 'b' => 1, c => 2 });
     };
   };
+};
+
+# Mojolicious takes the token for a name
+describe 'Sentry::Web::RequestData::Mojo' => sub {
+  it 'keeps a cookie without name under the empty name',
+    { skip => eval { require Mojo::Message::Request; 1 } ? undef : 'no Mojo' },
+    sub {
+      require Sentry::Web::RequestData::Mojo;
+      my $req = Mojo::Message::Request->new;
+      $req->headers->cookie('flag; a=1; e=; opaque');
+
+      is_deeply(Sentry::Web::RequestData::Mojo->new(req => $req)->cookies,
+        { a => 1, e => '', '' => ['flag', 'opaque'] });
+    };
 };
 
 describe 'Sentry::Web::RequestData::CGI' => sub {

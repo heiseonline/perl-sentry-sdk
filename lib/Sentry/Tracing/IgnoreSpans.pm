@@ -11,7 +11,7 @@ our @EXPORT_OK = qw(is_ignored_span);
 # Whether the option ignore_spans (validated by Sentry::Options) matches a
 # span about to start: its name, or a filter of name and attributes. Strings
 # match values containing them, regexes match; other values must be equal,
-# lists element by element.
+# lists too: element by element, without patterns.
 sub is_ignored_span ($patterns, $name, $attributes = {}) {
   return !!any {
     ref $_ eq 'HASH'
@@ -44,19 +44,22 @@ sub _matches_value ($expected, $value) {
   return !!0 if !defined $value;
   if (ref $expected eq 'ARRAY') {
     return !!0 if ref $value ne 'ARRAY' || $expected->@* != $value->@*;
-    return !!all { _matches_value($expected->[$_], $value->[$_]) }
-      0 .. $expected->$#*;
+    return !!all { _equals($expected->[$_], $value->[$_]) } 0 .. $expected->$#*;
   }
+  return !!0 if ref $value eq 'ARRAY';
+  return _equals($expected, $value)
+    if ref $expected ne 'Regexp'
+    && typed_attribute($expected)->{type} ne 'string';
   my $typed = typed_attribute($value);
-  return !!0 if $typed->{type} eq 'array';
-  my $wanted
-    = ref $expected eq 'Regexp'
-    ? { type => 'string' }
-    : typed_attribute($expected);
-  return !!0 if $wanted->{type} ne $typed->{type};
-  return _matches_text($expected, $typed->{value})
-    if $wanted->{type} eq 'string';
-  return "$wanted->{value}" eq "$typed->{value}";
+  return $typed->{type} eq 'string'
+    && _matches_text($expected, $typed->{value});
+}
+
+sub _equals ($expected, $value) {
+  return !!0 if !defined $value || ref $expected eq 'Regexp';
+  my ($wanted, $typed) = map { typed_attribute($_) } $expected, $value;
+  return $wanted->{type} eq $typed->{type}
+    && "$wanted->{value}" eq "$typed->{value}";
 }
 
 1;

@@ -131,12 +131,17 @@ sub parse_query ($class, $query) {
   return \%params;
 }
 
+# A cookie without "=" (or with an empty name) has a value, but no name
+# (RFC 6265bis): it comes under the empty name, which the scrubber filters
 sub parse_cookies ($class, $header) {
   my %cookies;
   # split and trim: a split at /\s*;\s*/ is quadratic on inner spaces
   for my $cookie (map { trim($_) } split /;/, $header // '') {
+    next if !length $cookie;
     my ($name, $value) = split /=/, $cookie, 2;
-    _add(\%cookies, $name, $value // '') if defined $name && length $name;
+    if    (!defined $value) { _add(\%cookies, '',    $name) }
+    elsif (length $name)    { _add(\%cookies, $name, $value) }
+    else                    { _add(\%cookies, '',    $value) }
   }
   return \%cookies;
 }
@@ -243,7 +248,9 @@ C<CONTENT_TYPE>, C<CONTENT_LENGTH>), named as in HTTP (C<User-Agent>).
   my $cookies = $class->parse_cookies('a=1; b=2');
 
 For subclasses: hashes of a query string or Cookie header, repeated names
-as lists.
+as lists. A cookie without C<=> is a value without name (RFC 6265bis): it
+comes under the empty name, whose values L<Sentry::DataScrubber/"cookies">
+filters.
 
 =head2 full, reduced
 

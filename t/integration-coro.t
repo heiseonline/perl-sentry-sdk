@@ -199,6 +199,40 @@ describe 'Sentry::Integration::Coro' => sub {
         },
       ];
     };
+
+  # A span forks the current scope of its coro only
+  it 'keeps the active span of a coro to it across switches' => sub {
+    my @seen;
+    my sub seen ($who) {
+      my $span = Sentry::SDK->get_current_span;
+      push @seen,
+        [
+          $who,
+          $span && $span->get_name,
+          Sentry::Scope->get_current_scope->tags->{step}
+        ];
+    }
+    my $first = async {
+      my $span = Sentry::SDK->start_span({ name => 'first' });
+      Sentry::Scope->get_current_scope->set_tag(step => 'first');
+      cede;
+      seen('first');
+      $span->end;
+      seen('first ended');
+    };
+    my $second = async { seen('second'); cede; seen('second') };
+    $_->join for $first, $second;
+    seen('main');
+
+    is_deeply \@seen,
+      [
+        ['second',      undef,   undef],
+        ['first',       'first', 'first'],
+        ['first ended', undef,   undef],
+        ['second',      undef,   undef],
+        ['main',        undef,   undef],
+      ];
+  };
 };
 
 runtests;

@@ -1,11 +1,12 @@
 package Sentry::Tracing::PropagationContext;
 use Sentry::Base -base;
 
-use Scalar::Util             qw(looks_like_number);
-use Sentry::Tracing::Baggage qw(sentry_entries);
-use Sentry::Tracing::SpanId  ();
-use Sentry::Tracing::TraceId ();
-use Sentry::Util             qw(random);
+use Scalar::Util                    qw(looks_like_number);
+use Sentry::Tracing::Baggage        qw(sentry_entries);
+use Sentry::Tracing::SamplingMethod ();
+use Sentry::Tracing::SpanId         ();
+use Sentry::Tracing::TraceId        ();
+use Sentry::Util                    qw(random);
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 
@@ -18,9 +19,11 @@ has trace_id => sub { Sentry::Tracing::TraceId->generate };
 # parents it never gets.
 has span_id => sub { Sentry::Tracing::SpanId->generate };
 
-# Of the incoming trace: the caller's span and its sampling decision
-has parent_span_id => undef;
-has parent_sampled => undef;
+# Of the incoming trace: the caller's span, its sampling decision and the
+# rate it was sampled with (of its dynamic sampling context)
+has parent_span_id     => undef;
+has parent_sampled     => undef;
+has parent_sample_rate => undef;
 
 # Decides the sampling of all root spans of the trace (sample_rand <
 # sample_rate), so that services with the same rate keep or drop a trace
@@ -63,9 +66,12 @@ sub from_incoming ($class, %args) {
     if !($args{trust_sampling} // 1);
 
   my $self = $class->new(
-    trace_id       => $trace_id,
-    parent_span_id => $parent_span_id,
-    parent_sampled => defined $sampled ? 0+ $sampled : undef,
+    trace_id           => $trace_id,
+    parent_span_id     => $parent_span_id,
+    parent_sampled     => defined $sampled ? 0+ $sampled : undef,
+    parent_sample_rate => _is_fraction($baggage->{sample_rate})
+    ? 0+ $baggage->{sample_rate}
+    : undef,
   );
   my $incoming_rand = _valid_sample_rand($baggage->{sample_rand});
   $self->sample_rand($incoming_rand
@@ -164,12 +170,21 @@ sub dynamic_sampling_context ($self, $client) {
     sample_rate => $client->get_options->{traces_sample_rate});
 }
 
-# Like sentry-python: a context frozen before (e.g. the incoming one) gets
-# the rate the root span was sampled with, so that Sentry extrapolates this
-# service's spans with it
-sub update_sample_rate ($self, $sample_rate) {
+# The sampling decision of a root span of the trace (see
+# Sentry::Tracing::Sampling), unless it followed the incoming one, which
+# the context then tells already. A context frozen before (e.g. the
+# incoming one) gets the rate the root span was sampled with, as in
+# sentry-python and sentry-javascript, so that Sentry extrapolates this
+# service's spans with it, and its decision: sample_rand < sample_rate
+# must tell sampled.
+sub adopt_sampling_decision ($self, $decision) {
   my $frozen = $self->_dynamic_sampling_context or return;
-  $frozen->{sample_rate} = "$sample_rate";
+  return
+    if !defined $decision->{sample_rate}
+    || $decision->{sampling_method} eq
+    Sentry::Tracing::SamplingMethod->Inheritance;
+  $frozen->{sample_rate} = "$decision->{sample_rate}";
+  $frozen->{sampled}     = $decision->{sampled} ? 'true' : 'false';
   return;
 }
 
@@ -219,7 +234,8 @@ frozen once it is used.
 =head1 ATTRIBUTES
 
 C<trace_id>, C<span_id>, C<parent_span_id>, C<parent_sampled> (the
-incoming sampling decision, if any) and C<sample_rand> (a random number in
+incoming sampling decision, if any), C<parent_sample_rate> (the rate of the
+incoming dynamic sampling context, if any) and C<sample_rand> (a random number in
 [0, 1) the sampling decisions of the trace are based on).
 
 =head1 METHODS
@@ -259,13 +275,19 @@ The dynamic sampling context of the trace. If the trace came without one,
 the client makes it from the given values when it is first needed, and it
 stays the same from then on.
 
-=head2 update_sample_rate
+=head2 adopt_sampling_decision
 
-  $propagation->update_sample_rate(0.25);
+  $propagation->adopt_sampling_decision(\%decision);
 
-Sets the sample rate of a frozen dynamic sampling context, e.g. the
-incoming one, to the rate a root span was sampled with, as sentry-python
-does unless the root span followed the incoming decision.
+Takes the decision of a root span (see L<Sentry::Tracing::Sampling>) into
+a frozen dynamic sampling context, e.g. the incoming one: its sample rate
+and whether it is sampled, so that C<sample_rand> and rate still tell the
+decision (see
+L<footnote 4|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification>).
+A root span following the incoming decision leaves the context alone.
+This deviates on purpose from
+L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing>,
+see L<Sentry::SDK/"traces_sampler">.
 
 =head2 dynamic_sampling_context
 

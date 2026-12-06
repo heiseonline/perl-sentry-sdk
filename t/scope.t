@@ -16,6 +16,7 @@ use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Scope;
+use Sentry::Scope::Attributes;
 use Sentry::Severity;
 use Local::Fork qw(in_child);
 use Sentry::Tracing::PropagationContext;
@@ -336,6 +337,8 @@ describe 'Sentry::Scope' => sub {
       %given = (
         attachments =>
           [Sentry::Attachment->new(bytes => 'x', filename => 'a.txt')],
+        attributes =>
+          Sentry::Scope::Attributes->new->set('app.tenant' => 'acme'),
         breadcrumbs            => [{ message => 'crumb', timestamp => 1 }],
         client                 => Sentry::Client::NoOp->new,
         contexts               => { order => { id => 42 } },
@@ -388,6 +391,7 @@ describe 'Sentry::Scope' => sub {
       is_deeply $compared->(Sentry::Scope->new(%given)->clone),
         {
           attachments            => 'copy',
+          attributes             => 'copy',
           breadcrumbs            => 'copy',
           client                 => 'same',
           contexts               => 'copy',
@@ -418,6 +422,7 @@ describe 'Sentry::Scope' => sub {
       is_deeply $compared->($scope),
         {
           attachments            => 'none',
+          attributes             => 'none',
           breadcrumbs            => 'other',
           client                 => 'same',
           contexts               => 'none',
@@ -455,13 +460,44 @@ describe 'Sentry::Scope' => sub {
         {
           (
             map { ($_ => $given{$_}) }
-            qw(attachments breadcrumbs contexts error_event_processors
+            qw(attachments attributes breadcrumbs contexts error_event_processors
             event_processors extra feature_flags fingerprint level request
             session span tags transaction_name transaction_source user)
           ),
           client              => $client,
           propagation_context => !!1,
         };
+    };
+  };
+
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#setting-attributes
+  describe 'set_attribute(), set_attributes(), remove_attribute()' => sub {
+    it 'set and remove attributes, values as given' => sub {
+      my $scope    = Sentry::Scope->new;
+      my @duration = (value => 3600, unit => 'second');
+      my $list     = [1, 2];
+      my @returned = (
+        $scope->set_attribute('app.flag' => !!1),
+        $scope->set_attributes(
+          { 'app.duration' => {@duration}, 'app.list' => $list, x => 1 }
+        ),
+        $scope->remove_attribute('x'),
+        $scope->remove_attribute('unknown'),
+        $scope->set_attribute('app.gone' => 1)
+          ->set_attribute('app.gone' => undef),
+      );
+      push $list->@*, 3;
+
+      is_deeply [(map { $_ == $scope } @returned),
+        $scope->attributes->to_hash],
+        [
+          (!!1) x 5,
+          {
+            'app.flag'     => !!1,
+            'app.duration' => {@duration},
+            'app.list'     => [1, 2],
+          }
+        ];
     };
   };
 
@@ -1049,6 +1085,7 @@ describe 'Sentry::Scope' => sub {
               'sentry.op'                  => 'http.server',
               'sentry.segment.name.source' => 'custom',
               parent_sampled               => 0,
+              parent_sample_rate           => undef,
               queue                        => 'jobs',
               transaction_context          => {
                 name   => 'GET /',
@@ -1066,20 +1103,30 @@ describe 'Sentry::Scope' => sub {
           ];
       };
 
-      it 'takes booleans and samples nothing for other values' => sub {
-        my @results;
-        my $stderr = stderr_of {
-          for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
-            'often', 2) {
-            $sample_with->($rate);
-            push @results, start()->sampled;
-          }
-        };
+      # https://develop.sentry.dev/sdk/telemetry/traces/#tracessampler:
+      # booleans are deprecated for removal. Perl's true is the number 1.
+      it
+        'samples nothing for booleans and other non-numbers, with a warning' =>
+        sub {
+          my @results;
+          my $stderr = stderr_of {
+            for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
+              'often', 2) {
+              $sample_with->($rate);
+              push @results, start()->sampled;
+            }
+          };
 
-        is_deeply [\@results,
-          [$stderr =~ /returned no number[^\n]*: (\S+)/g]],
-          [[!!1, !!0, !!1, !!0, !!0, !!0, !!0, !!0], ['undef', 'often', 2]];
-      };
+          is_deeply [
+            \@results,
+            [$stderr =~ /returned no number from 0 to 1[^\n]*: ([^\n]+)/g]
+          ],
+          [
+            [!!0, !!0, !!1, !!0, !!0, !!0, !!0, !!0],
+            # Repeated warnings are printed once a minute
+            ['JSON::PP::Boolean', q(''), 'undef', q('often'), q('2')]
+          ];
+        };
 
       it 'samples nothing if it dies, counted as callback error' => sub {
         with_options(Sentry::Scope->get_client,

@@ -11,7 +11,7 @@ use Sentry::Transport::Request;
 use Sentry::Deadline;
 use Sentry::Transport::Response;
 use Sentry::Transport::Retry;
-use Sentry::Transport::Sender::HttpTiny;
+use Sentry::Transport::Delivery::HttpTiny;
 use Time::HiRes;
 
 # For the real waits: far shorter than the default
@@ -23,20 +23,22 @@ delete @ENV{
   qw(no_proxy NO_PROXY)
 };
 
-sub sender ($url, %connection) {
-  my $timeout = delete $connection{timeout};
-  return Sentry::Transport::Sender::HttpTiny->new(
+sub delivery ($url, %connection) {
+  my %options
+    = map { exists $connection{$_} ? ($_ => delete $connection{$_}) : () }
+    qw(timeout waited);
+  return Sentry::Transport::Delivery::HttpTiny->new(
     connection =>
       Sentry::Transport::Connection->new(url => $url, %connection),
-    defined $timeout ? (timeout => $timeout) : (),
+    %options,
   );
 }
 
 sub post ($url, %connection) {
-  return post_with(sender($url, %connection), $url);
+  return post_with(delivery($url, %connection), $url);
 }
 
-sub post_with ($sender, $url, $body = 'envelope', %request) {
+sub post_with ($delivery, $url, $body = 'envelope', %request) {
   my @responses;
   my $request = Sentry::Transport::Request->new(
     %request,
@@ -46,7 +48,7 @@ sub post_with ($sender, $url, $body = 'envelope', %request) {
     envelope    => 'not used',
     on_response => sub ($response, $) { push @responses, $response },
   );
-  $sender->send($request);
+  $delivery->send($request);
   return @responses;
 }
 
@@ -55,7 +57,7 @@ it 'posts the request' => sub {
     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
 
   my $url       = $server->url('/api/1/envelope/');
-  my @responses = post_with(sender($url), $url, 'data');
+  my @responses = post_with(delivery($url), $url, 'data');
   my ($request) = $server->requests->@*;
 
   is_deeply \@responses,
@@ -87,7 +89,7 @@ sub kept_body ($status_line) {
       return $response;
     }
   );
-  my ($response) = post_with(sender($url), $url);
+  my ($response) = post_with(delivery($url), $url);
   return [$response, @kept];
 }
 
@@ -120,7 +122,7 @@ it 'gives up on big bodies of other responses' => sub {
 
 describe 'tells failures of the SDK and HTTP::Tiny from network errors' => sub {
   my $response_to = sub ($error) {
-    return Sentry::Transport::Sender::HttpTiny::_response({
+    return Sentry::Transport::Delivery::HttpTiny::_response({
       status => 599, reason => 'Internal Exception', content => $error, });
   };
 
@@ -229,7 +231,7 @@ it 'gives up on a server that never answers within the timeout' => sub {
 };
 
 it 'waits 2 seconds by default' => sub {
-  is sender('http://127.0.0.1/')->timeout, 2;
+  is delivery('http://127.0.0.1/')->timeout, 2;
 };
 
 it 'limits the request as a whole, not each read' => sub {
@@ -366,7 +368,7 @@ describe 'tells transient failures from final ones' => sub {
 
   it 'failed name resolution is final' => sub {
     is_deeply [
-      map { Sentry::Transport::Sender::HttpTiny::_is_transient($_) }
+      map { Sentry::Transport::Delivery::HttpTiny::_is_transient($_) }
         "Could not connect to 'sentry.invalid:443': nodename nor servname provided, or not known\n",
       "Could not connect to 'sentry.invalid:443': Name or service not known\n",
       ],
@@ -381,13 +383,13 @@ describe 'retrying' => sub {
   before each => sub {
     stub('Sentry::Util', 'random', sub () {0.5});
     $pauses
-      = stub('Sentry::Transport::Sender::HttpTiny', '_pause', sub (@) { });
+      = stub('Sentry::Transport::Delivery::HttpTiny', '_pause', sub (@) { });
   };
 
   sub retry ($seconds = 10) {
     return (
-      retry => Sentry::Transport::Retry->in_background(
-        Sentry::Deadline->after($seconds)
+      retry => Sentry::Transport::Retry->new(
+        deadline => Sentry::Deadline->after($seconds)
       )
     );
   }
@@ -404,17 +406,29 @@ describe 'retrying' => sub {
     my $server = Local::HttpServer->start('', Local::HttpServer->ok);
     my $url    = $server->url;
 
-    my @responses = post_with(sender($url), $url, 'envelope', retry());
+    my @responses = post_with(delivery($url), $url, 'envelope', retry());
 
     is_deeply [statuses(@responses), scalar $server->requests->@*, paused()],
       [[200], 2, [0.2]];
   };
 
-  it 'responds with the last failure after two retries' => sub {
+  it 'responds with the last failure after one retry' => sub {
+    my $server = Local::HttpServer->start('', '', Local::HttpServer->ok);
+    my $url    = $server->url;
+
+    my @responses = post_with(delivery($url), $url, 'envelope', retry());
+    $server->stop;
+
+    is_deeply [statuses(@responses), paused()], [[!!1], [0.2]];
+  };
+
+  # In the sender process
+  it 'retries twice where the application does not wait' => sub {
     my $server = Local::HttpServer->start('', '', '', Local::HttpServer->ok);
     my $url    = $server->url;
 
-    my @responses = post_with(sender($url), $url, 'envelope', retry());
+    my @responses
+      = post_with(delivery($url, waited => !!0), $url, 'envelope', retry());
     $server->stop;
 
     is_deeply [statuses(@responses), paused()], [[!!1], [0.2, 1]];
@@ -427,7 +441,7 @@ describe 'retrying' => sub {
         Local::HttpServer->ok);
     my $url = $server->url;
 
-    my @responses = post_with(sender($url), $url, 'envelope', retry());
+    my @responses = post_with(delivery($url), $url, 'envelope', retry());
     $server->stop;
 
     is_deeply [statuses(@responses), paused()], [[503], []];
@@ -437,7 +451,7 @@ describe 'retrying' => sub {
     my $server = Local::HttpServer->start('', Local::HttpServer->ok);
     my $url    = $server->url;
 
-    my @responses = post_with(sender($url), $url);
+    my @responses = post_with(delivery($url), $url);
     $server->stop;
 
     is_deeply [statuses(@responses), paused()], [[!!1], []];
@@ -447,7 +461,7 @@ describe 'retrying' => sub {
     my $server = Local::HttpServer->start('', Local::HttpServer->ok);
     my $url    = $server->url;
 
-    my @responses = post_with(sender($url), $url, 'envelope', retry(0.1));
+    my @responses = post_with(delivery($url), $url, 'envelope', retry(0.1));
     $server->stop;
 
     is_deeply [statuses(@responses), paused()], [[!!1], []];
@@ -458,9 +472,9 @@ describe 'retrying' => sub {
     my $server = Local::HttpServer->start(undef);
     my $url    = $server->url;
 
-    my $started = Time::HiRes::time;
-    my @responses
-      = post_with(sender($url, timeout => 5), $url, 'envelope', retry(TIMEOUT));
+    my $started   = Time::HiRes::time;
+    my @responses = post_with(delivery($url, timeout => 5), $url, 'envelope',
+      retry(TIMEOUT));
     my $waited = Time::HiRes::time - $started;
     $server->stop;
 
@@ -470,49 +484,50 @@ describe 'retrying' => sub {
 };
 
 it 'pauses for real' => sub {
-  my $sender  = sender('http://127.0.0.1/');
-  my $started = Time::HiRes::time;
-  $sender->_pause(0.05);
+  my $delivery = delivery('http://127.0.0.1/');
+  my $started  = Time::HiRes::time;
+  $delivery->_pause(0.05);
 
   ok Time::HiRes::time - $started >= 0.05;
 };
 
 it 'uses a client of its own in a forked child' => sub {
-  my $sender = sender('https://sentry.example.com/');
-  my $parent = $sender->_client;
-  my $same   = $sender->_client;
+  my $delivery = delivery('https://sentry.example.com/');
+  my $parent   = $delivery->_client;
+  my $same     = $delivery->_client;
 
-  is_deeply [$same == $parent, in_child(sub { $sender->_client == $parent })],
+  is_deeply [$same == $parent,
+    in_child(sub { $delivery->_client == $parent })],
     [!!1, !!0];
 };
 
 it 'opens a new connection after disconnect' => sub {
-  my $sender = sender('https://sentry.example.com/');
-  my $before = $sender->_client;
-  $sender->disconnect;
+  my $delivery = delivery('https://sentry.example.com/');
+  my $before   = $delivery->_client;
+  $delivery->disconnect;
 
-  isnt $sender->_client, $before;
+  isnt $delivery->_client, $before;
 };
 
 it 'closes a connection unused for idle_timeout seconds' => sub {
   my $server
     = Local::HttpServer->start(Local::HttpServer->ok, Local::HttpServer->ok);
-  my $url    = $server->url('/api/1/envelope/');
-  my $sender = sender($url);
-  is $sender->closes_at, undef, 'none before the first request';
+  my $url      = $server->url('/api/1/envelope/');
+  my $delivery = delivery($url);
+  is $delivery->closes_at, undef, 'none before the first request';
 
   my $clock = Sentry::Test::Clock->freeze(1_000_000);
-  post_with($sender, $url);
-  my $client    = $sender->_client;
-  my $closes_at = $sender->closes_at;
+  post_with($delivery, $url);
+  my $client    = $delivery->_client;
+  my $closes_at = $delivery->closes_at;
   $clock->advance(29.9);
-  $sender->close_idle;
-  my $kept = $sender->_client == $client;
+  $delivery->close_idle;
+  my $kept = $delivery->_client == $client;
   $clock->advance(0.1);
-  $sender->close_idle;
+  $delivery->close_idle;
 
-  is_deeply [$closes_at, $kept, $sender->closes_at,
-    $sender->_client == $client],
+  is_deeply [$closes_at, $kept, $delivery->closes_at,
+    $delivery->_client == $client],
     [30, !!1, undef, !!0];
   $server->stop;
 };
@@ -521,15 +536,15 @@ it 'closes a connection unused for idle_timeout seconds' => sub {
 it 'opens a new connection for a request after idle_timeout' => sub {
   my $server
     = Local::HttpServer->start(Local::HttpServer->ok, Local::HttpServer->ok);
-  my $url    = $server->url('/api/1/envelope/');
-  my $sender = sender($url);
-  $sender->idle_timeout(0);
-  post_with($sender, $url);
-  my $client = $sender->_client;
+  my $url      = $server->url('/api/1/envelope/');
+  my $delivery = delivery($url);
+  $delivery->idle_timeout(0);
+  post_with($delivery, $url);
+  my $client = $delivery->_client;
 
-  my @responses = post_with($sender, $url);
+  my @responses = post_with($delivery, $url);
 
-  is_deeply [$responses[0]->status, $sender->_client == $client], [200, ''];
+  is_deeply [$responses[0]->status, $delivery->_client == $client], [200, ''];
   $server->stop;
 };
 

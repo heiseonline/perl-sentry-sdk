@@ -103,15 +103,16 @@ my %API = (
     set_tags         => [sub { $sdk->set_tags({ a => 1 }) },               []],
     set_extra        => [sub { $sdk->set_extra(a => 1) },                  []],
     set_extras       => [sub { $sdk->set_extras({ a => 1 }) },             []],
+    set_attributes   => [sub { $sdk->set_attributes({ a => 1 }) },         []],
     set_context      => [sub { $sdk->set_context(a => { b => 1 }) },       []],
     set_user         => [sub { $sdk->set_user({ id => 1 }) },              []],
     set_level        => [sub { $sdk->set_level('warning') },               []],
     set_transaction_name  => [sub { $sdk->set_transaction_name('work') }, []],
     http_transaction_name =>
       [sub { $sdk->http_transaction_name(GET => '/a') }, ['GET /a']],
-    get_current_span         => [sub { $sdk->get_current_span }, [undef]],
-    ignore_current_root_span => [sub { $sdk->ignore_current_root_span }, []],
-    start_span               => [
+    get_current_span       => [sub { $sdk->get_current_span },       [undef]],
+    ignore_current_request => [sub { $sdk->ignore_current_request }, []],
+    start_span             => [
       sub {
         $span_of->(sub ($options) {
           $sdk->start_span($options);
@@ -178,6 +179,9 @@ my %API = (
         [set_tags                    => { a => 1 }],
         [set_extra                   => a => 1],
         [set_extras                  => { a => 1 }],
+        [set_attribute               => a => 1],
+        [set_attributes              => { a => 1 }],
+        [remove_attribute            => 'a'],
         [set_context                 => a => { b => 1 }],
         [set_user                    => { id => 1 }],
         [set_level                   => 'warning'],

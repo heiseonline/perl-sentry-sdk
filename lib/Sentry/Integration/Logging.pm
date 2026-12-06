@@ -2,6 +2,7 @@ package Sentry::Integration::Logging;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use Carp                         ();
+use Sentry::DataScrubber         ();
 use List::Util                   qw(any);
 use Scalar::Util                 qw(blessed);
 use Sentry::Exception            ();
@@ -123,7 +124,7 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
     my $message = _without_trailing_newlines(join $separator,
       map { $_ // '' } $parts->@*);
     # A copy each below: hooks may change one (before_send ...)
-    my $stack = $options{stack};
+    my $stack = _scrubbed_stack($options{stack});
     $self->_capture($logger, $severity, $message, $parts, $stack)
       if !$options{breadcrumb_only} && _reaches($rank, $self->event_level);
     $self->add_breadcrumb({
@@ -152,6 +153,15 @@ sub _send_log ($self, $logger, $severity, $message, $stack) {
     },
   });
   return;
+}
+
+# Collected by the SDK, scrubbed like messages here: the client leaves the
+# extra data of events and the attributes of logs alone, as the
+# application's
+sub _scrubbed_stack ($stack) {
+  return undef if !$stack;
+  my $scrubber = Sentry::DataScrubber->from_current_client;
+  return [map { $scrubber->text($_) } $stack->@*];
 }
 
 sub _without_trailing_newlines ($message) {

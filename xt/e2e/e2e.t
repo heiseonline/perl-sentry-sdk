@@ -21,6 +21,8 @@ no warnings 'experimental::signatures';
 # The token needs the scopes org:read, project:read and event:read. The DSN
 # is read from the project's first client key. E2E_KEEP=1 leaves the
 # containers running; E2E_SDK_LIB=/path/to/lib tests another checkout.
+# Runs at the same time need their own E2E_COMPOSE_PROJECT and
+# E2E_FRONTEND_PORT; the tag e2e_run keeps their events apart in Sentry.
 
 use Cwd            qw(abs_path);
 use File::Basename qw(dirname);
@@ -94,7 +96,8 @@ my $dsn        = api("projects/$org/$project/keys/")->[0]{dsn}{public}
 my $run_started = time;
 my $run = sprintf 'e2e-%d-%d', $run_started, $$;
 my $dir = abs_path(dirname(__FILE__));
-my @compose = (qw(docker compose -p sentry-sdk-e2e -f), "$dir/compose.yaml",
+my @compose = (qw(docker compose -p), $ENV{E2E_COMPOSE_PROJECT} // q{sentry-sdk-e2e},
+  q{-f}, "$dir/compose.yaml",
   EXTENDED ? qw(--profile extended) : ());
 
 # Not local: compose needs them for "down" in END, too
@@ -455,7 +458,10 @@ subtest 'integrations beyond the common stack' => sub {
 };
 
 # A session per request, none of the processes that serve them, and one per
-# run of a job; those with an error event errored or crashed
+# run of a job; those with an error event errored or crashed. Sentry counts
+# unhandled sessions among the errored ones too (errored: all with errors
+# but crashed and abnormal), so they are a part of them, not a status of
+# their own in the sum.
 subtest 'release health' => sub {
   # The jobs that send no root span: the failing ones and the stock alert,
   # whose message (event type default) leaves its session healthy
@@ -477,10 +483,21 @@ subtest 'release health' => sub {
     or diag explain \%status;
   is $status{errored} + $status{crashed}, $expected{unhealthy},
     'errored or crashed: one per error event' or diag explain \%status;
+  # Requests that died while their process went on: the events of
+  # unhandled errors but those of a process dying of one, whose session
+  # crashed (one event each; every error event has its session, see above)
+  my $unhandled = () = api_rows("organizations/$org/events/?" . $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', per_page => 100, field => 'id',
+    query   => "e2e_run:$run release:$ENV{SENTRY_RELEASE} event.type:error error.unhandled:true",
+  }));
+  is $status{unhandled}, $unhandled - $status{crashed},
+    'unhandled: one per unhandled error its process survived' or diag explain \%status;
+  ok $status{unhandled} <= $status{errored}, 'unhandled: some of the errored'
+    or diag explain \%status;
   is $status{abnormal}, 0, 'none abnormal';
 
   my %control = sessions("$ENV{SENTRY_RELEASE}-control");
-  is sum0(@control{qw(healthy errored crashed abnormal)}), 0,
+  is sum0(@control{qw(healthy errored unhandled crashed abnormal)}), 0,
     'none from hypnotoad controlling the server';
 };
 
@@ -1586,7 +1603,7 @@ sub sessions ($release) {
     field   => 'sum(session)', groupBy => 'session.status', query => "release:$release",
   });
   return (
-    (map { ($_ => 0) } qw(healthy errored crashed abnormal)),
+    (map { ($_ => 0) } qw(healthy errored unhandled crashed abnormal)),
     map { ($_->{by}{'session.status'} => $_->{totals}{'sum(session)'}) }
       api("organizations/$org/sessions/?$query")->{groups}->@*,
   );

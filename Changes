@@ -20,7 +20,7 @@ Revision history for Sentry-SDK
   dropped by URL or header are dropped by traces_sampler, which gets the
   request (url.full, url.query, http.request.method and
   http.request.header.<name>, as in sentry-python 3), and decisions taken
-  later, e.g. by run mode, by the new Sentry::SDK->ignore_current_root_span,
+  later, e.g. by run mode, by the new Sentry::SDK->ignore_current_request,
   which drops the request's spans not sent yet. See "TRACING" in
   Sentry::SDK.
 
@@ -33,6 +33,18 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Attributes on scopes, as the attributes spec requires:
+      Sentry::Scope->set_attribute, set_attributes and remove_attribute,
+      and Sentry::SDK->set_attributes for the isolation scope. Logs,
+      metrics and spans get the attributes of the global, the isolation
+      and the current scope, those given with them taking precedence. A
+      value may come as a hash of value and unit; Sentry::Unit has
+      constants of the units Sentry supports.
+    - Logs, metrics and spans carry sentry.is_localhost, the default
+      attribute the logs and metrics specs require for Sentry's localhost
+      filter: whether the request being served came from localhost.
+    - Sentry::SDK->metrics takes the option scope, the scope to capture a
+      value with, as the metrics spec asks.
     - Scopes reach asynchronous code beyond Mojolicious and AnyEvent, so
       that tags, breadcrumbs and spans set in an asynchronous step land in
       the unit of work and the root span that started it, and parallel
@@ -316,6 +328,60 @@ Revision history for Sentry-SDK
 
   Changes
 
+    - Scrubbing leaves what the application sets alone, as the data
+      collection spec demands for user-set data: the user, extra data,
+      contexts, and the attributes of logs and metrics are sent as set;
+      denylist and pii_denylist apply to what the SDK collects (request
+      data, breadcrumb and span data, variables of stack traces, the
+      parameters of message and log templates). Filter the application's
+      own data in before_send, before_send_log or before_send_metric.
+    - The user set with set_user is sent with logs and metrics also
+      without send_default_pii, as with events.
+    - Header, cookie and parameter names containing a term of the spec's
+      sensitive denylist (auth, token, secret, password, passwd, pwd,
+      key, jwt, bearer, sso, saml, csrf, xsrf, credentials, session, sid,
+      identity) are filtered, anywhere in the name and in any case, as
+      the spec demands: also e.g. "keyword" or "author".
+    - Metrics are sent in batches of 100, the size the metrics spec
+      suggests, instead of 1000.
+    - Empty attributes ('' and []) are left out, as the spans spec
+      demands.
+    - max_request_body_size takes "none", the value of the configuration
+      spec, instead of "never".
+    - Sentry::SDK->init dies on invalid option values, and on invalid
+      values of the SENTRY_* variables it takes, with one line per option
+      or variable naming it, the value and what it takes. They were
+      replaced by the default with a warning, so a misconfigured SDK ran
+      on as if configured, e.g. sending bodies an invalid
+      max_request_body_size meant to keep back. Unknown options still
+      only warn (and die with debug).
+    - CGI::Application::Plugin::Sentry, which initializes the SDK at the
+      first request, serves the request without Sentry if init dies on
+      its options: it logs the error once per process and error, also
+      without debug, turns the SDK off and tries again only with changed
+      options. A misconfiguration is no reason to fail the request, nor
+      to retry at every request.
+    - trace_propagation_targets: a string matches URLs containing it, as
+      the spec says
+      (https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets),
+      no longer a host or URL prefix. A strict match takes a regex; the
+      docs of the option give one anchored at scheme and host.
+    - traces_sampler returns a rate: booleans (JSON booleans, Perl's
+      false) sample nothing with a warning, as any other non-number,
+      since the spec deprecates them for removal and requires a float
+      (https://develop.sentry.dev/sdk/telemetry/traces/#tracessampler,
+      https://develop.sentry.dev/sdk/telemetry/spans/#tracessampler).
+      Its sampling context gains parent_sample_rate, the rate of the
+      incoming trace; the docs give the recipe the spec asks for to
+      inherit the caller's decision with it.
+    - Starting an active span forks the current scope, as the spec
+      requires
+      (https://develop.sentry.dev/sdk/foundations/state-management/scopes/#current-scope):
+      what is set on the current scope while the span runs belongs to
+      the span and its events and ends with it, instead of staying on
+      the scope for everything after. Sentry::Scope->start_span leaves
+      the scope it is called on as it is.
+
     - The options of a client never change after it is created, the
       lists and hashes in them included: get_options returns copies of
       what init was given, read-only throughout. The callbacks
@@ -327,6 +393,28 @@ Revision history for Sentry-SDK
     - Sentry::Test keeps the options it forces and those the application
       gave last itself: Sentry::Options->force, with_forced and
       last_given are gone.
+    - The transport is split into the protocol and the ways requests
+      take: Sentry::Transport::Protocol applies rate limits, backoff,
+      client reports and retries, the same in a worker and in the sender
+      process; the deliveries (Sentry::Transport::Delivery::HttpTiny and
+      ::Mojo, formerly Sentry::Transport::Sender::*) only post its
+      requests, all with one contract. Internal modules; the option
+      transport, Sentry::Transport and Sentry::Transport::Memory are
+      unchanged. The log messages of the protocol come from
+      Sentry::Transport::Protocol instead of Sentry::Transport::Http
+      (SENTRY_DEBUG=Sentry::Transport::* still covers both).
+    - Repeated network errors suspend sending on every way, also for
+      requests in the background of Mojo::IOLoop, which before neither
+      checked nor fed the suspension; timeouts there, which a handler
+      blocking the loop causes as well, still do not count.
+    - Client reports and rate limits are kept per DSN instead of per
+      Sentry project URL, so two DSNs of one project no longer share
+      them. With send_client_reports off, discards are no longer counted
+      at all.
+    - At most 1000 logs wait in envelopes held back during a request or
+      handed to the sender process, as the log spec demands; further ones
+      are dropped as buffer_overflow (before: up to 10,000, then
+      queue_overflow).
     - The way of an event through the client is a pipeline of named steps
       (Sentry::Client::EventPipeline) in the order of the spec's event
       pipeline: defaults, attach_stacktrace, serialize_stacktraces,
@@ -353,12 +441,55 @@ Revision history for Sentry-SDK
       feedback, as do a missing message and an associated_event_id that is
       no event id, with a warning, counted as invalid in the client
       reports.
+    - Release health follows version 1.7 of the session protocol: the
+      crash-free rate counts only crashes of the process. A request that
+      died of an exception an integration captured ends as unhandled
+      instead of crashed: its process went on. Only an exception the
+      process dies of crashes a session, also one reported before or
+      captured by a framework integration. A program sends its crashed
+      session with the event of the exception, so that both arrive, also
+      if sending at exit fails. Errors count from level error on,
+      exceptions too: one captured at level warning no longer makes a
+      session errored. Every event names the session's user, not only
+      error events.
 
   Fixes
 
+    - Rate limits with fractions of a second (X-Sentry-Rate-Limits,
+      Retry-After) were ignored as malformed; the protocol allows them.
+    - Client report items stay within the protocol's 4 KiB; what does not
+      fit follows with the next report.
+    - A 413 from Sentry is logged as exceeding its size limit.
+    - The sessions of requests are counted per user, too: Sentry showed
+      no crash-free rate of users for web applications.
     - Errors are sampled after before_send, as the spec orders it: an
       error that sampling dropped counted for the session even if an event
       processor or before_send would have dropped it.
+    - The template of a message or log with parameters was scrubbed:
+      "token=%s" lost its placeholder, and Sentry grouped by the broken
+      template. The data scrubbing spec forbids scrubbing a parameterized
+      form; only the parameters and the formatted text are scrubbed.
+    - A cookie without "=" (a value without name) was sent as it was, or
+      as the name of a cookie; it is filtered, as the data collection
+      spec demands.
+    - Backpressure halved the rate of an incoming trace's decision as
+      well: a sampled caller's trace lost this service's spans, the
+      outgoing sentry-trace said -0 while the baggage said sampled=true,
+      and a trace without baggage got sample_rate 0.5. Incoming decisions
+      are fully inherited now, as the spec demands
+      (https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value);
+      backpressure lowers traces_sample_rate and traces_sampler only.
+    - A traces_sampler overruling the caller's decision changed the
+      sample_rate of the incoming dynamic sampling context but left its
+      sampled, which then contradicted sample_rand and sample_rate. Both
+      follow the decision taken now
+      (https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification,
+      footnote 4).
+    - ignore_spans compares list values strictly, element by element, as
+      the spec says
+      (https://develop.sentry.dev/sdk/telemetry/spans/#filtering):
+      ['GET'] no longer matches ['GET /'].
+
     - A request that failed in the SDK or its HTTP client rather than on
       the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
       URL, proxy or CA bundle, a response body beyond what the SDK keeps,

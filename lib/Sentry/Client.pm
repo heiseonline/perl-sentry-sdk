@@ -101,9 +101,10 @@ has _release_health => sub ($self) {
 # Sentry::Client::EventPipeline
 has _event_pipeline => sub ($self) {
   Sentry::Client::EventPipeline->new(
-    options      => $self->_options,
-    sender       => $self->_sender,
-    integrations => $self->integrations,
+    options        => $self->_options,
+    sender         => $self->_sender,
+    release_health => $self->_release_health,
+    integrations   => $self->integrations,
   );
 };
 
