@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use constant {
   _HTTP_OK                => 200,
   _HTTP_MULTIPLE_CHOICES  => 300,
+  _HTTP_CONTENT_TOO_LARGE => 413,
   _HTTP_TOO_MANY_REQUESTS => 429,
 };
 
@@ -54,6 +55,10 @@ sub is_sdk_error ($self) {
 # Worth sending again (see Sentry::Transport::Retry)
 sub is_transient ($self) {
   return $self->is_network_error && !!$self->transient;
+}
+
+sub is_too_large ($self) {
+  return ($self->status // 0) == _HTTP_CONTENT_TOO_LARGE;
 }
 
 sub is_rate_limited ($self) {

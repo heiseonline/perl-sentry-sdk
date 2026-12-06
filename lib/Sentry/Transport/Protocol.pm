@@ -315,8 +315,14 @@ sub _handle_response ($self, $state, $response, $request) {
 
   if (!$response->is_success) {
     logger->error(
-      sprintf('Sentry rejected %s: %s', $description, $response->status),
-      __PACKAGE__);
+      sprintf(
+        'Sentry rejected %s: %s%s',
+        $description,
+        $response->status,
+        $response->is_too_large ? ', larger than its size limit' : ''
+      ),
+      __PACKAGE__
+    );
     $self->record_lost(SEND_ERROR, $envelope);
   }
 

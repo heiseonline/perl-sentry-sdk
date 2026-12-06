@@ -241,6 +241,20 @@ describe 'Sentry::Transport::Http' => sub {
         ];
     };
 
+    # client-reports.mdx, network-413
+    it 'names the size limit when Sentry rejects an envelope as too large' =>
+      sub {
+        $http->next_response(response(status => 413));
+        my $stderr = stderr_of { send_event($transport, { event_id => 'abc' }) };
+
+        is_deeply [$stderr, $transport->client_reports->discarded_events],
+          [
+            "[Sentry::Transport::Protocol] ERROR: Sentry rejected event abc:"
+              . " 413, larger than its size limit\n",
+            [{ reason => 'send_error', category => 'error', quantity => 1 }]
+          ];
+      };
+
     it 'tolerates a single network error' => sub {
       $http->next_response(network_error());
       my $stderr = stderr_of { send_event($transport, {}) };
