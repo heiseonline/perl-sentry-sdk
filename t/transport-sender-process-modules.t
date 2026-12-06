@@ -7,6 +7,7 @@ use Local::HttpServer;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
+use Sentry::Event;
 use Sentry::JSON qw(encode_json);
 use Sentry::Transport::Http;
 use Sentry::Transport::SenderProcess::Frame qw(CONFIG ENVELOPE FLUSH frame);
@@ -103,7 +104,9 @@ sub modules_of_sender ($sentry, %options) {
     %options,
   );
   my @envelopes = map {
-    Sentry::Envelope->for_event({ message => $_ }, $transport->dsn)->serialize
+    Sentry::Event->from_hash({ message => $_ })
+      ->to_envelope($transport->dsn)
+      ->serialize
   } 'small', 'x' x (40 * 1024);
 
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC

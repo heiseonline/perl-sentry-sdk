@@ -48,14 +48,6 @@ has payload => sub { {} };
 # Additional item headers, e.g. filename and content_type of an attachment
 has headers => sub { {} };
 
-# The item of an error, message or feedback event
-sub for_event ($class, $event) {
-  return $class->new(
-    type    => ($event->{type} // '') eq 'feedback' ? 'feedback' : 'event',
-    payload => $event,
-  );
-}
-
 # The item of at most 1000 spans of one trace, see
 # https://develop.sentry.dev/sdk/telemetry/spans/#span-v2-envelope-item-header.
 # Without ingest_settings: a server knows the user's address and user agent,
@@ -179,10 +171,6 @@ The item headers as JSON line, followed by the payload.
 =head1 INTERNAL METHODS
 
 Used by the SDK; not part of the public API, may change without notice.
-
-=head2 for_event
-
-The item of an error, message or feedback event.
 
 =head2 for_spans
 

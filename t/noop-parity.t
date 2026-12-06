@@ -244,6 +244,8 @@ my %API = (
       },
       [$unsampled]
     ],
+    dynamic_sampling_context =>
+      [sub { defined $scope->()->dynamic_sampling_context->{trace_id} }, [!!1]],
     apply_to_event => [
       sub { [sort keys $scope->()->apply_to_event({})->%*] },
       [[qw(breadcrumbs contexts extra tags)]]

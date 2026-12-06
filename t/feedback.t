@@ -37,6 +37,7 @@ describe 'Sentry::SDK->capture_feedback' => sub {
     init();
   };
 
+  # https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback
   it 'sends a feedback event with the data of the scopes' => sub {
     my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
     Sentry::SDK->set_tag(page => 'checkout');
@@ -46,9 +47,10 @@ describe 'Sentry::SDK->capture_feedback' => sub {
     my $event_id = Sentry::SDK->capture_feedback({
       message             => 'The button does nothing',
       name                => 'Jane',
-      email               => 'jane@example.com',
+      contact_email       => 'jane@example.com',
       url                 => 'https://example.com/checkout',
       associated_event_id => $error_id,
+      replay_id           => '82840977e85b4ed3bc27f7b5b25cec15',
     });
     my ($envelope) = sent->@*;
     my $event = $envelope->[2];
@@ -71,6 +73,7 @@ describe 'Sentry::SDK->capture_feedback' => sub {
           contact_email       => 'jane@example.com',
           url                 => 'https://example.com/checkout',
           associated_event_id => $error_id,
+          replay_id           => '82840977e85b4ed3bc27f7b5b25cec15',
         },
         $error_id,
       ];
@@ -151,7 +154,8 @@ describe 'Sentry::SDK->capture_feedback' => sub {
     my (@ids, $stderr);
     $stderr = stderr_of {
       @ids = map { Sentry::SDK->capture_feedback($_) } { name => 'Jane' },
-        { message => " \n" }, { message => 'x' x 4097, mood => 'bad' },
+        { message => " \n" },
+        { message => 'x' x 4097, mood => 'bad', email => 'jane@example.com' },
         { message => 'linked', associated_event_id => 'not-an-id' },
         { message => 'x' x 4096 },
         {
@@ -174,7 +178,7 @@ describe 'Sentry::SDK->capture_feedback' => sub {
         [[4096, undef], [6, '9ec79c33ec9942ab8353589fcb2e04dc']],
         [
           '[Sentry] WARNING: Dropping feedback: it has no message',
-          '[Sentry] WARNING: Ignoring unknown feedback fields mood',
+          '[Sentry] WARNING: Ignoring unknown feedback fields email mood',
           '[Sentry] WARNING: Dropping feedback: its message is longer than'
           . ' 4096 characters, which Sentry rejects',
           q{[Sentry] WARNING: Dropping feedback: its associated_event_id }

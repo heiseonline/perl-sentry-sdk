@@ -15,12 +15,11 @@ has transport => undef;
 has dsn       => undef;    # a Sentry::DSN, undef without one
 has sdk       => undef;    # the sdk metadata of the envelope headers
 
-# An error, message or feedback, with the items that come with it
-# (attachments) and the dynamic sampling context of its trace
+# An error, message or feedback (a Sentry::Event), with the items that
+# come with it (attachments) and the dynamic sampling context of its trace
 sub send_event ($self, $event, $sampling_context, @items) {
-  $self->transport->send_envelope(Sentry::Envelope->for_event(
-    $event, $self->dsn, $sampling_context, @items
-  ));
+  $self->transport->send_envelope(
+    $event->to_envelope($self->dsn, $sampling_context, @items));
   return;
 }
 

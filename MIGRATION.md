@@ -269,17 +269,17 @@ following changes may open new issues for known errors, once.
   are described by their `message` method.
 - **Unblessed references** (`die { code => 42 }`) are reported with their
   type (`HASH`) and a dump of three levels.
-- **`max_value_length`** defaults to 8192 instead of 250 and applies to all
-  strings of an event.
+- **`max_value_length`** defaults to 8192 instead of 250 and applies to the
+  strings of an event's data (breadcrumbs, request, contexts, extra, user).
+  Messages and exception values are sent whole: Sentry limits them, and
+  [the spec](https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/)
+  asks SDKs not to.
 
 ```perl
 # 2.x: a daemon that changes to /: tell the SDK where the application is
 Sentry::SDK->init({ project_root => '/opt/my-app' });
 # or, independent of directories
 Sentry::SDK->init({ in_app_include => ['My::App'] });
-
-# The old grouping of long messages
-Sentry::SDK->init({ max_value_length => 250 });
 ```
 
 ```perl

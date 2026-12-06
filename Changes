@@ -316,6 +316,29 @@ Revision history for Sentry-SDK
 
   Changes
 
+    - attach_stacktrace adds the stack of a message's capture as synthetic
+      exception (mechanism synthetic), no longer as current thread, as the
+      spec asks (https://develop.sentry.dev/sdk/telemetry/errors/#capturemessage):
+      Sentry titles such messages by the function of the top frame. The
+      synthetic exception is no error of the session, and ignore_errors
+      does not apply to it.
+    - Messages and exception values are no longer cut at
+      max_value_length: Relay limits them, and the spec asks SDKs not to
+      (https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/).
+      This covers the formatted text and template of message templates;
+      their parameters are still limited.
+    - capture_feedback takes the fields of the spec
+      (https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback):
+      contact_email instead of email, and replay_id.
+    - before_send and event processors no longer see
+      contexts.trace.dynamic_sampling_context: the dynamic sampling
+      context goes into the envelope header directly. A trace context a
+      hook replaces with that of another trace gets a header of that
+      trace.
+    - capture_event with data that is no hash is counted as invalid in
+      the client reports, no longer as internal_sdk_error. Fields of an
+      event in the wrong shape (e.g. tags that are no hash) are left out
+      with a warning.
     - trace_propagation_targets: a string matches URLs containing it, as
       the spec says
       (https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets),

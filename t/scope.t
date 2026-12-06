@@ -138,10 +138,13 @@ describe 'Sentry::Scope' => sub {
       $tx->sample_rate(1)->set_name('/users', 'route');
       $scope->set_client($tracing);
 
-      is_deeply $scope->apply_to_event({})->{contexts}{trace},
-        {
-          $span->get_trace_context->%*,
-          dynamic_sampling_context => {
+      is_deeply [
+        $scope->apply_to_event({})->{contexts}{trace},
+        $scope->dynamic_sampling_context
+        ],
+        [
+          $span->get_trace_context,
+          {
             trace_id    => $tx->trace_id->to_string,
             sample_rand =>
             sprintf('%.6f', $tx->propagation_context->sample_rand),
@@ -149,7 +152,7 @@ describe 'Sentry::Scope' => sub {
             sampled     => 'true',
             transaction => '/users',
           },
-        };
+        ];
     };
 
     it 'comes from the propagation context without span' => sub {
@@ -158,18 +161,19 @@ describe 'Sentry::Scope' => sub {
 
       is_deeply [
         $scope->apply_to_event({})->{contexts}{trace},
+        $scope->dynamic_sampling_context,
         map { /\A[0-9a-f]+\z/ ? length : 0 } $context->trace_id,
         $context->span_id
         ],
         [
           {
-            trace_id                 => $context->trace_id->to_string,
-            span_id                  => $context->span_id->to_string,
-            dynamic_sampling_context => {
-              trace_id    => $context->trace_id->to_string,
-              sample_rand => sprintf('%.6f', $context->sample_rand),
-              sample_rate => '1',
-            },
+            trace_id => $context->trace_id->to_string,
+            span_id  => $context->span_id->to_string,
+          },
+          {
+            trace_id    => $context->trace_id->to_string,
+            sample_rand => sprintf('%.6f', $context->sample_rand),
+            sample_rate => '1',
           },
           32, 16
         ];
@@ -180,15 +184,20 @@ describe 'Sentry::Scope' => sub {
     it 'comes from the propagation context while tracing is disabled' => sub {
       my $context = $scope->propagation_context;
 
-      is_deeply $scope->apply_to_event({})->{contexts}{trace},
-        {
-          trace_id                 => $context->trace_id->to_string,
-          span_id                  => $context->span_id->to_string,
-          dynamic_sampling_context => {
+      is_deeply [
+        $scope->apply_to_event({})->{contexts}{trace},
+        $scope->dynamic_sampling_context
+        ],
+        [
+          {
+            trace_id => $context->trace_id->to_string,
+            span_id  => $context->span_id->to_string,
+          },
+          {
             trace_id    => $context->trace_id->to_string,
             sample_rand => sprintf('%.6f', $context->sample_rand),
           },
-        };
+        ];
     };
 
     it 'stays the same in copies of the scope' => sub {
