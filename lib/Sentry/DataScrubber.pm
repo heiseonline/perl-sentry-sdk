@@ -1,114 +1,24 @@
 package Sentry::DataScrubber;
 use Sentry::Internal::Base -base;
 
-use Hash::Util                     qw(lock_hashref_recurse);
-use Hash::Util::FieldHash          qw(fieldhash);
-use List::Util                     qw(all any);
-use MIME::Base64                   qw(decode_base64);
-use Scalar::Util                   qw(looks_like_number refaddr);
-use Sentry::Internal::JSON         qw(decode_json encode_json);
-use Sentry::Scope                  ();
-use Sentry::Internal::URL          ();
-use Sentry::Internal::Try          qw(try_catch);
-use Sentry::Internal::Parameterize qw(parameterize_key parameterize_segment);
-
-use constant _FILTERED => '[Filtered]';
+use Hash::Util::FieldHash qw(fieldhash);
+use List::Util            qw(all any);
+use Scalar::Util          qw(looks_like_number refaddr);
+use Sentry::Internal::DataScrubber::Body
+  qw(fits least_json_length max_body_size);
+use Sentry::Internal::DataScrubber::Headers
+  qw(env_names header_name is_cookie_header is_pii_header is_url_header);
+use Sentry::Internal::DataScrubber::Names
+  qw(is_credential is_oauth_flow is_personal_key is_spec_denylisted squashed);
+use Sentry::Internal::DataScrubber::Text ();
+use Sentry::Internal::DataScrubber::Url  qw(FILTERED);
+use Sentry::Internal::JSON               qw(decode_json encode_json);
+use Sentry::Internal::Parameterize       qw(parameterize_key);
+use Sentry::Internal::Try                qw(try_catch);
+use Sentry::Scope                        ();
 
 # How Sentry::Internal::Normalizer and the local variables end a cut list
 use constant _CUT => '[MaxProperties ~]';
-
-# Matched against the name in lower case without separators, so that
-# "PassWord", "pass_word" and "AWSAccessKeyId" are recognized. Also inside
-# words ("accesstoken", "password2"): leaking a credential is worse than
-# filtering "secretary". Credentials are always filtered, whatever
-# send_default_pii says.
-use constant _SENSITIVE_SUBSTRINGS => qr/
-    password|passwd|passphrase|passcode|passwort|kennwort|bindpw|dbpass|dbpw
-  | secret|token|credential|bearer|csrf|xsrf|sessid|sessionid|sessionkey
-  | (?:access|api|auth|client|encryption|license|private|signing|ssh
-    |subscription)key|privkey
-  | oauthverifier|codeverifier|clientassertion|saml(?:request|response|art)
-  | wpnonce|cardnumber|ccnumber
-  # Session and login cookies: Shibboleth, oauth2-proxy, Spring and others,
-  # ASP.NET, CAS
-  | shibsession|oauth2proxy|rememberme|aspnetcore(?:identity|cookies)
-  | aspxauth|castgc
-  # Connection strings, which hold the password
-  | (?:database|db|redis|mongo|mongodb|amqp|rabbitmq|postgres|postgresql|pg
-    |mysql|mariadb|broker|webhook)ur[il]
-/x;
-
-# Matched against the words of a name, joined and enclosed by "_" (see
-# _words), so that e.g. "author" or "session_count" are not mistaken for
-# credentials
-use constant _SENSITIVE_WORDS => qr/
-    _(?:auth|authentication|authorization|dsn|jwt|otp|totp|hotp|pass|pin|pw
-    |pwd|hmac|cvv|cvv2|cvc|cvc2|iban|ssn)_
-  | _conn(?:ection)?_?str(?:ing)?_
-  # Too generic in other positions: "session_count", "signature_version",
-  # "pem_file". A number may follow: "X-Hub-Signature-256".
-  | _(?:session|sid|signature|sig|nonce|pem|ticket|tkt)_(?:[0-9]+_)?\z
-  # Only on their own: API keys in URLs ("sort_key" is no credential), the
-  # session cookie of Symfony
-  | \A_(?:key|symfony)_\z
-  # Its login cookies, not "logged_in" flags
-  | \A_wordpress_(?:logged_in|sec)_
-/x;
-
-# The sensitive denylist of the spec for the names of HTTP data (headers,
-# cookies, query and body parameters), matched anywhere in the name and in
-# any case, as it demands: "author" and "keyword" too. Not for other data,
-# e.g. variables, where words like "keys" are common.
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#sensitive-denylist
-use constant _SPEC_DENYLIST => qr/
-    auth|token|secret|password|passwd|pwd|key|jwt|bearer|sso|saml|csrf|xsrf
-  | credentials|session|sid|identity
-/xi;
-
-# "code" is a credential in OAuth flows only: the authorization code, sent
-# with these to the redirect URI or the token endpoint
-use constant _OAUTH_FLOW_NAMES =>
-  qw(state session_state redirect_uri grant_type code_verifier client_id);
-
-# Personal data (who is the user), only sent with send_default_pii: the
-# client's address as proxies and CDNs pass it on, and the identity that
-# authenticating proxies (oauth2-proxy, load balancers and gateways of
-# cloud providers, Apache) pass on, client certificates included
-use constant _PII_HEADERS => lock_hashref_recurse({
-  map { ($_ => 1) }
-    qw(cf-connecting-ip cf-connecting-ipv6 client-ip fastly-client-ip
-    fly-client-ip forwarded forwarded-for true-client-ip x-appengine-user-ip
-    x-azure-clientip x-client-ip x-cluster-client-ip x-envoy-external-address
-    x-forwarded x-forwarded-for x-original-forwarded-for x-proxyuser-ip
-    x-real-ip), qw(remote-user x-remote-user x-forwarded-user x-forwarded-email
-    x-forwarded-preferred-username x-amzn-oidc-identity x-amzn-oidc-data
-    x-ms-client-principal x-ms-client-principal-name x-ms-client-principal-id
-    x-goog-authenticated-user-email x-goog-authenticated-user-id x-userinfo
-    x-ssl-client-cert x-ssl-client-s-dn x-ssl-client-dn x-client-cert
-    x-forwarded-client-cert x-arr-clientcert x-amzn-mtls-clientcert
-    x-amzn-mtls-clientcert-leaf x-amzn-mtls-clientcert-subject
-    x-amzn-mtls-clientcert-issuer x-amzn-mtls-clientcert-serial-number
-    x-forwarded-groups cf-access-authenticated-user-email)
-});
-# Always filtered, also with send_default_pii: they hold all cookies at
-# once, the request's cookies are sent apart, scrubbed by name
-# Spec: foundations/client/data-collection/#cookies-and-url-query-params
-use constant _COOKIE_HEADERS =>
-  lock_hashref_recurse({ map { $_ => 1 } qw(cookie set-cookie) });
-
-# Their query strings may carry credentials, like the request URL itself
-use constant _URL_HEADERS => lock_hashref_recurse({
-  map { $_ => 1 }
-    qw(origin referer x-original-url x-rewrite-url x-original-uri
-    x-forwarded-uri x-forwarded-url)
-});
-
-# Sentry's convention for request.env; REMOTE_ADDR identifies the user
-use constant _ENV_ALLOWLIST     => qw(SERVER_NAME SERVER_PORT);
-use constant _PII_ENV_ALLOWLIST => qw(REMOTE_ADDR);
-
-use constant _MAX_BODY_SIZE =>
-  lock_hashref_recurse({ none => 0, small => 1_000, medium => 10_000 });
 
 has denylist              => sub { [] };
 has pii_denylist          => sub { [] };
@@ -149,8 +59,7 @@ sub from_options ($package, $options, @sensitive_names) {
 # Strings in the notation is_sensitive compares them in. Personal data is
 # sensitive only without send_default_pii.
 has _denylist => sub ($self) { [
-  map { ref $_ eq 'Regexp' ? $_ : _words($_) =~ tr/_//dr }
-    $self->denylist->@*,
+  map { ref $_ eq 'Regexp' ? $_ : squashed($_) } $self->denylist->@*,
   $self->send_default_pii ? () : $self->pii_denylist->@*
 ] };
 
@@ -165,23 +74,16 @@ sub is_sensitive ($self, $name) {
 }
 
 sub _is_sensitive ($self, $name) {
-  my $words    = _words($name);
-  my $squashed = $words =~ tr/_//dr;
-
-  return 1 if $squashed =~ _SENSITIVE_SUBSTRINGS || $words =~ _SENSITIVE_WORDS;
+  return 1 if is_credential($name);
+  my $squashed = squashed($name);
   return (any { ref $_ ? $name =~ $_ : $_ eq $squashed } $self->_denylist->@*)
     ? 1
     : 0;
 }
 
 sub is_sensitive_http ($self, $name) {
-  return $self->is_sensitive($name) || $name =~ _SPEC_DENYLIST;
+  return $self->is_sensitive($name) || is_spec_denylisted($name);
 }
-
-# Keys of personal data, filtered in the application's event data without
-# send_default_pii, besides the headers
-use constant _PERSONAL_KEYS =>
-  lock_hashref_recurse({ map { ($_ => 1) } qw(ipaddress remoteaddr) });
 
 # What a key of event data is named like. Scrubbing asks for the same few
 # keys over and over, like is_sensitive.
@@ -198,19 +100,19 @@ use constant {
 # like them, e.g. the Cookie header in a copy of the environment
 sub _event_value ($self, $name, $value) {
   my $kind = $self->_key_kind($name);
-  return ()        if $kind == _PLAIN_KEY;
-  return _FILTERED if $kind == _SENSITIVE_KEY;
+  return ()       if $kind == _PLAIN_KEY;
+  return FILTERED if $kind == _SENSITIVE_KEY;
 
   my $pii = $self->send_default_pii;
-  return _FILTERED if $kind == _COOKIE_KEY;
+  return FILTERED if $kind == _COOKIE_KEY;
   if ($kind == _PII_HEADER_KEY || $kind == _URL_HEADER_KEY) {
-    return $self->_header_value(_header_name($name), $value) if !ref $value;
-    return $pii || $kind == _URL_HEADER_KEY ? () : _FILTERED;
+    return $self->_header_value(header_name($name), $value) if !ref $value;
+    return $pii || $kind == _URL_HEADER_KEY ? () : FILTERED;
   }
-  return $pii ? () : _FILTERED;
+  return $pii ? () : FILTERED;
 }
 
-# Like is_sensitive's answers, inlined there: they are asked for every key
+# Remembered like is_sensitive's answers: asked for every key
 sub _key_kind ($self, $name) {
   my $known = $self->{_key_kinds} //= {};
   %$known = () if keys %$known >= _MAX_REMEMBERED_NAMES;
@@ -219,42 +121,29 @@ sub _key_kind ($self, $name) {
 
 sub _kind_of_key ($self, $name) {
   return _SENSITIVE_KEY if $self->is_sensitive($name);
-  my $header = _header_name($name);
-  return _COOKIE_KEY     if exists _COOKIE_HEADERS->{$header};
-  return _PII_HEADER_KEY if exists _PII_HEADERS->{$header};
-  return _URL_HEADER_KEY if exists _URL_HEADERS->{$header};
-  return _PERSONAL_KEY if exists _PERSONAL_KEYS->{ _words($name) =~ tr/_//dr };
+  my $header = header_name($name);
+  return _COOKIE_KEY     if is_cookie_header($header);
+  return _PII_HEADER_KEY if is_pii_header($header);
+  return _URL_HEADER_KEY if is_url_header($header);
+  return _PERSONAL_KEY   if is_personal_key($name);
   return _PLAIN_KEY;
-}
-
-# "X-Api-Key", "HTTP_X_API_KEY" and "xApiKey" all become "_x_api_key_"
-sub _words ($name) {
-  my $words = $name =~ s/([[:lower:][:digit:]])([[:upper:]])/$1_$2/gr
-    =~ s/([[:upper:]]+)([[:upper:]][[:lower:]])/$1_$2/gr;
-  return '_' . join('_', grep {length} split /[^[:alnum:]]+/, lc $words) . '_';
 }
 
 # Accepts header names in HTTP (Content-Type) and CGI (HTTP_CONTENT_TYPE) form
 sub headers ($self, $headers) {
-  return {
-    map { ($_ => $self->_header_value(_header_name($_), $headers->{$_})) }
+  return { map { ($_ => $self->_header_value(header_name($_), $headers->{$_})) }
       keys $headers->%* };
-}
-
-sub _header_name ($name) {
-  return lc($name =~ s/\AHTTP_//ir) =~ tr/_/-/r;
 }
 
 # Repeated headers may come as list
 sub _header_value ($self, $name, $value) {
   return [map { $self->_header_value($name, $_) } $value->@*]
     if ref $value eq 'ARRAY';
-  return $value if !defined $value;
-  return _FILTERED
-    if $self->is_sensitive_http($name) || exists _COOKIE_HEADERS->{$name};
+  return $value   if !defined $value;
+  return FILTERED if $self->is_sensitive_http($name) || is_cookie_header($name);
 
-  return _FILTERED if exists _PII_HEADERS->{$name} && !$self->send_default_pii;
-  return $self->url($value) if exists _URL_HEADERS->{$name};
+  return FILTERED           if is_pii_header($name) && !$self->send_default_pii;
+  return $self->url($value) if is_url_header($name);
   return $self->text($value);
 }
 
@@ -266,14 +155,13 @@ sub cookies ($self, $cookies) {
 
 sub _cookie_value ($self) {
   return sub ($name, $) {
-    $name eq '' || $self->is_sensitive_http($name) ? _FILTERED : ();
+    $name eq '' || $self->is_sensitive_http($name) ? FILTERED : ();
   };
 }
 
 sub env ($self, $env) {
-  my @names
-    = (_ENV_ALLOWLIST, $self->send_default_pii ? _PII_ENV_ALLOWLIST : ());
-  return { map { ($_ => $env->{$_}) } grep { defined $env->{$_} } @names };
+  return { map { ($_ => $env->{$_}) }
+    grep { defined $env->{$_} } env_names($self->send_default_pii) };
 }
 
 # Any data, by the names in it: not the names of HTTP data
@@ -288,7 +176,7 @@ sub params ($self, $params) {
     $params,
     sub ($name, $value) {
       $self->is_sensitive_http($name)
-        ? _FILTERED
+        ? FILTERED
         : $self->_event_value($name, $value);
     }
   );
@@ -301,30 +189,10 @@ sub params ($self, $params) {
 sub body ($self, $params) {
   return undef unless $params && $params->%*;
   return undef
-    if !$self->_fits(_least_json_length($params, $self->_max_body_size));
+    if !$self->_fits(least_json_length($params, $self->_max_body_size));
 
   my $body = $self->params($params);
   return $self->_fits(length encode_json($body)) ? $body : undef;
-}
-
-# A lower bound of the length of the unscrubbed data's JSON, counted only
-# until it passes $max (undef: unlimited, nothing counted). Each value
-# counts one at least, so that a cycle passes $max too.
-sub _least_json_length ($data, $max) {
-  return 0 if !defined $max;
-  my ($length, @todo) = (0, $data);
-  while (@todo && $length <= $max) {
-    my $value = pop @todo;
-    my $type  = ref $value;
-    if ($type eq 'HASH') {
-      $length += 1 + length for keys $value->%*;
-      push @todo, values $value->%*;
-    } elsif ($type eq 'ARRAY') {
-      push @todo, $value->@*;
-    }
-    $length += !$type && defined $value ? 1 + length $value : 1;
-  }
-  return $length;
 }
 
 # A raw JSON request body. Returns undef if it is empty, too big or no valid
@@ -337,15 +205,11 @@ sub json_body ($self, $json) {
 }
 
 sub _fits ($self, $length) {
-  my $max = $self->_max_body_size;
-  return !defined $max || $length <= $max;
+  return fits($self->max_request_body_size, $length);
 }
 
-# In bytes, undef if unlimited
 sub _max_body_size ($self) {
-  my $size = $self->max_request_body_size;
-  return undef if $size eq 'always';
-  return exists _MAX_BODY_SIZE->{$size} ? _MAX_BODY_SIZE->{$size} : 0;
+  return max_body_size($self->max_request_body_size);
 }
 
 # Keys (of caches, objects in buckets) and file paths often hold ids and
@@ -356,261 +220,40 @@ sub key ($self, $key) {
   return $self->send_default_pii ? $key : parameterize_key($key);
 }
 
-# Removes credentials (user:password@) and the fragment and filters sensitive
-# query parameters. Servers never receive fragments, but they may hold tokens
-# (OAuth implicit flow). Unchanged pairs keep their escaping; the placeholder
-# stays unescaped, as Sentry's own scrubber replaces a whole value holding
-# an escaped one (e.g. the Referer header).
 sub url ($self, $url) {
-  my $parsed = Sentry::Internal::URL->parse($url);
-  return $parsed->clone(
-    userinfo => undef,
-    query    => $self->_query($parsed),
-    fragment => undef
-  )->to_string;
+  return Sentry::Internal::DataScrubber::Url::url($self, $url);
 }
 
-# Credentials recognized by their form in any text: URLs (for their user
-# info, query and fragment), DBI data sources, the values of authorization
-# headers and private keys. Each starts at a fixed string or after a word
-# boundary, possessively matched: a match is tried at few places, each
-# regex takes linear time.
-use constant _URL_IN_TEXT =>
-  qr{(?<![\w+.-])[[:alpha:]][\w+.-]*+://[^\s"'<>`]++};
-use constant _DBI_DSN => qr{(?<![\w:])dbi:\w++:[^\s"'<>`]*+}i;
-
-# A token, not a word of prose ("bearer token"): with a digit or another
-# character words have not, an upper case letter after lower case ones
-# (eyJ... of JWTs) or long. Only on its line.
-use constant _BEARER => qr{
-  (?<![\w-])((?i:bearer)[ \t]++)
-  (?=[[:alpha:]]*+[\d.~+/_-]|[[:upper:]]?+[[:lower:]]++[[:upper:]]
-    |[[:alpha:]]{16})
-  [\w.~+/-]++=*+
-}x;
-use constant _BASIC => qr{(?<![\w-])(basic[ \t]++)([[:alnum:]+/]++=*+)}i;
-
-# Cut ones too: the end may be beyond the length of the value. Up to three
-# words before PRIVATE KEY: RSA, EC, OPENSSH, ENCRYPTED, PGP ... BLOCK
-use constant _KEY_LABEL => qr{(?:[A-Z0-9]++\ ){0,3}PRIVATE\ KEY(?:\ BLOCK)?};
-use constant _PRIVATE_KEY => qr{
-  (-----BEGIN\ ${\_KEY_LABEL}-----)
-  (.*?)
-  (-----END\ ${\_KEY_LABEL}-----|\z)
-}xs;
-
-# For any text, e.g. a variable, a log message or a source line: URLs in
-# it lose user info and the values of sensitive parameters, so do DBI data
-# sources; bearer tokens and basic credentials become "[Filtered]", and so
-# does each line of a private key (the lines stay, for source context).
-# Numbers are returned untouched, not stringified.
 sub text ($self, $text) {
   return $text if !defined $text || ref $text || looks_like_number $text;
-  return $self->_text($text);
+  return Sentry::Internal::DataScrubber::Text::scrubbed($self, $text);
 }
 
-sub _text ($self, $text) {
-  # Cheap tests first: most values hold none of these
-  my $has_url  = index($text, '://') >= 0 && $text =~ /[@?#]/;
-  my $has_key  = index($text, '-----BEGIN') >= 0;
-  my $has_word = $text =~ /b(?:earer|asic)/i || $text =~ /dbi:/i;
-  return $text if !$has_url && !$has_key && !$has_word;
-
-  $text =~ s{${\_PRIVATE_KEY}}{_with_filtered_lines($1, $2, $3)}ge if $has_key;
-  $text =~ s{${\_URL_IN_TEXT}}{$self->_url_in_text(${^MATCH})}gep  if $has_url;
-  if ($has_word) {
-    $text =~ s{${\_DBI_DSN}}{$self->_data_source(${^MATCH})}gep;
-    $text =~ s{${\_BEARER}}{$1${\_FILTERED}}g;
-    $text
-      =~ s{${\_BASIC}}{_is_basic_credential($2) ? $1 . _FILTERED : ${^MATCH}}gep;
-  }
-  return $text;
-}
-
-sub _with_filtered_lines ($begin, $lines, $end) {
-  return $begin . ($lines =~ s/[^\r\n]+/${\_FILTERED}/gr) . $end;
-}
-
-# Like url(), but text keeps what it can: a fragment that holds no
-# parameters (a route of a single-page application) and the punctuation
-# after the URL. Most URLs have nothing to scrub: not parsed.
-sub _url_in_text ($self, $url) {
-  return $url if $url !~ /[@?#]/;
-  ($url, my $punctuation) = _split_punctuation($url);
-  my $parsed = Sentry::Internal::URL->parse($url);
-  return $parsed->clone(
-    userinfo => undef,
-    query    => $self->_query($parsed),
-    fragment => $self->fragment($parsed->fragment),
-    )->to_string
-    . $punctuation;
-}
-
-# dbi:Pg:dbname=app;password=...: the attributes are pairs
-sub _data_source ($self, $dsn) {
-  ($dsn, my $punctuation) = _split_punctuation($dsn);
-  return (
-    $dsn =~ s{(?<=[:;])([\w.-]++)=([^;]*+)}{
-    $self->is_sensitive($1) ? "$1=${\_FILTERED}" : ${^MATCH}
-  }gepr
-  ) . $punctuation;
-}
-
-# The punctuation ending a sentence or parenthesis after a URL, apart. A
-# closing bracket the URL opened is its own, e.g. of [Filtered] or
-# Wikipedia's A_(b).
-use constant _OPENING => { ')' => '(', ']' => '[', '}' => '{' };
-
-sub _split_punctuation ($string) {
-  my ($text, $punctuation)
-    = $string =~ /\A(.*?)((?<![).,;:!?\]}])[).,;:!?\]}]*+)\z/s;
-  while ($punctuation =~ /\A([)\]}])/) {
-    my ($close, $open) = ($1, _OPENING->{$1});
-    last if _count($text, $open) <= _count($text, $close);
-    $text .= $close;
-    substr $punctuation, 0, 1, '';
-  }
-  return ($text, $punctuation);
-}
-
-sub _count ($text, $char) {
-  return scalar(() = $text =~ /\Q$char\E/g);
-}
-
-# A string literal of Perl (also in templates and JSON), up to the end of
-# its line if it does not end there: '...', "...", q(...), qq{...} ...
-# Its opening, its content and its end (if any) are captured. Without the
-# nesting brackets of Perl: no literal holds its own opening delimiter, so
-# that literals in literals are as deep as there are kinds.
-use constant _LITERAL => do {
-  my %closing = ('(' => ')', '{' => '}', '[' => ']', '<' => '>');
-  my $quoted  = sub ($prefix, $open) {
-    my ($o, $c) = map {quotemeta} $open, $closing{$open} // $open;
-    return "($prefix$o)((?:[^$o$c\\\\\\n]++|\\\\.)*+)($c?)";
-  };
-  my @literals = (
-    (map { $quoted->('',        $_) } q{'}, q{"}),
-    (map { $quoted->('qq?\s*+', $_) } '(', '{', '[', '<', '/', '|', '!'),
-  );
-  qr{(?|${\ join '|', @literals})};
-};
-
-# A literal assigned to a name: name = '...', name => "...", "name": "...",
-# name //= '...'
-use constant _ASSIGNED_LITERAL => qr{
-  (?<![\w-]) (-{0,2}[[:alpha:]_][\w-]*+)
-  (['"]?\}?\s*+(?:=>|(?:\|\||//|\.)?=(?![=~])|:(?!:))\s*+)
-  (${\_LITERAL})
-}x;
-
-# Hard-coded credentials in source code, as sent in the source lines of
-# stack traces: literals assigned to sensitive names, and what text()
-# finds. The lines stay as many as they are.
 sub source_code ($self, $code) {
   return $code if !defined $code;
-  return $self->text($self->_with_masked_literals($code));
+  return $self->text(
+    Sentry::Internal::DataScrubber::Text::masked_literals($self, $code));
 }
 
-# Literals of other names are looked into, e.g. JSON in a string. The
-# literals inside a literal are of other delimiters: as deep as there are
-# kinds of delimiters, each a shorter string.
-sub _with_masked_literals ($self, $code) {
-  return $code =~ s{${\_ASSIGNED_LITERAL}}{
-    my ($name, $separator, $literal, $open, $content, $close)
-      = ($1, $2, $3, $4, $5, $6);
-    $name . $separator
-      . (!$self->is_sensitive($name) ? $self->_with_masked_literals($literal)
-      : length $content              ? $open . _FILTERED . $close
-      :                                $literal)
-  }ger;
-}
-
-# Base64 of "user:password", not a word that happens to be Base64
-sub _is_basic_credential ($base64) {
-  my $decoded = decode_base64($base64);
-  return utf8::decode($decoded)
-    && $decoded =~ /\A[^\x00-\x1f\x7f]*:[^\x00-\x1f\x7f]*\z/;
-}
-
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
-# an outgoing request's URL as recorded (a Sentry::Internal::URL), its query and
-# fragment filtered, without user info. Without send_default_pii, path
-# segments that look like tokens become "*", like the parts of keys: a
-# password reset link carries its token in the path. Numbers stay, they
-# are rather versions of APIs (/v3/, /3/) or ids of records.
 sub outgoing_url ($self, $url) {
-  my $parsed = Sentry::Internal::URL->parse($url);
-  my $path   = $parsed->path;
-  $path = join '/', map { _token_masked($_) } split m{/}, $path, -1
-    if defined $path && !$self->send_default_pii;
-  return $parsed->clone(
-    userinfo => undef,
-    path     => $path,
-    query    => $self->_query($parsed),
-    fragment => $self->fragment($parsed->fragment),
-  );
+  return Sentry::Internal::DataScrubber::Url::outgoing_url($self, $url);
 }
 
-sub _token_masked ($segment) {
-  return $segment =~ /\A[0-9]+(?:\.[a-z][a-z0-9]{0,4})?\z/
-    ? $segment
-    : parameterize_segment($segment);
-}
-
-# The query of a request in an event the SDK captures itself (e.g. of a
-# failed HTTP request): its values only with send_default_pii, as the names
-# alone say what the request was about
 sub event_query ($self, $query) {
-  return $query if !defined $query || $self->send_default_pii;
-  return Sentry::Internal::URL->new(query => $query)->map_query_pairs(
-    sub ($pair, $) {
-      index($pair, '=') < 0 ? $pair : ($pair =~ s/=.*//sr) . '=' . _FILTERED;
-    }
-  );
+  return Sentry::Internal::DataScrubber::Url::event_query($self, $query);
 }
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
-# the pairs of a fragment filtered like those of a query, those after its
-# first "?" if it has one (a hash route, e.g. "#/callback?token=..."); an
-# anchor or route stays
 sub fragment ($self, $fragment) {
-  return undef if !defined $fragment;
-  my ($route, $pairs) = $fragment =~ /\A([^?]*\?)(.*)\z/s;
-  ($route, $pairs) = ('', $fragment) if !defined $route;
-  return $fragment if index($pairs, '=') < 0;
-  return $route . $self->_query(Sentry::Internal::URL->new(query => $pairs));
-}
-
-sub _query ($self, $parsed) {
-  my %names = map { ($_ => 1) } $parsed->query_names;
-  return $parsed->map_query_pairs($self->_query_pair(_is_oauth_flow(\%names)));
-}
-
-sub _query_pair ($self, $oauth_code) {
-  return sub ($pair, $name) {
-    return $pair if !$self->_is_sensitive_param($name, $oauth_code);
-    return ($pair =~ s/=.*//sr) . '=' . _FILTERED;
-  };
-}
-
-# A parameter may be sensitive by the others: the code of an OAuth flow
-sub _is_sensitive_param ($self, $name, $oauth_code) {
-  return $self->is_sensitive_http($name) || ($oauth_code && $name eq 'code');
+  return Sentry::Internal::DataScrubber::Url::fragment($self, $fragment);
 }
 
 # $scrubbed_value for the names (keys of the hash) together, which may be
 # those of an OAuth flow
 sub _value_of_names ($scrubbed_value, $names) {
-  return $scrubbed_value if !_is_oauth_flow($names);
+  return $scrubbed_value if !is_oauth_flow($names);
   return sub ($name, $value) {
-    $name eq 'code' ? _FILTERED : $scrubbed_value->($name, $value);
+    $name eq 'code' ? FILTERED : $scrubbed_value->($name, $value);
   };
-}
-
-# Whether the names (keys of the hash) are those of an OAuth flow's
-# authorization code
-sub _is_oauth_flow ($names) {
-  return exists $names->{code} && any { exists $names->{$_} } _OAUTH_FLOW_NAMES;
 }
 
 # The variables of stack trace frames: collected by the SDK. Everything
@@ -676,7 +319,7 @@ sub event_data ($self, $data) {
 # cycles: they are broken as by Sentry::Internal::Normalizer.
 sub _scrub ($self, $data,
   $scrubbed_value
-    = sub ($name, $) { $self->is_sensitive($name) ? _FILTERED : () }) {
+    = sub ($name, $) { $self->is_sensitive($name) ? FILTERED : () }) {
   return $self->_scrubbed($data, $scrubbed_value, {});
 }
 
@@ -684,7 +327,9 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
   my $type = ref $data;
   if (!$type) {
     return
-      defined $data && !looks_like_number $data ? $self->_text($data) : $data;
+      defined $data && !looks_like_number $data
+      ? Sentry::Internal::DataScrubber::Text::scrubbed($self, $data)
+      : $data;
   }
   return $data if $type ne 'HASH' && $type ne 'ARRAY';
 

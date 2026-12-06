@@ -1,18 +1,19 @@
 package Sentry::Options;
 use Sentry::Internal::Base;
 
-use Carp                     ();
-use Cwd                      ();
-use Hash::Util               qw(lock_hashref);
-use List::Util               qw(any);
-use Scalar::Util             qw(blessed looks_like_number refaddr);
-use Sentry::Env              ();
-use Sentry::DSN              ();
-use Sentry::Internal::Logger qw(logger);
-use Sys::Hostname            ();
-use Sentry::Internal::Try    qw(try_catch);
-use Sentry::Internal::Value  qw(described is_finite_number);
-use Sub::Util                qw(set_subname);
+use Carp                          ();
+use Cwd                           ();
+use Hash::Util                    qw(lock_hashref);
+use List::Util                    qw(any);
+use Scalar::Util                  qw(blessed looks_like_number refaddr);
+use Sentry::Env                   ();
+use Sentry::DSN                   ();
+use Sentry::Internal::Logger      qw(logger);
+use Sentry::Internal::StatusCodes ();
+use Sys::Hostname                 ();
+use Sentry::Internal::Try         qw(try_catch);
+use Sentry::Internal::Value       qw(described is_finite_number);
+use Sub::Util                     qw(set_subname);
 
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -392,23 +393,10 @@ sub _strings ($value) {
   return [$strings->@*];
 }
 
-# HTTP status codes and inclusive ranges of them as [from, to]. Not a
-# single code: [500, 599] would be two codes or a range.
-use constant _STATUS_CODE => qr/\A[1-5][0-9]{2}\z/;
-
+# Kept as the normalized plain list: the options are the application's to
+# read
 sub _status_codes ($value) {
-  my $invalid = "not a list of HTTP status codes and ranges [from, to]\n";
-  die $invalid if ref $value ne 'ARRAY';
-  my @codes;
-  for my $code ($value->@*) {
-    my @range = ref $code eq 'ARRAY' ? $code->@* : ($code);
-    die $invalid
-      if (ref $code && @range != 2)
-      || any { !defined || ref || $_ !~ _STATUS_CODE } @range;
-    die $invalid if @range == 2 && $range[0] > $range[1];
-    push @codes, ref $code ? [map { 0+ $_ } @range] : 0+ $code;
-  }
-  return \@codes;
+  return Sentry::Internal::StatusCodes->parse($value)->codes;
 }
 
 # An empty DSN turns the SDK off on purpose

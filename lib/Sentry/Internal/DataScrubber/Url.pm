@@ -1,0 +1,128 @@
+package Sentry::Internal::DataScrubber::Url;
+use Sentry::Internal::Base;
+
+use Exporter                              qw(import);
+use Sentry::Internal::DataScrubber::Names qw(is_oauth_flow);
+use Sentry::Internal::Parameterize        qw(parameterize_segment);
+use Sentry::Internal::URL                 ();
+
+our @EXPORT_OK = qw(FILTERED);
+
+# What replaces a credential
+use constant FILTERED => '[Filtered]';
+
+# Removes credentials (user:password@) and the fragment and filters sensitive
+# query parameters. Servers never receive fragments, but they may hold tokens
+# (OAuth implicit flow). Unchanged pairs keep their escaping; the placeholder
+# stays unescaped, as Sentry's own scrubber replaces a whole value holding
+# an escaped one (e.g. the Referer header).
+sub url ($scrubber, $url) {
+  my $parsed = Sentry::Internal::URL->parse($url);
+  return $parsed->clone(
+    userinfo => undef,
+    query    => query($scrubber, $parsed),
+    fragment => undef
+  )->to_string;
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
+# an outgoing request's URL as recorded (a Sentry::Internal::URL), its query and
+# fragment filtered, without user info. Without send_default_pii, path
+# segments that look like tokens become "*", like the parts of keys: a
+# password reset link carries its token in the path. Numbers stay, they
+# are rather versions of APIs (/v3/, /3/) or ids of records.
+sub outgoing_url ($scrubber, $url) {
+  my $parsed = Sentry::Internal::URL->parse($url);
+  my $path   = $parsed->path;
+  $path = join '/', map { _token_masked($_) } split m{/}, $path, -1
+    if defined $path && !$scrubber->send_default_pii;
+  return $parsed->clone(
+    userinfo => undef,
+    path     => $path,
+    query    => query($scrubber, $parsed),
+    fragment => fragment($scrubber, $parsed->fragment),
+  );
+}
+
+sub _token_masked ($segment) {
+  return $segment =~ /\A[0-9]+(?:\.[a-z][a-z0-9]{0,4})?\z/
+    ? $segment
+    : parameterize_segment($segment);
+}
+
+# The query of a request in an event the SDK captures itself (e.g. of a
+# failed HTTP request): its values only with send_default_pii, as the names
+# alone say what the request was about
+sub event_query ($scrubber, $query) {
+  return $query if !defined $query || $scrubber->send_default_pii;
+  return Sentry::Internal::URL->new(query => $query)->map_query_pairs(
+    sub ($pair, $) {
+      index($pair, '=') < 0 ? $pair : ($pair =~ s/=.*//sr) . '=' . FILTERED;
+    }
+  );
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
+# the pairs of a fragment filtered like those of a query, those after its
+# first "?" if it has one (a hash route, e.g. "#/callback?token=..."); an
+# anchor or route stays
+sub fragment ($scrubber, $fragment) {
+  return undef if !defined $fragment;
+  my ($route, $pairs) = $fragment =~ /\A([^?]*\?)(.*)\z/s;
+  ($route, $pairs) = ('', $fragment) if !defined $route;
+  return $fragment if index($pairs, '=') < 0;
+  return $route . query($scrubber, Sentry::Internal::URL->new(query => $pairs));
+}
+
+# The query of a parsed URL, sensitive parameters filtered
+sub query ($scrubber, $parsed) {
+  my %names = map { ($_ => 1) } $parsed->query_names;
+  return $parsed->map_query_pairs(
+    _query_pair($scrubber, is_oauth_flow(\%names)));
+}
+
+sub _query_pair ($scrubber, $oauth_code) {
+  return sub ($pair, $name) {
+    return $pair if !_is_sensitive_param($scrubber, $name, $oauth_code);
+    return ($pair =~ s/=.*//sr) . '=' . FILTERED;
+  };
+}
+
+# A parameter may be sensitive by the others: the code of an OAuth flow
+sub _is_sensitive_param ($scrubber, $name, $oauth_code) {
+  return $scrubber->is_sensitive_http($name)
+    || ($oauth_code && $name eq 'code');
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Internal::DataScrubber::Url - Internal: credentials in URLs
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. What
+L<Sentry::DataScrubber> does to URLs, queries and fragments: user info
+removed, sensitive parameters filtered, path tokens of outgoing requests
+masked. The scrubber passed in decides which names are sensitive and
+whether personal data may be sent.
+
+=head1 FUNCTIONS
+
+=head2 url, outgoing_url, event_query, fragment
+
+See the methods of that name of L<Sentry::DataScrubber>.
+
+=head2 query
+
+The query of a L<Sentry::Internal::URL> with sensitive parameters
+filtered.
+
+=head2 FILTERED
+
+C<[Filtered]>, what replaces a credential.
+
+=cut
