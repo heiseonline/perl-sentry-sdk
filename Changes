@@ -266,6 +266,16 @@ Revision history for Sentry-SDK
       MongoDB, Net::LDAP and Redis keep e.g. a MongoDB filter on
       password_hash as "?", no longer [Filtered]. The text as it is, with
       send_default_pii, is scrubbed as before.
+    - Spans also carry two attributes Sentry derives itself during
+      ingestion, as its Insights pages miss them for spans otherwise:
+      sentry.status_code, the http.response.status_code as string (Relay
+      copies the integer, Sentry reads a string, so the response codes of
+      Outbound API Requests stayed 0), and sentry.domain of database
+      spans, the tables of their SQL query between commas (e.g.
+      ",customers,orders,"), else their db.collection.name (Relay takes
+      server.address for it, so the Queries insight showed the host as
+      table). Both are derived from the span as before_send_span leaves
+      it, and go once Sentry derives them as it reads them.
 
     Errors and messages
 

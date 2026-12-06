@@ -3,7 +3,7 @@ use Sentry::Base;
 
 use Exporter qw(import);
 
-our @EXPORT_OK = qw(parameterize_sql sql_operation);
+our @EXPORT_OK = qw(parameterize_sql sql_operation sql_tables);
 
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization:
 # literals become "?". The tokens are matched possessively, each from a
@@ -125,6 +125,122 @@ sub sql_operation ($sql) {
   return $VERBS{$verb} ? $verb : undef;
 }
 
+# The tables a statement reads or writes, as Relay derives them for the
+# Queries insight (sql_tables_from_query in relay-event-normalization's
+# span/tag_extraction.rs): the last part of each name, in lower case,
+# sorted, once each. Read from the tokens of the statement in one pass, not
+# parsed: names after FROM (and its comma list), JOIN, INTO, UPDATE, TABLE
+# and USING, also in parentheses of joins and subqueries, not in those of
+# functions (EXTRACT(YEAR FROM ...)). Only the start of long statements
+# (bulk inserts) is read: tables come first.
+use constant _MAX_TABLES_LENGTH => 4096;
+
+my $TABLE_TOKEN = qr{
+  ("(?:[^"]++|"")*+"|`(?:[^`]++|``)*+`|[\w\$]++|[^\s\w"`\$])
+}x;
+
+# Double quotes after FROM, JOIN, ... quote names in SQLite as well
+my %TABLE_DIALECT = (mysql => 'mysql', mariadb => 'mysql');
+
+my %TABLE_BEFORE
+  = map { ($_ => 1) } qw(FROM JOIN STRAIGHT_JOIN INTO UPDATE TABLE USING);
+
+# Followed by a comma list of tables
+my %TABLE_LIST = map { ($_ => 1) } qw(FROM TABLE USING);
+
+# FROM and UPDATE that name no table
+my %NOT_TABLE_AFTER
+  = (FROM => { DISTINCT => 1 }, UPDATE => { map { ($_ => 1) } qw(KEY FOR DO) });
+
+my %TABLE_MODIFIERS = map { ($_ => 1) }
+  qw(ONLY IF NOT EXISTS LATERAL LOW_PRIORITY HIGH_PRIORITY DELAYED IGNORE QUICK);
+
+# Parentheses holding a query
+my %SUBQUERY = (SELECT => !!1, WITH => !!1);
+
+# Words that are no table or alias
+my %NOT_NAME = map { ($_ => 1) } qw(
+  WHERE JOIN STRAIGHT_JOIN INNER LEFT RIGHT FULL CROSS NATURAL OUTER ON USING
+  GROUP ORDER LIMIT HAVING UNION EXCEPT INTERSECT WINDOW FOR SET VALUES
+  RETURNING OFFSET FETCH LOCK WITH SELECT DEFAULT
+);
+
+sub sql_tables ($sql, $system = undef) {
+  my $dialect = $TOKENS{ $TABLE_DIALECT{ $system // '' } // 'standard' };
+  my @tokens  = _parameterize(substr($sql, 0, _MAX_TABLES_LENGTH), $dialect)
+    =~ /$TABLE_TOKEN/g;
+
+  # levels: of each level of parentheses, whether it holds the arguments of
+  # a function and whether a comma there is followed by a table; expected:
+  # a table is next; alias: its alias may be next
+  my %state = (levels => [{}], tables => {}, previous => '');
+  while (defined(my $token = shift @tokens)) {
+    if ($token eq '(' || $token eq ')') {
+      _parenthesis(\%state, $token, $tokens[0]);
+    } elsif (!$state{levels}[-1]{function}) {
+      _table_token(\%state, $token, \@tokens);
+    }
+    $state{previous} = uc $token;
+  }
+  return [sort keys $state{tables}->%*];
+}
+
+sub _parenthesis ($state, $token, $next) {
+  my $levels = $state->{levels};
+  if ($token eq '(') {
+    my $tables = $state->{expected} && $state->{previous} ne 'USING';
+    push $levels->@*, { function => !$tables && !$SUBQUERY{ uc($next // '') } };
+    $state->@{qw(expected alias)} = ($tables, !!0);
+    return;
+  }
+  my $closed = $levels->@* > 1 ? pop $levels->@* : $levels->[-1];
+  $state->@{qw(expected alias)} = (!!0, !$closed->{function});
+  return;
+}
+
+# A token outside the parentheses of functions; takes the rest of a
+# qualified table name from $tokens
+sub _table_token ($state, $token, $tokens) {
+  my $keyword = $state->{previous} eq '.' ? '' : uc $token;
+  return if $state->{expected} && $TABLE_MODIFIERS{$keyword};
+  if ($state->{expected} && _is_name($token)) {
+    my $table = _unquoted($token);
+    while (($tokens->[0] // '') eq '.' && ($tokens->[1] // '') =~ /\A["`\w\$]/)
+    {
+      shift $tokens->@*;
+      $table = _unquoted(shift $tokens->@*);
+    }
+    $state->{tables}{ lc $table } = !!1;
+    $state->@{qw(expected alias)} = (!!0, !!1);
+    return;
+  }
+  return if $state->{alias} && $keyword eq 'AS';
+
+  my $level = $state->{levels}[-1];
+  my ($expected, $alias) = (!!0, !!0);
+  if ($token eq ',') {
+    $expected = $level->{list};
+  } elsif ($TABLE_BEFORE{$keyword}
+    && !$NOT_TABLE_AFTER{$keyword}{ $state->{previous} }) {
+    $expected = !!1;
+    $level->{list} = $TABLE_LIST{$keyword};
+  } elsif (!($state->{alias} && _is_name($token)) && $token =~ /\A\w/) {
+    $level->{list} = !!0;
+  }
+  $state->@{qw(expected alias)} = ($expected, $alias);
+  return;
+}
+
+sub _is_name ($token) {
+  return $token =~ /\A["`]/
+    || ($token =~ /\A[\w\$]/ && !$NOT_NAME{ uc $token });
+}
+
+sub _unquoted ($name) {
+  my ($quote, $quoted) = $name =~ /\A(["`])(.*)\1\z/s or return $name;
+  return $quoted =~ s/$quote$quote/$quote/gr;
+}
+
 1;
 
 =encoding utf8
@@ -161,5 +277,15 @@ C<RELEASE SAVEPOINT>, C<ROLLBACK TO SAVEPOINT>, C<START TRANSACTION>), see
 L<https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/>, or
 the verb of others (e.g. C<SELECT>). Undefined for several statements and
 those of other kinds.
+
+=head2 sql_tables
+
+  my $tables = sql_tables('SELECT * FROM orders o JOIN customers c ON ...');
+  # ['customers', 'orders']
+
+The tables a statement reads or writes, sorted, each once: the last part
+of their names, in lower case, as Relay derives them for the Queries
+insight. Found in the tokens of the statement, without parsing it. The
+second argument is the C<db.system.name>, as for L</parameterize_sql>.
 
 =cut

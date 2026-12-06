@@ -87,6 +87,8 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
       'server.address'            => '127.0.0.1',
       'server.port'               => $server->port,
       'http.response.status_code' => 200,
+      'sentry.status_code'        => '200',
+      'sentry.domain'             => ',articles,',
     );
     is_deeply $recorded->(),
       [
@@ -116,6 +118,7 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
           {
             %data,
             'db.collection.name'  => 'users',
+            'sentry.domain'       => ',users,',
             'db.operation.name'   => 'source',
             'http.request.method' => 'GET'
           },

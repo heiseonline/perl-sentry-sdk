@@ -1083,8 +1083,8 @@ subtest 'frontend request' => sub {
 
   for my $client (grep {defined} $lwp, $mojo) {
     is $client->{status}, 'ok', "$client->{description}: status";
-    # Encoded, because is() would take the string "200" for 200. Stored
-    # under another name than the attribute sent (http.response.status_code)
+    # Encoded, because is() would take the string "200" for 200. The API
+    # names http.response.status_code by its search alias
     is $json->encode([$client->{data}{'http.response_status_code'}]), '[200]',
       "$client->{description}: status code as number";
   }
@@ -1389,18 +1389,30 @@ subtest 'error in mod_perl' => sub {
 subtest 'streamed spans of the order page' => sub {
   my ($root) = grep { ($_->{transaction} // '') eq 'GET /orders/:id' }
     explore(spans => "e2e_run:$run is_transaction:true server.address:frontend", 1,
-    qw(id trace transaction span.op span.status));
+    qw(id trace transaction span.op span.status span.status_code));
   return fail 'no root span of the order page' if !$root;
-  is_deeply [$root->@{qw(span.op span.status)}], ['http.server', 'ok'], 'root span of the request';
+  is_deeply [$root->@{qw(span.op span.status span.status_code)}], ['http.server', 'ok', '200'],
+    'root span of the request, with the status code Insights reads';
 
   my @spans = explore(spans => "trace:$root->{trace}", 5,
-    qw(id parent_span span.op span.description transaction transaction.span_id is_transaction));
+    qw(id parent_span span.op span.description transaction transaction.span_id is_transaction
+      span.status_code span.domain));
   my @children = grep { ($_->{'transaction.span_id'} // '') eq $root->{id} && !$_->{is_transaction} } @spans;
   ok((grep { ($_->{'span.op'} // '') eq 'db' } @children), 'spans of the queries, in the segment of the request');
   ok !grep({ ($_->{transaction} // '') ne $root->{transaction} } @children),
     'the children carry the name of their segment';
 
   my ($call) = grep { ($_->{'span.description'} // '') eq 'GET http://backend:5000/prices/1' } @children;
+  is $call && $call->{'span.status_code'}, '200',
+    'status code of the call, as the Outbound API Requests insight reads it';
+
+  # The Table column of the Queries insight, not the host
+  my %domain = map { ($_->{'span.description'} =~ /\A(\w+)/ => $_->{'span.domain'}) }
+    grep { ($_->{'span.op'} // '') eq 'db' && ($_->{'span.description'} // '') =~ /\A(?:SELECT o\.|UPDATE)/ }
+    @children;
+  is_deeply \%domain, { SELECT => ',customers,orders,', UPDATE => ',orders,' },
+    'tables of the queries as domain';
+
   my ($prices) = grep { $_->{is_transaction} && ($_->{transaction} // '') =~ m{/prices/} } @spans;
   is $prices && $prices->{parent_span}, $call && $call->{id},
     'the root span of the backend continues the call';

@@ -62,10 +62,13 @@ sub attributes_of ($span) {
 }
 
 # The attributes of the span of an outgoing HTTP request whose breadcrumb
-# has $data: its url is url.full there
+# has $data: its url is url.full there, its status code also a string (see
+# Sentry::Tracing::LegacyInsightsAttributes)
 sub http_attributes ($data, %more) {
   my %attributes = ($data->%*, %more);
   $attributes{'url.full'} = delete $attributes{url} if exists $attributes{url};
+  my $status_code = $attributes{'http.response.status_code'};
+  $attributes{'sentry.status_code'} = "$status_code" if defined $status_code;
   return \%attributes;
 }
 
