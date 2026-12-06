@@ -3,6 +3,8 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 sub origin ($self) {'auto.http.lwp_useragent'}
 
+sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
+
 # simple_request sends exactly one HTTP request; request() calls it for
 # every redirect and authentication round trip
 sub install ($self) {
@@ -16,15 +18,13 @@ sub install ($self) {
       return $orig->($ua, $request, @args)
         if $request->header('x-sentry-auth');
 
-      my $method       = $request->method;
-      my $span_context = $integration->http_client_span_context($method,
-        $request->uri->as_string);
-      my $data = $span_context->{data};
-
-      return $integration->in_span(
-        $span_context,
+      my $http = $integration->instrumentation;
+      my $recorded
+        = $http->request($request->method, $request->uri->as_string);
+      return $http->in_span(
+        $recorded->span_context,
         sub ($span) {
-          $integration->propagate_trace(
+          $http->propagate_trace(
             $span,
             $request->uri->as_string,
             sub (@args) { $request->header(@args) }
@@ -32,22 +32,12 @@ sub install ($self) {
           return $orig->($ua, $request, @args);
         },
         sub ($span, $error, $response = undef) {
-          my $status = $response && $response->code;
-          if ($span && $status) {
-            $span->set_http_status($status);
-            $integration->set_response_length($span,
-              scalar $response->header('Content-Length'));
-          }
-
-          $integration->add_breadcrumb({
-            type     => 'http',
-            category => 'http',
-            data     => {
-              %$data,
-              $status ? ('http.response.status_code' => 0+ $status) : (),
-            },
-          })
-            if $integration->breadcrumbs;
+          $http->record_response(
+            $span, $recorded,
+            status    => $response && $response->code,
+            body_size => $response
+              && scalar $response->header('Content-Length'),
+          );
         }
       );
     }
@@ -82,6 +72,10 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head1 SPAN ORIGIN
 

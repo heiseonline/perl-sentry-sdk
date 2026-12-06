@@ -1,12 +1,12 @@
 package Sentry::Integration::IOAsync;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash        qw(fieldhash);
-use List::Util                   qw(none);
-use mro                          ();
-use Scalar::Util                 qw(blessed);
-use Sentry::Integration::Patcher ();
-use Sentry::Scope::Context       ();
+use Hash::Util::FieldHash            qw(fieldhash);
+use List::Util                       qw(none);
+use mro                              ();
+use Scalar::Util                     qw(blessed);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Scope::Context           ();
 
 sub origin ($self) {'auto.function.io_async'}
 
@@ -40,14 +40,14 @@ fieldhash my %Runner;
 sub install ($self) {
   $self->patch('IO::Async::Loop', 'IO::Async::Loop', '__new',
     \&_patching_loop_class);
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     'IO::Async::Loop' => sub {
       my $loop = $IO::Async::Loop::ONE_TRUE_LOOP;
       $self->_patch_loop_class(blessed $loop // q{IO::Async::Loop});
     }
   );
   for my $class (_BUILTIN_LOOPS) {
-    Sentry::Integration::Patcher::when_loaded(
+    Sentry::Instrumentation::Patcher::when_loaded(
       $class => sub { $self->_patch_loop_class($class) });
   }
 
@@ -140,7 +140,7 @@ sub _is_sdk_file ($file) {
   return
        $file eq __FILE__
     || $file eq $INC{'Sentry/Integration/Base.pm'}
-    || Sentry::Integration::Patcher::is_wrapper_file($file);
+    || Sentry::Instrumentation::Patcher::is_wrapper_file($file);
 }
 
 # Whether the caller of the patched method, past the SDK's wrappers, is not

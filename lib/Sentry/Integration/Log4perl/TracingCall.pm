@@ -1,7 +1,7 @@
 package Sentry::Integration::Log4perl::TracingCall;
 use Sentry::Base;
 
-use Sentry::Integration::Base ();
+use Sentry::Instrumentation qw(guarded);
 
 # The lines of a message and its stack trace that one call of logconfess
 # and its kin logs, as messages of its logger's category and level
@@ -42,7 +42,7 @@ sub close ($self) {
   return if !@message && !@stack;
 
   local ($!, $?);    ## no critic (Variables::RequireInitializationForLocalVars)
-  Sentry::Integration::Base::guarded(sub {
+  guarded(sub {
     $self->{on_message}->(
       $self->@{qw(category level)},
       [join "\n", @message],

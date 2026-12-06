@@ -951,11 +951,12 @@ describe 'Spans' => sub {
         ];
     };
 
-    it 'scrubbed attributes' => sub {
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+    it 'the attributes the application set as it set them' => sub {
       my $root = Sentry::SDK->start_span(
         { name => 'job', attributes => { password => 'hunter2' } });
       $root->end;
-      is sent()->[0]{attributes}{password}, '[Filtered]';
+      is sent()->[0]{attributes}{password}, 'hunter2';
     };
 
     describe 'before_send_span' => sub {

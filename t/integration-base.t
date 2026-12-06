@@ -2,25 +2,14 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Errno           ();
-use Local::Capture  qw(stderr_of);
-use Local::Recorded qw(sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
-use Sentry::Client;
+use Errno          ();
+use Local::Capture qw(stderr_of);
 use Sentry::Integration;
 use Sentry::Integration::Base;
-use Sentry::Integration::Patcher ();
+use Sentry::Instrumentation::Patcher ();
 use Sentry::Scope;
 use Sentry::SDK;
-use Sentry::Tracing::Span;
-use Sentry::Transport::Memory;
 use Sentry::Util qw(as_sdk_io);
-
-{
-
-  package My::Integration;
-  use Sentry::Base 'Sentry::Integration::Base';
-}
 
 {
 
@@ -67,7 +56,7 @@ use Sentry::Util qw(as_sdk_io);
 
 describe 'An integration whose preconditions fail' => sub {
   before each => sub {
-    Sentry::Integration::Patcher::restore_all();
+    Sentry::Instrumentation::Patcher::restore_all();
     Sentry::Integration->reset_installed;
     Sentry::Integration::Base->_reset_disabled;
   };
@@ -112,142 +101,9 @@ describe 'An integration whose preconditions fail' => sub {
   };
 };
 
-describe 'in_span()' => sub {
-  it "keeps the code's \$! and \$?, whatever the SDK does afterwards" => sub {
-    my $integration = My::Integration->new;
-    my @status      = do {
-      $integration->in_span(
-        { op => 'test' },
-        sub ($) { ($!, $?) = (Errno::ENOENT(), 256) },
-        sub (@) { ($!, $?) = (0, 0) }
-      );
-      (0+ $!, $?);
-    };
-
-    is_deeply \@status, [Errno::ENOENT(), 256];
-  };
-
-  context 'with code that dies inside nested spans' => sub {
-    my ($parent, @handled, @statuses, $error);
-
-    before each => sub {
-      fresh_scopes(Sentry::Client->new(
-        _options => {
-          traces_sample_rate => 1,
-          transport          => Sentry::Transport::Memory->new,
-        }
-      ));
-      $parent = start_root_span();
-      (@handled, @statuses) = ();
-
-      my $integration = My::Integration->new;
-      local $SIG{__DIE__} = sub ($message) { push @handled, $message };
-      my $nested = sub ($op, $code) {
-        $integration->in_active_span({ op => $op },
-          $code, sub ($span, $error, @) { push @statuses, [$op, $error] });
-      };
-      $error = eval {
-        $nested->(
-          outer => sub ($) {
-            $nested->(inner => sub ($) { die "failed\n" });
-          }
-        );
-        1;
-      } ? undef : $@;
-    };
-
-    it "runs the application's die handler once" => sub {
-      is_deeply [\@handled, $error], [["failed\n"], "failed\n"];
-    };
-
-    it 'ends every span as failed, innermost first' => sub {
-      is_deeply [
-        \@statuses,
-        [
-          map { [$_->{name}, $_->{status}, $_->{parent_span_id}] }
-            sent_spans()->@*
-        ]
-        ],
-        [
-          [[inner => "failed\n"], [outer => "failed\n"]],
-          [
-            ['inner', 'error', sent_spans()->[1]{span_id}],
-            ['outer', 'error', "@{[ $parent->span_id ]}"]
-          ]
-        ];
-    };
-  };
-
-  it "leaves \$@ to the caller's code, as without the SDK" => sub {
-    my $integration = My::Integration->new;
-    my @seen;
-    $@ = "earlier\n";
-    $integration->in_span({ op => 'test' }, sub ($) { push @seen, $@ });
-    push @seen, $@;
-    $integration->in_span(
-      { op => 'test' },
-      sub ($) {
-        eval { die "inner\n" }
-      }
-    );
-    push @seen, $@;
-
-    is_deeply \@seen, ["earlier\n", "earlier\n", "inner\n"];
-  };
-
-  it 'keeps the calling context' => sub {
-    my $integration = My::Integration->new;
-    my @contexts;
-    my $code   = sub ($) { push @contexts, wantarray; return (1, 2) };
-    my @list   = $integration->in_span({ op => 'test' }, $code);
-    my $scalar = $integration->in_span({ op => 'test' }, $code);
-    $integration->in_span({ op => 'test' }, $code);
-
-    is_deeply [\@contexts, \@list, $scalar], [[!!1, !!0, undef], [1, 2], 2];
-  };
-};
-
-describe 'in_active_span()' => sub {
-  my $parent;
-
-  before each => sub {
-    fresh_scopes(Sentry::Client->new);
-    $parent = Sentry::Tracing::Span->new;
-    Sentry::Scope->get_current_scope->set_span($parent);
-  };
-
-  it 'makes its span the active one while the code runs' => sub {
-    my $integration = My::Integration->new;
-    my $finished;
-    my ($span, $active) = $integration->in_active_span(
-      { op => 'outer' },
-      sub ($span) { ($span, Sentry::Scope->get_active_span) },
-      sub ($span, $error, @result) { $finished = [$error, @result] },
-    );
-
-    is_deeply [
-      $active == $span,                          $span->parent_span_id,
-      Sentry::Scope->get_active_span == $parent, $finished,
-      ],
-      [!!1, $parent->span_id, !!1, [undef, $span, $active]];
-  };
-
-  it 'calls the code and on_finish without a span when not tracing' => sub {
-    my $integration = My::Integration->new(tracing => 0);
-    my @calls;
-    my $result = $integration->in_active_span(
-      { op => 'outer' },
-      sub ($span) { push @calls, [$span, Sentry::Scope->get_active_span]; 7 },
-      sub ($span, $error, @result) { push @calls, [$span, $error, @result] },
-    );
-
-    is_deeply [$result, @calls], [7, [undef, $parent], [undef, undef, 7]];
-  };
-};
-
 describe 'A patched function' => sub {
   before each => sub {
-    Sentry::Integration::Patcher::restore_all();
+    Sentry::Instrumentation::Patcher::restore_all();
     Sentry::Integration->reset_installed;
   };
 
@@ -278,7 +134,7 @@ describe 'A patched function' => sub {
 
 describe 'The original of a patched function' => sub {
   before each => sub {
-    Sentry::Integration::Patcher::restore_all();
+    Sentry::Instrumentation::Patcher::restore_all();
     Sentry::Integration->reset_installed;
   };
 
@@ -296,7 +152,7 @@ describe 'The original of a patched function' => sub {
 
 describe "The SDK's own I/O" => sub {
   before each => sub {
-    Sentry::Integration::Patcher::restore_all();
+    Sentry::Instrumentation::Patcher::restore_all();
     Sentry::Integration->reset_installed;
     Sentry::Integration::Base->_reset_disabled;
   };

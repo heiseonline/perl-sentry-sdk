@@ -248,9 +248,9 @@ describe 'Sentry::Integration::MongoDB' => sub {
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.filepath' => 't/integration-mongodb.t',
-        'code.lineno'   => $outcome_line,
-        'code.function' => 'main::__ANON__',
+        'code.file.path'   => 't/integration-mongodb.t',
+        'code.line.number' => $outcome_line,
+        'code.function'    => 'main::__ANON__',
       };
   };
 

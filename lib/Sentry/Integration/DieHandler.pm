@@ -1,17 +1,19 @@
 package Sentry::Integration::DieHandler;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use B                            ();
-use List::Util                   qw(any);
-use Sentry::Exception            ();
-use Sentry::Guard                ();
-use Sentry::Process              ();
-use Sentry::Scope                ();
-use Sentry::Session              qw(CRASHED);
-use Sentry::Stacktrace           ();
-use Sentry::Stacktrace::Registry ();
-use Sentry::Util                 qw(signal_handler);
-use Sentry::Web::Request         ();
+use Sentry::Instrumentation qw(guarded);
+
+use B                                     ();
+use List::Util                            qw(any);
+use Sentry::Exception                     ();
+use Sentry::Guard                         ();
+use Sentry::Process                       ();
+use Sentry::Scope                         ();
+use Sentry::Session                       qw(CRASHED);
+use Sentry::Stacktrace                    ();
+use Sentry::Stacktrace::Registry          ();
+use Sentry::Util                          qw(signal_handler);
+use Sentry::Instrumentation::Web::Request ();
 
 has capture_uncaught => 1;
 
@@ -92,7 +94,7 @@ sub _wrapping_by_mojolicious ($code, $exception, @rest) {
   }
   return if $ok;
 
-  Sentry::Integration::Base::guarded(sub {
+  guarded(sub {
     Sentry::Stacktrace::Registry->record_wrapping($replacement, $exception)
       if ref $replacement eq 'Mojo::Exception'
       && ($replacement->message // '') eq $exception;
@@ -109,7 +111,7 @@ sub _on_die ($exception, $frames) {
 
   my $ends_program
     = !$Program_ends && defined $catching_height && !$catching_height;
-  Sentry::Integration::Base::guarded(sub {
+  guarded(sub {
     $exception = _without_cgi_carp_stamp($exception) if $ends_program;
     my $local_variables = Sentry::Scope->get_client->local_variables;
     Sentry::Stacktrace::Registry->record($exception, $frames,
@@ -200,7 +202,7 @@ sub _capture_uncaught ($exception) {
 
   # The request will not finish as its status says, also if the exception
   # was reported before (e.g. by a log message)
-  my $request = Sentry::Web::Request->current;
+  my $request = Sentry::Instrumentation::Web::Request->current;
   $request->fail if $request;
 
   Sentry::Scope->get_current_scope->capture_exception($exception,

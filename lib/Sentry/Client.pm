@@ -16,7 +16,7 @@ use Sentry::DSN                            ();
 use Sentry::Exception                      ();
 use Sentry::Tracing::PropagationTargets    ();
 use Sentry::Integration                    ();
-use Sentry::Integration::Patcher           ();
+use Sentry::Instrumentation::Patcher       ();
 use Sentry::Logger                         qw(logger);
 use Sentry::Severity                       ();
 use Sentry::Options                        ();
@@ -200,7 +200,7 @@ has _integrations_by_class => sub ($self) {
 # the span tree gets their spans. The client, not the scope: it sets up the
 # integrations.
 sub before_start_root_span ($self) {
-  Sentry::Integration::Patcher::run_pending();
+  Sentry::Instrumentation::Patcher::run_pending();
   return;
 }
 
@@ -587,7 +587,7 @@ disabled.
 
 Called by L<Sentry::Scope/"start_span"> before a root span starts: patches modules that
 were loaded without passing the integrations' C<@INC> hook (see
-L<Sentry::Integration::Patcher/"run_pending">).
+L<Sentry::Instrumentation::Patcher/"run_pending">).
 
 =head2 capture_message, capture_exception, capture_event
 
@@ -608,7 +608,7 @@ text or a L<Sentry::LogEntry>.
 The sessions of L<Sentry::SDK/"RELEASE HEALTH"> (L<Sentry::Session>): of
 the program (mode C<application>, one per client, continued by the client
 of the next L<Sentry::SDK/"init">) or of a request (mode C<request>, see
-L<Sentry::Web::Request>). Ended sessions wait to be sent together: by
+L<Sentry::Instrumentation::Web::Request>). Ended sessions wait to be sent together: by
 L</flush>, or when one ends a minute or more after the first of them.
 C<start_session> returns C<undef> without release.
 
@@ -632,7 +632,7 @@ Captures feedback, see L<Sentry::SDK/"capture_feedback">.
 Sends a span that ended (see L<Sentry::Tracing::Span/"end">) with the data
 of C<$scope>, see L<Sentry::Client::Spans>: the attributes every span
 gets, the scopes' data for the root span, the integrations'
-L<Sentry::Integration::Base/"process_span">, scrubbing,
+L<Sentry::Integration::Base/"process_span">,
 L<Sentry::SDK/"before_send_span">, and into the buffer of its trace.
 Spans of a root span ignored once started (see
 L<Sentry::Tracing::Span/"ignore">) are counted instead.

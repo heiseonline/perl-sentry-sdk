@@ -1,15 +1,16 @@
 package Sentry::Integration::ModPerl;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use List::Util                        qw(any);
-use Sentry::Logger                    qw(logger);
-use Sentry::Runtime                   qw(MOD_PERL);
-use Sentry::Scope                     ();
-use Sentry::Scope::Context            ();
-use Sentry::Stacktrace::Registry      ();
-use Sentry::Try                       qw(try_catch);
-use Sentry::Web::Request              qw(guarded http_transaction_name);
-use Sentry::Web::RequestData::ModPerl ();
+use List::Util                            qw(any);
+use Sentry::Logger                        qw(logger);
+use Sentry::Runtime                       qw(MOD_PERL);
+use Sentry::Scope                         ();
+use Sentry::Scope::Context                ();
+use Sentry::Stacktrace::Registry          ();
+use Sentry::Try                           qw(try_catch);
+use Sentry::Instrumentation               qw(guarded);
+use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
+use Sentry::Instrumentation::Web::RequestData::ModPerl ();
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 use constant _AMBIGUOUS_INTERPRETER =>
@@ -188,10 +189,11 @@ sub _start ($r) {
   $context->isolation->request(undef);
   $state->{token} = Sentry::Scope::Context->enter($context);
 
-  my $data = $state->{data} = Sentry::Web::RequestData::ModPerl->new(r => $r);
+  my $data = $state->{data}
+    = Sentry::Instrumentation::Web::RequestData::ModPerl->new(r => $r);
   # Forking a threaded process is not safe
   Sentry::Runtime->serves_requests(MOD_PERL) if !Apache2::MPM->is_threaded;
-  $state->{request} = Sentry::Web::Request->begin(
+  $state->{request} = Sentry::Instrumentation::Web::Request->begin(
     data => $data,
     name => http_transaction_name(
       $r->method, (split /\?/, $r->unparsed_uri // '/')[0]

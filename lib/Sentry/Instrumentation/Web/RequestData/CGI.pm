@@ -1,5 +1,5 @@
-package Sentry::Web::RequestData::CGI;
-use Sentry::Base 'Sentry::Web::RequestData';
+package Sentry::Instrumentation::Web::RequestData::CGI;
+use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
 use Sentry::Try qw(try_catch);
 
@@ -119,11 +119,11 @@ sub _single_or_list ($values) {
 
 =head1 NAME
 
-Sentry::Web::RequestData::CGI - Internal: request data of a CGI object
+Sentry::Instrumentation::Web::RequestData::CGI - Internal: request data of a CGI object
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Web::RequestData>. Reads a L<CGI> object: form
+Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a L<CGI> object: form
 parameters (C<application/x-www-form-urlencoded>, C<multipart/form-data>
 without uploads) and JSON bodies; other bodies are never sent.
 

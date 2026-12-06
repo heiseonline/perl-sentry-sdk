@@ -1,6 +1,8 @@
 package Sentry::Integration::MojoTemplate;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use File::Basename                      qw(basename);
 use File::Spec                          ();
 use Hash::Util::FieldHash               qw(fieldhash);
@@ -53,7 +55,7 @@ sub install ($self) {
     'render_file',
     sub ($integration, $orig, $mojo_template, $path, @args) {
       local $Reading = $mojo_template;    ## no critic (Variables::ProhibitLocalVars)
-      Sentry::Integration::Base::guarded(sub {
+      guarded(sub {
         $Path_of{$mojo_template} = File::Spec->rel2abs($path);
       });
       return $orig->($mojo_template, $path, @args);
@@ -109,13 +111,13 @@ sub install ($self) {
 }
 
 sub _in_template_span ($self, $mojo_template, $render) {
-  Sentry::Integration::Base::guarded(sub { _remember($mojo_template) });
+  guarded(sub { _remember($mojo_template) });
 
   return $self->_fix_exception($mojo_template, $render->())
     if !$self->tracing || !Sentry::Scope->get_active_span;
 
   # Errors raised while rendering belong to the template's span
-  return $self->in_active_span(
+  return $self->instrumentation->in_active_span(
     {
       op          => 'template.render',
       description => _description($mojo_template->name),
@@ -125,7 +127,7 @@ sub _in_template_span ($self, $mojo_template, $render) {
       my $output = $self->_fix_exception($mojo_template, $render->());
 
       # A failed template returns its exception instead of dying
-      Sentry::Integration::Base::guarded(sub { $span->set_status('error') })
+      guarded(sub { $span->set_status('error') })
         if $span && _is_exception($output);
       return $output;
     },
@@ -144,8 +146,7 @@ sub _remember ($mojo_template) {
 # compiling a template has the stack of the code calling it, without the
 # template.
 sub _fix_exception ($self, $mojo_template, $output) {
-  Sentry::Integration::Base::guarded(
-    sub { _add_compile_error_frame($mojo_template, $output) })
+  guarded(sub { _add_compile_error_frame($mojo_template, $output) })
     if $self->fix_stacktrace
     && _is_exception($output)
     && !$mojo_template->compiled;

@@ -4,8 +4,12 @@ use Sentry::Base 'Sentry::Integration::NetCmd';
 use File::Basename       qw(basename);
 use Sentry::DataScrubber ();
 
-sub origin   ($self) {'auto.ftp.net_ftp'}
+sub origin   ($self) {'auto.file.net_ftp'}
 sub protocol ($self) {'ftp'}
+
+# https://develop.sentry.dev/sdk/telemetry/traces/span-operations/: the
+# category of operations on file systems, internal or external
+sub op ($self) {'file.ftp'}
 
 # Methods taking a remote path first
 use constant _PATH_METHODS => qw(
@@ -65,10 +69,10 @@ Enabled by default. Records connecting with L<Net::FTP> (C<new>, which
 includes the server's greeting) and the methods C<login>, C<cwd>, C<cdup>,
 C<ls>, C<dir>, C<get>, C<put>, C<put_unique>, C<append>, C<delete>,
 C<rename>, C<mkdir>, C<rmdir>, C<size>, C<mdtm> and C<quit> as spans with
-op C<ftp.client> and breadcrumbs with category C<ftp>, named after the
+op C<file.ftp> and breadcrumbs with category C<ftp>, named after the
 method and the remote path (e.g. C<get /pub/report.csv>), with the
-attributes C<server.address> (the host as given to C<new>) and C<server.port>. Sentry
-defines no op for FTP; this follows C<http.client>. A transfer's span
+attributes C<server.address> (the host as given to C<new>) and C<server.port>. FTP
+is an operation on a file system (op category C<file>). A transfer's span
 covers the whole transfer.
 
 Credentials and the user name are never recorded. Without
@@ -95,13 +99,17 @@ See L<Sentry::Integration::Base/"install">.
 
 C<ftp>, see L<Sentry::Integration::NetCmd>.
 
+=head2 op
+
+C<file.ftp>, see L<Sentry::Integration::NetCmd>.
+
 =head1 SPAN ORIGIN
 
 =over
 
 =item origin
 
-The spans of this integration have the origin C<auto.ftp.net_ftp> (see
+The spans of this integration have the origin C<auto.file.net_ftp> (see
 L<Sentry::Integration::Base/"origin">).
 
 =back

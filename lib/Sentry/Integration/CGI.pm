@@ -1,13 +1,14 @@
 package Sentry::Integration::CGI;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Errno                            qw(ENOTCONN);
-use Sentry::AtExit                   ();
-use Sentry::Integration::CGI::Output ();
-use Sentry::Process                  ();
-use Sentry::Web::CGIHeader           ();
-use Sentry::Web::Request             qw(guarded http_transaction_name);
-use Sentry::Web::RequestData::Env    ();
+use Errno                                          qw(ENOTCONN);
+use Sentry::AtExit                                 ();
+use Sentry::Integration::CGI::Output               ();
+use Sentry::Process                                ();
+use Sentry::Instrumentation::Web::CGIHeader        ();
+use Sentry::Instrumentation                        qw(guarded);
+use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
+use Sentry::Instrumentation::Web::RequestData::Env ();
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 
@@ -26,7 +27,10 @@ sub install ($self) {
 sub setup ($self, $client) {
   # perl exits with $! when the script dies: the SDK's must not leak into it
   local $!;    ## no critic (Variables::RequireInitializationForLocalVars)
-  return if $Serving || Sentry::Web::Request->current || !_is_cgi_request();
+  return
+       if $Serving
+    || Sentry::Instrumentation::Web::Request->current
+    || !_is_cgi_request();
   guarded(sub {
     $Serving = _begin();
     $self->activate;
@@ -68,12 +72,13 @@ sub _serving () {
 # The environment is read now: the script may change %ENV, e.g. for
 # programs it runs
 sub _begin () {
-  my $data   = Sentry::Web::RequestData::Env->new(environment => \%ENV);
-  my $header = Sentry::Web::CGIHeader->new;
+  my $data
+    = Sentry::Instrumentation::Web::RequestData::Env->new(environment => \%ENV);
+  my $header = Sentry::Instrumentation::Web::CGIHeader->new;
   my $state  = {
     owner   => Sentry::Process->id,
     header  => $header,
-    request => Sentry::Web::Request->begin(
+    request => Sentry::Instrumentation::Web::Request->begin(
       data            => $data,
       name            => http_transaction_name($data->method, $data->path),
       source          => 'url',

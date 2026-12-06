@@ -1,16 +1,18 @@
 package Sentry::Integration::MojoIOLoop;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use List::Util                      qw(none);
-use Scalar::Util                    qw(blessed);
-use Sentry::AtExit                  qw(is_exiting);
-use Sentry::Integration::DieHandler ();
-use Sentry::Guard                   ();
-use Sentry::Integration::Patcher    ();
-use Sentry::Logger                  ();
-use Sentry::Process                 ();
-use Sentry::Scope                   ();
-use Sentry::Scope::Context          ();
+use Sentry::Instrumentation qw(guarded);
+
+use List::Util                       qw(none);
+use Scalar::Util                     qw(blessed);
+use Sentry::AtExit                   qw(is_exiting);
+use Sentry::Integration::DieHandler  ();
+use Sentry::Guard                    ();
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Logger                   ();
+use Sentry::Process                  ();
+use Sentry::Scope                    ();
+use Sentry::Scope::Context           ();
 
 sub origin ($self) {'auto.function.mojo_ioloop'}
 
@@ -86,7 +88,7 @@ sub install ($self) {
 # Promises can be awaited since Mojolicious 9: then AWAIT_ON_READY must be
 # there, otherwise it need not
 sub _patch_all ($self, $package, $wrapper, $methods, %options) {
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     $package => sub {
       $self->patch($package, $package, $_, $wrapper, %options)
         for grep { $_ ne 'AWAIT_ON_READY' || $package->can('AWAIT_GET') }
@@ -97,7 +99,7 @@ sub _patch_all ($self, $package, $wrapper, $methods, %options) {
 }
 
 # Called by the wrapper of the patched method: its caller is the caller of
-# the method (see Sentry::Integration::Patcher)
+# the method (see Sentry::Instrumentation::Patcher)
 sub _is_not_from_promise (@) {
   return (caller 1)[0] ne 'Mojo::Promise';
 }
@@ -238,7 +240,7 @@ sub _capture_reactor_error ($message, $failed) {
     ? $failed->@*
     : ($message =~ s/\A[\w\/ ]+? failed: //r, Sentry::Scope::Context->active);
 
-  Sentry::Integration::Base::guarded(sub {
+  guarded(sub {
     Sentry::Scope::Context->run(
       $context,
       sub {
@@ -277,15 +279,15 @@ sub _flush (@) {
 
 # The span ends when the parent gets the results
 sub _subprocess_span ($self, $parent) {
-  my $span = Sentry::Integration::Base::guarded(sub {
+  my $span = guarded(sub {
     return if !$self->tracing;
     my $active = Sentry::Scope->get_active_span or return;
-    return $self->start_child_span($active,
+    return $self->instrumentation->start_child_span($active,
       { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' });
   }) or return $parent;
 
   return sub ($subprocess, $error, @results) {
-    Sentry::Integration::Base::guarded(sub {
+    guarded(sub {
       # No pid when it could not fork
       $span->set_attribute('process.pid' => $subprocess->pid)
         if $subprocess->pid;

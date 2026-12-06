@@ -3,14 +3,14 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::LinearTime qw(linear_ok);
-use Sentry::Web::RequestData;
-use Sentry::Web::RequestData::CGI;
+use Sentry::Instrumentation::Web::RequestData;
+use Sentry::Instrumentation::Web::RequestData::CGI;
 
-describe 'Sentry::Web::RequestData' => sub {
+describe 'Sentry::Instrumentation::Web::RequestData' => sub {
   describe 'parse_query' => sub {
     it 'decodes UTF-8 and keeps other bytes' => sub {
       is_deeply(
-        Sentry::Web::RequestData->parse_query(
+        Sentry::Instrumentation::Web::RequestData->parse_query(
           'q=%C3%A4+b&q=x&latin=%E4&empty&=nameless'),
         { q => ["\x{e4} b", 'x'], latin => "\xe4", empty => '' }
       );
@@ -20,8 +20,10 @@ describe 'Sentry::Web::RequestData' => sub {
   describe 'parse_cookies' => sub {
     it 'splits at semicolons' => sub {
       is_deeply(
-        Sentry::Web::RequestData->parse_cookies(' a=1 ;b=x=y;  a=2; ;flag'),
-        { a => [1, 2], b => 'x=y', flag => '' });
+        Sentry::Instrumentation::Web::RequestData->parse_cookies(
+          ' a=1 ;b=x=y;  a=2; ;flag'),
+        { a => [1, 2], b => 'x=y', flag => '' }
+      );
     };
 
     it 'takes linear time on inner spaces' => sub {
@@ -29,17 +31,23 @@ describe 'Sentry::Web::RequestData' => sub {
       linear_ok(
         sub ($size) {
           my $header = $header_of->($size);
-          sub { Sentry::Web::RequestData->parse_cookies($header) }
+          sub {
+            Sentry::Instrumentation::Web::RequestData->parse_cookies($header);
+          }
         },
         4096
       );
-      is_deeply(Sentry::Web::RequestData->parse_cookies($header_of->(65536)),
-        { 'a' . (' ' x 65536) . 'b' => 1, c => 2 });
+      is_deeply(
+        Sentry::Instrumentation::Web::RequestData->parse_cookies(
+          $header_of->(65536)
+        ),
+        { 'a' . (' ' x 65536) . 'b' => 1, c => 2 }
+      );
     };
   };
 };
 
-describe 'Sentry::Web::RequestData::CGI' => sub {
+describe 'Sentry::Instrumentation::Web::RequestData::CGI' => sub {
   # As in FastCGI loops that reset %ENV after each request, before the
   # transaction is sent
   it 'describes the request as it was when the data was created' => sub {
@@ -59,7 +67,7 @@ describe 'Sentry::Web::RequestData::CGI' => sub {
       open my $stdin, '<', \$body or die $!;
       local *STDIN = $stdin;
       require CGI;
-      Sentry::Web::RequestData::CGI->new(cgi => CGI->new);
+      Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => CGI->new);
     };
     local %ENV = (PATH => '/bin');
 

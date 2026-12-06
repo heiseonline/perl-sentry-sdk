@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
-use Sentry::Integration::CacheSpan
+use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port);
 use Sentry::Scope;
 
@@ -14,7 +14,7 @@ sub with_pii ($send_default_pii, $code) {
   return $code->();
 }
 
-describe 'Sentry::Integration::CacheSpan' => sub {
+describe 'Sentry::Instrumentation::Cache' => sub {
   it 'describes cache operations by their keys' => sub {
     is_deeply [
       cache_span_context('cache.get',   ['a', 'b'], 'cache.hit' => 1),

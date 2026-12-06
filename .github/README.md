@@ -211,7 +211,8 @@ Captured events then pass sampling, `ignore_errors`, the scrubbing of personal d
 ## Privacy by default
 
 - **Never sent:** the process environment (apart from `SERVER_NAME` and `SERVER_PORT`), raw request bodies, SQL bind values (unless `record_sql_params`), files other than Perl code and templates as source context.
-- **Always filtered:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature, also in data your application sets.
+- **Always filtered:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature, in what the integrations collect (request data, breadcrumbs, span attributes) and in the `extra` and `user` of events.
+- **Sent as you set it:** breadcrumbs, span attributes, messages and a request your application sets itself, as the [Sentry spec](https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing) requires. Filter them in `before_send` or `before_send_span` if needed.
 - **Only with `send_default_pii`:** cookies, client IP addresses, the user headers of authenticating proxies, unmasked ids in cache keys, paths and S3 keys, values in MongoDB commands and LDAP filters, mail addresses of SMTP.
 - **Sent unless you turn it off:** the values of local variables in stack traces of exceptions (with [`PadWalker`](https://metacpan.org/pod/PadWalker); those named like credentials are filtered), `include_local_variables => 0` sends none.
 - **Your choice:** `denylist` adds names to filter, `pii_denylist` names to filter unless `send_default_pii` is on, `max_request_body_size` limits form and JSON bodies, `include_source_context => 0` sends no source code.

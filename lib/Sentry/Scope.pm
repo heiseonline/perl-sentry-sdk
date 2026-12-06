@@ -99,8 +99,8 @@ my %ATTRIBUTES = (
     clear => 1,
   },
 
-  # The request being served (see Sentry::Web::Request), set on the
-  # isolation scope by the web integrations. Events get its request data.
+# The request being served (see Sentry::Instrumentation::Web::Request), set on the
+# isolation scope by the web integrations. Events get its request data.
   request => { clone => 'share', merge => 'last', clear => 0 },
 
   # Data of integrations and plugins for their unit of work, by package,
@@ -984,7 +984,7 @@ L<Sentry::Scope> objects. See L<Sentry::Scope::Context/"run">.
     = Sentry::Scope->trace_propagation($span);
 
 Internal, for HTTP client integrations (see
-L<Sentry::Integration::Base/"propagate_trace">): the C<sentry-trace> value
+L<Sentry::Instrumentation::HttpClient/"propagate_trace">): the C<sentry-trace> value
 and the dynamic sampling context of C<$span> or the active span while
 tracing is enabled, else of the trace of the isolation scope.
 
@@ -1177,7 +1177,7 @@ span (C<undef> without tracing or span).
   my @names = $scope->session_cookie;
 
 The name of the session cookie of the request being served, if its
-framework tells it (see L<Sentry::Web::RequestData>), for the scrubbing
+framework tells it (see L<Sentry::Instrumentation::Web::RequestData>), for the scrubbing
 of events and logs; an empty list otherwise.
 
 =head2 start_span

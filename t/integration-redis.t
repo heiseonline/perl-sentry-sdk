@@ -78,7 +78,7 @@ for my $client (@clients) {
         type      => 'query',
         category  => 'redis',
         message   => $message,
-        data      => { 'db.operation' => $message =~ s/ .*//r },
+        data      => { 'db.operation.name' => $message =~ s/ .*//r },
       };
     };
 

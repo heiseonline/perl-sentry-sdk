@@ -1,10 +1,13 @@
 package Sentry::Integration::MojoUserAgent;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Sentry::Guard ();
-use Sentry::Scope ();
+use Sentry::Guard           ();
+use Sentry::Instrumentation qw(guarded);
+use Sentry::Scope           ();
 
 sub origin ($self) {'auto.http.mojo_useragent'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
 sub install ($self) {
   $self->patch(
@@ -17,9 +20,7 @@ sub install ($self) {
       return $orig->($ua, $tx, $cb)
         if $tx->req->headers->header('x-sentry-auth');
 
-      my $on_response
-        = Sentry::Integration::Base::guarded(sub { $integration->_start($tx) })
-        // sub { };
+      my $on_response = guarded(sub { $integration->_start($tx) }) // sub { };
 
       # Non-blocking: start() returns right away, the response arrives later.
       # The caller's callback must run even if recording fails, or promises
@@ -27,7 +28,7 @@ sub install ($self) {
       return $orig->(
         $ua, $tx,
         sub ($ua, $tx) {
-          Sentry::Integration::Base::guarded(sub { $on_response->($tx) });
+          guarded(sub { $on_response->($tx) });
           $cb->($ua, $tx);
         }
       ) if $cb;
@@ -35,7 +36,7 @@ sub install ($self) {
       # The response has arrived when start() returns, unless it died
       my $result = Sentry::Guard->call(sub { $orig->($ua, $tx) },
         sub ($failed, $) { $on_response->($tx, $failed) });
-      Sentry::Integration::Base::guarded(sub { $on_response->($result) });
+      guarded(sub { $on_response->($result) });
       return $result;
     }
   );
@@ -59,19 +60,18 @@ sub incompatibility ($self, $module) {
 # Starts the span and returns the code recording the response
 sub _start ($self, $tx) {
 
-  # Callbacks of non-blocking requests may run in other scopes, so hold on
-  # to those of the request
-  my $scope  = Sentry::Scope->get_isolation_scope;
-  my $req    = $tx->req;
-  my $method = $req->method;
+  # Callbacks of non-blocking requests may run in other scopes: the
+  # breadcrumb goes to those of the request
+  my @scopes
+    = (Sentry::Scope->get_isolation_scope, Sentry::Scope->get_current_scope);
+  my $http    = $self->instrumentation;
+  my $req     = $tx->req;
+  my $request = $http->request($req->method, $req->url->to_string);
+  my $parent  = $http->parent_span;
+  my $span
+    = $parent && $http->start_child_span($parent, $request->span_context);
 
-  my $span_context
-    = $self->http_client_span_context($method, $req->url->to_string);
-  my $data   = $span_context->{data};
-  my $parent = $self->tracing && Sentry::Scope->get_active_span;
-  my $span   = $parent && $self->start_child_span($parent, $span_context);
-
-  $self->propagate_trace(
+  $http->propagate_trace(
     $span,
     $req->url->to_abs->to_string,
     sub (@args) { $req->headers->header(@args) }
@@ -79,25 +79,19 @@ sub _start ($self, $tx) {
 
   return sub ($tx, $died = !!0) {
     my $status = $tx->res->code;
-
-    $scope->add_breadcrumb({
-      type     => 'http',
-      category => 'http',
-      data     =>
-        { %$data, $status ? ('http.response.status_code' => 0+ $status) : (), },
-    })
-      if $self->breadcrumbs;
-
-    return unless $span;
-    if ($died) {
-      $span->set_status('error');
-    } elsif ($status) {
-      $span->set_http_status($status);
-      $self->set_response_length($span, $tx->res->headers->content_length);
-    } elsif ($tx->error) {
-      $span->set_status('error');
-    }
-    $span->end;
+    $span->set_status('error')
+      if $span && ($died || (!$status && $tx->error));
+    Sentry::Scope->use_scopes(
+      @scopes,
+      sub {
+        $http->record_response(
+          $died ? undef : $span, $request,
+          status    => $status,
+          body_size => $status && $tx->res->headers->content_length,
+        );
+      }
+    );
+    $span->end if $span;
   };
 }
 
@@ -113,9 +107,9 @@ Sentry::Integration::MojoUserAgent - Spans and breadcrumbs for Mojo::UserAgent
 
 Enabled by default. Records blocking and non-blocking requests of
 L<Mojo::UserAgent> as span (op C<http.client>) and breadcrumb (category
-C<http>), with the attributes C<url>, C<http.request.method>,
-C<http.query>, C<http.response.status_code> and
-C<http.response_content_length>; responses from 400 on and requests
+C<http>), with the attributes C<url.full> (in the breadcrumb C<url>),
+C<http.request.method>, C<http.query>, C<http.response.status_code> and
+C<http.response.body.size>; responses from 400 on and requests
 that fail get status C<error>. Non-blocking requests are recorded when the response arrives,
 their breadcrumb goes to the isolation scope that was in effect when the
 request was started. Credentials in URLs are filtered. Adds the C<sentry-trace> and C<baggage>
@@ -130,6 +124,10 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head2 incompatibility
 

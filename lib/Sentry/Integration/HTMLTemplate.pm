@@ -1,6 +1,8 @@
 package Sentry::Integration::HTMLTemplate;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Scalar::Util qw(reftype);
 use Sentry::Integration::TemplateFrames
   qw(current_frames name_below restore_throw_in_template template_file);
@@ -79,11 +81,8 @@ sub install ($self) {
 sub _in_template_span ($self, $op, $describe, $code) {
   return $code->() if !$self->tracing || !Sentry::Scope->get_active_span;
 
-  return $self->in_active_span(
-    {
-      op          => $op,
-      description => Sentry::Integration::Base::guarded($describe),
-    },
+  return $self->instrumentation->in_active_span(
+    { op => $op, description => guarded($describe), },
     sub ($) { $code->() },
   );
 }
@@ -116,8 +115,7 @@ sub _in_template_frame ($parse, @options) {
   return try_catch(
     $parse,
     sub ($error) {
-      Sentry::Integration::Base::guarded(
-        sub { _restore_throw($error, _options(@options)) })
+      guarded(sub { _restore_throw($error, _options(@options)) })
         if _is_template_error($error);
       die $error;
     }

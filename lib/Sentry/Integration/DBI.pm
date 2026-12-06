@@ -1,6 +1,8 @@
 package Sentry::Integration::DBI;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use List::Util                   qw(sum0);
 use Sentry::Exception            ();
 use Sentry::Guard                ();
@@ -93,6 +95,8 @@ our $Context;         ## no critic (Variables::ProhibitPackageVars)
 our $Connecting;      ## no critic (Variables::ProhibitPackageVars)
 
 sub origin ($self) {'auto.db.dbi'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 sub install ($self) {
   for my $method (sort keys %DB_METHODS) {
@@ -218,7 +222,7 @@ sub install ($self) {
 # Like sentry-python's Django integration: a span "connect", with the data
 # source of the statements' spans and the user, but never the password
 sub _connect ($self, $drh, $source, $user, $code) {
-  return $self->in_span(
+  return $self->instrumentation->in_span(
     {
       op          => 'db',
       description => 'connect',
@@ -254,22 +258,25 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
 
   # Bind values may be credentials or personal data and, unlike request
   # parameters, have no names a scrubber could judge them by
-  my @params = Sentry::Scope->get_client->get_options->{record_sql_params}
-    && $bind->@* ? ('db.params' => [$bind->@*]) : ();
+  my $db = $self->instrumentation;
+  my %params
+    = Sentry::Scope->get_client->get_options->{record_sql_params}
+    ? $db->query_parameters($bind)->%*
+    : ();
 
   my $want = wantarray;
-  return $self->in_span(
+  return $db->in_span(
     _span_context(
       $dbh, defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
-      $sql, { defined $sql ? ('db.query.text' => $sql) : (), @params },
+      $sql, { defined $sql ? ('db.query.text' => $sql) : (), %params },
     ),
     $code,
     sub ($span, $error, @result) {
       _note_error($dbh, $error) if defined $error;
-      $self->add_query_source($span);
+      $db->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
-      $self->_add_breadcrumb($sql, @params ? {@params} : ());
+      $self->_add_breadcrumb($sql, %params ? \%params : ());
     }
   );
 }
@@ -283,8 +290,9 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   $description //= $operation;
+  my $db   = $self->instrumentation;
   my $want = wantarray;
-  return $self->in_span(
+  return $db->in_span(
     _span_context(
       $dbh, 'db', $description, { 'db.operation.name' => $operation }
     ),
@@ -295,7 +303,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
       # Without RaiseError, a failure returns false (unseen in void context)
       $span->set_status('error')
         if $span && !defined $error && defined $want && !$result[0];
-      $self->add_query_source($span);
+      $db->add_query_source($span);
       $self->_add_breadcrumb($description);
     }
   );
@@ -341,7 +349,7 @@ sub _note_error ($handle, $error) {
   my ($err, $errstr, $state, $driver) = eval {
     ($handle->err, $handle->errstr, $handle->state, _driver_name($handle));
   };
-  Sentry::Integration::Base::guarded(sub { $last->FETCH('Type') }) if $last;
+  guarded(sub { $last->FETCH('Type') }) if $last;
 
   # Warnings and information (err 0 or "") are no errors; a message that
   # does not name the error is none of DBI's, e.g. an exception of the
@@ -402,7 +410,7 @@ sub _span_context ($dbh, $op, $description, $data) {
 
 sub _add_breadcrumb ($self, $message, $data = undef) {
   return unless $self->breadcrumbs;
-  $self->add_breadcrumb({
+  $self->instrumentation->add_breadcrumb({
     type     => 'query',
     category => 'query',
     message  => $message,
@@ -602,6 +610,10 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head2 record_operation
 

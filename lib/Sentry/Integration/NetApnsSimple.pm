@@ -1,12 +1,13 @@
 package Sentry::Integration::NetApnsSimple;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash qw(fieldhash);
-use Sentry::DataScrubber  ();
-use Sentry::JSON          qw(decode_json);
-use Sentry::Scope         ();
+use Hash::Util::FieldHash   qw(fieldhash);
+use Sentry::Instrumentation qw(guarded);
+use Sentry::JSON            qw(decode_json);
 
 sub origin ($self) {'auto.http.net_apns_simple'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::HttpClient'}
 
 # The notifications prepared on a Net::APNS::Simple object, in the order
 # notify sends them: one by one, each after the response to the previous
@@ -25,8 +26,8 @@ sub install ($self) {
 # encode: the notification counts once prepared
 sub _prepare ($integration, $orig, $apns, @args) {
   my ($token, undef, $cb) = @args;
-  my $notification = Sentry::Integration::Base::guarded(sub {
-    return { data => $integration->_request_data($apns, $token) };
+  my $notification = guarded(sub {
+    return { request => $integration->_request($apns, $token) };
   }) or return $orig->($apns, @args);
 
   $args[2] = sub (@response) {
@@ -44,8 +45,8 @@ sub _prepare ($integration, $orig, $apns, @args) {
 sub _notify ($integration, $orig, $apns, @args) {
   my $notifications = delete $Prepared{$apns} or return $orig->($apns, @args);
 
-  Sentry::Integration::Base::guarded(sub {
-    my $parent = $integration->tracing && Sentry::Scope->get_active_span;
+  guarded(sub {
+    my $parent = $integration->instrumentation->parent_span;
     for my $i (0 .. $notifications->$#*) {
       $notifications->[$i]{parent} = $parent;
       $notifications->[$i]{next}   = $notifications->[$i + 1];
@@ -55,7 +56,7 @@ sub _notify ($integration, $orig, $apns, @args) {
 
   # The notifications without response when notify ends, e.g. because the
   # connection failed
-  return $integration->in_child_span(
+  return $integration->instrumentation->in_child_span(
     undef,
     {},
     sub ($) { $orig->($apns, @args) },
@@ -73,17 +74,10 @@ sub _notify ($integration, $orig, $apns, @args) {
 }
 
 sub _start ($self, $notification) {
-  Sentry::Integration::Base::guarded(sub {
+  guarded(sub {
     my $parent = $notification && $notification->{parent} or return;
-    my $data   = $notification->{data};
-    $notification->{span} = $self->start_child_span(
-      $parent,
-      {
-        op          => 'http.client',
-        description => "POST $data->{url}",
-        data        => {%$data},
-      }
-    );
+    $notification->{span} = $self->instrumentation->start_child_span($parent,
+      $notification->{request}->span_context);
   });
   return;
 }
@@ -91,7 +85,7 @@ sub _start ($self, $notification) {
 # The response: headers as a list of pairs (:status first), and the body,
 # which names the reason of a rejection
 sub _finish ($self, $notification, $headers = [], $body = undef, @) {
-  Sentry::Integration::Base::guarded(sub {
+  guarded(sub {
     my %header = ref $headers eq 'ARRAY' ? $headers->@* : ();
     my $status = $header{':status'};
     my $reason
@@ -99,31 +93,29 @@ sub _finish ($self, $notification, $headers = [], $body = undef, @) {
       ? eval { decode_json($body)->{reason} }
       : undef;
 
-    if (my $span = delete $notification->{span}) {
-      $span->set_http_status($status)                if $status;
-      $span->set_attribute('apns.reason' => $reason) if defined $reason;
-      $span->end;
-    }
+    my $http = $self->instrumentation;
+    my $span = delete $notification->{span};
 
-    $self->add_breadcrumb({
-      type     => 'http',
-      category => 'http',
-      data     => {
-        $notification->{data}->%*,
-        $status         ? ('http.response.status_code' => 0+ $status) : (),
-        defined $reason ? ('apns.reason'               => $reason)    : (),
-      },
-    })
-      if $self->breadcrumbs;
+    # https://conventions.sentry.dev/attributes/error/#error-type: why APNs
+    # rejected it, e.g. BadDeviceToken
+    $http->set_attributes($span, { 'error.type' => $reason })
+      if defined $reason;
+    $http->record_response(
+      $span, $notification->{request},
+      status => $status,
+      data   => { defined $reason ? ('apns.reason' => $reason) : () },
+    );
+    $span->end if $span;
   });
   return;
 }
 
 # Device tokens identify a user's device: only with send_default_pii
-sub _request_data ($self, $apns, $token) {
+sub _request ($self, $apns, $token) {
   my $host = 'api.' . ($apns->development ? 'sandbox.' : '') . 'push.apple.com';
-  my $pii  = Sentry::DataScrubber->from_current_client->send_default_pii;
-  return $self->http_request_data(POST => "https://$host/3/device/"
+  my $http = $self->instrumentation;
+  my $pii  = $http->scrubber->send_default_pii;
+  return $http->request(POST => "https://$host/3/device/"
       . ($pii && defined $token ? $token : '*'));
 }
 
@@ -143,8 +135,8 @@ service as span (op C<http.client>) and breadcrumb (category C<http>), as
 the HTTP client integrations do: L<Net::APNS::Simple> speaks HTTP/2 on a
 socket of its own, which no other integration sees. A span lasts from the
 request to the response of its notification, with the HTTP status of the
-response and, for rejected notifications, the reason APNs gives
-(C<apns.reason>, e.g. C<BadDeviceToken>). Notifications without a
+response and, for rejected notifications, the reason APNs gives (e.g.
+C<BadDeviceToken>) as C<error.type>, in the breadcrumb as C<apns.reason>. Notifications without a
 response when C<notify> ends (e.g. the connection failed) get the status
 C<error>.
 
@@ -162,6 +154,10 @@ See L<Sentry::Integration::Base/"ATTRIBUTES">.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head1 SPAN ORIGIN
 

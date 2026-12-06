@@ -1,0 +1,96 @@
+package Sentry::Instrumentation::Db;
+use Sentry::Base 'Sentry::Instrumentation';
+
+use List::Util         qw(first);
+use Sentry::Scope      ();
+use Sentry::Stacktrace ();
+
+# Its frames sit between the application and the code it calls: carp and
+# croak report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+use constant _MS_PER_SECOND => 1000;
+
+# Like sentry-python's enable_db_query_source: a slow query names the code
+# of the application that ran it, which Sentry's Queries insight shows.
+# Called before the span finishes, inside the call of the application.
+sub add_query_source ($self, $span) {
+  return if !$span;
+  my $client  = Sentry::Scope->get_client;
+  my $options = $client->get_options;
+  return
+    if !$options->{enable_db_query_source}
+    || $span->elapsed * _MS_PER_SECOND
+    <= ($options->{db_query_source_threshold_ms} // 0);
+
+  my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,
+    include_source_context => 0);
+  my $frame = first { $_->in_app } reverse $stacktrace->frames->@* or return;
+
+  my %source = (
+    'code.file.path'   => $frame->filename,
+    'code.line.number' => $frame->line,
+    'code.function'    => $frame->function,
+    'code.namespace'   => $frame->module,
+  );
+  $span->set_attribute($_ => $source{$_})
+    for grep { defined $source{$_} } sort keys %source;
+  return;
+}
+
+# https://conventions.sentry.dev/attributes/db/#db-query-parameter-key:
+# bind values by their 0-based position, as strings
+sub query_parameters ($self, $values) {
+  my @values = $values->@*;
+  return { map { ("db.query.parameter.$_" => "$values[$_]") }
+    grep { defined $values[$_] } 0 .. $#values };
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Instrumentation::Db - Internal: what database integrations record
+
+=head1 SYNOPSIS
+
+  sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
+
+  my $db = $integration->instrumentation;
+  $db->in_span(
+    { op => 'db', description => $sql, data => { 'db.query.text' => $sql } },
+    sub ($span) { $orig->(...) },
+    sub ($span, $error, @result) { $db->add_query_source($span) },
+  );
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. The
+building block of the integrations of databases, a
+L<Sentry::Instrumentation>.
+
+=head1 METHODS
+
+=head2 add_query_source
+
+  $db->add_query_source($span);
+
+If the query took longer than
+L<Sentry::SDK/"enable_db_query_source, db_query_source_threshold_ms">, adds
+the innermost frame of the application's code (see
+L<Sentry::SDK/"in_app_include, in_app_exclude">) to the span, as
+C<code.file.path>, C<code.line.number>, C<code.function> and
+C<code.namespace>. Call it from the code ending the span, while the
+application's call is still on the stack. Does nothing without span.
+
+=head2 query_parameters
+
+  my $attributes = $db->query_parameters(\@bind_values);
+
+The bind values of a query as attributes
+C<db.query.parameter.E<lt>positionE<gt>>, as strings; undefined values are
+left out.
+
+=cut

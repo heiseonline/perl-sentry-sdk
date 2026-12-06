@@ -1,6 +1,8 @@
 package Sentry::Integration::LibXSLT;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
 use Sentry::DataScrubber  ();
@@ -26,8 +28,7 @@ sub install ($self) {
       'XML::LibXSLT',
       $method,
       sub ($integration, $orig, @args) {
-        my $name = Sentry::Integration::Base::guarded(
-          sub { _name_of_source($args[1]) }) // _UNKNOWN;
+        my $name = guarded(sub { _name_of_source($args[1]) }) // _UNKNOWN;
         my $stylesheet
           = $integration->_in_stylesheet_span('template.parse', $name,
             sub { $orig->(@args) });
@@ -61,7 +62,8 @@ sub install ($self) {
 sub _in_stylesheet_span ($self, $op, $name, $code) {
   return $code->() if !$self->tracing || !Sentry::Scope->get_active_span;
 
-  return $self->in_active_span({ op => $op, description => $name },
+  return $self->instrumentation->in_active_span(
+    { op => $op, description => $name },
     sub ($) { $code->() });
 }
 

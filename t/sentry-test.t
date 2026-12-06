@@ -15,7 +15,7 @@ use Sentry::Test;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 use Sentry::Transport::Memory;
-use Sentry::Web::Request;
+use Sentry::Instrumentation::Web::Request;
 
 {
 
@@ -35,9 +35,11 @@ use Sentry::Web::Request;
 }
 
 sub serve_request ($cb = sub { }) {
-  Sentry::Web::Request->in_scopes(sub ($) {
-    my $request
-      = Sentry::Web::Request->begin(name => 'GET /', source => 'url');
+  Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+    my $request = Sentry::Instrumentation::Web::Request->begin(
+      name   => 'GET /',
+      source => 'url'
+    );
     $cb->();
     $request->finish(200);
     $request->release;

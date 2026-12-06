@@ -261,7 +261,7 @@ sub _strip_stack_trace ($message) {
 
 # The place perl appends to a message without newline: " at FILE line N.",
 # with ", <FH> line N." after reading from a file handle (see
-# Sentry::Integration::Patcher's location_pattern). It is in the frames,
+# Sentry::Instrumentation::Patcher's location_pattern). It is in the frames,
 # and would make the value differ per line, as the values of other
 # languages never do. A message ending like that by itself cannot be told
 # apart; one without the dot is the application's, unless the class is known

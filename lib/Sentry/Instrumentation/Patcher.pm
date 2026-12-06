@@ -1,4 +1,4 @@
-package Sentry::Integration::Patcher;
+package Sentry::Instrumentation::Patcher;
 use Sentry::Base;
 
 use B                     ();
@@ -362,7 +362,7 @@ sub _module_file ($module) {
 
 =head1 NAME
 
-Sentry::Integration::Patcher - Internal: install method wrappers once modules are loaded
+Sentry::Instrumentation::Patcher - Internal: install method wrappers once modules are loaded
 
 =head1 DESCRIPTION
 
@@ -380,7 +380,7 @@ application loaded it (via an C<@INC> hook). Never loads the module.
 
 =head2 is_wrapper_file
 
-  next if Sentry::Integration::Patcher::is_wrapper_file($file);
+  next if Sentry::Instrumentation::Patcher::is_wrapper_file($file);
 
 Whether a frame of C<caller()> belongs to a wrapper, although its package
 is the wrapped one: wrappers are called from code compiled in that package,
@@ -388,7 +388,7 @@ so that Carp reports errors where it would without them.
 
 =head2 wrapped_method
 
-  my $name = Sentry::Integration::Patcher::wrapped_method($code);
+  my $name = Sentry::Instrumentation::Patcher::wrapped_method($code);
 
 The name of the method C<$code> wraps, undef if it is no wrapper. Wrappers
 are anonymous subroutines of the wrapped package.

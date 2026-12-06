@@ -510,24 +510,14 @@ describe 'Sentry::Client' => sub {
 
     it 'filters credentials and personal data before before_send' => sub {
       my $event = $sent->({
-        message     => 'scrubbed',
-        extra       => {%data},
-        user        => { id    => 1, %data },
-        contexts    => { app   => { secret => 's' } },
-        tags        => { token => 't' },
-        breadcrumbs => [{ message => 'b', data => {%data} }],
-        request     => {
-          url          => 'https://example.com/?token=abc#t',
-          query_string => 'a=1&password=x',
-          headers      =>
-            { Authorization => 'Basic x', 'X-Real-IP' => '192.0.2.1' },
-          cookies => { sessionid => 'abc' },
-          data    => {%data},
-          env     => { SERVER_NAME => 'example.com', SECRET_KEY => 's' },
-        },
+        message  => 'scrubbed',
+        extra    => {%data},
+        user     => { id    => 1, %data },
+        contexts => { app   => { secret => 's' } },
+        tags     => { token => 't' },
       });
 
-      is_deeply [@$event{qw(extra user contexts tags breadcrumbs request)}],
+      is_deeply [@$event{qw(extra user contexts tags)}],
         [
           {%scrubbed},
           { id => 1, %scrubbed },
@@ -537,39 +527,31 @@ describe 'Sentry::Client' => sub {
             os      => $event->{contexts}{os}
           },
           { token => 't' },
-          [{ message => 'b', data => {%scrubbed} }],
-          {
-            url          => 'https://example.com/?token=[Filtered]',
-            query_string => 'a=1&password=[Filtered]',
-            headers      =>
-            { Authorization => '[Filtered]', 'X-Real-IP' => '[Filtered]' },
-            data => {%scrubbed},
-            env  => { SERVER_NAME => 'example.com' },
-          },
         ];
     };
 
-    it 'scrubs credentials in messages and breadcrumb messages' => sub {
-      my $event = $sent->({
-        logentry => {
-          message   => 'Fetching %s failed',
-          params    => ['password', 'https://jane:pw@example.com/'],
-          formatted => 'Fetching https://jane:pw@example.com/ failed',
-        },
-        breadcrumbs =>
-          [{ message => 'Sent Bearer abc123', data => { a => 1 } }],
-      });
-
-      is_deeply [$event->{logentry}, $event->{breadcrumbs}],
-        [
-          {
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+    it 'leaves the messages, breadcrumbs and request the application sets' =>
+      sub {
+        my %set = (
+          logentry => {
             message   => 'Fetching %s failed',
-            params    => ['password', 'https://example.com/'],
-            formatted => 'Fetching https://example.com/ failed',
+            params    => ['password', 'https://jane:pw@example.com/'],
+            formatted => 'Fetching https://jane:pw@example.com/ failed',
           },
-          [{ message => 'Sent Bearer [Filtered]', data => { a => 1 } }],
-        ];
-    };
+          breadcrumbs => [{ message => 'Sent Bearer abc123', data => {%data} }],
+          request     => {
+            url     => 'https://example.com/?token=abc#t',
+            headers => [['Authorization', 'Basic x'], ['Accept', '*/*']],
+            cookies => 'sessionid=abc',
+          },
+        );
+        my $event = $sent->({%set});
+
+        is_deeply {
+          map { ($_ => $event->{$_}) } keys %set
+        }, \%set;
+      };
 
     it 'filters headers in any data like those of the request' => sub {
       my %headers = (
@@ -581,41 +563,17 @@ describe 'Sentry::Client' => sub {
         },
         'X-Forwarded-Email' => 'jane@example.com',
       );
-      my $event = $sent->({
-        message     => 'scrubbed',
-        extra       => {%headers},
-        breadcrumbs => [{ data => { set_cookie => 'id=1' } }],
-      });
+      my $event = $sent->({ message => 'scrubbed', extra => {%headers} });
 
-      is_deeply [$event->{extra}, $event->{breadcrumbs}[0]{data}],
-        [
-          {
-            cookie => '[Filtered]',
-            env    => {
-              HTTP_COOKIE          => '[Filtered]',
-              HTTP_X_FORWARDED_FOR => '[Filtered]',
-              HTTP_REFERER         => 'https://example.com/?token=[Filtered]',
-            },
-            'X-Forwarded-Email' => '[Filtered]',
-          },
-          { set_cookie => '[Filtered]' }
-        ];
-    };
-
-    # Forms of Sentry's protocol
-    it 'filters headers and query strings given as pairs' => sub {
-      my $event = $sent->({
-        message => 'scrubbed',
-        request => {
-          headers      => [['Authorization', 'Basic x'], ['Accept', '*/*']],
-          query_string => [['token',         'abc'],     ['a',      '1']],
-        },
-      });
-
-      is_deeply $event->{request},
+      is_deeply $event->{extra},
         {
-          headers      => [['Authorization', '[Filtered]'], ['Accept', '*/*']],
-          query_string => [['token',         '[Filtered]'], ['a',      '1']],
+          cookie => '[Filtered]',
+          env    => {
+            HTTP_COOKIE          => '[Filtered]',
+            HTTP_X_FORWARDED_FOR => '[Filtered]',
+            HTTP_REFERER         => 'https://example.com/?token=[Filtered]',
+          },
+          'X-Forwarded-Email' => '[Filtered]',
         };
     };
 

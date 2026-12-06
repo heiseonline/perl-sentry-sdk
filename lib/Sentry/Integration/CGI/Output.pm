@@ -1,8 +1,8 @@
 package Sentry::Integration::CGI::Output;
 use Sentry::Base;
 
-use List::Util           qw(any);
-use Sentry::Web::Request qw(guarded);
+use List::Util              qw(any);
+use Sentry::Instrumentation qw(guarded);
 
 # A PerlIO::via layer on a handle of bytes that shows the output to a
 # callback until it returns true, and passes it on unchanged. Unlike a tie,

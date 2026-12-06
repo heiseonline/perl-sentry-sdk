@@ -239,7 +239,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
         exception => [{
           type      => 'Error',
           value     => 'boom',
-          mechanism => { type => 'logging', handled => true }
+          mechanism => { type => 'auto.log.mojo_log', handled => true }
         }],
       }];
   };

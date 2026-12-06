@@ -120,10 +120,10 @@ sub _default_attributes ($self, $scope) {
 }
 
 # The application's attributes are scrubbed like the extra data of an
-# event, and the body of a log like its message, by the event scrubber in
-# effect: it may scrub nothing else. References are normalized first like
-# event data: cycles would never end, objects (e.g. URIs) are scrubbed as
-# their string or TO_JSON data.
+# event by the event scrubber in effect, the body of a log by its form
+# (see Sentry::DataScrubber->text) if the scrubber can. References are
+# normalized first like event data: cycles would never end, objects (e.g.
+# URIs) are scrubbed as their string or TO_JSON data.
 sub _scrubbed ($options, $scope, $attributes, $body = undef) {
   my $normalizer = Sentry::Normalizer->for_event($options);
   my %normalized = ref $attributes eq 'HASH' ? $attributes->%* : ();
@@ -133,15 +133,11 @@ sub _scrubbed ($options, $scope, $attributes, $body = undef) {
       $scope ? $scope->session_cookie : ())
     or return (\%normalized, $body);
 
-  my $scrubbed = $scrubber->event({
-    extra => \%normalized,
-    defined $body ? (logentry => { formatted => $body }) : (),
-  });
-  return ({}, $body) if ref $scrubbed ne 'HASH';
-  my $logentry = $scrubbed->{logentry};
+  my $scrubbed = $scrubber->event({ extra => \%normalized });
   return (
-    ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra}              : {},
-    ref $logentry eq 'HASH'          ? $logentry->{formatted} // $body : $body
+    ref $scrubbed eq 'HASH'
+      && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {},
+    defined $body && $scrubber->can('text') ? $scrubber->text($body) : $body
   );
 }
 

@@ -1,18 +1,22 @@
 package Sentry::Integration::MongoDB;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use List::Util                   qw(any);
-use Scalar::Util                 qw(blessed);
-use Sentry::DataScrubber         ();
-use Sentry::Integration::Patcher ();
-use Sentry::JSON                 qw(encode_json);
-use Sentry::Scope                ();
-use Sentry::Util                 qw(truncate);
+use Sentry::Instrumentation qw(guarded);
+
+use List::Util                       qw(any);
+use Scalar::Util                     qw(blessed);
+use Sentry::DataScrubber             ();
+use Sentry::Instrumentation::Patcher ();
+use Sentry::JSON                     qw(encode_json);
+use Sentry::Scope                    ();
+use Sentry::Util                     qw(truncate);
 
 # Spans for the commands of the official driver, from its command
 # monitoring events, like sentry-python's PyMongo integration
 
 sub origin ($self) {'auto.db.mongodb'}
+
+sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 # Command fields shown also without send_default_pii, as sentry-python:
 # names of collections and indexes, options
@@ -68,18 +72,18 @@ sub install ($self) {
   # The callback is a constructor argument: every client gets one, also
   # those made before init; whether to record is decided per command.
   # BUILD runs for clients of subclasses as well.
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     'MongoDB::MongoClient' => sub {
       return if $self->is_disabled;
       my $problem = Sentry::Integration::Base::missing_api(
         ['MongoDB::MongoClient', qw(BUILD monitoring_callback)]);
       return $self->disable($problem) if defined $problem;
 
-      Sentry::Integration::Patcher::around(
+      Sentry::Instrumentation::Patcher::around(
         'MongoDB::MongoClient',
         'BUILD',
         sub ($orig, $client, @args) {
-          Sentry::Integration::Base::guarded(sub {
+          guarded(sub {
             $client->{monitoring_callback}
               = _monitor($class, $client->{monitoring_callback});
           });
@@ -98,7 +102,7 @@ sub install ($self) {
 sub _monitor ($class, $callback) {
   my %spans;    # of the commands sent, by request id
   return sub ($event) {
-    Sentry::Integration::Base::guarded(sub {
+    guarded(sub {
       my $integration = !$class->is_disabled
         && Sentry::Scope->get_client->get_integration($class);
       $integration->_on_event(\%spans, $event) if $integration;
@@ -114,7 +118,7 @@ sub _on_event ($self, $spans, $event) {
   } elsif ($type eq 'command_succeeded' || $type eq 'command_failed') {
     my $span = delete $spans->{ $event->{requestId} // '' } or return;
     $span->set_status($type eq 'command_failed' ? 'error' : 'ok');
-    $self->add_query_source($span);
+    $self->instrumentation->add_query_source($span);
     $span->end;
   }
   return;
@@ -144,7 +148,7 @@ sub _started ($self, $spans, $event) {
     : (),
   );
 
-  $self->add_breadcrumb({
+  $self->instrumentation->add_breadcrumb({
     type     => 'query',
     category => 'query',
     message  => $description,
@@ -152,9 +156,10 @@ sub _started ($self, $spans, $event) {
   })
     if $self->breadcrumbs;
 
-  my $parent = $self->tracing && Sentry::Scope->get_active_span or return;
-  $spans->{ $event->{requestId} // '' } = $self->start_child_span($parent,
-    { op => 'db', description => $description, data => \%data });
+  my $parent = $self->instrumentation->parent_span or return;
+  $spans->{ $event->{requestId} // '' }
+    = $self->instrumentation->start_child_span($parent,
+      { op => 'db', description => $description, data => \%data });
   return;
 }
 
@@ -377,6 +382,10 @@ stored under.
 =head2 install
 
 See L<Sentry::Integration::Base/"install">.
+
+=head2 instrumentation_class
+
+See L<Sentry::Integration::Base/"instrumentation_class">.
 
 =head1 SPAN ORIGIN
 

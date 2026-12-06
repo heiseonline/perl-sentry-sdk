@@ -19,10 +19,11 @@ BEGIN {
 use AnyEvent;
 use AnyEvent::HTTP;
 use Local::HttpServer;
-use Local::Options  qw(with_options);
-use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
-use Scalar::Util    qw(weaken);
+use Local::Options qw(with_options);
+use Local::Recorded
+  qw(attributes_of breadcrumbs http_attributes sent_spans start_root_span);
+use Local::Scopes qw(fresh_scopes);
+use Scalar::Util  qw(weaken);
 use Sentry::Client;
 use Sentry::Integration::AnyEventHTTP;
 use Sentry::Scope;
@@ -153,7 +154,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         [[
           'http.client',
           'GET ' . $server->url('/a'),
-          { $data->%*, 'http.response_content_length' => 9 },
+          http_attributes($data, 'http.response.body.size' => 9),
           'error', 'auto.http.anyevent_http'
         ]],
         [breadcrumb($data)]
@@ -172,7 +173,9 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       [
         595,
         [[
-          'http.client', "POST $url", $data, 'error', 'auto.http.anyevent_http'
+          'http.client',          "POST $url",
+          http_attributes($data), 'error',
+          'auto.http.anyevent_http'
         ]],
         [breadcrumb($data)]
       ];
@@ -190,8 +193,8 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         [599],
         ['returned'],
         [[
-          'http.client', 'GET ftp://127.0.0.1/file',
-          $data,         'error',
+          'http.client',          'GET ftp://127.0.0.1/file',
+          http_attributes($data), 'error',
           'auto.http.anyevent_http'
         ]],
         [breadcrumb($data)]
@@ -218,7 +221,11 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
     my $expected = sub ($url) {
       $data = { url => $url, 'http.request.method' => 'GET' };
       return [
-        [['http.client', "GET $url", $data, 'ok', 'auto.http.anyevent_http']],
+        [[
+          'http.client',          "GET $url",
+          http_attributes($data), 'ok',
+          'auto.http.anyevent_http'
+        ]],
         [breadcrumb($data)],
       ];
     };

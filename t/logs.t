@@ -13,8 +13,8 @@ use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
-use Sentry::Web::Request;
-use Sentry::Web::RequestData;
+use Sentry::Instrumentation::Web::Request;
+use Sentry::Instrumentation::Web::RequestData;
 use Sys::Hostname qw(hostname);
 
 my $transport;
@@ -280,9 +280,13 @@ describe 'Sentry::SDK->logger' => sub {
   };
 
   it 'filters the session cookie of the request being served' => sub {
-    Sentry::Scope->get_isolation_scope->request(Sentry::Web::Request->new(
-      data => Sentry::Web::RequestData->new(session_cookie => 'my_app')
-    ));
+    Sentry::Scope->get_isolation_scope->request(
+      Sentry::Instrumentation::Web::Request->new(
+        data => Sentry::Instrumentation::Web::RequestData->new(
+          session_cookie => 'my_app'
+        )
+      )
+    );
     Sentry::SDK->logger->info('Session', { my_app => 'abc', lang => 'de' });
 
     is_deeply sent_logs->[0]{attributes},

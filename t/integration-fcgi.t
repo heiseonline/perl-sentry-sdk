@@ -431,8 +431,8 @@ describe 'Sentry::Integration::FCGI' => sub {
       1,
       sub ($socket, $count) {
         my $process_scope = Sentry::SDK->get_isolation_scope;
-        stub('Sentry::Web::Request', 'begin',
-          sub (@) { die "begin failed\n" });
+        stub('Sentry::Instrumentation::Web::Request',
+          'begin', sub (@) { die "begin failed\n" });
         my $fcgi
           = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
         $fcgi->Accept;

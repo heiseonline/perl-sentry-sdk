@@ -795,17 +795,17 @@ document, the variables and the errors only with
 L<Sentry::SDK/"send_default_pii">.
 
   $s3->bucket('photos')->add_key_filename("users/$id/avatar.png", $file);
-  # span (op http.client): "S3 PutObject", with aws.s3.bucket and
+  # span (op object.put): "S3 PutObject", with aws.s3.bucket and
   # aws.s3.key "users/*/avatar.png" without send_default_pii
 
 L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>
 (L<Sentry::Integration::NetAmazonS3>), named after the S3 operation like
-sentry-python's boto3 integration.
+sentry-python's boto3 integration, with the ops of object storage.
 
   $apns->prepare($device_token, { aps => { alert => 'Shipped' } }, sub {...})
     ->notify;
   # span (op http.client) with the HTTP status and, if rejected,
-  # apns.reason; the device token only with send_default_pii
+  # error.type; the device token only with send_default_pii
 
 L<Net::APNS::Simple> (L<Sentry::Integration::NetApnsSimple>): push
 notifications, never their payload.
@@ -824,7 +824,7 @@ credentials; sender and recipients only with C<send_default_pii>.
   my $ftp = Net::FTP->new('ftp.example.com');
   $ftp->login($user, $password);
   $ftp->put($file, "/exports/$id/report.csv");
-  # spans (op ftp.client): "login", "put /exports/*/report.csv"
+  # spans (op file.ftp): "login", "put /exports/*/report.csv"
 
 L<Net::FTP> (L<Sentry::Integration::NetFTP>): commands with the remote
 path, never the user name or password.
@@ -856,8 +856,8 @@ operations; a call returning an error gets the status C<error>.
   my $zip = Archive::Zip->new;
   $zip->addTree('export/');
   $zip->writeToFileNamed('export.zip');
-  # spans file.zip.add and file.zip.write "export.zip", with file.size
-  # and file.zip.member_count; the path only with send_default_pii
+  # spans file.zip.add and file.zip.write "export.zip", with file.size;
+  # the path only with send_default_pii
 
 L<Archive::Zip> (L<Sentry::Integration::ArchiveZip>): reading, writing,
 extracting and adding whole trees.

@@ -1,4 +1,4 @@
-package Sentry::Web::RequestData;
+package Sentry::Instrumentation::Web::RequestData;
 use Sentry::Base -base;
 
 use Sentry::DataScrubber ();
@@ -182,7 +182,7 @@ sub body ($self, $scrubber) { return undef }
 sub env ($self) { return {} }
 
 # Whether the request data stays valid when that of a framework adopting the
-# request does not (see Sentry::Web::Request/begin)
+# request does not (see Sentry::Instrumentation::Web::Request/begin)
 sub outlives_frameworks ($self) { return 0 }
 
 1;
@@ -191,12 +191,12 @@ sub outlives_frameworks ($self) { return 0 }
 
 =head1 NAME
 
-Sentry::Web::RequestData - Internal: the request data of events
+Sentry::Instrumentation::Web::RequestData - Internal: the request data of events
 
 =head1 SYNOPSIS
 
-  package Sentry::Web::RequestData::Foo;
-  use Sentry::Base 'Sentry::Web::RequestData';
+  package Sentry::Instrumentation::Web::RequestData::Foo;
+  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
   has 'req';
 
@@ -205,7 +205,7 @@ Sentry::Web::RequestData - Internal: the request data of events
 
   # In the request's isolation scope
   Sentry::Scope->get_isolation_scope->request(
-    Sentry::Web::Request->new(data => Sentry::Web::RequestData::Foo->new(req => $req)));
+    Sentry::Instrumentation::Web::Request->new(data => Sentry::Instrumentation::Web::RequestData::Foo->new(req => $req)));
 
 =head1 DESCRIPTION
 

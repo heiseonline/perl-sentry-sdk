@@ -1,6 +1,8 @@
 package Sentry::Integration::NetCmd;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Scalar::Util qw(blessed);
 
 # Its wrappers sit between the application and libnet: croak of the client
@@ -8,11 +10,13 @@ use Scalar::Util qw(blessed);
 # SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-# The op of the spans and the category of the breadcrumbs, e.g. ftp.client
-# and ftp
+# The category of the breadcrumbs, e.g. ftp
 sub protocol ($self) {
   die ref($self) . ' must implement protocol()';
 }
+
+# The op of the spans
+sub op ($self) { $self->protocol . '.client' }
 
 # Records the connection (new) and the given methods of $class, a Net::Cmd
 # client: $methods->{$name} = { describe => sub ($name, $client, @args)
@@ -61,30 +65,22 @@ sub record_client ($self, $class, $methods) {
 # must never break the call
 sub _in_command_span ($self, %command) {
   my $description = $command{description};
-  $description = Sentry::Integration::Base::guarded($description)
-    // $self->protocol
-    if ref $description;
-  my $server = Sentry::Integration::Base::guarded($command{server}) // {};
+  $description = guarded($description) // $self->protocol if ref $description;
+  my $server = guarded($command{server}) // {};
 
   # Methods built on others (e.g. Net::FTP's rmdir with $recurse) get child
   # spans for them
-  return $self->in_active_span(
-    {
-      op          => $self->protocol . '.client',
-      description => $description,
-      data        => $server,
-    },
+  return $self->instrumentation->in_active_span(
+    { op => $self->op, description => $description, data => $server, },
     sub ($) { $command{call}->() },
     sub ($span, $error, @result) {
       my $ok = !defined $error && !$command{failed}->(@result);
       $server = { $server->%*, $command{connected}->($result[0])->%* }
         if $ok && $command{connected};
-      if ($span) {
-        $span->set_attribute($_ => $server->{$_}) for keys $server->%*;
-        $span->set_status($ok ? 'ok' : 'error');
-      }
+      $self->instrumentation->set_attributes($span, $server);
+      $span->set_status($ok ? 'ok' : 'error') if $span;
 
-      $self->add_breadcrumb({
+      $self->instrumentation->add_breadcrumb({
         category => $self->protocol,
         message  => $description,
         data     => $server,
@@ -136,8 +132,11 @@ breadcrumbs.
 
 =head2 protocol
 
-The op of the spans is C<E<lt>protocolE<gt>.client>, the category of the
-breadcrumbs the protocol.
+The category of the breadcrumbs.
+
+=head2 op
+
+The op of the spans, by default C<E<lt>protocolE<gt>.client>.
 
 =head2 record_client
 

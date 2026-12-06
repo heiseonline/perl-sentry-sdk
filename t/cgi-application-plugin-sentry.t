@@ -877,7 +877,8 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
 
   describe 'request data' => sub {
     it 'is only collected when an event or a recorded span needs it' => sub {
-      my $bodies = spy('Sentry::Web::RequestData::CGI', 'body');
+      my $bodies
+        = spy('Sentry::Instrumentation::Web::RequestData::CGI', 'body');
       local $My::Application::OPTIONS{traces_sample_rate} = 0;
 
       run_app('My::Application', QUERY_STRING => 'rm=not_found');
@@ -892,7 +893,7 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     };
 
     it 'is left out if collecting it fails' => sub {
-      stub('Sentry::Web::RequestData::CGI',
+      stub('Sentry::Instrumentation::Web::RequestData::CGI',
         'headers', sub { die "broken query\n" });
 
       # run_app dies with what the application wrote to STDERR

@@ -1,13 +1,13 @@
 package Sentry::Stacktrace;
 use Sentry::Base -base;
 
-use Carp                         qw(croak);
-use List::Util                   qw(any);
-use Scalar::Util                 qw(blessed);
-use Sub::Util                    qw(set_subname subname);
-use Sentry::Integration::Patcher ();
-use Sentry::Stacktrace::Frame    ();
-use Sentry::Stacktrace::Origin   ();
+use Carp                             qw(croak);
+use List::Util                       qw(any);
+use Scalar::Util                     qw(blessed);
+use Sub::Util                        qw(set_subname subname);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Stacktrace::Frame        ();
+use Sentry::Stacktrace::Origin       ();
 
 # Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
 # wantarray, evaltext, is_require]. Also used by other modules handling
@@ -100,9 +100,9 @@ sub _is_own_package ($name) {
 sub is_sdk_call ($package, $frame) {
   my ($caller_package, $file, $subroutine) = $frame->@[0, 1, CALLER_SUBROUTINE];
   return
-       _is_own_package($caller_package                     // '')
-    || Sentry::Integration::Patcher::is_wrapper_file($file // '')
-    || exists $Layer_entries{ $subroutine                  // '' };
+       _is_own_package($caller_package                         // '')
+    || Sentry::Instrumentation::Patcher::is_wrapper_file($file // '')
+    || exists $Layer_entries{ $subroutine                      // '' };
 }
 
 # A call of the SDK's API by name (e.g. Sentry::SDK->configure_scope), not
@@ -184,7 +184,7 @@ sub is_dying_package ($package, $name) {
 sub name_anonymous_sub ($package, $code, $name) {
   return
     if ref $code ne 'CODE'
-    || defined Sentry::Integration::Patcher::wrapped_method($code);
+    || defined Sentry::Instrumentation::Patcher::wrapped_method($code);
   my ($code_package) = subname($code) =~ /\A(.*)::__ANON__\z/s or return;
   set_subname("${code_package}::$name", $code);
   return;

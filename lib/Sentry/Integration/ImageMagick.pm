@@ -1,12 +1,14 @@
 package Sentry::Integration::ImageMagick;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use B                            ();
-use List::Util                   qw(any);
-use mro                          ();
-use Sentry::DataScrubber         ();
-use Sentry::Integration::Patcher ();
-use Sentry::Scope                ();
+use Sentry::Instrumentation qw(guarded);
+
+use B                                ();
+use List::Util                       qw(any);
+use mro                              ();
+use Sentry::DataScrubber             ();
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Scope                    ();
 
 # Its wrappers sit between the application and PerlMagick: croak reports
 # the application's line, as without the SDK
@@ -45,7 +47,7 @@ use constant _ERROR_CODE => 400;
 
 sub install ($self) {
   for my $module (sort keys _ORIGINS->%*) {
-    Sentry::Integration::Patcher::when_loaded(
+    Sentry::Instrumentation::Patcher::when_loaded(
       $module => sub { $self->_patch_module($module) });
   }
   return;
@@ -101,11 +103,11 @@ sub _patch_alias ($self, $module, $name, $method) {
       return $orig->(@args)
         if !$integration->tracing || !Sentry::Scope->get_active_span;
 
-      return $integration->in_span(
+      return $integration->instrumentation->in_span(
         {
           op          => $op,
           origin      => $origin,
-          description => Sentry::Integration::Base::guarded(
+          description => guarded(
             sub { _description($name, $canonical, @args[1 .. $#args]) }
           ),
         },

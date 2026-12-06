@@ -8,8 +8,8 @@ use Local::Scopes        qw(fresh_scopes);
 use Sentry::SDK;
 use Sentry::Tracing::Baggage qw(sentry_entries);
 use Sentry::Transport::Memory;
-use Sentry::Web::Request;
-use Sentry::Web::RequestData::Env;
+use Sentry::Instrumentation::Web::Request;
+use Sentry::Instrumentation::Web::RequestData::Env;
 
 my $transport;
 
@@ -307,9 +307,9 @@ describe 'Continuing a trace' => sub {
 
   describe 'of a web request' => sub {
     my $request_with = sub (%environment) {
-      return Sentry::Web::Request->in_scopes(sub ($) {
-        my $request = Sentry::Web::Request->begin(
-          data => Sentry::Web::RequestData::Env->new(
+      return Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = Sentry::Instrumentation::Web::Request->begin(
+          data => Sentry::Instrumentation::Web::RequestData::Env->new(
             environment => { REQUEST_METHOD => 'GET', %environment }
           ),
           name => 'GET /',

@@ -7,8 +7,8 @@ use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
-use Sentry::Web::Request;
-use Sentry::Web::RequestData::Env;
+use Sentry::Instrumentation::Web::Request;
+use Sentry::Instrumentation::Web::RequestData::Env;
 
 # The envelopes as the SDK sends them, byte by byte, against the files in
 # t/golden/envelopes: a change of the wire format shows up as a diff there.
@@ -153,11 +153,11 @@ describe 'The envelope of' => sub {
     matches_golden_file(
       'spans-request' => envelope_of(
         span => sub {
-          Sentry::Web::Request->in_scopes(sub ($) {
-            my $request = Sentry::Web::Request->begin(
+          Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+            my $request = Sentry::Instrumentation::Web::Request->begin(
               name   => 'GET /cart',
               source => 'route',
-              data   => Sentry::Web::RequestData::Env->new(
+              data   => Sentry::Instrumentation::Web::RequestData::Env->new(
                 environment => {
                   REQUEST_METHOD  => 'GET',
                   REQUEST_URI     => '/cart?page=2',
@@ -202,9 +202,11 @@ describe 'The envelope of' => sub {
     matches_golden_file(
       sessions => envelope_of(
         sessions => sub {
-          Sentry::Web::Request->in_scopes(sub ($) {
-            my $request
-              = Sentry::Web::Request->begin(name => 'GET /', source => 'url');
+          Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+            my $request = Sentry::Instrumentation::Web::Request->begin(
+              name   => 'GET /',
+              source => 'url'
+            );
             $request->finish(200);
             $request->release;
           });

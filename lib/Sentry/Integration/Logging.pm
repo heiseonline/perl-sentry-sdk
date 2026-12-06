@@ -1,6 +1,8 @@
 package Sentry::Integration::Logging;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Sentry::Instrumentation qw(guarded);
+
 use Carp                         ();
 use List::Util                   qw(any);
 use Scalar::Util                 qw(blessed);
@@ -29,8 +31,6 @@ use constant _RANK => {
 };
 
 use constant _SEVERITIES => sort { _RANK->{$a} <=> _RANK->{$b} } keys _RANK->%*;
-
-use constant _MECHANISM => { type => 'logging', handled => 1 };
 
 # The levels of Sentry logs
 use constant _LOG_LEVEL => {
@@ -119,14 +119,14 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
   # e.g. `open ... or do { $log->error(...); die "...: $!" }`
   local ($!, $?);          ## no critic (Variables::RequireInitializationForLocalVars)
   local $Recording = 1;    ## no critic (Variables::ProhibitLocalVars)
-  Sentry::Integration::Base::guarded(sub {
+  guarded(sub {
     my $message = _without_trailing_newlines(join $separator,
       map { $_ // '' } $parts->@*);
     # A copy each below: hooks may change one (before_send ...)
     my $stack = $options{stack};
     $self->_capture($logger, $severity, $message, $parts, $stack)
       if !$options{breadcrumb_only} && _reaches($rank, $self->event_level);
-    $self->add_breadcrumb({
+    $self->instrumentation->add_breadcrumb({
       type     => 'log',
       level    => $severity,
       category => $logger,
@@ -169,7 +169,7 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
   my $event
     = defined $exception
     ? $client->event_from_exception($exception,
-      { mechanism => { _MECHANISM->%* } })
+      { mechanism => { type => $self->origin, handled => !!1 } })
     : {};
   Sentry::Stacktrace::Registry->mark_reported($exception) if defined $exception;
 
@@ -178,7 +178,8 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
       $event->%*,
       level    => $severity,
       logger   => $logger,
-      logentry => { message => $message },
+      logentry =>
+        { message => $self->instrumentation->scrubber->text($message) },
       $stack ? (extra => { stack => [$stack->@*] }) : (),
     },
     { defined $exception ? (original_exception => $exception) : () }
@@ -262,7 +263,8 @@ capture the message with a template and parameters (see
 L<Sentry::SDK/"capture_message">).
 
 A message carrying an exception is reported as that exception (mechanism
-C<logging>), with the message as C<logentry>: an exception object passed
+the integration's origin, e.g. C<auto.log.log4perl>, see
+L<errors|https://develop.sentry.dev/sdk/telemetry/errors/#exception-mechanism>), with the message as C<logentry>: an exception object passed
 to the logger, or text ending with the message of an exception thrown
 recently, e.g. C<< $log->error("Request failed: $@") >>. If that exception
 was captured already, e.g. by L<Mojolicious::Plugin::SentrySDK>, which

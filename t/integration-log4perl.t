@@ -458,7 +458,7 @@ PERL
         exception => [{
           type      => 'Error',
           value     => 'boom',
-          mechanism => { type => 'logging', handled => true }
+          mechanism => { type => 'auto.log.log4perl', handled => true }
         }],
       }];
   };

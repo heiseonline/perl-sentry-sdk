@@ -1,12 +1,12 @@
 package Sentry::Integration::HiddenFrames;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use List::Util                   qw(any);
-use Sentry::Integration::Patcher ();
-use Sentry::Logger               qw(logger);
-use Sentry::Scope                ();
-use Sentry::Stacktrace           ();
-use Sentry::Util                 qw(is_sdk_io);
+use List::Util                       qw(any);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Logger                   qw(logger);
+use Sentry::Scope                    ();
+use Sentry::Stacktrace               ();
+use Sentry::Util                     qw(is_sdk_io);
 
 # caller() layout: the place of the call (package, file, line), the call
 # (subroutine to is_require), the pragmas in effect at the place
@@ -43,7 +43,7 @@ our $Carp_stack;    ## no critic (Variables::ProhibitPackageVars)
 # target on its own: one that changed does not take the others along.
 sub install ($self) {
 
-  Sentry::Integration::Patcher::when_loaded(Carp => \&_install_carp);
+  Sentry::Instrumentation::Patcher::when_loaded(Carp => \&_install_carp);
 
   # Devel::StackTrace records the stack when it is created, a wrapper of
   # its constructor would be part of it; its frames are made of the
@@ -105,7 +105,7 @@ sub _install_carp () {
 }
 
 sub _wrap ($package, $method, $wrapper) {
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     $package => sub { _around($package, $method, $wrapper) });
   return;
 }
@@ -114,7 +114,7 @@ sub _around ($package, $method, $wrapper) {
   return logger->warn(__PACKAGE__
       . ": $package has no $method, its stack traces keep the SDK's frames")
     if !$package->can($method);
-  Sentry::Integration::Patcher::around($package, $method, $wrapper,
+  Sentry::Instrumentation::Patcher::around($package, $method, $wrapper,
     __PACKAGE__);
   return;
 }
@@ -210,7 +210,8 @@ sub _carp_visible ($stack, $caller, $nth) {
 # one, the outer entry is on the stack
 sub _is_carp_code ($package) {
   return $Carp::CarpInternal{$package}    ## no critic (Variables::ProhibitPackageVars)
-    || $package eq __PACKAGE__ || $package eq 'Sentry::Integration::Patcher';
+    || $package eq __PACKAGE__
+    || $package eq 'Sentry::Instrumentation::Patcher';
 }
 
 # The frame $index from Carp's entry on, read once per message: $depth
