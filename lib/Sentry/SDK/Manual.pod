@@ -338,8 +338,9 @@ Options not passed to C<init> are read from these environment variables:
                              see TROUBLESHOOTING)
   SENTRY_TRACE, SENTRY_BAGGAGE  continue a trace (see Distributed tracing)
 
-An empty variable counts as unset; an invalid one is ignored with a
-warning, like an invalid option. Under FastCGI, variables the web server
+An empty variable counts as unset; an invalid one makes C<init> die,
+like an invalid option, unless the option is passed to C<init>. Under
+FastCGI, variables the web server
 passes with a request take precedence over those of the process. Options
 passed to C<init> take precedence over all of them; an empty C<dsn> turns
 the SDK off.
@@ -1305,7 +1306,7 @@ project, or C<before_send> returning nothing.
 
 =item Warnings on STDERR
 
-Warnings and errors of the SDK (an invalid option, Sentry unreachable, an
+Warnings and errors of the SDK (an unknown option, Sentry unreachable, an
 integration that does not fit its module's version) are printed to STDERR
 also without debug output, the same message at most once a minute. The
 SDK never dies because of them.

@@ -17,6 +17,12 @@ sub normalized_with_warnings ($options) {
   return [$normalized, [split /\n/, $stderr]];
 }
 
+# The message an init with invalid options dies with, without the place
+sub error_of ($options) {
+  my $error = dies { Sentry::Options->new($options) };
+  return defined $error ? $error =~ s/ at \S+ line \d+\.\n\z//r : undef;
+}
+
 my $NO_FLAG
   = 'not a boolean or flag (true/false, t/f, yes/no, y/n, on/off, 1/0)';
 
@@ -147,13 +153,8 @@ describe 'Sentry::Options' => sub {
     my %metadata = (sdk => { name => 'x' });
     $metadata{sdk}{again} = \%metadata;
 
-    is_deeply normalized_with_warnings({ _metadata => \%metadata }),
-      [
-        \%DEFAULTS,
-        [
-          '[Sentry] WARNING: Ignoring invalid option _metadata: contains itself'
-        ]
-      ];
+    is error_of({ _metadata => \%metadata }),
+      'Invalid option _metadata, a HASH reference: contains itself';
   };
 
   it 'leaves server_name empty if the host name is unknown' => sub {
@@ -213,8 +214,8 @@ describe 'Sentry::Options' => sub {
     );
 
     is_deeply [
-      map { normalized_with_warnings({ functions_to_trace => [$_] }) }
-        @functions
+      normalized_with_warnings({ functions_to_trace => [$functions[0]] }),
+      error_of({ functions_to_trace => [$functions[1]] }),
       ],
       [
         [
@@ -224,13 +225,8 @@ describe 'Sentry::Options' => sub {
           },
           []
         ],
-        [
-          \%DEFAULTS,
-          [
-              '[Sentry] WARNING: Ignoring invalid option functions_to_trace:'
-            . ' unknown keys descripton for My::Job::run'
-          ]
-        ],
+        'Invalid option functions_to_trace, an ARRAY reference: '
+        . 'unknown keys descripton for My::Job::run',
       ];
   };
 
@@ -247,25 +243,22 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
-  it 'drops filters of ignore_spans it cannot apply' => sub {
+  it 'refuses filters of ignore_spans it cannot apply' => sub {
     is_deeply [
-      map { normalized_with_warnings({ ignore_spans => [$_] }) }
-        { nmae => 'typo' },
-      {},
-      { attributes => ['db.system'] },
+      map { error_of({ ignore_spans => [$_] }) } { nmae => 'typo' },
+      {}, { attributes => ['db.system'] },
       ],
       [
-        map { [
-          \%DEFAULTS,
-          ["[Sentry] WARNING: Ignoring invalid option ignore_spans: $_"]
-        ] } 'unknown keys nmae in a filter of ignore_spans',
+        map {"Invalid option ignore_spans, an ARRAY reference: $_"}
+        'unknown keys nmae in a filter of ignore_spans',
         'a filter of ignore_spans needs a name or attributes',
         'the attributes of a filter of ignore_spans are no hash',
       ];
   };
 
-  it 'falls back to the default for invalid values and warns' => sub {
-    my $result = normalized_with_warnings({
+  # A misconfigured SDK must not run on as if configured
+  it 'dies on invalid values, naming option, value and what it takes' => sub {
+    is error_of({
       attach_stacktrace         => [],
       before_send               => 'not code',
       ignore_spans              => [[]],
@@ -275,33 +268,22 @@ describe 'Sentry::Options' => sub {
       https_proxy               => {},
       trace_propagation_targets => [{}],
       traces_sample_rate        => 'often',
-    });
-
-    $_ =~ s/'\(\K.*// for $result->[1]->@*;
-    is_deeply $result,
-      [
-        \%DEFAULTS,
-        [
-          '[Sentry] WARNING: Ignoring invalid option attach_stacktrace: '
-          . $NO_FLAG,
-          '[Sentry] WARNING: Ignoring invalid option before_send: '
-          . 'not a code reference',
-          '[Sentry] WARNING: Ignoring invalid option ca_certs: '
-          . 'not a readable file',
-          '[Sentry] WARNING: Ignoring invalid option https_proxy: '
-          . 'not a string',
-          '[Sentry] WARNING: Ignoring invalid option ignore_spans: '
-          . 'not a string or regex',
-          '[Sentry] WARNING: Ignoring invalid option max_breadcrumbs: '
-          . 'not a non-negative integer',
-          '[Sentry] WARNING: Ignoring invalid option sample_rate: '
-          . 'not a number between 0 and 1',
-          '[Sentry] WARNING: Ignoring invalid option '
-          . 'trace_propagation_targets: not a string or regex',
-          '[Sentry] WARNING: Ignoring invalid option traces_sample_rate: '
-          . 'not a number between 0 and 1',
-        ]
-      ];
+      max_request_body_size     => 'never',
+      }),
+      join "\n",
+      "Invalid option attach_stacktrace, an ARRAY reference: $NO_FLAG",
+      q{Invalid option before_send, 'not code': not a code reference},
+      q{Invalid option ca_certs, '/no/such/ca.pem': not a readable file},
+      'Invalid option https_proxy, a HASH reference: not a string',
+      'Invalid option ignore_spans, an ARRAY reference: '
+      . 'not a string or regex',
+      q{Invalid option max_breadcrumbs, '-1': not a non-negative integer},
+      q{Invalid option max_request_body_size, 'never': }
+      . 'not one of none, small, medium, always',
+      q{Invalid option sample_rate, '2': not a number between 0 and 1},
+      'Invalid option trace_propagation_targets, an ARRAY reference: '
+      . 'not a string or regex', q{Invalid option traces_sample_rate, 'often': }
+      . 'not a number between 0 and 1';
   };
 
   it 'reads flags from the environment as sentry-python does' => sub {
@@ -330,41 +312,41 @@ describe 'Sentry::Options' => sub {
     is_deeply \@results, [([!!0, []]) x 10, ([!!1, []]) x 9];
   };
 
-  they 'fall back to the default for other values' => sub {
-    my %given = (
+  they 'are refused as other values' => sub {
+    is error_of({
       include_source_context  => 'disabled',
       include_local_variables => 2,
       send_client_reports     => \0,
-    );
-
-    is_deeply normalized_with_warnings(\%given), [
-      \%DEFAULTS,
-      [
-        map {
-              "[Sentry] WARNING: Ignoring invalid option $_: "
-            . 'not a boolean or flag (true/false, t/f, yes/no, y/n, on/off, 1/0)'
-        } sort keys %given
-      ]
-    ];
+      }),
+      join "\n", "Invalid option include_local_variables, '2': $NO_FLAG",
+      "Invalid option include_source_context, 'disabled': $NO_FLAG",
+      "Invalid option send_client_reports, a SCALAR reference: $NO_FLAG";
   };
 
-  it 'reports the invalid environment variables it ignores' => sub {
-    local $ENV{SENTRY_SEND_DEFAULT_PII} = 'maybe';
-    my @stderr = map {
-      my $options = $_;
-      stderr_of { Sentry::Options->report_invalid_env($options) };
-    } {}, { send_default_pii => 0 };
+  # The spec says nothing of invalid values of environment variables:
+  # they are refused like options, unless an option takes precedence
+  it 'dies on invalid environment variables it would take' => sub {
+    local $ENV{SENTRY_SEND_DEFAULT_PII}   = 'maybe';
+    local $ENV{SENTRY_TRACES_SAMPLE_RATE} = 'often';
+    my @errors = map {
+      my $given = $_;
+      my $error = dies { Sentry::Options->for_init($given) };
+      defined $error ? $error =~ s/ at \S+ line \d+\.\n\z//r : undef;
+    } {}, { send_default_pii => 0, traces_sample_rate => 0.5 };
 
-    is_deeply \@stderr,
+    is_deeply \@errors,
       [
-          q{[Sentry] WARNING: Ignoring SENTRY_SEND_DEFAULT_PII 'maybe': }
-        . qq{not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)\n},
-        '',
+        join("\n",
+            q{Invalid SENTRY_SEND_DEFAULT_PII 'maybe': }
+          . 'not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)',
+          q{Invalid SENTRY_TRACES_SAMPLE_RATE 'often': }
+          . 'not a number between 0 and 1'),
+        undef,
       ];
   };
 
   it 'validates every documented option' => sub {
-    my $result = normalized_with_warnings({
+    is error_of({
       background_sender           => [],
       batch_flush_interval        => 0,
       debug                       => {},
@@ -382,72 +364,54 @@ describe 'Sentry::Options' => sub {
       max_request_body_size       => 'huge',
       org_id                      => 'o1',
       pii_denylist                => [{}],
-      send_default_pii            => 'yes',
       strict_trace_continuation   => {},
       transport_compression_level => 10,
       shutdown_timeout            => -1,
       source_context_exclude      => [[]],
       transport_queue_size        => 0,
       trust_incoming_sampling     => 'maybe',
-    });
-
-    is_deeply $result,
-      [
-        { %DEFAULTS, send_default_pii => 1 },
-        [
-          '[Sentry] WARNING: Ignoring invalid option background_sender: '
-          . $NO_FLAG,
-          '[Sentry] WARNING: Ignoring invalid option batch_flush_interval: '
-          . 'not a positive number',
-          '[Sentry] WARNING: Ignoring invalid option before_send_log: '
-          . 'not a code reference',
-          "[Sentry] WARNING: Ignoring invalid option debug: $NO_FLAG",
-          '[Sentry] WARNING: Ignoring invalid option disabled_integrations: '
-          . 'not a list of integration classes or objects',
-          '[Sentry] WARNING: Ignoring invalid option dsn: '
-          . 'not a DSN (https://<key>@<host>/<project id>)',
-          '[Sentry] WARNING: Ignoring invalid option enable_logs: ' . $NO_FLAG,
-          '[Sentry] WARNING: Ignoring invalid option environment: '
-          . 'not a string',
-          '[Sentry] WARNING: Ignoring invalid option event_scrubber: '
-          . 'not an object with an event method',
-          '[Sentry] WARNING: Ignoring invalid option functions_to_trace: '
-          . 'qualified_name is no Package::function name',
-          '[Sentry] WARNING: Ignoring invalid option http_timeout: '
-          . 'not a positive number',
-          '[Sentry] WARNING: Ignoring invalid option in_app_include: '
-          . 'not a string or a list of strings',
-          '[Sentry] WARNING: Ignoring invalid option integrations: '
-          . 'not a list of integration objects',
-          '[Sentry] WARNING: Ignoring invalid option max_attachment_size: '
-          . 'not a positive integer',
-          '[Sentry] WARNING: Ignoring invalid option max_request_body_size: '
-          . 'not one of none, small, medium, always',
-          '[Sentry] WARNING: Ignoring invalid option org_id: not a number',
-          '[Sentry] WARNING: Ignoring invalid option pii_denylist: '
-          . 'not a string or regex',
-          '[Sentry] WARNING: Ignoring invalid option shutdown_timeout: '
-          . 'not a non-negative number',
-          '[Sentry] WARNING: Ignoring invalid option source_context_exclude: '
-          . 'not a string or regex',
-          '[Sentry] WARNING: Ignoring invalid option '
-          . "strict_trace_continuation: $NO_FLAG",
-          '[Sentry] WARNING: Ignoring invalid option '
-          . 'transport_compression_level: not an integer from 0 to 9',
-          '[Sentry] WARNING: Ignoring invalid option transport_queue_size: '
-          . 'not a positive integer',
-          '[Sentry] WARNING: Ignoring invalid option '
-          . "trust_incoming_sampling: $NO_FLAG",
-        ]
-      ];
+      }),
+      join "\n",
+      "Invalid option background_sender, an ARRAY reference: $NO_FLAG",
+      q{Invalid option batch_flush_interval, '0': not a positive number},
+      q{Invalid option before_send_log, 'drop': not a code reference},
+      "Invalid option debug, a HASH reference: $NO_FLAG",
+      'Invalid option disabled_integrations, an ARRAY reference: '
+      . 'not a list of integration classes or objects',
+      q{Invalid option dsn, 'sentry.example.com': }
+      . 'not a DSN (https://<key>@<host>/<project id>)',
+      "Invalid option enable_logs, an ARRAY reference: $NO_FLAG",
+      'Invalid option environment, an ARRAY reference: not a string',
+      q{Invalid option event_scrubber, 'scrub': }
+      . 'not an object with an event method',
+      'Invalid option functions_to_trace, an ARRAY reference: '
+      . 'qualified_name is no Package::function name',
+      q{Invalid option http_timeout, '0': not a positive number},
+      'Invalid option in_app_include, an ARRAY reference: '
+      . 'not a string or a list of strings',
+      'Invalid option integrations, an ARRAY reference: '
+      . 'not a list of integration objects',
+      q{Invalid option max_attachment_size, '1.5': not a positive integer},
+      q{Invalid option max_request_body_size, 'huge': }
+      . 'not one of none, small, medium, always',
+      q{Invalid option org_id, 'o1': not a number},
+      'Invalid option pii_denylist, an ARRAY reference: '
+      . 'not a string or regex',
+      q{Invalid option shutdown_timeout, '-1': not a non-negative number},
+      'Invalid option source_context_exclude, an ARRAY reference: '
+      . 'not a string or regex',
+      "Invalid option strict_trace_continuation, a HASH reference: $NO_FLAG",
+      q{Invalid option transport_compression_level, '10': }
+      . 'not an integer from 0 to 9',
+      q{Invalid option transport_queue_size, '0': not a positive integer},
+      "Invalid option trust_incoming_sampling, 'maybe': $NO_FLAG";
   };
 
   it 'takes a transport class or instance' => sub {
     my $transport = Sentry::Transport::Memory->new;
     my $result    = normalized_with_warnings({ transport => $transport });
-    my @invalid
-      = map { normalized_with_warnings({ transport => $_ })->[1][0] }
-      'Sentry::DSN', 'No::Such::Transport', {};
+    my @invalid   = map { error_of({ transport => $_ }) } 'Sentry::DSN',
+      'No::Such::Transport', {};
     s/: \K(Can't locate No).*/$1/s for @invalid;
 
     is_deeply [
@@ -459,19 +423,18 @@ describe 'Sentry::Options' => sub {
         [{ %DEFAULTS, transport => $transport },                  []],
         [{ %DEFAULTS, transport => 'Sentry::Transport::Memory' }, []],
         [
-            '[Sentry] WARNING: Ignoring invalid option transport: '
-          . 'not a Sentry::Transport',
-          q{[Sentry] WARNING: Ignoring invalid option transport: Can't locate No},
-          '[Sentry] WARNING: Ignoring invalid option transport: '
-          . 'not a class name',
+          q{Invalid option transport, 'Sentry::DSN': not a Sentry::Transport},
+          q{Invalid option transport, 'No::Such::Transport': Can't locate No},
+          'Invalid option transport, a HASH reference: not a class name',
         ]
       ];
   };
 
-  # After the test above: the logger suppresses repeated warnings
-  it 'rejects NaN rates, which compare false with everything' => sub {
-    is_deeply [map { normalized_with_warnings({ $_ => 'nan' })->[0]{$_} }
-        qw(sample_rate traces_sample_rate)], [1, undef];
+  it 'refuses NaN rates, which compare false with everything' => sub {
+    is_deeply [map { error_of({ $_ => 'nan' }) }
+        qw(sample_rate traces_sample_rate)],
+      [map {qq{Invalid option $_, 'nan': not a number between 0 and 1}}
+        qw(sample_rate traces_sample_rate)];
   };
 };
 

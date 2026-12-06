@@ -17,9 +17,10 @@ use Sub::Util      qw(set_subname);
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
 
-# Options are validated once at init: the code reading them runs inside
-# instrumented calls of the application and must not die on bad values.
-# A validator returns the normalized value or dies with the reason.
+# Options are validated once at init, which dies on invalid values: a
+# misconfigured SDK must not run on as if configured, and the code reading
+# options runs inside instrumented calls of the application, where it must
+# not die. A validator returns the normalized value or dies with the reason.
 use constant _CALLBACKS => qw(before_breadcrumb before_send
   before_send_feedback before_send_log before_send_metric before_send_span
   traces_sampler);
@@ -126,12 +127,15 @@ my %DEFAULTS = (
 # the client, which builds what it derives from them once, and a
 # misspelled name in the SDK dies instead of reading undef.
 sub new ($class, $given = {}) {
-  my %options;
+  my (%options, @invalid);
   for my $name (sort keys %VALIDATORS) {
-    my ($value) = _validated($name, $given->{$name});
-    $value //= _default($name);
-    $options{$name} = _frozen($value);
+    my ($value, $error) = _validated($name, $given->{$name});
+    push @invalid, join '', "Invalid option $name, ", _shown($given->{$name}),
+      ": $error"
+      if defined $error;
+    $options{$name} = _frozen($value // scalar _default($name));
   }
+  Carp::croak(join "\n", @invalid) if @invalid;
   _report_unknown($given, $options{debug});
 
   my $self = bless \%options, ref $class || $class;
@@ -193,24 +197,27 @@ sub callback_names ($package) {
   }
 }
 
-# The normalized value (undef if unset), or nothing if it is invalid
+# The normalized value (undef if unset), and the reason if it is invalid
 sub _validated ($name, $value) {
   return undef if !defined $value;
-
   return try_catch(
     sub { scalar $VALIDATORS{$name}->($value) },
-    sub ($error) {
-      chomp $error;
-      logger->warn("Ignoring invalid option $name: $error");
-      return;
-    }
+    sub ($error) { (undef, $error =~ s/\n\z//r) }
   );
+}
+
+# A value as an error message shows it
+sub _shown ($value) {
+  return "'$value'"                         if !ref $value;
+  return 'a ' . blessed($value) . ' object' if blessed $value;
+  my $type = ref $value;
+  return ($type =~ /\A[AEIOU]/ ? 'an' : 'a') . " $type reference";
 }
 
 # Options the SDK reads from SENTRY_* environment variables if not given:
 # those of sentry-python (dsn, environment, release; debug is read by
 # Sentry::Logger) and of sentry-javascript (traces_sample_rate), and what a
-# deployment sets per host or build. Invalid values are reported by new().
+# deployment sets per host or build. Invalid values die in for_init.
 use constant _ENV_OPTIONS => qw(dist dsn environment max_breadcrumbs release
   sample_rate send_default_pii server_name traces_sample_rate);
 
@@ -231,27 +238,25 @@ sub with_env ($package, $options) {
   return \%options;
 }
 
-# The options of an init: those given, and those from the environment
+# The options of an init: those given, and those from the environment.
+# The spec says nothing of invalid values of environment variables
+# (https://develop.sentry.dev/sdk/foundations/client/configuration/#environment-variables):
+# they die like invalid options, unless an option given takes precedence.
 sub for_init ($package, $given) {
-  $package->report_invalid_env($given);
-  return $package->with_env($given);
-}
-
-# Warns about the environment variables with_env ignores for $options
-sub report_invalid_env ($package, $options) {
-  for my $name (sort keys %ENV_PARSERS) {
-    next if defined $options->{$name};
+  my @invalid;
+  for my $name (_ENV_OPTIONS) {
+    next if defined $given->{$name};
     my $variable = 'SENTRY_' . uc $name;
     my $value    = Sentry::Env::get($variable) // next;
-    try_catch(
-      sub { $ENV_PARSERS{$name}->($value) },
-      sub ($error) {
-        chomp $error;
-        logger->warn("Ignoring $variable '$value': $error");
-      }
+    my $parse    = $ENV_PARSERS{$name}         // sub ($value) {$value};
+    my (undef, $error) = try_catch(
+      sub { _validated($name, $parse->($value)) },
+      sub ($error) { (undef, $error =~ s/\n\z//r) }
     );
+    push @invalid, "Invalid $variable '$value': $error" if defined $error;
   }
-  return;
+  Carp::croak(join "\n", @invalid) if @invalid;
+  return $package->with_env($given);
 }
 
 # Unlike sentry-python, other words are no flag: whether personal data is
@@ -529,26 +534,30 @@ Used by the SDK; not part of the public API, may change without notice.
 
   my $options = Sentry::Options->new(\%options);
 
-Validates the options: an invalid value is replaced by the default with a
-warning, an unknown option is dropped with a warning (once per process and
-name), or dies with the option C<debug>.
+Validates the options and dies on invalid values, with one line per
+option naming the option, the value and what it takes, e.g.
+C<Invalid option max_request_body_size, 'never': not one of none, small,
+medium, always>. An unknown option is dropped with a warning (once per
+process and name), or dies with the option C<debug>.
 
 =head2 for_init
 
   my $options = Sentry::Options->for_init(\%given);
 
 The options given to L<Sentry::SDK/"init"> with the C<SENTRY_*>
-environment variables applied; warns about invalid environment variables.
+environment variables applied for those not given; dies on invalid values
+of the variables it applies, e.g. C<Invalid SENTRY_TRACES_SAMPLE_RATE
+'often': not a number between 0 and 1>.
 
 =head2 sdk_metadata
 
 The C<sdk> of events and envelopes (name, version, packages), C<undef> if
 not set.
 
-=head2 callback_names, default, with_env, report_invalid_env
+=head2 callback_names, default, with_env
 
-The names of the callback options, the default of an option, the options
-with the C<SENTRY_*> environment variables applied, and warnings about
-invalid ones.
+The names of the callback options, the default of an option, and the
+options with the C<SENTRY_*> environment variables applied, invalid ones
+left out quietly (L</for_init> refuses them).
 
 =cut

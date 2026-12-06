@@ -831,8 +831,9 @@ decision instead of its own `traces_sample_rate`.
 
 ## Options and API
 
-- Options are validated at `init`: invalid values are replaced by the
-  default and unknown options dropped, each with a warning on STDERR. Fix
+- Options are validated at `init`: an invalid value (also of a `SENTRY_*`
+  variable `init` takes) makes it die with the option, the value and what
+  it takes; unknown options are dropped with a warning on STDERR. Fix
   what is reported. `init` no longer changes the hash it gets.
 - `get_options` of the client returns an immutable
   [`Sentry::Options`](https://metacpan.org/pod/Sentry::Options) with every
@@ -868,7 +869,7 @@ decision instead of its own `traces_sample_rate`.
   ```
 
 - Warnings and errors of the SDK (Sentry unreachable, a failing
-  integration, an invalid option) are always printed to STDERR, the same
+  integration, an unknown option) are always printed to STDERR, the same
   one at most once a minute.
 - `init` warns about `http://` DSNs, except for localhost and private
   networks: events would travel unencrypted. Use an https DSN.

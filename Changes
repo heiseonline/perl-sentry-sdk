@@ -349,6 +349,13 @@ Revision history for Sentry-SDK
       demands.
     - max_request_body_size takes "none", the value of the configuration
       spec, instead of "never".
+    - Sentry::SDK->init dies on invalid option values, and on invalid
+      values of the SENTRY_* variables it takes, with one line per option
+      or variable naming it, the value and what it takes. They were
+      replaced by the default with a warning, so a misconfigured SDK ran
+      on as if configured, e.g. sending bodies an invalid
+      max_request_body_size meant to keep back. Unknown options still
+      only warn (and die with debug).
 
     - The options of a client never change after it is created, the
       lists and hashes in them included: get_options returns copies of
