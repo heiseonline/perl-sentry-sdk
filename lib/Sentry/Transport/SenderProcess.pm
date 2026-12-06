@@ -5,7 +5,7 @@ use Config                                  qw(%Config);
 use File::Basename                          qw(basename);
 use File::Spec                              ();
 use IO::Select                              ();
-use List::Util                              qw(any first min);
+use List::Util                              qw(any first min sum0);
 use POSIX                                   ();
 use Sentry::Clock                           ();
 use Sentry::JSON                            qw(encode_json);
@@ -13,6 +13,7 @@ use Sentry::Logger                          qw(logger);
 use Sentry::Process                         ();
 use Sentry::Runtime                         ();
 use Sentry::Transport::ClientReports        qw(INTERNAL_SDK_ERROR);
+use Sentry::Transport::Protocol             ();
 use Sentry::Transport::SenderProcess::Frame qw(
   CONFIG
   DONE
@@ -140,6 +141,12 @@ sub send ($self, $envelope) {
   push $self->_out->@*,      frame(ENVELOPE, $envelope->serialize);
   $self->_write;
   return !!1;
+}
+
+# The logs in the envelopes handed over and not yet done
+sub logs ($self) {
+  return sum0 map { Sentry::Transport::Protocol->logs_in($_->[1]) }
+    $self->_inflight->@*;
 }
 
 # Whether it takes envelopes now. One that ended unexpectedly is started

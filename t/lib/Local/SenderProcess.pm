@@ -3,12 +3,14 @@ use Sentry::Base;
 
 use Exporter qw(import);
 use IO::Select;
+use Local::Mock qw(spy);
 use Local::Spec ();
 use Local::Wait qw(wait_until);
-use Mock::Sentry::Delivery ();
 use Sentry::Envelope;
 use Sentry::Runtime;
 use Sentry::SDK;
+use Sentry::Transport::ClientReports;
+use Sentry::Transport::Protocol;
 use Sentry::Transport::SenderProcess;
 use Sentry::Transport::State;
 use Time::HiRes;
@@ -19,7 +21,6 @@ our @EXPORT_OK = qw(
   dsn
   event
   kill_sender
-  received
   running_sender
   sender
   sender_options
@@ -40,6 +41,8 @@ use constant _UNWRITABLE_SIZE => 2**24;
 # would never see its socket end, and keep the harness's STDERR open
 my @Stopped;
 
+my $Losses;    # the calls of record_lost
+
 # The outermost group, whose examples start with no sender and runtime of
 # an earlier one
 sub describe_sender_process ($code) {
@@ -47,6 +50,7 @@ sub describe_sender_process ($code) {
     'Sentry::Transport::SenderProcess' => sub {
       Local::Spec::before(
         each => sub {
+          $Losses = spy('Sentry::Transport::Protocol', 'record_lost');
           Sentry::Transport::SenderProcess->reset_all;
           Sentry::Transport::State->reset_all;
           Sentry::Runtime->reset;
@@ -77,24 +81,6 @@ sub sent ($sentry) {
       $sentry->requests->@*];
 }
 
-# What Sentry got, once it answered all of it: the messages (else the item
-# types) of what it got but client reports, and the discards those reported
-sub received ($sentry) {
-  my (@sent, @reported);
-  for my $request ($sentry->requests->@*) {
-    my ($body) = $request =~ /\r\n\r\n(.*)\z/s;
-    for my $item (Mock::Sentry::Delivery::parse_envelope($body)->{items}->@*) {
-      my ($type, $payload) = ($item->{header}{type}, $item->{payload});
-      if ($type eq 'client_report') {
-        push @reported, $payload->{discarded_events}->@*;
-        next;
-      }
-      push @sent, $payload->{message} // $type;
-    }
-  }
-  return (\@sent, \@reported);
-}
-
 # How long $cb took, and what it returned
 sub timed ($cb) {
   my $start  = Time::HiRes::time;
@@ -106,8 +92,12 @@ sub sender () {
   return Sentry::SDK->get_client->transport->_sender_process;
 }
 
+# What the transport counted as lost since the example started, as client
+# reports would tell, though they are off (see sender_options)
 sub discarded () {
-  return Sentry::SDK->get_client->transport->client_reports->discarded_events;
+  my $reports = Sentry::Transport::ClientReports->new;
+  $reports->record_envelope($_->@[1, 2]) for $Losses->calls->@*;
+  return $reports->discarded_events;
 }
 
 # The pid of the sender, once it told it is ready

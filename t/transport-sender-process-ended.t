@@ -21,9 +21,8 @@ describe_sender_process sub {
       'counts what a killed sender got as lost, and sends itself until another may start'
       => sub {
         # The killed sender's request stays unanswered
-        my $sentry = Local::HttpServer->start(undef,
-          (Local::HttpServer->ok) x 2);
-        Sentry::SDK->init({ dsn => dsn($sentry) });
+        my $sentry = Local::HttpServer->start(undef, Local::HttpServer->ok);
+        Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
 
         Sentry::SDK->capture_message('in flight');
         my $sender = sender();
@@ -37,31 +36,28 @@ describe_sender_process sub {
         };
 
         # No new sender within 30 seconds of the last
-        my $running = $sender->is_running;
-        my ($sent, $reported) = received($sentry);
-        is_deeply [$reported, $sent->[-1], $running],
-          [
-            [{
-              reason   => 'internal_sdk_error',
-              category => 'error',
-              quantity => 1
-            }],
-            'after',
-            !!0
-          ];
+        is_deeply [discarded(), sent($sentry)->[-1], $sender->is_running],
+        [
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'error',
+            quantity => 1
+          }],
+          'after',
+          !!0
+        ];
       };
 
     it 'sends itself what a killed sender did not get' => sub {
-      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
-      my ($transport, $sender)
-        = stopped_sender($sentry, send_client_reports => 1);
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+      my ($transport, $sender) = stopped_sender($sentry);
 
       $transport->send_envelope(event('written'));
       $transport->send_envelope(unwritable_event('unwritten'));
       kill_sender($sender);
       stderr_of { Sentry::SDK->flush(5) };
 
-      is_deeply [reverse received($sentry)],
+      is_deeply [discarded(), sent($sentry)],
         [
           [{
             reason   => 'internal_sdk_error',

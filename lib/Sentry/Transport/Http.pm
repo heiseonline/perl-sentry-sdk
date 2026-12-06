@@ -8,7 +8,7 @@ use Sentry::DSN                           ();
 use Sentry::Envelope                      ();
 use Sentry::Logger                        qw(logger);
 use Sentry::Runtime                       ();
-use Sentry::Transport::ClientReports      qw(QUEUE_OVERFLOW);
+use Sentry::Transport::ClientReports      qw(BUFFER_OVERFLOW QUEUE_OVERFLOW);
 use Sentry::Transport::Connection         ();
 use Sentry::Transport::Delivery::HttpTiny ();
 use Sentry::Transport::Delivery::Mojo     ();
@@ -27,6 +27,10 @@ Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
 # well, with a delivery of its own.
 
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
+
+# logs.mdx, buffering: the logs waiting in envelopes held back, or handed to
+# the sender process, at most
+use constant _MAX_QUEUED_LOGS => 1000;
 
 # The servers that get a sender process without asking. Not mod_perl: its
 # many workers would each pay the 15 to 25 MB of a sender process. Not
@@ -188,6 +192,10 @@ sub _settle ($self, $process, $deadline = undef) {
 # false if it is to be sent here
 sub _hand_over ($self, $process, $envelope) {
   my $protocol = $self->_protocol;
+  if ($process->is_usable && _too_many_logs($process->logs, $envelope)) {
+    $self->_drop_logs($envelope, 'Too many logs handed over');
+    return !!1;
+  }
   $protocol->add_client_report($envelope);
   my $taken = $process->send($envelope);
   if (!$taken && $process->is_usable) {
@@ -252,6 +260,10 @@ sub _queue () {
 sub _send_here ($self, @envelopes) {
   if (_queue()->is_held && !$self->_loop_delivery->is_usable) {
     for my $envelope (@envelopes) {
+      if (_too_many_logs(_queue()->logs, $envelope)) {
+        $self->_drop_logs($envelope, 'Too many logs held back');
+        next;
+      }
       next if _queue()->add($self, $envelope, $self->transport_queue_size);
       logger->warn(
         'Too many envelopes held back, dropping '
@@ -264,6 +276,21 @@ sub _send_here ($self, @envelopes) {
   }
 
   $self->send_now($_) for @envelopes;
+  return;
+}
+
+# Whether the logs in the envelope would make too many waiting, with
+# $queued waiting already
+sub _too_many_logs ($queued, $envelope) {
+  my $logs = Sentry::Transport::Protocol->logs_in($envelope) or return !!0;
+  return $queued + $logs > _MAX_QUEUED_LOGS;
+}
+
+sub _drop_logs ($self, $envelope, $why) {
+  logger->warn(
+    "$why, dropping " . Sentry::Transport::Protocol->describe($envelope),
+    __PACKAGE__);
+  $self->_protocol->record_lost(BUFFER_OVERFLOW, $envelope);
   return;
 }
 

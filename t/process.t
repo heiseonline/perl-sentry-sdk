@@ -116,7 +116,7 @@ describe 'Sentry::Process' => sub {
       is_deeply [grep { !/^test:/ } Sentry::Process->resets],
         [
           'Sentry::Runtime',          'Sentry::Util',
-          'Sentry::Transport::Queue', 'Sentry::Transport::State'
+          'Sentry::Transport::State', 'Sentry::Transport::Queue'
         ];
     };
   };

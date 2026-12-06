@@ -20,6 +20,7 @@ use Sentry::Transport::Http;
 use Sentry::Transport::Response;
 use Sentry::Transport::Queue;
 use Sentry::Transport::State;
+use Sentry::JSON qw(encode_json);
 use Sentry::Util qw(rfc3339);
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
@@ -82,6 +83,18 @@ sub sent_as ($message, %options) {
     substr($request->{raw}, 0, 2),
     $request->{body}{message} eq $message
   ];
+}
+
+sub log_batch ($count) {
+  return { items => [map { { body => "log $_" } } 1 .. $count] };
+}
+
+# An envelope of $count logs
+sub send_logs ($transport, $count) {
+  return $transport->send_envelope(Sentry::Envelope->for_items(
+    $transport->dsn, undef,
+    Sentry::Envelope::Item->for_batch(log => log_batch($count)->{items})
+  ));
 }
 
 sub sent_types ($http) {
@@ -245,14 +258,15 @@ describe 'Sentry::Transport::Http' => sub {
     it 'names the size limit when Sentry rejects an envelope as too large' =>
       sub {
         $http->next_response(response(status => 413));
-        my $stderr = stderr_of { send_event($transport, { event_id => 'abc' }) };
+        my $stderr
+        = stderr_of { send_event($transport, { event_id => 'abc' }) };
 
         is_deeply [$stderr, $transport->client_reports->discarded_events],
-          [
+        [
             "[Sentry::Transport::Protocol] ERROR: Sentry rejected event abc:"
-              . " 413, larger than its size limit\n",
-            [{ reason => 'send_error', category => 'error', quantity => 1 }]
-          ];
+          . " 413, larger than its size limit\n",
+          [{ reason => 'send_error', category => 'error', quantity => 1 }]
+        ];
       };
 
     it 'tolerates a single network error' => sub {
@@ -505,13 +519,13 @@ describe 'Sentry::Transport::Http' => sub {
     # rate-limiting.mdx: "Rate limits must be tracked per each DSN"
     it 'keeps rate limits and discards of another key apart' => sub {
       $http->next_response(response(status => 429));
-      send_event($transport, {});
+      stderr_of { send_event($transport, {}) };
       $transport->record_lost_event(sample_rate => 'error');
 
       my $other_http = Mock::Sentry::Delivery->new;
       my $other      = Sentry::Transport::Http->new(
-        dsn            => Sentry::DSN->parse('https://other@sentry.example.com/1'),
-        _delivery      => $other_http,
+        dsn       => Sentry::DSN->parse('https://other@sentry.example.com/1'),
+        _delivery => $other_http,
         _loop_delivery => $other_http->loop,
       );
       send_event($other, {});
@@ -730,8 +744,8 @@ describe 'Sentry::Transport::Http' => sub {
     it 'are not even recorded with send_client_reports off' => sub {
       my $transport = transport_with($http, send_client_reports => 0);
       $transport->record_lost_event(before_send => 'error');
-      $transport->_protocol->record_lost(network_error =>
-          Sentry::Envelope->for_event({}, $transport->dsn));
+      $transport->_protocol->record_lost(
+        network_error => Sentry::Envelope->for_event({}, $transport->dsn));
 
       is_deeply $transport->client_reports->discarded_events, [];
     };
@@ -786,6 +800,36 @@ describe 'Sentry::Transport::Http' => sub {
       send_event($transport, {});
 
       is $sent->(), 1;
+    };
+
+    # logs.mdx, buffering: "a hard limit of 1000 queued log events"
+    it 'holds back 1000 logs at most' => sub {
+      my $hold   = Sentry::Transport::Queue->hold;
+      my $stderr = stderr_of { send_logs($transport, 400) for 1 .. 3 };
+      $hold->release;
+
+      is_deeply [
+        $sent->(),
+        [$stderr =~ /(Too many logs held back, dropping envelope)/g],
+        $transport->client_reports->discarded_events
+        ],
+        [
+          2,
+          ['Too many logs held back, dropping envelope'],
+          [
+            {
+              reason   => 'buffer_overflow',
+              category => 'log_byte',
+              quantity =>
+              length encode_json({ version => 2, log_batch(400)->%* }),
+            },
+            {
+              reason   => 'buffer_overflow',
+              category => 'log_item',
+              quantity => 400
+            }
+          ]
+        ];
     };
 
     it 'drops envelopes beyond transport_queue_size and counts them' => sub {

@@ -3,7 +3,9 @@ use Sentry::Base;
 
 use Sentry::Deadline                 ();
 use Sentry::Logger                   qw(logger);
+use List::Util                       qw(sum0);
 use Sentry::Process                  ();
+use Sentry::Transport::Protocol      ();
 use Sentry::Transport::Queue::Hold   ();
 use Sentry::Transport::SenderProcess ();
 use Sentry::Try                      qw(try_catch);
@@ -15,7 +17,7 @@ use Sentry::Try                      qw(try_catch);
 # itself.
 
 my $Holds = 0;
-my @Queued;    # [transport, envelope], oldest first
+my @Queued;    # [transport, envelope, logs in it], oldest first
 
 Sentry::Process->register_reset(
   Sentry::Process::RESET_TELEMETRY,
@@ -44,11 +46,18 @@ sub size ($class) {
   return scalar @Queued;
 }
 
+# The logs in the queued envelopes
+sub logs ($class) {
+  Sentry::Process->detect_fork;
+  return sum0 map { $_->[2] } @Queued;
+}
+
 # Returns false if the queue is full. $transport needs send_now.
 sub add ($class, $transport, $envelope, $limit) {
   Sentry::Process->detect_fork;
   return 0 if @Queued >= $limit;
-  push @Queued, [$transport, $envelope];
+  push @Queued,
+    [$transport, $envelope, Sentry::Transport::Protocol->logs_in($envelope)];
   return 1;
 }
 

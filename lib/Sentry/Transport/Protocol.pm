@@ -1,7 +1,7 @@
 package Sentry::Transport::Protocol;
 use Sentry::Base -base;
 
-use List::Util                       qw(any);
+use List::Util                       qw(any sum0);
 use Sentry::Clock                    ();
 use Sentry::Deadline                 ();
 use Sentry::Envelope                 ();
@@ -16,8 +16,8 @@ use Sentry::Transport::ClientReports qw(
 );
 use Sentry::Transport::ClientReports::NoOp ();
 use Sentry::Transport::Request             ();
-use Sentry::Transport::Retry   ();
-use Sentry::Transport::State   ();
+use Sentry::Transport::Retry               ();
+use Sentry::Transport::State               ();
 
 # Sentry's envelope protocol, the same whichever way a request takes: what
 # may be sent of an envelope (rate limits, backoff), the request for it
@@ -106,6 +106,12 @@ sub url_for ($class, $dsn) {
 sub describe ($class, $envelope) {
   my $event_id = $envelope->headers->{event_id};
   return defined $event_id ? "event $event_id" : 'envelope';
+}
+
+# The logs in the envelope
+sub logs_in ($class, $envelope) {
+  return sum0 map { $_->headers->{item_count} // 0 }
+    grep { $_->type eq 'log' } $envelope->items->@*;
 }
 
 # Sends what may be sent of the envelope with the first usable delivery,
@@ -321,8 +327,7 @@ sub _handle_response ($self, $state, $response, $request) {
     logger->error(
       sprintf(
         'Sentry rejected %s: %s%s',
-        $description,
-        $response->status,
+        $description, $response->status,
         $response->is_too_large ? ', larger than its size limit' : ''
       ),
       __PACKAGE__
@@ -408,6 +413,12 @@ What the process knows about the Sentry project of the DSN
 (L<Sentry::Transport::State>), its client reports (which record nothing
 with C<send_client_reports> off), and until when it drops traces on its
 own.
+
+=head2 logs_in
+
+  my $count = Sentry::Transport::Protocol->logs_in($envelope);
+
+The number of logs in the envelope.
 
 =head2 url, url_for
 
