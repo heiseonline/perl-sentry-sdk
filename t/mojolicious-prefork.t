@@ -71,7 +71,40 @@ Mojo::IOLoop->next_tick(sub { Sentry::SDK->capture_message('worker') });
 # manager shuts down
 hook before_server_start => sub ($server, $) {
   $server->on(heartbeat => sub ($server, $pid) { mark('counted', $pid) });
+  $server->{'test.unwinding'} = bless {}, 'Unwinding';
 };
+
+# Freed with the server as a process leaves the server's code: perl has
+# undone the handlers the server set with local, no END block has run yet.
+# Only for a process the test holds there (at most 30 seconds): marks
+# "unwinding" if the handlers are undone already, and logs, so that
+# something is pending at its exit. Hypnotoad loads the application into a
+# package of its own: hence the references.
+my %outside_server = map { ($_ => \$SIG{$_}) } qw(QUIT USR2);
+my $mark           = \&mark;
+
+package Unwinding {
+  sub DESTROY ($self) {
+    my $hold = "$ENV{SENTRY_TEST_DIR}/hold_unwinding.$$";
+    return if !-e $hold;
+    my $undone = !grep { \$SIG{$_} != $outside_server{$_} } keys %outside_server;
+    $mark->($undone ? 'unwinding' : 'too_early');
+    Sentry::SDK->logger->info('unwinding');
+    my $until = Time::HiRes::time + 30;
+    Time::HiRes::sleep(0.01) while -e $hold && Time::HiRes::time < $until;
+  }
+}
+
+# Run by hypnotoad (see start_hypnotoad)
+app->config(
+  hypnotoad => {
+    listen             => [$ENV{SENTRY_TEST_LISTEN}],
+    pid_file           => "$ENV{SENTRY_TEST_DIR}/hypnotoad.pid",
+    workers            => 1,
+    heartbeat_interval => 1,
+    graceful_timeout   => 10,
+  }
+) if $ENV{SENTRY_TEST_LISTEN};
 
 get '/die' => sub ($c) { die "boom\n" };
 # Tells the test that the worker has the request
@@ -122,12 +155,48 @@ sub started ($sentry, $count, $timeout = 10) {
 # have started. The server gets the socket of the test: a port picked
 # before would be free for any other test until the server took it.
 sub start_server ($sentry, $workers, @options) {
+  return _start(
+    $sentry, $workers,
+    sub ($app, $listen) {
+      exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'prefork', '-l',
+        $listen, '-P', "$Dir/prefork.pid", '-I', 1, '-G', 10, '-w', $workers,
+        @options;
+    }
+  );
+}
+
+# As start_server, with one worker of hypnotoad in the foreground. It runs
+# itself again with $^X only: the paths go by PERL5LIB.
+sub start_hypnotoad ($sentry) {
+  my $hypnotoad = "$Dir/hypnotoad.pl";
+  open my $fh, '>', $hypnotoad or die $!;
+  print {$fh} <<~'PERL';
+    use Mojo::Server::Hypnotoad;
+    Mojo::Server::Hypnotoad->new->run($ENV{SENTRY_TEST_APP});
+    PERL
+  close $fh;
+  return _start(
+    $sentry, 1,
+    sub ($app, $listen) {
+      local $ENV{PERL5LIB} = join $Config{path_sep}, grep { !ref } @INC;
+      local $ENV{SENTRY_TEST_APP}      = $app;
+      local $ENV{SENTRY_TEST_LISTEN}   = $listen;
+      local $ENV{HYPNOTOAD_FOREGROUND} = 1;
+      exec $^X, $hypnotoad;
+    }
+  );
+}
+
+# $exec execs the server in the child, given the application and where to
+# listen
+sub _start ($sentry, $workers, $exec) {
   my $app = "$Dir/app.pl";
   open my $fh, '>', $app or die $!;
   print {$fh} $APP;
   close $fh;
   unlink "$Dir/server.err", "$Dir/slow", "$Dir/unblock", "$Dir/hold_exit",
-    glob "$Dir/{counted,exiting,exited}.*";
+    "$Dir/hypnotoad.pid",
+    glob "$Dir/{counted,hold_unwinding,unwinding,too_early,exiting,exited}.*";
 
   my $listen = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
@@ -146,10 +215,8 @@ sub start_server ($sentry, $workers, @options) {
     local $ENV{SENTRY_TEST_SLOW}    = "$Dir/slow";
     local $ENV{SENTRY_TEST_UNBLOCK} = "$Dir/unblock";
     local $ENV{SENTRY_TEST_DIR}     = $Dir;
-    exec $^X, (map {"-I$_"} grep { !ref } @INC), $app, 'prefork', '-l',
-      'http://127.0.0.1?fd=' . fileno($listen), '-P', "$Dir/prefork.pid", '-I',
-      1, '-G', 10, '-w', $workers, @options
-      or POSIX::_exit(1);
+    $exec->($app, 'http://127.0.0.1?fd=' . fileno($listen));
+    POSIX::_exit(1);
   }
   my $url = 'http://127.0.0.1:' . $listen->sockport;
   close $listen;
@@ -160,6 +227,33 @@ sub start_server ($sentry, $workers, @options) {
     die 'The server did not start: ', slurp("$Dir/server.err");
   }
   return ($pid, $url);
+}
+
+# Holds the process in the server's DESTROY (see the application)
+sub hold_unwinding ($pid) {
+  open my $fh, '>', "$Dir/hold_unwinding.$pid" or die $!;
+  close $fh;
+  return;
+}
+
+# Waits until the process held is there, after perl undid the server's
+# handlers and before its END blocks, then sends it $signal and lets it go
+sub signal_unwinding ($pid, $signal) {
+  wait_until(sub { -e "$Dir/unwinding.$pid" })
+    or die "Process $pid did not leave the server after perl undid its "
+    . "handlers\n";
+  die "Process $pid left the server after its END blocks\n"
+    if -e "$Dir/exiting.$pid";
+  kill $signal, $pid;
+  unlink "$Dir/hold_unwinding.$pid";
+  return;
+}
+
+# The bodies of the logs Sentry got, sorted
+sub log_bodies ($sentry) {
+  return [sort map { $_->{body} }
+      map { payload($_)->{items}->@* }
+      received_with($sentry, sub ($payload, $type) { $type eq 'log' })];
 }
 
 sub get ($url) {
@@ -388,6 +482,36 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       };
       };
 
+  # A client (or a proxy) that closes the connection first makes the
+  # transaction end only as the worker's loop stops: what it sends then
+  # waits for Sentry at the exit as well, not in the loop
+  it 'lets a worker whose client went away wait for Sentry at its exit' =>
+    sub {
+      my $sentry = Sentry::Test::Server->start;
+      my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+      my ($worker) = workers($sentry);
+      $sentry->hold;
+      my ($port) = $url =~ /:(\d+)\z/;
+      my $client = IO::Socket::INET->new(PeerAddr => "127.0.0.1:$port")
+      or die "Cannot connect: $!";
+      print {$client} "GET /die HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+      close $client;
+      my $exits = !!wait_until(sub { -e "$Dir/exiting.$worker" });
+      $sentry->release;
+      my $stderr = stop_server($pid, 'QUIT');
+
+      is_deeply {
+        exits_while_sentry_waits => $exits,
+        requests                 => of_requests(received($sentry)),
+        stderr                   => $stderr,
+      },
+      {
+        exits_while_sentry_waits => !!1,
+        requests => [['event', 'boom'], ['root_span', 'GET /die']],
+        stderr   => '',
+      };
+    };
+
   # Prefork set the QUIT handler of the worker within the manager's local:
   # perl undoes it as the worker leaves its loop, before the END blocks of
   # the application, which run before the SDK's
@@ -417,6 +541,119 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
         stderr   => '',
       };
   };
+
+  # Earlier still: between leaving the server's code, where perl undid the
+  # handler, and the first END block. Under load, the QUIT the manager
+  # sends on its own stop lands there.
+  it 'lets a worker leaving the server send, though told to stop' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+    my ($worker) = workers($sentry);
+    hold_unwinding($worker);
+    my $status = get("$url/die");
+    signal_unwinding($worker, 'QUIT');
+    my $stderr = stop_server($pid, 'QUIT');
+
+    is_deeply {
+      status   => $status,
+      requests => of_requests(received($sentry)),
+      logs     => log_bodies($sentry),
+      exited   => !!-e "$Dir/exited.$worker",
+      stderr   => $stderr,
+      },
+      {
+        status   => 500,
+        requests => [['event', 'boom'], ['root_span', 'GET /die']],
+        logs     => ['manager',         'unwinding'],
+        exited   => !!1,
+        stderr   => '',
+      };
+  };
+
+  # Its manager gone, a worker exits from its loop without graceful stop.
+  # systemd signals every process of the service.
+  it 'lets a worker whose manager is gone send, though told to stop' => sub {
+    my $sentry   = Sentry::Test::Server->start;
+    my ($pid)    = start_server($sentry, 1);
+    my ($worker) = workers($sentry);
+    hold_unwinding($worker);
+    kill 'KILL', $pid;
+    waitpid $pid, 0;
+    signal_unwinding($worker, 'QUIT');
+    wait_until(sub { -e "$Dir/exited.$worker" || !kill 0, $worker })
+      or die "The worker did not exit\n";
+    my $stderr = wait_for_stop($pid, 'KILL');
+
+    # The manager may have sent its log before it was killed, or not
+    is_deeply {
+      logs   => [grep { $_ ne 'manager' } log_bodies($sentry)->@*],
+      exited => !!-e "$Dir/exited.$worker",
+      stderr => $stderr,
+      },
+      { logs => ['unwinding'], exited => !!1, stderr => '' };
+  };
+
+  # Once its workers are gone, the manager leaves the server's code as well:
+  # another QUIT, e.g. from systemd, must not cut short what it sends then
+  it 'lets the manager leaving the server send, though told to stop' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    my ($pid) = start_server($sentry, 1);
+    hold_unwinding($pid);
+    kill 'QUIT', $pid;
+    signal_unwinding($pid, 'QUIT');
+    my $stderr = wait_for_stop($pid, 'QUIT');
+
+    is_deeply {
+      logs   => log_bodies($sentry),
+      exited => !!-e "$Dir/exited.$pid",
+      stderr => $stderr,
+      },
+      { logs => ['manager', 'unwinding'], exited => !!1, stderr => '' };
+  };
+
+  # Hypnotoad starts the server before Prefork sets its handlers with
+  # local, and handles USR2 (hot deployment) with local as well, e.g. from
+  # a deployment that runs while the manager stops
+  for my $signal (qw(QUIT USR2)) {
+    it "lets the manager of hypnotoad leaving the server send, though sent "
+      . $signal => sub {
+        my $sentry = Sentry::Test::Server->start;
+        my ($pid) = start_hypnotoad($sentry);
+        hold_unwinding($pid);
+        kill 'QUIT', $pid;
+        signal_unwinding($pid, $signal);
+        my $stderr = wait_for_stop($pid, 'QUIT');
+
+        is_deeply {
+          logs   => log_bodies($sentry),
+          exited => !!-e "$Dir/exited.$pid",
+          stderr => $stderr,
+        },
+        { logs => ['manager', 'unwinding'], exited => !!1, stderr => '' };
+      };
+  }
+
+  it 'lets a worker of hypnotoad whose manager is gone send, though told '
+    . 'to stop' => sub {
+      my $sentry   = Sentry::Test::Server->start;
+      my ($pid)    = start_hypnotoad($sentry);
+      my ($worker) = workers($sentry);
+      hold_unwinding($worker);
+      kill 'KILL', $pid;
+      waitpid $pid, 0;
+      signal_unwinding($worker, 'QUIT');
+      wait_until(sub { -e "$Dir/exited.$worker" || !kill 0, $worker })
+      or die "The worker did not exit\n";
+      my $stderr = wait_for_stop($pid, 'KILL');
+
+      # The manager may have sent its log before it was killed, or not
+      is_deeply {
+        logs   => [grep { $_ ne 'manager' } log_bodies($sentry)->@*],
+        exited => !!-e "$Dir/exited.$worker",
+        stderr => $stderr,
+      },
+      { logs => ['unwinding'], exited => !!1, stderr => '' };
+    };
 
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
     my $sentry = Sentry::Test::Server->start;

@@ -121,8 +121,8 @@ describe 'Sentry::Internal::Process' => sub {
     it 'has the resets of the SDK in this order' => sub {
       is_deeply [grep { !/^test:/ } Sentry::Internal::Process->resets],
         [
-          'Sentry::Internal::Runtime',
           'Sentry::Internal::Random',
+          'Sentry::Internal::Runtime',
           'Sentry::Internal::Transport::State',
           'Sentry::Internal::Transport::Queue'
         ];

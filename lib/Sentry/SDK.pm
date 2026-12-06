@@ -24,6 +24,7 @@ use Sentry::Scope                            ();
 use Sentry::Internal::Tracing::Baggage       ();
 use Sentry::Internal::Try                    ();
 use Sentry::Uwe                              ();
+use Sentry::Instrumentation                  ();
 use Sentry::Instrumentation::Web::Request    ();
 
 our $VERSION = version->declare('2.0.0');
@@ -294,9 +295,13 @@ sub ignore_current_request ($package) {
 }
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans: name,
-# attributes, parent_span (undef for a root span), active, links
-sub start_span ($package, $options) {
-  return Sentry::Scope->get_current_scope->start_span($options);
+# attributes, parent_span (undef for a root span), active, links. With
+# $code, the span ends when it returns, with status error if it dies.
+sub start_span ($package, $options, $code = undef) {
+  Carp::croak('start_span takes a code reference as block')
+    if defined $code && ref $code ne 'CODE';
+  my $span = Sentry::Scope->get_current_scope->start_span($options);
+  return $code ? Sentry::Instrumentation::run_in_span($span, $code) : $span;
 }
 
 sub continue_trace ($package, $headers, $cb) {
@@ -1656,7 +1661,7 @@ of these names describe: spans of database queries taking longer than
 C<db_query_source_threshold_ms> (default 100) name the code of the
 application that ran them, the innermost frame of application code (see
 L</"in_app_include, in_app_exclude">), as C<code.file.path>,
-C<code.line.number>, C<code.function> and C<code.namespace>. Sentry's
+C<code.line.number> and C<code.function.name> (fully qualified). Sentry's
 Queries insight shows it with the query. Enabled by default; set
 C<enable_db_query_source> to 0 to disable it.
 
@@ -2715,9 +2720,13 @@ See also L<Sentry::Tracing::Span/"ignore">.
   ...;
   $span->end;
 
+  my $pdf = Sentry::SDK->start_span({ name => 'render invoice PDF' },
+    sub ($span) { render_pdf($invoice) });
+
 Starts a span, see
 L<starting spans|https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans>.
-Takes a hash reference:
+Takes a hash reference of options and, optionally, a block (see
+L</"With a block">):
 
 =over
 
@@ -2767,17 +2776,32 @@ C<< $span->end >>; it is sent then (see L</TRACING>). A span that is never
 ended is not sent.
 
 Always end a root span you start, also when the code dies (e.g. in a
-guard or C<finally>): an active root span and the scopes it started in
-hold each other, so one never ended stays in memory with its scopes. Child
-spans hold their scope weakly; the root spans of requests are ended by the
-framework integrations.
+guard or C<finally>, or with a block): an active root span and the scopes
+it started in hold each other, so one never ended stays in memory with its
+scopes. Child spans hold their scope weakly; the root spans of requests are
+ended by the framework integrations.
+
+=head3 With a block
+
+Given a block, C<start_span> calls C<< $code->($span) >> with the new span,
+the active span while it runs (unless C<< active => 0 >>), and ends the span
+when the block is left: when it returns, dies, or loop control or C<exit>
+leaves it. It returns what the block returns, in the context
+C<start_span> is called in. If the block dies, the span gets status
+C<error> unless the block set one, and the exception passes unchanged: it is
+not caught and rethrown, so C<$SIG{__DIE__}> runs once per C<die>, and C<$@>
+is what it would be without the span. C<$!> and C<$?> are what the block
+left. Afterwards the span active before is active again (see
+L<setting spans on scope|https://develop.sentry.dev/sdk/telemetry/spans/#span-on-scope>).
+The block runs also if the span is not recorded (it gets a
+L<Sentry::Tracing::NoopSpan>), and while the SDK is not initialized.
 
 =head2 new_trace
 
   Sentry::SDK->new_trace(sub ($scope) {
-    my $span = Sentry::SDK->start_span({ name => 'nightly cleanup' });
-    ...;
-    $span->end;
+    Sentry::SDK->start_span({ name => 'nightly cleanup' }, sub ($span) {
+      ...;
+    });
   });
 
 Runs the callback in a new isolation scope (see L</with_isolation_scope>)
@@ -2790,12 +2814,12 @@ callback's result and rethrows its exceptions.
   my $result = Sentry::SDK->continue_trace(
     { 'sentry-trace' => $message->{sentry_trace}, baggage => $message->{baggage} },
     sub ($scope) {
-      my $span = Sentry::SDK->start_span({
+      Sentry::SDK->start_span({
         name       => 'process message',
         attributes => { 'sentry.op' => 'queue.process' },
+      }, sub ($span) {
+        ...;
       });
-      ...;
-      $span->end;
     }
   );
 

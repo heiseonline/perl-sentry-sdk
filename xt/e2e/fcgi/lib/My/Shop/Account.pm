@@ -18,10 +18,10 @@ use Archive::Zip qw(:ERROR_CODES);
 use CGI::Application::Plugin::Sentry;
 use CGI::Application::Plugin::TT;
 use DBI;
-use Encode ();
+use Encode     ();
 use File::Temp ();
-use IPC::Cmd ();
-use JSON::PP ();
+use IPC::Cmd   ();
+use JSON::PP   ();
 use LWP::UserAgent;
 use MIME::Lite;
 use My::Shop::Avatar;
@@ -87,13 +87,15 @@ sub cache { state $cache = My::Shop::Cache->new('account') }
 sub redis { state $redis = Redis->new(server => 'redis:6379') }
 
 sub dbh {
-  DBI->connect_cached('dbi:mysql:database=shop;host=mysql', 'shop', 'shop', { RaiseError => 1 });
+  DBI->connect_cached('dbi:mysql:database=shop;host=mysql',
+    'shop', 'shop', { RaiseError => 1 });
 }
 
 sub frontend {
   my ($self, $path) = @_;
   return LWP::UserAgent->new(timeout => 5)
-    ->get("$frontend$path", 'X-E2E-Run' => $self->query->http('X-E2E-Run') // '');
+    ->get("$frontend$path",
+      'X-E2E-Run' => $self->query->http('X-E2E-Run') // '');
 }
 
 sub render {
@@ -103,45 +105,67 @@ sub render {
 }
 
 sub customer {
-  my ($self) = @_;
+  my ($self)   = @_;
   my $id       = $self->query->param('id');
-  my $customer = $self->cache->get_or_create("customer:$id", 60, sub {
-    $self->dbh->selectrow_hashref('SELECT id, name FROM customers WHERE id = ?', undef, $id)
-      or die "no customer $id\n";
-  });
+  my $customer = $self->cache->get_or_create(
+    "customer:$id",
+    600,
+    sub {
+      $self->dbh->selectrow_hashref(
+        'SELECT id, name FROM customers WHERE id = ?',
+        undef, $id)
+        or die "no customer $id\n";
+    }
+  );
   $self->redis->incr("customer:views:$id");
   my $loyalty = $self->frontend("/loyalty/$id");
   die 'loyalty: ' . $loyalty->status_line . "\n" unless $loyalty->is_success;
-  return $self->render('customer.tt',
-    { customer => $customer, loyalty => JSON::PP::decode_json($loyalty->content) });
+  return $self->render(
+    'customer.tt',
+    {
+      customer => $customer,
+      loyalty  => JSON::PP::decode_json($loyalty->content)
+    }
+  );
 }
 
 sub profile {
   my ($self) = @_;
-  my $id     = $self->query->param('id');
-  my $orders = $self->dbh->selectall_arrayref(
-    'SELECT id, total FROM orders WHERE customer_id = ? ORDER BY id', { Slice => {} }, $id);
+  my $id = $self->query->param('id');
+  my $orders
+    = $self->dbh->selectall_arrayref(
+      'SELECT id, total FROM orders WHERE customer_id = ? ORDER BY id',
+      { Slice => {} }, $id);
   $self->redis->incr("profile:views:$id");
-  my $recommendations = $self->cache->get_or_create("recommendations:$id", 60, sub {
-    my $response = $self->frontend("/recommendations/$id");
-    die 'recommendations: ' . $response->status_line . "\n" unless $response->is_success;
-    JSON::PP::decode_json($response->content);
-  });
-  return $self->render('profile.tt', { orders => $orders, recommendations => $recommendations });
+  my $recommendations = $self->cache->get_or_create(
+    "recommendations:$id",
+    600,
+    sub {
+      my $response = $self->frontend("/recommendations/$id");
+      die 'recommendations: ' . $response->status_line . "\n"
+        unless $response->is_success;
+      JSON::PP::decode_json($response->content);
+    }
+  );
+  return $self->render('profile.tt',
+    { orders => $orders, recommendations => $recommendations });
 }
 
 sub redeem {
   my ($self) = @_;
   my $voucher = $self->frontend('/vouchers/' . $self->query->param('code'));
-  die 'voucher service: ' . $voucher->status_line . "\n" unless $voucher->is_success;
+  die 'voucher service: ' . $voucher->status_line . "\n"
+    unless $voucher->is_success;
   return 'redeemed';
 }
 
 # Names the transaction after the product kind it served
 sub catalog {
   my ($self) = @_;
-  my $id   = $self->query->param('id');
-  my $kind = $self->dbh->selectrow_array('SELECT kind FROM products WHERE id = ?', undef, $id)
+  my $id = $self->query->param('id');
+  my $kind
+    = $self->dbh->selectrow_array('SELECT kind FROM products WHERE id = ?',
+      undef, $id)
     or die "no product $id\n";
   Sentry::SDK->configure_scope(sub {
     my ($scope) = @_;
@@ -164,10 +188,11 @@ sub invoice {
 # compressed by gzip, uploaded by FTP and mailed
 sub statement {
   my ($self) = @_;
-  my $id       = $self->query->param('id');
-  my $customer = My::Shop::Schema->connect_shop->resultset('Customer')->find($id)
+  my $id = $self->query->param('id');
+  my $customer
+    = My::Shop::Schema->connect_shop->resultset('Customer')->find($id)
     or die My::Shop::Response::NotFound->new(what => "customer $id");
-  my $xml = XML::LibXML::Document->new('1.0', 'UTF-8');
+  my $xml  = XML::LibXML::Document->new('1.0', 'UTF-8');
   my $root = $xml->createElement('statement');
   $root->setAttribute(customer => $customer->name);
   for my $order ($customer->orders->search({}, { order_by => 'id' })->all) {
@@ -176,7 +201,8 @@ sub statement {
     $root->appendChild($element);
   }
   $xml->setDocumentElement($root);
-  state $stylesheet = XML::LibXSLT->new->parse_stylesheet_file('/app/fcgi/templates/statement.xsl');
+  state $stylesheet = XML::LibXSLT->new->parse_stylesheet_file(
+    '/app/fcgi/templates/statement.xsl');
   my $html = $stylesheet->output_as_chars($stylesheet->transform($xml));
 
   my $file = File::Temp->new(SUFFIX => '.html');
@@ -190,7 +216,8 @@ sub statement {
   my $ftp = Net::FTP->new('ftp', Passive => 1, Timeout => 5) or die "ftp: $@\n";
   $ftp->login('shop', 'shop') or die 'ftp: ' . $ftp->message;
   $ftp->binary;
-  $ftp->put($file->filename . '.gz', "statement-$id.html.gz") or die 'ftp: ' . $ftp->message;
+  $ftp->put($file->filename . '.gz', "statement-$id.html.gz")
+    or die 'ftp: ' . $ftp->message;
   $ftp->quit;
   unlink $file->filename . '.gz';
 
@@ -200,25 +227,32 @@ sub statement {
     Subject => 'Your statement',
     Type    => 'text/html; charset=UTF-8',
     Data    => Encode::encode('UTF-8', $html),
-  )->send('smtp', 'mail', Port => 1025, Timeout => 5) or die "mail failed\n";
+  )->send('smtp', 'mail', Port => 1025, Timeout => 5)
+    or die "mail failed\n";
   return $html;
 }
 
 # A member of staff from the directory, rendered with HTML::Template
 sub staff {
   my ($self) = @_;
-  my $uid  = $self->query->param('uid');
-  my $ldap = Net::LDAP->new('ldap', timeout => 5) or die "ldap: $@\n";
+  my $uid    = $self->query->param('uid');
+  my $ldap   = Net::LDAP->new('ldap', timeout => 5) or die "ldap: $@\n";
   $ldap->bind;
-  my $result = $ldap->search(base => 'ou=people,dc=example,dc=com',
-    filter => '(uid=' . Net::LDAP::Util::escape_filter_value($uid) . ')');
+  my $result = $ldap->search(
+    base   => 'ou=people,dc=example,dc=com',
+    filter => '(uid=' . Net::LDAP::Util::escape_filter_value($uid) . ')'
+  );
   die 'ldap: ' . $result->error . "\n" if $result->code;
   my $person = $result->shift_entry
     or die My::Shop::Response::NotFound->new(what => "staff $uid");
   my $template = $self->load_tmpl('staff.html');
-  $template->param(name => $person->get_value('cn'), mail => $person->get_value('mail'),
+  $template->param(
+    name       => $person->get_value('cn'),
+    mail       => $person->get_value('mail'),
     department => $person->get_value('departmentNumber'),
-    classes    => [map { { class => $_ } } sort $person->get_value('objectClass')]);
+    classes    =>
+      [map { { class => $_ } } sort $person->get_value('objectClass')]
+  );
   return $template->output;
 }
 
@@ -228,8 +262,11 @@ sub login {
   my $uid    = $self->query->param('uid');
   my $ldap   = Net::LDAP->new('ldap', timeout => 5) or die "ldap: $@\n";
   my $result = $ldap->bind(
-    'uid=' . Net::LDAP::Util::escape_dn_value($uid) . ',ou=people,dc=example,dc=com',
-    password => scalar $self->query->param('password'));
+    'uid='
+      . Net::LDAP::Util::escape_dn_value($uid)
+      . ',ou=people,dc=example,dc=com',
+    password => scalar $self->query->param('password')
+  );
   return 'welcome' if !$result->code;
   $self->header_add(-status => '401 Unauthorized');
   return 'login failed';
@@ -238,14 +275,20 @@ sub login {
 # A quote with the tax rate from the partner's SOAP service
 sub quote {
   my ($self) = @_;
-  my $id    = $self->query->param('id');
-  my $total = $self->dbh->selectrow_array('SELECT total FROM orders WHERE id = ?', undef, $id)
-    // die My::Shop::Response::NotFound->new(what => "order $id");
-  my $soap = SOAP::Lite->new(proxy => 'http://backend:5000/soap/tax', ns => 'urn:Example/Tax');
+  my $id = $self->query->param('id');
+  my $total
+    = $self->dbh->selectrow_array('SELECT total FROM orders WHERE id = ?',
+      undef, $id) // die My::Shop::Response::NotFound->new(what => "order $id");
+  my $soap = SOAP::Lite->new(
+    proxy => 'http://backend:5000/soap/tax',
+    ns    => 'urn:Example/Tax'
+  );
   # Its transport is an LWP::UserAgent
-  $soap->transport->default_header('X-E2E-Run' => $self->query->http('X-E2E-Run') // '');
+  $soap->transport->default_header(
+    'X-E2E-Run' => $self->query->http('X-E2E-Run') // '');
   my $rate = $soap->call(rate => SOAP::Data->name(country => 'DE'))->result;
-  return sprintf 'order %d: %.2f incl. %d%% tax', $id, $total * (1 + $rate / 100), $rate;
+  return sprintf 'order %d: %.2f incl. %d%% tax', $id,
+    $total * (1 + $rate / 100), $rate;
 }
 
 # Answers what a run mode dies with on purpose; anything else fails the
@@ -253,10 +296,15 @@ sub quote {
 sub storage {
   state $s3 = Net::Amazon::S3->new(
     vendor => Net::Amazon::S3::Vendor::Generic->new(
-      host => 'storage:9000', use_https => 0, use_virtual_host => 0,
-      authorization_method => 'Net::Amazon::S3::Signature::V4', default_region => 'us-east-1',
+      host                 => 'storage:9000',
+      use_https            => 0,
+      use_virtual_host     => 0,
+      authorization_method => 'Net::Amazon::S3::Signature::V4',
+      default_region       => 'us-east-1',
     ),
-    aws_access_key_id => 'shop', aws_secret_access_key => 'e2e-secret-storage', retry => 0,
+    aws_access_key_id     => 'shop',
+    aws_secret_access_key => 'e2e-secret-storage',
+    retry                 => 0,
   );
 }
 
@@ -265,7 +313,9 @@ sub storage {
 sub avatar {
   my ($self) = @_;
   my $id = $self->query->param('id');
-  my ($name) = $self->dbh->selectrow_array('SELECT name FROM customers WHERE id = ?', undef, $id);
+  my ($name)
+    = $self->dbh->selectrow_array('SELECT name FROM customers WHERE id = ?',
+      undef, $id);
 
   my $upload = File::Temp->new(SUFFIX => '.png');
   my $drawn  = Graphics::Magick->new(size => '64x64');
@@ -279,7 +329,8 @@ sub avatar {
   my $png = $avatar->thumbnail(32);
 
   my $s3     = storage();
-  my $bucket = $s3->add_bucket({ bucket => 'avatars' }) // $s3->bucket('avatars');
+  my $bucket = $s3->add_bucket({ bucket => 'avatars' })
+    // $s3->bucket('avatars');
   $bucket->add_key("customers/$id.png", $png, { content_type => 'image/png' })
     or die 's3: ' . $s3->errstr;
   $self->header_add(-type => 'image/png', -charset => '', -x_customer => $name);
@@ -290,16 +341,19 @@ sub avatar {
 # extracted to check it; last month's archive is missing
 sub export {
   my ($self) = @_;
-  my $dir = File::Temp->newdir;
-  my $zip = Archive::Zip->new;
+  my $dir    = File::Temp->newdir;
+  my $zip    = Archive::Zip->new;
   $zip->addString("id,name\n1,Jane Doe\n2,John Roe\n", 'customers.csv');
-  $zip->addTree('/app/fcgi/templates', 'templates') == AZ_OK or die "zip: templates\n";
+  $zip->addTree('/app/fcgi/templates', 'templates') == AZ_OK
+    or die "zip: templates\n";
   $zip->writeToFileNamed("$dir/export.zip") == AZ_OK or die "zip: write\n";
 
   my $check = Archive::Zip->new;
   $check->read("$dir/export.zip") == AZ_OK or die "zip: read\n";
-  $check->extractTree('templates', "$dir/checked/") == AZ_OK or die "zip: extract\n";
-  warn "last month's export missing\n" if Archive::Zip->new->read('/srv/exports/last-month.zip') != AZ_OK;
+  $check->extractTree('templates', "$dir/checked/") == AZ_OK
+    or die "zip: extract\n";
+  warn "last month's export missing\n"
+    if Archive::Zip->new->read('/srv/exports/last-month.zip') != AZ_OK;
 
   $self->header_add(-type => 'application/zip', -charset => '');
   open my $fh, '<:raw', "$dir/export.zip" or die "zip: $!\n";
@@ -314,8 +368,10 @@ sub error_page {
 
 sub order {
   my ($self) = @_;
-  my $id    = $self->query->param('id');
-  my $order = $self->dbh->selectrow_hashref('SELECT id, total FROM orders WHERE id = ?', undef, $id)
+  my $id = $self->query->param('id');
+  my $order
+    = $self->dbh->selectrow_hashref('SELECT id, total FROM orders WHERE id = ?',
+      undef, $id)
     or die My::Shop::Response::NotFound->new(what => "order $id");
   return "order $order->{id}: $order->{total}";
 }
@@ -333,19 +389,35 @@ sub feedback {
   my ($self) = @_;
   my $id = $self->query->param('id');
   Sentry::SDK->configure_scope(sub {
-    $_[0]->add_attachment({ bytes => JSON::PP::encode_json({ order => 0 + $id }),
-      filename => 'order.json', content_type => 'application/json' });
+    $_[0]->add_attachment({
+      bytes        => JSON::PP::encode_json({ order => 0+ $id }),
+      filename     => 'order.json',
+      content_type => 'application/json'
+    });
   });
   eval { die "order $id was charged twice\n" };
-  my $event_id = Sentry::SDK->capture_exception($@);
+  my $event_id    = Sentry::SDK->capture_exception($@);
   my $feedback_id = Sentry::SDK->capture_feedback(
-    { message => "I was charged twice for order $id", name => 'Jane Doe',
-      contact_email => 'jane@example.com', associated_event_id => $event_id },
-    { attachments => [{ bytes => "\x89PNG", filename => 'screen.png', content_type => 'image/png' }] });
-  Sentry::SDK->logger->warn('Order %s charged twice', [$id], { 'order.id' => 0 + $id });
+    {
+      message             => "I was charged twice for order $id",
+      name                => 'Jane Doe',
+      contact_email       => 'jane@example.com',
+      associated_event_id => $event_id
+    },
+    {
+      attachments => [{
+        bytes        => "\x89PNG",
+        filename     => 'screen.png',
+        content_type => 'image/png'
+      }]
+    }
+  );
+  Sentry::SDK->logger->warn('Order %s charged twice',
+    [$id], { 'order.id' => 0+ $id });
   Sentry::SDK->metrics->count('support.feedback');
   $self->header_add(-type => 'application/json');
-  return JSON::PP::encode_json({ event => $event_id, feedback => $feedback_id });
+  return JSON::PP::encode_json({
+    event => $event_id, feedback => $feedback_id });
 }
 
 sub not_found {

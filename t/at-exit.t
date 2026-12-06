@@ -41,36 +41,56 @@ describe 'Sentry::Internal::AtExit' => sub {
       ];
   };
 
-  # The application's callbacks must not run, nor may a signal stopping
-  # the process gracefully end it while it sends
-  it 'runs them while exiting, ignoring graceful stops' => sub {
+  # The application's callbacks must not run, nor may a signal the server
+  # handled end the process while it sends
+  it 'runs them while exiting, ignoring the signals of the server' => sub {
     is_deeply exited(<<~'PERL'),
-      Sentry::Internal::Runtime->stops_gracefully_on('USR1');
+      sub serve {
+        local $SIG{USR1} = sub { };
+        Sentry::Internal::Runtime->ignores_after_server('USR1');
+      }
+      serve();
       Sentry::Internal::AtExit->register(100, 'stopped', sub {
         say 'exiting: ', Sentry::Internal::AtExit::is_exiting() ? 'yes' : 'no';
+        say "USR1: $SIG{USR1}";
         kill USR1 => $$;
         say 'not stopped';
       });
       say 'exiting: ', Sentry::Internal::AtExit::is_exiting() ? 'yes' : 'no';
       PERL
-      [0, ['exiting: no', 'exiting: yes', 'not stopped']];
+      [0, ['exiting: no', 'exiting: yes', 'USR1: IGNORE', 'not stopped']];
   };
 
   # A server's handler set with local is gone once the process left the
-  # server's code, before the END blocks of the application run; those run
-  # before the SDK's
+  # server's code, before any END block runs; until then it stays
   it 'lets a stopping process reach them, though signalled before' => sub {
     is_deeply exited(<<~'PERL'),
       Sentry::Internal::AtExit->register(100, 'step', sub { say 'step' });
       END { kill USR1 => $$; say 'signalled' }
       sub serve {
         local $SIG{USR1} = sub { say 'stopping' };
-        Sentry::Internal::Runtime->stops_gracefully_on('USR1');
+        Sentry::Internal::Runtime->ignores_after_server('USR1');
         kill USR1 => $$;
       }
       serve();
+      kill USR1 => $$;
+      say 'left';
       PERL
-      [0, ['stopping', 'signalled', 'step']];
+      [0, ['stopping', 'left', 'signalled', 'step']];
+  };
+
+  # Their handlers are the application's
+  it 'leaves alone the signals the server did not set with local' => sub {
+    is_deeply exited(<<~'PERL'),
+      sub serve {
+        local $SIG{USR1} = sub { };
+        Sentry::Internal::Runtime->ignores_after_server('USR1', 'USR2');
+      }
+      serve();
+      say join ' ', Sentry::Internal::Runtime->signals_ignored_after_server;
+      say $SIG{USR2} // 'DEFAULT';
+      PERL
+      [0, ['USR1', 'DEFAULT']];
   };
 
   # Each step leaves what is the parent's alone (see Sentry::Internal::Process)
