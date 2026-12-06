@@ -207,6 +207,62 @@ describe 'Continuing a trace' => sub {
       is_deeply [map { $_->headers->{trace} } $transport->envelopes->@*],
         [$expected, $expected];
     };
+
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#incoming-trace-without-dsc:
+# sampled and rate of the root span's decision, also if an error before it
+# froze the context
+    it 'takes the decision of the root span after an error before it' => sub {
+      init(traces_sample_rate => 0.25);
+      my @contexts;
+      for my $decision ('-1', '-0') {
+        my $root = Sentry::SDK->continue_trace(
+          { 'Sentry-Trace' => TRACE_ID . '-' . SPAN_ID . $decision },
+          sub ($scope) {
+            Sentry::SDK->capture_message('before the root span');
+            my $span = Sentry::SDK->start_span({ name => 'job' });
+            $span->end;
+            return $span;
+          }
+        );
+        my $rand = sprintf '%.6f', $root->propagation_context->sample_rand;
+        push @contexts,
+          [map { $_->headers->{trace} } $transport->envelopes->@*], $rand;
+        $transport->clear;
+      }
+      my %context = (
+        trace_id    => TRACE_ID,
+        public_key  => 'public',
+        org_id      => '42',
+        release     => '2.0',
+        environment => 'staging',
+      );
+
+      is_deeply \@contexts,
+        [
+          [
+            {
+              %context,
+              sample_rate => '1',
+              sampled     => 'true',
+              sample_rand => $contexts[1]
+            },
+            {
+              %context,
+              sample_rate => '1',
+              sampled     => 'true',
+              sample_rand => $contexts[1]
+            },
+          ],
+          $contexts[1],
+          [{
+            %context,
+            sample_rate => '0',
+            sampled     => 'false',
+            sample_rand => $contexts[3]
+          }],
+          $contexts[3],
+        ];
+    };
   };
 
   it 'links errors outside of spans to the incoming trace' => sub {
