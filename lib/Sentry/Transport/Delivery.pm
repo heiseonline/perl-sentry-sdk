@@ -3,7 +3,9 @@ use Sentry::Base -base;
 
 # A way to post the requests of Sentry::Transport::Protocol, tied to one
 # HTTP client. All deliveries keep the same contract, so that the protocol
-# (rate limits, backoff, retries, client reports) is the same on each.
+# (rate limits, backoff, retries, client reports) is the same on each. The
+# spec leaves the split to the SDK; this one follows createTransport and
+# makeRequest of sentry-javascript.
 
 # Whether the application waits for the requests it posts: the retries
 # pause less where it does (see Sentry::Transport::Retry)
@@ -61,9 +63,9 @@ Sentry::Transport::Delivery - Internal: the contract of the ways requests get to
 Internal; not part of the public API, may change without notice. The base
 class of the deliveries of L<Sentry::Transport::Http>: they post the
 L<Sentry::Transport::Request>s that L<Sentry::Transport::Protocol> makes
-and tell it the L<Sentry::Transport::Response>, nothing more. Like the
-C<makeRequest> function of sentry-javascript's C<createTransport>, or the
-C<_request> of sentry-python's C<HttpTransport>.
+and tell it the L<Sentry::Transport::Response>, nothing more, so that
+the protocol of L<transport|https://develop.sentry.dev/sdk/foundations/transport/>
+(rate limits, client reports, retries) is the same whichever posts.
 
 L<Sentry::Transport::Delivery::HttpTiny> posts and waits for the response,
 in every process; L<Sentry::Transport::Delivery::Mojo> posts in the

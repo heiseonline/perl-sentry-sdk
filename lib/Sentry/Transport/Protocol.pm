@@ -362,8 +362,11 @@ Sentry::Transport::Protocol - Internal: Sentry's envelope protocol, whichever wa
 Internal; not part of the public API, may change without notice. The part
 of L<Sentry::Transport::Http> that is the same on every way to Sentry, in
 a worker as in the sender process (L<Sentry::Transport::SenderProcess>):
-it drops what Sentry rate-limits and what would go to an unreachable
-Sentry (L<Sentry::Transport::Backoff>), adds the client reports, makes the
+it drops what Sentry rate-limits (see
+L<rate limiting|https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/>,
+per DSN) and what would go to an unreachable Sentry
+(L<Sentry::Transport::Backoff>), adds the
+L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>, makes the
 request (headers, gzip, the L<Sentry::Transport::Retry> of its attempts)
 and learns from its L<Sentry::Transport::Response>: rate limits, backoff,
 what was lost. Every L<Sentry::Transport::Delivery> posts requests alike,
