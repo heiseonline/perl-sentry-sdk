@@ -4,7 +4,8 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use HTTP::Tiny;
-use POSIX ();
+use POSIX       ();
+use Time::HiRes ();
 use Sentry::Envelope;
 use Sentry::JSON qw(encode_json);
 use Sentry::SDK;
@@ -87,6 +88,18 @@ describe 'Sentry::Test::Server' => sub {
     waitpid $pid, 0;
 
     is_deeply [@while_held, $? >> 8], [!!1, 0, 'waiting', 0];
+  };
+
+  # E.g. SIGCHLD, once EV is loaded (Mojo::IOLoop takes it if installed):
+  # a child of the test that ends must not fail the command. The server
+  # answers only once the signal came.
+  it 'waits for the answer to a command, though a signal interrupts' => sub {
+    my $pid = $server->{pid};
+    kill STOP => $pid;
+    local $SIG{ALRM} = sub { kill CONT => $pid };
+    Time::HiRes::ualarm(100_000);
+
+    is error_of(sub { $server->hold->release }), undef;
   };
 
   it 'responds as told, and as Sentry again' => sub {

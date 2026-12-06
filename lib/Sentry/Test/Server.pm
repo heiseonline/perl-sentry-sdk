@@ -242,13 +242,25 @@ sub _command ($self, $command) {
   my $frozen = Storable::nfreeze($command);
   syswrite $self->{control}, pack('N', length $frozen) . $frozen
     or croak "Sentry::Test::Server is gone: $!";
-  my $answered = IO::Select->new($self->{ack})->can_read(_ACK_TIMEOUT)
-    && sysread $self->{ack}, my $byte, 1;
-  return $self if $answered;
+  return $self if $self->_answered;
 
   # A late answer would be taken for that of the next command
   $self->stop;
   croak 'Sentry::Test::Server did not answer, and was stopped';
+}
+
+# Signals the test handles interrupt the wait, e.g. SIGCHLD once EV is
+# loaded: a child of the test that ends must not fail the command
+sub _answered ($self) {
+  my $until  = Sentry::Deadline->after(_ACK_TIMEOUT);
+  my $select = IO::Select->new($self->{ack});
+  while (!$until->has_passed) {
+    next if !$select->can_read($until->remaining);
+    my $read = sysread $self->{ack}, my $byte, 1;
+    return !!1 if $read;
+    return !!0 if defined $read || !$!{EINTR};    # gone, or broken
+  }
+  return !!0;
 }
 
 # The records the child appended since the last read. One may be half

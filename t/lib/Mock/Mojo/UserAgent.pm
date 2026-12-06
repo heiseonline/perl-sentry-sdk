@@ -10,6 +10,9 @@ has requests => sub { [] };
 
 has next_response => sub { Mock::Mojo::Response->new };
 
+# Responses to the next requests, before next_response
+has responses => sub { [] };
+
 # Holds back the responses of non-blocking requests until respond() is called
 has defer     => 0;
 has _deferred => sub { [] };
@@ -27,7 +30,7 @@ sub post ($self, $url, $headers, $body, $cb = undef) {
 
   my $tx = Mock::Mojo::Transaction->new(
     req => Mock::Mojo::Request->new,
-    res => $self->next_response,
+    res => shift($self->responses->@*) // $self->next_response,
   );
 
   return $tx unless $cb;

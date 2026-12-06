@@ -216,6 +216,19 @@ Revision history for Sentry-SDK
       connection of its parent), and wait_until waits for a condition,
       checked as requests come instead of by polling. Built on perl's own
       modules, without Mojolicious.
+    - An envelope whose request fails without response for a reason that
+      may be gone a moment later (a refused, reset or unreachable
+      connection, one closed without response such as a kept connection
+      Sentry closed meanwhile) is sent again instead of being lost to the
+      first network error: in a sender process or Mojo::IOLoop after
+      about 0.2 and 1 second, where the application waits once after
+      about 0.2 seconds. All attempts stay within http_timeout from the
+      first one (or what flush or shutdown_timeout leave), so waiting for
+      a request is still bounded by http_timeout. Only an envelope whose
+      last attempt failed counts as lost (network_error) and towards
+      suspending sending. Responses of Sentry, failed name resolution,
+      TLS failures and failures the SDK causes itself are not retried. No
+      option: http_timeout already bounds it.
 
   Documentation
 
@@ -311,6 +324,16 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - A request that failed in the SDK or its HTTP client rather than on
+      the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
+      URL, proxy or CA bundle, a response body beyond what the SDK keeps,
+      a Mojo response the SDK cannot read) counted as network error: it
+      was reported as network_error and suspended sending as if Sentry
+      were unreachable. It is now reported as internal_sdk_error and
+      leaves sending and the backoff alone. A broken configuration, which
+      fails every envelope alike (missing TLS modules or CA bundle, an
+      unusable URL or proxy), is warned about once per process; the
+      others are logged with debug.
     - The constructors of the SDK's classes die on unknown arguments, as
       those of integrations and transports did: a misspelt argument, e.g.
       Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.
@@ -325,7 +348,10 @@ Revision history for Sentry-SDK
       local before END blocks run, so QUIT killed the worker then; it got
       QUIT e.g. from systemd (KillSignal=SIGQUIT signals every process) or from
       the manager, when it stopped while the worker was exiting at its
-      accepts limit.
+      accepts limit. That held only once the SDK's END block ran; a QUIT
+      right after the worker left its loop, or while END blocks of the
+      application ran, still killed it. QUIT is now ignored from the first
+      END block on, before those of the application.
     - Envelopes that a sender process did not get before it ended are sent
       when the request ends also after the transport that started it is
       gone (e.g. after init was called again with the same options);

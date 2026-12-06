@@ -783,9 +783,38 @@ meanwhile. Exits that skip C<END> blocks (C<POSIX::_exit>, C<exec>,
 C<kill -9>) lose what was not handed over yet.
 A forked child never sends events of its parent.
 
-Failed requests are not retried, as in sentry-python and the default
-transport of sentry-javascript: an envelope lost to a network error
-(e.g. the spans of a trace) is counted as C<network_error>. While Sentry rate-limits the project
+A request that fails without response for a reason that may be gone a
+moment later (a refused, reset or unreachable connection, one closed
+without response, e.g. a kept connection Sentry closed meanwhile) is sent
+again: in the background (by a sender process, or in a L<Mojo::IOLoop> on
+a timer of the loop) after about 0.2 and once more after about 1 second,
+where the application waits for it only once, after about 0.2 seconds,
+so that an outage costs a CGI script, which no suspension outlives, little
+with every event. The pauses vary by up to a quarter, so that the workers
+of a server do not come back at once. All attempts together stay within
+L</http_timeout> from the first one, or less where L</flush> or
+L</shutdown_timeout> leave less, and a retry starts only with a quarter of
+a second left. So waiting for a request takes no longer than without
+retries, at most L</http_timeout>, though a refused connection now costs
+about 0.2 seconds instead of none; a timeout uses up that time and is not
+retried where the application waits. Only when the last attempt failed is
+the envelope lost (C<network_error>), and only then does it count for the
+suspension below. Not retried are failed name resolution, which no
+timeout bounds, TLS failures (e.g. an untrusted certificate), and
+whatever Sentry answered: a rejected envelope (C<send_error>) or a rate
+limited one is never sent again. Neither are failures of the SDK or its
+HTTP client (an unusable URL or proxy, missing TLS modules or
+certificates, a response too large to read): the envelope is lost as
+C<internal_sdk_error> and sending is not suspended, as such a failure says
+nothing about Sentry. A broken configuration, which fails every envelope
+alike (an unusable URL or proxy, missing TLS modules or certificates), is
+warned about once per process; other such failures are logged with debug
+only. The protocol allows retrying network errors. A retried
+envelope may arrive twice if Sentry took it but the connection broke
+before its response: Sentry discards an event whose id it already has,
+logs, metrics and spans would arrive twice.
+
+While Sentry rate-limits the project
 (C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
 limited categories are dropped, for at most an hour per response: a
 longer limit (e.g. of an exhausted quota) costs a rejected request per
@@ -1597,7 +1626,9 @@ it without timeout, and a timeout of its own would take a signal or a
 process per request. Workers with a sender process (see L</SENDING>)
 wait for it at most L</shutdown_timeout> at exit; elsewhere a reliable resolver, a short resolver
 timeout or an IP address in the DSN keep a failing DNS from holding the
-application. A request taking longer counts as failed, and after repeated failures the SDK
+application. All retries of a request (see L</SENDING>) stay within this time as well,
+but for name resolution.
+A request taking longer counts as failed, and after repeated failures the SDK
 drops events for a while (see L</SENDING>) instead of letting an
 unreachable Sentry slow down every request. A slow but successful response
 is no failure, as in the official SDKs. Requests in the background of

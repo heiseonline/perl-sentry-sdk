@@ -371,7 +371,7 @@ it exits. The manager stops workers gracefully on C<QUIT> (C<hypnotoad
 -s>), on hot deployment (C<hypnotoad> again or C<USR2>), when a worker
 misses its heartbeats or has accepted its maximum of connections
 (C<accepts>), and with C<TTOU>. Callbacks of timers and requests of the
-application no longer run then. Another C<QUIT> while it sends (from
+application no longer run then. Another C<QUIT> while it exits (from
 systemd, which signals every process of the service, or from the manager,
 which sends it to a worker already exiting at its C<accepts>) does not cut
 that short. On C<INT> and C<TERM> the manager kills its workers right
