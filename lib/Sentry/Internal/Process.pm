@@ -130,16 +130,15 @@ Sentry::Internal::Process - Internal: what a forked child inherits and lets go o
 Internal; for the SDK and its integrations, may change without notice.
 
 A forked child inherits its parent's memory: its queued envelopes, open
-connections, the socket of its sender process, the random seed, the
-session and the trace. The child must neither send nor use them. Perl
-has no hook that runs in a forked child (Python has
-C<os.register_at_fork>), so the SDK notices the fork when it is next
+connections, the socket of its sender process, the random seed, the session
+and the trace. The child must neither send nor use them. Perl has no hook
+that runs in a forked child, so the SDK notices the fork when it is next
 used in the child: L</detect_fork> compares the pid, and on a new one lets
 go of the per-process values and runs the resets, once, before the call
 that noticed goes on. L</detect_fork>, L</id>, L</owns> and C<get> of a
 per-process value detect a fork. Objects marked with L</id> (connections,
-sessions, buffers, the trace) find out that they are the parent's when
-they are used next.
+sessions, buffers, the trace) find out that they are the parent's when they
+are used next.
 
 =head1 CONSTANTS
 

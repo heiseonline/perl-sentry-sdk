@@ -140,7 +140,7 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       }];
   };
 
-  # Spec: telemetry/spans/#span-starting, "Attributes at Span Start"
+  # Spec: telemetry/spans/#attributes-at-span-start, "Attributes at Span Start"
   it 'starts its root span with what describes the request, scrubbed' => sub {
     my $attributes;
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {

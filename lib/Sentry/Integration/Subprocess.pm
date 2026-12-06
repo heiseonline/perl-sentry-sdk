@@ -333,8 +333,7 @@ Sentry::Integration::Subprocess - Spans and breadcrumbs for commands the applica
 =head1 DESCRIPTION
 
 Enabled by default. Records the commands the application runs as spans
-(op C<subprocess>) and breadcrumbs (category C<subprocess>), like
-sentry-python's stdlib integration:
+(op C<subprocess>) and breadcrumbs (category C<subprocess>):
 
 =over
 
@@ -364,9 +363,11 @@ so keep secrets out of command lines (they are visible in the process list
 as well).
 
 The started process gets the trace in the environment variables
-C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>, which this SDK (see
-L<Sentry::SDK/"init">) and sentry-python continue it from, so that its
-events and spans belong to the trace of the span.
+C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>, from which SDKs continue it (see
+L<trace
+propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation/#incoming-propagation>
+and L<Sentry::SDK/"init">), so that its events and spans belong to the
+trace of the span.
 
 Return values, C<$?>, C<$!>, the calling context, errors and warnings
 (with the location of the application's statement) are as without the SDK,

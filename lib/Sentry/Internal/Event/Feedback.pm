@@ -47,7 +47,7 @@ sub feedback ($self) {
 # Sentry rejects longer messages
 use constant _MAX_LENGTH => 4096;
 
-# https://develop.sentry.dev/sdk/telemetry/feedbacks/#input-validation:
+# https://develop.sentry.dev/sdk/telemetry/feedbacks/#client-side-input-validation:
 # the feedback as it is sent, with the associated event id in the form
 # Sentry takes. Returns undef and why if it cannot be sent.
 sub validate ($self) {

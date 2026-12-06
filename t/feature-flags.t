@@ -56,7 +56,7 @@ describe 'Sentry::FeatureFlags' => sub {
       );
   };
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#add-feature-flag
+# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#the-add_feature_flag-api
   it 'takes booleans, and 0 and 1, as results' => sub {
     $flags->set(zero => 0)
       ->set(one          => 1)
@@ -307,7 +307,7 @@ describe 'Feature flags of scopes' => sub {
       ];
   };
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#clear-feature-flags
+# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#the-clear_feature_flags-api
   it 'clear_feature_flags removes those of the scope alone' => sub {
     Sentry::SDK->get_global_scope->add_feature_flag(global => 1);
     Sentry::SDK->add_feature_flag(isolation => 1);

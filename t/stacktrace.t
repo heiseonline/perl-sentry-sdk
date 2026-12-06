@@ -222,7 +222,7 @@ describe 'Sentry::Internal::Stacktrace' => sub {
         caller_frames => [
           [
             'Sentry::Internal::Stacktrace::Origin',
-            '/sdk/Sentry/Stacktrace/Origin.pm',
+            '/sdk/Sentry/Internal/Stacktrace/Origin.pm',
             1,
             'Sentry::Internal::Stacktrace::Origin::x'
           ],
@@ -479,9 +479,12 @@ describe 'Sentry::Internal::Stacktrace' => sub {
       is_deeply $visible->(
         ['My::App',                 'app.pl', 1, 'My::App::inner'],
         ['Sentry::Internal::Guard', 'g.pm',   2, 'My::App::callback'],
-        ['Sentry::Scope', 's.pm',       3, 'Sentry::Internal::Guard::call'],
-        ['My::Loop',      'My/Loop.pm', 4, 'Sentry::Integration::X::__ANON__'],
-        ['main',          'app.pl',     5, 'My::Loop::run'],
+        ['Sentry::Scope',           's.pm', 3, 'Sentry::Internal::Guard::call'],
+        [
+          'My::Loop', 'My/Loop.pm',
+          4,          'Sentry::Internal::Integration::X::__ANON__'
+        ],
+        ['main', 'app.pl', 5, 'My::Loop::run'],
         ),
         [[0, 0], [3, 1], [4, 4]];
     };
@@ -489,9 +492,12 @@ describe 'Sentry::Internal::Stacktrace' => sub {
     it 'folds each run of the SDK\'s calls' => sub {
       is_deeply $visible->(
         ['Sentry::Internal::Guard', 'g.pm', 1, 'My::App::inner'],
-        ['My::App',       'app.pl', 2, 'Sentry::Integration::X::__ANON__'],
-        ['Sentry::Scope', 's.pm',   3, 'My::App::outer'],
-        ['main',          'app.pl', 4, 'Sentry::Integration::Y::__ANON__'],
+        [
+          'My::App', 'app.pl', 2,
+          'Sentry::Internal::Integration::X::__ANON__'
+        ],
+        ['Sentry::Scope', 's.pm', 3, 'My::App::outer'],
+        ['main', 'app.pl', 4, 'Sentry::Internal::Integration::Y::__ANON__'],
         ),
         [[1, 0], [3, 2]];
     };

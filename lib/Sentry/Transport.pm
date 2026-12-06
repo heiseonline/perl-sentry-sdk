@@ -131,10 +131,10 @@ are delivered and returns whether all were. The default returns true.
   my $healthy = $transport->is_healthy;
 
 Whether the transport keeps up with sending. While it does not, the SDK
-samples fewer traces, like sentry-python (see
-L<Sentry::SDK/"enable_backpressure_handling">). It is asked at most every
-10 seconds, when a root span starts, so it must be cheap and must not
-wait. The default returns true.
+samples fewer traces (see L<Sentry::SDK/"enable_backpressure_handling"> and
+L<backpressure|https://develop.sentry.dev/sdk/telemetry/traces/backpressure/>).
+It is asked at most every 10 seconds, when a root span starts, so it must
+be cheap and must not wait. The default returns true.
 
 =head2 aggregates_sessions
 

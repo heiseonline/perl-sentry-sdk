@@ -114,9 +114,8 @@ Sentry::Integration::FunctionsToTrace - Spans for the functions of the option fu
 =head1 DESCRIPTION
 
 Records a span for every call of the functions named by
-L<Sentry::SDK/"functions_to_trace"> while a span is active, like
-sentry-python's option of that name. The SDK adds it when the option is
-set; it needs no configuration of its own.
+L<Sentry::SDK/"functions_to_trace"> while a span is active. The SDK adds it
+when the option is set; it needs no configuration of its own.
 
 A function is wrapped at L<Sentry::SDK/"init"> if it is defined then,
 otherwise once its package is loaded as a module (C<My::Module::run> once

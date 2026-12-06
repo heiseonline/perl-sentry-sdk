@@ -258,7 +258,7 @@ sub _describe ($self, $client, $redis, $name, $args, $spans) {
     ($name, $args) = ("$name " . uc($subcommand // ''), \@rest);
   }
   # Without send_default_pii, the query is parameterized and not scrubbed:
-  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+  # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk
   my $parameterized = _safe_command($name, $args, \&parameterize_key);
   my $as_is = !Sentry::DataScrubber->from_current_client->send_default_pii;
   my $query
@@ -394,7 +394,7 @@ key; further arguments, i.e. values, are replaced by C<[Filtered]>, as are
 the arguments of C<AUTH>. In the name, the parts of the key that look like
 ids or tokens (e.g. session ids) are replaced by C<*>, as span names are
 not scrubbed on the server (see
-L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#unscrubbable-fields>);
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#fields-without-server-side-scrubbing>);
 C<db.query.text> and the breadcrumb are the same text, with
 L<Sentry::SDK/send_default_pii> with the key as it is. Commands with a
 subcommand count it to the command, e.g. C<OBJECT ENCODING 'user:*'>.

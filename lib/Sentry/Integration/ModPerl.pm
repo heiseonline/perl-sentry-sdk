@@ -304,19 +304,19 @@ internal dummy connections (C<OPTIONS *>, which the parent sends its
 children at graceful restarts and stops and when it reaps idle ones) are
 no one's requests: they get neither span nor session.
 
-The span of the request is named after method and path (C<GET /perl/hello.pl>,
-source C<url>; ids and tokens in the path become C<*>) and ends with the
-HTTP status of the response (attribute C<http.response.status_code>,
-status C<error> from 400 on); after an internal redirect (e.g.
-C<$r-E<gt>internal_redirect>, C<ErrorDocument>), with that of its target.
-Ending it sends it with the spans of the request. If the client closed the
-connection before the response was complete, it keeps the HTTP status of
-the response, and a breadcrumb says so. If a handler died (a 5xx
-status and an C<error-notes> note, as mod_perl and L<ModPerl::Registry>
-leave them), its message is captured as unhandled exception (mechanism
-C<auto.http.mod_perl>), unless the application captured the error itself.
-Like the official SDKs, which capture exceptions rather than statuses,
-only errors of Perl code count: what other modules note there (e.g.
+The span of the request is named after method and path (C<GET
+/perl/hello.pl>, source C<url>; ids and tokens in the path become C<*>) and
+ends with the HTTP status of the response (attribute
+C<http.response.status_code>, status C<error> from 400 on); after an
+internal redirect (e.g. C<$r-E<gt>internal_redirect>, C<ErrorDocument>),
+with that of its target. Ending it sends it with the spans of the request.
+If the client closed the connection before the response was complete, it
+keeps the HTTP status of the response, and a breadcrumb says so. If a
+handler died (a 5xx status and an C<error-notes> note, as mod_perl and
+L<ModPerl::Registry> leave them), its message is captured as unhandled
+exception (mechanism C<auto.http.mod_perl>), unless the application
+captured the error itself. Only errors of Perl code count, as exceptions
+are captured rather than statuses: what other modules note there (e.g.
 mod_proxy failing to reach its backend) is left alone. With
 L<Sentry::Integration::DieHandler> (enabled by default), a Perl die of the
 request; without it, the note of a response handler of mod_perl

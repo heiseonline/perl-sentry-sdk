@@ -3,7 +3,7 @@ use Sentry::Internal::Base -base;
 
 use List::Util qw(any);
 
-# https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#tracepropagationtargets
 # The trace_propagation_targets: strings and regexes, undef for all URLs. A
 # string matches URLs containing it, as the spec says; a strict match takes
 # a regex.

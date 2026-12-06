@@ -114,7 +114,7 @@ sub _in_span ($self, $parent, $span_context, $active, $code, $on_finish) {
 # origin } as the integrations describe their calls become name and
 # attributes, the data scrubbed. Parameterized forms (e.g. a query with
 # its literals as ?) are attributes set as they are:
-# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk
 sub start_child_span ($self, $parent, $span_context) {
   return $self->_start_span($parent, $span_context, !!0);
 }
@@ -162,7 +162,7 @@ sub set_attributes ($self, $span, $attributes) {
   return;
 }
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing:
 # what integrations collect is scrubbed when they record it, what the
 # application sets is sent as it set it. Like the extra data of events:
 # normalized first (no cycles, objects as their string or TO_JSON data).
@@ -215,7 +215,7 @@ Sentry::Instrumentation - Internal: what integrations record, scrubbed
 
 =head1 SYNOPSIS
 
-  package Sentry::Integration::Foo;
+  package ::Foo;
   use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   sub install ($self) {
@@ -241,7 +241,7 @@ Internal; not part of the public API, may change without notice. The
 building block every integration records its calls with: spans,
 breadcrumbs and attributes. What it records is scrubbed when it is
 recorded (see
-L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>),
+L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing>),
 by a L<Sentry::DataScrubber> configured by the options of the current
 client; what the application sets itself is sent as it set it.
 
@@ -301,7 +301,7 @@ describes the call as C<op>, C<description> (the span's name), C<data>
 (attributes, scrubbed), C<parameterized> (attributes holding a
 parameterized form, e.g. a query with its literals as C<?>, set as they
 are, see
-L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization>)
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk>)
 and C<origin> (default: L</"origin">). The span ends
 in any case, with status C<error> if C<$code> dies and no status was set.
 The exception is not caught: the span ends while perl unwinds the stack, so

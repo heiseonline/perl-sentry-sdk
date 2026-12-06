@@ -68,10 +68,9 @@ Sentry::Instrumentation::Web::RequestData::Env - Internal: request data of a CGI
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a CGI environment
-(FastCGI, PSGI): method, URL, query string, headers and cookies. Like
-sentry-python's WSGI integration it never reads the body, which belongs to
-the application.
+Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a CGI
+environment (FastCGI, PSGI): method, URL, query string, headers and
+cookies. It never reads the body, which belongs to the application.
 
 =head1 METHODS
 

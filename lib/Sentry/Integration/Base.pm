@@ -315,14 +315,16 @@ are then responsible for checking whether they are enabled.
   }
 
 Override to add to or drop the events of the clients using the integration,
-like sentry-javascript's C<processEvent>. Returns the event, changed or
-not, or C<undef> to drop it. If the integration dies or returns no event,
-the event is dropped with an error in the log naming the integration
-(client report reason C<callback_error>), like event processors (see
-L<Sentry::Scope/"add_event_processor">).
-Called for every event (errors, messages, feedback) of a client whose L<integrations|Sentry::SDK/"integrations">
-include this one, with the client capturing it. Clients without the
-integration, e.g. one created for tests, never call it.
+the C<processEvent> of the L<integration
+interface|https://develop.sentry.dev/sdk/foundations/client/integrations/#integration-interface>.
+Returns the event, changed or not, or C<undef> to drop it. If the
+integration dies or returns no event, the event is dropped with an error in
+the log naming the integration (client report reason C<callback_error>),
+like event processors (see L<Sentry::Scope/"add_event_processor">). Called
+for every event (errors, messages, feedback) of a client whose
+L<integrations|Sentry::SDK/"integrations"> include this one, with the
+client capturing it. Clients without the integration, e.g. one created for
+tests, never call it.
 
 The events pass, in this order (the processors of the scopes first, then
 the global ones, as the
@@ -368,19 +370,19 @@ Spans are no events: they pass L</process_span> instead.
       if $span->{is_segment};
   }
 
-Override to add to the spans of the clients using the integration, like
-the C<processSpan> hooks of sentry-javascript, see
-L<the spec|https://develop.sentry.dev/sdk/telemetry/spans/#replacing-event-processors>.
+Override to add to the spans of the clients using the integration, a span
+processing hook as described in L<the
+spec|https://develop.sentry.dev/sdk/telemetry/spans/#replacing-event-processors>.
 C<$span> is the span as it will be sent, a hash of C<name>, C<trace_id>,
 C<span_id>, C<parent_span_id>, C<status>, C<is_segment> (true for the root
 span, which carries the request, tags and contexts), C<start_timestamp>,
 C<end_timestamp>, C<attributes> (plain values) and C<links>; change it in
-place, the return value is ignored. Called for every span that ended,
-after the attributes of the client and the scopes are set and before the
-span is passed to L<Sentry::SDK/"before_send_span">.
-A span cannot be dropped: an integration not wanting some spans does not
-start them. If it dies, the span is sent as the integration left it, with
-an error in the log naming the integration.
+place, the return value is ignored. Called for every span that ended, after
+the attributes of the client and the scopes are set and before the span is
+passed to L<Sentry::SDK/"before_send_span">. A span cannot be dropped: an
+integration not wanting some spans does not start them. If it dies, the
+span is sent as the integration left it, with an error in the log naming
+the integration.
 
 =head2 new
 

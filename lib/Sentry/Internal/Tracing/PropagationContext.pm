@@ -303,7 +303,7 @@ decision (see
 L<footnote 4|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification>).
 A root span following the incoming decision leaves the context alone.
 This deviates on purpose from
-L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing>,
+L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing-dsc>,
 see L<Sentry::SDK/"traces_sampler">.
 
 =head2 dynamic_sampling_context

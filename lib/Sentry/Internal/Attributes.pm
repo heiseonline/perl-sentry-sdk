@@ -13,7 +13,7 @@ use Sentry::Internal::URL  ();
 our @EXPORT_OK = qw(header_attributes is_reserved request_attributes
   typed_attribute typed_attributes);
 
-# https://develop.sentry.dev/sdk/telemetry/attributes/
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/
 # Perl does not tell 42 from "42" by type, but by how the value was made:
 # a string (also of digits) is a string, a number a number, whatever the
 # JSON encoder in use would make of it. Perls before 5.36 also take a

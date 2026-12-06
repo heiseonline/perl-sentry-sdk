@@ -390,7 +390,7 @@ An exception C<error_mode> turns into a redirect or a client error (status
 3xx or 4xx, e.g. 404 for a "not found" exception, set via C<header_type> or
 C<header_props>) is how the application answers, not a failure: it is not
 captured, and the span ends with the HTTP status of the response like
-any other. As in sentry-python, only server errors count as failed requests:
+any other. Only server errors count as failed requests:
 exceptions C<error_mode> answers with status 5xx, with an error page of
 status 200 or with headers of its own (C<header_type('none')>) are
 captured. Whether the request failed is decided once the response's status

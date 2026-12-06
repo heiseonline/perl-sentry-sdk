@@ -78,7 +78,7 @@ describe 'Sentry::Internal::Client::EventPipeline' => sub {
       ];
   };
 
-  # https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/:
+  # Spec: foundations/trace-propagation/dynamic-sampling-context/:
   # the envelope header, no field of the event. The one the head of the
   # trace made is passed on as it is, also without trace_id.
   it 'sends the dynamic sampling context of the scope in the header only' =>

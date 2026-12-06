@@ -104,7 +104,7 @@ sub _trace_fields ($self, $scope) {
 # https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes and
 # https://develop.sentry.dev/sdk/telemetry/metrics/#default-attributes. The
 # user as the application set it, whatever send_default_pii says:
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing
 sub _default_attributes ($self, $scope) {
   my $options    = $self->options;
   my $sdk        = $self->sender->sdk // {};
@@ -138,7 +138,7 @@ sub _with_scope_attributes ($scope, $telemetry) {
 }
 
 # The application's: sent as given, as the spec demands
-# (https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing);
+# (https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing);
 # logs the SDK's integrations collect were scrubbed when they collected
 # them. Normalized like event data: cycles would never end, objects (e.g.
 # URIs) are sent as their string or TO_JSON data.

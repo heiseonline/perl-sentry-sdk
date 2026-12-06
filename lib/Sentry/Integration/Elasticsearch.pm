@@ -122,7 +122,7 @@ another node is a span of its own. The body, the query, is never recorded,
 as it holds the values searched for. In the name, document ids and path
 segments that look like ids are replaced by C<*>, as span names are not
 scrubbed on the server (see
-L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#unscrubbable-fields>);
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#fields-without-server-side-scrubbing>);
 with L<Sentry::SDK/"send_default_pii">, the attribute C<url.path> keeps
 the path as it is. Spans carry the attributes C<db.system.name>
 (C<elasticsearch>), C<db.operation.name> (the API of the path, e.g. C<search>,

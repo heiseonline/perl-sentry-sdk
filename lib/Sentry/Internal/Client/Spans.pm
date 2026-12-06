@@ -187,7 +187,7 @@ sub _set_missing ($attributes, %add) {
 # No cycles, objects as their string or TO_JSON data. Not scrubbed: what
 # integrations collect was scrubbed when they collected it, what the
 # application sets is sent as it set it (see
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing).
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing).
 sub _normalized ($options, $attributes) {
   my $normalizer = Sentry::Internal::Normalizer->for_event($options);
   my %normalized = $attributes->%*;

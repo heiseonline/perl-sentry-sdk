@@ -74,15 +74,14 @@ Sentry::Integration::Coro - Scopes of each Coro thread
 
 Enabled by default, once L<Coro> is loaded.
 
-Every coro (thread) created with C<async>, C<async_pool> or
-C<< Coro->new >> has scopes of its own (see L<Sentry::SDK/"SCOPES">): it
-starts with clones of the scopes in effect when it was created, as a task
-of Python's asyncio does with sentry-python. Data set in a coro stays in
-it, scopes it switches (L<Sentry::SDK/with_isolation_scope>, a framework's
-request) stay switched for it alone, and parallel coros do not see each
-other's data, whichever runs when. Events and spans captured in a coro get
-the data and the trace of the code that created it: spans it starts are
-children of the span that was active then.
+Every coro (thread) created with C<async>, C<async_pool> or C<< Coro->new
+>> has scopes of its own (see L<Sentry::SDK/"SCOPES">): it starts with
+clones of the scopes in effect when it was created. Data set in a coro
+stays in it, scopes it switches (L<Sentry::SDK/with_isolation_scope>, a
+framework's request) stay switched for it alone, and parallel coros do not
+see each other's data, whichever runs when. Events and spans captured in a
+coro get the data and the trace of the code that created it: spans it
+starts are children of the span that was active then.
 
 Callbacks made with C<unblock_sub> run in a pooled coro with clones of the
 scopes they were called in; data they set does not reach the scopes of

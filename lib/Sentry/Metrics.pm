@@ -109,9 +109,10 @@ Sentry::Metrics - Sends metrics to Sentry
 
 Sends L<metrics|https://develop.sentry.dev/sdk/telemetry/metrics/> to
 Sentry: counters, gauges and distributions, each value linked to the trace
-(and the span, while one is active) it was recorded in, like
-C<sentry_sdk.metrics> of sentry-python. Sentry aggregates them; the SDK sends
-every value. L<Sentry::SDK/"metrics"> returns the object.
+(and the span, while one is active) it was recorded in, as L<the metrics
+spec|https://develop.sentry.dev/sdk/telemetry/metrics/#tracing-association>
+asks. Sentry aggregates them; the SDK sends every value.
+L<Sentry::SDK/"metrics"> returns the object.
 
 Every call sends a metric value. To filter or change them, use
 L<Sentry::SDK/"before_send_metric">. Metrics are sent in batches, see

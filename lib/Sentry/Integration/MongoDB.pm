@@ -198,7 +198,7 @@ sub _collection ($name, @command) {
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/ asks,
 # but for names of collections and indexes and options; filters, documents
 # and the stages of pipelines keep their fields; it is not scrubbed
-# (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization).
+# (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk).
 # With values, credentials in the data are filtered, as everywhere in the
 # SDK; the command's syntax (its fields, the safe ones' values, e.g. an
 # index's key) holds none. Commands may carry huge documents (bulk

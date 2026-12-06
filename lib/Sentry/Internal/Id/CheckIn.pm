@@ -4,7 +4,7 @@ use Sentry::Internal::Base 'Sentry::Internal::Id::Uuid';
 use constant KIND => 'check_in';
 
 # The nil UUID updates the latest check-in in progress:
-# https://develop.sentry.dev/sdk/telemetry/check-ins/#zero-uuid-update
+# https://develop.sentry.dev/sdk/telemetry/check-ins/#updating-in_progress-check-ins
 use constant _ZERO_IS_VALID => !!1;
 
 1;

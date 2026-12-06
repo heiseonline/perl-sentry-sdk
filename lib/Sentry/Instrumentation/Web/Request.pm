@@ -116,7 +116,7 @@ sub begin ($class, %args) {
   );
 }
 
-# https://develop.sentry.dev/sdk/telemetry/spans/#span-starting: with the
+# https://develop.sentry.dev/sdk/telemetry/spans/#attributes-at-span-start: with the
 # request as known at its start, which ignore_spans and traces_sampler
 # see. OPTIONS requests (CORS preflights) get none unless asked for:
 # https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests
@@ -316,7 +316,7 @@ sub _http_method ($method) {
 
 # Names the request once the integration knows what it is about (e.g. its
 # route). $source: how the name was made, see
-# https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations
+# https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/transaction/#transaction-annotations
 # Integrations nest (server, router, framework) and each knows the request
 # better than the URL: a less telling name does not replace a more telling
 # one, and the one the application gave (custom) is the one it groups by.
@@ -467,12 +467,11 @@ Sentry::Instrumentation::Web::Request - Internal: the request core of the web in
 
 =head1 DESCRIPTION
 
-Internal. What the official SDKs do in their WSGI or Rack middleware, for
-the adapters of web frameworks and servers: one request in one isolation
-scope, its request data (see L<Sentry::Instrumentation::Web::RequestData>) in the scope's
-C<request> slot, an C<http.server> root span (whose name events get, also
-if it is not recorded), and sending held back until the response is
-complete.
+Internal. The server side of a request, for the adapters of web frameworks
+and servers: one request in one isolation scope, its request data (see
+L<Sentry::Instrumentation::Web::RequestData>) in the scope's C<request>
+slot, an C<http.server> root span (whose name events get, also if it is not
+recorded), and sending held back until the response is complete.
 
 L</begin> returns the adapter's L<Sentry::Instrumentation::Web::Request::Handle>. An adapter
 running inside another one (e.g. L<CGI::Application> under mod_perl) adopts

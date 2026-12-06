@@ -182,7 +182,7 @@ describe 'in_active_span()' => sub {
   };
 };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing:
 # what integrations collect is scrubbed when they collect it; what the
 # application sets is sent as it set it (t/user-set-data.t)
 describe 'Data an integration collects' => sub {
@@ -255,7 +255,7 @@ describe 'Data an integration collects' => sub {
   };
 };
 
-# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization:
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization-in-the-sdk:
 # the SDK must not scrub a parameterized form
 describe 'Parameterized forms an integration collects' => sub {
   # A name a credential rule matches

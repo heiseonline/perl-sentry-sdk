@@ -5,7 +5,7 @@ use List::Util             qw(any);
 use POSIX                  ();
 use Sentry::Internal::Util qw(described is_finite_number);
 
-# https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload
+# https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-configuration-payload
 # and #schedule-config. The spec types the numbers as Number, while Relay
 # parses unsigned integers and rejects the whole check-in for anything
 # else: fractions are rounded up, to the more lenient margin or schedule.
@@ -128,7 +128,7 @@ Sentry::Internal::CheckIn::MonitorConfig - Internal: the monitor configuration o
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. The
-L<monitor configuration|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload>
+L<monitor configuration|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-configuration-payload>
 Sentry creates or updates the monitor with. See
 L<Sentry::SDK/"capture_check_in">.
 
