@@ -1348,7 +1348,7 @@ L</trust_incoming_sampling>, L</enable_backpressure_handling>
 =item Logs and metrics
 
 L</enable_logs>, L</before_send_log>, L</before_send_metric>,
-L</batch_flush_interval>
+L</batch_flush_interval>, L</context_tags>
 
 =item User feedback
 
@@ -2095,6 +2095,21 @@ the logging integration on (default C<info>, see
 L<Sentry::Integration::Logging/"logs_level">). Off by default: logs count
 against a quota of their own, and an application may log a lot. Logs sent
 with L</logger> do not need it.
+
+=head3 context_tags
+
+  Sentry::SDK->init({ context_tags => ['request_id', 'tenant'] });
+
+  Log::Log4perl::MDC->put(tenant => 'acme');
+
+Keys of the logging context whose values become tags of errors and
+messages (see
+L<log context|https://develop.sentry.dev/sdk/foundations/client/configuration/#log-context>):
+those of the L<Log::Log4perl::MDC>, over tags of the same name of the
+scopes, also on events not logged through Log4perl. Values that are not
+plain strings or numbers are left out. L<Mojo::Log> has no context of
+named values (its C<context> is a list of strings), so it has none to
+take.
 
 =head3 batch_flush_interval
 
