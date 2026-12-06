@@ -90,7 +90,7 @@ describe 'The public API' => sub {
     for my $module (@public) {
       # Optional dependencies (Mojolicious, Plack, CGI::Application)
       eval { require(($module =~ s{::}{/}gr) . '.pm'); 1 } or do {
-        die $@ if $@ !~ /\ACan't locate /;
+        die $@ if $@ !~ m{\ACan't locate (?!Sentry/)};
         next;
       };
       my $subs = imported_subs($module);

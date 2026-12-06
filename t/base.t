@@ -226,4 +226,37 @@ CODE
   is_deeply [\@warnings, \@My::Lax::ISA], [[], []];
 };
 
+{
+
+  package My::Clean;
+  use Sentry::Internal::Base -base;
+  use Scalar::Util qw(blessed reftype);
+  use constant LIMIT => 3;
+
+  has 'name';
+  our $reftype = 'kept';
+  our @blessed = ('kept');
+  sub own ($self) { return blessed($self) . ' ' . LIMIT }
+  sub alias;
+  *alias = \&Scalar::Util::looks_like_number;
+  Sentry::Internal::Base::clean_namespace(__PACKAGE__);
+}
+
+subtest 'clean_namespace' => sub {
+  my $object = My::Clean->new(name => 'x');
+  no warnings 'once';
+  is_deeply [
+    $object->own,
+    $object->name,
+    (
+      map { !!My::Clean->can($_) }
+        qw(blessed reftype has own name LIMIT alias)
+    ),
+    $My::Clean::reftype,
+    \@My::Clean::blessed,
+    ],
+    ['My::Clean 3', 'x', !!0, !!0, !!0, !!1, !!1, !!1, !!1, 'kept', ['kept']],
+    'removes imports and has; keeps own subs, constants, aliases made on purpose and variables';
+};
+
 done_testing;

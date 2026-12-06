@@ -54,7 +54,7 @@ BEGIN {
       my $path = "$dir/$file";
       next if !-f $path;
       open my $fh, '<', $path or croak "Cannot read $path: $!";
-      my $prefix = "use re qw(Debug EXECUTE);\n#line 1 $path\n";
+      my $prefix = qq{use re qw(Debug EXECUTE);\n#line 1 "$path"\n};
       return (\$prefix, $fh);
     }
     return;
