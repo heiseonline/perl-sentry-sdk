@@ -277,7 +277,7 @@ sub get_current_span ($package) {
   return Sentry::Scope->get_active_span;
 }
 
-sub ignore_current_root_span ($package) {
+sub ignore_current_request ($package) {
   my $span = Sentry::Scope->get_active_span or return;
   $span->root_span->ignore;
   return;
@@ -614,8 +614,8 @@ What is known when a root span starts (method, URL, query string and
 headers of a request) goes to L</traces_sampler>, which can return 0;
 L</ignore_spans> drops spans by name and the attributes they start with,
 which do not include the request's. A decision taken
-later, e.g. once the run mode of a request is known, ignores the root span
-with L</ignore_current_root_span>.
+later, e.g. once the run mode of a request is known, ignores the request's
+spans with L</ignore_current_request>.
 
   Sentry::SDK->init({
     traces_sample_rate => 0.2,
@@ -629,7 +629,7 @@ with L</ignore_current_root_span>.
   });
 
   sub cgiapp_prerun ($self, $run_mode) {
-    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+    Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
   }
 
 A span is sent only by the process that started it: spans a forked child
@@ -2433,33 +2433,32 @@ L<Sentry::Options>).
 =head2 get_current_span
 
   my $span = Sentry::SDK->get_current_span;
-  my $root = $span && $span->root_span;
-  say $root->get_name, ' ', $root->name_source if $root;
+  $span->set_attribute('cache.hit' => !!1) if $span;
 
 The active span of the current scope, else of the isolation or global
 scope, if any: a L<Sentry::Tracing::Span>, or a
-L<Sentry::Tracing::NoopSpan> while the trace is not sampled. Its
-C<root_span> is the unit of work (e.g. the request) with its name and the
-source of the name (see L<Sentry::Tracing::Span/"name_source">).
+L<Sentry::Tracing::NoopSpan> while the trace is not sampled.
 
-=head2 ignore_current_root_span
+=head2 ignore_current_request
 
   sub cgiapp_prerun ($self, $run_mode) {
-    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+    Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
   }
 
-Ignores the root span of the active span (e.g. the request) with all its
-children, for decisions taken after it started, which L</traces_sampler>
-and L</ignore_spans> cannot know. Its spans wait in a buffer until it ends
-(see L</TRACING>): those not sent yet are dropped, and so are the spans
-ending later; children started later are not recorded. Each is counted as
-C<ignored> in the client reports. Children sent already, after
+Ignores the spans of the unit of work running now: of the request being
+served, or in a script or job of the current run, i.e. the span started
+without parent (see L</start_span>) with all its children. For decisions
+taken after it started, which L</traces_sampler> and L</ignore_spans>
+cannot know. Its spans wait in a buffer until it ends (see L</TRACING>):
+those not sent yet are dropped, and so are the spans ending later;
+children started later are not recorded. Each is counted as C<ignored> in
+the client reports. Children sent already, after
 L</batch_flush_interval> (5 seconds) or with 1000 spans or 5 MB waiting,
-cannot be recalled: Sentry shows them without their root span. The trace
-keeps its sampling decision, which the services it called may have
-followed. In a forked child, only the child's spans are dropped (see
-L</TRACING>). Does nothing without a recorded root span, or once it has
-ended.
+cannot be recalled: Sentry shows them without the span of the unit of
+work. The trace keeps its sampling decision, which the services it called
+may have followed. In a forked child, only the child's spans are dropped
+(see L</TRACING>). Does nothing while no span is recorded, or once the
+span of the unit of work has ended.
 See also L<Sentry::Tracing::Span/"ignore">.
 
 =head2 start_span

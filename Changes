@@ -20,7 +20,7 @@ Revision history for Sentry-SDK
   dropped by URL or header are dropped by traces_sampler, which gets the
   request (url.full, url.query, http.request.method and
   http.request.header.<name>, as in sentry-python 3), and decisions taken
-  later, e.g. by run mode, by the new Sentry::SDK->ignore_current_root_span,
+  later, e.g. by run mode, by the new Sentry::SDK->ignore_current_request,
   which drops the request's spans not sent yet. See "TRACING" in
   Sentry::SDK.
 

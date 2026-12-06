@@ -490,7 +490,7 @@ describe 'Spans' => sub {
         my $root = Sentry::SDK->start_span({ name => 'job' });
         Sentry::SDK->start_span({ name => 'before' })->end;
         my $open = Sentry::SDK->start_span({ name => 'open' });
-        Sentry::SDK->ignore_current_root_span;
+        Sentry::SDK->ignore_current_request;
         my $after      = Sentry::SDK->start_span({ name => 'after' });
         my $propagated = Sentry::SDK->get_traceparent;
         my $sampled
@@ -613,9 +613,9 @@ describe 'Spans' => sub {
 
     it 'changes nothing of spans not recorded or without root span' => sub {
       $sentry = Sentry::Test->start({ traces_sample_rate => 0 })->reset;
-      Sentry::SDK->ignore_current_root_span;
+      Sentry::SDK->ignore_current_request;
       my $root = Sentry::SDK->start_span({ name => 'job' });
-      Sentry::SDK->ignore_current_root_span;
+      Sentry::SDK->ignore_current_request;
       $root->end;
 
       is_deeply [sent(), discarded()],

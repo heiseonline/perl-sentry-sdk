@@ -469,18 +469,12 @@ plus the duration by the monotonic clock, so that setting the system's
 time meanwhile does not stretch, shrink or reverse the span (as in
 sentry-python).
 
-=head2 root_span
-
-  my $route = Sentry::SDK->get_current_span->root_span->get_name;
-
-The root of the span's tree in this service: the span of the request or
-job (the span itself if it has no parent here).
-
 =head2 name_source
 
-  my $source = Sentry::SDK->get_current_span->root_span->name_source;
+  my $root = Sentry::SDK->start_span({ name => 'import', parent_span => undef });
+  say $root->name_source;    # custom
 
-Of a root span: how its name was made, see
+Of a span started without parent: how its name was made, see
 L<sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>:
 C<custom> (the default), C<url>, C<route>, C<view>, C<component> or
 C<task>. Names from URLs (C<url>) may be grouped by Sentry and are kept out
@@ -493,9 +487,9 @@ of the dynamic sampling context. See L<Sentry::SDK/"set_transaction_name">.
   $root->ignore if !$changes;
   $root->end;
 
-Of a root span: ignores it with all its children after it started, as
-L<Sentry::SDK/"ignore_current_root_span"> does for the active one; on
-other spans it warns and does nothing. C<is_ignored> tells whether the
+Of a span started without parent: ignores it with all its children after
+it started, as L<Sentry::SDK/"ignore_current_request"> does for the unit of
+work running now; on other spans it warns and does nothing. C<is_ignored> tells whether the
 span's root span was ignored that way.
 
 =head2 sampled, is_recording, is_root_span, has_ended
@@ -520,6 +514,12 @@ Spans are started with L<Sentry::SDK/"start_span">.
 =head2 elapsed
 
 The seconds since the span started, by the monotonic clock.
+
+=head2 root_span
+
+The span started without parent in this service (the segment of the
+protocol) whose tree the span belongs to: the span of the request or job,
+the span itself if it has no parent here.
 
 =head2 is_own
 

@@ -28,7 +28,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
   }
 
   sub cgiapp_prerun ($self, $run_mode) {
-    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+    Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
   }
 
   sub show ($self) {'show'}
