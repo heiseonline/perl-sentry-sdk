@@ -4,6 +4,8 @@
 
 **Errors, traces, logs and metrics from Perl applications to Sentry, built to Sentry's SDK specification.**
 
+One line of setup, no instrumentation code: errors arrive, and with a sample rate, a release and `enable_logs` set, so do traces with spans from 25 libraries, release health and your logs.
+
 [![CI](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/heiseonline/perl-sentry-sdk/actions/workflows/ci.yml)
 [![CPAN](https://img.shields.io/cpan/v/Sentry-SDK?label=CPAN)](https://metacpan.org/dist/Sentry-SDK)
 [![Perl](https://img.shields.io/badge/perl-5.30%2B-39457E)](#compatibility)
@@ -13,7 +15,7 @@
 
 <img src="images/error.png" width="820" alt="An unhandled exception in Sentry: the stack trace of a Perl module with source context and the local variables of the frame, a password among them filtered">
 
-<sub>An unhandled exception from a Perl module: source context and the local variables of the frame, the password filtered.</sub>
+<sub>An unhandled exception from a Perl module, reported without any code beyond the setup: source context and the local variables of the frame, the password filtered.</sub>
 
 </div>
 
@@ -150,7 +152,18 @@ SENTRY_DSN=... perl -MSentry::SDK::Auto import.pl
 
 </details>
 
-Then add context wherever it helps:
+### What happens without another line of code
+
+- **Errors** in requests, and exceptions nobody catches, arrive with their stack trace, the source lines and the local variables of each frame.
+- **Request data** comes with each error: method, URL, headers and form or JSON bodies up to 10,000 bytes, with credentials filtered. Cookies and client IPs only with `send_default_pii`.
+- **Breadcrumbs** show what led up to an error: SQL queries, HTTP calls, Redis and Memcached commands, external commands, and what [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) log from `info` on.
+- **A root span per request** in Mojolicious, Plack, CGI::Application, mod_perl, FastCGI and CGI scripts, with `traces_sample_rate` (or `SENTRY_TRACES_SAMPLE_RATE`) set as in the web snippets above.
+- **Spans for 25 libraries** inside it, from [`DBI`](https://metacpan.org/pod/DBI) and [`Redis`](https://metacpan.org/pod/Redis) to [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny) and [`Template`](https://metacpan.org/pod/Template), plus external commands (see [Integrations](#integrations)).
+- **Distributed traces:** requests continue the trace of incoming `sentry-trace` and `baggage` headers, and the HTTP clients pass them on to the next service.
+- **Release health:** with a release set (`SENTRY_RELEASE`), every request and program run is a session, and Sentry shows the crash-free rate per release.
+- **Logs** from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) become Sentry logs, linked to their trace, with `enable_logs => 1`.
+
+A few lines more tell Sentry what only your application knows, such as who was affected or which business events happened. The [recipes](#recipes) show how. For example:
 
 ```perl
 Sentry::SDK->set_user({ id => $user->id });
@@ -169,25 +182,25 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 <p align="center">
   <img src="images/error-issues.png" alt="The issue list in Sentry: Perl exceptions such as My::Shop::PaymentDeclined, Template::Exception and Mojo::Exception, each grouped into one issue with its trend, number of events and users affected, marked unhandled and escalating">
   <br>
-  <sub>The same error a thousand times is one issue, counted, with the users it hit and whether it is getting worse.</sub>
+  <sub>The same error a thousand times is one issue, counted, with its trend; how many users it hit shows once the application sets the user (<a href="#recipe-user-and-tenant">recipe</a>).</sub>
 </p>
 
 <p align="center">
   <img src="images/error-frames.png" alt="A Perl stack trace in Sentry with the top frame collapsed and the two frames below it expanded, each with its own source lines and local variables such as $discount, $provider and the $order hash">
   <br>
-  <sub>Every frame opens to its own source and local variables, not only the one that died.</sub>
+  <sub>Every frame opens to its own source and local variables, not only the one that died. No application code needed.</sub>
 </p>
 
 <p align="center">
   <img src="images/breadcrumbs.png" alt="The breadcrumbs of the error at the top in Sentry: log messages of the application, an HTTP call with method and status, and an SQL query, newest first">
   <br>
-  <sub>The breadcrumbs of the error at the top of this page: logs, HTTP calls and queries that led to it.</sub>
+  <sub>The breadcrumbs of the error at the top of this page: logs, HTTP calls and queries that led to it, recorded by the integrations, none added by hand.</sub>
 </p>
 
 <p align="center">
   <img src="images/error-regression.png" alt="An issue in Sentry marked regressed: resolved in release 1.4.0, seen again in 1.4.1, with its activity, the distribution of its tags and its events over time">
   <br>
-  <sub>Fixed in 1.4.0, back in 1.4.1: Sentry reopens it as a regression.</sub>
+  <sub>Fixed in 1.4.0, back in 1.4.1: Sentry reopens it as a regression. All it takes is a release set at deploy time (<a href="#recipe-release">recipe</a>).</sub>
 </p>
 
 <table>
@@ -196,8 +209,8 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 <td width="50%" valign="top"><img src="images/error-feedback.png" alt="User feedback in Sentry attached to an error: a customer's name, e-mail and message above the stack trace of the code that captured both"></td>
 </tr>
 <tr>
-<td valign="top"><sub>An error in a template points to the template line, with the request's logs and trace beside it.</sub></td>
-<td valign="top"><sub>What the user wrote, attached to the error they saw.</sub></td>
+<td valign="top"><sub>An error in a template points to the template line, with the request's logs and trace beside it; the template frame needs no code of your own.</sub></td>
+<td valign="top"><sub>What the user wrote, attached to the error they saw, collected on the error page (<a href="#recipe-feedback">recipe</a>).</sub></td>
 </tr>
 </table>
 
@@ -206,7 +219,7 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 <p align="center">
   <img src="images/trace.png" alt="The waterfall of one request in Sentry: the frontend calls three backend services over HTTP, one of them calls a fourth; each service's request carries its own database, Redis, cache and template spans">
   <br>
-  <sub>One request across four services: each HTTP call continues the trace in the next service, with its own database, Redis, cache and template spans.</sub>
+  <sub>One request across four services: each HTTP call continues the trace in the next service, with its own database, Redis, cache and template spans. None of them is instrumented in application code.</sub>
 </p>
 
 <p align="center">
@@ -223,30 +236,32 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 <td width="50%" valign="top"><img src="images/cron.png" alt="A cron monitor in Sentry: an hour of check-ins of a job that runs every minute, green with two failed runs, and the check-ins with their durations below"></td>
 </tr>
 <tr>
-<td valign="top"><sub>Crash-free sessions per release, from requests and program runs.</sub></td>
-<td valign="top"><sub>Every run of a cron job checks in; a failed or missed run opens an issue.</sub></td>
+<td valign="top"><sub>Crash-free sessions per release, from requests and program runs, once a release is set.</sub></td>
+<td valign="top"><sub>Every run of a cron job checks in; a failed or missed run opens an issue (<a href="#recipe-cron">recipe</a>).</sub></td>
 </tr>
 </table>
 
 <p align="center">
   <img src="images/logs.png" width="820" alt="The logs of an application in Sentry: a count over an hour and an error log expanded with its logger, release, user and the trace and span it was logged in">
   <br>
-  <sub>Logs from Mojo::Log, Log::Log4perl or the SDK's logger, each linked to the trace and span it was written in.</sub>
+  <sub>Logs from Mojo::Log, Log::Log4perl (with <code>enable_logs</code>) or the SDK's logger, each linked to the trace and span it was written in.</sub>
 </p>
 
 ### At a glance
 
-| | |
-|---|---|
-| **Errors** | uncaught exceptions; strings, [`Exception::Class`](https://metacpan.org/pod/Exception::Class), [`Throwable`](https://metacpan.org/pod/Throwable), [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception) and other objects with their stack traces; chained causes, mechanism, source context, local variables (with [`PadWalker`](https://metacpan.org/pod/PadWalker)); `ignore_errors`, `sample_rate`, `before_send` |
-| **Tracing** | a root span per request or job; spans for databases, caches, HTTP, templates, subprocesses and `functions_to_trace`; your own spans with `start_span` ([`Sentry::Tracing::Span`](https://metacpan.org/pod/Sentry::Tracing::Span)); `traces_sample_rate`, `traces_sampler`, `ignore_spans`, `before_send_span`, `ignore_current_request` |
-| **Distributed tracing** | incoming and outgoing `sentry-trace` and `baggage`, `continue_trace` for job queues, `SENTRY_TRACE` / `SENTRY_BAGGAGE` for child processes, `trace_propagation_targets` |
-| **Release health** | sessions of requests and program runs, crash-free rates per release (with `release` set) |
-| **Crons** | check-ins of cron jobs with `monitor` or `capture_check_in`, monitors created from the code |
-| **Logs and metrics** | structured logs with `Sentry::SDK->logger` (and, with `enable_logs`, what [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) log); counters, gauges and distributions with `Sentry::SDK->metrics`; linked to the trace, sent in batches |
-| **User feedback and attachments** | `capture_feedback` linked to the error a user saw; files attached to the events of a scope |
-| **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), feature flags evaluated (`add_feature_flag`), release and environment |
-| **Delivery** | sender process for persistent workers, rate limits, backoff, fewer traces while Sentry is slow or rate-limits (`enable_backpressure_handling`), client reports, gzip for large envelopes, proxies |
+**Automatic** means: nothing beyond the setup. Where a few lines add more, the recipe shows them.
+
+| Area | What you get | Code needed |
+|---|---|---|
+| **Errors** | uncaught exceptions; strings, [`Exception::Class`](https://metacpan.org/pod/Exception::Class), [`Throwable`](https://metacpan.org/pod/Throwable), [`Mojo::Exception`](https://metacpan.org/pod/Mojo::Exception) and other objects with their stack traces; chained causes, mechanism, source context, local variables (with [`PadWalker`](https://metacpan.org/pod/PadWalker)); `ignore_errors`, `sample_rate`, `before_send` | automatic; noise and grouping: [expected errors](#recipe-expected-errors), [grouping](#recipe-grouping) |
+| **Tracing** | a root span per web request; spans for databases, caches, HTTP, templates, subprocesses and `functions_to_trace`; your own spans with `start_span` ([`Sentry::Tracing::Span`](https://metacpan.org/pod/Sentry::Tracing::Span)); `traces_sample_rate`, `traces_sampler`, `ignore_spans`, `before_send_span`, `ignore_current_request` | automatic with `traces_sample_rate`; `functions_to_trace` by option; own spans: [recipe](#recipe-custom-span), sampling: [recipe](#recipe-skip-health-checks) |
+| **Distributed tracing** | incoming and outgoing `sentry-trace` and `baggage`, `continue_trace` for job queues, `SENTRY_TRACE` / `SENTRY_BAGGAGE` for child processes, `trace_propagation_targets` | automatic over HTTP and to child processes; job queues: [recipe](#recipe-job-queue) |
+| **Release health** | sessions of requests and program runs, crash-free rates per release (with `release` set) | automatic with a release: [recipe](#recipe-release) |
+| **Crons** | check-ins of cron jobs with `monitor` or `capture_check_in`, monitors created from the code | a few lines: [recipe](#recipe-cron) |
+| **Logs and metrics** | structured logs with `Sentry::SDK->logger` (and, with `enable_logs`, what [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) log); counters, gauges and distributions with `Sentry::SDK->metrics`; linked to the trace, sent in batches | logs with `enable_logs` ([Log4perl recipe](#recipe-log4perl-logs)); metrics: [recipe](#recipe-business-events) |
+| **User feedback and attachments** | `capture_feedback` linked to the error a user saw; files attached to the events of a scope | a few lines: [recipe](#recipe-feedback) |
+| **Context** | request data, user, tags, contexts, breadcrumbs (also from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl)), feature flags evaluated (`add_feature_flag`), release and environment | request data and breadcrumbs automatic; user and tenant: [recipe](#recipe-user-and-tenant), feature flags: [recipe](#recipe-feature-flags) |
+| **Delivery** | sender process for persistent workers, rate limits, backoff, fewer traces while Sentry is slow or rate-limits (`enable_backpressure_handling`), client reports, gzip for large envelopes, proxies | automatic |
 
 ## Integrations
 
@@ -285,8 +300,14 @@ Scrubbing filters credentials and, without `send_default_pii`, personal data in 
 
 ## Recipes
 
+The setup alone reports what the SDK can see by itself. The recipes add what only your application knows, each in a few lines:
+
+- which user and tenant an error hit, and which release introduced it;
+- business events: orders counted, cron runs checked in, feature flags evaluated, what a user wrote about an error;
+- which errors and requests are noise and should stay out.
+
 <details>
-<summary><b>Attach the user and the tenant to every error</b></summary>
+<summary><a id="recipe-user-and-tenant"></a><b>Attach the user and the tenant to every error</b></summary>
 
 Errors should tell who was affected, without passing the user to every `capture_exception`. Set them once per request, in a hook that runs after the SDK's (Mojolicious shown; in [`CGI::Application`](https://metacpan.org/pod/CGI::Application), `cgiapp_prerun` is the place):
 
@@ -306,7 +327,7 @@ More: [Scopes](https://metacpan.org/pod/Sentry::SDK::Manual#SCOPES) · [Event da
 </details>
 
 <details>
-<summary><b>Tag every error with the deployed version</b></summary>
+<summary><a id="recipe-release"></a><b>Tag every error with the deployed version</b></summary>
 
 Without a release, Sentry cannot tell whether an error is new in this deployment or was fixed in an older one. The deploy script sets the release from the commit it deploys, and the SDK reads it from the environment:
 
@@ -323,7 +344,7 @@ More: [`release`](https://metacpan.org/pod/Sentry::SDK#release) · [Releases in 
 </details>
 
 <details>
-<summary><b>Don't trace health checks, bots and static files</b></summary>
+<summary><a id="recipe-skip-health-checks"></a><b>Don't trace health checks, bots and static files</b></summary>
 
 Monitoring probes and crawlers fill the performance views and use up the span quota. The root span of a request starts with what describes the request (`url.path`, `user_agent.original`, `http.request.method` …), so `ignore_spans` drops these requests before anything of them is recorded. `trace_ignore_status_codes` drops those answered with a redirect or "not found", which scanners cause in masses:
 
@@ -364,7 +385,7 @@ More: [`ignore_current_request`](https://metacpan.org/pod/Sentry::SDK#ignore_cur
 </details>
 
 <details>
-<summary><b>Keep expected errors out of the issues</b></summary>
+<summary><a id="recipe-expected-errors"></a><b>Keep expected errors out of the issues</b></summary>
 
 A "not found" or a failed validation is part of the business, not a bug; as issues, they bury the real ones. `ignore_errors` drops exceptions of these classes and their subclasses, and a log keeps them countable:
 
@@ -388,7 +409,7 @@ More: [`ignore_errors`](https://metacpan.org/pod/Sentry::SDK#ignore_errors) · [
 </details>
 
 <details>
-<summary><b>Group errors your way</b></summary>
+<summary><a id="recipe-grouping"></a><b>Group errors your way</b></summary>
 
 By default, Sentry groups errors by their stack trace. A timeout of a remote service then becomes a new issue for every place that calls it, while one generic database error class mixes unrelated failures. A fingerprint tells Sentry what belongs together:
 
@@ -446,7 +467,7 @@ More: [Privacy](https://metacpan.org/pod/Sentry::SDK::Manual#PRIVACY) · [Data s
 </details>
 
 <details>
-<summary><b>Show an error id on the error page and collect feedback</b></summary>
+<summary><a id="recipe-feedback"></a><b>Show an error id on the error page and collect feedback</b></summary>
 
 A user who reports a problem should be able to point to the error. The error page shows the id of the error just reported, and a form sends the user's description as feedback linked to it. In Mojolicious, `templates/exception.production.html.ep`:
 
@@ -512,7 +533,7 @@ More: [Sampling](https://metacpan.org/pod/Sentry::SDK::Manual#Sampling) · [Samp
 </details>
 
 <details>
-<summary><b>Measure an expensive piece of code</b></summary>
+<summary><a id="recipe-custom-span"></a><b>Measure an expensive piece of code</b></summary>
 
 The integrations trace databases, HTTP and templates, but not your own work, such as rendering a PDF. A span around it, with attributes that explain its cost, shows which cases are slow:
 
@@ -537,7 +558,7 @@ More: [Spans of your own](https://metacpan.org/pod/Sentry::SDK::Manual#Spans-of-
 </details>
 
 <details>
-<summary><b>Count business events</b></summary>
+<summary><a id="recipe-business-events"></a><b>Count business events</b></summary>
 
 Orders placed or a cache's hit rate tell how the application is doing, beyond errors. Metrics record them, linked to the trace of the request that recorded them:
 
@@ -557,7 +578,7 @@ More: [Metrics](https://metacpan.org/pod/Sentry::SDK::Manual#METRICS) · [Applic
 </details>
 
 <details>
-<summary><b>Send Log4perl warnings as Sentry logs</b></summary>
+<summary><a id="recipe-log4perl-logs"></a><b>Send Log4perl warnings as Sentry logs</b></summary>
 
 The warnings an application logs tell what went wrong before an error, but they are scattered over servers. With `enable_logs`, the [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) integration sends them as Sentry logs; configured with an instance, it sends only warnings and worse:
 
@@ -578,7 +599,7 @@ More: [Logs](https://metacpan.org/pod/Sentry::SDK::Manual#LOGS) · [Logs in Sent
 </details>
 
 <details>
-<summary><b>Monitor a cron job</b></summary>
+<summary><a id="recipe-cron"></a><b>Monitor a cron job</b></summary>
 
 A cron job that stops running fails silently. `monitor` checks in when the job starts and ends; with a schedule, Sentry creates the monitor and knows when a run is overdue. A metric and a log tell what each run did:
 
@@ -598,7 +619,7 @@ More: [`monitor`](https://metacpan.org/pod/Sentry::SDK#monitor) · [Cron monitor
 </details>
 
 <details>
-<summary><b>Follow a trace through a job queue</b></summary>
+<summary><a id="recipe-job-queue"></a><b>Follow a trace through a job queue</b></summary>
 
 A job that a request enqueues should appear in the request's trace, so that a slow or failing job can be traced to its cause. The request passes the trace along with the job, the worker continues it.
 
@@ -669,7 +690,7 @@ More: [`new_trace`](https://metacpan.org/pod/Sentry::SDK#new_trace) · [Scopes](
 </details>
 
 <details>
-<summary><b>See which feature flags were on</b></summary>
+<summary><a id="recipe-feature-flags"></a><b>See which feature flags were on</b></summary>
 
 An error that only occurs with a new feature is found faster if the error tells which flags were evaluated. Record each evaluation where the application makes it:
 
@@ -712,7 +733,7 @@ To see exactly what would be sent, capture it with [`Sentry::Test`](https://meta
 
 The most used options; all of them are in the [reference](https://metacpan.org/pod/Sentry::SDK#init).
 
-| Option | Default | |
+| Option | Default | Purpose |
 |---|---|---|
 | `dsn` | `SENTRY_DSN` | where to send events; without one the SDK is off |
 | `release` | `SENTRY_RELEASE` | version of your application |
@@ -750,7 +771,7 @@ It captures however the application initializes the SDK (plugin, middleware, `in
 
 Every dependency runs with your application's permissions, so Sentry::SDK keeps the list short:
 
-| | |
+| Kind | Modules |
 |---|---|
 | **Required at runtime** | Perl core modules, plus [`IO::Socket::SSL`](https://metacpan.org/pod/IO::Socket::SSL) and [`Net::SSLeay`](https://metacpan.org/pod/Net::SSLeay) for https DSNs, [`PadWalker`](https://metacpan.org/pod/PadWalker) for local variables |
 | **Optional** | [`Mojolicious`](https://metacpan.org/pod/Mojolicious), used only if your application loads it; [`Cpanel::JSON::XS`](https://metacpan.org/pod/Cpanel::JSON::XS) for faster JSON; [`Plack`](https://metacpan.org/pod/Plack) for the PSGI middleware, [`CGI::Application`](https://metacpan.org/pod/CGI::Application) and [`CGI`](https://metacpan.org/pod/CGI) for its plugin |
@@ -763,7 +784,7 @@ CPAN installs the newest release of everything by default. To deploy exactly wha
 
 ## Compatibility
 
-| | |
+| Component | Supported |
 |---|---|
 | Perl | 5.30 and newer, tested up to the latest release, on Linux and macOS |
 | [`Mojolicious`](https://metacpan.org/pod/Mojolicious) | optional; 8.0 and newer |
