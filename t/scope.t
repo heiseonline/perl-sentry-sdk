@@ -701,6 +701,20 @@ describe 'Sentry::Scope' => sub {
       is_deeply $scope->breadcrumbs, [{ message => 'keep hinted' }];
     };
 
+    it 'adds to the breadcrumbs before_breadcrumb left the scope' => sub {
+      with_client_options(
+        before_breadcrumb => sub ($crumb, $) {
+          $scope->clear_breadcrumbs if $crumb->{message} eq 'reset';
+          return { message => $crumb->{message} };
+        }
+      );
+
+      $scope->add_breadcrumb({ message => 'old' });
+      $scope->add_breadcrumb({ message => 'reset' });
+
+      is_deeply $scope->breadcrumbs, [{ message => 'reset' }];
+    };
+
     it 'drops the breadcrumb if before_breadcrumb dies' => sub {
       with_client_options(before_breadcrumb => sub { die "broken\n" });
 

@@ -235,8 +235,8 @@ sub clear ($self) {
 # same treatment as those of Sentry::SDK->add_breadcrumb, see
 # Sentry::Internal::Scope::Breadcrumbs
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
-  Sentry::Internal::Scope::Breadcrumbs::add($self->breadcrumbs, $breadcrumb,
-    $hint, $self->client // Sentry::Scope->get_client);
+  Sentry::Internal::Scope::Breadcrumbs::add($self, $breadcrumb, $hint,
+    $self->client // Sentry::Scope->get_client);
   return $self;
 }
 
