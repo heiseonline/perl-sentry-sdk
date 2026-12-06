@@ -237,7 +237,7 @@ CODE
   our $reftype = 'kept';
   our @blessed = ('kept');
   sub own ($self) { return blessed($self) . ' ' . LIMIT }
-  sub alias;
+  sub alias : prototype($);
   *alias = \&Scalar::Util::looks_like_number;
   Sentry::Internal::Base::clean_namespace(__PACKAGE__);
 }
