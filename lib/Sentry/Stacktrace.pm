@@ -79,6 +79,12 @@ sub is_sdk_package ($package, $name) {
   return exists $Frame_filters{$name} || _is_own_package($name);
 }
 
+# A file of %INC (Sentry/Scope.pm) that is a module of the SDK, not one of
+# the application named like it
+sub is_sdk_module ($package, $key) {
+  return $key =~ m{\ASentry/} && _is_sdk_module($key);
+}
+
 sub _is_sdk_module ($key) {
   my $file = $INC{$key};
   return defined $file && !ref $file && $file eq _SDK_LIB . $key;
@@ -230,7 +236,7 @@ has frame_filter => sub ($self) {
     my $origin = $self->origin;
     my @files  = (
       keys %Sdk_files,
-      map { $INC{$_} } grep { m{\ASentry/} && _is_sdk_module($_) } keys %INC
+      map { $INC{$_} } grep { __PACKAGE__->is_sdk_module($_) } keys %INC
     );
     ($paths, $built_for)
       = ({ map { ($origin->abs_path($_) => 1) } @files }, $state);
@@ -496,5 +502,12 @@ L<Sentry::Integration::HiddenFrames>.
 
 What is registered of a package; C<is_sdk_package> is true for helpers,
 too.
+
+=head2 is_sdk_module
+
+  Sentry::Stacktrace->is_sdk_module('Sentry/Scope.pm');
+
+Whether a key of C<%INC> is a module of the SDK, loaded from the SDK's
+directory, and not one of the application under C<Sentry::>.
 
 =cut
