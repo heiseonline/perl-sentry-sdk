@@ -110,9 +110,11 @@ sub _in_span ($self, $parent, $span_context, $active, $code, $on_finish) {
   return $want ? @result : $result[0];
 }
 
-# A span of $parent, not active: { op, description, data, origin } as the
-# integrations describe their calls become name and attributes, the data
-# scrubbed
+# A span of $parent, not active: { op, description, data, parameterized,
+# origin } as the integrations describe their calls become name and
+# attributes, the data scrubbed. Parameterized forms (e.g. a query with
+# its literals as ?) are attributes set as they are:
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
 sub start_child_span ($self, $parent, $span_context) {
   return $self->_start_span($parent, $span_context, !!0);
 }
@@ -122,7 +124,12 @@ sub _start_span ($self, $parent, $span_context, $active) {
   my %attributes = (
 
     # A span of a parent not recorded is not either
-    $parent->is_recording ? $self->scrubbed_attributes($data)->%* : (),
+    $parent->is_recording
+    ? (
+      $self->scrubbed_attributes($data)->%*,
+      ($span_context->{parameterized} // {})->%*
+      )
+    : (),
     'sentry.origin' => $span_context->{origin} // $self->origin,
     defined $span_context->{op} ? ('sentry.op' => $span_context->{op}) : (),
   );
@@ -168,12 +175,23 @@ sub scrubbed_attributes ($self, $attributes) {
 }
 
 # Breadcrumbs belong to the unit of work (e.g. the request), like those of
-# Sentry::SDK->add_breadcrumb. Their message and data are scrubbed. Does
-# nothing if the integration records no breadcrumbs.
+# Sentry::SDK->add_breadcrumb. Their message and data are scrubbed, but
+# for the parameterized ones in { parameterized => { message, data } }.
+# Does nothing if the integration records no breadcrumbs.
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   return if !$self->breadcrumbs;
-  Sentry::Scope->get_isolation_scope->add_breadcrumb(
-    $self->scrubber->breadcrumb($breadcrumb), $hint);
+  my %breadcrumb    = $breadcrumb->%*;
+  my $parameterized = delete $breadcrumb{parameterized} // {};
+  my $scrubbed      = $self->scrubber->breadcrumb(\%breadcrumb);
+  if ($parameterized->%*) {
+    $scrubbed = { $scrubbed->%* };
+    $scrubbed->{message} = $parameterized->{message}
+      if exists $parameterized->{message};
+    $scrubbed->{data}
+      = { ($scrubbed->{data} // {})->%*, $parameterized->{data}->%* }
+      if $parameterized->{data};
+  }
+  Sentry::Scope->get_isolation_scope->add_breadcrumb($scrubbed, $hint);
   return;
 }
 
@@ -280,7 +298,11 @@ L<client reports|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>
 Calls C<< $code->($span) >> in the caller's context, inside a child span of
 the L</parent_span> (C<$span> is undef without one). C<%span_context>
 describes the call as C<op>, C<description> (the span's name), C<data>
-(attributes, scrubbed) and C<origin> (default: L</"origin">). The span ends
+(attributes, scrubbed), C<parameterized> (attributes holding a
+parameterized form, e.g. a query with its literals as C<?>, set as they
+are, see
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization>)
+and C<origin> (default: L</"origin">). The span ends
 in any case, with status C<error> if C<$code> dies and no status was set.
 The exception is not caught: the span ends while perl unwinds the stack, so
 the application's C<$SIG{__DIE__}> runs once per C<die>, as without the
@@ -339,7 +361,9 @@ like the extra data of events (see L<Sentry::DataScrubber/"event_data">).
   $instrumentation->add_breadcrumb(\%breadcrumb, \%hint);
 
 Adds a breadcrumb to the isolation scope, with its message and data
-scrubbed (see L<Sentry::DataScrubber/"breadcrumb">). Does nothing unless
+scrubbed (see L<Sentry::DataScrubber/"breadcrumb">). Parameterized forms
+in C<< parameterized => { message => $text, data => \%data } >> replace
+the message and are added to the data as they are. Does nothing unless
 L</breadcrumbs> is on.
 
 =head2 scrubber

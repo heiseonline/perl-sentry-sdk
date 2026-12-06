@@ -255,6 +255,62 @@ describe 'Data an integration collects' => sub {
   };
 };
 
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization:
+# the SDK must not scrub a parameterized form
+describe 'Parameterized forms an integration collects' => sub {
+  # A name a credential rule matches
+  my $text = 'SELECT "Basic dXNlcjpwYXNz" FROM t';
+
+  before each => sub {
+    Sentry::SDK->init({
+      dsn                  => 'https://key@example.com/1',
+      default_integrations => 0,
+      traces_sample_rate   => 1,
+    });
+    Sentry::Test->start;
+  };
+
+  after each => sub { Sentry::Test->stop };
+
+  it 'are not scrubbed in the attributes of spans' => sub {
+    my $instrumentation = Sentry::Instrumentation->new(origin => 'auto.test');
+    my $root            = start_root_span();
+    $instrumentation->in_span(
+      {
+        op            => 'db',
+        data          => { 'db.system.name' => $text },
+        parameterized => { 'db.query.text'  => $text },
+      },
+      sub ($span) { }
+    );
+    $root->end;
+
+    is_deeply attributes_of(sent_spans()->[0]),
+      {
+        'db.system.name' => 'SELECT "Basic [Filtered]" FROM t',
+        'db.query.text'  => $text,
+      };
+  };
+
+  it 'are not scrubbed in breadcrumbs' => sub {
+    Sentry::Instrumentation->new->add_breadcrumb({
+      category      => 'query',
+      message       => "Fetched $credentials",
+      data          => { password => 'hunter2' },
+      parameterized =>
+        { message => $text, data => { 'db.query.text' => $text } },
+    });
+
+    my $added = Sentry::Scope->get_isolation_scope->breadcrumbs->[-1];
+    is_deeply { %$added{qw(category message data)} },
+      {
+        category => 'query',
+        message  => $text,
+        data     => { password => '[Filtered]', 'db.query.text' => $text },
+      };
+  };
+};
+
 describe 'parent_span()' => sub {
   my $sentry;
 
@@ -307,6 +363,74 @@ describe 'Sentry::Instrumentation::Db->query_parameters()' => sub {
       { 'db.query.parameter.0' => '42', 'db.query.parameter.2' => $list }
     );
   };
+};
+
+# https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization
+describe 'Sentry::Instrumentation::Db->span_name()' => sub {
+  my $db   = Sentry::Instrumentation::Db->new;
+  my %data = (
+    'db.query.summary'         => 'SELECT users',
+    'db.operation.name'        => 'find',
+    'db.collection.name'       => 'users',
+    'db.stored_procedure.name' => 'import',
+    'db.namespace'             => 'shop',
+    'server.address'           => 'db.example.com',
+    'db.system.name'           => 'mongodb',
+  );
+  my sub without (@keys) {
+    my %rest = %data;
+    delete @rest{@keys};
+    return \%rest;
+  }
+
+  it 'is the parameterized query, else the first the spec lists' => sub {
+    is_deeply [
+      $db->span_name(\%data, 'SELECT * FROM users WHERE id = ?'),
+      $db->span_name(\%data),
+      $db->span_name(without('db.query.summary'), ''),
+      $db->span_name(without(qw(db.query.summary db.operation.name))),
+      $db->span_name(
+        without(
+          qw(db.query.summary db.collection.name db.stored_procedure.name))
+      ),
+      $db->span_name(
+        without(qw(db.query.summary db.collection.name
+          db.stored_procedure.name db.namespace))
+      ),
+      $db->span_name({
+        'db.operation.name' => 'find', 'db.system.name' => 'mongodb', }),
+      ],
+      [
+        'SELECT * FROM users WHERE id = ?',
+        'SELECT users',
+        'find users',
+        'users',
+        'find shop',
+        'find db.example.com',
+        'mongodb',
+      ];
+  };
+};
+
+describe 'Sentry::Instrumentation::Db->query_text()' => sub {
+  it 'is the query as it is only with send_default_pii, else parameterized' =>
+    sub {
+      my $text = sub ($pii) {
+        fresh_scopes(
+          Sentry::Client->new(_options => { send_default_pii => $pii }));
+        return [
+          Sentry::Instrumentation::Db->new->query_text(
+            'SELECT * FROM users WHERE id = ?',
+            sub {'SELECT * FROM users WHERE id = 17'}
+          )
+        ];
+      };
+      is_deeply [$text->(0), $text->(1)],
+      [
+        ['SELECT * FROM users WHERE id = ?',  !!1],
+        ['SELECT * FROM users WHERE id = 17', !!0],
+      ];
+    };
 };
 
 describe 'A call in a span of an integration' => sub {

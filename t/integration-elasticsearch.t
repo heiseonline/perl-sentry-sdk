@@ -124,7 +124,8 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
       ];
   };
 
-  it 'shows ids with send_default_pii' => sub {
+  # Span names are not scrubbed on the server
+  it 'shows ids with send_default_pii, not in names' => sub {
     init_client(send_default_pii => 1);
     start_root_span();
     my $server
@@ -132,8 +133,8 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
     $client_of->($server)->get(index => 'articles', id => '4711');
     $server->requests;
 
-    is_deeply [map { $_->{name} } children()->@*],
-      ['GET /articles/_doc/4711'];
+    is_deeply [map { [$_->{name}, $_->{attributes}{'url.path'}] }
+        children()->@*], [['GET /articles/_doc/*', '/articles/_doc/4711']];
   };
 
   it 'names the code of slow requests' => sub {

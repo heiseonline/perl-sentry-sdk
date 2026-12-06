@@ -24,12 +24,14 @@ my $integration;
 
 my $init = sub (%options) {
   fresh_scopes();
+  my $pii = delete $options{send_default_pii};
   $integration = Sentry::Integration::Redis->new(%options);
   Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
     _options => {
       integrations       => [$integration],
       traces_sample_rate => 1,
       transport          => Sentry::Transport::Memory->new,
+      send_default_pii   => $pii,
     }
   ));
 };
@@ -113,6 +115,43 @@ for my $client (@clients) {
             $breadcrumb->(q{GET 'user:*'}),
           ]
         ];
+    };
+
+    # Span names are not scrubbed on the server
+    it 'records ids of keys with send_default_pii, not in names' => sub {
+      $init->(send_default_pii => 1, cache_prefixes => ['session:']);
+      Sentry::Scope->get_current_scope->set_span($span);
+      $redis->get('user:4711');
+      $redis->get('session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60');
+
+      my $session = q{GET 'session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60'};
+      is_deeply [tree($span), breadcrumbs()],
+        [
+          [
+            ['db.redis', q{GET 'user:*'}, $db->(q{GET 'user:4711'}), 'ok', []],
+            [
+              'cache.get',
+              'session:*',
+              {
+                'cache.key'     => ['session:3f9a1c2e7b5d4a6f8e0c1b2a3d4e5f60'],
+                'cache.hit'     => false,
+                'db.query.text' => $session,
+                %$peer
+              },
+              'ok',
+              [['db.redis', q{GET 'session:*'}, $db->($session), 'ok', []]]
+            ],
+          ],
+          [$breadcrumb->(q{GET 'user:4711'}), $breadcrumb->($session)]
+        ];
+    };
+
+   # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+    it 'leaves the parameterized command as it is' => sub {
+      $redis->get('Basic dXNlcjpwYXNz');
+
+      is_deeply [map { [$_->{name}, $_->{attributes}{'db.query.text'}] }
+          children($span)], [[(q{GET 'Basic dXNlcjpwYXNz'}) x 2]];
     };
 
     it 'filters credentials and shortens long commands' => sub {
@@ -309,7 +348,8 @@ for my $client (@clients) {
                 'cache.put', ['cache:b'],
                 q{SETEX 'cache:b' [Filtered] [Filtered]},
                 'cache.write'     => true,
-                'cache.item_size' => 2
+                'cache.item_size' => 2,
+                'cache.ttl'       => 60
               )->@*,
               [[
                 'db.redis',
@@ -376,6 +416,22 @@ for my $client (@clients) {
             ],
             ['db.redis', q{GET 'other'}, $db->(q{GET 'other'}), 'ok', []],
           ];
+      };
+
+   # https://getsentry.github.io/sentry-conventions/attributes/cache/#cache-ttl:
+   # seconds from the write, rounded up; none if unknown or never
+      it 'records the time to live of writes' => sub {
+        $redis->set('cache:a', 'v', 'EX',   10);
+        $redis->set('cache:a', 'v', 'PX',   1500);
+        $redis->set('cache:a', 'v', 'EXAT', EPOCH + 30);
+        $redis->set('cache:a', 'v', 'PXAT', (EPOCH + 2) * 1000 + 1);
+        $redis->set('cache:a', 'v', 'EXAT', EPOCH - 5);
+        $redis->set('cache:a', 'v', 'KEEPTTL');
+        $redis->set('cache:a', 'v');
+        $redis->psetex('cache:a', 250, 'v');
+
+        is_deeply [map { $_->{attributes}{'cache.ttl'} } children($span)],
+          [10, 2, 30, 3, 0, undef, undef, 1];
       };
 
       it 'records whether a conditional write happened' => sub {
