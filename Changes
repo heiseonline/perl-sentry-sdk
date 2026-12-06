@@ -654,9 +654,24 @@ Revision history for Sentry-SDK
       QUIT e.g. from systemd (KillSignal=SIGQUIT signals every process) or from
       the manager, when it stopped while the worker was exiting at its
       accepts limit. A worker now ignores QUIT from the moment it stops
-      gracefully (on QUIT or at its accepts limit) until it exits, and so do
-      programs it starts from then on; other processes of the server from
-      the first END block on.
+      gracefully (on QUIT or at its accepts limit) until it exits. Every
+      process of prefork and hypnotoad, also the manager and workers that
+      exit without a graceful stop (their manager gone), ignores the
+      signals the server handled (QUIT, TTIN, TTOU, with hypnotoad USR2)
+      once it left the server's code, instead of being killed or, by TTIN
+      and TTOU, suspended. Programs started from then on inherit the
+      ignored signals.
+    - A Mojo::IOLoop process that exits from inside its loop (a prefork
+      worker whose manager is gone, an application calling exit in a
+      request or timer) no longer loses what it sends at exit: with some
+      reactors the loop still said it ran, so the SDK queued envelopes on
+      it and did not wait for them.
+    - A prefork or hypnotoad worker stopping gracefully sends what its
+      last requests capture in the background and waits for it at exit,
+      within shutdown_timeout, also when a request ends only as the loop
+      stops (its client or proxy closed the connection first). Before, it
+      sent that with HTTP::Tiny inside the loop, waiting up to
+      http_timeout per envelope.
     - Envelopes that a sender process did not get before it ended are sent
       when the request ends also after the transport that started it is
       gone (e.g. after init was called again with the same options);
