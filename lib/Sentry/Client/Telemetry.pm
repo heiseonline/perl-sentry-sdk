@@ -18,8 +18,9 @@ use Sentry::Util                     qw(is_finite_number);
 # over. Unlike events, they take only the trace, the span and the user of
 # the scope.
 
-# A Sentry::Client::Sender and Sentry::Client::Buffers. The client's
-# options come with each call, as to its other parts.
+# The client's options (read-only), its Sentry::Client::Sender and
+# Sentry::Client::Buffers
+has options => sub { die 'options is required' };
 has [qw(sender buffers)];
 
 # sentry.timestamp.sequence of the metrics: their order within a
@@ -38,30 +39,28 @@ use constant _METRIC_TYPES =>
 use constant _HOOK =>
   { log => 'before_send_log', trace_metric => 'before_send_metric' };
 
-sub capture_log ($self, $options, $log, $scope = undef) {
+sub capture_log ($self, $log, $scope = undef) {
   my $level  = $log->{level} // '';
   my $number = _SEVERITY_NUMBERS->{$level};
   return logger->warn("Dropping a log of unknown level '$level'") if !$number;
   return logger->warn('Dropping a log without body') if !defined $log->{body};
 
   my ($attributes, $body)
-    = _scrubbed($options, $scope, $log->{attributes}, "$log->{body}");
+    = _scrubbed($self->options, $scope, $log->{attributes}, "$log->{body}");
   $self->_buffer(
-    $options,
     log => {
       timestamp       => $log->{timestamp} // Sentry::Clock::now(),
       level           => $level,
       severity_number => $number,
       body            => $body,
       $self->_trace_fields($scope),
-      attributes =>
-        { $self->_default_attributes($options, $scope), $attributes->%* },
+      attributes => { $self->_default_attributes($scope), $attributes->%* },
     }
   );
   return;
 }
 
-sub capture_metric ($self, $options, $metric, $scope = undef) {
+sub capture_metric ($self, $metric, $scope = undef) {
   my ($type, $name, $value) = $metric->@{qw(type name value)};
   my $problem
     = !_METRIC_TYPES->{ $type // '' } ? "unknown type '@{[ $type // '' ]}'"
@@ -72,11 +71,10 @@ sub capture_metric ($self, $options, $metric, $scope = undef) {
     $problem)
     if defined $problem;
 
-  my ($attributes) = _scrubbed($options, $scope, $metric->{attributes});
+  my ($attributes) = _scrubbed($self->options, $scope, $metric->{attributes});
   my $sequence = $self->_metric_sequence;
   $self->_metric_sequence($sequence + 1);
   $self->_buffer(
-    $options,
     trace_metric => {
       timestamp => $metric->{timestamp} // Sentry::Clock::now(),
       type      => $type,
@@ -85,7 +83,7 @@ sub capture_metric ($self, $options, $metric, $scope = undef) {
       defined $metric->{unit} ? (unit => "$metric->{unit}") : (),
       $self->_trace_fields($scope),
       attributes => {
-        $self->_default_attributes($options, $scope),
+        $self->_default_attributes($scope),
         'sentry.timestamp.sequence' => $sequence,
         $attributes->%*
       },
@@ -102,9 +100,10 @@ sub _trace_fields ($self, $scope) {
 }
 
 # Like sentry-python, the user only with send_default_pii
-sub _default_attributes ($self, $options, $scope) {
-  my $sdk  = $self->sender->sdk // {};
-  my $user = ($options->{send_default_pii} && $scope && $scope->user) || {};
+sub _default_attributes ($self, $scope) {
+  my $options = $self->options;
+  my $sdk     = $self->sender->sdk // {};
+  my $user    = ($options->{send_default_pii} && $scope && $scope->user) || {};
   my %attributes = (
     'sentry.sdk.name'    => $sdk->{name},
     'sentry.sdk.version' => $sdk->{version},
@@ -150,12 +149,12 @@ sub _scrubbed ($options, $scope, $attributes, $body = undef) {
 # A hook logging through the SDK would log again and again: what it logs
 # is dropped, as in sentry-python. A metric recorded in before_send_log is
 # no recursion and is sent.
-sub _buffer ($self, $options, $type, $telemetry) {
+sub _buffer ($self, $type, $telemetry) {
   my $in_hook   = $self->_in_hook;
   my $hook_name = _HOOK->{$type};
   return logger->log("Dropping a $type captured in $hook_name")
     if $in_hook->{$type};
-  if (my $hook = $options->{$hook_name}) {
+  if (my $hook = $self->options->{$hook_name}) {
     local $in_hook->{$type} = !!1;    ## no critic (Variables::ProhibitLocalVars)
     my ($result, $failed) = call_hook($hook_name, $hook, $telemetry, {}, 'it');
     return $self->_discard(CALLBACK_ERROR, $type, $telemetry) if $failed;

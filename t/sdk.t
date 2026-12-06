@@ -392,6 +392,7 @@ describe 'Sentry::SDK' => sub {
   };
 
   it 'configure_scope() passes the isolation scope' => sub {
+    bind_client(Mock::Sentry::Client->new);
     my %user = (id => 1, email => 'john.doe@example.com');
 
     Sentry::SDK->configure_scope(sub ($scope) {
@@ -406,6 +407,7 @@ describe 'Sentry::SDK' => sub {
   };
 
   it 'sets scope data on the isolation scope' => sub {
+    bind_client(Mock::Sentry::Client->new);
     Sentry::SDK->set_tag(a => 1);
     Sentry::SDK->set_tags({ b => 2 });
     Sentry::SDK->set_extra(c => 3);
@@ -542,6 +544,24 @@ describe 'Sentry::SDK' => sub {
         ],
         ['Sentry::Client::NoOp', 0, undef, undef, 1];
     };
+  };
+
+  # https://develop.sentry.dev/sdk/foundations/client/: a disabled SDK
+  # records no breadcrumbs and calls no configure_scope callback
+  it 'records nothing and calls back nothing without active client' => sub {
+    my $called = !!0;
+    Sentry::SDK->configure_scope(sub ($) { $called = !!1 });
+    Sentry::SDK->add_breadcrumb({ message => 'lost' });
+    Sentry::SDK->get_current_scope->add_breadcrumb({ message => 'lost' });
+
+    is_deeply [
+      $called,
+      [
+        map { $_->breadcrumbs } Sentry::SDK->get_isolation_scope,
+        Sentry::SDK->get_current_scope
+      ]
+      ],
+      [!!0, [[], []]];
   };
 
   it 'get_current_span() falls back to the isolation scope' => sub {

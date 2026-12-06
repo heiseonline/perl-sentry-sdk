@@ -12,6 +12,7 @@ use Sentry::Logger qw(logger);
 use Sys::Hostname  ();
 use Sentry::Try    qw(try_catch);
 use Sentry::Util   qw(is_finite_number);
+use Sub::Util      qw(set_subname);
 
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -136,6 +137,17 @@ sub new ($class, $given = {}) {
   my $self = bless \%options, ref $class || $class;
   lock_hashref($self);
   return $self;
+}
+
+# Read accessors of the options, e.g. $options->traces_sample_rate for
+# traces_sampler or hooks: a misspelled name dies where it is called. Made
+# from the validators, so there is one for each option and no other.
+for my $name (grep { !/\A_/ } keys %VALIDATORS) {
+  die "The option $name would replace a method of Sentry::Options\n"
+    if __PACKAGE__->can($name);
+  no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+  *{$name}
+    = set_subname(__PACKAGE__ . "::$name", sub ($self) { $self->{$name} });
 }
 
 # A read-only copy of the lists and hashes in $value, so that the caller's
@@ -488,7 +500,7 @@ Sentry::Options - The validated options of a client
 =head1 SYNOPSIS
 
   my $options = Sentry::SDK->get_client->get_options;
-  my $release = $options->{release};
+  my $release = $options->release;
 
 =head1 DESCRIPTION
 
@@ -496,10 +508,16 @@ The options of L<Sentry::SDK/"init"> as the client uses them: validated,
 with defaults filled in and C<SENTRY_*> environment variables applied. The
 options are documented in L<Sentry::SDK/"init">.
 
-The object is a hash reference holding every option, C<undef> if unset. It
-is immutable, the lists and hashes in it included (copies of those given):
-changing a value dies, and so does reading an option that does not exist,
-so a misspelled name is noticed instead of reading as unset. A client keeps
+Each option has a read accessor of its name; a misspelled name dies as an
+unknown method:
+
+  my $rate = Sentry::SDK->get_client->get_options->traces_sample_rate;
+
+The object is also a hash reference holding every option, C<undef> if
+unset. It is immutable, the lists and hashes in it included (copies of
+those given): changing a value dies, and so does reading an option that
+does not exist, so a misspelled name is noticed instead of reading as
+unset. A client keeps
 its options for its lifetime; L<Sentry::SDK/"init"> creates a new client
 for others.
 

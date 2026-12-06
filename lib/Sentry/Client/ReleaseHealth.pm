@@ -10,8 +10,8 @@ use Sentry::Session        qw(APPLICATION CRASHED);
 # https://develop.sentry.dev/sdk/telemetry/sessions/. Like sentry-python's
 # SessionFlusher, ended sessions wait in the client's sessions buffer.
 
-# A Sentry::Client::Buffers. The options come with each call, as the
-# client has them then.
+# The client's options (read-only) and Sentry::Client::Buffers
+has options => sub { die 'options is required' };
 has buffers => undef;
 
 has _application_session => undef;
@@ -27,7 +27,8 @@ sub close ($self) {
 # A session on $scope, the isolation scope of the program (mode
 # application) or a request (mode request). Sessions belong to a release:
 # undef without one, and once closed.
-sub start_session ($self, $options, $scope, $mode = APPLICATION) {
+sub start_session ($self, $scope, $mode = APPLICATION) {
+  my $options = $self->options;
   return undef if $self->_closed || !defined $options->{release};
 
   my $session = Sentry::Session->start(
@@ -48,7 +49,8 @@ sub start_session ($self, $options, $scope, $mode = APPLICATION) {
 # framework plugin after the application) continues the session of the
 # program. Otherwise the previous client ends it when it is closed: the
 # attributes of a session must not change.
-sub continue_application_session ($self, $options, $scope, $previous) {
+sub continue_application_session ($self, $scope, $previous) {
+  my $options = $self->options;
   my $session = $previous && $previous->_application_session;
   if ( $session
     && !$session->is_ended
@@ -63,7 +65,7 @@ sub continue_application_session ($self, $options, $scope, $previous) {
   }
 
   $scope->session(undef);
-  return $self->start_session($options, $scope);
+  return $self->start_session($scope);
 }
 
 # A session is sent once: a crashed one was sent when it crashed

@@ -251,6 +251,20 @@ describe 'Release health' => sub {
         [[application_session(1, errors => 1)], [application_session(2)]];
     };
 
+    # Sampling comes after the developer's filters: what they drop never
+    # counts, whatever sampling would have decided
+    it 'does not count sampled out errors that a filter drops' => sub {
+      init(sample_rate => 0, before_send => sub ($event, $hint) {undef});
+      Sentry::SDK->capture_exception("filtered\n");
+      Sentry::SDK->configure_scope(sub ($scope) {
+        $scope->add_event_processor(sub {undef});
+      });
+      Sentry::SDK->capture_exception("processed\n");
+      Sentry::SDK->close;
+
+      is_deeply sessions, [application_session(1)];
+    };
+
     it 'continues when initialized again with the same release' => sub {
       init();
       Sentry::SDK->capture_exception("before\n");

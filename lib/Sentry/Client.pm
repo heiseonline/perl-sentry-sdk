@@ -1,47 +1,32 @@
 package Sentry::Client;
 use Sentry::Base -base;
 
-use Sentry::JSON                        qw(false true);
-use List::Util                          qw(any);
-use Sentry::Attachment                  ();
-use Sentry::Client::Buffers             ();
-use Sentry::Clock                       ();
-use Sentry::Client::Feedback            ();
-use Sentry::Client::ReleaseHealth       ();
-use Sentry::Client::Sender              ();
-use Sentry::Client::Spans               ();
-use Sentry::Client::Telemetry           ();
-use Sentry::Client::Monitor             ();
-use POSIX                               ();
-use Scalar::Util                        qw(blessed reftype);
-use Sentry::DataScrubber                ();
-use Sentry::DSN                         ();
-use Sentry::Exception                   ();
-use Sentry::Grouping                    ();
-use Sentry::Hook                        qw(call_hook);
-use Sentry::Scope                       ();
-use Sentry::Tracing::PropagationTargets ();
-use Sentry::Integration                 ();
-use Sentry::Integration::Base           ();
-use Sentry::Integration::Patcher        ();
-use Sentry::Logger                      qw(logger);
-use Sentry::Normalizer                  ();
-use Sentry::Severity                    ();
-use Sentry::Options                     ();
-use Sentry::Stacktrace                  ();
-use Sentry::Stacktrace::LocalVariables  ();
-use Sentry::Stacktrace::Origin          ();
-use Sentry::Stacktrace::Registry        ();
-use Sentry::Envelope                    ();
-use Sentry::Envelope::Item              ();
-use Sentry::Session                     qw(APPLICATION);
-use Sentry::Transport::ClientReports
-  qw(BEFORE_SEND CALLBACK_ERROR EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
-use Sentry::Transport::Http ();
-use Sentry::Util            qw(random truncate uuid4 without_empty);
-use Sentry::Try             qw(try_catch);
-
-use constant _MAX_TAG_VALUE_LENGTH => 200;
+use Sentry::JSON                           qw(false true);
+use Sentry::Client::Buffers                ();
+use Sentry::Client::EventPipeline          ();
+use Sentry::Client::EventPipeline::Capture ();
+use Sentry::Client::Feedback               ();
+use Sentry::Client::ReleaseHealth          ();
+use Sentry::Client::Sender                 ();
+use Sentry::Client::Spans                  ();
+use Sentry::Client::Telemetry              ();
+use Sentry::Client::Monitor                ();
+use Scalar::Util                           qw(blessed);
+use Sentry::DSN                            ();
+use Sentry::Exception                      ();
+use Sentry::Tracing::PropagationTargets    ();
+use Sentry::Integration                    ();
+use Sentry::Integration::Patcher           ();
+use Sentry::Logger                         qw(logger);
+use Sentry::Severity                       ();
+use Sentry::Options                        ();
+use Sentry::Stacktrace                     ();
+use Sentry::Stacktrace::LocalVariables     ();
+use Sentry::Stacktrace::Origin             ();
+use Sentry::Stacktrace::Registry           ();
+use Sentry::Session                        qw(APPLICATION);
+use Sentry::Transport::Http                ();
+use Sentry::Try                            qw(try_catch);
 
 has _dsn => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
 
@@ -87,23 +72,41 @@ has buffers => sub ($self) {
 };
 has _telemetry => sub ($self) {
   Sentry::Client::Telemetry->new(
+    options => $self->_options,
     sender  => $self->_sender,
     buffers => $self->buffers,
   );
 };
 has _spans => sub ($self) {
-  Scalar::Util::weaken(my $client = $self);
+  my $integrations = $self->integrations;
   Sentry::Client::Spans->new(
-    sender            => $self->_sender,
-    buffers           => $self->buffers,
-    integrations      => $self->_overriding('process_span'),
+    options      => $self->_options,
+    sender       => $self->_sender,
+    buffers      => $self->buffers,
+    integrations =>
+      Sentry::Integration->overriding($integrations, 'process_span'),
     integration_names => sub {
-      $client ? [map { ref $_ } $client->_active_integrations] : [];
+      [map { ref $_ } Sentry::Integration->active($integrations)];
     },
   );
 };
-has _release_health =>
-  sub ($self) { Sentry::Client::ReleaseHealth->new(buffers => $self->buffers) };
+has _release_health => sub ($self) {
+  Sentry::Client::ReleaseHealth->new(
+    options => $self->_options,
+    buffers => $self->buffers,
+  );
+};
+
+# The way of errors, messages and feedback, see
+# Sentry::Client::EventPipeline
+has _event_pipeline => sub ($self) {
+  Sentry::Client::EventPipeline->new(
+    options        => $self->_options,
+    sender         => $self->_sender,
+    release_health => $self->_release_health,
+    integrations   => $self->integrations,
+  );
+};
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
@@ -192,40 +195,6 @@ has _integrations_by_class => sub ($self) {
   +{ map { (ref $_ => $_) } $self->integrations->@* };
 };
 
-# Those overriding process_event: the others would return each event as is.
-# The option integrations does not require Sentry::Integration::Base.
-has _event_processing_integrations =>
-  sub ($self) { $self->_overriding('process_event') };
-
-sub _overriding ($self, $method) {
-  my $as_is = Sentry::Integration::Base->can($method);
-  return [
-    grep {
-      my $own = $_->can($method);
-      $own && $own != $as_is
-    } $self->integrations->@*
-  ];
-}
-
-# Its own integrations only: the client may not be the one in effect, e.g.
-# one created for tests. As with event processors, undef drops the event,
-# an integration that dies costs its changes only.
-sub apply_integrations ($self, $event, $hint = undef) {
-  for my $integration ($self->_event_processing_integrations->@*) {
-    my $given = $event;
-    $event = try_catch(
-      sub { $integration->process_event($event, $hint, $self) },
-      sub ($error) {
-        logger->log(
-          ref($integration)
-            . " failed to process the event, keeping it as it was: $error");
-        return $given;
-      }
-    ) // return undef;
-  }
-  return $event;
-}
-
 # Modules the application loaded past the integrations' @INC hook (e.g.
 # from a directory put in front of it after init) are patched now, so that
 # the span tree gets their spans. The client, not the scope: it sets up the
@@ -312,7 +281,7 @@ sub _exception_value ($self, $exception, $is_captured) {
 # an exception of other languages would have in its traceback, too
 sub _stacktrace_of ($self, $exception, $is_captured) {
   my $frames = $exception->caller_frames
-    or return $is_captured ? $self->_current_stacktrace : undef;
+    or return $is_captured ? $self->current_stacktrace : undef;
 
   my $local_variables = $self->local_variables;
   return Sentry::Stacktrace->new(
@@ -325,7 +294,7 @@ sub _stacktrace_of ($self, $exception, $is_captured) {
 
 # The frames are live: their variables are taken here, like sentry-python
 # does for the current stack
-sub _current_stacktrace ($self) {
+sub current_stacktrace ($self) {
   my $stacktrace = Sentry::Stacktrace->from_caller($self->stacktrace_options);
   my $local_variables = $self->local_variables;
   $stacktrace->local_variables(
@@ -356,24 +325,6 @@ has local_variables => sub ($self) {
   return Sentry::Stacktrace::LocalVariables->new(origin => $self->_origin);
 };
 
-use constant _WITHOUT_STACKTRACE => { feedback => 1 };
-
-# Like sentry-python with attach_stacktrace: messages get the stack of the
-# place they were captured at, as current thread. Sentry groups them by it.
-sub _attach_stacktrace ($self, $event) {
-  return
-       if !$self->_options->{attach_stacktrace}
-    || _WITHOUT_STACKTRACE->{ $event->{type} // '' }
-    || any { defined $event->{$_} } qw(exception stacktrace threads);
-
-  my $stacktrace = $self->_current_stacktrace;
-  return if !$stacktrace->frames->@*;
-
-  $event->{threads} = { values =>
-      [{ stacktrace => $stacktrace, crashed => false, current => true }] };
-  return;
-}
-
 # Rethrown, the exception may end the program: it is reported once, as
 # sentry-python's dedupe integration does
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
@@ -386,20 +337,20 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
 
 # Returns the event id, or undef if the feedback was not sent
 sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
-  my $event = Sentry::Client::Feedback->event($feedback) // return undef;
-  return $self->_capture_event($event, $hint, $scope);
+  return $self->_capture_event(Sentry::Client::Feedback->event($feedback),
+    $hint, $scope);
 }
 
 # Logs and metrics, see Sentry::Client::Telemetry
 sub capture_log ($self, $log, $scope = undef) {
   return if $self->_closed;
-  $self->_telemetry->capture_log($self->_options, $log, $scope);
+  $self->_telemetry->capture_log($log, $scope);
   return;
 }
 
 sub capture_metric ($self, $metric, $scope = undef) {
   return if $self->_closed;
-  $self->_telemetry->capture_metric($self->_options, $metric, $scope);
+  $self->_telemetry->capture_metric($metric, $scope);
   return;
 }
 
@@ -407,7 +358,7 @@ sub capture_metric ($self, $metric, $scope = undef) {
 # scopes it is sent with. A closed client takes no more spans.
 sub capture_span ($self, $span, $scope = Sentry::Scope->new) {
   return if $self->_closed;
-  $self->_spans->capture($self->_options, $span, $scope, $self);
+  $self->_spans->capture($span, $scope, $self);
   return;
 }
 
@@ -444,33 +395,22 @@ sub disconnect ($self) {
 sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
   return undef if $self->_closed;
 
-  # A copy: event processors add to the hint (e.g. the CGI::Application
-  # object), the caller's hash must stay as it is
-  return try_catch(
-    sub {
-      $self->_process_event($event, { ($hint // {})->%* }, $scope, %how);
-    },
-    sub ($error) {
-      logger->error("Capturing the event failed: $error");
-      $self->_record_discard(INTERNAL_SDK_ERROR, $event);
-      return undef;
-    }
+  my $sent = $self->_event_pipeline->run(
+    $event,
+    Sentry::Client::EventPipeline::Capture->new(
+      client     => $self,
+      hint       => { ($hint // {})->%* },
+      scope      => $scope,
+      is_message => !!$how{message},
+    )
   );
+  return $sent && $sent->{event_id};
 }
 
 # For the client reports: what the SDK dropped instead of sending, e.g.
 # record_lost_event(sample_rate => 'span')
 sub record_lost_event ($self, $reason, $category, $quantity = 1) {
   $self->_sender->record_lost_event($reason, $category, $quantity);
-  return;
-}
-
-sub _record_discard ($self, $reason, $event) {
-  my %quantities
-    = Sentry::Envelope::Item->for_event(ref $event eq 'HASH' ? $event : {})
-    ->quantities;
-  $self->record_lost_event($reason, $_, $quantities{$_})
-    for sort keys %quantities;
   return;
 }
 
@@ -495,12 +435,12 @@ sub close ($self, $timeout = undef) {
 
 # Release health, see Sentry::Client::ReleaseHealth
 sub start_session ($self, $scope, $mode = APPLICATION) {
-  return $self->_release_health->start_session($self->_options, $scope, $mode);
+  return $self->_release_health->start_session($scope, $mode);
 }
 
 sub continue_application_session ($self, $scope, $previous) {
-  return $self->_release_health->continue_application_session($self->_options,
-    $scope, $previous->isa(__PACKAGE__) ? $previous->_release_health : undef);
+  return $self->_release_health->continue_application_session($scope,
+    $previous->isa(__PACKAGE__) ? $previous->_release_health : undef);
 }
 
 sub end_session ($self, $session, $status = undef) {
@@ -532,378 +472,8 @@ sub capture_check_in ($self, $check_in) {
   return $check_in->check_in_id;
 }
 
-# Spec of release health: errors dropped by sampling or rate limits count,
-# those dropped by ignore_errors, event processors and before_send don't.
-# Returns the session update to send with the event (a crash).
-sub _update_session ($self, $event, $scope, %how) {
-  return $self->_release_health->record_event($scope, $event, %how);
-}
-
-# The parts of the event filled with arbitrary data by the application or
-# integrations must not break serialization or bloat the event, e.g. SQL
-# statements of breadcrumbs or header values
-sub _normalize_event ($self, $event) {
-  my $normalizer = Sentry::Normalizer->for_event($self->_options);
-  my %normalized = $event->%*;
-
-  for my $key (qw(contexts extra logentry request user)) {
-    $normalized{$key} = $normalizer->normalize($normalized{$key})
-      if defined $normalized{$key};
-  }
-
-  # Each item on its own: the depth limit is meant for the data inside
-  $normalized{breadcrumbs}
-    = [map { $normalizer->normalize($_) } $event->{breadcrumbs}->@*]
-    if ref $event->{breadcrumbs} eq 'ARRAY';
-
-  # Not the application's data, but the envelope header's
-  my $sampling_context = _trace_context($event)->{dynamic_sampling_context};
-  my $trace            = _trace_context(\%normalized);
-  $trace->{dynamic_sampling_context} = $sampling_context
-    if ref $sampling_context eq 'HASH'
-    && exists $trace->{dynamic_sampling_context};
-
-  return \%normalized;
-}
-
-sub _trace_context ($event) {
-  my $contexts = $event->{contexts};
-  my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
-  return ref $trace eq 'HASH' ? $trace : {};
-}
-
-# A copy: the callbacks may have returned data of others
-sub _with_normalized_tags ($event) {
-  return $event if ref $event->{tags} ne 'HASH';
-  return { $event->%*, tags => _normalize_tags($event->{tags}) };
-}
-
-# Sentry's protocol: tag values are strings of at most 200 characters, longer
-# ones are dropped. JSON encoders would send numbers as numbers and
-# references to scalars as booleans.
-sub _normalize_tags ($tags) {
-  return { map { ($_ => _tag_value($tags->{$_})) }
-    grep { defined $tags->{$_} } keys $tags->%* };
-}
-
-sub _tag_value ($value) {
-  return $$value ? 'true' : 'false'
-    if ref $value eq 'SCALAR'
-    || (blessed $value && $value->isa('JSON::PP::Boolean'));
-
-  return truncate("$value", _MAX_TAG_VALUE_LENGTH);
-}
-
-sub _apply_client_options ($self, $event) {
-  my $options          = $self->_options;
-  my $max_value_length = $options->{max_value_length};
-
-  $event->{environment} //= $options->{environment};
-  $event->{dist}        //= $options->{dist};
-  $event->{release}     //= $options->{release} if $options->{release};
-  $event->{server_name} //= $options->{server_name};
-  $event->{contexts} = { _default_contexts(), ($event->{contexts} // {})->%* };
-
-  $event->{message} = truncate($event->{message}, $max_value_length)
-    if $event->{message};
-
-  # Copies: the exception may come from the caller of capture_event
-  if (_first_exception($event)) {
-    $event->{exception} = {
-      $event->{exception}->%*,
-      values => [
-        map {
-          defined $_->{value}
-            ? +{ $_->%*, value => truncate($_->{value}, $max_value_length) }
-            : $_
-        } $event->{exception}{values}->@*
-      ],
-    };
-  }
-
-  return;
-}
-
-sub _default_contexts () {
-  state $os = do {
-    local $@;    ## no critic (Variables::RequireInitializationForLocalVars)
-    my ($name, undef, $version) = eval { POSIX::uname() };
-    +{ name => $name // $^O, version => $version };
-  };
-
-  # Copies: before_send may change them
-  return (
-    runtime => { name => 'perl', version => sprintf('%vd', $^V) },
-    os      => {%$os},
-  );
-}
-
 sub get_options ($self) {
   return $self->_options;
-}
-
-# A copy down to its packages: the sdk data of the event comes from the
-# read-only options, and hooks may change it. Like the official SDKs, only
-# integrations that instrument something are listed.
-sub _apply_integrations_metadata ($self, $event) {
-  my @integrations = $self->_active_integrations;
-  my %sdk          = ($event->{sdk} // {})->%*;
-  $sdk{packages} = [map { ref eq 'HASH' ? +{%$_} : $_ } $sdk{packages}->@*]
-    if ref $sdk{packages} eq 'ARRAY';
-  $sdk{integrations} = [map { ref $_ } @integrations] if @integrations;
-  $event->{sdk} = \%sdk;
-  return;
-}
-
-sub _active_integrations ($self) {
-  return
-    grep { !$_->can('is_active') || $_->is_active } $self->integrations->@*;
-}
-
-# Adds common information to events.
-#
-# The information includes release and environment from `options`,
-# breadcrumbs and context (extra, tags and user) from the scope.
-#
-# Information that is already present in the event is never overwritten. For
-# nested objects, such as the context, keys are merged.
-#
-# @param event The original event.
-# @param hint May contain additional information about the original exception.
-# @param scope A scope containing event metadata.
-# @returns A new event with more information.
-sub _prepare_event ($self, $event, $scope, $hint = undef) {
-  my %prepared = (
-    $event->%*,
-    sdk       => $self->_sender->sdk,
-    platform  => 'perl',
-    event_id  => $event->{event_id}  // ($hint // {})->{event_id} // uuid4(),
-    timestamp => $event->{timestamp} // Sentry::Clock::now(),
-  );
-
-  $self->_apply_client_options(\%prepared);
-  $self->_apply_integrations_metadata(\%prepared);
-  $self->_attach_stacktrace(\%prepared);
-  _serialize_stacktraces(\%prepared);
-
-  # If we have scope given to us, use it as the base for further modifications.
-  # This allows us to prevent unnecessary copying of data if `capture_context`
-  # is not provided.
-  my $final_scope = $scope;
-  if (($hint // {})->{capture_context}) {
-    $final_scope
-      = ($scope // Sentry::Scope->new)->clone->update($hint->{capture_context});
-  }
-
-  # Like sentry-python, the attachments are in the hint for before_send
-  $self->_collect_attachments($hint, $final_scope);
-
-  # Event processors get the finished event, so this comes last
-  my $result
-    = $final_scope
-    ? $final_scope->apply_to_event(\%prepared, $hint, $self)
-    : $self->apply_integrations(\%prepared, $hint);
-
-  return undef if !$result;
-  my $normalized = $self->_normalize_event($result);
-  my $scrubber   = Sentry::DataScrubber->in_effect($self->_options,
-    $final_scope ? $final_scope->session_cookie : ());
-  return $scrubber ? $scrubber->event($normalized) : $normalized;
-}
-
-# Until Sentry groups perl by the code of the frames, as it does Python.
-# After before_send: a fingerprint it sets wins, source lines it removes
-# stay out. A copy: before_send may have returned data of its own.
-sub _grouped_by_context_line ($self, $event) {
-  return $event
-    if !$self->_options->{group_by_context_line}
-    || defined $event->{type}
-    || defined $event->{fingerprint};
-  my @lines = Sentry::Grouping->context_lines($event) or return $event;
-  return { $event->%*, fingerprint => ['{{ default }}', @lines] };
-}
-
-# Event processors and hooks must see the frames as they are sent, not the
-# objects of the SDK. Only now: building the frames reads source files,
-# which events dropped by sampling or ignore_errors don't need. Copies: the
-# exception may come from the caller of capture_event.
-sub _serialize_stacktraces ($event) {
-  for my $key (qw(exception threads)) {
-    my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
-    next if ref $values ne 'ARRAY';
-    $event->{$key} = {
-      $event->{$key}->%*,
-      values => [map { _with_serialized_stacktrace($_) } $values->@*],
-    };
-  }
-  return;
-}
-
-sub _with_serialized_stacktrace ($value) {
-  my $stacktrace = ref $value eq 'HASH' && $value->{stacktrace};
-  return $value
-    if !(blessed $stacktrace && $stacktrace->isa('Sentry::Stacktrace'));
-  return { $value->%*, stacktrace => $stacktrace->to_payload };
-}
-
-# Those given in the hint (e.g. to capture_feedback), then the scope's. One
-# with wrong arguments must not cost the event.
-sub _collect_attachments ($self, $hint, $scope) {
-  $hint->{attachments} = [
-    grep {defined} map { _attachment($_) } ($hint->{attachments} // [])->@*,
-    $scope ? $scope->attachments->@* : ()
-  ];
-  return;
-}
-
-sub _attachment ($given) {
-  return try_catch(
-    sub { Sentry::Attachment->from($given) },
-    sub ($error) {
-      logger->warn("Ignoring an attachment: $error");
-      return undef;
-    }
-  );
-}
-
-use constant _BEFORE_SEND_OF_TYPE =>
-  { '' => 'before_send', feedback => 'before_send_feedback' };
-
-sub _process_event ($self, $event, $hint, $scope, %how) {
-  my $options     = $self->_options;
-  my $type        = $event->{type} // '';
-  my $is_feedback = $type eq 'feedback';
-
-  # Like sentry-python: ignored errors count as dropped by an event
-  # processor. Feedback is neither sampled nor filtered.
-  if (!$is_feedback) {
-    return $self->_discard(EVENT_PROCESSOR, 'ignore_errors', $event)
-      if $self->_is_ignored_error($event, $hint);
-    if (random() >= $options->{sample_rate}) {
-      my @session_update = $self->_update_session($event, $scope, %how);
-      $self->_sender->send_items(@session_update) if @session_update;
-      return $self->_discard(SAMPLE_RATE, 'sample_rate', $event);
-    }
-  }
-
-  my $prepared = $self->_prepare_event($event, $scope, $hint)
-    // return $self->_discard(EVENT_PROCESSOR, 'an event processor', $event);
-
-  my $callback_name = _BEFORE_SEND_OF_TYPE->{$type} // 'before_send';
-  if (my $callback = $options->{$callback_name}) {
-    my ($result, $failed)
-      = call_hook($callback_name, $callback, $prepared, $hint);
-    return $self->_discard(CALLBACK_ERROR, $callback_name, $prepared)
-      if $failed;
-    return $self->_discard(BEFORE_SEND, $callback_name, $prepared)
-      if !defined $result;
-    $prepared = $result;
-  }
-
-  # After the callbacks, which often set tags
-  $prepared = _with_normalized_tags($prepared);
-  $prepared = $self->_grouped_by_context_line($prepared);
-
-  my @session_update
-    = $is_feedback ? () : $self->_update_session($prepared, $scope, %how);
-
-  $self->_send_event(_extract_sampling_context($prepared),
-    $hint->{attachments}, @session_update);
-
-  return $prepared->{event_id};
-}
-
-# Dropping events on purpose is no error, but it is counted
-sub _discard ($self, $reason, $by, $event) {
-  logger->log("Event discarded by $by");
-  $self->_record_discard($reason, $event);
-  return undef;
-}
-
-# The classes and the regexes of ignore_errors, asked for every error
-has _ignored_errors => sub ($self) {
-  my @ignored = $self->_options->{ignore_errors}->@*;
-  return {
-    classes  => [grep { ref ne 'Regexp' } @ignored],
-    patterns => [grep { ref eq 'Regexp' } @ignored],
-  };
-};
-
-# The captured exception is the last value; those before it are its causes
-sub _is_ignored_error ($self, $event, $hint) {
-  _first_exception($event) or return 0;
-  my $exception = $event->{exception}{values}[-1];
-  my $original  = $hint->{original_exception};
-  my $ignored   = $self->_ignored_errors;
-
-  # Classes of what the event reports, e.g. a string Mojolicious wrapped as
-  # the string; isa() is also true for the reference type: "HASH" is meant
-  # for die {...}. Objects match their full type as well (e.g.
-  # DBIx::Class::Exception[40001]).
-  my $reported
-    = defined $original
-    ? Sentry::Exception->new(thrown => $original)->reported
-    : undef;
-  return !!1 if any {
-    blessed $reported
-      ? ($reported->isa($_) && $_ ne reftype $reported)
-      || ($exception->{type} // '') eq $_
-      : ($exception->{type} // '') eq $_;
-  } $ignored->{classes}->@*;
-
-  my @patterns = $ignored->{patterns}->@*;
-  return !!0 if !@patterns;
-
-  # Regexes written for messages with the place perl appends still match
-  my @messages = (
-    $exception->{value} // '',
-    defined $original
-    ? Sentry::Exception->new(thrown => $original)->message
-    : (),
-  );
-  return !!any {
-    my $message = $_;
-    any { $message =~ $_ } @patterns;
-  } @messages;
-}
-
-sub _first_exception ($event) {
-  my $exception = $event->{exception};
-  return ref $exception eq 'HASH' && ($exception->{values} // [])->[0];
-}
-
-# @items: sent along, e.g. the update of a session the event crashed
-sub _send_event ($self, $event, $sampling_context, $attachments, @items) {
-  my $sent = without_empty($event);
-
-  # before_send may have added attachments as hashes, too
-  my $max_size = $self->_options->{max_attachment_size};
-  push @items,
-    grep {defined}
-    map { _attachment_item($_, $max_size) } ($attachments // [])->@*;
-  $self->transport->send_envelope(Sentry::Envelope->for_event(
-    $sent, $self->_dsn, $sampling_context, @items
-  ));
-  return;
-}
-
-sub _attachment_item ($given, $max_size) {
-  my $attachment = _attachment($given) // return undef;
-  return $attachment->to_envelope_item($max_size);
-}
-
-# Returns the event without the dynamic sampling context of its trace
-# context (see Sentry::Scope->apply_to_event), and that context
-sub _extract_sampling_context ($event) {
-  my $trace = _trace_context($event);
-  return ($event, undef) if !exists $trace->{dynamic_sampling_context};
-
-  my %trace   = $trace->%*;
-  my $context = delete $trace{dynamic_sampling_context};
-  return (
-    { $event->%*, contexts => { $event->{contexts}->%*, trace => \%trace } },
-    ref $context eq 'HASH' ? $context : undef
-  );
 }
 
 1;
@@ -931,7 +501,8 @@ global scope; L<Sentry::SDK/"get_client"> returns it (before C<init>, and
 without DSN and C<transport>, a L<Sentry::Client::NoOp> with the same
 interface). The client applies the options (sampling, L<Sentry::SDK/"ignore_errors">,
 L<Sentry::SDK/"before_send">, limits...) and the data of the scopes to an
-event and passes it to its L<Sentry::Transport>.
+event and passes it to its L<Sentry::Transport>, in the steps of
+L<Sentry::Client::EventPipeline>.
 
 Applications capture through L<Sentry::SDK>, which adds the data of the
 scopes in effect; there is no need to create a client.
@@ -944,7 +515,7 @@ False once the client is closed (see L</close>): it captures nothing then.
 
 =head2 get_options
 
-  my $release = $client->get_options->{release};
+  my $release = $client->get_options->release;
 
 The options the client uses, an immutable L<Sentry::Options>: validated,
 with defaults and the C<SENTRY_*> environment variables applied.
@@ -987,14 +558,12 @@ transport; dies if the transport cannot be created.
 The transport and the integrations of the client, and installing the
 integrations.
 
-=head2 apply_integrations
+=head2 current_stacktrace
 
-  my $event = $client->apply_integrations(\%event, \%hint);
+  my $stacktrace = $client->current_stacktrace;
 
-Passes the event through L<Sentry::Integration::Base/"process_event"> of
-the client's integrations, in their order; returns it, or C<undef> if one
-dropped it. L<Sentry::Scope/"apply_to_event"> calls it after the error
-processors.
+The stack of the caller (a L<Sentry::Stacktrace>), with its local
+variables if L<Sentry::SDK/"include_local_variables"> is on.
 
 =head2 local_variables
 
