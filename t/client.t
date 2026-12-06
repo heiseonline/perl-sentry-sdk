@@ -484,7 +484,8 @@ describe 'Sentry::Client' => sub {
 
   };
 
-  # Like sentry-python's EventScrubber: the data the application sets
+  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+  # What the SDK collected is scrubbed, what the application set is not
   describe 'scrubbing' => sub {
     my $sent = sub ($event, %options) {
       my $seen;
@@ -508,19 +509,37 @@ describe 'Sentry::Client' => sub {
       ip_address => '[Filtered]',
     );
 
-    it 'filters credentials and personal data before before_send' => sub {
-      my $event = $sent->({
-        message  => 'scrubbed',
-        extra    => {%data},
-        user     => { id    => 1, %data },
-        contexts => { app   => { secret => 's' } },
-        tags     => { token => 't' },
-      });
+    # The variables of the first frame of an exception, as sent
+    my $sent_vars = sub ($vars, %options) {
+      my $event = $sent->(
+        {
+          exception => {
+            values => [{
+              type       => 'Error',
+              stacktrace =>
+                { frames => [{ function => 'run', vars => $vars }] }
+            }]
+          }
+        },
+        %options
+      );
+      return $event->{exception}{values}[0]{stacktrace}{frames}[0]{vars};
+    };
 
-      is_deeply [@$event{qw(extra user contexts tags)}],
+    it 'sends the user, extra data, contexts and tags as they were set' =>
+      sub {
+        my $event = $sent->({
+          message  => 'scrubbed',
+          extra    => {%data},
+          user     => { id    => 1, %data },
+          contexts => { app   => { secret => 's' } },
+          tags     => { token => 't' },
+        });
+
+        is_deeply [@$event{qw(extra user contexts tags)}],
         [
-          {%scrubbed},
-          { id => 1, %scrubbed },
+          {%data},
+          { id => 1, %data },
           {
             app     => { secret => 's' },
             runtime => $event->{contexts}{runtime},
@@ -528,7 +547,7 @@ describe 'Sentry::Client' => sub {
           },
           { token => 't' },
         ];
-    };
+      };
 
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
     it 'leaves the messages, breadcrumbs and request the application sets' =>
@@ -553,7 +572,7 @@ describe 'Sentry::Client' => sub {
         }, \%set;
       };
 
-    it 'filters headers in any data like those of the request' => sub {
+    it 'filters headers in variables like those of the request' => sub {
       my %headers = (
         cookie => 'sessionid=abc',
         env    => {
@@ -563,17 +582,18 @@ describe 'Sentry::Client' => sub {
         },
         'X-Forwarded-Email' => 'jane@example.com',
       );
-      my $event = $sent->({ message => 'scrubbed', extra => {%headers} });
 
-      is_deeply $event->{extra},
+      is_deeply $sent_vars->({ '%headers' => {%headers} }),
         {
-          cookie => '[Filtered]',
-          env    => {
-            HTTP_COOKIE          => '[Filtered]',
-            HTTP_X_FORWARDED_FOR => '[Filtered]',
-            HTTP_REFERER         => 'https://example.com/?token=[Filtered]',
-          },
-          'X-Forwarded-Email' => '[Filtered]',
+          '%headers' => {
+            cookie => '[Filtered]',
+            env    => {
+              HTTP_COOKIE          => '[Filtered]',
+              HTTP_X_FORWARDED_FOR => '[Filtered]',
+              HTTP_REFERER         => 'https://example.com/?token=[Filtered]',
+            },
+            'X-Forwarded-Email' => '[Filtered]',
+          }
         };
     };
 
@@ -605,56 +625,43 @@ describe 'Sentry::Client' => sub {
     };
 
     it 'keeps personal data with send_default_pii' => sub {
-      my $event = $sent->(
-        {
-          message => 'scrubbed',
-          user    => { ip_address => '192.0.2.1', password => 'p' }
-        },
+      is_deeply $sent_vars->(
+        { '%h' => { ip_address => '192.0.2.1', password => 'p' } },
         send_default_pii => 1
-      );
-
-      is_deeply $event->{user},
-        { ip_address => '192.0.2.1', password => '[Filtered]' };
+        ),
+        { '%h' => { ip_address => '192.0.2.1', password => '[Filtered]' } };
     };
 
     it 'filters the pii_denylist only without send_default_pii' => sub {
-      my @extras = map {
-        $sent->(
-          {
-            message => 'scrubbed',
-            extra   => { birth_date => 'b', city => 'c' }
-          },
+      my @vars = map {
+        $sent_vars->(
+          { '%h' => { birth_date => 'b', city => 'c' } },
           pii_denylist     => ['birth_date'],
           send_default_pii => $_
-        )->{extra}
-      } 0, 1;
+        )
+      } !!0, !!1;
 
-      is_deeply \@extras,
+      is_deeply \@vars,
         [
-          { birth_date => '[Filtered]', city => 'c' },
-          { birth_date => 'b',          city => 'c' }
+          { '%h' => { birth_date => '[Filtered]', city => 'c' } },
+          { '%h' => { birth_date => 'b',          city => 'c' } }
         ];
     };
 
     it 'scrubs with the event_scrubber given instead' => sub {
       my $scrubber = Sentry::DataScrubber->new(denylist => ['customer']);
-      my $event    = $sent->(
-        { message => 'scrubbed', extra => { customer => 'c', %data } },
-        event_scrubber => $scrubber
-      );
 
-      is_deeply $event->{extra}, { %scrubbed, customer => '[Filtered]' };
+      is_deeply $sent_vars->(
+        { '%h' => { customer => 'c', %data } },
+        event_scrubber => $scrubber
+        ),
+        { '%h' => { %scrubbed, customer => '[Filtered]' } };
     };
 
     it 'scrubs nothing with a false event_scrubber' => sub {
-      my $event = $sent->(
-        { message => 'scrubbed', extra => {%data}, user => {%data} },
-        event_scrubber => 0
-      );
-
-      is_deeply [$event->{extra}, $event->{user}], [{%data}, {%data}];
+      is_deeply $sent_vars->({ '%h' => {%data} }, event_scrubber => 0),
+        { '%h' => {%data} };
     };
-
   };
 
   describe 'ignore_errors' => sub {
@@ -1262,10 +1269,6 @@ describe 'Sentry::Client' => sub {
     };
   };
 
-  # Like the official SDKs: not those whose module the application never
-  # loaded
-  # Lookups by class and the integrations processing events are derived
-  # from them once
   it 'keeps its integrations: they cannot be replaced' => sub {
     my $integration = My::Integration::Idle->new;
     my $client      = Sentry::Client->new(
@@ -1277,12 +1280,15 @@ describe 'Sentry::Client' => sub {
       = eval { $client->integrations([My::Integration::Active->new]); 1 };
 
     is_deeply [
-      $replaced, $client->integrations,
+      $replaced,
+      [$client->integrations->all],
       $client->get_integration('My::Integration::Active')
       ],
       [undef, [$integration], undef];
   };
 
+  # Like the official SDKs: not those whose module the application never
+  # loaded
   it 'lists the active integrations in a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,

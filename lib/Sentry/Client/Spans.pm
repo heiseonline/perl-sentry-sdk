@@ -4,6 +4,7 @@ use Sentry::Base -base;
 use POSIX                            qw(uname);
 use Sentry::Attributes               qw(header_attributes typed_attributes);
 use Sentry::Hook                     qw(call_hook);
+use Sentry::JSON                     qw(false true);
 use Sentry::Logger                   qw(logger);
 use Sentry::Normalizer               ();
 use Sentry::Transport::ClientReports qw(IGNORED);
@@ -18,19 +19,13 @@ use Sentry::Try                      qw(try_catch);
 # ignore_spans), unless its root span was ignored later.
 
 # The client's options (read-only), its Sentry::Client::Sender and
-# Sentry::Client::Buffers; the integrations overriding process_span
+# Sentry::Client::Buffers; its Sentry::Client::Integrations
 has options => sub { die 'options is required' };
 has [qw(sender buffers)];
-has integrations => sub { [] };
+has integrations => sub { die 'integrations is required' };
 
-# Returns the names of the client's active integrations, for
-# sentry.sdk.integrations: as for events, those active now
-has integration_names => sub {
-  sub { [] }
-};
-
-# $scope: the scopes in effect merged (client, contexts, request, tags,
-# user). $client goes to process_span.
+# $scope: the scopes in effect merged (attributes, client, contexts,
+# request, tags, user). $client goes to process_span.
 sub capture ($self, $span, $scope, $client) {
   my $options = $self->options;
   my $root    = $span->root_span;
@@ -40,13 +35,16 @@ sub capture ($self, $span, $scope, $client) {
   my $payload = $span->to_payload;
   my $request = _request($root, $scope);
 
+# The span's own first, then those of the scopes, then the SDK's:
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#scope-precedence
+  $scope->attributes->apply_to($payload->{attributes});
   _set_missing($payload->{attributes},
     $self->_common_attributes($root, $scope, $request));
   _set_missing($payload->{attributes},
     $self->_root_attributes($root, $scope, $request))
     if $payload->{is_segment};
 
-  for my $integration ($self->integrations->@*) {
+  for my $integration ($self->integrations->overriding('process_span')->@*) {
     try_catch(
       sub { $integration->process_span($payload, $client) },
       sub ($error) {
@@ -98,6 +96,7 @@ sub _common_attributes ($self, $root, $scope, $request) {
     'sentry.platform'        => 'perl',
     'sentry.release'         => $options->{release},
     'sentry.environment'     => $options->{environment},
+    'sentry.is_localhost'    => _is_localhost($scope) ? true : false,
     'os.name'                => _os($scope)->{name},
     'user.id'                => defined $user->{id} ? "$user->{id}" : undef,
     'user.email'             => $user->{email},
@@ -105,6 +104,11 @@ sub _common_attributes ($self, $root, $scope, $request) {
     'user.name'              => $user->{username},
     'user_agent.original'    => _header($request, 'User-Agent'),
   );
+}
+
+sub _is_localhost ($scope) {
+  my $request = $scope->request;
+  return $request && $request->is_localhost;
 }
 
 # What transactions carried, on the root span (as Relay maps them): the
@@ -120,11 +124,11 @@ sub _root_attributes ($self, $root, $scope, $request) {
     'sentry.segment.name.source' => $root->name_source // 'custom',
     'server.address'             => $options->{server_name},
     'sentry.dist'                => $options->{dist},
-    'sentry.sdk.integrations'    => $self->integration_names->(),
-    'os.version'                 => _os($scope)->{version},
-    'process.runtime.name'       => $runtime->{name},
-    'process.runtime.version'    => $runtime->{version},
-    'http.response.status_code'  => $response->{status_code},
+    'sentry.sdk.integrations'   => [map { ref $_ } $self->integrations->active],
+    'os.version'                => _os($scope)->{version},
+    'process.runtime.name'      => $runtime->{name},
+    'process.runtime.version'   => $runtime->{version},
+    'http.response.status_code' => $response->{status_code},
     _request_attributes($request),
     (map { ($_ => $tags->{$_}) } keys $tags->%*),
   );

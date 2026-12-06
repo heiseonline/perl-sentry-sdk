@@ -58,6 +58,7 @@
          "requires" : {
             "App::perlimports" : "== 0.000067",
             "CPAN::Uploader" : "0",
+            "JSON::Schema::Modern" : "0",
             "Minilla" : "== v3.3.2",
             "Module::CPANfile" : "0",
             "PPI" : "== 1.291",

@@ -190,20 +190,26 @@ describe 'Sentry::SDK' => sub {
         };
     };
 
-    it 'validates environment variables like options' => sub {
-      local $ENV{SENTRY_SAMPLE_RATE} = 'often';
+    # A misconfigured SDK must not run on as if configured
+    it 'dies on invalid options and environment variables, at the caller' =>
+      sub {
+        my %never  = (max_request_body_size => 'never');
+        my $option = dies { Sentry::SDK->init(\%never) };
+        my $line   = __LINE__ - 1;
+        my $valid  = dies { Sentry::SDK->init({}) };
+        local $ENV{SENTRY_SAMPLE_RATE} = 'often';
+        my $variable = dies { Sentry::SDK->init({}) };
+        my $env_line = __LINE__ - 1;
 
-      my $stderr = stderr_of {
-        Sentry::SDK->init({ dsn => 'https://key@example.com/1' })
-      };
-
-      is_deeply [$stderr, client->get_options->{sample_rate}],
+        is_deeply [$option, $valid, $variable],
         [
-            "[Sentry] WARNING: Ignoring invalid option sample_rate: "
-          . "not a number between 0 and 1\n",
-          1
+            q{Invalid option max_request_body_size, 'never': }
+          . "not one of none, small, medium, always at $0 line $line.\n",
+          undef,
+          q{Invalid SENTRY_SAMPLE_RATE 'often': }
+          . "not a number between 0 and 1 at $0 line $env_line.\n",
         ];
-    };
+      };
 
     it 'ignores empty environment variables' => sub {
       local $ENV{SENTRY_TRACES_SAMPLE_RATE} = '';

@@ -338,8 +338,9 @@ Options not passed to C<init> are read from these environment variables:
                              see TROUBLESHOOTING)
   SENTRY_TRACE, SENTRY_BAGGAGE  continue a trace (see Distributed tracing)
 
-An empty variable counts as unset; an invalid one is ignored with a
-warning, like an invalid option. Under FastCGI, variables the web server
+An empty variable counts as unset; an invalid one makes C<init> die,
+like an invalid option, unless the option is passed to C<init>. Under
+FastCGI, variables the web server
 passes with a request take precedence over those of the process. Options
 passed to C<init> take precedence over all of them; an empty C<dsn> turns
 the SDK off.
@@ -559,8 +560,8 @@ traces. L<Sentry::SDK/"traces_sampler"> decides per root span:
 
   Sentry::SDK->init({
     traces_sampler => sub ($context) {
-      my $parent = $context->{parent_sample_rate} // $context->{parent_sampled};
-      return $parent if defined $parent;
+      return $context->{default_sample_rate}
+        if defined $context->{parent_sampled};
 
       my $name = $context->{transaction_context}{name} // '';
       return 0 if $name =~ m{/health\z};
@@ -569,11 +570,9 @@ traces. L<Sentry::SDK/"traces_sampler"> decides per root span:
     },
   });
 
-Returning the rate of a calling service first keeps its decision, so that
-traces stay complete: the random number a trace is sampled by comes with
-it, so the same rate gives the same decision, and Sentry extrapolates with
-the right rate. C<parent_sampled> (1 or 0) covers callers whose SDK sends
-no rate. Errors are sampled
+Returning C<default_sample_rate> for a calling service's trace keeps its
+decision fully, so that traces stay complete (see
+L<Sentry::SDK/"traces_sampler">). Errors are sampled
 separately with L<Sentry::SDK/"sample_rate">.
 
 =head2 Distributed tracing
@@ -668,7 +667,10 @@ your own), breadcrumbs are attached to the errors that follow. The full
 list is in L<Sentry::SDK/"INTEGRATIONS">; each integration's module
 describes the details.
 
-Turn one off, or configure it, in C<init>:
+Turn one off, or configure it, in C<init>. An integration's code is loaded
+only once its module is, so load the class you configure:
+
+  use Sentry::Integration::DBI;
 
   Sentry::SDK->init({
     disabled_integrations => ['Sentry::Integration::Subprocess'],
@@ -1038,7 +1040,9 @@ L<Sentry::SDK/"send_client_reports">).
 
 Single integrations are turned off with
 L<Sentry::SDK/"disabled_integrations">, or configured by passing an
-instance:
+instance of its class, loaded first:
+
+  use Sentry::Integration::DBI;
 
   Sentry::SDK->init({
     disabled_integrations => ['Sentry::Integration::Redis'],
@@ -1050,12 +1054,14 @@ instance:
 By default, events carry no personal data the SDK collects itself:
 request data leaves out cookies, client IP addresses and the headers of
 authenticating proxies; credentials (passwords, tokens, session ids,
-authorization headers...) are always replaced by C<[Filtered]>, also in the
-data the application sets (C<extra>, C<user>, breadcrumbs, spans); the ids
-and tokens in cache and Redis keys become C<*>. What the application puts
-into events, e.g. with C<set_user>, is sent as it is, apart from that
-filtering, and so are the values of variables in stack traces (see
-L</"Local variables">). Filtering goes by names (keys, parameters,
+authorization headers...) are always replaced by C<[Filtered]> in what the
+SDK collects (request data, breadcrumbs, spans, variables in stack traces,
+the parameters of log templates); the ids and tokens in cache and Redis
+keys become C<*>. What the application sets, e.g. with C<set_user>,
+C<set_extra>, C<set_context> or as attributes of logs and metrics, is sent
+as it is, as Sentry's specification demands; filter it in C<before_send>
+and its kin if need be. Variables in stack traces are sent apart from that
+filtering (see L</"Local variables">). Filtering goes by names (keys, parameters,
 headers, named arguments in lists); values are only searched for URLs with
 user info or tokens in their query, bearer tokens, basic credentials and
 private keys (see L<Sentry::DataScrubber/"text">). A password in a
@@ -1093,16 +1099,16 @@ without C<send_default_pii>.
 
   Sentry::SDK->init({ event_scrubber => 0 });
 
-Turns off the scrubbing of the data the application sets, e.g. where
-C<extra> holds a key named like a credential that is none. Request data is
-scrubbed anyway. An own L<Sentry::DataScrubber> (or any object with an
-C<event> method) replaces the scrubber.
+Turns off the scrubbing of events, spans and log bodies, e.g. where
+breadcrumb data holds a key named like a credential that is none. Request
+data is scrubbed anyway. An own L<Sentry::DataScrubber> (or any object
+with an C<event> method) replaces the scrubber.
 
 =item max_request_body_size
 
-  Sentry::SDK->init({ max_request_body_size => 'never' });
+  Sentry::SDK->init({ max_request_body_size => 'none' });
 
-How much of a request body (form parameters, JSON) to send: C<never>,
+How much of a request body (form parameters, JSON) to send: C<none>,
 C<small> (1000 bytes), C<medium> (10000 bytes, default) or C<always>.
 
 =item record_sql_params
@@ -1309,7 +1315,7 @@ project, or C<before_send> returning nothing.
 
 =item Warnings on STDERR
 
-Warnings and errors of the SDK (an invalid option, Sentry unreachable, an
+Warnings and errors of the SDK (an unknown option, Sentry unreachable, an
 integration that does not fit its module's version) are printed to STDERR
 also without debug output, the same message at most once a minute. The
 SDK never dies because of them.

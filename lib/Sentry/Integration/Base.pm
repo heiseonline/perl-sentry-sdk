@@ -403,8 +403,9 @@ overrides it to add them.
   sub setup ($self, $client) { ... }
 
 Override for what belongs to a client rather than to the process: called
-for every client using the integration, at each L<Sentry::SDK/"init">,
-after L</"setup_once">.
+for every client using the integration, after L</"setup_once">: at each
+L<Sentry::SDK/"init">, or for a default integration once the application
+loads a module it instruments, which may be during a request.
 
 =head2 missing_dsn_hint
 

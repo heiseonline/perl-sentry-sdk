@@ -3,20 +3,21 @@ use Sentry::Base -base;
 
 use Sentry::Attributes               qw(typed_attributes);
 use Sentry::Clock                    ();
-use Sentry::DataScrubber             ();
 use Sentry::Envelope::Item           ();
 use Sentry::Hook                     qw(call_hook);
+use Sentry::JSON                     qw(false true);
 use Sentry::Logger                   qw(logger);
 use Sentry::Normalizer               ();
 use Sentry::Scope                    ();
+use Sentry::Scope::Attributes        ();
 use Sentry::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
 use Sentry::Util                     qw(is_finite_number);
 
 # Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
 # https://develop.sentry.dev/sdk/telemetry/metrics/: what sentry-python's
 # client does in _capture_log and _capture_metric before its batchers take
-# over. Unlike events, they take only the trace, the span and the user of
-# the scope.
+# over. Unlike events, they take only the attributes, the trace, the span,
+# the user and the request of the scope.
 
 # The client's options (read-only), its Sentry::Client::Sender and
 # Sentry::Client::Buffers
@@ -45,14 +46,14 @@ sub capture_log ($self, $log, $scope = undef) {
   return logger->warn("Dropping a log of unknown level '$level'") if !$number;
   return logger->warn('Dropping a log without body') if !defined $log->{body};
 
-  my ($attributes, $body)
-    = _scrubbed($self->options, $scope, $log->{attributes}, "$log->{body}");
+  my $attributes
+    = _normalized($self->options, _with_scope_attributes($scope, $log));
   $self->_buffer(
     log => {
       timestamp       => $log->{timestamp} // Sentry::Clock::now(),
       level           => $level,
       severity_number => $number,
-      body            => $body,
+      body            => "$log->{body}",
       $self->_trace_fields($scope),
       attributes => { $self->_default_attributes($scope), $attributes->%* },
     }
@@ -71,7 +72,8 @@ sub capture_metric ($self, $metric, $scope = undef) {
     $problem)
     if defined $problem;
 
-  my ($attributes) = _scrubbed($self->options, $scope, $metric->{attributes});
+  my $attributes
+    = _normalized($self->options, _with_scope_attributes($scope, $metric));
   my $sequence = $self->_metric_sequence;
   $self->_metric_sequence($sequence + 1);
   $self->_buffer(
@@ -99,46 +101,51 @@ sub _trace_fields ($self, $scope) {
   return (trace_id => $trace_id, defined $span_id ? (span_id => $span_id) : ());
 }
 
-# Like sentry-python, the user only with send_default_pii
+# https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes and
+# https://develop.sentry.dev/sdk/telemetry/metrics/#default-attributes. The
+# user as the application set it, whatever send_default_pii says:
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
 sub _default_attributes ($self, $scope) {
-  my $options = $self->options;
-  my $sdk     = $self->sender->sdk // {};
-  my $user    = ($options->{send_default_pii} && $scope && $scope->user) || {};
+  my $options    = $self->options;
+  my $sdk        = $self->sender->sdk // {};
+  my $user       = ($scope && $scope->user) || {};
+  my $request    = $scope && $scope->request;
   my %attributes = (
-    'sentry.sdk.name'    => $sdk->{name},
-    'sentry.sdk.version' => $sdk->{version},
-    'sentry.environment' => $options->{environment},
-    'sentry.release'     => $options->{release},
-    'server.address'     => $options->{server_name},
-    'user.id'            => defined $user->{id} ? "$user->{id}" : undef,
-    'user.name'          => $user->{username},
-    'user.email'         => $user->{email},
+    'sentry.sdk.name'     => $sdk->{name},
+    'sentry.sdk.version'  => $sdk->{version},
+    'sentry.environment'  => $options->{environment},
+    'sentry.release'      => $options->{release},
+    'sentry.is_localhost' => $request
+      && $request->is_localhost ? true : false,
+    'server.address' => $options->{server_name},
+    'user.id'        => defined $user->{id} ? "$user->{id}" : undef,
+    'user.name'      => $user->{username},
+    'user.email'     => $user->{email},
   );
   return
     map { ($_ => $attributes{$_}) }
     grep { defined $attributes{$_} } keys %attributes;
 }
 
-# The application's attributes are scrubbed like the extra data of an
-# event by the event scrubber in effect, the body of a log by its form
-# (see Sentry::DataScrubber->text) if the scrubber can. References are
-# normalized first like event data: cycles would never end, objects (e.g.
-# URIs) are scrubbed as their string or TO_JSON data.
-sub _scrubbed ($options, $scope, $attributes, $body = undef) {
-  my $normalizer = Sentry::Normalizer->for_event($options);
-  my %normalized = ref $attributes eq 'HASH' ? $attributes->%* : ();
-  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
-  my $scrubber
-    = Sentry::DataScrubber->in_effect($options,
-      $scope ? $scope->session_cookie : ())
-    or return (\%normalized, $body);
+# The attributes of the scopes (merged in their order of precedence, see
+# Sentry::Scope) and those given, which take precedence; as set, so the
+# hooks see them so:
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#scope-precedence
+sub _with_scope_attributes ($scope, $telemetry) {
+  return ($scope ? $scope->attributes : Sentry::Scope::Attributes->new)
+    ->with($telemetry->{attributes});
+}
 
-  my $scrubbed = $scrubber->event({ extra => \%normalized });
-  return (
-    ref $scrubbed eq 'HASH'
-      && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : {},
-    defined $body && $scrubber->can('text') ? $scrubber->text($body) : $body
-  );
+# The application's: sent as given, as the spec demands
+# (https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing);
+# logs the SDK's integrations collect were scrubbed when they collected
+# them. Normalized like event data: cycles would never end, objects (e.g.
+# URIs) are sent as their string or TO_JSON data.
+sub _normalized ($options, $attributes) {
+  my $normalizer = Sentry::Normalizer->for_event($options);
+  my %normalized = $attributes->%*;
+  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
+  return \%normalized;
 }
 
 # The hook sees attributes as they were given; they are typed after it.
@@ -195,8 +202,8 @@ Sentry::Client::Telemetry - Internal: the logs and metrics of a client
 
 Internal; not part of the public API, may change without notice. Backs
 L<Sentry::Client/"capture_log, capture_metric">: validates a log or metric
-value, adds the default attributes and the trace of the scope, scrubs the
-application's attributes and the body of a log, passes it to
+value, adds the default attributes and the trace of the scope, normalizes
+the attributes (sent as the application set them), passes it to
 L<Sentry::SDK/"before_send_log"> or L<Sentry::SDK/"before_send_metric">
 and puts it into the client's buffer (see L<Sentry::Client::Buffers>).
 

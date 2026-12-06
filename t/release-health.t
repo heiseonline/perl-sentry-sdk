@@ -306,14 +306,16 @@ describe 'Release health' => sub {
       is_deeply [$session, sessions], [undef, [application_session(1)]];
     };
 
-    it 'does not count log records' => sub {
+    # https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting
+    it 'counts events at level error, also log records' => sub {
       init();
       Sentry::SDK->capture_event(
         { level => 'error', logentry => { message => 'logged' } });
       Sentry::SDK->capture_event({ level => 'error', message => 'an event' });
+      Sentry::SDK->capture_message('a message', 'error');
       Sentry::SDK->close;
 
-      is_deeply sessions, [application_session(1, errors => 1)];
+      is_deeply sessions, [application_session(1, errors => 2)];
     };
 
     it 'can be ended and started again' => sub {
@@ -375,6 +377,19 @@ describe 'Release health' => sub {
 
       is_deeply [$before, sessions],
         [[], [request_sessions({ exited => 3, errored => 1, unhandled => 1 })]];
+    };
+
+    # Its sender process counts them on and sends them every minute, also
+    # while the worker waits for its next request
+    it 'hands them over at once to a transport that counts them' => sub {
+      stub('Sentry::Transport::Memory', 'aggregates_sessions',
+        sub ($) { !!1 });
+      init();
+      request();
+      request(sub ($) { Sentry::SDK->capture_exception("handled\n") });
+
+      is_deeply sessions,
+        [request_sessions({ exited => 1 }), request_sessions({ errored => 1 })];
     };
 
     # E.g. a CGI script dying, which ends its process

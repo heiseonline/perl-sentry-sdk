@@ -98,6 +98,10 @@ describe 'Sentry::AtExit' => sub {
   };
 
   it 'has the steps of the SDK in this order' => sub {
+    # Registered when loaded: a process serves either CGI or FastCGI
+    require Sentry::Integration::CGI;
+    require Sentry::Integration::FCGI;
+
     is_deeply [Sentry::AtExit->steps],
       [
         'Sentry::Integration::CGI', 'Sentry::Integration::FCGI',

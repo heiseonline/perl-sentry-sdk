@@ -125,6 +125,33 @@ describe 'Sentry::Transport::Delivery::Mojo' => sub {
     is_deeply $sent->(), [1, 0];
   };
 
+  # The idle flusher of Mojolicious::Plugin::SentrySDK: nothing alongside
+  # a pending request, and no connection kept for a minute of nothing
+  it 'tells whether requests are pending' => sub {
+    my @idle;
+    in_loop(sub {
+      push @idle, Sentry::Transport::Delivery::Mojo->is_idle;
+      send_event($transport);
+      push @idle, Sentry::Transport::Delivery::Mojo->is_idle;
+    });
+    $http->respond;
+
+    is_deeply [@idle, Sentry::Transport::Delivery::Mojo->is_idle],
+      [!!1, !!0, !!1];
+  };
+
+  it 'closes the connection of requests sent without keep-alive' => sub {
+    in_loop(sub {
+      send_event($transport);
+      Sentry::Transport::Delivery::Mojo->without_keep_alive(
+        sub { send_event($transport) });
+      send_event($transport);
+    });
+
+    is_deeply [map { $_->{headers}{Connection} } $http->requests->@*],
+      [undef, 'close', undef];
+  };
+
   it 'leaves sending to the blocking sender outside of the loop' => sub {
     send_event($transport);
 

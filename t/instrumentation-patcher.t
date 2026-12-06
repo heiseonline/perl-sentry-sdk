@@ -344,6 +344,31 @@ describe 'Sentry::Instrumentation::Patcher' => sub {
         [['before require', 'patched hello', 'after require'], 1];
     };
 
+    # A module loaded while another one compiles: callbacks it runs may
+    # wait for the other one, which is in %INC already
+    it 'waits for a module still compiling' => sub {
+      my @events;
+      when_loaded('Lazy::Derived' => sub { push @events, 'derived loaded' });
+      when_loaded(
+        'Lazy::Base' => sub {
+          when_loaded(
+            'Lazy::Derived' => sub {
+              push @events, 'patched ' . Lazy::Derived->derived_method;
+            }
+          );
+          when_loaded(
+            'Lazy::Base' => sub {
+              push @events, 'patched ' . Lazy::Base->base_method;
+            }
+          );
+        }
+      );
+      require Lazy::Derived;
+
+      is_deeply \@events,
+        ['patched base', 'derived loaded', 'patched derived'];
+    };
+
     it 'catches up with modules loaded past the hook' => sub {
       my $ran = 0;
       when_loaded('Lazy::Elsewhere' => sub { $ran++ });

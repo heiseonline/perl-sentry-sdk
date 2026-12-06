@@ -18,7 +18,7 @@ use Local::Capture qw(capture);
 use Log::Log4perl::Appender::TestBuffer;
 use Sentry::Integration::Log4perl;
 use Sentry::Integration::Logging;
-use Sentry::JSON qw(decode_json encode_json true);
+use Sentry::JSON qw(decode_json encode_json false true);
 use Sentry::SDK;
 use Sentry::Stacktrace::Registry;
 use Sentry::Test::Clock;
@@ -271,15 +271,34 @@ describe 'Sentry::Integration::Log4perl' => sub {
           attributes      => {
             'code.stacktrace' =>
             { type => 'string', value => join "\n", $stack->@* },
-            'logger.name'        => { type => 'string', value => 'My.App' },
-            'sentry.environment' => { type => 'string', value => 'test' },
-            'sentry.origin'      =>
+            'logger.name'         => { type => 'string',  value => 'My.App' },
+            'sentry.environment'  => { type => 'string',  value => 'test' },
+            'sentry.is_localhost' => { type => 'boolean', value => false },
+            'sentry.origin'       =>
             { type => 'string', value => 'auto.log.log4perl' },
             'sentry.sdk.name' => { type => 'string', value => 'sentry.perl' },
             'sentry.sdk.version' => { type => 'string', value => anything() },
             'server.address'     => { type => 'string', value => anything() },
           },
         }];
+    };
+
+    # The SDK collects the stack trace: scrubbed like the message, also
+    # where the event has it as extra data, which is not scrubbed
+    it 'scrubs credentials in the stack trace' => sub {
+      init(event_level => 'warning', sdk => { enable_logs => 1 });
+      configure_log4perl();
+      call_tracing(Log::Log4perl->get_logger('My::App'),
+        'logcluck', 'Bearer abc123def');
+      my (undef, $stack) = written_trace();
+      Sentry::SDK->flush;
+      my @scrubbed = map {s/abc123def/[Filtered]/r} $stack->@*;
+
+      is_deeply [
+        events()->[0]{extra}{stack},
+        $transport->logs->[0]{attributes}{'code.stacktrace'}{value},
+        ],
+        [\@scrubbed, join "\n", @scrubbed];
     };
 
     it 'keeps all lines of the message as message' => sub {
@@ -391,6 +410,7 @@ log4perl.appender.Null = Log::Log4perl::Appender::TestBuffer
 log4perl.appender.Null.layout = SimpleLayout
 CONF
 my $log = Log::Log4perl->get_logger('My::App');
+require Sentry::Integration::Log4perl;
 Local::EventsAtExit->init({
   integrations => [Sentry::Integration::Log4perl->new(event_level => 'error')]
 });

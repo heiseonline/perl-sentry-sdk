@@ -18,6 +18,10 @@ has backoff        => sub { Sentry::Transport::Backoff->new };
 has client_reports => sub { Sentry::Transport::ClientReports->new };
 has rate_limits    => sub { Sentry::Transport::RateLimits->new };
 
+# The logs in requests taken by a delivery and not yet done, e.g. pending
+# in the background of Mojo::IOLoop
+has pending_logs => 0;
+
 # When client reports were sent last, by the monotonic clock
 has reported_at => sub { Sentry::Clock::monotonic() };
 

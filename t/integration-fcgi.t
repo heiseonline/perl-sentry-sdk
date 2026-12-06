@@ -985,7 +985,10 @@ describe 'Sentry::Integration::FCGI' => sub {
         use parent 'CGI::Application';
         use CGI::Application::Plugin::Sentry;
         use POSIX ();
-        sub cgiapp_init { $_[0]->param(sentry_options => {}) }
+        # Its session would go to the DSN from the sender process at once
+        sub cgiapp_init {
+          $_[0]->param(sentry_options => { auto_session_tracking => 0 });
+        }
         sub setup { $_[0]->run_modes(start => 'options') }
         sub options {
           my $options = Sentry::SDK->get_client->get_options;

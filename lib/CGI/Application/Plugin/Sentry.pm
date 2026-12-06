@@ -3,10 +3,12 @@ use Sentry::Base;
 
 use Scalar::Util                        qw(blessed refaddr reftype);
 use Sentry::Integration::CGIApplication ();
+use Sentry::Logger                      qw(logger);
 use Sentry::Options                     ();
 use Sentry::Scope                       ();
 use Sentry::SDK                         ();
 use Sentry::Stacktrace                  ();
+use Sentry::Try                         qw(try_catch);
 
 Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
   kind => Sentry::Stacktrace::SDK_CODE);
@@ -47,9 +49,48 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
     my $dump = _canonical(Sentry::Options->with_env($options));
     return if defined $initialized_with && $dump eq $initialized_with;
 
-    Sentry::SDK->init({
-      $options->%*, map { ($_ => _dispatcher($_, \%latest)) } keys %latest });
+    # Not tried again with the same options: the request is no place to die
+    # over the configuration, nor to retry it at every request
     $initialized_with = $dump;
+    my $previous = Sentry::Scope->get_global_scope->client;
+    try_catch(
+      sub {
+        Sentry::SDK->init({
+          $options->%*,
+          map { ($_ => _dispatcher($_, \%latest)) } keys %latest
+        });
+      },
+      sub ($error) {
+        _report_failed_init($error);
+        _turn_off($previous);
+      }
+    );
+    return;
+  }
+}
+
+# A client of earlier options would go on as if configured. init may have
+# replaced the previous one before it died, without closing it.
+sub _turn_off ($previous) {
+  my $global = Sentry::Scope->get_global_scope;
+  my %open   = map { (refaddr $_ => $_) } grep {defined} $global->client,
+    $previous;
+  $global->set_client(undef);
+  $_->close for values %open;
+  return;
+}
+
+# Once per process and error, loud also without debug
+{
+  my %reported;
+
+  sub _report_failed_init ($error) {
+    $error =~ s/ at \S+ line \d+\.\n\z//;
+    return if $reported{$error}++;
+    logger->error(__PACKAGE__
+        . " could not initialize Sentry::SDK, serving requests without it: $error"
+    );
+    return;
   }
 }
 
@@ -154,6 +195,13 @@ C<SENTRY_MAX_BREADCRUMBS>, C<SENTRY_SEND_DEFAULT_PII>). Under FastCGI they
 are read from the environment of the process, as it was when the SDK was
 loaded; variables the web server passes with a request (e.g. nginx's
 C<fastcgi_param>, mod_fcgid's C<SetEnv>) take precedence. Load the SDK before the first request, e.g. with C<use>.
+
+If C<init> dies on the options (see L<Sentry::SDK/"init">), the request
+is served without Sentry: the plugin logs the error at level error, also
+without C<debug>, once per process and error, and the SDK stays off,
+also a client of earlier options. It is not initialized again until the
+options change. Initialize the SDK at startup instead (e.g. in the
+dispatch script) to have a misconfiguration stop the process.
 
 Applications without C<sentry_options> keep the SDK as another application
 of the process initialized it, or initialize it from the environment

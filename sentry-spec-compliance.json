@@ -1,0 +1,273 @@
+{
+  "$schema": "https://develop.sentry.dev/schemas/spec-compliance.json",
+  "sdk": "perl-sentry-sdk",
+  "last_updated": "2026-12-06",
+  "specs": {
+    "sdk/foundations/client": {
+      "version": "3.0.0",
+      "sections": {
+        "client-lifecycle": "3.0.0",
+        "client-resolution": "3.0.0",
+        "event-pipeline": "3.0.0"
+      }
+    },
+    "sdk/foundations/client/configuration": {
+      "version": "0.0.0",
+      "sections": {
+        "debug-mode": "1.0.0",
+        "environment-variables": "1.0.0",
+        "event-sampling": "1.0.0"
+      }
+    },
+    "sdk/foundations/client/hooks": {
+      "version": "0.0.0",
+      "sections": {
+        "before-breadcrumb-hook": "1.1.1",
+        "before-send-check-in-hook": "1.1.1"
+      },
+      "non_applicable": {
+        "before-send-transaction-hook": "Applies to transaction events; the SDK sends no transactions, only streamed spans."
+      }
+    },
+    "sdk/foundations/client/integrations": {
+      "version": "0.0.0",
+      "sections": {
+        "integration-configuration": "1.0.0"
+      }
+    },
+    "sdk/foundations/client/integrations/feature-flags": {
+      "version": "0.0.0",
+      "sections": {
+        "feature-flag-tracking": "1.0.2"
+      }
+    },
+    "sdk/foundations/state-management/scopes": {
+      "version": "0.0.0",
+      "sections": {
+        "client-resolution": "1.15.0",
+        "copy-on-write": "1.15.0",
+        "current-scope": "1.15.0",
+        "global-scope": "1.15.0",
+        "isolation-scope": "1.15.0",
+        "propagation-context": "1.15.0",
+        "scope-attributes": "1.15.0",
+        "scope-breadcrumbs": "1.15.0",
+        "scope-data-application": "1.15.0",
+        "scope-data-methods": "1.15.0"
+      },
+      "non_applicable": {
+        "otel-context-alignment": "Applies to SDKs built on OpenTelemetry; this SDK does not use OpenTelemetry for instrumentation or context propagation."
+      }
+    },
+    "sdk/foundations/state-management/scopes/attributes": {
+      "version": "0.0.0",
+      "sections": {
+        "attribute-structure": "1.6.0",
+        "complex-types": "1.6.0",
+        "primitive-types": "1.6.0",
+        "removing-attributes": "1.6.0",
+        "setting-attributes": "1.6.0"
+      },
+      "non_applicable": {
+        "units": "Lists unit names, which are not supported in the product yet; it requires no SDK behavior."
+      }
+    },
+    "sdk/foundations/state-management/scopes/breadcrumbs": {
+      "version": "0.0.0",
+      "sections": {
+        "before-breadcrumb": "1.1.0",
+        "breadcrumb-types": "1.1.0"
+      }
+    },
+    "sdk/foundations/trace-propagation": {
+      "version": "0.0.0",
+      "sections": {
+        "continue-trace": "1.9.0",
+        "default-propagation": "1.9.0",
+        "deferred-sampling": "1.9.0",
+        "environment-variables": "1.9.0",
+        "get-trace-data": "1.9.0",
+        "incoming-propagation": "1.9.0",
+        "outgoing-propagation": "1.9.0",
+        "propagated-random-value": "1.9.0",
+        "propagation-decision-matrix": "1.9.0",
+        "sampling-decision-propagation": "1.9.0",
+        "sentry-trace-header": "1.9.0",
+        "sentry-trace-sampled": "1.9.0",
+        "start-new-trace": "1.9.0",
+        "strict-trace-continuation": "1.9.0",
+        "trace-data-on-events": "1.9.0",
+        "trace-propagation-targets": "1.9.0"
+      }
+    },
+    "sdk/foundations/trace-propagation/dynamic-sampling-context": {
+      "version": "0.0.0",
+      "sections": {
+        "baggage-header": "1.4.0",
+        "dsc-specification": "1.4.0",
+        "envelope-header": "1.4.0"
+      }
+    },
+    "sdk/telemetry/attachments": {
+      "version": "0.0.0",
+      "sections": {
+        "attachment-types": "1.8.1",
+        "configuration-options": "1.8.1",
+        "sdk-api": "1.8.1",
+        "standard-attachments": "1.8.1",
+        "wire-standard-attachment": "1.8.1"
+      },
+      "non_applicable": {
+        "screenshots": "Server-side SDK without a user interface to capture.",
+        "view-hierarchy": "Server-side SDK without a user interface to capture."
+      }
+    },
+    "sdk/telemetry/check-ins": {
+      "version": "0.0.0",
+      "sections": {
+        "capture-check-in": "1.6.0",
+        "check-in-lifecycle": "1.6.0",
+        "check-in-payload": "1.6.0",
+        "hooks": "1.6.0",
+        "monitor-upsert": "1.6.0",
+        "monitor-wrapper": "1.6.0",
+        "trace-context-linking": "1.6.0",
+        "zero-uuid-update": "1.6.0"
+      }
+    },
+    "sdk/telemetry/client-reports": {
+      "version": "0.0.0",
+      "sections": {
+        "configuration": "1.26.0",
+        "core-operation": "1.26.0",
+        "discard-reasons": "1.26.0",
+        "log-byte-outcomes": "1.26.0",
+        "metric-byte-outcomes": "1.26.0",
+        "network-429": "1.26.0",
+        "network-discarded-quantity": "1.26.0",
+        "network-error-responses": "1.26.0",
+        "network-processing-failures": "1.26.0",
+        "network-success": "1.26.0",
+        "network-transport-errors": "1.26.0",
+        "payload-structure": "1.26.0",
+        "relay-outcome-types": "1.26.0",
+        "sdk-recommendations": "1.26.0"
+      },
+      "non_applicable": {
+        "custom-transports": "Makes client reports optional for custom transports and requires no behavior.",
+        "legacy-events": "Applies to SDKs sending legacy events; this SDK only sends envelopes.",
+        "span-outcomes": "Applies to dropped transactions. The SDK sends no transactions, only streamed spans, which are counted individually."
+      }
+    },
+    "sdk/telemetry/errors": {
+      "version": "0.0.0",
+      "sections": {
+        "chained-exceptions": "1.8.1",
+        "exception-groups": "1.8.1",
+        "in-app-frames": "1.8.1",
+        "local-variables": "1.8.1",
+        "source-context": "1.8.1",
+        "uncaught-exception-handler": "1.8.1"
+      },
+      "non_applicable": {
+        "desymbolication": "Perl is interpreted: stack traces carry the original package, sub and file names, nothing to desymbolicate.",
+        "startup-crash-detection": "Recommended for mobile and desktop SDKs; this is a server-side SDK."
+      }
+    },
+    "sdk/telemetry/feedbacks": {
+      "version": "0.0.0",
+      "sections": {
+        "backend-platforms": "1.5.0",
+        "feedback-payload": "1.5.0",
+        "file-attachments": "1.5.0"
+      },
+      "non_applicable": {
+        "replay-manual-api-sampling-timing": "Requires Session Replay, which does not exist for server-side Perl applications.",
+        "replay-widget-sampling-timing": "Requires Session Replay and a feedback widget, neither of which exists for server-side Perl applications.",
+        "session-replay-flush": "Session Replay does not exist for server-side Perl applications.",
+        "user-facing-platforms": "Applies to mobile, desktop and browser SDKs; this is a server-side SDK."
+      }
+    },
+    "sdk/telemetry/logs": {
+      "version": "0.0.0",
+      "sections": {
+        "auto-emitted-logs": "4.0.0",
+        "backend-attributes": "4.0.0",
+        "buffering": "4.0.0",
+        "client-reports": "4.0.0",
+        "data-category-rate-limiting": "4.0.0",
+        "debug-mode": "4.0.0",
+        "default-attributes": "4.0.0",
+        "initialization-options": "4.0.0",
+        "log-envelope-item": "4.0.0",
+        "log-ordering": "4.0.0",
+        "log-payload": "4.0.0",
+        "log-processing-pipeline": "4.0.0",
+        "logger-api": "4.0.0",
+        "sdk-integration-origin": "4.0.0",
+        "sdk-integrations": "4.0.0",
+        "threading-concurrency": "4.0.0",
+        "tracing-association": "4.0.0",
+        "user-agent-parsing": "4.0.0",
+        "user-attributes": "4.0.0"
+      },
+      "non_applicable": {
+        "mobile-native-attributes": "Applies to mobile and native SDKs only.",
+        "otel-log-format": "Describes the alternative otel_log item; the SDK sends logs as log items only.",
+        "replay-association": "Session Replay does not exist for server-side Perl applications."
+      }
+    },
+    "sdk/telemetry/metrics": {
+      "version": "0.0.0",
+      "sections": {
+        "auto-emitted-metrics": "3.2.0",
+        "backend-attributes": "3.2.0",
+        "buffering": "3.2.0",
+        "client-reports": "3.2.0",
+        "data-category-rate-limiting": "3.2.0",
+        "debug-logging": "3.2.0",
+        "default-attributes": "3.2.0",
+        "initialization-options": "3.2.0",
+        "metric-ordering": "3.2.0",
+        "metric-payload": "3.2.0",
+        "processing-pipeline": "3.2.0",
+        "trace-metric-envelope": "3.2.0",
+        "tracing-association": "3.2.0",
+        "user-attributes": "3.2.0"
+      },
+      "non_applicable": {
+        "browser-attributes": "Applies to browser SDKs only.",
+        "replay-association": "Session Replay does not exist for server-side Perl applications."
+      }
+    },
+    "sdk/telemetry/sessions": {
+      "version": "0.0.0",
+      "sections": {
+        "attribute-immutability": "1.7.1",
+        "auto-session-tracking": "1.7.1",
+        "end-session": "1.7.1",
+        "error-counting": "1.7.1",
+        "session-aggregates-payload": "1.7.1",
+        "session-lifecycle": "1.7.1",
+        "session-modes": "1.7.1",
+        "session-update-payload": "1.7.1",
+        "start-session": "1.7.1",
+        "terminal-states": "1.7.1"
+      }
+    },
+    "sdk/telemetry/spans": {
+      "version": "0.0.0",
+      "sections": {
+        "data-scrubbing": "1.2.0",
+        "noop-span": "1.2.0",
+        "span-buffer": "1.2.0",
+        "span-links": "1.2.0",
+        "span-on-scope": "1.2.0",
+        "trace-propagation": "1.2.0"
+      },
+      "non_applicable": {
+        "trace-lifecycle-option": "Applies to SDKs supporting both transactions and span streaming; this SDK only streams spans."
+      }
+    }
+  }
+}

@@ -258,6 +258,8 @@ Sentry::Integration::DieHandler - Stack traces and uncaught exceptions
 =head1 SYNOPSIS
 
   # Enabled by default; without capturing uncaught exceptions:
+  use Sentry::Integration::DieHandler;
+
   Sentry::SDK->init({
     integrations =>
       [Sentry::Integration::DieHandler->new(capture_uncaught => 0)],

@@ -50,7 +50,8 @@ use constant _COMMON => {
     qw(sentry.segment.id sentry.segment.name sentry.trace_lifecycle
     sentry.sdk.name sentry.sdk.version sentry.origin sentry.op
     sentry.platform sentry.release sentry.environment os.name user.id
-    user.email user.ip_address user.name user_agent.original)
+    user.email user.ip_address user.name user_agent.original
+    sentry.is_localhost)
 };
 
 # The attributes of a sent span (see sent_spans) an integration recorded

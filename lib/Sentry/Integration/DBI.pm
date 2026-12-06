@@ -528,6 +528,8 @@ and, as far as the data source names them, C<db.namespace> (the
 database), C<server.address> and C<server.port>; never its credentials. Bind values are only recorded with
 L<Sentry::SDK/"record_sql_params">.
 
+  use Sentry::Integration::DBI;
+
   Sentry::SDK->init({
     integrations => [Sentry::Integration::DBI->new(breadcrumbs => 0)],
   });

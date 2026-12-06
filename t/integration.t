@@ -3,6 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
+use HTTP::Tiny;
 use LWP::UserAgent;
 use Sentry::Client;
 use Sentry::Integration;
@@ -70,14 +71,15 @@ describe 'disabled_integrations' => sub {
     my $client = Sentry::Client->new(
       _options => {
         integrations          => [$custom],
-        disabled_integrations => ['Sentry::Integration::DBI', $custom],
+        disabled_integrations => ['Sentry::Integration::HttpTiny', $custom],
       }
     );
-    my %classes = map { (ref $_ => 1) } $client->integrations->@*;
+    my %classes = map { (ref $_ => 1) } $client->integrations->all;
 
+    # Of the modules this test loaded
     is_deeply [
-      @classes{qw(Sentry::Integration::DBI My::Integration)},
-      $classes{'Sentry::Integration::Redis'}
+      @classes{qw(Sentry::Integration::HttpTiny My::Integration)},
+      $classes{'Sentry::Integration::LwpUserAgent'}
       ],
       [undef, undef, 1];
   };
@@ -121,7 +123,10 @@ describe 'An integration' => sub {
   # A global one would also run for the events of clients without the
   # integration: they process events with process_event instead
   it 'of the SDK adds no global event processor' => sub {
-    Sentry::Integration->setup(Sentry::Integration->resolve({}));
+    Sentry::Integration->setup([
+      map { Sentry::Integration->load($_); $_->new }
+        Sentry::Integration->default_classes
+    ]);
 
     is_deeply Sentry::Scope::get_global_event_processors(), [];
   };
