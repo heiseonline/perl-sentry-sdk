@@ -32,6 +32,7 @@ my %DEFAULTS = (
   attach_stacktrace           => 0,
   auto_session_tracking       => 1,
   batch_flush_interval        => 5,
+  context_tags                => [],
   enable_logs                 => 0,
   environment                 => 'production',
   http_timeout                => 2,
@@ -50,6 +51,8 @@ my %DEFAULTS = (
   send_client_reports         => 1,
   shutdown_timeout            => 2,
   server_name                 => hostname(),
+  trace_ignore_status_codes   => [],
+  trace_options_requests      => 0,
   transport_compression_level => 6,
   transport_queue_size        => 100,
   trust_incoming_sampling     => 1,
@@ -197,7 +200,10 @@ describe 'Sentry::Options' => sub {
       sample_rate                 => 0.5,
       server_name                 => 'web1',
       trace_propagation_targets   => ['example.com', qr/^https:/],
+      trace_ignore_status_codes   => [404, [500, 599], [301, 301]],
+      trace_options_requests      => !!1,
       traces_sample_rate          => 0,
+      context_tags                => ['request_id', 'tenant'],
       transport_compression_level => 0,
       shutdown_timeout            => 0,
       transport_queue_size        => 1,
@@ -256,6 +262,27 @@ describe 'Sentry::Options' => sub {
         'a filter of ignore_spans needs a name or attributes',
         'the attributes of a filter of ignore_spans are no hash',
         'lists in a filter of ignore_spans match equal lists, without regexes',
+      ];
+  };
+
+  # Spec: telemetry/traces/#traceignorestatuscodes, integers and inclusive
+  # ranges as pairs
+  it 'refuses status codes it cannot match' => sub {
+    is_deeply [
+      map { error_of({ trace_ignore_status_codes => $_ }) } 404,
+      [99], [600], [404.5], [[500]],
+      [[500, 599, 600]],
+      [[599, 500]], [undef],
+      ],
+      [
+          q{Invalid option trace_ignore_status_codes, '404': }
+        . 'not a list of HTTP status codes and ranges [from, to]',
+        (
+          map {
+              'Invalid option trace_ignore_status_codes, an ARRAY reference: '
+            . 'not a list of HTTP status codes and ranges [from, to]'
+          } 1 .. 7
+        ),
       ];
   };
 

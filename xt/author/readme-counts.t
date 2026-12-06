@@ -14,7 +14,7 @@ my %not_a_library = map { ("Sentry::Integration::$_" => 1) } qw(
   CGI CGIApplication FCGI ModPerl NetServer
   Log4perl MojoLog
   AnyEvent Coro Future IOAsync MojoIOLoop
-  DieHandler HiddenFrames Subprocess
+  DieHandler HiddenFrames Modules Subprocess
 );
 
 my @unknown

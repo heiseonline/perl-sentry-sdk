@@ -8,7 +8,7 @@ BEGIN {
 
 use Future;
 use Local::Event qw(message_event);
-use Local::Match qw(is_matching timestamp);
+use Local::Match qw(is_matching of_type timestamp);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -145,6 +145,7 @@ describe 'Sentry::Integration::Future with '
         message_event(
           message     => 'finished',
           tags        => { unit => 'job' },
+          modules     => of_type('HASH'),
           breadcrumbs =>
           { values => [{ message => 'started', timestamp => timestamp() }] },
         )

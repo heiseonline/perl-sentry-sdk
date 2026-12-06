@@ -24,12 +24,24 @@ has propagated_sampled => undef;
 
 has _ended => !!0;
 
-sub has_ended ($self) { return $self->_ended }
-sub ignore    ($self) {$self}
+sub has_ended ($self)    { return $self->_ended }
+sub ignore    ($self)    {$self}
+sub drop      ($self, @) {$self}
 
-sub is_ignored ($self) {
+sub drop_reason ($self) {
   my $parent = $self->parent;
-  return $parent ? $parent->is_ignored : !!0;
+  return $parent ? $parent->drop_reason : undef;
+}
+
+# The root of a unit of work that is not traced at all (e.g. an OPTIONS
+# request, see Sentry::SDK/trace_options_requests), started and active in
+# the scopes given: nothing in it is recorded or counted as discarded.
+# Outgoing requests pass on the caller's decision, if any. %args: name,
+# propagation_context, scopes (isolation and current).
+sub start_untraced ($class, %args) {
+  my ($isolation, $current) = (delete $args{scopes})->@*;
+  Sentry::Scope->get_client->before_start_root_span;
+  return $class->new(%args)->_start_in($isolation, $current, !!1);
 }
 sub sampled      ($self) { !!0 }
 sub is_recording ($self) { !!0 }
@@ -144,5 +156,18 @@ Used by the SDK; not part of the public API, may change without notice.
 The recorded span an ignored span stands in for, the discard reason of
 the client reports, and whether the trace of a root passes on a negative
 sampling decision.
+
+=head2 start_untraced
+
+  my $root = Sentry::Tracing::NoopSpan->start_untraced(
+    name                => 'OPTIONS /',
+    propagation_context => $propagation_context,
+    scopes              => [$isolation_scope, $current_scope],
+  );
+
+Starts the root of a unit of work that is not traced at all, active in
+the scopes given: spans started in it are not recorded, nothing is
+counted as discarded, and outgoing requests pass on the decision of the
+caller, if any, else leave it to the services they call.
 
 =cut

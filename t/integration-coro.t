@@ -112,8 +112,13 @@ describe 'Sentry::Integration::Coro' => sub {
           [main => 'main'],
         ],
         [
-          map { message_event(message => $_, tags => { unit => $_ }) }
-          'a inner',
+          map {
+            message_event(
+              message => $_,
+              tags    => { unit => $_ },
+              modules => of_type('HASH')
+            )
+          } 'a inner',
           'b inner'
         ],
         'process'

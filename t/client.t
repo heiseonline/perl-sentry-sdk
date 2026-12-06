@@ -202,7 +202,7 @@ describe 'Sentry::Client' => sub {
         [sort keys $event->{contexts}{trace}->%*],
         ],
         [
-          [qw(contexts environment event_id level message platform
+          [qw(contexts environment event_id level message modules platform
             server_name timestamp)],
           [qw(op span_id trace_id)],
         ];

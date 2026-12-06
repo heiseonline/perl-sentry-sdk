@@ -34,13 +34,14 @@ my %VALIDATORS = (
       enable_db_query_source enable_logs group_by_context_line
       include_local_variables
       include_source_context record_sql_params send_client_reports
-      send_default_pii strict_trace_continuation trust_incoming_sampling)
+      send_default_pii strict_trace_continuation trace_options_requests
+      trust_incoming_sampling)
   ),
   (
     map { ($_ => \&_string) }
       qw(dist environment project_root release server_name)
   ),
-  (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
+  (map { ($_ => \&_strings) } qw(context_tags in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
   batch_flush_interval        => \&_batch_flush_interval,
   ca_certs                    => \&_readable_file,
@@ -64,6 +65,7 @@ my %VALIDATORS = (
   sample_rate                 => \&_rate,
   shutdown_timeout            => \&_non_negative_number,
   source_context_exclude      => \&_patterns,
+  trace_ignore_status_codes   => \&_status_codes,
   trace_propagation_targets   => \&_patterns,
   traces_sample_rate          => \&_rate,
   transport                   => \&_transport,
@@ -93,6 +95,7 @@ my %DEFAULTS = (
   attach_stacktrace           => sub {0},
   auto_session_tracking       => sub {1},
   batch_flush_interval        => \&_DEFAULT_BATCH_FLUSH_INTERVAL,
+  context_tags                => sub { [] },
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
   environment                 => sub {'production'},
@@ -113,6 +116,8 @@ my %DEFAULTS = (
   send_client_reports         => sub {1},
   shutdown_timeout            => \&_DEFAULT_SHUTDOWN_TIMEOUT,
   server_name                 => \&_hostname,
+  trace_ignore_status_codes   => sub { [] },
+  trace_options_requests      => sub {0},
   transport_compression_level => \&_DEFAULT_COMPRESSION_LEVEL,
   transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
   trust_incoming_sampling     => sub {1},
@@ -377,6 +382,25 @@ sub _strings ($value) {
   die "not a string or a list of strings\n"
     if any { !defined || ref } $strings->@*;
   return [$strings->@*];
+}
+
+# HTTP status codes and inclusive ranges of them as [from, to]. Not a
+# single code: [500, 599] would be two codes or a range.
+use constant _STATUS_CODE => qr/\A[1-5][0-9]{2}\z/;
+
+sub _status_codes ($value) {
+  my $invalid = "not a list of HTTP status codes and ranges [from, to]\n";
+  die $invalid if ref $value ne 'ARRAY';
+  my @codes;
+  for my $code ($value->@*) {
+    my @range = ref $code eq 'ARRAY' ? $code->@* : ($code);
+    die $invalid
+      if (ref $code && @range != 2)
+      || any { !defined || ref || $_ !~ _STATUS_CODE } @range;
+    die $invalid if @range == 2 && $range[0] > $range[1];
+    push @codes, ref $code ? [map { 0+ $_ } @range] : 0+ $code;
+  }
+  return \@codes;
 }
 
 # An empty DSN turns the SDK off on purpose
