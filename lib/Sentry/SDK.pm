@@ -1149,11 +1149,14 @@ they carry an exception; an exception at level C<warning> does not count
 either (see
 L<error counting|https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting>).
 Events dropped by L</ignore_errors>, event processors or L</before_send> do
-not count (the session of a process that dies of an exception crashes all
-the same), those dropped by rate limits do, and so do those dropped by
+not count, those dropped by rate limits do, and so do those dropped by
 L</sample_rate>, which runs after L</before_send> (see
 L<session update filtering|https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-filtering>);
-a crash sampling drops is sent without its event. A program that is killed
+a crash sampling drops is sent without its event. One deviation on
+purpose: a process that dies of an exception ends its session as
+C<crashed> even if a filter dropped the exception's event. The process is
+gone whatever the filter says; dropping the event must not make the
+release look healthier than it is. A program that is killed
 (C<kill -9>, C<POSIX::_exit>) sends no session, nor does a request the
 integration never sees the end of.
 
