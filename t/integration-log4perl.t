@@ -282,6 +282,24 @@ describe 'Sentry::Integration::Log4perl' => sub {
         }];
     };
 
+    # The SDK collects the stack trace: scrubbed like the message, also
+    # where the event has it as extra data, which is not scrubbed
+    it 'scrubs credentials in the stack trace' => sub {
+      init(event_level => 'warning', sdk => { enable_logs => 1 });
+      configure_log4perl();
+      call_tracing(Log::Log4perl->get_logger('My::App'),
+        'logcluck', 'Bearer abc123def');
+      my (undef, $stack) = written_trace();
+      Sentry::SDK->flush;
+      my @scrubbed = map {s/abc123def/[Filtered]/r} $stack->@*;
+
+      is_deeply [
+        events()->[0]{extra}{stack},
+        $transport->logs->[0]{attributes}{'code.stacktrace'}{value},
+        ],
+        [\@scrubbed, join "\n", @scrubbed];
+    };
+
     it 'keeps all lines of the message as message' => sub {
       my $log = Log::Log4perl->get_logger('My::App');
       call_tracing($log, 'logcluck', "first\nsecond");

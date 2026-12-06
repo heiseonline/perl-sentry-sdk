@@ -10,7 +10,7 @@ use Sentry::JSON          qw(decode_json encode_json);
 use Sentry::Scope         ();
 use Sentry::URL           ();
 use Sentry::Try           qw(try_catch);
-use Sentry::Util          qw(parameterize_key);
+use Sentry::Util          qw(parameterize_key trim);
 
 use constant _FILTERED => '[Filtered]';
 
@@ -54,6 +54,16 @@ use constant _SENSITIVE_WORDS => qr/
   # Its login cookies, not "logged_in" flags
   | \A_wordpress_(?:logged_in|sec)_
 /x;
+
+# The sensitive denylist of the spec for the names of HTTP data (headers,
+# cookies, query and body parameters), matched anywhere in the name and in
+# any case, as it demands: "author" and "keyword" too. Not for other data,
+# e.g. variables, where words like "keys" are common.
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#sensitive-denylist
+use constant _SPEC_DENYLIST => qr/
+    auth|token|secret|password|passwd|pwd|key|jwt|bearer|sso|saml|csrf|xsrf
+  | credentials|session|sid|identity
+/xi;
 
 # "code" is a credential in OAuth flows only: the authorization code, sent
 # with these to the redirect URI or the token endpoint
@@ -164,6 +174,10 @@ sub _is_sensitive ($self, $name) {
     : 0;
 }
 
+sub is_sensitive_http ($self, $name) {
+  return $self->is_sensitive($name) || $name =~ _SPEC_DENYLIST;
+}
+
 # Keys of personal data, filtered in the application's event data without
 # send_default_pii, besides the headers: those of sentry-python's
 # DEFAULT_PII_DENYLIST
@@ -238,7 +252,7 @@ sub _header_value ($self, $name, $value) {
     if ref $value eq 'ARRAY';
   return $value if !defined $value;
   return _FILTERED
-    if $self->is_sensitive($name) || exists _COOKIE_HEADERS->{$name};
+    if $self->is_sensitive_http($name) || exists _COOKIE_HEADERS->{$name};
 
   return _FILTERED if exists _PII_HEADERS->{$name} && !$self->send_default_pii;
   return $self->url($value) if exists _URL_HEADERS->{$name};
@@ -255,11 +269,20 @@ sub _cookie_header ($self, $value) {
   return join ';', map { $self->_cookie_segment($_) } split /;/, $value, -1;
 }
 
+# A segment, or the first part of one, without "=" (or with an empty name)
+# is a nameless cookie: the token is its value, which no name tells to be
+# harmless. Parts after
+# a comma without "=" belong to the value before.
 sub _cookie_segment ($self, $segment) {
   my @kept;
   for my $part (split /,/, $segment, -1) {
     my $equals = index $part, '=';
-    if ($equals >= 0 && $self->is_sensitive(substr $part, 0, $equals)) {
+    if ($equals < 0 && !@kept && $part =~ /\S/) {
+      push @kept, ($part =~ /\A(\s*)/)[0] . _FILTERED;
+      next;
+    }
+    my $name = $equals >= 0 ? trim(substr $part, 0, $equals) : undef;
+    if (defined $name && ($name eq '' || $self->is_sensitive_http($name))) {
       my ($spaces) = substr($part, $equals + 1) =~ /\A(\s*)/;
       return join ',', @kept,
         substr($part, 0, $equals + 1) . $spaces . _FILTERED;
@@ -269,9 +292,16 @@ sub _cookie_segment ($self, $segment) {
   return join ',', @kept;
 }
 
+# Nameless cookies come under the empty name
 sub cookies ($self, $cookies) {
   return undef unless $self->send_default_pii;
-  return $self->params($cookies);
+  return $self->_scrub($cookies, $self->_cookie_value);
+}
+
+sub _cookie_value ($self) {
+  return sub ($name, $) {
+    $name eq '' || $self->is_sensitive_http($name) ? _FILTERED : ();
+  };
 }
 
 sub env ($self, $env) {
@@ -280,9 +310,15 @@ sub env ($self, $env) {
   return { map { ($_ => $env->{$_}) } grep { defined $env->{$_} } @names };
 }
 
+# Any data, by the names in it: not the names of HTTP data
+sub data ($self, $data) {
+  return $self->_scrub($data);
+}
+
 # Query string or form parameters, possibly nested (JSON)
 sub params ($self, $params) {
-  return $self->_scrub($params);
+  return $self->_scrub($params,
+    sub ($name, $) { $self->is_sensitive_http($name) ? _FILTERED : () });
 }
 
 # Returns undef if the body is empty or too big to be sent. A body too big
@@ -551,7 +587,7 @@ sub _query_pair ($self, $oauth_code) {
 
 # A parameter may be sensitive by the others: the code of an OAuth flow
 sub _is_sensitive_param ($self, $name, $oauth_code) {
-  return $self->is_sensitive($name) || ($oauth_code && $name eq 'code');
+  return $self->is_sensitive_http($name) || ($oauth_code && $name eq 'code');
 }
 
 # $scrubbed_value for the names (keys of the hash) together, which may be
@@ -569,10 +605,13 @@ sub _is_oauth_flow ($names) {
   return exists $names->{code} && any { exists $names->{$_} } _OAUTH_FLOW_NAMES;
 }
 
-# What the application sets on an event, like sentry-python's
-# EventScrubber: request, extra, user, the data of breadcrumbs, and the
-# variables of stack trace frames; not contexts and tags. The request the SDK collected was scrubbed
-# already, which changes nothing here.
+# What the SDK collected for an event: the request, the data and messages
+# of breadcrumbs, the message, the parameters of a message template, the
+# variables of stack trace frames, and the data of spans (as
+# sentry-python's EventScrubber gets them). Not what the application sets
+# on the scope: user, extra data, contexts and tags are sent as they are
+# set, as the spec demands:
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
 sub event ($self, $event) {
 
   # The answers of is_sensitive of one event: a scrubber given as option
@@ -580,19 +619,19 @@ sub event ($self, $event) {
   $self->{_sensitive} = {};
   $self->{_key_kinds} = {};
   my %scrubbed = $event->%*;
-  for my $key (qw(extra user)) {
-    $scrubbed{$key} = $self->_scrub_event_data($event->{$key})
-      if ref $event->{$key} eq 'HASH';
-  }
   $scrubbed{breadcrumbs}
     = [map { $self->_with_scrubbed_data($_) } $event->{breadcrumbs}->@*]
     if ref $event->{breadcrumbs} eq 'ARRAY';
+  $scrubbed{spans}
+    = [map { $self->_with_scrubbed_data($_) } $event->{spans}->@*]
+    if ref $event->{spans} eq 'ARRAY';
   $scrubbed{logentry} = $self->_logentry($event->{logentry})
     if ref $event->{logentry} eq 'HASH';
   $scrubbed{message} = $self->text($event->{message})
     if defined $event->{message};
   $scrubbed{request} = $self->_request($event->{request})
     if ref $event->{request} eq 'HASH';
+
   for my $key (qw(exception threads)) {
     my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
     next if ref $values ne 'ARRAY';
@@ -616,12 +655,16 @@ sub _with_scrubbed_data ($self, $item) {
   return \%scrubbed;
 }
 
+# With parameters, the message is their template: a parameterized form,
+# which must not be scrubbed (only the parameters and the text formatted
+# with them are).
+# https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
 sub _logentry ($self, $logentry) {
-  my %scrubbed = $logentry->%*;
+  my %scrubbed      = $logentry->%*;
+  my $params        = $logentry->{params};
+  my $parameterized = ref $params eq 'ARRAY' ? $params->@* : ref $params;
   defined $logentry->{$_} and $scrubbed{$_} = $self->text($logentry->{$_})
-    for qw(message formatted);
-  # Positional: no list of named arguments
-  my $params = $logentry->{params};
+    for $parameterized ? 'formatted' : qw(message formatted);
   $scrubbed{params}
     = ref $params eq 'ARRAY'
     ? [map { ref $_ ? $self->_scrub_event_data($_) : $self->text($_) } @$params]
@@ -662,20 +705,20 @@ sub _request ($self, $request) {
     )
     : $headers;
   $scrubbed{env} = $self->env($request->{env}) if ref $request->{env} eq 'HASH';
-  $scrubbed{data} = $self->_scrub_event_data($request->{data})
+  $scrubbed{data} = $self->_scrub_request_data($request->{data})
     if ref $request->{data};
 
   my $query = $request->{query_string};
   $scrubbed{query_string}
     = ref $query eq 'ARRAY' ? $self->_query_pairs($query)
-    : ref $query            ? $self->_scrub_event_data($query)
+    : ref $query            ? $self->_scrub_request_data($query)
     : defined $query        ? $self->_query(Sentry::URL->new(query => $query))
     :                         undef;
 
   my $cookies = $request->{cookies};
   $scrubbed{cookies}
     = !defined $cookies || !$self->send_default_pii ? undef
-    : ref $cookies ? $self->_scrub_event_data($cookies)
+    : ref $cookies ? $self->_scrub($cookies, $self->_cookie_value)
     :                $self->_cookie_header($cookies);
 
   return { map { ($_ => $scrubbed{$_}) }
@@ -707,6 +750,18 @@ sub _pairs ($self, $pairs, $value_of) {
 sub _scrub_event_data ($self, $data) {
   return $self->_scrub($data,
     sub ($name, $value) { $self->_event_value($name, $value) });
+}
+
+# Like event data, with the names of HTTP data
+sub _scrub_request_data ($self, $data) {
+  return $self->_scrub(
+    $data,
+    sub ($name, $value) {
+      $self->is_sensitive_http($name)
+        ? _FILTERED
+        : $self->_event_value($name, $value);
+    }
+  );
 }
 
 # $scrubbed_value returns the value of a key, or nothing to scrub inside it.
@@ -852,6 +907,17 @@ flow. Elsewhere C<code> is too common a name (error and status codes),
 
 =back
 
+Names of HTTP data (headers, cookies, query and form or JSON parameters,
+also those of URLs in text) are sensitive as well if they contain one of
+the terms of the spec's
+L<sensitive denylist|https://develop.sentry.dev/sdk/foundations/client/data-collection/#sensitive-denylist>
+anywhere, in any case: C<auth>, C<token>, C<secret>, C<password>,
+C<passwd>, C<pwd>, C<key>, C<jwt>, C<bearer>, C<sso>, C<saml>, C<csrf>,
+C<xsrf>, C<credentials>, C<session>, C<sid> and C<identity>. So the spec
+demands; it filters C<author>, C<keyword> or C<sort_key>, too. Other data
+(variables, the data of breadcrumbs and spans, source code) is matched by
+the rules above only: words like C<keys> or C<inside> are common there.
+
 Lists are scrubbed as named arguments, C<< (user => 'jane', password =>
 '...') >>, if they have an even number of elements and every element at an
 even position (0, 2, ...) looks like a name: a string of up to 64 letters,
@@ -866,6 +932,10 @@ This covers the C<DEFAULT_DENYLIST> of Sentry's Python SDK (2.x,
 C<sentry_sdk/scrubber.py>) and Relay's default PII rules, with word
 boundaries for the ambiguous names, and further names of credentials and
 payment data that SDK leaves to the server.
+
+A cookie without name, a token without C<=> (C<Cookie: a=1; token>), is
+a value (RFC 6265bis) and always filtered: as C<[Filtered]> in a C<Cookie>
+header given as string, under the empty name in parsed cookies.
 
 Without C<send_default_pii> the C<Cookie> and C<Set-Cookie> headers, cookies,
 client IP headers (C<X-Forwarded-For>, C<X-Real-IP>, C<Forwarded>,
@@ -953,23 +1023,37 @@ sensitive names, e.g. the session cookie of the request.
 
   my $scrubbed = $scrubber->event($event);
 
-A copy of the event with what the application sets on it scrubbed, like
-the C<EventScrubber> of Sentry's Python SDK: the request (as described
-above; a C<query_string> may be a string), C<extra>, C<user> and the
-C<data> of breadcrumbs, recursively, and the variables of stack trace frames. Keys
-named like headers are scrubbed like them there, e.g. C<HTTP_COOKIE> in a
-copy of the environment; without C<send_default_pii>, keys of personal
-data (C<ip_address>, C<remote_addr>) are filtered as well. Headers and
-query strings may also be lists of pairs. The message (C<logentry> and
-C<message>) and the messages of breadcrumbs are scrubbed by their form,
-see L</"text">. Other contexts and tags are left alone, as in Sentry's
-Python SDK.
+A copy of the event with what the SDK collects scrubbed, like the
+C<EventScrubber> of Sentry's Python SDK: the request (as described above;
+a C<query_string> may be a string), the C<data> of breadcrumbs and of
+C<spans>, recursively, the parameters of a message template and the
+variables of stack trace frames. Keys named like headers are scrubbed like
+them there, e.g. C<HTTP_COOKIE> in a copy of the environment; without
+C<send_default_pii>, keys of personal data (C<ip_address>, C<remote_addr>)
+are filtered as well. Headers and query strings may also be lists of
+pairs. The message (C<logentry> and C<message>) and the messages of
+breadcrumbs are scrubbed by their form, see L</"text">; a C<logentry>
+with parameters is the parameters' template, which is not scrubbed, only
+the parameters and the C<formatted> text are
+(L<parameterization|https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization>).
+
+What the application sets on the scope, the C<user>, C<extra> data,
+C<contexts> and C<tags>, is sent as it was set, as the spec
+demands (L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
 
 =head2 is_sensitive
 
   $scrubber->is_sensitive('X-Api-Key'); # true
 
 Whether the value of a name must be filtered, see L</"DESCRIPTION">.
+
+=head2 is_sensitive_http
+
+  $scrubber->is_sensitive_http('X-Auth-Mode'); # true
+
+Like L</"is_sensitive">, for the name of a header, cookie or parameter:
+also true if it contains a term of the spec's sensitive denylist (see
+L</"DESCRIPTION">).
 
 =head2 headers
 
@@ -979,15 +1063,29 @@ Accepts names in HTTP (C<Content-Type>) and CGI (C<HTTP_CONTENT_TYPE>) form.
 
 =head2 cookies
 
-Returns undef without C<send_default_pii>.
+  my $cookies = $scrubber->cookies({ lang => 'de', '' => 'token' });
+
+Filters the values of sensitive cookies, and the cookies without name,
+which come under the empty name (see
+L<Sentry::Web::RequestData/"parse_cookies">). Returns undef without
+C<send_default_pii>.
 
 =head2 env
 
 Returns the allowed environment variables only.
 
+=head2 data
+
+  my $scrubbed = $scrubber->data({ user => 'jane', password => 'S3cret' });
+
+Filters the values of sensitive names in any data, recursively, e.g. a
+reference thrown as exception. The terms of the spec's denylist (see
+L</"is_sensitive_http">) are for HTTP data only.
+
 =head2 params
 
-Filters query or form parameters, recursively for nested structures.
+Filters query or form parameters, recursively for nested structures, with
+the names of HTTP data (see L</"is_sensitive_http">).
 
 =head2 body
 

@@ -119,30 +119,51 @@ sub _default_attributes ($self, $scope) {
     grep { defined $attributes{$_} } keys %attributes;
 }
 
-# The application's attributes are scrubbed like the extra data of an
-# event, and the body of a log like its message, by the event scrubber in
-# effect: it may scrub nothing else. References are normalized first like
-# event data: cycles would never end, objects (e.g. URIs) are scrubbed as
-# their string or TO_JSON data.
+# Attributes are the application's: sent as given, as the spec demands
+# (https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing),
+# but normalized like event data first: cycles would never end, objects
+# (e.g. URIs) are sent as their string or TO_JSON data. The parameters of
+# a log template and the body formatted with them (or the body without)
+# are scrubbed by the event scrubber in effect, as the logentry of an
+# event; the template is not
+# (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization).
 sub _scrubbed ($options, $scope, $attributes, $body = undef) {
   my $normalizer = Sentry::Normalizer->for_event($options);
   my %normalized = ref $attributes eq 'HASH' ? $attributes->%* : ();
   $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
+  return (\%normalized, $body) if !defined $body;
   my $scrubber
     = Sentry::DataScrubber->in_effect($options,
       $scope ? $scope->session_cookie : ())
     or return (\%normalized, $body);
 
-  my $scrubbed = $scrubber->event({
-    extra => \%normalized,
-    defined $body ? (logentry => { formatted => $body }) : (),
+  my @parameters = _parameters(\%normalized);
+  my $scrubbed   = $scrubber->event({
+    logentry => {
+      formatted => $body,
+      @parameters
+      ? (
+        message => $normalized{'sentry.message.template'},
+        params  => [@normalized{@parameters}]
+        )
+      : (),
+    }
   });
-  return ({}, $body) if ref $scrubbed ne 'HASH';
-  my $logentry = $scrubbed->{logentry};
-  return (
-    ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra}              : {},
-    ref $logentry eq 'HASH'          ? $logentry->{formatted} // $body : $body
-  );
+  my $logentry = ref $scrubbed eq 'HASH' && $scrubbed->{logentry};
+  return (\%normalized, $body) if ref $logentry ne 'HASH';
+  my $params = $logentry->{params};
+  @normalized{@parameters} = $params->@[0 .. $#parameters]
+    if ref $params eq 'ARRAY';
+  return (\%normalized, $logentry->{formatted} // $body);
+}
+
+# The names of the attributes of a template's parameters, by position
+sub _parameters ($attributes) {
+  my %position
+    = map { /\Asentry\.message\.parameter\.(\d+)\z/ ? ($_ => $1) : () }
+    keys $attributes->%*;
+  my @names = sort { $position{$a} <=> $position{$b} } keys %position;
+  return @names;
 }
 
 # The hook sees attributes as they were given; they are typed after it.
@@ -200,7 +221,7 @@ Sentry::Client::Telemetry - Internal: the logs and metrics of a client
 Internal; not part of the public API, may change without notice. Backs
 L<Sentry::Client/"capture_log, capture_metric">: validates a log or metric
 value, adds the default attributes and the trace of the scope, scrubs the
-application's attributes and the body of a log, passes it to
+body of a log and the parameters of its template, passes it to
 L<Sentry::SDK/"before_send_log"> or L<Sentry::SDK/"before_send_metric">
 and puts it into the client's buffer (see L<Sentry::Client::Buffers>).
 

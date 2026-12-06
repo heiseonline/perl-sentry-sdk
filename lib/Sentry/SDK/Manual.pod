@@ -1044,12 +1044,14 @@ instance:
 By default, events carry no personal data the SDK collects itself:
 request data leaves out cookies, client IP addresses and the headers of
 authenticating proxies; credentials (passwords, tokens, session ids,
-authorization headers...) are always replaced by C<[Filtered]>, also in the
-data the application sets (C<extra>, C<user>, breadcrumbs, spans); the ids
-and tokens in cache and Redis keys become C<*>. What the application puts
-into events, e.g. with C<set_user>, is sent as it is, apart from that
-filtering, and so are the values of variables in stack traces (see
-L</"Local variables">). Filtering goes by names (keys, parameters,
+authorization headers...) are always replaced by C<[Filtered]> in what the
+SDK collects (request data, breadcrumbs, spans, variables in stack traces,
+the parameters of log templates); the ids and tokens in cache and Redis
+keys become C<*>. What the application sets, e.g. with C<set_user>,
+C<set_extra>, C<set_context> or as attributes of logs and metrics, is sent
+as it is, as Sentry's specification demands; filter it in C<before_send>
+and its kin if need be. Variables in stack traces are sent apart from that
+filtering (see L</"Local variables">). Filtering goes by names (keys, parameters,
 headers, named arguments in lists); values are only searched for URLs with
 user info or tokens in their query, bearer tokens, basic credentials and
 private keys (see L<Sentry::DataScrubber/"text">). A password in a
@@ -1087,10 +1089,10 @@ without C<send_default_pii>.
 
   Sentry::SDK->init({ event_scrubber => 0 });
 
-Turns off the scrubbing of the data the application sets, e.g. where
-C<extra> holds a key named like a credential that is none. Request data is
-scrubbed anyway. An own L<Sentry::DataScrubber> (or any object with an
-C<event> method) replaces the scrubber.
+Turns off the scrubbing of events, spans and log bodies, e.g. where
+breadcrumb data holds a key named like a credential that is none. Request
+data is scrubbed anyway. An own L<Sentry::DataScrubber> (or any object
+with an C<event> method) replaces the scrubber.
 
 =item max_request_body_size
 

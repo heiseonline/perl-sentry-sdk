@@ -191,15 +191,16 @@ Further names to filter go into `denylist`:
 Sentry::SDK->init({ denylist => ['customer_number'] });
 ```
 
-### Data the application sets is filtered, too
+### Data the SDK collects is filtered everywhere
 
-1.x sent `extra`, `user` and breadcrumb data unfiltered. 2.x filters
-credentials (and, without `send_default_pii`, keys such as `ip_address`)
-there and in span data and a request set on an event; keys named like
-headers (e.g. `HTTP_COOKIE` in a copy of `%ENV`) are treated like those
-headers. If data is filtered that must not be, turn this scrubbing off
-(the request data the SDK collects is still scrubbed), or pass an object
-of your own with an `event` method:
+1.x sent breadcrumb data unfiltered. 2.x filters credentials (and, without
+`send_default_pii`, keys such as `ip_address`) there and in span data, the
+parameters of message templates and a request set on an event; keys named
+like headers (e.g. `HTTP_COOKIE` in a copy of `%ENV`) are treated like
+those headers. What the application sets on the scope (`user`, `extra`,
+contexts, tags) is sent as set, as in 1.x. If data is filtered that must
+not be, turn this scrubbing off (the request data the SDK collects is
+still scrubbed), or pass an object of your own with an `event` method:
 
 ```perl
 # 2.x

@@ -63,6 +63,60 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#sensitive-denylist
+  describe 'names of HTTP data' => sub {
+    my @spec = qw(
+      X-Auth-Token author sort_key keyword monkey session_count inside
+      X-SSO-Ticket lasso identity_provider X-Identity X-JWT-Assertion
+      saml_id XSRF-Cookie credentials_hint pwdHint passwd_reset
+      bearer_type secret_santa TOKENS
+    );
+    my @plain
+      = qw(Accept Content-Type page q theme lang Keep-Alive User-Agent);
+
+    it 'are sensitive if they contain a term of the spec, in any case' =>
+      sub {
+        is_deeply [
+          [grep { !$scrubber->is_sensitive_http($_) } @spec],
+          [grep { $scrubber->is_sensitive_http($_) } @plain],
+        ],
+        [[], []];
+      };
+
+    it 'are told so in headers, cookies, query strings and bodies' => sub {
+      my $sso = 'X-SSO-Ticket';
+      is_deeply [
+        $scrubber->headers({ $sso => 't', 'Keep-Alive' => 'timeout=5' }),
+        $pii_scrubber->cookies({ sso_id => 's', theme => 'dark' }),
+        $scrubber->params({ sort_key => 'a', page => 1 }),
+        $scrubber->body({ identity_hint => 'jane', q => 'x' }),
+        $scrubber->url('https://example.com/?keyword=k&page=1'),
+        $scrubber->text('see https://example.com/?inside=1&page=2'),
+        ],
+        [
+          { $sso          => '[Filtered]', 'Keep-Alive' => 'timeout=5' },
+          { sso_id        => '[Filtered]', theme        => 'dark' },
+          { sort_key      => '[Filtered]', page         => 1 },
+          { identity_hint => '[Filtered]', q            => 'x' },
+          'https://example.com/?keyword=[Filtered]&page=1',
+          'see https://example.com/?inside=[Filtered]&page=2',
+        ];
+    };
+
+    # They are no HTTP data, and words like "keys" or "inside" are common
+    it 'are not sought in other data, e.g. variables' => sub {
+      is_deeply $scrubber->event({
+        exception => {
+          values => [{
+            stacktrace =>
+              { frames => [{ vars => { '@keys' => [1], '$inside' => 1 } }] }
+          }]
+        }
+        })->{exception}{values}[0]{stacktrace}{frames}[0]{vars},
+        { '@keys' => [1], '$inside' => 1 };
+    };
+  };
+
   # Authorization codes are a credential, but "code" is a common name
   it 'filters the code of OAuth flows only' => sub {
     is_deeply [
@@ -76,7 +130,7 @@ describe 'Sentry::DataScrubber' => sub {
         { code       => '[Filtered]',         state   => 's' },
         { grant_type => 'authorization_code', code    => '[Filtered]' },
         { code       => 'E42',                message => 'm' },
-        'https://example.com/cb?code=[Filtered]&session_state=s',
+        'https://example.com/cb?code=[Filtered]&session_state=[Filtered]',
         'https://example.com/?code=E42',
       ];
   };
@@ -133,8 +187,8 @@ describe 'Sentry::DataScrubber' => sub {
         ];
     };
 
-    # The user is scrubbed like extra
-    it 'filters the user the application set as well' => sub {
+    # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+    it 'leaves the user the application set alone' => sub {
       my $user_sent = sub (%options) {
         my $sentry = Sentry::Test->run(
           { dsn => 'https://key@example.com/1', %options },
@@ -155,11 +209,8 @@ describe 'Sentry::DataScrubber' => sub {
         ),
         $user_sent->(),
         ],
-        [
-          { id => 7, username => '[Filtered]', email => '[Filtered]' },
-          { id => 7, username => 'jane',       email => 'jane@example.com' },
-          { id => 7, username => 'jane',       email => 'jane@example.com' },
-        ];
+        [map { { id => 7, username => 'jane', email => 'jane@example.com' } }
+            1 .. 3];
     };
 
     it 'is taken from the client options' => sub {
@@ -252,13 +303,14 @@ describe 'Sentry::DataScrubber' => sub {
     it 'keeps personal data but filters credentials and cookie headers'
       . ' with send_default_pii' => sub {
         is_deeply $pii_scrubber->headers(
-          { %headers, 'Set-Cookie' => 'id=1; Path=/' }),
-        {
+          { %headers, 'Set-Cookie' => 'id=1; Path=/' }), {
           %headers, %credentials,
+          # Terms of the spec's denylist
+          map({ ($_ => '[Filtered]') } grep {/auth|identity/i} @personal),
           'COOKIE'      => '[Filtered]',
           'HTTP_COOKIE' => '[Filtered]',
           'Set-Cookie'  => '[Filtered]',
-        };
+          };
       };
 
     it 'scrubs URLs in headers' => sub {
@@ -326,9 +378,25 @@ describe 'Sentry::DataScrubber' => sub {
         ];
     };
 
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#cookies-and-url-query-params
+    it 'have nameless ones filtered: the token is a value' => sub {
+      is_deeply [
+        $cookies->('user_session=abc; theme=dark-mode;opaque-token'),
+        $cookies->('lang=de; opaque; theme=a,b'),
+        $cookies->('opaque, lang=de; ;'),
+        $cookies->('=secret; a=1; =x,y'),
+        ],
+        [
+          'user_session=[Filtered]; theme=dark-mode;[Filtered]',
+          'lang=de; [Filtered]; theme=a,b',
+          '[Filtered], lang=de; ;',
+          '=[Filtered]; a=1; =[Filtered]',
+        ];
+    };
+
     it 'are scrubbed in linear time' => sub {
       my $cookie_of = sub ($size) {
-        join ', ', ('a' . (' ' x $size) . 'b;c=d') x 10;
+        join ', ', ('a=' . (' ' x $size) . 'b;c=d') x 10;
       };
       linear_ok(
         sub ($size) {
@@ -341,12 +409,16 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
-  it 'cookies() only with send_default_pii' => sub {
+  # A nameless cookie is kept under the empty name (see
+  # Sentry::Web::RequestData->parse_cookies)
+  it 'cookies() only with send_default_pii, nameless ones filtered' => sub {
     is_deeply [
       $scrubber->cookies({ lang => 'de' }),
-      $pii_scrubber->cookies({ lang => 'de', session_id => 'abc' })
+      $pii_scrubber->cookies(
+        { lang => 'de', session_id => 'abc', '' => ['t1', 't2'] }
+      ),
       ],
-      [undef, { lang => 'de', session_id => '[Filtered]' }];
+      [undef, { lang => 'de', session_id => '[Filtered]', '' => '[Filtered]' }];
   };
 
   it 'env() uses an allowlist' => sub {
@@ -372,13 +444,13 @@ describe 'Sentry::DataScrubber' => sub {
   it 'params() filters sensitive keys recursively' => sub {
     is_deeply $scrubber->params({
       user     => 'jane',
-      author   => 'joe',
+      editor   => 'joe',
       Password => 'secret',
       nested   => [{ api_key => 'abc', page => 2 }],
       }),
       {
         user     => 'jane',
-        author   => 'joe',
+        editor   => 'joe',
         Password => '[Filtered]',
         nested   => [{ api_key => '[Filtered]', page => 2 }],
       };
@@ -393,7 +465,8 @@ describe 'Sentry::DataScrubber' => sub {
     my @scrubbed = eval {
       (
         $scrubber->params({ tree => \%node }),
-        $scrubber->event({ extra => { tree => \%node } })->{extra}
+        $scrubber->event({ spans => [{ data => { tree => \%node } }] })
+          ->{spans}[0]{data}
       );
     };
     alarm 0;
@@ -570,7 +643,8 @@ describe 'Sentry::DataScrubber' => sub {
 
       is_deeply [
         $scrubber->params(\%data),
-        $scrubber->event({ extra => \%data })->{extra},
+        $scrubber->event({ breadcrumbs => [{ data => \%data }] })
+          ->{breadcrumbs}[0]{data},
         $scrubber->headers({ 'X-Upstream' => $data{endpoint} }),
         ],
         [\%scrubbed, \%scrubbed, { 'X-Upstream' => $scrubbed{endpoint} }];

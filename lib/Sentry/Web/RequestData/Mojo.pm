@@ -32,8 +32,17 @@ sub headers ($self) {
   return $self->req->headers->to_hash;
 }
 
+# Mojolicious takes a cookie without "=" for a name with an empty value:
+# the token is a value (RFC 6265bis), it comes under the empty name, as of
+# parse_cookies
 sub cookies ($self) {
-  return { map { ($_->name, $_->value) } $self->req->cookies->@* };
+  my %cookies  = map { ($_->name, $_->value) } $self->req->cookies->@*;
+  my $nameless = $self->parse_cookies($self->req->headers->cookie)->{''};
+  my @tokens   = grep { exists $cookies{$_} && !length $cookies{$_} }
+    ref $nameless ? $nameless->@* : grep {defined} $nameless;
+  delete @cookies{@tokens};
+  $cookies{''} = @tokens > 1 ? \@tokens : $tokens[0] if @tokens;
+  return \%cookies;
 }
 
 # What a CGI environment would have, as other integrations send it. The

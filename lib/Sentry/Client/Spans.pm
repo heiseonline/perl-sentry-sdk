@@ -206,7 +206,9 @@ sub _set_missing ($attributes, %add) {
 }
 
 # Like the data of events: normalized (no cycles, objects as their
-# string or TO_JSON data), then scrubbed by the event scrubber in effect
+# string or TO_JSON data), then scrubbed by the event scrubber in effect,
+# as the data of a span of an event (as sentry-python's EventScrubber
+# gets them)
 sub _scrubbed ($options, $scope, $attributes) {
   my $normalizer = Sentry::Normalizer->for_event($options);
   my %normalized = $attributes->%*;
@@ -215,10 +217,14 @@ sub _scrubbed ($options, $scope, $attributes) {
     = Sentry::DataScrubber->in_effect($options,
       $scope->request ? $scope->session_cookie : ())
     or return \%normalized;
-  my $scrubbed = $scrubber->event({ extra => \%normalized });
+  my $scrubbed = $scrubber->event({ spans => [{ data => \%normalized }] });
+  my $span
+    = ref $scrubbed eq 'HASH'
+    && ref $scrubbed->{spans} eq 'ARRAY'
+    && $scrubbed->{spans}[0];
   return
-       ref $scrubbed eq 'HASH'
-    && ref $scrubbed->{extra} eq 'HASH' ? $scrubbed->{extra} : \%normalized;
+       ref $span eq 'HASH'
+    && ref $span->{data} eq 'HASH' ? $span->{data} : \%normalized;
 }
 
 # The hook gets a copy with plain attributes and may change name and

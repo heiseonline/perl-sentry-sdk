@@ -148,12 +148,13 @@ describe 'Sentry::SDK->metrics' => sub {
       ];
     };
 
-  it 'scrubs the given attributes like event data' => sub {
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+  it 'sends the given attributes as they are' => sub {
     Sentry::SDK->metrics->count('logins', 1,
       { attributes => { api_key => 'k-123', method => 'form' } });
 
     is_deeply [map { [$_->{attributes}->@{qw(api_key method)}] }
-        sent_metrics->@*], [[string('[Filtered]'), string('form')]];
+        sent_metrics->@*], [[string('k-123'), string('form')]];
   };
 
   it 'sends cyclic attributes' => sub {
