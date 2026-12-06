@@ -199,6 +199,12 @@ An error in Sentry is not a span with an error status and a stack trace as text.
   <sub>Every frame opens to its own source and local variables, not only the one that died.</sub>
 </p>
 
+<p align="center">
+  <img src="images/error-regression.png" alt="An issue in Sentry marked regressed: resolved in release 1.4.0, seen again in 1.4.1, with its activity, the distribution of its tags and its events over time">
+  <br>
+  <sub>Fixed in 1.4.0, back in 1.4.1: Sentry reopens it as a regression.</sub>
+</p>
+
 <table>
 <tr>
 <td width="50%" valign="top"><img src="images/error-template.png" alt="A Mojo::Exception in Sentry whose top frame is line 2 of the template coupon.html.ep, followed by the log line and the trace of the request"></td>
