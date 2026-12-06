@@ -9,8 +9,9 @@ has data      => sub { {} };
 
 # https://develop.sentry.dev/sdk/telemetry/traces/structuring-data/: named
 # METHOD scheme://host/path, followed by the operation of
-# with_request_details in parentheses, as the JavaScript SDK's GraphQL
-# client integration names spans
+# with_request_details in parentheses
+# Spec: foundations/client/integrations/http-client/#performance-spans,
+# foundations/client/integrations/graphql/#graphql-performance--client
 sub span_context ($self) {
   my $operation = $self->operation;
   return {

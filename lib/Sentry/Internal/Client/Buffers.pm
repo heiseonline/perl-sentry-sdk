@@ -8,10 +8,9 @@ use Sentry::Internal::Logger                   qw(logger);
 use Sentry::Internal::Transport::ClientReports qw(INTERNAL_SDK_ERROR);
 use Sentry::Internal::Try                      qw(try_catch);
 
-# The client's buffers by the type of the envelope items they send, like
-# the log and metrics batchers and the session flusher sentry-python's
-# client holds. Logs and metrics go in batches of at most 100: the most a
-# log envelope may carry, the size the metrics spec suggests
+# The client's buffers by the type of the envelope items they send. Logs
+# and metrics go in batches of at most 100: the most a log envelope may
+# carry, the size the metrics spec suggests
 # (https://develop.sentry.dev/sdk/telemetry/metrics/#buffering). Sessions
 # are counted for a minute. Spans go by trace (see Sentry::Internal::Client::Buffer::Spans).
 

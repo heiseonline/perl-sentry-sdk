@@ -63,8 +63,8 @@ describe 'Sentry::DSN' => sub {
     is($dsn->project_id, '2');
   };
 
-  # Like sentry-python: the project id is the last path segment, the path
-  # what comes before it. A trailing slash is tolerated.
+  # The project id is the last path segment, the path what comes before
+  # it. A trailing slash is tolerated.
   it 'reads path and project id from the same segments' => sub {
     is_deeply [
       map {

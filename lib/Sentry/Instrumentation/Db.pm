@@ -11,8 +11,8 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use constant _MS_PER_SECOND => 1000;
 
-# Like sentry-python's enable_db_query_source: a slow query names the code
-# of the application that ran it, which Sentry's Queries insight shows.
+# A slow query names the code of the application that ran it, which
+# Sentry's Queries insight shows (Spec: telemetry/traces/#enabledbquerysource).
 # Called before the span finishes, inside the call of the application.
 sub add_query_source ($self, $span) {
   return if !$span;

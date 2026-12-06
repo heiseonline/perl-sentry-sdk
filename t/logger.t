@@ -40,8 +40,8 @@ describe 'Sentry::Internal::Logger' => sub {
         [[], []];
     };
 
-    # As sentry-python reads SENTRY_DEBUG; "true" is no context name
-    it 'takes the flag words of sentry-python' => sub {
+    # "true" is no context name
+    it 'takes flag words' => sub {
       is_deeply [map { printed_contexts($_, qw(Sentry Tracing)) }
           qw(true YES on t y false No OFF f n)],
         [([qw(Sentry Tracing)]) x 5, ([]) x 5];

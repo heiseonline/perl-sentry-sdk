@@ -28,7 +28,8 @@ has node_budget  => undef;
 has _budget_left => sub ($self) { \(my $left = $self->node_budget) };
 
 # Values of the data of an event: even a value per few bytes is beyond the
-# 1 MB of an event that sentry-python keeps to and Relay accepts
+# 1 MB of an event that Relay accepts
+# Spec: foundations/envelopes/#size-limits
 use constant _MAX_EVENT_NODES => 100_000;
 
 # For the parts of one event, or the attributes of a log or metric

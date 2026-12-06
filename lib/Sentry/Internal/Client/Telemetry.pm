@@ -14,10 +14,9 @@ use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
 use Sentry::Internal::Value                    qw(is_finite_number);
 
 # Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
-# https://develop.sentry.dev/sdk/telemetry/metrics/: what sentry-python's
-# client does in _capture_log and _capture_metric before its batchers take
-# over. Unlike events, they take only the attributes, the trace, the span,
-# the user and the request of the scope.
+# https://develop.sentry.dev/sdk/telemetry/metrics/: what the client does
+# before its buffers take over. Unlike events, they take only the
+# attributes, the trace, the span, the user and the request of the scope.
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
 # Sentry::Internal::Client::Buffers
@@ -151,7 +150,7 @@ sub _normalized ($options, $attributes) {
 
 # The hook sees attributes as they were given; they are typed after it.
 # A hook logging through the SDK would log again and again: what it logs
-# is dropped, as in sentry-python. A metric recorded in before_send_log is
+# is dropped. A metric recorded in before_send_log is
 # no recursion and is sent.
 sub _buffer ($self, $type, $telemetry) {
   my $in_hook   = $self->_in_hook;

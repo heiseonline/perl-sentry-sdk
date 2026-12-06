@@ -144,9 +144,9 @@ sub _is_fraction ($value) {
     defined $value && looks_like_number($value) && $value >= 0 && $value <= 1;
 }
 
-# Six decimal places, in [$low, $high) and below 1, which other SDKs
-# require. An interval narrower than a step (e.g. a negative decision at
-# rate 1) gets its closest value.
+# Six decimal places, in [$low, $high) and below 1. An interval narrower
+# than a step (e.g. a negative decision at rate 1) gets its closest value.
+# Spec: foundations/trace-propagation/#propagated-random-value
 sub _sample_rand ($low, $high) {
   my $step   = 1 / _SAMPLE_RAND_PRECISION;
   my $scaled = $low + random() * ($high - $low);
@@ -216,10 +216,9 @@ sub dynamic_sampling_context ($self, $client) {
 # The sampling decision of a root span of the trace (see
 # Sentry::Internal::Tracing::Sampling), unless it followed the incoming one, which
 # the context then tells already. A context frozen before (e.g. the
-# incoming one) gets the rate the root span was sampled with, as in
-# sentry-python and sentry-javascript, so that Sentry extrapolates this
-# service's spans with it, and its decision: sample_rand < sample_rate
-# must tell sampled.
+# incoming one) gets the rate the root span was sampled with, so that
+# Sentry extrapolates this service's spans with it, and its decision:
+# sample_rand < sample_rate must tell sampled.
 sub adopt_sampling_decision ($self, $decision) {
   my $frozen = $self->_dynamic_sampling_context or return;
   return

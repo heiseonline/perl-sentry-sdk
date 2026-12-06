@@ -180,8 +180,7 @@ describe 'Sentry::Scope' => sub {
         ];
     };
 
-    # Like sentry-python: the span of disabled tracing would claim a sampling
-    # decision
+    # The span of disabled tracing would claim a sampling decision
     it 'comes from the propagation context while tracing is disabled' => sub {
       my $context = $scope->propagation_context;
 

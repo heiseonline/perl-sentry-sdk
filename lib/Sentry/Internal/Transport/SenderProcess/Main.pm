@@ -101,8 +101,8 @@ sub _serve ($self) {
   logger->warn('Dropping session counts: shutdown_timeout passed', __PACKAGE__)
     if !$self->_sessions->is_empty;
 
-  # Only logged, like sentry-python does: with the worker gone, nobody is
-  # left to send a client report about them
+  # Only logged: with the worker gone, nobody is left to send a client
+  # report about them
   my $dropped = $self->_dropped;
   logger->warn(
     "Dropping $dropped @{[$dropped == 1 ? 'envelope' : 'envelopes']}:"

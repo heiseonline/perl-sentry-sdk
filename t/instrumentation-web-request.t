@@ -177,9 +177,9 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
       [[], [{ reason => 'ignored', category => 'span', quantity => 1 }]];
   };
 
-  # The attributes it starts with, scrubbed; on top of them, as in
-  # sentry-python 3, the request unscrubbed, so that it can drop requests
-  # by any header. That stays in the process.
+  # The attributes it starts with, scrubbed; on top of them the request
+  # unscrubbed, so that it can drop requests by any header. That stays in
+  # the process.
   it 'gives traces_sampler the request' => sub {
     my @contexts;
     Sentry::SDK->init({

@@ -20,8 +20,9 @@ sub is_https ($self) {
   return $self->_url->protocol eq 'https';
 }
 
-# The URL of the HTTP proxy for the requests, if any. Like sentry-python, an
-# https Sentry is reached through https_proxy, else through http_proxy.
+# The URL of the HTTP proxy for the requests, if any. An https Sentry is
+# reached through https_proxy, else through http_proxy.
+# Spec: foundations/transport/#http-proxy
 has proxy => sub ($self) {
   my @candidates = $self->is_https ? qw(https http) : qw(http);
   for my $scheme (@candidates) {

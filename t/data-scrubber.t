@@ -165,7 +165,6 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
-  # Like sentry-python's pii_denylist of its EventScrubber
   describe 'pii_denylist' => sub {
     my %options = (pii_denylist => ['birth_date', qr/\Aphone/i]);
     my %data    = (birthDate => '1970-01-01', Phone_Mobile => '1', city => 'H');
@@ -298,7 +297,7 @@ describe 'Sentry::DataScrubber' => sub {
         };
     };
 
-    # The cookies are sent apart, scrubbed by name, as by sentry-python
+    # The cookies are sent apart, scrubbed by name
     it 'keeps personal data but filters credentials and cookie headers'
       . ' with send_default_pii' => sub {
         is_deeply $pii_scrubber->headers(

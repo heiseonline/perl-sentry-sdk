@@ -92,8 +92,7 @@ describe 'Sentry::Options' => sub {
       [{ %DEFAULTS, dsn => 'https://key@example.com/1' }, []];
   };
 
-  # Like sentry-python, which raises a TypeError; but per CGI request once
-  # would be too often
+  # Once per CGI request would be too often
   it 'drops unknown options and warns once per process' => sub {
     my @results
       = map { normalized_with_warnings({ custom_option => [1] }) } 1 .. 2;
@@ -316,7 +315,7 @@ describe 'Sentry::Options' => sub {
       . 'not a number between 0 and 1';
   };
 
-  it 'reads flags from the environment as sentry-python does' => sub {
+  it 'reads flags from the environment' => sub {
     my @flags;
     my $stderr = stderr_of {
       for my $value (qw(1 true YES On t y 0 false No OFF f n maybe)) {
@@ -337,7 +336,7 @@ describe 'Sentry::Options' => sub {
   };
 
   # Perl's truth would turn "false" and "off" on
-  they 'take native and JSON booleans and the words of sentry-python' => sub {
+  they 'take native and JSON booleans and flag words' => sub {
     my @given = (
       'false', 'OFF', 'No',  'f', 'n', '0', 0, '',  !!0, JSON::PP::false,
       'true',  'ON',  'Yes', 't', 'y', '1', 1, !!1, JSON::PP::true,

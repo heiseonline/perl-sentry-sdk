@@ -226,8 +226,9 @@ sub add_breadcrumb ($package, $crumb, $hint = undef) {
   return;
 }
 
-# Like sentry-python: errors of the whole request get the flags, the active
-# span those evaluated in it
+# Errors of the whole request get the flags, the active span those
+# evaluated in it
+# Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
 sub add_feature_flag ($package, $flag, $result) {
   $result = Sentry::FeatureFlags->checked($flag, $result) // return;
   Sentry::Scope->get_isolation_scope->add_feature_flag($flag, $result);
@@ -333,9 +334,10 @@ sub get_baggage ($package) {
     $sampling_context);
 }
 
-# Like sentry-python's capture_checkin; returns the id of the check-in, or
-# undef if it was not sent. Invalid arguments are reported, not thrown: the
-# job with a typo in its monitor configuration must still run.
+# Returns the id of the check-in, or undef if it was not sent. Invalid
+# arguments are reported, not thrown: the job with a typo in its monitor
+# configuration must still run.
+# Spec: telemetry/check-ins/#capture-check-in
 sub capture_check_in ($package, $check_in, $monitor_config = undef) {
   return _invalid_check_in('capture_check_in takes a hash reference')
     if ref $check_in ne 'HASH';
@@ -459,9 +461,9 @@ sub close ($package, $timeout = undef) {
   return Sentry::Scope->get_client->close($timeout);
 }
 
-# Like sentry-python's atexit integration: what is still pending is sent
-# within shutdown_timeout when the process exits normally, also when a
-# prefork worker is stopped gracefully
+# What is still pending is sent within shutdown_timeout when the process
+# exits normally, also when a prefork worker is stopped gracefully
+# Spec: foundations/transport/#background-sending
 Sentry::Internal::AtExit->register(
   Sentry::Internal::AtExit::END_SESSIONS,
   'Sentry::SDK session',
@@ -1254,8 +1256,9 @@ Calling it is the decision to send; the logging integrations send what the
 application logs only with L</enable_logs>. L</before_send_log> filters and
 changes them.
 
-Logs are not sent one by one but in batches of up to 100, as the official
-SDKs do. A batch is sent when it is full, when the next log comes
+Logs are not sent one by one but in batches of up to 100, the most the
+L<spec|https://develop.sentry.dev/sdk/telemetry/logs/#buffering> allows
+per envelope. A batch is sent when it is full, when the next log comes
 L</batch_flush_interval> seconds (default 5) or more after the first of the
 batch, when a request ends (the framework
 and server integrations; after the response, like events), at L</flush>
@@ -1675,8 +1678,9 @@ says: a string matches URLs containing it (case-sensitive), a regex
 matches URLs it matches. An empty list (C<< [] >>) sends the headers
 nowhere.
 
-By default the headers are added to all requests, as in sentry-python:
-third-party services the application calls (payment providers, public
+By default the headers are added to all requests, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#tracepropagationtargets>
+allows: third-party services the application calls (payment providers, public
 APIs) get them, too. They hold the trace id, the span id and the sampling
 decision, and in C<baggage> the release, environment, organization id,
 public key of the DSN, name of the root span (unless made from a URL) and
@@ -1925,7 +1929,8 @@ event processors of scopes.
   });
 
 Called for each span once it has ended, before it is buffered for
-sending, like the option of that name of the other Sentry SDKs. Gets a
+sending
+(L<beforeSendSpan|https://develop.sentry.dev/sdk/telemetry/spans/#beforesendspan>). Gets a
 copy of the span as sent (C<name>, C<trace_id>, C<span_id>,
 C<parent_span_id>, C<is_segment>, C<status>, C<start_timestamp>,
 C<end_timestamp>, C<links> and C<attributes>, a hash of plain values,
@@ -2107,8 +2112,8 @@ L<synthetic exception|https://develop.sentry.dev/sdk/telemetry/errors/#captureme
 Sentry groups them by its frames and titles them by the function of the
 top frame of the application. The message stays the event's message; the
 synthetic exception is no error of the session, nor does
-L</ignore_errors> apply to it. Disabled by default, as in the official
-SDKs: Sentry groups messages by their text then.
+L</ignore_errors> apply to it. Disabled by default: Sentry groups messages
+by their text then.
 
 =head3 enable_logs
 

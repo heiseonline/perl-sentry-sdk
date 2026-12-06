@@ -8,8 +8,7 @@ use Sentry::Internal::Try    qw(try_catch);
 use Sentry::Internal::Value  qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/
-# Like sentry_sdk.metrics: the trace-connected metrics, not the statsd
-# metrics Sentry has dropped
+# The trace-connected metrics, not the statsd metrics Sentry has dropped
 
 use constant _OPTIONS => qw(attributes scope timestamp unit);
 

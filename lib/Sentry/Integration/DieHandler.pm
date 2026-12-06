@@ -17,7 +17,7 @@ use Sentry::Instrumentation::Web::Request  ();
 
 has capture_uncaught => 1;
 
-# Like sentry-python's excepthook integration
+# Spec: telemetry/errors/#mechanism-type-naming
 use constant _UNCAUGHT_MECHANISM =>
   { type => 'auto.perl.uncaught_exception', handled => 0 };
 

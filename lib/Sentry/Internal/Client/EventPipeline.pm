@@ -200,7 +200,7 @@ sub _step_capture_context ($self, $event, $capture) {
 }
 
 # Those given in the hint (e.g. to capture_feedback), then the scope's,
-# into the hint: like sentry-python, before_send sees them there. One with
+# into the hint, where before_send sees them. One with
 # wrong arguments must not cost the event.
 sub _step_attachments ($self, $event, $capture) {
   my ($hint, $scope) = ($capture->hint, $capture->scope);
@@ -220,8 +220,7 @@ sub _step_scope ($self, $event, $capture) {
 
 # The processors as the spec orders them, those of the scope first, then
 # the global ones: the error processors and event processors of the
-# scope, the integrations (which sentry-python registers as the first
-# global processors), the global event processors. Events captured
+# scope, the integrations, the global event processors. Events captured
 # without scope pass the integrations only.
 sub _step_error_processors ($self, $event, $capture) {
   my $scope = $capture->scope;
@@ -389,8 +388,8 @@ sub _default_contexts () {
 }
 
 # A copy down to its packages: the sdk data of the event comes from the
-# read-only options, and hooks may change it. Like the official SDKs, only
-# integrations that instrument something are listed.
+# read-only options, and hooks may change it. Only integrations that
+# instrument something are listed.
 sub _sdk_metadata ($self) {
   my @integrations = $self->integrations->active;
   my %sdk          = ($self->sender->sdk // {})->%*;

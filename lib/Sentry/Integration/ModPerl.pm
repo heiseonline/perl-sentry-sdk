@@ -249,10 +249,10 @@ sub _capture_handler_error ($last, $r, $request) {
   return;
 }
 
-# Like the official SDKs, which capture exceptions rather than statuses:
-# the error notes only if a Perl handler died with them. Other modules
-# note their errors there as well (e.g. mod_proxy, whose 502 is the
-# backend's failure, not the application's). A die of this process the
+# Exceptions are captured, not statuses: the error notes only if a Perl
+# handler died with them. Other modules note their errors there as well
+# (e.g. mod_proxy, whose 502 is the backend's failure, not the
+# application's). A die of this process the
 # application captured already (`capture_exception($@); die $@`) is not
 # reported twice. Without the die handler, which records the dies, the
 # error of a response handler of mod_perl counts.

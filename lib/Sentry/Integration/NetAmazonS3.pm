@@ -18,8 +18,7 @@ use constant {
   _COPY_SOURCE      => 'x-amz-copy-source',
 };
 
-# The names of the S3 API (as in the spans of sentry-python's boto3
-# integration) of Net::Amazon::S3's operations
+# The names of the S3 API of Net::Amazon::S3's operations
 use constant _OPERATIONS => {
   'Buckets::List'            => 'ListBuckets',
   'Bucket::Create'           => 'CreateBucket',

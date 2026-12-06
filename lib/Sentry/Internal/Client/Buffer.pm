@@ -4,12 +4,11 @@ use Sentry::Internal::Base -base;
 use Sentry::Internal::Clock   ();
 use Sentry::Internal::Process ();
 
-# What a client sends in batches instead of one by one, like the batchers
-# and the session flusher of sentry-python: a buffer is due once it holds
-# max_items, or with the next item once the oldest has waited interval
-# seconds (of the monotonic clock: setting the system's time must not
-# hold a batch back or send it early). Perl has no flusher thread: event
-# loop integrations send what is due while they wait (see
+# What a client sends in batches instead of one by one: a buffer is due
+# once it holds max_items, or with the next item once the oldest has
+# waited interval seconds (of the monotonic clock: setting the system's
+# time must not hold a batch back or send it early). Perl has no flusher
+# thread: event loop integrations send what is due while they wait (see
 # Sentry::Client->send_due), the client sends the rest when it is flushed
 # and at exit, and at the end of a request what must not wait for the next
 # one. Subclasses hold the content: keep($item),

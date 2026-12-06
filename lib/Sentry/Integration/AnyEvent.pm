@@ -89,11 +89,11 @@ sub install ($self) {
 use constant _UNTIED_LOOPS =>
   qr/\AAnyEvent::Impl::(?:EV|Perl|Glib|IOAsync|Tk)\z/;
 
-# Like the session flusher thread of sentry-python: a process waiting in
-# its loop between requests (Twiggy, daemons) would hold its ended sessions
-# until the next request or exit, which it never reaches when killed or
-# stopped by a SIGTERM it does not handle. Created before the watchers are
-# bound: it belongs to no request.
+# The periodic session flusher (Spec: telemetry/sessions/#pre-aggregation):
+# a process waiting in its loop between requests (Twiggy, daemons) would
+# hold its ended sessions until the next request or exit, which it never
+# reaches when killed or stopped by a SIGTERM it does not handle. Created
+# before the watchers are bound: it belongs to no request.
 sub _send_due_while_waiting ($self) {
   return if $AnyEvent::MODEL !~ _UNTIED_LOOPS;
 

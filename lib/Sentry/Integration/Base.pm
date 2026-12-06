@@ -35,8 +35,8 @@ sub _arguments ($class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSub
   return $class->arguments;
 }
 
-# The origin of the integration's spans, auto.<category>.<name> as in the
-# official SDKs (e.g. auto.db.dbi)
+# The origin of the integration's spans, auto.<category>.<name> (e.g.
+# auto.db.dbi). Spec: telemetry/traces/trace-origin/
 sub origin ($self) {
   return 'auto';
 }
@@ -61,8 +61,9 @@ sub setup_once ($self) {
   return;
 }
 
-# Like sentry-javascript's processEvent: called by the client using the
-# integration, unlike a global event processor, which every client runs
+# Called by the client using the integration, unlike a global event
+# processor, which every client runs
+# Spec: foundations/client/integrations/#integration-interface
 sub process_event ($self, $event, $hint, $client) {
   return $event;
 }
