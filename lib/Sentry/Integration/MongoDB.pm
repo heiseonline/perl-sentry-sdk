@@ -348,8 +348,7 @@ Sentry::Integration::MongoDB - Spans and breadcrumbs for MongoDB commands
 
 Enabled by default, active once the official driver L<MongoDB> is loaded.
 Records every command sent to the server as span (op C<db>) and breadcrumb
-(category C<query>), from the driver's command monitoring, like
-sentry-python's PyMongo integration. Every L<MongoDB::MongoClient> gets a
+(category C<query>), from the driver's command monitoring. Every L<MongoDB::MongoClient> gets a
 C<monitoring_callback> for it, also those made before
 L<Sentry::SDK/"init">; a callback the application passes is called as
 well.

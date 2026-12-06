@@ -1514,7 +1514,7 @@ their health with L<Sentry::Transport/"is_healthy">.
 
 Set to a true value to send personal data with request data: cookies
 (those with sensitive names filtered; the C<Cookie> and C<Set-Cookie>
-headers, which hold them all, are always filtered, as in sentry-python),
+headers, which hold them all, are always filtered),
 forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
