@@ -524,7 +524,9 @@ Sentry::Test->stop;
   object.
 - What Sentry shows changes: database span names hold the parameterized
   query (literals as `?`), span attributes use Sentry's keys (e.g.
-  `code.file.path`, `url.full`, `db.query.parameter.<position>`),
+  `code.file.path`, `url.full`, `db.query.parameter.<position>`; the query
+  source of slow database spans is `code.function.name`, fully qualified,
+  instead of `code.function` and `code.namespace`),
   `OPTIONS` requests are not traced, errors carry the loaded modules,
   `capture_message` with `attach_stacktrace` sends a synthetic exception,
   CGI::Application requests are named after method, class and run mode

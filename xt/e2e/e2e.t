@@ -301,8 +301,7 @@ my $price_export = do {
 };
 sleep $idle_since + IDLE_CONNECTION + 5 - time if $idle_since + IDLE_CONNECTION + 5 > time;
 my %connections_idle = sentry_connections();
-system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
-  or diag 'hypnotoad did not stop';
+stop_hypnotoad();
 is system(@compose, qw(stop -t 30), SENDERS), 0,
   'services stopped';
 
@@ -859,9 +858,9 @@ subtest 'locks, fetches and the source of slow statements' => sub {
   my ($stock) = grep { $_->{description} =~ /\ASELECT sku, quantity\s+FROM stock/ } spans($report, op => 'db');
   ok $stock, 'fetched: the span of the statement';
   my ($slow) = grep { $_->{description} =~ /SLEEP/ } spans($report, op => 'db');
-  # The function qualified with its package; a script has no module, so no code.namespace
-  is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function code.namespace) },
-    { 'code.function' => 'main::valued_skus', 'code.namespace' => undef }, 'slow: its function';
+  # The function qualified with its package, as code.function.name
+  is_deeply $slow && { map { ($_ => $slow->{data}{$_}) } qw(code.function.name code.function code.namespace) },
+    { 'code.function.name' => 'main::valued_skus', 'code.function' => undef, 'code.namespace' => undef }, 'slow: its function';
   like $slow && $slow->{data}{'code.file.path'}, qr{frontend\.pl\z}, 'slow: its file';
   like $slow && $slow->{data}{'code.line.number'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
 };
@@ -1692,6 +1691,24 @@ sub tag ($event, $key) {
 # hypnotoad run to deploy again or to stop the server: under a release of
 # its own, so that what it sends stays apart from the requests' sessions
 sub hypnotoad_control () { (-e => "SENTRY_RELEASE=$ENV{SENTRY_RELEASE}-control") }
+
+# hypnotoad -s only signals the manager. Stopping the container right after
+# would kill its processes while they send at exit: tini ends with the
+# command it runs, not with hypnotoad, which daemonized. The manager exits
+# after its workers; its pid file goes before it sends, so it is read first.
+sub stop_hypnotoad () {
+  my @in_container = (@compose, qw(exec -T hypnotoad));
+  open my $pid_file, '-|', @in_container, qw(cat /tmp/hypnotoad.pid) or die "hypnotoad pid: $!\n";
+  chomp(my $pid = <$pid_file> // '');
+  close $pid_file;
+  system(@compose, qw(exec -T), hypnotoad_control(), qw(hypnotoad hypnotoad -s frontend.pl)) == 0
+    or diag 'hypnotoad did not stop';
+  return diag 'no pid of hypnotoad' if $pid !~ /\A[0-9]+\z/;
+  system(@in_container, qw(perl -e), 'for (1 .. 300) { kill(0, $ARGV[0]) or exit 0; select undef, undef, undef, 0.1 } exit 1',
+    $pid) == 0
+    or diag "hypnotoad $pid did not exit";
+  return;
+}
 
 # Deploys hypnotoad again while a request is in flight: the old workers
 # finish it, new ones take over

@@ -32,12 +32,11 @@ and pending events are sent when the process exits.
 
   Sentry::SDK->init({ traces_sample_rate => 1.0 });
 
-  my $span = Sentry::SDK->start_span(
-    { name => 'nightly import', attributes => { 'sentry.op' => 'task' } });
-
-  eval { run_import(); 1 } or Sentry::SDK->capture_exception($@);
-
-  $span->end;
+  Sentry::SDK->start_span(
+    { name => 'nightly import', attributes => { 'sentry.op' => 'task' } },
+    sub ($span) {
+      eval { run_import(); 1 } or Sentry::SDK->capture_exception($@);
+    });
 
 An exception that ends the script is reported, too (see
 L<Sentry::Integration::DieHandler>); the exit status is the same as
@@ -66,20 +65,19 @@ next:
   while (my $job = $queue->next) {
     Sentry::SDK->with_isolation_scope(sub ($scope) {
       Sentry::SDK->set_tag(job_type => $job->type);
-      my $span = Sentry::SDK->start_span({
+      Sentry::SDK->start_span({
         name        => $job->type,
         parent_span => undef,
         attributes  => {
           'sentry.op'                  => 'queue.process',
           'sentry.segment.name.source' => 'component',
         },
+      }, sub ($span) {
+        eval { $job->run; 1 } or do {
+          Sentry::SDK->capture_exception($@);
+          $span->set_status('error');
+        };
       });
-
-      eval { $job->run; 1 } or do {
-        Sentry::SDK->capture_exception($@);
-        $span->set_status('error');
-      };
-      $span->end;
     });
   }
 
@@ -511,23 +509,23 @@ them alike with L<Sentry::SDK/http_transaction_name>.
 
 =head2 Spans of your own
 
-  my $span = Sentry::SDK->start_span(
-    { name => 'rebuild search index', attributes => { 'sentry.op' => 'task' } });
-
-  for my $shard (@shards) {
-    my $child = Sentry::SDK->start_span(
-      { name => "shard $shard", attributes => { 'sentry.op' => 'index.shard' } });
-    rebuild($shard);
-    $child->end;
-  }
-
-  $span->end;
+  Sentry::SDK->start_span(
+    { name => 'rebuild search index', attributes => { 'sentry.op' => 'task' } },
+    sub ($span) {
+      for my $shard (@shards) {
+        Sentry::SDK->start_span(
+          { name => "shard $shard", attributes => { 'sentry.op' => 'index.shard' } },
+          sub ($child) { rebuild($shard) });
+      }
+    });
 
 L<Sentry::SDK/"start_span"> starts a child of the active span, or a root
 span if none is active (e.g. in a script). The new span is the active one
 until it ends, so spans started meanwhile, also those of the
-integrations, are its children. Within a request, spans are children of
-the request's root span:
+integrations, are its children. Given a block, it runs the block in the
+span and ends the span when the block is left, with status C<error> if it
+dies. Without one, end the span yourself. Within a request, spans are
+children of the request's root span:
 
   my $span = Sentry::SDK->start_span(
     { name => 'invoice', attributes => { 'sentry.op' => 'pdf.render' } });
@@ -610,10 +608,9 @@ and the consumer continues the trace in a scope of its own:
   Sentry::SDK->continue_trace(
     { 'sentry-trace' => $job->{sentry_trace}, baggage => $job->{baggage} },
     sub ($scope) {
-      my $span = Sentry::SDK->start_span(
-        { name => 'process job', attributes => { 'sentry.op' => 'queue.process' } });
-      process($job->{payload});
-      $span->end;
+      Sentry::SDK->start_span(
+        { name => 'process job', attributes => { 'sentry.op' => 'queue.process' } },
+        sub ($span) { process($job->{payload}) });
     }
   );
 

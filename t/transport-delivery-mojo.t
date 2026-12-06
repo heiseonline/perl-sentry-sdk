@@ -159,6 +159,33 @@ describe 'Sentry::Transport::Delivery::Mojo' => sub {
     is_deeply $sent->(), [0, 1];
   };
 
+  # A process exiting from inside its loop (e.g. a prefork worker whose
+  # manager is gone) leaves the loop's reactor saying it runs, though
+  # nothing runs it anymore
+  it 'leaves sending at exit to the blocking sender, though the loop says '
+    . 'it runs' => sub {
+      in_loop(sub { });
+      stub('Mojo::IOLoop',                      'is_running', sub (@) { !!1 });
+      stub('Sentry::Transport::Delivery::Mojo', 'is_exiting', sub () { !!1 });
+      send_event($transport);
+
+      is_deeply $sent->(), [0, 1];
+    };
+
+  # Its last callbacks may run once it stopped; the process waits for them
+  # at exit, where the blocking sender takes over
+  it 'sends in the background of a loop stopping gracefully, until exit' =>
+    sub {
+      in_loop(sub { });
+      Sentry::Transport::Delivery::Mojo->loop_stops_gracefully;
+      send_event($transport);
+      my $before_exit = $sent->();
+      stub('Sentry::Transport::Delivery::Mojo', 'is_exiting', sub () { !!1 });
+      send_event($transport);
+
+      is_deeply [$before_exit, $sent->()], [[1, 0], [1, 1]];
+    };
+
   it 'leaves sending to the blocking sender until the loop iterated' => sub {
     on_ticks(sub { send_event($transport) }, sub { send_event($transport) });
 
@@ -768,6 +795,16 @@ describe 'Sentry::Transport::Delivery::Mojo' => sub {
       is_deeply [$result, $received_before_flush, $flushed, \@received],
         [undef, 0, 1, [{ message => 'in loop' }]];
     };
+
+    it 'flush() at exit waits for pending events, though the loop says it '
+      . 'runs' => sub {
+        in_loop(sub { send_event($transport, { message => 'in loop' }) });
+        stub('Mojo::IOLoop', 'is_running', sub (@) { !!1 });
+        stub('Sentry::Transport::Delivery::Mojo', 'is_exiting', sub () { !!1 });
+        my $flushed = $transport->flush(5);
+
+        is_deeply [$flushed, \@received], [1, [{ message => 'in loop' }]];
+      };
 
     it 'delivers events although the loop is blocked for a while' => sub {
       my $stderr = stderr_of {
