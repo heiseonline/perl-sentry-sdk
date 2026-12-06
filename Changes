@@ -371,13 +371,6 @@ Revision history for Sentry-SDK
     - Fewer than 1000 logs wait in all, also those pending in the
       background of Mojo::IOLoop, which could hold up to 3000; the rest is
       dropped as buffer_overflow.
-    - Scrubbing leaves what the application sets alone, as the data
-      collection spec demands for user-set data: the user, extra data,
-      contexts, and the attributes of logs and metrics are sent as set;
-      denylist and pii_denylist apply to what the SDK collects (request
-      data, breadcrumb and span data, variables of stack traces, the
-      parameters of message and log templates). Filter the application's
-      own data in before_send, before_send_log or before_send_metric.
     - The user set with set_user is sent with logs and metrics also
       without send_default_pii, as with events.
     - Header, cookie and parameter names containing a term of the spec's
@@ -404,6 +397,62 @@ Revision history for Sentry-SDK
       without debug, turns the SDK off and tries again only with changed
       options. A misconfiguration is no reason to fail the request, nor
       to retry at every request.
+    - Scrubbing leaves what the application sets alone, as the data
+      collection spec demands for user-set data
+      (https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing):
+      the user, extra data, contexts, breadcrumbs (add_breadcrumb), span
+      attributes, messages (capture_message, also their parameters), logs,
+      metrics and a request set on an event or a root span are sent as
+      set. denylist and pii_denylist apply to what the SDK collects:
+      request data, the data and messages of its breadcrumbs, the
+      attributes of its spans, what its logging integrations log, and the
+      variables of stack traces. All but the variables are scrubbed where
+      the SDK collects them, so ignore_spans and before_breadcrumb see
+      them scrubbed; the option event_scrubber scrubs only the variables
+      of stack traces. Filter the application's own data in before_send,
+      before_send_span, before_breadcrumb, before_send_log or
+      before_send_metric.
+    - Span attributes use the keys of Sentry's conventions
+      (https://develop.sentry.dev/sdk/telemetry/spans/#attribute-conventions):
+      code.file.path and code.line.number (were code.filepath,
+      code.lineno), url.full on spans of outgoing requests (was url; their
+      breadcrumbs keep url), http.response.body.size (was
+      http.response_content_length), db.query.parameter.<position> (was
+      db.params, also in breadcrumbs), db.operation.name in Redis
+      breadcrumbs (was db.operation), rpc.system.name (was rpc.system),
+      rpc.service, rpc.method and url.full for Net::Amazon::S3 (were
+      aws.service_id, aws.operation_name, aws.request.url), error.type for
+      the reason APNs rejected a notification (was apns.reason; the
+      breadcrumb keeps it) and for the exit code of a failed command (was
+      process.exit.code; the breadcrumb keeps it). Without a key of the
+      conventions, db.dbix_class.source and file.zip.member_count are
+      gone; DBIx::Class still names the table as db.collection.name.
+    - Net::Amazon::S3 operations have the ops of object storage
+      (object.get, object.put, ...; object for operations on buckets) and
+      the origin auto.object.net_amazon_s3, Net::FTP the op file.ftp and
+      the origin auto.file.net_ftp
+      (https://develop.sentry.dev/sdk/telemetry/traces/span-operations/).
+    - Exceptions the logging integrations report have the mechanism of the
+      integration's origin (e.g. auto.log.log4perl, was logging), as
+      https://develop.sentry.dev/sdk/telemetry/errors/#exception-mechanism
+      says.
+    - A call of an integration outside of any span is counted as a span
+      dropped with the reason no_parent_span in the client report, while
+      the client traces
+      (https://develop.sentry.dev/sdk/telemetry/spans/#client-reports).
+    - Integrations record with building blocks per family, under
+      Sentry::Instrumentation (outgoing HTTP requests, database queries,
+      cache operations, requests served); Sentry::Integration::Base keeps
+      what makes an integration (patch, setup, process_event, ...), and an
+      integration gets its building block from its instrumentation method.
+      Moved: Sentry::Integration::Patcher to
+      Sentry::Instrumentation::Patcher, Sentry::Web::* to
+      Sentry::Instrumentation::Web::*, Sentry::Integration::CacheSpan to
+      Sentry::Instrumentation::Cache. Removed from
+      Sentry::Integration::Base: in_span, in_active_span, in_child_span,
+      start_child_span, add_breadcrumb, add_query_source, propagate_trace,
+      http_request_data, http_client_span_context,
+      with_http_request_details, set_response_length and guarded.
     - trace_propagation_targets: a string matches URLs containing it, as
       the spec says
       (https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets),
@@ -733,8 +782,8 @@ Revision history for Sentry-SDK
       .AspNetCore.Identity.*, .AspNetCore.Cookies and .ASPXAUTH, CAS'
       CASTGC, and names ending in ticket or tkt (mod_auth_tkt's auth_tkt).
       The session cookie of Mojolicious::Plugin::SentrySDK is filtered in
-      all data of the events and logs of a request, not only in its
-      request data.
+      all the SDK collects of a request (breadcrumbs, span attributes),
+      not only in its request data.
     - Credentials were sent where they were no value of a sensitive name:
       a URL with user info (https://user:password@..., a connection string
       such as postgres://user:password@...) or a token in its query held
@@ -778,16 +827,11 @@ Revision history for Sentry-SDK
       pipelines other than $match were shown unmasked, e.g. the place of a
       $geoNear or the terms of a $search. All stages keep only their field
       names now, $limit and $skip their number.
-    - The attributes of logs and metrics are scrubbed like the extra data
-      of events (denylist, event_scrubber), before before_send_log and
-      before_send_metric: logger->info("...", { password => ... }) sent the
-      password.
     - A log or metric whose attributes held a cyclic structure (a tree
       whose nodes point back to their parent) hung the process: scrubbing
       recursed endlessly. Their references are normalized like event data
       now, cycles broken and objects (e.g. a URI) turned into their string
-      or TO_JSON data, before they are scrubbed; Sentry::DataScrubber breaks
-      cycles itself as well. Attributes that are no hash are left out.
+      or TO_JSON data; Sentry::DataScrubber breaks cycles itself as well. Attributes that are no hash are left out.
 
     Grouping
 

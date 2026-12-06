@@ -1,0 +1,355 @@
+package Sentry::Instrumentation;
+use Sentry::Base -base;
+
+use Exporter                         qw(import);
+use Sentry::DataScrubber             ();
+use Sentry::Guard                    ();
+use Sentry::Logger                   qw(logger);
+use Sentry::Normalizer               ();
+use Sentry::Scope                    ();
+use Sentry::Transport::ClientReports qw(NO_PARENT_SPAN);
+use Sentry::Try                      qw(try_catch);
+
+# Its frames sit between the application and the code it calls: carp and
+# croak report the application's frames, as without the SDK
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+# Likewise for DBIx::Class, which reports its exceptions at the first frame
+# outside of its packages and of those such a frame's package names here
+# (see DBIx::Class::Carp)
+sub _skip_namespace_frames ($class) {'^Sentry::'}    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
+
+our @EXPORT_OK = qw(guarded);
+
+# Of the integration recording with it (see Sentry::Integration::Base)
+has origin      => 'auto';
+has tracing     => !!1;
+has breadcrumbs => !!1;
+
+# Runs SDK code on behalf of the application: an error is logged, not thrown
+sub guarded ($code) {
+  return try_catch(
+    $code,
+    sub ($error) {
+      logger->error("Sentry::SDK failed: $error");
+      return undef;
+    }
+  );
+}
+
+# https://develop.sentry.dev/sdk/telemetry/spans/#client-reports: an
+# instrumented call outside of any span gets none, which the client report
+# counts as no_parent_span, $spans of them. Not if there would be none
+# anyway.
+sub parent_span ($self, $spans = 1) {
+  return undef if !$self->tracing;
+  return guarded(sub {
+    my $parent = Sentry::Scope->get_active_span;
+    return $parent if $parent;
+    my $client = Sentry::Scope->get_client;
+    $client->record_lost_event(NO_PARENT_SPAN, span => $spans)
+      if $client->is_tracing_enabled;
+    return undef;
+  });
+}
+
+# Calls $code in the caller's context, inside a child span of the current
+# span if tracing is enabled. The span is finished in any case, with status
+# error if $code dies; the exception passes unchanged.
+# $on_finish->($span, $error, @result) records breadcrumbs and response data.
+# Failures of the SDK are logged and never reach the application.
+sub in_span ($self, $span_context, $code, $on_finish = undef) {
+  return $self->in_child_span($self->parent_span, $span_context, $code,
+    $on_finish);
+}
+
+# Like in_span, with the span active while $code runs: spans and errors of
+# what it calls (e.g. the requests of a transport, nested templates) belong
+# to it. An active span forks the current scope itself.
+sub in_active_span ($self, $span_context, $code, $on_finish = undef) {
+  return $self->_in_span($self->parent_span, $span_context, !!1, $code,
+    $on_finish);
+}
+
+# Like in_span, with the span a child of $parent (if any) instead of the
+# current span, e.g. to nest spans of one call
+sub in_child_span ($self, $parent, $span_context, $code, $on_finish = undef) {
+  return $self->_in_span($parent, $span_context, !!0, $code, $on_finish);
+}
+
+# Both: active, a child of $parent
+sub in_active_child_span ($self, $parent, $span_context, $code,
+  $on_finish = undef) {
+  return $self->_in_span($parent, $span_context, !!1, $code, $on_finish);
+}
+
+sub _in_span ($self, $parent, $span_context, $active, $code, $on_finish) {
+  my $span
+    = $parent
+    && $self->tracing
+    && guarded(sub { $self->_start_span($parent, $span_context, $active) });
+
+  # Finishes the span while perl unwinds, without catching the exception:
+  # a rethrow would call the application's die handler once more
+  my $guard = ($span || $on_finish)
+    && Sentry::Guard->new(\&_unwound, $span, $on_finish);
+
+  my $want = wantarray;
+  my @result;
+  if    ($want)         { @result = $code->($span) }
+  elsif (defined $want) { $result[0] = $code->($span) }
+  else                  { $code->($span) }
+  return $want ? @result : $result[0] if !$guard;
+  $guard->dismiss;
+
+  # What the code left in $! and $? (e.g. a failed connect, the status of a
+  # command) is what the application checks, not what the SDK leaves
+  my ($errno, $child_error) = (0+ $!, $?);
+  _finish($span, $on_finish, !!0, undef, @result);
+  ($!, $?) = ($errno, $child_error);    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  return $want ? @result : $result[0];
+}
+
+# A span of $parent, not active: { op, description, data, origin } as the
+# integrations describe their calls become name and attributes, the data
+# scrubbed
+sub start_child_span ($self, $parent, $span_context) {
+  return $self->_start_span($parent, $span_context, !!0);
+}
+
+sub _start_span ($self, $parent, $span_context, $active) {
+  my $data       = $span_context->{data} // {};
+  my %attributes = (
+
+    # A span of a parent not recorded is not either
+    $parent->is_recording ? $self->scrubbed_attributes($data)->%* : (),
+    'sentry.origin' => $span_context->{origin} // $self->origin,
+    defined $span_context->{op} ? ('sentry.op' => $span_context->{op}) : (),
+  );
+  return Sentry::Scope->get_current_scope->start_span({
+    name        => $span_context->{description} // $span_context->{op} // '',
+    parent_span => $parent,
+    active      => $active,
+    attributes  => \%attributes,
+  });
+}
+
+sub _unwound ($failed, $error, $span, $on_finish) {
+  return _finish($span, $on_finish, $failed, $error);
+}
+
+sub _finish ($span, $on_finish, $failed, $error, @result) {
+  guarded(sub { $on_finish->($span, $error, @result) }) if $on_finish;
+  guarded(sub {
+    $span->set_status('error') if $failed && !$span->has_status;
+    $span->end;
+  }) if $span;
+  return;
+}
+
+# Attributes found while or after the call ran (e.g. of its response),
+# scrubbed. Does nothing without span.
+sub set_attributes ($self, $span, $attributes) {
+  return if !$span || !$span->is_recording;
+  $span->set_attributes($self->scrubbed_attributes($attributes));
+  return;
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
+# what integrations collect is scrubbed when they record it, what the
+# application sets is sent as it set it. Like the extra data of events:
+# normalized first (no cycles, objects as their string or TO_JSON data).
+sub scrubbed_attributes ($self, $attributes) {
+  my $normalizer
+    = Sentry::Normalizer->for_event(Sentry::Scope->get_client->get_options);
+  my %normalized = $attributes->%*;
+  $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
+  return $self->scrubber->event_data(\%normalized);
+}
+
+# Breadcrumbs belong to the unit of work (e.g. the request), like those of
+# Sentry::SDK->add_breadcrumb. Their message and data are scrubbed. Does
+# nothing if the integration records no breadcrumbs.
+sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
+  return if !$self->breadcrumbs;
+  Sentry::Scope->get_isolation_scope->add_breadcrumb(
+    $self->scrubber->breadcrumb($breadcrumb), $hint);
+  return;
+}
+
+# What scrubs the data integrations collect: one configured by the options
+# denylist, pii_denylist, send_default_pii and max_request_body_size, with
+# the session cookie of the request served and @sensitive_names. The option
+# event_scrubber is for what the application sets on events.
+sub scrubber ($self, @sensitive_names) {
+  return Sentry::DataScrubber->from_current_client(
+    Sentry::Scope->get_isolation_scope->session_cookie,
+    @sensitive_names);
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Instrumentation - Internal: what integrations record, scrubbed
+
+=head1 SYNOPSIS
+
+  package Sentry::Integration::Foo;
+  use Sentry::Base 'Sentry::Integration::Base';
+
+  sub install ($self) {
+    $self->patch(
+      'Foo', 'Foo', 'fetch',
+      sub ($integration, $orig, $foo, $key) {
+        my $instrumentation = $integration->instrumentation;
+        return $instrumentation->in_span(
+          { op => 'cache.get', description => $key },
+          sub ($span) { $orig->($foo, $key) },
+          sub ($span, $error, @result) {
+            $instrumentation->add_breadcrumb(
+              { category => 'cache', message => $key });
+          },
+        );
+      }
+    );
+  }
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. The
+building block every integration records its calls with: spans,
+breadcrumbs and attributes. What it records is scrubbed when it is
+recorded (see
+L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>),
+by a L<Sentry::DataScrubber> configured by the options of the current
+client; what the application sets itself is sent as it set it.
+
+The families of integrations have building blocks of their own:
+L<Sentry::Instrumentation::HttpClient> (outgoing HTTP requests) and
+L<Sentry::Instrumentation::Db> (queries) are built on this one;
+L<Sentry::Instrumentation::Cache> (functions for cache operations) and
+L<Sentry::Instrumentation::Web::Request> (requests served) stand apart. An integration gets its building block from
+L<Sentry::Integration::Base/"instrumentation">.
+
+=head1 ATTRIBUTES
+
+=head2 origin
+
+The origin of the spans, see
+L<trace origin|https://develop.sentry.dev/sdk/telemetry/traces/trace-origin/>.
+Default: C<auto>.
+
+=head2 tracing
+
+Record spans. Default: true.
+
+=head2 breadcrumbs
+
+Record breadcrumbs. Default: true.
+
+=head1 FUNCTIONS
+
+=head2 guarded
+
+  use Sentry::Instrumentation qw(guarded);
+  my $result = guarded(sub { ... });
+
+Runs SDK code on behalf of the application: an error is logged, not
+thrown, and the result is undef.
+
+=head1 METHODS
+
+=head2 parent_span
+
+  my $parent = $instrumentation->parent_span;
+  my $parent = $instrumentation->parent_span($spans);
+
+The active span, the parent of the span (or of C<$spans> spans) of an
+instrumented call; undef if L</tracing> is off or there is none. Without
+one, while the client traces, the client report counts the spans not
+started as C<no_parent_span> (see
+L<client reports|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>).
+
+=head2 in_span
+
+  my @result = $instrumentation->in_span(\%span_context, $code, $on_finish);
+
+Calls C<< $code->($span) >> in the caller's context, inside a child span of
+the L</parent_span> (C<$span> is undef without one). C<%span_context>
+describes the call as C<op>, C<description> (the span's name), C<data>
+(attributes, scrubbed) and C<origin> (default: L</"origin">). The span ends
+in any case, with status C<error> if C<$code> dies and no status was set.
+The exception is not caught: the span ends while perl unwinds the stack, so
+the application's C<$SIG{__DIE__}> runs once per C<die>, as without the
+SDK. C<< $on_finish->($span, $error, @result) >> records breadcrumbs and
+response attributes, before the span ends; failures in it are logged.
+C<$error> is the exception C<$code> died with, if perl tells (it does not
+for one ending the program while the die handler is disabled). C<$!> and
+C<$?> are left as C<$code> left them.
+
+=head2 in_active_span
+
+Like L</"in_span">, but the span is the active one while C<$code> runs:
+spans and errors of the code it calls belong to it.
+
+=head2 in_child_span
+
+  my @result = $instrumentation->in_child_span($parent, \%span_context,
+    $code, $on_finish);
+
+Like L</"in_span">, but the span is a child of C<$parent> instead; without
+C<$parent> there is no span. For nested spans of one call, e.g. a
+C<cache.get> span around the C<db.redis> span of the command.
+
+=head2 in_active_child_span
+
+  my @result = $instrumentation->in_active_child_span($parent,
+    \%span_context, $code, $on_finish);
+
+Like L</in_child_span>, with the span active like in L</in_active_span>.
+
+=head2 start_child_span
+
+  my $span = $instrumentation->start_child_span($parent, \%span_context);
+
+A span of C<$parent> (a L<Sentry::Tracing::Span>, or a
+L<Sentry::Tracing::NoopSpan>), not active, described like in L</in_span>.
+For calls that do not end where they start, e.g. requests answered in a
+callback; end it with L<Sentry::Tracing::Span/"end">.
+
+=head2 set_attributes
+
+  $instrumentation->set_attributes($span, \%attributes);
+
+Sets attributes found during or after the call, scrubbed. Does nothing
+without a span that is recorded.
+
+=head2 scrubbed_attributes
+
+  my $scrubbed = $instrumentation->scrubbed_attributes(\%attributes);
+
+The attributes as L</set_attributes> sets them: normalized, then scrubbed
+like the extra data of events (see L<Sentry::DataScrubber/"event_data">).
+
+=head2 add_breadcrumb
+
+  $instrumentation->add_breadcrumb(\%breadcrumb, \%hint);
+
+Adds a breadcrumb to the isolation scope, with its message and data
+scrubbed (see L<Sentry::DataScrubber/"breadcrumb">). Does nothing unless
+L</breadcrumbs> is on.
+
+=head2 scrubber
+
+  my $scrubber = $instrumentation->scrubber(@sensitive_names);
+
+The L<Sentry::DataScrubber> for what the integration collects, configured
+by the options L<Sentry::SDK/"denylist">, L<Sentry::SDK/"pii_denylist">,
+L<Sentry::SDK/"send_default_pii"> and
+L<Sentry::SDK/"max_request_body_size"> of the current client, with the
+session cookie of the request served and C<@sensitive_names>.
+
+=cut

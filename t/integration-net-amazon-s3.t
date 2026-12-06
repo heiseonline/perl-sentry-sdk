@@ -88,8 +88,9 @@ sub in_root_span ($code) {
 
 my $data = sub ($operation, $method, $path, $status, %more) {
   return {
-    'aws.service_id'            => 'S3',
-    'aws.operation_name'        => $operation,
+    'rpc.system.name'           => 'aws-api',
+    'rpc.service'               => 'S3',
+    'rpc.method'                => $operation,
     'aws.s3.bucket'             => 'photos',
     'http.request.method'       => $method,
     'http.response.status_code' => $status,
@@ -142,29 +143,44 @@ describe 'Net::Amazon::S3' => sub {
       = sub ($path) { sprintf "http://127.0.0.1:%d$path", $server->port };
     my @expected = (
       [
-        'GetObject', 'GET', '/photos/users/*/avatar.png', 200, 'ok',
-        'users/*/avatar.png'
+        'object.get', 'GetObject', 'GET', '/photos/users/*/avatar.png', 200,
+        'ok',         'users/*/avatar.png'
       ],
-      ['HeadObject', 'HEAD', '/photos/missing',   404, 'error', 'missing'],
-      ['PutObject',  'PUT',  '/photos/notes.txt', 200, 'ok',    'notes.txt'],
-      ['CopyObject', 'PUT',  '/photos/copy.txt',  200, 'ok',    'copy.txt'],
       [
-        'DeleteObject', 'DELETE', '/photos/notes.txt', 403,
-        'error',        'notes.txt'
+        'object.head', 'HeadObject', 'HEAD', '/photos/missing',
+        404,           'error',      'missing'
+      ],
+      [
+        'object.put', 'PutObject',
+        'PUT',        '/photos/notes.txt',
+        200,          'ok',
+        'notes.txt'
+      ],
+      [
+        'object.copy', 'CopyObject',
+        'PUT',         '/photos/copy.txt',
+        200,           'ok',
+        'copy.txt'
+      ],
+      [
+        'object.delete', 'DeleteObject',
+        'DELETE',        '/photos/notes.txt',
+        403,             'error',
+        'notes.txt'
       ],
     );
     is_deeply [$results, spans($root)], [
       $without,
       [
         map {
-          my ($name, $method, $path, $status, $span_status, $key) = @$_;
+          my ($op, $name, $method, $path, $status, $span_status, $key) = @$_;
           [
-            'http.client',
+            $op,
             "S3 $name",
             {
               $data->($name, $method, $path, $status)->%*,
-              'aws.request.url' => $url->($path),
-              'aws.s3.key'      => $key,
+              'url.full'   => $url->($path),
+              'aws.s3.key' => $key,
             },
             $span_status,
             [['http.client', $span_status]]
@@ -230,12 +246,18 @@ describe 'Net::Amazon::S3::Client' => sub {
     });
     $server->requests;
 
+    # The message without the stack trace of confess: a failure shows what
+    # the call died with
     is_deeply [
       $value,
-      $error =~ /NoSuchKey/ ? 1 : 0,
+      ($error // '') =~ /\A(.*?) at /s ? $1 : $error,
       [map { [$_->{name}, $_->{status}] } children($root)]
       ],
-      ['content', 1, [['S3 GetObject', 'ok'], ['S3 GetObject', 'error']]];
+      [
+        'content',
+        'NoSuchKey: Failed',
+        [['S3 GetObject', 'ok'], ['S3 GetObject', 'error']]
+      ];
   };
 };
 

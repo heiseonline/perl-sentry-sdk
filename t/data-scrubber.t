@@ -342,75 +342,34 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
-  # A request's cookies may be a string, as in Sentry's protocol
-  describe 'cookies of an event as string' => sub {
-    my $cookies = sub ($header) {
-      $pii_scrubber->event({ request => { cookies => $header } })
-        ->{request}{cookies};
-    };
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing:
+# integrations scrub what they collect when they collect it
+  it 'event() leaves what integrations collect alone' => sub {
+    my %event = (
+      message     => 'https://jane:pw@example.com/',
+      logentry    => { message => 'Bearer abcdefghijklmnop1234' },
+      breadcrumbs => [{ message => 'x', data => { password => 'p' } }],
+      request     => { cookies => 'session=abc', data => { password => 'p' } },
+    );
 
-    it 'are left out without send_default_pii' => sub {
-      is_deeply $scrubber->event({ request => { cookies => 'lang=de' } }),
-        { request => {} };
-    };
+    is_deeply $scrubber->event({%event}), \%event;
+  };
 
-    it 'have sensitive ones filtered, also when joined' => sub {
-      is_deeply [
-        $cookies->('lang=de; session=abc'),
-        $cookies->('lang=de, PHPSESSID = abc;csrftoken=x=y'),
-        ],
-        [
-          'lang=de; session=[Filtered]',
-          'lang=de, PHPSESSID = [Filtered];csrftoken=[Filtered]',
-        ];
-    };
-
-    it 'have a sensitive one filtered up to the next semicolon' => sub {
-      is_deeply [
-        map { $cookies->($_) } 'sessionid=abc,secret; theme=dark',
-        'auth_token="a,secret"; x=1',
-        'lang=de, token=a,b=c; x=1',
-        ],
-        [
-          'sessionid=[Filtered]; theme=dark',
-          'auth_token=[Filtered]; x=1',
-          'lang=de, token=[Filtered]; x=1',
-        ];
-    };
-
-    # Spec: foundations/client/data-collection/#cookies-and-url-query-params
-    it 'have nameless ones filtered: the token is a value' => sub {
-      is_deeply [
-        $cookies->('user_session=abc; theme=dark-mode;opaque-token'),
-        $cookies->('lang=de; opaque; theme=a,b'),
-        $cookies->('opaque, lang=de; ;'),
-        $cookies->('=secret; a=1; =x,y'),
-        ],
-        [
-          'user_session=[Filtered]; theme=dark-mode;[Filtered]',
-          'lang=de; [Filtered]; theme=a,b',
-          '[Filtered], lang=de; ;',
-          '=[Filtered]; a=1; =[Filtered]',
-        ];
-    };
-
-    it 'are scrubbed in linear time' => sub {
-      my $cookie_of = sub ($size) {
-        join ', ', ('a=' . (' ' x $size) . 'b;c=d') x 10;
+  it 'breadcrumb() scrubs its data and message' => sub {
+    is_deeply $scrubber->breadcrumb({
+      category => 'auth',
+      message  => 'Fetched https://jane:pw@example.com/?token=abc',
+      data     => { password => 'p', 'X-Forwarded-For' => '192.0.2.1' },
+      }),
+      {
+        category => 'auth',
+        message  => 'Fetched https://example.com/?token=[Filtered]',
+        data => { password => '[Filtered]', 'X-Forwarded-For' => '[Filtered]' },
       };
-      linear_ok(
-        sub ($size) {
-          my $header = $cookie_of->($size);
-          sub { $cookies->($header) }
-        },
-        1024
-      );
-      is $cookies->($cookie_of->(8100)), $cookie_of->(8100);
-    };
   };
 
   # A nameless cookie is kept under the empty name (see
-  # Sentry::Web::RequestData->parse_cookies)
+  # Sentry::Instrumentation::Web::RequestData->parse_cookies)
   it 'cookies() only with send_default_pii, nameless ones filtered' => sub {
     is_deeply [
       $scrubber->cookies({ lang => 'de' }),
@@ -457,7 +416,7 @@ describe 'Sentry::DataScrubber' => sub {
   };
 
   # The data of events is normalized before, that of other callers may not be
-  it 'params() and event() break cycles' => sub {
+  it 'params() and event_data() break cycles' => sub {
     my %node = (name => 'a', password => 'p');
     $node{children} = [\%node];
     local $SIG{ALRM} = sub { die "endless recursion\n" };
@@ -465,8 +424,7 @@ describe 'Sentry::DataScrubber' => sub {
     my @scrubbed = eval {
       (
         $scrubber->params({ tree => \%node }),
-        $scrubber->event({ spans => [{ data => { tree => \%node } }] })
-          ->{spans}[0]{data}
+        $scrubber->event_data({ tree => \%node })
       );
     };
     alarm 0;
@@ -629,7 +587,7 @@ describe 'Sentry::DataScrubber' => sub {
       }
     };
 
-    it 'scrubs the values of params() and events' => sub {
+    it 'scrubs the values of params() and breadcrumbs' => sub {
       my %data = (
         endpoint => 'https://admin:hunter2@api.example.com/v1?token=abc&x=1',
         cfg      => { db => { conn => 'postgres://u:pw@db/x' } },
@@ -643,8 +601,7 @@ describe 'Sentry::DataScrubber' => sub {
 
       is_deeply [
         $scrubber->params(\%data),
-        $scrubber->event({ breadcrumbs => [{ data => \%data }] })
-          ->{breadcrumbs}[0]{data},
+        $scrubber->breadcrumb({ data => \%data })->{data},
         $scrubber->headers({ 'X-Upstream' => $data{endpoint} }),
         ],
         [\%scrubbed, \%scrubbed, { 'X-Upstream' => $scrubbed{endpoint} }];

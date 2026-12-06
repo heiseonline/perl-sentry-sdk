@@ -4,25 +4,25 @@ use Sentry::Base -base;
 use Carp ();
 
 use version 0.77;
-use Sentry::AtExit               ();
-use Sentry::CheckIn              ();
-use Sentry::Client               ();
-use Sentry::Client::Integrations ();
-use Sentry::Clock                ();
-use Sentry::Env                  ();
-use Sentry::LogEntry             ();
-use Sentry::Logger               ();
-use Sentry::Logs                 ();
-use Sentry::Metrics              ();
-use Sentry::Options              ();
-use Sentry::Runtime              ();
-use Sentry::Guard                ();
-use Sentry::Scope                ();
-use Sentry::Tracing::Baggage     qw(with_sentry_entries);
-use Sentry::Try                  qw(try_catch);
-use Sentry::Util                 qw(uuid4);
-use Sentry::Uwe                  ();
-use Sentry::Web::Request         ();
+use Sentry::AtExit                        ();
+use Sentry::CheckIn                       ();
+use Sentry::Client                        ();
+use Sentry::Client::Integrations          ();
+use Sentry::Clock                         ();
+use Sentry::Env                           ();
+use Sentry::LogEntry                      ();
+use Sentry::Logger                        ();
+use Sentry::Logs                          ();
+use Sentry::Metrics                       ();
+use Sentry::Options                       ();
+use Sentry::Runtime                       ();
+use Sentry::Guard                         ();
+use Sentry::Scope                         ();
+use Sentry::Tracing::Baggage              qw(with_sentry_entries);
+use Sentry::Try                           qw(try_catch);
+use Sentry::Util                          qw(uuid4);
+use Sentry::Uwe                           ();
+use Sentry::Instrumentation::Web::Request ();
 
 our $VERSION = version->declare('2.0.0');
 
@@ -276,7 +276,8 @@ sub set_transaction_name ($package, $name, $source = 'custom') {
 }
 
 sub http_transaction_name ($package, $method, $target) {
-  return Sentry::Web::Request::http_transaction_name($method, $target);
+  return Sentry::Instrumentation::Web::Request::http_transaction_name($method,
+    $target);
 }
 
 sub get_current_span ($package) {
@@ -1520,26 +1521,26 @@ host can send personal data without changing its code.
 
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by C<[Filtered]>, in addition to the built-in list (see
-L<Sentry::DataScrubber>), in what the SDK collects: the request data, the
-data of breadcrumbs and spans, the variables of stack traces and the
-parameters of message and log templates. Not in what the application
-sets: the user, C<extra>, contexts, tags and the attributes of logs and
+L<Sentry::DataScrubber>), in what the SDK collects, where it collects it:
+the request data, the data and messages of its breadcrumbs, the attributes
+of its spans, what its logging integrations log, and the variables of
+stack traces. Not in what the application sets: the user, C<extra>,
+contexts, tags, its own breadcrumbs, span attributes, messages, logs and
 metrics are sent as they are set, as the spec demands
 (L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>);
-use L</before_send>, L</before_send_log> or L</before_send_metric> to
-filter them. Strings match names equal to them apart from case and
+use L</before_send>, L</before_send_span>, L</before_breadcrumb>,
+L</before_send_log> or L</before_send_metric> to filter them. Strings match
+names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
 L<Mojolicious::Plugin::SentrySDK>, whatever its name, is filtered
-automatically in what the SDK collects of its requests, and in the
-parameters of their logs.
+automatically in what the SDK collects of its requests.
 
 Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials
 only (see L<Sentry::DataScrubber/"text">): in the strings of the data
-scrubbed by name, in the message of events and breadcrumbs (e.g. what
-L<Mojo::Log> or L<Log::Log4perl> logged) and in the body of logs; never
-in the template of a message or log with parameters, which Sentry groups
-by. URLs lose
+scrubbed by name, in the message of the events and breadcrumbs of the
+integrations (e.g. what L<Mojo::Log> or L<Log::Log4perl> logged) and in
+the body of their logs, URLs lose
 user info and the values of sensitive query and fragment parameters, and
 bearer tokens, basic credentials, passwords of DBI data sources and
 private keys become C<[Filtered]>.
@@ -1571,19 +1572,14 @@ and attributes.
     event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
   });
 
-What scrubs the data the SDK collected for events before
-L</before_send> (the data of breadcrumbs and spans, the parameters of a
-message template, the variables of stack traces, a request): an object
-with an C<event> method
-(see L<Sentry::DataScrubber/"event">), which gets the event and returns
-the scrubbed copy. The attributes of a span are passed to it as the
-C<data> of a span of an event of their own, before L</before_send_span>;
-the body of a log, with the parameters of its template, as the
-C<logentry> of one, before L</before_send_log>. Defaults to a
-L<Sentry::DataScrubber> with L</denylist>, L</send_default_pii> and
-L</max_request_body_size>. A false value other than C<undef> (e.g. C<0>)
-turns this scrubbing off; the request data the SDK collects is scrubbed
-anyway, by those options.
+What scrubs the variables of stack trace frames of events before
+L</before_send>: an object with an C<event> method (see
+L<Sentry::DataScrubber/"event">), which gets the event and returns the
+scrubbed copy. Defaults to a L<Sentry::DataScrubber> with L</denylist>,
+L</send_default_pii> and L</max_request_body_size>. A false value other
+than C<undef> (e.g. C<0>) turns this scrubbing off. What the SDK collects
+otherwise (request data, breadcrumbs, span attributes, logged messages) is
+scrubbed when it collects it, by those options, whatever this one is.
 
 =head3 max_request_body_size
 
@@ -1607,8 +1603,8 @@ issue.
 Like sentry-python's options of these names: spans of database queries
 taking longer than C<db_query_source_threshold_ms> (default 100) name the
 code of the application that ran them, the innermost frame of application
-code (see L</"in_app_include, in_app_exclude">), as C<code.filepath>,
-C<code.lineno>, C<code.function> and C<code.namespace>. Sentry's Queries
+code (see L</"in_app_include, in_app_exclude">), as C<code.file.path>,
+C<code.line.number>, C<code.function> and C<code.namespace>. Sentry's Queries
 insight shows it with the query. Enabled by default; set
 C<enable_db_query_source> to 0 to disable it.
 
@@ -1886,7 +1882,7 @@ sending, like the option of that name of the other Sentry SDKs. Gets a
 copy of the span as sent (C<name>, C<trace_id>, C<span_id>,
 C<parent_span_id>, C<is_segment>, C<status>, C<start_timestamp>,
 C<end_timestamp>, C<links> and C<attributes>, a hash of plain values,
-already scrubbed (see L</denylist>)); the hint is empty. Of the span
+those the integrations collected scrubbed (see L</denylist>)); the hint is empty. Of the span
 returned, the SDK takes C<name>, C<attributes> and C<status> (C<ok> or
 C<error>); changes to other fields are ignored. It cannot drop a span: use L</ignore_spans>, which
 decides before the span starts, or L</traces_sampler>. A callback that
@@ -1921,8 +1917,9 @@ fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
 C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
 (while a span is active) and C<attributes>, a hash of the values as
 they were set, also those of the scopes (a value with its unit as a hash
-of C<value> and C<unit>); only the body and the parameters of a template
-are scrubbed (see L</denylist>). The hint is empty.
+of C<value> and C<unit>). Logs of the application are not scrubbed, those
+of the logging integrations were when they were logged (see
+L</denylist>). The hint is empty.
 
 =head3 before_send_metric
 
@@ -2361,9 +2358,9 @@ with the template as C<message>, the parameters as C<params> and the text
 as C<formatted>, which L</before_send> can change, e.g. to remove a
 parameter; such an event has no C<message>. The parameters are data of
 the event like C<extra>, limited by L</max_value_length> and the other
-limits. Scrubbing by name (see L</denylist>) does not apply, they have
-none: like the text of the message, they are scrubbed by their form only
-(see L<Sentry::DataScrubber/"text">).
+limits. Like the text of the message, they are sent as given, as the
+spec demands for what the application sets
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
 
 A list is always the parameters, the capture context is never one. A
 template that does not match its parameters is sent formatted as well as

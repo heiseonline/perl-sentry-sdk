@@ -1,8 +1,7 @@
 package Sentry::Integration::ArchiveZip;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use File::Basename       qw(basename);
-use Sentry::DataScrubber ();
+use File::Basename qw(basename);
 
 sub origin ($self) {'auto.file.archive_zip'}
 
@@ -42,8 +41,11 @@ sub install ($self) {
       'Archive::Zip::Archive',
       $method,
       sub ($integration, $orig, $zip, @args) {
-        return $integration->_in_operation($op, $file->($zip, @args),
-          $zip, sub { $orig->($zip, @args) });
+        return $integration->_in_operation(
+          $op,
+          $file->($zip, @args),
+          sub { $orig->($zip, @args) }
+        );
       }
     );
   }
@@ -55,39 +57,39 @@ sub install ($self) {
     'extractToFileNamed',
     sub ($integration, $orig, $member, @args) {
       return $integration->_in_operation(
-        'file.zip.extract', _name_argument($member, @args),
-        undef,              sub { $orig->($member, @args) }
+        'file.zip.extract',
+        _name_argument($member, @args),
+        sub { $orig->($member, @args) }
       );
     }
   );
   return;
 }
 
-sub _in_operation ($self, $op, $file, $zip, $code) {
+sub _in_operation ($self, $op, $file, $code) {
   return $code->() if $In_operation;
   local $In_operation = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   # Each returns a single status code, in any context: called in scalar
   # context, also when the application ignores it, the span gets it
-  return scalar $self->in_span(
+  return scalar $self->instrumentation->in_span(
     { op => $op, defined $file ? (description => basename($file)) : (), },
     $code,
     sub ($span, $error, $status = undef) {
       return                     if !$span;
       $span->set_status('error') if defined $status && $status != _AZ_OK;
-      $span->set_attributes(_data($file, $zip));
+      $self->instrumentation->set_attributes($span, $self->_data($file));
     }
   );
 }
 
 # As the file I/O spans of sentry-java: the path only with send_default_pii
-sub _data ($file, $zip) {
-  my $pii  = Sentry::DataScrubber->from_current_client->send_default_pii;
+sub _data ($self, $file) {
+  my $pii  = $self->instrumentation->scrubber->send_default_pii;
   my $size = defined $file && -f $file ? -s _ : undef;
   return {
-    $pii && defined $file ? ('file.path' => $file)            : (),
-    defined $size         ? ('file.size' => $size)            : (),
-    $zip ? ('file.zip.member_count' => $zip->numberOfMembers) : (),
+    $pii && defined $file ? ('file.path' => $file) : (),
+    defined $size         ? ('file.size' => $size) : (),
   };
 }
 
@@ -160,9 +162,8 @@ C<writeToFileNamed> calls C<writeToFileHandle>) get one span.
 
 The span is named after the file (its base name; after its op for a file
 handle), as the file I/O spans of the other Sentry SDKs. Its attributes are
-C<file.size> (in bytes, of the archive, or of the extracted file),
-C<file.zip.member_count> (the members of the archive afterwards) and, only
-with L<Sentry::SDK/"send_default_pii">, the path as given in C<file.path>.
+C<file.size> (in bytes, of the archive, or of the extracted file) and,
+only with L<Sentry::SDK/"send_default_pii">, the path as given in C<file.path>.
 Archive::Zip returns status codes instead of dying: a code other than
 C<AZ_OK> gives the span the status C<error>. Return values and
 the error handler of Archive::Zip are unchanged; the stack traces in

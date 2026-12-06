@@ -266,18 +266,18 @@ flowchart LR
 
   subgraph spans["Spans"]
     direction LR
-    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>scrubbing<br/>before_send_span"] --> s3["buffer per trace"]
+    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>before_send_span"] --> s3["buffer per trace"]
     s4["ignore_current_request"] -. "drops the request's spans" .-> s3
   end
 
   subgraph telemetry["Logs and metrics"]
     direction LR
-    t1["scrubbing"] --> t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
+    t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
   end
 
   scopes -.-> e1
   scopes -.-> s2
-  scopes -.-> t1
+  scopes -.-> t2
   e6 --> transport
   s3 --> transport
   t3 --> transport
@@ -714,8 +714,8 @@ Where Sentry::SDK deliberately deviates:
 ## Privacy by default
 
 - **Never sent:** the process environment (apart from `SERVER_NAME` and `SERVER_PORT`), raw request bodies, SQL bind values (unless `record_sql_params`), files other than Perl code and templates as source context.
-- **Always filtered in what the SDK collects:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature; bearer and basic credentials, private keys and passwords in URLs and DBI data sources, e.g. in local variables.
-- **Sent as you set it:** what your application sets itself, e.g. with `set_user` or `set_extra`, goes out unchanged. Leave out what Sentry should not get, or remove it in `before_send`.
+- **Always filtered in what the SDK collects:** authorization headers and every header, cookie, query or form parameter and data key whose name looks like a password, secret, token, key, session or signature, in request data, breadcrumbs, span attributes and what the logging integrations log; bearer and basic credentials, private keys and passwords in URLs and DBI data sources, e.g. in local variables.
+- **Sent as you set it:** what your application sets itself (`set_user`, `set_extra`, its own breadcrumbs, span attributes, messages and logs) goes out unchanged, as the [Sentry spec](https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing) requires. Leave out what Sentry should not get, or remove it in `before_send`, `before_send_span` or `before_send_log`.
 - **Only with `send_default_pii`:** cookies, client IP addresses, the user headers of authenticating proxies, unmasked ids in cache keys, paths and S3 keys, values in MongoDB commands and LDAP filters, mail addresses of SMTP.
 - **Sent unless you turn it off:** the values of local variables in stack traces of exceptions (with [`PadWalker`](https://metacpan.org/pod/PadWalker); those named like credentials are filtered), `include_local_variables => 0` sends none.
 - **Your choice:** `denylist` adds names to filter in what the SDK collects, `pii_denylist` names to filter there unless `send_default_pii` is on, `max_request_body_size` limits form and JSON bodies, `include_source_context => 0` sends no source code.

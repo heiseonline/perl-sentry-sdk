@@ -23,7 +23,7 @@ use AnyEvent::Socket qw(parse_address tcp_connect tcp_server);
 use POSIX            qw(_exit);
 use Sentry::Client;
 use Sentry::Integration::AnyEvent;
-use Sentry::Integration::Patcher;
+use Sentry::Instrumentation::Patcher;
 use Scalar::Util qw(weaken);
 use Sentry::Scope;
 

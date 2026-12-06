@@ -4,9 +4,10 @@ use Local::Spec;
 
 use HTTP::Tiny;
 use Local::HttpServer;
-use Local::Options  qw(with_options);
-use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
-use Local::Scopes   qw(fresh_scopes);
+use Local::Options qw(with_options);
+use Local::Recorded
+  qw(attributes_of breadcrumbs http_attributes sent_spans start_root_span);
+use Local::Scopes qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::HttpTiny;
 use Sentry::Scope;
@@ -89,7 +90,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
         [[
           'http.client',
           'GET ' . $server->url('/a'),
-          { %$data, 'http.response_content_length' => 0 },
+          http_attributes($data, 'http.response.body.size' => 0),
           'error', 'auto.http.http_tiny'
         ]],
         [{
@@ -112,7 +113,11 @@ describe 'Sentry::Integration::HttpTiny' => sub {
     is_deeply [$response->{status}, spans($span), breadcrumbs()],
       [
         599,
-        [['http.client', "POST $url", $data, 'error', 'auto.http.http_tiny']],
+        [[
+          'http.client',          "POST $url",
+          http_attributes($data), 'error',
+          'auto.http.http_tiny'
+        ]],
         [{
           timestamp => EPOCH,
           type      => 'http',

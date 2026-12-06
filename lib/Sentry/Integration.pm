@@ -1,13 +1,13 @@
 package Sentry::Integration;
 use Sentry::Base;
 
-use Hash::Util::FieldHash        qw(fieldhash);
-use List::Util                   qw(any pairkeys);
-use Scalar::Util                 qw(weaken);
-use Sentry::Integration::Patcher ();
-use Sentry::Logger               qw(logger);
-use Sentry::Runtime              ();
-use Sentry::Try                  qw(try_catch);
+use Hash::Util::FieldHash            qw(fieldhash);
+use List::Util                       qw(any pairkeys);
+use Scalar::Util                     qw(weaken);
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Logger                   qw(logger);
+use Sentry::Runtime                  ();
+use Sentry::Try                      qw(try_catch);
 
 # The default integrations, each with what it instruments: the modules
 # whose loading loads it, or a condition of the process. The code of the
@@ -138,7 +138,7 @@ sub defer ($package, $class, $client) {
   weaken($waiting->{$client} = $client);
   return if $armed;
 
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     $_ => sub { $package->_loaded($class) })
     for @modules;
   return;

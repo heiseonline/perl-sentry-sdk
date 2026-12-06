@@ -1,8 +1,8 @@
-package Sentry::Web::RequestData::Adopted;
-use Sentry::Base 'Sentry::Web::RequestData';
+package Sentry::Instrumentation::Web::RequestData::Adopted;
+use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # The request data of the server and of the framework that adopted its
-# request (see Sentry::Web::Request/begin)
+# request (see Sentry::Instrumentation::Web::Request/begin)
 has server    => undef;
 has framework => undef;
 
@@ -32,11 +32,11 @@ sub body ($self, $scrubber) { $self->framework->body($scrubber) }
 
 =head1 NAME
 
-Sentry::Web::RequestData::Adopted - Internal: request data of an adopted request
+Sentry::Instrumentation::Web::RequestData::Adopted - Internal: request data of an adopted request
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Web::RequestData>. When a framework adopts the
+Internal, see L<Sentry::Instrumentation::Web::RequestData>. When a framework adopts the
 request of a server whose view outlives the framework's (L<CGI::Application>
 under mod_perl, where C<%ENV> is gone before the root span of the request ends), the
 server describes the request and the framework the body it parsed. Other

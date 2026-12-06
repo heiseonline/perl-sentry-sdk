@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture               qw(stderr_of);
-use Local::Mock                  qw(stub);
-use Local::Recorded              qw(sent_spans);
-use Sentry::Integration::Patcher ();
+use Local::Capture                   qw(stderr_of);
+use Local::Mock                      qw(stub);
+use Local::Recorded                  qw(sent_spans);
+use Sentry::Instrumentation::Patcher ();
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -61,7 +61,7 @@ sub in_root_span ($code) {
 
 describe 'functions_to_trace' => sub {
   after all => sub {
-    Sentry::Integration::Patcher::restore_all();
+    Sentry::Instrumentation::Patcher::restore_all();
   };
 
   before each => sub {
@@ -122,7 +122,7 @@ describe 'functions_to_trace' => sub {
 
     # The callback never runs: no other test may name Later::Module
     my @modules;
-    stub('Sentry::Integration::Patcher',
+    stub('Sentry::Instrumentation::Patcher',
       'when_loaded', sub ($module, $cb) { push @modules, $module });
     init({ qualified_name => 'Later::Module::run' }) for 1 .. 3;
 

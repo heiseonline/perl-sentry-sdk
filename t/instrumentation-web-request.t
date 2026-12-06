@@ -6,12 +6,12 @@ use Local::Mock qw(stub);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Queue;
-use Sentry::Web::Request qw(http_transaction_name);
+use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 
 {
 
   package Local::RequestData;
-  use Sentry::Base 'Sentry::Web::RequestData';
+  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
   sub method       ($self) {'POST'}
   sub url          ($self) {'https://example.com/users/1'}
@@ -38,7 +38,7 @@ use Sentry::Web::Request qw(http_transaction_name);
 
   # A framework's view, differing from the server's
   package Local::FrameworkData;
-  use Sentry::Base 'Sentry::Web::RequestData';
+  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
   sub method ($self)            {'GET'}
   sub url    ($self)            {'http://localhost/'}
@@ -46,7 +46,7 @@ use Sentry::Web::Request qw(http_transaction_name);
 
   # URL, headers and environment as given
   package Local::GivenData;
-  use Sentry::Base 'Sentry::Web::RequestData';
+  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
   has url     => 'https://example.com/';
   has headers => sub { {} };
@@ -81,7 +81,7 @@ sub request_attributes () {
 }
 
 sub begin (%args) {
-  return Sentry::Web::Request->begin(
+  return Sentry::Instrumentation::Web::Request->begin(
     data   => Local::RequestData->new,
     name   => 'POST /users/1',
     source => 'url',
@@ -103,7 +103,7 @@ my $full_request = {
   env  => { SERVER_NAME => 'example.com' },
 };
 
-describe 'Sentry::Web::Request' => sub {
+describe 'Sentry::Instrumentation::Web::Request' => sub {
   before each => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({ transport => $transport, traces_sample_rate => 1 });
@@ -114,7 +114,7 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'sends its root span with name, source and HTTP status' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       begin()->set_name('POST /users/:id', 'route')->finish(201);
     });
 
@@ -135,7 +135,8 @@ describe 'Sentry::Web::Request' => sub {
       transport      => $transport,
       traces_sampler => sub ($context) { push @contexts, $context; 0 },
     });
-    Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+    Sentry::Instrumentation::Web::Request->in_scopes(
+      sub ($) { begin()->finish(200) });
     my %attributes = (
       'sentry.op'                  => 'http.server',
       'sentry.origin'              => 'auto.http',
@@ -168,7 +169,7 @@ describe 'Sentry::Web::Request' => sub {
 
   it 'sends its root span when it ends, with the HTTP status' => sub {
     my $before;
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       $before = scalar $transport->envelopes->@*;
       $request->finish(404);
@@ -204,7 +205,7 @@ describe 'Sentry::Web::Request' => sub {
   # is; a router knows more than the component it calls
   describe 'renamed by an integration' => sub {
     my $renamed = sub ($first, $then) {
-      Sentry::Web::Request->in_scopes(sub ($) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         begin()->set_name($first->@*)->set_name($then->@*)->finish(200);
       });
       return [map { [$_->@{qw(name source)}] } summaries->@*];
@@ -244,7 +245,7 @@ describe 'Sentry::Web::Request' => sub {
 
   it 'sends the logs of the request when it ends, not later' => sub {
     my $sent_before_finish;
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       Sentry::SDK->logger->info('in the request');
       $sent_before_finish = scalar $transport->envelopes->@*;
@@ -259,7 +260,7 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'gives errors the request data and its name' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       Sentry::SDK->capture_message('oops');
       $request->finish(200);
@@ -278,11 +279,11 @@ describe 'Sentry::Web::Request' => sub {
       /reset/a1b2c3d4e5f6g7h8i9.abcd /reset/a1b2c3d4e5f6g7h8i9j0.Pass
     );
     for my $path (@paths) {
-      Sentry::Web::Request->in_scopes(sub ($) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         begin(name => "GET $path")->finish(200);
       });
     }
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       begin()->set_name('/users/:id/42', 'route')->finish(200);
     });
 
@@ -305,7 +306,8 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'gives its root span only what describes the request' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+    Sentry::Instrumentation::Web::Request->in_scopes(
+      sub ($) { begin()->finish(200) });
 
     is_deeply request_attributes(),
       {
@@ -318,7 +320,7 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'gives all its spans the user agent' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       Sentry::SDK->start_span({ name => 'step' })->end;
       $request->finish(200);
@@ -331,7 +333,7 @@ describe 'Sentry::Web::Request' => sub {
 
   it 'names errors of a request whose span is not recorded' => sub {
     Sentry::SDK->init({ transport => $transport, traces_sample_rate => 0 });
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       $request->set_name('POST /users/:id', 'route');
       Sentry::SDK->capture_message('oops');
@@ -342,7 +344,7 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'leaves the request data to the application if it sets it' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       $request->span->request({ url => 'https://example.com/' });
       Sentry::SDK->capture_message('oops');
@@ -355,7 +357,7 @@ describe 'Sentry::Web::Request' => sub {
   it 'tags events with the id of the request' => sub {
     stub('Local::RequestData', 'headers',
       sub ($self) { { 'X-Request-ID' => 'abc-123' } });
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       Sentry::SDK->capture_message('oops');
       $request->finish(200);
@@ -380,7 +382,8 @@ describe 'Sentry::Web::Request' => sub {
       }
     );
     for (1 .. 20) {
-      Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+      Sentry::Instrumentation::Web::Request->in_scopes(
+        sub ($) { begin()->finish(200) });
     }
 
     is_deeply [
@@ -398,7 +401,7 @@ describe 'Sentry::Web::Request' => sub {
       my $process_trace
       = Sentry::SDK->get_isolation_scope->propagation_context->trace_id;
 
-      Sentry::Web::Request->in_scopes(sub ($) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         my $request = begin();
         Sentry::SDK->capture_message('oops');
         $request->finish(200);
@@ -413,25 +416,28 @@ describe 'Sentry::Web::Request' => sub {
 
   it 'is the current request until it is finished' => sub {
     my @current;
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
-      push @current, Sentry::Web::Request->current == $request->request;
+      push @current,
+        Sentry::Instrumentation::Web::Request->current == $request->request;
       $request->finish;
-      push @current, Sentry::Web::Request->current;
+      push @current, Sentry::Instrumentation::Web::Request->current;
     });
 
-    is_deeply [@current, Sentry::Web::Request->current], [1, undef, undef];
+    is_deeply [@current, Sentry::Instrumentation::Web::Request->current],
+      [1, undef, undef];
   };
 
   it 'fails with status error whatever the HTTP status' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) { begin()->fail->finish(200) });
+    Sentry::Instrumentation::Web::Request->in_scopes(
+      sub ($) { begin()->fail->finish(200) });
 
     is summaries->[0]{status}, 'error';
   };
 
   it 'holds sending until it is released' => sub {
     my @held;
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
       push @held, Sentry::Transport::Queue->is_held;
       $request->finish(200)->release;
@@ -442,14 +448,15 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'stops holding sending back when its adapter abandons it' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) { begin(); return });
+    Sentry::Instrumentation::Web::Request->in_scopes(
+      sub ($) { begin(); return });
 
     ok !Sentry::Transport::Queue->is_held;
   };
 
   it 'can leave sending alone' => sub {
     my $held;
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin(hold => 0);
       $held = Sentry::Transport::Queue->is_held;
       $request->finish(200);
@@ -497,8 +504,8 @@ describe 'Sentry::Web::Request' => sub {
       ],
     );
     my $local = sub (%data) {
-      Sentry::Web::Request->new(data => Local::GivenData->new(%data))
-        ->is_localhost;
+      Sentry::Instrumentation::Web::Request->new(
+        data => Local::GivenData->new(%data))->is_localhost;
     };
 
     is_deeply [map { [$_->[0], @$_[1 .. $#$_]] } @cases],
@@ -511,15 +518,16 @@ describe 'Sentry::Web::Request' => sub {
     before each => sub {
       %state  = ();
       @scopes = ();
-      Sentry::Web::Request->in_scopes(sub ($outer_scope) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($outer_scope) {
         my $outer = begin();
-        Sentry::Web::Request->in_scopes(sub ($inner_scope) {
+        Sentry::Instrumentation::Web::Request->in_scopes(sub ($inner_scope) {
           push @scopes, $inner_scope == $outer_scope;
           my $inner = begin(name => 'GET show', source => 'component');
           $inner->fail->finish(200)->release;
           %state = (
             held_after_inner    => Sentry::Transport::Queue->is_held,
-            request_after_inner => !!Sentry::Web::Request->current,
+            request_after_inner =>
+              !!Sentry::Instrumentation::Web::Request->current,
           );
         });
         $state{sent_after_inner} = scalar $transport->envelopes->@*;
@@ -556,9 +564,9 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'names the framework adopting the request as origin' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $outer = begin(origin => 'auto.http.fcgi');
-      Sentry::Web::Request->in_scopes(sub ($) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         begin(origin => 'auto.http.cgi_application')->finish(200);
       });
       $outer->finish(200);
@@ -570,9 +578,9 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'leaves the request data to the framework adopting the request' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $outer = begin();
-      Sentry::Web::Request->in_scopes(sub ($) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         begin(data => Local::FrameworkData->new)->finish(200);
       });
       $outer->finish(200);
@@ -583,9 +591,9 @@ describe 'Sentry::Web::Request' => sub {
   };
 
   it 'describes adopted requests as a server outliving them saw them' => sub {
-    Sentry::Web::Request->in_scopes(sub ($) {
+    Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $outer = begin(data => Local::ServerData->new);
-      Sentry::Web::Request->in_scopes(sub ($) {
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
         my $inner = begin(data => Local::FrameworkData->new);
         Sentry::SDK->capture_message('oops');
         $inner->finish(200);

@@ -1,9 +1,9 @@
-package Sentry::Web::Request::Handle;
+package Sentry::Instrumentation::Web::Request::Handle;
 use Sentry::Base -base;
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-has request  => undef;    # Sentry::Web::Request
+has request  => undef;    # Sentry::Instrumentation::Web::Request
 has owner    => 0;        # began the request, rather than adopted it
 has finished => 0;
 has _hold    => undef;
@@ -62,11 +62,11 @@ sub _release ($self, %args) {
 
 =head1 NAME
 
-Sentry::Web::Request::Handle - Internal: an adapter's part in a request
+Sentry::Instrumentation::Web::Request::Handle - Internal: an adapter's part in a request
 
 =head1 DESCRIPTION
 
-Internal. What L<Sentry::Web::Request/begin> returns to a web adapter. The
+Internal. What L<Sentry::Instrumentation::Web::Request/begin> returns to a web adapter. The
 adapter that began the request ends its span and holds sending back
 until L</release>; an adopting adapter (e.g. L<CGI::Application> under
 mod_perl) may rename and fail the request and ends its span once its
@@ -92,7 +92,7 @@ Those of the request.
 
 =head2 drop_span
 
-See L<Sentry::Web::Request/drop_span>.
+See L<Sentry::Instrumentation::Web::Request/drop_span>.
 
 =head2 fail
 
@@ -104,7 +104,7 @@ its HTTP status.
   $handle->finish($http_status);
 
 The response is complete: the owner ends the request, an adopting adapter
-its span (see L<Sentry::Web::Request/finish_span>).
+its span (see L<Sentry::Instrumentation::Web::Request/finish_span>).
 
 =head2 release
 

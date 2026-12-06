@@ -1,5 +1,5 @@
-package Sentry::Web::RequestData::ModPerl;
-use Sentry::Base 'Sentry::Web::RequestData';
+package Sentry::Instrumentation::Web::RequestData::ModPerl;
+use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # An Apache2::RequestRec. It must not be used once the request has ended:
 # its memory belongs to the request's pool, so it is let go (see detach).
@@ -77,11 +77,11 @@ sub _r ($self) {
 
 =head1 NAME
 
-Sentry::Web::RequestData::ModPerl - Internal: request data of a mod_perl request
+Sentry::Instrumentation::Web::RequestData::ModPerl - Internal: request data of a mod_perl request
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Web::RequestData>. Reads an
+Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads an
 L<Apache2::RequestRec>: method, URL, query string, headers and cookies.
 Like sentry-python's WSGI integration it never reads the body, which
 belongs to the application's handler.

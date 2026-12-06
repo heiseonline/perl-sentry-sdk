@@ -1,12 +1,13 @@
 package Sentry::Integration::GraphQLClient;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash     qw(fieldhash);
-use Scalar::Util              qw(blessed reftype);
-use Sentry::DataScrubber      ();
-use Sentry::GraphQL::Document ();
-use Sentry::Scope             ();
-use Sentry::Scope::Context    ();
+use Hash::Util::FieldHash               qw(fieldhash);
+use Scalar::Util                        qw(blessed reftype);
+use Sentry::GraphQL::Document           ();
+use Sentry::Instrumentation             qw(guarded);
+use Sentry::Instrumentation::HttpClient ();
+use Sentry::Scope                       ();
+use Sentry::Scope::Context              ();
 
 # Its wrapper sits between the application and GraphQL::Client: croak
 # reports the application's line, as without the SDK
@@ -20,20 +21,18 @@ sub install ($self) {
     'GraphQL::Client',
     'execute',
     sub ($integration, $orig, $client, @args) {
-      my $request
-        = Sentry::Integration::Base::guarded(
-          sub { $integration->_request($client, @args) })
+      my $request = guarded(sub { $integration->_request($client, @args) })
         or return $orig->($client, @args);
 
       # No span of its own: the HTTP client integration records the request.
       # Called in void context, it returns the errors all the same: execute
       # returns a scalar in any context.
-      return scalar $integration->in_child_span(
+      return scalar $integration->instrumentation->in_child_span(
         undef,
         {},
         sub ($) {
-          return $integration->with_http_request_details($request->{http},
-            sub { $orig->($client, @args) });
+          return Sentry::Instrumentation::HttpClient->with_request_details(
+            $request->{http}, sub { $orig->($client, @args) });
         },
         sub ($span, $error, $result = undef) {
           $integration->_record($client, $request, $error, $result);
@@ -107,7 +106,7 @@ sub _record ($self, $client, $request, $error, $result) {
       $code->();
     });
     $result->on_ready(sub ($future) {
-      Sentry::Integration::Base::guarded(sub {
+      guarded(sub {
         $in_scopes->(
           sub { $self->_record_future($client, $request, $future) });
       });
@@ -162,11 +161,11 @@ sub _is_client_error ($error) {
 # errors sentry-python adds to events
 sub _failed ($self, $client, $request, $response) {
   my $errors    = ref $response eq 'HASH' ? $response->{errors} : undef;
-  my $scrubber  = Sentry::DataScrubber->from_current_client;
+  my $scrubber  = $self->instrumentation->scrubber;
   my $pii       = $scrubber->send_default_pii;
   my $operation = $request->{operation};
 
-  $self->add_breadcrumb({
+  $self->instrumentation->add_breadcrumb({
     type     => 'error',
     category => 'graphql',
     level    => 'error',

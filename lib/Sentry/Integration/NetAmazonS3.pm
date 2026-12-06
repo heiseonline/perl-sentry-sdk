@@ -3,16 +3,15 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use List::Util                                 qw(any);
 use Scalar::Util                               qw(blessed);
-use Sentry::DataScrubber                       ();
+use Sentry::Instrumentation                    qw(guarded);
 use Sentry::Integration::NetAmazonS3::Recorder ();
-use Sentry::Scope                              ();
 
 # Its wrappers sit between the application and Net::Amazon::S3: croak and
 # confess (e.g. of the error handlers) report the application's frames, as
 # without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-sub origin ($self) {'auto.http.net_amazon_s3'}
+sub origin ($self) {'auto.object.net_amazon_s3'}
 
 use constant {
   _OPERATION_PREFIX => 'Net::Amazon::S3::Operation::',
@@ -48,6 +47,26 @@ use constant _OPERATIONS => {
   'Object::Upload::Abort'    => 'AbortMultipartUpload',
 };
 
+# https://develop.sentry.dev/sdk/telemetry/traces/span-operations/: the ops
+# of object storage. Operations it names no op for (on buckets, ACLs,
+# tags) have the category alone.
+use constant _OPS => {
+  GetObject               => 'object.get',
+  HeadObject              => 'object.head',
+  PutObject               => 'object.put',
+  CopyObject              => 'object.copy',
+  DeleteObject            => 'object.delete',
+  DeleteObjects           => 'object.delete',
+  ListObjects             => 'object.list',
+  ListBuckets             => 'object.list',
+  RestoreObject           => 'object.restore',
+  ListParts               => 'object.list_parts',
+  UploadPart              => 'object.upload_part',
+  CreateMultipartUpload   => 'object.multipart_upload.create',
+  CompleteMultipartUpload => 'object.multipart_upload.complete',
+  AbortMultipartUpload    => 'object.multipart_upload.abort',
+};
+
 sub install ($self) {
 
   # Every request of both APIs, Net::Amazon::S3 with its buckets and
@@ -61,11 +80,11 @@ sub install ($self) {
       return $orig->(@args) if @params % 2;
       my %params = @params;
 
+      my $instrumentation = $integration->instrumentation;
+      my $parent          = $instrumentation->parent_span;
       my $span_context
-        = $integration->tracing
-        && Sentry::Scope->get_active_span
-        && Sentry::Integration::Base::guarded(
-          sub { _span_context($operation, \%params) })
+        = $parent
+        && guarded(sub { $integration->_span_context($operation, \%params) })
         or return $orig->($s3, $operation, %params);
 
       # The error handler decides whether a failed request dies or returns
@@ -76,13 +95,13 @@ sub install ($self) {
         = Sentry::Integration::NetAmazonS3::Recorder->new(
           handler     => $handler,
           on_response => sub ($response) {
-            Sentry::Integration::Base::guarded(
-              sub { _record($span, $response) });
+            guarded(sub { $integration->_record($span, $response) });
           },
         );
 
       # The HTTP request (LWP::UserAgent's span) is a child
-      return $integration->in_active_span(
+      return $instrumentation->in_active_child_span(
+        $parent,
         $span_context,
         sub ($operation_span) {
           $span = $operation_span;
@@ -100,7 +119,7 @@ sub incompatibility ($self, $module) {
     ['Net::Amazon::S3', qw(error_handler)]);
 }
 
-sub _span_context ($operation, $params) {
+sub _span_context ($self, $operation, $params) {
   my $name = _operation_name($operation, $params);
   my $bucket
     = blessed $params->{bucket} && $params->{bucket}->can('bucket')
@@ -109,14 +128,15 @@ sub _span_context ($operation, $params) {
   my $key = $params->{key};
 
   return {
-    op          => 'http.client',
+    op          => _OPS->{$name} // 'object',
     description => "S3 $name",
     data        => {
-      'aws.service_id'     => 'S3',
-      'aws.operation_name' => $name,
+      'rpc.system.name' => 'aws-api',
+      'rpc.service'     => 'S3',
+      'rpc.method'      => $name,
       defined $bucket && !ref $bucket ? ('aws.s3.bucket' => $bucket) : (),
       defined $key    && !ref $key
-      ? ('aws.s3.key' => Sentry::DataScrubber->from_current_client->key($key))
+      ? ('aws.s3.key' => $self->instrumentation->scrubber->key($key))
       : (),
     },
   };
@@ -135,18 +155,24 @@ sub _operation_name ($operation, $params) {
 
 # The request as sent, its URL without credentials and with the key masked
 # like in aws.s3.key, and the status of the response
-sub _record ($span, $response) {
+sub _record ($self, $span, $response) {
   return if !$span;
 
   my $http_response = $response->http_response or return;
   my $request       = $http_response->request;
   if ($request) {
-    my $scrubber = Sentry::DataScrubber->from_current_client;
+    my $instrumentation = $self->instrumentation;
+    my $scrubber        = $instrumentation->scrubber;
     my ($url, $query) = $scrubber->url_and_query($request->uri->as_string);
-    $span->set_attribute('http.request.method' => $request->method);
-    $span->set_attribute('aws.request.url' => _masked_path($scrubber, $url));
-    $span->set_attribute('http.query'      => $scrubber->key($query))
-      if defined $query && length $query;
+    $instrumentation->set_attributes(
+      $span,
+      {
+        'http.request.method' => $request->method,
+        'url.full'            => _masked_path($scrubber, $url),
+        defined $query
+          && length $query ? ('http.query' => $scrubber->key($query)) : (),
+      }
+    );
   }
 
   my $status = $http_response->code;
@@ -172,19 +198,22 @@ Sentry::Integration::NetAmazonS3 - Spans for Net::Amazon::S3
 
 Enabled by default. Records every request of L<Net::Amazon::S3> (the
 classic API with L<Net::Amazon::S3::Bucket>, and
-L<Net::Amazon::S3::Client>) as span with op C<http.client>, named after
-the operation of the S3 API like sentry-python's boto3 integration does:
-C<S3 GetObject>, C<S3 PutObject>, C<S3 CopyObject>, C<S3 HeadObject>,
-C<S3 DeleteObject>, C<S3 ListObjects>, C<S3 ListBuckets>, ... Its attributes
-are C<aws.service_id>, C<aws.operation_name>, C<aws.s3.bucket>,
-C<aws.s3.key>, C<http.request.method>, C<aws.request.url> (without
-credentials and query, which is C<http.query>) and
+L<Net::Amazon::S3::Client>) as span with an op of object storage
+(C<object.get>, C<object.put>, C<object.copy>, C<object.head>,
+C<object.delete>, C<object.list>, the multipart uploads, and C<object> for
+the operations on buckets, ACLs and tags), named after the operation of
+the S3 API: C<S3 GetObject>, C<S3 PutObject>, C<S3 CopyObject>, C<S3
+HeadObject>, C<S3 DeleteObject>, C<S3 ListObjects>, C<S3 ListBuckets>, ...
+Its attributes are C<rpc.system.name> (C<aws-api>), C<rpc.service>
+(C<S3>), C<rpc.method> (the operation), C<aws.s3.bucket>, C<aws.s3.key>,
+C<http.request.method>, C<url.full> (without credentials and query, which
+is C<http.query>) and
 C<http.response.status_code>; the status is C<error> for HTTP statuses
 from 400 on. Errors are reported
 by Net::Amazon::S3's error handler as without the SDK.
 
 Without L<Sentry::SDK/"send_default_pii">, the parts of the key that look
-like ids or tokens become C<*> in C<aws.s3.key> and C<aws.request.url>, as
+like ids or tokens become C<*> in C<aws.s3.key> and C<url.full>, as
 in the keys of cache spans. The span of the HTTP request (e.g. of
 L<Sentry::Integration::LwpUserAgent>) is a child of the operation's span and
 shows the URL as it is.
@@ -213,7 +242,7 @@ See L<Sentry::Integration::Base/"incompatibility">.
 
 =item origin
 
-The spans of this integration have the origin C<auto.http.net_amazon_s3>
+The spans of this integration have the origin C<auto.object.net_amazon_s3>
 (see L<Sentry::Integration::Base/"origin">).
 
 =back

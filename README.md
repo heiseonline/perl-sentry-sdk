@@ -747,8 +747,10 @@ host can send personal data without changing its code.
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by `[Filtered]`, in addition to the built-in list (see
 [Sentry::DataScrubber](https://metacpan.org/pod/Sentry%3A%3ADataScrubber)): in the request data, `extra`, `user` and the
-data of breadcrumbs and spans, also those the application sets; not in
-contexts and tags, as in sentry-python. Strings match names equal to them
+data of the breadcrumbs and spans the integrations record; not in
+contexts and tags, as in sentry-python. Breadcrumbs, span attributes, a
+request and the message the application sets itself are sent as it set
+them. Strings match names equal to them
 apart from case and separators, regexes are matched against the name. The
 session cookie of [Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK) is filtered
 automatically.
@@ -759,14 +761,14 @@ automatically.
       event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
     });
 
-What scrubs the data the application sets on events (`extra`, `user`,
-the data of breadcrumbs and spans, a request set on an event) before
+What scrubs `extra`, `user` and the variables of stack trace frames of events before
 ["before\_send"](#before_send), like sentry-python's option of that name: an object with
 an `event` method (see ["event" in Sentry::DataScrubber](https://metacpan.org/pod/Sentry%3A%3ADataScrubber#event)), which gets the
 event and returns the scrubbed copy. Defaults to a [Sentry::DataScrubber](https://metacpan.org/pod/Sentry%3A%3ADataScrubber)
 with ["denylist"](#denylist), ["send\_default\_pii"](#send_default_pii) and ["max\_request\_body\_size"](#max_request_body_size). A
-false value other than `undef` (e.g. `0`) turns this scrubbing off; the
-request data the SDK collects is scrubbed anyway, by those options.
+false value other than `undef` (e.g. `0`) turns this scrubbing off. What
+the integrations collect (request data, breadcrumbs, span attributes) is
+scrubbed when they collect it, by those options, whatever this one is.
 
 ### max\_request\_body\_size
 
@@ -788,8 +790,8 @@ issue.
 Like sentry-python's options of these names: spans of database queries
 taking longer than `db_query_source_threshold_ms` (default 100) name the
 code of the application that ran them, the innermost frame of application
-code (see ["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude)), as `code.filepath`,
-`code.lineno`, `code.function` and `code.namespace`. Sentry's Queries
+code (see ["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude)), as `code.file.path`,
+`code.line.number`, `code.function` and `code.namespace`. Sentry's Queries
 insight shows it with the query. Enabled by default; set
 `enable_db_query_source` to 0 to disable it.
 

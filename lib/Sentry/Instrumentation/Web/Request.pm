@@ -1,27 +1,28 @@
-package Sentry::Web::Request;
+package Sentry::Instrumentation::Web::Request;
 use Sentry::Base -base;
 
-use Exporter                     qw(import);
-use Scalar::Util                 qw(weaken);
-use Sentry::Logger               qw(logger);
-use Sentry::Runtime              ();
-use Sentry::Attributes           qw(header_attributes);
-use Sentry::Scope                ();
-use Sentry::Session              qw(REQUEST);
-use Sentry::Transport::Queue     ();
-use Sentry::Try                  qw(try_catch);
-use Sentry::URL                  ();
-use Sentry::Util                 qw(parameterize_segment trim without_empty);
-use Sentry::Web::Request::Handle ();
-use Sentry::Web::RequestData::Adopted ();
+use Exporter                 qw(import);
+use Scalar::Util             qw(weaken);
+use Sentry::Instrumentation  qw(guarded);
+use Sentry::Logger           qw(logger);
+use Sentry::Runtime          ();
+use Sentry::Attributes       qw(header_attributes);
+use Sentry::Scope            ();
+use Sentry::Session          qw(REQUEST);
+use Sentry::Transport::Queue ();
+use Sentry::Try              qw(try_catch);
+use Sentry::URL              ();
+use Sentry::Util             qw(parameterize_segment trim without_empty);
+use Sentry::Instrumentation::Web::Request::Handle      ();
+use Sentry::Instrumentation::Web::RequestData::Adopted ();
 
 # Its wrappers sit between the application and the code it calls: croak
 # reports the application's frames, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-our @EXPORT_OK = qw(guarded http_transaction_name);
+our @EXPORT_OK = qw(http_transaction_name);
 
-has data     => undef;    # Sentry::Web::RequestData
+has data     => undef;    # Sentry::Instrumentation::Web::RequestData
 has span     => undef;    # the root span of the request
 has session  => undef;    # of release health
 has failed   => 0;
@@ -29,7 +30,7 @@ has finished => 0;
 
 # Of servers that read the HTTP status from the CGI header the application
 # prints (CGI, FastCGI): the status a nested adapter falls back to
-has response_header => undef;    # Sentry::Web::CGIHeader
+has response_header => undef;    # Sentry::Instrumentation::Web::CGIHeader
 
 # The isolation scope of the request, which holds the request: weakly
 has _isolation => undef;
@@ -51,7 +52,7 @@ sub in_scopes ($class, $cb) {
 # Starts a request in the isolation scope in effect, which belongs to it, or
 # adopts the one already started there. %args: data, name, source, origin
 # (of the span), response_header and hold (hold sending until
-# release, default 1). Returns the adapter's Sentry::Web::Request::Handle.
+# release, default 1). Returns the adapter's Sentry::Instrumentation::Web::Request::Handle.
 sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
@@ -62,7 +63,8 @@ sub begin ($class, %args) {
       if defined $args{origin} && $outer->span;
 
     $outer->_adopt_data($args{data}) if $args{data};
-    return Sentry::Web::Request::Handle->new(request => $outer);
+    return Sentry::Instrumentation::Web::Request::Handle->new(
+      request => $outer);
   }
 
   my $self = $class->new(
@@ -109,7 +111,7 @@ sub begin ($class, %args) {
   # The hold stays with the adapter: the scope and the span refer to each
   # other until the span ends, and an abandoned request must not hold
   # sending back for the rest of the process
-  return Sentry::Web::Request::Handle->new(
+  return Sentry::Instrumentation::Web::Request::Handle->new(
     request => $self,
     owner   => 1,
     ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
@@ -174,7 +176,7 @@ sub _adopt_data ($self, $framework) {
   my $server = $self->data;
   return $self->data(
     $server && $server->outlives_frameworks
-    ? Sentry::Web::RequestData::Adopted->new(
+    ? Sentry::Instrumentation::Web::RequestData::Adopted->new(
       server    => $server,
       framework => $framework
       )
@@ -345,26 +347,20 @@ sub _parameterize ($name, $source) {
   return join '/', map { parameterize_segment($_) } split m{/}, $name, -1;
 }
 
-# A failing SDK must not change what the application does
-sub guarded ($cb) {
-  try_catch($cb, sub ($error) { logger->error("Sentry::SDK failed: $error") });
-  return;
-}
-
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Web::Request - Internal: the request core of the web integrations
+Sentry::Instrumentation::Web::Request - Internal: the request core of the web integrations
 
 =head1 SYNOPSIS
 
   # An adapter of a web framework or server
-  Sentry::Web::Request->in_scopes(sub ($isolation) {
-    my $request = Sentry::Web::Request->begin(
-      data   => Sentry::Web::RequestData::Foo->new(req => $req),
+  Sentry::Instrumentation::Web::Request->in_scopes(sub ($isolation) {
+    my $request = Sentry::Instrumentation::Web::Request->begin(
+      data   => Sentry::Instrumentation::Web::RequestData::Foo->new(req => $req),
       name   => "GET $path",
       source => 'url',
       origin => 'auto.http.foo',
@@ -380,18 +376,18 @@ Sentry::Web::Request - Internal: the request core of the web integrations
 
 Internal. What the official SDKs do in their WSGI or Rack middleware, for
 the adapters of web frameworks and servers: one request in one isolation
-scope, its request data (see L<Sentry::Web::RequestData>) in the scope's
+scope, its request data (see L<Sentry::Instrumentation::Web::RequestData>) in the scope's
 C<request> slot, an C<http.server> root span (whose name events get, also
 if it is not recorded), and sending held back until the response is
 complete.
 
-L</begin> returns the adapter's L<Sentry::Web::Request::Handle>. An adapter
+L</begin> returns the adapter's L<Sentry::Instrumentation::Web::Request::Handle>. An adapter
 running inside another one (e.g. L<CGI::Application> under mod_perl) adopts
 the outer request: it may rename and fail the request, names itself as the
 span's origin, and its request data
 replaces that of the outer adapter (frameworks parse the body, servers do
 not), or only adds the body where the server's view outlives the
-framework's (see L<Sentry::Web::RequestData::Adopted>). When it finishes,
+framework's (see L<Sentry::Instrumentation::Web::RequestData::Adopted>). When it finishes,
 its application has answered: it ends the span, while its objects are
 still alive for the integrations processing it. Without an HTTP status of
 its own, the span gets the one the outer adapter has seen
@@ -463,11 +459,5 @@ Clients can set these headers, and so mark their own requests as local.
 Outside of requests (scripts, jobs) nothing is from localhost. The C<sentry.is_localhost> attribute of
 logs, metrics and spans
 (L<default attributes|https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes>).
-
-=head2 guarded
-
-  guarded(sub { ... });
-
-Runs SDK code of an adapter: errors are logged, never thrown.
 
 =cut

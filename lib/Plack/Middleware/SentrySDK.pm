@@ -1,17 +1,18 @@
 package Plack::Middleware::SentrySDK;
 use Sentry::Base 'Plack::Middleware';
 
-use Plack::Middleware::SentrySDK::Body ();
-use Plack::Util                        ();
-use Sentry::Guard                      ();
-use Sentry::Integration::DieHandler    ();
-use Sentry::Runtime                    qw(PSGI);
-use Sentry::Scope                      ();
-use Sentry::Scope::Context             ();
-use Sentry::SDK                        ();
-use Sentry::Stacktrace                 ();
-use Sentry::Web::Request               qw(guarded http_transaction_name);
-use Sentry::Web::RequestData::Env      ();
+use Plack::Middleware::SentrySDK::Body             ();
+use Plack::Util                                    ();
+use Sentry::Guard                                  ();
+use Sentry::Integration::DieHandler                ();
+use Sentry::Runtime                                qw(PSGI);
+use Sentry::Scope                                  ();
+use Sentry::Scope::Context                         ();
+use Sentry::SDK                                    ();
+use Sentry::Stacktrace                             ();
+use Sentry::Instrumentation                        qw(guarded);
+use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
+use Sentry::Instrumentation::Web::RequestData::Env ();
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
@@ -44,14 +45,15 @@ sub call ($self, $env) {
   return $self->app->($env) if $env->{ +__PACKAGE__ };
   $env->{ +__PACKAGE__ } = 1;
 
-  return Sentry::Web::Request->in_scopes(sub ($) {
+  return Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     my ($request, $response);
     guarded(sub {
       # Not under CGI (Plack::Handler::CGI)
       Sentry::Runtime->serves_requests(PSGI) if !$env->{'psgi.run_once'};
 
-      my $data = Sentry::Web::RequestData::Env->new(environment => $env);
-      $request = Sentry::Web::Request->begin(
+      my $data = Sentry::Instrumentation::Web::RequestData::Env->new(
+        environment => $env);
+      $request = Sentry::Instrumentation::Web::Request->begin(
         data   => $data,
         name   => http_transaction_name($env->{REQUEST_METHOD}, $data->path),
         source => 'url',

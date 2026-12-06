@@ -13,7 +13,7 @@ use Sentry::Envelope::Item;
 use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
 use Sentry::Transport::SenderProcess;
-use Sentry::Web::Request;
+use Sentry::Instrumentation::Web::Request;
 
 # Where a sender is used, and how envelopes get to it and are sent
 describe_sender_process sub {
@@ -54,8 +54,9 @@ describe_sender_process sub {
         send_client_reports => 0
       });
       for (1 .. 3) {
-        Sentry::Web::Request->in_scopes(sub ($) {
-          my $request = Sentry::Web::Request->begin(name => 'GET /');
+        Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+          my $request
+            = Sentry::Instrumentation::Web::Request->begin(name => 'GET /');
           $request->finish(200);
           $request->release;
         });

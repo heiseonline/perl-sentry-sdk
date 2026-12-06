@@ -1,12 +1,14 @@
 package Sentry::Integration::AnyEvent;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash        qw(fieldhash);
-use List::Util                   qw(min pairmap);
-use Scalar::Util                 ();
-use Sentry::Integration::Patcher ();
-use Sentry::Scope                ();
-use Sentry::Scope::Context       ();
+use Sentry::Instrumentation qw(guarded);
+
+use Hash::Util::FieldHash            qw(fieldhash);
+use List::Util                       qw(min pairmap);
+use Scalar::Util                     ();
+use Sentry::Instrumentation::Patcher ();
+use Sentry::Scope                    ();
+use Sentry::Scope::Context           ();
 
 sub origin ($self) {'auto.function.anyevent'}
 
@@ -64,7 +66,7 @@ sub install ($self) {
   $self->patch('AnyEvent::Handle', 'AnyEvent::Handle', $_, \&_with_bound_last)
     for qw(push_read unshift_read);
 
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     AnyEvent => sub {
       $self->_patch_methods;
 
@@ -108,8 +110,7 @@ sub _check_due_after ($max, $new_timer) {
     min($max, $batches // $max),
     0,
     sub {
-      Sentry::Integration::Base::guarded(
-        sub { Sentry::Scope->get_client->send_due });
+      guarded(sub { Sentry::Scope->get_client->send_due });
       _check_due_after($max, $new_timer);
     }
   );
@@ -182,7 +183,7 @@ sub _registered_by_anyevent () {
     next
       if $file eq __FILE__
       || $file eq $INC{'Sentry/Integration/Base.pm'}
-      || Sentry::Integration::Patcher::is_wrapper_file($file);
+      || Sentry::Instrumentation::Patcher::is_wrapper_file($file);
     return $package =~ _BINDS_ITSELF;
   }
   return !!0;

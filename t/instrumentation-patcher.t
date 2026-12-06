@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Integration::Patcher qw(restore_all when_loaded);
+use Sentry::Instrumentation::Patcher qw(restore_all when_loaded);
 
 # Local::Spec exports its own around()
-sub patch_around { Sentry::Integration::Patcher::around(@_) }
+sub patch_around { Sentry::Instrumentation::Patcher::around(@_) }
 use Local::Capture            qw(stderr_of);
 use Local::Scopes             qw(fresh_scopes);
 use List::Util                ();
@@ -55,7 +55,7 @@ use Sentry::Transport::Memory ();
   sub wrapper ($orig, @args) { return $orig->(@args) }
 }
 
-describe 'Sentry::Integration::Patcher' => sub {
+describe 'Sentry::Instrumentation::Patcher' => sub {
   after each => sub { restore_all() };
 
   describe 'around()' => sub {
@@ -199,8 +199,8 @@ describe 'Sentry::Integration::Patcher' => sub {
 
       is_deeply [
         Sub::Util::subname($wrapper),
-        Sentry::Integration::Patcher::wrapped_method($wrapper),
-        Sentry::Integration::Patcher::wrapped_method(sub { })
+        Sentry::Instrumentation::Patcher::wrapped_method($wrapper),
+        Sentry::Instrumentation::Patcher::wrapped_method(sub { })
         ],
         ['My::Caller::__ANON__', 'My::Caller::call', undef];
     };
@@ -373,8 +373,8 @@ describe 'Sentry::Integration::Patcher' => sub {
       my $ran = 0;
       when_loaded('Lazy::Elsewhere' => sub { $ran++ });
       $INC{'Lazy/Elsewhere.pm'} = __FILE__;
-      Sentry::Integration::Patcher::run_pending();
-      Sentry::Integration::Patcher::run_pending();
+      Sentry::Instrumentation::Patcher::run_pending();
+      Sentry::Instrumentation::Patcher::run_pending();
 
       is $ran, 1;
     };
@@ -419,7 +419,7 @@ describe 'Sentry::Integration::Patcher' => sub {
 
       my $lived;
       my $stderr = stderr_of {
-        $lived = eval { Sentry::Integration::Patcher::run_pending(); 1 };
+        $lived = eval { Sentry::Instrumentation::Patcher::run_pending(); 1 };
       };
       ok $lived;
       like $stderr, qr/Instrumenting Lazy\/Failing\.pm failed/;

@@ -1,17 +1,18 @@
 package Sentry::Integration::CGIApplication;
 use Sentry::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                                  qw(blessed weaken);
-use Sentry::Guard                                 ();
-use Sentry::Integration::CGIApplication::Dispatch ();
-use Sentry::Integration::Patcher                  ();
-use Sentry::Runtime                               qw(PSGI);
-use Sentry::Scope                                 ();
-use Sentry::Stacktrace                            ();
-use Sentry::Stacktrace::Registry                  ();
-use Sentry::Try                                   qw(try_catch);
-use Sentry::Web::Request          qw(guarded http_transaction_name);
-use Sentry::Web::RequestData::CGI ();
+use Scalar::Util                                   qw(blessed weaken);
+use Sentry::Guard                                  ();
+use Sentry::Integration::CGIApplication::Dispatch  ();
+use Sentry::Instrumentation::Patcher               ();
+use Sentry::Runtime                                qw(PSGI);
+use Sentry::Scope                                  ();
+use Sentry::Stacktrace                             ();
+use Sentry::Stacktrace::Registry                   ();
+use Sentry::Try                                    qw(try_catch);
+use Sentry::Instrumentation                        qw(guarded);
+use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
+use Sentry::Instrumentation::Web::RequestData::CGI ();
 
 use constant {
   _HTTP_OK                    => 200,
@@ -37,7 +38,7 @@ my $Before_request;
 # spans of their requests from Sentry::SDK->init alone (e.g. in a mod_perl
 # startup file).
 sub install ($self) {
-  Sentry::Integration::Patcher::when_loaded(
+  Sentry::Instrumentation::Patcher::when_loaded(
     'CGI::Application' => sub {
       return if $self->is_disabled;
 
@@ -49,10 +50,10 @@ sub install ($self) {
       # CGI::Application has no hook around a request, but run() is one.
       # Wrapping it restores the scopes of the process however the request
       # ends.
-      Sentry::Integration::Patcher::around('CGI::Application', 'run', \&_run,
-        __PACKAGE__);
-      Sentry::Integration::Patcher::around('CGI::Application', 'new', \&_new,
-        __PACKAGE__);
+      Sentry::Instrumentation::Patcher::around('CGI::Application', 'run',
+        \&_run, __PACKAGE__);
+      Sentry::Instrumentation::Patcher::around('CGI::Application', 'new',
+        \&_new, __PACKAGE__);
 
       # Callbacks of the object run before those of any class, so the
       # request is started before cgiapp_prerun
@@ -105,7 +106,7 @@ sub _run ($orig, $c, @args) {
   return $orig->($c, @args) if !_is_active();
   $c->{ +__PACKAGE__ } = {};
 
-  my $response = Sentry::Web::Request->in_scopes(sub ($) {
+  my $response = Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
     return Sentry::Guard->capturing(sub { $orig->($c, @args) },
       sub ($failed, $error) { _end_failed_request($c, $error) if $failed });
   });
@@ -157,12 +158,13 @@ sub _prerun ($c, $rm) {
         if $env->{'psgix.cleanup'};
     }
 
-    my $data = Sentry::Web::RequestData::CGI->new(cgi => $c->query);
+    my $data
+      = Sentry::Instrumentation::Web::RequestData::CGI->new(cgi => $c->query);
     $state->{method} = try_catch(sub { $data->method }, sub ($) {undef});
     $state->{requested_run_mode} = $rm;
 
     my $route = Sentry::Integration::CGIApplication::Dispatch->route;
-    $state->{request} = Sentry::Web::Request->begin(
+    $state->{request} = Sentry::Instrumentation::Web::Request->begin(
       data => $data,
       defined $route
       ? (name => _with_method($state, $route), source => 'route')
@@ -327,7 +329,7 @@ sub _end_not_found ($request) {
 # Before its request began, the application may die in the request of a
 # server integration, which must not capture the error again
 sub _fail_outer_request () {
-  my $request = Sentry::Web::Request->current or return;
+  my $request = Sentry::Instrumentation::Web::Request->current or return;
   $request->fail;
   return;
 }
