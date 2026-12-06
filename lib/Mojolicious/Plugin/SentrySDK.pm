@@ -160,14 +160,17 @@ sub _check_due_after ($loop) {
   return;
 }
 
-# Not while a request to Sentry is pending: what is due would go out on a
-# second connection, and soon after anyway. What it sends keeps no
-# connection: the next send may be a minute away.
+# Only in the background of the loop: until the loop delivery takes
+# requests (e.g. in a worker that served none yet), the blocking one would
+# send and keep its connection for good. Not while a request to Sentry is
+# pending: what is due would go out on a second connection, and soon after
+# anyway. What it sends keeps no connection: the next send may be a minute
+# away.
 sub _send_due_when_idle () {
-  return if !Sentry::Transport::Delivery::Mojo->is_idle;
+  my $delivery = 'Sentry::Transport::Delivery::Mojo';
+  return if !$delivery->is_usable || !$delivery->is_idle;
   guarded(sub {
-    Sentry::Transport::Delivery::Mojo->without_keep_alive(
-      sub { Sentry::SDK->get_client->send_due });
+    $delivery->without_keep_alive(sub { Sentry::SDK->get_client->send_due });
   });
   return;
 }

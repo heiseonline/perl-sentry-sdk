@@ -639,6 +639,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my @timers;
     my $loop     = Local::RecordingLoop->new(timers => \@timers);
     my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    stub('Sentry::Transport::Delivery::Mojo', 'is_usable', sub ($) { !!1 });
     $app->plugins->emit_hook(before_server_start => $_, $app)
       for map { Mojo::Server::Daemon->new(app => $app, ioloop => $loop) } 1, 2;
     $app->plugins->emit_hook(before_server_start => $_, $app)
@@ -647,6 +648,24 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     is_deeply [[map { $_->[0] } @timers], scalar $send_due->calls->@*],
       [[5, 5], 1];
+  };
+
+  # Before the loop delivery takes requests (e.g. in a worker that served
+  # none yet), the blocking one would send and keep its connection for good
+  it 'leaves the check out until the loop sends in the background' => sub {
+    my $app = MyApp->new;
+    my @timers;
+    my $loop     = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    stub('Sentry::Transport::Delivery::Mojo', 'is_usable', sub ($) { !!0 });
+    $app->plugins->emit_hook(
+      before_server_start =>
+        Mojo::Server::Daemon->new(app => $app, ioloop => $loop),
+      $app
+    );
+    $timers[0][1]->($loop);
+
+    is_deeply [scalar @timers, scalar $send_due->calls->@*], [2, 0];
   };
 
   # Its sends would run alongside on a second connection; they wait for
