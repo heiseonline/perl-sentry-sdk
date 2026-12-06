@@ -41,6 +41,12 @@ sub children ($root) {
       sent_spans()->@*];
 }
 
+sub sent_headers ($tx) {
+  my $headers = $tx->req->headers->to_hash;
+  delete $headers->@{qw(sentry-trace baggage traceparent)};
+  return $headers->%*;
+}
+
 describe 'Sentry::Integration::MojoUserAgent' => sub {
   my $ua;
   my $span;
@@ -140,12 +146,11 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
           method       => 'GET',
           url          => $ua->server->url->path('/failing')->to_string,
           query_string => 'page=2',
-          headers      => {
-            Authorization     => '[Filtered]',
-            'Accept-Encoding' => 'gzip',
-            'User-Agent'      => 'Mojolicious (Perl)',
-            Host              => $tx->req->headers->host,
-            'Content-Length'  => 0,
+          # What Mojolicious sent (Content-Length differs by version), less
+          # the trace headers
+          headers => {
+            (sent_headers($tx)),
+            Authorization => '[Filtered]',
           },
         },
         {
