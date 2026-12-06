@@ -1072,6 +1072,11 @@ Runtime (default):
 
 Stack traces of string exceptions, and exceptions that end the program.
 
+=item L<Sentry::Integration::Modules>
+
+The modules loaded and their versions, as C<modules> of errors and
+messages.
+
 =item L<Sentry::Integration::HiddenFrames>
 
 The application's own stack traces (L<Carp>, L<Devel::StackTrace>,

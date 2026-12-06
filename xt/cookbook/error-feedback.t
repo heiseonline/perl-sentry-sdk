@@ -72,7 +72,6 @@ describe 'Recipe: show an error id on the error page and collect feedback' =>
               trace_id       => uuid(),
             },
           },
-          modules => { Mojolicious => anything() },
           request => {
             data => {
               csrf_token => '[Filtered]',
