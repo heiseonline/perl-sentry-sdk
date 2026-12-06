@@ -1,5 +1,5 @@
-package Sentry::Transport::Sender::HttpTiny;
-use Sentry::Base -base;
+package Sentry::Transport::Delivery::HttpTiny;
+use Sentry::Base 'Sentry::Transport::Delivery';
 
 # The release of perl 5.30 has every option used here. Releases before
 # 0.083 do not verify certificates by default (CVE-2023-31486), which does
@@ -15,7 +15,8 @@ use Sentry::Util                qw(as_sdk_io);
 use Time::HiRes                 ();
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
-# response: works in every process, forked children and event loops included
+# response: works in every process, forked children and event loops included.
+# The application waits as well, but in the sender process (waited off).
 
 has connection => undef;    # Sentry::Transport::Connection
 
@@ -28,7 +29,7 @@ has timeout => 2;
 has _owner => undef;
 
 # Seconds a kept connection may stay unused, like the inactivity_timeout of
-# the Mojo sender. Sentry closes idle connections itself, after which the
+# the Mojo delivery. Sentry closes idle connections itself, after which the
 # socket waits half-closed for the next request.
 has idle_timeout => 30;
 has _used_at     => undef;    # monotonic
@@ -85,26 +86,24 @@ sub close_idle ($self) {
   return;
 }
 
-# Returns the requests that were rejected: none, all are sent. A request
-# failing without response may be sent again (Sentry::Transport::Retry),
-# all attempts within the time the first one alone may take.
-sub send ($self, @requests) {
-  for my $request (@requests) {
-    my $response = $self->_post($request);
-    while (defined(my $pause = $request->retry_pause($response))) {
-      logger->log(
-        sprintf(
-          'Sending %s failed: %s, retrying in %.1fs',
-          $request->description, $response->description, $pause
-        ),
-        __PACKAGE__
-      );
-      $self->_pause($pause);
-      $response = $self->_post($request);
-    }
-    $request->respond($response);
+# Takes every request. One failing without response may be sent again
+# (Sentry::Transport::Retry), all attempts within the time the first one
+# alone may take.
+sub send ($self, $request) {
+  my $response = $self->_post($request);
+  while (defined(my $pause = $request->retry_pause($response, $self->waited))) {
+    logger->log(
+      sprintf(
+        'Sending %s failed: %s, retrying in %.1fs',
+        $request->description, $response->description, $pause
+      ),
+      __PACKAGE__
+    );
+    $self->_pause($pause);
+    $response = $self->_post($request);
   }
-  return;
+  $request->respond($response);
+  return !!1;
 }
 
 sub _post ($self, $request) {
@@ -218,21 +217,18 @@ sub _header ($headers, $name) {
   return ref $value ? join(',', $value->@*) : $value;
 }
 
-sub flush ($self, $timeout = undef) {
-  return 1;
-}
-
 1;
 
 =encoding utf8
 
 =head1 NAME
 
-Sentry::Transport::Sender::HttpTiny - Internal: posts envelopes with HTTP::Tiny
+Sentry::Transport::Delivery::HttpTiny - Internal: posts envelopes with HTTP::Tiny
 
 =head1 DESCRIPTION
 
-Internal sender of L<Sentry::Transport::Http>. Sends each request right
+Internal L<Sentry::Transport::Delivery> of L<Sentry::Transport::Http> and
+of the sender process (L<Sentry::Transport::SenderProcess>). Sends each request right
 away and waits for the response, at most C<timeout> seconds for the request
 as a whole (connect, TLS handshake, sending, response), through the proxy
 and with the certificates of its L<Sentry::Transport::Connection>. A

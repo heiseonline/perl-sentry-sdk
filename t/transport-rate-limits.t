@@ -68,6 +68,17 @@ describe 'Sentry::Transport::RateLimits' => sub {
       [[3600, 3600], [3600, 3600], [3600, 3600]];
   };
 
+  # rate-limiting.mdx: "an integer or a floating point number"
+  it 'takes seconds with a fraction' => sub {
+    my @limits = (
+      limits_after(200, 'X-Sentry-Rate-Limits' => '1.5:error:org, 0.25::org'),
+      limits_after(429, 'Retry-After'          => '2.5'),
+    );
+
+    is_deeply [map { until_of($_, qw(error transaction)) } @limits],
+      [[1.5, 0.25], [2.5, 2.5]];
+  };
+
   it 'ignores malformed entries' => sub {
     my $limits = limits_after(200,
       'X-Sentry-Rate-Limits' => 'garbage, :error, 10:error:org');

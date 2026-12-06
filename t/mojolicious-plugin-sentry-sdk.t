@@ -11,7 +11,7 @@ use Local::Mock       qw(spy stub);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
 use IO::Socket::IP;
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use Mojo::JSON qw(false);
 use Mojo::Server::Daemon;
 use Mojo::Server::Prefork;
@@ -320,15 +320,15 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $http;
 
   before each => sub {
-    $http = Mock::Sentry::Sender->new;
+    $http = Mock::Sentry::Delivery->new;
 
     $t = Test::Mojo->new('MyApp');
 
     $t->app->hook(
       before_server_start => sub {
         my $client = Sentry::SDK->get_client;
-        $client->transport->_sender($http)
-          ->_loop_sender($http)
+        $client->transport->_delivery($http)
+          ->_loop_delivery($http->loop)
           ->background_sender(0);
       }
     );

@@ -14,7 +14,7 @@ use Sentry::Test::Clock;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Memory;
 use Sentry::Transport::Request;
-use Sentry::Transport::Sender::HttpTiny;
+use Sentry::Transport::Delivery::HttpTiny;
 
 # The proxy of the developer's machine must not get in the way
 delete @ENV{
@@ -195,7 +195,7 @@ describe 'Sentry::Integration::HttpTiny' => sub {
   it 'leaves the requests of the SDK to Sentry alone' => sub {
     my $server = Local::HttpServer->start(OK);
     my $url    = $server->url('/api/1/envelope/');
-    my $sender = Sentry::Transport::Sender::HttpTiny->new(
+    my $sender = Sentry::Transport::Delivery::HttpTiny->new(
       connection => Sentry::Transport::Connection->new(url => $url));
 
     $sender->send(Sentry::Transport::Request->new(

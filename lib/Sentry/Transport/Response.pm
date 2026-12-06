@@ -4,12 +4,13 @@ use Sentry::Base -base;
 use constant {
   _HTTP_OK                => 200,
   _HTTP_MULTIPLE_CHOICES  => 300,
+  _HTTP_CONTENT_TOO_LARGE => 413,
   _HTTP_TOO_MANY_REQUESTS => 429,
 };
 
 # What the transport needs to know of a response to an envelope, whatever
 # HTTP client sent it. Without status the request failed: error says why,
-# transient whether it may be gone a moment later (only the sender knows
+# transient whether it may be gone a moment later (only the delivery knows
 # its client's errors).
 has [qw(status error rate_limits retry_after)];
 has transient => !!0;
@@ -20,6 +21,10 @@ has sdk_error => !!0;
 
 # ... and so will every request, until the configuration is fixed
 has misconfigured => !!0;
+
+# A network error that says nothing about Sentry, so that sending goes on:
+# e.g. a timeout in an event loop the application may have blocked
+has inconclusive => !!0;
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -52,6 +57,10 @@ sub is_transient ($self) {
   return $self->is_network_error && !!$self->transient;
 }
 
+sub is_too_large ($self) {
+  return ($self->status // 0) == _HTTP_CONTENT_TOO_LARGE;
+}
+
 sub is_rate_limited ($self) {
   return ($self->status // 0) == _HTTP_TOO_MANY_REQUESTS;
 }
@@ -77,6 +86,7 @@ client sent the request: status, rate limit headers, or the error of a
 failed request (without the credentials it may quote) and whether that
 failure is transient or one of the SDK itself, such as a refused or reset connection or a timeout,
 rather than one that would happen again, such as a certificate that is
-not trusted.
+not trusted. C<inconclusive> marks a failure the delivery knows to say
+nothing about Sentry (see L<Sentry::Transport::Protocol>).
 
 =cut

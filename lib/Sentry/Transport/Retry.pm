@@ -25,22 +25,15 @@ use constant _JITTER => 0.25;
 use constant _MIN_ATTEMPT => 0.25;
 
 has deadline => sub { die 'deadline is required' };    # Sentry::Deadline
-has _pauses  => sub { die '_pauses is required' };
 has _retries => 0;
 
-sub waited ($class, $deadline) {
-  return $class->new(deadline => $deadline, _pauses => _WAITED);
-}
-
-sub in_background ($class, $deadline) {
-  return $class->new(deadline => $deadline, _pauses => _BACKGROUND);
-}
-
 # Seconds to pause before sending again after $response, undef if it is
-# the last
-sub pause_after ($self, $response) {
+# the last. $waited: whether the application waits for the request, which
+# the delivery posting it knows.
+sub pause_after ($self, $response, $waited) {
   return undef if !$response->is_transient;
-  my $pause = $self->_pauses->[$self->_retries] // return undef;
+  my $pause = ($waited ? _WAITED : _BACKGROUND)->[$self->_retries]
+    // return undef;
   $pause *= 1 + _JITTER * (2 * Sentry::Util::random() - 1);
   return undef if $pause + _MIN_ATTEMPT > $self->deadline->remaining;
   $self->_retries($self->_retries + 1);
@@ -62,7 +55,7 @@ sub _errno_text ($number) {
   return "$!";
 }
 
-# For the senders, which get the errors of connecting as text
+# For the deliveries, which get the errors of connecting as text
 sub is_socket_error ($class, $error) {
   return !!(defined $error && $Socket_errors{$error});
 }
@@ -82,30 +75,32 @@ L<Sentry::Transport::Request> that failed without response for a reason
 that may be gone a moment later (see
 L<Sentry::Transport::Response/"is_transient">) is sent again: once after
 about 0.2 seconds where the application waits for it, also a second time
-after about 1 second in the background (sender process, L<Mojo::IOLoop>),
+after about 1 second where it does not (sender process, L<Mojo::IOLoop>),
 as long as a quarter of a second is left for the attempt before
 C<deadline>, a L<Sentry::Deadline>. See L<Sentry::SDK/"SENDING">.
 
 =head1 METHODS
 
-=head2 waited, in_background
+=head2 new
 
-  my $retry = Sentry::Transport::Retry->waited($deadline);
+  my $retry = Sentry::Transport::Retry->new(deadline => $deadline);
 
-The retries of a request the application waits for, or not.
+The retries of one request, all done by the deadline.
 
 =head2 pause_after
 
-  my $pause = $retry->pause_after($response);
+  my $pause = $retry->pause_after($response, $waited);
 
 Seconds to pause before sending the request again after the
 L<Sentry::Transport::Response>, or C<undef> if it is the last one.
+C<$waited>: whether the application waits for the request; the delivery
+posting it knows (see L<Sentry::Transport::Delivery/"waited">).
 
 =head2 is_socket_error
 
   my $transient = Sentry::Transport::Retry->is_socket_error($error);
 
 Whether the text is that of an error of a socket that may be gone a moment
-later (refused, reset, unreachable, timed out), for the senders.
+later (refused, reset, unreachable, timed out), for the deliveries.
 
 =cut

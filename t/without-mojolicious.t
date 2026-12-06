@@ -4,7 +4,7 @@ use Local::Hermetic;
 use Sentry::Base;
 
 use Local::HttpServer;
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use Test::More;
 
 # Mojolicious is optional: an application without it must be able to use
@@ -18,7 +18,7 @@ require CGI::Application::Plugin::Sentry;
 require Sentry::Integration::MojoIOLoop;
 require Sentry::Integration::MojoTemplate;
 require Sentry::Integration::MojoUserAgent;
-require Sentry::Transport::Sender::Mojo;
+require Sentry::Transport::Delivery::Mojo;
 Sentry::SDK->init({ dsn => $ARGV[0], traces_sample_rate => 1 });
 Sentry::SDK->capture_message('without Mojolicious');
 Sentry::SDK->flush;
@@ -39,8 +39,8 @@ sub run_application ($hide_mojolicious) {
   my ($body)    = $request =~ /\r\n\r\n(.*)\z/s;
 
   return [$?, $loaded,
-    Mock::Sentry::Sender::parse_envelope($body)->{items}[0]{payload}{message}
-  ];
+    Mock::Sentry::Delivery::parse_envelope($body)
+      ->{items}[0]{payload}{message}];
 }
 
 is_deeply run_application(1), [0, '', 'without Mojolicious'],

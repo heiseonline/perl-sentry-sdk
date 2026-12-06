@@ -14,7 +14,7 @@ use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 use Test::More;
 use Time::HiRes;
 
-# A transport whose connection is due to be closed $closes_in seconds after
+# A delivery whose connection is due to be closed $closes_in seconds after
 # the sender started serving: tells $log of each check, and when one closed
 package Local::KeptConnection {
   use Sentry::Base -base;
@@ -38,28 +38,26 @@ package Local::KeptConnection {
     $self->closes_at(undef) if $due;
     return;
   }
-
-  sub shutdown_timeout ($self) { return 0 }
 }
 
-# What a sender process serving $transport did until its worker was gone
-# $seconds after it started: one line per check of the connection, as
+# What a sender process sending with $delivery did until its worker was
+# gone $seconds after it started: one line per check of the connection, as
 # 'closed' or 'checked' and the seconds past it being due
-sub serve ($transport, $seconds) {
+sub serve ($delivery, $seconds) {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
   pipe my $reader, my $writer or die "pipe: $!";
   $writer->autoflush;
-  $transport->log($writer);
+  $delivery->log($writer);
 
   my $pid = fork // die "fork: $!";
   if (!$pid) {
     close $worker;
     close $reader;
-    $transport->start;
+    $delivery->start;
     Sentry::Transport::SenderProcess::Main->new(
-      _socket    => $sender,
-      _transport => $transport
+      _socket   => $sender,
+      _delivery => $delivery
     )->_serve;
     POSIX::_exit(0);
   }
@@ -90,24 +88,23 @@ subtest 'waits for envelopes for good without a kept connection' => sub {
 
 # Past shutdown_timeout, after the worker is gone: nothing may be sent,
 # and a client report could not be sent either
-package Local::LateTransport {
+package Local::LateProtocol {
   use Sentry::Base -base;
 
   has sent => sub { [] };
 
-  sub send_now ($self, @args)       { push $self->sent->@*, 'envelope'; return }
+  sub send ($self, @args)           { push $self->sent->@*, 'envelope'; return }
   sub send_client_report ($self, @) { push $self->sent->@*, 'report'; return }
   sub throttled_until    ($self)    { return 0 }
-  sub shutdown_timeout   ($self)    { return 0 }
 }
 
 subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
   socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
     or die "socketpair: $!";
-  my $transport = Local::LateTransport->new;
-  my $main      = Sentry::Transport::SenderProcess::Main->new(
+  my $protocol = Local::LateProtocol->new;
+  my $main     = Sentry::Transport::SenderProcess::Main->new(
     _socket       => $sender,
-    _transport    => $transport,
+    _protocol     => $protocol,
     _socket_ended => Sentry::Deadline->after(0),
     _queue        =>
       [map { { type => ENVELOPE, payload => '{}', number => $_ } } 1 .. 2],
@@ -117,7 +114,7 @@ subtest 'tells how many envelopes it dropped past shutdown_timeout' => sub {
   close $sender;
   my $told = do { local $/; <$worker> };
 
-  is_deeply [$transport->sent, [take_frames(\$told)], $stderr],
+  is_deeply [$protocol->sent, [take_frames(\$told)], $stderr],
     [
       [],
       [[DONE, 1], [DONE, 2]],
