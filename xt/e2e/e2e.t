@@ -463,13 +463,15 @@ subtest 'integrations beyond the common stack' => sub {
 # but crashed and abnormal), so they are a part of them, not a status of
 # their own in the sum.
 subtest 'release health' => sub {
-  # The jobs that send no root span: the failing ones and the stock alert,
-  # whose message (event type default) leaves its session healthy
+  # The jobs that send no root span: the failing ones and the stock alert.
+  # Its message is an event of type error by its synthetic exception, yet
+  # leaves its session healthy: messages never count as errors
+  # (https://develop.sentry.dev/sdk/telemetry/sessions/, since 1.7.0).
   my %expected = (total => 3);
   for my $key (keys %count) {
     my ($type) = $key =~ /\A\S+ (\S+)\z/ or next;
     $expected{total}     += $count{$key} if $type eq 'transaction';
-    $expected{unhealthy} += $count{$key} if $type eq 'error';
+    $expected{unhealthy} += $count{$key} if $type eq 'error' && $key ne 'account error stock-alert';
   }
   my %status;
   my $deadline = time + WAIT_SENTRY;
