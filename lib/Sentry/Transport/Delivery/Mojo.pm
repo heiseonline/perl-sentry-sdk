@@ -2,6 +2,7 @@ package Sentry::Transport::Delivery::Mojo;
 use Sentry::Base 'Sentry::Transport::Delivery';
 
 use List::Util                  qw(none);
+use Sentry::AtExit              qw(is_exiting);
 use Sentry::Deadline            ();
 use Sentry::Logger              qw(logger);
 use Sentry::Process             ();
@@ -36,7 +37,7 @@ use constant _IDLE_TIMEOUT     => _REQUEST_TIMEOUT;
 use constant _GIVE_UP_AFTER => _CONNECT_TIMEOUT + 2 * _REQUEST_TIMEOUT + 5;
 
 use constant _LOOP_API => (
-  ['Mojo::IOLoop', qw(singleton is_running next_tick one_tick timer remove)],
+  ['Mojo::IOLoop', qw(singleton is_running next_tick reactor timer remove)],
   ['Mojo::IOLoop', qw(on has_subscribers subscribers)],
 );
 use constant _CLIENT_API => (
@@ -115,8 +116,8 @@ my $Last_id  = 0;
 # not rely on it: it usually exits without returning to the loop, and an EV
 # loop does not even work in a child without EV::loop_fork. Only a loop seen
 # iterating in this process delivers background requests.
-my $Loop
-  = Sentry::Process->per_process(sub { { iterates => !!0, probing => !!0 } });
+my $Loop = Sentry::Process->per_process(
+  sub { { iterates => !!0, probing => !!0, stopping => !!0 } });
 
 my ($Loop_api_checked, $Client_api_checked);
 my $Unusable;    # why the blocking delivery sends everything
@@ -186,7 +187,7 @@ sub _is_usable () {
   # Loaded by the application, e.g. by Mojolicious; never by the SDK
   return 0 if !$INC{'Mojo/IOLoop.pm'};
   return 0 if !_check_api(\$Loop_api_checked, _LOOP_API);
-  return 0 if !Mojo::IOLoop->is_running;
+  return 0 if !_takes_requests();
 
   # Part of Mojolicious, so installed with the running loop; an application
   # that did not load it would otherwise wait for every event
@@ -207,6 +208,21 @@ sub _is_usable () {
   return 0;
 }
 
+# Whether the loop runs and will go on. At exit it never does, also if the
+# process left it from inside a callback (e.g. a prefork worker whose
+# manager is gone, or the application calling exit): its reactor then may
+# still say it runs.
+sub _loop_runs () {
+  return !is_exiting() && Mojo::IOLoop->is_running;
+}
+
+# Also a loop stopping gracefully takes requests: callbacks may still run
+# once it stopped (e.g. the end of a transaction whose client went away),
+# and its process waits for them at exit (see flush), not in the callback
+sub _takes_requests () {
+  return _loop_runs() || (!is_exiting() && $Loop->get->{stopping});
+}
+
 # Whether it rejects further requests: process-wide, like the loop
 sub is_full ($self) {
   return _pending() >= _MAX_PENDING;
@@ -218,6 +234,13 @@ sub is_full ($self) {
 sub loop_iterates ($package) {
   $Loop->get->{iterates} = !!1
     if !defined $Unusable && Mojo::IOLoop->is_running;
+  return;
+}
+
+# For the Mojolicious plugin: the loop of this process stops gracefully
+# (e.g. that of a prefork worker), after which the process exits
+sub loop_stops_gracefully ($package) {
+  $Loop->get->{stopping} = !!1;
   return;
 }
 
@@ -403,13 +426,14 @@ sub _read_response ($tx) {
 sub flush ($self, $deadline) {
   return 1 if _pending() == 0;
 
-  while (_pending() > 0 && !Mojo::IOLoop->is_running) {
+  while (_pending() > 0 && !_loop_runs()) {
     last if $deadline->has_passed;
     my $remaining = $deadline->remaining;
 
-    # one_tick may otherwise wait for an event long past the deadline
+    # one_tick may otherwise wait for an event long past the deadline. The
+    # reactor's: the loop's refuses while the reactor says it runs.
     my $timer = Mojo::IOLoop->timer($remaining => sub { });
-    Mojo::IOLoop->one_tick;
+    Mojo::IOLoop->singleton->reactor->one_tick;
     Mojo::IOLoop->remove($timer);
   }
 

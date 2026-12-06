@@ -54,14 +54,18 @@ sub register ($self, $app, $conf) {
   $app->hook(
     before_server_start => sub ($server, @) {
       return if !$server->isa('Mojo::Server::Prefork');
-      # At exit perl has undone Prefork's QUIT handler
-      Sentry::Runtime->stops_gracefully_on('QUIT');
       guarded(sub { Sentry::SDK->get_client->disconnect });
-      $server->on(wait => \&_send_due)
-        if !any { $_ == \&_send_due } $server->subscribers('wait')->@*;
+      for my $subscriber (\&_send_due, \&_ignore_signals_after_server) {
+        $server->on(wait => $subscriber)
+          if !any { $_ == $subscriber } $server->subscribers('wait')->@*;
+      }
+
+      # Run in each worker: the manager runs no loop
+      Mojo::IOLoop->next_tick(\&_ignore_signals_after_server);
+      _ignore_signals_after_server();
       my $loop = $server->ioloop;
-      $loop->on(finish => \&_ignore_quit)
-        if !any { $_ == \&_ignore_quit } $loop->subscribers('finish')->@*;
+      $loop->on(finish => \&_on_graceful_stop)
+        if !any { $_ == \&_on_graceful_stop } $loop->subscribers('finish')->@*;
     }
   );
 
@@ -179,6 +183,25 @@ sub _send_due_when_idle () {
   return;
 }
 
+# Prefork sets its handlers with local as it runs: in place now for the
+# prefork command, only once the manager waits and in the workers for
+# hypnotoad, which starts the server before (and handles USR2 itself)
+sub _ignore_signals_after_server (@) {
+  Sentry::Runtime->ignores_after_server(qw(QUIT TTIN TTOU USR2));
+  return;
+}
+
+# A worker stopping gracefully (on QUIT, at its accepts limit) has no use
+# for Prefork's handler anymore, which only stops the loop again: run by a
+# QUIT while the worker leaves the server, it fails, its server being gone.
+# What its last requests send goes out in the background as well, to be
+# waited for at exit.
+sub _on_graceful_stop ($loop, @) {
+  $SIG{QUIT} = 'IGNORE';    ## no critic (Variables::RequireLocalizedPunctuationVars)
+  guarded(sub { Sentry::Transport::Delivery::Mojo->loop_stops_gracefully });
+  return;
+}
+
 # Workers fork between two waits: disconnected again, the manager leaves
 # them no connection
 sub _send_due ($server) {
@@ -186,24 +209,6 @@ sub _send_due ($server) {
     my $client = Sentry::SDK->get_client;
     $client->disconnect if $client->send_due;
   });
-  return;
-}
-
-# The value of $SIG{QUIT} that Prefork's local saves, and that perl puts
-# back as a worker leaves the server's code, before any END block: the
-# default, so QUIT would kill the worker there (see Sentry::Runtime). Taken
-# at load: before_server_start runs after that local. If the application
-# localizes $SIG{QUIT} itself around the server, this is another value and
-# only Sentry::Runtime's END block helps.
-my $Quit_outside_server = \$SIG{QUIT};
-
-# Set through that value, IGNORE takes effect at once and outlasts perl's
-# restore: a worker stopping gracefully (on QUIT, at its accepts limit)
-# cannot be killed by a further QUIT, e.g. from systemd or from the manager
-# stopping, before it has sent what is pending. A worker exiting without
-# graceful stop (its manager gone) is covered only from the END blocks on.
-sub _ignore_quit ($loop, @) {
-  $$Quit_outside_server = 'IGNORE';
   return;
 }
 
