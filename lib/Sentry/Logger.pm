@@ -87,8 +87,15 @@ sub _is_repeated ($self, $line) {
   return 0;
 }
 
-sub enable ($self) {
-  $self->active_contexts(['*']);
+# The option debug of an init: all contexts, none, or (undef) those of
+# SENTRY_DEBUG. Each init sets it anew, like sentry-python's: the debug of
+# an earlier one must not outlive it.
+sub set_debug ($self, $debug) {
+  $self->active_contexts(
+    defined $debug
+    ? ($debug ? ['*'] : [])
+    : _contexts_from_env(Sentry::Env::get('SENTRY_DEBUG')));
+  return;
 }
 
 my $Instance;

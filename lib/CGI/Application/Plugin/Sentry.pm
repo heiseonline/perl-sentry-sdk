@@ -20,10 +20,16 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
 # Persistent processes (FastCGI, mod_perl) run cgiapp_init for every request.
 # The environment counts, too: web servers may pass SENTRY_* variables with
 # a FastCGI request. Code references are not told apart: callbacks recreated
-# per request (closures over the application object) only replace those of
-# the client.
+# per request (closures over the application object) are those of the
+# request, which runs in an isolation scope of its own (the integration's
+# _prerun calls this in it).
 {
   my $initialized_with;
+
+  # Outside of requests (exit, cgiapp_init of the next object, an outer
+  # request's transaction begun before _prerun), as before the client kept
+  # its options: those of the latest request
+  my %latest;
 
   sub _init_once ($options) {
     # Every application of the process gets the plugin. One without options
@@ -34,15 +40,34 @@ Sentry::Integration::CGIApplication->instrument_for_plugin(
       && (defined $initialized_with || Sentry::Scope->get_client->is_active);
     $options //= {};
 
-    my $dump = _canonical(Sentry::Options->with_env($options));
-    if (defined $initialized_with && $dump eq $initialized_with) {
-      Sentry::Scope->get_client->update_callbacks($options);
-      return;
-    }
+    %latest = _callbacks($options);
+    Sentry::Scope->get_isolation_scope->integration_data->{ +__PACKAGE__ }
+      = {%latest};
 
-    Sentry::SDK->init($options);
+    my $dump = _canonical(Sentry::Options->with_env($options));
+    return if defined $initialized_with && $dump eq $initialized_with;
+
+    Sentry::SDK->init({
+      $options->%*, map { ($_ => _dispatcher($_, \%latest)) } keys %latest });
     $initialized_with = $dump;
   }
+}
+
+sub _callbacks ($options) {
+  return
+    map { ($_ => $options->{$_}) }
+    grep { ref $options->{$_} eq 'CODE' } Sentry::Options->callback_names;
+}
+
+# The client keeps the callbacks of init: they hand over to those of the
+# request in effect. The options compare equal only with the same
+# callbacks set, so each request has every one of them.
+sub _dispatcher ($name, $latest) {
+  return sub {
+    my $of_request
+      = Sentry::Scope->get_isolation_scope->integration_data->{ +__PACKAGE__ };
+    goto &{ ($of_request // $latest)->{$name} };
+  };
 }
 
 # The options as a string telling them apart by value, as cheap as can be:
@@ -134,10 +159,14 @@ of the process initialized it, or initialize it from the environment
 (C<SENTRY_DSN>) if none did. They never initialize it again, also not when
 the environment changes.
 
-Options are compared by value, code references aside: the callbacks C<before_send>,
-C<before_send_transaction> and C<before_breadcrumb> of every request replace
-those of the previous one, so closures created per request work. Other code
-references in the options are not compared and keep their first value.
+Options are compared by value, code references aside: the callbacks
+(C<before_send>, C<before_breadcrumb>, C<traces_sampler> and the other
+C<before_send_*>) of every request serve that request, so closures created
+per request work. The client and its options stay as the first request
+initialized them. Outside of requests, e.g. at exit, in C<cgiapp_init> or
+for a transaction a server integration began before C<cgiapp_prerun>, the
+callbacks of the latest request run. Other code references in the options are not compared and keep
+their first value.
 
 Callbacks need no closure over the application object, though: events
 captured during a request get it in the hint as C<cgiapp>, as weak

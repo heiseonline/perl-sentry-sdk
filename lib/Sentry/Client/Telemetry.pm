@@ -18,9 +18,8 @@ use Sentry::Util                     qw(is_finite_number);
 # over. Unlike events, they take only the trace, the span and the user of
 # the scope.
 
-# A Sentry::Client::Sender and Sentry::Client::Buffers. The options come
-# with each call: the client replaces them, e.g. with the callbacks of a
-# request (see Sentry::Client->update_callbacks).
+# A Sentry::Client::Sender and Sentry::Client::Buffers. The client's
+# options come with each call, as to its other parts.
 has [qw(sender buffers)];
 
 # sentry.timestamp.sequence of the metrics: their order within a

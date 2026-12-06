@@ -10,7 +10,7 @@ BEGIN {
 use Archive::Zip   qw(:ERROR_CODES);
 use Cwd            qw(getcwd);
 use File::Temp     qw(tempdir);
-use Local::Options qw(set_options);
+use Local::Options qw(with_options);
 use Local::Scopes  qw(fresh_scopes);
 use Sentry::Client;
 use Sentry::Integration::ArchiveZip;
@@ -175,7 +175,7 @@ describe 'Sentry::Integration::ArchiveZip' => sub {
   };
 
   it 'adds the path with send_default_pii' => sub {
-    set_options(Sentry::Scope->get_client, send_default_pii => 1);
+    with_options(Sentry::Scope->get_client, send_default_pii => 1);
     my $zip = Archive::Zip->new;
     $zip->writeToFileNamed("$dir/out.zip");
 

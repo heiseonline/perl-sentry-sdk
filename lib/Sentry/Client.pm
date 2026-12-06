@@ -42,8 +42,11 @@ use Sentry::Try             qw(try_catch);
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
-has _dsn      => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
-has _options  => sub { {} };
+has _dsn => sub ($self) { Sentry::DSN->parse($self->_options->{dsn}) };
+
+# Read-only, given to new: what the client derives from them is built once
+sub _options ($self) { $self->{_options} }
+has '_options';
 has transport => sub ($self) {
   my $transport = $self->_options->{transport} // Sentry::Transport::Http::;
   return
@@ -86,9 +89,11 @@ has _release_health =>
 
 sub new ($class, @args) {
   my $self    = $class->SUPER::new(@args);
-  my $options = $self->_options;
-  $self->_options(Sentry::Options->new($options))
-    if !(blessed $options && $options->isa('Sentry::Options'));
+  my $options = $self->{_options} // {};
+  $self->{_options}
+    = blessed $options && $options->isa('Sentry::Options')
+    ? $options
+    : Sentry::Options->new($options);
   $self->_warn_about_plain_http;
 
   # A transport that cannot be created fails here, not with every event.
@@ -108,23 +113,17 @@ sub _warn_about_plain_http ($self) {
   return;
 }
 
-# Persistent processes recreate closures over request objects per request.
-# Replacing just them keeps the client, its transport and its integrations.
-sub update_callbacks ($self, $options) {
-  my $given = Sentry::Options->with_forced($options);
-  $self->_options($self->_options->with(
-    { map { ($_ => $given->{$_}) } Sentry::Options->callback_names }
-  ));
-  return;
-}
-
 sub is_active ($self) {
   return !$self->_closed;
 }
 
+has _propagation_targets => sub ($self) {
+  Sentry::Tracing::PropagationTargets->new(
+    targets => $self->_options->{trace_propagation_targets});
+};
+
 sub should_propagate_trace ($self, $url) {
-  return Sentry::Tracing::PropagationTargets->matches(
-    $self->_options->{trace_propagation_targets}, $url);
+  return $self->_propagation_targets->matches($url);
 }
 
 # The organization traces may be continued from, see
@@ -322,11 +321,12 @@ sub stacktrace_options ($self) {
   );
 }
 
-sub _origin ($self) {
+# For every stack trace the client takes, and its local variables
+has _origin => sub ($self) {
   my $options = $self->_options;
   return Sentry::Stacktrace::Origin->new(map { ($_ => $options->{$_}) }
     grep { $options->{$_} } qw(in_app_include in_app_exclude project_root));
-}
+};
 
 # Takes the variables of the frames of thrown exceptions, if enabled. Kept:
 # the die handler asks at every die, events count what they send.
@@ -623,15 +623,18 @@ sub get_options ($self) {
   return $self->_options;
 }
 
-# A copy: the sdk data of the event comes from the options. Like the
-# official SDKs, only integrations that instrument something are listed.
+# A copy down to its packages: the sdk data of the event comes from the
+# read-only options, and hooks may change it. Like the official SDKs, only
+# integrations that instrument something are listed.
 sub _apply_integrations_metadata ($self, $event) {
   my @integrations
     = grep { !$_->can('is_active') || $_->is_active } $self->integrations->@*;
-  $event->{sdk} = {
-    ($event->{sdk} // {})->%*,
-    (@integrations ? (integrations => [map { ref $_ } @integrations]) : ()),
-  };
+  my %sdk = ($event->{sdk} // {})->%*;
+  $sdk{packages} = [map { ref eq 'HASH' ? +{%$_} : $_ } $sdk{packages}->@*]
+    if ref $sdk{packages} eq 'ARRAY';
+  $sdk{integrations} = [map { ref $_ } @integrations] if @integrations;
+  $event->{sdk} = \%sdk;
+  return;
 }
 
 # Adds common information to events.
@@ -815,12 +818,21 @@ sub _discard ($self, $reason, $by, $event) {
   return undef;
 }
 
+# The classes and the regexes of ignore_errors, asked for every error
+has _ignored_errors => sub ($self) {
+  my @ignored = $self->_options->{ignore_errors}->@*;
+  return {
+    classes  => [grep { ref ne 'Regexp' } @ignored],
+    patterns => [grep { ref eq 'Regexp' } @ignored],
+  };
+};
+
 # The captured exception is the last value; those before it are its causes
 sub _is_ignored_error ($self, $event, $hint) {
   _first_exception($event) or return 0;
   my $exception = $event->{exception}{values}[-1];
   my $original  = $hint->{original_exception};
-  my @ignored   = $self->_options->{ignore_errors}->@*;
+  my $ignored   = $self->_ignored_errors;
 
   # Classes of what the event reports, e.g. a string Mojolicious wrapped as
   # the string; isa() is also true for the reference type: "HASH" is meant
@@ -835,9 +847,9 @@ sub _is_ignored_error ($self, $event, $hint) {
       ? ($reported->isa($_) && $_ ne reftype $reported)
       || ($exception->{type} // '') eq $_
       : ($exception->{type} // '') eq $_;
-  } grep { ref ne 'Regexp' } @ignored;
+  } $ignored->{classes}->@*;
 
-  my @patterns = grep { ref eq 'Regexp' } @ignored;
+  my @patterns = $ignored->{patterns}->@*;
   return !!0 if !@patterns;
 
   # Regexes written for messages with the place perl appends still match
@@ -973,11 +985,10 @@ change without notice.
 Creates a client from the options of L<Sentry::SDK/"init">, with its
 transport; dies if the transport cannot be created.
 
-=head2 transport, integrations, setup_integrations, update_callbacks
+=head2 transport, integrations, setup_integrations
 
-The transport and the integrations of the client, installing the
-integrations, and replacing the callback options (L<Sentry::SDK/"before_send">
-etc.) of a persistent process per request.
+The transport and the integrations of the client, and installing the
+integrations.
 
 =head2 apply_integrations
 

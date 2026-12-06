@@ -19,7 +19,7 @@ BEGIN {
 use AnyEvent;
 use AnyEvent::HTTP;
 use Local::HttpServer;
-use Local::Options  qw(set_options);
+use Local::Options  qw(with_options);
 use Local::Recorded qw(breadcrumbs);
 use Local::Scopes   qw(fresh_scopes);
 use Scalar::Util    qw(weaken);
@@ -294,7 +294,7 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       sub {
         my $target = Local::HttpServer->start(OK);
         my $server = Local::HttpServer->start(redirect_to($target->url('/b')));
-        set_options(Sentry::Scope->get_client,
+        with_options(Sentry::Scope->get_client,
           trace_propagation_targets => [$server->url('/')]);
 
         fetch(GET => $server->url('/a'));
