@@ -249,6 +249,7 @@ Form and JSON bodies are sent up to `max_request_body_size`: `medium`
 | [`CGI::Application`](https://metacpan.org/pod/CGI::Application) request | `GET show` | `GET My::App#show` |
 | SQL span | op `sql.query`, data `args` | op `db`, `db.query.text`; bind values only with `record_sql_params` |
 | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) span | op `http` | op `http.client` |
+| [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) breadcrumb | category `LWP::UserAgent`, data `url`, `method`, `status_code` | category `http`, data `url` (without query), `http.query`, `http.request.method`, `http.response.status_code`; level `warning` for 4xx, `error` for 5xx |
 | Mojo template span | op `mojo.template` | op `template.render`, named `x.html.ep` |
 | CGI::Application request header | `HTTP_USER_AGENT` | `User-Agent` |
 | CGI::Application tags | `runtime`, `server_name` | gone: runtime context, `server_name` attribute |

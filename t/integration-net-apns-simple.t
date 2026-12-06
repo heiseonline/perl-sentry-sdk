@@ -196,9 +196,10 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
             timestamp => EPOCH,
             type      => 'http',
             category  => 'http',
-            data      => $_
-          } } $ok,
-          $rejected
+            level     => $_->[0],
+            data      => $_->[1]
+          } } ['info', $ok],
+          ['warning', $rejected]
         ],
       ];
   };

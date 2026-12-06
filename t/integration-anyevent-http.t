@@ -58,12 +58,12 @@ sub children ($root) {
       sent_spans()->@*];
 }
 
-sub breadcrumb ($data) {
+sub breadcrumb ($data, $level = undef) {
   return {
     timestamp => EPOCH,
     type      => 'http',
     category  => 'http',
-    data      => $data
+    defined $level ? (level => $level) : (), data => $data
   };
 }
 
@@ -144,9 +144,10 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
 
     my $data = {
       url                         => $server->url('/a'),
-      'http.query'                => 'token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=2',
       'http.request.method'       => 'GET',
       'http.response.status_code' => 404,
+      'http.response.body.size'   => 9,
     };
     is_deeply [$response, spans($span), breadcrumbs()],
       [
@@ -154,10 +155,64 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         [[
           'http.client',
           'GET ' . $server->url('/a'),
-          http_attributes($data, 'http.response.body.size' => 9),
-          'error', 'auto.http.anyevent_http'
+          http_attributes(
+            $data, 'url.full' => $server->url('/a?token=[Filtered]&page=2#frag')
+          ),
+          'error',
+          'auto.http.anyevent_http'
         ]],
-        [breadcrumb($data)]
+        [breadcrumb($data, 'warning')]
+      ];
+  };
+
+  it 'captures a failed request with capture_failed_requests' => sub {
+    my %hint;
+    my $client = with_options(
+      Sentry::Scope->get_client,
+      capture_failed_requests => 1,
+      before_send => sub ($event, $hint) { %hint = $hint->%*; $event },
+    );
+    my $server
+      = Local::HttpServer->start("HTTP/1.1 500 Oops\r\n"
+        . "Set-Cookie: sid=1\r\nContent-Length: 2\r\n"
+        . "Connection: close\r\n\r\nno");
+    my $url = $server->url('/a?page=2');
+
+    my $status
+      = fetch(GET => $url, headers => { Authorization => 'Bearer x' });
+    $server->requests;
+
+    my ($event) = $client->transport->events->@*;
+    my ($body, $headers) = $hint{response}->@*;
+    is_deeply [
+      $status,                      $event->{request},
+      $event->{contexts}{response}, $hint{request},
+      $body,                        $headers->{Status}
+      ],
+      [
+        500,
+        {
+          method       => 'GET',
+          url          => $server->url('/a'),
+          query_string => 'page=2',
+          headers      => { Authorization => '[Filtered]' },
+        },
+        {
+          type        => 'response',
+          status_code => 500,
+          body_size   => 2,
+          headers     => {
+            'set-cookie'     => '[Filtered]',
+            'content-length' => 2,
+            connection       => 'close',
+          },
+        },
+        {
+          method  => 'GET',
+          url     => $url,
+          headers => { Authorization => 'Bearer x' }
+        },
+        'no', 500
       ];
   };
 
@@ -193,8 +248,14 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
         [599],
         ['returned'],
         [[
-          'http.client',          'GET ftp://127.0.0.1/file',
-          http_attributes($data), 'error',
+          'http.client',
+          'GET ftp://127.0.0.1/file',
+          {
+            'url.full'            => 'ftp://127.0.0.1/file',
+            'server.address'      => '127.0.0.1',
+            'http.request.method' => 'GET',
+          },
+          'error',
           'auto.http.anyevent_http'
         ]],
         [breadcrumb($data)]
@@ -361,8 +422,9 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
               url                         => $server->url("/$_"),
               'http.request.method'       => 'GET',
               'http.response.status_code' => 200,
+              'http.response.body.size'   => 2,
             };
-            ($_ => [$_, [breadcrumb($data)]]);
+            ($_ => [$_, [breadcrumb($data, 'info')]]);
           } qw(first second)
         },
         []

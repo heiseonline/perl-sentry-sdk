@@ -10,7 +10,7 @@ use Sentry::JSON          qw(decode_json encode_json);
 use Sentry::Scope         ();
 use Sentry::URL           ();
 use Sentry::Try           qw(try_catch);
-use Sentry::Util          qw(parameterize_key);
+use Sentry::Util          qw(parameterize_key parameterize_segment);
 
 use constant _FILTERED => '[Filtered]';
 
@@ -438,14 +438,11 @@ sub _with_filtered_lines ($begin, $lines, $end) {
 sub _url_in_text ($self, $url) {
   return $url if $url !~ /[@?#]/;
   ($url, my $punctuation) = _split_punctuation($url);
-  my $parsed   = Sentry::URL->parse($url);
-  my $fragment = $parsed->fragment;
-  $fragment = $self->_query(Sentry::URL->new(query => $fragment))
-    if defined $fragment && index($fragment, '=') >= 0;
+  my $parsed = Sentry::URL->parse($url);
   return $parsed->clone(
     userinfo => undef,
     query    => $self->_query($parsed),
-    fragment => $fragment,
+    fragment => $self->fragment($parsed->fragment),
     )->to_string
     . $punctuation;
 }
@@ -536,15 +533,36 @@ sub _is_basic_credential ($base64) {
     && $decoded =~ /\A[^\x00-\x1f\x7f]*:[^\x00-\x1f\x7f]*\z/;
 }
 
-# The URL without query and fragment, and the filtered query (undef if
-# none) apart, as sentry-python records outgoing requests
-sub url_and_query ($self, $url) {
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
+# an outgoing request's URL as recorded (a Sentry::URL), its query and
+# fragment filtered, without user info. Without send_default_pii, path
+# segments that look like tokens become "*", like the parts of keys: a
+# password reset link carries its token in the path. Numbers stay, they
+# are rather versions of APIs (/v3/, /3/) or ids of records.
+sub outgoing_url ($self, $url) {
   my $parsed = Sentry::URL->parse($url);
-  return (
-    $parsed->clone(userinfo => undef, query => undef, fragment => undef)
-      ->to_string,
-    $self->_query($parsed)
+  my $path   = $parsed->path;
+  $path = join '/',
+    map { /\A[0-9]+\z/ ? $_ : parameterize_segment($_) } split m{/}, $path, -1
+    if defined $path && !$self->send_default_pii;
+  return $parsed->clone(
+    userinfo => undef,
+    path     => $path,
+    query    => $self->_query($parsed),
+    fragment => $self->fragment($parsed->fragment),
   );
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:
+# the pairs of a fragment filtered like those of a query, those after its
+# first "?" if it has one (a hash route, e.g. "#/callback?token=..."); an
+# anchor or route stays
+sub fragment ($self, $fragment) {
+  return undef if !defined $fragment;
+  my ($route, $pairs) = $fragment =~ /\A([^?]*\?)(.*)\z/s;
+  ($route, $pairs) = ('', $fragment) if !defined $route;
+  return $fragment if index($pairs, '=') < 0;
+  return $route . $self->_query(Sentry::URL->new(query => $pairs));
 }
 
 sub _query ($self, $parsed) {
@@ -1055,12 +1073,25 @@ Takes time linear in the length of the code.
 Removes user info and the fragment and replaces the values of sensitive
 query parameters by C<[Filtered]>, unescaped.
 
-=head2 url_and_query
+=head2 outgoing_url
 
-  my ($url, $query) = $scrubber->url_and_query($url);
+  my $url = $scrubber->outgoing_url($url);    # a Sentry::URL
 
-The URL without user info, query and fragment, and the query with the
-values of sensitive parameters replaced by C<[Filtered]> (undef if the URL
-has none). For data of outgoing requests (C<url> and C<http.query>).
+The URL of an outgoing request as recorded, see
+L<URLs|https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls>:
+without user info, the values of sensitive parameters of its query and
+fragment replaced by C<[Filtered]> (see L</fragment>). Without
+L</send_default_pii>, path segments that look like tokens (UUIDs, hex ids,
+long random strings, see L</key>) become C<*>; numbers stay.
+
+=head2 fragment
+
+  $scrubber->fragment('/callback?token=abc&tab=2');
+  # "/callback?token=[Filtered]&tab=2"
+
+A fragment with the values of its sensitive parameters replaced like
+those of a query: the C<&>-separated pairs after its first C<?>, or of
+the whole fragment if it has none. Text that is no pair, like an anchor or
+a route, stays.
 
 =cut

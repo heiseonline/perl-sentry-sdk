@@ -692,7 +692,8 @@ L<trace propagation|https://develop.sentry.dev/sdk/foundations/trace-propagation
 
 L<HTTP::Tiny>, L<LWP::UserAgent>, L<Mojo::UserAgent> and L<AnyEvent::HTTP>
 requests carry the C<sentry-trace> and C<baggage> headers (see
-L</trace_propagation_targets>). Entries of other vendors in a C<baggage>
+L</trace_propagation_targets>), and the W3C C<traceparent> header with
+L</propagate_traceparent>. Entries of other vendors in a C<baggage>
 header the application sets are kept.
 
 =item incoming requests
@@ -1107,6 +1108,49 @@ L<IPC::Cmd> (not C<system> and C<exec>).
 
 =back
 
+=head2 Outgoing HTTP requests
+
+The integrations of HTTP clients (L<Sentry::Integration::HttpTiny>,
+L<Sentry::Integration::LwpUserAgent>, L<Sentry::Integration::MojoUserAgent>,
+L<Sentry::Integration::AnyEventHTTP>, L<Sentry::Integration::NetApnsSimple>)
+record a request as the
+L<HTTP client spec|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/>
+says:
+
+=over
+
+=item *
+
+a span (op C<http.client>, while a span is active), named
+C<METHOD scheme://host/path>, with the attributes C<url.full> (the whole
+URL), C<http.query> (with its C<?>), C<http.request.method>,
+C<server.address>, C<server.port>, C<http.response.status_code> and
+C<http.response.body.size>; its status is C<error> from 400 on and for a
+request that failed without response. A request outside of any span gets
+none; the client report counts it as C<no_parent_span>
+(L<spans|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>).
+
+=item *
+
+a breadcrumb (type and category C<http>) with C<url> (without query),
+C<http.query>, C<http.request.method>, C<http.response.status_code> and
+C<http.response.body.size>, at level C<info> for statuses up to 3xx,
+C<warning> for 4xx and C<error> for 5xx.
+
+=item *
+
+with L</capture_failed_requests>, an error for a failed request.
+
+=back
+
+URLs are recorded without credentials, with the values of sensitive
+parameters of query and fragment filtered
+(L<URLs|https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls>),
+and without L</send_default_pii> with the path segments that look like
+tokens (UUIDs, hex ids, long random strings) replaced by C<*>, e.g.
+C<https://example.com/reset/*>. Requests carry the trace headers, see
+L</"DISTRIBUTED TRACING">.
+
 Own integrations are written with L<Sentry::Integration::Base>.
 
 =head1 RELEASE HEALTH
@@ -1323,14 +1367,16 @@ L</sample_rate>, L</before_send>, L</ignore_errors>, L</attach_stacktrace>,
 L</include_source_context>, L</source_context_exclude>,
 L</group_by_context_line>, L</include_local_variables>, L</project_root>,
 L</"in_app_include, in_app_exclude">, L</before_breadcrumb>,
-L</max_breadcrumbs>, L</max_attachment_size>
+L</max_breadcrumbs>, L</max_attachment_size>, L</capture_failed_requests>,
+L</failed_request_status_codes>, L</failed_request_targets>
 
 =item Tracing
 
 L</traces_sample_rate>, L</traces_sampler>, L</before_send_span>,
 L</ignore_spans>, L</functions_to_trace>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
-L</trace_propagation_targets>, L</org_id>, L</strict_trace_continuation>,
+L</trace_propagation_targets>, L</propagate_traceparent>, L</org_id>,
+L</strict_trace_continuation>,
 L</trust_incoming_sampling>, L</enable_backpressure_handling>
 
 =item Logs and metrics
@@ -1517,9 +1563,10 @@ Set to a true value to send personal data with request data: cookies
 headers, which hold them all, are always filtered, as in sentry-python),
 forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
-C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
-of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
-without. Disabled by default. Credentials (authorization headers, and
+C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
+of cache and Redis spans and breadcrumbs (e.g. session ids), and the
+tokens in the paths of outgoing requests (e.g. of a password reset link),
+which are C<*> without. Disabled by default. Credentials (authorization headers, and
 parameters, headers or cookies whose names contain e.g. C<password>,
 C<secret>, C<token>, C<key> or C<session>, see L<Sentry::DataScrubber>)
 are always replaced by C<[Filtered]>. Of the
@@ -1665,6 +1712,17 @@ This matches C<https://example.com/> and C<https://api.example.com:8443/x>,
 not C<https://example.com.elsewhere.example/>,
 C<https://example.com@elsewhere.example/> or
 C<https://elsewhere.example/?example.com>.
+
+=head3 propagate_traceparent
+
+  Sentry::SDK->init({ propagate_traceparent => 1 });
+
+Also add the W3C Trace Context header C<traceparent> to outgoing requests,
+where the C<sentry-trace> header goes (see L</trace_propagation_targets>),
+so that services traced with OpenTelemetry continue the trace (see
+L<propagateTraceparent|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagate-traceparent>).
+Its flags are C<01> for a sampled trace, C<00> otherwise. Disabled by
+default, as the spec says.
 
 =head3 org_id
 
@@ -2072,6 +2130,51 @@ script that idles sends it at exit.
 
 Attachments (L<Sentry::Attachment>) larger than this many bytes are not
 sent, default 20 MiB.
+
+=head3 capture_failed_requests
+
+  Sentry::SDK->init({ capture_failed_requests => 1 });
+
+Capture responses of outgoing HTTP requests with a status of
+L</failed_request_status_codes> to a URL of L</failed_request_targets> as
+errors, as
+L<HTTP client errors|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors>:
+with the exception C<HTTPClientError> (C<HTTP Client Error with status
+code: 503>, with the stack of the call), the request (method, URL and
+query, headers) and the C<response> context (status code, headers, body
+size). Sensitive headers (C<Authorization>, cookies) are filtered, as are
+sensitive query parameters and tokens in the path, like in spans and
+breadcrumbs. L</before_send> gets the client's request and response in
+the hint, as C<request> and C<response>: L<HTTP::Request> and
+L<HTTP::Response> of L<LWP::UserAgent>, L<Mojo::Message::Request> and
+L<Mojo::Message::Response> of L<Mojo::UserAgent>; for L<HTTP::Tiny> and
+L<AnyEvent::HTTP>, which have no request objects, a hash of C<method>,
+C<url> and C<headers>, and their response (HTTP::Tiny's hash, AnyEvent's
+C<[$body, \%headers]>). A GraphQL request whose response has errors is
+captured whatever its status (see L<Sentry::Integration::GraphQLClient>).
+Disabled by default, as the spec says.
+
+=head3 failed_request_status_codes
+
+  Sentry::SDK->init({
+    capture_failed_requests     => 1,
+    failed_request_status_codes => [[500, 599], 429],
+  });
+
+The statuses of responses L</capture_failed_requests> captures: codes and
+C<[min, max]> ranges of them. Default: C<[[500, 599]]>.
+
+=head3 failed_request_targets
+
+  Sentry::SDK->init({
+    capture_failed_requests => 1,
+    failed_request_targets  => ['api.example.com', qr{^https://internal\.}],
+  });
+
+The URLs whose failed requests L</capture_failed_requests> captures,
+matched like L</trace_propagation_targets>: a string matches URLs
+containing it, a regex those it matches. The URL is matched as recorded:
+credentials removed, sensitive query parameters filtered. Default: all.
 
 =head3 include_source_context
 

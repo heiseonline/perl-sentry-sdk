@@ -43,6 +43,20 @@
         "feature-flag-tracking": "1.0.2"
       }
     },
+    "sdk/foundations/client/integrations/graphql": {
+      "version": "0.0.0",
+      "sections": {
+        "graphql-breadcrumbs": "1.0.0",
+        "graphql-client-errors": "1.0.0"
+      }
+    },
+    "sdk/foundations/client/integrations/http-client": {
+      "version": "0.0.0",
+      "sections": {
+        "http-breadcrumbs": "1.0.0",
+        "http-client-errors": "1.0.0"
+      }
+    },
     "sdk/foundations/state-management/scopes": {
       "version": "0.0.0",
       "sections": {
@@ -91,6 +105,7 @@
         "get-trace-data": "1.9.0",
         "incoming-propagation": "1.9.0",
         "outgoing-propagation": "1.9.0",
+        "propagate-traceparent": "1.9.0",
         "propagated-random-value": "1.9.0",
         "propagation-decision-matrix": "1.9.0",
         "sampling-decision-propagation": "1.9.0",
@@ -99,7 +114,8 @@
         "start-new-trace": "1.9.0",
         "strict-trace-continuation": "1.9.0",
         "trace-data-on-events": "1.9.0",
-        "trace-propagation-targets": "1.9.0"
+        "trace-propagation-targets": "1.9.0",
+        "w3c-traceparent": "1.9.0"
       }
     },
     "sdk/foundations/trace-propagation/dynamic-sampling-context": {

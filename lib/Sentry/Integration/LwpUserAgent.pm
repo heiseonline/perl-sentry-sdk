@@ -33,10 +33,18 @@ sub install ($self) {
         },
         sub ($span, $error, $response = undef) {
           $http->record_response(
-            $span, $recorded,
+            $span,
+            $recorded,
             status    => $response && $response->code,
             body_size => $response
               && scalar $response->header('Content-Length'),
+            for_event => sub {
+              return (
+                request_headers  => _headers($request->headers),
+                response_headers => _headers($response->headers),
+                hint => { request => $request, response => $response },
+              );
+            },
           );
         }
       );
@@ -44,6 +52,16 @@ sub install ($self) {
   );
 
   return;
+}
+
+# Repeated headers as list
+sub _headers ($headers) {
+  return { map { ($_ => _value($headers->header($_))) }
+      $headers->header_field_names };
+}
+
+sub _value (@values) {
+  return @values > 1 ? \@values : $values[0];
 }
 
 1;
@@ -59,8 +77,8 @@ Sentry::Integration::LwpUserAgent - Spans and breadcrumbs for LWP::UserAgent
 Enabled by default. Records every HTTP request sent by L<LWP::UserAgent>
 (and modules built on it, like L<LWP::Simple> and L<WWW::Mechanize>) as span
 (op C<http.client>) and breadcrumb (category C<http>), each request of a
-redirect chain separately. Credentials in URLs are filtered. Adds the
-C<sentry-trace> and C<baggage> headers, see
+redirect chain separately, see L<Sentry::SDK/"Outgoing HTTP requests">.
+Adds the C<sentry-trace> and C<baggage> headers, see
 L<Sentry::SDK/"trace_propagation_targets">.
 
 =head1 ATTRIBUTES

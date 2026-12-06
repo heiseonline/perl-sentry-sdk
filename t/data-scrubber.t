@@ -753,18 +753,51 @@ describe 'Sentry::DataScrubber' => sub {
     };
   };
 
+  describe 'outgoing_url()' => sub {
+    my $url = 'https://jane:pw@example.com/reset/3f9a8b7c6d5e4f3a2b1c/42'
+      . '?token=abc&page=2#access_token=xyz&state=1';
+
+    it 'filters query and fragment, masks tokens of the path' => sub {
+      is $scrubber->outgoing_url($url)->to_string,
+        'https://example.com/reset/*/42'
+        . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1';
+    };
+
+    it 'keeps the path with send_default_pii' => sub {
+      is(
+        Sentry::DataScrubber->new(send_default_pii => 1)
+          ->outgoing_url($url)
+          ->to_string,
+        'https://example.com/reset/3f9a8b7c6d5e4f3a2b1c/42'
+          . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1'
+      );
+    };
+  };
+
+  describe 'fragment()' => sub {
+    it_each 'filters %s as %s' => [
+      ['access_token=xyz&state=1',  'access_token=[Filtered]&state=1'],
+      ['/callback?token=abc&tab=2', '/callback?token=[Filtered]&tab=2'],
+      ['/a?b?token=abc',            '/a?b?token=[Filtered]'],
+      ['details',                   'details'],
+      ['/settings',                 '/settings'],
+    ] => sub ($fragment, $filtered) {
+      is $scrubber->fragment($fragment), $filtered;
+    };
+  };
+
   # CGI.pm writes ";" between query parameters by default
   it 'filters query parameters separated by semicolons' => sub {
     is_deeply [
       $scrubber->url('https://example.com/cb?a=1;token=abc&b=2;;c'),
-      [$scrubber->url_and_query('https://example.com/x?a=1;api_key=abc')],
+      $scrubber->outgoing_url('https://example.com/x?a=1;api_key=abc')->query,
       $scrubber->headers(
         { HTTP_REFERER => 'https://example.com/?view=1;password=abc' }
       ),
       ],
       [
         'https://example.com/cb?a=1;token=[Filtered]&b=2;;c',
-        ['https://example.com/x', 'a=1;api_key=[Filtered]'],
+        'a=1;api_key=[Filtered]',
         { HTTP_REFERER => 'https://example.com/?view=1;password=[Filtered]' },
       ];
   };

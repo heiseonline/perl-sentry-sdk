@@ -1,38 +1,74 @@
 package Sentry::Instrumentation::HttpClient::Request;
 use Sentry::Base -base;
 
-has method    => sub { die 'method is required' };
-has url       => sub { die 'url is required' };
-has query     => undef;
-has operation => undef;
-has data      => sub { {} };
+has method     => sub { die 'method is required' };
+has url        => sub { die 'url is required' };      # a Sentry::URL, scrubbed
+has operation  => undef;
+has attributes => sub { {} };
+has take_breadcrumb => undef;
 
-# https://develop.sentry.dev/sdk/telemetry/traces/structuring-data/: named
-# METHOD scheme://host/path, followed by the operation of
+# Ports of the schemes HTTP clients speak, where the URL names none
+use constant _DEFAULT_PORTS => { http => 80, https => 443 };
+
+# https://develop.sentry.dev/sdk/telemetry/traces/structuring-data/: the
+# URL without query and fragment, as in names of spans and the url of
+# breadcrumbs
+sub bare_url ($self) {
+  return $self->url->clone(query => undef, fragment => undef)->to_string;
+}
+
+# The query as http.query holds it: with its "?"
+# (https://conventions.sentry.dev/attributes/http/#http-query)
+sub http_query ($self) {
+  my $query = $self->url->query;
+  return defined $query && length $query ? "?$query" : undef;
+}
+
+sub server_address ($self) {
+  my $host = $self->url->host;
+  return undef if !defined $host || !length $host;
+  return $host =~ s/\A\[(.*)\]\z/$1/sr;    # an IPv6 address
+}
+
+sub server_port ($self) {
+  my $url = $self->url;
+  return undef         if !defined $self->server_address;
+  return 0+ $url->port if defined $url->port;
+  return _DEFAULT_PORTS->{ $url->protocol };
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-spans:
+# named METHOD scheme://host/path, followed by the operation of
 # with_request_details in parentheses, as the JavaScript SDK's GraphQL
-# client integration names spans
+# client integration names spans. url.full is the whole URL, scrubbed
+# (https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls).
 sub span_context ($self) {
   my $operation = $self->operation;
+  my ($address, $port) = ($self->server_address, $self->server_port);
   return {
     op          => 'http.client',
     description => join(' ',
-      $self->method, $self->url, defined $operation ? "($operation)" : ()),
-    data => { 'url.full' => $self->url, $self->_common_data },
+      $self->method, $self->bare_url,
+      defined $operation ? "($operation)" : ()),
+    data => {
+      'url.full' => $self->url->to_string,
+      defined $address ? ('server.address' => $address) : (),
+      defined $port ? ('server.port' => $port) : (), $self->_common_data,
+      $self->attributes->%*,
+    },
   };
 }
 
-# https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/breadcrumbs/:
-# the data of http breadcrumbs has the url
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-breadcrumbs
 sub breadcrumb_data ($self) {
-  return { url => $self->url, $self->_common_data };
+  return { url => $self->bare_url, $self->_common_data };
 }
 
 sub _common_data ($self) {
-  my $query = $self->query;
+  my $query = $self->http_query;
   return (
     'http.request.method' => $self->method,
-    defined $query && length $query ? ('http.query' => $query) : (),
-    $self->data->%*,
+    defined $query ? ('http.query' => $query) : (),
   );
 }
 
@@ -57,33 +93,49 @@ The HTTP method.
 
 =head2 url
 
-Without user info, query and fragment.
-
-=head2 query
-
-The query, its sensitive parameters filtered; undef if none.
+The URL as recorded, a L<Sentry::URL>: see
+L<Sentry::DataScrubber/"outgoing_url">.
 
 =head2 operation
 
 What the request is about, named in parentheses after the URL (e.g. the
 GraphQL operation).
 
-=head2 data
+=head2 attributes
 
-Further attributes of the span and data of the breadcrumb.
+Further attributes of the span.
+
+=head2 take_breadcrumb
+
+Code taking the request's breadcrumb instead of adding it, see
+L<Sentry::Instrumentation::HttpClient/"with_request_details">.
 
 =head1 METHODS
+
+=head2 bare_url
+
+The URL without query and fragment.
+
+=head2 http_query
+
+The query with its C<?>, undef if there is none.
+
+=head2 server_address, server_port
+
+Host and port of the URL, the port of its scheme (C<http>, C<https>) if
+it names none. Undef for a relative URL.
 
 =head2 span_context
 
 The context of the request's span, for
 L<Sentry::Instrumentation/"in_span">: op C<http.client>, named after method
-and URL, with the attributes C<url.full>, C<http.request.method> and
-C<http.query>.
+and URL without query, with the attributes C<url.full>, C<server.address>,
+C<server.port>, C<http.request.method>, C<http.query> and the
+L</attributes>.
 
 =head2 breadcrumb_data
 
-The data of the request's breadcrumb: C<url>, C<http.request.method> and
-C<http.query>.
+The data of the request's breadcrumb: C<url> (without query),
+C<http.request.method> and C<http.query>.
 
 =cut

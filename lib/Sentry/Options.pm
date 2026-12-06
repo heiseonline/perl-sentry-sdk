@@ -29,12 +29,13 @@ my %VALIDATORS = (
   (map { ($_ => \&_code) } _CALLBACKS),
   (
     map { ($_ => \&_flag) }
-      qw(attach_stacktrace auto_session_tracking background_sender debug
-      default_integrations enable_backpressure_handling
+      qw(attach_stacktrace auto_session_tracking background_sender
+      capture_failed_requests debug default_integrations enable_backpressure_handling
       enable_db_query_source enable_logs group_by_context_line
       include_local_variables
-      include_source_context record_sql_params send_client_reports
-      send_default_pii strict_trace_continuation trust_incoming_sampling)
+      include_source_context propagate_traceparent record_sql_params
+      send_client_reports send_default_pii strict_trace_continuation
+      trust_incoming_sampling)
   ),
   (
     map { ($_ => \&_string) }
@@ -50,6 +51,8 @@ my %VALIDATORS = (
   dsn                         => \&_dsn,
   functions_to_trace          => \&_functions,
   event_scrubber              => \&_event_scrubber,
+  failed_request_status_codes => \&_status_codes,
+  failed_request_targets      => \&_patterns,
   ignore_errors               => \&_patterns,
   ignore_spans                => \&_span_patterns,
   integrations                => \&_integrations,
@@ -89,9 +92,13 @@ use constant _DEFAULT_NORMALIZE_MAX_BREADTH => 1000;
 use constant _DEFAULT_SHUTDOWN_TIMEOUT      => 2;
 use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
 
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors
+use constant _DEFAULT_FAILED_REQUEST_STATUS_CODES => [[500, 599]];
+
 my %DEFAULTS = (
   attach_stacktrace           => sub {0},
   auto_session_tracking       => sub {1},
+  capture_failed_requests     => sub {0},
   batch_flush_interval        => \&_DEFAULT_BATCH_FLUSH_INTERVAL,
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
@@ -101,6 +108,7 @@ my %DEFAULTS = (
   include_local_variables     => sub {1},
   include_source_context      => sub {1},
   enable_logs                 => sub {0},
+  failed_request_status_codes => \&_DEFAULT_FAILED_REQUEST_STATUS_CODES,
   max_attachment_size         => \&_DEFAULT_MAX_ATTACHMENT_SIZE,
   ignore_errors               => sub { [] },
   ignore_spans                => sub { [] },
@@ -109,6 +117,7 @@ my %DEFAULTS = (
   normalize_depth             => \&_DEFAULT_NORMALIZE_DEPTH,
   normalize_max_breadth       => \&_DEFAULT_NORMALIZE_MAX_BREADTH,
   project_root                => sub { Cwd::getcwd() },
+  propagate_traceparent       => sub {0},
   sample_rate                 => sub {1},
   send_client_reports         => sub {1},
   shutdown_timeout            => \&_DEFAULT_SHUTDOWN_TIMEOUT,
@@ -468,6 +477,33 @@ sub _patterns ($value) {
       if !defined $pattern || (ref $pattern && ref $pattern ne 'Regexp');
   }
   return [$patterns->@*];
+}
+
+# HTTP status codes and ranges of them, [min, max]
+use constant { _MIN_STATUS_CODE => 100, _MAX_STATUS_CODE => 599, };
+
+sub _status_codes ($value) {
+  die "not a list of status codes and [min, max] ranges\n"
+    if ref $value ne 'ARRAY';
+  return [map { ref $_ ? _status_range($_) : _status_code($_) } $value->@*];
+}
+
+sub _status_range ($range) {
+  die "not a status code or [min, max] range\n"
+    if ref $range ne 'ARRAY' || $range->@* != 2;
+  my ($min, $max) = map { _status_code($_) } $range->@*;
+  die "range [$min, $max] is backwards\n" if $min > $max;
+  return [$min, $max];
+}
+
+sub _status_code ($code) {
+  die "not a status code or [min, max] range\n"
+    if !defined $code
+    || ref $code
+    || $code !~ /\A[0-9]{3}\z/
+    || $code < _MIN_STATUS_CODE
+    || $code > _MAX_STATUS_CODE;
+  return 0+ $code;
 }
 
 # Strings and regexes matching the name, or filters of name and attributes:
