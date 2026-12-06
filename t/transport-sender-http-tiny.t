@@ -1,16 +1,15 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
-use Local::Hermetic;
-use Sentry::Base;
+use Local::Spec;
 
 use Local::HttpServer;
 use Local::Fork qw(in_child);
+use Local::Mock qw(wrap);
 use Sentry::Test::Clock;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Request;
 use Sentry::Transport::Response;
 use Sentry::Transport::Sender::HttpTiny;
-use Test::More;
 use Time::HiRes;
 
 # For the real waits: far shorter than the default
@@ -48,7 +47,7 @@ sub post_with ($sender, $url, $body = 'envelope') {
   return @responses;
 }
 
-subtest 'posts the request' => sub {
+it 'posts the request' => sub {
   my $server = Local::HttpServer->start(
     "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
 
@@ -76,18 +75,20 @@ sub kept_body ($status_line) {
   my $url = $server->url('/api/1/envelope/');
 
   my @kept;
-  my $post = \&HTTP::Tiny::post;
-  no warnings 'redefine';
-  local *HTTP::Tiny::post = sub (@arguments) {
-    my $response = $post->(@arguments);
-    push @kept, length($response->{content} // '');
-    return $response;
-  };
+  wrap(
+    'HTTP::Tiny',
+    'post',
+    sub ($post, @arguments) {
+      my $response = $post->(@arguments);
+      push @kept, length($response->{content} // '');
+      return $response;
+    }
+  );
   my ($response) = post_with(sender($url), $url);
   return [$response, @kept];
 }
 
-subtest 'never keeps the response body' => sub {
+it 'never keeps the response body' => sub {
   is_deeply kept_body('HTTP/1.1 200 OK'),
     [
       Sentry::Transport::Response->new(
@@ -100,13 +101,13 @@ subtest 'never keeps the response body' => sub {
 };
 
 # HTTP::Tiny ignores the data callback for them
-subtest 'gives up on big bodies of other responses' => sub {
+it 'gives up on big bodies of other responses' => sub {
   my ($response, $kept) = kept_body('HTTP/1.1 429 Too Many Requests')->@*;
 
   is_deeply [$response->is_network_error, $kept < 100_000], [1, 1];
 };
 
-subtest 'reads rate limits' => sub {
+it 'reads rate limits' => sub {
   my $server = Local::HttpServer->start(
     join "\r\n",
     'HTTP/1.1 429 Too Many Requests',
@@ -131,7 +132,7 @@ subtest 'reads rate limits' => sub {
     ];
 };
 
-subtest 'reports failures without response' => sub {
+it 'reports failures without response' => sub {
   my $server = Local::HttpServer->start;
   $server->requests;
 
@@ -141,7 +142,7 @@ subtest 'reports failures without response' => sub {
     [1, 1];
 };
 
-subtest 'gives up on a server that never answers within the timeout' => sub {
+it 'gives up on a server that never answers within the timeout' => sub {
   my $server = Local::HttpServer->start(undef);
 
   my $started    = Time::HiRes::time;
@@ -154,11 +155,11 @@ subtest 'gives up on a server that never answers within the timeout' => sub {
     [1, 1];
 };
 
-subtest 'waits 2 seconds by default' => sub {
+it 'waits 2 seconds by default' => sub {
   is sender('http://127.0.0.1/')->timeout, 2;
 };
 
-subtest 'limits the request as a whole, not each read' => sub {
+it 'limits the request as a whole, not each read' => sub {
 
   # Each header within a quarter of the timeout, all of them in 2 seconds
   my $server = Local::HttpServer->start(Local::HttpServer->trickled(
@@ -176,7 +177,7 @@ subtest 'limits the request as a whole, not each read' => sub {
     $waited >= TIMEOUT && $waited < 1.5], [1, 1];
 };
 
-subtest 'limits the TLS handshake' => sub {
+it 'limits the TLS handshake' => sub {
   my $server = Local::HttpServer->start(undef);
 
   my $started = Time::HiRes::time;
@@ -190,7 +191,7 @@ subtest 'limits the TLS handshake' => sub {
     [1, 1];
 };
 
-subtest 'does not follow redirects' => sub {
+it 'does not follow redirects' => sub {
   my $elsewhere = Local::HttpServer->start(Local::HttpServer->ok);
   my $server
     = Local::HttpServer->start("HTTP/1.1 303 See Other\r\nLocation: "
@@ -204,7 +205,7 @@ subtest 'does not follow redirects' => sub {
   is_deeply [$response->status, $elsewhere->requests], [303, []];
 };
 
-subtest 'sends through the proxy of the connection' => sub {
+it 'sends through the proxy of the connection' => sub {
   my $proxy = Local::HttpServer->start(Local::HttpServer->ok);
   local $ENV{http_proxy} = 'http://127.0.0.1:1';
 
@@ -217,7 +218,7 @@ subtest 'sends through the proxy of the connection' => sub {
   like $request, qr{\APOST http://sentry\.example\.com/api/1/envelope/ };
 };
 
-subtest 'reads no proxy of the environment the connection ignores' => sub {
+it 'reads no proxy of the environment the connection ignores' => sub {
   my $server = Local::HttpServer->start(Local::HttpServer->ok);
   local $ENV{all_proxy} = 'http://127.0.0.1:1';
 
@@ -227,7 +228,7 @@ subtest 'reads no proxy of the environment the connection ignores' => sub {
   is $response->status, 200;
 };
 
-subtest 'verifies certificates' => sub {
+it 'verifies certificates' => sub {
 
   # HTTP::Tiny would not verify by default with this
   local $ENV{PERL_HTTP_TINY_SSL_INSECURE_BY_DEFAULT} = 1;
@@ -240,7 +241,7 @@ subtest 'verifies certificates' => sub {
     [1, 1];
 };
 
-subtest 'trusts the certificates of ca_certs' => sub {
+it 'trusts the certificates of ca_certs' => sub {
   my $server = Local::HttpServer->start_tls(Local::HttpServer->ok);
 
   my ($response) = post($server->url, ca_certs => Local::HttpServer->ca_file);
@@ -249,7 +250,7 @@ subtest 'trusts the certificates of ca_certs' => sub {
   is $response->status, 200;
 };
 
-subtest 'uses a client of its own in a forked child' => sub {
+it 'uses a client of its own in a forked child' => sub {
   my $sender = sender('https://sentry.example.com/');
   my $parent = $sender->_client;
   my $same   = $sender->_client;
@@ -258,7 +259,7 @@ subtest 'uses a client of its own in a forked child' => sub {
     [!!1, !!0];
 };
 
-subtest 'opens a new connection after disconnect' => sub {
+it 'opens a new connection after disconnect' => sub {
   my $sender = sender('https://sentry.example.com/');
   my $before = $sender->_client;
   $sender->disconnect;
@@ -266,7 +267,7 @@ subtest 'opens a new connection after disconnect' => sub {
   isnt $sender->_client, $before;
 };
 
-subtest 'closes a connection unused for idle_timeout seconds' => sub {
+it 'closes a connection unused for idle_timeout seconds' => sub {
   my $server
     = Local::HttpServer->start(Local::HttpServer->ok, Local::HttpServer->ok);
   my $url    = $server->url('/api/1/envelope/');
@@ -290,7 +291,7 @@ subtest 'closes a connection unused for idle_timeout seconds' => sub {
 };
 
 # Sentry may close an idle connection while the request goes out on it
-subtest 'opens a new connection for a request after idle_timeout' => sub {
+it 'opens a new connection for a request after idle_timeout' => sub {
   my $server
     = Local::HttpServer->start(Local::HttpServer->ok, Local::HttpServer->ok);
   my $url    = $server->url('/api/1/envelope/');
@@ -305,4 +306,4 @@ subtest 'opens a new connection for a request after idle_timeout' => sub {
   $server->stop;
 };
 
-done_testing;
+runtests;

@@ -1,6 +1,7 @@
 package Sentry::Integration::Logging;
 use Sentry::Base 'Sentry::Integration::Base';
 
+use Carp                         ();
 use List::Util                   qw(any);
 use Scalar::Util                 qw(blessed);
 use Sentry::Exception            ();
@@ -98,13 +99,18 @@ sub _reaches ($rank, $threshold) {
   return $threshold_rank && $rank >= $threshold_rank;
 }
 
+use constant _RECORD_OPTIONS => { breadcrumb_only => 1, stack => 1 };
+
 # Records a message the application's logger wrote: an event from
 # event_level on, then a breadcrumb from level on, like sentry-python.
 # $parts are what the application passed the logger, which joins them with
-# $separator. $breadcrumb_only: the logger dies right after the message,
-# and that exception is the event.
-sub record ($self, $logger, $severity, $parts, $separator, $breadcrumb_only = 0)
-{
+# $separator. %options: breadcrumb_only, the logger dies right after the
+# message, and that exception is the event; stack, the lines of a stack
+# trace the logger wrote with the message.
+sub record ($self, $logger, $severity, $parts, $separator, %options) {
+  my @unknown = sort grep { !_RECORD_OPTIONS->{$_} } keys %options;
+  Carp::croak "Unknown options of record: @unknown" if @unknown;
+
   return if $Recording;
   my $rank = _RANK->{$severity} // return;
   return if any { $logger =~ $_ } values %Ignored;
@@ -116,28 +122,34 @@ sub record ($self, $logger, $severity, $parts, $separator, $breadcrumb_only = 0)
   Sentry::Integration::Base::guarded(sub {
     my $message = _without_trailing_newlines(join $separator,
       map { $_ // '' } $parts->@*);
-    $self->_capture($logger, $severity, $message, $parts)
-      if !$breadcrumb_only && _reaches($rank, $self->event_level);
+    # A copy each below: hooks may change one (before_send ...)
+    my $stack = $options{stack};
+    $self->_capture($logger, $severity, $message, $parts, $stack)
+      if !$options{breadcrumb_only} && _reaches($rank, $self->event_level);
     $self->add_breadcrumb({
       type     => 'log',
       level    => $severity,
       category => $logger,
       message  => $message,
+      $stack ? (data => { stack => [$stack->@*] }) : (),
     })
       if $self->breadcrumbs && _reaches($rank, $self->level);
-    $self->_send_log($logger, $severity, $message)
+    $self->_send_log($logger, $severity, $message, $stack)
       if $self->_sends_log($rank);
   });
   return;
 }
 
 # https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes
-sub _send_log ($self, $logger, $severity, $message) {
+sub _send_log ($self, $logger, $severity, $message, $stack) {
   Sentry::Scope->get_current_scope->capture_log({
     level      => _LOG_LEVEL->{$severity},
     body       => $message,
-    attributes =>
-      { 'logger.name' => $logger, 'sentry.origin' => $self->origin },
+    attributes => {
+      $stack ? ('code.stacktrace' => join "\n", $stack->@*) : (),
+      'logger.name'   => $logger,
+      'sentry.origin' => $self->origin
+    },
   });
   return;
 }
@@ -149,7 +161,7 @@ sub _without_trailing_newlines ($message) {
 # A message carrying an exception is reported as that exception, as
 # sentry-python does for records with exc_info, unless it has been
 # captured already (e.g. by a framework integration, which logs it, too)
-sub _capture ($self, $logger, $severity, $message, $parts) {
+sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
   my ($exception, $reported) = _carried_exception($parts);
   return if $reported;
 
@@ -167,6 +179,7 @@ sub _capture ($self, $logger, $severity, $message, $parts) {
       level    => $severity,
       logger   => $logger,
       logentry => { message => $message },
+      $stack ? (extra => { stack => [$stack->@*] }) : (),
     },
     { defined $exception ? (original_exception => $exception) : () }
   );
@@ -268,6 +281,13 @@ C<eval> catches it. Not so for C<LOGDIE> of Log4perl's easy mode, which
 cannot be told apart from C<FATAL>, nor with C<:no_extra_logdie_message>,
 which makes C<logdie> exit instead of die.
 
+Logging with a stack trace (Log4perl's C<logconfess>, C<logcroak>,
+C<logcluck>, C<logcarp>) records one message per call, the frames of the
+stack trace as C<stack>, a list of lines, in the breadcrumb's C<data> and
+the event's C<extra> (as sentry-python sends the extra data of log
+records), and as C<code.stacktrace> (the OpenTelemetry attribute, one
+text) in the attributes of the Sentry log.
+
 =head1 ATTRIBUTES
 
 See L<Sentry::Integration::Base/"ATTRIBUTES">, and:
@@ -334,11 +354,15 @@ recorded, to do no work for others.
 =head2 record
 
   $integration->record($logger_name, $severity, \@parts, $separator,
-    $breadcrumb_only);
+    breadcrumb_only => 1, stack => \@lines);
 
 For logging integrations: records a message the logger wrote. C<@parts>
 are what the application passed the logger, which joins them with
-C<$separator>. With C<$breadcrumb_only> (the logger dies after the
-message), it is no event. Failures are logged, never thrown.
+C<$separator>. Options: C<breadcrumb_only>, the logger dies after the
+message, it is no event; C<stack>, the lines of a stack trace the logger
+wrote with the message, as C<stack> in the breadcrumb's C<data> and the
+event's C<extra>, as C<code.stacktrace> in the attributes of the Sentry
+log. Dies on unknown options; failures recording are logged, never
+thrown.
 
 =cut

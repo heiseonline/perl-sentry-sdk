@@ -16,21 +16,25 @@ use Sentry::Try                      qw(try_catch);
 # A Sentry::Client::Sender
 has sender => undef;
 
-has _by_name => sub {
+# Seconds a batch of logs or metrics waits for more (the option)
+has batch_flush_interval => sub { die 'batch_flush_interval is required' };
+
+has _by_name => sub ($self) {
   return {
     sessions     => Sentry::Client::Buffer::Sessions->new,
-    log          => _batch(log          => 100),
-    trace_metric => _batch(trace_metric => 1000),
+    log          => $self->_batch(log          => 100),
+    trace_metric => $self->_batch(trace_metric => 1000),
   };
 };
 
 # The order in which they are sent at a flush
 use constant _NAMES => qw(sessions log trace_metric);
 
-sub _batch ($item_type, $max_items) {
+sub _batch ($self, $item_type, $max_items) {
   return Sentry::Client::Buffer::Batch->new(
     item_type => $item_type,
-    max_items => $max_items
+    max_items => $max_items,
+    interval  => $self->batch_flush_interval,
   );
 }
 
@@ -91,7 +95,8 @@ Sentry::Client::Buffers - Internal: the buffers of a client
 
 Internal; not part of the public API, may change without notice. The
 L<Sentry::Client::Buffer>s of a L<Sentry::Client> by name (C<sessions>,
-C<log>, C<trace_metric>), and sending them with its C<sender> (a
+C<log>, C<trace_metric>; the batches wait C<batch_flush_interval>
+seconds), and sending them with its C<sender> (a
 L<Sentry::Client::Sender>): C<add>
 sends a buffer once it is due, C<send_buffered>, C<send_due> and
 C<send_all> back the client's methods of the same purpose. C<get> returns
