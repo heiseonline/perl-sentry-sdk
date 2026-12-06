@@ -5,7 +5,8 @@ use Scalar::Util             qw(blessed);
 use Sentry::Envelope         ();
 use Sentry::Envelope::Item   ();
 use Sentry::Internal::Logger ();
-use Sentry::Internal::Util   qw(truncate without_empty);
+use Sentry::Internal::Text   qw(truncate);
+use Sentry::Internal::Value  qw(without_empty);
 
 # An event on its way through the client (see
 # Sentry::Internal::Client::EventPipeline): its fields as the protocol defines them

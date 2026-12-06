@@ -12,7 +12,7 @@ use Sentry::Scope                          ();
 use Sentry::Internal::Session              qw(CRASHED);
 use Sentry::Internal::Stacktrace           ();
 use Sentry::Internal::Stacktrace::Registry ();
-use Sentry::Internal::Util                 qw(signal_handler);
+use Sentry::Internal::Signal               qw(signal_handler);
 use Sentry::Instrumentation::Web::Request  ();
 
 has capture_uncaught => 1;

@@ -3,9 +3,9 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use Scalar::Util           qw(blessed);
-use Sentry::Scope          ();
-use Sentry::Internal::Util qw(parameterize_segment);
+use Scalar::Util                   qw(blessed);
+use Sentry::Scope                  ();
+use Sentry::Internal::Parameterize qw(parameterize_segment);
 
 # Its wrappers sit between the application and Elasticsearch: croak of the
 # client reports the application's line, as without the SDK

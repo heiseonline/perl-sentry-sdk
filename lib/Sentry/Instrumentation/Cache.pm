@@ -1,12 +1,12 @@
 package Sentry::Instrumentation::Cache;
 use Sentry::Internal::Base;
 
-use Exporter                qw(import);
-use List::Util              qw(any);
-use POSIX                   qw(ceil);
-use Sentry::Internal::Clock ();
-use Sentry::DataScrubber    ();
-use Sentry::Internal::Util  qw(parameterize_key);
+use Exporter                       qw(import);
+use List::Util                     qw(any);
+use POSIX                          qw(ceil);
+use Sentry::Internal::Clock        ();
+use Sentry::DataScrubber           ();
+use Sentry::Internal::Parameterize qw(parameterize_key);
 
 our @EXPORT_OK = qw(byte_size cache_span_context host_and_port ttl);
 

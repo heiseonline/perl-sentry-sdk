@@ -20,7 +20,6 @@ use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
 use Sentry::Tracing::Span                         ();
 use Hash::Util::FieldHash                         qw(fieldhash);
 use Sentry::Internal::Transport::ClientReports    ();
-use Sentry::Internal::Util                        qw(merge);
 use Sentry::Internal::Try                         qw(try_catch);
 use sort 'stable';
 
@@ -879,10 +878,10 @@ sub _apply_feature_flags ($self, $event) {
 # The data of the scope; its processors are steps of the client's
 # Sentry::Internal::Client::EventPipeline. In place: the client passes a copy.
 sub apply_to_event ($self, $event) {
-  merge($event, $self, 'extra')    if $self->extra;
-  merge($event, $self, 'tags')     if $self->tags;
-  merge($event, $self, 'user')     if $self->user;
-  merge($event, $self, 'contexts') if $self->contexts;
+  for my $key (qw(extra tags user contexts)) {
+    my $values = $self->$key or next;
+    $event->{$key} = { ($event->{$key} // {})->%*, $values->%* };
+  }
 
   $self->_apply_feature_flags($event);
 

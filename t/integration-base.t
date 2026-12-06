@@ -9,7 +9,7 @@ use Sentry::Integration::Base;
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Scope;
 use Sentry::SDK;
-use Sentry::Internal::Util qw(as_sdk_io);
+use Sentry::Internal::SdkIo qw(as_sdk_io);
 
 {
 

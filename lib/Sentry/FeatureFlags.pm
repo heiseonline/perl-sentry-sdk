@@ -5,7 +5,7 @@ use B                        ();
 use Scalar::Util             qw(blessed);
 use Sentry::Internal::JSON   qw(false true);
 use Sentry::Internal::Logger qw(logger);
-use Sentry::Internal::Util   qw(described);
+use Sentry::Internal::Value  qw(described);
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/
 # As sentry-python's FlagBuffer: the flags evaluated last, at most CAPACITY.

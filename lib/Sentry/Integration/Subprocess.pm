@@ -7,7 +7,7 @@ use Exporter                           qw(import);
 use Sentry::DataScrubber               ();
 use Sentry::Scope                      ();
 use Sentry::Internal::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Internal::Util             qw(is_sdk_io);
+use Sentry::Internal::SdkIo            qw(is_sdk_io);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK

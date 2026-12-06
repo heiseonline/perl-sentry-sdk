@@ -4,7 +4,7 @@ use Sentry::Internal::Base;
 use Carp                    qw(croak);
 use Sentry::Internal::Clock ();
 use Sentry::Scope           ();
-use Sentry::Internal::Util  qw(is_finite_number);
+use Sentry::Internal::Value qw(is_finite_number);
 
 sub freeze ($class, $epoch = Sentry::Internal::Clock::now()) {
 

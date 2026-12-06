@@ -8,7 +8,6 @@ use Sentry::Internal::Id::Session ();
 use Sentry::Internal::JSON        qw(true);
 use Sentry::Internal::Process     ();
 use Sentry::Severity              ();
-use Sentry::Internal::Util        qw(rfc3339);
 
 # https://develop.sentry.dev/sdk/telemetry/sessions/
 
@@ -140,7 +139,8 @@ sub outcome ($self) {
 # The aggregates count sessions per minute they started in
 sub started_minute ($self) {
   my $started = int $self->started;
-  return rfc3339($started - $started % _SECONDS_PER_MINUTE);
+  return Sentry::Internal::Clock::rfc3339(
+    $started - $started % _SECONDS_PER_MINUTE);
 }
 
 # Release and environment, which group sessions
@@ -155,8 +155,8 @@ sub to_payload ($self) {
   return {
     sid       => $self->sid,
     init      => true,
-    started   => rfc3339($self->started),
-    timestamp => rfc3339($now),
+    started   => Sentry::Internal::Clock::rfc3339($self->started),
+    timestamp => Sentry::Internal::Clock::rfc3339($now),
     status    => $self->status,
     $self->errors      ? (errors   => $self->errors +0) : (),
     defined $self->did ? (did      => $self->did)       : (),

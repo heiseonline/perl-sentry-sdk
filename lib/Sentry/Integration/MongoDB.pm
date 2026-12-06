@@ -9,7 +9,7 @@ use Sentry::DataScrubber             ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::JSON           qw(encode_json);
 use Sentry::Scope                    ();
-use Sentry::Internal::Util           qw(truncate);
+use Sentry::Internal::Text           qw(truncate);
 
 # Spans for the commands of the official driver, from its command
 # monitoring events, like sentry-python's PyMongo integration

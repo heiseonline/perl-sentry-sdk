@@ -6,7 +6,7 @@ use List::Util                    qw(any);
 use Scalar::Util                  qw(blessed);
 use Sentry::Envelope::Item        ();
 use Sentry::Internal::Id::CheckIn ();
-use Sentry::Internal::Util        qw(is_finite_number);
+use Sentry::Internal::Value       qw(is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/
 

@@ -13,7 +13,7 @@ use Sentry::Integration::Subprocess qw(command_description);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
-use Sentry::Internal::Util qw(as_sdk_io);
+use Sentry::Internal::SdkIo qw(as_sdk_io);
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 

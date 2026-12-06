@@ -34,8 +34,10 @@ use constant SENTRY_MODULES => [
     Internal/Process
     Internal/Process/Value
     Internal/Random
+    Internal/SdkIo
     Internal/Session/Aggregates
     Internal/Steps
+    Internal/Text
     Internal/Transport/Backoff
     Internal/Transport/ClientReports
     Internal/Transport/ClientReports/NoOp
@@ -53,7 +55,7 @@ use constant SENTRY_MODULES => [
     Internal/Transport/Timeout
     Internal/Try
     Internal/URL
-    Internal/Util
+    Internal/Value
     )
 ];
 

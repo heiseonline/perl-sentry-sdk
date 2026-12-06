@@ -19,7 +19,7 @@ BEGIN {
     Sentry::Internal::Tracing::Baggage
     Sentry::Internal::Transport::RateLimits
     Sentry::Internal::Transport::Response
-    Sentry::Internal::Util
+    Sentry::Internal::Text
   ));
 }
 
@@ -53,7 +53,7 @@ describe 'Local::LinearWork' => sub {
   };
 
   it 'counts the steps of the SDK' => sub {
-    my $work = regex_work(sub { Sentry::Internal::Util::trim('  x  ') });
+    my $work = regex_work(sub { Sentry::Internal::Text::trim('  x  ') });
     ok $work > 0;
   };
 };
@@ -207,12 +207,12 @@ describe 'Sentry::Internal::Transport::RateLimits' => sub {
   };
 };
 
-describe 'Sentry::Internal::Util' => sub {
+describe 'Sentry::Internal::Text' => sub {
   it 'trims in linear time' => sub {
     linear_ok(
       sub ($size) {
         my $string = ' x' . (' ' x $size) . 'y ';
-        sub { Sentry::Internal::Util::trim($string) }
+        sub { Sentry::Internal::Text::trim($string) }
       },
       128
     );

@@ -10,7 +10,7 @@ use Sentry::Instrumentation::Db::Sql       qw(parameterize_sql sql_operation);
 use Sentry::Scope                          ();
 use Sentry::Internal::Stacktrace::Registry ();
 use Scalar::Util                           qw(blessed);
-use Sentry::Internal::Util                 qw(trim);
+use Sentry::Internal::Text                 qw(trim);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/

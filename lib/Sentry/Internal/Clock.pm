@@ -1,6 +1,7 @@
 package Sentry::Internal::Clock;
 use Sentry::Internal::Base;
 
+use POSIX        ();
 use Scalar::Util qw(weaken);
 use Time::HiRes  ();
 
@@ -39,6 +40,16 @@ sub system_monotonic : prototype() () {
     defined _MONOTONIC
     ? Time::HiRes::clock_gettime(_MONOTONIC)
     : Time::HiRes::time();
+}
+
+use constant _MILLISECONDS_PER_SECOND => 1000;
+
+# The time of an epoch as Sentry's timestamps write it, in UTC with
+# milliseconds
+sub rfc3339 ($epoch) {
+  my $milliseconds = int(($epoch - int $epoch) * _MILLISECONDS_PER_SECOND);
+  return POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime $epoch)
+    . sprintf('.%03dZ', $milliseconds);
 }
 
 sub source () {
@@ -95,6 +106,13 @@ limits, backoff). The wall clock on systems without C<CLOCK_MONOTONIC>.
 The system's monotonic clock, also while a test replaced the others: for
 L<Sentry::Internal::Deadline>, which bounds how long the SDK waits for Sentry. A
 frozen clock must not make it wait for good.
+
+=head2 rfc3339
+
+  my $timestamp = Sentry::Internal::Clock::rfc3339($epoch);
+
+An epoch as Sentry's timestamps write it: RFC 3339 in UTC with
+milliseconds, e.g. C<2026-01-01T00:00:00.250Z>.
 
 =head2 source
 

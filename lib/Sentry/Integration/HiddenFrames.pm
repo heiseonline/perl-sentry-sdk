@@ -6,7 +6,7 @@ use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::Logger         qw(logger);
 use Sentry::Scope                    ();
 use Sentry::Internal::Stacktrace     ();
-use Sentry::Internal::Util           qw(is_sdk_io);
+use Sentry::Internal::SdkIo          qw(is_sdk_io);
 
 # caller() layout: the place of the call (package, file, line), the call
 # (subroutine to is_require), the pragmas in effect at the place

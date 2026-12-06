@@ -1,16 +1,16 @@
 package Sentry::DataScrubber;
 use Sentry::Internal::Base -base;
 
-use Hash::Util             qw(lock_hashref_recurse);
-use Hash::Util::FieldHash  qw(fieldhash);
-use List::Util             qw(all any);
-use MIME::Base64           qw(decode_base64);
-use Scalar::Util           qw(looks_like_number refaddr);
-use Sentry::Internal::JSON qw(decode_json encode_json);
-use Sentry::Scope          ();
-use Sentry::Internal::URL  ();
-use Sentry::Internal::Try  qw(try_catch);
-use Sentry::Internal::Util qw(parameterize_key);
+use Hash::Util                     qw(lock_hashref_recurse);
+use Hash::Util::FieldHash          qw(fieldhash);
+use List::Util                     qw(all any);
+use MIME::Base64                   qw(decode_base64);
+use Scalar::Util                   qw(looks_like_number refaddr);
+use Sentry::Internal::JSON         qw(decode_json encode_json);
+use Sentry::Scope                  ();
+use Sentry::Internal::URL          ();
+use Sentry::Internal::Try          qw(try_catch);
+use Sentry::Internal::Parameterize qw(parameterize_key);
 
 use constant _FILTERED => '[Filtered]';
 

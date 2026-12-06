@@ -6,7 +6,7 @@ use List::Util             qw(min);
 use overload               ();
 use Scalar::Util           qw(blessed refaddr);
 use Sentry::Options        ();
-use Sentry::Internal::Util qw(truncate);
+use Sentry::Internal::Text qw(truncate);
 use Sentry::Internal::Try  qw(try_catch);
 
 has depth       => sub { Sentry::Options->default('normalize_depth') };

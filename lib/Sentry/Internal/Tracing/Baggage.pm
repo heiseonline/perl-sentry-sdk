@@ -2,7 +2,7 @@ package Sentry::Internal::Tracing::Baggage;
 use Sentry::Internal::Base;
 
 use Exporter               qw(import);
-use Sentry::Internal::Util qw(trim);
+use Sentry::Internal::Text qw(trim);
 
 our @EXPORT_OK = qw(sentry_entries with_sentry_entries);
 

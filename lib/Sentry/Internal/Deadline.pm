@@ -4,7 +4,7 @@ use Sentry::Internal::Base;
 use Carp                    qw(croak);
 use List::Util              qw(max reduce);
 use Sentry::Internal::Clock ();
-use Sentry::Internal::Util  qw(is_finite_number);
+use Sentry::Internal::Value qw(is_finite_number);
 
 # When the SDK must be done waiting, e.g. for Sentry when flushing or at
 # exit. By the system's monotonic clock: a deadline taken as epoch seconds

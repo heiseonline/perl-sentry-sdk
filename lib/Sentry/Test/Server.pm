@@ -14,7 +14,7 @@ use Sentry::Internal::JSON     qw(decode_json encode_json);
 use Sentry::Internal::Process  ();
 use Sentry::Transport::Memory  ();
 use Sentry::Internal::Try      qw(try_catch);
-use Sentry::Internal::Util     qw(is_finite_number);
+use Sentry::Internal::Value    qw(is_finite_number);
 use Storable                   ();
 
 # A Sentry in a child process, which the SDK sends to over HTTP while the

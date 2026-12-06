@@ -21,8 +21,8 @@ use Sentry::Transport::Http;
 use Sentry::Internal::Transport::Response;
 use Sentry::Internal::Transport::Queue;
 use Sentry::Internal::Transport::State;
-use Sentry::Internal::JSON qw(encode_json);
-use Sentry::Internal::Util qw(rfc3339);
+use Sentry::Internal::JSON  qw(encode_json);
+use Sentry::Internal::Clock ();
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
@@ -207,7 +207,7 @@ describe 'Sentry::Transport::Http' => sub {
               header => {
                 event_id => 'abc',
                 dsn      => 'https://key@sentry.example.com/1',
-                sent_at  => rfc3339(EPOCH),
+                sent_at  => Sentry::Internal::Clock::rfc3339(EPOCH),
               },
               items => [{
                 header  => { type     => 'event', length  => 33 },

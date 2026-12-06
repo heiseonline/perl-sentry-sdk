@@ -10,7 +10,7 @@ use Sentry::Internal::Logger qw(logger);
 use Scalar::Util             qw(set_prototype);
 use Sub::Util                qw(set_subname);
 use Sentry::Internal::Try    qw(try_catch);
-use Sentry::Internal::Util   qw(signal_handler);
+use Sentry::Internal::Signal qw(signal_handler);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK

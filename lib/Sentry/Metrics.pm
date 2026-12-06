@@ -5,7 +5,7 @@ use Scalar::Util             qw(blessed);
 use Sentry::Internal::Logger qw(logger);
 use Sentry::Scope            ();
 use Sentry::Internal::Try    qw(try_catch);
-use Sentry::Internal::Util   qw(described is_finite_number);
+use Sentry::Internal::Value  qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/
 # Like sentry_sdk.metrics: the trace-connected metrics, not the statsd

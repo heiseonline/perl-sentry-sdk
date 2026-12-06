@@ -11,7 +11,7 @@ use Sentry::DataScrubber             ();
 use Sentry::Internal::Guard          ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Internal::JSON           qw(false true);
-use Sentry::Internal::Util           qw(parameterize_key);
+use Sentry::Internal::Parameterize   qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK

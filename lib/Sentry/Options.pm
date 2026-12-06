@@ -11,7 +11,7 @@ use Sentry::DSN              ();
 use Sentry::Internal::Logger qw(logger);
 use Sys::Hostname            ();
 use Sentry::Internal::Try    qw(try_catch);
-use Sentry::Internal::Util   qw(described is_finite_number);
+use Sentry::Internal::Value  qw(described is_finite_number);
 use Sub::Util                qw(set_subname);
 
 # Unknown options die (with debug) where init was called

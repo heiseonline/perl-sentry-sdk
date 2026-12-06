@@ -5,7 +5,7 @@ use Sentry::Internal::Base -base;
 
 use List::Util              qw(max min);
 use Sentry::Internal::Clock ();
-use Sentry::Internal::Util  qw(trim);
+use Sentry::Internal::Text  qw(trim);
 use Time::Local             qw(timegm);
 
 use constant _ALL_CATEGORIES      => '';

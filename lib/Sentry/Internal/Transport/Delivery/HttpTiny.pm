@@ -11,7 +11,7 @@ use Sentry::Internal::Process             ();
 use Sentry::Internal::Transport::Response ();
 use Sentry::Internal::Transport::Retry    ();
 use Sentry::Internal::Transport::Timeout  ();
-use Sentry::Internal::Util                qw(as_sdk_io);
+use Sentry::Internal::SdkIo               qw(as_sdk_io);
 use Time::HiRes                           ();
 
 # Posts requests (Sentry::Internal::Transport::Request) right away and waits for the

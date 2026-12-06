@@ -11,7 +11,7 @@ use Sentry::Internal::Normalizer               ();
 use Sentry::Scope                              ();
 use Sentry::Internal::Scope::Attributes        ();
 use Sentry::Internal::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR);
-use Sentry::Internal::Util                     qw(is_finite_number);
+use Sentry::Internal::Value                    qw(is_finite_number);
 
 # Logs and metrics, see https://develop.sentry.dev/sdk/telemetry/logs/ and
 # https://develop.sentry.dev/sdk/telemetry/metrics/: what sentry-python's

@@ -8,8 +8,8 @@ use Sentry::Options                           ();
 use Sentry::Internal::Tracing::SamplingMethod ();
 use Sentry::Internal::Transport::ClientReports
   qw(BACKPRESSURE CALLBACK_ERROR SAMPLE_RATE);
-use Sentry::Internal::Try  qw(try_catch);
-use Sentry::Internal::Util qw(without_empty);
+use Sentry::Internal::Try   qw(try_catch);
+use Sentry::Internal::Value qw(without_empty);
 
 our @EXPORT_OK = qw(decide_sampling);
 

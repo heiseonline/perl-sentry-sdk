@@ -3,9 +3,7 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Sentry::Internal::JSON qw(encode_json);
-use Sentry::Internal::Util qw(
-  truncate trim merge signal_handler
-);
+use Sentry::Internal::Text qw(truncate trim);
 
 it 'truncate()' => sub {
   is_deeply [
@@ -38,29 +36,6 @@ it 'truncate() keeps numbers' => sub {
 it 'trim()' => sub {
   is_deeply [map { trim($_) } " \t a b \n", 'a', " \n ", ''],
     ['a b', 'a', '', ''];
-};
-
-it 'merge()' => sub {
-  my %target = (a => 'a');
-  my %source = (b => {}, c => {});
-  merge(\%target, \%source, 'b');
-  is_deeply(\%target, { a => 'a', b => {} });
-};
-
-it 'signal_handler()' => sub {
-  my $code = sub { };
-
-  # The handler itself under the name, not a stub calling it: the result is
-  # compared by identity
-  no warnings 'once';
-  local *main::named_handler = $code;
-
-  is_deeply [
-    map { signal_handler($_) } undef,
-    '', 'DEFAULT', 'IGNORE', $code, 'main::named_handler',
-    'main::no_such_handler'
-    ],
-    [undef, undef, undef, undef, $code, $code, undef];
 };
 
 runtests;

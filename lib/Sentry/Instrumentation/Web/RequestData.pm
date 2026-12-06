@@ -5,7 +5,8 @@ use Sentry::Internal::Attributes qw(request_attributes);
 use Sentry::DataScrubber         ();
 use Sentry::Internal::Logger     qw(logger);
 use Sentry::Internal::Try        qw(try_catch);
-use Sentry::Internal::Util       qw(trim without_empty);
+use Sentry::Internal::Text       qw(trim);
+use Sentry::Internal::Value      qw(without_empty);
 
 # Headers root spans carry: enough to tell requests apart, nothing about
 # the user

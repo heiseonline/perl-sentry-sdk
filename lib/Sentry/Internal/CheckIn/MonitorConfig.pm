@@ -1,9 +1,9 @@
 package Sentry::Internal::CheckIn::MonitorConfig;
 use Sentry::Internal::Base;
 
-use List::Util             qw(any);
-use POSIX                  ();
-use Sentry::Internal::Util qw(described is_finite_number);
+use List::Util              qw(any);
+use POSIX                   ();
+use Sentry::Internal::Value qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-configuration-payload
 # and #schedule-config. The spec types the numbers as Number, while Relay

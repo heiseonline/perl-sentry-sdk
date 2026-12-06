@@ -11,7 +11,7 @@ use Sentry::Internal::Normalizer         ();
 use Sentry::Internal::Stacktrace         ();
 use Sentry::Internal::Stacktrace::Origin ();
 use Sentry::Internal::Try                qw(try_catch);
-use Sentry::Internal::Util               qw(truncate);
+use Sentry::Internal::Text               qw(truncate);
 
 # The values of the lexical variables of the frames of a stack, as Sentry's
 # frame vars. Perl unwinds the frames of an exception before anything can
@@ -322,7 +322,7 @@ sub _hash ($hash, $budget, $depth) {
 }
 
 # Numbers stay numbers: length would make them strings, also those of the
-# application (see Sentry::Internal::Util::truncate); they are short anyway. Objects
+# application (see Sentry::Internal::Text::truncate); they are short anyway. Objects
 # are their own string; whether a class has one is remembered. Booleans for
 # Sentry::Internal::JSON, as the Normalizer makes them.
 my %Has_own_string;
