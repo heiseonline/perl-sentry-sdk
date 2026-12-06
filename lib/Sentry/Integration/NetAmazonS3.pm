@@ -153,8 +153,8 @@ sub _operation_name ($operation, $params) {
   return _OPERATIONS->{$short} // $short =~ s/:://gr;
 }
 
-# The request as sent, its URL without credentials and with the key masked
-# like in aws.s3.key, and the status of the response
+# The request as sent, its URL scrubbed like those of HTTP clients, the
+# key in its path masked like in aws.s3.key, and the status of the response
 sub _record ($self, $span, $response) {
   return if !$span;
 
@@ -163,14 +163,15 @@ sub _record ($self, $span, $response) {
   if ($request) {
     my $instrumentation = $self->instrumentation;
     my $scrubber        = $instrumentation->scrubber;
-    my ($url, $query) = $scrubber->url_and_query($request->uri->as_string);
+    my $url             = $scrubber->outgoing_url($request->uri->as_string);
+    my $query           = $url->query;
+    $url = $url->clone(path => $scrubber->key($url->path));
     $instrumentation->set_attributes(
       $span,
       {
         'http.request.method' => $request->method,
-        'url.full'            => _masked_path($scrubber, $url),
-        defined $query
-          && length $query ? ('http.query' => $scrubber->key($query)) : (),
+        'url.full'            => $url->to_string,
+        defined $query && length $query ? ('http.query' => "?$query") : (),
       }
     );
   }
@@ -178,12 +179,6 @@ sub _record ($self, $span, $response) {
   my $status = $http_response->code;
   $span->set_http_status($status) if $status;
   return;
-}
-
-# The path segments masked like the key
-sub _masked_path ($scrubber, $url) {
-  my ($origin, $path) = $url =~ m{\A([^:/]+://[^/]*)(.*)\z}s or return $url;
-  return $origin . $scrubber->key($path);
 }
 
 1;
@@ -206,8 +201,8 @@ the S3 API: C<S3 GetObject>, C<S3 PutObject>, C<S3 CopyObject>, C<S3
 HeadObject>, C<S3 DeleteObject>, C<S3 ListObjects>, C<S3 ListBuckets>, ...
 Its attributes are C<rpc.system.name> (C<aws-api>), C<rpc.service>
 (C<S3>), C<rpc.method> (the operation), C<aws.s3.bucket>, C<aws.s3.key>,
-C<http.request.method>, C<url.full> (without credentials and query, which
-is C<http.query>) and
+C<http.request.method>, C<url.full> (without credentials, sensitive
+query parameters filtered), C<http.query> (with its C<?>) and
 C<http.response.status_code>; the status is C<error> for HTTP statuses
 from 400 on. Errors are reported
 by Net::Amazon::S3's error handler as without the SDK.
@@ -216,7 +211,7 @@ Without L<Sentry::SDK/"send_default_pii">, the parts of the key that look
 like ids or tokens become C<*> in C<aws.s3.key> and C<url.full>, as
 in the keys of cache spans. The span of the HTTP request (e.g. of
 L<Sentry::Integration::LwpUserAgent>) is a child of the operation's span and
-shows the URL as it is.
+records the URL in the same way.
 
 The trace headers that HTTP client integrations add do not break the
 signatures of the requests: neither signature version 2 nor version 4

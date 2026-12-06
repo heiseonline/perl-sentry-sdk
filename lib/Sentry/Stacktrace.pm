@@ -8,6 +8,7 @@ use Sub::Util                        qw(set_subname subname);
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Stacktrace::Frame        ();
 use Sentry::Stacktrace::Origin       ();
+use Sentry::JSON                     qw(true);
 
 # Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
 # wantarray, evaltext, is_require]. Also used by other modules handling
@@ -202,6 +203,10 @@ has source_context_exclude => sub { [] };
 # The variables of frames, see Sentry::Stacktrace::LocalVariables
 has local_variables => undef;
 
+# https://develop.sentry.dev/sdk/foundations/transport/event-payloads/stacktrace/:
+# the stack of a capture, not of an error (e.g. of a failed HTTP request)
+has snapshot => !!0;
+
 # Frames of the stack traces exception objects bring may name another
 # package than that of the code (e.g. the one of the called subroutine):
 # the SDK's frames are told by their file as well
@@ -395,7 +400,10 @@ sub _stable_function ($function) {
 
 # The stack trace as sent
 sub to_payload ($self) {
-  return { frames => [map { $_->to_payload } $self->frames->@*] };
+  return {
+    frames => [map { $_->to_payload } $self->frames->@*],
+    $self->snapshot ? (snapshot => true) : (),
+  };
 }
 
 sub TO_JSON ($self) {

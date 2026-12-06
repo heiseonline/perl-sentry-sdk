@@ -22,11 +22,12 @@ sub children () {
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
-sub breadcrumb ($data) {
+sub breadcrumb ($data, $level = 'info') {
   return {
     timestamp => EPOCH,
     type      => 'http',
     category  => 'http',
+    level     => $level,
     data      => $data
   };
 }
@@ -114,14 +115,20 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     my $data = {
       url                         => 'https://example.com/a',
-      'http.query'                => 'token=[Filtered]&page=2',
+      'http.query'                => '?token=[Filtered]&page=2',
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_CREATED,
     };
     my ($child) = children()->@*;
     is_deeply [breadcrumbs(), $child->{name}, attributes_of($child)],
-      [[breadcrumb($data)], 'GET https://example.com/a',
-        http_attributes($data)];
+      [
+        [breadcrumb($data)],
+        'GET https://example.com/a',
+        http_attributes(
+          $data,
+          'url.full' => 'https://example.com/a?token=[Filtered]&page=2#frag'
+        )
+      ];
   };
 
   it 'records the length of the response on the span' => sub {
@@ -135,12 +142,10 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       url                         => 'http://example.com/',
       'http.request.method'       => 'GET',
       'http.response.status_code' => HTTP_OK,
+      'http.response.body.size'   => 5,
     };
     is_deeply [attributes_of(children()->[0]), breadcrumbs()],
-      [
-        http_attributes($data, 'http.response.body.size' => 5),
-        [breadcrumb($data)]
-      ];
+      [http_attributes($data), [breadcrumb($data)]];
   };
 
   # As parsed from the status line
@@ -176,6 +181,8 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
         'http.client',
         {
           'url.full'                  => 'http://example.com/',
+          'server.address'            => 'example.com',
+          'server.port'               => 80,
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
           'sentry.status_code'        => '201',
@@ -195,6 +202,59 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
 
     is_deeply [map { $_->{name} } children()->@*],
       ['GET http://example.com/a', 'GET http://example.com/b'];
+  };
+
+  # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+  # integrations exclude requests matching the DSN, whoever sends them
+  it 'leaves requests to the endpoints of the DSN alone' => sub {
+    my $client = with_options(Sentry::Scope->get_client,
+      dsn => 'https://public@example.com/1');
+    start_root_span();
+    push $http->responses->@*, HTTP::Response->new(500, 'Oops');
+
+    $http->post('https://example.com/api/1/envelope/', Content => '{}');
+
+    is_deeply [
+      children(), breadcrumbs(),
+      scalar $http->requests->[0]->header('sentry-trace'),
+      $client->transport->events
+      ],
+      [[], [], undef, []];
+  };
+
+  it 'captures a failed request with capture_failed_requests' => sub {
+    my %hint;
+    my $client = with_options(
+      Sentry::Scope->get_client,
+      send_default_pii => 1,
+      before_send      => sub ($event, $hint) { %hint = $hint->%*; $event },
+    );
+    push $http->responses->@*,
+      HTTP::Response->new(500, 'Oops', ['Set-Cookie' => 'sid=1']);
+
+    my $response
+      = $http->get('http://example.com/a?page=2', Authorization => 'Bearer x');
+
+    my ($event) = $client->transport->events->@*;
+    is_deeply [
+      $event->{request}, $event->{contexts}{response},
+      $hint{request},    $hint{response}
+      ],
+      [
+        {
+          method       => 'GET',
+          url          => 'http://example.com/a',
+          query_string => 'page=2',
+          headers      => { Authorization => '[Filtered]' },
+        },
+        {
+          type        => 'response',
+          status_code => 500,
+          headers     => { 'Set-Cookie' => '[Filtered]' },
+        },
+        $http->requests->[0],
+        $response
+      ];
   };
 
   it 'ends the span and rethrows when the request dies' => sub {

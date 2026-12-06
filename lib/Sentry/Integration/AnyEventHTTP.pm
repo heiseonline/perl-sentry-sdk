@@ -56,7 +56,9 @@ sub _http_request ($integration, $orig, @args) {
   return $orig->(@args) if !defined $cb || @options % 2;
   my %options = @options;
   my $headers = $options{headers};
-  return $orig->(@args) if defined $headers && ref $headers ne 'HASH';
+  return $orig->(@args)
+    if defined $headers && ref $headers ne 'HASH'
+    || $integration->instrumentation->is_to_sentry($url);
 
   # A redirect or retry: part of the request that made it. AnyEvent::HTTP
   # makes it from callbacks of its handle, which may run in other scopes:
@@ -104,6 +106,8 @@ sub _start ($self, $method, $url, $headers) {
   my $request = {
     span      => $span,
     recorded  => $recorded,
+    method    => $method,
+    url       => $url,
     headers   => { ($headers // {})->%* },
     in_scopes => Sentry::Scope::Context->bind(sub ($code) {
       $code->();
@@ -136,7 +140,7 @@ sub _propagate ($self, $request, $url, $copy) {
 # in the scopes of the request, wherever AnyEvent::HTTP calls it from.
 sub _on_response ($self, $request, $cb) {
   return Sentry::Scope::Context->bind(sub (@response) {
-    guarded(sub { $self->_record($request, $response[1]) });
+    guarded(sub { $self->_record($request, $response[1], \@response) });
     return $cb->(@response);
   });
 }
@@ -154,8 +158,9 @@ sub _cancel_with ($self, $request, $guard) {
   return;
 }
 
-# Records the response, or a cancelled request without one
-sub _record ($self, $request, $headers = undef) {
+# Records the response ($body and \%headers as the callback gets them), or
+# a cancelled request without one
+sub _record ($self, $request, $headers = undef, $response = undef) {
   return if $request->{done};
   $request->{done} = !!1;
   delete $On_cancel{ $request->{guard} } if $request->{guard};
@@ -166,12 +171,33 @@ sub _record ($self, $request, $headers = undef) {
 
   $span->set_status(_failure($headers)) if $span && !$status;
   $self->instrumentation->record_response(
-    $span, $recorded,
+    $span,
+    $recorded,
     status    => $status,
     body_size => $status && $headers->{'content-length'},
+    for_event => sub {
+      return (
+        request_headers  => $request->{headers},
+        response_headers => _real_headers($headers),
+        hint             => {
+          request => {
+            method  => $request->{method},
+            url     => $request->{url},
+            headers => $request->{headers},
+          },
+          response => $response,
+        },
+      );
+    },
   );
   $span->end if $span;
   return;
+}
+
+# AnyEvent::HTTP's pseudo-headers (Status, Reason, URL...) are capitalized,
+# the names of the response's headers in lower case
+sub _real_headers ($headers) {
+  return { map { ($_ => $headers->{$_}) } grep {/\A[a-z]/} keys $headers->%* };
 }
 
 # The span status of a request without response: one the application
@@ -201,13 +227,11 @@ Sentry::Integration::AnyEventHTTP - Spans and breadcrumbs for AnyEvent::HTTP
 Enabled by default. Records every request the application sends with
 L<AnyEvent::HTTP> (C<http_request>, C<http_get>, C<http_post>,
 C<http_head>) as span (op C<http.client>) and breadcrumb (category
-C<http>), like L<Sentry::Integration::HttpTiny>; sentry-python's aiohttp
-client integration does the same. The span starts with the call and ends
+C<http>), like L<Sentry::Integration::HttpTiny>. The span starts with the call and ends
 when the response arrives, before the application's callback runs; that
 callback runs in the scopes of the call (see L<Sentry::SDK/"SCOPES">), so
-requests made in it are children of the same span. Credentials in URLs are
-filtered. The span gets C<http.response.body.size> from the
-C<Content-Length> of the response.
+requests made in it are children of the same span. What it records, also
+of the URL, see L<Sentry::SDK/"Outgoing HTTP requests">.
 
 A request whose redirects AnyEvent::HTTP follows is one span, with the
 status of the last response. A request that fails without a complete
@@ -222,8 +246,8 @@ L<Sentry::SDK/"trace_propagation_targets">) to each request of a redirect
 chain whose URL matches, keeping C<baggage> entries of other vendors. The
 headers are added to a copy: the application's hash keeps its headers.
 
-Failed requests are no events, as in sentry-python's HTTP client
-integrations.
+Failed requests (5xx) become events, see
+L<Sentry::SDK/"capture_failed_requests">.
 
 =head1 ATTRIBUTES
 
