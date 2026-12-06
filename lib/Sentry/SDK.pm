@@ -961,6 +961,12 @@ Runtime (default):
 
 Stack traces of string exceptions, and exceptions that end the program.
 
+=item L<Sentry::Integration::HiddenFrames>
+
+The application's own stack traces (L<Carp>, L<Devel::StackTrace>,
+L<Mojo::Exception>) as without the SDK, whose wrappers would be among their
+frames.
+
 =item L<Sentry::Integration::MojoIOLoop>
 
 Scopes of callbacks of L<Mojo::IOLoop>, L<Mojo::Promise> and non-blocking

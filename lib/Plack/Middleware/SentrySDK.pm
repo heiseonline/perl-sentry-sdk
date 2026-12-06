@@ -15,8 +15,13 @@ use Sentry::Web::RequestData::Env      ();
 
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
-  kind => Sentry::Stacktrace::SDK_CODE);
+# call is called through the closure of Plack::Component->to_app: a
+# layer, see Sentry::Integration::HiddenFrames
+Sentry::Stacktrace->register_frame_filter(
+  __PACKAGE__,
+  kind  => Sentry::Stacktrace::SDK_CODE,
+  layer => ['call']
+);
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
 use constant _MECHANISM => { type => 'auto.http.plack', handled => 0 };
