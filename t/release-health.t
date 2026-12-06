@@ -377,6 +377,19 @@ describe 'Release health' => sub {
         [[], [request_sessions({ exited => 3, errored => 1, unhandled => 1 })]];
     };
 
+    # Its sender process counts them on and sends them every minute, also
+    # while the worker waits for its next request
+    it 'hands them over at once to a transport that counts them' => sub {
+      stub('Sentry::Transport::Memory', 'aggregates_sessions',
+        sub ($) { !!1 });
+      init();
+      request();
+      request(sub ($) { Sentry::SDK->capture_exception("handled\n") });
+
+      is_deeply sessions,
+        [request_sessions({ exited => 1 }), request_sessions({ errored => 1 })];
+    };
+
     # E.g. a CGI script dying, which ends its process
     it 'counts a request its process died with as crashed' => sub {
       init();

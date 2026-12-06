@@ -1106,14 +1106,23 @@ C<unhandled>, as the process went on; C<crashed> only if the process died
 of it (e.g. under CGI, or a FastCGI loop without C<eval>; see
 L<terminal states|https://develop.sentry.dev/sdk/telemetry/sessions/#terminal-states>
 and L<Sentry::Integration::DieHandler>). Sessions are counted per minute,
-user (see L</"set_user">), release and environment and sent as one
-C<sessions> item through the transport (the sender process where there is
-one): at the end of a request a minute or more after the first pending one,
-with every L</flush>, and at exit. Without a thread, a worker that waits
-for requests keeps them until its next request or its exit; one waiting in
-an L<AnyEvent> loop (Twiggy) sends them once due (see
-L<Sentry::Integration::AnyEvent>). A process ended by a signal it does not
-handle never reaches its exit and loses what it kept: Twiggy has no handler
+user (see L</"set_user">), release and environment and sent as
+C<sessions> items once a minute, with every L</flush> and at exit, like the
+periodic session flusher of
+L<pre-aggregation|https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation>.
+Where a sender process sends (PSGI servers and FastCGI loops, see
+L</background_sender>), each worker hands over the count of a request as
+it ends and the sender process counts on: it sends once a minute also while
+the worker waits for its next request, and when the worker ends, however it
+ends. Workers waiting in an event loop send once due: the daemons and
+preforking workers of L<Mojolicious::Plugin::SentrySDK> and L<AnyEvent>
+loops (Twiggy, see L<Sentry::Integration::AnyEvent>). Elsewhere (mod_perl,
+C<< background_sender => 0 >>) nothing runs while a worker waits for
+requests, as the SDK uses neither threads nor signals: it sends at the end
+of a request a minute or more after the first pending one, so an idle
+worker keeps its counts until its next request or its exit. A process
+ended by a signal it does not handle never reaches its exit and loses what
+it kept: Twiggy has no handler
 for C<TERM>, the signal of systemd and C<docker stop>, so give it one:
 
   # app.psgi; our: a "my" variable is gone once the file is loaded

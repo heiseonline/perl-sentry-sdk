@@ -15,6 +15,7 @@ use Mock::Sentry::Delivery;
 use Mojo::JSON qw(false);
 use Mojo::Server::Daemon;
 use Mojo::Server::Prefork;
+use Mojo::Server::PSGI;
 use Mojolicious::Plugin::SentrySDK;
 use Sentry::Runtime;
 use Sentry::SDK;
@@ -314,6 +315,18 @@ my $adds_breadcrumb = [
   crumb(category => 'hook', message => '/adds-breadcrumb'),
   crumb(category => 'foo',  message => 'hello'),
 ];
+
+# Records the timers set on it: [seconds, callback]
+package Local::RecordingLoop {
+  use Sentry::Base -base;
+
+  has timers => sub { [] };
+
+  sub timer ($self, $after, $cb) {
+    push $self->timers->@*, [$after, $cb];
+    return;
+  }
+}
 
 describe 'Mojolicious::Plugin::SentrySDK' => sub {
   my $t;
@@ -617,6 +630,23 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     Sentry::Runtime->reset;
 
     is_deeply \@signals_of, [[], ['QUIT']];
+  };
+
+  # A worker waiting for requests sends its sessions, logs and spans once
+  # they are due, not with its next request
+  it 'checks what is due while a server waits for requests' => sub {
+    my $app = MyApp->new;
+    my @timers;
+    my $loop     = Local::RecordingLoop->new(timers => \@timers);
+    my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
+    $app->plugins->emit_hook(before_server_start => $_, $app)
+      for map { Mojo::Server::Daemon->new(app => $app, ioloop => $loop) } 1, 2;
+    $app->plugins->emit_hook(before_server_start => $_, $app)
+      for Mojo::Server::PSGI->new(app => $app);
+    $timers[0][1]->($loop);
+
+    is_deeply [[map { $_->[0] } @timers], scalar $send_due->calls->@*],
+      [[5, 5], 1];
   };
 
   it 'gives traces_sampler the request' => sub {

@@ -55,7 +55,10 @@ sub get ($self, $name) {
 # Sends the buffer if it is due or $send_now
 sub add ($self, $name, $item, $send_now = !!0) {
   my $buffer = $self->get($name);
-  $self->_send($buffer) if $buffer->add($item) || $send_now;
+  $self->_send($buffer)
+    if $buffer->add($item)
+    || $send_now
+    || $buffer->hands_over_at_once($self->sender);
   return;
 }
 

@@ -12,6 +12,7 @@ use Sentry::Envelope::Item;
 use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
 use Sentry::Transport::SenderProcess;
+use Sentry::Web::Request;
 
 # Where a sender is used, and how envelopes get to it and are sent
 describe_sender_process sub {
@@ -40,6 +41,30 @@ describe_sender_process sub {
       is_deeply [$capturing < 5,
         $flushed, \@got, sender()->failed, sent($sentry)],
         [!!1, 1, [!!1, !!1], undef, [qw(one two)]];
+    };
+
+    # https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation:
+    # the worker hands over each request's count, the sender counts on
+    it 'counts the sessions of requests in the sender' => sub {
+      my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
+      Sentry::SDK->init({
+        dsn                 => dsn($sentry),
+        release             => 'app@1.0',
+        send_client_reports => 0
+      });
+      for (1 .. 3) {
+        Sentry::Web::Request->in_scopes(sub ($) {
+          my $request = Sentry::Web::Request->begin(name => 'GET /');
+          $request->finish(200);
+          $request->release;
+        });
+      }
+      my $handed = sender()->_handed;
+      Sentry::SDK->flush(5);
+      my @counts
+        = map { /"exited":(\d+)/ ? $1 : () } $sentry->finish->requests->@*;
+
+      is_deeply [$handed, \@counts], [3, [3]];
     };
 
     it 'names itself after its worker, whose name stays' => sub {

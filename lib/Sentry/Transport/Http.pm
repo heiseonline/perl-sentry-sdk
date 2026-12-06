@@ -229,6 +229,15 @@ sub is_healthy ($self) {
   return !$self->_loop_delivery->is_full;
 }
 
+# The sender process counts the sessions items of request sessions and
+# sends them every minute (see Sentry::Transport::SenderProcess::Main),
+# also while this process waits for requests
+sub aggregates_sessions ($self) {
+  return !!0 if !$self->dsn || $self->_loop_delivery->is_usable;
+  my $process = $self->_sender_process(1) or return !!0;
+  return $process->is_usable;
+}
+
 sub send_envelope ($self, $envelope) {
   $self->send_envelopes($envelope);
   return;

@@ -3,7 +3,7 @@ use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
 use Hash::Util::FieldHash             qw(fieldhash);
-use List::Util                        qw(any);
+use List::Util                        qw(any min);
 use Mojo::IOLoop                      ();
 use Scalar::Util                      qw(weaken);
 use Sentry::Integration::DieHandler   ();
@@ -41,6 +41,15 @@ sub register ($self, $app, $conf) {
   # workers after this; each would keep a copy of the connection the
   # manager opened for events at startup. It serves no requests: what it
   # logs is sent while it waits for heartbeats, not only at exit.
+  # Its event loop serves the requests of a daemon, or of each worker of a
+  # preforking one, which inherits the timer of the manager
+  $app->hook(
+    before_server_start => sub ($server, @) {
+      _send_due_while_waiting($server->ioloop)
+        if $server->isa('Mojo::Server::Daemon');
+    }
+  );
+
   $app->hook(
     before_server_start => sub ($server, @) {
       return if !$server->isa('Mojo::Server::Prefork');
@@ -117,6 +126,33 @@ sub register ($self, $app, $conf) {
         sub { $cb->(Sentry::Scope->get_isolation_scope) });
     }
   );
+}
+
+# Like the periodic flusher of
+# https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation: a
+# server waiting for requests sends its ended sessions, logs and spans once
+# they are due, not only with its next request. Once per loop: servers
+# restart on the same loop, e.g. those of Test::Mojo.
+use constant _SEND_DUE_INTERVAL => 5;
+fieldhash my %Sends_due;
+
+sub _send_due_while_waiting ($loop) {
+  _check_due_after($loop) if !$Sends_due{$loop}++;
+  return;
+}
+
+# Armed again after each check, as the client and with it its
+# batch_flush_interval may change
+sub _check_due_after ($loop) {
+  my $batches = Sentry::SDK->get_client->get_options->{batch_flush_interval};
+  $loop->timer(
+    min(_SEND_DUE_INTERVAL, $batches // _SEND_DUE_INTERVAL),
+    sub ($loop, @) {
+      guarded(sub { Sentry::SDK->get_client->send_due });
+      _check_due_after($loop);
+    }
+  );
+  return;
 }
 
 # Workers fork between two waits: disconnected again, the manager leaves
@@ -362,7 +398,9 @@ have opened for events captured at startup. As it serves no requests, the
 manager sends its logs and metrics (e.g. of L<Mojo::Log> with
 L<Sentry::SDK/enable_logs>) while it waits for the heartbeats of its
 workers, once they are due (see L<Sentry::Client/send_due>), and closes
-the connection again. Each worker sends its events on connections of its own, in the background of its event loop; outside
+the connection again. Each worker sends its events on connections of its own, in the background of its event loop, and
+its sessions, logs and spans once they are due also while it waits for
+requests (as does the server of C<daemon>); outside
 of requests, its events get a trace of its own. The manager never sends
 events of a worker.
 

@@ -25,6 +25,12 @@ sub flush ($self, $timeout = undef) {
   return 1;
 }
 
+# Whether it counts the sessions items it gets and sends them in its own
+# time, so that the client hands them over at once
+sub aggregates_sessions ($self) {
+  return !!0;
+}
+
 # For backpressure handling (see Sentry::Client::Monitor)
 sub is_healthy ($self) {
   return !!1;

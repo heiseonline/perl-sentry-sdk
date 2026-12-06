@@ -614,7 +614,9 @@ The sessions of L<Sentry::SDK/"RELEASE HEALTH"> (L<Sentry::Session>): of
 the program (mode C<application>, one per client, continued by the client
 of the next L<Sentry::SDK/"init">) or of a request (mode C<request>, see
 L<Sentry::Web::Request>). Ended sessions wait to be sent together: by
-L</flush>, or when one ends a minute or more after the first of them.
+L</flush>, by L</send_due> or when one ends a minute or more after the
+first of them. Those of requests go to a transport that counts them itself
+(e.g. to its sender process) at once.
 C<start_session> returns C<undef> without release.
 
 =head2 capture_check_in

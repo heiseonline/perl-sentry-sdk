@@ -2,13 +2,15 @@ package Sentry::Transport::SenderProcess::Main;
 use Sentry::Base -base;
 
 use IO::Select                              ();
-use List::Util                              qw(max);
+use List::Util                              qw(max min);
 use Sentry::Clock                           ();
 use Sentry::Deadline                        ();
 use Sentry::DSN                             ();
 use Sentry::Envelope                        ();
+use Sentry::Envelope::Item                  ();
 use Sentry::JSON                            qw(decode_json);
 use Sentry::Logger                          qw(logger);
+use Sentry::Session::Aggregates             ();
 use Sentry::Transport::Connection           ();
 use Sentry::Transport::Delivery::HttpTiny   ();
 use Sentry::Transport::Protocol             ();
@@ -31,6 +33,13 @@ use Sentry::Try qw(try_catch);
 # applies rate limits, backoff and client reports, and HTTP::Tiny. It ends
 # once the worker closed the socket and what it got is sent, within
 # shutdown_timeout.
+#
+# It is also the periodic session flusher of its worker
+# (https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation): the
+# worker hands over the sessions items of requests as they end, this
+# process counts them on and sends them once a minute, at a flush and when
+# it ends. A worker without thread or event loop could not: it waits for
+# its next request inside the server's accept.
 
 use constant _READ_SIZE => 65_536;
 
@@ -44,6 +53,12 @@ has _in           => '';
 has _socket_ended => undef;         # a Sentry::Deadline passed when it did
 has _throttled    => 0;             # until when (monotonic), as told the worker
 has _dropped      => 0;             # envelopes past shutdown_timeout
+
+# Counts of request sessions not yet sent, since when (monotonic), and the
+# headers (dsn, sdk) of the envelope they came in
+has _sessions         => sub { Sentry::Session::Aggregates->new };
+has _sessions_since   => undef;
+has _sessions_headers => sub { {} };
 
 sub run ($class, $worker = undef) {
 
@@ -68,6 +83,7 @@ sub run ($class, $worker = undef) {
 sub _serve ($self) {
   while (1) {
     $self->_read($self->_wait);
+    $self->_send_sessions if $self->_sessions_are_due;
     my $message = $self->_next;
     if (!$message) {
       last                         if $self->_until;
@@ -76,8 +92,10 @@ sub _serve ($self) {
     }
     $self->_handle($message);
   }
-  $self->_protocol->send_client_report($self->_until)
-    if $self->_protocol && !$self->_until->has_passed;
+  if ($self->_protocol && !$self->_until->has_passed) {
+    $self->_send_sessions;
+    $self->_protocol->send_client_report($self->_until);
+  }
 
   # Only logged, like sentry-python does: with the worker gone, nobody is
   # left to send a client report about them
@@ -112,12 +130,56 @@ sub _has_event ($message) {
 }
 
 # Seconds to wait for messages: none while some are queued, else until the
-# kept connection is due to be closed, or for good
+# kept connection is due to be closed or the sessions are due, or for good
 sub _wait ($self) {
   return 0 if $self->_queue->@* || $self->_until;
-  my $closes_at = $self->_delivery && $self->_delivery->closes_at;
-  return undef if !defined $closes_at;
-  return max(0, $closes_at - Sentry::Clock::monotonic());
+  my @due = grep {defined} ($self->_delivery && $self->_delivery->closes_at),
+    $self->_sessions_due_at;
+  return undef if !@due;
+  return max(0, min(@due) - Sentry::Clock::monotonic());
+}
+
+sub _sessions_due_at ($self) {
+  my $since = $self->_sessions_since // return undef;
+  return $since + Sentry::Session::Aggregates::INTERVAL;
+}
+
+sub _sessions_are_due ($self) {
+  my $due_at = $self->_sessions_due_at // return !!0;
+  return $due_at <= Sentry::Clock::monotonic();
+}
+
+# Takes the sessions items out of the envelope, counted until they are due
+sub _keep_sessions ($self, $envelope) {
+  my @items = $envelope->remove_items(sub ($item) { $item->type eq 'sessions' })
+    or return;
+  $self->_sessions->add_payload(decode_json($_->payload)) for @items;
+  $self->_sessions_since(Sentry::Clock::monotonic())
+    if !defined $self->_sessions_since;
+  my $headers = $envelope->headers;
+  $self->_sessions_headers(
+    {
+      map { exists $headers->{$_} ? ($_ => $headers->{$_}) : () } qw(dsn sdk)
+    }
+  );
+  return;
+}
+
+sub _send_sessions ($self) {
+  my $sessions = $self->_sessions;
+  return if $sessions->is_empty;
+  my $envelope
+    = Sentry::Envelope->new(headers => { $self->_sessions_headers->%* });
+  $envelope->add_item(
+    Sentry::Envelope::Item->new(type => 'sessions', payload => $_))
+    for $sessions->payloads;
+  $sessions->clear;
+  $self->_sessions_since(undef);
+  try_catch(
+    sub { $self->_protocol->send($envelope, $self->_until) },
+    sub ($error) { logger->error("Sending sessions failed: $error") }
+  );
+  return;
 }
 
 # Reads what is there, waiting $wait seconds (undef: for good) for the first
@@ -169,7 +231,9 @@ sub _handle ($self, $message) {
         sub {
           my $envelope
             = $message->{envelope} || Sentry::Envelope->parse($payload);
-          $self->_protocol->send($envelope, $self->_until);
+          $self->_keep_sessions($envelope);
+          $self->_protocol->send($envelope, $self->_until)
+            if $envelope->items->@*;
         },
         sub ($error) { logger->error("Sending an envelope failed: $error") }
       );
@@ -182,7 +246,10 @@ sub _handle ($self, $message) {
   # The worker waits until its deadline, the requests do not: what they
   # send is not lost when the worker gives up
   if ($type eq FLUSH) {
-    $self->_protocol->send_client_report($self->_until) if !$self->_is_late;
+    if (!$self->_is_late) {
+      $self->_send_sessions;
+      $self->_protocol->send_client_report($self->_until);
+    }
     $self->_tell_throttling;
     $self->_tell(FLUSHED, $payload);
   }
