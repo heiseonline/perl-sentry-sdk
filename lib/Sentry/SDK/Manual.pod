@@ -934,14 +934,16 @@ release had errors or crashed, and its crash-free rate:
 
 =item web applications
 
-Each request is a session: errored by a captured error, crashed if it
-died. They are counted per minute and sent as aggregates, through the
-sender process where there is one.
+Each request is a session: errored by a captured error, unhandled if it
+died, crashed if its process died with it (e.g. under CGI). They are counted per
+minute and user and sent as aggregates, through the sender process where
+there is one.
 
 =item scripts, cron jobs, workers
 
 The run of the program is one session, from C<init> to exit: C<exited>,
-or C<crashed> after an uncaught exception. Commands of a Mojolicious
+or C<crashed> after an uncaught exception, which is sent with its event.
+Commands of a Mojolicious
 application with the plugin (C<routes>, job workers, hypnotoad deploys)
 send none: its health is that of its requests. A long running worker whose
 work comes in phases can end it and start a new one:

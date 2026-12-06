@@ -52,6 +52,20 @@ sub detect_fork ($class) {
   return !!1;
 }
 
+# Set by the die handler once an exception no eval catches ends the
+# process: an unhandled one captured from then on crashed its session (see
+# Sentry::Session). Never unset: the process does not survive it.
+my $Dying = !!0;
+
+sub dies ($class) {
+  $Dying = !!1;
+  return;
+}
+
+sub is_dying ($class) {
+  return $Dying;
+}
+
 # What objects belonging to this process are marked with (see owns)
 sub id ($class) {
   $class->detect_fork;

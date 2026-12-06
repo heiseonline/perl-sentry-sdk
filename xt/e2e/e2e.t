@@ -455,7 +455,10 @@ subtest 'integrations beyond the common stack' => sub {
 };
 
 # A session per request, none of the processes that serve them, and one per
-# run of a job; those with an error event errored or crashed
+# run of a job; those with an error event errored or crashed. Sentry counts
+# unhandled sessions among the errored ones too (errored: all with errors
+# but crashed and abnormal), so they are a part of them, not a status of
+# their own in the sum.
 subtest 'release health' => sub {
   # The jobs that send no root span: the failing ones and the stock alert,
   # whose message (event type default) leaves its session healthy
@@ -477,10 +480,21 @@ subtest 'release health' => sub {
     or diag explain \%status;
   is $status{errored} + $status{crashed}, $expected{unhealthy},
     'errored or crashed: one per error event' or diag explain \%status;
+  # Requests that died while their process went on: the events of
+  # unhandled errors but those of a process dying of one, whose session
+  # crashed (one event each; every error event has its session, see above)
+  my $unhandled = () = api_rows("organizations/$org/events/?" . $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', per_page => 100, field => 'id',
+    query   => "e2e_run:$run release:$ENV{SENTRY_RELEASE} event.type:error error.unhandled:true",
+  }));
+  is $status{unhandled}, $unhandled - $status{crashed},
+    'unhandled: one per unhandled error its process survived' or diag explain \%status;
+  ok $status{unhandled} <= $status{errored}, 'unhandled: some of the errored'
+    or diag explain \%status;
   is $status{abnormal}, 0, 'none abnormal';
 
   my %control = sessions("$ENV{SENTRY_RELEASE}-control");
-  is sum0(@control{qw(healthy errored crashed abnormal)}), 0,
+  is sum0(@control{qw(healthy errored unhandled crashed abnormal)}), 0,
     'none from hypnotoad controlling the server';
 };
 
@@ -1586,7 +1600,7 @@ sub sessions ($release) {
     field   => 'sum(session)', groupBy => 'session.status', query => "release:$release",
   });
   return (
-    (map { ($_ => 0) } qw(healthy errored crashed abnormal)),
+    (map { ($_ => 0) } qw(healthy errored unhandled crashed abnormal)),
     map { ($_->{by}{'session.status'} => $_->{totals}{'sum(session)'}) }
       api("organizations/$org/sessions/?$query")->{groups}->@*,
   );

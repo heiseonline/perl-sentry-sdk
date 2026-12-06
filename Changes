@@ -394,9 +394,22 @@ Revision history for Sentry-SDK
       feedback, as do a missing message and an associated_event_id that is
       no event id, with a warning, counted as invalid in the client
       reports.
+    - Release health follows version 1.7 of the session protocol: the
+      crash-free rate counts only crashes of the process. A request that
+      died of an exception an integration captured ends as unhandled
+      instead of crashed: its process went on. Only an exception the
+      process dies of crashes a session, also one reported before or
+      captured by a framework integration. A program sends its crashed
+      session with the event of the exception, so that both arrive, also
+      if sending at exit fails. Errors count from level error on,
+      exceptions too: one captured at level warning no longer makes a
+      session errored. Every event names the session's user, not only
+      error events.
 
   Fixes
 
+    - The sessions of requests are counted per user, too: Sentry showed
+      no crash-free rate of users for web applications.
     - Errors are sampled after before_send, as the spec orders it: an
       error that sampling dropped counted for the session even if an event
       processor or before_send would have dropped it.
