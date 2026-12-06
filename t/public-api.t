@@ -88,7 +88,11 @@ describe 'The public API' => sub {
   it 'has no imported functions as methods' => sub {
     my %imported;
     for my $module (@public) {
-      require(($module =~ s{::}{/}gr) . '.pm');
+      # Optional dependencies (Mojolicious, Plack, CGI::Application)
+      eval { require(($module =~ s{::}{/}gr) . '.pm'); 1 } or do {
+        die $@ if $@ !~ /\ACan't locate /;
+        next;
+      };
       my $subs = imported_subs($module);
       $imported{$module} = $subs if $subs->@*;
     }
