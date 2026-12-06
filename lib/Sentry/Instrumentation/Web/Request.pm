@@ -2,7 +2,7 @@ package Sentry::Instrumentation::Web::Request;
 use Sentry::Internal::Base -base;
 
 use Exporter                                           qw(import);
-use List::Util                                         qw(any);
+use Sentry::Internal::StatusCodes                      ();
 use Scalar::Util                                       qw(weaken);
 use Sentry::Instrumentation                            qw(guarded);
 use Sentry::Internal::Logger                           qw(logger);
@@ -402,12 +402,10 @@ sub finish_span ($self, $http_status = undef) {
 # by the status of the span, whoever set it
 sub _drop_of_ignored_status ($span) {
   my $status = $span->get_attribute('http.response.status_code') // return;
-  my $codes
-    = Sentry::Scope->get_client->get_options->{trace_ignore_status_codes};
   return
-    if !
-    any { ref $_ ? $status >= $_->[0] && $status <= $_->[1] : $status == $_ }
-    $codes->@*;
+    if !Sentry::Internal::StatusCodes->of(
+      Sentry::Scope->get_client->get_options->{trace_ignore_status_codes})
+    ->contains($status);
 
   logger->log(
     "Not sending '@{[ $span->get_name ]}': its HTTP status $status is in "

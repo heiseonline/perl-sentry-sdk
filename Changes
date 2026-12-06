@@ -1315,6 +1315,10 @@ Revision history for Sentry-SDK
       Sentry::Internal::Text, ::Value, ::Parameterize, ::Signal and ::SdkIo.
       Release health is under Sentry::Internal::ReleaseHealth, logs and
       metrics under Sentry::Internal::Telemetry.
+      Sentry::DataScrubber delegates its rules to
+      Sentry::Internal::DataScrubber::Names, ::Headers, ::Body, ::Text and
+      ::Url. failed_request_status_codes and trace_ignore_status_codes are
+      validated and matched by one Sentry::Internal::StatusCodes.
     - The guards against backtracking regexes (t/linear-work.t) count the
       steps of the regex engine instead of timing the code, so they cannot
       fail on a busy machine.
