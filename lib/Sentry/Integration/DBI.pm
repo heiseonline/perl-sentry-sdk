@@ -100,36 +100,52 @@ sub origin ($self) {'auto.db.dbi'}
 sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 sub install ($self) {
-  for my $method (sort keys %DB_METHODS) {
-    my $first_bind = $DB_METHODS{$method};
-    $self->patch(
-      'DBI', 'DBI::db', $method,
+  $self->_patch_statements;
+  $self->_patch_transactions;
+  $self->_patch_connect;
+  return;
+}
 
-      # The arguments go to the driver as given: an attribute left out is
-      # not the same as one passed as undef to every driver
-      sub ($integration, $orig, $dbh, @args) {
-        return $orig->($dbh, @args) if $In_statement;
+# Statements of the database handle's methods and of statement handles
+sub _patch_statements ($self) {
+  $self->_patch_database_method($_) for sort keys %DB_METHODS;
+  $self->_patch_execute;
+  $self->_patch_prepare;
+  return;
+}
 
-        my $statement = $args[0];
-        my $sql       = ref $statement ? $statement->{Statement} : $statement;
-        my $rows_of   = $SELECTED_ROWS{$method};
-        return $integration->_record(
-          $dbh, $sql,
-          [@args[$first_bind .. $#args]],
-          sub { $orig->($dbh, @args) },
-          $rows_of && sub ($span, $want, @result) {
+sub _patch_database_method ($self, $method) {
+  my $first_bind = $DB_METHODS{$method};
+  $self->patch(
+    'DBI', 'DBI::db', $method,
 
-            # Called in void context, the result is unknown
-            return if !defined $want;
-            my $rows = $rows_of->($dbh, \@args, $want, @result);
-            $span->set_attribute('db.response.returned_rows' => $rows)
-              if defined $rows;
-          }
-        );
-      }
-    );
-  }
+    # The arguments go to the driver as given: an attribute left out is
+    # not the same as one passed as undef to every driver
+    sub ($integration, $orig, $dbh, @args) {
+      return $orig->($dbh, @args) if $In_statement;
 
+      my $statement = $args[0];
+      my $sql       = ref $statement ? $statement->{Statement} : $statement;
+      my $rows_of   = $SELECTED_ROWS{$method};
+      return $integration->_record(
+        $dbh, $sql,
+        [@args[$first_bind .. $#args]],
+        sub { $orig->($dbh, @args) },
+        $rows_of && sub ($span, $want, @result) {
+
+          # Called in void context, the result is unknown
+          return if !defined $want;
+          my $rows = $rows_of->($dbh, \@args, $want, @result);
+          $span->set_attribute('db.response.returned_rows' => $rows)
+            if defined $rows;
+        }
+      );
+    }
+  );
+  return;
+}
+
+sub _patch_execute ($self) {
   $self->patch(
     'DBI',
     'DBI::st',
@@ -142,28 +158,53 @@ sub install ($self) {
       );
     }
   );
+  return;
+}
 
-  for my $method (sort keys %TRANSACTION_METHODS) {
-    $self->patch(
-      'DBI',
-      'DBI::db',
-      $method,
-      sub ($integration, $orig, $dbh, @args) {
-        my $code = sub { $orig->($dbh, @args) };
+# Statements failing to compile, which some drivers (e.g. DBD::SQLite)
+# find at prepare already. Those of do and select* are theirs.
+sub _patch_prepare ($self) {
+  $self->patch(
+    'DBI',
+    'DBI::db',
+    'prepare',
+    sub ($integration, $orig, $dbh, @args) {
+      return $orig->($dbh, @args) if $In_statement;
+      return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
+    }
+  );
+  return;
+}
 
-        # Ineffective (DBI warns): there is no transaction to end
-        return $code->()
-          if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
-        return $integration->record_operation($dbh,
-          $TRANSACTION_METHODS{$method}, $code);
-      }
-    );
-  }
+sub _patch_transactions ($self) {
+  $self->_patch_transaction_method($_) for sort keys %TRANSACTION_METHODS;
+  $self->_patch_autocommit;
+  return;
+}
 
-  # Turning AutoCommit off begins a transaction like begin_work, turning it
-  # on again commits it (see DBI's AutoCommit). Every attribute of every
-  # handle is stored through here: other keys, and what connect sets up, go
-  # to the original without a frame of the SDK.
+sub _patch_transaction_method ($self, $method) {
+  $self->patch(
+    'DBI',
+    'DBI::db',
+    $method,
+    sub ($integration, $orig, $dbh, @args) {
+      my $code = sub { $orig->($dbh, @args) };
+
+      # Ineffective (DBI warns): there is no transaction to end
+      return $code->()
+        if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
+      return $integration->record_operation($dbh,
+        $TRANSACTION_METHODS{$method}, $code);
+    }
+  );
+  return;
+}
+
+# Turning AutoCommit off begins a transaction like begin_work, turning it
+# on again commits it (see DBI's AutoCommit). Every attribute of every
+# handle is stored through here: other keys, and what connect sets up, go
+# to the original without a frame of the SDK.
+sub _patch_autocommit ($self) {
   $self->patch(
     'DBI',
     'DBI::common',
@@ -179,23 +220,20 @@ sub install ($self) {
       $key eq q{AutoCommit} && !$Connecting && !$In_statement;
     }
   );
+  return;
+}
 
-  # Statements failing to compile, which some drivers (e.g. DBD::SQLite)
-  # find at prepare already. Those of do and select* are theirs.
-  $self->patch(
-    'DBI',
-    'DBI::db',
-    'prepare',
-    sub ($integration, $orig, $dbh, @args) {
-      return $orig->($dbh, @args) if $In_statement;
-      return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
-    }
-  );
+sub _patch_connect ($self) {
+  $self->_patch_dbi_connect;
+  $self->_patch_driver_connect;
+  return;
+}
 
-  # Sets up the attributes passed: a handle starting with AutoCommit off is
-  # no transaction begun yet, and drivers may report it off until set. A
-  # failing connect raises the error of the driver handle, the last one
-  # used.
+# Sets up the attributes passed: a handle starting with AutoCommit off is
+# no transaction begun yet, and drivers may report it off until set. A
+# failing connect raises the error of the driver handle, the last one
+# used.
+sub _patch_dbi_connect ($self) {
   $self->patch(
     'DBI', 'DBI',
     'connect',
@@ -204,9 +242,12 @@ sub install ($self) {
       return _noting_error(sub { $orig->(@args) });
     }
   );
+  return;
+}
 
-  # Called by DBI->connect, connect_cached (on a cache miss) and
-  # Apache::DBI for connections actually made, not for reused ones
+# Called by DBI->connect, connect_cached (on a cache miss) and
+# Apache::DBI for connections actually made, not for reused ones
+sub _patch_driver_connect ($self) {
   $self->patch(
     'DBI',
     'DBI::dr',
@@ -216,7 +257,6 @@ sub install ($self) {
         sub { $orig->($drh, $source, @args) });
     }
   );
-
   return;
 }
 
