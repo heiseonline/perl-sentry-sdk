@@ -1527,12 +1527,11 @@ C<enable_db_query_source> to 0 to disable it.
 The outgoing HTTP integrations add the C<sentry-trace> and C<baggage>
 headers to requests, so that the receiving service can continue the trace
 (see L</DISTRIBUTED TRACING>). This option limits them to URLs matching
-one of the given targets. A
-string is either a host (C<api.example.com>, case-insensitive) or a URL
-prefix (C<https://example.com/api>). A prefix matches URLs with the same
-scheme, host and port whose path is the prefix's path or below it
-(C</api/v1>, not C</apis>). A regex is matched against the whole URL. An
-empty list (C<< [] >>) sends the headers nowhere.
+one of the given targets, as
+L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets>
+says: a string matches URLs containing it (case-sensitive), a regex
+matches URLs it matches. An empty list (C<< [] >>) sends the headers
+nowhere.
 
 By default the headers are added to all requests, as in sentry-python:
 third-party services the application calls (payment providers, public
@@ -1541,16 +1540,22 @@ decision, and in C<baggage> the release, environment, organization id,
 public key of the DSN, name of the root span (unless made from a URL) and
 sampling values of the service that started the trace; nothing about the
 user or the request.
-List your own services to keep that to them:
+
+A string is matched anywhere in the URL: C<api.example.com> also matches
+C<https://elsewhere.example/?next=api.example.com> and
+C<https://api.example.com.elsewhere.example/>, which hands the trace to a
+third party. To keep it to your own services, list them as regexes
+anchored at scheme and host:
 
   Sentry::SDK->init({
-    trace_propagation_targets => [qr{^https://[^/]*\.example\.com/}],
+    trace_propagation_targets =>
+      [qr{\Ahttps://(?:[\w-]+\.)*example\.com(?::\d+)?(?:[/?#]|\z)}],
   });
 
-Unlike in some other Sentry SDKs, strings are no substrings: as substring,
-C<api.example.com> would also match
-C<https://elsewhere.example/?api.example.com> and send trace ids to a third
-party. Use a regex for other matches.
+This matches C<https://example.com/> and C<https://api.example.com:8443/x>,
+not C<https://example.com.elsewhere.example/>,
+C<https://example.com@elsewhere.example/> or
+C<https://elsewhere.example/?example.com>.
 
 =head3 org_id
 
