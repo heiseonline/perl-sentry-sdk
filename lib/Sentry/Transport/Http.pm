@@ -189,10 +189,11 @@ sub _settle ($self, $process, $deadline = undef) {
 }
 
 # Returns whether the sender process took the envelope or dropped it, i.e.
-# false if it is to be sent here
-sub _hand_over ($self, $process, $envelope) {
+# false if it is to be sent here. What the sender did not get goes by
+# $deadline (a Sentry::Deadline) if given.
+sub _hand_over ($self, $process, $envelope, $deadline = undef) {
   my $protocol = $self->_protocol;
-  if ($process->is_usable && _too_many_logs($process->logs, $envelope)) {
+  if ($process->is_usable && $self->_too_many_logs($envelope)) {
     $self->_drop_logs($envelope, 'Too many logs handed over');
     return !!1;
   }
@@ -206,7 +207,7 @@ sub _hand_over ($self, $process, $envelope) {
     );
     $protocol->record_lost(QUEUE_OVERFLOW, $envelope);
   }
-  $self->_settle($process);
+  $self->_settle($process, $deadline);
   return $taken || $process->is_usable;
 }
 
@@ -260,7 +261,7 @@ sub _queue () {
 sub _send_here ($self, @envelopes) {
   if (_queue()->is_held && !$self->_loop_delivery->is_usable) {
     for my $envelope (@envelopes) {
-      if (_too_many_logs(_queue()->logs, $envelope)) {
+      if ($self->_too_many_logs($envelope)) {
         $self->_drop_logs($envelope, 'Too many logs held back');
         next;
       }
@@ -279,11 +280,14 @@ sub _send_here ($self, @envelopes) {
   return;
 }
 
-# Whether the logs in the envelope would make too many waiting, with
-# $queued waiting already
-sub _too_many_logs ($queued, $envelope) {
-  my $logs = Sentry::Transport::Protocol->logs_in($envelope) or return !!0;
-  return $queued + $logs > _MAX_QUEUED_LOGS;
+# Whether the logs in the envelope would make too many wait, held back
+# and handed over together. Those posted in the background of Mojo::IOLoop
+# are on their way, not waiting.
+sub _too_many_logs ($self, $envelope) {
+  my $logs    = Sentry::Transport::Protocol->logs_in($envelope) or return !!0;
+  my $process = $self->_sender_process;
+  my $waiting = _queue()->logs + ($process ? $process->logs : 0);
+  return $waiting + $logs > _MAX_QUEUED_LOGS;
 }
 
 sub _drop_logs ($self, $envelope, $why) {
@@ -331,7 +335,7 @@ sub flush ($self, $timeout = undef) {
   if ($running) {
     my $report = Sentry::Envelope->new;
     $protocol->add_client_report($report, 1);
-    $self->_hand_over($process, $report)
+    $self->_hand_over($process, $report, $deadline)
       or $self->send_now($report, $deadline)
       if $report->items->@*;
     $handed_over = $process->flush($deadline);

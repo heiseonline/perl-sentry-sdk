@@ -70,11 +70,12 @@ has _child      => undef;         # its pid, once ready
 has _in         => '';
 has _out        => sub { [] };    # messages not (completely) written yet
 has _offset     => 0;             # of the first of them written
-has _inflight   => sub { [] };    # [number, envelope] handed over, oldest first
-has _handed     => 0;             # envelopes handed to this sender
-has _flushes    => 0;
-has _flushed    => 0;
-has _lost       => sub { [] };    # [reason, envelope]
+has _inflight =>
+  sub { [] };    # [number, envelope, logs] handed over, oldest first
+has _handed  => 0;             # envelopes handed to this sender
+has _flushes => 0;
+has _flushed => 0;
+has _lost    => sub { [] };    # [reason, envelope]
 
 # Until when (monotonic) the sender drops envelopes on its own, as it told.
 # A new sender starts unthrottled and tells once it is not.
@@ -137,16 +138,17 @@ sub send ($self, $envelope) {
 
   my $number = $self->_handed + 1;
   $self->_handed($number);
-  push $self->_inflight->@*, [$number, $envelope];
-  push $self->_out->@*,      frame(ENVELOPE, $envelope->serialize);
+  push $self->_inflight->@*,
+    [$number, $envelope, Sentry::Transport::Protocol->logs_in($envelope)];
+  push $self->_out->@*, frame(ENVELOPE, $envelope->serialize);
   $self->_write;
   return !!1;
 }
 
 # The logs in the envelopes handed over and not yet done
 sub logs ($self) {
-  return sum0 map { Sentry::Transport::Protocol->logs_in($_->[1]) }
-    $self->_inflight->@*;
+  $self->_poll;
+  return sum0 map { $_->[2] } $self->_inflight->@*;
 }
 
 # Whether it takes envelopes now. One that ended unexpectedly is started
