@@ -311,13 +311,16 @@ sub _later ($self, $seconds, $cb) {
   return;
 }
 
-# A response it cannot read counts as failed request
+# A response it cannot read counts as failure of the SDK: its API drifted
 sub _response ($tx) {
   my $response = eval { _read_response($tx) };
   return $response if $response;
 
   __PACKAGE__->disable("Reading the response failed: $@");
-  return Sentry::Transport::Response->new(error => 'unreadable response');
+  return Sentry::Transport::Response->new(
+    error     => 'unreadable response',
+    sdk_error => !!1
+  );
 }
 
 # The errors of Mojo::UserAgent that may be gone a moment later: connecting

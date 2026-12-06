@@ -104,10 +104,63 @@ it 'never keeps the response body' => sub {
 };
 
 # HTTP::Tiny ignores the data callback for them
+# A failure of its own: the same response would exceed the limit again
 it 'gives up on big bodies of other responses' => sub {
   my ($response, $kept) = kept_body('HTTP/1.1 429 Too Many Requests')->@*;
 
-  is_deeply [$response->is_network_error, $kept < 100_000], [1, 1];
+  is_deeply [$response, $kept < 100_000],
+    [
+      Sentry::Transport::Response->new(
+        error => "Size of response body exceeds the maximum allowed of 65536\n",
+        sdk_error => !!1,
+      ),
+      !!1
+    ];
+};
+
+describe 'tells failures of the SDK and HTTP::Tiny from network errors' => sub {
+  my $response_to = sub ($error) {
+    return Sentry::Transport::Sender::HttpTiny::_response({
+      status => 599, reason => 'Internal Exception', content => $error, });
+  };
+
+  it 'failures of its own' => sub {
+    my @errors = (
+      "Unsupported URL scheme 'ftp'\n",
+      "Cannot parse URL: 'sentry'\n",
+      "http_proxy URL must be in format http[s]://[auth@]<host>:<port>/\n",
+      "Can't proxy https over https: /api/1/envelope/ via https://proxy/",
+      "IO::Socket::SSL 1.42 must be installed for https support\n",
+      "Net::SSLeay 1.49 must be installed for https support\n",
+      "SSL_ca_file '/ca.pem' not found or not readable\n",
+      "Couldn't find a CA bundle with which to verify the SSL certificate.\n",
+      "Invalid HTTP header field value (X-Sentry-Auth): x\n",
+      "Wide character in request message body\n",
+      "Size of response body exceeds the maximum allowed of 65536\n",
+    );
+
+    is_deeply [map { $response_to->($_) } @errors],
+      [map { Sentry::Transport::Response->new(error => $_, sdk_error => !!1) }
+        @errors];
+  };
+
+  it 'failures on the way to Sentry' => sub {
+    my %errors = (
+      "Could not connect to '127.0.0.1:9': Connection refused\n"      => !!1,
+      "Unexpected end of stream while looking for line\n"             => !!1,
+      "SSL connection failed for sentry: certificate verify failed\n" => !!0,
+      "Malformed Status-Line: junk\n"                                 => !!0,
+    );
+
+    is_deeply [map { $response_to->($_) } sort keys %errors], [
+      map {
+        Sentry::Transport::Response->new(
+          error     => $_,
+          transient => $errors{$_}
+        )
+      } sort keys %errors
+    ];
+  };
 };
 
 it 'reads rate limits' => sub {
@@ -303,12 +356,6 @@ describe 'tells transient failures from final ones' => sub {
       [!!0, !!0];
   };
 
-  # The limit is the SDK's own: the same response would exceed it again
-  it 'a body beyond what it keeps is final' => sub {
-    my ($response) = kept_body('HTTP/1.1 429 Too Many Requests')->@*;
-
-    is_deeply $transient->($response), [1, !!0];
-  };
 };
 
 my $pauses;

@@ -155,6 +155,26 @@ use constant _TRANSIENT_ERROR => qr{
   )
 }x;
 
+# The errors HTTP::Tiny reports for what the SDK or HTTP::Tiny itself got
+# wrong or lacks: the URL, the proxy, the TLS modules or certificates,
+# headers, the body, the limit of what it keeps (max_size)
+use constant _SDK_ERROR => qr{
+  \A(?:
+    Unsupported\ URL\ scheme|
+    Cannot\ parse\ URL|
+    \S+\ URL\ must\ be\ in\ format|
+    No\ https?_proxy\ defined|
+    Can't\ proxy\ https\ over\ https|
+    \S+\ [\d.]+\ must\ be\ installed\ for\ https\ support|
+    SSL_ca_file\ .*\ not\ found\ or\ not\ readable|
+    Couldn't\ find\ a\ CA\ bundle|
+    The\ 'Host'\ header\ must\ not\ be\ provided|
+    Invalid\ HTTP\ header\ field|
+    Wide\ character|
+    Size\ of\ response\ body\ exceeds
+  )
+}x;
+
 sub _is_transient ($error) {
   my ($connecting) = $error =~ /\ACould not connect to '[^']*': (.*?)\n?\z/s;
   return Sentry::Transport::Retry->is_socket_error($connecting)
@@ -166,6 +186,8 @@ sub _response ($response) {
   if ( $response->{status} == _INTERNAL_ERROR_STATUS
     && $response->{reason} eq _INTERNAL_ERROR_REASON) {
     my $error = $response->{content};
+    return Sentry::Transport::Response->new(error => $error, sdk_error => !!1)
+      if $error =~ _SDK_ERROR;
     return Sentry::Transport::Response->new(
       error     => $error,
       transient => _is_transient($error),

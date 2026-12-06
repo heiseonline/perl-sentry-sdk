@@ -303,6 +303,13 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - A request that failed in the SDK or its HTTP client rather than on
+      the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
+      URL, proxy or CA bundle, a response body beyond what the SDK keeps,
+      a Mojo response the SDK cannot read) counted as network error: it
+      was reported as network_error and suspended sending as if Sentry
+      were unreachable. It is now reported as internal_sdk_error, logged
+      with debug, and leaves sending and the backoff alone.
     - The constructors of the SDK's classes die on unknown arguments, as
       those of integrations and transports did: a misspelt argument, e.g.
       Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.

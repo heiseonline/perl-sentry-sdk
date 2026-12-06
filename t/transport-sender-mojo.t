@@ -437,22 +437,33 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       [[0, 2], ['IO::Socket::SSL 2.009+ required']];
   };
 
-  it 'counts a response it cannot read as failure and gives up' => sub {
-    stub('Mock::Mojo::Response', 'code', sub (@) { die "drift\n" });
-    my $stderr = stderr_of {
-      in_loop(sub { send_event($transport) });
-      $http->respond;
-    };
-    my ($usable)
+  # The API it relies on drifted: a failure of the SDK, not of the network
+  it 'counts a response it cannot read as failure of the SDK and gives up' =>
+    sub {
+      stub('Mock::Mojo::Response', 'code', sub (@) { die "drift\n" });
+      my $stderr = stderr_of {
+        in_loop(sub { send_event($transport) });
+        $http->respond;
+      };
+      my ($usable)
       = in_loop(sub { Sentry::Transport::Sender::Mojo->is_usable });
 
-    is_deeply [
-      $sent->(), $usable,
-      [$stderr   =~ /Reading the response failed: drift/g],
-      !!($stderr =~ /Sending envelope failed: unreadable response/),
+      is_deeply [
+        $sent->(),
+        $usable,
+        [$stderr =~ /Reading the response failed: drift/g],
+        $transport->client_reports->discarded_events,
+        $transport->_state->backoff->_failures
       ],
-      [[1, 0], 0, ['Reading the response failed: drift'], !!1];
-  };
+      [
+        [1, 0],
+        0,
+        ['Reading the response failed: drift'],
+        [{
+          reason => 'internal_sdk_error', category => 'error', quantity => 1 }],
+        0
+      ];
+    };
 
   describe 'configures its user agent' => sub {
     local @ENV{

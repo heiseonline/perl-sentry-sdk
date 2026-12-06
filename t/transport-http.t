@@ -5,7 +5,8 @@ use Local::Spec;
 use Local::Capture qw(stderr_of);
 use Local::Fork    qw(in_child);
 use Local::HttpServer;
-use Local::Mock qw(stub wrap);
+use Local::Match qw(anything is_matching);
+use Local::Mock  qw(spy stub wrap);
 use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
@@ -275,6 +276,51 @@ describe 'Sentry::Transport::Http' => sub {
             },
           ]
         ];
+    };
+
+    # E.g. a missing IO::Socket::SSL: nothing Sentry or the network did
+    it 'counts failures of the SDK as such, without suspending sending' =>
+      sub {
+        $http->next_response(Sentry::Transport::Response->new(
+          error => "IO::Socket::SSL 1.42 must be installed for https support\n",
+          sdk_error => !!1,
+        ));
+        my $stderr = stderr_of {
+          send_event($transport, {}) for 1 .. 3;
+        };
+
+        is_deeply [
+          scalar $http->requests->@*,
+          $stderr,
+          $transport->client_reports->discarded_events,
+          $transport->_state->backoff->_failures
+        ],
+        [
+          3, '',
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'error',
+            quantity => 3
+          }],
+          0
+        ];
+      };
+
+    it 'logs failures of the SDK with debug' => sub {
+      $http->next_response(Sentry::Transport::Response->new(
+        error     => "Wide character in request message body\n",
+        sdk_error => !!1
+      ));
+      my $logged = spy('Sentry::Logger', 'log');
+      send_event($transport, {});
+
+      is_matching [grep { $_->[1] =~ /failed in the SDK/ }
+          $logged->calls->@*],
+        [[
+          anything(),
+          'Sending envelope failed in the SDK: Wide character in request message body',
+          'Sentry::Transport::Http'
+        ]];
     };
 
     it 'does not suspend sending for requests cut short by flush' => sub {
