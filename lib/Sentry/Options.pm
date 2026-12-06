@@ -502,33 +502,6 @@ sub _patterns ($value) {
   return [$patterns->@*];
 }
 
-# HTTP status codes and ranges of them, [min, max]
-use constant { _MIN_STATUS_CODE => 100, _MAX_STATUS_CODE => 599, };
-
-sub _status_codes ($value) {
-  die "not a list of status codes and [min, max] ranges\n"
-    if ref $value ne 'ARRAY';
-  return [map { ref $_ ? _status_range($_) : _status_code($_) } $value->@*];
-}
-
-sub _status_range ($range) {
-  die "not a status code or [min, max] range\n"
-    if ref $range ne 'ARRAY' || $range->@* != 2;
-  my ($min, $max) = map { _status_code($_) } $range->@*;
-  die "range [$min, $max] is backwards\n" if $min > $max;
-  return [$min, $max];
-}
-
-sub _status_code ($code) {
-  die "not a status code or [min, max] range\n"
-    if !defined $code
-    || ref $code
-    || $code !~ /\A[0-9]{3}\z/
-    || $code < _MIN_STATUS_CODE
-    || $code > _MAX_STATUS_CODE;
-  return 0+ $code;
-}
-
 # Strings and regexes matching the name, or filters of name and attributes:
 # { name => $pattern, attributes => { key => $value_or_pattern } }. As the
 # spec of spans says, a string matches names containing it.
