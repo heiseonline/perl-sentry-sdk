@@ -210,9 +210,11 @@ sub last_event_id ($package) {
 }
 
 # The isolation scope: what applications configure belongs to the whole
-# request (or job), not only to the innermost with_scope block
+# request (or job), not only to the innermost with_scope block. Not while
+# the SDK is disabled, as the spec says.
 sub configure_scope ($package, $cb) {
-  $cb->(Sentry::Scope->get_isolation_scope);
+  $cb->(Sentry::Scope->get_isolation_scope)
+    if Sentry::Scope->get_client->is_active;
   return;
 }
 
@@ -487,7 +489,10 @@ L<MIGRATION.md|https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRAT
 Before L</init>, after an C<init> without DSN and after L</close>, every
 function of this module, of L<Sentry::Scope>, L</logger> and L</metrics>
 works without dying or warning and sends nothing. Scope data (tags, user,
-breadcrumbs ...) is kept as usual. Functions returning objects or names
+...) is kept as usual, but breadcrumbs are not recorded and the callback of
+L</configure_scope> is not called, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/> says for a
+disabled SDK. Functions returning objects or names
 (the scopes, L</logger>, L</metrics>, L</http_transaction_name>) return
 them as with a client; the others return:
 
@@ -618,7 +623,8 @@ with L</ignore_current_root_span>.
       my $agent = $context->{'http.request.header.user-agent'} // [];
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return 0 if grep {/\bmonitoring\b/} @$agent;
-      return $context->{parent_sampled} // 0.2;
+      return $context->{parent_sampled}
+        // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
 
@@ -1349,9 +1355,11 @@ L<Sentry::Integration::FunctionsToTrace>).
 =head3 traces_sampler
 
   Sentry::SDK->init({
-    traces_sampler => sub ($context) {
+    traces_sample_rate => 0.1,
+    traces_sampler     => sub ($context) {
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
-      return $context->{parent_sampled} // 0.1;
+      return $context->{parent_sampled}
+        // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
 
@@ -1370,7 +1378,9 @@ Returns a rate from 0 to 1 or a boolean; anything else, C<undef>
 included, samples nothing with a warning, as does an error of the
 callback (counted as C<sample_rate> or C<callback_error> in the client
 reports). Takes precedence over the decision of an incoming trace and
-L</traces_sample_rate>.
+L</traces_sample_rate>: a sampler that only drops some requests returns
+the rate itself for the others, e.g. that of the options, which have a
+read accessor for each option (see L<Sentry::Options>).
 
 =head3 enable_backpressure_handling
 
@@ -1460,8 +1470,9 @@ Empty by default: what sentry-python's C<DEFAULT_PII_DENYLIST> holds
 (C<x_forwarded_for>, C<x_real_ip>, C<ip_address>, C<remote_addr>) is
 built in already, together with the other client IP and proxy user
 headers (see L<Sentry::DataScrubber>). The user the application sets
-(L</set_user>, e.g. its C<username> or C<email>) is sent as it is set, as
-in sentry-python.
+(L</set_user>) is scrubbed like C<extra>: its
+C<username> or C<email> is sent as it is set unless the list names it,
+and then C<[Filtered]> without L</send_default_pii>.
 
 =head3 event_scrubber
 
@@ -1696,7 +1707,12 @@ name a container after its service instead of its random host name).
 A number between 0 and 1: the share of error and message events that is
 sent. Defaults to the C<SENTRY_SAMPLE_RATE> environment variable, else 1
 (all). Spans are sampled with
-L</traces_sample_rate>.
+L</traces_sample_rate>. As the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/#event-pipeline>
+orders it, sampling comes last, after the event processors,
+L</ignore_errors> and L</before_send>: an error they drop never counts for
+the session (see L</RELEASE HEALTH>), one sampling drops does. Sampling
+saves sending, not the work on the event before it.
 
 =head3 in_app_include, in_app_exclude
 
@@ -1815,7 +1831,8 @@ class and its subclasses, or the full type the event reports (e.g.
 C<HASH>, C<Error>, C<DBI::Error[40001]> or
 C<DBIx::Class::Exception[40001]>); a regex is matched against the exception's
 value (see L</capture_exception>) and its message as thrown, with the place
-perl appends.
+perl appends. Applied to the event as the event processors left it,
+before L</before_send>.
 
 =head3 ignore_spans
 
@@ -2256,16 +2273,21 @@ Captures a manually created event and sends it to Sentry.
 
 Sends L<feedback|https://develop.sentry.dev/sdk/telemetry/feedbacks/> of a
 user, e.g. from a feedback form, which Sentry shows under User Feedback and
-with the event of C<associated_event_id>. Only C<message> is required; it
-is cut at 4096 characters. Feedback gets the data of the scopes, their
-attachments, and those of the optional hint:
+with the event of C<associated_event_id>. Only C<message> is required.
+Feedback gets the data of the scopes, their attachments, and those of the
+optional hint:
 
   Sentry::SDK->capture_feedback({ message => $text },
     { attachments => [{ bytes => $screenshot, filename => 'screen.png' }] });
 
 It is neither sampled nor passed to L</before_send>, but to
-L</before_send_feedback>. Returns the event id, C<undef> if nothing was
-sent; L</last_event_id> stays as it is.
+L</before_send_feedback>. Then it is validated as it would be sent, as
+L<the spec|https://develop.sentry.dev/sdk/telemetry/feedbacks/#input-validation>
+says: feedback without message, with a message of more than 4096
+characters (which Sentry rejects) or with an C<associated_event_id> that
+is no event id is dropped with a warning (client report reason
+C<invalid>). Returns the event id, C<undef> if nothing was sent;
+L</last_event_id> stays as it is.
 
 =head2 logger
 

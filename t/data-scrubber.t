@@ -7,6 +7,8 @@ use Local::Mock       qw(spy);
 use Sentry::Client;
 use Sentry::DataScrubber;
 use Sentry::Scope;
+use Sentry::SDK;
+use Sentry::Test;
 
 describe 'Sentry::DataScrubber' => sub {
   my $scrubber;
@@ -128,6 +130,35 @@ describe 'Sentry::DataScrubber' => sub {
             city         => 'H'
           },
           {%data},
+        ];
+    };
+
+    # The user is scrubbed like extra
+    it 'filters the user the application set as well' => sub {
+      my $user_sent = sub (%options) {
+        my $sentry = Sentry::Test->run(
+          { dsn => 'https://key@example.com/1', %options },
+          sub ($) {
+            Sentry::SDK->set_user(
+              { id => 7, username => 'jane', email => 'jane@example.com' });
+            Sentry::SDK->capture_message('hello');
+          }
+        );
+        return $sentry->last_event->{user};
+      };
+
+      is_deeply [
+        $user_sent->(pii_denylist => [qw(username email)]),
+        $user_sent->(
+          pii_denylist     => [qw(username email)],
+          send_default_pii => 1
+        ),
+        $user_sent->(),
+        ],
+        [
+          { id => 7, username => '[Filtered]', email => '[Filtered]' },
+          { id => 7, username => 'jane',       email => 'jane@example.com' },
+          { id => 7, username => 'jane',       email => 'jane@example.com' },
         ];
     };
 

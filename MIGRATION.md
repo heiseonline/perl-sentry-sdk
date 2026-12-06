@@ -835,7 +835,8 @@ decision instead of its own `traces_sample_rate`.
   what is reported. `init` no longer changes the hash it gets.
 - `get_options` of the client returns an immutable
   [`Sentry::Options`](https://metacpan.org/pod/Sentry::Options) with every
-  option: changing a value or reading an unknown name dies.
+  option and a read accessor for each: changing a value or reading an
+  unknown name dies.
 
   ```perl
   # 1.x
@@ -843,7 +844,7 @@ decision instead of its own `traces_sample_rate`.
 
   # 2.x: options go to init
   Sentry::SDK->init({ release => $release });
-  my $release = Sentry::SDK->get_client->get_options->{release};
+  my $release = Sentry::SDK->get_client->get_options->release;
   ```
 
 - `Sentry::Client->from_config` and `Sentry::Client->scope` (unused) are

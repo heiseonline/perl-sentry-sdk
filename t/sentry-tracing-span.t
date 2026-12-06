@@ -737,9 +737,16 @@ describe 'Spans' => sub {
       my $root  = Sentry::SDK->start_span({ name => 'job' });
       my $child = Sentry::SDK->start_span({ name => 'step' });
       $clock->advance(1);
-      $_->end for $child, $root;
-      is_deeply [map { $_->{attributes}{'messaging.destination.name'} }
-          sent()->@*], [undef, 'jobs'];
+      my $stderr = stderr_of { $_->end for $child, $root };
+      is_deeply [
+        [map { $_->{attributes}{'messaging.destination.name'} } sent()->@*],
+        $stderr
+        ],
+        [
+          [undef, 'jobs'],
+          '[Sentry] ERROR: Local::Queue failed to process the span, sending it'
+          . " as it is: failing\n"
+        ];
     };
 
     it 'attributes of every type, typed' => sub {

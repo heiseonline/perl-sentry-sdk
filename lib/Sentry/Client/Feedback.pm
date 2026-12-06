@@ -3,7 +3,6 @@ use Sentry::Base;
 
 use Sentry::Logger   qw(logger);
 use Sentry::Severity ();
-use Sentry::Util     qw(truncate);
 
 # https://develop.sentry.dev/sdk/telemetry/feedbacks/
 use constant _FIELDS => {
@@ -17,35 +16,14 @@ use constant _FIELDS => {
 # Sentry rejects longer messages
 use constant _MAX_LENGTH => 4096;
 
-# The feedback event of the application's fields, undef if it cannot be
-# sent. What can be repaired is, with a warning: feedback is typed by a
-# user, it must not be lost over a detail.
+# The feedback event of the application's fields. Unknown fields are left
+# out with a warning; whether it can be sent is decided as it is sent (see
+# validated), after the hooks.
 sub event ($class, $feedback) {
   my %feedback = $feedback->%*;
   if (my @unknown = sort grep { !_FIELDS->{$_} } keys %feedback) {
     logger->warn("Ignoring unknown feedback fields @unknown");
     delete @feedback{@unknown};
-  }
-  if (!defined $feedback{message} || $feedback{message} !~ /\S/) {
-    logger->warn('Dropping feedback without message');
-    return undef;
-  }
-  if (length $feedback{message} > _MAX_LENGTH) {
-    logger->warn('Cutting the feedback message at '
-        . _MAX_LENGTH
-        . ' characters, Sentry rejects longer ones');
-    $feedback{message} = truncate("$feedback{message}", _MAX_LENGTH);
-  }
-  if (defined $feedback{associated_event_id}) {
-    my $id = $feedback{associated_event_id} =~ tr/-//dr;
-    if ($id =~ /\A[0-9a-fA-F]{32}\z/) {
-      $feedback{associated_event_id} = lc $id;
-    } else {
-      logger->warn(
-        "Ignoring associated_event_id '$feedback{associated_event_id}': no event id"
-      );
-      delete $feedback{associated_event_id};
-    }
   }
 
   return {
@@ -56,6 +34,37 @@ sub event ($class, $feedback) {
         map  { (_FIELDS->{$_} => "$feedback{$_}") }
         grep { defined $feedback{$_} } keys %feedback
       }
+    },
+  };
+}
+
+# https://develop.sentry.dev/sdk/telemetry/feedbacks/#input-validation:
+# the event as it is sent, with the associated event id in the form Sentry
+# takes, or undef and why it cannot be sent
+sub validated ($class, $event) {
+  my $contexts = $event->{contexts};
+  my $feedback = ref $contexts eq 'HASH' && $contexts->{feedback};
+  return (undef, 'it has no feedback context') if ref $feedback ne 'HASH';
+
+  my $message = $feedback->{message};
+  return (undef, 'it has no message')
+    if !defined $message || ref $message || $message !~ /\S/;
+  return (undef,
+        'its message is longer than '
+      . _MAX_LENGTH
+      . ' characters, which Sentry rejects')
+    if length $message > _MAX_LENGTH;
+
+  my $associated = $feedback->{associated_event_id};
+  return $event if !defined $associated;
+  my $id = ref $associated ? '' : $associated =~ tr/-//dr;
+  return (undef, "its associated_event_id '$associated' is no event id")
+    if $id !~ /\A[0-9a-fA-F]{32}\z/;
+  return {
+    $event->%*,
+    contexts => {
+      $contexts->%*,
+      feedback => { $feedback->%*, associated_event_id => lc $id }
     },
   };
 }
@@ -72,7 +81,10 @@ Sentry::Client::Feedback - Internal: the event of user feedback
 
 Internal; not part of the public API, may change without notice.
 C<< Sentry::Client::Feedback->event(\%feedback) >> returns the feedback
-event of the fields of L<Sentry::SDK/"capture_feedback">, or C<undef>
-(with a warning) if it has no message.
+event of the fields of L<Sentry::SDK/"capture_feedback">;
+C<< Sentry::Client::Feedback->validated($event) >> returns the event as
+it can be sent, or C<undef> and the reason why it cannot (no message, a
+message of more than 4096 characters, an associated event id that is
+none).
 
 =cut

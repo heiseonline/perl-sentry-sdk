@@ -54,6 +54,29 @@ my %DEFAULTS = (
 );
 
 describe 'Sentry::Options' => sub {
+  describe 'accessors' => sub {
+    my $options = Sentry::Options->new({ traces_sample_rate => 0.25 });
+
+    # _metadata is the SDK's
+    it 'read every option' => sub {
+      my @names = grep { !/\A_/ } keys $options->%*;
+      is_deeply {
+        map { ($_ => $options->$_) } @names
+      }, { map { ($_ => $options->{$_}) } @names };
+    };
+
+    it 'die on a misspelled name' => sub {
+      ok !eval { $options->traces_sample_rat; 1 };
+      like $@, qr/\ACan't locate object method "traces_sample_rat"/;
+    };
+
+    it 'set nothing' => sub {
+      ok !eval { $options->traces_sample_rate(1); 1 };
+      is_deeply [$@ =~ /\A(Too many arguments)/,
+        $options->traces_sample_rate], ['Too many arguments', 0.25];
+    };
+  };
+
   it 'fills in defaults' => sub {
     is_deeply normalized_with_warnings({
       dsn => 'https://key@example.com/1' }),

@@ -16,6 +16,7 @@ use constant {
   EVENT_PROCESSOR    => 'event_processor',
   IGNORED            => 'ignored',
   INTERNAL_SDK_ERROR => 'internal_sdk_error',
+  INVALID            => 'invalid',
   NETWORK_ERROR      => 'network_error',
   QUEUE_OVERFLOW     => 'queue_overflow',
   RATELIMIT_BACKOFF  => 'ratelimit_backoff',
@@ -24,7 +25,7 @@ use constant {
 };
 
 our @EXPORT_OK = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CALLBACK_ERROR
-  EVENT_PROCESSOR IGNORED INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
+  EVENT_PROCESSOR IGNORED INTERNAL_SDK_ERROR INVALID NETWORK_ERROR QUEUE_OVERFLOW
   RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
 
 has _quantities => sub { {} };    # reason => category => quantity

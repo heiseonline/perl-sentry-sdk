@@ -145,7 +145,8 @@ describe 'Sentry::Integration::Future with '
         message_event(
           message     => 'finished',
           tags        => { unit => 'job' },
-          breadcrumbs => [{ message => 'started', timestamp => timestamp() }],
+          breadcrumbs =>
+          { values => [{ message => 'started', timestamp => timestamp() }] },
         )
       ];
     };

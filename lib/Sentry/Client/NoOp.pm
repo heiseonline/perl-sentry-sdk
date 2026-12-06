@@ -10,12 +10,10 @@ sub integrations ($self) { [] }
 
 sub is_active ($self) {0}
 
-# Breadcrumbs collected before init are limited like those after it.
-# Not cached: web servers may pass SENTRY_* variables with a FastCGI request.
+# The defaults: a disabled SDK records nothing the options would limit
 sub get_options ($self) {
-  my $from_env = Sentry::Options->with_env({});
-  return Sentry::Options->new(
-    { max_breadcrumbs => $from_env->{max_breadcrumbs} });
+  state $options = Sentry::Options->new;
+  return $options;
 }
 
 sub get_integration ($self, $class) {undef}

@@ -18,8 +18,9 @@ use Sentry::Try                      qw(try_catch);
 # and into the buffer. What is not to be sent was never recorded (see
 # ignore_spans), unless its root span was ignored later.
 
-# A Sentry::Client::Sender and Sentry::Client::Buffers; the integrations
-# overriding process_span
+# The client's options (read-only), its Sentry::Client::Sender and
+# Sentry::Client::Buffers; the integrations overriding process_span
+has options => sub { die 'options is required' };
 has [qw(sender buffers)];
 has integrations => sub { [] };
 
@@ -31,8 +32,9 @@ has integration_names => sub {
 
 # $scope: the scopes in effect merged (client, contexts, request, tags,
 # user). $client goes to process_span.
-sub capture ($self, $options, $span, $scope, $client) {
-  my $root = $span->root_span;
+sub capture ($self, $span, $scope, $client) {
+  my $options = $self->options;
+  my $root    = $span->root_span;
   return $self->sender->record_lost_event(IGNORED, span => 1)
     if $root->is_ignored;
 
@@ -40,18 +42,18 @@ sub capture ($self, $options, $span, $scope, $client) {
   my $request = _request($root, $scope);
 
   _set_missing($payload->{attributes},
-    $self->_common_attributes($options, $root, $scope, $request));
+    $self->_common_attributes($root, $scope, $request));
   _set_missing($payload->{attributes},
-    $self->_root_attributes($options, $root, $scope, $request))
+    $self->_root_attributes($root, $scope, $request))
     if $payload->{is_segment};
 
   for my $integration ($self->integrations->@*) {
     try_catch(
       sub { $integration->process_span($payload, $client) },
       sub ($error) {
-        logger->log(
+        logger->error(
           ref($integration)
-            . " failed to process the span, keeping it as it was: $error");
+            . " failed to process the span, sending it as it is: $error");
       }
     );
   }
@@ -83,9 +85,10 @@ sub _root_name ($root) {
 # https://develop.sentry.dev/sdk/telemetry/spans/#common-attribute-keys
 # The user as with events: the application set it, whatever
 # send_default_pii says
-sub _common_attributes ($self, $options, $root, $scope, $request) {
-  my $sdk  = $self->sender->sdk // {};
-  my $user = $scope->user       // {};
+sub _common_attributes ($self, $root, $scope, $request) {
+  my $options = $self->options;
+  my $sdk     = $self->sender->sdk // {};
+  my $user    = $scope->user       // {};
   return (
     'sentry.segment.name'    => _root_name($root),
     'sentry.segment.id'      => "@{[ $root->span_id ]}",
@@ -108,7 +111,8 @@ sub _common_attributes ($self, $options, $root, $scope, $request) {
 # What transactions carried, on the root span (as Relay maps them): the
 # source of the name, the server, the contexts known to Sentry's
 # conventions, the request, the tags
-sub _root_attributes ($self, $options, $root, $scope, $request) {
+sub _root_attributes ($self, $root, $scope, $request) {
+  my $options  = $self->options;
   my $contexts = $scope->contexts      // {};
   my $runtime  = $contexts->{runtime}  // _runtime();
   my $response = $contexts->{response} // {};

@@ -145,43 +145,66 @@ describe 'Sentry::SDK->capture_feedback' => sub {
       ];
   };
 
-  it 'drops feedback without message, reports what it fixes' => sub {
+  # https://develop.sentry.dev/sdk/telemetry/feedbacks/: validated as
+  # sent, after the hooks; what fails is dropped and counted
+  it 'drops invalid feedback, counted, and reports what it fixes' => sub {
     my (@ids, $stderr);
     $stderr = stderr_of {
       @ids = map { Sentry::SDK->capture_feedback($_) } { name => 'Jane' },
-        { message => " \n" };
-      Sentry::SDK->capture_feedback({
-        message             => 'x' x 5000,
-        mood                => 'bad',
-        associated_event_id => 'not-an-id',
-      });
-      Sentry::SDK->capture_feedback({
-        message             => 'linked',
-        associated_event_id => '9EC79C33-ec99-42ab-8353-589fcb2e04dc',
-      });
+        { message => " \n" }, { message => 'x' x 4097, mood => 'bad' },
+        { message => 'linked', associated_event_id => 'not-an-id' },
+        { message => 'x' x 4096 },
+        {
+          message             => 'linked',
+          associated_event_id => '9EC79C33-ec99-42ab-8353-589fcb2e04dc',
+        };
     };
-    my @feedback
-      = map { $_->payload->{contexts}{feedback} }
-      grep  { $_->type eq 'feedback' }
-      map   { $_->items->@* } $transport->envelopes->@*;
 
     is_deeply [
-      \@ids,
-      [map { [length $_->{message}, $_->{associated_event_id}] } @feedback],
-      [split /\n/, $stderr]
+      [map {defined} @ids],
+      [
+        map { [length $_->{message}, $_->{associated_event_id}] }
+        map { $_->{contexts}{feedback} } $transport->feedback->@*
+      ],
+      [split /\n/, $stderr],
+      $transport->discarded_events
       ],
       [
-        [undef,         undef],
+        [!!0, !!0, !!0, !!0, !!1, !!1],
         [[4096, undef], [6, '9ec79c33ec9942ab8353589fcb2e04dc']],
         [
-          '[Sentry] WARNING: Dropping feedback without message',
+          '[Sentry] WARNING: Dropping feedback: it has no message',
           '[Sentry] WARNING: Ignoring unknown feedback fields mood',
-          '[Sentry] WARNING: Cutting the feedback message at 4096 characters, '
-          . 'Sentry rejects longer ones',
-          q{[Sentry] WARNING: Ignoring associated_event_id 'not-an-id': }
-          . 'no event id',
-        ]
+          '[Sentry] WARNING: Dropping feedback: its message is longer than'
+          . ' 4096 characters, which Sentry rejects',
+          q{[Sentry] WARNING: Dropping feedback: its associated_event_id }
+          . q{'not-an-id' is no event id},
+        ],
+        [{ reason => 'invalid', category => 'feedback', quantity => 4 }]
       ];
+  };
+
+  # The limit of the spec, not max_value_length
+  it 'sends messages up to 4096 characters whole' => sub {
+    init(max_value_length => 10);
+
+    Sentry::SDK->capture_feedback({ message => 'x' x 4096 });
+
+    is length $transport->feedback->[0]{contexts}{feedback}{message}, 4096;
+  };
+
+  it 'validates what before_send_feedback returns' => sub {
+    init(
+      before_send_feedback => sub ($event, $hint) {
+        $event->{contexts}{feedback}{message} //= 'added';
+        return $event;
+      }
+    );
+
+    my $id = Sentry::SDK->capture_feedback({ name => 'Jane' });
+
+    is_deeply [defined $id, $transport->feedback->[0]{contexts}{feedback}],
+      [!!1, { name => 'Jane', message => 'added' }];
   };
 };
 

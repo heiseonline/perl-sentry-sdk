@@ -188,9 +188,9 @@ describe 'Grouping' => sub {
       },
     );
 
-    is_deeply(
-      Sentry::SDK->get_client->_grouped_by_context_line(\%transaction),
-      \%transaction);
+    Sentry::SDK->capture_event(\%transaction);
+
+    is_deeply fingerprints(), [undef];
   };
 
   describe 'of a Mojolicious application' => sub {
