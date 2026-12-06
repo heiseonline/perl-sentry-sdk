@@ -273,9 +273,9 @@ sub _status_of ($header) {
   return $header && $header->ended ? $header->http_status : undef;
 }
 
-# A failed request crashed by the unhandled error captured, as in
-# sentry-python: an error dropped by ignore_errors or before_send leaves
-# the session alone, as the protocol says
+# The session knows from the events captured whether the request failed:
+# an error dropped by ignore_errors or before_send leaves it alone, as the
+# protocol says. One its process died of has been sent already.
 sub _end_session ($self) {
   my $session = $self->session or return;
   $self->session(undef);

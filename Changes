@@ -321,9 +321,22 @@ Revision history for Sentry-SDK
     - Sentry::Test keeps the options it forces and those the application
       gave last itself: Sentry::Options->force, with_forced and
       last_given are gone.
+    - Release health follows version 1.7 of the session protocol: the
+      crash-free rate counts only crashes of the process. A request that
+      died of an exception an integration captured ends as unhandled
+      instead of crashed: its process went on. Only an exception the
+      process dies of crashes a session, also one reported before or
+      captured by a framework integration. A program sends its crashed
+      session with the event of the exception, so that both arrive, also
+      if sending at exit fails. Errors count from level error on,
+      exceptions too: one captured at level warning no longer makes a
+      session errored. Every event names the session's user, not only
+      error events.
 
   Fixes
 
+    - The sessions of requests are counted per user, too: Sentry showed
+      no crash-free rate of users for web applications.
     - A request that failed in the SDK or its HTTP client rather than on
       the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
       URL, proxy or CA bundle, a response body beyond what the SDK keeps,

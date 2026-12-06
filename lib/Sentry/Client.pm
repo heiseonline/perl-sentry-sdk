@@ -533,11 +533,10 @@ sub capture_check_in ($self, $check_in) {
 }
 
 # Spec of release health: errors dropped by sampling or rate limits count,
-# those dropped by ignore_errors, event processors and before_send don't
-sub _count_for_session ($event, $scope, %how) {
-  my $session = $scope && $scope->session or return;
-  $session->record_event($event, %how);
-  return;
+# those dropped by ignore_errors, event processors and before_send don't.
+# Returns the session update to send with the event (a crash).
+sub _update_session ($self, $event, $scope, %how) {
+  return $self->_release_health->record_event($scope, $event, %how);
 }
 
 # The parts of the event filled with arbitrary data by the application or
@@ -781,7 +780,8 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
     return $self->_discard(EVENT_PROCESSOR, 'ignore_errors', $event)
       if $self->_is_ignored_error($event, $hint);
     if (random() >= $options->{sample_rate}) {
-      _count_for_session($event, $scope, %how);
+      my @session_update = $self->_update_session($event, $scope, %how);
+      $self->_sender->send_items(@session_update) if @session_update;
       return $self->_discard(SAMPLE_RATE, 'sample_rate', $event);
     }
   }
@@ -804,10 +804,11 @@ sub _process_event ($self, $event, $hint, $scope, %how) {
   $prepared = _with_normalized_tags($prepared);
   $prepared = $self->_grouped_by_context_line($prepared);
 
-  _count_for_session($prepared, $scope, %how) if !$is_feedback;
+  my @session_update
+    = $is_feedback ? () : $self->_update_session($prepared, $scope, %how);
 
   $self->_send_event(_extract_sampling_context($prepared),
-    $hint->{attachments});
+    $hint->{attachments}, @session_update);
 
   return $prepared->{event_id};
 }
@@ -871,12 +872,14 @@ sub _first_exception ($event) {
   return ref $exception eq 'HASH' && ($exception->{values} // [])->[0];
 }
 
-sub _send_event ($self, $event, $sampling_context, $attachments) {
+# @items: sent along, e.g. the update of a session the event crashed
+sub _send_event ($self, $event, $sampling_context, $attachments, @items) {
   my $sent = without_empty($event);
 
   # before_send may have added attachments as hashes, too
   my $max_size = $self->_options->{max_attachment_size};
-  my @items    = grep {defined}
+  push @items,
+    grep {defined}
     map { _attachment_item($_, $max_size) } ($attachments // [])->@*;
   $self->transport->send_envelope(Sentry::Envelope->for_event(
     $sent, $self->_dsn, $sampling_context, @items

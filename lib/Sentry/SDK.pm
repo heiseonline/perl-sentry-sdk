@@ -1066,22 +1066,28 @@ Own integrations are written with L<Sentry::Integration::Base>.
 
 With a L</release>, the SDK sends
 L<sessions|https://develop.sentry.dev/sdk/telemetry/sessions/>, from which
-Sentry shows the health of a release: how many runs or requests had errors
-or crashed. This needs no configuration (L</auto_session_tracking>).
+Sentry shows the health of a release: how many runs or requests had errors,
+died of an unhandled one or crashed, by sessions and by users. This needs no
+configuration (L</auto_session_tracking>).
 
 =over
 
 =item web applications
 
-Each request is a session (request mode), as in sentry-python: an error
-event captured during the request makes it errored, an exception the
-request died with (which the integrations capture as unhandled) crashed.
-Sessions are counted per minute, release and environment and sent as one
+Each request is a session (request mode, see
+L<session modes|https://develop.sentry.dev/sdk/telemetry/sessions/#session-modes>):
+an error event captured during the request makes it errored, an exception
+the request died with (which the integrations capture as unhandled)
+C<unhandled>, as the process went on; C<crashed> only if the process died
+of it (e.g. under CGI, or a FastCGI loop without C<eval>; see
+L<terminal states|https://develop.sentry.dev/sdk/telemetry/sessions/#terminal-states>
+and L<Sentry::Integration::DieHandler>). Sessions are counted per minute,
+user (see L</"set_user">), release and environment and sent as one
 C<sessions> item through the transport (the sender process where there is
-one): at the end of a request a minute or more after the first pending
-one, with every L</flush>, and at exit. Without a thread, a worker that
-waits for requests keeps them until its next request or its exit; one
-waiting in an L<AnyEvent> loop (Twiggy) sends them once due (see
+one): at the end of a request a minute or more after the first pending one,
+with every L</flush>, and at exit. Without a thread, a worker that waits
+for requests keeps them until its next request or its exit; one waiting in
+an L<AnyEvent> loop (Twiggy) sends them once due (see
 L<Sentry::Integration::AnyEvent>). A process ended by a signal it does not
 handle never reaches its exit and loses what it kept: Twiggy has no handler
 for C<TERM>, the signal of systemd and C<docker stop>, so give it one:
@@ -1096,34 +1102,41 @@ hypnotoad), mod_perl, FastCGI and CGI::Application under CGI.
 =item other programs
 
 Scripts, cron jobs, workers: the run of the program is one session
-(application mode, which sentry-python does not start on its own, but
-other SDKs do for applications), started by L</init> and ended at exit,
-as C<exited> or, after an uncaught exception, as C<crashed>; it counts the errors
-captured meanwhile. It is sent at exit (or by L</close>) as a C<session>
-item. A child forked without C<exec> does not end the session of its
-parent. A program that turns out to serve web requests sends no session of
-its own, only those of the requests: also the parent process of
+(application mode), started by L</init> and ended at exit, as C<exited>, as
+C<unhandled> after an error captured as unhandled that the program survived
+(e.g. one of a L<Mojo::IOLoop> callback), or as C<crashed> after an
+uncaught exception, which ends it at once; it counts the errors captured
+meanwhile. It is sent at exit (or by L</close>) as a C<session> item, a
+crashed one with the event of the exception: both arrive, also if sending
+at exit fails. A child forked without C<exec> does not end the session of
+its parent. A program that turns out to serve web requests sends no session
+of its own, only those of the requests: also the parent process of
 preforking servers, which serves none itself. Applications with
-L<Mojolicious::Plugin::SentrySDK> count as web applications from the
-start: their commands (hypnotoad hot deploys and stops, C<routes>,
-C<eval>, job queue workers) send no session.
+L<Mojolicious::Plugin::SentrySDK> count as web applications from the start:
+their commands (hypnotoad hot deploys and stops, C<routes>, C<eval>, job
+queue workers) send no session.
 
 =back
 
-Error events count when they carry an exception (at any level, as in
-sentry-python), or were captured with L</capture_event> at level C<error>
-or C<fatal>; messages and log records never do. Events dropped by
-L</ignore_errors>, event processors or L</before_send> do not count, those
-dropped by rate limits do, and so do those dropped by L</sample_rate>:
-the SDK samples before running event processors and L</before_send>,
-so an error those would drop counts if sampling drops it first. A program
-that is killed (C<kill -9>, C<POSIX::_exit>) sends no session, nor does a
-request the integration never sees the end of.
+Events at level C<error> or C<fatal> count as errors (an event without
+level is one at C<error>), but messages (L</capture_message>) and log
+records never do unless they carry an exception; an exception at level
+C<warning> does not count either (see
+L<error counting|https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting>).
+Events dropped by L</ignore_errors>, event processors or L</before_send> do
+not count (the session of a process that dies of an exception crashes all
+the same), those dropped by rate limits do, and so do those dropped by
+L</sample_rate>: the SDK samples before running event processors and
+L</before_send>, so an error those would drop counts if sampling drops it
+first. A program that is killed (C<kill -9>, C<POSIX::_exit>) sends no
+session, nor does a request the integration never sees the end of.
 
 A session names its user by the C<id> of L</set_user>, else the
 C<username>, else the C<email> (as C<did>), whatever L</send_default_pii>
-says, as sentry-python and sentry-javascript do; set an id to send no
-address there.
+says; set an id to send no address there. Sentry hashes it before storing
+it and computes the crash-free rate of users from it, for requests, too
+(see
+L<pre-aggregation|https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation>).
 
 Sessions are rate limited and counted in client reports as data category
 C<session>.
@@ -2616,10 +2629,10 @@ without being caught.
   Sentry::SDK->end_session;      # e.g. before a long idle phase
   Sentry::SDK->start_session;
 
-End the session of the program (as C<exited>, unless it crashed) and
-start a new one, ending the current one first. For long running programs
-whose work comes in phases, see L</"RELEASE HEALTH">; L</init> starts the
-first one.
+End the session of the program (as C<exited>, or as C<unhandled> after an
+unhandled error; one that crashed has ended already) and start a new one,
+ending the current one first. For long running programs whose work comes in
+phases, see L</"RELEASE HEALTH">; L</init> starts the first one.
 
 =head1 AUTHOR
 

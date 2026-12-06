@@ -407,9 +407,9 @@ says.
   #    aggregates => [{ started => ..., exited => 2, errored => 1 }] }]
 
 The counts of the request sessions of servers sent, per release,
-environment and minute. Sends the ended sessions the client still holds
-first, which it would otherwise count for a minute (not while a
-L<Sentry::Test::Clock> is frozen, see L</sessions>).
+environment, minute and user (C<did>, if known). Sends the ended sessions
+the client still holds first, which it would otherwise count for a minute
+(not while a L<Sentry::Test::Clock> is frozen, see L</sessions>).
 
 =head2 feedback
 

@@ -455,7 +455,7 @@ subtest 'integrations beyond the common stack' => sub {
 };
 
 # A session per request, none of the processes that serve them, and one per
-# run of a job; those with an error event errored or crashed
+# run of a job; those with an error event errored, unhandled or crashed
 subtest 'release health' => sub {
   # The jobs that send no root span: the failing ones and the stock alert,
   # whose message (event type default) leaves its session healthy
@@ -469,18 +469,18 @@ subtest 'release health' => sub {
   my $deadline = time + WAIT_SENTRY;
   while (1) {
     %status = sessions($ENV{SENTRY_RELEASE});
-    last if sum0(@status{qw(healthy errored crashed abnormal)}) >= $expected{total}
+    last if sum0(@status{qw(healthy errored unhandled crashed abnormal)}) >= $expected{total}
       || time > $deadline;
     sleep POLL_SECONDS;
   }
-  is sum0(@status{qw(healthy errored crashed abnormal)}), $expected{total}, 'one session per root span of a request or job'
+  is sum0(@status{qw(healthy errored unhandled crashed abnormal)}), $expected{total}, 'one session per root span of a request or job'
     or diag explain \%status;
-  is $status{errored} + $status{crashed}, $expected{unhealthy},
-    'errored or crashed: one per error event' or diag explain \%status;
+  is sum0(@status{qw(errored unhandled crashed)}), $expected{unhealthy},
+    'errored, unhandled or crashed: one per error event' or diag explain \%status;
   is $status{abnormal}, 0, 'none abnormal';
 
   my %control = sessions("$ENV{SENTRY_RELEASE}-control");
-  is sum0(@control{qw(healthy errored crashed abnormal)}), 0,
+  is sum0(@control{qw(healthy errored unhandled crashed abnormal)}), 0,
     'none from hypnotoad controlling the server';
 };
 
@@ -1586,7 +1586,7 @@ sub sessions ($release) {
     field   => 'sum(session)', groupBy => 'session.status', query => "release:$release",
   });
   return (
-    (map { ($_ => 0) } qw(healthy errored crashed abnormal)),
+    (map { ($_ => 0) } qw(healthy errored unhandled crashed abnormal)),
     map { ($_->{by}{'session.status'} => $_->{totals}{'sum(session)'}) }
       api("organizations/$org/sessions/?$query")->{groups}->@*,
   );

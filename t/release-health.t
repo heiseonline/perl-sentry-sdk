@@ -31,10 +31,22 @@ sub sessions () {
     map { $_->items->@* } $transport->envelopes->@*];
 }
 
-sub capture_unhandled ($exception) {
+sub capture_unhandled ($exception, $level = 'error') {
   Sentry::Scope->get_current_scope->capture_exception($exception,
-    { mechanism => { type => 'test', handled => 0 } });
+    { mechanism => { type => 'test', handled => 0 }, level => $level });
   return;
+}
+
+# An unhandled exception the process dies of, as the die handler sees it
+sub capture_crash ($exception) {
+  stub('Sentry::Process', 'is_dying', sub ($) { !!1 });
+  capture_unhandled($exception);
+  return;
+}
+
+# The types of the items of each envelope
+sub envelopes () {
+  return [map { [map { $_->type } $_->items->@*] } $transport->envelopes->@*];
 }
 
 # The session of the program; ($n) the nth the test started, which
@@ -134,13 +146,93 @@ describe 'Release health' => sub {
         ];
     };
 
-    it 'crashes with an unhandled exception' => sub {
+    # The program went on
+    it 'ends as unhandled after an unhandled exception' => sub {
       init();
-      capture_unhandled("uncaught\n");
+      capture_unhandled("unhandled\n");
+      Sentry::SDK->capture_exception("handled\n");
       Sentry::SDK->close;
 
       is_deeply sessions,
-        [application_session(1, errors => 1, status => 'crashed')];
+        [application_session(1, errors => 2, status => 'unhandled')];
+    };
+
+    # Both must arrive, also if the network fails while the process ends
+    it 'crashes with one the process dies of, sent with its event' => sub {
+      init();
+      capture_crash("crash\n");
+      my $at_crash = envelopes;
+      Sentry::SDK->capture_exception("after the crash\n");
+      Sentry::SDK->close;
+
+      is_deeply [$at_crash, envelopes, sessions],
+        [
+          [['event', 'session']],
+          [['event', 'session'], ['event']],
+          [application_session(1, errors => 1, status => 'crashed')]
+        ];
+    };
+
+    it 'sends a crash dropped by sampling without its event' => sub {
+      init(sample_rate => 0);
+      capture_crash("crash\n");
+      my $at_crash = envelopes;
+      Sentry::SDK->close;
+
+      is_deeply [$at_crash, sessions],
+        [
+          [['session']],
+          [application_session(1, errors => 1, status => 'crashed')]
+        ];
+    };
+
+    # The die handler crashes it all the same, see 'at exit'
+    it 'is not crashed by an event before_send drops' => sub {
+      init(before_send => sub ($event, $hint) {undef});
+      capture_crash("crash\n");
+      my $at_crash = envelopes;
+      Sentry::SDK->close;
+
+      is_deeply [$at_crash, sessions], [[], [application_session(1)]];
+    };
+
+    it 'leaves the crash of a parent session to the parent' => sub {
+      init();
+      my $session = Sentry::Scope->get_isolation_scope->session;
+      $session->owner($session->owner + 1);
+      capture_crash("crash\n");
+      Sentry::SDK->close;
+
+      is_deeply envelopes, [['event']];
+    };
+
+    it 'leaves the crash of a web application out' => sub {
+      init();
+      Sentry::Runtime->runs_web_application;
+      capture_crash("crash\n");
+      Sentry::SDK->close;
+
+      is_deeply envelopes, [['event']];
+    };
+
+    it 'leaves a crash after close out' => sub {
+      init();
+      my $client  = Sentry::SDK->get_client;
+      my $session = Sentry::Scope->get_isolation_scope->session;
+      $client->close;
+      $transport->clear;
+      $client->end_session($session, 'crashed');
+
+      is_deeply envelopes, [];
+    };
+
+    it 'does not count errors below level error' => sub {
+      init();
+      Sentry::SDK->capture_exception("a warning\n", { level => 'warning' });
+      capture_unhandled("unhandled warning\n", 'warning');
+      Sentry::SDK->close;
+
+      is_deeply sessions, [application_session(1)];
     };
 
     it 'counts errors dropped by sampling, but not filtered ones' => sub {
@@ -266,7 +358,38 @@ describe 'Release health' => sub {
       Sentry::SDK->flush;
 
       is_deeply [$before, sessions],
-        [[], [request_sessions({ exited => 3, errored => 1, crashed => 1 })]];
+        [[], [request_sessions({ exited => 3, errored => 1, unhandled => 1 })]];
+    };
+
+    # E.g. a CGI script dying, which ends its process
+    it 'counts a request its process died with as crashed' => sub {
+      init();
+      request(sub ($request) {
+        capture_crash("crash\n");
+        Sentry::SDK->capture_exception("after the crash\n");
+      });
+      Sentry::SDK->flush;
+
+      is_deeply sessions, [request_sessions({ crashed => 1 })];
+    };
+
+    it 'counts them per user' => sub {
+      init();
+      request(sub ($) { Sentry::SDK->set_user({ id => 7 }) });
+      request(sub ($) {
+        Sentry::SDK->set_user({ id => 7 });
+        Sentry::SDK->capture_exception("handled\n");
+      });
+      request();
+      Sentry::SDK->flush;
+
+      is_deeply sessions,
+        [
+          request_sessions(
+            { exited => 1 },
+            { did    => '7', exited => 1, errored => 1 }
+          )
+        ];
     };
 
     it 'sends them at the end of a request at most every minute' => sub {
@@ -358,6 +481,59 @@ describe 'Release health' => sub {
 
     it 'ends it as crashed with an uncaught exception' => sub {
       is_deeply $run->('die "uncaught\n"'), [255, [['session', 'crashed']]];
+    };
+
+    # Reported before: no event tells of the crash
+    it 'ends it as crashed with an uncaught exception reported before' =>
+      sub {
+        is_deeply $run->(
+          'my $e = "reported\n"; Sentry::SDK->capture_exception($e); die $e'),
+        [255, [['session', 'crashed']]];
+      };
+
+    # The process died: no event needed
+    it 'ends it as crashed with an uncaught exception before_send drops' =>
+      sub {
+        is_deeply $run->(<<~'PERL'),
+        Sentry::SDK->init({ transport => $transport, release => 'app@1.0',
+          before_send => sub { undef } });
+        die "uncaught\n";
+        PERL
+        [255, [['session', 'crashed']]];
+      };
+
+    # E.g. CGI::Application under CGI, whose integration captures it
+    it 'ends it as crashed with one an integration captures' => sub {
+      is_deeply $run->(<<~'PERL'),
+        require Sentry::Guard;
+        Sentry::Guard->capturing(
+          sub { die "uncaught\n" },
+          sub ($failed, $error) {
+            Sentry::SDK->capture_exception($error,
+              { mechanism => { type => 'test', handled => 0 } });
+          });
+        PERL
+        [255, [['session', 'crashed']]];
+    };
+
+    it 'sends the crash with the event of the exception' => sub {
+      my $program = <<~'PERL';
+        my $transport;
+        END {
+          print join(' ', map { $_->type } $_->items->@*), "\n"
+            for $transport->envelopes->@*;
+        }
+        use Sentry::SDK;
+        use Sentry::Transport::Memory;
+        $transport = Sentry::Transport::Memory->new;
+        Sentry::SDK->init({ transport => $transport, release => 'app@1.0' });
+        die "uncaught\n";
+        PERL
+      my ($stdout) = capture {
+        system $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $program;
+      };
+
+      is $stdout, "event session\n";
     };
 
     # E.g. a FastCGI loop left without Finish, whose END block runs after
