@@ -80,9 +80,9 @@ sub _wrap ($self, $package, $function) {
         = Sentry::Scope->get_client->get_integration(__PACKAGE__);
       my $spec = $integration && $integration->_by_name->{$name};
 
-      # Cheap unless a span is active
-      return $orig->(@_) if !$spec || !Sentry::Scope->get_active_span;
-      return $integration->_traced($spec, $orig, \@_);
+      my $parent = $spec && $integration->instrumentation->parent_span
+        or return $orig->(@_);
+      return $integration->_traced($spec, $parent, $orig, \@_);
     },
     __PACKAGE__
   );
@@ -92,8 +92,9 @@ sub _wrap ($self, $package, $function) {
 
 # The span is the active one during the call, so that spans of what the
 # function calls (queries, requests, other traced functions) nest in it
-sub _traced ($self, $spec, $orig, $args) {
-  return $self->instrumentation->in_active_span(
+sub _traced ($self, $spec, $parent, $orig, $args) {
+  return $self->instrumentation->in_active_child_span(
+    $parent,
     {
       op          => $spec->{op}          // 'function',
       description => $spec->{description} // $spec->{qualified_name},

@@ -326,7 +326,9 @@ Revision history for Sentry-SDK
       (https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing).
       The option event_scrubber scrubs extra, user and the variables of
       stack trace frames, and the attributes of logs and metrics; the body
-      of a log through its text method, if it has one.
+      of a log through its text method, if it has one. What integrations
+      collect is scrubbed by the options denylist, pii_denylist and
+      send_default_pii, not by a custom event_scrubber.
     - Span attributes use the keys of Sentry's conventions
       (https://develop.sentry.dev/sdk/telemetry/spans/#attribute-conventions):
       code.file.path and code.line.number (were code.filepath,

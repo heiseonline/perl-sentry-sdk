@@ -6,7 +6,6 @@ use Sentry::Instrumentation qw(guarded);
 use Scalar::Util qw(reftype);
 use Sentry::Integration::TemplateFrames
   qw(current_frames name_below restore_throw_in_template template_file);
-use Sentry::Scope                ();
 use Sentry::Stacktrace::Registry ();
 use Sentry::Try                  qw(try_catch);
 
@@ -79,9 +78,11 @@ sub install ($self) {
 # Renders in the template's span, so that spans and errors of the code it
 # calls (e.g. code refs in parameters) belong to it
 sub _in_template_span ($self, $op, $describe, $code) {
-  return $code->() if !$self->tracing || !Sentry::Scope->get_active_span;
+  my $instrumentation = $self->instrumentation;
+  my $parent          = $instrumentation->parent_span or return $code->();
 
-  return $self->instrumentation->in_active_span(
+  return $instrumentation->in_active_child_span(
+    $parent,
     { op => $op, description => guarded($describe), },
     sub ($) { $code->() },
   );

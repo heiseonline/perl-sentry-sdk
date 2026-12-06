@@ -6,7 +6,6 @@ use Sentry::Instrumentation qw(guarded);
 use Hash::Util::FieldHash qw(fieldhash);
 use Scalar::Util          qw(blessed);
 use Sentry::DataScrubber  ();
-use Sentry::Scope         ();
 
 # Its wrappers sit between the application and XML::LibXSLT: croak reports
 # the application's line, as without the SDK
@@ -60,11 +59,14 @@ sub install ($self) {
 # Spans and errors of code called while transforming (e.g. functions
 # registered with register_function) belong to the stylesheet's span
 sub _in_stylesheet_span ($self, $op, $name, $code) {
-  return $code->() if !$self->tracing || !Sentry::Scope->get_active_span;
+  my $instrumentation = $self->instrumentation;
+  my $parent          = $instrumentation->parent_span or return $code->();
 
-  return $self->instrumentation->in_active_span(
+  return $instrumentation->in_active_child_span(
+    $parent,
     { op => $op, description => $name },
-    sub ($) { $code->() });
+    sub ($) { $code->() }
+  );
 }
 
 # A file name, or a document, whose URI is its location; libxml2 makes up

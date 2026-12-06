@@ -324,6 +324,22 @@ describe 'Sentry::Integration::MojoLog' => sub {
       ];
   };
 
+  # What it collects is scrubbed when collected, whatever the event scrubber
+  it 'scrubs credentials in Sentry logs without event scrubber' => sub {
+    init(
+      sdk        => { enable_logs => 1, event_scrubber => 0 },
+      logs_level => 'info'
+    );
+    new_log(level => 'debug')
+      ->info('fetching', 'https://jane:pw@example.com/?token=t');
+
+    is_deeply integration_logs($transport),
+      [[
+        info => 'fetching https://example.com/?token=[Filtered]',
+        'main', 'auto.log.mojo_log'
+      ]];
+  };
+
   it 'records nothing if not enabled' => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({ transport => $transport, default_integrations => 0 });

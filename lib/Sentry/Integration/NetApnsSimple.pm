@@ -46,7 +46,8 @@ sub _notify ($integration, $orig, $apns, @args) {
   my $notifications = delete $Prepared{$apns} or return $orig->($apns, @args);
 
   guarded(sub {
-    my $parent = $integration->instrumentation->parent_span;
+    my $parent
+      = $integration->instrumentation->parent_span(scalar $notifications->@*);
     for my $i (0 .. $notifications->$#*) {
       $notifications->[$i]{parent} = $parent;
       $notifications->[$i]{next}   = $notifications->[$i + 1];

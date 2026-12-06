@@ -140,13 +140,17 @@ sub record ($self, $logger, $severity, $parts, $separator, %options) {
   return;
 }
 
-# https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes
+# https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes. What
+# the application logged is collected: scrubbed like the message of events.
 sub _send_log ($self, $logger, $severity, $message, $stack) {
+  my $scrubber = $self->instrumentation->scrubber;
   Sentry::Scope->get_current_scope->capture_log({
     level      => _LOG_LEVEL->{$severity},
-    body       => $message,
+    body       => $scrubber->text($message),
     attributes => {
-      $stack ? ('code.stacktrace' => join "\n", $stack->@*) : (),
+      $stack
+      ? ('code.stacktrace' => $scrubber->text(join "\n", $stack->@*))
+      : (),
       'logger.name'   => $logger,
       'sentry.origin' => $self->origin
     },
@@ -173,14 +177,16 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
     : {};
   Sentry::Stacktrace::Registry->mark_reported($exception) if defined $exception;
 
+  my $scrubber = $self->instrumentation->scrubber;
   Sentry::Scope->get_current_scope->capture_event(
     {
       $event->%*,
       level    => $severity,
       logger   => $logger,
-      logentry =>
-        { message => $self->instrumentation->scrubber->text($message) },
-      $stack ? (extra => { stack => [$stack->@*] }) : (),
+      logentry => { message => $scrubber->text($message) },
+      $stack
+      ? (extra => { stack => [map { $scrubber->text($_) } $stack->@*] })
+      : (),
     },
     { defined $exception ? (original_exception => $exception) : () }
   );

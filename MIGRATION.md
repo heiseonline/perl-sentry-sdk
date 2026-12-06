@@ -461,7 +461,7 @@ sub arguments ($class) { ($class->SUPER::arguments, qw(prefix)) }
 
 sub install ($self) {
   $self->patch('Foo', 'Foo', 'fetch', sub ($integration, $orig, @args) {
-    $integration->add_breadcrumb({ message => 'fetch' });
+    $integration->instrumentation->add_breadcrumb({ message => 'fetch' });
     return $orig->(@args);
   });
 }

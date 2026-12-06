@@ -39,11 +39,17 @@ sub add_query_source ($self, $span) {
 }
 
 # https://conventions.sentry.dev/attributes/db/#db-query-parameter-key:
-# bind values by their 0-based position, as strings
+# bind values by their 0-based position, as strings. References (arrays of
+# PostgreSQL, objects) are left to the normalizer of the attributes, whose
+# failures the application never sees.
 sub query_parameters ($self, $values) {
-  my @values = $values->@*;
-  return { map { ("db.query.parameter.$_" => "$values[$_]") }
-    grep { defined $values[$_] } 0 .. $#values };
+  my %parameters;
+  for my $position (0 .. $values->$#*) {
+    my $value = $values->[$position] // next;
+    $parameters{"db.query.parameter.$position"}
+      = ref $value ? $value : "$value";
+  }
+  return \%parameters;
 }
 
 1;
@@ -91,6 +97,7 @@ application's call is still on the stack. Does nothing without span.
 
 The bind values of a query as attributes
 C<db.query.parameter.E<lt>positionE<gt>>, as strings; undefined values are
-left out.
+left out, references are normalized like other attributes (see
+L<Sentry::Instrumentation/"scrubbed_attributes">).
 
 =cut

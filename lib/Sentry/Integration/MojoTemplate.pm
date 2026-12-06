@@ -113,11 +113,13 @@ sub install ($self) {
 sub _in_template_span ($self, $mojo_template, $render) {
   guarded(sub { _remember($mojo_template) });
 
-  return $self->_fix_exception($mojo_template, $render->())
-    if !$self->tracing || !Sentry::Scope->get_active_span;
+  my $instrumentation = $self->instrumentation;
+  my $parent          = $instrumentation->parent_span
+    or return $self->_fix_exception($mojo_template, $render->());
 
   # Errors raised while rendering belong to the template's span
-  return $self->instrumentation->in_active_span(
+  return $instrumentation->in_active_child_span(
+    $parent,
     {
       op          => 'template.render',
       description => _description($mojo_template->name),

@@ -53,6 +53,8 @@ L<Sentry::Instrumentation::HttpClient/"request">, already scrubbed.
 
 =head2 method
 
+The HTTP method.
+
 =head2 url
 
 Without user info, query and fragment.

@@ -280,8 +280,7 @@ sub _flush (@) {
 # The span ends when the parent gets the results
 sub _subprocess_span ($self, $parent) {
   my $span = guarded(sub {
-    return if !$self->tracing;
-    my $active = Sentry::Scope->get_active_span or return;
+    my $active = $self->instrumentation->parent_span or return;
     return $self->instrumentation->start_child_span($active,
       { op => 'subprocess', description => 'Mojo::IOLoop::Subprocess' });
   }) or return $parent;

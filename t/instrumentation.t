@@ -2,11 +2,12 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Errno                   ();
-use Local::Recorded         qw(attributes_of sent_spans start_root_span);
-use Local::Scopes           qw(fresh_scopes);
-use Sentry::Client          ();
-use Sentry::Instrumentation ();
+use Errno                       ();
+use Local::Recorded             qw(attributes_of sent_spans start_root_span);
+use Local::Scopes               qw(fresh_scopes);
+use Sentry::Client              ();
+use Sentry::Instrumentation     ();
+use Sentry::Instrumentation::Db ();
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Integration              ();
 use Sentry::Integration::Base        ();
@@ -264,6 +265,29 @@ describe 'parent_span()' => sub {
       ->in_span({ op => 'remote' }, sub ($) {1});
 
     is_deeply $sentry->discarded_events, [];
+  };
+};
+
+describe 'parent_span() of several spans' => sub {
+  after each => sub { Sentry::Test->stop };
+
+  it 'counts each of them' => sub {
+    my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+    fresh_scopes(Sentry::SDK->get_client);
+    Sentry::Instrumentation->new->parent_span(3);
+
+    is_deeply $sentry->discarded_events,
+      [{ reason => 'no_parent_span', category => 'span', quantity => 3 }];
+  };
+};
+
+describe 'Sentry::Instrumentation::Db->query_parameters()' => sub {
+  it 'keeps references for the normalizer, stringifies the rest' => sub {
+    my $list = [1, 2];
+    is_deeply(
+      Sentry::Instrumentation::Db->new->query_parameters([42, undef, $list]),
+      { 'db.query.parameter.0' => '42', 'db.query.parameter.2' => $list }
+    );
   };
 };
 

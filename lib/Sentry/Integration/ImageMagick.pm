@@ -8,7 +8,6 @@ use List::Util                       qw(any);
 use mro                              ();
 use Sentry::DataScrubber             ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Scope                    ();
 
 # Its wrappers sit between the application and PerlMagick: croak reports
 # the application's line, as without the SDK
@@ -100,10 +99,11 @@ sub _patch_alias ($self, $module, $name, $method) {
   $self->patch(
     $module, $module, $name,
     sub ($integration, $orig, @args) {
-      return $orig->(@args)
-        if !$integration->tracing || !Sentry::Scope->get_active_span;
+      my $instrumentation = $integration->instrumentation;
+      my $parent = $instrumentation->parent_span or return $orig->(@args);
 
-      return $integration->instrumentation->in_span(
+      return $instrumentation->in_child_span(
+        $parent,
         {
           op          => $op,
           origin      => $origin,

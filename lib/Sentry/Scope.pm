@@ -99,8 +99,9 @@ my %ATTRIBUTES = (
     clear => 1,
   },
 
-# The request being served (see Sentry::Instrumentation::Web::Request), set on the
-# isolation scope by the web integrations. Events get its request data.
+  # The request being served (see Sentry::Instrumentation::Web::Request),
+  # set on the isolation scope by the web integrations. Events get its
+  # request data.
   request => { clone => 'share', merge => 'last', clear => 0 },
 
   # Data of integrations and plugins for their unit of work, by package,

@@ -39,14 +39,15 @@ sub guarded ($code) {
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#client-reports: an
 # instrumented call outside of any span gets none, which the client report
-# counts as no_parent_span. Not if there would be none anyway.
-sub parent_span ($self) {
+# counts as no_parent_span, $spans of them. Not if there would be none
+# anyway.
+sub parent_span ($self, $spans = 1) {
   return undef if !$self->tracing;
   return guarded(sub {
     my $parent = Sentry::Scope->get_active_span;
     return $parent if $parent;
     my $client = Sentry::Scope->get_client;
-    $client->record_lost_event(NO_PARENT_SPAN, 'span')
+    $client->record_lost_event(NO_PARENT_SPAN, span => $spans)
       if $client->is_tracing_enabled;
     return undef;
   });
@@ -226,11 +227,11 @@ L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collectio
 by a L<Sentry::DataScrubber> configured by the options of the current
 client; what the application sets itself is sent as it set it.
 
-The families of integrations have building blocks of their own, built on
-this one: L<Sentry::Instrumentation::HttpClient> (outgoing HTTP requests),
-L<Sentry::Instrumentation::Db> (queries), L<Sentry::Instrumentation::Cache>
-(cache operations) and L<Sentry::Instrumentation::Web::Request> (requests
-served). An integration gets its building block from
+The families of integrations have building blocks of their own:
+L<Sentry::Instrumentation::HttpClient> (outgoing HTTP requests) and
+L<Sentry::Instrumentation::Db> (queries) are built on this one;
+L<Sentry::Instrumentation::Cache> (functions for cache operations) and
+L<Sentry::Instrumentation::Web::Request> (requests served) stand apart. An integration gets its building block from
 L<Sentry::Integration::Base/"instrumentation">.
 
 =head1 ATTRIBUTES
@@ -264,10 +265,12 @@ thrown, and the result is undef.
 =head2 parent_span
 
   my $parent = $instrumentation->parent_span;
+  my $parent = $instrumentation->parent_span($spans);
 
-The active span, the parent of the span of an instrumented call; undef if
-L</tracing> is off or there is none. Without one, while the client traces,
-the client report counts the span not started as C<no_parent_span> (see
+The active span, the parent of the span (or of C<$spans> spans) of an
+instrumented call; undef if L</tracing> is off or there is none. Without
+one, while the client traces, the client report counts the spans not
+started as C<no_parent_span> (see
 L<client reports|https://develop.sentry.dev/sdk/telemetry/spans/#client-reports>).
 
 =head2 in_span
