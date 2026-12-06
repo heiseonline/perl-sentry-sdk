@@ -18,6 +18,6 @@ sub files_below ($pattern, @dirs) {
 }
 
 ok Test::PerlTidy::is_file_tidy($_, '.perltidyrc'), $_
-  for files_below(qr/\.(?:pm|pl|t|PL)\z/, qw(lib t xt/author));
+  for files_below(qr/\.(?:pm|pl|t|PL)\z/, qw(lib t xt/author xt/bench));
 
 done_testing;
