@@ -1394,7 +1394,13 @@ decision of an incoming trace and L</traces_sample_rate>: a sampler that
 only drops some requests returns the rate itself for the others, e.g.
 that of the options, which have a read accessor for each option (see
 L<Sentry::Options>). Its rate and decision go into the dynamic sampling
-context of the trace, also into an incoming one.
+context of the trace, also into an incoming one. That deviates on purpose
+from
+L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing>,
+which passes an incoming context on as it is: then its C<sampled> could
+contradict C<sample_rand> and the rate, which
+L<footnote 4|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification>
+forbids (C<< sample_rand < sample_rate >> if and only if sampled).
 
 To keep the decision of a calling service, so that its traces stay
 complete, return the rate it sampled with, as in the example above: the

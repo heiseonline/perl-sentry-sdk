@@ -285,6 +285,9 @@ and whether it is sampled, so that C<sample_rand> and rate still tell the
 decision (see
 L<footnote 4|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification>).
 A root span following the incoming decision leaves the context alone.
+This deviates on purpose from
+L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing>,
+see L<Sentry::SDK/"traces_sampler">.
 
 =head2 dynamic_sampling_context
 
