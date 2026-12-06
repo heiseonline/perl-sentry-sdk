@@ -6,6 +6,7 @@ use Sentry::Base -base;
 use Exporter               qw(import);
 use Sentry::Clock          ();
 use Sentry::Envelope::Item ();
+use Sentry::JSON           qw(encode_json);
 
 # The discard reasons of the protocol the SDK uses
 use constant {
@@ -26,6 +27,9 @@ use constant {
 our @EXPORT_OK = qw(BACKPRESSURE BEFORE_SEND BUFFER_OVERFLOW CALLBACK_ERROR
   EVENT_PROCESSOR IGNORED INTERNAL_SDK_ERROR NETWORK_ERROR QUEUE_OVERFLOW
   RATELIMIT_BACKOFF SAMPLE_RATE SEND_ERROR);
+
+# client-reports.mdx, envelope item
+use constant _MAX_ITEM_SIZE => 4 * 1024;
 
 has _quantities => sub { {} };    # reason => category => quantity
 
@@ -69,19 +73,33 @@ sub discarded_events ($self) {
 }
 
 # The report item of the recorded discards, which are forgotten; undef if
-# there are none
+# there are none. Those beyond the size limit of a report item stay for
+# the next one.
 sub take_item ($self) {
   return undef if $self->is_empty;
 
-  my $discarded = $self->discarded_events;
-  $self->_quantities({});
+  my $timestamp = int Sentry::Clock::now();
+  my $size
+    = length encode_json({ timestamp => $timestamp, discarded_events => [] });
+  my @discarded;
+  for my $discard ($self->discarded_events->@*) {
+    $size += length(encode_json($discard)) + 1;    # and a comma
+    last if $size > _MAX_ITEM_SIZE && @discarded;
+    push @discarded, $discard;
+  }
+  $self->_forget($_) for @discarded;
   return Sentry::Envelope::Item->new(
     type    => 'client_report',
-    payload => {
-      timestamp        => int Sentry::Clock::now(),
-      discarded_events => $discarded,
-    },
+    payload => { timestamp => $timestamp, discarded_events => \@discarded },
   );
+}
+
+sub _forget ($self, $discard) {
+  my ($reason, $category) = $discard->@{qw(reason category)};
+  my $quantities = $self->_quantities;
+  delete $quantities->{$reason}{$category};
+  delete $quantities->{$reason} if !keys $quantities->{$reason}->%*;
+  return;
 }
 
 # Puts the discards of a report item that could not be sent back
