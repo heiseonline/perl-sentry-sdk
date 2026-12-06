@@ -608,7 +608,7 @@ my $enabled = $flags->is_enabled('new-checkout');
 Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
 ```
 
-Errors of the request show the flags in their Feature Flags section, and Sentry can tell which flags the errors of an issue have in common.
+Errors of the request show the flags in their Feature Flags section, and Sentry can tell which flags the errors of an issue have in common. The result must be a boolean: a comparison, a JSON boolean, `1` or `0`. Other values such as `'off'` are ignored with a warning, as the spec demands.
 
 </details>
 

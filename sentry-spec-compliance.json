@@ -36,8 +36,10 @@
       }
     },
     "sdk/foundations/client/integrations/feature-flags": {
-      "version": "0.0.0",
+      "version": "1.0.2",
       "sections": {
+        "add-feature-flag": "1.0.2",
+        "clear-feature-flags": "1.0.2",
         "feature-flag-tracking": "1.0.2"
       }
     },
@@ -121,14 +123,16 @@
       }
     },
     "sdk/telemetry/check-ins": {
-      "version": "0.0.0",
+      "version": "1.6.0",
       "sections": {
         "capture-check-in": "1.6.0",
         "check-in-lifecycle": "1.6.0",
         "check-in-payload": "1.6.0",
         "hooks": "1.6.0",
+        "monitor-config-payload": "1.6.0",
         "monitor-upsert": "1.6.0",
         "monitor-wrapper": "1.6.0",
+        "schedule-config": "1.6.0",
         "trace-context-linking": "1.6.0",
         "zero-uuid-update": "1.6.0"
       }
@@ -227,6 +231,7 @@
         "initialization-options": "3.2.0",
         "metric-ordering": "3.2.0",
         "metric-payload": "3.2.0",
+        "metrics-module": "3.2.0",
         "processing-pipeline": "3.2.0",
         "trace-metric-envelope": "3.2.0",
         "tracing-association": "3.2.0",
