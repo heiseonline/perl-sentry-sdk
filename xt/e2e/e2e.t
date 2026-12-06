@@ -112,6 +112,12 @@ system(@compose, qw(up -d --build --wait --force-recreate)) == 0
   or BAIL_OUT('docker compose up failed');
 END {
   my $status = $?;    # the test's exit status, which system() would replace
+
+  # What the SDK warned about in the services, e.g. why it could not send
+  if (@compose && $status) {
+    my @warnings = grep { /\[Sentry[^\]]*\] (?:WARNING|ERROR)/ } qx{@compose logs --no-color 2>&1};
+    diag "SDK warnings of the services:\n", @warnings ? @warnings : "none\n";
+  }
   if (@compose && !$ENV{E2E_KEEP}) {
     system(@compose, qw(down -v)) == 0 or diag 'docker compose down failed';
   }
