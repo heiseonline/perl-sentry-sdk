@@ -1,9 +1,9 @@
 package Sentry::SDK;
-use Sentry::Base -base;
+use Sentry::Base;
 
 use Carp ();
 
-use version 0.77;
+use version 0.77                          ();
 use Sentry::AtExit                        ();
 use Sentry::CheckIn                       ();
 use Sentry::CheckIn::MonitorConfig        ();
@@ -21,8 +21,8 @@ use Sentry::Runtime                       ();
 use Sentry::Guard                         ();
 use Sentry::Id::CheckIn                   ();
 use Sentry::Scope                         ();
-use Sentry::Tracing::Baggage              qw(with_sentry_entries);
-use Sentry::Try                           qw(try_catch);
+use Sentry::Tracing::Baggage              ();
+use Sentry::Try                           ();
 use Sentry::Uwe                           ();
 use Sentry::Instrumentation::Web::Request ();
 
@@ -96,7 +96,7 @@ sub init ($package, $given_options = {}) {
   my %warned;
 
   sub _new_client ($options) {
-    return try_catch(
+    return Sentry::Try::try_catch(
       sub { Sentry::Client->new(_options => $options) },
       sub ($error) {
         my $transport = $options->{transport};
@@ -329,7 +329,8 @@ sub get_traceparent ($package) {
 sub get_baggage ($package) {
   return undef if !Sentry::Scope->get_client->is_active;
   my (undef, $sampling_context) = Sentry::Scope->trace_propagation;
-  return with_sentry_entries(undef, $sampling_context);
+  return Sentry::Tracing::Baggage::with_sentry_entries(undef,
+    $sampling_context);
 }
 
 # Like sentry-python's capture_checkin; returns the id of the check-in, or
@@ -369,7 +370,7 @@ sub _capture_check_in (%arguments) {
 
   # Outside of try_catch, which Carp skips, so would not name the caller
   my $invalid;
-  my $check_in = try_catch(
+  my $check_in = Sentry::Try::try_catch(
     sub {
       Sentry::CheckIn->new(%arguments, trace_id => Sentry::Scope->trace_id);
     },
@@ -377,7 +378,7 @@ sub _capture_check_in (%arguments) {
   );
   return _invalid_check_in($invalid) if defined $invalid;
   _warn_check_in($_) for @problems;
-  return try_catch(
+  return Sentry::Try::try_catch(
     sub {
       my (undef, $dynamic_sampling_context)
         = Sentry::Scope->trace_propagation;
