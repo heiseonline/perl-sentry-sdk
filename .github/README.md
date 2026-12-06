@@ -188,6 +188,12 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 An error in Sentry is not a span with an error status and a stack trace as text. It is an issue with the code, the variables and the people behind it.
 
 <p align="center">
+  <img src="images/error-issues.png" alt="The issue list in Sentry: Perl exceptions such as My::Shop::PaymentDeclined, Template::Exception and Mojo::Exception, each grouped into one issue with its trend, number of events and users affected, marked unhandled and escalating">
+  <br>
+  <sub>The same error a thousand times is one issue, counted, with the users it hit and whether it is getting worse.</sub>
+</p>
+
+<p align="center">
   <img src="images/error-frames.png" alt="A Perl stack trace in Sentry with the top frame collapsed and the two frames below it expanded, each with its own source lines and local variables such as $discount, $provider and the $order hash">
   <br>
   <sub>Every frame opens to its own source and local variables, not only the one that died.</sub>
@@ -203,6 +209,25 @@ An error in Sentry is not a span with an error status and a stack trace as text.
 <td valign="top"><sub>What the user wrote, attached to the error they saw.</sub></td>
 </tr>
 </table>
+
+### Releases, crons and logs
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="images/release.png" alt="The release health of a release in Sentry: a crash-free session rate of 99.3 percent over an hour, adoption, and the new and unhandled issues of the release"></td>
+<td width="50%" valign="top"><img src="images/cron.png" alt="A cron monitor in Sentry: an hour of check-ins of a job that runs every minute, green with two failed runs, and the check-ins with their durations below"></td>
+</tr>
+<tr>
+<td valign="top"><sub>Crash-free sessions per release, from requests and program runs.</sub></td>
+<td valign="top"><sub>Every run of a cron job checks in; a failed or missed run opens an issue.</sub></td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="images/logs.png" width="820" alt="The logs of an application in Sentry: a count over an hour and an error log expanded with its logger, release, user and the trace and span it was logged in">
+  <br>
+  <sub>Logs from Mojo::Log, Log::Log4perl or the SDK's logger, each linked to the trace and span it was written in.</sub>
+</p>
 
 ## Integrations
 
