@@ -480,9 +480,17 @@ subtest 'release health' => sub {
     or diag explain \%status;
   is $status{errored} + $status{crashed}, $expected{unhealthy},
     'errored or crashed: one per error event' or diag explain \%status;
-  # Requests died while their process went on
-  ok $status{unhandled} > 0 && $status{unhandled} <= $status{errored},
-    'unhandled: some of the errored' or diag explain \%status;
+  # Requests that died while their process went on: the events of
+  # unhandled errors but those of a process dying of one, whose session
+  # crashed (one event each; every error event has its session, see above)
+  my $unhandled = () = api_rows("organizations/$org/events/?" . $http->www_form_urlencode({
+    project => $project_id, statsPeriod => '1h', per_page => 100, field => 'id',
+    query   => "e2e_run:$run release:$ENV{SENTRY_RELEASE} event.type:error error.unhandled:true",
+  }));
+  is $status{unhandled}, $unhandled - $status{crashed},
+    'unhandled: one per unhandled error its process survived' or diag explain \%status;
+  ok $status{unhandled} <= $status{errored}, 'unhandled: some of the errored'
+    or diag explain \%status;
   is $status{abnormal}, 0, 'none abnormal';
 
   my %control = sessions("$ENV{SENTRY_RELEASE}-control");
