@@ -14,10 +14,15 @@ use Sentry::Transport::Sender::Mojo ();
 use Sentry::Web::Request            qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Mojo  ();
 use Sentry::Stacktrace              ();
-use Sub::Util                       qw(subname);
+use Sub::Util                       qw(set_subname subname);
 
-Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
-  kind => Sentry::Stacktrace::SDK_CODE);
+# Its hooks around the request run in a chain of closures Mojolicious
+# makes for each hook: a layer, see Sentry::Integration::HiddenFrames
+Sentry::Stacktrace->register_frame_filter(
+  __PACKAGE__,
+  kind  => Sentry::Stacktrace::SDK_CODE,
+  layer => [qw(around_dispatch around_action)]
+);
 
 sub register ($self, $app, $conf) {
   # The release health of the application is that of its requests, as with
@@ -52,24 +57,28 @@ sub register ($self, $app, $conf) {
   # with a die handler of its own, which hides the SDK's: where they were
   # thrown, the variables of the frames and the string itself would be lost.
   $app->hook(
-    around_dispatch => sub ($next, $c) {
+    around_dispatch => set_subname(
+      __PACKAGE__ . '::around_dispatch' => sub ($next, $c) {
 
-      # Events are sent in the background of the loop serving the request,
-      # never making it wait
-      guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
-      Sentry::Web::Request->in_scopes(sub ($isolation) {
-        guarded(sub { _start_request($c, $isolation) });
-        Sentry::Integration::DieHandler->in_front($next);
-      });
-    }
+        # Events are sent in the background of the loop serving the request,
+        # never making it wait
+        guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
+        Sentry::Web::Request->in_scopes(sub ($isolation) {
+          guarded(sub { _start_request($c, $isolation) });
+          Sentry::Integration::DieHandler->in_front($next);
+        });
+      }
+    )
   );
 
   $app->hook(
-    around_action => sub ($next, $c, $action, $last) {
-      guarded(sub { _name_transaction($c) }) if $last;
-      guarded(sub { _name_callbacks($c->app->routes, $action) });
-      return $next->();
-    }
+    around_action => set_subname(
+      __PACKAGE__ . '::around_action' => sub ($next, $c, $action, $last) {
+        guarded(sub { _name_transaction($c) }) if $last;
+        guarded(sub { _name_callbacks($c->app->routes, $action) });
+        return $next->();
+      }
+    )
   );
 
   $app->hook(

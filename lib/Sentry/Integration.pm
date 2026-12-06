@@ -14,6 +14,7 @@ use Sentry::Integration::MongoDB          ();
 use Sentry::Integration::Elasticsearch    ();
 use Sentry::Integration::NetLDAP          ();
 use Sentry::Integration::DieHandler       ();
+use Sentry::Integration::HiddenFrames     ();
 use Sentry::Integration::Log4perl         ();
 use Sentry::Integration::LwpUserAgent     ();
 use Sentry::Integration::MojoIOLoop       ();
@@ -48,6 +49,7 @@ use Sentry::Integration::GraphQLClient    ();
 use warnings FATAL => 'bareword';
 my @Default_integrations = (
   Sentry::Integration::DieHandler::,
+  Sentry::Integration::HiddenFrames::,
   Sentry::Integration::DBI::,
   Sentry::Integration::DBIxClass::,
   Sentry::Integration::MongoDB::,
