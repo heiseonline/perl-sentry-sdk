@@ -865,6 +865,18 @@ subtest 'locks, fetches and the source of slow statements' => sub {
   like $slow && $slow->{data}{'code.line.number'}, qr/\A[1-9][0-9]*\z/, 'slow: its line';
 };
 
+# The code that sent an outgoing request (threshold 0 in frontend.pl): of a
+# blocking request, and of one whose response came in the event loop
+subtest 'source of outgoing requests' => sub {
+  for my $call (['LWP::UserAgent', $lwp], ['Mojo::UserAgent', $mojo]) {
+    my ($client, $span) = $call->@*;
+    my $data = $span ? $span->{data} : {};
+    is $data->{'code.function.name'}, 'main::__ANON__', "$client: the function that sent it";
+    like $data->{'code.file.path'}, qr{frontend\.pl\z}, "$client: its file";
+    like $data->{'code.line.number'}, qr/\A[1-9][0-9]*\z/, "$client: its line";
+  }
+};
+
 # A span per BEGIN, COMMIT and ROLLBACK, and one over each txn_do with the
 # statements of the transaction below it, as DBIx::Class wrote them
 subtest 'database transactions' => sub {

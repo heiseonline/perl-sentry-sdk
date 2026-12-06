@@ -165,6 +165,28 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       ];
   };
 
+  # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource:
+  # the code that sent it, though the response arrives in the event loop
+  it 'names the code that sent a slow request' => sub {
+    my $server = Local::HttpServer->start(OK);
+    my $done   = AE::cv;
+    my $line   = __LINE__ + 1;
+    http_get $server->url('/a'), sub { $done->send };
+    $clock->advance(1);
+    wait_for($done);
+    $server->requests;
+
+    my %attributes = children($span)->[0]{attributes}->%*;
+    is_deeply {
+      map { ($_ => $attributes{$_}) } grep {/^code\./} keys %attributes
+    },
+      {
+        'code.file.path'     => 't/integration-anyevent-http.t',
+        'code.line.number'   => $line,
+        'code.function.name' => 'main::__ANON__',
+      };
+  };
+
   # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
   # integrations exclude requests matching the DSN, whoever sends them
   it 'leaves requests to the endpoints of the DSN alone' => sub {

@@ -401,6 +401,15 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - The options enable_http_request_source (enabled by default) and
+      http_request_source_threshold_ms (default 100):
+      https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource.
+      Spans of outgoing HTTP requests whose response took longer name the
+      code of the application that sent them (code.file.path,
+      code.line.number, code.function.name), like the query source of
+      database spans, also for Mojo::UserAgent and AnyEvent::HTTP, whose
+      responses arrive in the event loop: the frames are taken when the
+      request starts, cheaply, and resolved only for slow requests.
     - Sentry::SDK->start_span takes a block: start_span(\%options,
       sub ($span) { ... }) runs it with the new span (active, unless
       active => 0) and ends the span when the block is left, also if it

@@ -9,6 +9,10 @@ has take_breadcrumb => undef;
 has requested_url   => sub { die 'requested_url is required' };
 has records_failure => !!1;
 
+# The frames of the code sending it (see Sentry::Stacktrace->frames_from_caller),
+# with enable_http_request_source
+has caller_frames => undef;
+
 # Ports of the schemes HTTP clients speak, where the URL names none
 use constant _DEFAULT_PORTS => { http => 80, https => 443 };
 

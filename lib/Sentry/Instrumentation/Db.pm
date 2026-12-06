@@ -1,7 +1,6 @@
 package Sentry::Instrumentation::Db;
 use Sentry::Base 'Sentry::Instrumentation';
 
-use List::Util         qw(first);
 use Sentry::Scope      ();
 use Sentry::Stacktrace ();
 
@@ -23,19 +22,7 @@ sub add_query_source ($self, $span) {
     || $span->elapsed * _MS_PER_SECOND
     <= ($options->{db_query_source_threshold_ms} // 0);
 
-  my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,
-    include_source_context => 0);
-  my $frame = first { $_->in_app } reverse $stacktrace->frames->@* or return;
-
-  # https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource:
-  # the function's name is fully qualified, so it holds the package
-  my %source = (
-    'code.file.path'     => $frame->filename,
-    'code.line.number'   => $frame->line,
-    'code.function.name' => $frame->function,
-  );
-  $span->set_attribute($_ => $source{$_})
-    for grep { defined $source{$_} } sort keys %source;
+  $self->add_code_source($span, Sentry::Stacktrace->frames_from_caller);
   return;
 }
 
