@@ -33,6 +33,12 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Sentry::Scope->clear_feature_flags forgets the feature flags of a
+      scope, as the feature flags spec offers.
+    - The timestamp of a metric value may be a DateTime, Time::Piece or
+      Time::Moment object, or of any class with an epoch method, besides
+      epoch seconds, as the metrics spec asks for the language's date and
+      time types.
     - Attributes on scopes, as the attributes spec requires:
       Sentry::Scope->set_attribute, set_attributes and remove_attribute,
       and Sentry::SDK->set_attributes for the isolation scope. Logs,
@@ -328,6 +334,17 @@ Revision history for Sentry-SDK
 
   Changes
 
+    - Sentry::Severity and Sentry::Unit are constants (FATAL, ..., DEBUG;
+      MILLISECOND, BYTE, ...), exportable, instead of class methods: a
+      misspelt level or unit dies when perl compiles the code, not when
+      the line runs. Sentry::Severity->Warning becomes
+      Sentry::Severity::WARNING or, imported, WARNING.
+    - add_feature_flag takes booleans only, as the feature flags spec
+      demands: results of comparisons, JSON booleans, \1 and \0, and 1 and
+      0. Other values are ignored with a warning; until now Perl's truth
+      decided, so a flag service's 'off' recorded the flag as on.
+    - batch_flush_interval is at most 30 seconds, the limit of the batch
+      processor spec; init dies on larger values.
     - Scrubbing leaves what the application sets alone, as the data
       collection spec demands for user-set data: the user, extra data,
       contexts, and the attributes of logs and metrics are sent as set;
@@ -455,6 +472,16 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - A mistake in the monitor configuration of a check-in no longer
+      drops the check-in, which made Sentry report the job as missed.
+      Numbers may have fractions, as the check-ins spec types them as
+      numbers; they are rounded up to the whole minutes or check-ins
+      Sentry takes, with a warning. Other mistakes leave out the key
+      concerned, or the configuration without valid schedule, with a
+      warning.
+    - The timestamp of metrics was sent as given: an object or a string
+      broke the value. Anything that is neither epoch seconds nor a date
+      and time object is replaced by the time of the call, with a warning.
     - Rate limits with fractions of a second (X-Sentry-Rate-Limits,
       Retry-After) were ignored as malformed; the protocol allows them.
     - Client report items stay within the protocol's 4 KiB; what does not
