@@ -19,16 +19,10 @@ use Sentry::Try                      qw(try_catch);
 # ignore_spans), unless its root span was ignored later.
 
 # The client's options (read-only), its Sentry::Client::Sender and
-# Sentry::Client::Buffers; the integrations overriding process_span
+# Sentry::Client::Buffers; its Sentry::Client::Integrations
 has options => sub { die 'options is required' };
 has [qw(sender buffers)];
-has integrations => sub { [] };
-
-# Returns the names of the client's active integrations, for
-# sentry.sdk.integrations: as for events, those active now
-has integration_names => sub {
-  sub { [] }
-};
+has integrations => sub { die 'integrations is required' };
 
 # $scope: the scopes in effect merged (client, contexts, request, tags,
 # user). $client goes to process_span.
@@ -47,7 +41,7 @@ sub capture ($self, $span, $scope, $client) {
     $self->_root_attributes($root, $scope, $request))
     if $payload->{is_segment};
 
-  for my $integration ($self->integrations->@*) {
+  for my $integration ($self->integrations->overriding('process_span')->@*) {
     try_catch(
       sub { $integration->process_span($payload, $client) },
       sub ($error) {
@@ -121,11 +115,11 @@ sub _root_attributes ($self, $root, $scope, $request) {
     'sentry.segment.name.source' => $root->name_source // 'custom',
     'server.address'             => $options->{server_name},
     'sentry.dist'                => $options->{dist},
-    'sentry.sdk.integrations'    => $self->integration_names->(),
-    'os.version'                 => _os($scope)->{version},
-    'process.runtime.name'       => $runtime->{name},
-    'process.runtime.version'    => $runtime->{version},
-    'http.response.status_code'  => $response->{status_code},
+    'sentry.sdk.integrations'   => [map { ref $_ } $self->integrations->active],
+    'os.version'                => _os($scope)->{version},
+    'process.runtime.name'      => $runtime->{name},
+    'process.runtime.version'   => $runtime->{version},
+    'http.response.status_code' => $response->{status_code},
     _request_attributes($request),
     (map { ($_ => $tags->{$_}) } keys $tags->%*),
   );

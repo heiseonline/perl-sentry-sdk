@@ -226,6 +226,9 @@ Sentry::Integration::Logging - Base class of the logging integrations
 
 =head1 SYNOPSIS
 
+  use Sentry::Integration::Log4perl;
+  use Sentry::Integration::MojoLog;
+
   # Breadcrumbs from warn on, events from fatal on
   Sentry::SDK->init({
     integrations => [

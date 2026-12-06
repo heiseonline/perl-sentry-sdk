@@ -391,6 +391,7 @@ log4perl.appender.Null = Log::Log4perl::Appender::TestBuffer
 log4perl.appender.Null.layout = SimpleLayout
 CONF
 my $log = Log::Log4perl->get_logger('My::App');
+require Sentry::Integration::Log4perl;
 Local::EventsAtExit->init({
   integrations => [Sentry::Integration::Log4perl->new(event_level => 'error')]
 });

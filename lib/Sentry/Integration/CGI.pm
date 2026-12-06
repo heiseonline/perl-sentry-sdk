@@ -5,6 +5,7 @@ use Errno                            qw(ENOTCONN);
 use Sentry::AtExit                   ();
 use Sentry::Integration::CGI::Output ();
 use Sentry::Process                  ();
+use Sentry::Runtime                  ();
 use Sentry::Web::CGIHeader           ();
 use Sentry::Web::Request             qw(guarded http_transaction_name);
 use Sentry::Web::RequestData::Env    ();
@@ -34,22 +35,12 @@ sub setup ($self, $client) {
   return;
 }
 
-# A CGI server starts the process for one request, described by its
-# environment from the start. Servers in Perl that put each request into
-# %ENV (e.g. HTTP::Server::Simple::CGI) serve many: the SDK is loaded
-# before. FastCGI processes serve many (their STDIN is a listening socket),
-# mod_perl only emulates CGI (GATEWAY_INTERFACE CGI-Perl/1.1).
-my $Started_as_cgi = _has_cgi_environment();
-
+# FastCGI processes serve many requests (their STDIN is a listening socket)
 sub _is_cgi_request () {
-  return $Started_as_cgi && _has_cgi_environment() && !_stdin_listens();
-}
-
-sub _has_cgi_environment () {
   return
-       ($ENV{GATEWAY_INTERFACE} // '') =~ m{\ACGI/1\.\d+\z}
-    && defined $ENV{REQUEST_METHOD}
-    && !$ENV{MOD_PERL};
+       Sentry::Runtime->started_as_cgi
+    && Sentry::Runtime->has_cgi_environment
+    && !_stdin_listens();
 }
 
 # As FCGI tells FastCGI from CGI

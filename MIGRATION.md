@@ -647,11 +647,13 @@ eval { might_die() };
 warn ref $@ ? $@->message : $@ if $@;
 
 # 2.x: errors of event loop callbacks only as warnings, as in 1.x
+use Sentry::Integration::MojoIOLoop;
 Sentry::SDK->init({
   integrations => [Sentry::Integration::MojoIOLoop->new(capture_errors => 0)],
 });
 
 # 2.x: uncaught exceptions not reported
+use Sentry::Integration::DieHandler;
 Sentry::SDK->init({
   integrations => [Sentry::Integration::DieHandler->new(capture_uncaught => 0)],
 });
