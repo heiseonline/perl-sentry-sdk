@@ -70,26 +70,24 @@ my $http = HTTP::Tiny->new(agent => 'test', timeout => 10, keep_alive => 0);
 my $base = "http://127.0.0.1:$port";
 my $seen = 0;
 
-subtest 'a Registry script gets a transaction named after its path' => sub {
+subtest 'a Registry script gets a root span named after its path' => sub {
   my $res = $http->get("$base/registry/hello.pl");
   is $res->{status}, 200;
 
   is_deeply summaries(1),
     [{
-      type      => 'transaction',
-      name      => 'GET /registry/hello.pl',
-      source    => 'url',
-      status    => 'ok',
-      message   => undef,
-      mechanism => undef,
-      user      => undef,
-      release   => 'mod_perl-test',
-      request   => {
+      type        => 'root_span',
+      name        => 'GET /registry/hello.pl',
+      source      => 'url',
+      status      => 'ok',
+      status_code => 200,
+      user        => undef,
+      release     => 'mod_perl-test',
+      request     => {
         url     => "$base/registry/hello.pl",
         method  => 'GET',
-        headers => { Host => "127.0.0.1:$port", 'User-Agent' => 'test' },
+        headers => { host => ["127.0.0.1:$port"], 'user-agent' => ['test'] },
       },
-      frames => [],
     }];
 };
 
@@ -108,8 +106,8 @@ subtest 'events are sent after the response' => sub {
       200,
       'before sending',
       [
-        ['event',       'hello first', { id => 'jane' }],
-        ['transaction', undef,         { id => 'jane' }],
+        ['event',     'hello first', { id => 'jane' }],
+        ['root_span', undef,         { id => 'jane' }],
       ]
     ];
 };
@@ -121,9 +119,9 @@ subtest 'requests of the same process keep their data apart' => sub {
 
   is_deeply [map { [$_->{type}, $_->{message}, $_->{user}] } $events->@*],
     [
-      ['transaction', undef,          { id => 'jane' }],
-      ['event',       'hello second', undef],
-      ['transaction', undef,          undef],
+      ['root_span', undef,          { id => 'jane' }],
+      ['event',     'hello second', undef],
+      ['root_span', undef,          undef],
     ];
 };
 
@@ -137,19 +135,19 @@ subtest 'a dying Registry script is captured' => sub {
     ],
     [
       500,
-      ['event',       'registry script died', 'auto.http.mod_perl', undef],
-      ['transaction', undef,                  undef, 'internal_error'],
+      ['event',     'registry script died', 'auto.http.mod_perl', undef],
+      ['root_span', undef,                  undef,                'error'],
     ];
 };
 
-subtest 'a PerlRun script gets a transaction' => sub {
+subtest 'a PerlRun script gets a root span' => sub {
   $http->get("$base/perlrun/hello.pl?capture");
 
   is_deeply [map { [$_->{type}, $_->{name}, $_->{message}] }
       summaries(2)->@*],
     [
-      ['event',       'GET /perlrun/hello.pl', 'perlrun'],
-      ['transaction', 'GET /perlrun/hello.pl', undef],
+      ['event',     'GET /perlrun/hello.pl', 'perlrun'],
+      ['root_span', 'GET /perlrun/hello.pl', undef],
     ];
 };
 
@@ -167,16 +165,13 @@ subtest 'a CGI::Application without the plugin adopts the request' => sub {
     $summaries[0]{request},
     ],
     [
-      ['transaction', 'GET My::App#show', 'component', undef,            'ok'],
+      ['root_span', 'GET My::App#show', 'component', undef,              'ok'],
       ['event', 'GET My::App#fails', undef, 'auto.http.cgi_application', undef],
-      [
-        'transaction', 'GET My::App#fails', 'component', undef,
-        'internal_error'
-      ],
+      ['root_span', 'GET My::App#fails', 'component', undef, 'error'],
       {
         url     => "$base/registry/app.pl",
         method  => 'GET',
-        headers => { Host => "127.0.0.1:$port", 'User-Agent' => 'test' },
+        headers => { host => ["127.0.0.1:$port"], 'user-agent' => ['test'] },
       },
     ];
 };
@@ -190,21 +185,21 @@ subtest 'exit in a CGI::Application run mode is captured once' => sub {
     ],
     [
       500,
-      ['event',       'auto.http.cgi_application', undef],
-      ['transaction', undef,                       'internal_error'],
+      ['event',     'auto.http.cgi_application', undef],
+      ['root_span', undef,                       'error'],
     ];
 };
 
-subtest 'a handler of its own gets a transaction' => sub {
+subtest 'a handler of its own gets a root span' => sub {
   $http->get("$base/handler");
   $http->get("$base/handler/dies");
 
   is_deeply [map { [$_->{type}, $_->{name}, $_->{message}, $_->{status}] }
       summaries(3)->@*],
     [
-      ['transaction', 'GET /handler',      undef,          'ok'],
-      ['event',       'GET /handler/dies', 'handler died', undef],
-      ['transaction', 'GET /handler/dies', undef,          'internal_error'],
+      ['root_span', 'GET /handler',      undef,          'ok'],
+      ['event',     'GET /handler/dies', 'handler died', undef],
+      ['root_span', 'GET /handler/dies', undef,          'error'],
     ];
 };
 
@@ -218,8 +213,8 @@ subtest 'an internal redirect ends with the status of its target' => sub {
     ],
     [
       500,
-      ['event',       'GET /handler/redirect', 'registry script died', undef],
-      ['transaction', 'GET /handler/redirect', undef, 'internal_error'],
+      ['event',     'GET /handler/redirect', 'registry script died', undef],
+      ['root_span', 'GET /handler/redirect', undef,                  'error'],
     ];
 };
 
@@ -233,10 +228,9 @@ subtest 'an error page ends with the status and error of the failure' => sub {
       summaries(2)->@*
     ],
     [
-      500,
-      "hello\n",
-      ['event',       'GET /handler/error-page', 'handler died', undef],
-      ['transaction', 'GET /handler/error-page', undef, 'internal_error'],
+      500, "hello\n",
+      ['event',     'GET /handler/error-page', 'handler died', undef],
+      ['root_span', 'GET /handler/error-page', undef,          'error'],
     ];
 };
 
@@ -247,7 +241,7 @@ subtest 'an error the handler captured itself is captured once' => sub {
     $res->{status},
     map { [$_->{type}, $_->{message}, $_->{mechanism}] } summaries(2)->@*
     ],
-    [500, ['event', 'reported', 'generic'], ['transaction', undef, undef],];
+    [500, ['event', 'reported', 'generic'], ['root_span', undef, undef],];
 };
 
 # mod_proxy notes why the backend failed in error-notes, too
@@ -258,7 +252,7 @@ subtest 'errors of other modules are left to them' => sub {
     $res->{status},
     map { [$_->{type}, $_->{name}, $_->{status}] } summaries(1)->@*
     ],
-    [503, ['transaction', 'GET /proxied', 'unavailable']];
+    [503, ['root_span', 'GET /proxied', 'error']];
 };
 
 subtest 'a virtual host sharing the main interpreter is traced' => sub {
@@ -266,7 +260,7 @@ subtest 'a virtual host sharing the main interpreter is traced' => sub {
 
   is_deeply [map { [$_->{type}, $_->{name}, $_->{release}] }
       summaries(1)->@*],
-    [['transaction', 'GET /registry/hello.pl', 'mod_perl-test']];
+    [['root_span', 'GET /registry/hello.pl', 'mod_perl-test']];
 };
 
 subtest 'a virtual host initializing its own interpreter in <Perl>' => sub {
@@ -279,7 +273,7 @@ subtest 'a virtual host initializing its own interpreter in <Perl>' => sub {
     ],
     [
       "hello\n",
-      [['transaction', 'GET /perlrun/hello.pl', 'vhost-test']],
+      [['root_span', 'GET /perlrun/hello.pl', 'vhost-test']],
       ['/perlrun/hello.pl traced']
     ];
 };
@@ -296,16 +290,17 @@ subtest 'a virtual host naming the handler in its configuration' => sub {
 
   is_deeply [map { [$_->{type}, $_->{message}, $_->{release}] }
       summaries(2)->@*],
-    [['event', 'perlrun', 'vhost-test'], ['transaction', undef, 'vhost-test'],];
+    [['event', 'perlrun', 'vhost-test'], ['root_span', undef, 'vhost-test'],];
 };
 
-subtest 'a request the client aborted is cancelled' => sub {
+# Like sentry-python: the status of the response, not that the client left
+subtest 'a request the client aborted keeps the status of its response' => sub {
   my $socket = IO::Socket::INET->new("127.0.0.1:$port") or die $!;
   print {$socket} "GET /handler/slow HTTP/1.1\r\nHost: localhost\r\n\r\n";
   close $socket;
 
-  is_deeply [map { [$_->{type}, $_->{name}, $_->{status}] } summaries(1)->@*],
-    [['transaction', 'GET /handler/slow', 'cancelled']];
+  is_deeply [map { [$_->{type}, $_->{name}, $_->{status}, $_->{status_code}] }
+      summaries(1)->@*], [['root_span', 'GET /handler/slow', 'ok', 200]];
 };
 
 subtest 'a graceful restart keeps the requests traced' => sub {
@@ -325,9 +320,9 @@ subtest 'a graceful restart keeps the requests traced' => sub {
   is_deeply [map { [$_->{type}, $_->{name}, $_->{release}] }
       summaries(3)->@*],
     [
-      ['transaction', 'GET /registry/hello.pl', 'mod_perl-test'],
-      ['transaction', 'GET /perlrun/hello.pl',  'vhost-test'],
-      ['transaction', 'GET /perlrun/hello.pl',  'vhost-test'],
+      ['root_span', 'GET /registry/hello.pl', 'mod_perl-test'],
+      ['root_span', 'GET /perlrun/hello.pl',  'vhost-test'],
+      ['root_span', 'GET /perlrun/hello.pl',  'vhost-test'],
     ];
 };
 
@@ -354,39 +349,68 @@ kill 'TERM', $sink_pid;
 waitpid $sink_pid, 0;
 done_testing;
 
-# The events and transactions the sink received after those seen so far;
+# The events and root spans the sink received after those seen so far;
 # waits for $count of them
 sub summaries ($count) {
   my $deadline = time + WAIT_EVENTS;
-  my @items;
+  my @summaries;
   while (1) {
-    @items = grep { $_->{type} eq 'event' || $_->{type} eq 'transaction' }
-      map { envelope_items($_) } read_lines($sink_file);
-    last if @items >= $seen + $count || time > $deadline;
+    @summaries
+      = map { summary($_) } map { envelope_items($_) } read_lines($sink_file);
+    last if @summaries >= $seen + $count || time > $deadline;
     sleep 0.1;
   }
-  my @new = @items[$seen .. $#items];
-  $seen = @items;
+  my @new = @summaries[$seen .. $#summaries];
+  $seen = @summaries;
+  return \@new;
+}
 
-  return [
-    map {
-      my $event = $_->{payload};
-      my $exception
-        = $event->{exception} ? $event->{exception}{values}[-1] : {};
-      {
-        type      => $_->{type},
-        name      => $event->{transaction},
-        source    => $event->{transaction_info}{source},
-        status    => $event->{contexts}{trace}{status},
-        message   => $event->{message} // $exception->{value},
-        mechanism => $exception->{mechanism}{type},
-        user      => $event->{user},
-        release   => $event->{release},
-        request   => $event->{request},
-        frames    => $exception->{stacktrace}{frames} // [],
-      }
-    } @new
-  ];
+# Of an event, or of each root span in a span item; other items (and the
+# children of root spans) are left out
+sub summary ($item) {
+  my $payload = $item->{payload};
+  return
+    map  { root_span_summary($_) }
+    grep { $_->{is_segment} } $payload->{items}->@*
+    if $item->{type} eq 'span';
+  return () if $item->{type} ne 'event';
+
+  my $exception
+    = $payload->{exception} ? $payload->{exception}{values}[-1] : {};
+  return {
+    type      => 'event',
+    name      => $payload->{transaction},
+    message   => $payload->{message} // $exception->{value},
+    mechanism => $exception->{mechanism}{type},
+    user      => $payload->{user},
+    release   => $payload->{release},
+    request   => $payload->{request},
+    frames    => $exception->{stacktrace}{frames} // [],
+  };
+}
+
+sub root_span_summary ($span) {
+  my %attributes = map { ($_ => $span->{attributes}{$_}{value}) }
+    keys $span->{attributes}->%*;
+  my %headers
+    = map { /\Ahttp\.request\.header\.(.+)/ ? ($1 => $attributes{$_}) : () }
+    keys %attributes;
+  return {
+    type        => 'root_span',
+    name        => $span->{name},
+    source      => $attributes{'sentry.segment.name.source'},
+    status      => $span->{status},
+    status_code => $attributes{'http.response.status_code'},
+    user        => defined $attributes{'user.id'}
+    ? { id => $attributes{'user.id'} }
+    : undef,
+    release => $attributes{'sentry.release'},
+    request => {
+      url     => $attributes{'url.full'},
+      method  => $attributes{'http.request.method'},
+      headers => \%headers,
+    },
+  };
 }
 
 sub envelope_items ($line) {
