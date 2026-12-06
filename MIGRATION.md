@@ -110,6 +110,8 @@ span of each request themselves.
   records nothing.
 - The status of a span is `ok` or `error`; the HTTP status is in the
   attribute `http.response.status_code`.
+- Requests of method `OPTIONS` (CORS preflights) are not traced unless
+  `trace_options_requests` is set; their errors are reported.
 
 ```perl
 # 1.x
@@ -137,7 +139,11 @@ Sentry stays in `before_send` for their errors; their spans are dropped by:
   a warning. `default_sample_rate` is the rate the SDK would take
   without a sampler: the decision of an incoming trace, which returning
   it inherits fully, else `traces_sample_rate`.
-- `ignore_spans`, by span name (`GET /health`) or attributes.
+- `ignore_spans`, by span name (`GET /health`) or attributes; the root
+  span of a request starts with `url.path`, `url.full`,
+  `http.request.method`, `user_agent.original` and a few headers, scrubbed.
+- `trace_ignore_status_codes`, by the HTTP status of the response, e.g.
+  `[[301, 303], [305, 399], [401, 404]]`.
 - `Sentry::SDK->ignore_current_request`, for decisions taken later in the
   request, e.g. by run mode.
 
@@ -247,7 +253,7 @@ Form and JSON bodies are sent up to `max_request_body_size`: `medium`
 |---|---|---|
 | Mojolicious request | `/users/:id` | `GET /users/:id` |
 | [`CGI::Application`](https://metacpan.org/pod/CGI::Application) request | `GET show` | `GET My::App#show` |
-| SQL span | op `sql.query`, data `args` | op `db`, `db.query.text`; bind values only with `record_sql_params` |
+| SQL span | op `sql.query`, named after the statement, data `args` | op `db`, named after the statement with its literals as `?`, `db.query.text`; bind values only with `record_sql_params` |
 | [`LWP::UserAgent`](https://metacpan.org/pod/LWP::UserAgent) span | op `http` | op `http.client` |
 | Mojo template span | op `mojo.template` | op `template.render`, named `x.html.ep` |
 | CGI::Application request header | `HTTP_USER_AGENT` | `User-Agent` |
@@ -373,12 +379,14 @@ POSIX::_exit(0);
   and spans once the SDK is initialized.
 - **Spans of incoming sampled traces,** also with
   `traces_sample_rate => 0`: a service follows its caller's decision.
+- **The modules loaded** and their versions, with every error
+  ([`Sentry::Integration::Modules`](https://metacpan.org/pod/Sentry::Integration::Modules)).
 
 ```perl
 Sentry::SDK->init({
   auto_session_tracking   => 0,
   include_local_variables => 0,
-  disabled_integrations   => ['Sentry::Integration::HttpTiny'],
+  disabled_integrations   => ['Sentry::Integration::HttpTiny', 'Sentry::Integration::Modules'],
 });
 ```
 

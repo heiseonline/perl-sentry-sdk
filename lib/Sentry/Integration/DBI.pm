@@ -3,13 +3,14 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use List::Util                   qw(sum0);
-use Sentry::Exception            ();
-use Sentry::Guard                ();
-use Sentry::Scope                ();
-use Sentry::Stacktrace::Registry ();
-use Scalar::Util                 qw(blessed);
-use Sentry::Util                 qw(trim);
+use List::Util                       qw(sum0);
+use Sentry::Exception                ();
+use Sentry::Guard                    ();
+use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
+use Sentry::Scope                    ();
+use Sentry::Stacktrace::Registry     ();
+use Scalar::Util                     qw(blessed);
+use Sentry::Util                     qw(trim);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -99,36 +100,52 @@ sub origin ($self) {'auto.db.dbi'}
 sub instrumentation_class ($class) {'Sentry::Instrumentation::Db'}
 
 sub install ($self) {
-  for my $method (sort keys %DB_METHODS) {
-    my $first_bind = $DB_METHODS{$method};
-    $self->patch(
-      'DBI', 'DBI::db', $method,
+  $self->_patch_statements;
+  $self->_patch_transactions;
+  $self->_patch_connect;
+  return;
+}
 
-      # The arguments go to the driver as given: an attribute left out is
-      # not the same as one passed as undef to every driver
-      sub ($integration, $orig, $dbh, @args) {
-        return $orig->($dbh, @args) if $In_statement;
+# Statements of the database handle's methods and of statement handles
+sub _patch_statements ($self) {
+  $self->_patch_database_method($_) for sort keys %DB_METHODS;
+  $self->_patch_execute;
+  $self->_patch_prepare;
+  return;
+}
 
-        my $statement = $args[0];
-        my $sql       = ref $statement ? $statement->{Statement} : $statement;
-        my $rows_of   = $SELECTED_ROWS{$method};
-        return $integration->_record(
-          $dbh, $sql,
-          [@args[$first_bind .. $#args]],
-          sub { $orig->($dbh, @args) },
-          $rows_of && sub ($span, $want, @result) {
+sub _patch_database_method ($self, $method) {
+  my $first_bind = $DB_METHODS{$method};
+  $self->patch(
+    'DBI', 'DBI::db', $method,
 
-            # Called in void context, the result is unknown
-            return if !defined $want;
-            my $rows = $rows_of->($dbh, \@args, $want, @result);
-            $span->set_attribute('db.response.returned_rows' => $rows)
-              if defined $rows;
-          }
-        );
-      }
-    );
-  }
+    # The arguments go to the driver as given: an attribute left out is
+    # not the same as one passed as undef to every driver
+    sub ($integration, $orig, $dbh, @args) {
+      return $orig->($dbh, @args) if $In_statement;
 
+      my $statement = $args[0];
+      my $sql       = ref $statement ? $statement->{Statement} : $statement;
+      my $rows_of   = $SELECTED_ROWS{$method};
+      return $integration->_record(
+        $dbh, $sql,
+        [@args[$first_bind .. $#args]],
+        sub { $orig->($dbh, @args) },
+        $rows_of && sub ($span, $want, @result) {
+
+          # Called in void context, the result is unknown
+          return if !defined $want;
+          my $rows = $rows_of->($dbh, \@args, $want, @result);
+          $span->set_attribute('db.response.returned_rows' => $rows)
+            if defined $rows;
+        }
+      );
+    }
+  );
+  return;
+}
+
+sub _patch_execute ($self) {
   $self->patch(
     'DBI',
     'DBI::st',
@@ -141,28 +158,53 @@ sub install ($self) {
       );
     }
   );
+  return;
+}
 
-  for my $method (sort keys %TRANSACTION_METHODS) {
-    $self->patch(
-      'DBI',
-      'DBI::db',
-      $method,
-      sub ($integration, $orig, $dbh, @args) {
-        my $code = sub { $orig->($dbh, @args) };
+# Statements failing to compile, which some drivers (e.g. DBD::SQLite)
+# find at prepare already. Those of do and select* are theirs.
+sub _patch_prepare ($self) {
+  $self->patch(
+    'DBI',
+    'DBI::db',
+    'prepare',
+    sub ($integration, $orig, $dbh, @args) {
+      return $orig->($dbh, @args) if $In_statement;
+      return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
+    }
+  );
+  return;
+}
 
-        # Ineffective (DBI warns): there is no transaction to end
-        return $code->()
-          if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
-        return $integration->record_operation($dbh,
-          $TRANSACTION_METHODS{$method}, $code);
-      }
-    );
-  }
+sub _patch_transactions ($self) {
+  $self->_patch_transaction_method($_) for sort keys %TRANSACTION_METHODS;
+  $self->_patch_autocommit;
+  return;
+}
 
-  # Turning AutoCommit off begins a transaction like begin_work, turning it
-  # on again commits it (see DBI's AutoCommit). Every attribute of every
-  # handle is stored through here: other keys, and what connect sets up, go
-  # to the original without a frame of the SDK.
+sub _patch_transaction_method ($self, $method) {
+  $self->patch(
+    'DBI',
+    'DBI::db',
+    $method,
+    sub ($integration, $orig, $dbh, @args) {
+      my $code = sub { $orig->($dbh, @args) };
+
+      # Ineffective (DBI warns): there is no transaction to end
+      return $code->()
+        if $method ne 'begin_work' && _attribute($dbh, 'AutoCommit');
+      return $integration->record_operation($dbh,
+        $TRANSACTION_METHODS{$method}, $code);
+    }
+  );
+  return;
+}
+
+# Turning AutoCommit off begins a transaction like begin_work, turning it
+# on again commits it (see DBI's AutoCommit). Every attribute of every
+# handle is stored through here: other keys, and what connect sets up, go
+# to the original without a frame of the SDK.
+sub _patch_autocommit ($self) {
   $self->patch(
     'DBI',
     'DBI::common',
@@ -178,23 +220,20 @@ sub install ($self) {
       $key eq q{AutoCommit} && !$Connecting && !$In_statement;
     }
   );
+  return;
+}
 
-  # Statements failing to compile, which some drivers (e.g. DBD::SQLite)
-  # find at prepare already. Those of do and select* are theirs.
-  $self->patch(
-    'DBI',
-    'DBI::db',
-    'prepare',
-    sub ($integration, $orig, $dbh, @args) {
-      return $orig->($dbh, @args) if $In_statement;
-      return _noting_error(sub { $orig->($dbh, @args) }, $dbh);
-    }
-  );
+sub _patch_connect ($self) {
+  $self->_patch_dbi_connect;
+  $self->_patch_driver_connect;
+  return;
+}
 
-  # Sets up the attributes passed: a handle starting with AutoCommit off is
-  # no transaction begun yet, and drivers may report it off until set. A
-  # failing connect raises the error of the driver handle, the last one
-  # used.
+# Sets up the attributes passed: a handle starting with AutoCommit off is
+# no transaction begun yet, and drivers may report it off until set. A
+# failing connect raises the error of the driver handle, the last one
+# used.
+sub _patch_dbi_connect ($self) {
   $self->patch(
     'DBI', 'DBI',
     'connect',
@@ -203,9 +242,12 @@ sub install ($self) {
       return _noting_error(sub { $orig->(@args) });
     }
   );
+  return;
+}
 
-  # Called by DBI->connect, connect_cached (on a cache miss) and
-  # Apache::DBI for connections actually made, not for reused ones
+# Called by DBI->connect, connect_cached (on a cache miss) and
+# Apache::DBI for connections actually made, not for reused ones
+sub _patch_driver_connect ($self) {
   $self->patch(
     'DBI',
     'DBI::dr',
@@ -215,7 +257,6 @@ sub install ($self) {
         sub { $orig->($drh, $source, @args) });
     }
   );
-
   return;
 }
 
@@ -264,11 +305,24 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     ? $db->query_parameters($bind)->%*
     : ();
 
+  my %data = $self->handle_data($dbh);
+  my ($parameterized, $text, $text_parameterized, %text);
+  if (defined $sql) {
+    $parameterized = parameterize_sql($sql, $data{'db.system.name'});
+    ($text, $text_parameterized) = $db->query_text($parameterized, $sql);
+    my $operation = sql_operation($parameterized);
+    $data{'db.operation.name'} = $operation if defined $operation;
+    %text = ('db.query.text' => $text);
+  }
+
   my $want = wantarray;
   return $db->in_span(
     _span_context(
-      $dbh, defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
-      $sql, { defined $sql ? ('db.query.text' => $sql) : (), %params },
+      $db,
+      defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
+      { %data, %params, $text_parameterized ? () : %text },
+      $parameterized,
+      $text_parameterized ? \%text : {},
     ),
     $code,
     sub ($span, $error, @result) {
@@ -276,7 +330,8 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
       $db->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
-      $self->_add_breadcrumb($sql, %params ? \%params : ());
+      $self->_add_breadcrumb($text, %params ? \%params : undef,
+        $text_parameterized);
     }
   );
 }
@@ -294,7 +349,9 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   my $want = wantarray;
   return $db->in_span(
     _span_context(
-      $dbh, 'db', $description, { 'db.operation.name' => $operation }
+      $db, 'db',
+      { $self->handle_data($dbh), 'db.operation.name' => $operation },
+      $description, {}
     ),
     $code,
     sub ($span, $error, @result) {
@@ -395,26 +452,28 @@ sub _driver_name ($handle) {
   return $driver->FETCH('Name');
 }
 
-sub _span_context ($dbh, $op, $description, $data) {
+# Named after the parameterized statement, see Sentry::Instrumentation::Db.
+# $as_is: attributes holding it, which are not scrubbed.
+sub _span_context ($db, $op, $data, $parameterized, $as_is) {
   my $context = $Context // {};
+  my %data    = ($data->%*, ($context->{data} // {})->%*);
   return {
-    op          => $op,
-    description => $description,
-    data        => {
-      __PACKAGE__->handle_data($dbh), $data->%*,
-      ($context->{data} // {})->%*,
-    },
+    op            => $op,
+    description   => $db->span_name({ %data, $as_is->%* }, $parameterized),
+    data          => \%data,
+    parameterized => $as_is,
     defined $context->{origin} ? (origin => $context->{origin}) : (),
   };
 }
 
-sub _add_breadcrumb ($self, $message, $data = undef) {
+sub _add_breadcrumb ($self, $message, $data = undef, $parameterized = !!0) {
   return unless $self->breadcrumbs;
   $self->instrumentation->add_breadcrumb({
     type     => 'query',
     category => 'query',
     message  => $message,
-    $data ? (data => $data) : (),
+    $data          ? (data          => $data)                   : (),
+    $parameterized ? (parameterized => { message => $message }) : (),
   });
   return;
 }
@@ -506,7 +565,31 @@ methods and C<execute> as spans (op C<db>) and breadcrumbs (category
 C<query>). Connections made (by C<connect>, C<connect_cached> when it
 connects, or L<Apache::DBI>) get a span C<connect> (op C<db>) with the
 attributes of the data source and the user name passed (C<db.user>, never the
-password), like sentry-python's Django integration.
+password).
+
+=head2 Parameterized statements
+
+The span is named after the statement with each literal replaced by C<?>,
+as L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>
+asks: strings (also with escaped quotes, C<E''>, C<N''>, C<X''> and
+dollar quoting of PostgreSQL), numbers and each value of an C<IN> list.
+Placeholders (C<?>, C<?1>, C<$1>, C<:1>, C<:name>) stay, comments are
+left out and whitespace is collapsed:
+
+  $dbh->do(q{UPDATE users SET plan = 'pro' WHERE id IN (17, 23) -- admin});
+  # span "UPDATE users SET plan = ? WHERE id IN (?, ?)"
+
+MySQL, MariaDB and SQLite take double quotes for strings, other databases
+for names. Whether a backslash escapes a quote depends on the database and
+its settings: a string with a backslash before a quote hides the rest of
+the statement, whichever reading is right. The name never holds the values, as server-side scrubbing does not
+read span names. C<db.query.text> and the breadcrumb are the same text,
+with L<Sentry::SDK/"send_default_pii"> the statement as it is. The values
+bound to placeholders are recorded only with
+L<Sentry::SDK/"record_sql_params">. Spans carry the C<db.operation.name> of
+the statement: the verb (C<SELECT>, C<INSERT>, C<UPDATE>, C<DELETE>,
+C<REPLACE>, C<MERGE>, C<CALL>, C<CREATE>, C<ALTER>, C<DROP>, C<TRUNCATE>),
+or that of a transaction statement (see L</Transactions>).
 
 Spans of the C<select*> methods carry the number of rows returned
 (C<db.response.returned_rows>), unless called in void context. Rows fetched
@@ -521,12 +604,11 @@ locks of MySQL and MariaDB (C<GET_LOCK>, C<RELEASE_LOCK>,
 C<RELEASE_ALL_LOCKS>, C<IS_FREE_LOCK>, C<IS_USED_LOCK>), advisory locks of
 PostgreSQL (C<pg_advisory_lock> and its variants) and C<LOCK TABLES> /
 C<UNLOCK TABLES> (C<LOCK TABLE> of PostgreSQL). They still count as queries
-in Sentry's Queries insight. Spans carry the attributes sentry-python's
-SQLAlchemy integration sends: C<db.system.name> (e.g. C<mysql>),
-C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text> (the statement)
-and, as far as the data source names them, C<db.namespace> (the
-database), C<server.address> and C<server.port>; never its credentials. Bind values are only recorded with
-L<Sentry::SDK/"record_sql_params">.
+in Sentry's Queries insight. Spans carry the attributes C<db.system.name>
+(e.g. C<mysql>), C<db.driver.name> (e.g. C<DBD::mysql>), C<db.query.text>,
+C<db.operation.name> and, as far as the data source names them,
+C<db.namespace> (the database), C<server.address> and C<server.port>;
+never its credentials.
 
   use Sentry::Integration::DBI;
 
@@ -540,10 +622,10 @@ Where a database transaction begins and ends, how long its commit or rollback to
 (e.g. syncing to disk, waiting for locks) and whether it was rolled back:
 C<begin_work>, C<commit> and C<rollback> are spans C<BEGIN>, C<COMMIT>
 and C<ROLLBACK> (op C<db>, with C<db.operation.name> and the attributes of
-the connection) and breadcrumbs, like the transaction spans of sentry-python's
-Django integration (C<db_transaction_spans>) and sentry-java's JDBC
-integration, though on by default. So is turning C<AutoCommit> off
-(C<BEGIN>) and on again, which commits (C<COMMIT>):
+the connection) and breadcrumbs, as
+L<https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/>
+asks. So is turning C<AutoCommit> off (C<BEGIN>) and on again, which
+commits (C<COMMIT>):
 
   my $was = $dbh->{AutoCommit};
   $dbh->{AutoCommit} = 0;    # span BEGIN
@@ -556,8 +638,16 @@ when it returns false without C<RaiseError> (unless called in void
 context); a rollback itself is no error. C<commit> and C<rollback> with
 C<AutoCommit> on (ineffective) and the attributes passed to C<connect>
 are not recorded. No statement is added; storing other attributes costs
-some 0.2 microseconds more. Explicit SQL like
-C<< $dbh->do('COMMIT') >> is a statement like any other.
+some 0.2 microseconds more.
+
+Transaction statements the application runs as SQL are statements like
+any other, with the C<db.operation.name> the same spec names: C<BEGIN>
+(also for C<BEGIN TRANSACTION>, C<BEGIN DEFERRED> and the like),
+C<START TRANSACTION>, C<COMMIT> (also for C<END>), C<ROLLBACK> (also for
+C<ABORT>), C<SAVEPOINT>, C<RELEASE SAVEPOINT> and
+C<ROLLBACK TO SAVEPOINT>, without the name of the savepoint:
+
+  $dbh->do('SAVEPOINT before_import');    # db.operation.name SAVEPOINT
 
 =head2 Error types
 
@@ -567,7 +657,7 @@ key and a lost connection at the same C<< $dbh->do >> would be one issue.
 When DBI raises the error of a handle in C<do>, the C<select*> methods,
 C<prepare>, C<execute>, C<connect> (also C<connect_cached>) or the
 transaction methods, the exception is reported with a type naming the
-error, as sentry-python reports psycopg2's exception class per SQLSTATE:
+error:
 
 =over
 

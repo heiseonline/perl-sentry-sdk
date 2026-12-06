@@ -14,7 +14,7 @@ use IO::Async::Process;
 use IO::Async::Stream;
 use IO::Async::Timer::Countdown;
 use Local::Event qw(message_event);
-use Local::Match qw(is_matching timestamp);
+use Local::Match qw(is_matching of_type timestamp);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -367,6 +367,7 @@ describe 'Sentry::Integration::IOAsync with ' . ref $loop => sub {
         message_event(
           message     => "$_ done",
           tags        => { unit => $_ },
+          modules     => of_type('HASH'),
           breadcrumbs =>
             { values => [{ message => "$_ ran", timestamp => timestamp() }] },
         )

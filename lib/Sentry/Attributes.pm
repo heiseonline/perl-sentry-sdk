@@ -8,9 +8,10 @@ use overload     ();
 use Scalar::Util qw(blessed);
 use Sentry::JSON qw(encode_json false true);
 use Sentry::Try  qw(try_catch);
+use Sentry::URL  ();
 
-our @EXPORT_OK
-  = qw(header_attributes is_reserved typed_attribute typed_attributes);
+our @EXPORT_OK = qw(header_attributes is_reserved request_attributes
+  typed_attribute typed_attributes);
 
 # https://develop.sentry.dev/sdk/telemetry/attributes/
 # Perl does not tell 42 from "42" by type, but by how the value was made:
@@ -63,6 +64,42 @@ sub header_attributes ($headers) {
   return
     map { ("http.request.header.\L$_" => _strings($headers->{$_})) }
     grep { defined $headers->{$_} } keys $headers->%*;
+}
+
+# The request of an event (url, method, query_string, headers), scrubbed
+# already, as attributes of the span serving it
+# (https://develop.sentry.dev/sdk/telemetry/spans/#attribute-conventions).
+# Returns them without empty values.
+sub request_attributes ($request) {
+  return {} if ref $request ne 'HASH';
+  my $headers = ref $request->{headers} eq 'HASH' ? $request->{headers} : {};
+  my $url
+    = defined $request->{url} ? Sentry::URL->parse("$request->{url}") : undef;
+  my $agent      = $headers->{'User-Agent'};
+  my %attributes = (
+    'url.full'            => $request->{url},
+    'url.path'            => $url && $url->path,
+    'url.scheme'          => $url && $url->scheme,
+    'url.query'           => _query($request->{query_string}),
+    'http.request.method' => $request->{method},
+    'user_agent.original' => ref $agent eq 'ARRAY' ? $agent->[0] : $agent,
+    header_attributes($headers),
+  );
+  return { map { ($_ => $attributes{$_}) }
+    grep { !_is_empty($attributes{$_}) } keys %attributes };
+}
+
+# As the scrubber leaves it: text, or pairs
+sub _query ($query) {
+  return undef    if !defined $query;
+  return "$query" if !ref $query;
+  return join '&', map {"$_=$query->{$_}"} sort keys $query->%*
+    if ref $query eq 'HASH';
+  return join '&', map {
+    ref $_ eq 'ARRAY'
+      ? join('=', map { $_ // '' } $_->@*)
+      : $_
+  } $query->@*;
 }
 
 sub _strings ($value) {
@@ -125,10 +162,21 @@ sub _is_boolean ($value) {
     || _is_native_boolean($value));
 }
 
+# B tells from Perl 5.38 on; Perl 5.36 (e.g. of Debian 12) has only the
+# experimental builtin::is_bool. "experimental" holds its warnings category
+# and is known to older Perls, which never call it.
+my $Is_bool
+  = B::SV->can('IsBOOL')
+  ? sub ($value) { B::svref_2object(\$value)->IsBOOL }
+  : defined &builtin::is_bool ? sub ($value) {
+    no warnings 'experimental';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+    builtin::is_bool($value);
+  }
+  : undef;
+
 sub _is_native_boolean ($value) {
-  return !!0 if ref $value || !defined $value;
-  my $sv = B::svref_2object(\$value);
-  return !!($sv->can('IsBOOL') && $sv->IsBOOL);
+  return !!0 if ref $value || !defined $value || !$Is_bool;
+  return !!$Is_bool->($value);
 }
 
 # An overloaded stringification may die
@@ -155,6 +203,6 @@ them, a hash of C<value> and C<unit> as the value with its unit. A value
 is typed by how it was made (a string or a number), not by what it looks
 like; other data is sent as text. Empty values (C<undef>, C<''>, C<[]>)
 are left out. C<header_attributes> names HTTP
-headers as span attributes.
+headers as span attributes, C<request_attributes> the request of an event.
 
 =cut

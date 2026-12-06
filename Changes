@@ -42,6 +42,10 @@ Revision history for Sentry-SDK
       the block returns, in the caller's context. The block runs also
       while the span is not recorded or the SDK is not initialized.
 
+    - enable_logs defaults to the environment variable SENTRY_ENABLE_LOGS
+      (true/false, yes/no, on/off, 1/0, like SENTRY_SEND_DEFAULT_PII), so
+      a deployment turns logs on per host or environment without changing
+      the application. The option given to init takes precedence.
     - A periodic session flusher for workers waiting for requests, as
       pre-aggregation in the sessions spec asks: where a sender process
       sends (PSGI servers, FastCGI loops), the worker hands over the count
@@ -285,6 +289,47 @@ Revision history for Sentry-SDK
       traces_sampler that drops some requests and returns the rate of the
       options for the others; a misspelled name dies.
 
+    - The root span of a request starts with what describes the request,
+      scrubbed: http.request.method, url.full, url.path, url.scheme,
+      url.query, user_agent.original and the headers root spans carry,
+      as the spans spec asks of attributes known at the start
+      (https://develop.sentry.dev/sdk/telemetry/spans/#span-starting).
+      ignore_spans now matches requests by them, e.g.
+      { attributes => { 'url.path' => qr{/health\z} } }; traces_sampler
+      gets them as well, under the unscrubbed request with all headers
+      it got before. A framework adopting a server's request replaces
+      them with its view of the request.
+    - trace_ignore_status_codes: requests answered with one of these HTTP
+      statuses or ranges ([from, to]) are not sent, their spans waiting
+      in the buffer dropped as event_processor in the client reports,
+      with a debug log line
+      (https://develop.sentry.dev/sdk/telemetry/traces/#traceignorestatuscodes).
+      Empty by default, as the spec requires for a minor release.
+    - trace_options_requests: requests of method OPTIONS get a root span
+      only with it set
+      (https://develop.sentry.dev/sdk/telemetry/traces/#traceoptionsrequests).
+    - The default integration Sentry::Integration::Modules sends the
+      modules loaded (%INC) and their $VERSION as modules of errors and
+      messages, as the modules spec asks. The list is rebuilt only once
+      more modules are loaded.
+    - Sentry::Integration::CGIApplication takes a route resolver,
+      route => sub ($app) { ... }, called as the request begins:
+      applications with a dispatch table of their own name their requests
+      after the route (source route). traces_sampler and ignore_spans see
+      it where the application starts the request; under a server
+      integration (FastCGI, mod_perl, CGI, Plack) the server's root span
+      has started with the URL, and the route renames it. It wins over the
+      rule of CGI::Application::Dispatch.
+    - A request's root span renamed to its route (a Mojolicious route, the
+      CGI::Application route resolver under a server integration) is
+      matched against ignore_spans again: a pattern matching the route
+      drops it with its spans, counted as ignored. ignore_spans decides
+      when a span starts, but server integrations start the request's
+      before the framework knows the route.
+    - context_tags names keys of the Log4perl MDC whose values become
+      tags of errors and messages, over tags of the scopes
+      (https://develop.sentry.dev/sdk/foundations/client/configuration/#log-context).
+
   Documentation
 
     - A process that dies of an exception ends its session as crashed even
@@ -379,6 +424,47 @@ Revision history for Sentry-SDK
 
   Changes
 
+    - Database spans are named after the parameterized query, as the
+      queries module asks
+      (https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization):
+      DBI replaces the literals of statements (strings, numbers, each
+      value of an IN list) by ?, leaves out comments and collapses
+      whitespace; MongoDB commands show "?" for values (was "%s"). Span
+      names never hold values, also with send_default_pii, as server-side
+      scrubbing does not read names: the names of MongoDB, Net::LDAP,
+      Elasticsearch, Redis and cache spans always mask values, document
+      ids and the ids in keys. db.query.text and the breadcrumb hold the
+      query as it is only with send_default_pii, parameterized without;
+      so do cache.key (Redis, Cache::Memcached) and the new url.path of
+      Elasticsearch spans. Redacted MongoDB commands are named after the
+      command and the database (e.g. createUser admin).
+    - Parameterized query texts are not scrubbed, as the data scrubbing
+      spec demands
+      (https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization):
+      without send_default_pii, db.query.text and the breadcrumbs of DBI,
+      MongoDB, Net::LDAP and Redis keep e.g. a MongoDB filter on
+      password_hash as "?", no longer [Filtered]. The text as it is, with
+      send_default_pii, is scrubbed as before.
+    - Cache spans carry cache.ttl, the seconds from the write to the
+      expiry: Redis SET with EX, PX, EXAT or PXAT, SETEX and PSETEX (now
+      a cache.put as well), and Cache::Memcached set, add and replace with
+      an expiry (Unix times beyond 30 days included). cache.item_size of
+      Cache::Memcached counts references too, frozen by Storable as the
+      client stores them: Sentry's Caches insight showed no value size for
+      cached hashes and arrays.
+    - DBI spans carry db.operation.name: the verb of the statement
+      (SELECT, INSERT, ...) and, for transaction statements run as SQL,
+      BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE SAVEPOINT, ROLLBACK TO
+      SAVEPOINT or START TRANSACTION, without the savepoint's name, as
+      https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/
+      asks.
+    - Requests of method OPTIONS (CORS preflights) are no longer traced:
+      nothing in them is recorded or counted as discarded, unless
+      trace_options_requests is set. Errors in them are reported as
+      before.
+    - Errors and messages carry modules, the modules loaded with their
+      versions. The Mojolicious plugin no longer adds Mojolicious to
+      them, nor to feedback, which gets no modules.
     - Sentry::Severity and Sentry::Unit are constants (FATAL, ..., DEBUG;
       MILLISECOND, BYTE, ...), exportable, instead of class methods: a
       misspelt level or unit dies when perl compiles the code, not when
@@ -598,6 +684,10 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Perl's native booleans (!!1, builtin::true) are boolean attributes
+      of spans and logs on Perl 5.36 as well, e.g. Debian 12's: they were
+      sent as the string "1", as only Perl 5.38 on tells them apart
+      through B.
     - A mistake in the monitor configuration of a check-in no longer
       drops the check-in, which made Sentry report the job as missed.
       Numbers may have fractions, as the check-ins spec types them as

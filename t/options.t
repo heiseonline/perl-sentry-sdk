@@ -32,6 +32,7 @@ my %DEFAULTS = (
   attach_stacktrace           => 0,
   auto_session_tracking       => 1,
   batch_flush_interval        => 5,
+  context_tags                => [],
   enable_logs                 => 0,
   environment                 => 'production',
   http_timeout                => 2,
@@ -50,6 +51,8 @@ my %DEFAULTS = (
   send_client_reports         => 1,
   shutdown_timeout            => 2,
   server_name                 => hostname(),
+  trace_ignore_status_codes   => [],
+  trace_options_requests      => 0,
   transport_compression_level => 6,
   transport_queue_size        => 100,
   trust_incoming_sampling     => 1,
@@ -197,7 +200,10 @@ describe 'Sentry::Options' => sub {
       sample_rate                 => 0.5,
       server_name                 => 'web1',
       trace_propagation_targets   => ['example.com', qr/^https:/],
+      trace_ignore_status_codes   => [404, [500, 599], [301, 301]],
+      trace_options_requests      => !!1,
       traces_sample_rate          => 0,
+      context_tags                => ['request_id', 'tenant'],
       transport_compression_level => 0,
       shutdown_timeout            => 0,
       transport_queue_size        => 1,
@@ -259,6 +265,27 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
+  # Spec: telemetry/traces/#traceignorestatuscodes, integers and inclusive
+  # ranges as pairs
+  it 'refuses status codes it cannot match' => sub {
+    is_deeply [
+      map { error_of({ trace_ignore_status_codes => $_ }) } 404,
+      [99], [600], [404.5], [[500]],
+      [[500, 599, 600]],
+      [[599, 500]], [undef],
+      ],
+      [
+          q{Invalid option trace_ignore_status_codes, '404': }
+        . 'not a list of HTTP status codes and ranges [from, to]',
+        (
+          map {
+              'Invalid option trace_ignore_status_codes, an ARRAY reference: '
+            . 'not a list of HTTP status codes and ranges [from, to]'
+          } 1 .. 7
+        ),
+      ];
+  };
+
   # A misconfigured SDK must not run on as if configured
   it 'dies on invalid values, naming option, value and what it takes' => sub {
     is error_of({
@@ -301,6 +328,14 @@ describe 'Sentry::Options' => sub {
     is_deeply [\@flags, $stderr], [[(!!1) x 6, (!!0) x 6, undef], ''];
   };
 
+  # An application turns logs on or off in its code, whatever the host says
+  it 'reads enable_logs from the environment unless it is given' => sub {
+    local $ENV{SENTRY_ENABLE_LOGS} = 'yes';
+
+    is_deeply [map { Sentry::Options->for_init($_) } {},
+      { enable_logs => 0 }], [{ enable_logs => !!1 }, { enable_logs => 0 }];
+  };
+
   # Perl's truth would turn "false" and "off" on
   they 'take native and JSON booleans and the words of sentry-python' => sub {
     my @given = (
@@ -329,18 +364,22 @@ describe 'Sentry::Options' => sub {
   # The spec says nothing of invalid values of environment variables:
   # they are refused like options, unless an option takes precedence
   it 'dies on invalid environment variables it would take' => sub {
+    local $ENV{SENTRY_ENABLE_LOGS}        = 'sometimes';
     local $ENV{SENTRY_SEND_DEFAULT_PII}   = 'maybe';
     local $ENV{SENTRY_TRACES_SAMPLE_RATE} = 'often';
     my @errors = map {
       my $given = $_;
       my $error = dies { Sentry::Options->for_init($given) };
       defined $error ? $error =~ s/ at \S+ line \d+\.\n\z//r : undef;
-    } {}, { send_default_pii => 0, traces_sample_rate => 0.5 };
+      } {},
+      { enable_logs => 1, send_default_pii => 0, traces_sample_rate => 0.5 };
 
     is_deeply \@errors,
       [
         join("\n",
-            q{Invalid SENTRY_SEND_DEFAULT_PII 'maybe': }
+            q{Invalid SENTRY_ENABLE_LOGS 'sometimes': }
+          . 'not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)',
+          q{Invalid SENTRY_SEND_DEFAULT_PII 'maybe': }
           . 'not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)',
           q{Invalid SENTRY_TRACES_SAMPLE_RATE 'often': }
           . 'not a number between 0 and 1'),

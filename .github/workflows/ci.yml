@@ -108,6 +108,49 @@ jobs:
       - name: prove
         run: .github/ci/prove-quietly -lr -j4 t
 
+  # Debian 12's Perl 5.36 with the distribution's packages, as servers
+  # install them. The official MongoDB driver no longer builds from CPAN
+  # (BSON::XS), Debian still packages it: t/integration-mongodb.t runs
+  # against it here and nowhere else, so a skip fails the job. procps: some
+  # tests read the names of processes with ps and pgrep.
+  debian:
+    name: Debian 12 packages, MongoDB driver
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    timeout-minutes: 30
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            perl libmojolicious-perl libplack-perl starman \
+            libdbi-perl libdbd-sqlite3-perl libdevel-stacktrace-perl \
+            libexception-class-perl libtry-tiny-perl libcpanel-json-xs-perl \
+            libwww-perl liburi-perl libio-socket-ssl-perl libnet-ssleay-perl \
+            libcgi-pm-perl libcgi-application-perl \
+            libcgi-application-dispatch-perl \
+            libredis-perl libcache-memcached-perl \
+            libcgi-fast-perl libfcgi-perl libtemplate-perl \
+            libcgi-application-plugin-tt-perl \
+            libdbix-class-perl libmongodb-perl libtie-ixhash-perl \
+            libsearch-elasticsearch-perl \
+            libnet-ldap-perl libsoap-lite-perl libhtml-template-perl \
+            libxml-libxslt-perl libmime-lite-perl \
+            libpadwalker-perl libanyevent-perl libanyevent-http-perl \
+            libnet-amazon-s3-perl libarchive-zip-perl procps
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: prove
+        shell: bash
+        run: |
+          .github/ci/prove-quietly -lr -j4 t | tee prove.log
+          if grep -E 'integration-mongodb\.t .*skipped' prove.log; then
+            echo '::error::t/integration-mongodb.t was skipped'
+            exit 1
+          fi
+
   # One job per check, with the developer tools of the cpanfile. The style
   # tests fail in CI without the pinned version of their tool; the POD tests
   # skip themselves without theirs, so that job first loads them.
@@ -155,8 +198,9 @@ jobs:
       - uses: ./.github/actions/develop-deps
       - run: .github/ci/prove-quietly -l xt/author/spec-compliance.t
 
-  # The recipes of the README, run as written there: they read the README,
-  # which the tarball leaves out, so they are not in t/
+  # The recipes of the README, run as written there, and the numbers it
+  # states: they read the README, which the tarball leaves out, so they are
+  # not in t/
   cookbook:
     name: README recipes
     runs-on: ubuntu-latest
@@ -167,6 +211,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/develop-deps
       - run: .github/ci/prove-quietly -lr xt/cookbook
+      - run: .github/ci/prove-quietly -l xt/author/readme-counts.t
 
   pod:
     name: POD

@@ -11,13 +11,14 @@ our @EXPORT_OK
   request_error_event
   request_root_span);
 
-# The whole event of a captured exception, as Local::Event's message_event.
-# $exception: the exception value without its stack trace and the
-# fingerprint of its context lines (group_by_context_line), which depend on
-# the caller.
+# The whole event of a captured exception, as Local::Event's message_event,
+# with the modules the test happens to have loaded. $exception: the
+# exception value without its stack trace and the fingerprint of its
+# context lines (group_by_context_line), which depend on the caller.
 sub error_event ($exception, %fields) {
   return message_event(
     level       => 'error',
+    modules     => of_type('HASH'),
     fingerprint => of_type('ARRAY'),
     exception   => {
       values => [{
@@ -60,7 +61,6 @@ sub request_error_event ($method, $path, $value, %fields) {
         trace_id       => uuid(),
       },
     },
-    modules => { Mojolicious => anything() },
     request => {
       env     => of_type('HASH'),
       headers => of_type('HASH'),

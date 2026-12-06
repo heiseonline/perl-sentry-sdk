@@ -26,6 +26,11 @@ sub is_tracing_enabled ($self) {
 
 sub org_id ($self) {undef}
 
+# Asked by the SDK's own die handler and Carp wrappers, e.g. when a module
+# of the test croaks inside an eval: none installed, no variables captured
+sub get_integration ($self, $class) {undef}
+sub local_variables ($self)         {undef}
+
 # Only the values of the trace, as strings
 sub dynamic_sampling_context ($self, %trace) {
   return { map { defined $trace{$_} ? ($_ => "$trace{$_}") : () } keys %trace };

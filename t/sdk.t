@@ -32,6 +32,7 @@ sub default_options () {
     attach_stacktrace           => 0,
     auto_session_tracking       => 1,
     batch_flush_interval        => 5,
+    context_tags                => [],
     enable_logs                 => 0,
     environment                 => 'production',
     http_timeout                => 2,
@@ -50,6 +51,8 @@ sub default_options () {
     send_client_reports         => 1,
     shutdown_timeout            => 2,
     server_name                 => hostname(),
+    trace_ignore_status_codes   => [],
+    trace_options_requests      => 0,
     transport_compression_level => 6,
     transport_queue_size        => 100,
     trust_incoming_sampling     => 1,
@@ -172,6 +175,7 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_SAMPLE_RATE}        = '0.25';
       local $ENV{SENTRY_SERVER_NAME}        = 'web7';
       local $ENV{SENTRY_DIST}               = '42';
+      local $ENV{SENTRY_ENABLE_LOGS}        = 'on';
 
       Sentry::SDK->init();
 
@@ -180,6 +184,7 @@ describe 'Sentry::SDK' => sub {
           default_options(),
           dist               => '42',
           dsn                => 'https://env@example.com/1',
+          enable_logs        => !!1,
           environment        => 'environment from env',
           max_breadcrumbs    => 5,
           release            => 'release from env',

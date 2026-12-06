@@ -1,14 +1,15 @@
 package Sentry::Tracing::Span;
 use Sentry::Base -base;
 
-use Scalar::Util         qw(blessed weaken);
-use Sentry::Clock        ();
-use Sentry::FeatureFlags ();
-use Sentry::Id::Span     ();
-use Sentry::Id::Trace    ();
-use Sentry::JSON         qw(false true);
-use Sentry::Logger       qw(logger);
-use Sentry::Process      ();
+use Scalar::Util                     qw(blessed weaken);
+use Sentry::Clock                    ();
+use Sentry::FeatureFlags             ();
+use Sentry::Id::Span                 ();
+use Sentry::Id::Trace                ();
+use Sentry::JSON                     qw(false true);
+use Sentry::Logger                   qw(logger);
+use Sentry::Process                  ();
+use Sentry::Transport::ClientReports ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/
 # A span that is recorded and sent to Sentry once it ends, on its own (span
@@ -76,7 +77,9 @@ has propagation_context => sub ($self) {
 has sample_rate     => undef;
 has sampling_method => undef;
 has request         => undef;
-has _ignored        => !!0;
+# Why its spans are not sent, as client report reason, once it was
+# dropped after it started (see drop)
+has _drop_reason => undef;
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -143,18 +146,27 @@ sub ignore ($self) {
     logger->warn('Only root spans can be ignored once started');
     return $self;
   }
-  return $self if $self->_ignored || $self->has_ended;
-  $self->_ignored(!!1);
+  return $self->drop(Sentry::Transport::ClientReports::IGNORED);
+}
+
+# Of a root span: it and its children are not sent, which the client
+# reports count under $reason. Before it ends, while they wait in the
+# buffer.
+sub drop ($self, $reason) {
+  return $self if !$self->is_root_span || $self->is_ignored || $self->has_ended;
+  $self->_drop_reason($reason);
 
   # A forked child drops what it buffered: the spans it started in it
   Sentry::Scope->get_client->drop_buffered_spans_of($self);
   return $self;
 }
 
-# Whether its root span was ignored once started
-sub is_ignored ($self) {
+# Whether its root span was dropped once started
+sub is_ignored ($self) { return defined $self->drop_reason }
+
+sub drop_reason ($self) {
   my $root = $self->root_span;
-  return $root == $self ? $self->_ignored : $root->is_ignored;
+  return $root == $self ? $self->_drop_reason : $root->drop_reason;
 }
 
 sub get_name ($self) { return $self->name }
@@ -543,7 +555,16 @@ of the dynamic sampling context. See L<Sentry::SDK/"set_transaction_name">.
 Of a span started without parent: ignores it with all its children after
 it started, as L<Sentry::SDK/"ignore_current_request"> does for the unit of
 work running now; on other spans it warns and does nothing. C<is_ignored> tells whether the
-span's root span was ignored that way.
+span's root span was ignored or dropped that way.
+
+=head2 drop, drop_reason
+
+  $root->drop('event_processor');
+
+Internal. Of a root span that has not ended: drops it with its children
+like L</ignore>, which the client reports count under the reason given
+(e.g. for L<Sentry::SDK/trace_ignore_status_codes>). C<drop_reason> is that
+reason, of the span's root span.
 
 =head2 sampled, is_recording, has_ended
 
