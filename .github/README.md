@@ -155,9 +155,9 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 ## What you get
 
 <p align="center">
-  <img src="images/trace.png" alt="The waterfall of one request in Sentry: database queries through DBIx::Class, an XSLT template, a gzip subprocess, an FTP upload and the SMTP dialogue of a mail, each a span with its duration">
+  <img src="images/trace.png" alt="The waterfall of one request in Sentry: the frontend calls three backend services over HTTP, one of them calls a fourth; each service's request carries its own database, Redis, cache and template spans">
   <br>
-  <sub>One request, every call it makes: database, template, subprocess, FTP and SMTP spans.</sub>
+  <sub>One request across four services: each HTTP call continues the trace in the next service, with its own database, Redis, cache and template spans.</sub>
 </p>
 
 <table>
@@ -196,6 +196,12 @@ The [manual](https://metacpan.org/pod/Sentry::SDK::Manual) covers each kind of a
 | Logging | [`Mojo::Log`](https://metacpan.org/pod/Sentry::Integration::MojoLog), [`Log::Log4perl`](https://metacpan.org/pod/Sentry::Integration::Log4perl) |
 | Async | [`Mojo::IOLoop`](https://metacpan.org/pod/Sentry::Integration::MojoIOLoop), [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), [`Mojo::IOLoop::Subprocess`](https://metacpan.org/pod/Mojo::IOLoop::Subprocess), [`AnyEvent`](https://metacpan.org/pod/Sentry::Integration::AnyEvent), [`Future`](https://metacpan.org/pod/Sentry::Integration::Future) (incl. [`Future::AsyncAwait`](https://metacpan.org/pod/Future::AsyncAwait)), [`IO::Async`](https://metacpan.org/pod/Sentry::Integration::IOAsync), [`Coro`](https://metacpan.org/pod/Sentry::Integration::Coro) |
 | Runtime | [uncaught exceptions](https://metacpan.org/pod/Sentry::Integration::DieHandler), [commands](https://metacpan.org/pod/Sentry::Integration::Subprocess) (backticks, [`IPC::Open3`](https://metacpan.org/pod/IPC::Open3), [`IPC::Cmd`](https://metacpan.org/pod/IPC::Cmd)), [`functions_to_trace`](https://metacpan.org/pod/Sentry::Integration::FunctionsToTrace) |
+
+<p align="center">
+  <img src="images/trace-integrations.png" alt="The waterfall of one request in Sentry: DBIx::Class queries, an XSLT template, a gzip subprocess, an FTP upload and the SMTP dialogue of a mail, each a span with its duration">
+  <br>
+  <sub>Integrations at work in one request: DBIx::Class, XML::LibXSLT, a subprocess, Net::FTP and the SMTP dialogue of MIME::Lite.</sub>
+</p>
 
 Integrations switch on automatically when your application loads the module; they never load or install it themselves. Each link leads to the integration's documentation; the [manual](https://metacpan.org/pod/Sentry::SDK::Manual#INTEGRATIONS) shows what each one records and masks. Their code, too, is loaded only once your application loads the module, which keeps the start of CGI scripts and workers short. Turn one off with `disabled_integrations`, or configure it by passing an instance in `integrations` (`use` the integration's class first).
 
