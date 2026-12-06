@@ -11,6 +11,7 @@ use Mock::Sentry::Delivery;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
+use Sentry::Event;
 use Sentry::Envelope::Item;
 use Sentry::Logger qw(logger);
 use Sentry::Deadline;
@@ -48,7 +49,7 @@ sub transport_with ($http, %options) {
 
 sub send_event ($transport, $event) {
   return $transport->send_envelope(
-    Sentry::Envelope->for_event($event, $transport->dsn));
+    Sentry::Event->from_hash($event)->to_envelope($transport->dsn));
 }
 
 sub response (%attributes) {
@@ -385,7 +386,8 @@ describe 'Sentry::Transport::Http' => sub {
     it 'does not suspend sending for requests cut short by flush' => sub {
       $http->next_response(network_error());
       stderr_of {
-        $transport->send_now(Sentry::Envelope->for_event({}, $transport->dsn),
+        $transport->send_now(
+          Sentry::Event->from_hash({})->to_envelope($transport->dsn),
           Sentry::Deadline->after(0))
           for 1 .. 2;
       };
@@ -482,8 +484,8 @@ describe 'Sentry::Transport::Http' => sub {
         headers => { filename => 'a.txt' },
         payload => '{}'                       # the mock server parses JSON
       );
-      $transport->send_envelope(
-        Sentry::Envelope->for_event({}, $transport->dsn, undef, $attachment));
+      $transport->send_envelope(Sentry::Event->from_hash({})
+          ->to_envelope($transport->dsn, undef, $attachment));
       $transport->send_envelope(Sentry::Envelope->new->add_item($attachment));
 
       is_deeply [sent_types($http),
@@ -568,7 +570,7 @@ describe 'Sentry::Transport::Http' => sub {
           sub {
             send_event($transport, {});
             $transport->send_now(
-              Sentry::Envelope->for_event({}, $transport->dsn),
+              Sentry::Event->from_hash({})->to_envelope($transport->dsn),
               Sentry::Deadline->after(0.2));
           }
         );
@@ -744,8 +746,8 @@ describe 'Sentry::Transport::Http' => sub {
     it 'are not even recorded with send_client_reports off' => sub {
       my $transport = transport_with($http, send_client_reports => 0);
       $transport->record_lost_event(before_send => 'error');
-      $transport->_protocol->record_lost(
-        network_error => Sentry::Envelope->for_event({}, $transport->dsn));
+      $transport->_protocol->record_lost(network_error =>
+          Sentry::Event->from_hash({})->to_envelope($transport->dsn));
 
       is_deeply $transport->client_reports->discarded_events, [];
     };

@@ -101,18 +101,19 @@ describe 'capture_message' => sub {
         ['', ['0 items', 'one and ', '%99999999999999999999d items']];
       };
 
-    it 'sends parameters and text limited like other data of the event' =>
-      sub {
-        init(max_value_length => 10);
+ # https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/:
+ # Relay limits the message, SDKs should not
+    it 'sends parameters limited like other data, the text whole' => sub {
+      init(max_value_length => 10);
 
-        is_deeply sent_message('%s: %s', [My::Cart->new, 'abcdefghijkl'])
+      is_deeply sent_message('%s: %s', [My::Cart->new, 'abcdefghijkl'])
         ->{logentry},
         {
           message   => '%s: %s',
           params    => ['cart 7', 'abcdefg...'],
-          formatted => 'cart 7:...',
+          formatted => 'cart 7: abcdefghijkl',
         };
-      };
+    };
 
     it 'uses a copy of the parameters' => sub {
       my @parameters = ('6f1c');

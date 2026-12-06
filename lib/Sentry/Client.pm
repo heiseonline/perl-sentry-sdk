@@ -6,7 +6,7 @@ use Sentry::Client::Buffers                ();
 use Sentry::Client::EventPipeline          ();
 use Sentry::Client::EventPipeline::Capture ();
 use Sentry::Client::Integrations           ();
-use Sentry::Client::Feedback               ();
+use Sentry::Event::Feedback                ();
 use Sentry::Client::ReleaseHealth          ();
 use Sentry::Client::Sender                 ();
 use Sentry::Client::Spans                  ();
@@ -330,7 +330,8 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
 
 # Returns the event id, or undef if the feedback was not sent
 sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
-  return $self->_capture_event(Sentry::Client::Feedback->event($feedback),
+  return $self->_capture_event(
+    Sentry::Event::Feedback->from_feedback($feedback),
     $hint, $scope);
 }
 
@@ -383,8 +384,8 @@ sub disconnect ($self) {
   return;
 }
 
-# Returns the event id, or undef if the event was not sent. %how: message
-# (captured by capture_message)
+# Returns the event id, or undef if the event was not sent. $event: a
+# Sentry::Event or its data. %how: message (captured by capture_message).
 sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
   return undef if $self->_closed;
 
@@ -397,7 +398,7 @@ sub _capture_event ($self, $event, $hint = undef, $scope = undef, %how) {
       is_message => !!$how{message},
     )
   );
-  return $sent && $sent->{event_id};
+  return $sent && $sent->event_id;
 }
 
 # For the client reports: what the SDK dropped instead of sending, e.g.

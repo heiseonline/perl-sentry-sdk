@@ -20,6 +20,7 @@ use Sentry::Clock;
 use Sentry::Deadline;
 use Sentry::DSN;
 use Sentry::Envelope;
+use Sentry::Event;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Http;
 use Sentry::Transport::Delivery::Mojo;
@@ -41,7 +42,7 @@ sub connection (%options) {
 
 sub send_event ($transport, $event = {}) {
   return $transport->send_envelope(
-    Sentry::Envelope->for_event($event, $transport->dsn));
+    Sentry::Event->from_hash($event)->to_envelope($transport->dsn));
 }
 
 sub response (%attributes) {

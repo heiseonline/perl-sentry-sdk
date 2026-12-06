@@ -44,7 +44,7 @@ describe 'Sentry::Client::Sender' => sub {
   it 'records what was lost for the client reports' => sub {
     my $sender = Sentry::Client::Sender->new(transport => $transport);
     $sender->record_lost_item(
-      before_send => Sentry::Envelope::Item->for_event({}));
+      before_send => Sentry::Envelope::Item->new(type => 'event'));
     $sender->record_lost_event(sample_rate => transaction => 2);
 
     is_deeply $transport->discarded_events,

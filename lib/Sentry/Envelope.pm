@@ -12,21 +12,8 @@ use Sentry::Util           qw(rfc3339);
 has headers => sub { {} };
 has items   => sub { [] };
 
-# The event's item first, then further items of the event (attachments)
-sub for_event ($package, $event, $dsn, $sampling_context = undef, @items) {
-  my %headers = (event_id => $event->{event_id}, _headers($dsn, $event->{sdk}));
-  if (my $trace = _dynamic_sampling_context($event, $dsn, $sampling_context)) {
-    $headers{trace} = $trace;
-  }
-
-  my $self = $package->new(headers => \%headers)
-    ->add_item(Sentry::Envelope::Item->for_event($event));
-  $self->add_item($_) for @items;
-  return $self;
-}
-
-# An envelope of other items than events, e.g. sessions. $sdk: name and
-# version.
+# An envelope of items, e.g. sessions, or an event's (see
+# Sentry::Event/to_envelope). $sdk: name and version.
 sub for_items ($package, $dsn, $sdk, @items) {
   my $self = $package->new(headers => { _headers($dsn, $sdk) });
   $self->add_item($_) for @items;
@@ -41,27 +28,6 @@ sub _headers ($dsn, $sdk) {
     ? (sdk => { name => $sdk->{name}, version => "$sdk->{version}" })
     : (),
   );
-}
-
-# https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
-# The one of the trace, which is frozen; what the event tells if a hook
-# removed it
-sub _dynamic_sampling_context ($event, $dsn, $sampling_context) {
-  return $sampling_context if $sampling_context;
-
-  my $contexts = $event->{contexts};
-  my $trace    = ref $contexts eq 'HASH' && $contexts->{trace};
-  my $trace_id = ref $trace eq 'HASH'    && $trace->{trace_id} or return undef;
-
-  my %context = (
-    trace_id    => $trace_id,
-    public_key  => $dsn && $dsn->user,
-    release     => $event->{release},
-    environment => $event->{environment},
-  );
-
-  return { map { defined $context{$_} ? ($_ => $context{$_}) : () }
-      keys %context };
 }
 
 sub add_item ($self, $item) {
@@ -179,19 +145,12 @@ its header line and its payload.
 
 Used by the SDK; not part of the public API, may change without notice.
 
-=head2 for_event
-
-  my $envelope = Sentry::Envelope->for_event(\%event, $dsn,
-    \%sampling_context, @attachment_items);
-
-The envelope of an event or feedback, with further items of
-it (attachments).
-
 =head2 for_items
 
   my $envelope = Sentry::Envelope->for_items($dsn, \%sdk, @items);
 
-An envelope of other items than events, e.g. sessions or check-ins.
+An envelope of items, e.g. sessions or check-ins, or those of an event
+(see L<Sentry::Event/"to_envelope">).
 
 =head2 has_event
 
