@@ -47,8 +47,8 @@ my @Defaults = (
   'Sentry::Integration::MojoLog'  => ['Mojo::Log'],
   'Sentry::Integration::Log4perl' => ['Log::Log4perl::Logger'],
 
-  # Also backticks, through CORE::GLOBAL::readpipe, which must be in place
-  # before the code using them is compiled
+  # Also backticks, through CORE::GLOBAL::readpipe, which it overrides
+  # when loaded (see below)
   'Sentry::Integration::Subprocess'      => \&_always,
   'Sentry::Integration::HttpTiny'        => ['HTTP::Tiny'],
   'Sentry::Integration::SoapLite'        => ['SOAP::Lite'],
@@ -185,6 +185,13 @@ sub reset_installed ($package) {
 sub _waiting_clients ($package, $class) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   return scalar keys(($Waiting{$class} // {})->%*);
 }
+
+# Loaded with the SDK, as before the application's code is compiled:
+# applications initializing at their first request (FastCGI workers) have
+# compiled their backticks by then, which only an override existing at
+# that time records
+__PACKAGE__->load($_)
+  for grep { $Instruments{$_} == \&_always } @Default_classes;
 
 1;
 

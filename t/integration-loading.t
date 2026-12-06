@@ -85,6 +85,25 @@ describe 'The default integrations' => sub {
       ]];
   };
 
+  # Applications compiled before their first request initializes (FastCGI
+  # workers): backticks compile into calls of CORE::GLOBAL::readpipe only
+  # if it exists already
+  it
+    'that must be in place before the application compiles are loaded with the SDK'
+    => sub {
+      my $run = run_perl(<<~'PERL');
+      my $list = eval 'sub { `echo listed` }' or die $@;
+      require Sentry::Test;
+      my $sentry = Sentry::Test->start({ traces_sample_rate => 1 });
+      my $request = Sentry::SDK->start_span({ name => 'request' });
+      $list->();
+      $request->end;
+      report([map { $_->{attributes}{'sentry.origin'}{value} } $sentry->spans->@*]);
+      PERL
+
+      is_deeply $run->{reports}, [['auto.subprocess.readpipe', 'manual']];
+    };
+
   it 'are loaded and installed once the application loads their module' =>
     sub {
       my $run = run_perl(<<~'PERL');
