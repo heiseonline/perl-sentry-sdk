@@ -4,7 +4,7 @@ use Sentry::Base -base;
 use Hash::Util   qw(lock_hashref_recurse);
 use Sentry::JSON qw(encode_json);
 
-# https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions
+# https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/#definitions
 use constant INTERNAL_CATEGORY => 'internal';
 
 use constant _CATEGORY_OF_TYPE => lock_hashref_recurse({
@@ -137,7 +137,7 @@ Sentry::Envelope::Item - One item of an envelope, e.g. an event
 =head1 DESCRIPTION
 
 An item of a L<Sentry::Envelope>, see
-L<envelope items|https://develop.sentry.dev/sdk/data-model/envelopes/#items>.
+L<envelope items|https://develop.sentry.dev/sdk/foundations/envelopes/#items>.
 
 =head1 ATTRIBUTES
 
@@ -158,7 +158,7 @@ serialization).
 
 =head2 category
 
-The L<data category|https://develop.sentry.dev/sdk/expected-features/rate-limiting/#definitions>
+The L<data category|https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/#definitions>
 of the item type, e.g. C<error> for C<event>, which rate limits and client
 reports count by; C<default> for unknown types.
 

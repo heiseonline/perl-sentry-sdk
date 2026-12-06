@@ -4,7 +4,7 @@ use Sentry::Base -base;
 use List::Util  qw(any);
 use Sentry::Try qw(try_catch);
 
-# https://develop.sentry.dev/sdk/data-model/event-payloads/message/
+# https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/
 # Sentry groups message events by the template, not the formatted text,
 # which differs with every id or name in it.
 
@@ -84,7 +84,7 @@ Sentry::LogEntry - A message template and its parameters
 =head1 DESCRIPTION
 
 The message of an event as template and parameters, Sentry's
-L<logentry|https://develop.sentry.dev/sdk/data-model/event-payloads/message/>.
+L<logentry|https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/message/>.
 Sentry groups message events by the template, so that messages differing
 only in their parameters (ids, names, paths) make one issue.
 L<Sentry::SDK/"capture_message"> sends one when given parameters, and

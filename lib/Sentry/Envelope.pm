@@ -7,7 +7,7 @@ use Sentry::JSON           qw(decode_json encode_json);
 use Sentry::Envelope::Item ();
 use Sentry::Util           qw(rfc3339);
 
-# https://develop.sentry.dev/sdk/data-model/envelopes/
+# https://develop.sentry.dev/sdk/foundations/envelopes/
 
 has headers => sub { {} };
 has items   => sub { [] };
@@ -104,7 +104,7 @@ Sentry::Envelope - The unit of data a transport sends to Sentry
 
 =head1 DESCRIPTION
 
-An L<envelope|https://develop.sentry.dev/sdk/data-model/envelopes/>: headers
+An L<envelope|https://develop.sentry.dev/sdk/foundations/envelopes/>: headers
 (event id, DSN, SDK, the dynamic sampling context of the trace) and items
 (L<Sentry::Envelope::Item>). The client creates one per event, with the
 event and its attachments, and one per batch of spans (of one trace), logs

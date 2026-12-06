@@ -166,7 +166,7 @@ sub fill_contexts ($self, %contexts) {
   return $self;
 }
 
-# https://develop.sentry.dev/sdk/telemetry/traces/#trace-context
+# https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/contexts/#trace-context
 sub trace_context ($self) {
   my $trace = ($self->contexts // {})->{trace};
   return ref $trace eq 'HASH' ? $trace : undef;
@@ -208,7 +208,7 @@ sub to_envelope ($self, $dsn, $sampling_context = undef, @items) {
   return $envelope;
 }
 
-# https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/
 # The one given, which is frozen; else what the event tells of its trace
 sub _dynamic_sampling_context ($self, $dsn, $sampling_context) {
   my $trace_id = $self->trace_id // return undef;

@@ -985,7 +985,7 @@ describe 'Spans' => sub {
         ];
     };
 
-# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing
+# https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-and-scrubbing
     it 'the attributes the application set as it set them' => sub {
       my $root = Sentry::SDK->start_span(
         { name => 'job', attributes => { password => 'hunter2' } });

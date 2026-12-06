@@ -1,7 +1,7 @@
 package Sentry::Transport::RateLimits;
 use Sentry::Base -base;
 
-# https://develop.sentry.dev/sdk/expected-features/rate-limiting/
+# https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/
 
 use List::Util    qw(max min);
 use Sentry::Clock ();
@@ -103,7 +103,7 @@ Sentry::Transport::RateLimits - Internal: the rate limits Sentry announced
 Internal; not part of the public API, may change without notice. Keeps the
 end of the rate limits per data category from the C<X-Sentry-Rate-Limits>
 and C<Retry-After> headers of Sentry's responses, see L<rate
-limiting|https://develop.sentry.dev/sdk/expected-features/rate-limiting/>
+limiting|https://develop.sentry.dev/sdk/foundations/transport/rate-limiting/>
 and L<Sentry::SDK/"SENDING">.
 
 =cut

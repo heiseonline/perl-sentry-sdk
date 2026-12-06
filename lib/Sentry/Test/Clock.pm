@@ -87,11 +87,11 @@ Sentry::Test::Clock - Stops the SDK's time in tests, and moves it on
 
 =head1 DESCRIPTION
 
-Like the fake timers of vitest or sentry-python's tests patching the
-time: while frozen, the SDK's time stands still where L</freeze> put it
-and moves only by L</advance>. Timestamps and durations are exactly what
-the test made them, so tests compare whole events, and what waits for a time (batches of logs,
-metrics and sessions) gets due when the test says so, without sleeping.
+Fake timers for the SDK: while frozen, the SDK's time stands still where
+L</freeze> put it and moves only by L</advance>. Timestamps and durations
+are exactly what the test made them, so tests compare whole events, and
+what waits for a time (batches of logs, metrics and sessions) gets due when
+the test says so, without sleeping.
 
 The frozen time is that of the timestamps of what the SDK sends (events,
 spans, breadcrumbs, logs, metrics, sessions, client reports, envelopes), of durations (spans, sessions, check-ins), of when
