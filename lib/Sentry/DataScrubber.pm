@@ -1,20 +1,20 @@
 package Sentry::DataScrubber;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Hash::Util            qw(lock_hashref_recurse);
-use Hash::Util::FieldHash qw(fieldhash);
-use List::Util            qw(all any);
-use MIME::Base64          qw(decode_base64);
-use Scalar::Util          qw(looks_like_number refaddr);
-use Sentry::JSON          qw(decode_json encode_json);
-use Sentry::Scope         ();
-use Sentry::URL           ();
-use Sentry::Try           qw(try_catch);
-use Sentry::Util          qw(parameterize_key);
+use Hash::Util             qw(lock_hashref_recurse);
+use Hash::Util::FieldHash  qw(fieldhash);
+use List::Util             qw(all any);
+use MIME::Base64           qw(decode_base64);
+use Scalar::Util           qw(looks_like_number refaddr);
+use Sentry::Internal::JSON qw(decode_json encode_json);
+use Sentry::Scope          ();
+use Sentry::Internal::URL  ();
+use Sentry::Internal::Try  qw(try_catch);
+use Sentry::Internal::Util qw(parameterize_key);
 
 use constant _FILTERED => '[Filtered]';
 
-# How Sentry::Normalizer and the local variables end a cut list
+# How Sentry::Internal::Normalizer and the local variables end a cut list
 use constant _CUT => '[MaxProperties ~]';
 
 # Matched against the name in lower case without separators, so that
@@ -363,7 +363,7 @@ sub key ($self, $key) {
 # stays unescaped, as Sentry's own scrubber replaces a whole value holding
 # an escaped one (e.g. the Referer header).
 sub url ($self, $url) {
-  my $parsed = Sentry::URL->parse($url);
+  my $parsed = Sentry::Internal::URL->parse($url);
   return $parsed->clone(
     userinfo => undef,
     query    => $self->_query($parsed),
@@ -438,9 +438,9 @@ sub _with_filtered_lines ($begin, $lines, $end) {
 sub _url_in_text ($self, $url) {
   return $url if $url !~ /[@?#]/;
   ($url, my $punctuation) = _split_punctuation($url);
-  my $parsed   = Sentry::URL->parse($url);
+  my $parsed   = Sentry::Internal::URL->parse($url);
   my $fragment = $parsed->fragment;
-  $fragment = $self->_query(Sentry::URL->new(query => $fragment))
+  $fragment = $self->_query(Sentry::Internal::URL->new(query => $fragment))
     if defined $fragment && index($fragment, '=') >= 0;
   return $parsed->clone(
     userinfo => undef,
@@ -539,7 +539,7 @@ sub _is_basic_credential ($base64) {
 # The URL without query and fragment, and the filtered query (undef if
 # none) apart, as sentry-python records outgoing requests
 sub url_and_query ($self, $url) {
-  my $parsed = Sentry::URL->parse($url);
+  my $parsed = Sentry::Internal::URL->parse($url);
   return (
     $parsed->clone(userinfo => undef, query => undef, fragment => undef)
       ->to_string,
@@ -639,7 +639,7 @@ sub event_data ($self, $data) {
 
 # $scrubbed_value returns the value of a key, or nothing to scrub inside it.
 # The data of events is normalized before, that of other callers may hold
-# cycles: they are broken as by Sentry::Normalizer.
+# cycles: they are broken as by Sentry::Internal::Normalizer.
 sub _scrub ($self, $data,
   $scrubbed_value
     = sub ($name, $) { $self->is_sensitive($name) ? _FILTERED : () }) {
@@ -677,7 +677,7 @@ sub _scrubbed ($self, $data, $scrubbed_value, $ancestors) {
 # password => '...'). A list is taken for one only if its elements at even
 # positions all look like names, so that other lists of words or data are
 # not mistaken for one. A trailing marker of a cut list (see
-# Sentry::Normalizer) does not count.
+# Sentry::Internal::Normalizer) does not count.
 use constant _NAME => qr/\A-{0,2}[[:alpha:]_][\w.-]{0,63}\z/;
 
 sub _scrubbed_list ($self, $list, $scrubbed_value, $ancestors) {

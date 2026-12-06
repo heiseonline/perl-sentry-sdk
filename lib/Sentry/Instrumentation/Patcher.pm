@@ -1,20 +1,20 @@
 package Sentry::Instrumentation::Patcher;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use B                     ();
-use Exporter              qw(import);
-use Hash::Util::FieldHash qw(fieldhash);
-use List::Util            qw(any);
-use mro                   ();
-use Sentry::Logger        qw(logger);
-use Scalar::Util          qw(set_prototype);
-use Sub::Util             qw(set_subname);
-use Sentry::Try           qw(try_catch);
-use Sentry::Util          qw(signal_handler);
+use B                        ();
+use Exporter                 qw(import);
+use Hash::Util::FieldHash    qw(fieldhash);
+use List::Util               qw(any);
+use mro                      ();
+use Sentry::Internal::Logger qw(logger);
+use Scalar::Util             qw(set_prototype);
+use Sub::Util                qw(set_subname);
+use Sentry::Internal::Try    qw(try_catch);
+use Sentry::Internal::Util   qw(signal_handler);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK
   = qw(around call_with_messages_at location_pattern restore_all when_loaded);

@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Sentry::SDK;
 use Sentry::Transport::Memory;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 
 my $transport;
 
@@ -34,7 +34,7 @@ describe 'Sentry::Integration::Modules' => sub {
   before each => sub { init() };
 
   after each => sub {
-    Sentry::Transport::Queue->reset_all;
+    Sentry::Internal::Transport::Queue->reset_all;
   };
 
   it 'sends the modules loaded with their versions' => sub {

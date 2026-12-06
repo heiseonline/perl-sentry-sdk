@@ -1,16 +1,16 @@
 package Sentry::Integration::DBI;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use List::Util                       qw(sum0);
-use Sentry::Exception                ();
-use Sentry::Guard                    ();
-use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
-use Sentry::Scope                    ();
-use Sentry::Stacktrace::Registry     ();
-use Scalar::Util                     qw(blessed);
-use Sentry::Util                     qw(trim);
+use List::Util                             qw(sum0);
+use Sentry::Internal::Exception            ();
+use Sentry::Internal::Guard                ();
+use Sentry::Instrumentation::Db::Sql       qw(parameterize_sql sql_operation);
+use Sentry::Scope                          ();
+use Sentry::Internal::Stacktrace::Registry ();
+use Scalar::Util                           qw(blessed);
+use Sentry::Internal::Util                 qw(trim);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -371,7 +371,7 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
 # prepare is called often.
 sub _noting_error ($code, $handle = undef) {
   my $want  = wantarray;
-  my $guard = Sentry::Guard->new(\&_unwound, $handle);
+  my $guard = Sentry::Internal::Guard->new(\&_unwound, $handle);
   my @result;
   if    ($want)         { @result = $code->() }
   elsif (defined $want) { $result[0] = $code->() }
@@ -395,7 +395,7 @@ sub _unwound ($failed, $error, $handle) {
 # DBIx::Class::Exception) keeps its class: <class>[<code>]. The exception
 # the application gets stays as it was.
 sub _note_error ($handle, $error) {
-  my $exception = Sentry::Exception->new(thrown => $error);
+  my $exception = Sentry::Internal::Exception->new(thrown => $error);
   my $raised    = $exception->reported;
   return if !$handle || (ref $raised && !blessed $raised);
 
@@ -418,7 +418,7 @@ sub _note_error ($handle, $error) {
     || index(ref $raised ? $exception->message : $raised, $errstr) < 0;
 
   my $code = _error_code($err, $state, $driver) // return;
-  Sentry::Stacktrace::Registry->record_type($raised,
+  Sentry::Internal::Stacktrace::Registry->record_type($raised,
     (ref $raised || 'DBI::Error') . "[$code]");
   return;
 }

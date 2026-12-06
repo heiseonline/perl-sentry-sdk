@@ -2,20 +2,20 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::JSON qw(encode_json);
+use Sentry::Internal::JSON qw(encode_json);
 use Sentry::Test::Clock;
-use Sentry::Transport::ClientReports;
+use Sentry::Internal::Transport::ClientReports;
 
 use constant EPOCH => 1_767_225_600;
 
-describe 'Sentry::Transport::ClientReports' => sub {
+describe 'Sentry::Internal::Transport::ClientReports' => sub {
   my $clock;
 
   before each => sub { $clock = Sentry::Test::Clock->freeze(EPOCH) };
   after each => sub { $clock->unfreeze };
 
   it 'takes the discards as one report item and forgets them' => sub {
-    my $reports = Sentry::Transport::ClientReports->new;
+    my $reports = Sentry::Internal::Transport::ClientReports->new;
     $reports->record(sample_rate => 'span', 3)
       ->record(before_send => 'error');
 
@@ -34,7 +34,7 @@ describe 'Sentry::Transport::ClientReports' => sub {
 
   # client-reports.mdx, envelope-item: "Size limit: 4 KiB"
   it 'keeps a report item within 4 KiB, the rest for the next one' => sub {
-    my $reports = Sentry::Transport::ClientReports->new;
+    my $reports = Sentry::Internal::Transport::ClientReports->new;
     $reports->record(sprintf('reason_%03d', $_), 'error', $_) for 1 .. 100;
     my $first  = $reports->take_item;
     my $second = $reports->take_item;

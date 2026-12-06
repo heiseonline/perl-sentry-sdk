@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::HttpClient::Request;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 has method    => sub { die 'method is required' };
 has url       => sub { die 'url is required' };

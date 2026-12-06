@@ -1,12 +1,12 @@
 package Sentry::Attachment;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Carp                   qw(croak);
-use File::Basename         qw(basename);
-use Scalar::Util           qw(blessed);
-use Sentry::Envelope::Item ();
-use Sentry::Logger         qw(logger);
-use Sentry::Try            qw(try_catch);
+use Carp                     qw(croak);
+use File::Basename           qw(basename);
+use Scalar::Util             qw(blessed);
+use Sentry::Envelope::Item   ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Try    qw(try_catch);
 
 # https://develop.sentry.dev/sdk/telemetry/attachments/
 
@@ -31,7 +31,7 @@ use constant _CONTENT_TYPES => {
   zip  => 'application/zip',
 };
 
-# Dies on wrong arguments, unknown ones first (see Sentry::Base): they are
+# Dies on wrong arguments, unknown ones first (see Sentry::Internal::Base): they are
 # the application's mistake, made where it adds the attachment, not where
 # an event is captured
 sub new ($class, @args) {

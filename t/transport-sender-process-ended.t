@@ -4,17 +4,17 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
-use Local::SenderProcess qw(:all);
-use Sentry::Runtime      qw(FASTCGI);
+use Local::SenderProcess      qw(:all);
+use Sentry::Internal::Runtime qw(FASTCGI);
 use Sentry::SDK;
-use Sentry::Transport::SenderProcess;
+use Sentry::Internal::Transport::SenderProcess;
 
 # Senders that are killed or disconnected: what they got and what they did
 # not get yet
 describe_sender_process sub {
   describe 'in a process serving requests' => sub {
     before each => sub {
-      Sentry::Runtime->serves_requests(FASTCGI);
+      Sentry::Internal::Runtime->serves_requests(FASTCGI);
     };
 
     it
@@ -75,7 +75,7 @@ describe_sender_process sub {
 
       $transport->send_envelope(unwritable_event('unwritten'));
       kill_sender($sender);
-      stderr_of { Sentry::Transport::SenderProcess->pump_all };
+      stderr_of { Sentry::Internal::Transport::SenderProcess->pump_all };
 
       is_deeply sent($sentry), ['unwritten'];
     };
@@ -93,7 +93,7 @@ describe_sender_process sub {
 
         $transport->send_envelope(unwritable_event('unwritten'));
         kill_sender($sender);
-        stderr_of { Sentry::Transport::SenderProcess->pump_all };
+        stderr_of { Sentry::Internal::Transport::SenderProcess->pump_all };
 
         is_deeply [$transport->_sender_process == $sender, sent($sentry)],
         [!!1, ['unwritten']];

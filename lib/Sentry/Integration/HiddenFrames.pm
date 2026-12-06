@@ -1,18 +1,18 @@
 package Sentry::Integration::HiddenFrames;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use List::Util                       qw(any);
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Logger                   qw(logger);
+use Sentry::Internal::Logger         qw(logger);
 use Sentry::Scope                    ();
-use Sentry::Stacktrace               ();
-use Sentry::Util                     qw(is_sdk_io);
+use Sentry::Internal::Stacktrace     ();
+use Sentry::Internal::Util           qw(is_sdk_io);
 
 # caller() layout: the place of the call (package, file, line), the call
 # (subroutine to is_require), the pragmas in effect at the place
 use constant {
-  _CALL_FIRST => Sentry::Stacktrace::CALLER_SUBROUTINE,
-  _CALL_LAST  => Sentry::Stacktrace::CALLER_IS_REQUIRE,
+  _CALL_FIRST => Sentry::Internal::Stacktrace::CALLER_SUBROUTINE,
+  _CALL_LAST  => Sentry::Internal::Stacktrace::CALLER_IS_REQUIRE,
 };
 
 # The frames between _carp_real, reading for visible_frames, and the
@@ -29,7 +29,7 @@ use constant _CARP_ENTRIES => qw(shortmess_heavy longmess_heavy);
 
 # Raw, the SDK's frames hide from carp and croak where the integration is
 # off or the SDK calls Carp itself
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # The stack of the Carp message in progress as without the SDK, made when
 # Carp first asks for a frame (see _carp_caller). Dynamic: a message may
@@ -39,7 +39,7 @@ our $Carp_stack;    ## no critic (Variables::ProhibitPackageVars)
 
 # The stack traces the application makes itself show its code as without
 # the SDK, whose frames would sit between its calls wherever the SDK wraps
-# a request or a method (see Sentry::Stacktrace->visible_frames). Each
+# a request or a method (see Sentry::Internal::Stacktrace->visible_frames). Each
 # target on its own: one that changed does not take the others along.
 sub install ($self) {
 
@@ -176,13 +176,13 @@ sub _carp_caller ($stack, $caller) {
 # closure of _carp_caller only, see _carp_real.
 sub _carp_visible ($stack, $caller, $nth) {
   my $visible = $stack->{visible} //= [];
-  my $next    = $stack->{next}    //= Sentry::Stacktrace->visible_frames(
+  my $next    = $stack->{next} //= Sentry::Internal::Stacktrace->visible_frames(
     sub ($index) { _carp_real($stack, $caller, $index, _READER_DEPTH) });
 
   # First the entry, called by its wrapper in Carp's place. Carp called by
   # the SDK itself (its croak, the warnings naming the application's call)
   # names the application's line by the SDK's frames, see
-  # Sentry::Base::hide_from_carp.
+  # Sentry::Internal::Base::hide_from_carp.
   if (!$visible->@*) {
     my @entry = $next->() or return;
     push $visible->@*, \@entry;
@@ -190,7 +190,7 @@ sub _carp_visible ($stack, $caller, $nth) {
     while (my $frame = _carp_real($stack, $caller, ++$index, 1)) {
       next if _is_carp_code($frame->[0] // '');
       $stack->{raw_from} = $entry[0] + 1
-        if Sentry::Stacktrace->is_sdk_call($frame);
+        if Sentry::Internal::Stacktrace->is_sdk_call($frame);
       last;
     }
   }
@@ -254,7 +254,7 @@ sub _visible_frames ($frames) {
 # The visible ones of frames in caller() layout: [subroutine, place] pairs
 # of indexes
 sub _visible ($frames) {
-  my $next = Sentry::Stacktrace->visible_frames(sub ($index) {
+  my $next = Sentry::Internal::Stacktrace->visible_frames(sub ($index) {
     $frames->[$index];
   });
   my @visible;

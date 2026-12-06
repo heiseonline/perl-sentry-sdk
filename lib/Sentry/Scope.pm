@@ -1,32 +1,32 @@
 package Sentry::Scope;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use List::Util                          qw(first);
-use Sentry::Attachment                  ();
-use Sentry::Clock                       ();
-use Sentry::Process                     ();
-use Sentry::Scope::Attributes           ();
-use Sentry::Scope::Context              ();
-use Scalar::Util                        qw(refaddr);
-use Sentry::Client::NoOp                ();
-use Sentry::FeatureFlags                ();
-use Sentry::Logger                      qw(logger);
-use Sentry::Severity                    ();
-use Sentry::Options                     ();
-use Sentry::Tracing::IgnoreSpans        qw(is_ignored_span);
-use Sentry::Tracing::NoopSpan           ();
-use Sentry::Tracing::PropagationContext ();
-use Sentry::Tracing::Sampling           qw(decide_sampling);
-use Sentry::Tracing::Span               ();
-use Hash::Util::FieldHash               qw(fieldhash);
-use Sentry::Transport::ClientReports    ();
-use Sentry::Util                        qw(merge);
-use Sentry::Try                         qw(try_catch);
+use List::Util                                    qw(first);
+use Sentry::Attachment                            ();
+use Sentry::Internal::Clock                       ();
+use Sentry::Internal::Process                     ();
+use Sentry::Internal::Scope::Attributes           ();
+use Sentry::Scope::Context                        ();
+use Scalar::Util                                  qw(refaddr);
+use Sentry::Client::NoOp                          ();
+use Sentry::FeatureFlags                          ();
+use Sentry::Internal::Logger                      qw(logger);
+use Sentry::Severity                              ();
+use Sentry::Options                               ();
+use Sentry::Internal::Tracing::IgnoreSpans        qw(is_ignored_span);
+use Sentry::Tracing::NoopSpan                     ();
+use Sentry::Internal::Tracing::PropagationContext ();
+use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
+use Sentry::Tracing::Span                         ();
+use Hash::Util::FieldHash                         qw(fieldhash);
+use Sentry::Internal::Transport::ClientReports    ();
+use Sentry::Internal::Util                        qw(merge);
+use Sentry::Internal::Try                         qw(try_catch);
 use sort 'stable';
 
 # with_isolation_scope and use_scopes wrap calls of the application: croak
 # and carp report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # https://develop.sentry.dev/sdk/telemetry/scopes/
 
@@ -47,12 +47,12 @@ my %ATTRIBUTES = (
   attachments =>
     { default => sub { [] }, clone => 'list', merge => 'concat', clear => 1, },
 
-  # Of logs, metrics and spans: a Sentry::Scope::Attributes
+  # Of logs, metrics and spans: a Sentry::Internal::Scope::Attributes
   attributes => {
-    default => sub { Sentry::Scope::Attributes->new },
+    default => sub { Sentry::Internal::Scope::Attributes->new },
     clone   => 'clone',
     merge   => sub ($, $context) {
-      Sentry::Scope::Attributes->merged(map { $_->attributes }
+      Sentry::Internal::Scope::Attributes->merged(map { $_->attributes }
           $context->{scopes}->@*);
     },
     clear => 1,
@@ -122,8 +122,8 @@ my %ATTRIBUTES = (
   integration_data =>
     { default => sub { {} }, clone => 'hash', merge => 'none', clear => 0, },
 
-  # The release health session (Sentry::Session) the errors of this scope
-  # count for, set on the isolation scope: of the program or the request
+# The release health session (Sentry::Internal::Session) the errors of this scope
+# count for, set on the isolation scope: of the program or the request
   session => { clone => 'share', merge => 'last', clear => 0 },
 
   span => { clone => 'share', merge => 'last', clear => 1 },
@@ -146,9 +146,9 @@ my %ATTRIBUTES = (
     clear   => 0,            # by clear_breadcrumbs
   },
 
-  # Set on the isolation scope of the process (outside of units of work):
-  # the process its trace belongs to (see Sentry::Process->id). Clones are
-  # units of work of their own.
+# Set on the isolation scope of the process (outside of units of work):
+# the process its trace belongs to (see Sentry::Internal::Process->id). Clones are
+# units of work of their own.
   _trace_owner => { clone => 'none', merge => 'none', clear => 0 },
 );
 
@@ -243,8 +243,9 @@ sub bind_scopes ($class, $cb) {
 sub _reset ($class = __PACKAGE__) {
   $Global_scope = Sentry::Scope->new;
   Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
-    isolation => Sentry::Scope->new(_trace_owner => Sentry::Process->id),
-    current   => Sentry::Scope->new
+    isolation =>
+      Sentry::Scope->new(_trace_owner => Sentry::Internal::Process->id),
+    current => Sentry::Scope->new
   ));
   return;
 }
@@ -283,7 +284,7 @@ sub set_extras ($self, $extras) {
   return $self;
 }
 
-# See Sentry::Scope::Attributes
+# See Sentry::Internal::Scope::Attributes
 sub set_attribute ($self, $key, $value) {
   $self->attributes->set($key, $value);
   return $self;
@@ -403,7 +404,8 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
   my $client = $self->client // Sentry::Scope->get_client;
   return $self if !$client->is_active;
   my $options = $client->get_options;
-  $breadcrumb = { timestamp => Sentry::Clock::now(), $breadcrumb->%* };
+  $breadcrumb
+    = { timestamp => Sentry::Internal::Clock::now(), $breadcrumb->%* };
 
   if (my $before_breadcrumb = $options->{before_breadcrumb}) {
     $breadcrumb = try_catch(
@@ -453,7 +455,7 @@ sub clear_breadcrumbs ($self) {
 }
 
 # The trace of a unit of work (e.g. a request), see
-# Sentry::Tracing::PropagationContext. Read from the isolation scope;
+# Sentry::Internal::Tracing::PropagationContext. Read from the isolation scope;
 # integrations call continue_trace or set_new_propagation_context where a
 # new unit of work begins. A forked child (e.g. a prefork worker) is a unit
 # of work of its own: outside of requests, its events must not join the
@@ -462,22 +464,24 @@ sub clear_breadcrumbs ($self) {
 sub propagation_context ($self, @value) {
   if (@value) {
     $self->{propagation_context} = $value[0];
-    $self->_trace_owner(Sentry::Process->id) if defined $self->_trace_owner;
+    $self->_trace_owner(Sentry::Internal::Process->id)
+      if defined $self->_trace_owner;
     return $self;
   }
 
   my $context = $self->{propagation_context};
   my $owner   = $self->_trace_owner;
-  if (defined $owner && !Sentry::Process->owns($owner)) {
-    $self->_trace_owner(Sentry::Process->id);
+  if (defined $owner && !Sentry::Internal::Process->owns($owner)) {
+    $self->_trace_owner(Sentry::Internal::Process->id);
     undef $context if $context && !$context->is_continued;
   }
   return $self->{propagation_context} = $context
-    // Sentry::Tracing::PropagationContext->new;
+    // Sentry::Internal::Tracing::PropagationContext->new;
 }
 
 sub set_new_propagation_context ($self) {
-  $self->propagation_context(Sentry::Tracing::PropagationContext->new);
+  $self->propagation_context(
+    Sentry::Internal::Tracing::PropagationContext->new);
   return $self;
 }
 
@@ -501,13 +505,13 @@ sub continue_trace ($self, $headers) {
   # A trace has one parent, but baggage may be split into several headers
   my $client = Sentry::Scope->get_client;
   $self->propagation_context(
-    Sentry::Tracing::PropagationContext->from_incoming(
+    Sentry::Internal::Tracing::PropagationContext->from_incoming(
       sentry_trace   => ($incoming{'sentry-trace'} // [])->[0],
       baggage        => _joined($incoming{baggage}),
       org_id         => $client->org_id,
       strict         => $client->get_options->{strict_trace_continuation},
       trust_sampling => $client->get_options->{trust_incoming_sampling},
-    ) // Sentry::Tracing::PropagationContext->new
+    ) // Sentry::Internal::Tracing::PropagationContext->new
   );
   return $self;
 }
@@ -663,7 +667,7 @@ sub _telemetry_scope ($self, $client) {
 }
 
 # What spans take of the scopes: the root span all of them, see
-# Sentry::Client::Spans
+# Sentry::Internal::Client::Spans
 sub _span_scope ($self, $client) {
   return $self->_merged_attributes($client,
     qw(attributes client contexts request tags user));
@@ -753,7 +757,7 @@ sub _child_span ($client, $parent, $name, $attributes) {
     if !$parent->is_recording;
   return Sentry::Tracing::NoopSpan->new(
     parent => $parent,
-    reason => Sentry::Transport::ClientReports::IGNORED
+    reason => Sentry::Internal::Transport::ClientReports::IGNORED
   ) if $root->is_ignored || _is_ignored($client, $name, $attributes);
   return Sentry::Tracing::Span->new(
     trace_id       => $parent->trace_id,
@@ -771,7 +775,7 @@ sub _new_root_span ($self, $client, $name, $attributes, %internal) {
   my $isolation   = Sentry::Scope->get_isolation_scope;
   $propagation //= $isolation->propagation_context
     if $isolation->propagation_context->is_continued;
-  $propagation //= Sentry::Tracing::PropagationContext->new;
+  $propagation //= Sentry::Internal::Tracing::PropagationContext->new;
   $attributes->{'sentry.segment.name.source'} //= 'custom';
 
   my $options = $client->get_options;
@@ -782,7 +786,7 @@ sub _new_root_span ($self, $client, $name, $attributes, %internal) {
       name                => $name,
       Sentry::Options->is_tracing_enabled($options)
       ? (
-        reason             => Sentry::Transport::ClientReports::IGNORED,
+        reason => Sentry::Internal::Transport::ClientReports::IGNORED,
         propagated_sampled => !!0
         )
       : (),
@@ -873,7 +877,7 @@ sub _apply_feature_flags ($self, $event) {
 }
 
 # The data of the scope; its processors are steps of the client's
-# Sentry::Client::EventPipeline. In place: the client passes a copy.
+# Sentry::Internal::Client::EventPipeline. In place: the client passes a copy.
 sub apply_to_event ($self, $event) {
   merge($event, $self, 'extra')    if $self->extra;
   merge($event, $self, 'tags')     if $self->tags;
@@ -1050,7 +1054,7 @@ agent callbacks. The same as L<Sentry::Scope::Context/"bind">.
 =head1 ATTRIBUTES
 
 Plain data accessors: C<attachments>, C<attributes> (a
-L<Sentry::Scope::Attributes>), C<breadcrumbs>, C<client>, C<contexts>,
+C<Sentry::Internal::Scope::Attributes>), C<breadcrumbs>, C<client>, C<contexts>,
 C<error_event_processors>, C<event_processors>, C<extra>,
 C<feature_flags> (a L<Sentry::FeatureFlags>), C<fingerprint>,
 C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
@@ -1273,7 +1277,7 @@ in effect; this scope stays as it is.
   my $event = $scope->apply_to_event(\%event);
 
 Applies the data of this scope to an event and returns it. Its event
-processors run in the steps of L<Sentry::Client::EventPipeline>, as do
+processors run in the steps of C<Sentry::Internal::Client::EventPipeline>, as do
 the error processors and the global event processors.
 
 =head2 dynamic_sampling_context_of

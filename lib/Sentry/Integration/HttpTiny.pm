@@ -1,9 +1,9 @@
 package Sentry::Integration::HttpTiny;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 # Its wrappers sit between the application and HTTP::Tiny: croak reports
 # the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use Sentry::Instrumentation ();
 

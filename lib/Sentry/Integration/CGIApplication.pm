@@ -1,17 +1,17 @@
 package Sentry::Integration::CGIApplication;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Scalar::Util                                   qw(blessed weaken);
-use Sentry::Guard                                  ();
-use Sentry::Integration::CGIApplication::Dispatch  ();
-use Sentry::Instrumentation::Patcher               ();
-use Sentry::Logger                                 qw(logger);
-use Sentry::Runtime                                qw(PSGI);
-use Sentry::Scope                                  ();
-use Sentry::Stacktrace                             ();
-use Sentry::Stacktrace::Registry                   ();
-use Sentry::Try                                    qw(try_catch);
-use Sentry::Instrumentation                        qw(guarded);
+use Scalar::Util                                            qw(blessed weaken);
+use Sentry::Internal::Guard                                 ();
+use Sentry::Internal::Integration::CGIApplication::Dispatch ();
+use Sentry::Instrumentation::Patcher                        ();
+use Sentry::Internal::Logger                                qw(logger);
+use Sentry::Internal::Runtime                               qw(PSGI);
+use Sentry::Scope                                           ();
+use Sentry::Internal::Stacktrace                            ();
+use Sentry::Internal::Stacktrace::Registry                  ();
+use Sentry::Internal::Try                                   qw(try_catch);
+use Sentry::Instrumentation                                 qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::CGI ();
 
@@ -28,7 +28,7 @@ use constant _MECHANISM =>
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # Set by CGI::Application::Plugin::Sentry, which initializes the SDK at the
 # first request: until then there is no client to have this integration
@@ -81,7 +81,7 @@ sub install ($self) {
       $self->activate;
     }
   );
-  Sentry::Integration::CGIApplication::Dispatch->install(__PACKAGE__);
+  Sentry::Internal::Integration::CGIApplication::Dispatch->install(__PACKAGE__);
   return;
 }
 
@@ -89,8 +89,8 @@ sub install ($self) {
 # $cb->($app) runs before each request starts
 sub instrument_for_plugin ($class, $cb) {
   $Before_request = $cb;
-  require Sentry::Integration;
-  Sentry::Integration->setup([$class->new]);
+  require Sentry::Internal::Integration;
+  Sentry::Internal::Integration->setup([$class->new]);
   return;
 }
 
@@ -103,7 +103,7 @@ sub _is_active () {
 # Exceptions in cgiapp_init or setup
 sub _new ($orig, @args) {
   return $orig->(@args) if !_is_active();
-  return Sentry::Guard->capturing(
+  return Sentry::Internal::Guard->capturing(
     sub { $orig->(@args) },
     sub ($failed, $error) {
       return if !$failed;
@@ -120,7 +120,7 @@ sub _run ($orig, $c, @args) {
   $c->{ +__PACKAGE__ } = {};
 
   my $response = Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
-    return Sentry::Guard->capturing(sub { $orig->($c, @args) },
+    return Sentry::Internal::Guard->capturing(sub { $orig->($c, @args) },
       sub ($failed, $error) { _end_failed_request($c, $error) if $failed });
   });
 
@@ -166,7 +166,8 @@ sub _prerun ($c, $rm) {
     $Before_request->($c) if $Before_request;
 
     if (my $env = _psgi_env($c)) {
-      Sentry::Runtime->serves_requests(PSGI) if !$env->{'psgi.run_once'};
+      Sentry::Internal::Runtime->serves_requests(PSGI)
+        if !$env->{'psgi.run_once'};
       $state->{cleanup} = $env->{'psgix.cleanup.handlers'}
         if $env->{'psgix.cleanup'};
     }
@@ -177,7 +178,7 @@ sub _prerun ($c, $rm) {
     $state->{requested_run_mode} = $rm;
 
     my $route = _resolved_route($c)
-      // Sentry::Integration::CGIApplication::Dispatch->route;
+      // Sentry::Internal::Integration::CGIApplication::Dispatch->route;
     $state->{request} = Sentry::Instrumentation::Web::Request->begin(
       data => $data,
       defined $route
@@ -245,7 +246,7 @@ sub _run_mode ($modes, $rm) {
 # the same one whichever runs first
 sub _name_run_modes ($c) {
   my %modes = $c->run_modes;
-  Sentry::Stacktrace->name_anonymous_sub($modes{$_}, "$_ (run mode)")
+  Sentry::Internal::Stacktrace->name_anonymous_sub($modes{$_}, "$_ (run mode)")
     for sort keys %modes;
   return;
 }
@@ -285,9 +286,10 @@ sub _app_hint_processor ($app) {
 # Without error_mode, run() dies right afterwards.
 sub _error ($c, $error) {
   my $state = $c->{ +__PACKAGE__ } or return;
-  $state->{error}     = $error;
-  $state->{frames}    = Sentry::Stacktrace::Registry->frames_for($error);
-  $state->{variables} = Sentry::Stacktrace::Registry->variables_for($error);
+  $state->{error}  = $error;
+  $state->{frames} = Sentry::Internal::Stacktrace::Registry->frames_for($error);
+  $state->{variables}
+    = Sentry::Internal::Stacktrace::Registry->variables_for($error);
   guarded(sub { _capture_error($state) if !$c->error_mode });
 }
 
@@ -301,7 +303,7 @@ sub _postrun ($c, @) {
 # error_mode may have rethrown the exception (`die $error`)
 sub _capture_error ($state) {
   return if $state->{captured}++;
-  Sentry::Stacktrace::Registry->restore_throw(
+  Sentry::Internal::Stacktrace::Registry->restore_throw(
     $state->@{qw(error frames variables)})
     if $state->{frames};
   _capture_unhandled($state->{error});
@@ -339,7 +341,7 @@ sub _end_failed_request ($c, $error) {
 sub _lacks_run_mode ($c, $state, $error) {
   my $requested = $state->{requested_run_mode} // return !!0;
   return
-       Sentry::Integration::CGIApplication::Dispatch->is_dispatching
+       Sentry::Internal::Integration::CGIApplication::Dispatch->is_dispatching
     && defined $error
     && !ref $error
     && $error =~ /\ANo such run mode /

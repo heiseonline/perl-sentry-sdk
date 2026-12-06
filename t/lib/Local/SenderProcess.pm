@@ -1,5 +1,5 @@
 package Local::SenderProcess;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter qw(import);
 use IO::Select;
@@ -7,12 +7,12 @@ use Local::Mock qw(spy);
 use Local::Spec ();
 use Local::Wait qw(wait_until);
 use Sentry::Envelope;
-use Sentry::Runtime;
+use Sentry::Internal::Runtime;
 use Sentry::SDK;
-use Sentry::Transport::ClientReports;
-use Sentry::Transport::Protocol;
-use Sentry::Transport::SenderProcess;
-use Sentry::Transport::State;
+use Sentry::Internal::Transport::ClientReports;
+use Sentry::Internal::Transport::Protocol;
+use Sentry::Internal::Transport::SenderProcess;
+use Sentry::Internal::Transport::State;
 use Time::HiRes;
 
 our @EXPORT_OK = qw(
@@ -32,7 +32,7 @@ our @EXPORT_OK = qw(
 );
 our %EXPORT_TAGS = (all => \@EXPORT_OK);
 
-# What the tests of Sentry::Transport::SenderProcess share
+# What the tests of Sentry::Internal::Transport::SenderProcess share
 
 # More than the socket's buffers take (see _SOCKET_BUFFER)
 use constant _UNWRITABLE_SIZE => 2**24;
@@ -47,20 +47,21 @@ my $Losses;    # the calls of record_lost
 # an earlier one
 sub describe_sender_process ($code) {
   Local::Spec::describe(
-    'Sentry::Transport::SenderProcess' => sub {
+    'Sentry::Internal::Transport::SenderProcess' => sub {
       Local::Spec::before(
         each => sub {
-          $Losses = spy('Sentry::Transport::Protocol', 'record_lost');
-          Sentry::Transport::SenderProcess->reset_all;
-          Sentry::Transport::State->reset_all;
-          Sentry::Runtime->reset;
+          $Losses
+            = spy('Sentry::Internal::Transport::Protocol', 'record_lost');
+          Sentry::Internal::Transport::SenderProcess->reset_all;
+          Sentry::Internal::Transport::State->reset_all;
+          Sentry::Internal::Runtime->reset;
         }
       );
       Local::Spec::after(
         each => sub {
           kill 'CONT', splice @Stopped;
-          Sentry::Transport::SenderProcess->reset_all;
-          Sentry::Runtime->reset;
+          Sentry::Internal::Transport::SenderProcess->reset_all;
+          Sentry::Internal::Runtime->reset;
           Sentry::SDK->init({});
         }
       );
@@ -93,10 +94,10 @@ sub sender () {
 }
 
 # The envelopes the transport counted as lost since the example started
-# (Sentry::Transport::Protocol's record_lost), as discarded events; client
+# (Sentry::Internal::Transport::Protocol's record_lost), as discarded events; client
 # reports are off (see sender_options)
 sub discarded () {
-  my $reports = Sentry::Transport::ClientReports->new;
+  my $reports = Sentry::Internal::Transport::ClientReports->new;
   $reports->record_envelope($_->@[1, 2]) for $Losses->calls->@*;
   return $reports->discarded_events;
 }

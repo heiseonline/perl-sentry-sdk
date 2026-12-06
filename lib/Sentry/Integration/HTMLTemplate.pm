@@ -1,17 +1,17 @@
 package Sentry::Integration::HTMLTemplate;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
 use Scalar::Util qw(reftype);
-use Sentry::Integration::TemplateFrames
+use Sentry::Internal::Integration::TemplateFrames
   qw(current_frames name_below restore_throw_in_template template_file);
-use Sentry::Stacktrace::Registry ();
-use Sentry::Try                  qw(try_catch);
+use Sentry::Internal::Stacktrace::Registry ();
+use Sentry::Internal::Try                  qw(try_catch);
 
 # Its wrappers sit between the application and HTML::Template: croak
 # reports the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.template.html_template'}
 
@@ -134,12 +134,13 @@ sub _is_template_error ($error) {
 
 sub _restore_throw ($error, $options) {
   my ($path, $line) = $error =~ / at (.+?) : (?:line )?(\d+)[.!]/;
-  my $frames = Sentry::Stacktrace::Registry->frames_for($error);
+  my $frames = Sentry::Internal::Stacktrace::Registry->frames_for($error);
   restore_throw_in_template(
     $error,
     $frames // current_frames(),
-    $frames && Sentry::Stacktrace::Registry->variables_for($error),
-    _template_file($path, $options), $line
+    $frames && Sentry::Internal::Stacktrace::Registry->variables_for($error),
+    _template_file($path, $options),
+    $line
   );
   return;
 }

@@ -1,0 +1,415 @@
+package Sentry::Internal::Exception;
+use Sentry::Internal::Base -base;
+
+use Carp                                   qw(croak);
+use Data::Dumper                           ();
+use List::Util                             qw(min);
+use mro                                    ();
+use Scalar::Util                           qw(blessed refaddr);
+use Sentry::DataScrubber                   ();
+use Sentry::Internal::Normalizer           ();
+use Sentry::Internal::Stacktrace::Registry ();
+use Sentry::Internal::Try                  qw(try_catch);
+use overload                               ();
+
+# What Sentry needs to know about a thrown value. Perl lets anything be
+# thrown, so everything is found out by duck typing, unless an adapter
+# registered for its class knows better (see register_adapter).
+
+use constant _MAX_CHAIN_LENGTH => 5;
+use constant _MAX_DUMP_DEPTH   => 3;
+use constant _MAX_DUMP_BREADTH => 20;
+use constant _MORE => '[MaxProperties ~]';    # as Sentry::Internal::Normalizer
+
+# Far beyond what Sentry keeps of a value; bounds the work spent on a message
+use constant _MAX_MESSAGE_LENGTH => 65_536;
+
+# Accessors of the exception that caused this one
+use constant _CAUSE_ACCESSORS => qw(cause previous previous_exception);
+
+# Accessors of a Devel::StackTrace: StackTrace::Auto (Throwable),
+# Exception::Class
+use constant _STACK_TRACE_ACCESSORS => qw(stack_trace trace);
+
+my %Adapters;                                 # class => { hook => code }
+
+use constant _ADAPTER_HOOKS => qw(type value frames cause);
+
+sub register_adapter ($package, $class, %hooks) {
+  croak 'register_adapter needs a class name'
+    if !defined $class || ref $class || $class eq '';
+  my %known = map { ($_ => 1) } _ADAPTER_HOOKS;
+  for my $hook (sort keys %hooks) {
+    croak "Unknown hook $hook of the adapter of $class" if !$known{$hook};
+    croak "The hook $hook of the adapter of $class is no code reference"
+      if ref $hooks{$hook} ne 'CODE';
+  }
+  croak "The adapter of $class has no hooks" if !%hooks;
+
+  # Per hook: an application refining one aspect keeps the SDK's others
+  $Adapters{$class}->@{ keys %hooks } = values %hooks;
+  return;
+}
+
+# The hook of the most specific class in the thrown object's inheritance
+# that has one: an adapter of a subclass may refine only some aspects
+sub _adapter_hook ($self, $hook) {
+  my $class = blessed $self->reported // return undef;
+  for my $ancestor (mro::get_linear_isa($class)->@*) {
+    my $adapter = $Adapters{$ancestor} or next;
+    return $adapter->{$hook} if $adapter->{$hook};
+  }
+  return undef;
+}
+
+# Hooks are foreign code, too
+sub _call_hook ($self, $hook) {
+  return try_catch(sub { $hook->($self) }, sub ($) { () });
+}
+
+sub _adapted ($self, $hook) {
+  my $adapted = $self->_adapter_hook($hook) // return undef;
+  my ($answer) = $self->_call_hook($adapted);
+  return defined $answer && !ref $answer ? $answer : undef;
+}
+
+has 'thrown';
+
+# Name of the accessor this exception was found through as cause of another
+has 'source';
+
+# What the event tells of: the thrown value, or the string exception a die
+# handler wrapped in it. Mojolicious wraps strings in Mojo::Exception
+# objects, which would group and title them unlike the same failure
+# elsewhere (e.g. under FastCGI).
+has reported => sub ($self) {
+  my $thrown = $self->thrown;
+  return Sentry::Internal::Stacktrace::Registry->wrapped_message($thrown)
+    // $thrown;
+};
+
+# Value and message of an unblessed reference
+has _dump => sub ($self) { _dump_reference($self->reported) };
+
+# An integration may know more than the class (e.g. the SQLSTATE of the DBI
+# error an object of DBIx::Class stands for)
+sub type ($self) {
+  my $reported = $self->reported;
+  return Sentry::Internal::Stacktrace::Registry->type_for($reported)
+    // (ref $reported ? $self->_adapted('type') // ref $reported : 'Error');
+}
+
+# The package an exception class lives in is the class itself
+sub module ($self) {
+  return blessed $self->reported;
+}
+
+sub value ($self) {
+  my $thrown = $self->reported;
+  return $self->_dump if ref $thrown && !blessed $thrown;
+  return $self->_adapted('value') // without_place($self->message);
+}
+
+# The value with the place perl appended, as the application sees it
+sub message ($self) {
+  my $thrown = $self->reported;
+  return $self->_dump if ref $thrown && !blessed $thrown;
+  return _strip_stack_trace(ref $thrown ? _message($thrown) : $thrown // q{});
+}
+
+# Frames in caller() layout, innermost first; undef if unknown
+sub caller_frames ($self) {
+  my $thrown = $self->reported;
+  return $self->_recorded_frames if !blessed $thrown;
+
+  if (my $adapted = $self->_adapter_hook('frames')) {
+    my $frames   = $self->_call_hook($adapted);
+    my $complete = ref $frames eq 'ARRAY' && _complete_frames($frames->@*);
+    return $complete if $complete;
+  }
+
+  # Frames in caller() layout, as Mojo::Exception keeps them. Asked first:
+  # its trace() would overwrite them; one made without has none.
+  if ($thrown->can('frames')) {
+    my $frames = _call($thrown, 'frames');
+    return (ref $frames eq 'ARRAY' && _complete_frames($frames->@*))
+      || $self->_recorded_frames;
+  }
+
+  for my $accessor (_STACK_TRACE_ACCESSORS) {
+    my $trace = $thrown->can($accessor) && _call($thrown, $accessor);
+    next if !blessed $trace || !$trace->can('frames');
+
+    return _complete_frames(try_catch(
+      sub {
+        # evaltext tells eval blocks from eval strings; frames of other
+        # classes than Devel::StackTrace's may lack it
+        map { [
+          $_->package, $_->filename, $_->line, $_->subroutine, undef, undef,
+          $_->can('evaltext') ? $_->evaltext : undef
+        ] } $trace->frames;
+      },
+      sub ($) { () }
+    ));
+  }
+
+  # Objects without a trace of their own: where the die handler saw them
+  # thrown
+  return $self->_recorded_frames;
+}
+
+sub _recorded_frames ($self) {
+  return Sentry::Internal::Stacktrace::Registry->frames_for($self->reported);
+}
+
+# Frames of foreign objects may lack what a Sentry frame needs
+sub _complete_frames (@frames) {
+  my @complete
+    = grep { ref eq 'ARRAY' && defined $_->[1] && ($_->[2] // '') =~ /\A\d+\z/ }
+    @frames;
+  return @complete ? \@complete : undef;
+}
+
+# The variables of the frames where the exception was thrown, see
+# Sentry::Internal::Stacktrace::LocalVariables
+sub local_variables ($self) {
+  return Sentry::Internal::Stacktrace::Registry->variables_for($self->reported);
+}
+
+sub cause ($self) {
+  my $thrown = $self->reported;
+  return undef if !blessed $thrown;
+
+  if (my $adapted = $self->_adapter_hook('cause')) {
+    my ($cause, $source) = $self->_call_hook($adapted);
+    return __PACKAGE__->new(thrown => $cause, source => $source)
+      if _has_cause($cause);
+  }
+
+  for my $accessor (_CAUSE_ACCESSORS) {
+    next if !$thrown->can($accessor);
+
+    my $cause = _call($thrown, $accessor);
+    return __PACKAGE__->new(thrown => $cause, source => $accessor)
+      if _has_cause($cause);
+  }
+
+  return undef;
+}
+
+sub _has_cause ($cause) {
+  return defined $cause && (ref $cause || length $cause);
+}
+
+# This exception followed by its causes, most recent first. Limited, because
+# cause chains may be cyclic or arbitrarily long.
+sub chain ($self) {
+  my @chain = ($self);
+  my %seen  = (_identity($self->thrown) => 1);
+
+  while (@chain < _MAX_CHAIN_LENGTH) {
+    my $cause = $chain[-1]->cause or last;
+    last if $seen{ _identity($cause->thrown) }++;
+    push @chain, $cause;
+  }
+
+  return @chain;
+}
+
+sub _identity ($thrown) {
+  return ref $thrown ? refaddr $thrown : "string:$thrown";
+}
+
+# Methods of foreign objects must not break capturing
+sub _call ($object, $method) {
+  return try_catch(sub { $object->$method }, sub ($) {undef});
+}
+
+# A message method is the most precise; stringification (overloaded or not)
+# describes any object
+sub _message ($object) {
+  my $message = $object->can('message') && _call($object, 'message');
+  return $message if defined $message && !ref $message && $message ne '';
+
+  return try_catch(sub {"$object"}, sub ($) { overload::StrVal($object) });
+}
+
+# Carp::confess/longmess and Devel::StackTrace append the call stack to the
+# message. It is sent as frames anyway, and its arguments would make the
+# message differ on every call.
+#
+# Messages are arbitrary data, so the work must stay linear in their length:
+# they are cut first, and lines are recognized by anchored checks instead of
+# regexes like /.* called at .* line \d+/, which backtrack quadratically.
+sub _strip_stack_trace ($message) {
+  my @kept;
+  my $in_trace = 0;
+  for my $line (split /\n/, substr($message, 0, _MAX_MESSAGE_LENGTH)) {
+    if (_is_trace_start($line)) {
+      $in_trace = 1;
+      next;
+    }
+
+    next if _is_propagated($line);
+    my $is_call = _is_call($line);
+    next if $is_call && ($in_trace || $line =~ /\A\t/);
+    $in_trace = 0;
+    push @kept, $line;
+  }
+
+  return join("\n", @kept) =~ s/\s+\z//r;
+}
+
+# The place perl appends to a message without newline: " at FILE line N.",
+# with ", <FH> line N." after reading from a file handle (see
+# Sentry::Instrumentation::Patcher's location_pattern). It is in the frames,
+# and would make the value differ per line, as the values of other
+# languages never do. A message ending like that by itself cannot be told
+# apart; one without the dot is the application's, unless the class is known
+# to name the place without it (dot_optional, see autodie's adapter). A
+# file name containing " at " is cut there. Matched on the reversed last
+# line: anchored at its start, the lazy file name ends at the last " at ",
+# in linear time.
+use constant _REVERSED_PLACE =>
+  qr/\A(?:\d+ (?:enil|knuhc) >[^<\n]*< ,)?\d+ enil .+? ta /;
+
+sub without_place ($message, %options) {
+  my $reversed = reverse substr($message, rindex($message, "\n") + 1);
+  my $dot      = length(($reversed =~ /\A(\.?)/)[0]);
+  return $message
+    if !($dot || $options{dot_optional})
+    || substr($reversed, $dot) !~ _REVERSED_PLACE;
+
+  my $kept = substr($message, 0, length($message) - $dot - $+[0]) =~ s/\s+\z//r;
+  return length $kept ? $kept : $message;
+}
+
+# "Trace begun at FILE line N" of Devel::StackTrace
+sub _is_trace_start ($line) {
+  return rindex($line, 'Trace begun at ', 0) == 0 && $line =~ / line \d+\z/;
+}
+
+# "main::f(ARGS) called at FILE line N", with a tab and a final dot from Carp
+sub _is_call ($line) {
+  return index($line, ' called at ') >= 0 && $line =~ / line \d+\.?\z/;
+}
+
+# "\t...propagated at FILE line N." perl appends to $@ for a die without
+# arguments
+sub _is_propagated ($line) {
+  return
+    rindex($line, "\t...propagated at ", 0) == 0 && $line =~ / line \d+\.\z/;
+}
+
+# Unblessed references (`die { code => 42 }`): the structure is all there is
+# to tell, but it may contain credentials
+sub _dump_reference ($reference) {
+  my $scrubbed = Sentry::DataScrubber->from_current_client->data(
+    _limit_depth($reference, _MAX_DUMP_DEPTH));
+
+  return Data::Dumper->new([$scrubbed])
+    ->Indent(1)
+    ->Sortkeys(1)
+    ->Terse(1)
+    ->Useqq(1)
+    ->Dump;
+}
+
+# Deep or wide structures (e.g. a whole request object) would bloat the
+# event, and the internals of objects are none of Sentry's business. Tied
+# containers are not read: their methods may do anything (e.g. I/O), as
+# may listing the keys of a hash the application iterates with each.
+# Cuts cycles, too.
+sub _limit_depth ($data, $depth) {
+  my $type = ref $data;
+  return $data if !$type;
+
+  my $is_container = !blessed $data && ($type eq 'HASH' || $type eq 'ARRAY');
+  return "$type(...)" if !$is_container || $depth == 0;
+
+  if ($type eq 'ARRAY') {
+    return "$type(tied)" if tied $data->@*;
+    my $last   = min($#$data, _MAX_DUMP_BREADTH - 1);
+    my @dumped = map { _limit_depth($_, $depth - 1) } @$data[0 .. $last];
+    push @dumped, _MORE if $last < $#$data;
+    return \@dumped;
+  }
+
+  return "$type(tied)" if tied $data->%*;
+  return "$type(...)"  if Sentry::Internal::Normalizer::is_iterated($data);
+  my ($keys, $more)
+    = Sentry::Internal::Normalizer::first_keys($data, _MAX_DUMP_BREADTH);
+  my %dumped = map { ($_ => _limit_depth($data->{$_}, $depth - 1)) } $keys->@*;
+  $dumped{'...'} = _MORE if $more;
+  return \%dumped;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Internal::Exception - Internal: what Sentry needs to know about a thrown value
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Finds
+type, message, module, stack frames and causes of whatever was thrown, for
+the exception values of an event (see L<Sentry::SDK/"capture_exception">).
+Objects are asked by duck typing: a C<message> method, or their
+stringification; frames in C<caller()> layout from C<frames> (as
+L<Mojo::Exception> keeps them) or a L<Devel::StackTrace> from
+C<stack_trace> or C<trace> (L<Throwable>, L<Exception::Class>); the cause
+from C<cause>, C<previous> or C<previous_exception>. Adapters registered
+for a class know better.
+
+=head1 METHODS FOR INTEGRATIONS
+
+=head2 register_adapter
+
+  Sentry::Internal::Exception->register_adapter(
+    'Template::Exception',
+    type => sub ($exception) { ... },
+  );
+
+Registers how exceptions of a class (and its subclasses) are described,
+like the integrations of sentry-python and sentry-ruby know the exceptions
+of their libraries. Each hook gets the L<Sentry::Internal::Exception>, whose
+C<reported> is the thrown object. A hook returning undef (or an empty
+list), or dying, knows nothing: the SDK finds out by itself, as for any
+object. For each hook, that of the closest class in the object's
+inheritance that has one applies. Registering a class again replaces the
+hooks given, and keeps the others.
+
+=over
+
+=item type
+
+The type, e.g. C<Template::Exception[file]>; by default the class.
+
+=item value
+
+The value, the title of the issue; by default the message without the
+place perl appended (see L</without_place>).
+
+=item frames
+
+The frames where it was thrown, innermost first, in C<caller()> layout.
+Frames lacking file or line are left out; none left counts as undef.
+
+=item cause
+
+The exception that caused this one and the name of what it was found
+through (the C<source> of the chained exception).
+
+=back
+
+=head2 without_place
+
+  Sentry::Internal::Exception::without_place($message, dot_optional => 1);
+
+The message without the place perl appends (C< at FILE line N.>). With
+C<dot_optional>, also without the final dot, as L<autodie> names it.
+
+=cut

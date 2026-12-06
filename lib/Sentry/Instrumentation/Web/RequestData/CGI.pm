@@ -1,7 +1,7 @@
 package Sentry::Instrumentation::Web::RequestData::CGI;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
-use Sentry::Try qw(try_catch);
+use Sentry::Internal::Try qw(try_catch);
 
 use constant _FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;

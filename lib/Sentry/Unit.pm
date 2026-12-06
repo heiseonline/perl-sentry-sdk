@@ -1,5 +1,5 @@
 package Sentry::Unit;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter qw(import);
 

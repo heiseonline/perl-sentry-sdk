@@ -1,5 +1,5 @@
 package Apache2::Const;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 my %Values = (OK => 0, DECLINED => -1);
 

@@ -1,5 +1,5 @@
 package Local::LineServer;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 use IO::Socket::INET ();
 use POSIX            ();

@@ -1,11 +1,11 @@
 package Sentry::Instrumentation::Web::RequestData;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Sentry::Attributes   qw(request_attributes);
-use Sentry::DataScrubber ();
-use Sentry::Logger       qw(logger);
-use Sentry::Try          qw(try_catch);
-use Sentry::Util         qw(trim without_empty);
+use Sentry::Internal::Attributes qw(request_attributes);
+use Sentry::DataScrubber         ();
+use Sentry::Internal::Logger     qw(logger);
+use Sentry::Internal::Try        qw(try_catch);
+use Sentry::Internal::Util       qw(trim without_empty);
 
 # Headers root spans carry: enough to tell requests apart, nothing about
 # the user
@@ -208,7 +208,7 @@ Sentry::Instrumentation::Web::RequestData - Internal: the request data of events
 =head1 SYNOPSIS
 
   package Sentry::Instrumentation::Web::RequestData::Foo;
-  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+  use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
   has 'req';
 

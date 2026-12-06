@@ -1,5 +1,5 @@
 package Sentry::Integration::MojoLog;
-use Sentry::Base 'Sentry::Integration::Logging';
+use Sentry::Internal::Base 'Sentry::Integration::Logging';
 
 use Sentry::Instrumentation::Patcher ();
 use Sentry::Severity                 ();

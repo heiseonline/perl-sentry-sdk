@@ -9,7 +9,7 @@ use Local::Capture qw(stderr_of);
 use Cwd            ();
 use Local::Options qw(unset_options);
 use Local::Scopes  qw(fresh_scopes);
-use Sentry::Logger 'logger';
+use Sentry::Internal::Logger 'logger';
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Severity;

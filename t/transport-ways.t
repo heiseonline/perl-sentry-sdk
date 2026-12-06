@@ -3,13 +3,13 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::Capture qw(stderr_of);
-use Sentry::Deadline;
-use Sentry::Runtime;
+use Sentry::Internal::Deadline;
+use Sentry::Internal::Runtime;
 use Sentry::SDK;
 use Sentry::Test::Server;
-use Sentry::Transport::Delivery::Mojo;
-use Sentry::Transport::SenderProcess;
-use Sentry::Transport::State;
+use Sentry::Internal::Transport::Delivery::Mojo;
+use Sentry::Internal::Transport::SenderProcess;
+use Sentry::Internal::Transport::State;
 
 # The protocol is the same whichever way an envelope takes to Sentry: what
 # Sentry rate-limits is dropped, counted, and reported to Sentry, by the
@@ -24,7 +24,7 @@ my $Has_mojolicious = eval { require Mojolicious; require Mojo::IOLoop; 1 };
 sub in_loop ($cb) {
   my @result;
   Mojo::IOLoop->next_tick(sub {
-    Sentry::Transport::Delivery::Mojo->loop_iterates;
+    Sentry::Internal::Transport::Delivery::Mojo->loop_iterates;
     @result = $cb->();
     Mojo::IOLoop->stop;
   });
@@ -49,21 +49,23 @@ my %capture = (
   'Mojo::IOLoop' => sub ($message) {
     ($In_background{$message}) = in_loop(sub {
       Sentry::SDK->capture_message($message);
-      Sentry::Transport::Delivery::Mojo::_pending();
+      Sentry::Internal::Transport::Delivery::Mojo::_pending();
     });
 
     # The rate limit applies once its response came
-    Sentry::Transport::Delivery::Mojo->flush(Sentry::Deadline->after(5));
+    Sentry::Internal::Transport::Delivery::Mojo->flush(
+      Sentry::Internal::Deadline->after(5));
   },
 );
 
 my %setup = (
-  'the application'  => sub { Sentry::Runtime->reset },
+  'the application'  => sub { Sentry::Internal::Runtime->reset },
   'a sender process' => sub {
-    Sentry::Runtime->reset;
-    Sentry::Runtime->serves_requests(Sentry::Runtime::FASTCGI);
+    Sentry::Internal::Runtime->reset;
+    Sentry::Internal::Runtime->serves_requests(
+      Sentry::Internal::Runtime::FASTCGI);
   },
-  'Mojo::IOLoop' => sub { Sentry::Runtime->reset },
+  'Mojo::IOLoop' => sub { Sentry::Internal::Runtime->reset },
 );
 
 for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
@@ -73,9 +75,9 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
 
     before each => sub {
       %In_background = %Sender_process = ();
-      Sentry::Transport::State->reset_all;
-      Sentry::Transport::SenderProcess->reset_all;
-      Sentry::Transport::Delivery::Mojo->reset_process_state
+      Sentry::Internal::Transport::State->reset_all;
+      Sentry::Internal::Transport::SenderProcess->reset_all;
+      Sentry::Internal::Transport::Delivery::Mojo->reset_process_state
         if $Has_mojolicious;
       $setup{$way}->();
       $server = Sentry::Test::Server->start;
@@ -84,8 +86,8 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
 
     after each => sub {
       Sentry::SDK->init;
-      Sentry::Transport::SenderProcess->reset_all;
-      Sentry::Runtime->reset;
+      Sentry::Internal::Transport::SenderProcess->reset_all;
+      Sentry::Internal::Runtime->reset;
       $server->stop;
     };
 

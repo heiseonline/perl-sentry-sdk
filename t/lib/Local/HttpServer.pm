@@ -1,5 +1,5 @@
 package Local::HttpServer;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 use File::Temp qw(tempdir);
 use IO::Select;

@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::JSON                 qw(true);
-use Sentry::Tracing::IgnoreSpans qw(is_ignored_span);
+use Sentry::Internal::JSON                 qw(true);
+use Sentry::Internal::Tracing::IgnoreSpans qw(is_ignored_span);
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#ignorespans
 describe 'is_ignored_span' => sub {

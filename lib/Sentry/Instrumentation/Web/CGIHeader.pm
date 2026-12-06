@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::CGIHeader;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 # Servers running CGI or FastCGI applications do not tell them the HTTP
 # status of their response: it is in the CGI header the application prints,

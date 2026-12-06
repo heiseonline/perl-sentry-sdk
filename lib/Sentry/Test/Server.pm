@@ -1,21 +1,21 @@
 package Sentry::Test::Server;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Carp                      qw(croak);
-use File::Temp                ();
-use IO::Select                ();
-use IO::Socket::INET          ();
-use IO::Uncompress::Gunzip    qw(gunzip);
-use List::Util                qw(any);
-use POSIX                     ();
-use Sentry::Deadline          ();
-use Sentry::Envelope          ();
-use Sentry::JSON              qw(decode_json encode_json);
-use Sentry::Process           ();
-use Sentry::Transport::Memory ();
-use Sentry::Try               qw(try_catch);
-use Sentry::Util              qw(is_finite_number);
-use Storable                  ();
+use Carp                       qw(croak);
+use File::Temp                 ();
+use IO::Select                 ();
+use IO::Socket::INET           ();
+use IO::Uncompress::Gunzip     qw(gunzip);
+use List::Util                 qw(any);
+use POSIX                      ();
+use Sentry::Internal::Deadline ();
+use Sentry::Envelope           ();
+use Sentry::Internal::JSON     qw(decode_json encode_json);
+use Sentry::Internal::Process  ();
+use Sentry::Transport::Memory  ();
+use Sentry::Internal::Try      qw(try_catch);
+use Sentry::Internal::Util     qw(is_finite_number);
+use Storable                   ();
 
 # A Sentry in a child process, which the SDK sends to over HTTP while the
 # test goes on. The child appends each request to a file, so that big
@@ -78,7 +78,7 @@ sub start ($class) {
   return bless {
     port     => $port,
     pid      => $pid,
-    owner    => Sentry::Process->id,
+    owner    => Sentry::Internal::Process->id,
     control  => $control,
     ack      => $ack,
     notify   => $notify,
@@ -167,7 +167,7 @@ sub wait_until ($self, $condition, $timeout = 10) {
 sub _wait ($self, $name, $condition, $timeout) {
   croak "$name needs seconds, not '@{[ $timeout // 'undef' ]}'"
     if !is_finite_number($timeout) || $timeout < 0;
-  my $until  = Sentry::Deadline->after($timeout);
+  my $until  = Sentry::Internal::Deadline->after($timeout);
   my $notify = IO::Select->new($self->{notify});
   while (1) {
     my $result = $condition->();
@@ -220,7 +220,7 @@ sub stop ($self) {
   my $pid = $self->{pid} or return;
 
   # Not in children forked by the test, e.g. the SDK's sender process
-  return if !Sentry::Process->owns($self->{owner});
+  return if !Sentry::Internal::Process->owns($self->{owner});
   kill 'TERM', $pid;
   waitpid $pid, 0;
   $self->{pid} = undef;
@@ -252,7 +252,7 @@ sub _command ($self, $command) {
 # Signals the test handles interrupt the wait, e.g. SIGCHLD once EV is
 # loaded: a child of the test that ends must not fail the command
 sub _answered ($self) {
-  my $until  = Sentry::Deadline->after(_ACK_TIMEOUT);
+  my $until  = Sentry::Internal::Deadline->after(_ACK_TIMEOUT);
   my $select = IO::Select->new($self->{ack});
   while (!$until->has_passed) {
     next if !$select->can_read($until->remaining);

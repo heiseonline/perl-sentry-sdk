@@ -2,11 +2,11 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Scope::Attributes;
+use Sentry::Internal::Scope::Attributes;
 
-describe 'Sentry::Scope::Attributes' => sub {
+describe 'Sentry::Internal::Scope::Attributes' => sub {
   it 'sets and removes attributes, keeping copies of values as given' => sub {
-    my $attributes = Sentry::Scope::Attributes->new;
+    my $attributes = Sentry::Internal::Scope::Attributes->new;
     my @duration   = (value => 3600, unit => 'second');
     my $list       = [1, 2];
     my @returned   = (
@@ -32,7 +32,7 @@ describe 'Sentry::Scope::Attributes' => sub {
   };
 
   it 'clones independently' => sub {
-    my $original = Sentry::Scope::Attributes->new->set(a => 1);
+    my $original = Sentry::Internal::Scope::Attributes->new->set(a => 1);
     my $clone    = $original->clone->set(b => 2);
     $original->set(c => 3);
 
@@ -42,18 +42,18 @@ describe 'Sentry::Scope::Attributes' => sub {
 
   # Spec: foundations/state-management/scopes/attributes/#scope-precedence
   it 'merges those of scopes, later ones taking precedence' => sub {
-    my $merged = Sentry::Scope::Attributes->merged(
-      Sentry::Scope::Attributes->new->set_all({
+    my $merged = Sentry::Internal::Scope::Attributes->merged(
+      Sentry::Internal::Scope::Attributes->new->set_all({
         a => 'global', b => 'global' }),
-      Sentry::Scope::Attributes->new->set(b => 'isolation'),
-      Sentry::Scope::Attributes->new,
+      Sentry::Internal::Scope::Attributes->new->set(b => 'isolation'),
+      Sentry::Internal::Scope::Attributes->new,
     );
 
     is_deeply $merged->to_hash, { a => 'global', b => 'isolation' };
   };
 
   it 'applies to logs and metrics, those given with them first' => sub {
-    my $attributes = Sentry::Scope::Attributes->new->set_all({
+    my $attributes = Sentry::Internal::Scope::Attributes->new->set_all({
       a                           => 'scope',
       b                           => 'scope',
       'sentry.sdk.name'           => 'other',
@@ -67,7 +67,7 @@ describe 'Sentry::Scope::Attributes' => sub {
   };
 
   it 'applies to spans where they have none of their own' => sub {
-    my $attributes = Sentry::Scope::Attributes->new->set_all({
+    my $attributes = Sentry::Internal::Scope::Attributes->new->set_all({
       a => 'scope', b => 'scope', 'sentry.segment.name' => 'other', });
     my %span = (b => 'span', 'sentry.segment.name' => 'job');
 

@@ -1,5 +1,5 @@
 package Sentry::SDK::Auto;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Sentry::Integration::DieHandler ();
 use Sentry::SDK                     ();

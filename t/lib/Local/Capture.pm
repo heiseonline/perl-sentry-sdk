@@ -1,5 +1,5 @@
 package Local::Capture;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use File::Temp ();
@@ -26,8 +26,8 @@ sub stderr_of : prototype(&) ($code) {
 
 # What the SDK logs while code runs with debug on
 sub debug_log_of : prototype(&) ($code) {
-  require Sentry::Logger;
-  my $logger = Sentry::Logger::logger();
+  require Sentry::Internal::Logger;
+  my $logger = Sentry::Internal::Logger::logger();
   my $active = $logger->active_contexts;
   $logger->set_debug(1);
   my ($log) = eval { _capture($code, \*STDERR) };

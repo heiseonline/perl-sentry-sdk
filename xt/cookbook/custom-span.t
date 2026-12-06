@@ -11,7 +11,7 @@ use Sentry::Test;
 {
 
   package My::Invoice;
-  use Sentry::Base;
+  use Sentry::Internal::Base;
 
   sub new   ($class, %fields) { return bless {%fields}, $class }
   sub pages ($self)           { return $self->{pages} }

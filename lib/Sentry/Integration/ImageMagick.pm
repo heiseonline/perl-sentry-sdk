@@ -1,5 +1,5 @@
 package Sentry::Integration::ImageMagick;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
@@ -11,7 +11,7 @@ use Sentry::Instrumentation::Patcher ();
 
 # Its wrappers sit between the application and PerlMagick: croak reports
 # the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # The PerlMagick modules, by the origin of their spans. GraphicsMagick's is
 # a fork of ImageMagick's, with the same methods, aliases and errors and

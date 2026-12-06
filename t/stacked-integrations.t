@@ -18,7 +18,7 @@ use Sentry::Transport::Memory;
 {
 
   package My::App;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('lookup');

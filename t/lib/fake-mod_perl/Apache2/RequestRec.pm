@@ -1,5 +1,5 @@
 package Apache2::RequestRec;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 use APR::Pool  ();
 use APR::Table ();
@@ -40,7 +40,7 @@ sub get_server_name ($self) {'example.com'}
 sub get_server_port ($self) {80}
 
 package Apache2::Connection;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 has aborted   => 0;
 has client_ip => '192.0.2.1';

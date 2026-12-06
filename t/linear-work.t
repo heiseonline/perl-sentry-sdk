@@ -12,14 +12,14 @@ use Test2::API        qw(intercept);
 BEGIN {
   load_sdk(qw(
     Sentry::DataScrubber
-    Sentry::Exception
+    Sentry::Internal::Exception
     Sentry::Instrumentation::Db::Sql
     Sentry::Instrumentation::Web::RequestData
     Sentry::Integration::DBI
-    Sentry::Tracing::Baggage
-    Sentry::Transport::RateLimits
-    Sentry::Transport::Response
-    Sentry::Util
+    Sentry::Internal::Tracing::Baggage
+    Sentry::Internal::Transport::RateLimits
+    Sentry::Internal::Transport::Response
+    Sentry::Internal::Util
   ));
 }
 
@@ -53,7 +53,7 @@ describe 'Local::LinearWork' => sub {
   };
 
   it 'counts the steps of the SDK' => sub {
-    my $work = regex_work(sub { Sentry::Util::trim('  x  ') });
+    my $work = regex_work(sub { Sentry::Internal::Util::trim('  x  ') });
     ok $work > 0;
   };
 };
@@ -113,7 +113,7 @@ describe 'Sentry::DataScrubber' => sub {
   };
 };
 
-describe 'Sentry::Exception' => sub {
+describe 'Sentry::Internal::Exception' => sub {
   it 'finds the value of a message in linear time' => sub {
     for my $message_of (
       sub ($size) { ' at' x $size . ' line 1' x $size . ".\n" },
@@ -122,7 +122,7 @@ describe 'Sentry::Exception' => sub {
       linear_ok(
         sub ($size) {
           my $message = $message_of->($size);
-          sub { Sentry::Exception->new(thrown => $message)->value }
+          sub { Sentry::Internal::Exception->new(thrown => $message)->value }
         },
         128,
         substr($message_of->(3), 0, 40)
@@ -179,24 +179,24 @@ describe 'Sentry::Integration::DBI' => sub {
   };
 };
 
-describe 'Sentry::Tracing::Baggage' => sub {
+describe 'Sentry::Internal::Tracing::Baggage' => sub {
   it 'parses members in linear time' => sub {
     linear_ok(
       sub ($size) {
         my $member = 'sentry-a=x' . (' ' x $size) . 'y';
-        sub { Sentry::Tracing::Baggage::sentry_entries($member) }
+        sub { Sentry::Internal::Tracing::Baggage::sentry_entries($member) }
       },
       128
     );
   };
 };
 
-describe 'Sentry::Transport::RateLimits' => sub {
+describe 'Sentry::Internal::Transport::RateLimits' => sub {
   it 'reads entries in linear time' => sub {
     linear_ok(
       sub ($size) {
-        my $limits   = Sentry::Transport::RateLimits->new;
-        my $response = Sentry::Transport::Response->new(
+        my $limits   = Sentry::Internal::Transport::RateLimits->new;
+        my $response = Sentry::Internal::Transport::Response->new(
           status      => 200,
           rate_limits => '10:error:' . (' ' x $size) . 'x',
         );
@@ -207,12 +207,12 @@ describe 'Sentry::Transport::RateLimits' => sub {
   };
 };
 
-describe 'Sentry::Util' => sub {
+describe 'Sentry::Internal::Util' => sub {
   it 'trims in linear time' => sub {
     linear_ok(
       sub ($size) {
         my $string = ' x' . (' ' x $size) . 'y ';
-        sub { Sentry::Util::trim($string) }
+        sub { Sentry::Internal::Util::trim($string) }
       },
       128
     );

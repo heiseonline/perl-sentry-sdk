@@ -1,17 +1,17 @@
 package CGI::Application::Plugin::Sentry;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Scalar::Util                        qw(blessed refaddr reftype);
 use Sentry::Integration::CGIApplication ();
-use Sentry::Logger                      qw(logger);
+use Sentry::Internal::Logger            qw(logger);
 use Sentry::Options                     ();
 use Sentry::Scope                       ();
 use Sentry::SDK                         ();
-use Sentry::Stacktrace                  ();
-use Sentry::Try                         qw(try_catch);
+use Sentry::Internal::Stacktrace        ();
+use Sentry::Internal::Try               qw(try_catch);
 
-Sentry::Stacktrace->register_frame_filter(__PACKAGE__,
-  kind => Sentry::Stacktrace::SDK_CODE);
+Sentry::Internal::Stacktrace->register_frame_filter(__PACKAGE__,
+  kind => Sentry::Internal::Stacktrace::SDK_CODE);
 
 # At load time, as applications often load plugins without calling import
 # (`use ... qw()`). The integration instruments every application of the

@@ -7,7 +7,7 @@ use CGI;
 use Devel::StackTrace;
 use Sentry::Client;
 use Sentry::Integration::HiddenFrames;
-use Sentry::JSON qw(decode_json encode_json);
+use Sentry::Internal::JSON qw(decode_json encode_json);
 use Sentry::SDK;
 use Sentry::Scope;
 use Sentry::Transport::Memory;
@@ -39,7 +39,7 @@ my $Has_log4perl = eval {
 {
 
   package My::CGIApp;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('observe');
@@ -308,7 +308,7 @@ describe 'Sentry::Integration::HiddenFrames' => sub {
   it 'shows the SDK\'s frames when disabled' => sub {
     init(disabled_integrations => ['Sentry::Integration::HiddenFrames']);
 
-    like cgiapp_request()->{confess}, qr/^\tSentry::Guard::call\(/m;
+    like cgiapp_request()->{confess}, qr/^\tSentry::Internal::Guard::call\(/m;
   };
 };
 

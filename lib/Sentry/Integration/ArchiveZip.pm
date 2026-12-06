@@ -1,5 +1,5 @@
 package Sentry::Integration::ArchiveZip;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use File::Basename qw(basename);
 

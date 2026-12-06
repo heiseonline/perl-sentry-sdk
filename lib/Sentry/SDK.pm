@@ -1,30 +1,30 @@
 package Sentry::SDK;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Carp ();
 
-use version 0.77                          ();
-use Sentry::AtExit                        ();
-use Sentry::CheckIn                       ();
-use Sentry::CheckIn::MonitorConfig        ();
-use Sentry::Client                        ();
-use Sentry::Client::Integrations          ();
-use Sentry::Clock                         ();
-use Sentry::Env                           ();
-use Sentry::FeatureFlags                  ();
-use Sentry::LogEntry                      ();
-use Sentry::Logger                        ();
-use Sentry::Logs                          ();
-use Sentry::Metrics                       ();
-use Sentry::Options                       ();
-use Sentry::Runtime                       ();
-use Sentry::Guard                         ();
-use Sentry::Id::CheckIn                   ();
-use Sentry::Scope                         ();
-use Sentry::Tracing::Baggage              ();
-use Sentry::Try                           ();
-use Sentry::Uwe                           ();
-use Sentry::Instrumentation::Web::Request ();
+use version 0.77                             ();
+use Sentry::Internal::AtExit                 ();
+use Sentry::Internal::CheckIn                ();
+use Sentry::Internal::CheckIn::MonitorConfig ();
+use Sentry::Client                           ();
+use Sentry::Internal::Client::Integrations   ();
+use Sentry::Internal::Clock                  ();
+use Sentry::Env                              ();
+use Sentry::FeatureFlags                     ();
+use Sentry::LogEntry                         ();
+use Sentry::Internal::Logger                 ();
+use Sentry::Logs                             ();
+use Sentry::Metrics                          ();
+use Sentry::Options                          ();
+use Sentry::Internal::Runtime                ();
+use Sentry::Internal::Guard                  ();
+use Sentry::Internal::Id::CheckIn            ();
+use Sentry::Scope                            ();
+use Sentry::Internal::Tracing::Baggage       ();
+use Sentry::Internal::Try                    ();
+use Sentry::Uwe                              ();
+use Sentry::Instrumentation::Web::Request    ();
 
 our $VERSION = version->declare('2.0.0');
 
@@ -45,7 +45,7 @@ sub init ($package, $given_options = {}) {
     },
   });
 
-  Sentry::Logger::logger()->set_debug($options->{debug});
+  Sentry::Internal::Logger::logger()->set_debug($options->{debug});
 
   my $client
     = $options->{dsn} || $options->{transport} ? _new_client($options) : undef;
@@ -72,7 +72,7 @@ sub init ($package, $given_options = {}) {
   # session of the request.
   if ( $client
     && $options->{auto_session_tracking}
-    && !Sentry::Runtime->is_web_application) {
+    && !Sentry::Internal::Runtime->is_web_application) {
     my $isolation = Sentry::Scope->get_isolation_scope;
     $previous
       ? $client->continue_application_session($isolation, $previous)
@@ -96,12 +96,12 @@ sub init ($package, $given_options = {}) {
   my %warned;
 
   sub _new_client ($options) {
-    return Sentry::Try::try_catch(
+    return Sentry::Internal::Try::try_catch(
       sub { Sentry::Client->new(_options => $options) },
       sub ($error) {
         my $transport = $options->{transport};
         chomp(my $message = "Sentry::SDK sends nothing: $error");
-        Sentry::Logger::logger()->warn($message)
+        Sentry::Internal::Logger::logger()->warn($message)
           if !$warned{ ref $transport || $transport // '' }++;
         return undef;
       }
@@ -120,17 +120,17 @@ use constant _NO_DSN => 'Sentry::SDK sends nothing: it has no DSN';
   my $warned;
 
   sub _report_missing_dsn ($options) {
-    my $hint
-      = Sentry::Client::Integrations->from_options($options)->missing_dsn_hint;
+    my $hint = Sentry::Internal::Client::Integrations->from_options($options)
+      ->missing_dsn_hint;
     my $message
       = _NO_DSN
       . (
         defined $hint
         ? ". $hint"
         : ' (option dsn or environment variable SENTRY_DSN)');
-    return Sentry::Logger::logger()->log($message)
+    return Sentry::Internal::Logger::logger()->log($message)
       if !defined $hint && !exists $ENV{GATEWAY_INTERFACE};
-    Sentry::Logger::logger()->warn($message) if !$warned++;
+    Sentry::Internal::Logger::logger()->warn($message) if !$warned++;
     return;
   }
 }
@@ -170,7 +170,7 @@ sub capture_message ($package, $message, @arguments) {
   my $parameters = ref $arguments[0] eq 'ARRAY'     ? shift @arguments : undef;
   my $level      = @arguments && !ref $arguments[0] ? shift @arguments : undef;
   my ($capture_context, @ignored) = @arguments;
-  Sentry::Logger::logger()
+  Sentry::Internal::Logger::logger()
     ->warn('capture_message: ignoring arguments after the capture context')
     if @ignored;
 
@@ -197,7 +197,7 @@ sub capture_feedback ($package, $feedback, $hint = undef) {
   return Sentry::Scope->get_current_scope->capture_feedback($feedback, $hint);
 }
 
-# The SDK's own diagnostics are Sentry::Logger::logger
+# The SDK's own diagnostics are Sentry::Internal::Logger::logger
 sub logger ($package) {
   state $logger = Sentry::Logs->new;
   return $logger;
@@ -329,7 +329,7 @@ sub get_traceparent ($package) {
 sub get_baggage ($package) {
   return undef if !Sentry::Scope->get_client->is_active;
   my (undef, $sampling_context) = Sentry::Scope->trace_propagation;
-  return Sentry::Tracing::Baggage::with_sentry_entries(undef,
+  return Sentry::Internal::Tracing::Baggage::with_sentry_entries(undef,
     $sampling_context);
 }
 
@@ -355,7 +355,7 @@ sub _invalid_check_in ($reason) {
 # Naming the caller of Sentry::SDK
 sub _warn_check_in ($warning) {
   chomp(my $message = Carp::shortmess($warning =~ s/\n\z//r));
-  Sentry::Logger::logger()->warn($message);
+  Sentry::Internal::Logger::logger()->warn($message);
   return;
 }
 
@@ -365,20 +365,21 @@ sub _capture_check_in (%arguments) {
   my @problems;
   if (defined(my $given = $arguments{monitor_config})) {
     ($arguments{monitor_config}, @problems)
-      = Sentry::CheckIn::MonitorConfig->parse($given);
+      = Sentry::Internal::CheckIn::MonitorConfig->parse($given);
   }
 
   # Outside of try_catch, which Carp skips, so would not name the caller
   my $invalid;
-  my $check_in = Sentry::Try::try_catch(
+  my $check_in = Sentry::Internal::Try::try_catch(
     sub {
-      Sentry::CheckIn->new(%arguments, trace_id => Sentry::Scope->trace_id);
+      Sentry::Internal::CheckIn->new(%arguments,
+        trace_id => Sentry::Scope->trace_id);
     },
     sub ($error) { $invalid = $error; undef }
   );
   return _invalid_check_in($invalid) if defined $invalid;
   _warn_check_in($_) for @problems;
-  return Sentry::Try::try_catch(
+  return Sentry::Internal::Try::try_catch(
     sub {
       my (undef, $dynamic_sampling_context)
         = Sentry::Scope->trace_propagation;
@@ -386,7 +387,7 @@ sub _capture_check_in (%arguments) {
         $dynamic_sampling_context);
     },
     sub ($error) {
-      Sentry::Logger::logger()
+      Sentry::Internal::Logger::logger()
         ->error("Capturing the check-in failed: $error");
       return undef;
     }
@@ -407,37 +408,40 @@ sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
   my %check_in = (
     monitor_slug => $monitor_slug,
-    check_in_id  => Sentry::Id::CheckIn->generate->to_string
+    check_in_id  => Sentry::Internal::Id::CheckIn->generate->to_string
   );
   my $id = _capture_check_in(
     %check_in,
-    status => Sentry::CheckIn::IN_PROGRESS,
+    status => Sentry::Internal::CheckIn::IN_PROGRESS,
     defined $monitor_config ? (monitor_config => $monitor_config) : (),
   );
 
-  my $started = Sentry::Clock::monotonic();
+  my $started = Sentry::Internal::Clock::monotonic();
   my $ended   = sub ($status) {
     _capture_check_in(
       %check_in,
       status   => $status,
-      duration => _microseconds(Sentry::Clock::monotonic() - $started),
+      duration =>
+        _microseconds(Sentry::Internal::Clock::monotonic() - $started),
     ) if defined $id;
   };
-  return Sentry::Guard->call(
+  return Sentry::Internal::Guard->call(
     $cb,
     sub ($failed, $) {
-      $ended->($failed ? Sentry::CheckIn::ERROR : Sentry::CheckIn::OK);
+      $ended->($failed
+        ? Sentry::Internal::CheckIn::ERROR
+        : Sentry::Internal::CheckIn::OK);
     },
-    sub (@) { $ended->(Sentry::CheckIn::OK) },
+    sub (@) { $ended->(Sentry::Internal::CheckIn::OK) },
   );
 }
 
 # The session of the program, see "RELEASE HEALTH". A web application has
 # none: it would replace the session of the request.
 sub start_session ($package) {
-  return Sentry::Logger::logger()
+  return Sentry::Internal::Logger::logger()
     ->log('A web application has no session of its own')
-    if Sentry::Runtime->is_web_application;
+    if Sentry::Internal::Runtime->is_web_application;
   Sentry::Scope->get_client->start_session(Sentry::Scope->get_isolation_scope);
   return;
 }
@@ -458,20 +462,21 @@ sub close ($package, $timeout = undef) {
 # Like sentry-python's atexit integration: what is still pending is sent
 # within shutdown_timeout when the process exits normally, also when a
 # prefork worker is stopped gracefully
-Sentry::AtExit->register(
-  Sentry::AtExit::END_SESSIONS,
+Sentry::Internal::AtExit->register(
+  Sentry::Internal::AtExit::END_SESSIONS,
   'Sentry::SDK session',
   sub {
     my $client = Sentry::Scope->get_global_scope->client or return;
     $client->end_application_session;
   }
 );
-Sentry::AtExit->register(
-  Sentry::AtExit::FLUSH,
+Sentry::Internal::AtExit->register(
+  Sentry::Internal::AtExit::FLUSH,
   'Sentry::SDK flush',
   sub {
     my $client = Sentry::Scope->get_global_scope->client or return;
-    Sentry::Logger::logger()->warn('Not all events were sent before exit')
+    Sentry::Internal::Logger::logger()
+      ->warn('Not all events were sent before exit')
       if !$client->flush;
   }
 );
@@ -480,7 +485,7 @@ Sentry::AtExit->register(
 # of the modules loaded above (e.g. Cpanel::JSON::XS), which sending needs.
 # Exits that skip END blocks (POSIX::_exit, exec, kill -9) skip the steps.
 END {
-  Sentry::AtExit->run;
+  Sentry::Internal::AtExit->run;
 }
 
 1;

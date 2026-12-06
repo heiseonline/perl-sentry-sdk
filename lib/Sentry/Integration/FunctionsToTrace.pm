@@ -1,8 +1,8 @@
 package Sentry::Integration::FunctionsToTrace;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Logger                   qw(logger);
+use Sentry::Internal::Logger         qw(logger);
 use Sentry::Scope                    ();
 
 # The function specs of the option functions_to_trace, validated by

@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Clock;
+use Sentry::Internal::Clock;
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Clock;
@@ -78,12 +78,13 @@ describe 'Sentry::Test::Clock' => sub {
 
   it 'stands still for the monotonic clock as well' => sub {
     my $clock = Sentry::Test::Clock->freeze(EPOCH);
-    my @times = (Sentry::Clock::now(), Sentry::Clock::monotonic());
+    my @times
+      = (Sentry::Internal::Clock::now(), Sentry::Internal::Clock::monotonic());
     $clock->advance(2);
 
     is_deeply [
-      @times,                     Sentry::Clock::now(),
-      Sentry::Clock::monotonic(), $clock->now,
+      @times,                               Sentry::Internal::Clock::now(),
+      Sentry::Internal::Clock::monotonic(), $clock->now,
       $clock->monotonic
       ],
       [EPOCH, 0, EPOCH + 2, 2, EPOCH + 2, 2];
@@ -94,13 +95,13 @@ describe 'Sentry::Test::Clock' => sub {
     my $clock = Sentry::Test::Clock->freeze(EPOCH);
     my $root  = Sentry::SDK->start_span({ name => 'job' });
     $clock->advance(2)->set_wall_clock(EPOCH - 3600);
-    my $timestamp = Sentry::Clock::now();
+    my $timestamp = Sentry::Internal::Clock::now();
     $root->end;
     my $sent = $sentry->last_root_span;
 
     is_deeply [
       $timestamp,
-      Sentry::Clock::monotonic(),
+      Sentry::Internal::Clock::monotonic(),
       $sent->@{qw(start_timestamp end_timestamp)},
       error_of(sub { $clock->set_wall_clock('yesterday') }),
       ],
@@ -113,11 +114,12 @@ describe 'Sentry::Test::Clock' => sub {
 
   it 'runs again once unfrozen or freed' => sub {
     my $clock  = Sentry::Test::Clock->freeze(EPOCH);
-    my @frozen = ($clock->is_frozen, Sentry::Clock::now());
+    my @frozen = ($clock->is_frozen, Sentry::Internal::Clock::now());
     $clock->unfreeze;
-    my @unfrozen = ($clock->is_frozen, Sentry::Clock::now() > EPOCH);
+    my @unfrozen
+      = ($clock->is_frozen, Sentry::Internal::Clock::now() > EPOCH);
     { my $freed = Sentry::Test::Clock->freeze(EPOCH) }
-    my $source = Sentry::Clock::source();
+    my $source = Sentry::Internal::Clock::source();
 
     is_deeply [@frozen, @unfrozen, $source], [!!1, EPOCH, !!0, !!1, undef];
   };

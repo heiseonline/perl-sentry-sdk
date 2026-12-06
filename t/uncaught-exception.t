@@ -1,14 +1,14 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Local::Capture   qw(capture);
 use IO::Socket::INET ();
 use Local::HttpServer;
 use Mock::Sentry::Delivery;
-use POSIX        ();
-use Sentry::JSON qw(decode_json false);
+use POSIX                  ();
+use Sentry::Internal::JSON qw(decode_json false);
 use Test::More;
 
 # An exception no eval catches ends the program, e.g. of a CGI or cron

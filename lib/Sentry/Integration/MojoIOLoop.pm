@@ -1,16 +1,16 @@
 package Sentry::Integration::MojoIOLoop;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
 use List::Util                       qw(none);
 use Scalar::Util                     qw(blessed);
-use Sentry::AtExit                   qw(is_exiting);
+use Sentry::Internal::AtExit         qw(is_exiting);
 use Sentry::Integration::DieHandler  ();
-use Sentry::Guard                    ();
+use Sentry::Internal::Guard          ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::Logger                   ();
-use Sentry::Process                  ();
+use Sentry::Internal::Logger         ();
+use Sentry::Internal::Process        ();
 use Sentry::Scope                    ();
 use Sentry::Scope::Context           ();
 
@@ -41,7 +41,7 @@ use constant _LOOP_METHODS => (
 # If a handler subscribed before ours dies, it stays until the next failure.
 my $Failed_callback;
 
-# The process forking a Mojo::IOLoop::Subprocess (see Sentry::Process->id),
+# The process forking a Mojo::IOLoop::Subprocess (see Sentry::Internal::Process->id),
 # while it does so, and whether the child's callback runs. Set with local:
 # the child never returns from the fork, so it keeps them.
 ## no critic (Variables::ProhibitPackageVars)
@@ -57,10 +57,10 @@ our $In_child_callback = 0;
 sub process_event ($self, $event, $hint, $client) {
   return $event
     if !defined $Forking
-    || Sentry::Process->owns($Forking)
+    || Sentry::Internal::Process->owns($Forking)
     || $In_child_callback;
 
-  Sentry::Logger::logger->log(
+  Sentry::Internal::Logger::logger->log(
     'Dropping an event of a subprocess captured before its callback started');
   return undef;
 }
@@ -121,7 +121,7 @@ sub incompatibility ($self, $module) {
 }
 
 sub _traced_subprocess ($integration, $orig, $subprocess, $child, $parent) {
-  local $Forking = Sentry::Process->id;    ## no critic (Variables::ProhibitLocalVars)
+  local $Forking = Sentry::Internal::Process->id;    ## no critic (Variables::ProhibitLocalVars)
   return $orig->(
     $subprocess,
     _in_child(
@@ -147,7 +147,7 @@ sub _with_bound_loop_callbacks ($integration, $orig, $invocant, @args) {
   );
 }
 
-# The SDK's own requests (see Sentry::Transport::Delivery::Mojo): no scopes to
+# The SDK's own requests (see Sentry::Internal::Transport::Delivery::Mojo): no scopes to
 # carry, no errors to capture, and their callbacks must also run while it
 # sends at exit
 sub _is_request_to_sentry ($tx = undef, @) {
@@ -185,7 +185,7 @@ sub _bind_loop_callback ($self, $loop, $cb) {
   my $callback = sub {
     return           if is_exiting();
     return $cb->(@_) if !$capture_errors;
-    my $guard = Sentry::Guard->new(\&_note_failure);
+    my $guard = Sentry::Internal::Guard->new(\&_note_failure);
     $cb->(@_);
     $guard->dismiss;
     return;
@@ -267,7 +267,8 @@ sub _in_child ($child, $trace) {
     local $In_child_callback = 1;    ## no critic (Variables::ProhibitLocalVars)
     return Sentry::Scope->with_isolation_scope(sub ($isolation) {
       $isolation->propagation_context($trace);
-      return Sentry::Guard->call(sub { $child->(@args) }, \&_flush, \&_flush);
+      return Sentry::Internal::Guard->call(sub { $child->(@args) },
+        \&_flush, \&_flush);
     });
   };
 }

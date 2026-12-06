@@ -3,9 +3,9 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::HttpServer;
-use Local::SenderProcess qw(:all);
-use Sentry::Runtime      qw(FASTCGI);
-use Sentry::Clock;
+use Local::SenderProcess      qw(:all);
+use Sentry::Internal::Runtime qw(FASTCGI);
+use Sentry::Internal::Clock;
 use Sentry::SDK;
 use Sentry::Test::Clock;
 
@@ -14,7 +14,7 @@ use Sentry::Test::Clock;
 describe_sender_process sub {
   describe 'in a process serving requests' => sub {
     before each => sub {
-      Sentry::Runtime->serves_requests(FASTCGI);
+      Sentry::Internal::Runtime->serves_requests(FASTCGI);
     };
 
     it 'is unhealthy while its queue is full' => sub {
@@ -73,7 +73,7 @@ describe_sender_process sub {
       my $transport = Sentry::SDK->get_client->transport;
       Sentry::SDK->capture_message('first');
       Sentry::SDK->flush(5);
-      sender()->_throttled_until(Sentry::Clock::monotonic() + 60);
+      sender()->_throttled_until(Sentry::Internal::Clock::monotonic() + 60);
       my $throttled = $transport->is_healthy;
 
       $transport->disconnect;

@@ -1,9 +1,9 @@
 package Sentry::Integration::AnyEventHTTP;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash   qw(fieldhash);
 use Scalar::Util            qw(weaken);
-use Sentry::Guard           ();
+use Sentry::Internal::Guard ();
 use Sentry::Instrumentation qw(guarded);
 use Sentry::Scope::Context  ();
 
@@ -81,7 +81,7 @@ sub _http_request ($integration, $orig, @args) {
   # Without a guard to hold, AnyEvent::HTTP returns none: a guard dropped
   # right away would cancel the request
   my $want = wantarray;
-  return Sentry::Guard->call(
+  return Sentry::Internal::Guard->call(
     sub { $orig->(@call) },
     sub ($failed, $) { $integration->_record($request, _FAILED) if $failed },
     sub (@result) {

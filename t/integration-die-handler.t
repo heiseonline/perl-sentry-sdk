@@ -4,12 +4,12 @@ use Local::Spec;
 
 use Carp qw(croak);
 use Mock::Sentry::Transport::HTTP;
-use Sentry::JSON qw(decode_json encode_json);
-use Scalar::Util qw(refaddr);
+use Sentry::Internal::JSON qw(decode_json encode_json);
+use Scalar::Util           qw(refaddr);
 use Sentry::Client;
-use Sentry::Exception;
+use Sentry::Internal::Exception;
 use Sentry::Integration::DieHandler;
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 use Try::Tiny;
 use File::Spec ();
 
@@ -35,7 +35,7 @@ sub calls_croak   { $CALLS_CROAK_LINE   = __LINE__; My::Lib::checks() }
 sub calls_confess { $CALLS_CONFESS_LINE = __LINE__; My::Lib::confesses() }
 
 package My::Wrapper {
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   has 'message';
   sub new ($class, $message) { bless { message => $message }, $class }
 }
@@ -54,7 +54,7 @@ sub captured_frames ($exception) {
 
 sub install_handler ($previous = undef) {
   $SIG{__DIE__} = $previous;
-  Sentry::Stacktrace::Registry->clear;
+  Sentry::Internal::Stacktrace::Registry->clear;
   Sentry::Integration::DieHandler->new->setup_once;
 }
 
@@ -143,7 +143,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
           map { [
             $_->type, $_->value,
             $_->module, ($_->caller_frames // [[]])->[0][2]
-          ] } Sentry::Exception->new(thrown => $exception)
+          ] } Sentry::Internal::Exception->new(thrown => $exception)
         ];
       };
 
@@ -304,7 +304,7 @@ describe 'Sentry::Integration::DieHandler' => sub {
       };
 
     it 'falls back to the capture location without a recorded stack' => sub {
-      Sentry::Stacktrace::Registry->clear;
+      Sentry::Internal::Stacktrace::Registry->clear;
       my $innermost = captured_frames("unknown\n")->[-1];
 
       is_deeply [$innermost->@{qw(abs_path lineno function)}],

@@ -1,5 +1,5 @@
 package Apache2::ServerUtil;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Apache2::ServerRec ();
 

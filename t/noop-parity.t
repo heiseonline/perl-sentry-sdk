@@ -34,10 +34,10 @@ sub documented ($class) {
 }
 
 # The subs of $class, not those it imported or generated for attributes,
-# nor the keyword `has` of Sentry::Base
+# nor the keyword `has` of Sentry::Internal::Base
 sub defined_subs ($class) {
   no strict 'refs';
-  my %attribute = map { ($_ => 1) } Sentry::Base::attributes($class);
+  my %attribute = map { ($_ => 1) } Sentry::Internal::Base::attributes($class);
   return grep {
          !/\A_/
       && $_ ne 'has'
@@ -208,7 +208,7 @@ my %API = (
     get_span            => [sub { $scope->()->get_span },       [undef]],
     propagation_context => [
       sub { $scope->()->propagation_context },
-      ['Sentry::Tracing::PropagationContext']
+      ['Sentry::Internal::Tracing::PropagationContext']
     ],
     trace_ids => [
       sub {

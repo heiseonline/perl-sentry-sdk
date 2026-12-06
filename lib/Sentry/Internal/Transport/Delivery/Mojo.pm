@@ -1,0 +1,449 @@
+package Sentry::Internal::Transport::Delivery::Mojo;
+use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
+
+use List::Util                            qw(none);
+use Sentry::Internal::Deadline            ();
+use Sentry::Internal::Logger              qw(logger);
+use Sentry::Internal::Process             ();
+use Sentry::Internal::Transport::Response ();
+use Sentry::Internal::Transport::Retry    ();
+
+# Posts requests (Sentry::Internal::Transport::Request) in the background of a running
+# Mojo::IOLoop, so that a worker serving many requests on one loop does not
+# wait for Sentry. Only for applications that run Mojo::IOLoop anyway: never
+# loads Mojolicious unless the loop runs, and uses only API that
+# Mojolicious 8.0 already had. Everything else is sent by the blocking
+# delivery.
+
+use constant _MAX_PENDING => 30;
+
+# Generous: they only bound the pending requests. A handler blocking the
+# loop must not make a healthy Sentry look unreachable.
+use constant _CONNECT_TIMEOUT => 10;
+use constant _REQUEST_TIMEOUT => 30;
+
+# Requests run at once, each on a connection of its own, so that one Sentry
+# leaves unanswered holds up none of the others. One of them is kept for the
+# next request, and only while it gets used: a prefork server would
+# otherwise hold several idle connections per worker. The idle timeout
+# applies to running requests as well, so it is not shorter than them; not
+# MOJO_INACTIVITY_TIMEOUT, which is meant for the application's server.
+use constant _KEPT_CONNECTIONS => 1;
+use constant _IDLE_TIMEOUT     => _REQUEST_TIMEOUT;
+
+# A request still pending after this has been dropped without callback.
+# Through a proxy, the CONNECT gets both timeouts and the request another.
+use constant _GIVE_UP_AFTER => _CONNECT_TIMEOUT + 2 * _REQUEST_TIMEOUT + 5;
+
+use constant _LOOP_API => (
+  ['Mojo::IOLoop', qw(singleton is_running next_tick one_tick timer remove)],
+  ['Mojo::IOLoop', qw(on has_subscribers subscribers)],
+);
+use constant _CLIENT_API => (
+  ['Mojo::IOLoop::TLS', qw(can_tls)],
+  [
+    'Mojo::UserAgent',
+    qw(new post connect_timeout request_timeout inactivity_timeout),
+    qw(max_connections insecure),
+    qw(ca max_redirects proxy on)
+  ],
+  ['Mojo::UserAgent::Proxy',  qw(http https)],
+  ['Mojo::Transaction::HTTP', qw(req res on)],
+  ['Mojo::Message::Request',  qw(headers)],
+  ['Mojo::Message::Response', qw(code error headers content)],
+  ['Mojo::Headers',           qw(header remove)],
+  ['Mojo::Content::Single',   qw(auto_decompress auto_upgrade unsubscribe)],
+);
+
+has connection => undef;    # Sentry::Internal::Transport::Connection
+
+# The application does not wait for requests in the background
+has waited => !!0;
+
+# The proxy and the certificates of the connection, nothing of the
+# environment: neither MOJO_INSECURE nor MOJO_CA_FILE nor MOJO_MAX_REDIRECTS
+has _http => sub ($self) {
+  my $connection = $self->connection;
+  my $proxy      = $connection->proxy;
+  my $ua         = Mojo::UserAgent->new(
+    connect_timeout    => _CONNECT_TIMEOUT,
+    request_timeout    => _REQUEST_TIMEOUT,
+    inactivity_timeout => _IDLE_TIMEOUT,
+    max_connections    => _KEPT_CONNECTIONS,
+    insecure           => 0,
+    ca                 => $connection->ca_certs,
+
+    # A redirect would take the credentials and the event elsewhere
+    max_redirects => 0,
+  );
+  $ua->proxy->http($proxy)->https($proxy);
+  $ua->on(start => \&_without_response_body);
+
+  # Since Mojolicious 9.x, so that IO::Socket::SSL defaults an application
+  # changed cannot turn verification off
+  $ua->tls_options({ $connection->ssl_options->%* })
+    if $ua->can('tls_options');
+  return $ua;
+};
+
+# Only status and headers count. Kept, decompressed or parsed into parts,
+# the body would let the endpoint fill the memory or disk (a gzip bomb
+# inflates a thousandfold) and block the loop.
+# A 1xx response is followed by a new one.
+sub _without_response_body ($ua, $tx) {
+  $tx->req->headers->remove('Accept-Encoding');
+  _drop_body($tx);
+  $tx->on(unexpected => \&_drop_body);
+  return;
+}
+
+sub _drop_body ($tx, @) {
+  my $content = $tx->res->content;
+  $content->auto_decompress(0)->auto_upgrade(0)->unsubscribe('read');
+  return;
+}
+
+# The requests sent in the background (id => [Sentry::Internal::Deadline by which
+# they have called back, the request]), of all Mojo deliveries of the
+# process. A callback whose requests are no longer these is one of a parent
+# process or of a loop since reset: a forked child starts afresh, leaving
+# the parent's requests to the parent.
+my $Requests = Sentry::Internal::Process->per_process(sub { {} });
+my $Last_id  = 0;
+
+# A child forked inside a running loop inherits its "running" state, but must
+# not rely on it: it usually exits without returning to the loop, and an EV
+# loop does not even work in a child without EV::loop_fork. Only a loop seen
+# iterating in this process delivers background requests.
+my $Loop = Sentry::Internal::Process->per_process(
+  sub { { iterates => !!0, probing => !!0 } });
+
+my ($Loop_api_checked, $Client_api_checked);
+my $Unusable;    # why the blocking delivery sends everything
+
+# Mojo::IOLoop->reset drops the requests without calling back. Mojolicious
+# 8.0 does not tell (no reset event); there they are counted until their
+# timeouts must have expired.
+sub _pending () {
+  my $requests = $Requests->get;
+  _give_up($requests,
+    grep { $requests->{$_}[0]->has_passed } keys $requests->%*);
+  return scalar keys $requests->%*;
+}
+
+# Ends requests the loop will not call back for: each request taken gets
+# its response (see Sentry::Internal::Transport::Delivery). That the loop dropped
+# them says nothing about Sentry.
+sub _give_up ($requests, @ids) {
+  for my $id (@ids) {
+    my (undef, $request) = (delete $requests->{$id})->@*;
+    $request->respond(Sentry::Internal::Transport::Response->new(
+      error        => 'dropped by Mojo::IOLoop',
+      inconclusive => !!1
+    ));
+  }
+  return;
+}
+
+sub _watch_reset () {
+  my $loop = Mojo::IOLoop->singleton;
+  $loop->on(reset => \&_on_reset)
+    if !$loop->has_subscribers('reset')
+    || none { $_ == \&_on_reset } $loop->subscribers('reset')->@*;
+  return;
+}
+
+# Callbacks of requests sent before are ignored from now on
+sub _on_reset ($loop) {
+  my $requests = $Requests->get;
+  $Requests->clear;
+  _give_up($requests, keys $requests->%*);
+  return;
+}
+
+# For tests: forgets everything this process learned
+sub reset_process_state ($package) {
+  $Requests->clear;
+  $Loop->clear;
+  undef $Unusable;
+  undef $Loop_api_checked;
+  undef $Client_api_checked;
+  return;
+}
+
+# Whether requests sent now go out in the background. A failure to tell
+# disables it.
+sub is_usable ($self) {
+  my $usable = eval { _is_usable() };
+  return !!$usable if defined $usable;
+  __PACKAGE__->disable("Checking the loop failed: $@");
+  return !!0;
+}
+
+sub _is_usable () {
+  return 0 if defined $Unusable;
+
+  # Loaded by the application, e.g. by Mojolicious; never by the SDK
+  return 0 if !$INC{'Mojo/IOLoop.pm'};
+  return 0 if !_check_api(\$Loop_api_checked, _LOOP_API);
+  return 0 if !Mojo::IOLoop->is_running;
+
+  # Part of Mojolicious, so installed with the running loop; an application
+  # that did not load it would otherwise wait for every event
+  if (!$INC{'Mojo/UserAgent.pm'} && !eval { require Mojo::UserAgent; 1 }) {
+    __PACKAGE__->disable("Loading Mojo::UserAgent failed: $@");
+    return 0;
+  }
+  return 0 if !_check_api(\$Client_api_checked, _CLIENT_API);
+  my $loop = $Loop->get;
+  return 1 if $loop->{iterates};
+
+  # Until then, the blocking delivery sends. A tick run in a forked child
+  # tells the child's loop, not this one.
+  if (!$loop->{probing}) {
+    $loop->{probing} = !!1;
+    Mojo::IOLoop->next_tick(sub { $Loop->get->{iterates} = !!1 });
+  }
+  return 0;
+}
+
+# Whether it rejects further requests: process-wide, like the loop
+sub is_full ($self) {
+  return _pending() >= _MAX_PENDING;
+}
+
+# For the Mojolicious plugin: a request the loop received proves that the
+# loop iterates in this process, so the first events of a prefork worker
+# need not wait for it
+sub loop_iterates ($package) {
+  $Loop->get->{iterates} = !!1
+    if !defined $Unusable && Mojo::IOLoop->is_running;
+  return;
+}
+
+sub _check_api ($checked, @api) {
+  return 1 if $$checked++;
+
+  my $fits = eval {
+    for my $api (@api) {
+      my ($class, @methods) = $api->@*;
+      my @missing = grep { !$class->can($_) } @methods;
+      die "$class lacks @missing\n" if @missing;
+    }
+    1;
+  };
+  __PACKAGE__->disable($@) if !$fits;
+  return !!$fits;
+}
+
+# After a failure the blocking delivery takes over for good
+sub disable ($package, $reason) {
+  chomp $reason;
+  logger->warn("Not sending in the background of Mojo::IOLoop: $reason",
+    __PACKAGE__)
+    if !defined $Unusable;
+  $Unusable = $reason;
+  return;
+}
+
+# False if full, or if it cannot send at all: it is disabled then
+# Whether no request is pending in the background of this process
+sub is_idle ($package) {
+  return _pending() == 0;
+}
+
+# Runs $cb; the requests it sends close their connection once answered,
+# e.g. those of an idle flusher, after which nothing may come for long.
+# Package variable for local.
+our $Without_keep_alive = !!0;    ## no critic (Variables::ProhibitPackageVars)
+
+sub without_keep_alive ($package, $cb) {
+  local $Without_keep_alive = !!1;    ## no critic (Variables::ProhibitLocalVars)
+  return $cb->();
+}
+
+sub send ($self, $request) {
+  return !!0 if $self->is_full;
+
+  my $pending = $Requests->get;
+  my $id      = ++$Last_id;
+  my $sent    = eval {
+    die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
+      if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
+    _watch_reset();
+    $pending->{$id}
+      = [Sentry::Internal::Deadline->after(_GIVE_UP_AFTER), $request];
+    $self->_post($request, $pending, $id);
+    1;
+  };
+  return !!1 if $sent;
+
+  __PACKAGE__->disable($@);
+  delete $pending->{$id};
+  return !!0;
+}
+
+# A request failing without response may be posted again after a pause
+# (Sentry::Internal::Transport::Retry), on a timer: the loop goes on meanwhile. It
+# stays pending until it is done.
+sub _post ($self, $request, $pending, $id) {
+  my %headers = $request->headers->%*;
+  $headers{Connection} = 'close' if $Without_keep_alive;
+  $self->_http->post(
+    $request->url => \%headers,
+    $request->body,
+    sub ($ua, $tx) {
+
+      # A request of the parent process, of a loop since reset, or given
+      # up on
+      return unless _is_pending($pending, $id);
+
+      my $response = _response($tx);
+      return if $self->_retry_later($request, $pending, $id, $response);
+
+      delete $pending->{$id};
+      $request->respond($response);
+    }
+  );
+  return;
+}
+
+# Whether the request is to be posted again. In a callback of the loop,
+# which a failure must not reach: the request then ends.
+sub _retry_later ($self, $request, $pending, $id, $response) {
+  my $scheduled = eval {
+    my $pause = $request->retry_pause($response, $self->waited)
+      // return undef;
+    logger->log(
+      sprintf(
+        'Sending %s failed: %s, retrying in %.1fs',
+        $request->description, $response->description, $pause
+      ),
+      __PACKAGE__
+    );
+    $pending->{$id}[0]
+      = Sentry::Internal::Deadline->after($pause + _GIVE_UP_AFTER);
+    $self->_later($pause,
+      sub { $self->_retry($request, $pending, $id, $response) });
+    $pause;
+  };
+  logger->error("Retrying failed: $@", __PACKAGE__)
+    if !defined $scheduled && $@;
+  return defined $scheduled;
+}
+
+# On a timer, where dying would reach the loop: a failure ends the request
+# with the response that made it retry
+sub _retry ($self, $request, $pending, $id, $failed) {
+  return unless _is_pending($pending, $id);
+  return if eval { $self->_post($request, $pending, $id); 1 };
+
+  __PACKAGE__->disable("Sending again failed: $@");
+  delete $pending->{$id};
+  $request->respond($failed);
+  return;
+}
+
+sub _is_pending ($pending, $id) {
+  return $pending == $Requests->get && exists $pending->{$id};
+}
+
+sub _later ($self, $seconds, $cb) {
+  Mojo::IOLoop->timer($seconds => $cb);
+  return;
+}
+
+# A response it cannot read counts as failure of the SDK: its API drifted
+sub _response ($tx) {
+  my $response = eval { _read_response($tx) };
+  return $response if $response;
+
+  __PACKAGE__->disable("Reading the response failed: $@");
+  return Sentry::Internal::Transport::Response->new(
+    error     => 'unreadable response',
+    sdk_error => !!1
+  );
+}
+
+# The errors of Mojo::UserAgent that may be gone a moment later: connecting
+# (see Sentry::Internal::Transport::Retry) and its timeout, the connection closed
+# without response, the timeouts. Not failed name resolution, TLS failures
+# nor limits.
+use constant _TRANSIENT_ERROR => qr{
+  \A(?:
+    Connect\ timeout|
+    Premature\ connection\ close|
+    Inactivity\ timeout|
+    Request\ timeout
+  )\z
+}x;
+
+# A handler blocking the loop lets these expire as well: they say nothing
+# about Sentry
+use constant _TIMEOUT => qr/\A(?:Connect|Inactivity|Request) timeout\z/;
+
+sub _is_transient ($error) {
+  return !!0 if !defined $error;
+  my ($socket_error) = $error =~ /\ACan't connect: (.*)\z/s;
+  return Sentry::Internal::Transport::Retry->is_socket_error($socket_error
+      // $error)
+    || !!($error =~ _TRANSIENT_ERROR);
+}
+
+sub _read_response ($tx) {
+  my $res   = $tx->res;
+  my $error = ($res->error // {})->{message};
+  return Sentry::Internal::Transport::Response->new(
+    status       => $res->code,
+    error        => $error,
+    transient    => _is_transient($error),
+    inconclusive => !!(defined $error && $error =~ _TIMEOUT),
+    rate_limits  => $res->headers->header('X-Sentry-Rate-Limits'),
+    retry_after  => $res->headers->header('Retry-After'),
+  );
+}
+
+sub flush ($self, $deadline) {
+  return 1 if _pending() == 0;
+
+  while (_pending() > 0 && !Mojo::IOLoop->is_running) {
+    last if $deadline->has_passed;
+    my $remaining = $deadline->remaining;
+
+    # one_tick may otherwise wait for an event long past the deadline
+    my $timer = Mojo::IOLoop->timer($remaining => sub { });
+    Mojo::IOLoop->one_tick;
+    Mojo::IOLoop->remove($timer);
+  }
+
+  return _pending() == 0;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Internal::Transport::Delivery::Mojo - Internal: posts envelopes in the background of Mojo::IOLoop
+
+=head1 DESCRIPTION
+
+Internal L<Sentry::Internal::Transport::Delivery> of L<Sentry::Transport::Http>. Inside a running
+L<Mojo::IOLoop>, envelopes are posted with L<Mojo::UserAgent> without
+waiting for the response, at most 30 at a time, through the proxy and with
+the certificates of its L<Sentry::Internal::Transport::Connection>. Redirects are not
+followed. A request failing without response for a transient reason is
+posted again once its L<Sentry::Internal::Transport::Retry> paused, on a timer of
+the loop, and counts as pending until then. Its timeouts are
+L<inconclusive|Sentry::Internal::Transport::Response/"inconclusive">: a handler
+blocking the loop lets them expire as well. If the API it relies on is
+missing or fails, it warns once and the blocking delivery sends
+everything.
+
+Certificates are verified: C<insecure> is off whatever C<MOJO_INSECURE>
+says. Mojolicious versions with C<tls_options> get the verification mode
+explicitly; with older ones it is IO::Socket::SSL's default for clients,
+which an application can change with C<IO::Socket::SSL::set_defaults>.
+
+=cut

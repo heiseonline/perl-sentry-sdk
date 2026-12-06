@@ -3,17 +3,17 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use DBI;
-use Local::Match      qw(is_matching timestamp);
-use Local::Mock       qw(spy);
-use Local::Client     qw(init_db_client);
-use Local::Mock       qw(spy);
-use Local::Recorded   qw(attributes_of sent_spans start_root_span);
-use Local::Scopes     qw(fresh_scopes);
-use Scalar::Util      qw(refaddr weaken);
+use Local::Match    qw(is_matching timestamp);
+use Local::Mock     qw(spy);
+use Local::Client   qw(init_db_client);
+use Local::Mock     qw(spy);
+use Local::Recorded qw(attributes_of sent_spans start_root_span);
+use Local::Scopes   qw(fresh_scopes);
+use Scalar::Util    qw(refaddr weaken);
 use Sentry::Scope;
 use Sentry::Integration::DBI;
 use Sentry::Integration::DieHandler;
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Transport::Memory;
 
 Sentry::Integration::DBI->new->setup_once;
@@ -665,7 +665,7 @@ describe 'Sentry::Integration::DBI' => sub {
 
     before each => sub {
       $SIG{__DIE__} = undef;
-      Sentry::Stacktrace::Registry->clear;
+      Sentry::Internal::Stacktrace::Registry->clear;
       Sentry::Integration::DieHandler->new->setup_once;
       $dbh->do('CREATE TABLE ids (id INTEGER PRIMARY KEY)');
       $dbh->do('INSERT INTO ids VALUES (1)');
@@ -811,7 +811,7 @@ describe 'Sentry::Integration::DBI' => sub {
         # What the application sees after the failure
         my $seen = sub ($name) {
           my $dies = 0;
-          Sentry::Stacktrace::Registry->clear;
+          Sentry::Internal::Stacktrace::Registry->clear;
           local $SIG{__DIE__} = sub (@) { $dies++ };
           Sentry::Integration::DieHandler->new->setup_once;
           my $error = $error_of->(sub {

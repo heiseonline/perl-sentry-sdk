@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::RequestData::Mojo;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 use Mojo::Parameters;
 

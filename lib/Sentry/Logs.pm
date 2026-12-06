@@ -1,9 +1,9 @@
 package Sentry::Logs;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Sentry::LogEntry ();
-use Sentry::Logger   qw(logger);
-use Sentry::Scope    ();
+use Sentry::LogEntry         ();
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Scope            ();
 
 # https://develop.sentry.dev/sdk/telemetry/logs/#logger-api
 # Like sentry_sdk.logger: one method per level, fire and forget. The scope

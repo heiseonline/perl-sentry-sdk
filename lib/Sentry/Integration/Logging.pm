@@ -1,16 +1,16 @@
 package Sentry::Integration::Logging;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use Carp                         ();
-use List::Util                   qw(any);
-use Scalar::Util                 qw(blessed);
-use Sentry::Exception            ();
-use Sentry::Logger               qw(logger);
-use Sentry::Scope                ();
-use Sentry::Severity             ();
-use Sentry::Stacktrace::Registry ();
+use Carp                                   ();
+use List::Util                             qw(any);
+use Scalar::Util                           qw(blessed);
+use Sentry::Internal::Exception            ();
+use Sentry::Internal::Logger               qw(logger);
+use Sentry::Scope                          ();
+use Sentry::Severity                       ();
+use Sentry::Internal::Stacktrace::Registry ();
 
 has level => Sentry::Severity::INFO;
 # Like sentry-python 3: messages are breadcrumbs, errors reach Sentry as
@@ -175,7 +175,8 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
     ? $client->event_from_exception($exception,
       { mechanism => { type => $self->origin, handled => !!1 } })
     : {};
-  Sentry::Stacktrace::Registry->mark_reported($exception) if defined $exception;
+  Sentry::Internal::Stacktrace::Registry->mark_reported($exception)
+    if defined $exception;
 
   my $scrubber = $self->instrumentation->scrubber;
   Sentry::Scope->get_current_scope->capture_event(
@@ -200,25 +201,28 @@ sub _capture ($self, $logger, $severity, $message, $parts, $stack) {
 sub _carried_exception ($parts) {
   for my $part (grep {defined} $parts->@*) {
     if (!ref $part) {
-      my $thrown = Sentry::Stacktrace::Registry->message_ending($part) // next;
-      return ($thrown, Sentry::Stacktrace::Registry->is_reported($thrown));
+      my $thrown
+        = Sentry::Internal::Stacktrace::Registry->message_ending($part) // next;
+      return ($thrown,
+        Sentry::Internal::Stacktrace::Registry->is_reported($thrown));
     }
     if (!blessed $part) {
-      next if !Sentry::Stacktrace::Registry->knows($part);
-      return ($part, Sentry::Stacktrace::Registry->is_reported($part));
+      next if !Sentry::Internal::Stacktrace::Registry->knows($part);
+      return ($part,
+        Sentry::Internal::Stacktrace::Registry->is_reported($part));
     }
 
     # Mojolicious logs a string exception it caught wrapped in a new
     # Mojo::Exception
     my $text = $part->can('message') && $part->message;
     return ($part, 1)
-      if Sentry::Stacktrace::Registry->is_reported($part)
+      if Sentry::Internal::Stacktrace::Registry->is_reported($part)
       || ( defined $text
         && !ref $text
-        && Sentry::Stacktrace::Registry->is_reported($text));
+        && Sentry::Internal::Stacktrace::Registry->is_reported($text));
     return ($part, 0)
-      if Sentry::Stacktrace::Registry->knows($part)
-      || Sentry::Exception->new(thrown => $part)->caller_frames;
+      if Sentry::Internal::Stacktrace::Registry->knows($part)
+      || Sentry::Internal::Exception->new(thrown => $part)->caller_frames;
   }
   return;
 }

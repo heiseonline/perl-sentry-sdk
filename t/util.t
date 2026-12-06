@@ -2,8 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::JSON qw(encode_json);
-use Sentry::Util qw(
+use Sentry::Internal::JSON qw(encode_json);
+use Sentry::Internal::Util qw(
   truncate trim merge signal_handler
 );
 
@@ -19,7 +19,7 @@ it 'truncate()' => sub {
 };
 
 # Cutting the bytes of a character would make the rest look like Latin-1
-# (see Sentry::JSON)
+# (see Sentry::Internal::JSON)
 it 'truncate() counts the characters of UTF-8 bytes' => sub {
   is_deeply [
     map { truncate($_, 5) }

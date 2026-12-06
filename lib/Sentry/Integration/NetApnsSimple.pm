@@ -1,9 +1,9 @@
 package Sentry::Integration::NetApnsSimple;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash   qw(fieldhash);
 use Sentry::Instrumentation qw(guarded);
-use Sentry::JSON            qw(decode_json);
+use Sentry::Internal::JSON  qw(decode_json);
 
 sub origin ($self) {'auto.http.net_apns_simple'}
 

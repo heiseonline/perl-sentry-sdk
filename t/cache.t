@@ -2,13 +2,13 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Cache;
+use Sentry::Internal::Cache;
 
-describe 'Sentry::Cache' => sub {
+describe 'Sentry::Internal::Cache' => sub {
   my $cache;
 
   before each => sub {
-    $cache = Sentry::Cache->new;
+    $cache = Sentry::Internal::Cache->new;
   };
 
   it 'set()' => sub {
@@ -56,9 +56,9 @@ describe 'Sentry::Cache' => sub {
   };
 
   it 'get_instance()' => sub {
-    Sentry::Cache->get_instance()->set(foo => 'bar');
+    Sentry::Internal::Cache->get_instance()->set(foo => 'bar');
 
-    is(Sentry::Cache->get_instance()->get('foo') => 'bar');
+    is(Sentry::Internal::Cache->get_instance()->get('foo') => 'bar');
     is $cache->get('foo') => undef;
   };
 };

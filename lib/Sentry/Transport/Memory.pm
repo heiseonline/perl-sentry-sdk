@@ -1,11 +1,11 @@
 package Sentry::Transport::Memory;
-use Sentry::Base 'Sentry::Transport';
+use Sentry::Internal::Base 'Sentry::Transport';
 
-use Carp                             qw(croak);
-use Sentry::Transport::ClientReports ();
+use Carp                                       qw(croak);
+use Sentry::Internal::Transport::ClientReports ();
 
 # Also for subclasses the application makes of it, as for integrations
-Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
+Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 
 has envelopes => sub { [] };
 
@@ -81,7 +81,7 @@ sub discarded_events ($self) {
 
 sub clear ($self) {
   $self->envelopes([]);
-  $self->client_reports(Sentry::Transport::ClientReports->new);
+  $self->client_reports(Sentry::Internal::Transport::ClientReports->new);
   return $self;
 }
 

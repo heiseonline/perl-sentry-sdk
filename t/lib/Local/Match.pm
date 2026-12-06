@@ -1,5 +1,5 @@
 package Local::Match;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Data::Dumper ();
 use Exporter 'import';

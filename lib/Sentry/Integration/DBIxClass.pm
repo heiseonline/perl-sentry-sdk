@@ -1,5 +1,5 @@
 package Sentry::Integration::DBIxClass;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Scalar::Util                     qw(blessed);
 use Sentry::Instrumentation          qw(guarded);

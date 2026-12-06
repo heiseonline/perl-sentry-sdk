@@ -1,5 +1,5 @@
 package Local::Event;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use Local::Match qw(anything hex_id of_type timestamp uuid);

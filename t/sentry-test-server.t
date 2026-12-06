@@ -7,7 +7,7 @@ use HTTP::Tiny;
 use POSIX       ();
 use Time::HiRes ();
 use Sentry::Envelope;
-use Sentry::JSON qw(encode_json);
+use Sentry::Internal::JSON qw(encode_json);
 use Sentry::SDK;
 use Sentry::Test::Server;
 

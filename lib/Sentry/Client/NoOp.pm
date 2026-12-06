@@ -1,5 +1,5 @@
 package Sentry::Client::NoOp;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 use Sentry::Options ();
 
@@ -7,8 +7,8 @@ use Sentry::Options ();
 # has to check for undef, and nothing is recorded or sent.
 
 sub integrations ($self) {
-  require Sentry::Client::Integrations;
-  return Sentry::Client::Integrations->new;
+  require Sentry::Internal::Client::Integrations;
+  return Sentry::Internal::Client::Integrations->new;
 }
 
 sub is_active ($self) {0}

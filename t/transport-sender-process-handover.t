@@ -8,18 +8,18 @@ use Local::Mock          qw(stub);
 use Local::SenderProcess qw(:all);
 use POSIX                ();
 use Sentry::Envelope;
-use Sentry::JSON qw(decode_json);
+use Sentry::Internal::JSON qw(decode_json);
 use Sentry::Envelope::Item;
-use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
+use Sentry::Internal::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
-use Sentry::Transport::SenderProcess;
+use Sentry::Internal::Transport::SenderProcess;
 use Sentry::Instrumentation::Web::Request;
 
 # Where a sender is used, and how envelopes get to it and are sent
 describe_sender_process sub {
   describe 'in a process serving requests' => sub {
     before each => sub {
-      Sentry::Runtime->serves_requests(FASTCGI);
+      Sentry::Internal::Runtime->serves_requests(FASTCGI);
     };
 
     # Sentry answers only once the events are handed over: capturing that
@@ -138,7 +138,7 @@ describe_sender_process sub {
         close $reader;
 
         # As a prefork server's worker does when it serves a request
-        Sentry::Runtime->serves_requests(FASTCGI);
+        Sentry::Internal::Runtime->serves_requests(FASTCGI);
         Sentry::SDK->capture_message('child');
         Sentry::SDK->flush(5);
         print {$writer} sender()->_child;
@@ -228,7 +228,7 @@ describe_sender_process sub {
       my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
 
-      stub('Sentry::Transport::SenderProcess',
+      stub('Sentry::Internal::Transport::SenderProcess',
         '_perl', sub () {'/nonexistent/perl'});
       my $stderr = stderr_of {
         Sentry::SDK->capture_message($_) for qw(first second);
@@ -251,13 +251,13 @@ describe_sender_process sub {
     sub {
       my %used;
       for my $server (MOD_PERL, MOJO, PSGI) {
-        Sentry::Runtime->serves_requests($server);
+        Sentry::Internal::Runtime->serves_requests($server);
         for my $on (undef, 1) {
           Sentry::SDK->init({
             dsn => 'http://key@127.0.0.1:9/1', background_sender => $on, });
           my $transport = Sentry::SDK->get_client->transport;
           $used{$server}{ $on // 'default' } = !!$transport->_sender_process(1);
-          Sentry::Transport::SenderProcess->reset_all;
+          Sentry::Internal::Transport::SenderProcess->reset_all;
         }
       }
 

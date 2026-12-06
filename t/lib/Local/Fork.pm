@@ -1,5 +1,5 @@
 package Local::Fork;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter qw(import);
 use POSIX    ();

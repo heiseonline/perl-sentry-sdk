@@ -1,0 +1,71 @@
+package Sentry::Internal::Client::Buffer::Sessions;
+use Sentry::Internal::Base 'Sentry::Internal::Client::Buffer';
+
+use Sentry::Envelope::Item                ();
+use Sentry::Internal::Session             qw(REQUEST);
+use Sentry::Internal::Session::Aggregates ();
+
+# Like sentry-python's SessionFlusher: ended sessions wait here until they
+# are sent, those of requests as counts per release, minute and user (the
+# protocol's bucket, which the crash-free rate of users needs), at most a
+# minute. Sent at the end of a request only when due: counting requests is
+# what the waiting is for. A transport whose sender process counts them
+# gets them at once, see hands_over_at_once.
+
+has interval             => Sentry::Internal::Session::Aggregates::INTERVAL;
+has sends_at_request_end => !!0;
+
+has _sessions   => sub { [] };    # payloads of application sessions
+has _aggregates => sub { Sentry::Internal::Session::Aggregates->new };
+
+sub keep ($self, $session) {
+  if ($session->mode eq REQUEST) {
+    $self->_aggregates->add_session($session);
+  } else {
+    push $self->_sessions->@*, $session->to_payload;
+  }
+  return;
+}
+
+# The sender process counts them on and sends them every minute, also while
+# this process waits for its next request without thread or event loop
+sub hands_over_at_once ($self, $sender) {
+  return $sender->aggregates_sessions;
+}
+
+# A session item per application session, a sessions item per release and
+# environment
+sub envelope_items ($self) {
+  return (
+    (
+      map { Sentry::Envelope::Item->new(type => 'session', payload => $_) }
+        $self->_sessions->@*
+    ),
+    map { Sentry::Envelope::Item->new(type => 'sessions', payload => $_) }
+      $self->_aggregates->payloads
+  );
+}
+
+sub forget ($self) {
+  $self->_sessions([]);
+  $self->_aggregates->clear;
+  return;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Internal::Client::Buffer::Sessions - Internal: ended sessions waiting to be sent
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. A
+L<Sentry::Internal::Client::Buffer> keeping the ended sessions of a client:
+application sessions as C<session> items, request sessions counted per
+release, environment, minute and user as C<sessions> items (see
+L<session aggregates|https://develop.sentry.dev/sdk/telemetry/sessions/#session-aggregates-payload>).
+
+=cut

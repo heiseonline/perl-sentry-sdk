@@ -1,15 +1,15 @@
 package Sentry::Integration::MojoTemplate;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use File::Basename                      qw(basename);
-use File::Spec                          ();
-use Hash::Util::FieldHash               qw(fieldhash);
-use Scalar::Util                        qw(blessed refaddr);
-use Sentry::Integration::TemplateFrames qw(template_file);
-use Sentry::Scope                       ();
-use Sentry::Stacktrace                  ();
+use File::Basename                                qw(basename);
+use File::Spec                                    ();
+use Hash::Util::FieldHash                         qw(fieldhash);
+use Scalar::Util                                  qw(blessed refaddr);
+use Sentry::Internal::Integration::TemplateFrames qw(template_file);
+use Sentry::Scope                                 ();
+use Sentry::Internal::Stacktrace                  ();
 
 sub origin ($self) {'auto.template.mojo_template'}
 
@@ -96,7 +96,7 @@ sub install ($self) {
   # live stacks taken while template code runs (attach_stacktrace, the
   # query source of a database span)
   # The integration of the current client tells, as for the patches
-  Sentry::Stacktrace->set_frame_rewriter(
+  Sentry::Internal::Stacktrace->set_frame_rewriter(
     __PACKAGE__,
     sub () {
       return undef if !%Templates;
@@ -165,7 +165,8 @@ sub _add_compile_error_frame ($mojo_template, $exception) {
   my $frames = $exception->frames;
   return if $frames->@* && ($frames->[0][1] // '') eq $code_name;
 
-  $frames->[0][Sentry::Stacktrace::CALLER_SUBROUTINE] = '' if $frames->@*;
+  $frames->[0][Sentry::Internal::Stacktrace::CALLER_SUBROUTINE] = ''
+    if $frames->@*;
   unshift $frames->@*, [$mojo_template->namespace, $code_name, $line, ''];
   return;
 }
@@ -241,7 +242,7 @@ sub _rewritten_frame ($templates, $frame) {
       ? ($name, template_file($name, $names->{$file}))
       : ('', $file);
   }
-  $rewritten[Sentry::Stacktrace::CALLER_SUBROUTINE]
+  $rewritten[Sentry::Internal::Stacktrace::CALLER_SUBROUTINE]
     = $called eq '__ANON__' ? '' : $called
     if $calls_template;
   return \@rewritten;

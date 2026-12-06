@@ -5,10 +5,10 @@ use Local::Spec;
 use CGI;
 use Local::Capture qw(capture stderr_of);
 use Sentry::Integration::CGIApplication;
-use Sentry::Runtime;
+use Sentry::Internal::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 
 # A process of its own: no application here loads
 # CGI::Application::Plugin::Sentry, as in applications that cannot be changed
@@ -21,7 +21,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # Decides on the trace of a request once its run mode is known
   package My::Quiet;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('show');
@@ -40,7 +40,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
   }
 
   package My::Plain;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('hello');
@@ -76,7 +76,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # Serves every run mode it lacks
   package My::Autoloading;
-  use Sentry::Base 'My::Plain';
+  use Sentry::Internal::Base 'My::Plain';
 
   sub setup ($self) {
     $self->start_mode('hello');
@@ -90,7 +90,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # As authentication plugins send to a login page
   package My::Redirecting;
-  use Sentry::Base 'My::Plain';
+  use Sentry::Internal::Base 'My::Plain';
 
   sub cgiapp_prerun ($self, $rm) { $self->prerun_mode('hello') }
 }
@@ -100,7 +100,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
   # Registers run modes in prerun, as CGI::Application::Plugin::AutoRunmode
   # does
   package My::LateRunModes;
-  use Sentry::Base 'My::Plain';
+  use Sentry::Internal::Base 'My::Plain';
 
   sub setup ($self) { $self->run_modes([qw(hello)]) }
 
@@ -115,7 +115,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # Run modes whose keys differ from the code they run
   package My::Keyed;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('show');
@@ -134,7 +134,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # Dispatches by path with a table of its own, reporting the route
   package My::Routed;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
   use List::Util qw(pairs);
 
   my @routes = (
@@ -171,7 +171,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # One run mode serves all content, named after the kind it loaded
   package My::FrontController;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('serve');
@@ -199,7 +199,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # Groups its requests by page, renaming them the ways an application can
   package My::Renaming;
-  use Sentry::Base 'My::Plain';
+  use Sentry::Internal::Base 'My::Plain';
 
   my %rename = (
     configure_scope => sub ($name) {
@@ -248,7 +248,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
   # Run modes as anonymous subroutines
   package My::Callbacks;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('start');
@@ -270,7 +270,7 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 {
 
   package My::DyingSetup;
-  use Sentry::Base 'My::Plain';
+  use Sentry::Internal::Base 'My::Plain';
 
   sub setup ($self) { die "setup failed\n" }
 }
@@ -900,10 +900,10 @@ describe 'Sentry::Integration::CGIApplication' => sub {
 describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
   before each => sub {
     Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
-    Sentry::Runtime->reset;
+    Sentry::Internal::Runtime->reset;
   };
 
-  after each => sub { Sentry::Runtime->reset };
+  after each => sub { Sentry::Internal::Runtime->reset };
 
   # Without Plack::Middleware::SentrySDK
   my $serve = sub (%env) {
@@ -921,7 +921,10 @@ describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
         %env,
       });
     };
-    return [Sentry::Runtime->server, Sentry::Transport::Queue->is_held];
+    return [
+      Sentry::Internal::Runtime->server,
+      Sentry::Internal::Transport::Queue->is_held
+    ];
   };
 
   it 'serves requests of a server, sending in its cleanup phase' => sub {
@@ -931,7 +934,7 @@ describe 'Sentry::Integration::CGIApplication as PSGI application' => sub {
       = $serve->('psgix.cleanup' => 1, 'psgix.cleanup.handlers' => \@cleanup,);
     $_->({}) for @cleanup;
 
-    is_deeply [$served, Sentry::Transport::Queue->is_held],
+    is_deeply [$served, Sentry::Internal::Transport::Queue->is_held],
       [['psgi', !!1], !!0];
   };
 

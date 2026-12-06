@@ -1,18 +1,18 @@
 package Sentry::Options;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Carp           ();
-use Cwd            ();
-use Hash::Util     qw(lock_hashref);
-use List::Util     qw(any);
-use Scalar::Util   qw(blessed looks_like_number refaddr);
-use Sentry::Env    ();
-use Sentry::DSN    ();
-use Sentry::Logger qw(logger);
-use Sys::Hostname  ();
-use Sentry::Try    qw(try_catch);
-use Sentry::Util   qw(described is_finite_number);
-use Sub::Util      qw(set_subname);
+use Carp                     ();
+use Cwd                      ();
+use Hash::Util               qw(lock_hashref);
+use List::Util               qw(any);
+use Scalar::Util             qw(blessed looks_like_number refaddr);
+use Sentry::Env              ();
+use Sentry::DSN              ();
+use Sentry::Internal::Logger qw(logger);
+use Sys::Hostname            ();
+use Sentry::Internal::Try    qw(try_catch);
+use Sentry::Internal::Util   qw(described is_finite_number);
+use Sub::Util                qw(set_subname);
 
 # Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
@@ -213,7 +213,7 @@ sub _validated ($name, $value) {
 
 # Options the SDK reads from SENTRY_* environment variables if not given:
 # those of sentry-python (dsn, environment, release; debug is read by
-# Sentry::Logger) and of sentry-javascript (traces_sample_rate), and what a
+# Sentry::Internal::Logger) and of sentry-javascript (traces_sample_rate), and what a
 # deployment sets per host or build. Invalid values die in for_init.
 use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
   max_breadcrumbs release sample_rate send_default_pii server_name

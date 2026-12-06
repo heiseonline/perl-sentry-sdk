@@ -1,9 +1,9 @@
 package Mock::Sentry::Delivery;
-use Sentry::Base 'Sentry::Transport::Delivery';
+use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
 
 use IO::Uncompress::Gunzip qw(gunzip $GunzipError);
-use Sentry::JSON           qw(decode_json);
-use Sentry::Transport::Response;
+use Sentry::Internal::JSON qw(decode_json);
+use Sentry::Internal::Transport::Response;
 use Time::HiRes;
 
 # Stands in for the blocking delivery of Sentry::Transport::Http, and with
@@ -17,7 +17,7 @@ has in_loop       => 0;
 # Seconds each request takes
 has delay => 0;
 
-# A reference to the fake time of a test (of Sentry::Clock's
+# A reference to the fake time of a test (of Sentry::Internal::Clock's
 # system_monotonic, which deadlines go by): requests then advance it by
 # `delay` instead of sleeping, so timing tests do not depend on the machine
 has clock => undef;
@@ -27,7 +27,7 @@ has defer     => 0;
 has _deferred => sub { [] };
 
 sub response (%attributes) {
-  return Sentry::Transport::Response->new(status => 200, %attributes);
+  return Sentry::Internal::Transport::Response->new(status => 200, %attributes);
 }
 
 # The loop delivery, sharing the requests and responses
@@ -96,7 +96,7 @@ sub parse_envelope ($body) {
 }
 
 package Mock::Sentry::Delivery::Loop;
-use Sentry::Base 'Sentry::Transport::Delivery';
+use Sentry::Internal::Base 'Sentry::Internal::Transport::Delivery';
 
 has mock   => undef;
 has waited => !!0;

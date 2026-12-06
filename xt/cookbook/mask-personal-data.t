@@ -4,10 +4,10 @@ use Local::Spec;
 
 use Local::NeedsMojolicious;
 
-use Local::Cookbook qw(mojo_app request_error_event);
-use Local::Match    qw(is_matching);
-use Local::Recipe   qw(recipe);
-use Sentry::JSON    qw(encode_json);
+use Local::Cookbook        qw(mojo_app request_error_event);
+use Local::Match           qw(is_matching);
+use Local::Recipe          qw(recipe);
+use Sentry::Internal::JSON qw(encode_json);
 use Sentry::SDK;
 use Sentry::Test;
 use Test::Mojo;

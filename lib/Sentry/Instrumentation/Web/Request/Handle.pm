@@ -1,7 +1,7 @@
 package Sentry::Instrumentation::Web::Request::Handle;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 has request  => undef;    # Sentry::Instrumentation::Web::Request
 has owner    => 0;        # began the request, rather than adopted it

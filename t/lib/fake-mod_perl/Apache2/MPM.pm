@@ -1,5 +1,5 @@
 package Apache2::MPM;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 our $Threaded = 0;
 

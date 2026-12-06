@@ -1,5 +1,5 @@
 package Sentry::Integration::Coro;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Scope::Context ();
 

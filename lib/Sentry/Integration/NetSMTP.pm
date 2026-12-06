@@ -1,5 +1,5 @@
 package Sentry::Integration::NetSMTP;
-use Sentry::Base 'Sentry::Integration::NetCmd';
+use Sentry::Internal::Base 'Sentry::Internal::Integration::NetCmd';
 
 use Sentry::Scope ();
 
@@ -90,7 +90,7 @@ See L<Sentry::Integration::Base/"install">.
 
 =head2 protocol
 
-C<smtp>, see L<Sentry::Integration::NetCmd>.
+C<smtp>, see C<Sentry::Internal::Integration::NetCmd>.
 
 =head1 SPAN ORIGIN
 

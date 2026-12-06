@@ -1,11 +1,11 @@
 package Sentry::FeatureFlags;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use B              ();
-use Scalar::Util   qw(blessed);
-use Sentry::JSON   qw(false true);
-use Sentry::Logger qw(logger);
-use Sentry::Util   qw(described);
+use B                        ();
+use Scalar::Util             qw(blessed);
+use Sentry::Internal::JSON   qw(false true);
+use Sentry::Internal::Logger qw(logger);
+use Sentry::Internal::Util   qw(described);
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/
 # As sentry-python's FlagBuffer: the flags evaluated last, at most CAPACITY.

@@ -18,7 +18,7 @@ my $sentry = Sentry::Test->start;
 
 # An object called as code
 package Local::Callable {
-  use Sentry::Base;
+  use Sentry::Internal::Base;
   use overload '&{}' => sub ($self, @) { $self->{cb} }, fallback => 1;
   sub new ($class) { return bless {}, $class }
 }

@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Capture qw(debug_log_of stderr_of);
-use Local::Fork    qw(in_child);
-use Scalar::Util   qw(weaken);
-use Sentry::JSON   qw(false true);
+use Local::Capture         qw(debug_log_of stderr_of);
+use Local::Fork            qw(in_child);
+use Scalar::Util           qw(weaken);
+use Sentry::Internal::JSON qw(false true);
 use Sentry::SDK;
 use Sentry::Client::NoOp;
 use Sentry::Scope;
@@ -956,7 +956,7 @@ describe 'Spans' => sub {
       {
 
         package Local::Queue;
-        use Sentry::Base 'Sentry::Integration::Base';
+        use Sentry::Internal::Base 'Sentry::Integration::Base';
         sub setup_once ($self) { }
 
         sub process_span ($self, $span, $client) {

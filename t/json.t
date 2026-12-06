@@ -1,10 +1,10 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Test::More;
-use Sentry::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
 
 # Cpanel::JSON::XS is optional: the bytes must not depend on it. The child
 # encodes without it.
@@ -29,7 +29,7 @@ my $infinity = 9**9**9;
 my $cycle = [];
 push @$cycle, $cycle;
 my $payload = {
-  booleans  => [Sentry::JSON::true(), Sentry::JSON::false(), \1, \0, \'yes', \''],
+  booleans  => [Sentry::Internal::JSON::true(), Sentry::Internal::JSON::false(), \1, \0, \'yes', \''],
   numbers   => [1, -2, 0.5, 1700000000.123456, $used_as_number],
   infinite  => [$infinity, -$infinity],
   strings   => ['42', "caf\x{e9}", "\x{1F600}", "a\n\"b\"/", $numeric_string],
@@ -45,10 +45,10 @@ PERL
 sub encode_in_child ($hide) {
   my $code = <<"PERL";
 unshift \@INC, sub { die "hidden\\n" if \$_[1] eq 'Cpanel/JSON/XS.pm' } if $hide;
-require Sentry::JSON;
+require Sentry::Internal::JSON;
 $Payload
 binmode STDOUT;
-print Sentry::JSON::encode_json(\$payload);
+print Sentry::Internal::JSON::encode_json(\$payload);
 PERL
   open my $child, '-|', $^X, (map {"-I$_"} @INC), '-e', $code
     or die "Cannot run perl: $!";

@@ -1,5 +1,5 @@
 package Sentry::Integration::Redis;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
@@ -8,14 +8,14 @@ use List::Util            qw(any min);
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
 use Sentry::DataScrubber             ();
-use Sentry::Guard                    ();
+use Sentry::Internal::Guard          ();
 use Sentry::Instrumentation::Patcher ();
-use Sentry::JSON                     qw(false true);
-use Sentry::Util                     qw(parameterize_key);
+use Sentry::Internal::JSON           qw(false true);
+use Sentry::Internal::Util           qw(parameterize_key);
 
 # Its wrappers sit between the application and Redis: croak of the client
 # reports the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.db.redis'}
 
@@ -241,7 +241,7 @@ sub _start ($self, $command, $parent, $cb) {
       $span->end;
     }
   };
-  my $unanswered = Sentry::Guard->new(sub (@) { $finish->(1) });
+  my $unanswered = Sentry::Internal::Guard->new(sub (@) { $finish->(1) });
   return sub (@reply) {
     my ($reply, $error) = @reply;
     $unanswered->dismiss;

@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::RequestData::Env;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # A CGI environment: of a FastCGI request, or of PSGI, whose environment
 # extends the CGI one

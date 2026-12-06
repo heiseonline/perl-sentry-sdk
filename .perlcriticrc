@@ -47,8 +47,8 @@ allowed_values = -1 0 1 2
 # write `NAME() => ...`. Readonly gives none of this and is a dependency.
 [-ValuesAndExpressions::ProhibitConstantPragma]
 
-# The SDK's modules get strict and warnings from Sentry::Base
+# The SDK's modules get strict and warnings from Sentry::Internal::Base
 [TestingAndDebugging::RequireUseStrict]
-equivalent_modules = Sentry::Base
+equivalent_modules = Sentry::Internal::Base
 [TestingAndDebugging::RequireUseWarnings]
-equivalent_modules = Sentry::Base
+equivalent_modules = Sentry::Internal::Base

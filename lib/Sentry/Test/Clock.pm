@@ -1,12 +1,12 @@
 package Sentry::Test::Clock;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Carp          qw(croak);
-use Sentry::Clock ();
-use Sentry::Scope ();
-use Sentry::Util  qw(is_finite_number);
+use Carp                    qw(croak);
+use Sentry::Internal::Clock ();
+use Sentry::Scope           ();
+use Sentry::Internal::Util  qw(is_finite_number);
 
-sub freeze ($class, $epoch = Sentry::Clock::now()) {
+sub freeze ($class, $epoch = Sentry::Internal::Clock::now()) {
 
   # Freed at once, it would unfreeze before the test ran
   croak 'Keep the clock freeze returns: freed, it unfreezes'
@@ -14,12 +14,12 @@ sub freeze ($class, $epoch = Sentry::Clock::now()) {
   croak "freeze needs epoch seconds, not '@{[ $epoch // 'undef' ]}'"
     if !is_finite_number($epoch);
 
-  croak 'The clock is frozen already' if Sentry::Clock::source();
+  croak 'The clock is frozen already' if Sentry::Internal::Clock::source();
 
   # Monotonic from 0: durations are the sum of the advances, without the
   # rounding a large real reading would add (59.9 + 0.1 would miss 60)
   my $self = bless { now => 0+ $epoch, monotonic => 0 }, $class;
-  Sentry::Clock::use_source($self);
+  Sentry::Internal::Clock::use_source($self);
   return $self;
 }
 
@@ -51,12 +51,12 @@ sub run_due ($self) {
 }
 
 sub unfreeze ($self) {
-  Sentry::Clock::use_source(undef) if $self->is_frozen;
+  Sentry::Internal::Clock::use_source(undef) if $self->is_frozen;
   return;
 }
 
 sub is_frozen ($self) {
-  my $source = Sentry::Clock::source();
+  my $source = Sentry::Internal::Clock::source();
   return !!($source && $source == $self);
 }
 

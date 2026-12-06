@@ -1,5 +1,5 @@
 package Local::Scopes;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use Sentry::Scope ();

@@ -1,7 +1,7 @@
 package Sentry::Integration::MojoUserAgent;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Sentry::Guard           ();
+use Sentry::Internal::Guard ();
 use Sentry::Instrumentation qw(guarded);
 use Sentry::Scope           ();
 
@@ -34,7 +34,7 @@ sub install ($self) {
       ) if $cb;
 
       # The response has arrived when start() returns, unless it died
-      my $result = Sentry::Guard->call(sub { $orig->($ua, $tx) },
+      my $result = Sentry::Internal::Guard->call(sub { $orig->($ua, $tx) },
         sub ($failed, $) { $on_response->($tx, $failed) });
       guarded(sub { $on_response->($result) });
       return $result;

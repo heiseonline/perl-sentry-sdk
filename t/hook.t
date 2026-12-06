@@ -1,11 +1,11 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Local::Capture qw(stderr_of);
 use Test::More;
-use Sentry::Hook qw(call_hook);
+use Sentry::Internal::Hook qw(call_hook);
 
 subtest 'returns what the hook returns for the data and hint' => sub {
   my @called = call_hook(

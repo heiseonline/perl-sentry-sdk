@@ -1,11 +1,11 @@
 package Sentry::Transport;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Sentry::Transport::ClientReports ();
+use Sentry::Internal::Transport::ClientReports ();
 
 # The discards of this transport; transports sharing state with others of
 # the process override it
-has client_reports => sub { Sentry::Transport::ClientReports->new };
+has client_reports => sub { Sentry::Internal::Transport::ClientReports->new };
 
 sub from_options ($class, $options) {
   return $class->new;
@@ -31,7 +31,7 @@ sub aggregates_sessions ($self) {
   return !!0;
 }
 
-# For backpressure handling (see Sentry::Client::Monitor)
+# For backpressure handling (see Sentry::Internal::Client::Monitor)
 sub is_healthy ($self) {
   return !!1;
 }
@@ -90,7 +90,7 @@ envelope is recorded as lost.
 
 The L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>
 of the transport: what was discarded, why, and how much. A
-L<Sentry::Transport::ClientReports> object (internal).
+C<Sentry::Internal::Transport::ClientReports> object (internal).
 
 =head1 METHODS
 

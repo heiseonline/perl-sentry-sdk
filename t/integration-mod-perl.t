@@ -13,10 +13,10 @@ use CGI;
 use Local::Capture qw(capture stderr_of);
 use Local::Mock    qw(stub);
 use Local::ModPerl qw(serve);
-use Sentry::Runtime;
+use Sentry::Internal::Runtime;
 use Sentry::SDK;
 use Sentry::Transport::Memory;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 
 # Against fakes of mod_perl's API (see t/lib/fake-mod_perl/README); the
 # real thing is tested by xt/mod_perl
@@ -91,7 +91,7 @@ sub summaries () {
 {
 
   package My::App;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('hello');
@@ -102,7 +102,7 @@ sub summaries () {
 
   # Groups its requests by page
   package My::App::Renaming;
-  use Sentry::Base 'My::App';
+  use Sentry::Internal::Base 'My::App';
 
   sub hello ($self) {
     Sentry::SDK->configure_scope(sub ($scope) {
@@ -113,12 +113,12 @@ sub summaries () {
   }
 
   package My::App::DyingSetup;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) { die "no setup\n" }
 
   package My::App::DyingModeParam;
-  use Sentry::Base 'My::App';
+  use Sentry::Internal::Base 'My::App';
 
   sub setup ($self) {
     $self->SUPER::setup;
@@ -140,7 +140,7 @@ describe 'Sentry::Integration::ModPerl' => sub {
   # Also the parent process of the workers, which serves no request: its
   # release health is that of the requests
   it 'tells that the process runs a web application' => sub {
-    ok(Sentry::Runtime->is_web_application);
+    ok(Sentry::Internal::Runtime->is_web_application);
   };
 
   it 'gives every request a root span and its scopes' => sub {
@@ -263,10 +263,14 @@ describe 'Sentry::Integration::ModPerl' => sub {
 
   it 'sends after the response' => sub {
     my $held_in_handler;
-    serve(request(),
-      sub ($r) { $held_in_handler = Sentry::Transport::Queue->is_held });
+    serve(
+      request(),
+      sub ($r) {
+        $held_in_handler = Sentry::Internal::Transport::Queue->is_held;
+      }
+    );
 
-    is_deeply [$held_in_handler, Sentry::Transport::Queue->is_held],
+    is_deeply [$held_in_handler, Sentry::Internal::Transport::Queue->is_held],
       [!!1, !!0];
   };
 

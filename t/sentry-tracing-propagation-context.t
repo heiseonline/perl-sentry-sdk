@@ -5,10 +5,10 @@ use Local::Spec;
 use Local::Capture       qw(debug_log_of);
 use Local::IncomingTrace qw(:all);
 use Sentry::Client;
-use Sentry::Tracing::PropagationContext;
+use Sentry::Internal::Tracing::PropagationContext;
 
 sub incoming (%args) {
-  return Sentry::Tracing::PropagationContext->from_incoming(%args);
+  return Sentry::Internal::Tracing::PropagationContext->from_incoming(%args);
 }
 
 # The data of a propagation context that matters for the trace
@@ -21,7 +21,7 @@ sub summary ($context) {
     };
 }
 
-describe 'Sentry::Tracing::PropagationContext' => sub {
+describe 'Sentry::Internal::Tracing::PropagationContext' => sub {
   describe 'from_incoming()' => sub {
     it 'continues a trace with or without sampling decision' => sub {
       is_deeply [
@@ -163,7 +163,7 @@ describe 'Sentry::Tracing::PropagationContext' => sub {
 
   it 'hands out copies of the frozen dynamic sampling context' => sub {
     my $client  = Sentry::Client->new(_options => { dsn => DSN });
-    my $context = Sentry::Tracing::PropagationContext->new;
+    my $context = Sentry::Internal::Tracing::PropagationContext->new;
     $context->dynamic_sampling_context($client)->{release} = 'changed';
 
     is_deeply $context->dynamic_sampling_context($client),

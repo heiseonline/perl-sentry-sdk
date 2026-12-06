@@ -1,17 +1,17 @@
 package Sentry::Integration::Subprocess;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use Exporter                 qw(import);
-use Sentry::DataScrubber     ();
-use Sentry::Scope            ();
-use Sentry::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Util             qw(is_sdk_io);
+use Exporter                           qw(import);
+use Sentry::DataScrubber               ();
+use Sentry::Scope                      ();
+use Sentry::Internal::Tracing::Baggage qw(with_sentry_entries);
+use Sentry::Internal::Util             qw(is_sdk_io);
 
 # Its wrappers sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(command_description);
 

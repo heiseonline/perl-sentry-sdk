@@ -2,9 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Tracing::Baggage qw(sentry_entries with_sentry_entries);
+use Sentry::Internal::Tracing::Baggage qw(sentry_entries with_sentry_entries);
 
-describe 'Sentry::Tracing::Baggage' => sub {
+describe 'Sentry::Internal::Tracing::Baggage' => sub {
   describe 'sentry_entries()' => sub {
     it 'decodes the entries of Sentry' => sub {
       is_deeply sentry_entries(

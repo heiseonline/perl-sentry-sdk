@@ -103,7 +103,7 @@ sub rendered ($template, $status, $parent) {
 {
 
   package My::TTApp;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->tt_config(TEMPLATE_OPTIONS => { INCLUDE_PATH => $include_path });

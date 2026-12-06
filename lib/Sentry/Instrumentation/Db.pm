@@ -1,13 +1,13 @@
 package Sentry::Instrumentation::Db;
-use Sentry::Base 'Sentry::Instrumentation';
+use Sentry::Internal::Base 'Sentry::Instrumentation';
 
-use List::Util         qw(first);
-use Sentry::Scope      ();
-use Sentry::Stacktrace ();
+use List::Util                   qw(first);
+use Sentry::Scope                ();
+use Sentry::Internal::Stacktrace ();
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 use constant _MS_PER_SECOND => 1000;
 
@@ -23,8 +23,9 @@ sub add_query_source ($self, $span) {
     || $span->elapsed * _MS_PER_SECOND
     <= ($options->{db_query_source_threshold_ms} // 0);
 
-  my $stacktrace = Sentry::Stacktrace->from_caller($client->stacktrace_options,
-    include_source_context => 0);
+  my $stacktrace
+    = Sentry::Internal::Stacktrace->from_caller($client->stacktrace_options,
+      include_source_context => 0);
   my $frame = first { $_->in_app } reverse $stacktrace->frames->@* or return;
 
   my %source = (

@@ -1,5 +1,5 @@
 package Sentry::Integration::Future;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use overload               ();
 use Scalar::Util           qw(blessed reftype);

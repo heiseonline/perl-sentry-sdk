@@ -1,29 +1,30 @@
 package Sentry::Transport::Http;
-use Sentry::Base 'Sentry::Transport';
+use Sentry::Internal::Base 'Sentry::Transport';
 
-use List::Util                            qw(all any max);
-use Sentry::Clock                         ();
-use Sentry::Deadline                      ();
-use Sentry::DSN                           ();
-use Sentry::Envelope                      ();
-use Sentry::Logger                        qw(logger);
-use Sentry::Runtime                       ();
-use Sentry::Transport::ClientReports      qw(BUFFER_OVERFLOW QUEUE_OVERFLOW);
-use Sentry::Transport::Connection         ();
-use Sentry::Transport::Delivery::HttpTiny ();
-use Sentry::Transport::Delivery::Mojo     ();
-use Sentry::Transport::Protocol           ();
+use List::Util                 qw(all any max);
+use Sentry::Internal::Clock    ();
+use Sentry::Internal::Deadline ();
+use Sentry::DSN                ();
+use Sentry::Envelope           ();
+use Sentry::Internal::Logger   qw(logger);
+use Sentry::Internal::Runtime  ();
+use Sentry::Internal::Transport::ClientReports
+  qw(BUFFER_OVERFLOW QUEUE_OVERFLOW);
+use Sentry::Internal::Transport::Connection         ();
+use Sentry::Internal::Transport::Delivery::HttpTiny ();
+use Sentry::Internal::Transport::Delivery::Mojo     ();
+use Sentry::Internal::Transport::Protocol           ();
 
 # Also for subclasses the application makes of it, as for integrations
-Sentry::Base::unknown_arguments(__PACKAGE__, 'die');
+Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'die');
 
-# Sentry::Transport::Queue and Sentry::Transport::SenderProcess are loaded
+# Sentry::Internal::Transport::Queue and Sentry::Internal::Transport::SenderProcess are loaded
 # where they are used: only processes serving requests need them.
 
 # Picks the way each envelope takes to Sentry: handed to the sender process,
 # posted in the background of a running Mojo::IOLoop, or posted with
 # HTTP::Tiny, held back while a request runs. The protocol is the same on
-# every way (Sentry::Transport::Protocol): the sender process runs it as
+# every way (Sentry::Internal::Transport::Protocol): the sender process runs it as
 # well, with a delivery of its own.
 
 use constant _DEFAULT_FLUSH_TIMEOUT => 2;
@@ -36,8 +37,10 @@ use constant _MAX_QUEUED_LOGS => 900;
 # The servers that get a sender process without asking. Not mod_perl: its
 # many workers would each pay the 15 to 25 MB of a sender process. Not
 # Mojo::IOLoop, which sends in the background itself.
-use constant _SENDER_PROCESS_BY_DEFAULT =>
-  { map { ($_ => 1) } Sentry::Runtime::FASTCGI, Sentry::Runtime::PSGI };
+use constant _SENDER_PROCESS_BY_DEFAULT => {
+  map { ($_ => 1) } Sentry::Internal::Runtime::FASTCGI,
+  Sentry::Internal::Runtime::PSGI
+};
 
 has dsn => undef;
 
@@ -62,28 +65,32 @@ has background_sender => undef;
 has shutdown_timeout => 2;
 
 has _connection => sub ($self) {
-  return Sentry::Transport::Connection->new(
+  return Sentry::Internal::Transport::Connection->new(
     url => $self->_sentry_url,
     map { ($_ => $self->$_) } qw(http_proxy https_proxy ca_certs)
   );
 };
 
-# The deliveries (Sentry::Transport::Delivery), the one of the loop first
+# The deliveries (Sentry::Internal::Transport::Delivery), the one of the loop first
 has _delivery => sub ($self) {
-  Sentry::Transport::Delivery::HttpTiny->new(
+  Sentry::Internal::Transport::Delivery::HttpTiny->new(
     connection => $self->_connection,
     timeout    => $self->http_timeout
   );
 };
 has _loop_delivery => sub ($self) {
-  Sentry::Transport::Delivery::Mojo->new(connection => $self->_connection);
+  Sentry::Internal::Transport::Delivery::Mojo->new(
+    connection => $self->_connection);
 };
 
 has _protocol => sub ($self) {
-  Sentry::Transport::Protocol->new(
+  Sentry::Internal::Transport::Protocol->new(
     dsn           => $self->dsn,
     sentry_client => $self->_sentry_client,
-    (map { ($_ => $self->$_) } Sentry::Transport::Protocol::OPTIONS),
+    (
+      map { ($_ => $self->$_) }
+        Sentry::Internal::Transport::Protocol::OPTIONS
+    ),
     deliveries => [$self->_loop_delivery, $self->_delivery],
   );
 };
@@ -96,7 +103,7 @@ has _sentry_client => sub {
 };
 
 has _sentry_url => sub ($self) {
-  Sentry::Transport::Protocol->url_for($self->dsn);
+  Sentry::Internal::Transport::Protocol->url_for($self->dsn);
 };
 
 sub new ($class, @args) {
@@ -121,7 +128,7 @@ sub from_options ($class, $options) {
 }
 
 # What the sender process needs to send like this transport (see
-# Sentry::Transport::SenderProcess::Main). Made once: the attributes do not
+# Sentry::Internal::Transport::SenderProcess::Main). Made once: the attributes do not
 # change once sending started.
 has _sender_process_config => sub ($self) {
   my $connection = $self->_connection;
@@ -136,17 +143,18 @@ has _sender_process_config => sub ($self) {
 # The sender process of this process for this transport's configuration,
 # if it sends in one. $start: may be made, for an envelope to send.
 sub _sender_process ($self, $start = 0) {
-  my $server = Sentry::Runtime->server // return undef;
+  my $server = Sentry::Internal::Runtime->server // return undef;
   my $wanted = $self->background_sender
     // _SENDER_PROCESS_BY_DEFAULT->{$server};
   return undef if !$wanted;
-  require Sentry::Transport::SenderProcess;
-  return undef if !Sentry::Transport::SenderProcess->is_supported;
+  require Sentry::Internal::Transport::SenderProcess;
+  return undef if !Sentry::Internal::Transport::SenderProcess->is_supported;
 
   my $config = $self->_sender_process_config;
-  return Sentry::Transport::SenderProcess->existing($config) if !$start;
+  return Sentry::Internal::Transport::SenderProcess->existing($config)
+    if !$start;
 
-  my $process = Sentry::Transport::SenderProcess->for_config($config,
+  my $process = Sentry::Internal::Transport::SenderProcess->for_config($config,
     queue_size => $self->transport_queue_size);
 
   # Kept alive by the sender, which outlives the transport that started it
@@ -161,7 +169,7 @@ sub _sender_process ($self, $start = 0) {
 }
 
 # Records what the sender process lost. What no sender got is sent here: by
-# $deadline (a Sentry::Deadline) if given, else as without sender (held
+# $deadline (a Sentry::Internal::Deadline) if given, else as without sender (held
 # back during a request).
 sub _settle ($self, $process, $deadline = undef) {
   my $protocol = $self->_protocol;
@@ -169,7 +177,7 @@ sub _settle ($self, $process, $deadline = undef) {
     my ($reason, $envelope) = $lost->@*;
     logger->warn(
       'Dropping '
-        . Sentry::Transport::Protocol->describe($envelope)
+        . Sentry::Internal::Transport::Protocol->describe($envelope)
         . ': the sender process lost it',
       __PACKAGE__
     );
@@ -186,7 +194,7 @@ sub _settle ($self, $process, $deadline = undef) {
 
 # Returns whether the sender process took the envelope or dropped it, i.e.
 # false if it is to be sent here. What the sender did not get goes by
-# $deadline (a Sentry::Deadline) if given.
+# $deadline (a Sentry::Internal::Deadline) if given.
 sub _hand_over ($self, $process, $envelope, $deadline = undef) {
   my $protocol = $self->_protocol;
   if ($process->is_usable && $self->_too_many_logs($envelope)) {
@@ -198,7 +206,7 @@ sub _hand_over ($self, $process, $envelope, $deadline = undef) {
   if (!$taken && $process->is_usable) {
     logger->warn(
       'Sender process busy, dropping '
-        . Sentry::Transport::Protocol->describe($envelope),
+        . Sentry::Internal::Transport::Protocol->describe($envelope),
       __PACKAGE__
     );
     $protocol->record_lost(QUEUE_OVERFLOW, $envelope);
@@ -223,14 +231,14 @@ sub throttled_until ($self) {
 # many a request captures says nothing about Sentry.
 sub is_healthy ($self) {
   return !!1 if !$self->dsn;
-  return !!0 if $self->throttled_until > Sentry::Clock::monotonic();
+  return !!0 if $self->throttled_until > Sentry::Internal::Clock::monotonic();
   my $process = $self->_sender_process;
   return !!0 if $process && !$process->is_healthy;
   return !$self->_loop_delivery->is_full;
 }
 
 # The sender process counts the sessions items of request sessions and
-# sends them every minute (see Sentry::Transport::SenderProcess::Main),
+# sends them every minute (see Sentry::Internal::Transport::SenderProcess::Main),
 # also while this process waits for requests
 sub aggregates_sessions ($self) {
   return !!0 if !$self->dsn || $self->_loop_delivery->is_usable;
@@ -244,7 +252,7 @@ sub send_envelope ($self, $envelope) {
 }
 
 # While a request runs, envelopes the application would have to wait for
-# are held back until it has ended (see Sentry::Transport::Queue)
+# are held back until it has ended (see Sentry::Internal::Transport::Queue)
 sub send_envelopes ($self, @envelopes) {
   return unless $self->dsn;
 
@@ -267,8 +275,8 @@ sub _has_only_sessions ($envelope) {
 }
 
 sub _queue () {
-  require Sentry::Transport::Queue;
-  return 'Sentry::Transport::Queue';
+  require Sentry::Internal::Transport::Queue;
+  return 'Sentry::Internal::Transport::Queue';
 }
 
 # Without sender process
@@ -287,7 +295,7 @@ sub _send_here ($self, @envelopes) {
     next if _queue()->add($self, $envelope, $self->transport_queue_size);
     logger->warn(
       'Too many envelopes held back, dropping '
-        . Sentry::Transport::Protocol->describe($envelope),
+        . Sentry::Internal::Transport::Protocol->describe($envelope),
       __PACKAGE__
     );
     $self->_protocol->record_lost(QUEUE_OVERFLOW, $envelope);
@@ -299,7 +307,8 @@ sub _send_here ($self, @envelopes) {
 # process: held back, handed to the sender process or pending in the
 # background of Mojo::IOLoop
 sub _too_many_logs ($self, $envelope) {
-  my $logs    = Sentry::Transport::Protocol->logs_in($envelope) or return !!0;
+  my $logs = Sentry::Internal::Transport::Protocol->logs_in($envelope)
+    or return !!0;
   my $process = $self->_sender_process;
   my $waiting
     = _queue()->logs
@@ -310,14 +319,16 @@ sub _too_many_logs ($self, $envelope) {
 
 sub _drop_logs ($self, $envelope, $why) {
   logger->warn(
-    "$why, dropping " . Sentry::Transport::Protocol->describe($envelope),
-    __PACKAGE__);
+    "$why, dropping "
+      . Sentry::Internal::Transport::Protocol->describe($envelope),
+    __PACKAGE__
+  );
   $self->_protocol->record_lost(BUFFER_OVERFLOW, $envelope);
   return;
 }
 
 # Sends without holding back, the request ending by $deadline (a
-# Sentry::Deadline) at the latest. Also called by Sentry::Transport::Queue.
+# Sentry::Internal::Deadline) at the latest. Also called by Sentry::Internal::Transport::Queue.
 sub send_now ($self, $envelope, $deadline = undef) {
   $self->_protocol->send($envelope, $deadline);
   return;
@@ -339,8 +350,8 @@ sub disconnect ($self) {
 # pending in the background, all within $timeout
 sub flush ($self, $timeout = undef) {
   # A timeout computed by the application may come out below 0: no waiting
-  my $deadline
-    = Sentry::Deadline->after(max 0, $timeout // _DEFAULT_FLUSH_TIMEOUT);
+  my $deadline = Sentry::Internal::Deadline->after(max 0,
+    $timeout // _DEFAULT_FLUSH_TIMEOUT);
   my $drained = _queue()->drain($deadline);
   return $drained if !$self->dsn;
 
@@ -379,19 +390,19 @@ Sentry::Transport::Http - Sends envelopes to Sentry via HTTP
 
 The default L<Sentry::Transport>. It posts envelopes to the envelope
 endpoint of the DSN's Sentry, honors rate limits, retries requests that
-failed without response for a transient reason (L<Sentry::Transport::Retry>)
+failed without response for a transient reason (C<Sentry::Internal::Transport::Retry>)
 and suspends sending while Sentry fails. In processes serving many requests (see
 L<Sentry::SDK/"background_sender">) it hands envelopes to a sender process
-of its own (L<Sentry::Transport::SenderProcess>), inside
+of its own (C<Sentry::Internal::Transport::SenderProcess>), inside
 a running L<Mojo::IOLoop> of an application using Mojolicious it sends in
 the background with L<Mojo::UserAgent>, else it sends with L<HTTP::Tiny>
 and waits for the response (see L<Sentry::SDK/"SENDING">). Certificates are always verified, redirects are
 not followed.
 
-Internally, L<Sentry::Transport::Protocol> is the protocol, the same on
+Internally, C<Sentry::Internal::Transport::Protocol> is the protocol, the same on
 each of these ways, also in the sender process; the deliveries
-(L<Sentry::Transport::Delivery::HttpTiny>,
-L<Sentry::Transport::Delivery::Mojo>) only post its requests. This class
+(C<Sentry::Internal::Transport::Delivery::HttpTiny>,
+C<Sentry::Internal::Transport::Delivery::Mojo>) only post its requests. This class
 picks the way an envelope takes.
 
 =head1 METHODS
@@ -413,7 +424,7 @@ Creates the transport for the options of the client.
 =head2 send_envelope, send_envelopes
 
 Sends envelopes, see L<Sentry::Transport>. While a framework plugin holds
-sending for a request (L<Sentry::Transport::Queue>), envelopes that would
+sending for a request (C<Sentry::Internal::Transport::Queue>), envelopes that would
 be sent with L<HTTP::Tiny> are queued until the request has ended, at most
 C<transport_queue_size> of them.
 
@@ -422,7 +433,7 @@ C<transport_queue_size> of them.
   $transport->send_now($envelope, $deadline);
 
 Internal: sends the envelope without holding it back; the request ends by
-C<$deadline>, a L<Sentry::Deadline>, at the latest, if given.
+C<$deadline>, a C<Sentry::Internal::Deadline>, at the latest, if given.
 
 =head2 client_reports
 
@@ -454,7 +465,7 @@ ends, also while the process waits for requests.
 =head2 throttled_until
 
 Internal: until when, by the monotonic clock
-(L<Sentry::Clock/"monotonic">), this process drops traces for this Sentry
+(C<Sentry::Internal::Clock>), this process drops traces for this Sentry
 on its own, by rate limits of transactions, spans or all categories, or by
 backoff; in the past while it sends. The sender process reports it to its
 worker.

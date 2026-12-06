@@ -1,5 +1,5 @@
 package Apache2::PerlSections;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 # Set while a <Perl> section is evaluated
 our $Server;

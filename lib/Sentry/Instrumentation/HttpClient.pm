@@ -1,13 +1,13 @@
 package Sentry::Instrumentation::HttpClient;
-use Sentry::Base 'Sentry::Instrumentation';
+use Sentry::Internal::Base 'Sentry::Instrumentation';
 
 use Sentry::Instrumentation::HttpClient::Request ();
 use Sentry::Scope                                ();
-use Sentry::Tracing::Baggage                     qw(with_sentry_entries);
+use Sentry::Internal::Tracing::Baggage           qw(with_sentry_entries);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # What a client library sending its requests over HTTP (e.g. GraphQL::Client)
 # knows about the request it is sending, for the HTTP client integration

@@ -1,5 +1,5 @@
 package Local::Cookbook;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use Local::Event qw(message_event);

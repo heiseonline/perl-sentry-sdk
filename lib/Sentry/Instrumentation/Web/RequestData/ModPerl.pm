@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::RequestData::ModPerl;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # An Apache2::RequestRec. It must not be used once the request has ended:
 # its memory belongs to the request's pool, so it is let go (see detach).

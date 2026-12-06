@@ -1,14 +1,14 @@
 package Sentry::Scope::Context;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Carp           qw(croak);
-use List::Util     qw(any);
-use Scalar::Util   qw(blessed);
-use Sentry::Logger qw(logger);
+use Carp                     qw(croak);
+use List::Util               qw(any);
+use Scalar::Util             qw(blessed);
+use Sentry::Internal::Logger qw(logger);
 
 # The callbacks of run and bind are the application's: croak and carp
 # report its frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # The isolation and the current scope of a unit of work, like the context
 # of sentry-python's contextvars. The global scope is not part of it: it is

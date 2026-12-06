@@ -1,5 +1,5 @@
 package Local::LinearWork;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Carp       qw(croak);
 use Exporter   qw(import);
@@ -46,7 +46,7 @@ sub _mute ($code) {
 
 BEGIN {
   croak 'Load Local::LinearWork before the SDK'
-    if grep {m{\ASentry/(?!Base\.pm)}} keys %INC;
+    if grep {m{\ASentry/(?!Internal/Base\.pm)}} keys %INC;
 
   unshift @INC, sub ($hook, $file) {
     return if $file !~ m{\ASentry/};

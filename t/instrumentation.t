@@ -11,7 +11,7 @@ use Sentry::Instrumentation::Db ();
 use Sentry::Instrumentation::Patcher               ();
 use Sentry::Instrumentation::Web::Request          ();
 use Sentry::Instrumentation::Web::RequestData::Env ();
-use Sentry::Integration                            ();
+use Sentry::Internal::Integration                  ();
 use Sentry::Integration::Base                      ();
 use Sentry::Scope                                  ();
 use Sentry::SDK                                    ();
@@ -23,7 +23,7 @@ use Sentry::Transport::Memory                      ();
 
   # Croaks at its caller, like most CPAN modules
   package My::Remote;
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
   use Carp qw(croak);
   $INC{'My/Remote.pm'} = __FILE__;
 
@@ -31,7 +31,7 @@ use Sentry::Transport::Memory                      ();
 
   # Records its calls in a span, as the SDK's integrations do
   package My::RemoteIntegration;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   sub install ($self) {
     $self->patch(
@@ -436,7 +436,7 @@ describe 'Sentry::Instrumentation::Db->query_text()' => sub {
 describe 'A call in a span of an integration' => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
-    Sentry::Integration->reset_installed;
+    Sentry::Internal::Integration->reset_installed;
     Sentry::Test->start({
       traces_sample_rate => 1,
       integrations       => [My::RemoteIntegration->new],

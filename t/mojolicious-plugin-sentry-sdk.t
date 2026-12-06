@@ -17,9 +17,9 @@ use Mojo::Server::Daemon;
 use Mojo::Server::Prefork;
 use Mojo::Server::PSGI;
 use Mojolicious::Plugin::SentrySDK;
-use Sentry::Runtime;
+use Sentry::Internal::Runtime;
 use Sentry::SDK;
-use Sentry::Tracing::PropagationContext;
+use Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
 use Mojo::IOLoop;
@@ -318,7 +318,7 @@ my $adds_breadcrumb = [
 
 # Records the timers set on it: [seconds, callback]
 package Local::RecordingLoop {
-  use Sentry::Base -base;
+  use Sentry::Internal::Base -base;
 
   has timers => sub { [] };
 
@@ -596,7 +596,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   # routes, job workers) and the manager of a preforking server: the
   # release health is that of the requests
   it 'sends no session of the program, also without requests' => sub {
-    Sentry::Runtime->reset;
+    Sentry::Internal::Runtime->reset;
     my $transport = Sentry::Transport::Memory->new;
     Mojolicious->new->plugin(
       SentrySDK => {
@@ -605,7 +605,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         transport => $transport,
       }
     );
-    my $web = Sentry::Runtime->is_web_application;
+    my $web = Sentry::Internal::Runtime->is_web_application;
     Sentry::SDK->close;
 
     is_deeply [
@@ -617,14 +617,14 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   # So that a worker sending at exit survives another QUIT (see
   # t/mojolicious-prefork.t)
   it 'tells that QUIT stops the processes of preforking servers' => sub {
-    Sentry::Runtime->reset;
+    Sentry::Internal::Runtime->reset;
     my $app        = MyApp->new;
     my @signals_of = map {
       $app->plugins->emit_hook(before_server_start => $_, $app);
-      [Sentry::Runtime->graceful_stop_signals]
+      [Sentry::Internal::Runtime->graceful_stop_signals]
       } Mojo::Server::Daemon->new(app => $app),
       Mojo::Server::Prefork->new(app => $app);
-    Sentry::Runtime->reset;
+    Sentry::Internal::Runtime->reset;
 
     is_deeply \@signals_of, [[], ['QUIT']];
   };
@@ -636,7 +636,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my @timers;
     my $loop     = Local::RecordingLoop->new(timers => \@timers);
     my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
-    stub('Sentry::Transport::Delivery::Mojo', 'is_usable', sub ($) { !!1 });
+    stub('Sentry::Internal::Transport::Delivery::Mojo',
+      'is_usable', sub ($) { !!1 });
     $app->plugins->emit_hook(before_server_start => $_, $app)
       for map { Mojo::Server::Daemon->new(app => $app, ioloop => $loop) } 1, 2;
     $app->plugins->emit_hook(before_server_start => $_, $app)
@@ -654,7 +655,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my @timers;
     my $loop     = Local::RecordingLoop->new(timers => \@timers);
     my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
-    stub('Sentry::Transport::Delivery::Mojo', 'is_usable', sub ($) { !!0 });
+    stub('Sentry::Internal::Transport::Delivery::Mojo',
+      'is_usable', sub ($) { !!0 });
     $app->plugins->emit_hook(
       before_server_start =>
         Mojo::Server::Daemon->new(app => $app, ioloop => $loop),
@@ -672,7 +674,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my @timers;
     my $loop     = Local::RecordingLoop->new(timers => \@timers);
     my $send_due = stub('Sentry::Client', 'send_due', sub (@) { !!0 });
-    stub('Sentry::Transport::Delivery::Mojo', 'is_idle', sub ($) { !!0 });
+    stub('Sentry::Internal::Transport::Delivery::Mojo',
+      'is_idle', sub ($) { !!0 });
     $app->plugins->emit_hook(
       before_server_start =>
         Mojo::Server::Daemon->new(app => $app, ioloop => $loop),
@@ -1148,7 +1151,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'does not carry a span of the process scopes into requests' => sub {
     my $stale = Sentry::Tracing::Span->new(
       trace_id            => 'stale',
-      propagation_context => Sentry::Tracing::PropagationContext->new
+      propagation_context =>
+        Sentry::Internal::Tracing::PropagationContext->new
     );
     $_->set_span($stale)
       for Sentry::SDK->get_isolation_scope, Sentry::SDK->get_current_scope;

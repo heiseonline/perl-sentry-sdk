@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Db::Sql;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter qw(import);
 

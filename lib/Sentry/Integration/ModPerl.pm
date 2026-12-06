@@ -1,15 +1,15 @@
 package Sentry::Integration::ModPerl;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use List::Util                            qw(any);
-use Sentry::Logger                        qw(logger);
-use Sentry::Runtime                       qw(MOD_PERL);
-use Sentry::Scope                         ();
-use Sentry::Scope::Context                ();
-use Sentry::Stacktrace::Registry          ();
-use Sentry::Try                           qw(try_catch);
-use Sentry::Instrumentation               qw(guarded);
-use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
+use List::Util                             qw(any);
+use Sentry::Internal::Logger               qw(logger);
+use Sentry::Internal::Runtime              qw(MOD_PERL);
+use Sentry::Scope                          ();
+use Sentry::Scope::Context                 ();
+use Sentry::Internal::Stacktrace::Registry ();
+use Sentry::Internal::Try                  qw(try_catch);
+use Sentry::Instrumentation                qw(guarded);
+use Sentry::Instrumentation::Web::Request  qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::ModPerl ();
 
 use constant _HTTP_INTERNAL_SERVER_ERROR => 500;
@@ -32,7 +32,7 @@ use constant _API_MODULES => qw(
 # A SENTRY_DSN set for the server only reaches Perl through PerlPassEnv or
 # PerlSetEnv; without, init would silently send nothing
 sub missing_dsn_hint ($self) {
-  return undef if !Sentry::Runtime->is_mod_perl2;
+  return undef if !Sentry::Internal::Runtime->is_mod_perl2;
   return 'mod_perl hides the environment from Perl, pass SENTRY_DSN with'
     . ' "PerlPassEnv SENTRY_DSN"';
 }
@@ -44,13 +44,13 @@ sub missing_dsn_hint ($self) {
 # possible, a cleanup of the request's pool ends it after the response has
 # been sent.
 sub setup_once ($self) {
-  return if !Sentry::Runtime->is_mod_perl2;
+  return if !Sentry::Internal::Runtime->is_mod_perl2;
 
   my $problem = _load_api();
   return $self->disable($problem) if defined $problem;
 
   # Also the parent process of the workers, which serves no request
-  Sentry::Runtime->runs_web_application;
+  Sentry::Internal::Runtime->runs_web_application;
 
   logger->warn('Sentry::Integration::ModPerl supports only the prefork MPM;'
       . ' threaded MPMs are untested')
@@ -187,7 +187,8 @@ sub _start ($r) {
   my $data = $state->{data}
     = Sentry::Instrumentation::Web::RequestData::ModPerl->new(r => $r);
   # Forking a threaded process is not safe
-  Sentry::Runtime->serves_requests(MOD_PERL) if !Apache2::MPM->is_threaded;
+  Sentry::Internal::Runtime->serves_requests(MOD_PERL)
+    if !Apache2::MPM->is_threaded;
   $state->{request} = Sentry::Instrumentation::Web::Request->begin(
     data => $data,
     name => http_transaction_name(
@@ -262,9 +263,10 @@ sub _unreported_error ($r) {
   $error =~ s/,\s*\z//;
   return undef if !length $error;
 
-  my $thrown = Sentry::Stacktrace::Registry->message_ending($error);
+  my $thrown = Sentry::Internal::Stacktrace::Registry->message_ending($error);
   return undef
-    if defined $thrown && Sentry::Stacktrace::Registry->is_reported($thrown);
+    if defined $thrown
+    && Sentry::Internal::Stacktrace::Registry->is_reported($thrown);
   return $thrown // (_PERL_HANDLERS->{ $r->handler // '' } ? $error : undef);
 }
 

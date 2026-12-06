@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Runtime;
+use Sentry::Internal::Runtime;
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Clock;
@@ -65,7 +65,8 @@ describe 'The envelope of' => sub {
   };
 
   before each => sub {
-    Sentry::Runtime->reset;    # a program, until a case serves a request
+    Sentry::Internal::Runtime
+      ->reset;    # a program, until a case serves a request
     srand 1;
     $clock  = Sentry::Test::Clock->freeze(EPOCH);
     $ids    = Sentry::Test::Ids->sequential;

@@ -1,0 +1,486 @@
+package Sentry::Internal::Stacktrace;
+use Sentry::Internal::Base -base;
+
+use Carp                                 qw(croak);
+use List::Util                           qw(any);
+use Scalar::Util                         qw(blessed);
+use Sub::Util                            qw(set_subname subname);
+use Sentry::Instrumentation::Patcher     ();
+use Sentry::Internal::Stacktrace::Frame  ();
+use Sentry::Internal::Stacktrace::Origin ();
+
+# Indexes in caller() layout: [package, filename, line, subroutine, hasargs,
+# wantarray, evaltext, is_require]. Also used by other modules handling
+# caller frames.
+use constant {
+  CALLER_SUBROUTINE => 3,
+  CALLER_EVALTEXT   => 6,
+  CALLER_IS_REQUIRE => 7,
+};
+
+use constant { SDK_CODE => 'sdk', HELPER_CODE => 'helper', };
+
+# The SDK's own frames (and those of helpers wrapping every call) are noise.
+# Packages outside the namespace Sentry:: are registered by the code that
+# knows them (see register_frame_filter): package => { kind, catches, dies }.
+my %Frame_filters;
+
+# Exception objects with a trace of their own may name another package for
+# a frame of the SDK, so its files are filtered, too
+my %Sdk_files;
+
+# The subroutines frameworks call through glue of their own, see
+# register_frame_filter
+my %Layer_entries;
+
+sub register_frame_filter ($package, $name, %how) {
+  my ($kind, $file, $layer) = delete @how{qw(kind file layer)};
+  croak "Unknown kind of code: ${\ ($kind // 'none')}"
+    if !defined $kind || ($kind ne SDK_CODE && $kind ne HELPER_CODE);
+  $file //= (caller)[1] if $kind eq SDK_CODE;
+  my %roles = map { ($_ => !!delete $how{$_}) } qw(catches dies);
+  croak 'Unknown arguments of register_frame_filter: ' . join ', ',
+    sort keys %how
+    if %how;
+  croak 'Only code of the SDK has a file to filter'
+    if defined $file && $kind ne SDK_CODE;
+  croak 'The layer of a package is a list of its subroutines'
+    if defined $layer && ref $layer ne 'ARRAY';
+  croak 'Only code of the SDK is a layer' if $layer && $kind ne SDK_CODE;
+
+  $Frame_filters{$name}         = { kind => $kind, %roles };
+  $Sdk_files{$file}             = 1 if defined $file;
+  $Layer_entries{"${name}::$_"} = 1 for ($layer // [])->@*;
+  return;
+}
+
+# Helpers of Perl itself and of its ecosystem, which no integration owns:
+# exceptions thrown in Carp or CGI::Carp are their caller's, Try::Tiny calls
+# catch blocks from frames of its own (see Sentry::Internal::Stacktrace::Registry),
+# Moose's method modifiers wrap the methods they modify (see _function)
+__PACKAGE__->register_frame_filter($_->@*)
+  for ['Carp', kind => HELPER_CODE, dies => 1],
+  ['CGI::Carp',  kind => HELPER_CODE, dies    => 1],
+  ['Try::Tiny',  kind => HELPER_CODE, catches => 1],
+  ['Class::MOP', kind => HELPER_CODE];
+
+# Where the SDK's modules were loaded from: an application may have modules
+# named Sentry::* (or files under a lib/Sentry/) of its own
+use constant _SDK_LIB => __FILE__ =~ s{Sentry/Internal/Stacktrace\.pm\z}{}r;
+
+# Packages of the SDK defined in the module of another one
+use constant _SDK_INNER_PACKAGES =>
+  { 'Sentry::Integration::Log4perl::Appender' =>
+    'Sentry/Integration/Log4perl.pm', };
+
+# The SDK's own code and helpers wrapping every call, judged by the package
+# of a frame of the current stack
+sub is_sdk_package ($package, $name) {
+  return exists $Frame_filters{$name} || _is_own_package($name);
+}
+
+sub _is_sdk_module ($key) {
+  my $file = $INC{$key};
+  return defined $file && !ref $file && $file eq _SDK_LIB . $key;
+}
+
+# The SDK's own code, without the helpers
+sub _is_own_package ($name) {
+  my $filter = $Frame_filters{$name};
+  return $filter->{kind} eq SDK_CODE if $filter;
+  return $name =~ /\ASentry::/
+    && _is_sdk_module(_SDK_INNER_PACKAGES->{$name}
+      // ($name =~ s{::}{/}gr) . '.pm');
+}
+
+# A frame (caller() layout) the stack would lack without the SDK: a call
+# made by the SDK's code, its wrappers in the wrapped packages included, or
+# the framework's call of a layer of the SDK (see register_frame_filter),
+# made by glue the framework has for the layer only
+sub is_sdk_call ($package, $frame) {
+  my ($caller_package, $file, $subroutine) = $frame->@[0, 1, CALLER_SUBROUTINE];
+  return
+       _is_own_package($caller_package                         // '')
+    || Sentry::Instrumentation::Patcher::is_wrapper_file($file // '')
+    || exists $Layer_entries{ $subroutine                      // '' };
+}
+
+# A call of the SDK's API by name (e.g. Sentry::SDK->configure_scope), not
+# of a wrapper, a callback or a hook the SDK installed: those are anonymous,
+# in an integration, or in an adapter outside Sentry:: (e.g. the methods of
+# Sentry::Internal::Plack::Body, which wraps a response body)
+sub _calls_sdk_api ($frame) {
+  my ($package, $name)
+    = ($frame->[CALLER_SUBROUTINE] // '') =~ /\A(Sentry::.+)::([^:]+)\z/s
+    or return !!0;
+  return
+       $name ne '__ANON__'
+    && $package !~ /\ASentry::Integration::/
+    && _is_own_package($package);
+}
+
+# The stack as without the SDK: each run of its calls (see is_sdk_call) is
+# folded into the next outer frame, which keeps the place, the
+# application's call into the SDK, and takes the called subroutine (and
+# its arguments) from the run's innermost frame. Unlike a wrapper's own
+# name, that is the one the application called (e.g. CGI::Application's
+# run).
+#
+# Runs stay as they are where the application called the SDK's API (a
+# callback the SDK called back is not the API function's) and where no
+# frame of the application is outside (code the SDK runs at exit).
+#
+# $frame_at->($i) returns the frame $i (caller() layout), innermost first,
+# or undef past the outermost. Returns an iterator of the visible frames,
+# innermost first: the indexes of the frames with the place and with the
+# subroutine.
+sub visible_frames ($package, $frame_at) {
+  my ($index, $kept_until) = (0, 0);
+  return sub {
+    if ($index < $kept_until) {
+      my $kept = $index++;
+      return ($kept, $kept);
+    }
+
+    my $run;
+    while (my $frame = $frame_at->($index)) {
+      my $at = $index++;
+      if (!$package->is_sdk_call($frame)) {
+        return ($at, $run // $at) if !defined $run || !_calls_sdk_api($frame);
+        last;
+      }
+      $run //= $at;
+    }
+    return if !defined $run;
+
+    ($kept_until, $index) = ($index, $run + 1);
+    return ($run, $run);
+  };
+}
+
+# Of those, the helpers: an exception thrown in one (croak, CGI::Carp's
+# die) is the application's, thrown where the helper was called
+sub is_helper_package ($package, $name) {
+  my $filter = $Frame_filters{$name};
+  return !!($filter && $filter->{kind} eq HELPER_CODE);
+}
+
+# Helpers calling the application's catch blocks from frames of their own
+# (Try::Tiny)
+sub is_catching_package ($package, $name) {
+  return !!($Frame_filters{$name} // {})->{catches};
+}
+
+# Helpers whose calls are part of a die (croak rethrows its argument)
+sub is_dying_package ($package, $name) {
+  return !!($Frame_filters{$name} // {})->{dies};
+}
+
+# Sentry groups frames by function: the frames of all anonymous
+# subroutines of a package look alike. Integrations name the application's
+# callbacks they know by what they are for (a route, a run mode), which
+# stays when the code is edited. Named ones keep their name, also those
+# named already.
+sub name_anonymous_sub ($package, $code, $name) {
+  return
+    if ref $code ne 'CODE'
+    || defined Sentry::Instrumentation::Patcher::wrapped_method($code);
+  my ($code_package) = subname($code) =~ /\A(.*)::__ANON__\z/s or return;
+  set_subname("${code_package}::$name", $code);
+  return;
+}
+
+# Frames in caller() layout, innermost first, like Mojo::Exception->frames
+has caller_frames          => sub { [] };
+has origin                 => sub { Sentry::Internal::Stacktrace::Origin->new };
+has include_source_context => 1;
+
+# Paths (see Sentry::Internal::Stacktrace::Origin->is_at_or_below) and regexes of
+# files whose source is not sent
+has source_context_exclude => sub { [] };
+
+# The variables of frames, see Sentry::Internal::Stacktrace::LocalVariables
+has local_variables => undef;
+
+# Frames of the stack traces exception objects bring may name another
+# package than that of the code (e.g. the one of the called subroutine):
+# the SDK's frames are told by their file as well
+has frame_filter => sub ($self) {
+  my $sdk_files = $self->_sdk_files;
+  return sub ($frame) {
+    my $module   = $frame->module // '';
+    my $abs_path = $frame->abs_path;
+    return !(__PACKAGE__->is_sdk_package($module)
+      || (defined $abs_path && exists $sdk_files->{$abs_path}));
+  };
+};
+
+sub _sdk_files ($self) {
+  my $origin = $self->origin;
+  my @files  = (
+    keys %Sdk_files,
+    map { $INC{$_} } grep { m{\ASentry/} && _is_sdk_module($_) } keys %INC
+  );
+  return { map { ($origin->abs_path($_) => 1) } @files };
+}
+
+# Sentry's order: outermost first
+has frames => sub ($self) { [$self->_build_frames] };
+
+# The current stack as seen by the calling subroutine: the innermost frame is
+# the place where it was called
+sub from_caller ($package, @attributes) {
+  return $package->new(caller_frames => _frames(2), @attributes);
+}
+
+# Its frames only, in caller() layout: for the die handler, at every die
+sub frames_from_caller ($package) {
+  return _frames(2);
+}
+
+# The frames from caller($level) of this on. Whole, as caller() returns
+# them: copying a slice costs more than calling it.
+sub _frames ($level) {
+  my @frames;
+  while (my @caller = caller $level++) {
+    push @frames, \@caller;
+  }
+  return \@frames;
+}
+
+# Integrations that know code the frames of perl misname (template code
+# compiled into a namespace of its own), by name of the integration: a code
+# reference asked once per stack trace, returning undef or one that returns
+# a frame (caller() layout) as it should be, a copy if it differs. Applied
+# when frames are built, so that frames recorded earlier (the die
+# handler's, those of exception objects) stay as they were.
+my %Frame_rewriters;
+
+sub set_frame_rewriter ($package, $name, $rewriter) {
+  $Frame_rewriters{$name} = $rewriter;
+  return;
+}
+
+# caller() reports the subroutine that was called at a location, Sentry wants
+# the one containing it: that is the subroutine of the next outer frame.
+# Eval blocks are skipped, their code belongs to the enclosing subroutine:
+# their frame (without evaltext) only repeats the place of the eval, which
+# the next inner frame names again. Eval strings and require have code of
+# their own. An empty name hides the function (see
+# Sentry::Integration::MojoTemplate).
+sub _build_frames ($self) {
+  my $origin = $self->origin;
+
+  # Innermost first, as the variables were taken: the outer frames of a
+  # recursion beyond those taken have none
+  my %variables_at;
+  push $variables_at{ _place($_->@[0, 1]) }->@*, $_->[2]
+    for ($self->local_variables // [])->@*;
+  my @variables = map {
+    _is_eval_block($_)
+      ? undef
+      : shift(($variables_at{ _place($_->@[1, 2]) } // [])->@*)
+  } $self->caller_frames->@*;
+
+  my @rewriters = grep {defined}
+    map { $Frame_rewriters{$_}->() } sort keys %Frame_rewriters;
+  my (@frames, $enclosing, $outer);
+  for my $caller_frame (reverse $self->caller_frames->@*) {
+    my $vars  = pop @variables;
+    my $frame = $caller_frame;
+    $frame = $_->($frame) for @rewriters;
+    my ($module, $filename, $line, $subroutine) = $frame->@*;
+    $subroutine //= '';
+    next if _is_eval_block($caller_frame);
+
+    my $package = _stable_package($module);
+    my ($abs_path, $name)
+      = _is_template_file($filename)
+      ? ($filename->path, $filename->name)
+      : ($origin->abs_path($filename), $origin->filename($filename));
+
+    # The framework's glue calling a layer of the SDK, which would not be
+    # on the stack without it (see register_frame_filter), as in the stack
+    # traces of the application (see Sentry::Integration::HiddenFrames)
+    push @frames,
+      Sentry::Internal::Stacktrace::Frame->new(
+        module   => _names_code($module) ? $package : undef,
+        abs_path => $abs_path,
+        filename => $name,
+        line     => $line,
+        function => _function($enclosing, $outer),
+        in_app   => _is_template_file($filename)
+        ? $origin->is_template_in_app($package, $abs_path)
+        : $origin->is_in_app($package, $filename),
+        include_source_context => $self->_includes_source_of($abs_path),
+        vars                   => $vars,
+      ) if !exists $Layer_entries{$subroutine};
+
+    ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
+      if $subroutine ne '(eval)';
+  }
+
+  return grep { $self->frame_filter->($_) } @frames;
+}
+
+sub _includes_source_of ($self, $abs_path) {
+  return !!0 if !$self->include_source_context;
+  my $origin = $self->origin;
+  return !
+    any { ref $_ ? $abs_path =~ $_ : $origin->is_at_or_below($abs_path, $_) }
+    $self->source_context_exclude->@*;
+}
+
+sub _is_template_file ($filename) {
+  return blessed $filename
+    && $filename->isa('Sentry::Internal::Stacktrace::TemplateFile');
+}
+
+sub _is_eval_block ($caller_frame) {
+  return ($caller_frame->[CALLER_SUBROUTINE] // '') eq '(eval)'
+    && !defined $caller_frame->[CALLER_EVALTEXT];
+}
+
+# Frames of exceptions with a stack trace of their own are not those the die
+# handler saw: they are matched by their place, outermost first
+sub _place ($file, $line) {
+  return "$file\0" . ($line // '');
+}
+
+# Packages named after the encoded absolute path of a file: Plack::Util
+# compiles a .psgi file into Plack::Sandbox::<path>, ModPerl::Registry,
+# PerlRun and their subclasses scripts into ModPerl::ROOT::<handler
+# class>::<path>, CGI::Compile (Plack's CGI wrappers) into
+# CGI::Compile::ROOT::<path>
+use constant _PATH_PACKAGE =>
+  qr/\A(Plack::Sandbox|(?:ModPerl|CGI::Compile)::ROOT(?:::\w+)*?)::\w+\z/;
+
+# Sentry groups the frames of platform perl by module where they have one,
+# else by the file's base name, never by line. A package shared by many
+# files (main of every script, those named after a file's path, the
+# template namespaces emptied by the template integrations) would merge the
+# errors of all of them into one issue: their frames name only the file.
+sub _names_code ($package) {
+  return
+       defined $package
+    && length $package
+    && $package ne 'main'
+    && $package !~ _PATH_PACKAGE;
+}
+
+sub _stable_package ($package) {
+  return defined $package ? $package =~ s/${\_PATH_PACKAGE}/$1/r : undef;
+}
+
+# Moose's method modifiers are all named Class::MOP::Class:::around (or
+# before, after); the method they wrap is called through the wrapper
+# Class::_wrapped_method
+sub _function ($function, $outer) {
+  if (($function // '') =~ /\AClass::MOP::Class:::(around|before|after)\z/) {
+    my $modifier = $1;
+    return _stable_function("$1::$2") . " ($modifier)"
+      if ($outer // '') =~ /\A(.+)::_wrapped_(\w+)\z/;
+  }
+  return _stable_function($function);
+}
+
+# The package is the longest run of identifiers before "::": names may hold
+# other characters (Try::Tiny's "try {...} ", routes named by
+# Mojolicious::Plugin::SentrySDK)
+sub _stable_function ($function) {
+  my ($package, $name) = ($function // '') =~ /\A(\w+(?:::\w+)*)::(.+)\z/s
+    or return $function;
+  return _stable_package($package) . "::$name";
+}
+
+# The stack trace as sent
+sub to_payload ($self) {
+  return { frames => [map { $_->to_payload } $self->frames->@*] };
+}
+
+sub TO_JSON ($self) {
+  return $self->to_payload;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Internal::Stacktrace - Internal: the stack trace of an exception or message
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice. Turns
+frames in C<caller()> layout into the frames of a Sentry stack trace
+(L<Sentry::Internal::Stacktrace::Frame>), outermost first, without the frames of the
+SDK itself. See L<Sentry::SDK/"capture_exception"> and
+L<Sentry::SDK/"attach_stacktrace">.
+
+=head1 METHODS FOR INTEGRATIONS
+
+=head2 register_frame_filter
+
+  Sentry::Internal::Stacktrace->register_frame_filter('Try::Tiny',
+    kind => Sentry::Internal::Stacktrace::HELPER_CODE, catches => 1);
+  Sentry::Internal::Stacktrace->register_frame_filter(__PACKAGE__,
+    kind => Sentry::Internal::Stacktrace::SDK_CODE, file => __FILE__);
+
+Leaves the frames of a package out of stack traces. The packages of the
+namespace C<Sentry::> the SDK loaded are left out anyway; others are
+registered by the code that knows them:
+
+=over
+
+=item C<kind =E<gt> SDK_CODE>
+
+Code of the SDK outside that namespace (e.g. its Mojolicious plugin). Its
+C<file> (by default the caller's) is filtered, too: frames of stack traces
+exception objects bring may name another package for it.
+
+=item C<kind =E<gt> HELPER_CODE>
+
+Helpers wrapping calls of the application (e.g. L<Carp>): an exception
+thrown in one is the application's, thrown where the helper was called.
+C<catches>: it calls catch blocks from frames of its own (L<Try::Tiny>);
+C<dies>: calling it is part of a die (C<croak $error> rethrows C<$error>).
+
+=item C<layer =E<gt> [qw(call)]>
+
+With C<SDK_CODE>: the subroutines a framework calls in front of the
+application's code through glue of its own (a middleware's C<call>, hooks).
+Without the SDK neither would be on the stack: the frame of the glue is
+left out of stack traces, see L</"is_sdk_call">.
+
+=back
+
+=head2 is_sdk_call
+
+  Sentry::Internal::Stacktrace->is_sdk_call([caller $i]);
+
+Whether a frame in C<caller()> layout would be missing without the SDK: a
+call made by the SDK's code (including its wrappers in the packages they
+wrap) or a call of a C<layer>.
+
+=head2 visible_frames
+
+  my $next = Sentry::Internal::Stacktrace->visible_frames(sub ($i) { $frames[$i] });
+  while (my ($place, $subroutine) = $next->()) { ... }
+
+The frames of a stack as without the SDK, innermost first, lazily: each run
+of SDK calls is folded into the next outer frame, which keeps its place
+(file, line, package, warnings) and takes the subroutine, its arguments and
+context from the run's innermost frame. Runs entered by a call of the
+SDK's API by name and runs at the outermost frame stay. Returns the indexes
+of the two frames, the same one for frames that stay as they are. Used by
+L<Sentry::Integration::HiddenFrames>.
+
+=head2 is_sdk_package, is_helper_package, is_catching_package, is_dying_package
+
+  Sentry::Internal::Stacktrace->is_helper_package($package);
+
+What is registered of a package; C<is_sdk_package> is true for helpers,
+too.
+
+=cut

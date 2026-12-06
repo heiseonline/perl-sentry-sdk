@@ -11,13 +11,13 @@ use Sentry::Test;
 {
 
   package MyApp::Error::Expected;
-  use Sentry::Base;
+  use Sentry::Internal::Base;
 
   sub new     ($class, %fields) { return bless {%fields}, $class }
   sub message ($self)           { return $self->{message} }
 
   package MyApp::Error::NotFound;
-  use Sentry::Base 'MyApp::Error::Expected';
+  use Sentry::Internal::Base 'MyApp::Error::Expected';
 }
 
 describe 'Recipe: keep expected errors out of the issues' => sub {

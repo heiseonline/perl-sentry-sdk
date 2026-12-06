@@ -11,9 +11,9 @@ use Mojo::Log;
 use Mojolicious;
 use Sentry::Integration::Logging;
 use Sentry::Integration::MojoLog;
-use Sentry::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::SDK;
-use Sentry::Stacktrace::Registry;
+use Sentry::Internal::Stacktrace::Registry;
 use Sentry::Test::Clock;
 use Sentry::Transport::Memory;
 use Test::Mojo;
@@ -87,7 +87,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
   before each => sub {
     $clock  = Sentry::Test::Clock->freeze(EPOCH);
     $output = '';
-    Sentry::Stacktrace::Registry->clear;
+    Sentry::Internal::Stacktrace::Registry->clear;
     init();
     Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
   };
@@ -351,7 +351,7 @@ describe 'Sentry::Integration::MojoLog' => sub {
 
 describe 'Sentry::Integration::MojoLog in a Mojolicious application' => sub {
   before each => sub {
-    Sentry::Stacktrace::Registry->clear;
+    Sentry::Internal::Stacktrace::Registry->clear;
     $transport = Sentry::Transport::Memory->new;
   };
 

@@ -6,14 +6,14 @@ use Local::Capture qw(stderr_of);
 use Local::Mock    qw(stub);
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
-use Sentry::Client::EventPipeline;
-use Sentry::JSON qw(true);
-use Sentry::Logger;
+use Sentry::Internal::Client::EventPipeline;
+use Sentry::Internal::JSON qw(true);
+use Sentry::Internal::Logger;
 use Sentry::Scope;
-use Sentry::Tracing::PropagationContext;
+use Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Transport::Memory;
 
-describe 'Sentry::Client::EventPipeline' => sub {
+describe 'Sentry::Internal::Client::EventPipeline' => sub {
   my $transport;
   my $client;
 
@@ -27,7 +27,7 @@ describe 'Sentry::Client::EventPipeline' => sub {
 
   # What is sent, the log (with debug) and the client reports
   my $outcome = sub ($capture) {
-    my $logger = Sentry::Logger::logger;
+    my $logger = Sentry::Internal::Logger::logger;
     my $active = $logger->active_contexts;
     $logger->set_debug(1);
     my $stderr = stderr_of { $capture->() };
@@ -40,7 +40,7 @@ describe 'Sentry::Client::EventPipeline' => sub {
 
   # https://develop.sentry.dev/sdk/foundations/client/#event-pipeline
   it 'has the steps of errors and messages in their order' => sub {
-    is_deeply [Sentry::Client::EventPipeline->steps('event')],
+    is_deeply [Sentry::Internal::Client::EventPipeline->steps('event')],
       [qw(defaults attach_stacktrace capture_context attachments scope
         error_processors event_processors integrations global_processors
         ignore_errors normalize scrub before_send grouping session
@@ -49,7 +49,7 @@ describe 'Sentry::Client::EventPipeline' => sub {
 
   it 'has the steps of feedback, which is neither filtered nor sampled' =>
     sub {
-      is_deeply [Sentry::Client::EventPipeline->steps('feedback')],
+      is_deeply [Sentry::Internal::Client::EventPipeline->steps('feedback')],
       [qw(defaults capture_context attachments scope event_processors
         integrations global_processors normalize scrub before_send_feedback
         validate send)];
@@ -101,7 +101,7 @@ describe 'Sentry::Client::EventPipeline' => sub {
       my $trace_id = 'a' x 32;
       my $scope    = Sentry::Scope->new(client => $client);
       $scope->propagation_context(
-        Sentry::Tracing::PropagationContext->from_incoming(
+        Sentry::Internal::Tracing::PropagationContext->from_incoming(
           sentry_trace => "$trace_id-bbbbbbbbbbbbbbbb-1",
           baggage      =>
           'sentry-sample_rate=0.5,sentry-sample_rand=0.250000,sentry-release=head',
@@ -173,7 +173,7 @@ describe 'Sentry::Client::EventPipeline' => sub {
   };
 
   it 'counts a step that dies as failure of the SDK, naming it' => sub {
-    stub('Sentry::Client::EventPipeline',
+    stub('Sentry::Internal::Client::EventPipeline',
       '_step_grouping', sub { die "broken\n" });
 
     is_deeply $outcome->(sub { $client->capture_message('x') }),
@@ -186,7 +186,8 @@ describe 'Sentry::Client::EventPipeline' => sub {
 
   it 'counts a step dropping what it never should as failure of the SDK' =>
     sub {
-      stub('Sentry::Client::EventPipeline', '_step_grouping', sub {undef});
+      stub('Sentry::Internal::Client::EventPipeline',
+        '_step_grouping', sub {undef});
 
       is_deeply $outcome->(sub { $client->capture_message('x') }),
       [

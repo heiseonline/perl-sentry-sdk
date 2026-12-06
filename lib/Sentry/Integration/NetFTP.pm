@@ -1,5 +1,5 @@
 package Sentry::Integration::NetFTP;
-use Sentry::Base 'Sentry::Integration::NetCmd';
+use Sentry::Internal::Base 'Sentry::Internal::Integration::NetCmd';
 
 use File::Basename       qw(basename);
 use Sentry::DataScrubber ();
@@ -97,11 +97,11 @@ See L<Sentry::Integration::Base/"install">.
 
 =head2 protocol
 
-C<ftp>, see L<Sentry::Integration::NetCmd>.
+C<ftp>, see C<Sentry::Internal::Integration::NetCmd>.
 
 =head2 op
 
-C<file.ftp>, see L<Sentry::Integration::NetCmd>.
+C<file.ftp>, see C<Sentry::Internal::Integration::NetCmd>.
 
 =head1 SPAN ORIGIN
 

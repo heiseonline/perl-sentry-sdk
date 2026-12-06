@@ -1,5 +1,5 @@
 package Local::Recorded;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter 'import';
 use List::Util qw(first);

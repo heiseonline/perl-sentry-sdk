@@ -1,5 +1,5 @@
 package Local::Wait;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Exporter   qw(import);
 use List::Util qw(min);

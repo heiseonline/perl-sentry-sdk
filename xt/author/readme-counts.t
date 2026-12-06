@@ -1,8 +1,8 @@
 use FindBin ();
 use lib "$FindBin::RealBin/../../lib";
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Sentry::Integration ();
+use Sentry::Internal::Integration ();
 use Test::More;
 
 # The README states how many libraries get spans without code. Counted are
@@ -17,12 +17,12 @@ my %not_a_library = map { ("Sentry::Integration::$_" => 1) } qw(
   DieHandler HiddenFrames Modules Subprocess
 );
 
-my @unknown
-  = grep { !Sentry::Integration->is_default($_) } sort keys %not_a_library;
+my @unknown = grep { !Sentry::Internal::Integration->is_default($_) }
+  sort keys %not_a_library;
 is_deeply \@unknown, [], 'every excluded integration is a default one';
 
 my $libraries
-  = grep { !$not_a_library{$_} } Sentry::Integration->default_classes;
+  = grep { !$not_a_library{$_} } Sentry::Internal::Integration->default_classes;
 
 my $readme = do {
   my $path = "$FindBin::RealBin/../../.github/README.md";

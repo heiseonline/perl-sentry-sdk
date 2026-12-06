@@ -6,10 +6,10 @@ use Local::Scopes qw(fresh_scopes);
 use CGI           ();
 use Scalar::Util  qw(refaddr);
 use Sentry::Options;
-use Sentry::Runtime;
+use Sentry::Internal::Runtime;
 use Sentry::Scope;
 use Sentry::Scope::Context;
-use Sentry::JSON qw(false true);
+use Sentry::Internal::JSON qw(false true);
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Clock;
@@ -20,7 +20,7 @@ use Sentry::Instrumentation::Web::Request;
 {
 
   package My::CgiApp;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   use CGI::Application::Plugin::Sentry;
 
@@ -249,7 +249,7 @@ describe 'Sentry::Test' => sub {
     # Frozen before start: the program's session starts then. A program
     # that served requests (here: of the tests before) has none.
     before each => sub {
-      Sentry::Runtime->reset;
+      Sentry::Internal::Runtime->reset;
       $clock = Sentry::Test::Clock->freeze(1_767_225_600);
       $ids   = Sentry::Test::Ids->sequential;
     };

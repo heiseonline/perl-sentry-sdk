@@ -1,5 +1,5 @@
 package Sentry::Instrumentation::Web::RequestData::Adopted;
-use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 # The request data of the server and of the framework that adopted its
 # request (see Sentry::Instrumentation::Web::Request/begin)

@@ -1,14 +1,14 @@
 package Sentry::Integration::CacheMemcached;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
 use Sentry::Instrumentation::Cache
   qw(byte_size cache_span_context host_and_port ttl);
-use Storable     ();
-use Sentry::JSON qw(false true);
+use Storable               ();
+use Sentry::Internal::JSON qw(false true);
 
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # Spans for Sentry's Caches insight, see
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/caches/

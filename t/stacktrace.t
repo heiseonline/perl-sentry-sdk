@@ -7,21 +7,21 @@ use File::Find ();
 use File::Path qw(make_path);
 use File::Spec ();
 use File::Temp qw(tempdir);
-use Sentry::AtExit;
-use Sentry::Guard;
-use Sentry::JSON qw(decode_json encode_json true);
+use Sentry::Internal::AtExit;
+use Sentry::Internal::Guard;
+use Sentry::Internal::JSON qw(decode_json encode_json true);
 use Sentry::Scope;
-use Sentry::Stacktrace;
-use Sentry::Stacktrace::TemplateFile;
-use Sentry::Stacktrace::Origin;
+use Sentry::Internal::Stacktrace;
+use Sentry::Internal::Stacktrace::TemplateFile;
+use Sentry::Internal::Stacktrace::Origin;
 
-Sentry::Stacktrace->register_frame_filter(
+Sentry::Internal::Stacktrace->register_frame_filter(
   'My::Plugin',
-  kind => Sentry::Stacktrace::SDK_CODE,
+  kind => Sentry::Internal::Stacktrace::SDK_CODE,
   file => '/sdk/My/Plugin.pm'
 );
-Sentry::Stacktrace->register_frame_filter('My::Helper',
-  kind => Sentry::Stacktrace::HELPER_CODE);
+Sentry::Internal::Stacktrace->register_frame_filter('My::Helper',
+  kind => Sentry::Internal::Stacktrace::HELPER_CODE);
 
 sub summary ($stacktrace) {
   return [map { [$_->module, $_->line, $_->function] } $stacktrace->frames->@*];
@@ -29,10 +29,10 @@ sub summary ($stacktrace) {
 
 my $CALL_LINE;
 
-sub inner_sub { return Sentry::Stacktrace->from_caller }
+sub inner_sub { return Sentry::Internal::Stacktrace->from_caller }
 sub outer_sub { $CALL_LINE = __LINE__; return inner_sub() }
 
-describe 'Sentry::Stacktrace' => sub {
+describe 'Sentry::Internal::Stacktrace' => sub {
   # Paths relative to the project root, or regexes
   it 'leaves out the source of files of source_context_exclude' => sub {
     my $root = tempdir(CLEANUP => 1);
@@ -44,8 +44,9 @@ describe 'Sentry::Stacktrace' => sub {
       print {$handle} "my \$x = 1;\n";
       close $handle or die "$file: $!";
     }
-    my $stacktrace = Sentry::Stacktrace->new(
-      origin => Sentry::Stacktrace::Origin->new(project_root => $root),
+    my $stacktrace = Sentry::Internal::Stacktrace->new(
+      origin =>
+        Sentry::Internal::Stacktrace::Origin->new(project_root => $root),
       source_context_exclude =>
         ['conf/', qr/Secrets\.pm\z/, "$root/lib/App.pm"],
       caller_frames => [map { ['main', $_, 1, 'main::run'] } reverse @files],
@@ -58,14 +59,15 @@ describe 'Sentry::Stacktrace' => sub {
   my $origin;
 
   before each => sub {
-    $origin = Sentry::Stacktrace::Origin->new(project_root => '/app');
+    $origin
+      = Sentry::Internal::Stacktrace::Origin->new(project_root => '/app');
   };
 
   describe 'frames' => sub {
     it 'names the subroutine containing each line, outermost first' => sub {
 
       # die in My::App::inner, called by My::App::outer, called by the script
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::App', '/app/lib/My/App.pm', 3,  'Some::Handler::__ANON__'],
@@ -84,7 +86,7 @@ describe 'Sentry::Stacktrace' => sub {
 
     # The frame of an eval block repeats the place of the eval
     it 'attributes code in eval blocks to the enclosing subroutine' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::App', '/app/lib/My/App.pm', 3, 'My::App::inner'],
@@ -99,7 +101,7 @@ describe 'Sentry::Stacktrace' => sub {
 
     # As Moose calls them: the method's wrapper calls the modifiers
     it 'names Moose method modifiers after the method they wrap' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::Order', '/app/lib/My/Order.pm', 5, 'My::Order::total'],
@@ -129,7 +131,7 @@ describe 'Sentry::Stacktrace' => sub {
     };
 
     it 'keeps the frames of eval strings' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::App', '(eval 5)',           1, 'My::App::inner'],
@@ -149,7 +151,7 @@ describe 'Sentry::Stacktrace' => sub {
     it 'leaves out the frames of real eval blocks' => sub {
       my $line;
       my $stacktrace
-        = eval { $line = __LINE__; Sentry::Stacktrace->from_caller };
+        = eval { $line = __LINE__; Sentry::Internal::Stacktrace->from_caller };
 
       my $file = File::Spec->rel2abs(__FILE__);
       is_deeply [grep { $_->abs_path eq $file && $_->line == $line }
@@ -183,7 +185,7 @@ describe 'Sentry::Stacktrace' => sub {
       for my $name ('handler', '__ANON__', 'try {...} ') {
         it "gives the frames of $kind no module ($name)" => sub {
           my ($package, $file, $stable) = $generated{$kind}->@*;
-          my $stacktrace = Sentry::Stacktrace->new(
+          my $stacktrace = Sentry::Internal::Stacktrace->new(
             origin        => $origin,
             caller_frames => [
               [$package, $file, 3, "${package}::helper"],
@@ -215,14 +217,14 @@ describe 'Sentry::Stacktrace' => sub {
     }
 
     it 'leaves out frames of the SDK and of helpers' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           [
-            'Sentry::Stacktrace::Origin',
+            'Sentry::Internal::Stacktrace::Origin',
             '/sdk/Sentry/Stacktrace/Origin.pm',
             1,
-            'Sentry::Stacktrace::Origin::x'
+            'Sentry::Internal::Stacktrace::Origin::x'
           ],
           ['My::Helper', '/lib/My/Helper.pm',  2, 'main::__ANON__'],
           ['My::App',    '/app/lib/My/App.pm', 3, 'My::Helper::call'],
@@ -236,7 +238,7 @@ describe 'Sentry::Stacktrace' => sub {
     };
 
     it 'leaves out the files of code of the SDK outside Sentry::' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::App', '/app/lib/My/App.pm', 3, 'My::Error::throw'],
@@ -252,12 +254,15 @@ describe 'Sentry::Stacktrace' => sub {
     # As exception objects with a trace of their own may name them: with
     # the package of the called subroutine instead of the calling code's
     it 'leaves out frames in files of the SDK whatever their package' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
-          ['My::App', '/app/lib/My/App.pm',         3, 'My::Error::throw'],
-          ['My::App', $INC{'Sentry/Stacktrace.pm'}, 4, 'My::App::go'],
-          ['Some::Framework', '/app/script',        5, 'Some::Framework::run'],
+          ['My::App', '/app/lib/My/App.pm', 3, 'My::Error::throw'],
+          [
+            'My::App', $INC{'Sentry/Internal/Stacktrace.pm'}, 4,
+            'My::App::go'
+          ],
+          ['Some::Framework', '/app/script', 5, 'Some::Framework::run'],
         ],
       );
 
@@ -268,7 +273,7 @@ describe 'Sentry::Stacktrace' => sub {
     # Only the SDK's own modules are noise, not everything named Sentry
     it 'keeps application code named like the SDK' => sub {
       local $INC{'Sentry/Shop/Helper.pm'} = '/app/lib/Sentry/Shop/Helper.pm';
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::App', $INC{'Sentry/Shop/Helper.pm'}, 1, 'My::App::helper'],
@@ -292,7 +297,8 @@ describe 'Sentry::Stacktrace' => sub {
     # Sentry:: tell so themselves, once loaded: unless they cannot be (e.g.
     # without Mojolicious), their frames are on no stack.
     it 'knows every package of the SDK as such' => sub {
-      my $lib = $INC{'Sentry/Stacktrace.pm'} =~ s{Sentry/Stacktrace\.pm\z}{}r;
+      my $lib = $INC{'Sentry/Internal/Stacktrace.pm'}
+        =~ s{Sentry/Internal/Stacktrace\.pm\z}{}r;
       my %module_of;
       File::Find::find(
         {
@@ -315,26 +321,26 @@ describe 'Sentry::Stacktrace' => sub {
       my @inside = grep {m{\ASentry/}} values %module_of;
       local @INC{@inside} = map {"$lib$_"} @inside;
 
-      is_deeply [grep { !Sentry::Stacktrace->is_sdk_package($_) }
+      is_deeply [grep { !Sentry::Internal::Stacktrace->is_sdk_package($_) }
           sort keys %module_of], [];
     };
 
     it 'registers frame filters by the kind of code' => sub {
-      Sentry::Stacktrace->register_frame_filter(
+      Sentry::Internal::Stacktrace->register_frame_filter(
         'My::Catching',
-        kind    => Sentry::Stacktrace::HELPER_CODE,
+        kind    => Sentry::Internal::Stacktrace::HELPER_CODE,
         catches => 1
       );
-      Sentry::Stacktrace->register_frame_filter(
+      Sentry::Internal::Stacktrace->register_frame_filter(
         'My::Dying',
-        kind => Sentry::Stacktrace::HELPER_CODE,
+        kind => Sentry::Internal::Stacktrace::HELPER_CODE,
         dies => 1
       );
       my %roles = map {
         my $package = $_;
         (
           $package => [
-            map { Sentry::Stacktrace->$_($package) }
+            map { Sentry::Internal::Stacktrace->$_($package) }
               qw(is_sdk_package is_helper_package is_catching_package
               is_dying_package)
           ]
@@ -355,7 +361,7 @@ describe 'Sentry::Stacktrace' => sub {
         my $package = $_;
         (
           $package => [
-            map { Sentry::Stacktrace->$_($package) }
+            map { Sentry::Internal::Stacktrace->$_($package) }
               qw(is_helper_package is_catching_package is_dying_package)
           ]
         )
@@ -371,14 +377,14 @@ describe 'Sentry::Stacktrace' => sub {
 
     # Registered with the file they were loaded from
     it 'leaves out the frames in files of the SDK outside Sentry::' => sub {
-      require Plack::Middleware::SentrySDK::Body;
-      my $stacktrace = Sentry::Stacktrace->new(
+      require Sentry::Internal::Plack::Body;
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           ['My::App', '/app/lib/My/App.pm', 3, 'My::Error::throw'],
           [
-            'My::App', $INC{'Plack/Middleware/SentrySDK/Body.pm'},
-            4,         'My::App::go'
+            'My::App', $INC{'Sentry/Internal/Plack/Body.pm'}, 4,
+            'My::App::go'
           ],
           ['main', '/app/script', 5, 'My::App::run'],
         ],
@@ -391,13 +397,28 @@ describe 'Sentry::Stacktrace' => sub {
     it 'checks frame filters when registered' => sub {
       my @errors = map {
         my @arguments = $_->@*;
-        eval { Sentry::Stacktrace->register_frame_filter(@arguments); 1 };
+        eval {
+          Sentry::Internal::Stacktrace->register_frame_filter(@arguments);
+          1;
+        };
         $@ =~ s/ at .*//sr;
         } ['My::X'], ['My::X', kind => 'app'],
-        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, typo  => 1],
-        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, file  => 'x.pm'],
-        ['My::X', kind => Sentry::Stacktrace::SDK_CODE,    layer => 'call'],
-        ['My::X', kind => Sentry::Stacktrace::HELPER_CODE, layer => ['call']];
+        ['My::X', kind => Sentry::Internal::Stacktrace::HELPER_CODE, typo => 1],
+        [
+          'My::X',
+          kind => Sentry::Internal::Stacktrace::HELPER_CODE,
+          file => 'x.pm'
+        ],
+        [
+          'My::X',
+          kind  => Sentry::Internal::Stacktrace::SDK_CODE,
+          layer => 'call'
+        ],
+        [
+          'My::X',
+          kind  => Sentry::Internal::Stacktrace::HELPER_CODE,
+          layer => ['call']
+        ];
       is_deeply \@errors,
         [
           'Unknown kind of code: none',
@@ -410,8 +431,8 @@ describe 'Sentry::Stacktrace' => sub {
     };
 
     it 'classifies frames by their origin' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
-        origin => Sentry::Stacktrace::Origin->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
+        origin => Sentry::Internal::Stacktrace::Origin->new(
           project_root => '/app',
           library_dirs => ['/perl/lib']
         ),
@@ -434,16 +455,16 @@ describe 'Sentry::Stacktrace' => sub {
   # subroutine
   describe 'visible_frames()' => sub {
     before all => sub {
-      Sentry::Stacktrace->register_frame_filter(
+      Sentry::Internal::Stacktrace->register_frame_filter(
         'My::Layer',
-        kind  => Sentry::Stacktrace::SDK_CODE,
+        kind  => Sentry::Internal::Stacktrace::SDK_CODE,
         file  => '/sdk/My/Layer.pm',
         layer => ['call']
       );
     };
 
     my $visible = sub (@frames) {
-      my $next = Sentry::Stacktrace->visible_frames(sub ($i) {
+      my $next = Sentry::Internal::Stacktrace->visible_frames(sub ($i) {
         $frames[$i];
       });
       my @visible;
@@ -456,9 +477,9 @@ describe 'Sentry::Stacktrace' => sub {
     # E.g. a callback of an event loop the SDK bound to the scopes
     it 'folds the SDK\'s calls into the call that entered the SDK' => sub {
       is_deeply $visible->(
-        ['My::App',       'app.pl',     1, 'My::App::inner'],
-        ['Sentry::Guard', 'g.pm',       2, 'My::App::callback'],
-        ['Sentry::Scope', 's.pm',       3, 'Sentry::Guard::call'],
+        ['My::App',                 'app.pl', 1, 'My::App::inner'],
+        ['Sentry::Internal::Guard', 'g.pm',   2, 'My::App::callback'],
+        ['Sentry::Scope', 's.pm',       3, 'Sentry::Internal::Guard::call'],
         ['My::Loop',      'My/Loop.pm', 4, 'Sentry::Integration::X::__ANON__'],
         ['main',          'app.pl',     5, 'My::Loop::run'],
         ),
@@ -467,7 +488,7 @@ describe 'Sentry::Stacktrace' => sub {
 
     it 'folds each run of the SDK\'s calls' => sub {
       is_deeply $visible->(
-        ['Sentry::Guard', 'g.pm',   1, 'My::App::inner'],
+        ['Sentry::Internal::Guard', 'g.pm', 1, 'My::App::inner'],
         ['My::App',       'app.pl', 2, 'Sentry::Integration::X::__ANON__'],
         ['Sentry::Scope', 's.pm',   3, 'My::App::outer'],
         ['main',          'app.pl', 4, 'Sentry::Integration::Y::__ANON__'],
@@ -478,9 +499,9 @@ describe 'Sentry::Stacktrace' => sub {
     # Without the SDK there is no call of its API to show instead
     it 'keeps the SDK\'s calls of a callback given to its API' => sub {
       is_deeply $visible->(
-        ['My::App',       'app.pl', 1, 'My::App::inner'],
-        ['Sentry::Guard', 'g.pm',   2, 'My::App::callback'],
-        ['Sentry::Scope', 's.pm',   3, 'Sentry::Guard::call'],
+        ['My::App',                 'app.pl', 1, 'My::App::inner'],
+        ['Sentry::Internal::Guard', 'g.pm',   2, 'My::App::callback'],
+        ['Sentry::Scope', 's.pm',   3, 'Sentry::Internal::Guard::call'],
         ['My::App',       'app.pl', 4, 'Sentry::Scope::with_scope'],
         ['main',          'app.pl', 5, 'My::App::run'],
         ),
@@ -515,7 +536,7 @@ describe 'Sentry::Stacktrace' => sub {
 
     # Also in Sentry's stack traces, which recorded the stack unfolded
     it 'leaves the framework\'s glue out of Sentry\'s frames' => sub {
-      my $stacktrace = Sentry::Stacktrace->new(
+      my $stacktrace = Sentry::Internal::Stacktrace->new(
         caller_frames => [
           ['My::Layer', '/sdk/My/Layer.pm', 1, 'My::App::handler'],
           [
@@ -549,9 +570,12 @@ describe 'Sentry::Stacktrace' => sub {
 
     it 'keeps calls of the SDK without an outer frame' => sub {
       is_deeply $visible->(
-        ['My::App',        'app.pl', 1, 'My::App::inner'],
-        ['Sentry::AtExit', 'a.pm',   2, 'My::App::at_exit'],
-        ['Sentry::AtExit', 'a.pm',   3, 'Sentry::AtExit::run'],
+        ['My::App',                  'app.pl', 1, 'My::App::inner'],
+        ['Sentry::Internal::AtExit', 'a.pm',   2, 'My::App::at_exit'],
+        [
+          'Sentry::Internal::AtExit', 'a.pm', 3,
+          'Sentry::Internal::AtExit::run'
+        ],
         ),
         [[0, 0], [1, 1], [2, 2]];
     };
@@ -569,7 +593,7 @@ describe 'Sentry::Stacktrace' => sub {
     my $template_frame = sub ($file, $line) {
       my @warnings;
       local $SIG{__WARN__} = sub { push @warnings, @_ };
-      my $frame = Sentry::Stacktrace->new(
+      my $frame = Sentry::Internal::Stacktrace->new(
         origin        => $origin,
         caller_frames => [
           [$file->name, $file,                 $line, ''],
@@ -585,10 +609,11 @@ describe 'Sentry::Stacktrace' => sub {
       open my $fh, '>', "$dir/shop/index.tt" or die $!;
       print {$fh} "a\nb\nc\n";
       close $fh or die $!;
-      $origin = Sentry::Stacktrace::Origin->new(project_root => $dir);
+      $origin
+        = Sentry::Internal::Stacktrace::Origin->new(project_root => $dir);
 
       is_deeply $template_frame->(
-        Sentry::Stacktrace::TemplateFile->new(
+        Sentry::Internal::Stacktrace::TemplateFile->new(
           name => 'shop/index.tt',
           path => "$dir/shop/index.tt"
         ),
@@ -619,7 +644,10 @@ describe 'Sentry::Stacktrace' => sub {
       chdir $dir or die $!;
       my @frames = map {
         $template_frame->(
-          Sentry::Stacktrace::TemplateFile->new(name => 'index.tmpl'), $_
+          Sentry::Internal::Stacktrace::TemplateFile->new(
+            name => 'index.tmpl'
+          ),
+          $_
         )
       } 1, undef;
       chdir $cwd or die $!;
@@ -652,15 +680,15 @@ describe 'Sentry::Stacktrace' => sub {
   # a library; in_app_include/in_app_exclude decide first
   describe 'frames of templates in the application' => sub {
     my $in_app = sub (%origin) {
-      my $origin = Sentry::Stacktrace::Origin->new(
+      my $origin = Sentry::Internal::Stacktrace::Origin->new(
         project_root => '/app',
         library_dirs => ['/app/local/lib/perl5'],
         %origin
       );
       return [
         map {
-          my $file = Sentry::Stacktrace::TemplateFile->new($_->%*);
-          !!Sentry::Stacktrace->new(
+          my $file = Sentry::Internal::Stacktrace::TemplateFile->new($_->%*);
+          !!Sentry::Internal::Stacktrace->new(
             origin        => $origin,
             caller_frames => [[$file->name, $file, 1, '']],
           )->frames->[0]->in_app
@@ -691,9 +719,11 @@ describe 'Sentry::Stacktrace' => sub {
   describe 'name_anonymous_sub()' => sub {
     it 'names anonymous subroutines in their package' => sub {
       my $anonymous = sub {1};
-      Sentry::Stacktrace->name_anonymous_sub($anonymous,  'GET /users/:id');
-      Sentry::Stacktrace->name_anonymous_sub(\&outer_sub, 'GET /');
-      Sentry::Stacktrace->name_anonymous_sub('main::outer_sub', 'GET /');
+      Sentry::Internal::Stacktrace->name_anonymous_sub($anonymous,
+        'GET /users/:id');
+      Sentry::Internal::Stacktrace->name_anonymous_sub(\&outer_sub, 'GET /');
+      Sentry::Internal::Stacktrace->name_anonymous_sub('main::outer_sub',
+        'GET /');
 
       is_deeply [map { Sub::Util::subname($_) } $anonymous, \&outer_sub],
         ['main::GET /users/:id', 'main::outer_sub'];
@@ -701,7 +731,8 @@ describe 'Sentry::Stacktrace' => sub {
 
     it 'keeps the first name' => sub {
       my $anonymous = sub {1};
-      Sentry::Stacktrace->name_anonymous_sub($anonymous, $_) for qw(a b);
+      Sentry::Internal::Stacktrace->name_anonymous_sub($anonymous, $_)
+        for qw(a b);
 
       is Sub::Util::subname($anonymous), 'main::a';
     };

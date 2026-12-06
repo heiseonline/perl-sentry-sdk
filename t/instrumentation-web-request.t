@@ -6,13 +6,13 @@ use Local::Capture qw(stderr_of);
 use Local::Mock    qw(stub);
 use Sentry::SDK;
 use Sentry::Transport::Memory;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 
 {
 
   package Local::RequestData;
-  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+  use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
   sub method       ($self) {'POST'}
   sub url          ($self) {'https://example.com/users/1'}
@@ -32,14 +32,14 @@ use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 
   # A server's view: no body
   package Local::ServerData;
-  use Sentry::Base 'Local::RequestData';
+  use Sentry::Internal::Base 'Local::RequestData';
 
   sub body                ($self, $scrubber) {undef}
   sub outlives_frameworks ($self)            {1}
 
   # A framework's view, differing from the server's
   package Local::FrameworkData;
-  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+  use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
   sub method ($self)            {'GET'}
   sub url    ($self)            {'http://localhost/'}
@@ -47,7 +47,7 @@ use Sentry::Instrumentation::Web::Request qw(http_transaction_name);
 
   # URL, headers and environment as given
   package Local::GivenData;
-  use Sentry::Base 'Sentry::Instrumentation::Web::RequestData';
+  use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
   has method  => 'GET';
   has url     => 'https://example.com/';
@@ -123,7 +123,7 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
   };
 
   after each => sub {
-    Sentry::Transport::Queue->reset_all;
+    Sentry::Internal::Transport::Queue->reset_all;
   };
 
   it 'sends its root span with name, source and HTTP status' => sub {
@@ -528,9 +528,9 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     my @held;
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin();
-      push @held, Sentry::Transport::Queue->is_held;
+      push @held, Sentry::Internal::Transport::Queue->is_held;
       $request->finish(200)->release;
-      push @held, Sentry::Transport::Queue->is_held;
+      push @held, Sentry::Internal::Transport::Queue->is_held;
     });
 
     is_deeply \@held, [!!1, !!0];
@@ -540,14 +540,14 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     Sentry::Instrumentation::Web::Request->in_scopes(
       sub ($) { begin(); return });
 
-    ok !Sentry::Transport::Queue->is_held;
+    ok !Sentry::Internal::Transport::Queue->is_held;
   };
 
   it 'can leave sending alone' => sub {
     my $held;
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
       my $request = begin(hold => 0);
-      $held = Sentry::Transport::Queue->is_held;
+      $held = Sentry::Internal::Transport::Queue->is_held;
       $request->finish(200);
     });
 
@@ -696,14 +696,15 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
           my $inner = begin(name => 'GET show', source => 'component');
           $inner->fail->finish(200)->release;
           %state = (
-            held_after_inner    => Sentry::Transport::Queue->is_held,
+            held_after_inner    => Sentry::Internal::Transport::Queue->is_held,
             request_after_inner =>
               !!Sentry::Instrumentation::Web::Request->current,
           );
         });
         $state{sent_after_inner} = scalar $transport->envelopes->@*;
         $outer->finish(200)->release;
-        $state{held_after_outer} = Sentry::Transport::Queue->is_held;
+        $state{held_after_outer}
+          = Sentry::Internal::Transport::Queue->is_held;
       });
     };
 

@@ -1,9 +1,9 @@
 package Sentry::Integration::GraphQLClient;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash               qw(fieldhash);
 use Scalar::Util                        qw(blessed reftype);
-use Sentry::GraphQL::Document           ();
+use Sentry::Internal::GraphQL::Document ();
 use Sentry::Instrumentation             qw(guarded);
 use Sentry::Instrumentation::HttpClient ();
 use Sentry::Scope                       ();
@@ -11,7 +11,7 @@ use Sentry::Scope::Context              ();
 
 # Its wrapper sits between the application and GraphQL::Client: croak
 # reports the application's line, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # Like sentry-python's gql integration: the operation goes to the span of
 # the HTTP request, a request that failed to the events of the unit of work
@@ -64,9 +64,10 @@ sub _request (
   # GraphQL::Client sends none then
   $operation_name = undef if !$operation_name;
 
-  my $pii       = Sentry::Scope->get_client->get_options->{send_default_pii};
-  my $operation = Sentry::GraphQL::Document->operation($query, $operation_name);
-  my $label     = join ' ', grep {defined} $operation->@{qw(type name)};
+  my $pii = Sentry::Scope->get_client->get_options->{send_default_pii};
+  my $operation
+    = Sentry::Internal::GraphQL::Document->operation($query, $operation_name);
+  my $label = join ' ', grep {defined} $operation->@{qw(type name)};
   return {
     query     => $query,
     variables => $variables,

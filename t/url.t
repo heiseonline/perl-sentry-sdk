@@ -1,13 +1,13 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Test::More;
-use Sentry::URL;
+use Sentry::Internal::URL;
 
 sub parts ($string) {
-  my $url = Sentry::URL->parse($string);
+  my $url = Sentry::Internal::URL->parse($string);
   return { map { ($_ => $url->$_) }
       qw(scheme userinfo host port path query fragment) };
 }
@@ -59,11 +59,11 @@ subtest 'to_string' => sub {
     '/relative?q', 'http://[::1]:8080', 'mailto:a@example.com',
     'http://u:p@a.example:x/',
   );
-  is_deeply [map { Sentry::URL->parse($_)->to_string } @urls], \@urls,
-    'unchanged';
+  is_deeply [map { Sentry::Internal::URL->parse($_)->to_string } @urls],
+    \@urls, 'unchanged';
 
   is(
-    Sentry::URL->parse('https://k:s@example.com/p?q#f')
+    Sentry::Internal::URL->parse('https://k:s@example.com/p?q#f')
       ->clone(userinfo => undef, fragment => undef)
       ->to_string,
     'https://example.com/p?q'
@@ -71,33 +71,38 @@ subtest 'to_string' => sub {
 };
 
 subtest 'protocol and host_port' => sub {
-  my $url = Sentry::URL->parse('HTTPS://example.com:9000/');
+  my $url = Sentry::Internal::URL->parse('HTTPS://example.com:9000/');
   is_deeply [$url->protocol, $url->host_port], ['https', 'example.com:9000'];
-  is_deeply [map { Sentry::URL->parse($_)->host_port } '//a.example/', '/p'],
+  is_deeply [map { Sentry::Internal::URL->parse($_)->host_port }
+      '//a.example/', '/p'],
     ['a.example', undef];
 };
 
 subtest 'map_query_pairs' => sub {
   my $names = sub ($pair, $name) {"<$name>"};
   is_deeply [
-    Sentry::URL->parse('/?a=1&pass%77ord=x;b+c&&d=1=2;')
+    Sentry::Internal::URL->parse('/?a=1&pass%77ord=x;b+c&&d=1=2;')
       ->map_query_pairs($names),
-    Sentry::URL->parse('/p')->map_query_pairs($names),
-    Sentry::URL->parse('/p?a=1')->map_query_pairs(sub ($pair, $) {$pair}),
+    Sentry::Internal::URL->parse('/p')->map_query_pairs($names),
+    Sentry::Internal::URL->parse('/p?a=1')
+      ->map_query_pairs(sub ($pair, $) {$pair}),
     ],
     ['<a>&<password>;<b c>&<>&<d>;<>', undef, 'a=1'];
 };
 
 subtest 'query_names' => sub {
   is_deeply [
-    [Sentry::URL->parse('/?a=1&pass%77ord=x;b+c&&d=1=2;')->query_names],
-    [Sentry::URL->parse('/p')->query_names],
+    [
+      Sentry::Internal::URL->parse('/?a=1&pass%77ord=x;b+c&&d=1=2;')
+        ->query_names
+    ],
+    [Sentry::Internal::URL->parse('/p')->query_names],
     ],
     [['a', 'password', 'b c', '', 'd', ''], []];
 };
 
 subtest 'unescape' => sub {
-  is Sentry::URL::unescape('a+b%21%zz'), 'a+b!%zz';
+  is Sentry::Internal::URL::unescape('a+b%21%zz'), 'a+b!%zz';
 };
 
 done_testing;

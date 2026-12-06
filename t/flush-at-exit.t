@@ -1,7 +1,7 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Sentry::Test::Server;
 use Test::More;
@@ -11,10 +11,10 @@ use Test::More;
 # worker stopped gracefully
 my $Application = <<'PERL';
 use Sentry::SDK;
-use Sentry::Transport::Queue;
+use Sentry::Internal::Transport::Queue;
 Sentry::SDK->init({ dsn => $ARGV[0], shutdown_timeout => $ARGV[1] });
 # Held until global destruction, i.e. after END blocks
-our $hold = Sentry::Transport::Queue->hold;
+our $hold = Sentry::Internal::Transport::Queue->hold;
 Sentry::SDK->capture_message('at exit');
 exit 0;
 PERL

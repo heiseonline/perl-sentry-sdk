@@ -1,18 +1,18 @@
 package Sentry::Instrumentation;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Exporter                         qw(import);
-use Sentry::DataScrubber             ();
-use Sentry::Guard                    ();
-use Sentry::Logger                   qw(logger);
-use Sentry::Normalizer               ();
-use Sentry::Scope                    ();
-use Sentry::Transport::ClientReports qw(NO_PARENT_SPAN);
-use Sentry::Try                      qw(try_catch);
+use Exporter                                   qw(import);
+use Sentry::DataScrubber                       ();
+use Sentry::Internal::Guard                    ();
+use Sentry::Internal::Logger                   qw(logger);
+use Sentry::Internal::Normalizer               ();
+use Sentry::Scope                              ();
+use Sentry::Internal::Transport::ClientReports qw(NO_PARENT_SPAN);
+use Sentry::Internal::Try                      qw(try_catch);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # Likewise for DBIx::Class, which reports its exceptions at the first frame
 # outside of its packages and of those such a frame's package names here
@@ -92,7 +92,7 @@ sub _in_span ($self, $parent, $span_context, $active, $code, $on_finish) {
   # Finishes the span while perl unwinds, without catching the exception:
   # a rethrow would call the application's die handler once more
   my $guard = ($span || $on_finish)
-    && Sentry::Guard->new(\&_unwound, $span, $on_finish);
+    && Sentry::Internal::Guard->new(\&_unwound, $span, $on_finish);
 
   my $want = wantarray;
   my @result;
@@ -167,8 +167,8 @@ sub set_attributes ($self, $span, $attributes) {
 # application sets is sent as it set it. Like the extra data of events:
 # normalized first (no cycles, objects as their string or TO_JSON data).
 sub scrubbed_attributes ($self, $attributes) {
-  my $normalizer
-    = Sentry::Normalizer->for_event(Sentry::Scope->get_client->get_options);
+  my $normalizer = Sentry::Internal::Normalizer->for_event(
+    Sentry::Scope->get_client->get_options);
   my %normalized = $attributes->%*;
   $_ = $normalizer->normalize($_) for grep {ref} values %normalized;
   return $self->scrubber->event_data(\%normalized);
@@ -216,7 +216,7 @@ Sentry::Instrumentation - Internal: what integrations record, scrubbed
 =head1 SYNOPSIS
 
   package Sentry::Integration::Foo;
-  use Sentry::Base 'Sentry::Integration::Base';
+  use Sentry::Internal::Base 'Sentry::Integration::Base';
 
   sub install ($self) {
     $self->patch(

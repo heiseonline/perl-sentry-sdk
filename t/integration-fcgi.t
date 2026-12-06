@@ -16,9 +16,9 @@ use Local::HttpServer;
 use Local::Mock qw(stub);
 use Local::Wait qw(wait_until);
 use Mock::Sentry::Delivery;
-use POSIX        ();
-use Scalar::Util qw(weaken);
-use Sentry::JSON qw(decode_json encode_json);
+use POSIX                  ();
+use Scalar::Util           qw(weaken);
+use Sentry::Internal::JSON qw(decode_json encode_json);
 use Sentry::DSN;
 use Sentry::Integration::CGIApplication;
 use Sentry::SDK;
@@ -40,7 +40,7 @@ use constant {
 {
 
   package My::App;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   sub setup ($self) {
     $self->start_mode('hello');
@@ -243,12 +243,12 @@ describe 'Sentry::Integration::FCGI' => sub {
   it 'tells that the process runs a web application' => sub {
     my $code = <<~'PERL';
       use FCGI;
-      use Sentry::Runtime;
+      use Sentry::Internal::Runtime;
       use Sentry::SDK;
       use Sentry::Transport::Memory;
-      my $before = Sentry::Runtime->is_web_application;
+      my $before = Sentry::Internal::Runtime->is_web_application;
       Sentry::SDK->init({ transport => Sentry::Transport::Memory->new });
-      print $before ? 1 : 0, Sentry::Runtime->is_web_application ? 1 : 0;
+      print $before ? 1 : 0, Sentry::Internal::Runtime->is_web_application ? 1 : 0;
       PERL
     open my $child, '-|', $^X, (map {"-I$_"} grep { !ref } @INC), '-e', $code
       or die "Cannot run perl: $!";

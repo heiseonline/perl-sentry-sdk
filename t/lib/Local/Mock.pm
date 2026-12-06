@@ -1,5 +1,5 @@
 package Local::Mock;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use B    ();
 use Carp qw(croak);
@@ -175,7 +175,7 @@ sub stub_env (%variables) {
 }
 
 package Local::Mock::Calls;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 sub new ($class) { bless { calls => [] }, $class }
 

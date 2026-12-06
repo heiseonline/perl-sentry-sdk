@@ -11,7 +11,7 @@ use Sentry::Test;
 {
 
   package My::Order;
-  use Sentry::Base;
+  use Sentry::Internal::Base;
 
   sub new     ($class, %fields) { return bless {%fields}, $class }
   sub payment ($self)           { return $self->{payment} }

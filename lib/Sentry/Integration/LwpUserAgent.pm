@@ -1,5 +1,5 @@
 package Sentry::Integration::LwpUserAgent;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 sub origin ($self) {'auto.http.lwp_useragent'}
 

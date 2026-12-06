@@ -19,7 +19,7 @@ my $Has_psgi
 {
 
   package My::Shop;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   BEGIN { $INC{'My/Shop.pm'} = __FILE__ }
 
@@ -48,7 +48,7 @@ my $Has_psgi
 
   # Starts with a run mode it lacks
   package My::Broken;
-  use Sentry::Base 'CGI::Application';
+  use Sentry::Internal::Base 'CGI::Application';
 
   BEGIN { $INC{'My/Broken.pm'} = __FILE__ }
 
@@ -64,7 +64,7 @@ my $Has_psgi
 
   # A rule syntax of its own
   package My::OwnDispatch;
-  use Sentry::Base 'CGI::Application::Dispatch';
+  use Sentry::Internal::Base 'CGI::Application::Dispatch';
 
   sub _parse_path ($self, $path, $table) {
     return $path eq '/shop/' ? { app => 'Shop', rm => 'show' } : undef;
@@ -75,7 +75,7 @@ my $Has_psgi
 
   # Prepares the path for the inherited rules
   package My::LowercaseDispatch;
-  use Sentry::Base 'CGI::Application::Dispatch';
+  use Sentry::Internal::Base 'CGI::Application::Dispatch';
 
   sub _parse_path ($self, $path, @rest) {
     return $self->SUPER::_parse_path(lc $path, @rest);

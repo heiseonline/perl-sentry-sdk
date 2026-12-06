@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Mock::Sentry::Cache;
 use File::Temp qw(tempdir);
-use Sentry::SourceFileRegistry;
+use Sentry::Internal::SourceFileRegistry;
 
 sub write_file ($path, $bytes) {
   open my $fh, '>:raw', $path or die "$path: $!";
@@ -13,13 +13,13 @@ sub write_file ($path, $bytes) {
   return $path;
 }
 
-describe 'Sentry::SourceFileRegistry' => sub {
+describe 'Sentry::Internal::SourceFileRegistry' => sub {
   my $registry;
   my $cache;
 
   before each => sub {
     $cache    = Mock::Sentry::Cache->new;
-    $registry = Sentry::SourceFileRegistry->new(_cache => $cache);
+    $registry = Sentry::Internal::SourceFileRegistry->new(_cache => $cache);
   };
 
   describe 'get_context_lines()' => sub {

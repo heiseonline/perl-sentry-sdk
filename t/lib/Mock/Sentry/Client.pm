@@ -1,5 +1,5 @@
 package Mock::Sentry::Client;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 has [qw(_captured_message)];
 

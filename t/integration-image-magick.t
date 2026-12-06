@@ -16,7 +16,7 @@ use Sentry::Test;
 # What applications add in a subclass: methods calling PerlMagick's, and
 # overrides calling them as next method
 package Local::Thumbnail {
-  use Sentry::Base;
+  use Sentry::Internal::Base;
   use mro ();
 
   our @ISA = qw(Image::Magick);

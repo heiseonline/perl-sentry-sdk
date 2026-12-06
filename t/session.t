@@ -2,13 +2,13 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Fork  qw(in_child);
-use Local::Mock  qw(stub);
-use Sentry::JSON qw(decode_json encode_json false true);
-use Sentry::Event;
-use Sentry::Session qw(APPLICATION REQUEST);
-use Sentry::Client::Buffer::Sessions;
-use Sentry::Process;
+use Local::Fork            qw(in_child);
+use Local::Mock            qw(stub);
+use Sentry::Internal::JSON qw(decode_json encode_json false true);
+use Sentry::Internal::Event;
+use Sentry::Internal::Session qw(APPLICATION REQUEST);
+use Sentry::Internal::Client::Buffer::Sessions;
+use Sentry::Internal::Process;
 use Sentry::Test::Clock;
 use Sentry::Test::Ids;
 
@@ -16,10 +16,10 @@ use Sentry::Test::Ids;
 use constant STARTED => 1_796_292_930;
 
 sub session (%args) {
-  return Sentry::Session->new(
+  return Sentry::Internal::Session->new(
     sid         => '11111111-2222-4333-8444-555555555555',
     started     => STARTED,
-    owner       => Sentry::Process->id,
+    owner       => Sentry::Internal::Process->id,
     release     => 'app@1.0',
     environment => 'production',
     %args,
@@ -33,13 +33,14 @@ sub exception (%mechanism) {
 
 # As once an exception no eval catches ends the process
 sub dying () {
-  stub('Sentry::Process', 'is_dying', sub ($) { !!1 });
+  stub('Sentry::Internal::Process', 'is_dying', sub ($) { !!1 });
   return;
 }
 
 # Events are recorded as the pipeline has them
 sub record ($session, $data, %how) {
-  return $session->record_event(Sentry::Event->from_hash($data), %how);
+  return $session->record_event(Sentry::Internal::Event->from_hash($data),
+    %how);
 }
 
 sub counted ($session) {
@@ -51,11 +52,11 @@ sub json ($data) {
   return decode_json(encode_json($data));
 }
 
-describe 'Sentry::Session' => sub {
+describe 'Sentry::Internal::Session' => sub {
   it 'starts with an id, the time and the user of the scope' => sub {
     my $clock   = Sentry::Test::Clock->freeze(STARTED);
     my $ids     = Sentry::Test::Ids->sequential;
-    my $session = Sentry::Session->start(
+    my $session = Sentry::Internal::Session->start(
       mode    => REQUEST,
       release => 'app@1.0',
       user    => { email => 'jane@example.com' },
@@ -68,7 +69,7 @@ describe 'Sentry::Session' => sub {
       [
         Sentry::Test::Ids->session_id(1), STARTED,
         REQUEST,                          'jane@example.com',
-        Sentry::Process->id,              ['ok', 0]
+        Sentry::Internal::Process->id,    ['ok', 0]
       ];
   };
 
@@ -290,14 +291,15 @@ describe 'Sentry::Session' => sub {
   it 'tells whether it is the one of this process' => sub {
     is_deeply [
       session()->belongs_to_this_process,
-      session(owner => Sentry::Process->id + 1)->belongs_to_this_process
+      session(owner => Sentry::Internal::Process->id + 1)
+        ->belongs_to_this_process
       ],
       [!!1, !!0];
   };
 
   it 'is a session item' => sub {
     my $clock   = Sentry::Test::Clock->freeze(STARTED);
-    my $session = Sentry::Session->start(
+    my $session = Sentry::Internal::Session->start(
       release     => 'app@1.0',
       environment => 'production',
       user        => { id => '42' },
@@ -337,7 +339,7 @@ describe 'Sentry::Session' => sub {
   # Setting the system's time back must not end a session before it began
   it 'lasts as long as the monotonic clock says' => sub {
     my $clock   = Sentry::Test::Clock->freeze(STARTED);
-    my $session = Sentry::Session->start;
+    my $session = Sentry::Internal::Session->start;
     $clock->advance(3);
     $clock->set_wall_clock(STARTED - 3600);
     $session->end;
@@ -346,11 +348,11 @@ describe 'Sentry::Session' => sub {
   };
 };
 
-describe 'Sentry::Client::Buffer::Sessions' => sub {
+describe 'Sentry::Internal::Client::Buffer::Sessions' => sub {
   my $buffer;
 
   before each => sub {
-    $buffer = Sentry::Client::Buffer::Sessions->new;
+    $buffer = Sentry::Internal::Client::Buffer::Sessions->new;
   };
 
   my $request = sub (%args) {

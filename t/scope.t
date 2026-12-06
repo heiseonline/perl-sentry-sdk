@@ -16,10 +16,10 @@ use Mock::Sentry::Client;
 use Mock::Sentry::Transport::HTTP;
 use Sentry::Client;
 use Sentry::Scope;
-use Sentry::Scope::Attributes;
+use Sentry::Internal::Scope::Attributes;
 use Sentry::Severity;
 use Local::Fork qw(in_child);
-use Sentry::Tracing::PropagationContext;
+use Sentry::Internal::Tracing::PropagationContext;
 use Sentry::Tracing::Span;
 use Sentry::Transport::Memory;
 
@@ -44,7 +44,7 @@ sub naming ($root) {
 }
 
 sub root_span (%fields) {
-  my $trace = Sentry::Tracing::PropagationContext->new;
+  my $trace = Sentry::Internal::Tracing::PropagationContext->new;
   return Sentry::Tracing::Span->new(
     propagation_context => $trace,
     trace_id            => $trace->trace_id,
@@ -240,7 +240,7 @@ describe 'Sentry::Scope' => sub {
       it 'keeps a trace the child set itself' => sub {
         is_deeply [
           in_child(sub {
-            my $own = Sentry::Tracing::PropagationContext->new;
+            my $own = Sentry::Internal::Tracing::PropagationContext->new;
             $process->propagation_context($own);
             $process->propagation_context == $own;
           })
@@ -347,7 +347,7 @@ describe 'Sentry::Scope' => sub {
         attachments =>
           [Sentry::Attachment->new(bytes => 'x', filename => 'a.txt')],
         attributes =>
-          Sentry::Scope::Attributes->new->set('app.tenant' => 'acme'),
+          Sentry::Internal::Scope::Attributes->new->set('app.tenant' => 'acme'),
         breadcrumbs            => [{ message => 'crumb', timestamp => 1 }],
         client                 => Sentry::Client::NoOp->new,
         contexts               => { order => { id => 42 } },
@@ -358,17 +358,18 @@ describe 'Sentry::Scope' => sub {
         fingerprint            => ['{{ default }}', 'import'],
         last_event_id          => 'c0ffee',
         level                  => 'fatal',
-        propagation_context    => Sentry::Tracing::PropagationContext->new,
-        request                => bless({}, 'My::Request'),
-        integration_data       => { 'My::Plugin' => { a => 1 } },
-        session                => bless({}, 'My::Session'),
-        span                   => $span,
-        tags                   => { tenant => 'acme' },
-        transaction_name       => 'import',
-        transaction_source     => 'task',
-        user                   => { id => 1 },
-        _hidden_breadcrumbs    => { 1  => { message => 'hidden' } },
-        _trace_owner           => Sentry::Process->id,
+        propagation_context    =>
+          Sentry::Internal::Tracing::PropagationContext->new,
+        request             => bless({}, 'My::Request'),
+        integration_data    => { 'My::Plugin' => { a => 1 } },
+        session             => bless({}, 'My::Session'),
+        span                => $span,
+        tags                => { tenant => 'acme' },
+        transaction_name    => 'import',
+        transaction_source  => 'task',
+        user                => { id => 1 },
+        _hidden_breadcrumbs => { 1  => { message => 'hidden' } },
+        _trace_owner        => Sentry::Internal::Process->id,
       );
     };
 
@@ -393,7 +394,7 @@ describe 'Sentry::Scope' => sub {
 
     it 'are all set in these tests' => sub {
       is_deeply [sort keys %given],
-        [Sentry::Base::attributes('Sentry::Scope')];
+        [Sentry::Internal::Base::attributes('Sentry::Scope')];
     };
 
     it 'are copied, cloned, shared or left out by clone()' => sub {

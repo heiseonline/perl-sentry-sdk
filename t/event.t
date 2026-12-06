@@ -4,15 +4,15 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Sentry::DSN;
-use Sentry::Event;
-use Sentry::JSON qw(encode_json false true);
-use Sentry::Stacktrace;
+use Sentry::Internal::Event;
+use Sentry::Internal::JSON qw(encode_json false true);
+use Sentry::Internal::Stacktrace;
 
 {
 
   # Frames as the stack trace of an exception would send them
   package My::Stacktrace;
-  use parent -norequire, 'Sentry::Stacktrace';
+  use parent -norequire, 'Sentry::Internal::Stacktrace';
   sub new        ($class) { bless {}, $class }
   sub to_payload ($self)  { { frames => [{ function => 'main' }] } }
 }
@@ -27,15 +27,18 @@ sub synthetic ($value) {
   };
 }
 
-describe 'Sentry::Event' => sub {
+describe 'Sentry::Internal::Event' => sub {
   describe 'from_hash()' => sub {
     it 'makes feedback of type feedback, else an error or message' => sub {
       is_deeply [
-        map { ref Sentry::Event->from_hash($_) } { type => 'feedback' },
+        map { ref Sentry::Internal::Event->from_hash($_) }
+          { type => 'feedback' },
         { message => 'hi' },
         { type    => 'transaction' }
         ],
-        [qw(Sentry::Event::Feedback Sentry::Event::Error Sentry::Event::Error)];
+        [
+        qw(Sentry::Internal::Event::Feedback Sentry::Internal::Event::Error Sentry::Internal::Event::Error)
+        ];
     };
 
     it 'has an accessor for each field it knows' => sub {
@@ -45,7 +48,7 @@ describe 'Sentry::Event' => sub {
         tags        => { a => 1 },
         fingerprint => ['x'],
       );
-      my $event = Sentry::Event->from_hash(\%data);
+      my $event = Sentry::Internal::Event->from_hash(\%data);
 
       is_deeply {
         map { ($_ => $event->$_) } keys %data
@@ -55,7 +58,7 @@ describe 'Sentry::Event' => sub {
     it 'dies for data that is no hash' => sub {
       is_deeply [
         map {
-          eval { Sentry::Event->from_hash($_) };
+          eval { Sentry::Internal::Event->from_hash($_) };
           $@
         } 'x',
         []
@@ -64,7 +67,7 @@ describe 'Sentry::Event' => sub {
     };
 
     it 'normalizes the shapes the protocol allows, keeping the rest' => sub {
-      my $event = Sentry::Event->from_hash({
+      my $event = Sentry::Internal::Event->from_hash({
         fingerprint => 'mine',
         breadcrumbs => { values => [{ message => 'a' }] },
         exception   => [{ type => 'Error' }],
@@ -86,7 +89,7 @@ describe 'Sentry::Event' => sub {
     it 'leaves out fields of the wrong shape, with a warning' => sub {
       my $event;
       my $stderr = stderr_of {
-        $event = Sentry::Event->from_hash({
+        $event = Sentry::Internal::Event->from_hash({
           message   => 'kept',
           tags      => 'no hash',
           exception => { values => [{ type => 'Error' }, 'junk'] },
@@ -111,7 +114,7 @@ describe 'Sentry::Event' => sub {
     it 'leaves the given data alone' => sub {
       my %data
         = (contexts => { os => { name => 'linux' } }, tags => { a => 1 });
-      Sentry::Event->from_hash(\%data)
+      Sentry::Internal::Event->from_hash(\%data)
         ->fill_contexts(runtime => {})
         ->to_payload;
 
@@ -123,7 +126,8 @@ describe 'Sentry::Event' => sub {
   describe 'to_hash()' => sub {
     it 'has the stack traces as sent, in copies of the values' => sub {
       my $value = { type => 'Error', stacktrace => My::Stacktrace->new };
-      my $event = Sentry::Event->from_hash({ exception => [$value] });
+      my $event
+        = Sentry::Internal::Event->from_hash({ exception => [$value] });
       $event->to_hash->{exception}{values}[0]{type} = 'changed';
 
       is_deeply [$event->to_hash, ref $value->{stacktrace}],
@@ -144,7 +148,7 @@ describe 'Sentry::Event' => sub {
   describe 'through()' => sub {
     it 'passes the data and makes an event of its class of the result' =>
       sub {
-        my $event = Sentry::Event->from_hash({ type => 'feedback' });
+        my $event = Sentry::Internal::Event->from_hash({ type => 'feedback' });
         my $seen;
         my $result = $event->through(sub ($data) {
           $seen = { $data->%* };
@@ -154,13 +158,14 @@ describe 'Sentry::Event' => sub {
         is_deeply [$seen, ref $result, $result->to_hash],
         [
           { type => 'feedback' },
-          'Sentry::Event::Feedback',
+          'Sentry::Internal::Event::Feedback',
           { type => 'feedback', level => 'info' }
         ];
       };
 
     it 'returns undef if the code does' => sub {
-      is(Sentry::Event->from_hash({})->through(sub ($) {undef}), undef);
+      is(Sentry::Internal::Event->from_hash({})->through(sub ($) {undef}),
+        undef);
     };
   };
 
@@ -169,7 +174,7 @@ describe 'Sentry::Event' => sub {
       'sends breadcrumbs wrapped, tags as strings, no fields without value' =>
       sub {
         my $flag    = 1;
-        my $payload = Sentry::Event->from_hash({
+        my $payload = Sentry::Internal::Event->from_hash({
           message     => 'hi',
           breadcrumbs => [{ message => 'a' }],
           tags        => { count => 3, flag => \$flag, long => 'x' x 201 },
@@ -186,8 +191,8 @@ describe 'Sentry::Event' => sub {
       };
 
     it 'sends no empty breadcrumbs' => sub {
-      my $event
-        = Sentry::Event->from_hash({ message => 'hi', breadcrumbs => [] });
+      my $event = Sentry::Internal::Event->from_hash({
+        message => 'hi', breadcrumbs => [] });
 
       is_deeply $event->to_payload, { message => 'hi' };
     };
@@ -200,7 +205,8 @@ describe 'Sentry::Event' => sub {
         message  => 'hi',
         sdk      => { %sdk, integrations => ['Foo'] },
       };
-      my $envelope = Sentry::Event->from_hash($event)->to_envelope($dsn);
+      my $envelope
+        = Sentry::Internal::Event->from_hash($event)->to_envelope($dsn);
 
       is_deeply [
         $envelope->headers,
@@ -228,7 +234,7 @@ describe 'Sentry::Event' => sub {
         sample_rate => '0.5',
         sample_rand => '0.123456',
       );
-      my $envelope = Sentry::Event->from_hash({
+      my $envelope = Sentry::Internal::Event->from_hash({
         event_id    => 'abc',
         transaction => '/users',
         release     => '1.0',
@@ -255,7 +261,7 @@ describe 'Sentry::Event' => sub {
 
     it 'adds what is known of its trace without dynamic sampling context' =>
       sub {
-        my $envelope = Sentry::Event->from_hash({
+        my $envelope = Sentry::Internal::Event->from_hash({
           event_id => 'abc',
           release  => '1.0',
           contexts => { trace => { trace_id => 'mine' } }
@@ -267,14 +273,14 @@ describe 'Sentry::Event' => sub {
 
     it 'has no trace header without trace context' => sub {
       ok !
-        exists Sentry::Event->from_hash({ event_id => 'abc' })
+        exists Sentry::Internal::Event->from_hash({ event_id => 'abc' })
         ->to_envelope($dsn, { trace_id => 'trace' })
         ->headers->{trace};
     };
   };
 };
 
-describe 'Sentry::Event::Error' => sub {
+describe 'Sentry::Internal::Event::Error' => sub {
   it 'tells the thrown exceptions apart from the synthetic one' => sub {
     my $cause    = { type => 'Cause' };
     my $captured = {
@@ -282,7 +288,7 @@ describe 'Sentry::Event::Error' => sub {
       mechanism => { type => 'generic', handled => false }
     };
     my @events
-      = map { Sentry::Event->from_hash($_) }
+      = map { Sentry::Internal::Event->from_hash($_) }
       { exception => [$cause, $captured] },
       { message   => 'hi', exception => [synthetic('hi')] };
 
@@ -299,7 +305,7 @@ describe 'Sentry::Event::Error' => sub {
     it 'adds the stack trace to a message as synthetic exception' => sub {
       my $stacktrace = My::Stacktrace->new;
       my @events
-        = map { Sentry::Event->from_hash($_) } { message => 'plain' },
+        = map { Sentry::Internal::Event->from_hash($_) } { message => 'plain' },
         { logentry => { message   => 'Cart %s', formatted => 'Cart 7' } },
         { message  => { formatted => 'legacy' } };
 
@@ -323,7 +329,7 @@ describe 'Sentry::Event::Error' => sub {
 
     it 'is not for events carrying a stack trace or no message' => sub {
       is_deeply [
-        map { Sentry::Event->from_hash($_)->lacks_stacktrace }
+        map { Sentry::Internal::Event->from_hash($_)->lacks_stacktrace }
           { message => 'hi', exception => [{ type => 'Error' }] },
         { message => 'hi', threads    => [{ id => '1' }] },
         { message => 'hi', stacktrace => { frames => [] } },
@@ -334,12 +340,12 @@ describe 'Sentry::Event::Error' => sub {
   };
 };
 
-describe 'Sentry::Event::Feedback' => sub {
+describe 'Sentry::Internal::Event::Feedback' => sub {
   # https://develop.sentry.dev/sdk/telemetry/feedbacks/#capture-feedback
   it 'takes the fields of the spec, in the feedback context' => sub {
     my $feedback;
     my $stderr = stderr_of {
-      $feedback = Sentry::Event::Feedback->from_feedback({
+      $feedback = Sentry::Internal::Event::Feedback->from_feedback({
         message             => 'Broken',
         contact_email       => 'jane@example.com',
         name                => 'Jane',
@@ -371,7 +377,8 @@ describe 'Sentry::Event::Feedback' => sub {
   };
 
   it 'stays feedback whatever type its data claims' => sub {
-    my $feedback = Sentry::Event::Feedback->from_hash({ type => 'event' });
+    my $feedback
+      = Sentry::Internal::Event::Feedback->from_hash({ type => 'event' });
 
     is_deeply [$feedback->item_type, $feedback->to_hash],
       ['feedback', { type => 'feedback' }];

@@ -1,15 +1,15 @@
 package Sentry::Integration::NetAmazonS3;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use List::Util                                 qw(any);
-use Scalar::Util                               qw(blessed);
-use Sentry::Instrumentation                    qw(guarded);
-use Sentry::Integration::NetAmazonS3::Recorder ();
+use List::Util                                           qw(any);
+use Scalar::Util                                         qw(blessed);
+use Sentry::Instrumentation                              qw(guarded);
+use Sentry::Internal::Integration::NetAmazonS3::Recorder ();
 
 # Its wrappers sit between the application and Net::Amazon::S3: croak and
 # confess (e.g. of the error handlers) report the application's frames, as
 # without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 sub origin ($self) {'auto.object.net_amazon_s3'}
 
@@ -92,7 +92,7 @@ sub install ($self) {
       my $span;
       my $handler = $params{error_handler} // $s3->error_handler;
       $params{error_handler}
-        = Sentry::Integration::NetAmazonS3::Recorder->new(
+        = Sentry::Internal::Integration::NetAmazonS3::Recorder->new(
           handler     => $handler,
           on_response => sub ($response) {
             guarded(sub { $integration->_record($span, $response) });

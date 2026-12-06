@@ -11,7 +11,7 @@ use Sentry::Test;
 {
 
   package MyApp::Error;
-  use Sentry::Base;
+  use Sentry::Internal::Base;
   use overload '""' => sub ($self, @) { $self->{message} }, fallback => 1;
 
   sub new       ($class, %fields) { return bless {%fields}, $class }
@@ -19,10 +19,10 @@ use Sentry::Test;
   sub statement ($self)           { return $self->{statement} }
 
   package MyApp::Error::Timeout;
-  use Sentry::Base 'MyApp::Error';
+  use Sentry::Internal::Base 'MyApp::Error';
 
   package MyApp::Error::Database;
-  use Sentry::Base 'MyApp::Error';
+  use Sentry::Internal::Base 'MyApp::Error';
 }
 
 describe 'Recipe: group errors your way' => sub {

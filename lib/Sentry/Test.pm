@@ -1,8 +1,8 @@
 package Sentry::Test;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 use Carp                      qw(croak);
-use Sentry::Clock             ();
+use Sentry::Internal::Clock   ();
 use Sentry::Scope             ();
 use Sentry::Scope::Context    ();
 use Sentry::SDK               ();
@@ -154,7 +154,7 @@ sub metrics ($self) {
 # client sending here: after stop, the application's would go to Sentry.
 # Not while a test clock is frozen: then the test says when they are due.
 sub _send_buffered ($self, $type) {
-  return if Sentry::Clock::source();
+  return if Sentry::Internal::Clock::source();
   my $client = Sentry::SDK->get_client;
   $client->send_buffered($type)
     if $client->can('transport') && $client->transport == $self->transport;

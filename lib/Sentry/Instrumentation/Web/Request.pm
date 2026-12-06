@@ -1,29 +1,29 @@
 package Sentry::Instrumentation::Web::Request;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
-use Exporter                         qw(import);
-use List::Util                       qw(any);
-use Scalar::Util                     qw(weaken);
-use Sentry::Instrumentation          qw(guarded);
-use Sentry::Logger                   qw(logger);
-use Sentry::Options                  ();
-use Sentry::Runtime                  ();
-use Sentry::Attributes               qw(header_attributes);
-use Sentry::Scope                    ();
-use Sentry::Session                  qw(REQUEST);
-use Sentry::Tracing::IgnoreSpans     qw(is_ignored_span);
-use Sentry::Tracing::NoopSpan        ();
-use Sentry::Transport::ClientReports qw(EVENT_PROCESSOR);
-use Sentry::Transport::Queue         ();
-use Sentry::Try                      qw(try_catch);
-use Sentry::URL                      ();
-use Sentry::Util qw(parameterize_segment trim without_empty);
+use Exporter                                   qw(import);
+use List::Util                                 qw(any);
+use Scalar::Util                               qw(weaken);
+use Sentry::Instrumentation                    qw(guarded);
+use Sentry::Internal::Logger                   qw(logger);
+use Sentry::Options                            ();
+use Sentry::Internal::Runtime                  ();
+use Sentry::Internal::Attributes               qw(header_attributes);
+use Sentry::Scope                              ();
+use Sentry::Internal::Session                  qw(REQUEST);
+use Sentry::Internal::Tracing::IgnoreSpans     qw(is_ignored_span);
+use Sentry::Tracing::NoopSpan                  ();
+use Sentry::Internal::Transport::ClientReports qw(EVENT_PROCESSOR);
+use Sentry::Internal::Transport::Queue         ();
+use Sentry::Internal::Try                      qw(try_catch);
+use Sentry::Internal::URL                      ();
+use Sentry::Internal::Util qw(parameterize_segment trim without_empty);
 use Sentry::Instrumentation::Web::Request::Handle      ();
 use Sentry::Instrumentation::Web::RequestData::Adopted ();
 
 # Its wrappers sit between the application and the code it calls: croak
 # reports the application's frames, as without the SDK
-Sentry::Base::hide_from_carp(__PACKAGE__);
+Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 our @EXPORT_OK = qw(http_transaction_name);
 
@@ -76,7 +76,7 @@ sub begin ($class, %args) {
     data            => $args{data},
     response_header => $args{response_header},
   );
-  Sentry::Runtime->runs_web_application;
+  Sentry::Internal::Runtime->runs_web_application;
 
   # Persistent processes serve many requests, each is a trace of its own
   # or continues the caller's. What the process did before belongs to no
@@ -110,7 +110,9 @@ sub begin ($class, %args) {
   return Sentry::Instrumentation::Web::Request::Handle->new(
     request => $self,
     owner   => 1,
-    ($args{hold} // 1) ? (_hold => Sentry::Transport::Queue->hold) : (),
+    ($args{hold} // 1)
+    ? (_hold => Sentry::Internal::Transport::Queue->hold)
+    : (),
   );
 }
 
@@ -278,8 +280,9 @@ sub _is_local ($data) {
   my $asked = $first->('X-Forwarded-Host');
   return _is_local_host_header($asked) if defined $asked;
 
-  my $url  = $data->url;
-  my $host = defined $url ? lc(Sentry::URL->parse("$url")->host // '') : '';
+  my $url = $data->url;
+  my $host
+    = defined $url ? lc(Sentry::Internal::URL->parse("$url")->host // '') : '';
   return !!1
     if _LOCAL_HOSTS->{$host} || $host =~ /\.(?:localhost|127\.0\.0\.1)\z/;
   my $header = $first->('Host');

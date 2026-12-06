@@ -1,14 +1,14 @@
 use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Hermetic;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use Sentry::Transport::Response;
+use Sentry::Internal::Transport::Response;
 use Test::More;
 
 subtest 'errors keep no credentials' => sub {
   my $response
-    = Sentry::Transport::Response->new(error =>
+    = Sentry::Internal::Transport::Response->new(error =>
       "Can't proxy https over https: /api/1/envelope/ via https://user:s3cret\@proxy.example.com:3128/;"
       . ' Invalid HTTP header field value (X-Sentry-Auth): Sentry sentry_key=key, sentry_secret=s3cret'
     );
@@ -20,7 +20,7 @@ subtest 'errors keep no credentials' => sub {
 
 subtest 'only failures without response are transient' => sub {
   is_deeply [
-    map { Sentry::Transport::Response->new(%$_)->is_transient }
+    map { Sentry::Internal::Transport::Response->new(%$_)->is_transient }
       { error => 'Connection refused', transient => !!1 },
     { error  => 'Size of response body exceeds the maximum' },
     { status => 503, error => 'Service Unavailable', transient => !!1 },

@@ -6,7 +6,7 @@ use Local::Capture       qw(stderr_of);
 use Local::IncomingTrace qw(:all);
 use Local::Scopes        qw(fresh_scopes);
 use Sentry::SDK;
-use Sentry::Tracing::Baggage qw(sentry_entries);
+use Sentry::Internal::Tracing::Baggage qw(sentry_entries);
 use Sentry::Transport::Memory;
 use Sentry::Instrumentation::Web::Request;
 use Sentry::Instrumentation::Web::RequestData::Env;

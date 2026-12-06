@@ -1,5 +1,5 @@
 package Sentry::Env;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
 use Scalar::Util qw(blessed);
 

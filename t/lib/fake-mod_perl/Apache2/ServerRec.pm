@@ -1,5 +1,5 @@
 package Apache2::ServerRec;
-use Sentry::Base -base;
+use Sentry::Internal::Base -base;
 
 has handlers   => sub { {} };
 has next       => undef;

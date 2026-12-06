@@ -1,11 +1,11 @@
 package Sentry::Integration::CGI;
-use Sentry::Base 'Sentry::Integration::Base';
+use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Errno                                          qw(ENOTCONN);
-use Sentry::AtExit                                 ();
-use Sentry::Integration::CGI::Output               ();
-use Sentry::Process                                ();
-use Sentry::Runtime                                ();
+use Sentry::Internal::AtExit                       ();
+use Sentry::Internal::Integration::CGI::Output     ();
+use Sentry::Internal::Process                      ();
+use Sentry::Internal::Runtime                      ();
 use Sentry::Instrumentation::Web::CGIHeader        ();
 use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
@@ -42,8 +42,8 @@ sub setup ($self, $client) {
 # FastCGI processes serve many requests (their STDIN is a listening socket)
 sub _is_cgi_request () {
   return
-       Sentry::Runtime->started_as_cgi
-    && Sentry::Runtime->has_cgi_environment
+       Sentry::Internal::Runtime->started_as_cgi
+    && Sentry::Internal::Runtime->has_cgi_environment
     && !_stdin_listens();
 }
 
@@ -57,7 +57,7 @@ sub _stdin_listens () {
 # Forked children inherit the request, but its end is the parent's
 sub _serving () {
   return $Serving
-    && Sentry::Process->owns($Serving->{owner}) ? $Serving : undef;
+    && Sentry::Internal::Process->owns($Serving->{owner}) ? $Serving : undef;
 }
 
 # The environment is read now: the script may change %ENV, e.g. for
@@ -67,7 +67,7 @@ sub _begin () {
     = Sentry::Instrumentation::Web::RequestData::Env->new(environment => \%ENV);
   my $header = Sentry::Instrumentation::Web::CGIHeader->new;
   my $state  = {
-    owner   => Sentry::Process->id,
+    owner   => Sentry::Internal::Process->id,
     header  => $header,
     request => Sentry::Instrumentation::Web::Request->begin(
       data            => $data,
@@ -79,7 +79,7 @@ sub _begin () {
   };
 
   # A tied STDOUT is not the server's, whose CGI header tells the status
-  Sentry::Integration::CGI::Output->watch(\*STDOUT,
+  Sentry::Internal::Integration::CGI::Output->watch(\*STDOUT,
     sub ($output) { $header->add_output($output) })
     if !tied *STDOUT && defined fileno STDOUT;
   return $state;
@@ -103,8 +103,8 @@ sub end_request ($class) {
   return;
 }
 
-Sentry::AtExit->register(Sentry::AtExit::END_REQUESTS, __PACKAGE__,
-  sub { __PACKAGE__->end_request });
+Sentry::Internal::AtExit->register(Sentry::Internal::AtExit::END_REQUESTS,
+  __PACKAGE__, sub { __PACKAGE__->end_request });
 
 # The server answers a script that died before the end of its header with
 # 500; one that printed none at all may have written it otherwise (e.g.

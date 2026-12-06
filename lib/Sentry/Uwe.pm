@@ -1,9 +1,9 @@
 package Sentry::Uwe;
-use Sentry::Base;
+use Sentry::Internal::Base;
 
-use List::Util    qw(any);
-use Sentry::Clock ();
-use Sentry::Scope ();
+use List::Util              qw(any);
+use Sentry::Internal::Clock ();
+use Sentry::Scope           ();
 
 use constant {
   MESSAGE => 'Ich bin der Uwe, und ich bin auch dabei.',
@@ -15,7 +15,8 @@ use constant {
 # init runs again.
 sub join_in ($class, $options) {
   return if !$options->{debug};
-  my (undef, undef, undef, $day, $month) = localtime Sentry::Clock::now();
+  my (undef, undef, undef, $day, $month)
+    = localtime Sentry::Internal::Clock::now();
   return if $month != APRIL || $day != 1;
 
   my $global = Sentry::Scope->get_global_scope;

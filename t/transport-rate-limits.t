@@ -3,14 +3,14 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use List::Util qw(max);
-use Sentry::Clock;
+use Sentry::Internal::Clock;
 use Sentry::Test::Clock;
-use Sentry::Transport::RateLimits;
-use Sentry::Transport::Response;
+use Sentry::Internal::Transport::RateLimits;
+use Sentry::Internal::Transport::Response;
 
 sub limits_after ($code, %headers) {
-  my $limits = Sentry::Transport::RateLimits->new;
-  $limits->update(Sentry::Transport::Response->new(
+  my $limits = Sentry::Internal::Transport::RateLimits->new;
+  $limits->update(Sentry::Internal::Transport::Response->new(
     status      => $code,
     rate_limits => $headers{'X-Sentry-Rate-Limits'},
     retry_after => $headers{'Retry-After'},
@@ -20,11 +20,14 @@ sub limits_after ($code, %headers) {
 
 # The seconds each category is limited for
 sub until_of ($limits, @categories) {
-  return [map { max 0, $limits->limited_until($_) - Sentry::Clock::monotonic() }
-      @categories];
+  return [
+    map {
+      max 0, $limits->limited_until($_) - Sentry::Internal::Clock::monotonic()
+    } @categories
+  ];
 }
 
-describe 'Sentry::Transport::RateLimits' => sub {
+describe 'Sentry::Internal::Transport::RateLimits' => sub {
   my $clock;
 
   # Retry-After as HTTP-date is read by the wall clock
