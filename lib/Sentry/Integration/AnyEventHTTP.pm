@@ -56,7 +56,9 @@ sub _http_request ($integration, $orig, @args) {
   return $orig->(@args) if !defined $cb || @options % 2;
   my %options = @options;
   my $headers = $options{headers};
-  return $orig->(@args) if defined $headers && ref $headers ne 'HASH';
+  return $orig->(@args)
+    if defined $headers && ref $headers ne 'HASH'
+    || $integration->instrumentation->is_to_sentry($url);
 
   # A redirect or retry: part of the request that made it. AnyEvent::HTTP
   # makes it from callbacks of its handle, which may run in other scopes:

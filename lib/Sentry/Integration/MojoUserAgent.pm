@@ -16,9 +16,10 @@ sub install ($self) {
     'start',
     sub ($integration, $orig, $ua, $tx, $cb = undef) {
 
-      # Requests to the Sentry server itself
+      # Requests to Sentry: with its auth header, or to the client's DSN
       return $orig->($ua, $tx, $cb)
-        if $tx->req->headers->header('x-sentry-auth');
+        if $tx->req->headers->header('x-sentry-auth')
+        || $integration->instrumentation->is_to_sentry($tx->req->url->to_abs);
 
       my $on_response = guarded(sub { $integration->_start($tx) }) // sub { };
 

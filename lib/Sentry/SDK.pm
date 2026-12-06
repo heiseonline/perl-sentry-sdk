@@ -1158,6 +1158,10 @@ an error for a failed request (5xx), see L</capture_failed_requests>.
 
 =back
 
+Requests to the endpoints of the L</dsn> (below C</api/E<lt>project idE<gt>/>
+on its host and port) are left alone, whoever sends them: no span,
+breadcrumb, trace headers or error event, as the spec asks.
+
 URLs are recorded without credentials, with the values of sensitive
 parameters of query and fragment filtered
 (L<URLs|https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls>),

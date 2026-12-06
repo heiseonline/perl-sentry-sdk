@@ -21,6 +21,17 @@ sub with_request_details ($class, $details, $code) {
   return $code->();
 }
 
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+# "Every HTTP client integration MUST exclude HTTP requests that match the
+# configured DSN": recorded, a request failing there would be sent to the
+# same endpoint again
+sub is_to_sentry ($self, $url) {
+  return
+    defined $url
+    && !!Sentry::Instrumentation::guarded(
+      sub { Sentry::Scope->get_client->is_sentry_url("$url") });
+}
+
 # An outgoing request as recorded: its URL scrubbed (see
 # Sentry::DataScrubber->outgoing_url), with the details of
 # with_request_details
@@ -232,6 +243,16 @@ L<Sentry::Instrumentation>: span (op C<http.client>), breadcrumb (type and
 category C<http>) and trace headers of an outgoing request.
 
 =head1 METHODS
+
+=head2 is_to_sentry
+
+  return $orig->(@args) if $http->is_to_sentry($url);
+
+Whether C<$url> is an endpoint of the DSN (see L<Sentry::DSN/"is_endpoint">).
+Integrations leave such requests alone, no span, breadcrumb, trace headers
+or error event, as the
+L<HTTP client spec|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/>
+asks.
 
 =head2 request
 

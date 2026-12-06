@@ -165,6 +165,24 @@ describe 'Sentry::Integration::AnyEventHTTP' => sub {
       ];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+  # integrations exclude requests matching the DSN, whoever sends them
+  it 'leaves requests to the endpoints of the DSN alone' => sub {
+    my $server = Local::HttpServer->start("HTTP/1.1 500 Oops\r\n"
+        . "Content-Length: 0\r\nConnection: close\r\n\r\n");
+    my $client = with_options(Sentry::Scope->get_client,
+      dsn => $server->url('/1') =~ s{://}{://public@}r);
+
+    fetch(POST => $server->url('/api/1/envelope/'), body => '{}');
+    my ($request) = $server->requests->@*;
+
+    is_deeply [
+      spans($span),                     breadcrumbs(),
+      header($request, 'sentry-trace'), $client->transport->events
+      ],
+      [[], [], undef, []];
+  };
+
   it 'captures a failed request with capture_failed_requests' => sub {
     my %hint;
     my $client = with_options(

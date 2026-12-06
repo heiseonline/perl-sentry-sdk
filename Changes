@@ -290,6 +290,11 @@ Revision history for Sentry-SDK
       response has errors becomes a GraphQLClientError event, fingerprinted
       by operation and status, as the GraphQL spec asks; the HTTP client
       captures no second event for it.
+    - Requests to Sentry, to the endpoints of the DSN below
+      /api/<project id>/, whichever code sends them, get no span,
+      breadcrumb, trace headers or error event, as the HTTP client spec
+      demands: a failed one would otherwise be reported to the Sentry that
+      just failed.
     - GraphQL::Client requests get one breadcrumb of type graphql, category
       the operation type, with operation_name and operation_type and the
       data of the HTTP request, in place of the HTTP client's breadcrumb

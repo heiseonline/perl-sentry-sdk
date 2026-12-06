@@ -85,6 +85,39 @@ describe 'Sentry::DSN' => sub {
       ];
   };
 
+  it 'knows the endpoints of its project' => sub {
+    my %endpoint = (
+      'http://localhost:9000/foo/bar/api/2/envelope/'   => 1,
+      'http://LOCALHOST:9000/foo/bar/api/2/store/?x=1'  => 1,
+      'http://localhost:9000/foo/bar/api/2/minidump/'   => 1,
+      'https://localhost:9000/foo/bar/api/2/envelope/'  => 1,
+      'http://localhost/foo/bar/api/2/envelope/'        => 0,
+      'http://localhost:9001/foo/bar/api/2/envelope/'   => 0,
+      'http://example.com:9000/foo/bar/api/2/envelope/' => 0,
+      'http://localhost:9000/foo/bar/api/23/envelope/'  => 0,
+      'http://localhost:9000/api/2/envelope/'           => 0,
+      'http://localhost:9000/foo/bar/2'                 => 0,
+      'http://localhost:9000/foo/bar/healthz'           => 0,
+      '/foo/bar/api/2/envelope/'                        => 0,
+    );
+    my @urls = sort keys %endpoint;
+
+    is_deeply [map { $dsn->is_endpoint($_) } @urls],
+      [map { !!$_ } @endpoint{@urls}];
+  };
+
+  it 'knows the endpoints without port by the default port of the protocol' =>
+    sub {
+      my $default = Sentry::DSN->parse('https://key@o1.ingest.sentry.io/42');
+      is_deeply [
+        map { $default->is_endpoint($_) }
+        'https://o1.ingest.sentry.io:443/api/42/envelope/',
+        'https://o1.ingest.sentry.io/api/42/envelope/',
+        'http://o1.ingest.sentry.io/api/42/envelope/',
+      ],
+      [!!1, !!1, !!0];
+    };
+
   it 'knows hosts of loopback and private networks' => sub {
     my %private = (
       'sentry.example.com' => 0,

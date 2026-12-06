@@ -162,6 +162,27 @@ describe 'Sentry::Integration::MojoUserAgent' => sub {
       ];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+  # integrations exclude requests matching the DSN, whoever sends them
+  it 'leaves requests to the endpoints of the DSN alone' => sub {
+    $ua->server->app->routes->post(
+      '/api/1/envelope/' => sub ($c) { $c->render(text => '', status => 500) }
+    );
+    my $url    = $ua->server->url->path('/api/1/envelope/');
+    my $client = with_options(Sentry::Scope->get_client,
+      dsn => 'http://public@' . $url->host_port . '/1');
+
+    my $tx = $ua->post($url => '{}');
+
+    is_deeply [
+      children($span),
+      Sentry::Scope->get_isolation_scope->breadcrumbs,
+      scalar $tx->req->headers->header('sentry-trace'),
+      $client->transport->events
+      ],
+      [[], [], undef, []];
+  };
+
   # Test::Mojo's requests: the application reports its errors itself
   it "captures no failed request to the application's own server" => sub {
     $ua->get('/failing');

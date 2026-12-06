@@ -294,6 +294,26 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       ];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+  # integrations exclude requests matching the DSN, whoever sends them; a
+  # failed one captured would go to the Sentry that failed
+  it 'leaves requests to the endpoints of the DSN alone' => sub {
+    my $server = Local::HttpServer->start(
+      "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n");
+    my $client = with_options(Sentry::Scope->get_client,
+      dsn => $server->url('/1') =~ s{://}{://public@}r);
+
+    HTTP::Tiny->new->post($server->url('/api/1/envelope/'),
+      { content => '{}' });
+    my ($request) = $server->requests->@*;
+
+    is_deeply [
+      spans($span),                     breadcrumbs(),
+      header($request, 'sentry-trace'), $client->transport->events
+      ],
+      [[], [], undef, []];
+  };
+
   it 'leaves the requests of the SDK to Sentry alone' => sub {
     my $server = Local::HttpServer->start(OK);
     my $url    = $server->url('/api/1/envelope/');

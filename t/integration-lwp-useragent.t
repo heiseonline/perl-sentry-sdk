@@ -203,6 +203,24 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
       ['GET http://example.com/a', 'GET http://example.com/b'];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+  # integrations exclude requests matching the DSN, whoever sends them
+  it 'leaves requests to the endpoints of the DSN alone' => sub {
+    my $client = with_options(Sentry::Scope->get_client,
+      dsn => 'https://public@example.com/1');
+    start_root_span();
+    push $http->responses->@*, HTTP::Response->new(500, 'Oops');
+
+    $http->post('https://example.com/api/1/envelope/', Content => '{}');
+
+    is_deeply [
+      children(), breadcrumbs(),
+      scalar $http->requests->[0]->header('sentry-trace'),
+      $client->transport->events
+      ],
+      [[], [], undef, []];
+  };
+
   it 'captures a failed request with capture_failed_requests' => sub {
     my %hint;
     my $client = with_options(
