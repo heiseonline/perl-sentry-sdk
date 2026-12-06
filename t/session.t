@@ -147,6 +147,9 @@ describe 'Sentry::Session' => sub {
       $session->record_event({ message => 'b' });
       $session->record_event({ message => 'c', level => 'error' },
         message => 1);
+      $session->record_event(
+        { %{ exception() }, message => 'c', level => 'error' },
+        message => 1);
       $session->record_event({
         logentry => { message => 'd' }, level => 'error' });
       $session->record_event({

@@ -87,7 +87,7 @@ sub set_user ($self, $user) {
 
 # Every event names the user (protocol: session updates). One at level
 # error or fatal counts as error, unless capture_message captured it (pass
-# message => 1), see
+# message => 1), also with an exception, see
 # https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting. An
 # unhandled exception ends the session as unhandled, or as crashed while the
 # process dies of it: the crash itself is an error, whatever its level.
@@ -101,8 +101,7 @@ sub record_event ($self, $event, %how) {
 
   # Sentry's default for events without level
   my $level = $event->{level} // _ERROR_LEVEL;
-  return $self if !any { $level eq $_ } _ERROR_LEVELS;
-  return $self if !@exceptions && $how{message};
+  return $self if $how{message} || !any { $level eq $_ } _ERROR_LEVELS;
 
   $self->errors($self->errors + 1);
   $self->status(UNHANDLED) if $unhandled && $self->status eq OK;
