@@ -229,6 +229,10 @@ Revision history for Sentry-SDK
       suspending sending. Responses of Sentry, failed name resolution,
       TLS failures and failures the SDK causes itself are not retried. No
       option: http_timeout already bounds it.
+    - Sentry::Options has a read accessor for each option, e.g.
+      Sentry::SDK->get_client->get_options->traces_sample_rate for a
+      traces_sampler that drops some requests and returns the rate of the
+      options for the others; a misspelled name dies.
 
   Documentation
 

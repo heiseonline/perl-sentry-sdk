@@ -514,7 +514,7 @@ False once the client is closed (see L</close>): it captures nothing then.
 
 =head2 get_options
 
-  my $release = $client->get_options->{release};
+  my $release = $client->get_options->release;
 
 The options the client uses, an immutable L<Sentry::Options>: validated,
 with defaults and the C<SENTRY_*> environment variables applied.

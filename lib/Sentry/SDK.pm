@@ -618,7 +618,8 @@ with L</ignore_current_root_span>.
       my $agent = $context->{'http.request.header.user-agent'} // [];
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return 0 if grep {/\bmonitoring\b/} @$agent;
-      return $context->{parent_sampled} // 0.2;
+      return $context->{parent_sampled}
+        // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
 
@@ -1349,9 +1350,11 @@ L<Sentry::Integration::FunctionsToTrace>).
 =head3 traces_sampler
 
   Sentry::SDK->init({
-    traces_sampler => sub ($context) {
+    traces_sample_rate => 0.1,
+    traces_sampler     => sub ($context) {
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
-      return $context->{parent_sampled} // 0.1;
+      return $context->{parent_sampled}
+        // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
 
@@ -1370,7 +1373,9 @@ Returns a rate from 0 to 1 or a boolean; anything else, C<undef>
 included, samples nothing with a warning, as does an error of the
 callback (counted as C<sample_rate> or C<callback_error> in the client
 reports). Takes precedence over the decision of an incoming trace and
-L</traces_sample_rate>.
+L</traces_sample_rate>: a sampler that only drops some requests returns
+the rate itself for the others, e.g. that of the options, which have a
+read accessor for each option (see L<Sentry::Options>).
 
 =head3 enable_backpressure_handling
 
