@@ -355,6 +355,14 @@ Revision history for Sentry-SDK
 
     Tracing
 
+    - Sentry::SDK->start_span takes a block: start_span(\%options,
+      sub ($span) { ... }) runs it with the new span (active, unless
+      active => 0) and ends the span when the block is left, also if it
+      dies or loop control leaves it. A block that dies gives the span
+      status error; its exception passes unchanged, without being caught
+      and rethrown. Returns what the block returns, in the caller's
+      context. The block runs also while the span is not recorded or the
+      SDK is not initialized.
     - The root span of a request starts with what describes the request,
       scrubbed: http.request.method, url.full, url.path, url.scheme,
       url.query, user_agent.original and the headers root spans carry,
