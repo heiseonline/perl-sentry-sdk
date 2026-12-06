@@ -55,6 +55,16 @@ sub register_frame_filter ($package, $name, %how) {
   return;
 }
 
+# Packages whose string evals compile the application's templates (e.g.
+# Template::Document without FILE_INFO): their code is the application's,
+# though a library compiled it. See register_template_package.
+my %Template_packages;
+
+sub register_template_package ($package, $name) {
+  $Template_packages{$name} = 1;
+  return;
+}
+
 # Helpers of Perl itself and of its ecosystem, which no integration owns:
 # exceptions thrown in Carp or CGI::Carp are their caller's, Try::Tiny calls
 # catch blocks from frames of its own (see Sentry::Internal::Stacktrace::Registry),
@@ -289,7 +299,7 @@ sub _build_frames ($self) {
 
   my @rewriters = grep {defined}
     map { $Frame_rewriters{$_}->() } sort keys %Frame_rewriters;
-  my (@frames, $enclosing, $outer);
+  my (@frames, $enclosing, $outer, $eval_in_app);
   for my $caller_frame (reverse $self->caller_frames->@*) {
     my $vars  = pop @variables;
     my $frame = $caller_frame;
@@ -299,26 +309,35 @@ sub _build_frames ($self) {
     next if _is_eval_block($caller_frame);
 
     my $package = _stable_package($module);
+    my $eval    = _eval_file($filename);
     my ($abs_path, $name)
+      = _is_template_file($filename) ? ($filename->path, $filename->name)
+      : defined $eval ? ($filename, $filename)
+      :   ($origin->abs_path($filename), $origin->filename($filename));
+    my $in_app
       = _is_template_file($filename)
-      ? ($filename->path, $filename->name)
-      : ($origin->abs_path($filename), $origin->filename($filename));
+      ? $origin->is_template_in_app($package, $abs_path)
+      : defined $eval ? _is_eval_in_app($origin, $package, $eval, $eval_in_app)
+      :                 $origin->is_in_app($package, $filename);
+
+    # The code an eval string runs belongs to the code running it
+    $eval_in_app = $in_app
+      if $subroutine eq '(eval)' && defined $caller_frame->[CALLER_EVALTEXT];
 
     # The framework's glue calling a layer of the SDK, which would not be
     # on the stack without it (see register_frame_filter), as in the stack
     # traces of the application (see Sentry::Integration::HiddenFrames)
     push @frames,
       Sentry::Internal::Stacktrace::Frame->new(
-        module   => _names_code($module) ? $package : undef,
-        abs_path => $abs_path,
-        filename => $name,
-        line     => $line,
-        function => _function($enclosing, $outer),
-        in_app   => _is_template_file($filename)
-        ? $origin->is_template_in_app($package, $abs_path)
-        : $origin->is_in_app($package, $filename),
-        include_source_context => $self->_includes_source_of($abs_path),
-        vars                   => $vars,
+        module                 => _names_code($module) ? $package : undef,
+        abs_path               => $abs_path,
+        filename               => $name,
+        line                   => $line,
+        function               => _function($enclosing, $outer),
+        in_app                 => $in_app,
+        include_source_context => !defined $eval
+        && $self->_includes_source_of($abs_path),
+        vars => $vars,
       ) if !exists $Layer_entries{$subroutine};
 
     ($outer, $enclosing) = ($enclosing, $subroutine eq '' ? undef : $subroutine)
@@ -339,6 +358,32 @@ sub _includes_source_of ($self, $abs_path) {
 sub _is_template_file ($filename) {
   return blessed $filename
     && $filename->isa('Sentry::Internal::Stacktrace::TemplateFile');
+}
+
+# Code of a string eval: perl names its file "(eval N)", or with the
+# debugger's flags "(eval N)[FILE:LINE]". Returns that FILE, or '' if
+# unnamed; undef for other files.
+sub _eval_file ($filename) {
+  return undef if ref $filename;
+  my ($file) = $filename =~ /\A\(eval [0-9]+\)(?:\[(.*):[0-9]+\])?\z/s
+    or return undef;
+  return $file // '';
+}
+
+# Application code if the code that compiled it is: the file in its name,
+# else the file of its package where the eval ran as the package was loaded
+# (HTTP::Tiny makes get and friends so), else the code running the eval
+# on the stack ($enclosing, undef if none), else, as any file perl names
+# relatively, the application's.
+sub _is_eval_in_app ($origin, $package, $file, $enclosing) {
+  return $origin->is_in_app($package, $file) if length $file;
+  return !!1 if defined $package && $Template_packages{$package};
+  if (defined $package && $package ne 'main') {
+    my $loaded = $INC{ ($package =~ s{::}{/}gr) . '.pm' };
+    return $origin->is_in_app($package, $loaded)
+      if defined $loaded && !ref $loaded;
+  }
+  return $enclosing // !!1;
 }
 
 sub _is_eval_block ($caller_frame) {
@@ -462,6 +507,19 @@ Without the SDK neither would be on the stack: the frame of the glue is
 left out of stack traces, see L</"is_sdk_call">.
 
 =back
+
+=head2 register_template_package
+
+  Sentry::Internal::Stacktrace->register_template_package('Template::Document');
+
+For integrations of template engines that compile templates with string
+evals into a package of their own: frames of such code (perl names their
+file C<(eval N)>) are application code, the template being the
+application's. Code of other string evals is application code if the code
+that compiled it is: the file in the frame's name (C<(eval N)[FILE:LINE]>),
+else the file of the frame's package, if loaded (a library making
+subroutines with one as it loads, e.g. L<HTTP::Tiny>), else the code
+running the eval, if on the stack. Such frames have no source lines.
 
 =head2 is_sdk_call
 

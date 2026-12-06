@@ -43,6 +43,10 @@ Sentry::Internal::Exception->register_adapter(
   }
 );
 
+# Without FILE_INFO, a compiled template's code is named "(eval N)" in
+# Template::Document: still the application's template
+Sentry::Internal::Stacktrace->register_template_package('Template::Document');
+
 # Where Template Toolkit created its exceptions: [frames, variables]
 fieldhash my %Throw_of;
 
