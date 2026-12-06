@@ -798,6 +798,21 @@ describe 'Sentry::Scope' => sub {
         ];
     };
 
+    # Breadcrumbs given to a scope instead of added: behind their
+    # predecessor in the scope, without one before all others
+    it 'keep breadcrumbs that were not added in the place of their scope' =>
+      sub {
+        Sentry::Scope->get_global_scope->add_breadcrumb(crumb('global', 1));
+        Sentry::Scope->get_current_scope->breadcrumbs([crumb('given', 2)]);
+        push Sentry::Scope->get_current_scope->breadcrumbs->@*,
+        crumb('pushed', 4);
+
+        Sentry::Scope->get_current_scope->capture_message('given');
+
+        is_deeply sent_event($transport)->{breadcrumbs},
+        crumbs(crumb('given', 2), crumb('pushed', 4), crumb('global', 1));
+      };
+
     it 'link errors by the propagation context of the isolation scope' =>
       sub {
         my $context = Sentry::Scope->get_isolation_scope->propagation_context;

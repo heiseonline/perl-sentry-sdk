@@ -86,7 +86,7 @@ Revision history for Sentry-SDK
       integration) that dies or returns something other than the event or
       undef drops the event with an error in the log naming it, counted as
       callback_error in the client reports, as the spec's callback error
-      isolation says; before it dropped the event as an internal SDK error.
+      isolation says; 2.0.0 counted it as event_processor.
       Returning undef drops it as before (event_processor). before_send
       returning no event is a callback error as well.
     - The option pii_denylist names personal data (parameters, keys,

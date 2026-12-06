@@ -184,6 +184,15 @@ describe 'Sentry::SDK->capture_feedback' => sub {
       ];
   };
 
+  # The limit of the spec, not max_value_length
+  it 'sends messages up to 4096 characters whole' => sub {
+    init(max_value_length => 10);
+
+    Sentry::SDK->capture_feedback({ message => 'x' x 4096 });
+
+    is length $transport->feedback->[0]{contexts}{feedback}{message}, 4096;
+  };
+
   it 'validates what before_send_feedback returns' => sub {
     init(
       before_send_feedback => sub ($event, $hint) {

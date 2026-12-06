@@ -1711,7 +1711,8 @@ L</traces_sample_rate>. As the
 L<spec|https://develop.sentry.dev/sdk/foundations/client/#event-pipeline>
 orders it, sampling comes last, after the event processors,
 L</ignore_errors> and L</before_send>: an error they drop never counts for
-the session (see L</RELEASE HEALTH>), one sampling drops does.
+the session (see L</RELEASE HEALTH>), one sampling drops does. Sampling
+saves sending, not the work on the event before it.
 
 =head3 in_app_include, in_app_exclude
 

@@ -1223,6 +1223,28 @@ describe 'Sentry::Client' => sub {
         [{ headers => { Referer => 'ht...' } }, 'SE...', { x => 'yy...' },];
     };
 
+    it 'takes breadcrumbs given wrapped, before those of the scope' => sub {
+      my $scope = Sentry::Scope->new(client => $client);
+      $scope->add_breadcrumb({ message => 'scope', timestamp => 1 });
+
+      $client->capture_event(
+        {
+          message     => 'wrapped',
+          breadcrumbs =>
+            { values => [{ message => 'event', timestamp => 2 }] }
+        },
+        undef, $scope
+      );
+
+      is_deeply $transport->events_sent->[0]{breadcrumbs},
+        {
+          values => [
+            { message => 'event', timestamp => 2 },
+            { message => 'scope', timestamp => 1 }
+          ]
+        };
+    };
+
     it 'turns tags into strings of at most 200 characters' => sub {
       my $flag  = 1;
       my $scope = Sentry::Scope->new(

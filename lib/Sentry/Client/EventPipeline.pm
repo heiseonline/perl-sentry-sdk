@@ -182,9 +182,8 @@ sub _step_attach_stacktrace ($self, $event, $capture) {
 }
 
 # Event processors and hooks must see the frames as they are sent, not the
-# objects of the SDK. Only now: building the frames reads source files,
-# which events dropped by sampling or ignore_errors don't need. Copies: the
-# exception may come from the caller of capture_event.
+# objects of the SDK. Copies: the exception may come from the caller of
+# capture_event.
 sub _step_serialize_stacktraces ($self, $event, $capture) {
   for my $key (qw(exception threads)) {
     my $values = ref $event->{$key} eq 'HASH' && $event->{$key}{values};
@@ -311,7 +310,19 @@ sub _step_normalize ($self, $event, $capture) {
     if ref $sampling_context eq 'HASH'
     && exists $trace->{dynamic_sampling_context};
 
+  # The message of feedback has the limit of the spec (see the step
+  # validate), not max_value_length
+  my $message = _feedback($event)->{message};
+  _feedback(\%normalized)->{message} = $message
+    if defined $message && !ref $message && _type($event) eq 'feedback';
+
   return \%normalized;
+}
+
+sub _feedback ($event) {
+  my $contexts = $event->{contexts};
+  my $feedback = ref $contexts eq 'HASH' && $contexts->{feedback};
+  return ref $feedback eq 'HASH' ? $feedback : {};
 }
 
 sub _step_scrub ($self, $event, $capture) {

@@ -599,7 +599,8 @@ sub _remember_event_id ($self, $event_id) {
 }
 
 # Pairs of sort key and breadcrumb. Breadcrumbs that were not added (e.g.
-# given to new) stay behind their predecessor in the scope.
+# given to new) stay behind their predecessor in the scope; without one,
+# they come before the breadcrumbs of all scopes.
 sub _ordered ($breadcrumbs) {
   my $added = 0;
   return map { [$added = $Added{$_} // $added, $_] } $breadcrumbs->@*;
