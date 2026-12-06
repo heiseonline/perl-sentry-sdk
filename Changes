@@ -1014,6 +1014,18 @@ Revision history for Sentry-SDK
 
     Integrations
 
+    - DBI: names in double quotes of SQLite statements became "?" in span
+      names and db.query.text, e.g. those DBIx::Class writes with
+      quote_names: SELECT ?.? FROM ? ?. SQLite takes a double-quoted word
+      for a name, as the SQL standard, but for a string where an
+      expression may stand and no name matches
+      (https://www.sqlite.org/quirks.html#dblquote). It stays where only a
+      name may stand (qualified, after FROM, JOIN, INTO, UPDATE and AS, as
+      alias, as the columns of INSERT and SET), and is hidden where SQLite
+      could read it either way (e.g. WHERE "name" = ?). Brackets quote
+      names in SQL Server, Sybase and SQLite. The tables of the Queries
+      insight (sentry.domain) read the quotes of each database the same
+      way.
     - An HTTP::Tiny request whose response the application did not use
       (called in void context) was recorded as failed, without status.
     - GraphQL::Client: whether an event gets the GraphQL request that
