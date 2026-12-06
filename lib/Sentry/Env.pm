@@ -54,11 +54,16 @@ Sentry::Env - The SDK's environment variables, also in FastCGI requests
 
 =head1 DESCRIPTION
 
-Internal to the SDK. Reads the variables the SDK is configured with
-(C<SENTRY_*>, proxies) from C<%ENV>; those missing there, e.g. because a
-FastCGI request has replaced C<%ENV>, from the environment of the process
-when the SDK was loaded. Deleting a variable from C<%ENV> therefore does
-not unset it; setting it empty does.
+Reads the variables the SDK is configured with (C<SENTRY_*>, proxies)
+from C<%ENV>; those missing there, e.g. because a FastCGI request has
+replaced C<%ENV>, from the environment of the process when the SDK was
+loaded. Deleting a variable from C<%ENV> therefore does not unset it;
+setting it empty does.
+
+Framework plugins that combine their own configuration with the SDK's
+variables (say, a configuration file first, then C<SENTRY_ENVIRONMENT>)
+read the variables with L</get>, so that they see the same values as the
+SDK, also in FastCGI requests.
 
 =head1 FUNCTIONS
 
@@ -73,7 +78,7 @@ The value of the variable, C<undef> if it is unset or empty.
   my $enabled = Sentry::Env::flag(Sentry::Env::get('SENTRY_DEBUG'));
 
 The value as native boolean if it is one, a L<JSON::PP::Boolean> or one of
-the words of sentry-python (C<true>, C<t>, C<yes>, C<y>, C<on>, C<1>,
-C<false>, C<f>, C<no>, C<n>, C<off>, C<0>, any case); C<undef> otherwise.
+the words C<true>, C<t>, C<yes>, C<y>, C<on>, C<1>, C<false>, C<f>, C<no>,
+C<n>, C<off>, C<0> (any case); C<undef> otherwise.
 
 =cut

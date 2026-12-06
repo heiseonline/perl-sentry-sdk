@@ -33,6 +33,10 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Sentry::Env is public: framework plugins that combine their own
+      configuration with SENTRY_* variables read them with
+      Sentry::Env::get, which also finds the variables of the process in
+      FastCGI requests that replace %ENV.
     - Attributes on scopes, as the attributes spec requires:
       Sentry::Scope->set_attribute, set_attributes and remove_attribute,
       and Sentry::SDK->set_attributes for the isolation scope. Logs,
