@@ -55,6 +55,23 @@ describe 'Sentry::AtExit' => sub {
       [0, ['exiting: no', 'exiting: yes', 'not stopped']];
   };
 
+  # A server's handler set with local is gone once the process left the
+  # server's code, before the END blocks of the application run; those run
+  # before the SDK's
+  it 'lets a stopping process reach them, though signalled before' => sub {
+    is_deeply exited(<<~'PERL'),
+      Sentry::AtExit->register(100, 'step', sub { say 'step' });
+      END { kill USR1 => $$; say 'signalled' }
+      sub serve {
+        local $SIG{USR1} = sub { say 'stopping' };
+        Sentry::Runtime->stops_gracefully_on('USR1');
+        kill USR1 => $$;
+      }
+      serve();
+      PERL
+      [0, ['stopping', 'signalled', 'step']];
+  };
+
   # Each step leaves what is the parent's alone (see Sentry::Process)
   it 'runs them in a forked child as well, after the fork resets' => sub {
     is_deeply exited(<<~'PERL'),

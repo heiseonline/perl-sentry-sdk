@@ -34,11 +34,17 @@ END { mark('exited') }
 use Sentry::SDK;
 use Time::HiRes;
 
-# Before the SDK's: the process has left its loop
-END { mark('exiting') }
+# Before the SDK's: the process has left its loop. Stays there while the
+# test holds it (at most 30 seconds, for a test that failed before).
+END {
+  mark('exiting');
+  my $until = Time::HiRes::time + 30;
+  Time::HiRes::sleep(0.01)
+    while -e "$ENV{SENTRY_TEST_DIR}/hold_exit" && Time::HiRes::time < $until;
+}
 
-sub mark ($what) {
-  open my $fh, '>', "$ENV{SENTRY_TEST_DIR}/$what.$$" or die $!;
+sub mark ($what, $pid = $$) {
+  open my $fh, '>', "$ENV{SENTRY_TEST_DIR}/$what.$pid" or die $!;
   close $fh;
 }
 
@@ -59,6 +65,13 @@ Sentry::SDK->logger->info('manager');
 
 # In each worker: its loop is the one of the manager
 Mojo::IOLoop->next_tick(sub { Sentry::SDK->capture_message('worker') });
+
+# The manager counts a worker once it has read its first heartbeat: one
+# that exits before (e.g. at its accepts limit) failed to start, and the
+# manager shuts down
+hook before_server_start => sub ($server, $) {
+  $server->on(heartbeat => sub ($server, $pid) { mark('counted', $pid) });
+};
 
 get '/die' => sub ($c) { die "boom\n" };
 # Tells the test that the worker has the request
@@ -92,11 +105,17 @@ sub received ($sentry) {
   return [grep { $_->{envelope} } $sentry->requests->@*];
 }
 
-# The workers that started so far
+# The workers that started so far and that the manager counts, by pid
 sub workers ($sentry) {
-  return
-    scalar uniq map { payload($_)->{tags}{process} }
+  my @started = uniq map { payload($_)->{tags}{process} }
     grep { (payload($_)->{message} // '') eq 'worker' } received($sentry)->@*;
+  return grep { -e "$Dir/counted.$_" } @started;
+}
+
+# Waits until $count workers started and the manager counts them, at most
+# $timeout seconds; returns whether they did
+sub started ($sentry, $count, $timeout = 10) {
+  return !!wait_until(sub { workers($sentry) >= $count }, $timeout);
 }
 
 # Returns the pid of the manager and the server's URL once $workers workers
@@ -107,7 +126,8 @@ sub start_server ($sentry, $workers, @options) {
   open my $fh, '>', $app or die $!;
   print {$fh} $APP;
   close $fh;
-  unlink "$Dir/server.err", "$Dir/slow", "$Dir/unblock";
+  unlink "$Dir/server.err", "$Dir/slow", "$Dir/unblock", "$Dir/hold_exit",
+    glob "$Dir/{counted,exiting,exited}.*";
 
   my $listen = IO::Socket::INET->new(
     LocalAddr => '127.0.0.1',
@@ -134,8 +154,7 @@ sub start_server ($sentry, $workers, @options) {
   my $url = 'http://127.0.0.1:' . $listen->sockport;
   close $listen;
 
-  $sentry->wait_until(sub { workers($sentry) >= $workers }, _STARTUP_TIMEOUT);
-  if (workers($sentry) < $workers) {
+  if (!started($sentry, $workers, _STARTUP_TIMEOUT)) {
     kill 'KILL', -$pid;
     waitpid $pid, 0;
     die 'The server did not start: ', slurp("$Dir/server.err");
@@ -300,8 +319,13 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
   it 'sends the events of a worker that reached its accepts limit' => sub {
     my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1, '-a', 1);
-    my @statuses = map { get("$url/die") } 1 .. 2;
-    my $stderr   = stop_server($pid, 'QUIT');
+    my @statuses = get("$url/die");
+
+    # Else the replacement could get the request before the manager counts
+    # it, and exit at its limit before as well
+    started($sentry, 2) or die "No worker replaced the first one\n";
+    push @statuses, get("$url/die");
+    my $stderr = stop_server($pid, 'QUIT');
 
     is_deeply [\@statuses, of_requests(received($sentry)), $stderr],
       [
@@ -325,10 +349,7 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       # answer
       my $sentry = Sentry::Test::Server->start;
       my ($pid, $url) = start_server($sentry, 1, '-a', 1);
-      my ($worker)
-      = map { payload($_)->{tags}{process} }
-      received_with($sentry,
-        sub ($payload, $) { ($payload->{message} // '') eq 'worker' });
+      my ($worker) = workers($sentry);
       $sentry->hold;
       my $status = get("$url/die");
 
@@ -358,20 +379,52 @@ describe 'Mojolicious::Plugin::SentrySDK under Mojo::Server::Prefork' => sub {
       };
       };
 
+  # Prefork set the QUIT handler of the worker within the manager's local:
+  # perl undoes it as the worker leaves its loop, before the END blocks of
+  # the application, which run before the SDK's
+  it 'lets a worker leaving its loop send, though told to stop' => sub {
+    my $sentry = Sentry::Test::Server->start;
+    my ($pid, $url) = start_server($sentry, 1, '-a', 1);
+    my ($worker) = workers($sentry);
+    open my $fh, '>', "$Dir/hold_exit" or die $!;
+    close $fh;
+    my $status = get("$url/die");
+    wait_until(sub { -e "$Dir/exiting.$worker" })
+      or die "The worker did not reach its exit\n";
+    kill 'QUIT', $worker;
+    unlink "$Dir/hold_exit";
+    my $stderr = stop_server($pid, 'QUIT');
+
+    is_deeply {
+      status   => $status,
+      requests => of_requests(received($sentry)),
+      exited   => !!-e "$Dir/exited.$worker",
+      stderr   => $stderr,
+      },
+      {
+        status   => 500,
+        requests => [['event', 'boom'], ['transaction', 'GET /die']],
+        exited   => !!1,
+        stderr   => '',
+      };
+  };
+
   it 'sends the events of a worker stopped for missing heartbeats' => sub {
     my $sentry = Sentry::Test::Server->start;
     my ($pid, $url) = start_server($sentry, 1, '-H', 2);
     my $response = request_in_background("$url/block");
 
     # The manager replaces it, without being told to stop
-    $sentry->wait_until(sub { workers($sentry) == 2 });
+    started($sentry, 2) or die "No worker replaced the blocked one\n";
     open my $fh, '>', "$Dir/unblock" or die $!;
     close $fh;
     my $status = $response->();
     my $stderr = stop_server($pid, 'QUIT');
 
-    is_deeply [$status, workers($sentry), of_requests(received($sentry)),
-      $stderr],
+    is_deeply [
+      $status,                        scalar workers($sentry),
+      of_requests(received($sentry)), $stderr
+      ],
       ['ok', 2, [['transaction', 'GET /block']], ''];
   };
 };
