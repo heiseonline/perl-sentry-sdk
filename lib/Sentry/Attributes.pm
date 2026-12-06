@@ -17,11 +17,32 @@ our @EXPORT_OK = qw(header_attributes typed_attribute typed_attributes);
 # JSON encoder in use would make of it. Perls before 5.36 also take a
 # number that was interpolated into a string for a string.
 
-# The attributes as the protocol sends them: { value => ..., type => ... }.
-# Undefined values are left out.
+# The attributes as the protocol sends them: { value => ..., type => ... },
+# with the unit of a value given with one. Empty values (undef, '', [])
+# are left out, as the spec demands:
+# https://develop.sentry.dev/sdk/telemetry/spans/#attribute-conventions
 sub typed_attributes ($attributes) {
   return { map { ($_ => typed_attribute($attributes->{$_})) }
-    grep { defined $attributes->{$_} } keys $attributes->%* };
+    grep { !_is_empty(_value_of($attributes->{$_})) } keys $attributes->%* };
+}
+
+# A hash of just value and unit (or value alone) is a value with its unit:
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#setting-attributes
+sub _has_unit ($value) {
+  return !!0 if ref $value ne 'HASH' || !exists $value->{value};
+  my @others = grep { $_ ne 'value' && $_ ne 'unit' } keys $value->%*;
+  return !@others;
+}
+
+sub _value_of ($value) {
+  return _has_unit($value) ? $value->{value} : $value;
+}
+
+sub _is_empty ($value) {
+  return
+       !defined $value
+    || (ref $value eq 'ARRAY' && !$value->@*)
+    || (!ref $value && $value eq '');
 }
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#http-headers: lowercase
@@ -38,6 +59,13 @@ sub _strings ($value) {
 }
 
 sub typed_attribute ($value) {
+  if (_has_unit($value)) {
+    my $unit = $value->{unit};
+    return {
+      typed_attribute($value->{value})->%*,
+      defined $unit ? (unit => "$unit") : (),
+    };
+  }
   my $type = _type($value);
   return { value => _value($value, $type), type => $type } if defined $type;
 
@@ -109,11 +137,13 @@ Sentry::Attributes - Internal: typed attributes of logs, metrics and spans
 
 Internal; not part of the public API, may change without notice. Turns
 plain attribute values (C<typed_attributes>, one by C<typed_attribute>) into the
-L<typed attributes|https://develop.sentry.dev/sdk/telemetry/attributes/>
-of logs and metrics: strings, integers, doubles, booleans (JSON booleans
-and references to scalars, as in events) and lists of one of them. A value
+L<typed attributes|https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/>
+of logs, metrics and spans: strings, integers, doubles, booleans (JSON
+booleans and references to scalars, as in events) and lists of one of
+them, a hash of C<value> and C<unit> as the value with its unit. A value
 is typed by how it was made (a string or a number), not by what it looks
-like; other data is sent as text. C<header_attributes> names HTTP
+like; other data is sent as text. Empty values (C<undef>, C<''>, C<[]>)
+are left out. C<header_attributes> names HTTP
 headers as span attributes.
 
 =cut
