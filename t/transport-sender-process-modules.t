@@ -31,19 +31,17 @@ use constant SENTRY_MODULES => [
     Logger
     Process
     Process/Value
-    Runtime
     Steps
-    Transport
     Transport/Backoff
     Transport/ClientReports
     Transport/Connection
-    Transport/Http
+    Transport/Delivery
+    Transport/Delivery/HttpTiny
+    Transport/Protocol
     Transport/RateLimits
     Transport/Request
     Transport/Response
     Transport/Retry
-    Transport/Sender/HttpTiny
-    Transport/Sender/Mojo
     Transport/SenderProcess/Frame
     Transport/SenderProcess/Main
     Transport/State

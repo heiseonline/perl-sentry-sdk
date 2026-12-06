@@ -1,7 +1,7 @@
-package Sentry::Transport::Sender::Mojo;
-use Sentry::Base -base;
+package Sentry::Transport::Delivery::Mojo;
+use Sentry::Base 'Sentry::Transport::Delivery';
 
-use List::Util                  qw(max none);
+use List::Util                  qw(none);
 use Sentry::Deadline            ();
 use Sentry::Logger              qw(logger);
 use Sentry::Process             ();
@@ -13,10 +13,9 @@ use Sentry::Transport::Retry    ();
 # wait for Sentry. Only for applications that run Mojo::IOLoop anyway: never
 # loads Mojolicious unless the loop runs, and uses only API that
 # Mojolicious 8.0 already had. Everything else is sent by the blocking
-# sender.
+# delivery.
 
-use constant _MAX_PENDING     => 30;
-use constant _DEFAULT_TIMEOUT => 2;
+use constant _MAX_PENDING => 30;
 
 # Generous: they only bound the pending requests. A handler blocking the
 # loop must not make a healthy Sentry look unreachable.
@@ -57,6 +56,9 @@ use constant _CLIENT_API => (
 );
 
 has connection => undef;    # Sentry::Transport::Connection
+
+# The application does not wait for requests in the background
+has waited => !!0;
 
 # The proxy and the certificates of the connection, nothing of the
 # environment: neither MOJO_INSECURE nor MOJO_CA_FILE nor MOJO_MAX_REDIRECTS
@@ -102,7 +104,7 @@ sub _drop_body ($tx, @) {
 }
 
 # The requests sent in the background (id => Sentry::Deadline by which
-# they have called back), of all senders of the process. A callback whose
+# they have called back), of all Mojo deliveries of the process. A callback whose
 # requests are no longer these is one of a parent process or of a loop
 # since reset: a forked child starts afresh.
 my $Requests = Sentry::Process->per_process(sub { {} });
@@ -116,7 +118,7 @@ my $Loop
   = Sentry::Process->per_process(sub { { iterates => !!0, probing => !!0 } });
 
 my ($Loop_api_checked, $Client_api_checked);
-my $Unusable;    # why the blocking sender sends everything
+my $Unusable;    # why the blocking delivery sends everything
 
 # Requests sent before are forgotten: their callbacks are ignored
 sub _start_afresh () {
@@ -157,8 +159,16 @@ sub reset_process_state ($package) {
   return;
 }
 
-# Whether requests sent now go out in the background
-sub is_usable ($package) {
+# Whether requests sent now go out in the background. A failure to tell
+# disables it.
+sub is_usable ($self) {
+  my $usable = eval { _is_usable() };
+  return !!$usable if defined $usable;
+  __PACKAGE__->disable("Checking the loop failed: $@");
+  return !!0;
+}
+
+sub _is_usable () {
   return 0 if defined $Unusable;
 
   # Loaded by the application, e.g. by Mojolicious; never by the SDK
@@ -169,14 +179,14 @@ sub is_usable ($package) {
   # Part of Mojolicious, so installed with the running loop; an application
   # that did not load it would otherwise wait for every event
   if (!$INC{'Mojo/UserAgent.pm'} && !eval { require Mojo::UserAgent; 1 }) {
-    $package->disable("Loading Mojo::UserAgent failed: $@");
+    __PACKAGE__->disable("Loading Mojo::UserAgent failed: $@");
     return 0;
   }
   return 0 if !_check_api(\$Client_api_checked, _CLIENT_API);
   my $loop = $Loop->get;
   return 1 if $loop->{iterates};
 
-  # Until then, the blocking sender sends. A tick run in a forked child
+  # Until then, the blocking delivery sends. A tick run in a forked child
   # tells the child's loop, not this one.
   if (!$loop->{probing}) {
     $loop->{probing} = !!1;
@@ -185,8 +195,8 @@ sub is_usable ($package) {
   return 0;
 }
 
-# Whether it rejects further requests
-sub is_full ($package) {
+# Whether it rejects further requests: process-wide, like the loop
+sub is_full ($self) {
   return _pending() >= _MAX_PENDING;
 }
 
@@ -214,7 +224,7 @@ sub _check_api ($checked, @api) {
   return !!$fits;
 }
 
-# After a failure the blocking sender takes over for good
+# After a failure the blocking delivery takes over for good
 sub disable ($package, $reason) {
   chomp $reason;
   logger->warn("Not sending in the background of Mojo::IOLoop: $reason",
@@ -224,30 +234,25 @@ sub disable ($package, $reason) {
   return;
 }
 
-# Returns the requests that were rejected. Dies if it cannot send at all.
-sub send ($self, @requests) {
-  die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
-    if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
-  _watch_reset();
+# False if full, or if it cannot send at all: it is disabled then
+sub send ($self, $request) {
+  return !!0 if $self->is_full;
 
-  my @rejected;
-  for my $request (@requests) {
-    if (_pending() >= _MAX_PENDING) {
-      push @rejected, $request;
-      next;
-    }
-
-    my $pending = $Requests->get;
-    my $id      = ++$Last_id;
+  my $pending = $Requests->get;
+  my $id      = ++$Last_id;
+  my $sent    = eval {
+    die "Mojo::IOLoop::TLS cannot do TLS: IO::Socket::SSL 2.009+ required\n"
+      if $self->connection->is_https && !Mojo::IOLoop::TLS->can_tls;
+    _watch_reset();
     $pending->{$id} = Sentry::Deadline->after(_GIVE_UP_AFTER);
-    next if eval { $self->_post($request, $pending, $id); 1 };
+    $self->_post($request, $pending, $id);
+    1;
+  };
+  return !!1 if $sent;
 
-    my $error = $@;
-    delete $pending->{$id};
-    die $error;
-  }
-
-  return @rejected;
+  __PACKAGE__->disable($@);
+  delete $pending->{$id};
+  return !!0;
 }
 
 # A request failing without response may be posted again after a pause
@@ -276,7 +281,8 @@ sub _post ($self, $request, $pending, $id) {
 # which a failure must not reach: the request then ends.
 sub _retry_later ($self, $request, $pending, $id, $response) {
   my $scheduled = eval {
-    my $pause = $request->retry_pause($response) // return undef;
+    my $pause = $request->retry_pause($response, $self->waited)
+      // return undef;
     logger->log(
       sprintf(
         'Sending %s failed: %s, retrying in %.1fs',
@@ -336,6 +342,10 @@ use constant _TRANSIENT_ERROR => qr{
   )\z
 }x;
 
+# A handler blocking the loop lets these expire as well: they say nothing
+# about Sentry
+use constant _TIMEOUT => qr/\A(?:Connect|Inactivity|Request) timeout\z/;
+
 sub _is_transient ($error) {
   return !!0 if !defined $error;
   my ($socket_error) = $error =~ /\ACan't connect: (.*)\z/s;
@@ -347,18 +357,18 @@ sub _read_response ($tx) {
   my $res   = $tx->res;
   my $error = ($res->error // {})->{message};
   return Sentry::Transport::Response->new(
-    status      => $res->code,
-    error       => $error,
-    transient   => _is_transient($error),
-    rate_limits => $res->headers->header('X-Sentry-Rate-Limits'),
-    retry_after => $res->headers->header('Retry-After'),
+    status       => $res->code,
+    error        => $error,
+    transient    => _is_transient($error),
+    inconclusive => !!(defined $error && $error =~ _TIMEOUT),
+    rate_limits  => $res->headers->header('X-Sentry-Rate-Limits'),
+    retry_after  => $res->headers->header('Retry-After'),
   );
 }
 
-sub flush ($package, $timeout = undef) {
+sub flush ($self, $deadline) {
   return 1 if _pending() == 0;
 
-  my $deadline = Sentry::Deadline->after(max 0, $timeout // _DEFAULT_TIMEOUT);
   while (_pending() > 0 && !Mojo::IOLoop->is_running) {
     last if $deadline->has_passed;
     my $remaining = $deadline->remaining;
@@ -378,18 +388,21 @@ sub flush ($package, $timeout = undef) {
 
 =head1 NAME
 
-Sentry::Transport::Sender::Mojo - Internal: posts envelopes in the background of Mojo::IOLoop
+Sentry::Transport::Delivery::Mojo - Internal: posts envelopes in the background of Mojo::IOLoop
 
 =head1 DESCRIPTION
 
-Internal sender of L<Sentry::Transport::Http>. Inside a running
+Internal L<Sentry::Transport::Delivery> of L<Sentry::Transport::Http>. Inside a running
 L<Mojo::IOLoop>, envelopes are posted with L<Mojo::UserAgent> without
 waiting for the response, at most 30 at a time, through the proxy and with
 the certificates of its L<Sentry::Transport::Connection>. Redirects are not
 followed. A request failing without response for a transient reason is
 posted again once its L<Sentry::Transport::Retry> paused, on a timer of
-the loop, and counts as pending until then. If the API it relies on is missing or fails, it warns once and
-the blocking sender sends everything.
+the loop, and counts as pending until then. Its timeouts are
+L<inconclusive|Sentry::Transport::Response/"inconclusive">: a handler
+blocking the loop lets them expire as well. If the API it relies on is
+missing or fails, it warns once and the blocking delivery sends
+everything.
 
 Certificates are verified: C<insecure> is off whatever C<MOJO_INSECURE>
 says. Mojolicious versions with C<tls_options> get the verification mode

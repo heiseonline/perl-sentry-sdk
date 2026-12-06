@@ -8,7 +8,7 @@ use IO::Compress::Gzip qw(gzip);
 use Local::HttpServer;
 use Mock::Mojo::Response;
 use Mock::Mojo::UserAgent;
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use Mojo::IOLoop;
 use Mojo::Server::Daemon;
 use Mojo::UserAgent ();
@@ -17,11 +17,12 @@ use Local::Mock     qw(hide stub wrap);
 use Mock::Mojo::Transaction;
 use POSIX ();
 use Sentry::Clock;
+use Sentry::Deadline;
 use Sentry::DSN;
 use Sentry::Envelope;
 use Sentry::Transport::Connection;
 use Sentry::Transport::Http;
-use Sentry::Transport::Sender::Mojo;
+use Sentry::Transport::Delivery::Mojo;
 use Sentry::Transport::State;
 use Time::HiRes;
 
@@ -68,7 +69,7 @@ sub on_ticks (@callbacks) {
 
 # Runs $cb in an event loop the sender has seen iterating
 sub in_loop ($cb) {
-  return on_ticks(sub { Sentry::Transport::Sender::Mojo->is_usable }, $cb);
+  return on_ticks(sub { Sentry::Transport::Delivery::Mojo->is_usable }, $cb);
 }
 
 # A Sentry receiving envelopes
@@ -78,7 +79,7 @@ sub sentry ($received) {
   $app->routes->post(
     '/api/1/envelope' => sub ($c) {
       push $received->@*,
-        Mock::Sentry::Sender::parse_envelope($c->req->body)
+        Mock::Sentry::Delivery::parse_envelope($c->req->body)
         ->{items}[0]{payload};
       $c->render(json => { id => 'x' });
     }
@@ -91,7 +92,7 @@ sub sentry ($received) {
   return $daemon;
 }
 
-describe 'Sentry::Transport::Sender::Mojo' => sub {
+describe 'Sentry::Transport::Delivery::Mojo' => sub {
   my ($http, $blocking, $transport);
 
   # [requests of the loop sender in the background, of the blocking one]
@@ -100,14 +101,14 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   };
 
   before each => sub {
-    Sentry::Transport::Sender::Mojo->reset_process_state;
+    Sentry::Transport::Delivery::Mojo->reset_process_state;
     Sentry::Transport::State->reset_all;
     $http      = Mock::Mojo::UserAgent->new(defer => 1);
-    $blocking  = Mock::Sentry::Sender->new;
+    $blocking  = Mock::Sentry::Delivery->new;
     $transport = Sentry::Transport::Http->new(
-      dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-      _sender      => $blocking,
-      _loop_sender => Sentry::Transport::Sender::Mojo->new(
+      dsn            => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+      _delivery      => $blocking,
+      _loop_delivery => Sentry::Transport::Delivery::Mojo->new(
         _http      => $http,
         connection => connection()
       ),
@@ -170,7 +171,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     before each => sub {
       @due = ();
       stub('Sentry::Util', 'random', sub () {0.5});
-      $later = stub('Sentry::Transport::Sender::Mojo',
+      $later = stub('Sentry::Transport::Delivery::Mojo',
         '_later', sub ($sender, $seconds, $cb) { push @due, $cb });
       $http->defer(0);
     };
@@ -189,12 +190,12 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     it 'sends again after the pause, pending until then' => sub {
       $http->responses([$refused->(), response()]);
       in_loop(sub { send_event($transport) });
-      my @before = ($sent->(), Sentry::Transport::Sender::Mojo::_pending());
+      my @before = ($sent->(), Sentry::Transport::Delivery::Mojo::_pending());
       $run_due->();
 
       is_deeply [
         @before, $sent->(), $paused->(),
-        Sentry::Transport::Sender::Mojo::_pending(),
+        Sentry::Transport::Delivery::Mojo::_pending(),
         $transport->client_reports->discarded_events
         ],
         [[1, 0], 1, [2, 0], [0.2], 0, []];
@@ -231,7 +232,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
     it 'ends the request if scheduling the retry dies' => sub {
       $http->responses([$refused->()]);
-      stub('Sentry::Transport::Sender::Mojo',
+      stub('Sentry::Transport::Delivery::Mojo',
         '_later', sub (@) { die "no timer\n" });
       my $stderr = stderr_of {
         in_loop(sub { send_event($transport) })
@@ -240,7 +241,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       is_deeply [
         $sent->(),
         [$stderr =~ /Retrying failed: no timer/g],
-        Sentry::Transport::Sender::Mojo::_pending(),
+        Sentry::Transport::Delivery::Mojo::_pending(),
         $transport->client_reports->discarded_events
         ],
         [
@@ -265,17 +266,17 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         $run_due->();
       };
       my ($usable)
-        = in_loop(sub { Sentry::Transport::Sender::Mojo->is_usable });
+        = in_loop(sub { Sentry::Transport::Delivery::Mojo->is_usable });
 
       is_deeply [
         $posts,
         $usable,
         [$stderr =~ /Sending again failed: broken/g],
-        Sentry::Transport::Sender::Mojo::_pending(),
+        Sentry::Transport::Delivery::Mojo::_pending(),
         $transport->client_reports->discarded_events
         ],
         [
-          2, 0, ['Sending again failed: broken'],
+          2, !!0, ['Sending again failed: broken'],
           0, [{ reason => 'network_error', category => 'error', quantity => 1 }]
         ];
     };
@@ -297,7 +298,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
     describe 'tells transient failures from final ones' => sub {
       my $transient = sub ($message, $code = undef) {
-        return Sentry::Transport::Sender::Mojo::_response(
+        return Sentry::Transport::Delivery::Mojo::_response(
           Mock::Mojo::Transaction->new(
             req => undef,
             res => response(code => $code, error => { message => $message })
@@ -336,12 +337,36 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
           [!!0, !!0, !!0, !!0, !!0];
         };
     };
+
+    # A handler blocking the loop lets the timeouts expire as well, so only
+    # they leave the backoff alone
+    it 'tells failures that say nothing about Sentry' => sub {
+      my @errors = (
+        'Connect timeout',
+        'Inactivity timeout',
+        'Request timeout',
+        "Can't connect: Connection refused",
+        'Premature connection close',
+      );
+
+      is_deeply [
+        map {
+          Sentry::Transport::Delivery::Mojo::_response(
+            Mock::Mojo::Transaction->new(
+              req => undef,
+              res => response(error => { message => $_ })
+            )
+          )->inconclusive
+        } @errors
+        ],
+        [!!1, !!1, !!1, !!0, !!0];
+    };
   };
 
   it 'pauses before a retry on a timer of the loop' => sub {
     my $timers = stub('Mojo::IOLoop', 'timer', sub (@) {'id'});
     my $cb     = sub { };
-    Sentry::Transport::Sender::Mojo->new(connection => connection())
+    Sentry::Transport::Delivery::Mojo->new(connection => connection())
       ->_later(0.2, $cb);
 
     is_deeply $timers->calls, [['Mojo::IOLoop', 0.2, $cb]];
@@ -349,16 +374,17 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
   it 'retries a connection closed without response, losing nothing' => sub {
     my $server = Local::HttpServer->start('', Local::HttpServer->ok);
-    stub('Sentry::Transport::Sender::Mojo',
+    stub('Sentry::Transport::Delivery::Mojo',
       '_later',
       sub ($sender, $seconds, $cb) { Mojo::IOLoop->timer(0 => $cb) });
     my $transport = Sentry::Transport::Http->new(
       dsn =>
         Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1'),
-      _sender => $blocking,
+      _delivery => $blocking,
     );
     in_loop(sub { send_event($transport) });
-    my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
+    my $flushed
+      = Sentry::Transport::Delivery::Mojo->flush(Sentry::Deadline->after(5));
 
     is_deeply [
       $flushed,  scalar $server->requests->@*,
@@ -379,6 +405,16 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
         is_deeply [$sent->(), [$stderr =~ /lacks header/g]],
         [[0, 2], ['lacks header']];
+      };
+
+    it 'warns once if asking the loop dies and leaves sending to the blocking'
+      . ' sender' => sub {
+        stub('Mojo::IOLoop', 'is_running', sub (@) { die "broken\n" });
+
+        my $stderr = stderr_of { send_event($transport) for 1 .. 2 };
+
+        is_deeply [$sent->(), [$stderr =~ /Checking the loop failed: broken/g]],
+        [[0, 2], ['Checking the loop failed: broken']];
       };
 
     it
@@ -446,18 +482,18 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         $http->respond;
       };
       my ($usable)
-      = in_loop(sub { Sentry::Transport::Sender::Mojo->is_usable });
+      = in_loop(sub { Sentry::Transport::Delivery::Mojo->is_usable });
 
       is_deeply [
         $sent->(),
         $usable,
         [$stderr =~ /Reading the response failed: drift/g],
         $transport->client_reports->discarded_events,
-        $transport->_state->backoff->_failures
+        $transport->_protocol->state->backoff->_failures
       ],
       [
         [1, 0],
-        0,
+        !!0,
         ['Reading the response failed: drift'],
         [{
           reason => 'internal_sdk_error', category => 'error', quantity => 1 }],
@@ -471,7 +507,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       = (1, 3, '/env-ca.pem', 300);
 
     my $configured = sub (%options) {
-      my $ua = Sentry::Transport::Sender::Mojo->new(
+      my $ua = Sentry::Transport::Delivery::Mojo->new(
         connection => connection(%options))->_http;
       return {
         insecure           => $ua->insecure,
@@ -534,7 +570,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         = Local::HttpServer->start(join "\r\n", $status_line, @headers,
           'Content-Length: ' . length $compressed,
           '', $compressed);
-      my $ua = Sentry::Transport::Sender::Mojo->new(
+      my $ua = Sentry::Transport::Delivery::Mojo->new(
         connection => connection(url => $server->url('/api/1')))->_http;
 
       my $res;
@@ -608,8 +644,9 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       is_deeply [
         in_child(sub {
           my $started = Time::HiRes::time;
-          my $flushed = Sentry::Transport::Sender::Mojo->flush(5);
-          my $waited  = Time::HiRes::time - $started;
+          my $flushed = Sentry::Transport::Delivery::Mojo->flush(
+            Sentry::Deadline->after(5));
+          my $waited = Time::HiRes::time - $started;
           in_loop(sub { send_event($transport) });
           ($flushed, $waited < 4, $sent->());
         })
@@ -653,7 +690,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
         dsn => Sentry::DSN->parse(
           'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
         ),
-        _sender => $blocking,
+        _delivery => $blocking,
       );
     };
 
@@ -715,7 +752,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       dsn => Sentry::DSN->parse(
         'http://key@127.0.0.1:' . $daemon->ports->[0] . '/1'
       ),
-      _sender => $blocking,
+      _delivery => $blocking,
     );
 
     in_loop(sub { send_event($transport) for 1 .. 3 });
@@ -731,7 +768,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
 
   it 'sends right away once the application says the loop iterates' => sub {
     on_ticks(sub {
-      Sentry::Transport::Sender::Mojo->loop_iterates;
+      Sentry::Transport::Delivery::Mojo->loop_iterates;
       send_event($transport);
     });
 
@@ -750,7 +787,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       $app->log->level('fatal');
       $app->routes->get(
         '/capture' => sub ($c) {
-          Sentry::Transport::Sender::Mojo->loop_iterates;
+          Sentry::Transport::Delivery::Mojo->loop_iterates;
           send_event($transport, { message => 'hanging' });
           $c->render(text => 'captured');
         }
@@ -796,7 +833,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
       my $transport = Sentry::Transport::Http->new(
         dsn =>
           Sentry::DSN->parse('https://key@127.0.0.1:' . $server->port . '/1'),
-        _sender => $blocking,
+        _delivery => $blocking,
         %options
       );
       my $stderr = stderr_of {
@@ -823,8 +860,9 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     in_loop(sub { send_event($transport) });
 
     my $started = Time::HiRes::time;
-    my $flushed = Sentry::Transport::Sender::Mojo->flush(0.2);
-    my $waited  = Time::HiRes::time - $started;
+    my $flushed
+      = Sentry::Transport::Delivery::Mojo->flush(Sentry::Deadline->after(0.2));
+    my $waited = Time::HiRes::time - $started;
 
     is_deeply [$flushed, $waited >= 0.2 && $waited < 3], [!!0, 1];
   };

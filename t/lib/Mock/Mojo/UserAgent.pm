@@ -4,7 +4,7 @@ use Mojo::Base -base, -signatures;
 use Mock::Mojo::Request;
 use Mock::Mojo::Response;
 use Mock::Mojo::Transaction;
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 
 has requests => sub { [] };
 
@@ -18,7 +18,7 @@ has defer     => 0;
 has _deferred => sub { [] };
 
 sub post ($self, $url, $headers, $body, $cb = undef) {
-  my $envelope = Mock::Sentry::Sender::parse_envelope($body);
+  my $envelope = Mock::Sentry::Delivery::parse_envelope($body);
   push $self->requests->@*,
     {
       url        => $url,

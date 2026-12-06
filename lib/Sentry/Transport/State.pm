@@ -34,11 +34,21 @@ sub new ($class, @args) {
 
 my %States;    # sentry URL => state of the process
 
+Sentry::Process->register_reset(
+  Sentry::Process::RESET_TELEMETRY,
+  __PACKAGE__,
+  sub {
+    for my $url (keys %States) {
+      my $parent = $States{$url};
+      $States{$url}
+        = __PACKAGE__->new(map { ($_ => $parent->$_) } qw(backoff rate_limits));
+    }
+  }
+);
+
 sub for_url ($class, $url) {
-  my $state = $States{$url};
-  return $state if $state && $state->is_current;
-  return $States{$url} = $class->new(
-    $state ? (map { ($_ => $state->$_) } qw(backoff rate_limits)) : ());
+  Sentry::Process->detect_fork;
+  return $States{$url} //= $class->new;
 }
 
 # Until when (monotonic) the process drops traces on its own: Sentry

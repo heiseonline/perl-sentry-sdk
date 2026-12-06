@@ -2,19 +2,19 @@ package Mojolicious::Plugin::SentrySDK;
 use Mojo::Base 'Mojolicious::Plugin', -signatures;
 
 use Mojolicious;
-use Hash::Util::FieldHash           qw(fieldhash);
-use List::Util                      qw(any);
-use Mojo::IOLoop                    ();
-use Scalar::Util                    qw(weaken);
-use Sentry::Integration::DieHandler ();
-use Sentry::Runtime                 qw(MOJO PSGI);
-use Sentry::Scope                   ();
-use Sentry::SDK                     ();
-use Sentry::Transport::Sender::Mojo ();
-use Sentry::Web::Request            qw(guarded http_transaction_name);
-use Sentry::Web::RequestData::Mojo  ();
-use Sentry::Stacktrace              ();
-use Sub::Util                       qw(set_subname subname);
+use Hash::Util::FieldHash             qw(fieldhash);
+use List::Util                        qw(any);
+use Mojo::IOLoop                      ();
+use Scalar::Util                      qw(weaken);
+use Sentry::Integration::DieHandler   ();
+use Sentry::Runtime                   qw(MOJO PSGI);
+use Sentry::Scope                     ();
+use Sentry::SDK                       ();
+use Sentry::Transport::Delivery::Mojo ();
+use Sentry::Web::Request              qw(guarded http_transaction_name);
+use Sentry::Web::RequestData::Mojo    ();
+use Sentry::Stacktrace                ();
+use Sub::Util                         qw(set_subname subname);
 
 # Its hooks around the request run in a chain of closures Mojolicious
 # makes for each hook: a layer, see Sentry::Integration::HiddenFrames
@@ -62,7 +62,7 @@ sub register ($self, $app, $conf) {
 
         # Events are sent in the background of the loop serving the request,
         # never making it wait
-        guarded(sub { Sentry::Transport::Sender::Mojo->loop_iterates });
+        guarded(sub { Sentry::Transport::Delivery::Mojo->loop_iterates });
         Sentry::Web::Request->in_scopes(sub ($isolation) {
           guarded(sub { _start_request($c, $isolation) });
           Sentry::Integration::DieHandler->in_front($next);

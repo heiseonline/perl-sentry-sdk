@@ -145,7 +145,7 @@ sub _with_bound_loop_callbacks ($integration, $orig, $invocant, @args) {
   );
 }
 
-# The SDK's own requests (see Sentry::Transport::Sender::Mojo): no scopes to
+# The SDK's own requests (see Sentry::Transport::Delivery::Mojo): no scopes to
 # carry, no errors to capture, and their callbacks must also run while it
 # sends at exit
 sub _is_request_to_sentry ($tx = undef, @) {
