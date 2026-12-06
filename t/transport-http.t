@@ -282,7 +282,8 @@ describe 'Sentry::Transport::Http' => sub {
     it 'counts failures of the SDK as such, without suspending sending' =>
       sub {
         $http->next_response(Sentry::Transport::Response->new(
-          error => "IO::Socket::SSL 1.42 must be installed for https support\n",
+          error =>
+          "Size of response body exceeds the maximum allowed of 65536\n",
           sdk_error => !!1,
         ));
         my $stderr = stderr_of {
@@ -305,6 +306,37 @@ describe 'Sentry::Transport::Http' => sub {
           0
         ];
       };
+
+    # Every envelope fails alike, which the client reports alone would hide
+    it 'warns about a broken configuration once per process' => sub {
+      $http->next_response(Sentry::Transport::Response->new(
+        error => "IO::Socket::SSL 1.42 must be installed for https support\n",
+        sdk_error     => !!1,
+        misconfigured => !!1,
+      ));
+      my $stderr = stderr_of { send_event($transport, {}) };
+
+      # Not the logger's repetition limit keeps it quiet
+      logger->_last_reported({});
+      $stderr .= stderr_of { send_event($transport, {}) };
+      my $in_child = in_child(sub {
+        stderr_of { send_event($transport, {}) };
+      });
+
+      my $warning
+        = '[Sentry::Transport::Http] WARNING: Cannot send to Sentry:'
+        . " IO::Socket::SSL 1.42 must be installed for https support\n";
+      is_deeply [$stderr, $in_child,
+        $transport->client_reports->discarded_events],
+        [
+          $warning, $warning,
+          [{
+            reason   => 'internal_sdk_error',
+            category => 'error',
+            quantity => 2
+          }]
+        ];
+    };
 
     it 'logs failures of the SDK with debug' => sub {
       $http->next_response(Sentry::Transport::Response->new(

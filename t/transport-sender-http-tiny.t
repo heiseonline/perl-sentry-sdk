@@ -124,16 +124,33 @@ describe 'tells failures of the SDK and HTTP::Tiny from network errors' => sub {
       status => 599, reason => 'Internal Exception', content => $error, });
   };
 
-  it 'failures of its own' => sub {
+  # The same for every envelope, until the configuration is fixed
+  it 'failures of its configuration' => sub {
     my @errors = (
       "Unsupported URL scheme 'ftp'\n",
       "Cannot parse URL: 'sentry'\n",
       "http_proxy URL must be in format http[s]://[auth@]<host>:<port>/\n",
+      "No https_proxy defined",
       "Can't proxy https over https: /api/1/envelope/ via https://proxy/",
       "IO::Socket::SSL 1.42 must be installed for https support\n",
       "Net::SSLeay 1.49 must be installed for https support\n",
       "SSL_ca_file '/ca.pem' not found or not readable\n",
       "Couldn't find a CA bundle with which to verify the SSL certificate.\n",
+    );
+
+    is_deeply [map { $response_to->($_) } @errors], [
+      map {
+        Sentry::Transport::Response->new(
+          error         => $_,
+          sdk_error     => !!1,
+          misconfigured => !!1
+        )
+      } @errors
+    ];
+  };
+
+  it 'failures of its own with single envelopes' => sub {
+    my @errors = (
       "Invalid HTTP header field value (X-Sentry-Auth): x\n",
       "Wide character in request message body\n",
       "Size of response body exceeds the maximum allowed of 65536\n",

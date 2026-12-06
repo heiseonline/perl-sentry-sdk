@@ -308,8 +308,11 @@ Revision history for Sentry-SDK
       URL, proxy or CA bundle, a response body beyond what the SDK keeps,
       a Mojo response the SDK cannot read) counted as network error: it
       was reported as network_error and suspended sending as if Sentry
-      were unreachable. It is now reported as internal_sdk_error, logged
-      with debug, and leaves sending and the backoff alone.
+      were unreachable. It is now reported as internal_sdk_error and
+      leaves sending and the backoff alone. A broken configuration, which
+      fails every envelope alike (missing TLS modules or CA bundle, an
+      unusable URL or proxy), is warned about once per process; the
+      others are logged with debug.
     - The constructors of the SDK's classes die on unknown arguments, as
       those of integrations and transports did: a misspelt argument, e.g.
       Sentry::DataScrubber->new(denylsit => [...]), silently did nothing.

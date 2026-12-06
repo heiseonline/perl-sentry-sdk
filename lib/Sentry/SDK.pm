@@ -739,8 +739,11 @@ whatever Sentry answered: a rejected envelope (C<send_error>) or a rate
 limited one is never sent again. Neither are failures of the SDK or its
 HTTP client (an unusable URL or proxy, missing TLS modules or
 certificates, a response too large to read): the envelope is lost as
-C<internal_sdk_error>, logged with debug only, and sending is not
-suspended, as such a failure says nothing about Sentry. The protocol allows retrying network errors. A retried
+C<internal_sdk_error> and sending is not suspended, as such a failure says
+nothing about Sentry. A broken configuration, which fails every envelope
+alike (an unusable URL or proxy, missing TLS modules or certificates), is
+warned about once per process; other such failures are logged with debug
+only. The protocol allows retrying network errors. A retried
 envelope may arrive twice if Sentry took it but the connection broke
 before its response: Sentry discards an event whose id it already has,
 logs, metrics and spans would arrive twice.

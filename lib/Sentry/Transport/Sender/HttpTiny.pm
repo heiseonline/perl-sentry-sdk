@@ -156,9 +156,10 @@ use constant _TRANSIENT_ERROR => qr{
 }x;
 
 # The errors HTTP::Tiny reports for what the SDK or HTTP::Tiny itself got
-# wrong or lacks: the URL, the proxy, the TLS modules or certificates,
-# headers, the body, the limit of what it keeps (max_size)
-use constant _SDK_ERROR => qr{
+# wrong or lacks. Those of the configuration (URL, proxy, TLS modules,
+# certificates) fail every envelope alike; the others (headers, the body,
+# the limit of what it keeps, max_size) one envelope.
+use constant _MISCONFIGURED => qr{
   \A(?:
     Unsupported\ URL\ scheme|
     Cannot\ parse\ URL|
@@ -167,7 +168,11 @@ use constant _SDK_ERROR => qr{
     Can't\ proxy\ https\ over\ https|
     \S+\ [\d.]+\ must\ be\ installed\ for\ https\ support|
     SSL_ca_file\ .*\ not\ found\ or\ not\ readable|
-    Couldn't\ find\ a\ CA\ bundle|
+    Couldn't\ find\ a\ CA\ bundle
+  )
+}x;
+use constant _ENVELOPE_ERROR => qr{
+  \A(?:
     The\ 'Host'\ header\ must\ not\ be\ provided|
     Invalid\ HTTP\ header\ field|
     Wide\ character|
@@ -186,8 +191,13 @@ sub _response ($response) {
   if ( $response->{status} == _INTERNAL_ERROR_STATUS
     && $response->{reason} eq _INTERNAL_ERROR_REASON) {
     my $error = $response->{content};
+    return Sentry::Transport::Response->new(
+      error         => $error,
+      sdk_error     => !!1,
+      misconfigured => !!1
+    ) if $error =~ _MISCONFIGURED;
     return Sentry::Transport::Response->new(error => $error, sdk_error => !!1)
-      if $error =~ _SDK_ERROR;
+      if $error =~ _ENVELOPE_ERROR;
     return Sentry::Transport::Response->new(
       error     => $error,
       transient => _is_transient($error),

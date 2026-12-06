@@ -516,16 +516,16 @@ sub _handle_response ($self, $state, $response, $request) {
     __PACKAGE__
   );
 
-  # Says nothing about Sentry: neither backoff nor rate limits change.
-  # Debug only, as every envelope would fail alike.
+  # Says nothing about Sentry: neither backoff nor rate limits change. A
+  # broken configuration fails every envelope alike: worth a warning, but
+  # once per process.
   if ($response->is_sdk_error) {
+    my $error = $response->error =~ s/\s+\z//r;
+    logger->warn("Cannot send to Sentry: $error", __PACKAGE__)
+      if $response->misconfigured && $state->is_first_warning($error);
     logger->log(
-      sprintf(
-        'Sending %s failed in the SDK: %s',
-        $description, $response->error =~ s/\s+\z//r
-      ),
-      __PACKAGE__
-    );
+      sprintf('Sending %s failed in the SDK: %s', $description, $error),
+      __PACKAGE__);
     _record_lost($state, INTERNAL_SDK_ERROR, $envelope);
     return;
   }

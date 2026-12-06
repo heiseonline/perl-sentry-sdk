@@ -18,6 +18,9 @@ has transient => !!0;
 # modules: nothing happened on the way to Sentry
 has sdk_error => !!0;
 
+# ... and so will every request, until the configuration is fixed
+has misconfigured => !!0;
+
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
   $self->{error} = _scrub($self->{error}) if defined $self->{error};
