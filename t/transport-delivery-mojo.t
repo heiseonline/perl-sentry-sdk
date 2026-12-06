@@ -170,7 +170,7 @@ describe 'Sentry::Transport::Delivery::Mojo' => sub {
     # The retries wait for the example instead of their pause
     before each => sub {
       @due = ();
-      stub('Sentry::Util', 'random', sub () {0.5});
+      stub('Sentry::Random', 'random', sub () {0.5});
       $later = stub('Sentry::Transport::Delivery::Mojo',
         '_later', sub ($sender, $seconds, $cb) { push @due, $cb });
       $http->defer(0);

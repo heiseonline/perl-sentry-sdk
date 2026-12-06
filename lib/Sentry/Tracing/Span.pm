@@ -1,13 +1,13 @@
 package Sentry::Tracing::Span;
 use Sentry::Base -base;
 
-use Scalar::Util             qw(blessed weaken);
-use Sentry::Clock            ();
-use Sentry::JSON             qw(false true);
-use Sentry::Logger           qw(logger);
-use Sentry::Process          ();
-use Sentry::Tracing::SpanId  ();
-use Sentry::Tracing::TraceId ();
+use Scalar::Util      qw(blessed weaken);
+use Sentry::Clock     ();
+use Sentry::Id::Span  ();
+use Sentry::Id::Trace ();
+use Sentry::JSON      qw(false true);
+use Sentry::Logger    qw(logger);
+use Sentry::Process   ();
 
 # https://develop.sentry.dev/sdk/telemetry/spans/
 # A span that is recorded and sent to Sentry once it ends, on its own (span
@@ -25,8 +25,8 @@ use constant _STATUSES => { ok => 1, error => 1 };
 use constant _FIRST_ERROR_STATUS => 400;
 
 has name            => '';
-has trace_id        => sub { Sentry::Tracing::TraceId->generate };
-has span_id         => sub { Sentry::Tracing::SpanId->generate };
+has trace_id        => sub { Sentry::Id::Trace->generate };
+has span_id         => sub { Sentry::Id::Span->generate };
 has parent_span_id  => undef;
 has start_timestamp => undef;    # taken when made, see new
 has end_timestamp   => undef;
@@ -509,7 +509,7 @@ Links to other spans, e.g. of other traces.
 =head2 trace_id, span_id, parent_span_id
 
 The ids of the trace, of the span and of its parent: hex strings or
-objects that stringify to them (see L<Sentry::Tracing::Id>).
+objects that stringify to them (see L<Sentry::Id>).
 
 =head2 start_timestamp, end_timestamp
 

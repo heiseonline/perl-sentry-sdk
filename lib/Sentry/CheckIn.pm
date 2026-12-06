@@ -4,7 +4,8 @@ use Sentry::Base -base;
 use Exporter               qw(import);
 use List::Util             qw(any);
 use Sentry::Envelope::Item ();
-use Sentry::Util           qw(is_finite_number uuid4);
+use Sentry::Id::CheckIn    ();
+use Sentry::Util           qw(is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/check-ins/
 
@@ -45,11 +46,13 @@ sub new ($class, %args) {
   _invalid "Invalid check-in status '$status': one of " . join ', ', _STATUSES
     if !any { $status eq $_ } _STATUSES;
 
-  my $id = $self->check_in_id // uuid4('check_in');
-  _invalid "Invalid check_in_id '$id': not a UUID"
-    if ref $id
-    || $id !~ /\A[[:xdigit:]]{8}(?:-?[[:xdigit:]]{4}){3}-?[[:xdigit:]]{12}\z/;
-  $self->check_in_id(lc($id =~ tr/-//dr));
+  my $given = $self->check_in_id;
+  my $id
+    = defined $given
+    ? Sentry::Id::CheckIn->parse($given)
+    : Sentry::Id::CheckIn->generate;
+  _invalid "Invalid check_in_id '$given': not a UUID" if !$id;
+  $self->check_in_id($id->to_string);
 
   my $duration = $self->duration;
   _invalid 'The duration of a check-in is a number of seconds'

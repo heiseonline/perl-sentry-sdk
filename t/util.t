@@ -3,94 +3,10 @@ use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
 use Local::LinearTime qw(linear_ok);
-use Local::Mock       qw(stub);
 use Sentry::JSON      qw(encode_json);
 use Sentry::Util      qw(
-  uuid4 truncate trim merge random random_hex signal_handler
+  truncate trim merge signal_handler
 );
-
-it 'uuid4()' => sub {
-  my @ids = map { uuid4() } 1 .. 2;
-
-  is_deeply [map { !!/\A[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\z/ } @ids],
-    [!!1, !!1];
-  isnt $ids[0], $ids[1];
-};
-
-it 'random_hex()' => sub {
-  my @ids = map { random_hex($_, 'span_id') } 16, 16, 3;
-
-  is_deeply [map { /\A[0-9a-f]+\z/ ? length : 0 } @ids], [16, 16, 3];
-  isnt $ids[0], $ids[1];
-};
-
-it 'ids are independent of rand()' => sub {
-  my @ids = map { srand 42; [uuid4(), random_hex(16, 'span_id')] } 1 .. 2;
-
-  isnt "@{ $ids[0] }", "@{ $ids[1] }";
-};
-
-it 'a replaced or closed /dev/urandom handle is reopened'   =>
-  { skip => -c '/dev/urandom' ? undef : 'no /dev/urandom' } => sub {
-    open my $urandom, '<', '/dev/urandom' or die $!;
-    open my $null,    '<', '/dev/null'    or die $!;
-    my $device = (stat $urandom)[6];
-    my @valid = map { !!Sentry::Util::_is_device($_, $device) } $urandom, $null;
-    close $urandom;
-
-    is_deeply [@valid, !!Sentry::Util::_is_device($urandom, $device)],
-    [!!1, !!0, !!0];
-  };
-
-it 'ids fall back to rand() without /dev/urandom' => sub {
-  stub('Sentry::Util', '_urandom_bytes', sub (@) {undef});
-
-  my @ids = map { srand 42; random_hex(16, 'span_id') } 1 .. 2;
-
-  is_deeply [!!($ids[0] =~ /\A[0-9a-f]{16}\z/), $ids[0] eq $ids[1]],
-    [!!1, !!1];
-};
-
-sub in_child ($cb) {
-  pipe my $reader, my $writer or die $!;
-  my $pid = fork // die $!;
-  if (!$pid) {
-    close $reader;
-    print {$writer} $cb->();
-    close $writer;
-    require POSIX;
-    POSIX::_exit(0);
-  }
-  close $writer;
-  my $result = <$reader>;
-  waitpid $pid, 0;
-  return $result;
-}
-
-it 'random() and random_hex() differ between forked processes' => sub {
-  random();
-  my @child = split / /,
-    in_child(sub { join ' ', random(), random_hex(32, 'span_id') });
-
-  isnt $child[0], random();
-  isnt $child[1], random_hex(32, 'span_id');
-};
-
-it 'random() keeps an srand() of the application' => sub {
-  my $lib  = $INC{'Sentry/Util.pm'} =~ s{/Sentry/Util\.pm\z}{}r;
-  my $code = q{
-    srand 42;
-    my $expected = rand;
-    srand 42;
-    print random() == $expected ? 'kept' : 'reseeded';
-  };
-
-  # A fresh process: random() has not been called there yet
-  open my $perl, '-|', $^X, "-I$lib", '-MSentry::Util=random', '-e', $code
-    or die $!;
-
-  is do { local $/; <$perl> }, 'kept';
-};
 
 it 'truncate()' => sub {
   is_deeply [

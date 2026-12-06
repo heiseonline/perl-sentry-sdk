@@ -24,6 +24,8 @@ pod_coverage_ok($_) for qw(
   Sentry::DSN
   Sentry::Envelope
   Sentry::Envelope::Item
+  Sentry::Id
+  Sentry::Id::Uuid
   Sentry::Logs
   Sentry::Metrics
   Sentry::Severity
@@ -33,6 +35,7 @@ pod_coverage_ok($_)
   for qw(Sentry::Transport Sentry::Transport::Http Sentry::Transport::Memory);
 pod_coverage_ok($_) for qw(
   Sentry::Clock
+  Sentry::Random
   Sentry::Test
   Sentry::Test::Clock
   Sentry::Test::Ids

@@ -17,10 +17,10 @@ use Sentry::Metrics          ();
 use Sentry::Options          ();
 use Sentry::Runtime          ();
 use Sentry::Guard            ();
+use Sentry::Id::CheckIn      ();
 use Sentry::Scope            ();
 use Sentry::Tracing::Baggage qw(with_sentry_entries);
 use Sentry::Try              qw(try_catch);
-use Sentry::Util             qw(uuid4);
 use Sentry::Uwe              ();
 use Sentry::Web::Request     ();
 
@@ -380,8 +380,10 @@ sub _microseconds ($seconds) {
 
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
-  my %check_in
-    = (monitor_slug => $monitor_slug, check_in_id => uuid4('check_in'));
+  my %check_in = (
+    monitor_slug => $monitor_slug,
+    check_in_id  => Sentry::Id::CheckIn->generate->to_string
+  );
   my $id = _capture_check_in(
     %check_in,
     status => Sentry::CheckIn::IN_PROGRESS,
