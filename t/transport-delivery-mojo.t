@@ -242,6 +242,20 @@ describe 'Sentry::Transport::Delivery::Mojo' => sub {
       return [map { $_->[1] } $later->calls->@*];
     };
 
+    # The idle flusher's request would otherwise keep its connection open
+    # as long as a kept one, once it failed
+    it 'sends a retry without keep-alive as the request was' => sub {
+      $http->responses([$refused->(), response()]);
+      in_loop(sub {
+        Sentry::Transport::Delivery::Mojo->without_keep_alive(
+          sub { send_event($transport) });
+      });
+      $run_due->();
+
+      is_deeply [map { $_->{headers}{Connection} } $http->requests->@*],
+        ['close', 'close'];
+    };
+
     it 'sends again after the pause, pending until then' => sub {
       $http->responses([$refused->(), response()]);
       in_loop(sub { send_event($transport) });

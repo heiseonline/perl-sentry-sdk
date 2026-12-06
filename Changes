@@ -669,6 +669,11 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Mojolicious: a request of the idle flusher that Sentry did not
+      answer the first time was sent again with keep-alive, so the
+      worker kept that connection open for half a minute instead of
+      closing it once answered.
+
     Events that were lost
 
     - Mojolicious prefork and hypnotoad: a worker that is sending what is
