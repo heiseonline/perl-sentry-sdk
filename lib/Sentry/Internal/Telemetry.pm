@@ -1,4 +1,4 @@
-package Sentry::Internal::Client::Telemetry;
+package Sentry::Internal::Telemetry;
 use Sentry::Internal::Base -base;
 
 use Sentry::Internal::Attributes               qw(typed_attributes);
@@ -197,7 +197,7 @@ sub _serialized ($telemetry) {
 
 =head1 NAME
 
-Sentry::Internal::Client::Telemetry - Internal: the logs and metrics of a client
+Sentry::Internal::Telemetry - Internal: the logs and metrics of a client
 
 =head1 DESCRIPTION
 

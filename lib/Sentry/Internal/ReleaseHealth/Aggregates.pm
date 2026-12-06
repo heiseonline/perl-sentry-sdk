@@ -1,4 +1,4 @@
-package Sentry::Internal::Session::Aggregates;
+package Sentry::Internal::ReleaseHealth::Aggregates;
 use Sentry::Internal::Base -base;
 
 # Ended request sessions counted per release and environment (attrs),
@@ -10,7 +10,7 @@ use Sentry::Internal::Base -base;
 # How long counts wait for more: the spec's periodic session flusher
 use constant INTERVAL => 60;
 
-# The outcomes an aggregate counts, see Sentry::Internal::Session->outcome
+# The outcomes an aggregate counts, see Sentry::Internal::ReleaseHealth::Session->outcome
 use constant _OUTCOMES => qw(exited errored abnormal unhandled crashed);
 
 has _groups => sub { {} };    # attributes key => {attrs, buckets}
@@ -19,7 +19,7 @@ sub is_empty ($self) {
   return !$self->_groups->%*;
 }
 
-# Counts an ended Sentry::Internal::Session of mode request
+# Counts an ended Sentry::Internal::ReleaseHealth::Session of mode request
 sub add_session ($self, $session) {
   $self->_bucket($session->attributes, $session->started_minute, $session->did)
     ->{ $session->outcome }++;
@@ -40,7 +40,7 @@ sub _bucket ($self, $attributes, $started, $did) {
   my $key   = join "\0", map {"$_=$attributes->{$_}"} sort keys $attributes->%*;
   my $group = $self->_groups->{$key} //= { attrs => { $attributes->%* } };
 
-  # A user's id is never empty, see Sentry::Internal::Session->set_user
+# A user's id is never empty, see Sentry::Internal::ReleaseHealth::Session->set_user
   return $group->{buckets}{ join "\0", $started, $did // '' }
     //= { started => $started, defined $did ? (did => $did) : () };
 }
@@ -70,7 +70,7 @@ sub clear ($self) {
 
 =head1 NAME
 
-Sentry::Internal::Session::Aggregates - Internal: counts of ended request sessions
+Sentry::Internal::ReleaseHealth::Aggregates - Internal: counts of ended request sessions
 
 =head1 DESCRIPTION
 

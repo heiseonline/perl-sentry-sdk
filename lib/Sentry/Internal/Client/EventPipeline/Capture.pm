@@ -15,7 +15,7 @@ has hint => sub { {} };
 # the step capture_context); undef for events captured without scope
 has scope => undef;
 
-# Captured by capture_message, see Sentry::Internal::Session/record_event
+# Captured by capture_message, see Sentry::Internal::ReleaseHealth::Session/record_event
 has is_message => !!0;
 
 # The envelope items of the session update the step session made (a

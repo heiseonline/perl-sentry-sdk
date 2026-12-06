@@ -10,7 +10,7 @@ use Sentry::Envelope                                  ();
 use Sentry::Envelope::Item                            ();
 use Sentry::Internal::JSON                            qw(decode_json);
 use Sentry::Internal::Logger                          qw(logger);
-use Sentry::Internal::Session::Aggregates             ();
+use Sentry::Internal::ReleaseHealth::Aggregates       ();
 use Sentry::Internal::Transport::Connection           ();
 use Sentry::Internal::Transport::Delivery::HttpTiny   ();
 use Sentry::Internal::Transport::Protocol             ();
@@ -58,8 +58,8 @@ has _dropped      => 0;        # envelopes past shutdown_timeout
 
 # Counts of request sessions not yet sent, since when (monotonic), and the
 # headers (dsn, sdk) of the envelope they came in
-has _sessions         => sub { Sentry::Internal::Session::Aggregates->new };
-has _sessions_since   => undef;
+has _sessions       => sub { Sentry::Internal::ReleaseHealth::Aggregates->new };
+has _sessions_since => undef;
 has _sessions_headers => sub { {} };
 
 sub run ($class, $worker = undef) {
@@ -145,7 +145,7 @@ sub _wait ($self) {
 
 sub _sessions_due_at ($self) {
   my $since = $self->_sessions_since // return undef;
-  return $since + Sentry::Internal::Session::Aggregates::INTERVAL;
+  return $since + Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
 }
 
 sub _sessions_are_due ($self) {

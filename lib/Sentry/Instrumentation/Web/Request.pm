@@ -10,7 +10,7 @@ use Sentry::Options                                    ();
 use Sentry::Internal::Runtime                          ();
 use Sentry::Internal::Attributes                       qw(header_attributes);
 use Sentry::Scope                                      ();
-use Sentry::Internal::Session                          qw(REQUEST);
+use Sentry::Internal::ReleaseHealth::Session           qw(REQUEST);
 use Sentry::Internal::Tracing::IgnoreSpans             qw(is_ignored_span);
 use Sentry::Tracing::NoopSpan                          ();
 use Sentry::Internal::Transport::ClientReports         qw(EVENT_PROCESSOR);

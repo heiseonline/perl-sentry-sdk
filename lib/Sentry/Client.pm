@@ -7,10 +7,10 @@ use Sentry::Internal::Client::EventPipeline          ();
 use Sentry::Internal::Client::EventPipeline::Capture ();
 use Sentry::Internal::Client::Integrations           ();
 use Sentry::Internal::Event::Feedback                ();
-use Sentry::Internal::Client::ReleaseHealth          ();
+use Sentry::Internal::ReleaseHealth                  ();
 use Sentry::Internal::Client::Sender                 ();
 use Sentry::Internal::Client::Spans                  ();
-use Sentry::Internal::Client::Telemetry              ();
+use Sentry::Internal::Telemetry                      ();
 use Sentry::Internal::Client::Monitor                ();
 use Scalar::Util                                     qw(blessed);
 use Sentry::DSN                                      ();
@@ -24,7 +24,7 @@ use Sentry::Internal::Stacktrace                     ();
 use Sentry::Internal::Stacktrace::LocalVariables     ();
 use Sentry::Internal::Stacktrace::Origin             ();
 use Sentry::Internal::Stacktrace::Registry           ();
-use Sentry::Internal::Session                        qw(APPLICATION);
+use Sentry::Internal::ReleaseHealth::Session         qw(APPLICATION);
 use Sentry::Transport::Http                          ();
 use Sentry::Internal::Try                            qw(try_catch);
 
@@ -72,7 +72,7 @@ has buffers => sub ($self) {
   );
 };
 has _telemetry => sub ($self) {
-  Sentry::Internal::Client::Telemetry->new(
+  Sentry::Internal::Telemetry->new(
     options => $self->_options,
     sender  => $self->_sender,
     buffers => $self->buffers,
@@ -87,7 +87,7 @@ has _spans => sub ($self) {
   );
 };
 has _release_health => sub ($self) {
-  Sentry::Internal::Client::ReleaseHealth->new(
+  Sentry::Internal::ReleaseHealth->new(
     options => $self->_options,
     buffers => $self->buffers,
   );
@@ -339,7 +339,7 @@ sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
     $hint, $scope);
 }
 
-# Logs and metrics, see Sentry::Internal::Client::Telemetry
+# Logs and metrics, see Sentry::Internal::Telemetry
 sub capture_log ($self, $log, $scope = undef) {
   return if $self->_closed;
   $self->_telemetry->capture_log($log, $scope);
@@ -431,7 +431,7 @@ sub close ($self, $timeout = undef) {
   return $flushed;
 }
 
-# Release health, see Sentry::Internal::Client::ReleaseHealth
+# Release health, see Sentry::Internal::ReleaseHealth
 sub start_session ($self, $scope, $mode = APPLICATION) {
   return $self->_release_health->start_session($scope, $mode);
 }
@@ -611,7 +611,7 @@ text or a L<Sentry::LogEntry>.
   my $session = $client->start_session($isolation_scope, $mode);
   $client->end_session($session, $status);
 
-The sessions of L<Sentry::SDK/"RELEASE HEALTH"> (C<Sentry::Internal::Session>): of
+The sessions of L<Sentry::SDK/"RELEASE HEALTH"> (C<Sentry::Internal::ReleaseHealth::Session>): of
 the program (mode C<application>, one per client, continued by the client
 of the next L<Sentry::SDK/"init">) or of a request (mode C<request>, see
 L<Sentry::Instrumentation::Web::Request>). Ended sessions wait to be sent together: by

@@ -34,7 +34,7 @@ use Sentry::Internal::Try qw(try_catch);
 # goes into the client reports.
 
 # The client's options (Sentry::Options), its Sentry::Internal::Client::Sender,
-# Sentry::Internal::Client::ReleaseHealth and integrations
+# Sentry::Internal::ReleaseHealth and integrations
 has options        => sub { die 'options is required' };
 has sender         => sub { die 'sender is required' };
 has release_health => sub { die 'release_health is required' };
@@ -528,7 +528,7 @@ L<Sentry::SDK/"group_by_context_line">
 =item C<session>
 
 counts the event for the session of the scope (see
-L<Sentry::Internal::Client::ReleaseHealth>): what the developer's filters above
+L<Sentry::Internal::ReleaseHealth>): what the developer's filters above
 dropped never counts, what sampling drops does. A session the event
 crashed goes with it.
 

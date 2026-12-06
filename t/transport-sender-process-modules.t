@@ -34,8 +34,8 @@ use constant SENTRY_MODULES => [
     Internal/Process
     Internal/Process/Value
     Internal/Random
+    Internal/ReleaseHealth/Aggregates
     Internal/SdkIo
-    Internal/Session/Aggregates
     Internal/Steps
     Internal/Text
     Internal/Transport/Backoff

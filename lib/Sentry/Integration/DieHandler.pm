@@ -3,17 +3,17 @@ use Sentry::Internal::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use B                                      ();
-use List::Util                             qw(any);
-use Sentry::Internal::Exception            ();
-use Sentry::Internal::Guard                ();
-use Sentry::Internal::Process              ();
-use Sentry::Scope                          ();
-use Sentry::Internal::Session              qw(CRASHED);
-use Sentry::Internal::Stacktrace           ();
-use Sentry::Internal::Stacktrace::Registry ();
-use Sentry::Internal::Signal               qw(signal_handler);
-use Sentry::Instrumentation::Web::Request  ();
+use B                                        ();
+use List::Util                               qw(any);
+use Sentry::Internal::Exception              ();
+use Sentry::Internal::Guard                  ();
+use Sentry::Internal::Process                ();
+use Sentry::Scope                            ();
+use Sentry::Internal::ReleaseHealth::Session qw(CRASHED);
+use Sentry::Internal::Stacktrace             ();
+use Sentry::Internal::Stacktrace::Registry   ();
+use Sentry::Internal::Signal                 qw(signal_handler);
+use Sentry::Instrumentation::Web::Request    ();
 
 has capture_uncaught => 1;
 
@@ -140,7 +140,7 @@ sub _end_program ($exception) {
   return;
 }
 
-# The event of the exception crashed the session (see Sentry::Internal::Session),
+# The event of the exception crashed the session (see Sentry::Internal::ReleaseHealth::Session),
 # unless there is none yet: it was reported before, or an integration
 # captures it as perl unwinds. The process dies of it all the same.
 sub _crash_session () {

@@ -6,7 +6,7 @@ use Local::Fork            qw(in_child);
 use Local::Mock            qw(stub);
 use Sentry::Internal::JSON qw(decode_json encode_json false true);
 use Sentry::Internal::Event;
-use Sentry::Internal::Session qw(APPLICATION REQUEST);
+use Sentry::Internal::ReleaseHealth::Session qw(APPLICATION REQUEST);
 use Sentry::Internal::Client::Buffer::Sessions;
 use Sentry::Internal::Process;
 use Sentry::Test::Clock;
@@ -16,7 +16,7 @@ use Sentry::Test::Ids;
 use constant STARTED => 1_796_292_930;
 
 sub session (%args) {
-  return Sentry::Internal::Session->new(
+  return Sentry::Internal::ReleaseHealth::Session->new(
     sid         => '11111111-2222-4333-8444-555555555555',
     started     => STARTED,
     owner       => Sentry::Internal::Process->id,
@@ -52,11 +52,11 @@ sub json ($data) {
   return decode_json(encode_json($data));
 }
 
-describe 'Sentry::Internal::Session' => sub {
+describe 'Sentry::Internal::ReleaseHealth::Session' => sub {
   it 'starts with an id, the time and the user of the scope' => sub {
     my $clock   = Sentry::Test::Clock->freeze(STARTED);
     my $ids     = Sentry::Test::Ids->sequential;
-    my $session = Sentry::Internal::Session->start(
+    my $session = Sentry::Internal::ReleaseHealth::Session->start(
       mode    => REQUEST,
       release => 'app@1.0',
       user    => { email => 'jane@example.com' },
@@ -299,7 +299,7 @@ describe 'Sentry::Internal::Session' => sub {
 
   it 'is a session item' => sub {
     my $clock   = Sentry::Test::Clock->freeze(STARTED);
-    my $session = Sentry::Internal::Session->start(
+    my $session = Sentry::Internal::ReleaseHealth::Session->start(
       release     => 'app@1.0',
       environment => 'production',
       user        => { id => '42' },
@@ -339,7 +339,7 @@ describe 'Sentry::Internal::Session' => sub {
   # Setting the system's time back must not end a session before it began
   it 'lasts as long as the monotonic clock says' => sub {
     my $clock   = Sentry::Test::Clock->freeze(STARTED);
-    my $session = Sentry::Internal::Session->start;
+    my $session = Sentry::Internal::ReleaseHealth::Session->start;
     $clock->advance(3);
     $clock->set_wall_clock(STARTED - 3600);
     $session->end;

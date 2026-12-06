@@ -1,10 +1,10 @@
-package Sentry::Internal::Client::ReleaseHealth;
+package Sentry::Internal::ReleaseHealth;
 use Sentry::Internal::Base -base;
 
-use Sentry::Envelope::Item    ();
-use Sentry::Internal::Logger  qw(logger);
-use Sentry::Internal::Runtime ();
-use Sentry::Internal::Session qw(APPLICATION CRASHED);
+use Sentry::Envelope::Item                   ();
+use Sentry::Internal::Logger                 qw(logger);
+use Sentry::Internal::Runtime                ();
+use Sentry::Internal::ReleaseHealth::Session qw(APPLICATION CRASHED);
 
 # The release health sessions of a client, see
 # https://develop.sentry.dev/sdk/telemetry/sessions/. Like sentry-python's
@@ -31,7 +31,7 @@ sub start_session ($self, $scope, $mode = APPLICATION) {
   my $options = $self->options;
   return undef if $self->_closed || !defined $options->{release};
 
-  my $session = Sentry::Internal::Session->start(
+  my $session = Sentry::Internal::ReleaseHealth::Session->start(
     mode        => $mode,
     release     => $options->{release},
     environment => $options->{environment},
@@ -83,7 +83,7 @@ sub end_application_session ($self, $status = undef) {
   return;
 }
 
-# The event as the session on $scope counts it, see Sentry::Internal::Session's
+# The event as the session on $scope counts it, see Sentry::Internal::ReleaseHealth::Session's
 # record_event. A crash ends the session. Returns the session item to send
 # in the envelope of the event (none for requests, which are counted): the
 # crash must arrive with it, also if the process ending loses what follows.
@@ -133,7 +133,7 @@ sub _may_send ($self, $session) {
 
 =head1 NAME
 
-Sentry::Internal::Client::ReleaseHealth - Internal: the sessions of a client
+Sentry::Internal::ReleaseHealth - Internal: the sessions of a client
 
 =head1 DESCRIPTION
 

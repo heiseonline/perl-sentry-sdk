@@ -103,9 +103,9 @@ my %FIELDS = (
   integration_data =>
     { default => sub { {} }, clone => 'hash', merge => 'none', clear => 0, },
 
-  # The release health session (Sentry::Internal::Session) the errors of
-  # this scope count for, set on the isolation scope: of the program or the
-  # request
+# The release health session (Sentry::Internal::ReleaseHealth::Session) the errors of
+# this scope count for, set on the isolation scope: of the program or the
+# request
   session => { clone => 'share', merge => 'last', clear => 0 },
 
   span => { clone => 'share', merge => 'last', clear => 1 },

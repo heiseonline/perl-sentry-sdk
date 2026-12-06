@@ -1,4 +1,4 @@
-package Sentry::Internal::Session;
+package Sentry::Internal::ReleaseHealth::Session;
 use Sentry::Internal::Base -base;
 
 use Exporter                      qw(import);
@@ -171,7 +171,7 @@ sub to_payload ($self) {
 
 =head1 NAME
 
-Sentry::Internal::Session - Internal: a session of release health
+Sentry::Internal::ReleaseHealth::Session - Internal: a session of release health
 
 =head1 DESCRIPTION
 

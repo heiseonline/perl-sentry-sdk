@@ -1,9 +1,9 @@
 package Sentry::Internal::Client::Buffer::Sessions;
 use Sentry::Internal::Base 'Sentry::Internal::Client::Buffer';
 
-use Sentry::Envelope::Item                ();
-use Sentry::Internal::Session             qw(REQUEST);
-use Sentry::Internal::Session::Aggregates ();
+use Sentry::Envelope::Item                      ();
+use Sentry::Internal::ReleaseHealth::Session    qw(REQUEST);
+use Sentry::Internal::ReleaseHealth::Aggregates ();
 
 # Like sentry-python's SessionFlusher: ended sessions wait here until they
 # are sent, those of requests as counts per release, minute and user (the
@@ -12,11 +12,11 @@ use Sentry::Internal::Session::Aggregates ();
 # what the waiting is for. A transport whose sender process counts them
 # gets them at once, see hands_over_at_once.
 
-has interval             => Sentry::Internal::Session::Aggregates::INTERVAL;
+has interval => Sentry::Internal::ReleaseHealth::Aggregates::INTERVAL;
 has sends_at_request_end => !!0;
 
 has _sessions   => sub { [] };    # payloads of application sessions
-has _aggregates => sub { Sentry::Internal::Session::Aggregates->new };
+has _aggregates => sub { Sentry::Internal::ReleaseHealth::Aggregates->new };
 
 sub keep ($self, $session) {
   if ($session->mode eq REQUEST) {
