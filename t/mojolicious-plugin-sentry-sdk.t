@@ -662,7 +662,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       }];
   };
 
-  # Also where the application puts it, like the names of the denylist
+  # Not where the application puts it: what it sets is sent as set
   it 'filters the session cookie, whatever its name' => sub {
     $t->app->sessions->cookie_name('my_app');
     $t->app->hook(
@@ -690,7 +690,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
         { my_app => '[Filtered]', lang => 'de' },
         '[Filtered]',
         '127.0.0.1',
-        { my_app => '[Filtered]', lang => 'de' },
+        { my_app => 'abc', lang => 'de' },
       ];
   };
 

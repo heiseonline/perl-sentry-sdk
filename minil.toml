@@ -4,8 +4,10 @@ name = "Sentry-SDK"
 # purpose: cpanfile leaves out Test::Spellunker and Test::PAUSE::Permissions,
 # which META.json lists anyway because Minilla adds them
 
-# The tarball is for installing: development files stay in the repository,
+# The tarball is for installing: development files stay in the repository
+# (sentry-spec-compliance.json describes the repository, not a release; the
+# tests of xt/cookbook run the recipes of the README, which it leaves out),
 # also the style tests of xt/author, which judge with the repository's
 # configuration and the pinned tool versions
 [FileGatherer]
-exclude_match = ['^examples/', '^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/']
+exclude_match = ['^examples/', '^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^sentry-spec-compliance\.json$', '^xt/cookbook/']

@@ -1,0 +1,79 @@
+use FindBin ();
+use lib "$FindBin::RealBin/lib";
+use Local::Spec;
+
+use Sentry::Scope::Attributes;
+
+describe 'Sentry::Scope::Attributes' => sub {
+  it 'sets and removes attributes, keeping copies of values as given' => sub {
+    my $attributes = Sentry::Scope::Attributes->new;
+    my @duration   = (value => 3600, unit => 'second');
+    my $list       = [1, 2];
+    my @returned   = (
+      $attributes->set('app.flag' => !!1),
+      $attributes->set_all(
+        { 'app.duration' => {@duration}, 'app.list' => $list, x => 1 }
+      ),
+      $attributes->remove('x'),
+      $attributes->remove('unknown'),
+      $attributes->set('app.gone' => 1)->set('app.gone' => undef),
+    );
+    push $list->@*, 3;
+
+    is_deeply [(map { $_ == $attributes } @returned), $attributes->to_hash],
+      [
+        (!!1) x 5,
+        {
+          'app.flag'     => !!1,
+          'app.duration' => {@duration},
+          'app.list'     => [1, 2],
+        }
+      ];
+  };
+
+  it 'clones independently' => sub {
+    my $original = Sentry::Scope::Attributes->new->set(a => 1);
+    my $clone    = $original->clone->set(b => 2);
+    $original->set(c => 3);
+
+    is_deeply [$original->to_hash, $clone->to_hash],
+      [{ a => 1, c => 3 }, { a => 1, b => 2 }];
+  };
+
+  # Spec: foundations/state-management/scopes/attributes/#scope-precedence
+  it 'merges those of scopes, later ones taking precedence' => sub {
+    my $merged = Sentry::Scope::Attributes->merged(
+      Sentry::Scope::Attributes->new->set_all({
+        a => 'global', b => 'global' }),
+      Sentry::Scope::Attributes->new->set(b => 'isolation'),
+      Sentry::Scope::Attributes->new,
+    );
+
+    is_deeply $merged->to_hash, { a => 'global', b => 'isolation' };
+  };
+
+  it 'applies to logs and metrics, those given with them first' => sub {
+    my $attributes = Sentry::Scope::Attributes->new->set_all({
+      a                           => 'scope',
+      b                           => 'scope',
+      'sentry.sdk.name'           => 'other',
+      'sentry.timestamp.sequence' => 1,
+    });
+
+    is_deeply [$attributes->with({ b => 'log', c => 'log' }),
+      $attributes->with(undef)],
+      [{ a => 'scope', b => 'log', c => 'log' },
+        { a => 'scope', b => 'scope' }];
+  };
+
+  it 'applies to spans where they have none of their own' => sub {
+    my $attributes = Sentry::Scope::Attributes->new->set_all({
+      a => 'scope', b => 'scope', 'sentry.segment.name' => 'other', });
+    my %span = (b => 'span', 'sentry.segment.name' => 'job');
+
+    is_deeply $attributes->apply_to(\%span),
+      { a => 'scope', b => 'span', 'sentry.segment.name' => 'job' };
+  };
+};
+
+runtests;
