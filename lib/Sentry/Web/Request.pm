@@ -1,17 +1,18 @@
 package Sentry::Web::Request;
 use Sentry::Base -base;
 
-use Exporter                          qw(import);
-use Scalar::Util                      qw(weaken);
-use Sentry::Logger                    qw(logger);
-use Sentry::Runtime                   ();
-use Sentry::Attributes                qw(header_attributes);
-use Sentry::Scope                     ();
-use Sentry::Session                   qw(REQUEST);
-use Sentry::Transport::Queue          ();
-use Sentry::Try                       qw(try_catch);
-use Sentry::Util                      qw(parameterize_segment without_empty);
-use Sentry::Web::Request::Handle      ();
+use Exporter                     qw(import);
+use Scalar::Util                 qw(weaken);
+use Sentry::Logger               qw(logger);
+use Sentry::Runtime              ();
+use Sentry::Attributes           qw(header_attributes);
+use Sentry::Scope                ();
+use Sentry::Session              qw(REQUEST);
+use Sentry::Transport::Queue     ();
+use Sentry::Try                  qw(try_catch);
+use Sentry::URL                  ();
+use Sentry::Util                 qw(parameterize_segment trim without_empty);
+use Sentry::Web::Request::Handle ();
 use Sentry::Web::RequestData::Adopted ();
 
 # Its wrappers sit between the application and the code it calls: croak
@@ -181,6 +182,58 @@ sub _adopt_data ($self, $framework) {
   );
 }
 
+# sentry.is_localhost of logs, metrics and spans, the request judged as by
+# Relay's localhost filter
+# (https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes): the
+# client's address, the URL's host, the host asked for. A proxy's headers
+# come first: one on the same host connects from and to 127.0.0.1, so a
+# client it passes on is no local one, whatever the URL says. Once per
+# request.
+use constant _LOCAL_IPS   => { map { ($_ => 1) } qw(127.0.0.1 ::1) };
+use constant _LOCAL_HOSTS => { map { ($_ => 1) } qw(127.0.0.1 localhost) };
+
+sub is_localhost ($self) {
+  return $self->{_is_localhost} //= try_catch(
+    sub { _is_local($self->data) },
+    sub ($error) {
+      logger->error("Sentry::SDK failed to read the request: $error");
+      return !!0;
+    }
+  );
+}
+
+sub _is_local ($data) {
+  return !!0 if !$data;
+  my $headers = $data->normalized_headers;
+  my $first   = sub ($name) {
+    my $value = $headers->{$name};
+    return ref $value eq 'ARRAY' ? $value->[0] : $value;
+  };
+
+  my ($forwarded) = split /,/, $first->('X-Forwarded-For') // '';
+  my $proxied     = length trim($forwarded // '');
+  my $client      = $proxied ? $forwarded : $first->('X-Real-Ip')
+    // ($data->env // {})->{REMOTE_ADDR};
+  return !!1 if defined $client && _LOCAL_IPS->{ trim($client) =~ tr/[]//dr };
+  return !!0 if $proxied;
+
+  my $asked = $first->('X-Forwarded-Host');
+  return _is_local_host_header($asked) if defined $asked;
+
+  my $url  = $data->url;
+  my $host = defined $url ? lc(Sentry::URL->parse("$url")->host // '') : '';
+  return !!1
+    if _LOCAL_HOSTS->{$host} || $host =~ /\.(?:localhost|127\.0\.0\.1)\z/;
+  my $header = $first->('Host');
+  return defined $header && _is_local_host_header($header);
+}
+
+# Compared without port, as Relay compares the Host header
+sub _is_local_host_header ($value) {
+  my ($name) = $value =~ /\A\[/ ? $value =~ /\A\[([^\]]*)/ : split /:/, $value;
+  return !!(defined $name && _LOCAL_HOSTS->{ lc $name });
+}
+
 # Methods of RFC 9110 and PATCH. Clients may send any token, and each
 # would make transaction names of its own: others are "_OTHER", like in
 # OpenTelemetry's semantic conventions (which don't upper-case). None is
@@ -273,9 +326,9 @@ sub _status_of ($header) {
   return $header && $header->ended ? $header->http_status : undef;
 }
 
-# A failed request crashed by the unhandled error captured, as in
-# sentry-python: an error dropped by ignore_errors or before_send leaves
-# the session alone, as the protocol says
+# The session knows from the events captured whether the request failed:
+# an error dropped by ignore_errors or before_send leaves it alone, as the
+# protocol says. One its process died of has been sent already.
 sub _end_session ($self) {
   my $session = $self->session or return;
   $self->session(undef);
@@ -397,6 +450,19 @@ call it through their handle.
 
 Ends only the span; adapters inside another one call it through their
 handle's C<finish>.
+
+=head2 is_localhost
+
+Whether the request came from localhost, judged once as Relay's localhost
+filter judges it: by the client's address (C<X-Forwarded-For>, else
+C<X-Real-IP>, else C<REMOTE_ADDR>), then the host asked for
+(C<X-Forwarded-Host>, else the host of the URL or the C<Host> header). A
+client a proxy passes on in C<X-Forwarded-For> is local only if its
+address is: a proxy on the same host connects from and to 127.0.0.1.
+Clients can set these headers, and so mark their own requests as local.
+Outside of requests (scripts, jobs) nothing is from localhost. The C<sentry.is_localhost> attribute of
+logs, metrics and spans
+(L<default attributes|https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes>).
 
 =head2 guarded
 

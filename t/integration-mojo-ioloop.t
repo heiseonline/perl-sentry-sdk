@@ -7,7 +7,7 @@ use Local::Capture qw(stderr_of);
 use Local::HttpServer;
 use Local::Mock   qw(hide spy stub);
 use Local::Scopes qw(fresh_scopes);
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use Mock::Sentry::Transport::HTTP;
 use Mojo::Exception;
 use Mojo::IOLoop;
@@ -573,12 +573,12 @@ describe 'Sentry::Integration::MojoIOLoop' => sub {
     };
 
     it 'do not send what the parent holds back' => sub {
-      my $sender = Mock::Sentry::Sender->new;
+      my $sender = Mock::Sentry::Delivery->new;
       Sentry::Scope->get_global_scope->set_client(Sentry::Client->new(
         transport => Sentry::Transport::Http->new(
-          dsn          => Sentry::DSN->parse('https://key@example.com/1'),
-          _sender      => $sender,
-          _loop_sender => $sender,
+          dsn            => Sentry::DSN->parse('https://key@example.com/1'),
+          _delivery      => $sender,
+          _loop_delivery => $sender->loop,
         ),
         _options => { integrations => [$integration] }
       ));

@@ -120,7 +120,7 @@ describe 'Sentry::Test::Server' => sub {
       \@limited,
       [
         $stderr
-          =~ /^\[Sentry::Transport::Http\] WARNING: (Rate limited) \(event/mg
+          =~ /^\[Sentry::Transport::Protocol\] WARNING: (Rate limited) \(event/mg
       ],
       $response->{status},
       $response->{content}

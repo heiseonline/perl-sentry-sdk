@@ -79,10 +79,18 @@ L<Mojo::Log> or L<Log::Log4perl> becomes Sentry logs only with
 L<Sentry::SDK/"enable_logs">.
 
 Logs are sent in batches, see L<Sentry::SDK/LOGS>. Each has the
-attributes C<sentry.sdk.name>, C<sentry.sdk.version>, C<sentry.environment>,
-C<sentry.release> (if set) and C<server.address> (the option
-C<server_name>); with L<Sentry::SDK/"send_default_pii">, C<user.id>,
-C<user.name> and C<user.email> of the user of the scope.
+L<default attributes|https://develop.sentry.dev/sdk/telemetry/logs/#default-attributes>
+C<sentry.sdk.name>, C<sentry.sdk.version>, C<sentry.environment>,
+C<sentry.release> (if set), C<sentry.is_localhost> (whether the request
+being served came from localhost, see
+L<Sentry::Web::Request/"is_localhost">) and C<server.address> (the
+option C<server_name>); C<user.id>, C<user.name> and C<user.email> of the
+user the application set (L<Sentry::SDK/"set_user">), as
+L<the spec|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>
+demands whatever L<Sentry::SDK/"send_default_pii"> says; and the
+attributes of the scopes in effect (see L<Sentry::SDK/"set_attributes">).
+Attributes given with a log take precedence over those of the scopes,
+which take precedence over the default ones.
 
 With L<Sentry::SDK/"debug">, logs are printed to STDERR as well.
 
@@ -102,9 +110,14 @@ C<sentry.message.parameter.0>, C<sentry.message.parameter.1> etc., so that
 Sentry can group the logs by template and search them by parameter.
 
 Attributes are strings, numbers, booleans (C<\1> and C<\0>, or JSON
-booleans like C<JSON::PP::true>) and lists of one of them; numbers are sent as
-numbers unless they were used as strings, other data as text. Returns
-nothing.
+booleans like C<JSON::PP::true>) and lists of one of them, or a hash of
+C<value> and C<unit> (see L<Sentry::Unit>); numbers are sent as numbers
+unless they were used as strings, other data as text, empty values not at
+all. They are sent as given; the parameters and the message formatted
+with them are scrubbed (see L<Sentry::SDK/"denylist">), the template is
+not
+(L<parameterization|https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization>).
+Returns nothing.
 
 =head1 SEE ALSO
 

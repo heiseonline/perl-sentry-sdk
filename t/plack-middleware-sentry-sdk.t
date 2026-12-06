@@ -8,7 +8,7 @@ BEGIN {
 }
 
 use CGI ();
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use Sentry::DSN;
 use Sentry::JSON qw(decode_json encode_json);
 use Sentry::SDK;
@@ -213,7 +213,10 @@ describe 'Plack::Middleware::SentrySDK' => sub {
         sessions => {
           attrs      => { release => 'app@1.0', environment => 'production' },
           aggregates => [{
-            started => '2026-01-01T00:00:00.000Z', exited => 2, crashed => 1 }],
+            started   => '2026-01-01T00:00:00.000Z',
+            exited    => 2,
+            unhandled => 1
+          }],
         }
       ]];
   };
@@ -580,12 +583,12 @@ describe 'Plack::Middleware::SentrySDK' => sub {
     my $sender;
 
     before each => sub {
-      $sender = Mock::Sentry::Sender->new;
+      $sender = Mock::Sentry::Delivery->new;
       Sentry::SDK->init({
         transport => Sentry::Transport::Http->new(
           dsn               => Sentry::DSN->parse('https://key@example.com/1'),
-          _sender           => $sender,
-          _loop_sender      => $sender,
+          _delivery         => $sender,
+          _loop_delivery    => $sender->loop,
           background_sender => 0,
         ),
         traces_sample_rate => 1,

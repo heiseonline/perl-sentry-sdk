@@ -3,11 +3,14 @@ use Sentry::Base;
 
 use Exporter qw(import);
 use IO::Select;
+use Local::Mock qw(spy);
 use Local::Spec ();
 use Local::Wait qw(wait_until);
 use Sentry::Envelope;
 use Sentry::Runtime;
 use Sentry::SDK;
+use Sentry::Transport::ClientReports;
+use Sentry::Transport::Protocol;
 use Sentry::Transport::SenderProcess;
 use Sentry::Transport::State;
 use Time::HiRes;
@@ -38,6 +41,8 @@ use constant _UNWRITABLE_SIZE => 2**24;
 # would never see its socket end, and keep the harness's STDERR open
 my @Stopped;
 
+my $Losses;    # the calls of record_lost
+
 # The outermost group, whose examples start with no sender and runtime of
 # an earlier one
 sub describe_sender_process ($code) {
@@ -45,6 +50,7 @@ sub describe_sender_process ($code) {
     'Sentry::Transport::SenderProcess' => sub {
       Local::Spec::before(
         each => sub {
+          $Losses = spy('Sentry::Transport::Protocol', 'record_lost');
           Sentry::Transport::SenderProcess->reset_all;
           Sentry::Transport::State->reset_all;
           Sentry::Runtime->reset;
@@ -86,8 +92,13 @@ sub sender () {
   return Sentry::SDK->get_client->transport->_sender_process;
 }
 
+# The envelopes the transport counted as lost since the example started
+# (Sentry::Transport::Protocol's record_lost), as discarded events; client
+# reports are off (see sender_options)
 sub discarded () {
-  return Sentry::SDK->get_client->transport->client_reports->discarded_events;
+  my $reports = Sentry::Transport::ClientReports->new;
+  $reports->record_envelope($_->@[1, 2]) for $Losses->calls->@*;
+  return $reports->discarded_events;
 }
 
 # The pid of the sender, once it told it is ready

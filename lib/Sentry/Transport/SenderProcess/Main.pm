@@ -5,10 +5,13 @@ use IO::Select                              ();
 use List::Util                              qw(max);
 use Sentry::Clock                           ();
 use Sentry::Deadline                        ();
+use Sentry::DSN                             ();
 use Sentry::Envelope                        ();
 use Sentry::JSON                            qw(decode_json);
 use Sentry::Logger                          qw(logger);
-use Sentry::Transport::Http                 ();
+use Sentry::Transport::Connection           ();
+use Sentry::Transport::Delivery::HttpTiny   ();
+use Sentry::Transport::Protocol             ();
 use Sentry::Transport::SenderProcess::Frame qw(
   CONFIG
   DONE
@@ -24,14 +27,17 @@ use Sentry::Try qw(try_catch);
 
 # The sender process (see Sentry::Transport::SenderProcess): reads
 # envelopes from the socket on STDIN and sends them one after the other with
-# a transport of its own, which applies rate limits, backoff and client
-# reports. It ends once the worker closed the socket and what it got is
-# sent, within shutdown_timeout.
+# the protocol of the worker's transport (Sentry::Transport::Protocol), which
+# applies rate limits, backoff and client reports, and HTTP::Tiny. It ends
+# once the worker closed the socket and what it got is sent, within
+# shutdown_timeout.
 
 use constant _READ_SIZE => 65_536;
 
 has _socket       => undef;
-has _transport    => undef;
+has _protocol     => undef;         # once configured
+has _delivery     => undef;
+has _shutdown     => 0;             # shutdown_timeout
 has _queue        => sub { [] };    # messages (see _read), oldest first
 has _received     => 0;             # envelopes
 has _in           => '';
@@ -64,14 +70,14 @@ sub _serve ($self) {
     $self->_read($self->_wait);
     my $message = $self->_next;
     if (!$message) {
-      last                          if $self->_until;
-      $self->_transport->close_idle if $self->_transport;
+      last                         if $self->_until;
+      $self->_delivery->close_idle if $self->_delivery;
       next;
     }
     $self->_handle($message);
   }
-  $self->_transport->send_client_report($self->_until)
-    if $self->_transport && !$self->_until->has_passed;
+  $self->_protocol->send_client_report($self->_until)
+    if $self->_protocol && !$self->_until->has_passed;
 
   # Only logged, like sentry-python does: with the worker gone, nobody is
   # left to send a client report about them
@@ -109,7 +115,7 @@ sub _has_event ($message) {
 # kept connection is due to be closed, or for good
 sub _wait ($self) {
   return 0 if $self->_queue->@* || $self->_until;
-  my $closes_at = $self->_transport && $self->_transport->closes_at;
+  my $closes_at = $self->_delivery && $self->_delivery->closes_at;
   return undef if !defined $closes_at;
   return max(0, $closes_at - Sentry::Clock::monotonic());
 }
@@ -150,8 +156,7 @@ sub _read ($self, $wait) {
 sub _handle ($self, $message) {
   my ($type, $payload) = $message->@{qw(type payload)};
   if ($type eq CONFIG) {
-    $self->_transport(
-      Sentry::Transport::Http->for_sender_process(decode_json($payload)));
+    $self->_configure(decode_json($payload));
     $self->_tell(READY, $$);
     return;
   }
@@ -164,7 +169,7 @@ sub _handle ($self, $message) {
         sub {
           my $envelope
             = $message->{envelope} || Sentry::Envelope->parse($payload);
-          $self->_transport->send_now($envelope, $self->_until);
+          $self->_protocol->send($envelope, $self->_until);
         },
         sub ($error) { logger->error("Sending an envelope failed: $error") }
       );
@@ -177,7 +182,7 @@ sub _handle ($self, $message) {
   # The worker waits until its deadline, the requests do not: what they
   # send is not lost when the worker gives up
   if ($type eq FLUSH) {
-    $self->_transport->send_client_report($self->_until) if !$self->_is_late;
+    $self->_protocol->send_client_report($self->_until) if !$self->_is_late;
     $self->_tell_throttling;
     $self->_tell(FLUSHED, $payload);
   }
@@ -189,7 +194,7 @@ sub _handle ($self, $message) {
 # with every envelope, as the seconds left: the worker's monotonic clock
 # need not be this one's.
 sub _tell_throttling ($self) {
-  my $until = 0+ sprintf '%.3f', $self->_transport->throttled_until;
+  my $until = 0+ sprintf '%.3f', $self->_protocol->throttled_until;
   return if $until == $self->_throttled;
   $self->_throttled($until);
   $self->_tell(THROTTLED_FOR, 0+ sprintf '%.3f',
@@ -197,13 +202,32 @@ sub _tell_throttling ($self) {
   return;
 }
 
+# Sends like the transport whose _sender_process_config it got. The proxy
+# and the certificates were resolved by the worker, whose environment may
+# be a request's.
+sub _configure ($self, $config) {
+  my $delivery = Sentry::Transport::Delivery::HttpTiny->new(
+    waited     => !!0,
+    timeout    => $config->{http_timeout},
+    connection => Sentry::Transport::Connection->new(
+      url => Sentry::Transport::Protocol->url_for(
+        Sentry::DSN->parse($config->{dsn})
+      ),
+      map { ($_ => $config->{$_}) } qw(proxy ssl_options)
+    ),
+  );
+  $self->_delivery($delivery)
+    ->_protocol(Sentry::Transport::Protocol->from_config($config, $delivery));
+  $self->_shutdown($config->{shutdown_timeout});
+  return;
+}
+
 # The Sentry::Deadline to be done by once the socket ended. The
 # configuration comes first, so its shutdown_timeout is known by then, also
 # if the socket ended right after it.
 sub _until ($self) {
-  my $ended_at  = $self->_socket_ended // return undef;
-  my $transport = $self->_transport;
-  return $ended_at->extended_by($transport ? $transport->shutdown_timeout : 0);
+  my $ended_at = $self->_socket_ended // return undef;
+  return $ended_at->extended_by($self->_shutdown);
 }
 
 sub _is_late ($self) {

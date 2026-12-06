@@ -15,7 +15,7 @@ use IO::Socket::INET;
 use Local::HttpServer;
 use Local::Mock qw(stub);
 use Local::Wait qw(wait_until);
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use POSIX        ();
 use Scalar::Util qw(weaken);
 use Sentry::JSON qw(decode_json encode_json);
@@ -91,13 +91,13 @@ sub start_worker ($count, $serve, %options) {
   my $pid = fork // die "fork: $!";
   return ($pid, $port) if $pid;
 
-  my $sender = Mock::Sentry::Sender->new;
-  my $send   = \&Mock::Sentry::Sender::send;
+  my $sender = Mock::Sentry::Delivery->new;
+  my $send   = \&Mock::Sentry::Delivery::send;
   no warnings 'redefine';
-  *Mock::Sentry::Sender::send = sub ($self, @requests) {
-    my @result = $self->$send(@requests);
+  *Mock::Sentry::Delivery::send = sub ($self, $request) {
+    my $taken = $self->$send($request);
     open my $fh, '>>', "$dir/sent" or die $!;
-    for my $sent (@{ $self->requests }[-@requests .. -1]) {
+    for my $sent ($self->requests->[-1]) {
       print {$fh} encode_json({
         time => time,
         type => $sent->{envelope}{items}[0]{header}{type},
@@ -106,15 +106,15 @@ sub start_worker ($count, $serve, %options) {
         "\n";
     }
     close $fh;
-    return @result;
+    return $taken;
   };
   my %sdk_options = (
     traces_sample_rate => 1,
     defined $options{release} ? (release => $options{release}) : (),
     transport => Sentry::Transport::Http->new(
       dsn               => Sentry::DSN->parse('https://key@example.com/1'),
-      _sender           => $sender,
-      _loop_sender      => $sender,
+      _delivery         => $sender,
+      _loop_delivery    => $sender->loop,
       background_sender => 0,
     ),
   );

@@ -299,7 +299,7 @@ sub _shown_word ($scrubber, $value, $previous) {
   }
   if (my ($header) = $value =~ _HEADER) {
     return "$header: " . _FILTERED
-      if $scrubber->is_sensitive($header) || _PII_HEADERS->{ lc $header };
+      if $scrubber->is_sensitive_http($header) || _PII_HEADERS->{ lc $header };
   }
   if (my ($assigned, $name, $assigned_value) = $value =~ _ASSIGNMENT) {
     return $assigned . _FILTERED if $scrubber->is_sensitive($name);

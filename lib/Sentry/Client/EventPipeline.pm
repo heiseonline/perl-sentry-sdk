@@ -33,11 +33,12 @@ use Sentry::Util qw(random truncate uuid4 without_empty);
 # that dies drops it as well: the step's name is in the log and the
 # reason it gives goes into the client reports.
 
-# The client's options (Sentry::Options), its Sentry::Client::Sender and
-# integrations
-has options      => sub { die 'options is required' };
-has sender       => sub { die 'sender is required' };
-has integrations => sub { [] };
+# The client's options (Sentry::Options), its Sentry::Client::Sender,
+# Sentry::Client::ReleaseHealth and integrations
+has options        => sub { die 'options is required' };
+has sender         => sub { die 'sender is required' };
+has release_health => sub { die 'release_health is required' };
+has integrations   => sub { [] };
 
 # Errors and messages, and feedback, which is neither filtered nor sampled
 # and gets no stack trace or grouping of errors
@@ -140,10 +141,14 @@ sub _step_ignore_errors ($self, $event, $capture) {
   return $self->_is_ignored_error($event, $capture->hint) ? undef : $event;
 }
 
-# After the session: errors dropped to save quota count for release health
+# After the session: errors dropped to save quota count for release health,
+# and a crash is sent without its event (see the step session)
 sub _step_sample_rate ($self, $event, $capture) {
   my $rate = $self->options->{sample_rate};
-  return $rate >= 1 || random() < $rate ? $event : undef;
+  return $event if $rate >= 1 || random() < $rate;
+  my @session_update = $capture->session_update->@*;
+  $self->sender->send_items(@session_update) if @session_update;
+  return undef;
 }
 
 # A copy, which the following steps may change in place: the event may be
@@ -398,9 +403,11 @@ sub _step_grouping ($self, $event, $capture) {
 # errors dropped by sampling or rate limits count, those dropped by
 # processors, ignore_errors and before_send don't
 sub _step_session ($self, $event, $capture) {
-  my $scope   = $capture->scope;
-  my $session = $scope && $scope->session or return $event;
-  $session->record_event($event, message => $capture->is_message);
+  $capture->session_update([
+    $self->release_health->record_event(
+      $capture->scope, $event, message => $capture->is_message
+    )
+  ]);
   return $event;
 }
 
@@ -411,10 +418,12 @@ sub _step_send ($self, $event, $capture) {
   my ($sent, $sampling_context)
     = _extract_sampling_context(_with_wrapped_breadcrumbs($event));
   my $max_size = $self->options->{max_attachment_size};
-  my @items
-    = grep {defined}
-    map    { _attachment_item($_, $max_size) }
-    ($capture->hint->{attachments} // [])->@*;
+  my @items    = (
+    $capture->session_update->@*,
+    grep {defined}
+      map { _attachment_item($_, $max_size) }
+      ($capture->hint->{attachments} // [])->@*
+  );
   $self->sender->send_event(without_empty($sent), $sampling_context, @items);
   return $sent;
 }
@@ -594,9 +603,10 @@ Sentry::Client::EventPipeline - Internal: the way of an event through a client
 =head1 SYNOPSIS
 
   my $pipeline = Sentry::Client::EventPipeline->new(
-    options      => $options,
-    sender       => $sender,
-    integrations => $integrations,
+    options        => $options,
+    sender         => $sender,
+    release_health => $release_health,
+    integrations   => $integrations,
   );
   my $sent = $pipeline->run(\%event,
     Sentry::Client::EventPipeline::Capture->new(client => $client));
@@ -665,17 +675,21 @@ tag values as strings, and L<Sentry::SDK/"group_by_context_line">
 
 =item C<session>
 
-counts the event for the session of the scope: what the developer's
-filters above dropped never counts, what sampling drops does
+counts the event for the session of the scope (see
+L<Sentry::Client::ReleaseHealth>): what the developer's filters above
+dropped never counts, what sampling drops does. A session the event
+crashed goes with it.
 
 =item C<sample_rate>
 
-drops by L<Sentry::SDK/"sample_rate"> (C<sample_rate>)
+drops by L<Sentry::SDK/"sample_rate"> (C<sample_rate>), sending a crashed
+session alone
 
 =item C<send>
 
 the envelope, with the breadcrumbs wrapped (C<< { values => [...] } >>),
-the attachments and the dynamic sampling context, to the transport
+the crashed session, the attachments and the dynamic sampling context, to
+the transport
 
 =back
 

@@ -7,7 +7,7 @@ use Local::Fork    qw(in_child);
 use Local::HttpServer;
 use Local::Match qw(anything is_matching);
 use Local::Mock  qw(spy stub wrap);
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use POSIX ();
 use Sentry::DSN;
 use Sentry::Envelope;
@@ -20,6 +20,7 @@ use Sentry::Transport::Http;
 use Sentry::Transport::Response;
 use Sentry::Transport::Queue;
 use Sentry::Transport::State;
+use Sentry::JSON qw(encode_json);
 use Sentry::Util qw(rfc3339);
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
@@ -36,11 +37,12 @@ sub sentry_url ($dsn) {
     ->_sentry_url;
 }
 
-sub transport_with ($http) {
+sub transport_with ($http, %options) {
   return Sentry::Transport::Http->new(
-    dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-    _sender      => $http,
-    _loop_sender => $http,
+    dsn            => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+    _delivery      => $http,
+    _loop_delivery => $http->loop,
+    %options,
   );
 }
 
@@ -50,7 +52,7 @@ sub send_event ($transport, $event) {
 }
 
 sub response (%attributes) {
-  return Mock::Sentry::Sender::response(%attributes);
+  return Mock::Sentry::Delivery::response(%attributes);
 }
 
 sub network_error () {
@@ -65,12 +67,12 @@ sub send_span ($transport) {
 }
 
 sub sent_as ($message, %options) {
-  my $sender = Mock::Sentry::Sender->new;
+  my $sender = Mock::Sentry::Delivery->new;
   send_event(
     Sentry::Transport::Http->new(
-      dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-      _sender      => $sender,
-      _loop_sender => $sender,
+      dsn            => Sentry::DSN->parse('https://key@sentry.example.com/1'),
+      _delivery      => $sender,
+      _loop_delivery => $sender->loop,
       %options,
     ),
     { message => $message }
@@ -81,6 +83,18 @@ sub sent_as ($message, %options) {
     substr($request->{raw}, 0, 2),
     $request->{body}{message} eq $message
   ];
+}
+
+sub log_batch ($count) {
+  return { items => [map { { body => "log $_" } } 1 .. $count] };
+}
+
+# An envelope of $count logs
+sub send_logs ($transport, $count) {
+  return $transport->send_envelope(Sentry::Envelope->for_items(
+    $transport->dsn, undef,
+    Sentry::Envelope::Item->for_batch(log => log_batch($count)->{items})
+  ));
 }
 
 sub sent_types ($http) {
@@ -97,7 +111,7 @@ describe 'Sentry::Transport::Http' => sub {
 
     # Repeated warnings are only printed once a minute
     logger->_last_reported({});
-    $http      = Mock::Sentry::Sender->new;
+    $http      = Mock::Sentry::Delivery->new;
     $transport = transport_with($http);
   };
 
@@ -120,7 +134,7 @@ describe 'Sentry::Transport::Http' => sub {
 
   it 'limits blocking requests to http_timeout' => sub {
     is_deeply [
-      map { Sentry::Transport::Http->from_options($_)->_sender->timeout }
+      map { Sentry::Transport::Http->from_options($_)->_delivery->timeout }
         { dsn => 'https://key@sentry.example.com/1' },
       { dsn => 'https://key@sentry.example.com/1', http_timeout => 0.5 }
       ],
@@ -240,6 +254,21 @@ describe 'Sentry::Transport::Http' => sub {
         ];
     };
 
+    # client-reports.mdx, network-413
+    it 'names the size limit when Sentry rejects an envelope as too large' =>
+      sub {
+        $http->next_response(response(status => 413));
+        my $stderr
+        = stderr_of { send_event($transport, { event_id => 'abc' }) };
+
+        is_deeply [$stderr, $transport->client_reports->discarded_events],
+        [
+            "[Sentry::Transport::Protocol] ERROR: Sentry rejected event abc:"
+          . " 413, larger than its size limit\n",
+          [{ reason => 'send_error', category => 'error', quantity => 1 }]
+        ];
+      };
+
     it 'tolerates a single network error' => sub {
       $http->next_response(network_error());
       my $stderr = stderr_of { send_event($transport, {}) };
@@ -292,7 +321,7 @@ describe 'Sentry::Transport::Http' => sub {
           scalar $http->requests->@*,
           $stderr,
           $transport->client_reports->discarded_events,
-          $transport->_state->backoff->_failures
+          $transport->_protocol->state->backoff->_failures
         ],
         [
           3, '',
@@ -322,7 +351,7 @@ describe 'Sentry::Transport::Http' => sub {
       });
 
       my $warning
-        = '[Sentry::Transport::Http] WARNING: Cannot send to Sentry:'
+        = '[Sentry::Transport::Protocol] WARNING: Cannot send to Sentry:'
         . " IO::Socket::SSL 1.42 must be installed for https support\n";
       is_deeply [$stderr, $in_child,
         $transport->client_reports->discarded_events],
@@ -349,7 +378,7 @@ describe 'Sentry::Transport::Http' => sub {
         [[
           anything(),
           'Sending envelope failed in the SDK: Wide character in request message body',
-          'Sentry::Transport::Http'
+          'Sentry::Transport::Protocol'
         ]];
     };
 
@@ -481,10 +510,35 @@ describe 'Sentry::Transport::Http' => sub {
       my $stderr = stderr_of { send_event($transport, {}) for 1 .. 2 };
       like $stderr, qr/dropping events for 2s/;
 
-      my $other_http = Mock::Sentry::Sender->new;
+      my $other_http = Mock::Sentry::Delivery->new;
       send_event(transport_with($other_http), {});
 
       is scalar $other_http->requests->@*, 0;
+    };
+
+    # rate-limiting.mdx: "Rate limits must be tracked per each DSN"
+    it 'keeps rate limits and discards of another key apart' => sub {
+      $http->next_response(response(status => 429));
+      stderr_of { send_event($transport, {}) };
+      $transport->record_lost_event(sample_rate => 'error');
+
+      my $other_http = Mock::Sentry::Delivery->new;
+      my $other      = Sentry::Transport::Http->new(
+        dsn       => Sentry::DSN->parse('https://other@sentry.example.com/1'),
+        _delivery => $other_http,
+        _loop_delivery => $other_http->loop,
+      );
+      send_event($other, {});
+
+      is_deeply [
+        scalar $other_http->requests->@*,
+        $other->client_reports->discarded_events,
+        $transport->client_reports->discarded_events
+        ],
+        [
+          1, [],
+          [{ reason => 'sample_rate', category => 'error', quantity => 1 }]
+        ];
     };
   };
 
@@ -494,11 +548,11 @@ describe 'Sentry::Transport::Http' => sub {
     my $retry_deadlines = sub ($now) {
       my @left;
       wrap(
-        'Mock::Sentry::Sender',
+        'Mock::Sentry::Delivery',
         'send',
-        sub ($send, $sender, @requests) {
-          push @left, map { $_->retry->deadline->remaining } @requests;
-          return $send->($sender, @requests);
+        sub ($send, $delivery, $request) {
+          push @left, $request->retry->deadline->remaining;
+          return $send->($delivery, $request);
         }
       );
       return \@left;
@@ -506,9 +560,9 @@ describe 'Sentry::Transport::Http' => sub {
 
     it 'gives each request retries within http_timeout and the deadline' =>
       sub {
-        my $now  = 0;
-        my $left = $retry_deadlines->(\$now);
-        $transport->http_timeout(0.5);
+        my $now       = 0;
+        my $left      = $retry_deadlines->(\$now);
+        my $transport = transport_with($http, http_timeout => 0.5);
         with_system_clock(
           \$now,
           sub {
@@ -527,8 +581,8 @@ describe 'Sentry::Transport::Http' => sub {
 
       before each => sub {
         stub('Sentry::Util', 'random', sub () {0.5});
-        $pauses
-          = stub('Sentry::Transport::Sender::HttpTiny', '_pause', sub (@) { });
+        $pauses = stub('Sentry::Transport::Delivery::HttpTiny', '_pause',
+          sub (@) { });
       };
 
       my $transport_for = sub ($server) {
@@ -547,7 +601,7 @@ describe 'Sentry::Transport::Http' => sub {
             scalar $server->requests->@*,
             scalar $pauses->calls->@*,
             $transport->client_reports->discarded_events,
-            $transport->_state->backoff->_failures
+            $transport->_protocol->state->backoff->_failures
           ],
           [2, 1, [], 0];
         };
@@ -565,10 +619,10 @@ describe 'Sentry::Transport::Http' => sub {
             [map { $_->[1] } $pauses->calls->@*],
             !!(
               $stderr
-              =~ /\A\[Sentry::Transport::Http\] WARNING: Sending envelope failed: Unexpected end of stream[^\n]*\n\z/
+              =~ /\A\[Sentry::Transport::Protocol\] WARNING: Sending envelope failed: Unexpected end of stream[^\n]*\n\z/
             ),
             $transport->client_reports->discarded_events,
-            $transport->_state->backoff->_failures
+            $transport->_protocol->state->backoff->_failures
           ],
           [
             2,
@@ -579,13 +633,10 @@ describe 'Sentry::Transport::Http' => sub {
           ];
         };
 
-      it 'retries twice in a sender process' => sub {
+      it 'retries twice where the application does not wait' => sub {
         my $server    = Local::HttpServer->start('', '', '');
-        my $transport = Sentry::Transport::Http->new(
-          dsn =>
-            Sentry::DSN->parse('http://key@127.0.0.1:' . $server->port . '/1'),
-          _is_sender_process => !!1,
-        );
+        my $transport = $transport_for->($server);
+        $transport->_delivery->waited(!!0);
 
         stderr_of { send_event($transport, {}) };
 
@@ -689,9 +740,19 @@ describe 'Sentry::Transport::Http' => sub {
         ];
     };
 
+    # client-reports.mdx, aggregation: a no-op without client reports
+    it 'are not even recorded with send_client_reports off' => sub {
+      my $transport = transport_with($http, send_client_reports => 0);
+      $transport->record_lost_event(before_send => 'error');
+      $transport->_protocol->record_lost(
+        network_error => Sentry::Envelope->for_event({}, $transport->dsn));
+
+      is_deeply $transport->client_reports->discarded_events, [];
+    };
+
     it 'are not sent with send_client_reports off' => sub {
-      $transport->send_client_reports(0);
-      $transport->_state->reported_at(0);
+      my $transport = transport_with($http, send_client_reports => 0);
+      $transport->_protocol->state->reported_at(0);
       send_event($transport, {});
       $transport->flush;
 
@@ -741,6 +802,36 @@ describe 'Sentry::Transport::Http' => sub {
       is $sent->(), 1;
     };
 
+    # logs.mdx, buffering: "a hard limit of 1000 queued log events"
+    it 'holds back 1000 logs at most' => sub {
+      my $hold   = Sentry::Transport::Queue->hold;
+      my $stderr = stderr_of { send_logs($transport, 400) for 1 .. 3 };
+      $hold->release;
+
+      is_deeply [
+        $sent->(),
+        [$stderr =~ /(Too many logs held back, dropping envelope)/g],
+        $transport->client_reports->discarded_events
+        ],
+        [
+          2,
+          ['Too many logs held back, dropping envelope'],
+          [
+            {
+              reason   => 'buffer_overflow',
+              category => 'log_byte',
+              quantity =>
+              length encode_json({ version => 2, log_batch(400)->%* }),
+            },
+            {
+              reason   => 'buffer_overflow',
+              category => 'log_item',
+              quantity => 400
+            }
+          ]
+        ];
+    };
+
     it 'drops envelopes beyond transport_queue_size and counts them' => sub {
       $transport->transport_queue_size(2);
       my $hold   = Sentry::Transport::Queue->hold;
@@ -762,7 +853,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'spends at most http_timeout on release, flush sends the rest' => sub {
       my $now = 1_000;
       $http->clock(\$now);
-      $transport->http_timeout(0.2);
+      my $transport = transport_with($http, http_timeout => 0.2);
       $http->delay(0.15);
       my ($on_release, $flushed) = with_system_clock(
         \$now,
@@ -781,7 +872,7 @@ describe 'Sentry::Transport::Http' => sub {
     it 'ends every request within http_timeout before the response' => sub {
       my $now = 0;
       $http->clock(\$now);
-      $transport->http_timeout(0.2);
+      my $transport = transport_with($http, http_timeout => 0.2);
       $http->delay(0.15);
       with_system_clock(
         \$now,
@@ -943,7 +1034,7 @@ describe 'Sentry::Transport::Http' => sub {
     };
   };
 
-  describe 'with a loop sender' => sub {
+  describe 'with a loop delivery' => sub {
     before each => sub {
       $http->in_loop(1)->defer(1);
     };
@@ -957,8 +1048,34 @@ describe 'Sentry::Transport::Http' => sub {
       is_deeply [map { $_->{background} } $http->requests->@*], [!!1, !!0];
     };
 
-    it 'goes on sending after network errors in the background' => sub {
-      $http->next_response(network_error());
+    it 'suspends sending after network errors in the background as well' =>
+      sub {
+        $http->next_response(network_error());
+        my $stderr = stderr_of {
+          send_event($transport, {}) for 1 .. 3;
+          $http->respond;
+          $http->in_loop(0)->defer(0)->next_response(response());
+          send_event($transport, {});
+        };
+
+        is_deeply [
+          scalar $http->requests->@*,
+          [$stderr =~ /(dropping events for \d+s)/g],
+          $transport->client_reports->discarded_events
+        ],
+        [
+          3,
+          ['dropping events for 2s'],
+          [{ reason => 'network_error', category => 'error', quantity => 4 }]
+        ];
+      };
+
+    # A handler blocking the loop lets requests time out as well
+    it 'goes on sending after failures that say nothing about Sentry' => sub {
+      $http->next_response(Sentry::Transport::Response->new(
+        error        => 'Request timeout',
+        inconclusive => !!1
+      ));
       my $stderr = stderr_of {
         send_event($transport, {}) for 1 .. 3;
         $http->respond;
@@ -978,75 +1095,41 @@ describe 'Sentry::Transport::Http' => sub {
     };
 
     it 'drops what it rejects' => sub {
-      my $loop_sender = Mock::Sentry::Sender->new(in_loop => 1);
-      stub('Mock::Sentry::Sender', 'send',
-        sub ($self, @requests) {@requests});
-      my $stderr = stderr_of {
-        send_event(transport_with($loop_sender), { event_id => 'abc' });
-      };
+      stub('Mock::Sentry::Delivery::Loop',
+        'send', sub ($self, $request) { !!0 });
+      my $stderr
+        = stderr_of { send_event($transport, { event_id => 'abc' }) };
 
       is_deeply [
         !!($stderr =~ /Too many envelopes pending, dropping event abc/),
+        scalar $http->requests->@*,
         $transport->client_reports->discarded_events
         ],
         [
           !!1,
+          0,
           [{ reason => 'queue_overflow', category => 'error', quantity => 1 }]
         ];
     };
 
-    it 'falls back to the blocking sender if it fails' => sub {
-      my $loop_sender = Mock::Sentry::Sender->new(in_loop => 1);
-      my $sender      = Mock::Sentry::Sender->new;
-      my $transport   = Sentry::Transport::Http->new(
-        dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-        _sender      => $sender,
-        _loop_sender => $loop_sender,
-      );
-      wrap(
-        'Mock::Sentry::Sender',
+    it 'falls back to the blocking delivery if it fails' => sub {
+      stub(
+        'Mock::Sentry::Delivery::Loop',
         'send',
-        sub ($send, $self, @requests) {
-          die "boom\n" if $self == $loop_sender;
-          return $self->$send(@requests);
+        sub ($self, $request) {
+          $self->mock->in_loop(0);
+          return !!0;
         }
       );
 
       send_event($transport, {}) for 1 .. 2;
+      $http->respond;
 
       is_deeply [
-        $loop_sender->in_loop,
-        scalar $loop_sender->requests->@*,
-        scalar $sender->requests->@*
+        [map { $_->{background} } $http->requests->@*],
+        $transport->client_reports->discarded_events
         ],
-        [0, 0, 2];
-    };
-
-    it 'falls back to the blocking sender if asking it fails' => sub {
-      my $loop_sender = Mock::Sentry::Sender->new(in_loop => 1);
-      my $sender      = Mock::Sentry::Sender->new;
-      my $transport   = Sentry::Transport::Http->new(
-        dsn          => Sentry::DSN->parse('https://key@sentry.example.com/1'),
-        _sender      => $sender,
-        _loop_sender => $loop_sender,
-      );
-      stub(
-        'Mock::Sentry::Sender',
-        'is_usable',
-        sub ($self) {
-          die "boom\n" if $self->in_loop;
-          return 0;
-        }
-      );
-
-      send_event($transport, {});
-
-      is_deeply [
-        $loop_sender->in_loop,
-        scalar $loop_sender->requests->@*,
-        scalar $sender->requests->@*
-        ],
-        [0, 0, 1];
+        [[!!0, !!0], []];
     };
   };
 };

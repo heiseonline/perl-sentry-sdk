@@ -245,6 +245,11 @@ sub set_tags ($package, $tags) {
   _configure_isolation_scope(set_tags => $tags);
 }
 
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#public-api
+sub set_attributes ($package, $attributes) {
+  _configure_isolation_scope(set_attributes => $attributes);
+}
+
 sub set_extra ($package, $name, $value) {
   _configure_isolation_scope(set_extra => $name, $value);
 }
@@ -277,7 +282,7 @@ sub get_current_span ($package) {
   return Sentry::Scope->get_active_span;
 }
 
-sub ignore_current_root_span ($package) {
+sub ignore_current_request ($package) {
   my $span = Sentry::Scope->get_active_span or return;
   $span->root_span->ignore;
   return;
@@ -553,7 +558,13 @@ that errors outside of spans are linked by.
 
 =item current scope
 
-One per block of code (L</with_scope>). It holds the active span.
+One per block of code (L</with_scope>) and per active span: starting a
+span forks it (see
+L<current scope|https://develop.sentry.dev/sdk/foundations/state-management/scopes/#current-scope>),
+the fork holds the span and is in effect until the span ends. What is set
+on the current scope meanwhile (L<get_current_scope|/"get_global_scope, get_isolation_scope, get_current_scope">)
+belongs to the
+span and its events and ends with it.
 
 =back
 
@@ -614,8 +625,8 @@ What is known when a root span starts (method, URL, query string and
 headers of a request) goes to L</traces_sampler>, which can return 0;
 L</ignore_spans> drops spans by name and the attributes they start with,
 which do not include the request's. A decision taken
-later, e.g. once the run mode of a request is known, ignores the root span
-with L</ignore_current_root_span>.
+later, e.g. once the run mode of a request is known, ignores the request's
+spans with L</ignore_current_request>.
 
   Sentry::SDK->init({
     traces_sample_rate => 0.2,
@@ -623,13 +634,13 @@ with L</ignore_current_root_span>.
       my $agent = $context->{'http.request.header.user-agent'} // [];
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return 0 if grep {/\bmonitoring\b/} @$agent;
-      return $context->{parent_sampled}
+      return $context->{parent_sample_rate} // $context->{parent_sampled}
         // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
 
   sub cgiapp_prerun ($self, $run_mode) {
-    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+    Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
   }
 
 A span is sent only by the process that started it: spans a forked child
@@ -747,7 +758,8 @@ would miss. Under taint mode it runs with C<PATH> set to F</usr/bin:/bin>
 and without C<IFS>, C<CDPATH>, C<ENV> and C<BASH_ENV>.
 
 The sender sends one envelope after the other, keeping the connection to
-Sentry open, and applies the rate limits and client reports itself. At
+Sentry open, and applies the rate limits, the suspension after network
+errors and the client reports itself, as the worker does without it. At
 most L</transport_queue_size> envelopes wait for it; further ones are
 dropped (C<queue_overflow>). If it ends unexpectedly, the envelopes it got
 are lost (C<internal_sdk_error>), those it did not get yet are sent by the
@@ -825,10 +837,12 @@ While Sentry rate-limits the project
 limited categories are dropped, for at most an hour per response: a
 longer limit (e.g. of an exhausted quota) costs a rejected request per
 hour, while a broken proxy's header cannot silence the SDK for good. The
-official SDKs take any duration. After repeated network errors of requests
-the application waited for, events are dropped for a while (2 seconds,
-doubling up to 5 minutes). Requests in the background, and those cut
-short by the timeout of L</flush>, never suspend sending. A forked child
+official SDKs take any duration. After repeated network errors, events
+are dropped for a while (2 seconds, doubling up to 5 minutes), whichever
+way they are sent: by the application, by a sender process or in the
+background of L<Mojo::IOLoop>. Timeouts in the background of the loop,
+which a handler blocking it causes as well, and requests cut short by the
+timeout of L</flush> never suspend sending. A forked child
 keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
 L</send_client_reports>).
 
@@ -1072,22 +1086,28 @@ Own integrations are written with L<Sentry::Integration::Base>.
 
 With a L</release>, the SDK sends
 L<sessions|https://develop.sentry.dev/sdk/telemetry/sessions/>, from which
-Sentry shows the health of a release: how many runs or requests had errors
-or crashed. This needs no configuration (L</auto_session_tracking>).
+Sentry shows the health of a release: how many runs or requests had errors,
+died of an unhandled one or crashed, by sessions and by users. This needs no
+configuration (L</auto_session_tracking>).
 
 =over
 
 =item web applications
 
-Each request is a session (request mode), as in sentry-python: an error
-event captured during the request makes it errored, an exception the
-request died with (which the integrations capture as unhandled) crashed.
-Sessions are counted per minute, release and environment and sent as one
+Each request is a session (request mode, see
+L<session modes|https://develop.sentry.dev/sdk/telemetry/sessions/#session-modes>):
+an error event captured during the request makes it errored, an exception
+the request died with (which the integrations capture as unhandled)
+C<unhandled>, as the process went on; C<crashed> only if the process died
+of it (e.g. under CGI, or a FastCGI loop without C<eval>; see
+L<terminal states|https://develop.sentry.dev/sdk/telemetry/sessions/#terminal-states>
+and L<Sentry::Integration::DieHandler>). Sessions are counted per minute,
+user (see L</"set_user">), release and environment and sent as one
 C<sessions> item through the transport (the sender process where there is
-one): at the end of a request a minute or more after the first pending
-one, with every L</flush>, and at exit. Without a thread, a worker that
-waits for requests keeps them until its next request or its exit; one
-waiting in an L<AnyEvent> loop (Twiggy) sends them once due (see
+one): at the end of a request a minute or more after the first pending one,
+with every L</flush>, and at exit. Without a thread, a worker that waits
+for requests keeps them until its next request or its exit; one waiting in
+an L<AnyEvent> loop (Twiggy) sends them once due (see
 L<Sentry::Integration::AnyEvent>). A process ended by a signal it does not
 handle never reaches its exit and loses what it kept: Twiggy has no handler
 for C<TERM>, the signal of systemd and C<docker stop>, so give it one:
@@ -1102,34 +1122,42 @@ hypnotoad), mod_perl, FastCGI and CGI::Application under CGI.
 =item other programs
 
 Scripts, cron jobs, workers: the run of the program is one session
-(application mode, which sentry-python does not start on its own, but
-other SDKs do for applications), started by L</init> and ended at exit,
-as C<exited> or, after an uncaught exception, as C<crashed>; it counts the errors
-captured meanwhile. It is sent at exit (or by L</close>) as a C<session>
-item. A child forked without C<exec> does not end the session of its
-parent. A program that turns out to serve web requests sends no session of
-its own, only those of the requests: also the parent process of
+(application mode), started by L</init> and ended at exit, as C<exited>, as
+C<unhandled> after an error captured as unhandled that the program survived
+(e.g. one of a L<Mojo::IOLoop> callback), or as C<crashed> after an
+uncaught exception, which ends it at once; it counts the errors captured
+meanwhile. It is sent at exit (or by L</close>) as a C<session> item, a
+crashed one with the event of the exception: both arrive, also if sending
+at exit fails. A child forked without C<exec> does not end the session of
+its parent. A program that turns out to serve web requests sends no session
+of its own, only those of the requests: also the parent process of
 preforking servers, which serves none itself. Applications with
-L<Mojolicious::Plugin::SentrySDK> count as web applications from the
-start: their commands (hypnotoad hot deploys and stops, C<routes>,
-C<eval>, job queue workers) send no session.
+L<Mojolicious::Plugin::SentrySDK> count as web applications from the start:
+their commands (hypnotoad hot deploys and stops, C<routes>, C<eval>, job
+queue workers) send no session.
 
 =back
 
-Error events count when they carry an exception (at any level, as in
-sentry-python), or were captured with L</capture_event> at level C<error>
-or C<fatal>; messages and log records never do. Events dropped by
-L</ignore_errors>, event processors or L</before_send> do not count, those
-dropped by rate limits do, and so do those dropped by L</sample_rate>:
-the SDK samples before running event processors and L</before_send>,
-so an error those would drop counts if sampling drops it first. A program
-that is killed (C<kill -9>, C<POSIX::_exit>) sends no session, nor does a
-request the integration never sees the end of.
+Events at level C<error> or C<fatal> count as errors (an event without
+level is one at C<error>), but messages (L</capture_message>) and log
+records never do unless they carry an exception; an exception at level
+C<warning> does not count either (see
+L<error counting|https://develop.sentry.dev/sdk/telemetry/sessions/#error-counting>).
+Events dropped by L</ignore_errors>, event processors or L</before_send> do
+not count (the session of a process that dies of an exception crashes all
+the same), those dropped by rate limits do, and so do those dropped by
+L</sample_rate>, which runs after L</before_send> (see
+L<session update filtering|https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-filtering>);
+a crash sampling drops is sent without its event. A program that is killed
+(C<kill -9>, C<POSIX::_exit>) sends no session, nor does a request the
+integration never sees the end of.
 
 A session names its user by the C<id> of L</set_user>, else the
 C<username>, else the C<email> (as C<did>), whatever L</send_default_pii>
-says, as sentry-python and sentry-javascript do; set an id to send no
-address there.
+says; set an id to send no address there. Sentry hashes it before storing
+it and computes the crash-free rate of users from it, for requests, too
+(see
+L<pre-aggregation|https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation>).
 
 Sessions are rate limited and counted in client reports as data category
 C<session>.
@@ -1183,11 +1211,13 @@ logs apply, discarded logs are counted in the client reports.
 
 L</metrics> sends
 L<metric values|https://develop.sentry.dev/sdk/telemetry/metrics/>:
-counters, gauges and distributions like C<sentry_sdk.metrics> of
-sentry-python, linked to the trace and the active span like logs, and shown
-in Sentry's Metrics view. L</before_send_metric> filters and changes them.
-They are sent in batches of up to 1000, at the same times as logs (see
-L</LOGS>); Sentry's rate limits for metrics apply.
+counters, gauges and distributions, linked to the trace and the active
+span like logs, and shown in Sentry's Metrics view. L</before_send_metric>
+filters and changes them. They are sent in batches of up to 100, the size
+the L<spec|https://develop.sentry.dev/sdk/telemetry/metrics/#buffering>
+suggests, at the same times as logs (see L</LOGS>); Sentry's rate limits
+for metrics apply. L<Sentry::Unit> has constants of the units Sentry
+supports.
 
 =head1 FUNCTIONS
 
@@ -1219,12 +1249,17 @@ Without a DSN, C<init> says so in a CGI or FastCGI request (once per
 process), under mod_perl, and otherwise with L</debug>. An empty C<dsn>
 option turns the SDK off without that message.
 
-Invalid values are replaced by the default and unknown options are ignored,
-each with a warning (unknown ones once per process): a library loaded in
-production must not die over its configuration, unlike sentry-python, which
-raises an error. With L</debug>, C<init> dies on an unknown option instead,
-so that a misspelled one is noticed while developing. The client keeps the
-options it uses, see L<Sentry::Client/"get_options">.
+C<init> dies on invalid values, of options and of the C<SENTRY_*>
+variables it takes (those of options not given), naming each option or
+variable, its value and what it takes, e.g. C<Invalid option
+max_request_body_size, 'never': not one of none, small, medium, always>: a
+misconfigured SDK would run on as if configured. Unknown options are
+ignored with a warning (once per process); with L</debug>, C<init> dies on
+them, so that a misspelled one is noticed while developing. The
+L<CGI::Application::Plugin::Sentry>, which initializes the SDK at the
+first request, logs the error instead and serves the request without
+Sentry. The client keeps the options it uses, see
+L<Sentry::Client/"get_options">.
 
 Options that turn something on or off take Perl's booleans (C<1>, C<0>,
 C<''>, C<undef>, C<!!1>, C<!!0>), JSON booleans (L<JSON::PP::Boolean>, as
@@ -1358,7 +1393,7 @@ L<Sentry::Integration::FunctionsToTrace>).
     traces_sample_rate => 0.1,
     traces_sampler     => sub ($context) {
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
-      return $context->{parent_sampled}
+      return $context->{parent_sample_rate} // $context->{parent_sampled}
         // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
@@ -1369,18 +1404,40 @@ like sentry-python 3's: the attributes the root span starts with (e.g.
 C<sentry.op>), C<transaction_context> (C<name>, C<op>, C<source>,
 C<origin>, C<data> (those attributes), C<trace_id>, C<parent_span_id> of
 an incoming trace and C<parent_sampled>), C<parent_sampled> (the decision
-of an incoming trace, if any) and, for a request the framework
-integrations serve, the request, unscrubbed: C<url.full> (without query
-string), C<url.query>, C<http.request.method> and
-C<< http.request.header.<name> >> (lowercase names, lists of strings).
+of an incoming trace, 1 or 0, if any), C<parent_sample_rate> (the rate
+the incoming trace was sampled with, from its C<baggage>, if any) and, for
+a request the framework integrations serve, the request, unscrubbed:
+C<url.full> (without query string), C<url.query>, C<http.request.method>
+and C<< http.request.header.<name> >> (lowercase names, lists of strings).
 This is where requests are dropped by URL or header (see L</TRACING>).
-Returns a rate from 0 to 1 or a boolean; anything else, C<undef>
-included, samples nothing with a warning, as does an error of the
-callback (counted as C<sample_rate> or C<callback_error> in the client
-reports). Takes precedence over the decision of an incoming trace and
-L</traces_sample_rate>: a sampler that only drops some requests returns
-the rate itself for the others, e.g. that of the options, which have a
-read accessor for each option (see L<Sentry::Options>).
+
+Returns a rate from 0 to 1. Anything else samples nothing with a warning:
+C<undef>, strings, and booleans (JSON booleans and Perl's false C<''>;
+Perl's true is the number 1): the spec deprecates booleans for removal
+(L<traces|https://develop.sentry.dev/sdk/telemetry/traces/#tracessampler>)
+and requires a float
+(L<spans|https://develop.sentry.dev/sdk/telemetry/spans/#tracessampler>).
+An error of the callback samples nothing, too. These count as
+C<sample_rate>, an error as C<callback_error>, in the client reports. Takes precedence over the
+decision of an incoming trace and L</traces_sample_rate>: a sampler that
+only drops some requests returns the rate itself for the others, e.g.
+that of the options, which have a read accessor for each option (see
+L<Sentry::Options>). Its rate and decision go into the dynamic sampling
+context of the trace, also into an incoming one. That deviates on purpose
+from
+L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing>,
+which passes an incoming context on as it is: then its C<sampled> could
+contradict C<sample_rand> and the rate, which
+L<footnote 4|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification>
+forbids (C<< sample_rand < sample_rate >> if and only if sampled).
+
+To keep the decision of a calling service, so that its traces stay
+complete, return the rate it sampled with, as in the example above: the
+random number a trace is sampled by (C<sample_rand>) comes with the
+trace, so the same rate gives the same decision, and Sentry extrapolates
+with the right rate. C<parent_sampled> covers callers whose SDK sends no
+rate. Like any rate of the sampler, it is lowered under backpressure (see
+L</enable_backpressure_handling>).
 
 =head3 enable_backpressure_handling
 
@@ -1397,10 +1454,11 @@ pile up: the sender process has L</transport_queue_size> of them waiting
 or its socket takes no more, or L<Mojo::IOLoop> has as many requests
 pending as it takes. Each check that finds one of these halves the sample
 rate once more, down to 1/1024 of it; the first check that finds none
-restores it. The rate of L</traces_sample_rate>, of L</traces_sampler>
-and of an incoming trace's decision is lowered alike. The dynamic
-sampling context carries the lowered rate, also an incoming one, unless the
-root span follows the incoming decision, as in sentry-python. Root spans
+restores it. The rate of L</traces_sample_rate> and of L</traces_sampler>
+is lowered alike; the dynamic sampling context carries the lowered rate,
+also an incoming one. An incoming trace's decision is followed as it is,
+as L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value>
+demands: incoming decisions are fully inherited. Root spans
 dropped that way, which the
 rate alone would have kept, are counted as C<backpressure> in the client
 reports (see L</send_client_reports>). Each process, also each worker a
@@ -1418,8 +1476,9 @@ which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; and the ids and tokens in the keys
 of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
 without. Disabled by default. Credentials (authorization headers, and
-parameters or headers whose names contain e.g. C<password>, C<secret>,
-C<token> or C<session>) are always replaced by C<[Filtered]>. Of the
+parameters, headers or cookies whose names contain e.g. C<password>,
+C<secret>, C<token>, C<key> or C<session>, see L<Sentry::DataScrubber>)
+are always replaced by C<[Filtered]>. Of the
 process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
 C<REMOTE_ADDR> with this option) are sent. Sessions name their user
 regardless of this option, by id, username or email address (see
@@ -1437,19 +1496,26 @@ host can send personal data without changing its code.
 
 Further names of parameters, headers, cookies and keys whose values are
 always replaced by C<[Filtered]>, in addition to the built-in list (see
-L<Sentry::DataScrubber>): in the request data, C<extra>, C<user> and the
-data of breadcrumbs and spans, also those the application sets, and the
-attributes of logs and metrics; not in contexts and tags, as in
-sentry-python. Strings match names equal to them apart from case and
+L<Sentry::DataScrubber>), in what the SDK collects: the request data, the
+data of breadcrumbs and spans, the variables of stack traces and the
+parameters of message and log templates. Not in what the application
+sets: the user, C<extra>, contexts, tags and the attributes of logs and
+metrics are sent as they are set, as the spec demands
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>);
+use L</before_send>, L</before_send_log> or L</before_send_metric> to
+filter them. Strings match names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
 L<Mojolicious::Plugin::SentrySDK>, whatever its name, is filtered
-automatically in the events and logs of its requests.
+automatically in what the SDK collects of its requests, and in the
+parameters of their logs.
 
 Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials
 only (see L<Sentry::DataScrubber/"text">): in the strings of the data
 scrubbed by name, in the message of events and breadcrumbs (e.g. what
-L<Mojo::Log> or L<Log::Log4perl> logged) and in the body of logs, URLs lose
+L<Mojo::Log> or L<Log::Log4perl> logged) and in the body of logs; never
+in the template of a message or log with parameters, which Sentry groups
+by. URLs lose
 user info and the values of sensitive query and fragment parameters, and
 bearer tokens, basic credentials, passwords of DBI data sources and
 private keys become C<[Filtered]>.
@@ -1464,15 +1530,16 @@ the project, or rules of a Relay of your own) as the safety net for values.
   Sentry::SDK->init({ pii_denylist => ['birth_date', qr/\Aphone/i] });
 
 Names of personal data, matched like those of L</denylist> and filtered
-in the same places, but only without L</send_default_pii>; with it they
-are sent. Like the C<pii_denylist> of sentry-python's C<EventScrubber>.
-Empty by default: what sentry-python's C<DEFAULT_PII_DENYLIST> holds
-(C<x_forwarded_for>, C<x_real_ip>, C<ip_address>, C<remote_addr>) is
-built in already, together with the other client IP and proxy user
-headers (see L<Sentry::DataScrubber>). The user the application sets
-(L</set_user>) is scrubbed like C<extra>: its
-C<username> or C<email> is sent as it is set unless the list names it,
-and then C<[Filtered]> without L</send_default_pii>.
+in the same places, in what the SDK collects, but only without
+L</send_default_pii>; with it they are sent. Empty by default: the keys
+C<ip_address> and C<remote_addr>, the client IP headers (e.g.
+C<X-Forwarded-For>, C<X-Real-IP>) and the proxy user headers are built in
+already (see L<Sentry::DataScrubber>).
+What the application sets is sent as it is set, whatever
+L</send_default_pii> says: the user of L</set_user> (e.g. its
+C<username>, C<email> or C<ip_address>, also in the attributes of logs and
+metrics), L<set_extra|/"set_extra, set_extras">, L</set_context>, tags
+and attributes.
 
 =head3 event_scrubber
 
@@ -1480,14 +1547,15 @@ and then C<[Filtered]> without L</send_default_pii>.
     event_scrubber => Sentry::DataScrubber->new(denylist => ['customer_id']),
   });
 
-What scrubs the data the application sets on events (C<extra>, C<user>, the
-data of breadcrumbs and spans, a request set on an event) before
-L</before_send>, like sentry-python's option of that name: an object with
-an C<event> method (see L<Sentry::DataScrubber/"event">), which gets the
-event and returns the scrubbed copy. The attributes of logs and metrics are
-passed to it as the C<extra> data of an event of their own, the body of a
-log as its C<formatted> C<logentry>, before L</before_send_log> and
-L</before_send_metric>. Defaults to a
+What scrubs the data the SDK collected for events before
+L</before_send> (the data of breadcrumbs and spans, the parameters of a
+message template, the variables of stack traces, a request): an object
+with an C<event> method
+(see L<Sentry::DataScrubber/"event">), which gets the event and returns
+the scrubbed copy. The attributes of a span are passed to it as the
+C<data> of a span of an event of their own, before L</before_send_span>;
+the body of a log, with the parameters of its template, as the
+C<logentry> of one, before L</before_send_log>. Defaults to a
 L<Sentry::DataScrubber> with L</denylist>, L</send_default_pii> and
 L</max_request_body_size>. A false value other than C<undef> (e.g. C<0>)
 turns this scrubbing off; the request data the SDK collects is scrubbed
@@ -1495,8 +1563,10 @@ anyway, by those options.
 
 =head3 max_request_body_size
 
-How much of a request body (form parameters, JSON) to send: C<never>, C<small>
-(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>.
+How much of a request body (form parameters, JSON) to send: C<none>, C<small>
+(up to 1000 bytes), C<medium> (up to 10000 bytes, default) or C<always>,
+the values of the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/configuration/#request-body-size>.
 Bodies above the limit are left out entirely.
 
 =head3 record_sql_params
@@ -1527,12 +1597,11 @@ C<enable_db_query_source> to 0 to disable it.
 The outgoing HTTP integrations add the C<sentry-trace> and C<baggage>
 headers to requests, so that the receiving service can continue the trace
 (see L</DISTRIBUTED TRACING>). This option limits them to URLs matching
-one of the given targets. A
-string is either a host (C<api.example.com>, case-insensitive) or a URL
-prefix (C<https://example.com/api>). A prefix matches URLs with the same
-scheme, host and port whose path is the prefix's path or below it
-(C</api/v1>, not C</apis>). A regex is matched against the whole URL. An
-empty list (C<< [] >>) sends the headers nowhere.
+one of the given targets, as
+L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets>
+says: a string matches URLs containing it (case-sensitive), a regex
+matches URLs it matches. An empty list (C<< [] >>) sends the headers
+nowhere.
 
 By default the headers are added to all requests, as in sentry-python:
 third-party services the application calls (payment providers, public
@@ -1541,16 +1610,22 @@ decision, and in C<baggage> the release, environment, organization id,
 public key of the DSN, name of the root span (unless made from a URL) and
 sampling values of the service that started the trace; nothing about the
 user or the request.
-List your own services to keep that to them:
+
+A string is matched anywhere in the URL: C<api.example.com> also matches
+C<https://elsewhere.example/?next=api.example.com> and
+C<https://api.example.com.elsewhere.example/>, which hands the trace to a
+third party. To keep it to your own services, list them as regexes
+anchored at scheme and host:
 
   Sentry::SDK->init({
-    trace_propagation_targets => [qr{^https://[^/]*\.example\.com/}],
+    trace_propagation_targets =>
+      [qr{\Ahttps://(?:[\w-]+\.)*example\.com(?::\d+)?(?:[/?#]|\z)}],
   });
 
-Unlike in some other Sentry SDKs, strings are no substrings: as substring,
-C<api.example.com> would also match
-C<https://elsewhere.example/?api.example.com> and send trace ids to a third
-party. Use a regex for other matches.
+This matches C<https://example.com/> and C<https://api.example.com:8443/x>,
+not C<https://example.com.elsewhere.example/>,
+C<https://example.com@elsewhere.example/> or
+C<https://elsewhere.example/?example.com>.
 
 =head3 org_id
 
@@ -1583,7 +1658,8 @@ near 0, which also passes a L</traces_sampler> that ignores
 C<parent_sampled>, as the spec suggests for this. Disabled, the service
 still continues the trace (its id and parent span), but samples like the
 head of the trace: with its own random number and L</traces_sample_rate>
-or L</traces_sampler>, which get no C<parent_sampled>, and passes on a
+or L</traces_sampler>, which get no C<parent_sampled> or
+C<parent_sample_rate>, and passes on a
 dynamic sampling context of its own. Unlike L</org_id> and
 L</strict_trace_continuation>, which decide whether a trace is continued
 at all, this decides only its sampling. The official SDKs have no such
@@ -1668,7 +1744,10 @@ and others; see
 L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
 so that Sentry's statistics show them. The counts travel with the next
 envelope at most every 30 seconds, and on their own on L</flush> and
-L</close>. Enabled by default; set to 0 to send none.
+L</close>, at most 4 KiB per report as the spec of their envelope item
+says; what does not fit follows with the next one. They are counted per
+DSN, shared by the clients of a process that use the same DSN. Enabled by default; set to 0 to send none, which
+also stops counting.
 
 =head3 shutdown_timeout
 
@@ -1683,6 +1762,9 @@ does not wait; what is pending then is lost, with a warning.
 The number of events waiting for the sender process, or held back during a
 request without one (see L</SENDING>), as in sentry-python:
 default 100. Further events are dropped and counted as C<queue_overflow>.
+Logs travel 100 to an envelope; of them, at most 1000 wait in all, as
+L<the log spec|https://develop.sentry.dev/sdk/telemetry/logs/#buffering>
+demands, further ones are dropped as C<buffer_overflow>.
 
 =head3 background_sender
 
@@ -1810,9 +1892,10 @@ Called for each log (see L</LOGS>) before it is buffered for
 sending: return the (modified) log, or C<undef> to drop it. The log has the
 fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
 C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
-(while a span is active) and C<attributes>, a hash of plain values,
-scrubbed like the extra data of events (see L</denylist>); the hint is
-empty.
+(while a span is active) and C<attributes>, a hash of the values as
+they were set, also those of the scopes (a value with its unit as a hash
+of C<value> and C<unit>); only the body and the parameters of a template
+are scrubbed (see L</denylist>). The hint is empty.
 
 =head3 before_send_metric
 
@@ -1851,7 +1934,9 @@ hash with C<name> and/or C<attributes> spans matching all of them. In
 C<attributes>, strings and regexes match string values like names;
 other values must be equal with the type they are sent with (C<42>
 matches the number 42, not the string C<"42">), lists element by
-element. An ignored span is a L<Sentry::Tracing::NoopSpan>: an ignored
+element, strings in them exactly (C<< ['GET'] >> does not match
+C<< ['GET /'] >>), without regexes (with one, C<init> ignores
+the option with a warning). An ignored span is a L<Sentry::Tracing::NoopSpan>: an ignored
 root span drops its whole unit of work and passes on a negative sampling
 decision, so that the services it calls do not record the trace either;
 an ignored child makes its children children of its parent. Each is counted as C<ignored> in the
@@ -2331,6 +2416,17 @@ searched and filtered by.
 
 Sets additional data on the isolation scope. It is not indexed.
 
+=head2 set_attributes
+
+  Sentry::SDK->set_attributes({
+    'app.tenant'     => 'acme',
+    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+  });
+
+Sets attributes on the isolation scope, which the logs, metrics and spans
+of the request or job get: see L<Sentry::Scope/"set_attribute, set_attributes, remove_attribute">
+for values, removal and precedence. Events do not get them.
+
 =head2 set_context
 
   Sentry::SDK->set_context(character => { name => 'Mighty Fighter', level => 19 });
@@ -2391,6 +2487,11 @@ Top-level functions such as L</"set_tag, set_tags"> write to the isolation scope
 their data outlives the block; change the scope given to the callback
 instead.
 
+An active span started in the block forks the current scope (see
+L</start_span>): until it ends, C<$scope> is no longer the current scope,
+and data set on C<$scope> meanwhile does not reach the span's events. Set
+it before starting the span, or on C<< Sentry::SDK->get_current_scope >>.
+
 C<< $scope->clear_breadcrumbs >> on the given scope also hides the
 breadcrumbs the global and isolation scope hold at that moment from events
 captured in the block: the event gets no breadcrumb added before, but
@@ -2426,33 +2527,32 @@ L<Sentry::Options>).
 =head2 get_current_span
 
   my $span = Sentry::SDK->get_current_span;
-  my $root = $span && $span->root_span;
-  say $root->get_name, ' ', $root->name_source if $root;
+  $span->set_attribute('cache.hit' => !!1) if $span;
 
 The active span of the current scope, else of the isolation or global
 scope, if any: a L<Sentry::Tracing::Span>, or a
-L<Sentry::Tracing::NoopSpan> while the trace is not sampled. Its
-C<root_span> is the unit of work (e.g. the request) with its name and the
-source of the name (see L<Sentry::Tracing::Span/"name_source">).
+L<Sentry::Tracing::NoopSpan> while the trace is not sampled.
 
-=head2 ignore_current_root_span
+=head2 ignore_current_request
 
   sub cgiapp_prerun ($self, $run_mode) {
-    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+    Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
   }
 
-Ignores the root span of the active span (e.g. the request) with all its
-children, for decisions taken after it started, which L</traces_sampler>
-and L</ignore_spans> cannot know. Its spans wait in a buffer until it ends
-(see L</TRACING>): those not sent yet are dropped, and so are the spans
-ending later; children started later are not recorded. Each is counted as
-C<ignored> in the client reports. Children sent already, after
+Ignores the spans of the unit of work running now: of the request being
+served, or in a script or job of the current run, i.e. the span started
+without parent (see L</start_span>) with all its children. For decisions
+taken after it started, which L</traces_sampler> and L</ignore_spans>
+cannot know. Its spans wait in a buffer until it ends (see L</TRACING>):
+those not sent yet are dropped, and so are the spans ending later;
+children started later are not recorded. Each is counted as C<ignored> in
+the client reports. Children sent already, after
 L</batch_flush_interval> (5 seconds) or with 1000 spans or 5 MB waiting,
-cannot be recalled: Sentry shows them without their root span. The trace
-keeps its sampling decision, which the services it called may have
-followed. In a forked child, only the child's spans are dropped (see
-L</TRACING>). Does nothing without a recorded root span, or once it has
-ended.
+cannot be recalled: Sentry shows them without the span of the unit of
+work. The trace keeps its sampling decision, which the services it called
+may have followed. In a forked child, only the child's spans are dropped
+(see L</TRACING>). Does nothing while no span is recorded, or once the
+span of the unit of work has ended.
 See also L<Sentry::Tracing::Span/"ignore">.
 
 =head2 start_span
@@ -2489,9 +2589,17 @@ while a span is active.
 
 =item active
 
-Whether the span becomes the active span of the current scope until it
-ends, so that spans started meanwhile are its children. Default true.
-Ending it makes the span that was active before active again.
+Whether the span becomes the active span until it ends, so that spans
+started meanwhile are its children. Default true. An active span forks
+the current scope: the fork holds the span and is in effect in its place
+until the span ends, so that data set on the current scope meanwhile
+belongs to the span (see L</SCOPES>). Ending it puts the scope before in
+effect again, with the span that was active before, unless another span
+or a block (e.g. of L</with_scope>) is in effect by then; callbacks bound
+meanwhile (see L<Sentry::Scope/"bind_scopes">) keep the fork and get the
+span active before it. A span ending inside a block (e.g. of
+L</with_scope>) cannot put the scope before back: when the block ends, the
+fork is in effect again, without span, until the block around it ends.
 
 =item links
 
@@ -2508,8 +2616,8 @@ C<< $span->end >>; it is sent then (see L</TRACING>). A span that is never
 ended is not sent.
 
 Always end a root span you start, also when the code dies (e.g. in a
-guard or C<finally>): an active root span and the scope it is active in
-hold each other, so one never ended stays in memory with its scope. Child
+guard or C<finally>): an active root span and the scopes it started in
+hold each other, so one never ended stays in memory with its scopes. Child
 spans hold their scope weakly; the root spans of requests are ended by the
 framework integrations.
 
@@ -2638,10 +2746,10 @@ without being caught.
   Sentry::SDK->end_session;      # e.g. before a long idle phase
   Sentry::SDK->start_session;
 
-End the session of the program (as C<exited>, unless it crashed) and
-start a new one, ending the current one first. For long running programs
-whose work comes in phases, see L</"RELEASE HEALTH">; L</init> starts the
-first one.
+End the session of the program (as C<exited>, or as C<unhandled> after an
+unhandled error; one that crashed has ended already) and start a new one,
+ending the current one first. For long running programs whose work comes in
+phases, see L</"RELEASE HEALTH">; L</init> starts the first one.
 
 =head1 AUTHOR
 

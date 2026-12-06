@@ -5,6 +5,7 @@ use List::Util                          qw(first);
 use Sentry::Attachment                  ();
 use Sentry::Clock                       ();
 use Sentry::Process                     ();
+use Sentry::Scope::Attributes           ();
 use Sentry::Scope::Context              ();
 use Scalar::Util                        qw(refaddr);
 use Sentry::Client::NoOp                ();
@@ -16,7 +17,6 @@ use Sentry::Tracing::IgnoreSpans        qw(is_ignored_span);
 use Sentry::Tracing::NoopSpan           ();
 use Sentry::Tracing::PropagationContext ();
 use Sentry::Tracing::Sampling           qw(decide_sampling);
-use Sentry::Tracing::SamplingMethod     ();
 use Sentry::Tracing::Span               ();
 use Hash::Util::FieldHash               qw(fieldhash);
 use Sentry::Transport::ClientReports    ();
@@ -46,6 +46,17 @@ Sentry::Base::hide_from_carp(__PACKAGE__);
 my %ATTRIBUTES = (
   attachments =>
     { default => sub { [] }, clone => 'list', merge => 'concat', clear => 1, },
+
+  # Of logs, metrics and spans: a Sentry::Scope::Attributes
+  attributes => {
+    default => sub { Sentry::Scope::Attributes->new },
+    clone   => 'clone',
+    merge   => sub ($, $context) {
+      Sentry::Scope::Attributes->merged(map { $_->attributes }
+          $context->{scopes}->@*);
+    },
+    clear => 1,
+  },
   breadcrumbs => {
     default => sub { [] },
     clone   => 'list',
@@ -268,6 +279,22 @@ sub set_extra ($self, $name, $value) {
 
 sub set_extras ($self, $extras) {
   $self->extra({ $self->extra->%*, $extras->%* });
+  return $self;
+}
+
+# See Sentry::Scope::Attributes
+sub set_attribute ($self, $key, $value) {
+  $self->attributes->set($key, $value);
+  return $self;
+}
+
+sub set_attributes ($self, $attributes) {
+  $self->attributes->set_all($attributes);
+  return $self;
+}
+
+sub remove_attribute ($self, $key) {
+  $self->attributes->remove($key);
   return $self;
 }
 
@@ -614,17 +641,18 @@ sub _merged ($self, $client) {
 }
 
 # Logs may come by the thousand: only what they take of the scopes, the
-# trace, the user and the request (whose session cookie is scrubbed)
+# attributes, the trace, the user and the request (whose session cookie is
+# scrubbed)
 sub _telemetry_scope ($self, $client) {
   return $self->_merged_attributes($client,
-    qw(client propagation_context span user request));
+    qw(attributes client propagation_context span user request));
 }
 
 # What spans take of the scopes: the root span all of them, see
 # Sentry::Client::Spans
 sub _span_scope ($self, $client) {
   return $self->_merged_attributes($client,
-    qw(client contexts request tags user));
+    qw(attributes client contexts request tags user));
 }
 
 # The name of the session cookie of the request being served, if its
@@ -756,11 +784,7 @@ sub _new_root_span ($self, $client, $name, $attributes, %internal) {
     downsample_factor   => $client->downsample_factor,
   );
 
-  # Unless it followed the incoming decision: then the incoming rate holds
-  $propagation->update_sample_rate($decision{sample_rate})
-    if defined $decision{sample_rate}
-    && $decision{sampling_method} ne
-    Sentry::Tracing::SamplingMethod->Inheritance;
+  $propagation->adopt_sampling_decision(\%decision);
 
   my %root = (
     propagation_context => $propagation,
@@ -1010,7 +1034,8 @@ agent callbacks. The same as L<Sentry::Scope::Context/"bind">.
 
 =head1 ATTRIBUTES
 
-Plain data accessors: C<attachments>, C<breadcrumbs>, C<client>, C<contexts>,
+Plain data accessors: C<attachments>, C<attributes> (a
+L<Sentry::Scope::Attributes>), C<breadcrumbs>, C<client>, C<contexts>,
 C<error_event_processors>, C<event_processors>, C<extra>,
 C<feature_flags> (a L<Sentry::FeatureFlags>), C<fingerprint>,
 C<last_event_id>, C<level>, C<propagation_context>, C<request>, C<session>
@@ -1032,6 +1057,32 @@ package; internal to them.
 
 Set data of the scope and return it. C<set_context> with C<undef> removes
 the context.
+
+=head2 set_attribute, set_attributes, remove_attribute
+
+  $scope->set_attribute('app.tenant' => 'acme');
+  $scope->set_attributes({
+    'app.feature.enabled' => \1,
+    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+  });
+  $scope->remove_attribute('app.tenant');
+
+Set and remove the
+L<attributes|https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/>
+of the logs, metrics and spans captured while the scope is in effect, and
+return the scope. Values are strings, numbers, booleans and lists of one
+of them, or a hash of C<value> and C<unit> (see L<Sentry::Unit>), like
+the attributes of L<Sentry::Logs>; empty values are not sent. C<undef>
+removes an attribute. The attributes of the global, the isolation and the
+current scope apply, in this order of precedence, and those given with a
+log, metric or span take precedence over all of them
+(L<scope precedence|https://develop.sentry.dev/sdk/foundations/state-management/scopes/attributes/#scope-precedence>);
+the attributes the SDK sets by default give way to them, but for those
+of the protocol (C<sentry.sdk.*>, C<sentry.segment.*>,
+C<sentry.trace_lifecycle>, C<sentry.timestamp.sequence>), which scopes do
+not replace. Hooks such as
+L<Sentry::SDK/"before_send_log"> see the values as they were set.
+L</clear> removes them. Events do not get them.
 
 =head2 set_client
 
@@ -1189,7 +1240,10 @@ of events and logs; an empty list otherwise.
 
   my $span = $scope->start_span({ name => 'resize images' });
 
-Starts a span as this scope's span, see L<Sentry::SDK/"start_span">.
+Starts a span, a child of this scope's span if it has one, see
+L<Sentry::SDK/"start_span">. An active span is the span of a fork of this
+scope, which is in effect in its place if this scope is the current scope
+in effect; this scope stays as it is.
 
 =head2 apply_to_event
 

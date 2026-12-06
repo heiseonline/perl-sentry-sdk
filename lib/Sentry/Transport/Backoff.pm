@@ -4,10 +4,12 @@ use Sentry::Base -base;
 use List::Util    qw(min);
 use Sentry::Clock ();
 
-# Consecutive failures of requests the application waited for. A single one
+# Consecutive network errors (see Sentry::Transport::Protocol). A single one
 # may be a hiccup; from the second on, sending is suspended with growing
 # delays, so that an unreachable Sentry costs the application the timeout of
-# one request now and then, not of every event. Measured with the monotonic
+# one request now and then, not of every event, and refused or reset
+# connections do not let envelopes pile up in the background. Timeouts in
+# an event loop do not count (see Sentry::Transport::Delivery::Mojo). Measured with the monotonic
 # clock: setting the system's time must not end or prolong it.
 
 use constant _MAX_DELAY          => 300;
@@ -54,7 +56,7 @@ Sentry::Transport::Backoff - Internal: suspends sending after repeated network e
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Counts
-consecutive failures of requests the application waited for and suspends
+consecutive network errors and suspends
 sending from the second one on, for 2 seconds, doubling up to 5 minutes,
 until a request succeeds. See L<Sentry::SDK/"SENDING">.
 
