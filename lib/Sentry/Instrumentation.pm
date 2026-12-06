@@ -223,8 +223,10 @@ Sentry::Instrumentation - What integrations record, scrubbed
 
 =head1 SYNOPSIS
 
-  package Sentry::Integration::Foo;
+  package My::Integration::Foo;
   use parent 'Sentry::Integration::Base';
+  use feature 'signatures';
+  no warnings 'experimental::signatures';
 
   sub install ($self) {
     $self->patch(

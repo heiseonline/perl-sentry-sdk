@@ -109,7 +109,7 @@ Revision history for Sentry-SDK
     - An integration configured by passing an instance in integrations needs
       its class loaded first (use Sentry::Integration::DBI), as the SDK no
       longer loads all integrations (see Performance). Client->integrations
-      is a Sentry::Internal::Client::Integrations instead of a list.
+      is an internal object instead of a list.
     - Modules that are no public API live under Sentry::Internal::, which
       PAUSE does not index; "PUBLIC API" in Sentry::SDK lists what is. This
       includes Sentry::Base, the ids, the event pipeline, the transport's

@@ -509,6 +509,11 @@ C<Sentry::Internal::Client::EventPipeline>.
 Applications capture through L<Sentry::SDK>, which adds the data of the
 scopes in effect; there is no need to create a client.
 
+Methods that return objects of classes under C<Sentry::Internal::>
+(C<integrations>, C<current_stacktrace>, C<local_variables>,
+C<stacktrace_options>, C<buffers>) serve the SDK's own modules: those
+objects are opaque to applications and may change in any release.
+
 =head1 METHODS
 
 =head2 is_active

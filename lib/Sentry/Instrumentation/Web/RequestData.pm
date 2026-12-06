@@ -209,17 +209,19 @@ Sentry::Instrumentation::Web::RequestData - The request data of events
 
 =head1 SYNOPSIS
 
-  package Sentry::Instrumentation::Web::RequestData::Foo;
+  package My::RequestData;
   use parent 'Sentry::Instrumentation::Web::RequestData';
+  use feature 'signatures';
+  no warnings 'experimental::signatures';
 
-  has 'req';
-
+  sub req ($self)    { $self->{req} }    # from new(req => $req)
   sub method ($self) { $self->req->method }
   sub url ($self)    { $self->req->url_without_query }
 
   # In the request's isolation scope
   Sentry::Scope->get_isolation_scope->request(
-    Sentry::Instrumentation::Web::Request->new(data => Sentry::Instrumentation::Web::RequestData::Foo->new(req => $req)));
+    Sentry::Instrumentation::Web::Request->new(
+      data => My::RequestData->new(req => $req)));
 
 =head1 DESCRIPTION
 
