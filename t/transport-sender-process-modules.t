@@ -32,6 +32,7 @@ use constant SENTRY_MODULES => [
     Process
     Process/Value
     Random
+    Session/Aggregates
     Steps
     Transport/Backoff
     Transport/ClientReports

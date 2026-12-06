@@ -134,7 +134,9 @@ Sentry stays in `before_send` for their errors; their spans are dropped by:
   `url.full` (without query), `url.query`, `http.request.method` and
   `http.request.header.<name>` (lowercase name, list of values). It
   returns a number from 0 to 1; booleans and `undef` sample nothing, with
-  a warning. `parent_sample_rate` is the rate of an incoming trace.
+  a warning. `default_sample_rate` is the rate the SDK would take
+  without a sampler: the decision of an incoming trace, which returning
+  it inherits fully, else `traces_sample_rate`.
 - `ignore_spans`, by span name (`GET /health`) or attributes.
 - `Sentry::SDK->ignore_current_request`, for decisions taken later in the
   request, e.g. by run mode.
@@ -152,8 +154,7 @@ traces_sampler     => sub ($context) {
   my $agents = $context->{'http.request.header.user-agent'} // [];
   return 0 if grep {/monitoring/} @$agents;
   # keep the caller's decision, so that traces across services stay whole
-  return $context->{parent_sample_rate} // $context->{parent_sampled}
-    // Sentry::SDK->get_client->get_options->traces_sample_rate;
+  return $context->{default_sample_rate};
 },
 
 # later in the request, e.g. in cgiapp_prerun

@@ -138,7 +138,8 @@ describe 'Sentry::Session' => sub {
       is_deeply counted($session), ['crashed', 2];
     };
 
-    # Without level, Sentry takes an event as error
+    # Without level, Sentry takes an event as error. Only capture_message
+    # does not count, a log record captured as event does.
     it 'events at level error, fatal or none, but no messages' => sub {
       my $session = session();
       $session->record_event({ message => 'a', level => $_ })
@@ -146,10 +147,15 @@ describe 'Sentry::Session' => sub {
       $session->record_event({ message => 'b' });
       $session->record_event({ message => 'c', level => 'error' },
         message => 1);
+      $session->record_event(
+        { %{ exception() }, message => 'c', level => 'error' },
+        message => 1);
       $session->record_event({
         logentry => { message => 'd' }, level => 'error' });
+      $session->record_event({
+        logentry => { message => 'e' }, level => 'warning' });
 
-      is_deeply counted($session), ['ok', 3];
+      is_deeply counted($session), ['ok', 4];
     };
 
     it 'the user of every event, the last one winning' => sub {

@@ -8,9 +8,12 @@ use Exporter qw(import);
 # ways over one socket.
 
 our @EXPORT_OK
-  = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY THROTTLED_FOR);
+  = qw(frame take_frames CONFIG DONE ENVELOPE FLUSH FLUSHED READY SESSIONS
+  THROTTLED_FOR);
 
-# To the sender process: the configuration (first), envelopes, flushes.
+# To the sender process: the configuration (first), envelopes, flushes, and
+# envelopes of request session counts, which it counts on as they come,
+# without queue or acknowledgement.
 # Back: ready once it runs, each envelope done (sent or dropped) by its
 # number (the first is 1; events go first, see
 # Sentry::Transport::SenderProcess::Main), each flush done, and for how many
@@ -22,6 +25,7 @@ use constant {
   CONFIG        => 'C',
   ENVELOPE      => 'E',
   FLUSH         => 'F',
+  SESSIONS      => 'N',
   READY         => 'R',
   DONE          => 'D',
   FLUSHED       => 'A',

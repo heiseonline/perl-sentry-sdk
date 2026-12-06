@@ -163,10 +163,22 @@ sub to_trace_parent ($self) {
 }
 
 # Of a trace without recorded span: tracing is disabled, or errors are
-# captured outside of spans
+# captured outside of spans, e.g. before the root span. A caller's decision
+# without dynamic sampling context goes into it as root spans inherit it
+# (and as it is passed on while tracing is disabled), see
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#incoming-trace-without-dsc
 sub dynamic_sampling_context ($self, $client) {
+  my $sampled = $self->parent_sampled;
   return $self->freeze_dynamic_sampling_context($client,
-    sample_rate => $client->get_options->{traces_sample_rate});
+    sample_rate => $client->get_options->{traces_sample_rate})
+    if !defined $sampled;
+
+  my ($rate, $decision) = $sampled ? (1, 'true') : (0, 'false');
+  return $self->freeze_dynamic_sampling_context(
+    $client,
+    sample_rate => $rate,
+    sampled     => $decision
+  );
 }
 
 # The sampling decision of a root span of the trace (see
@@ -293,6 +305,8 @@ see L<Sentry::SDK/"traces_sampler">.
   my $context = $propagation->dynamic_sampling_context($client);
 
 The same for a trace without recorded span, with the C<traces_sample_rate>
-of the client as sample rate.
+of the client as sample rate, or the incoming sampling decision as root
+spans inherit it: sample rate C<1> and C<sampled> C<true>, or C<0> and
+C<false>.
 
 =cut

@@ -1,68 +1,54 @@
 package Sentry::Client::Buffer::Sessions;
 use Sentry::Base 'Sentry::Client::Buffer';
 
-use Sentry::Envelope::Item ();
-use Sentry::Session        qw(REQUEST);
+use Sentry::Envelope::Item      ();
+use Sentry::Session             qw(REQUEST);
+use Sentry::Session::Aggregates ();
 
 # Like sentry-python's SessionFlusher: ended sessions wait here until they
 # are sent, those of requests as counts per release, minute and user (the
 # protocol's bucket, which the crash-free rate of users needs), at most a
 # minute. Sent at the end of a request only when due: counting requests is
-# what the waiting is for.
+# what the waiting is for. A transport whose sender process counts them
+# gets them at once, see hands_over_at_once.
 
-has interval             => 60;
+has interval             => Sentry::Session::Aggregates::INTERVAL;
 has sends_at_request_end => !!0;
 
 has _sessions   => sub { [] };    # payloads of application sessions
-has _aggregates => sub { {} };    # attributes key => {attrs, buckets}
+has _aggregates => sub { Sentry::Session::Aggregates->new };
 
 sub keep ($self, $session) {
   if ($session->mode eq REQUEST) {
-    $self->_count_request($session);
+    $self->_aggregates->add_session($session);
   } else {
     push $self->_sessions->@*, $session->to_payload;
   }
   return;
 }
 
-sub _count_request ($self, $session) {
-  my $attributes = $session->attributes;
-  my $key   = join "\0", map {"$_=$attributes->{$_}"} sort keys $attributes->%*;
-  my $group = $self->_aggregates->{$key} //= { attrs => $attributes };
-
-  # A user's id is never empty, see Sentry::Session->set_user
-  my ($started, $did) = ($session->started_minute, $session->did);
-  my $bucket = $group->{buckets}{ join "\0", $started, $did // '' }
-    //= { started => $started, defined $did ? (did => $did) : () };
-  $bucket->{ $session->outcome }++;
-  return;
+# The sender process counts them on and sends them every minute, also while
+# this process waits for its next request without thread or event loop
+sub hands_over_at_once ($self, $sender) {
+  return $sender->aggregates_sessions;
 }
 
 # A session item per application session, a sessions item per release and
 # environment
 sub envelope_items ($self) {
-  my @items
-    = map { Sentry::Envelope::Item->new(type => 'session', payload => $_) }
-    $self->_sessions->@*;
-
-  my $aggregates = $self->_aggregates;
-  for my $key (sort keys $aggregates->%*) {
-    my ($attributes, $buckets) = $aggregates->{$key}->@{qw(attrs buckets)};
-    push @items,
-      Sentry::Envelope::Item->new(
-        type    => 'sessions',
-        payload => {
-          attrs      => $attributes,
-          aggregates => [map { $buckets->{$_} } sort keys $buckets->%*],
-        }
-      );
-  }
-  return @items;
+  return (
+    (
+      map { Sentry::Envelope::Item->new(type => 'session', payload => $_) }
+        $self->_sessions->@*
+    ),
+    map { Sentry::Envelope::Item->new(type => 'sessions', payload => $_) }
+      $self->_aggregates->payloads
+  );
 }
 
 sub forget ($self) {
   $self->_sessions([]);
-  $self->_aggregates({});
+  $self->_aggregates->clear;
   return;
 }
 

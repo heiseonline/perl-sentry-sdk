@@ -144,9 +144,12 @@ sub logs_in ($class, $envelope) {
 # the request ending by $deadline (a Sentry::Deadline) if given
 sub send ($self, $envelope, $deadline = undef) {
   my $request = $self->_request_for($envelope, $deadline) or return;
+  my $state   = $self->state;
   for my $delivery ($self->deliveries->@*) {
-    next   if !$delivery->is_usable;
+    next if !$delivery->is_usable;
+    _count_pending_logs($state, $request, 1);
     return if $delivery->send($request);
+    _count_pending_logs($state, $request, -1);
 
     # One that failed meanwhile has become unusable: the next one sends
     next if !$delivery->is_usable;
@@ -159,6 +162,20 @@ sub send ($self, $envelope, $deadline = undef) {
   logger->error('No way to send ' . $request->description, __PACKAGE__);
   $self->record_lost(INTERNAL_SDK_ERROR, $request->envelope);
   return;
+}
+
+# Logs count as pending from the delivery taking their request until its
+# response, which comes exactly once (see Sentry::Transport::Delivery)
+sub _count_pending_logs ($state, $request, $sign) {
+  my $logs = __PACKAGE__->logs_in($request->envelope) or return;
+  $state->pending_logs($state->pending_logs + $sign * $logs);
+  return;
+}
+
+# The logs in requests taken and not yet done, of all protocols of the
+# process sending with this DSN
+sub pending_logs ($self) {
+  return $self->state->pending_logs;
 }
 
 # Sends the pending client reports on their own, by $deadline (a
@@ -249,6 +266,7 @@ sub _request_for ($self, $envelope, $deadline) {
       )
     ),
     on_response => sub ($response, $request) {
+      _count_pending_logs($state, $request, -1);
       $self->_handle_response($state, $response, $request);
     },
   );
