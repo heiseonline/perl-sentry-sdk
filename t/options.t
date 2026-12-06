@@ -348,6 +348,20 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/processing/batch-processor/:
+  # at most 30 seconds, as the backend's span buffer groups spans within 60
+  it 'limits batch_flush_interval to 30 seconds' => sub {
+    is_deeply [map { error_of({ batch_flush_interval => $_ }) } 30,
+      0.5, 30.5, 0],
+      [
+        undef, undef,
+        map {
+        "Invalid option batch_flush_interval, '$_': not a number of seconds above 0, at most 30"
+        } 30.5,
+        0
+      ];
+  };
+
   it 'validates every documented option' => sub {
     is error_of({
       background_sender           => [],
@@ -376,7 +390,8 @@ describe 'Sentry::Options' => sub {
       }),
       join "\n",
       "Invalid option background_sender, an ARRAY reference: $NO_FLAG",
-      q{Invalid option batch_flush_interval, '0': not a positive number},
+      q{Invalid option batch_flush_interval, '0': }
+      . 'not a number of seconds above 0, at most 30',
       q{Invalid option before_send_log, 'drop': not a code reference},
       "Invalid option debug, a HASH reference: $NO_FLAG",
       'Invalid option disabled_integrations, an ARRAY reference: '

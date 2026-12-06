@@ -4,6 +4,8 @@ use Sentry::Base -base;
 use Scalar::Util   qw(blessed);
 use Sentry::Logger qw(logger);
 use Sentry::Scope  ();
+use Sentry::Try    qw(try_catch);
+use Sentry::Util   qw(described is_finite_number);
 
 # https://develop.sentry.dev/sdk/telemetry/metrics/
 # Like sentry_sdk.metrics: the trace-connected metrics, not the statsd
@@ -47,11 +49,42 @@ sub _capture ($type, $name = undef, $value = undef, $options = {}, @extra) {
     undef $scope;
   }
 
+  if (exists $options{timestamp}) {
+    my $timestamp = delete $options{timestamp};
+    my $epoch     = _epoch_of($timestamp);
+    if (defined $epoch) {
+      $options{timestamp} = $epoch;
+    } elsif (defined $timestamp) {
+      logger->warn('Sentry::Metrics: ignoring timestamp '
+          . described($timestamp)
+          . ', neither epoch seconds nor a date and time object');
+    }
+  }
+
   logger->log("[$type] @{[ $name // '' ]}: @{[ $value // '' ]}", __PACKAGE__);
   ($scope // Sentry::Scope->get_current_scope)
     ->capture_metric(
       { %options, type => $type, name => $name, value => $value });
   return;
+}
+
+# https://develop.sentry.dev/sdk/telemetry/metrics/#metrics-module: the
+# language's date and time type, epoch seconds without one. Perl has none
+# of its own; DateTime has hires_epoch, Time::Piece and Time::Moment have
+# epoch.
+sub _epoch_of ($timestamp) {
+  my $method
+    = !blessed $timestamp            ? undef
+    : $timestamp->can('hires_epoch') ? 'hires_epoch'
+    : $timestamp->can('epoch')       ? 'epoch'
+    :                                  return undef;
+
+  # A class of its own may die, recording a metric must not
+  my $epoch
+    = defined $method
+    ? try_catch(sub { scalar $timestamp->$method }, sub (@) {undef})
+    : $timestamp;
+  return is_finite_number($epoch) && $epoch >= 0 ? 0+ $epoch : undef;
 }
 
 1;
@@ -129,7 +162,9 @@ attributes and trace apply. Default: the current scope.
 
 =item timestamp
 
-When the value was recorded, in seconds since the epoch; default now.
+When the value was recorded: seconds since the epoch, or an object of
+L<DateTime>, L<Time::Piece>, L<Time::Moment> or another class with an
+C<epoch> method. Default, and with a warning for anything else: now.
 
 =back
 

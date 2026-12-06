@@ -433,6 +433,11 @@ sub add_feature_flag ($self, $flag, $result) {
   return $self;
 }
 
+sub clear_feature_flags ($self) {
+  $self->feature_flags->clear;
+  return $self;
+}
+
 # Events get the breadcrumbs of all scopes in effect, so clearing the ones
 # of this scope alone would not do: those the global and isolation scope
 # hold now are hidden from the events of this scope (and its clones), too.
@@ -569,7 +574,7 @@ sub trace_propagation ($class, $span = undef) {
 sub capture_message ($self, $message, $level = undef, $hint = undef) {
   return $self->_remember_event_id($self->_capture(
     capture_message => $message,
-    $level // Sentry::Severity->Info, $hint
+    $level // Sentry::Severity::INFO, $hint
   ));
 }
 
@@ -1073,7 +1078,7 @@ the context.
   $scope->set_attribute('app.tenant' => 'acme');
   $scope->set_attributes({
     'app.feature.enabled' => \1,
-    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+    'app.cache.size' => { value => 512, unit => Sentry::Unit::KIBIBYTE },
   });
   $scope->remove_attribute('app.tenant');
 
@@ -1140,6 +1145,14 @@ Like L<Sentry::SDK/"add_breadcrumb">, but adds to this scope.
 Records the result of a feature flag in this scope (see
 L<Sentry::FeatureFlags>) and returns the scope. Unlike
 L<Sentry::SDK/"add_feature_flag">, it leaves the active span alone.
+Results that are no boolean are ignored with a warning, see there.
+
+=head2 clear_feature_flags
+
+  Sentry::Scope->get_isolation_scope->clear_feature_flags;
+
+Forgets the feature flags recorded in this scope, not those of other
+scopes, and returns the scope.
 
 =head2 clear_breadcrumbs
 

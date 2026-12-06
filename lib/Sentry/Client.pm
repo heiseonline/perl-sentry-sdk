@@ -208,7 +208,7 @@ sub get_integration ($self, $class) {
 sub event_from_message ($self, $message, $level = undef, $hint = undef) {
   my %event = (
     event_id => $hint && $hint->{event_id},
-    level    => $level // Sentry::Severity->Info,
+    level    => $level // Sentry::Severity::INFO,
     blessed $message && $message->isa('Sentry::LogEntry')
     ? (logentry => $message->to_payload)
     : (message => $message),
@@ -254,7 +254,7 @@ sub event_from_exception ($self, $exception, $hint = undef, $scope = undef) {
 
   return {
     event_id  => $hint && $hint->{event_id},
-    level     => ($hint && $hint->{level}) || Sentry::Severity->Error,
+    level     => ($hint && $hint->{level}) || Sentry::Severity::ERROR,
     exception => { values => \@values },
   };
 }

@@ -1,8 +1,9 @@
 package Sentry::Event::Feedback;
 use Sentry::Base 'Sentry::Event';
 
-use Sentry::Logger   ();
-use Sentry::Severity ();
+use Sentry::Id::Event ();
+use Sentry::Logger    ();
+use Sentry::Severity  ();
 
 # User feedback: a feedback item, its fields in the feedback context
 # (https://develop.sentry.dev/sdk/telemetry/feedbacks/#feedback-payload)
@@ -26,7 +27,7 @@ sub from_feedback ($class, $feedback) {
   }
 
   return $class->new(
-    level    => Sentry::Severity->Info,
+    level    => Sentry::Severity::INFO,
     contexts => {
       feedback => {
         map  { ($_ => "$feedback{$_}") }
@@ -63,12 +64,11 @@ sub validate ($self) {
 
   my $associated = $feedback->{associated_event_id};
   return $self if !defined $associated;
-  my $id = ref $associated ? '' : $associated =~ tr/-//dr;
-  return (undef, "its associated_event_id '$associated' is no event id")
-    if $id !~ /\A[0-9a-fA-F]{32}\z/;
+  my $id = Sentry::Id::Event->parse($associated)
+    // return (undef, "its associated_event_id '$associated' is no event id");
   return $self->contexts({
     $self->contexts->%*,
-    feedback => { $feedback->%*, associated_event_id => lc $id }
+    feedback => { $feedback->%*, associated_event_id => $id->to_string }
   });
 }
 

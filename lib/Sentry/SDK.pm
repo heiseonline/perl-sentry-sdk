@@ -6,10 +6,12 @@ use Carp ();
 use version 0.77;
 use Sentry::AtExit                        ();
 use Sentry::CheckIn                       ();
+use Sentry::CheckIn::MonitorConfig        ();
 use Sentry::Client                        ();
 use Sentry::Client::Integrations          ();
 use Sentry::Clock                         ();
 use Sentry::Env                           ();
+use Sentry::FeatureFlags                  ();
 use Sentry::LogEntry                      ();
 use Sentry::Logger                        ();
 use Sentry::Logs                          ();
@@ -17,10 +19,10 @@ use Sentry::Metrics                       ();
 use Sentry::Options                       ();
 use Sentry::Runtime                       ();
 use Sentry::Guard                         ();
+use Sentry::Id::CheckIn                   ();
 use Sentry::Scope                         ();
 use Sentry::Tracing::Baggage              qw(with_sentry_entries);
 use Sentry::Try                           qw(try_catch);
-use Sentry::Util                          qw(uuid4);
 use Sentry::Uwe                           ();
 use Sentry::Instrumentation::Web::Request ();
 
@@ -227,6 +229,7 @@ sub add_breadcrumb ($package, $crumb, $hint = undef) {
 # Like sentry-python: errors of the whole request get the flags, the active
 # span those evaluated in it
 sub add_feature_flag ($package, $flag, $result) {
+  $result = Sentry::FeatureFlags->checked($flag, $result) // return;
   Sentry::Scope->get_isolation_scope->add_feature_flag($flag, $result);
   my $span = Sentry::Scope->get_active_span;
   $span->set_flag($flag, $result) if $span;
@@ -343,14 +346,27 @@ sub capture_check_in ($package, $check_in, $monitor_config = undef) {
     defined $monitor_config ? (monitor_config => $monitor_config) : ());
 }
 
-# Naming the caller of Sentry::SDK
 sub _invalid_check_in ($reason) {
-  chomp(my $message = Carp::shortmess($reason =~ s/\n\z//r));
-  Sentry::Logger::logger()->warn("Not sending the check-in: $message");
+  _warn_check_in("Not sending the check-in: $reason");
   return undef;
 }
 
+# Naming the caller of Sentry::SDK
+sub _warn_check_in ($warning) {
+  chomp(my $message = Carp::shortmess($warning =~ s/\n\z//r));
+  Sentry::Logger::logger()->warn($message);
+  return;
+}
+
+# A mistake in the monitor configuration costs only the mistaken part:
+# without the check-in, Sentry would report the job as missed
 sub _capture_check_in (%arguments) {
+  my @problems;
+  if (defined(my $given = $arguments{monitor_config})) {
+    ($arguments{monitor_config}, @problems)
+      = Sentry::CheckIn::MonitorConfig->parse($given);
+  }
+
   # Outside of try_catch, which Carp skips, so would not name the caller
   my $invalid;
   my $check_in = try_catch(
@@ -360,6 +376,7 @@ sub _capture_check_in (%arguments) {
     sub ($error) { $invalid = $error; undef }
   );
   return _invalid_check_in($invalid) if defined $invalid;
+  _warn_check_in($_) for @problems;
   return try_catch(
     sub {
       my (undef, $dynamic_sampling_context)
@@ -376,7 +393,7 @@ sub _capture_check_in (%arguments) {
 }
 
 # Runs $cb between check-ins in_progress and ok, or error if it dies or
-# exits with an error status, like sentry-python's monitor. Returns what
+# exits with an error status. Returns what
 # $cb returns; what it dies with passes. Invalid arguments only cost the
 # check-ins.
 # Microseconds are more than Sentry shows; finer digits are floating point
@@ -387,8 +404,10 @@ sub _microseconds ($seconds) {
 
 sub monitor ($package, $monitor_slug, $cb, $monitor_config = undef) {
   Carp::croak('monitor needs a code reference') if ref $cb ne 'CODE';
-  my %check_in
-    = (monitor_slug => $monitor_slug, check_in_id => uuid4('check_in'));
+  my %check_in = (
+    monitor_slug => $monitor_slug,
+    check_in_id  => Sentry::Id::CheckIn->generate->to_string
+  );
   my $id = _capture_check_in(
     %check_in,
     status => Sentry::CheckIn::IN_PROGRESS,
@@ -2038,11 +2057,14 @@ with L</logger> do not need it.
 
 The seconds after which a batch of logs or metrics is due (see L</LOGS>),
 and the spans waiting for the end of their root span (see L</TRACING>),
-default 5 as in the official SDKs: shorter gets them to Sentry sooner,
-longer sends fewer envelopes. A positive number; 0 is ignored with a
-warning, as it could mean sending each one right away or only full
-batches. A due batch is sent with the next log or metric value, at the end
-of a request, or when an integration checks while the loop waits (see
+default 5 as the
+L<spec|https://develop.sentry.dev/sdk/foundations/processing/batch-processor/>
+suggests: shorter gets them to Sentry sooner, longer sends fewer envelopes.
+A number of seconds above 0, at most 30: longer would trouble Sentry in
+grouping the spans of a trace
+(L<spec|https://develop.sentry.dev/sdk/foundations/processing/batch-processor/>).
+A due batch is sent with the next log or metric value, at the end of a
+request, or when an integration checks while the loop waits (see
 L<Sentry::Integration::AnyEvent>, L<Mojolicious::Plugin::SentrySDK>); a
 script that idles sends it at exit.
 
@@ -2244,7 +2266,7 @@ C<SENTRY_DEBUG>. Only the option makes C<init> die on unknown options.
   Sentry::SDK->add_breadcrumb({
     category => "auth",
     message => "Authenticated user " . user->{email},
-    level => Sentry::Severity->Info,
+    level => Sentry::Severity::INFO,
   });
 
   Sentry::SDK->add_breadcrumb(\%breadcrumb, \%hint);
@@ -2259,11 +2281,9 @@ You can manually add breadcrumbs whenever something interesting happens. For exa
   my $enabled = $flags->is_enabled('new-checkout');
   Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
 
-Records the result of a feature flag evaluation, like
-C<sentry_sdk.feature_flags.add_feature_flag> of sentry-python: call it
-wherever the application evaluates a flag. Sentry shows the flags of an
-error in its Feature Flags section and can tell which flags errors come
-with.
+Records the result of a feature flag evaluation: call it wherever the
+application evaluates a flag. Sentry shows the flags of an error in its
+Feature Flags section and can tell which flags errors come with.
 
 The result is recorded in the isolation scope, which keeps the 100 flags
 evaluated last (see L<Sentry::FeatureFlags>); the errors and messages
@@ -2271,11 +2291,16 @@ captured in the request or job carry them as C<flags> context. The active
 span, if any, gets the attribute C<flag.evaluation.new-checkout>, for the first 10 flags evaluated
 in it (see L<Sentry::Tracing::Span/"set_flag">).
 
-Sentry knows boolean flags only: the result is taken by Perl's truth,
-C<0>, C<''> and C<undef> are false, everything else (also the string
-C<'off'>) is true. Record flags of other types (variants, numbers) as
-tags (L</"set_tag, set_tags">), or a boolean of your own, e.g.
-C<< $variant eq 'b' >>.
+The result must be a boolean, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#add-feature-flag>
+demands: the result of a comparison (C<!!1>, C<< $variant eq 'b' >>), a
+JSON boolean, C<\1> or C<\0>, or C<1> or C<0>. Other values, e.g.
+C<'off'>, C<''> or C<undef>, are ignored with a warning, as Perl's truth
+would make most of them true. Record flags of other types (variants,
+numbers) as tags (L</"set_tag, set_tags">).
+
+To forget the flags evaluated so far, e.g. of a job reusing its scope,
+see L<Sentry::Scope/"clear_feature_flags">.
 
 =head2 capture_exception
 
@@ -2457,7 +2482,7 @@ Sets additional data on the isolation scope. It is not indexed.
 
   Sentry::SDK->set_attributes({
     'app.tenant'     => 'acme',
-    'app.cache.size' => { value => 512, unit => Sentry::Unit->Kibibyte },
+    'app.cache.size' => { value => 512, unit => Sentry::Unit::KIBIBYTE },
   });
 
 Sets attributes on the isolation scope, which the logs, metrics and spans
@@ -2479,7 +2504,7 @@ Sets the user on the isolation scope. Mind your privacy obligations.
 
 =head2 set_level
 
-  Sentry::SDK->set_level(Sentry::Severity->Warning);
+  Sentry::SDK->set_level(Sentry::Severity::WARNING);
 
 Sets the level of all events captured in the isolation scope.
 
@@ -2755,28 +2780,33 @@ Sends a check-in (see L</"CRON MONITORING">) and returns its id (a new
 one unless given), or C<undef> if it was not sent, e.g. without DSN. The
 optional monitor configuration, best sent with C<in_progress> only, has
 the keys of
-L<monitor_config|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-upsert-support>:
+L<monitor_config|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload>:
 C<schedule> (required: C<< { type => 'crontab', value => '0 2 * * *' } >>
 or C<< { type => 'interval', value => 2, unit => 'hour' } >>, units
 C<year>, C<month>, C<week>, C<day>, C<hour>, C<minute>), C<checkin_margin>
 and C<max_runtime> (minutes), C<failure_issue_threshold> and
 C<recovery_threshold> (check-ins), C<timezone> (e.g. C<Europe/Berlin>)
-and C<owner> (e.g. C<team:backend>); C<checkin_margin>, C<max_runtime>
-and the thresholds are positive integers. Invalid arguments are not sent:
-the SDK warns, naming the caller, also without DSN, but does not die.
-C<trace_id> is set by the SDK.
+and C<owner> (e.g. C<team:backend>). The interval, C<checkin_margin>,
+C<max_runtime> and the thresholds are positive numbers, fractions are
+rounded up to the whole numbers Sentry takes.
+
+Mistakes are reported, naming the caller, also without DSN, but do not
+die. An invalid check-in is not sent. A mistake in the monitor
+configuration costs only the mistaken key, or the whole configuration
+without valid schedule: the check-in is sent anyway, so that Sentry does
+not report the job as missed. C<trace_id> is set by the SDK.
 
 =head2 monitor
 
   my $result = Sentry::SDK->monitor($monitor_slug, sub { ... }, \%monitor_config);
 
-Like sentry-python's C<monitor>: checks in C<in_progress> (with the
-optional monitor configuration, see L</capture_check_in>), runs the code,
-then checks in C<ok>, or C<error> if the code died or exited with an
-error status, with the duration. Invalid arguments only cost the
-check-ins (with a warning): the code runs anyway. Returns what the code
-returns (in the context of the call); what it dies with passes unchanged,
-without being caught.
+Checks in C<in_progress> (with the optional monitor configuration, see
+L</capture_check_in>), runs the code, then checks in C<ok>, or C<error> if
+the code died or exited with an error status, with the duration. Invalid
+arguments only cost the check-ins (with a warning, see
+L</capture_check_in>): the code runs anyway. Returns what the code returns
+(in the context of the call); what it dies with passes unchanged, without
+being caught.
 
 =head2 start_session, end_session
 

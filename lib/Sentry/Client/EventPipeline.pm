@@ -12,13 +12,14 @@ use Sentry::Envelope::Item                 ();
 use Sentry::Event                          ();
 use Sentry::Exception                      ();
 use Sentry::Hook                           qw(returned_event);
+use Sentry::Id::Event                      ();
 use Sentry::Logger                         qw(logger);
 use Sentry::Normalizer                     ();
+use Sentry::Random                         qw(random);
 use Sentry::Scope                          ();
 use Sentry::Transport::ClientReports       qw(BEFORE_SEND CALLBACK_ERROR
   EVENT_PROCESSOR INTERNAL_SDK_ERROR INVALID SAMPLE_RATE);
-use Sentry::Try  qw(try_catch);
-use Sentry::Util qw(random uuid4);
+use Sentry::Try qw(try_catch);
 
 # What a client does with an event, from the capture to the envelope, as
 # named steps, in the order of the spec's event pipeline
@@ -167,7 +168,8 @@ sub _step_sample_rate ($self, $event, $capture) {
 sub _step_defaults ($self, $event, $capture) {
   my $options = $self->options;
   return $event->sdk($self->_sdk_metadata)->platform('perl')->fill(
-    event_id    => $capture->hint->{event_id} // uuid4(),
+    event_id => $capture->hint->{event_id}
+      // Sentry::Id::Event->generate->to_string,
     timestamp   => Sentry::Clock::now(),
     environment => $options->{environment},
     dist        => $options->{dist},

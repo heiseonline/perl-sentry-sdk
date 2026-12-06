@@ -1,8 +1,8 @@
 package Sentry::Transport::Retry;
 use Sentry::Base -base;
 
-use Errno        ();
-use Sentry::Util ();
+use Errno          ();
+use Sentry::Random ();
 
 # Whether and when a request that failed without response is sent again. A
 # refused or reset connection, e.g. while Sentry or a proxy restarts or when
@@ -34,7 +34,7 @@ sub pause_after ($self, $response, $waited) {
   return undef if !$response->is_transient;
   my $pause = ($waited ? _WAITED : _BACKGROUND)->[$self->_retries]
     // return undef;
-  $pause *= 1 + _JITTER * (2 * Sentry::Util::random() - 1);
+  $pause *= 1 + _JITTER * (2 * Sentry::Random::random() - 1);
   return undef if $pause + _MIN_ATTEMPT > $self->deadline->remaining;
   $self->_retries($self->_retries + 1);
   return $pause;

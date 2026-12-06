@@ -1,11 +1,18 @@
 package Sentry::Severity;
-use Sentry::Base -base;
+use Sentry::Base;
 
-sub Fatal   {'fatal'}
-sub Error   {'error'}
-sub Warning {'warning'}
-sub Info    {'info'}
-sub Debug   {'debug'}
+use Exporter qw(import);
+
+use constant {
+  FATAL   => 'fatal',
+  ERROR   => 'error',
+  WARNING => 'warning',
+  INFO    => 'info',
+  DEBUG   => 'debug',
+};
+
+our @EXPORT_OK   = qw(FATAL ERROR WARNING INFO DEBUG);
+our %EXPORT_TAGS = (all => \@EXPORT_OK);
 
 1;
 
@@ -17,39 +24,49 @@ Sentry::Severity - The levels of events and breadcrumbs
 
 =head1 SYNOPSIS
 
-  Sentry::SDK->set_level(Sentry::Severity->Warning);
+  use Sentry::Severity qw(WARNING DEBUG);
 
-  Sentry::SDK->add_breadcrumb({
-    message => 'cache miss',
-    level   => Sentry::Severity->Debug,
-  });
+  Sentry::SDK->set_level(WARNING);
+
+  Sentry::SDK->add_breadcrumb({ message => 'cache miss', level => DEBUG });
+
+  # Or without importing
+  use Sentry::Severity ();
+  Sentry::SDK->capture_message('Disk almost full', Sentry::Severity::WARNING);
 
 =head1 DESCRIPTION
 
-Each class method returns the string Sentry expects, so a typo dies (no
-such method) instead of sending a level Sentry does not know.
+Constants of the levels Sentry knows, so that a typo dies when perl
+compiles the code (under C<use strict>) instead of sending a level Sentry
+does not know. Nothing is exported by default; C<:all> exports all.
+L<Sentry::CheckIn> has an C<ERROR> of its own: import at most one of
+them.
+
+Mind that C<< => >> quotes a bare word on its left: write
+C<< WARNING() => ... >> or C<< Sentry::Severity::WARNING => ... >> for a
+level as hash key.
 
 =head1 CONSTANTS
 
 =over
 
-=item Fatal
+=item FATAL
 
 C<fatal>
 
-=item Error
+=item ERROR
 
 C<error>: the default of exceptions.
 
-=item Warning
+=item WARNING
 
 C<warning>
 
-=item Info
+=item INFO
 
 C<info>: the default of messages.
 
-=item Debug
+=item DEBUG
 
 C<debug>
 

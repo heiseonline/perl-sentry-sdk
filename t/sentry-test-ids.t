@@ -5,7 +5,7 @@ use Local::Spec;
 use Sentry::SDK;
 use Sentry::Test;
 use Sentry::Test::Ids;
-use Sentry::Util;
+use Sentry::Id;
 
 sub error_of ($code) {
   return eval { $code->(); 1 } ? undef : $@ =~ s/ at \S+ line \d+\.\n\z//r;
@@ -70,12 +70,12 @@ describe 'Sentry::Test::Ids' => sub {
     my $ids    = Sentry::Test::Ids->sequential;
     my $active = $ids->is_active;
     $ids->restore;
-    my $restored = [$ids->is_active, Sentry::Util::id_source()];
+    my $restored = [$ids->is_active, Sentry::Id::source()];
     { my $freed = Sentry::Test::Ids->sequential }
     Sentry::SDK->capture_message('random');
 
     is_deeply [
-      $active, $restored, Sentry::Util::id_source(),
+      $active, $restored, Sentry::Id::source(),
       $sentry->last_event->{event_id} ne Sentry::Test::Ids->event_id(1)
       ],
       [!!1, [!!0, undef], undef, !!1];

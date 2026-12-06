@@ -333,7 +333,7 @@ describe 'Sentry::SDK' => sub {
 
     it 'capture_message()' => sub {
       my $event_id
-        = Sentry::SDK->capture_message('foo', Sentry::Severity->Warning);
+        = Sentry::SDK->capture_message('foo', Sentry::Severity::WARNING);
 
       my $captured = $client->_captured_message;
       isa_ok $captured->{scope}, 'Sentry::Scope';
@@ -350,7 +350,7 @@ describe 'Sentry::SDK' => sub {
 
     it 'capture_event()' => sub {
       my $event    = { foo   => 'bar' };
-      my $context  = { level => Sentry::Severity->Error };
+      my $context  = { level => Sentry::Severity::ERROR };
       my $event_id = Sentry::SDK->capture_event($event, $context);
 
       my $captured = $client->_captured_message;
@@ -361,7 +361,7 @@ describe 'Sentry::SDK' => sub {
 
     it 'capture_exception()' => sub {
       my $exception = My::SDK::Exception->new('ohoh');
-      my $context   = { level => Sentry::Severity->Warning };
+      my $context   = { level => Sentry::Severity::WARNING };
       my $event_id  = Sentry::SDK->capture_exception($exception, $context);
 
       my $captured = $client->_captured_message;
@@ -420,7 +420,7 @@ describe 'Sentry::SDK' => sub {
     Sentry::SDK->set_extras({ d => 4 });
     Sentry::SDK->set_context(e => { f => 5 });
     Sentry::SDK->set_user({ id => 6 });
-    Sentry::SDK->set_level(Sentry::Severity->Warning);
+    Sentry::SDK->set_level(Sentry::Severity::WARNING);
     Sentry::SDK->add_breadcrumb({ message => 'crumb', timestamp => 7 });
 
     is_deeply [

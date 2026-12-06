@@ -373,7 +373,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       ],
       [
         { type => 'auto.http.mojolicious', handled => false },
-        Sentry::Severity->Error
+        Sentry::Severity::ERROR
       ];
   };
 

@@ -2,22 +2,22 @@ package Sentry::Tracing::PropagationContext;
 use Sentry::Base -base;
 
 use Scalar::Util                    qw(looks_like_number);
+use Sentry::Id::Span                ();
+use Sentry::Id::Trace               ();
+use Sentry::Random                  qw(random);
 use Sentry::Tracing::Baggage        qw(sentry_entries);
 use Sentry::Tracing::SamplingMethod ();
-use Sentry::Tracing::SpanId         ();
-use Sentry::Tracing::TraceId        ();
-use Sentry::Util                    qw(random);
 
 # https://develop.sentry.dev/sdk/foundations/trace-propagation/
 
 # The trace of a unit of work (e.g. a request): errors without span are
 # linked by it, root spans continuing it join it, outgoing requests
 # propagate it.
-has trace_id => sub { Sentry::Tracing::TraceId->generate };
+has trace_id => sub { Sentry::Id::Trace->generate };
 
 # Stands for the unit of work where no span does. Sentry copes with
 # parents it never gets.
-has span_id => sub { Sentry::Tracing::SpanId->generate };
+has span_id => sub { Sentry::Id::Span->generate };
 
 # Of the incoming trace: the caller's span, its sampling decision and the
 # rate it was sampled with (of its dynamic sampling context)
@@ -49,9 +49,8 @@ sub from_incoming ($class, %args) {
   my ($trace_id, $parent_span_id, $sampled)
     = ($args{sentry_trace} // '') =~ _SENTRY_TRACE
     or return undef;
-  $trace_id       = Sentry::Tracing::TraceId->parse($trace_id) // return undef;
-  $parent_span_id = Sentry::Tracing::SpanId->parse($parent_span_id)
-    // return undef;
+  $trace_id       = Sentry::Id::Trace->parse($trace_id)      // return undef;
+  $parent_span_id = Sentry::Id::Span->parse($parent_span_id) // return undef;
 
   # Baggage of another trace says nothing about this one
   my $baggage = sentry_entries($args{baggage});

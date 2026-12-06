@@ -8,12 +8,12 @@ use Sentry::Severity                 ();
 sub origin ($self) {'auto.log.mojo_log'}
 
 use constant _SEVERITY => {
-  trace => Sentry::Severity->Debug,
-  debug => Sentry::Severity->Debug,
-  info  => Sentry::Severity->Info,
-  warn  => Sentry::Severity->Warning,
-  error => Sentry::Severity->Error,
-  fatal => Sentry::Severity->Fatal,
+  trace => Sentry::Severity::DEBUG,
+  debug => Sentry::Severity::DEBUG,
+  info  => Sentry::Severity::INFO,
+  warn  => Sentry::Severity::WARNING,
+  error => Sentry::Severity::ERROR,
+  fatal => Sentry::Severity::FATAL,
 };
 
 # The level methods are Mojo::Log's documented API in all versions; the

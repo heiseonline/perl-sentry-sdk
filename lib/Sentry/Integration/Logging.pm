@@ -12,33 +12,33 @@ use Sentry::Scope                ();
 use Sentry::Severity             ();
 use Sentry::Stacktrace::Registry ();
 
-has level => Sentry::Severity->Info;
+has level => Sentry::Severity::INFO;
 # Like sentry-python 3: messages are breadcrumbs, errors reach Sentry as
 # the exceptions the die handler and the frameworks capture
 has event_level => undef;
 # Sentry logs from this severity on, with the option enable_logs
-has logs_level => Sentry::Severity->Info;
+has logs_level => Sentry::Severity::INFO;
 
 # enable_logs of the client, asked for each message logged
 has _logs_enabled => !!0;
 
 use constant _RANK => {
-  Sentry::Severity->Debug   => 1,
-  Sentry::Severity->Info    => 2,
-  Sentry::Severity->Warning => 3,
-  Sentry::Severity->Error   => 4,
-  Sentry::Severity->Fatal   => 5,
+  Sentry::Severity::DEBUG   => 1,
+  Sentry::Severity::INFO    => 2,
+  Sentry::Severity::WARNING => 3,
+  Sentry::Severity::ERROR   => 4,
+  Sentry::Severity::FATAL   => 5,
 };
 
 use constant _SEVERITIES => sort { _RANK->{$a} <=> _RANK->{$b} } keys _RANK->%*;
 
 # The levels of Sentry logs
 use constant _LOG_LEVEL => {
-  Sentry::Severity->Debug   => 'debug',
-  Sentry::Severity->Info    => 'info',
-  Sentry::Severity->Warning => 'warn',
-  Sentry::Severity->Error   => 'error',
-  Sentry::Severity->Fatal   => 'fatal',
+  Sentry::Severity::DEBUG   => 'debug',
+  Sentry::Severity::INFO    => 'info',
+  Sentry::Severity::WARNING => 'warn',
+  Sentry::Severity::ERROR   => 'error',
+  Sentry::Severity::FATAL   => 'fatal',
 };
 
 # Logger name patterns => regex, for all logging integrations, like

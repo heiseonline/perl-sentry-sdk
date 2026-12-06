@@ -1,132 +1,18 @@
 package Sentry::Util;
 use Sentry::Base;
 
-use B               ();
-use Exporter        qw(import);
-use List::Util      qw(any);
-use Scalar::Util    qw(looks_like_number);
-use POSIX           qw(strftime);
-use Sentry::Logger  qw(logger);
-use Sentry::Process ();
+use B            ();
+use Exporter     qw(import);
+use List::Util   qw(any);
+use Scalar::Util qw(blessed looks_like_number);
+use POSIX        qw(strftime);
 
-our @EXPORT_OK
-  = qw(uuid4 truncate trim parameterize_segment parameterize_key merge random
-  random_hex
-  without_empty signal_handler
-  rfc3339 as_sdk_io is_sdk_io is_finite_number);
+our @EXPORT_OK = qw(truncate trim parameterize_segment parameterize_key merge
+  without_empty signal_handler rfc3339 as_sdk_io is_sdk_io is_finite_number
+  described);
 
-use constant _URANDOM                 => '/dev/urandom';
-use constant _BYTE_VALUES             => 256;
-use constant _UUID_BYTES              => 16;
-use constant _STAT_RDEV               => 6;
 use constant _ELLIPSIS                => '...';
 use constant _MILLISECONDS_PER_SECOND => 1000;
-
-# [index, mask, bits] of the bytes holding the version (4) and the variant
-# (RFC 4122) of a UUID
-use constant _UUID_V4_BITS => ([6, 0x0f, 0x40], [8, 0x3f, 0x80]);
-
-# $kind: what the id is for (event, check_in, session), so that
-# reproducible ids (Sentry::Test::Ids) count each kind on its own
-sub uuid4 ($kind = 'event') {
-  return uuid4_of(_id_bytes($kind, _UUID_BYTES));
-}
-
-# The UUID (version 4) of 16 bytes
-sub uuid4_of ($bytes) {
-  my @bytes = unpack 'C*', $bytes;
-  for my $bits (_UUID_V4_BITS) {
-    my ($index, $mask, $set) = $bits->@*;
-    $bytes[$index] = $bytes[$index] & $mask | $set;
-  }
-  return unpack 'H*', pack 'C*', @bytes;
-}
-
-# Forked workers must not repeat the sequence of their parent (and with it
-# its sampling decisions). Only in a child, and only when the SDK draws:
-# reseeding earlier would destroy an srand() of the application.
-my $Reseed = 0;
-Sentry::Process->register_reset(Sentry::Process::RESET_RUNTIME,
-  __PACKAGE__, sub { $Reseed = 1 });
-
-sub random () {
-  Sentry::Process->detect_fork;
-  if ($Reseed) {
-    srand();
-    $Reseed = 0;
-  }
-  return rand;
-}
-
-# Trace and span ids must be fully random (uuid4 has fixed version bits) and
-# unpredictable: rand() reveals its seed after a few outputs, so one sent id
-# would tell all later ones
-sub random_hex ($length, $kind) {
-  return substr unpack('H*', _id_bytes($kind, ($length + 1) >> 1)), 0, $length;
-}
-
-# Where ids come from: random bytes, unless a test made them reproducible
-# with use_id_source. Held weakly, like the source of Sentry::Clock.
-my $Id_source;
-
-sub id_source () {
-  return $Id_source;
-}
-
-sub use_id_source ($source) {
-  my $previous = $Id_source;
-  $Id_source = $source;
-  Scalar::Util::weaken($Id_source) if ref $Id_source;
-  return $previous;
-}
-
-sub _id_bytes ($kind, $length) {
-  return $Id_source
-    ? $Id_source->id_bytes($kind, $length)
-    : _random_bytes($length);
-}
-
-sub _random_bytes ($length) {
-  return _urandom_bytes($length) // pack 'C*',
-    map { int(random() * _BYTE_VALUES) } 1 .. $length;
-}
-
-# Read unbuffered, so that forked processes share no bytes read ahead. The
-# handle is kept: opening it per id costs more than the read. Systems without
-# /dev/urandom (Windows) get rand().
-{
-  my $urandom;
-  my $device;
-
-  sub _urandom_bytes ($length) {
-    return undef if !-e _URANDOM;
-
-    # A second attempt for a handle closed behind our back (daemonizing).
-    # Its descriptor may since belong to another file, e.g. /dev/null.
-    for (1 .. 2) {
-      undef $urandom if $urandom && !_is_device($urandom, $device);
-      if (!$urandom) {
-        open $urandom, '<:raw', _URANDOM or last;    ## no critic (InputOutput::RequireBriefOpen)
-        $device = (stat $urandom)[_STAT_RDEV];
-      }
-
-      my $bytes;
-      my $read = sysread $urandom, $bytes, $length;
-      return $bytes if ($read // 0) == $length;
-      undef $urandom;
-    }
-
-    logger->warn('Cannot read ' . _URANDOM . ", ids are predictable: $!",
-      __PACKAGE__);
-    return undef;
-  }
-}
-
-sub _is_device ($handle, $device) {
-  return 0 if !defined fileno $handle;
-  my @stat = stat $handle;
-  return @stat && -c _ && $stat[_STAT_RDEV] == $device;
-}
 
 # At most $max characters, the last ones replaced by an ellipsis; no limit
 # for 0. Numbers are left alone, as JSON encoders tell them apart from
@@ -184,6 +70,15 @@ sub _is_identifier ($segment) {
   return 1 if length $segment >= _MIN_HEX_ID && $segment =~ /\A[[:xdigit:]]+\z/;
   return 0 if _is_slug($segment);
   return length $segment >= _MIN_TOKEN && $segment =~ /\A[\w~.%=+-]+\z/;
+}
+
+# A value as a warning or error message shows it
+sub described ($value) {
+  return 'undef'                            if !defined $value;
+  return "'$value'"                         if !ref $value;
+  return 'a ' . blessed($value) . ' object' if blessed $value;
+  my $type = ref $value;
+  return ($type =~ /\A[AEIOU]/ ? 'an' : 'a') . " $type reference";
 }
 
 # NaN and infinity look like numbers, too ("inf", 9**9**9); only finite
@@ -274,9 +169,8 @@ Sentry::Util - Internal: helper functions of the SDK
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. UUIDs,
-random numbers and ids that differ in forked processes, truncation of
-strings, removal of empty values, and other helpers shared by the SDK's
-modules.
+Internal; not part of the public API, may change without notice.
+Truncation of strings, removal of empty values, and other helpers shared
+by the SDK's modules.
 
 =cut

@@ -12,12 +12,12 @@ use Sentry::Severity                           ();
 sub origin ($self) {'auto.log.log4perl'}
 
 use constant _SEVERITY => {
-  TRACE => Sentry::Severity->Debug,
-  DEBUG => Sentry::Severity->Debug,
-  INFO  => Sentry::Severity->Info,
-  WARN  => Sentry::Severity->Warning,
-  ERROR => Sentry::Severity->Error,
-  FATAL => Sentry::Severity->Fatal,
+  TRACE => Sentry::Severity::DEBUG,
+  DEBUG => Sentry::Severity::DEBUG,
+  INFO  => Sentry::Severity::INFO,
+  WARN  => Sentry::Severity::WARNING,
+  ERROR => Sentry::Severity::ERROR,
+  FATAL => Sentry::Severity::FATAL,
 };
 
 # Log4perl builds a closure per logger and level that evaluates the message
@@ -174,8 +174,8 @@ sub _may_die ($integration, $severity) {
 
     # :no_extra_logdie_message: logdie exits instead, nothing else reports
     || !$Log::Log4perl::LOGDIE_MESSAGE_ON_STDERR
-    || ( $severity ne Sentry::Severity->Fatal
-      && $severity ne Sentry::Severity->Error);
+    || ( $severity ne Sentry::Severity::FATAL
+      && $severity ne Sentry::Severity::ERROR);
 
   my $depth = 1;
   while (my $sub = (caller $depth++)[_CALLER_SUB]) {

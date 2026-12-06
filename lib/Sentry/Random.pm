@@ -1,0 +1,102 @@
+package Sentry::Random;
+use Sentry::Base;
+
+use Exporter        qw(import);
+use Sentry::Logger  qw(logger);
+use Sentry::Process ();
+
+our @EXPORT_OK = qw(random random_bytes);
+
+use constant _URANDOM     => '/dev/urandom';
+use constant _BYTE_VALUES => 256;
+use constant _STAT_RDEV   => 6;
+
+# Forked workers must not repeat the sequence of their parent (and with it
+# its sampling decisions). Only in a child, and only when the SDK draws:
+# reseeding earlier would destroy an srand() of the application.
+my $Reseed = 0;
+Sentry::Process->register_reset(Sentry::Process::RESET_RUNTIME,
+  __PACKAGE__, sub { $Reseed = 1 });
+
+sub random () {
+  Sentry::Process->detect_fork;
+  if ($Reseed) {
+    srand();
+    $Reseed = 0;
+  }
+  return rand;
+}
+
+# Unpredictable: rand() reveals its seed after a few outputs, so one id
+# sent would tell all later ones
+sub random_bytes ($length) {
+  return _urandom_bytes($length) // pack 'C*',
+    map { int(random() * _BYTE_VALUES) } 1 .. $length;
+}
+
+# Read unbuffered, so that forked processes share no bytes read ahead. The
+# handle is kept: opening it per id costs more than the read. Systems without
+# /dev/urandom (Windows) get rand().
+{
+  my $urandom;
+  my $device;
+
+  sub _urandom_bytes ($length) {
+    return undef if !-e _URANDOM;
+
+    # A second attempt for a handle closed behind our back (daemonizing).
+    # Its descriptor may since belong to another file, e.g. /dev/null.
+    for (1 .. 2) {
+      undef $urandom if $urandom && !_is_device($urandom, $device);
+      if (!$urandom) {
+        open $urandom, '<:raw', _URANDOM or last;    ## no critic (InputOutput::RequireBriefOpen)
+        $device = (stat $urandom)[_STAT_RDEV];
+      }
+
+      my $bytes;
+      my $read = sysread $urandom, $bytes, $length;
+      return $bytes if ($read // 0) == $length;
+      undef $urandom;
+    }
+
+    logger->warn('Cannot read ' . _URANDOM . ", ids are predictable: $!",
+      __PACKAGE__);
+    return undef;
+  }
+}
+
+sub _is_device ($handle, $device) {
+  return !!0 if !defined fileno $handle;
+  my @stat = stat $handle;
+  return @stat && -c _ && $stat[_STAT_RDEV] == $device;
+}
+
+1;
+
+=encoding utf8
+
+=head1 NAME
+
+Sentry::Random - Internal: random numbers and bytes that differ in forked processes
+
+=head1 DESCRIPTION
+
+Internal; not part of the public API, may change without notice.
+
+=head1 FUNCTIONS
+
+=head2 random
+
+A number from 0 to below 1, as C<rand>, for sampling and jitter. A forked
+process draws other numbers than its parent; an C<srand> of the
+application is kept until then.
+
+=head2 random_bytes
+
+  my $bytes = random_bytes($length);
+
+Unpredictable bytes from F</dev/urandom>, or of C<rand> where there is
+none. Ids take theirs from L<Sentry::Id>, which tests can make
+reproducible.
+
+=cut

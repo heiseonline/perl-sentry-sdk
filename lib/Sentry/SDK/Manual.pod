@@ -488,8 +488,8 @@ The request or job keeps the 100 flags evaluated last; its errors carry
 them, shown in Sentry's Feature Flags section of the issue. The active span
 records the first 10 flags evaluated in it as span data
 C<flag.evaluation.E<lt>nameE<gt>>, so traces can be searched by flag.
-Sentry knows boolean flags only: results are taken by Perl's truth. See
-L<Sentry::SDK/"add_feature_flag">.
+Results must be booleans: others, e.g. C<'off'>, are ignored with a
+warning. See L<Sentry::SDK/"add_feature_flag">.
 
 =head1 TRACING
 

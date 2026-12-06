@@ -1,13 +1,14 @@
 package Sentry::Session;
 use Sentry::Base -base;
 
-use Exporter         qw(import);
-use List::Util       qw(any);
-use Sentry::Clock    ();
-use Sentry::JSON     qw(true);
-use Sentry::Process  ();
-use Sentry::Severity ();
-use Sentry::Util     qw(rfc3339 uuid4);
+use Exporter            qw(import);
+use List::Util          qw(any);
+use Sentry::Clock       ();
+use Sentry::Id::Session ();
+use Sentry::JSON        qw(true);
+use Sentry::Process     ();
+use Sentry::Severity    ();
+use Sentry::Util        qw(rfc3339);
 
 # https://develop.sentry.dev/sdk/telemetry/sessions/
 
@@ -28,8 +29,8 @@ use constant {
 our @EXPORT_OK = qw(APPLICATION REQUEST OK EXITED UNHANDLED CRASHED ABNORMAL);
 
 use constant _SECONDS_PER_MINUTE => 60;
-use constant _ERROR_LEVEL        => Sentry::Severity->Error;
-use constant _ERROR_LEVELS       => (_ERROR_LEVEL, Sentry::Severity->Fatal);
+use constant _ERROR_LEVEL        => Sentry::Severity::ERROR;
+use constant _ERROR_LEVELS       => (_ERROR_LEVEL, Sentry::Severity::FATAL);
 
 has mode        => APPLICATION;
 has release     => undef;
@@ -52,18 +53,13 @@ sub start ($class, %args) {
   my $user = delete $args{user};
   my $self = $class->new(
     %args,
-    sid         => _uuid(uuid4('session')),
+    sid         => Sentry::Id::Session->generate->to_uuid,
     started     => Sentry::Clock::now(),
     _started_at => Sentry::Clock::monotonic(),
     owner       => Sentry::Process->id,
   );
   $self->set_user($user) if $user;
   return $self;
-}
-
-# 8-4-4-4-12, as the official SDKs write the session id
-sub _uuid ($hex) {
-  return join '-', unpack 'A8 A4 A4 A4 A12', $hex;
 }
 
 sub is_ended ($self) {

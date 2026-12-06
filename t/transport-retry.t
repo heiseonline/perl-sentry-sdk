@@ -8,7 +8,7 @@ use Local::Mock qw(stub);
 use Sentry::Deadline;
 use Sentry::Transport::Response;
 use Sentry::Transport::Retry;
-use Sentry::Util;
+use Sentry::Random;
 
 sub refused () {
   return Sentry::Transport::Response->new(
@@ -31,7 +31,7 @@ describe 'Sentry::Transport::Retry' => sub {
 
   # The middle of the jitter: the pauses as configured
   before each => sub {
-    stub('Sentry::Util', 'random', sub () {0.5});
+    stub('Sentry::Random', 'random', sub () {0.5});
   };
 
   it 'pauses 0.2, then 1 second in the background, then gives up' => sub {
@@ -45,7 +45,7 @@ describe 'Sentry::Transport::Retry' => sub {
 
   it 'varies the pauses by up to a quarter' => sub {
     my @randoms = (0, 0.999999);
-    stub('Sentry::Util', 'random', sub () { shift @randoms });
+    stub('Sentry::Random', 'random', sub () { shift @randoms });
 
     is_deeply [map { 0+ sprintf '%.3f', $_ } pauses(retry(), 2)->@*],
       [0.15, 1.25];
@@ -94,7 +94,7 @@ describe 'Sentry::Transport::Retry' => sub {
 # The workers of a server come back at different times, also those forked
 # after their parent drew random numbers
 it 'varies the pauses in each forked child' => sub {
-  Sentry::Util::random();
+  Sentry::Random::random();
   my @pauses = map {
     in_child(sub { retry()->pause_after(refused(), !!0) })
   } 1 .. 2;

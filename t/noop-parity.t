@@ -191,6 +191,7 @@ my %API = (
         [set_transaction_name        => 'work'],
         [add_breadcrumb              => { message => 'm' }],
         [add_feature_flag            => flag => !!1],
+        [clear_feature_flags         => ()],
         [clear_breadcrumbs           => ()],
         [clear                       => ()],
         [add_event_processor         => $ok],

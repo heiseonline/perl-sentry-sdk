@@ -204,19 +204,12 @@ describe 'Cron monitoring' => sub {
           ],
           'monitor_config is given twice'
         ],
-        'minutes that are no integer' => [
-          [
-            { monitor_slug => 'a', status => 'ok' },
-            {
-              schedule    => { type => 'crontab', value => '* * * * *' },
-              max_runtime => 1.5
-            }
-          ],
-          'monitor_config max_runtime is a positive integer (minutes or'
-            . ' check-ins)'
-        ],
         'no slug' =>
           [[{ status => 'ok' }], 'A check-in needs a monitor_slug'],
+        'an unknown status, whatever the configuration' => [
+          [{ monitor_slug => 'a', status => 'done' }, { margin => 1 }],
+          "Invalid check-in status 'done': one of in_progress, ok, error"
+        ],
         'an unknown status' => [
           [{ monitor_slug => 'a', status => 'done' }],
           "Invalid check-in status 'done': one of in_progress, ok, error"
@@ -241,35 +234,6 @@ describe 'Cron monitoring' => sub {
           [{ monitor_slug => 'a', status => 'ok', slug => 'a' }],
           'Unknown check-in arguments: slug'
         ],
-        'no schedule' => [
-          [{ monitor_slug => 'a', status => 'ok' }, { timezone => 'UTC' }],
-          'monitor_config needs a schedule'
-        ],
-        'an interval without unit' => [
-          [
-            { monitor_slug => 'a', status => 'ok' },
-            { schedule     => { type => 'interval', value => 1 } }
-          ],
-          'The unit of an interval schedule is one of year, month, week, day,'
-            . ' hour, minute'
-        ],
-        'an interval of 0' => [
-          [
-            { monitor_slug => 'a', status => 'ok' },
-            { schedule => { type => 'interval', value => 0, unit => 'day' } }
-          ],
-          'An interval schedule needs a positive integer value'
-        ],
-        'unknown configuration' => [
-          [
-            { monitor_slug => 'a', status => 'ok' },
-            {
-              schedule => { type => 'crontab', value => '* * * * *' },
-              margin   => 5
-            }
-          ],
-          'Unknown monitor_config keys: margin'
-        ],
       );
 
       for my $case (sort keys %cases) {
@@ -283,6 +247,142 @@ describe 'Cron monitoring' => sub {
       }
     };
   };
+
+  # https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload:
+  # numbers, which Sentry takes as whole minutes or check-ins. A mistake in
+  # the configuration must not cost the check-in, which Sentry would report
+  # as missed.
+  describe 'sends the check-in with what is valid of the configuration' =>
+    sub {
+      my $crontab = { type => 'crontab', value => '* * * * *' };
+
+      # The monitor_config sent, and the warnings, naming the caller
+      my $sent_with = sub ($config) {
+        logger->_last_reported({});
+        my $id;
+        my $line   = __LINE__ + 2;
+        my $stderr = stderr_of {
+          $id = Sentry::SDK->capture_check_in(
+            { monitor_slug => 'a', status => 'ok' }, $config)
+        };
+        my $check_ins = sent;
+        return [
+          $check_ins->[0][0][1]{monitor_config},
+          [
+            map {
+              s/\A\[Sentry\] WARNING: //r
+              =~ s/ at \Q${\ __FILE__}\E line $line\.\z//r
+            } split /\n/,
+            $stderr
+          ],
+          !!$id,
+        ];
+      };
+
+      it 'sends numbers as whole numbers, rounding up fractions' => sub {
+        is_deeply [
+          $sent_with->({
+            schedule => { type => 'interval', value => 1.5, unit => 'hour' },
+            checkin_margin          => 2.0,
+            max_runtime             => '0.25',
+            failure_issue_threshold => '3',
+            recovery_threshold      => 2.5,
+          }),
+        ],
+        [[
+          {
+            schedule => { type => 'interval', value => 2, unit => 'hour' },
+            checkin_margin          => 2,
+            max_runtime             => 1,
+            failure_issue_threshold => 3,
+            recovery_threshold      => 3,
+          },
+          [
+            'monitor_config: the interval 1.5 is rounded up to 2, Sentry takes whole numbers',
+            'monitor_config: max_runtime 0.25 is rounded up to 1, Sentry takes whole numbers',
+            'monitor_config: recovery_threshold 2.5 is rounded up to 3, Sentry takes whole numbers',
+          ],
+          !!1
+        ]];
+      };
+
+      it 'leaves out invalid and unknown keys' => sub {
+        is_deeply $sent_with->({
+          schedule                => $crontab,
+          checkin_margin          => 0,
+          max_runtime             => 'long',
+          failure_issue_threshold => -1,
+          recovery_threshold      => [1],
+          timezone                => {},
+          owner                   => '',
+          margin                  => 5,
+        }),
+        [
+          { schedule => $crontab },
+          [
+            q{monitor_config: ignoring checkin_margin '0', no positive number},
+            q{monitor_config: ignoring max_runtime 'long', no positive number},
+            q{monitor_config: ignoring failure_issue_threshold '-1', no positive number},
+            q{monitor_config: ignoring recovery_threshold an ARRAY reference,}
+            . ' no positive number',
+            q{monitor_config: ignoring timezone a HASH reference, no string},
+            q{monitor_config: ignoring owner '', empty},
+            'monitor_config: ignoring unknown keys margin',
+          ],
+          !!1
+        ];
+      };
+
+      # Beyond 2**53, JSON would write it with an exponent, which Sentry
+      # rejects with the check-in
+      it 'leaves out numbers too large to send exactly' => sub {
+        is_deeply $sent_with->({ schedule => $crontab, max_runtime => 1e20 }),
+        [
+          { schedule => $crontab },
+          [q{monitor_config: ignoring max_runtime '1e+20', too large}], !!1
+        ];
+      };
+
+      my %without = (
+        'no hash'     => ['crontab', 'monitor_config is a hash reference'],
+        'no schedule' =>
+        [{ timezone => 'UTC' }, 'monitor_config needs a schedule'],
+        'a schedule of another type' => [
+          { schedule => { type => 'cron', value => '* * * * *' } },
+          q{Invalid schedule type 'cron': crontab or interval}
+        ],
+        'a crontab schedule without value' => [
+          { schedule => { type => 'crontab', value => ' ' } },
+          'A crontab schedule needs a value, e.g. "0 * * * *"'
+        ],
+        'an interval without unit' => [
+          { schedule => { type => 'interval', value => 1 } },
+          'The unit of an interval schedule is one of year, month, week, day,'
+          . ' hour, minute'
+        ],
+        'an interval of 0' => [
+          { schedule => { type => 'interval', value => 0, unit => 'day' } },
+          'An interval schedule needs a positive number as value'
+        ],
+        'an interval too long' => [
+          { schedule => { type => 'interval', value => 1e20, unit => 'day' } },
+          'the interval is too long'
+        ],
+        'unknown schedule keys' => [
+          { schedule => { %$crontab, unit => 'day' } },
+          'Unknown schedule keys: unit'
+        ],
+      );
+      for my $case (sort keys %without) {
+        it "sends no configuration with $case" => sub {
+          my ($config, $reason) = $without{$case}->@*;
+
+          is_deeply $sent_with->($config),
+          [undef, ["Sending the check-in without monitor_config: $reason"],
+            !!1];
+        };
+      }
+    };
 
   describe 'monitor' => sub {
     my $config = { schedule => { type => 'crontab', value => '0 2 * * *' } };
@@ -379,15 +479,13 @@ describe 'Cron monitoring' => sub {
 
     it 'runs the code without check-ins if they are invalid' => sub {
       my $ran;
-      my $job    = sub { $ran = 1 };
-      my $line   = __LINE__ + 2;
-      my $warned = warns_at(
-        sub { Sentry::SDK->monitor('nightly', $job, { timezone => 'UTC' }) },
-        $line
-      );
+      my $job  = sub { $ran = 1 };
+      my $line = __LINE__ + 2;
+      my $warned
+        = warns_at(sub { Sentry::SDK->monitor('', $job, $config) }, $line);
 
       is_deeply [$warned, $ran, sent],
-        [[1, 'monitor_config needs a schedule'], 1, []];
+        [[1, 'A check-in needs a monitor_slug'], 1, []];
     };
 
     it 'dies without code to run' => sub {

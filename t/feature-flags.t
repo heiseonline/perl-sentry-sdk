@@ -2,8 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
+use Local::Capture qw(stderr_of);
 use Sentry::FeatureFlags;
-use Sentry::JSON qw(false true);
+use Sentry::Logger qw(logger);
+use Sentry::JSON   qw(false true);
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -54,24 +56,72 @@ describe 'Sentry::FeatureFlags' => sub {
       );
   };
 
-  it 'takes results by Perl\'s truth' => sub {
+# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#add-feature-flag
+  it 'takes booleans, and 0 and 1, as results' => sub {
     $flags->set(zero => 0)
-      ->set(empty      => '')
-      ->set(undef      => undef)
-      ->set(json_false => false)
-      ->set(string     => 'off')
-      ->set(json_true  => true);
+      ->set(one          => 1)
+      ->set(string_zero  => '0')
+      ->set(string_one   => '1')
+      ->set(native_false => !!0)
+      ->set(native_true  => !!1)
+      ->set(json_false   => false)
+      ->set(json_true    => true)
+      ->set(ref_false    => \0)
+      ->set(ref_true     => \1);
 
     is_deeply $flags->entries,
       flags(
-        zero       => !!0,
-        empty      => !!0,
-        undef      => !!0,
-        json_false => !!0,
-        string     => !!1,
-        json_true  => !!1,
+        zero         => !!0,
+        one          => !!1,
+        string_zero  => !!0,
+        string_one   => !!1,
+        native_false => !!0,
+        native_true  => !!1,
+        json_false   => !!0,
+        json_true    => !!1,
+        ref_false    => !!0,
+        ref_true     => !!1,
       );
   };
+
+  it 'rejects other results and flags that are no names, with a warning' =>
+    sub {
+      my @rejected = (
+        [a => 'off'],
+        [a => 'true'],
+        [a => ''],
+        [a => undef],
+        [a => 2],
+        [a => [1]],
+        [a => \'yes'],
+        [undef, 1],
+        ['',    1],
+        [[],    1],
+      );
+      my @warnings = map {
+        my ($flag, $result) = $_->@*;
+        logger->_last_reported({});
+        stderr_of { $flags->set($flag, $result) };
+      } @rejected;
+
+      my $ignored = '[Sentry] WARNING: Ignoring the feature flag';
+      is_deeply [$flags->entries, \@warnings],
+      [
+        [],
+        [
+          (
+            map {"$ignored 'a': its result $_ is no boolean\n"} q{'off'},
+            q{'true'},
+            q{''},
+            'undef',
+            q{'2'},
+            'an ARRAY reference',
+            'a SCALAR reference'
+          ),
+          ("[Sentry] WARNING: Ignoring a feature flag without name\n") x 3,
+        ]
+      ];
+    };
 
   it 'clones independently' => sub {
     $flags->set(a => 1);
@@ -134,6 +184,19 @@ describe 'Sentry::Tracing::Span->set_flag' => sub {
         ),
         'flag.evaluation.flag1' => false,
       };
+  };
+
+  it 'rejects results that are no booleans' => sub {
+    my $child = Sentry::Tracing::Span->new(_root => $span);
+    logger->_last_reported({});
+    my $warning
+      = stderr_of { $child->set_flag(a => 'off')->set_flag(b => !!1) };
+
+    is_deeply [$child->get_attributes, $warning],
+      [
+        { 'flag.evaluation.b' => true },
+        "[Sentry] WARNING: Ignoring the feature flag 'a': its result 'off' is no boolean\n"
+      ];
   };
 
   it 'lets an attribute set later win over a flag of the same key' => sub {
@@ -222,6 +285,45 @@ describe 'Feature flags of scopes' => sub {
         },
         { values => [{ flag => 'before', result => true }] },
       ];
+  };
+
+  it 'add_feature_flag warns once for a result that is no boolean' => sub {
+    my $span  = Sentry::SDK->start_span({ name => 'flagged' });
+    my $child = Sentry::SDK->start_span({ name => 'work' });
+    logger->_last_reported({});
+    my $warning = stderr_of { Sentry::SDK->add_feature_flag(a => 'off') };
+    $child->end;
+    $span->end;
+
+    is_deeply [
+      Sentry::Scope->get_isolation_scope->feature_flags->entries,
+      [map { $_->{attributes}{'flag.evaluation.a'} } $sentry->spans->@*],
+      $warning,
+      ],
+      [
+        [],
+        [undef, undef],
+        "[Sentry] WARNING: Ignoring the feature flag 'a': its result 'off' is no boolean\n"
+      ];
+  };
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#clear-feature-flags
+  it 'clear_feature_flags removes those of the scope alone' => sub {
+    Sentry::SDK->get_global_scope->add_feature_flag(global => 1);
+    Sentry::SDK->add_feature_flag(isolation => 1);
+    Sentry::SDK->with_scope(sub ($scope) {
+      $scope->add_feature_flag(current => 1);
+      Sentry::Scope->get_isolation_scope->clear_feature_flags;
+      Sentry::SDK->capture_message('flagged');
+    });
+
+    is_deeply flag_context($sentry->last_event),
+      {
+        values => [
+          { flag => 'global',  result => true },
+          { flag => 'current', result => true },
+        ]
+      };
   };
 
   it 'clear removes the flags' => sub {

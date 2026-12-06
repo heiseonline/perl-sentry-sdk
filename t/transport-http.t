@@ -582,7 +582,7 @@ describe 'Sentry::Transport::Http' => sub {
       my $pauses;
 
       before each => sub {
-        stub('Sentry::Util', 'random', sub () {0.5});
+        stub('Sentry::Random', 'random', sub () {0.5});
         $pauses = stub('Sentry::Transport::Delivery::HttpTiny', '_pause',
           sub (@) { });
       };
