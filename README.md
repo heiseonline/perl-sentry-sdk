@@ -2343,6 +2343,35 @@ unhandled error; one that crashed has ended already) and start a new one,
 ending the current one first. For long running programs whose work comes in
 phases, see ["RELEASE HEALTH"](#release-health); ["init"](#init) starts the first one.
 
+# PUBLIC API
+
+What applications may use, and what changes incompatibly only with a new
+major version, is what the documentation of these modules describes:
+
+- this module, [Sentry::SDK::Auto](https://metacpan.org/pod/Sentry%3A%3ASDK%3A%3AAuto) and the plugins
+[Mojolicious::Plugin::SentrySDK](https://metacpan.org/pod/Mojolicious%3A%3APlugin%3A%3ASentrySDK), [CGI::Application::Plugin::Sentry](https://metacpan.org/pod/CGI%3A%3AApplication%3A%3APlugin%3A%3ASentry) and
+[Plack::Middleware::SentrySDK](https://metacpan.org/pod/Plack%3A%3AMiddleware%3A%3ASentrySDK);
+- the classes applications get from the SDK or hand to it:
+[Sentry::Scope](https://metacpan.org/pod/Sentry%3A%3AScope), [Sentry::Scope::Context](https://metacpan.org/pod/Sentry%3A%3AScope%3A%3AContext), [Sentry::Tracing::Span](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ASpan),
+[Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan), [Sentry::Client](https://metacpan.org/pod/Sentry%3A%3AClient), [Sentry::Client::NoOp](https://metacpan.org/pod/Sentry%3A%3AClient%3A%3ANoOp),
+[Sentry::Options](https://metacpan.org/pod/Sentry%3A%3AOptions), [Sentry::DataScrubber](https://metacpan.org/pod/Sentry%3A%3ADataScrubber), [Sentry::Attachment](https://metacpan.org/pod/Sentry%3A%3AAttachment),
+[Sentry::LogEntry](https://metacpan.org/pod/Sentry%3A%3ALogEntry), [Sentry::FeatureFlags](https://metacpan.org/pod/Sentry%3A%3AFeatureFlags), [Sentry::Logs](https://metacpan.org/pod/Sentry%3A%3ALogs),
+[Sentry::Metrics](https://metacpan.org/pod/Sentry%3A%3AMetrics), [Sentry::Severity](https://metacpan.org/pod/Sentry%3A%3ASeverity), [Sentry::Unit](https://metacpan.org/pod/Sentry%3A%3AUnit), [Sentry::Env](https://metacpan.org/pod/Sentry%3A%3AEnv),
+[Sentry::DSN](https://metacpan.org/pod/Sentry%3A%3ADSN), [Sentry::Envelope](https://metacpan.org/pod/Sentry%3A%3AEnvelope), [Sentry::Envelope::Item](https://metacpan.org/pod/Sentry%3A%3AEnvelope%3A%3AItem) and the
+transports [Sentry::Transport](https://metacpan.org/pod/Sentry%3A%3ATransport), [Sentry::Transport::Http](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AHttp) and
+[Sentry::Transport::Memory](https://metacpan.org/pod/Sentry%3A%3ATransport%3A%3AMemory);
+- the integrations (`Sentry::Integration::*`, see ["INTEGRATIONS"](#integrations)) and
+what custom integrations are built with: [Sentry::Integration::Base](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ABase),
+[Sentry::Integration::Logging](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALogging), [Sentry::Instrumentation](https://metacpan.org/pod/Sentry%3A%3AInstrumentation) and the
+modules under it (`Sentry::Instrumentation::*`);
+- [Sentry::Test](https://metacpan.org/pod/Sentry%3A%3ATest), [Sentry::Test::Clock](https://metacpan.org/pod/Sentry%3A%3ATest%3A%3AClock), [Sentry::Test::Ids](https://metacpan.org/pod/Sentry%3A%3ATest%3A%3AIds) and
+[Sentry::Test::Server](https://metacpan.org/pod/Sentry%3A%3ATest%3A%3AServer), for the tests of applications;
+- the options of ["init"](#init) and the environment variables they document.
+
+Everything under `Sentry::Internal::` is internal: it may change in any
+release, and PAUSE does not index it. Methods and functions whose names
+start with an underscore are internal wherever they are.
+
 # AUTHOR
 
 Philipp Busse <pmb@heise.de>

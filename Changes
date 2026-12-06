@@ -106,11 +106,21 @@ Revision history for Sentry-SDK
       returned the previous pair, is gone: tokens replace it
       (Sentry::Scope::Context->enter and restore, see New features), or
       use_scopes where a block encloses the work.
-    - An integration configured by passing an instance in integrations
-      needs its class loaded first (use Sentry::Integration::DBI), as the
-      SDK no longer loads all integrations (see Performance).
-      Client->integrations is a Sentry::Client::Integrations instead of a
-      list.
+    - An integration configured by passing an instance in integrations needs
+      its class loaded first (use Sentry::Integration::DBI), as the SDK no
+      longer loads all integrations (see Performance). Client->integrations
+      is a Sentry::Internal::Client::Integrations instead of a list.
+    - Modules that are no public API live under Sentry::Internal::, which
+      PAUSE does not index; "PUBLIC API" in Sentry::SDK lists what is. This
+      includes Sentry::Base, the ids, the event pipeline, the transport's
+      protocol and sender process, Sentry::Scope::Attributes,
+      Sentry::Tracing::PropagationContext and the helpers under
+      Sentry::Integration:: that are no integrations. The logger shows
+      their messages without "Internal::": SENTRY_DEBUG=Sentry::Transport::*
+      still covers the transport.
+    - Public classes no longer answer to the functions they import, e.g.
+      Sentry::SDK->try_catch or $scope->merge, nor to `has`; Sentry::SDK no
+      longer inherits new and attributes from the SDK's base class.
 
     Hooks and event processors
 
@@ -119,8 +129,9 @@ Revision history for Sentry-SDK
       Fixes, Issue grouping): ignore_errors => ['Mojo::Exception'] and
       hooks testing that type no longer match them.
     - The way of an event through the client is a pipeline of named steps
-      (Sentry::Client::EventPipeline) in the order of the spec's event
-      pipeline (https://develop.sentry.dev/sdk/foundations/client/#event-pipeline):
+      (Sentry::Internal::Client::EventPipeline) in the order of the spec's
+      event pipeline
+      (https://develop.sentry.dev/sdk/foundations/client/#event-pipeline):
       defaults, attach_stacktrace, capture_context, attachments, scope,
       error_processors, event_processors, integrations, global_processors,
       ignore_errors, normalize, scrub, before_send, grouping, session,
@@ -202,6 +213,9 @@ Revision history for Sentry-SDK
       start_child_span, add_breadcrumb, add_query_source, propagate_trace,
       http_request_data, http_client_span_context,
       with_http_request_details, set_response_length and guarded.
+    - The building blocks under Sentry::Instrumentation:: (HTTP clients,
+      databases, caches, web requests, the patcher) are public API for
+      custom integrations, see "STABILITY" in Sentry::Instrumentation.
 
   Changes in what is sent
 
@@ -260,6 +274,10 @@ Revision history for Sentry-SDK
       MongoDB, Net::LDAP and Redis keep e.g. a MongoDB filter on
       password_hash as "?", no longer [Filtered]. The text as it is, with
       send_default_pii, is scrubbed as before.
+    - Span links given as hashes need valid ids: they are sent in lowercase,
+      links with invalid ids are left out with a debug message. An invalid
+      sentry-trace header is logged with debug on before a new trace
+      starts.
 
     Errors and messages
 
@@ -1159,17 +1177,17 @@ Revision history for Sentry-SDK
 
   For developers
 
-    - The transport is split into the protocol and the ways requests
-      take: Sentry::Transport::Protocol applies rate limits, backoff,
+    - The transport is split into the protocol and the ways requests take:
+      Sentry::Internal::Transport::Protocol applies rate limits, backoff,
       client reports and retries, the same in a worker and in the sender
-      process; the deliveries (Sentry::Transport::Delivery::HttpTiny and
-      ::Mojo, formerly Sentry::Transport::Sender::*) only post its
-      requests, all with one contract. Internal modules; the option
-      transport, Sentry::Transport and Sentry::Transport::Memory are
-      unchanged. The log messages of the protocol come from
-      Sentry::Transport::Protocol instead of Sentry::Transport::Http:
-      SENTRY_DEBUG=Sentry::Transport::Http no longer shows them,
-      SENTRY_DEBUG=Sentry::Transport::* covers both.
+      process; the deliveries
+      (Sentry::Internal::Transport::Delivery::HttpTiny and ::Mojo, formerly
+      Sentry::Transport::Sender::*) only post its requests, all with one
+      contract. Internal modules; the option transport, Sentry::Transport
+      and Sentry::Transport::Memory are unchanged. The log messages of the
+      protocol come from Sentry::Internal::Transport::Protocol instead of
+      Sentry::Transport::Http: SENTRY_DEBUG=Sentry::Transport::Http no
+      longer shows them, SENTRY_DEBUG=Sentry::Transport::* covers both.
     - The spec runner of the tests (t/lib/Local/Spec.pm) fails an example
       on any warning it did not catch with warnings_of, so that warnings
       no longer pass unnoticed in the output of green tests. It runs
@@ -1195,11 +1213,11 @@ Revision history for Sentry-SDK
       t/envelope-golden.t writes them anew.
     - Integrations describe the code they know in registries of the SDK
       instead of the core knowing their classes:
-      Sentry::Exception->register_adapter for the type, value, frames and
-      cause of exception classes (Template::Exception, autodie),
-      Sentry::Stacktrace->register_frame_filter for code whose frames are
-      noise (the SDK's plugins register themselves) and
-      Sentry::AtExit->register for steps at exit by priority. The
+      Sentry::Internal::Exception->register_adapter for the type, value,
+      frames and cause of exception classes (Template::Exception, autodie),
+      Sentry::Internal::Stacktrace->register_frame_filter for code whose
+      frames are noise (the SDK's plugins register themselves) and
+      Sentry::Internal::AtExit->register for steps at exit by priority. The
       registries are internal, see "DESCRIPTION" in
       Sentry::Integration::Base.
     - The tests wait for servers and processes by polling or for a signal
@@ -1211,6 +1229,15 @@ Revision history for Sentry-SDK
       xt/author, which the distribution leaves out. They skip with a
       message when the installed tool differs from the version the
       cpanfile pins.
+    - Sentry::Scope is a facade over Sentry::Internal::Scope::Fields,
+      ::Breadcrumbs, ::Trace and ::ToEvent and
+      Sentry::Internal::Tracing::SpanStart; Sentry::Util is dissolved into
+      Sentry::Internal::Text, ::Value, ::Parameterize, ::Signal and ::SdkIo.
+      Release health is under Sentry::Internal::ReleaseHealth, logs and
+      metrics under Sentry::Internal::Telemetry.
+    - The guards against backtracking regexes (t/linear-work.t) count the
+      steps of the regex engine instead of timing the code, so they cannot
+      fail on a busy machine.
 
 2.0.0 2026-12-04T09:08:05Z
 
