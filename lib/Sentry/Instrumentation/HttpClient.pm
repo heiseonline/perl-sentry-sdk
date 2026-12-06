@@ -107,7 +107,7 @@ sub record_response ($self, $span, $request, %response) {
   my ($status, $body_size) = @response{qw(status body_size)};
   $body_size
     = defined $body_size && $body_size =~ /\A[0-9]+\z/ ? 0+ $body_size : undef;
-  $self->_add_request_source($span, $request) if $span;
+  $self->_add_request_source($span, $request) if $span && $span->is_recording;
   if ($span && $status) {
     $span->set_http_status($status);
     $span->set_attribute('http.response.body.size' => $body_size)
