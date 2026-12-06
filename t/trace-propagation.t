@@ -126,6 +126,28 @@ describe 'Continuing a trace' => sub {
         [INCOMING_CONTEXT, INCOMING_CONTEXT];
     };
 
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification,
+# footnote 4: sample_rand < sample_rate <=> sampled
+    it 'takes rate and decision of a traces_sampler overruling the caller' =>
+      sub {
+        my @contexts;
+        for my $case ([0.1, '-1', 'true'], [1, '-0', 'false']) {
+          my ($rate, $decision, $sampled) = $case->@*;
+          init(traces_sampler => sub ($) {$rate});
+          $continued->(
+            TRACE_ID . '-' . SPAN_ID . $decision,
+            INCOMING_BAGGAGE =~ s/sentry-sampled=true/sentry-sampled=$sampled/r
+          );
+          push @contexts, envelopes_of('event')->[0]->headers->{trace};
+        }
+
+        is_deeply \@contexts,
+        [
+          { INCOMING_CONTEXT->%*, sample_rate => '0.1', sampled => 'false' },
+          { INCOMING_CONTEXT->%*, sample_rate => '1',   sampled => 'true' },
+        ];
+      };
+
     it 'is made once without incoming baggage' => sub {
       init(traces_sample_rate => 1);
       my $transaction = $continued->(TRACE_ID . '-' . SPAN_ID . '-1');

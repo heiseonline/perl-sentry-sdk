@@ -16,7 +16,6 @@ use Sentry::Tracing::IgnoreSpans        qw(is_ignored_span);
 use Sentry::Tracing::NoopSpan           ();
 use Sentry::Tracing::PropagationContext ();
 use Sentry::Tracing::Sampling           qw(decide_sampling);
-use Sentry::Tracing::SamplingMethod     ();
 use Sentry::Tracing::Span               ();
 use Hash::Util::FieldHash               qw(fieldhash);
 use Sentry::Transport::ClientReports    ();
@@ -756,11 +755,7 @@ sub _new_root_span ($self, $client, $name, $attributes, %internal) {
     downsample_factor   => $client->downsample_factor,
   );
 
-  # Unless it followed the incoming decision: then the incoming rate holds
-  $propagation->update_sample_rate($decision{sample_rate})
-    if defined $decision{sample_rate}
-    && $decision{sampling_method} ne
-    Sentry::Tracing::SamplingMethod->Inheritance;
+  $propagation->adopt_sampling_decision(\%decision);
 
   my %root = (
     propagation_context => $propagation,
