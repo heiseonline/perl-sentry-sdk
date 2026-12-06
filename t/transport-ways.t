@@ -126,6 +126,28 @@ for my $way ('the application', 'a sender process', 'Mojo::IOLoop') {
           $way eq 'a sender process' ? { limited => !!1, dropped => !!1 } : {},
         ];
     };
+
+    # The SDK's own requests are no requests of the application: a failed
+    # one becomes no HTTPClientError, which would go to the Sentry that
+    # failed
+    it 'sends nothing more when Sentry fails' => sub {
+      $server->respond_with(status => 500);
+      my $stderr = stderr_of {
+        $capture{$way}->('failed');
+        Sentry::SDK->flush(5);
+      };
+      Sentry::SDK->init;    # the sender process ends, what it held is sent
+
+      # The client reports count the failed event
+      is_deeply [
+        [
+          grep { $_ ne 'client_report' }
+          map { $_->type } map { $_->items->@* } $server->envelopes->@*
+        ],
+        scalar(() = $stderr =~ /Sentry rejected event/g),
+        ],
+        [['event'], 1];
+    };
   };
 }
 

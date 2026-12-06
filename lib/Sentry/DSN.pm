@@ -51,6 +51,22 @@ sub to_public_string ($self) {
     ->to_string;
 }
 
+use constant _DEFAULT_PORTS => { http => 80, https => 443 };
+
+# Below /api/<project id>/: envelope, store, security, minidump ...
+sub is_endpoint ($self, $url) {
+  my $project_id = $self->project_id // return !!0;
+  my $parsed     = Sentry::Internal::URL->parse($url);
+  return !!0 if lc($parsed->host // '') ne lc($self->host // '');
+  return !!0 if _port($parsed) ne _port($self->_url);
+  my $prefix = ($self->path // '') . "/api/$project_id/";
+  return index($parsed->path // '', $prefix) == 0;
+}
+
+sub _port ($url) {
+  return $url->port // _DEFAULT_PORTS->{ $url->protocol } // '';
+}
+
 sub is_on_private_network ($self) {
   my $host = $self->host // return !!0;
   return lc $host eq 'localhost'
@@ -160,6 +176,16 @@ Whether the host is C<localhost> or an IP address of a loopback, private
 or link-local network (also IPv4-mapped IPv6 and with zone), i.e. a
 local or in-house relay. Host names other than C<localhost> are not
 resolved: they are never private.
+
+=head2 is_endpoint
+
+  $dsn->is_endpoint('https://o1.ingest.sentry.io/api/42/envelope/');  # true
+
+Whether a URL is one of Sentry's endpoints for the DSN's project: on its
+host and port, below C</api/E<lt>project idE<gt>/>. The HTTP client
+integrations leave requests to them alone, as the
+L<HTTP client spec|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/>
+asks.
 
 =head2 to_string
 

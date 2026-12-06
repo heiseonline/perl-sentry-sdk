@@ -152,6 +152,22 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
   };
 };
 
+describe 'Sentry::Instrumentation::Db::Sql tables' => sub {
+  it 'finds tables in linear time' => sub {
+    linear_ok(
+      sub ($size) {
+        my $sql
+          = 'SELECT * FROM '
+          . join(', ', map {"t$_ x$_"} 1 .. $size)
+          . ' WHERE '
+          . join(' AND ', map {"a$_ IN (SELECT b FROM u$_)"} 1 .. $size);
+        return sub { Sentry::Instrumentation::Db::Sql::sql_tables($sql) };
+      },
+      20
+    );
+  };
+};
+
 describe 'Sentry::Instrumentation::Web::RequestData' => sub {
   it 'parses cookies in linear time' => sub {
     linear_ok(

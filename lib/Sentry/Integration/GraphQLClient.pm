@@ -1,20 +1,25 @@
 package Sentry::Integration::GraphQLClient;
 use Sentry::Internal::Base 'Sentry::Integration::Base';
 
-use Hash::Util::FieldHash               qw(fieldhash);
-use Scalar::Util                        qw(blessed reftype);
-use Sentry::Internal::GraphQL::Document ();
-use Sentry::Instrumentation             qw(guarded);
-use Sentry::Instrumentation::HttpClient ();
-use Sentry::Scope                       ();
-use Sentry::Scope::Context              ();
+use Hash::Util::FieldHash                               qw(fieldhash);
+use Scalar::Util                                        qw(blessed reftype);
+use Sentry::Internal::GraphQL::Document                 ();
+use Sentry::Instrumentation                             qw(guarded);
+use Sentry::Instrumentation::HttpClient                 ();
+use Sentry::Instrumentation::HttpClient::FailedRequests ();
+use Sentry::Internal::JSON                              qw(true);
+use Sentry::Scope                                       ();
+use Sentry::Scope::Context                              ();
 
 # Its wrapper sits between the application and GraphQL::Client: croak
 # reports the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-# The operation goes to the span of the HTTP request, a request that failed
-# to the events of the unit of work
+sub origin ($self) {'auto.graphql.graphql_client'}
+
+# The operation goes to the span of the HTTP request, whose breadcrumb
+# becomes that of the operation; a request that failed to the events of
+# the unit of work and to an event of its own (capture_failed_requests)
 sub install ($self) {
   $self->patch(
     'GraphQL::Client',
@@ -64,44 +69,58 @@ sub _request (
   # GraphQL::Client sends none then
   $operation_name = undef if !$operation_name;
 
-  my $pii = Sentry::Scope->get_client->get_options->{send_default_pii};
+  my $pii = Sentry::Scope->get_client->get_options->send_default_pii;
   my $operation
     = Sentry::Internal::GraphQL::Document->operation($query, $operation_name);
   my $label = join ' ', grep {defined} $operation->@{qw(type name)};
-  return {
-    query     => $query,
-    variables => $variables,
-    operation => $operation,
+
+  # What the HTTP client recorded: a reference of its own, as the request
+  # held by the callback would hold the callback, a cycle never freed
+  my $http_breadcrumb = \my $taken;
+  my $request         = {
+    http_breadcrumb => $http_breadcrumb,
+    query           => $query,
+    variables       => $variables,
+    operation       => $operation,
+    label           => $label,
 
     # The transport takes them out of the options
     url    => $options->{url},
     method => $options->{method},
-
-    http => {
-      length $label ? (operation => $label) : (),
-      data => {
-        defined $operation->{name}
-        ? ('graphql.operation.name' => $operation->{name})
-        : (),
-        defined $operation->{type}
-        ? ('graphql.operation.type' => $operation->{type})
-        : (),
-        $pii && defined $query ? ('graphql.document' => $query) : (),
-      },
-
-      # Requests sent with GET carry the document and the variables in the
-      # query string
-      sensitive_query_parameters => $pii ? [] : [qw(query variables)],
-    },
   };
+  $request->{http} = {
+    length $label ? (operation => $label) : (),
+    attributes => {
+      defined $operation->{name}
+      ? ('graphql.operation.name' => $operation->{name})
+      : (),
+      defined $operation->{type}
+      ? ('graphql.operation.type' => $operation->{type})
+      : (),
+      $pii && defined $query ? ('graphql.document' => $query) : (),
+    },
+
+    # Requests sent with GET carry the document and the variables in the
+    # query string
+    sensitive_query_parameters => $pii ? [] : [qw(query variables)],
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-breadcrumbs:
+# one breadcrumb of the operation, with what the HTTP client recorded
+    take_breadcrumb => sub ($breadcrumb) { $$http_breadcrumb = $breadcrumb },
+
+    # Its own event covers it, whatever the status
+    records_failure => 0,
+  };
+  return $request;
 }
 
 # GraphQL::Client dies with the errors (unpack), returns them, or does
 # either with a Future
 sub _record ($self, $client, $request, $error, $result) {
   if (defined $error) {
-    $self->_failed($client, $request, $error->{response})
-      if _is_client_error($error);
+    _is_client_error($error)
+      ? $self->_failed($client, $request, $error->{response})
+      : $self->_add_breadcrumb($request);
   } elsif (blessed $result && $result->isa('Future')) {
     my $in_scopes = Sentry::Scope::Context->bind(sub ($code) {
       $code->();
@@ -121,10 +140,13 @@ sub _record ($self, $client, $request, $error, $result) {
 sub _record_future ($self, $client, $request, $future) {
   if ($future->is_failed) {
     my (undef, $category, $response) = $future->failure;
-    $self->_failed($client, $request, $response)
-      if ($category // '') eq 'graphql';
+    ($category // '') eq 'graphql'
+      ? $self->_failed($client, $request, $response)
+      : $self->_add_breadcrumb($request);
   } elsif ($future->is_done) {
     $self->_record_response($client, $request, scalar $future->result);
+  } else {
+    $self->_add_breadcrumb($request);    # cancelled
   }
   return;
 }
@@ -145,6 +167,7 @@ sub _record_response ($self, $client, $request, $response) {
     $self->_failed($client, $request, $response);
   } else {
     delete $Failed{ Sentry::Scope->get_isolation_scope };
+    $self->_add_breadcrumb($request);
   }
   return;
 }
@@ -156,53 +179,116 @@ sub _is_client_error ($error) {
     && ($error->{type} // '') eq 'graphql';
 }
 
-# Error messages of GraphQL servers may name what the request was about,
-# e.g. "No user with email ...": only with send_default_pii
-# Spec: foundations/client/integrations/graphql/#graphql-client-error-capture
-sub _failed ($self, $client, $request, $response) {
-  my $errors    = ref $response eq 'HASH' ? $response->{errors} : undef;
-  my $scrubber  = $self->instrumentation->scrubber;
-  my $pii       = $scrubber->send_default_pii;
+# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-breadcrumbs:
+# type graphql, category the operation type, with the data of the HTTP
+# request (its attributes stay on the span: the document must not make
+# the event too big). Error messages of GraphQL servers may name what the
+# request was about, e.g. "No user with email ...": only with
+# send_default_pii.
+sub _add_breadcrumb ($self, $request, $errors = undef) {
+  my $http      = ${ $request->{http_breadcrumb} } // {};
   my $operation = $request->{operation};
-
+  my $level     = $errors ? 'error' : $http->{level};
+  my $pii       = $self->instrumentation->scrubber->send_default_pii;
   $self->instrumentation->add_breadcrumb({
-    type     => 'error',
-    category => 'graphql',
-    level    => 'error',
-    message  => 'GraphQL errors',
-    data     => {
+    type     => 'graphql',
+    category => $operation->{type} // 'graphql.operation',
+    defined $level ? (level => $level) : (),
+    data => {
+      ($http->{data} // {})->%*,
       defined $operation->{name}
-      ? ('graphql.operation.name' => $operation->{name})
+      ? (operation_name => $operation->{name})
       : (),
-      defined $operation->{type}
-      ? ('graphql.operation.type' => $operation->{type})
+      defined $operation->{type} ? (operation_type => $operation->{type})
       : (),
       $pii && ref $errors eq 'ARRAY'
       ? ('graphql.errors' =>
           [map { ref $_ eq 'HASH' ? $_->{message} : undef } $errors->@*])
       : (),
     },
-  })
-    if $self->breadcrumbs;
-
-  $Failed{ Sentry::Scope->get_isolation_scope } = {
-    request  => _graphql_request($scrubber, $client, $request),
-    response => $pii && { type => 'response', data => { errors => $errors } },
-  };
+  });
   return;
 }
 
-# The event's request becomes the GraphQL request, keeping the parts it
-# does not set (e.g. the headers of the request served). The document and
-# the variables only with send_default_pii.
-# Spec: foundations/client/integrations/graphql/#graphql-client-error-capture
-sub _graphql_request ($scrubber, $client, $request) {
+sub _failed ($self, $client, $request, $response) {
+  my $errors = ref $response eq 'HASH' ? $response->{errors} : undef;
+  $self->_add_breadcrumb($request, $errors // []);
+
+  my $scrubber = $self->instrumentation->scrubber;
+  my $failed   = {
+    request  => _graphql_request($scrubber, $client, $request),
+    response => {
+      type => 'response',
+      $scrubber->send_default_pii ? (data => $response) : (),
+    },
+  };
+
+  # Its own event gets this request, not the last one that failed
+  my $isolation = Sentry::Scope->get_isolation_scope;
+  delete $Failed{$isolation};
+  $self->_capture($client, $request, $failed, $response);
+  $Failed{$isolation} = $failed;
+  return;
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-client-errors:
+# like a failed HTTP request, whatever its status, fingerprinted by
+# operation and status
+sub _capture ($self, $client, $request, $failed, $response) {
+  my $url = _full_url($client, $request) // return;
+  return
+    if !Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
+      Sentry::Scope->get_client->get_options)->captures_url($url);
+
+  my $status = (${ $request->{http_breadcrumb} } // {})
+    ->{data}{'http.response.status_code'};
+  my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
+  $stacktrace->snapshot(!!1);
+  my $operation = $request->{operation};
+  my $label     = $request->{label};
+
+  Sentry::Scope->get_current_scope->capture_event(
+    {
+      level     => 'error',
+      exception => {
+        values => [{
+          type  => 'GraphQLClientError',
+          value => 'GraphQL request failed'
+            . (length $label ? ": $label" : ''),
+          mechanism  => { type => $self->origin, handled => true },
+          stacktrace => $stacktrace,
+        }]
+      },
+      request  => { $failed->{request}->%* },
+      contexts => {
+        response => {
+          $failed->{response}->%*,
+          defined $status ? (status_code => 0+ $status) : (),
+        }
+      },
+      fingerprint =>
+        [map {"$_"} grep {defined} $operation->@{qw(name type)}, $status],
+    },
+    { response => $response }
+  );
+  return;
+}
+
+# The URL the request went to, as the application gave it
+sub _full_url ($client, $request) {
   my $transport = $client->transport;
-  my $full_url  = $request->{url}
+  return $request->{url}
     || ($transport->can('url') ? $transport->url : $client->url);
-  my ($url, $query_string)
-    = defined $full_url ? $scrubber->url_and_query($full_url) : ();
-  my $data = $scrubber->send_default_pii && $scrubber->body({
+}
+
+# The event's request becomes the GraphQL request, keeping the parts it does
+# not set (e.g. the headers of the request served). The document and the
+# variables only with send_default_pii.
+sub _graphql_request ($scrubber, $client, $request) {
+  my $full_url = _full_url($client, $request);
+  my $url      = defined $full_url ? $scrubber->outgoing_url($full_url) : undef;
+  my $query    = $url && $scrubber->event_query($url->query);
+  my $data     = $scrubber->send_default_pii && $scrubber->body({
     defined $request->{query} ? (query => $request->{query}) : (),
     defined $request->{operation}{name}
     ? (operationName => $request->{operation}{name})
@@ -212,28 +298,40 @@ sub _graphql_request ($scrubber, $client, $request) {
   });
 
   # Transports without a method send with POST
+  my $transport = $client->transport;
   return {
     api_target => 'graphql',
     method     => uc(
       $request->{method}
         // ($transport->can('method') ? $transport->method : 'POST')
     ),
-    defined $url ? (url => $url) : (),
-    defined $query_string
-      && length $query_string ? (query_string => $query_string) : (),
-    $data ? (data => $data) : (),
+    $url
+    ? (url => $url->clone(query => undef, fragment => undef)->to_string)
+    : (),
+    defined $query && length $query ? (query_string => $query) : (),
+    $data                           ? (data         => $data)  : (),
   };
 }
 
-# Errors and messages, not feedback
+# The error of a failed HTTP request has the request of its own
+sub _is_http_client_error ($event) {
+  my $values = ref $event->{exception} eq 'HASH' && $event->{exception}{values};
+  return
+       ref $values eq 'ARRAY'
+    && @$values
+    && ref $values->[-1] eq 'HASH'
+    && ($values->[-1]{type} // '') eq 'HTTPClientError';
+}
+
+# Errors and messages, not feedback, nor errors of failed HTTP requests
 sub process_event ($self, $event, $hint, $client) {
-  return $event if defined $event->{type};
+  return $event if defined $event->{type} || _is_http_client_error($event);
   my $failed = $Failed{ Sentry::Scope->get_isolation_scope } or return $event;
 
   $event->{request} = { ($event->{request} // {})->%*, $failed->{request}->%* };
   $event->{contexts}
     = { ($event->{contexts} // {})->%*, response => $failed->{response} }
-    if $failed->{response};
+    if $failed->{response}{data};
   return $event;
 }
 
@@ -249,15 +347,17 @@ Sentry::Integration::GraphQLClient - Operations and failed requests of GraphQL::
 
 =head1 DESCRIPTION
 
-Enabled by default. For requests of L<GraphQL::Client>'s C<execute>:
+Enabled by default. For requests of L<GraphQL::Client>'s C<execute>, as
+the L<GraphQL spec|https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/>
+says:
 
 =over
 
 =item *
 
-The span (op C<http.client>) and breadcrumb of the HTTP request, recorded by
+The span (op C<http.client>) of the HTTP request, recorded by
 the integration of the HTTP client GraphQL::Client uses (L<HTTP::Tiny> by
-default, L<Mojo::UserAgent>, L<LWP::UserAgent>, L<AnyEvent::HTTP>), get the
+default, L<Mojo::UserAgent>, L<LWP::UserAgent>, L<AnyEvent::HTTP>), gets the
 operation: C<graphql.operation.type> and C<graphql.operation.name> as
 attributes, and in parentheses after the URL in the span's name, e.g. C<POST
 https://api.example.com/graphql (query GetUser)>. The name is the operation
@@ -266,39 +366,57 @@ document, whose type is taken from the document. Of a document with several
 operations and no operation name, neither is known. With
 L<Sentry::SDK/"send_default_pii">, the document is added as
 C<graphql.document>; otherwise the parameters C<query> and C<variables> of
-requests sent with GET are filtered from C<http.query>.
+requests sent with GET are filtered from C<url.full> and C<http.query>.
 
 =item *
 
-A request whose response has errors creates no event: GraphQL::Client
-returns the errors (or dies with them, with C<unpack>), the application
-decides what is an error. The events of the unit of work (e.g. the request
-the application serves) captured afterwards get the GraphQL request,
-shaped as in the spec's
-L<GraphQL client error capture|https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-client-error-capture>:
-C<api_target> C<graphql>, method, URL and query string, without
-credentials, in the event's C<request> (its other parts, e.g. the headers
-of the request served, stay). With L<Sentry::SDK/"send_default_pii">, its
-C<data> has the C<query>, the C<operationName> and the C<variables>
-(sensitive ones filtered, limited by
-L<Sentry::SDK/"max_request_body_size">), and the C<response> context the
-errors. So the application's own error after checking the response, or the
-C<GraphQL::Client::Error> it lets end the request, is reported once, with
-the GraphQL request. Only the last request that failed is kept, until a
-later one succeeds or the unit of work ends; spans and feedback do not get
-it.
+One breadcrumb of the operation (type C<graphql>, category the operation
+type, else C<graphql.operation>), with C<operation_name> and
+C<operation_type> and what the HTTP client integration records of the
+request (C<url>, C<http.request.method>, C<http.response.status_code>
+...), in place of that one's breadcrumb. Its level is C<error> if the
+response has errors; their messages (C<graphql.errors>) only with
+L<Sentry::SDK/"send_default_pii">, as they may name what the request was
+about. The document is never added to it.
+
+=item *
+
+The events of the unit of work (e.g. the request the application serves)
+captured after a request whose response has errors get the GraphQL
+request: C<api_target> C<graphql>, method, URL and query string, recorded
+like the URLs of HTTP clients (the values of the query only with
+L<Sentry::SDK/"send_default_pii">), in the event's C<request> (its other
+parts, e.g. the headers of the request served, stay). With
+L<Sentry::SDK/"send_default_pii">, its C<data> has the C<query>, the
+C<operationName> and the C<variables> (sensitive ones filtered, limited
+by L<Sentry::SDK/"max_request_body_size">), and the C<response> context
+the GraphQL response. So the application's own error after checking the
+response, or the C<GraphQL::Client::Error> it lets end the request, is
+reported with the GraphQL request. Only the last request that failed is
+kept, until a later one succeeds or the unit of work ends; spans and
+feedback do not get it.
+
+=item *
+
+Such a request is also an error event of its own (unless
+L<Sentry::SDK/"capture_failed_requests"> is off), whatever its HTTP status, if its URL matches
+L<Sentry::SDK/"failed_request_targets">: the exception
+C<GraphQLClientError> (C<GraphQL request failed: query GetUser>), the
+GraphQL request as above, the C<response> context with the HTTP status
+(and with L<Sentry::SDK/"send_default_pii"> the GraphQL response), and
+the fingerprint operation name, operation type and HTTP status, as far
+as known. L<Sentry::SDK/"before_send"> gets the GraphQL response in the
+hint as C<response>. The HTTP client integration captures no
+C<HTTPClientError> of its own for the request. Errors GraphQL::Client
+makes of a request without response (e.g. a refused connection) count,
+too, without status. With C<unpack>, the C<GraphQL::Client::Error> the
+application lets end its request is reported as well, as a second event.
+
+=back
 
 That includes errors of the transport, which GraphQL::Client reports as
 GraphQL errors (e.g. an HTTP status 500). A Future that C<execute> returns
 is recorded when it is ready, in the scopes of the call.
-
-A breadcrumb (type C<error>, category C<graphql>) records the failed
-request with C<graphql.operation.type> and C<graphql.operation.name>; the
-error messages (C<graphql.errors>) only with
-L<Sentry::SDK/"send_default_pii">, as they may name what the request was
-about.
-
-=back
 
 =head1 ATTRIBUTES
 

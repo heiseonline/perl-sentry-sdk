@@ -179,8 +179,9 @@ describe 'Net::Amazon::S3' => sub {
             "S3 $name",
             {
               $data->($name, $method, $path, $status)->%*,
-              'url.full'   => $url->($path),
-              'aws.s3.key' => $key,
+              'url.full'           => $url->($path),
+              'aws.s3.key'         => $key,
+              'sentry.status_code' => "$status",
             },
             $span_status,
             [['http.client', $span_status]]
