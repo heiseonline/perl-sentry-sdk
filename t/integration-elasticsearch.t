@@ -154,9 +154,9 @@ describe 'Sentry::Integration::Elasticsearch' => sub {
     my %code = map { ($_ => $data{$_}) } grep {/^code\./} keys %data;
     is_deeply \%code,
       {
-        'code.file.path'   => 't/integration-elasticsearch.t',
-        'code.line.number' => $line,
-        'code.function'    => 'main::__ANON__',
+        'code.file.path'     => 't/integration-elasticsearch.t',
+        'code.line.number'   => $line,
+        'code.function.name' => 'main::__ANON__',
       };
   };
 

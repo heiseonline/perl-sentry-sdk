@@ -230,6 +230,12 @@ Revision history for Sentry-SDK
       process.exit.code; the breadcrumb keeps it). Without a key of the
       conventions, db.dbix_class.source and file.zip.member_count are
       gone; DBIx::Class still names the table as db.collection.name.
+    - The query source of slow database spans (enable_db_query_source)
+      names the function as code.function.name, fully qualified (e.g.
+      My::Repository::find), the attribute
+      https://develop.sentry.dev/sdk/telemetry/traces/#enabledbquerysource
+      names; code.function (the same value) and code.namespace (its
+      package) are gone.
     - Net::Amazon::S3 operations have the ops of object storage
       (object.get, object.put, ...; object for operations on buckets) and
       the origin auto.object.net_amazon_s3, Net::FTP the op file.ftp and
