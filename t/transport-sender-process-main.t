@@ -12,7 +12,7 @@ use Sentry::Envelope       ();
 use Sentry::Envelope::Item ();
 use Sentry::Test::Clock    ();
 use Sentry::Transport::SenderProcess::Frame
-  qw(DONE ENVELOPE FLUSH FLUSHED take_frames);
+  qw(DONE ENVELOPE FLUSH FLUSHED SESSIONS frame take_frames);
 use Sentry::Transport::SenderProcess::Main;
 use Socket qw(AF_UNIX PF_UNSPEC SOCK_STREAM);
 use Test::More;
@@ -259,6 +259,80 @@ subtest 'sends the sessions it counts at a flush and when it ends' => sub {
     ]
   ];
   is_deeply \@sent, [[$sessions], [$sessions]];
+};
+
+# Records whether the worker was gone by each send, and lets it go
+package Local::ClosingProtocol {
+  use Sentry::Base 'Local::RecordingProtocol';
+
+  has main   => undef;
+  has worker => undef;
+  has gone   => sub { [] };
+
+  sub send ($self, @args) {
+    push $self->gone->@*, !!$self->main->_until;
+    close $self->worker;
+    return $self->SUPER::send(@args);
+  }
+}
+
+subtest 'sends the counts once due while it waits for messages' => sub {
+  my $clock = Sentry::Test::Clock->freeze(1_767_225_600);
+  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
+    or die "socketpair: $!";
+  my $protocol = Local::ClosingProtocol->new(worker => $worker);
+  my $main     = Sentry::Transport::SenderProcess::Main->new(
+    _socket         => $sender,
+    _protocol       => $protocol,
+    _shutdown       =>  5,
+    _sessions_since => -60,
+  );
+  $protocol->main($main);
+  syswrite $worker,
+    frame(SESSIONS,
+      Sentry::Envelope->parse(sessions_envelope(1, { exited => 2 })->{payload})
+      ->serialize);
+  {
+    local $SIG{PIPE} = 'IGNORE';
+    $main->_serve;
+  }
+  $clock->unfreeze;
+
+  is_deeply [$protocol->gone, $protocol->sent],
+    [
+      [!!0],
+      [[
+        SESSIONS_HEADERS,
+        [
+          sessions => {
+            attrs      => { release => 'app@1.0' },
+            aggregates =>
+            [{ started => '2026-12-06T10:00:00.000Z', exited => 2 }],
+          }
+        ]
+      ]]
+    ];
+};
+
+subtest 'drops the counts past shutdown_timeout, with a warning' => sub {
+  socketpair my $worker, my $sender, AF_UNIX, SOCK_STREAM, PF_UNSPEC
+    or die "socketpair: $!";
+  my $protocol = Local::RecordingProtocol->new;
+  my $main     = Sentry::Transport::SenderProcess::Main->new(
+    _socket       => $sender,
+    _protocol     => $protocol,
+    _socket_ended => Sentry::Deadline->after(0),
+    _queue        => [sessions_envelope(1, { exited => 1 })],
+  );
+  $main->_sessions->add_payload({
+    attrs      => { release => 'app@1.0' },
+    aggregates => [{ started => '2026-12-06T10:00:00.000Z', exited => 1 }],
+  });
+  $main->_sessions_since(-60);
+  my $stderr = stderr_of { $main->_serve };
+
+  is_deeply [$protocol->sent, [$stderr =~ /(Dropping session counts)/g]],
+    [[], ['Dropping session counts']];
 };
 
 done_testing;

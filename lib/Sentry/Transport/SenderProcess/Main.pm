@@ -22,6 +22,7 @@ use Sentry::Transport::SenderProcess::Frame qw(
   FLUSHED
   frame
   READY
+  SESSIONS
   take_frames
   THROTTLED_FOR
 );
@@ -36,7 +37,8 @@ use Sentry::Try qw(try_catch);
 #
 # It is also the periodic session flusher of its worker
 # (https://develop.sentry.dev/sdk/telemetry/sessions/#pre-aggregation): the
-# worker hands over the sessions items of requests as they end, this
+# worker hands over the sessions items of requests as they end (SESSIONS
+# messages, see Sentry::Transport::SenderProcess::Frame), this
 # process counts them on and sends them once a minute, at a flush and when
 # it ends. A worker without thread or event loop could not: it waits for
 # its next request inside the server's accept.
@@ -83,7 +85,7 @@ sub run ($class, $worker = undef) {
 sub _serve ($self) {
   while (1) {
     $self->_read($self->_wait);
-    $self->_send_sessions if $self->_sessions_are_due;
+    $self->_send_sessions if $self->_sessions_are_due && !$self->_is_late;
     my $message = $self->_next;
     if (!$message) {
       last                         if $self->_until;
@@ -96,6 +98,8 @@ sub _serve ($self) {
     $self->_send_sessions;
     $self->_protocol->send_client_report($self->_until);
   }
+  logger->warn('Dropping session counts: shutdown_timeout passed', __PACKAGE__)
+    if !$self->_sessions->is_empty;
 
   # Only logged, like sentry-python does: with the worker gone, nobody is
   # left to send a client report about them
@@ -149,17 +153,36 @@ sub _sessions_are_due ($self) {
   return $due_at <= Sentry::Clock::monotonic();
 }
 
-# Takes the sessions items out of the envelope, counted until they are due
+# Takes the sessions items out of the envelope, counted until they are due.
+# One that cannot be read is dropped, not the rest of the envelope.
 sub _keep_sessions ($self, $envelope) {
   my @items = $envelope->remove_items(sub ($item) { $item->type eq 'sessions' })
     or return;
-  $self->_sessions->add_payload(decode_json($_->payload)) for @items;
+  for my $item (@items) {
+    try_catch(
+      sub {
+        my $payload = $item->payload;
+        $self->_sessions->add_payload(
+          ref $payload ? $payload : decode_json($payload));
+      },
+      sub ($error) { logger->error("Dropping malformed sessions: $error") }
+    );
+  }
   $self->_sessions_since(Sentry::Clock::monotonic())
-    if !defined $self->_sessions_since;
+    if !defined $self->_sessions_since && !$self->_sessions->is_empty;
   my $headers = $envelope->headers;
   $self->_sessions_headers({
     map { exists $headers->{$_} ? ($_ => $headers->{$_}) : () } qw(dsn sdk)
   });
+  return;
+}
+
+# A SESSIONS message: counted as it is read, behind no envelope being sent
+sub _take_sessions ($self, $bytes) {
+  try_catch(
+    sub { $self->_keep_sessions(Sentry::Envelope->parse($bytes)) },
+    sub ($error) { logger->error("Dropping malformed sessions: $error") }
+  );
   return;
 }
 
@@ -202,6 +225,10 @@ sub _read ($self, $wait) {
     $self->{_in} .= $chunk;
     for my $frame (take_frames(\$self->{_in})) {
       my ($type, $payload) = $frame->@*;
+      if ($type eq SESSIONS) {
+        $self->_take_sessions($payload);
+        next;
+      }
       push $self->_queue->@*,
         {
           type    => $type,

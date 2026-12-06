@@ -22,6 +22,7 @@ use Sentry::Transport::SenderProcess::Frame qw(
   FLUSHED
   frame
   READY
+  SESSIONS
   take_frames
   THROTTLED_FOR
 );
@@ -141,6 +142,19 @@ sub send ($self, $envelope) {
   push $self->_inflight->@*,
     [$number, $envelope, Sentry::Transport::Protocol->logs_in($envelope)];
   push $self->_out->@*, frame(ENVELOPE, $envelope->serialize);
+  $self->_write;
+  return !!1;
+}
+
+# An envelope of request session counts only, which the sender counts on
+# (see Sentry::Transport::SenderProcess::Main): not queued, so it neither
+# waits behind envelopes being sent nor takes their place. Returns whether
+# it took it.
+sub send_sessions ($self, $envelope) {
+  $self->_poll;
+  return !!0 if !$self->is_usable;
+  return !!0 if !$self->_socket && !$self->_start;
+  push $self->_out->@*, frame(SESSIONS, $envelope->serialize);
   $self->_write;
   return !!1;
 }

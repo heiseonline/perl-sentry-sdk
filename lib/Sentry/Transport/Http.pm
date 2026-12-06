@@ -1,7 +1,7 @@
 package Sentry::Transport::Http;
 use Sentry::Base 'Sentry::Transport';
 
-use List::Util                            qw(all max);
+use List::Util                            qw(all any max);
 use Sentry::Clock                         ();
 use Sentry::Deadline                      ();
 use Sentry::DSN                           ();
@@ -251,10 +251,19 @@ sub send_envelopes ($self, @envelopes) {
   # Mojo::IOLoop sends in the background already, without another process
   my $process = !$self->_loop_delivery->is_usable && $self->_sender_process(1);
   for my $envelope (@envelopes) {
+    next
+      if $process
+      && _has_only_sessions($envelope)
+      && $process->send_sessions($envelope);
     next if $process && $self->_hand_over($process, $envelope);
     $self->_send_here($envelope);
   }
   return;
+}
+
+sub _has_only_sessions ($envelope) {
+  my $items = $envelope->items;
+  return $items->@* && !any { $_->type ne 'sessions' } $items->@*;
 }
 
 sub _queue () {

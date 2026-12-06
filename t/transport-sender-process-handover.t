@@ -8,6 +8,7 @@ use Local::Mock          qw(stub);
 use Local::SenderProcess qw(:all);
 use POSIX                ();
 use Sentry::Envelope;
+use Sentry::JSON qw(decode_json);
 use Sentry::Envelope::Item;
 use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
@@ -59,12 +60,25 @@ describe_sender_process sub {
           $request->release;
         });
       }
-      my $handed = sender()->_handed;
+      # Not queued: neither waiting behind events nor taking their place
+      my @queued = (sender()->_handed, sender()->is_healthy);
       Sentry::SDK->flush(5);
-      my @counts
-        = map { /"exited":(\d+)/ ? $1 : () } $sentry->finish->requests->@*;
+      my @sessions
+        = map { decode_json($_->payload) }
+        grep  { $_->type eq 'sessions' }
+        map { Sentry::Envelope->parse((split /\r\n\r\n/, $_, 2)[1])->items->@* }
+        $sentry->finish->requests->@*;
 
-      is_deeply [$handed, \@counts], [3, [3]];
+      is_deeply [@queued, \@sessions],
+        [
+          0,
+          !!1,
+          [{
+            attrs      => { release => 'app@1.0', environment => 'production' },
+            aggregates =>
+            [{ started => $sessions[0]{aggregates}[0]{started}, exited => 3 }],
+          }]
+        ];
     };
 
     it 'names itself after its worker, whose name stays' => sub {
