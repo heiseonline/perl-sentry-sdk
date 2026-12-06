@@ -4,26 +4,27 @@ use Sentry::Base -base;
 use Carp ();
 
 use version 0.77;
-use Sentry::AtExit           ();
-use Sentry::CheckIn          ();
-use Sentry::Client           ();
-use Sentry::Clock            ();
-use Sentry::Env              ();
-use Sentry::FeatureFlags     ();
-use Sentry::Integration      ();
-use Sentry::LogEntry         ();
-use Sentry::Logger           ();
-use Sentry::Logs             ();
-use Sentry::Metrics          ();
-use Sentry::Options          ();
-use Sentry::Runtime          ();
-use Sentry::Guard            ();
-use Sentry::Id::CheckIn      ();
-use Sentry::Scope            ();
-use Sentry::Tracing::Baggage qw(with_sentry_entries);
-use Sentry::Try              qw(try_catch);
-use Sentry::Uwe              ();
-use Sentry::Web::Request     ();
+use Sentry::AtExit                 ();
+use Sentry::CheckIn                ();
+use Sentry::CheckIn::MonitorConfig ();
+use Sentry::Client                 ();
+use Sentry::Clock                  ();
+use Sentry::Env                    ();
+use Sentry::FeatureFlags           ();
+use Sentry::Integration            ();
+use Sentry::LogEntry               ();
+use Sentry::Logger                 ();
+use Sentry::Logs                   ();
+use Sentry::Metrics                ();
+use Sentry::Options                ();
+use Sentry::Runtime                ();
+use Sentry::Guard                  ();
+use Sentry::Id::CheckIn            ();
+use Sentry::Scope                  ();
+use Sentry::Tracing::Baggage       qw(with_sentry_entries);
+use Sentry::Try                    qw(try_catch);
+use Sentry::Uwe                    ();
+use Sentry::Web::Request           ();
 
 our $VERSION = version->declare('2.0.0');
 
@@ -343,14 +344,27 @@ sub capture_check_in ($package, $check_in, $monitor_config = undef) {
     defined $monitor_config ? (monitor_config => $monitor_config) : ());
 }
 
-# Naming the caller of Sentry::SDK
 sub _invalid_check_in ($reason) {
-  chomp(my $message = Carp::shortmess($reason =~ s/\n\z//r));
-  Sentry::Logger::logger()->warn("Not sending the check-in: $message");
+  _warn_check_in("Not sending the check-in: $reason");
   return undef;
 }
 
+# Naming the caller of Sentry::SDK
+sub _warn_check_in ($warning) {
+  chomp(my $message = Carp::shortmess($warning =~ s/\n\z//r));
+  Sentry::Logger::logger()->warn($message);
+  return;
+}
+
+# A mistake in the monitor configuration costs only the mistaken part:
+# without the check-in, Sentry would report the job as missed
 sub _capture_check_in (%arguments) {
+  if (defined(my $given = $arguments{monitor_config})) {
+    my ($config, @problems) = Sentry::CheckIn::MonitorConfig->parse($given);
+    _warn_check_in($_) for @problems;
+    $arguments{monitor_config} = $config;
+  }
+
   # Outside of try_catch, which Carp skips, so would not name the caller
   my $invalid;
   my $check_in = try_catch(
@@ -2725,16 +2739,21 @@ Sends a check-in (see L</"CRON MONITORING">) and returns its id (a new
 one unless given), or C<undef> if it was not sent, e.g. without DSN. The
 optional monitor configuration, best sent with C<in_progress> only, has
 the keys of
-L<monitor_config|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-upsert-support>:
+L<monitor_config|https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload>:
 C<schedule> (required: C<< { type => 'crontab', value => '0 2 * * *' } >>
 or C<< { type => 'interval', value => 2, unit => 'hour' } >>, units
 C<year>, C<month>, C<week>, C<day>, C<hour>, C<minute>), C<checkin_margin>
 and C<max_runtime> (minutes), C<failure_issue_threshold> and
 C<recovery_threshold> (check-ins), C<timezone> (e.g. C<Europe/Berlin>)
-and C<owner> (e.g. C<team:backend>); C<checkin_margin>, C<max_runtime>
-and the thresholds are positive integers. Invalid arguments are not sent:
-the SDK warns, naming the caller, also without DSN, but does not die.
-C<trace_id> is set by the SDK.
+and C<owner> (e.g. C<team:backend>). The interval, C<checkin_margin>,
+C<max_runtime> and the thresholds are positive numbers, fractions are
+rounded up to the whole numbers Sentry takes.
+
+Mistakes are reported, naming the caller, also without DSN, but do not
+die. An invalid check-in is not sent. A mistake in the monitor
+configuration costs only the mistaken key, or the whole configuration
+without valid schedule: the check-in is sent anyway, so that Sentry does
+not report the job as missed. C<trace_id> is set by the SDK.
 
 =head2 monitor
 
@@ -2744,7 +2763,7 @@ Like sentry-python's C<monitor>: checks in C<in_progress> (with the
 optional monitor configuration, see L</capture_check_in>), runs the code,
 then checks in C<ok>, or C<error> if the code died or exited with an
 error status, with the duration. Invalid arguments only cost the
-check-ins (with a warning): the code runs anyway. Returns what the code
+check-ins (with a warning, see L</capture_check_in>): the code runs anyway. Returns what the code
 returns (in the context of the call); what it dies with passes unchanged,
 without being caught.
 
