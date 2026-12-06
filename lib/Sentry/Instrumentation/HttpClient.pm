@@ -102,8 +102,6 @@ sub record_response ($self, $span, $request, %response) {
     = defined $body_size && $body_size =~ /\A[0-9]+\z/ ? 0+ $body_size : undef;
   if ($span && $status) {
     $span->set_http_status($status);
-
-    # As the JavaScript SDK records it
     $span->set_attribute('http.response.body.size' => $body_size)
       if defined $body_size;
   }

@@ -183,7 +183,8 @@ another Sentry SDK (see
 
     [HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny), [LWP::UserAgent](https://metacpan.org/pod/LWP%3A%3AUserAgent), [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent) and [AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP)
     requests carry the `sentry-trace` and `baggage` headers (see
-    ["trace\_propagation\_targets"](#trace_propagation_targets)). Entries of other vendors in a `baggage`
+    ["trace\_propagation\_targets"](#trace_propagation_targets)), and the W3C `traceparent` header with
+    ["propagate\_traceparent"](#propagate_traceparent). Entries of other vendors in a `baggage`
     header the application sets are kept.
 
 - incoming requests
@@ -585,6 +586,41 @@ Runtime (default):
     Commands run with backticks, `qx//`, [IPC::Open2](https://metacpan.org/pod/IPC%3A%3AOpen2), [IPC::Open3](https://metacpan.org/pod/IPC%3A%3AOpen3) and
     [IPC::Cmd](https://metacpan.org/pod/IPC%3A%3ACmd) (not `system` and `exec`).
 
+## Outgoing HTTP requests
+
+The integrations of HTTP clients ([Sentry::Integration::HttpTiny](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AHttpTiny),
+[Sentry::Integration::LwpUserAgent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ALwpUserAgent), [Sentry::Integration::MojoUserAgent](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AMojoUserAgent),
+[Sentry::Integration::AnyEventHTTP](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AAnyEventHTTP), [Sentry::Integration::NetApnsSimple](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ANetApnsSimple))
+record a request as the
+[HTTP client spec](https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/)
+says:
+
+- a span (op `http.client`, while a span is active), named
+`METHOD scheme://host/path`, with the attributes `url.full` (the whole
+URL), `http.query` (with its `?`), `http.request.method`,
+`server.address`, `server.port`, `http.response.status_code` and
+`http.response.body.size`; its status is `error` from 400 on and for a
+request that failed without response. A request outside of any span gets
+none; the client report counts it as `no_parent_span`
+([spans](https://develop.sentry.dev/sdk/telemetry/spans/#client-reports)).
+- a breadcrumb (type and category `http`) with `url` (without query),
+`http.query`, `http.request.method`, `http.response.status_code` and
+`http.response.body.size`, at level `info` for 2xx and 3xx,
+`warning` for 4xx and `error` for 5xx.
+- an error for a failed request (5xx), see ["capture\_failed\_requests"](#capture_failed_requests).
+
+Requests to the endpoints of the ["dsn"](#dsn) (below `/api/<project id>/`
+on its host and port) are left alone, whoever sends them: no span,
+breadcrumb, trace headers or error event, as the spec asks.
+
+URLs are recorded without credentials, with the values of sensitive
+parameters of query and fragment filtered
+([URLs](https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls)),
+and without ["send\_default\_pii"](#send_default_pii) with the path segments that look like
+tokens (UUIDs, hex ids, long random strings) replaced by `*`, e.g.
+`https://example.com/reset/*`. Requests carry the trace headers, see
+["DISTRIBUTED TRACING"](#distributed-tracing).
+
 Own integrations are written with [Sentry::Integration::Base](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3ABase).
 
 # RELEASE HEALTH
@@ -710,8 +746,9 @@ Calling it is the decision to send; the logging integrations send what the
 application logs only with ["enable\_logs"](#enable_logs). ["before\_send\_log"](#before_send_log) filters and
 changes them.
 
-Logs are not sent one by one but in batches of up to 100, as the official
-SDKs do. A batch is sent when it is full, when the next log comes
+Logs are not sent one by one but in batches of up to 100, the most the
+[spec](https://develop.sentry.dev/sdk/telemetry/logs/#buffering) allows
+per envelope. A batch is sent when it is full, when the next log comes
 ["batch\_flush\_interval"](#batch_flush_interval) seconds (default 5) or more after the first of the
 batch, when a request ends (the framework
 and server integrations; after the response, like events), at ["flush"](#flush)
@@ -796,7 +833,8 @@ The options by topic:
     ["include\_source\_context"](#include_source_context), ["source\_context\_exclude"](#source_context_exclude),
     ["group\_by\_context\_line"](#group_by_context_line), ["include\_local\_variables"](#include_local_variables), ["project\_root"](#project_root),
     ["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude), ["before\_breadcrumb"](#before_breadcrumb),
-    ["max\_breadcrumbs"](#max_breadcrumbs), ["max\_attachment\_size"](#max_attachment_size)
+    ["max\_breadcrumbs"](#max_breadcrumbs), ["max\_attachment\_size"](#max_attachment_size), ["capture\_failed\_requests"](#capture_failed_requests),
+    ["failed\_request\_status\_codes"](#failed_request_status_codes), ["failed\_request\_targets"](#failed_request_targets)
 
 - Tracing
 
@@ -804,7 +842,8 @@ The options by topic:
     ["ignore\_spans"](#ignore_spans), ["trace\_ignore\_status\_codes"](#trace_ignore_status_codes),
     ["trace\_options\_requests"](#trace_options_requests), ["functions\_to\_trace"](#functions_to_trace),
     ["enable\_db\_query\_source, db\_query\_source\_threshold\_ms"](#enable_db_query_source-db_query_source_threshold_ms),
-    ["trace\_propagation\_targets"](#trace_propagation_targets), ["org\_id"](#org_id), ["strict\_trace\_continuation"](#strict_trace_continuation),
+    ["trace\_propagation\_targets"](#trace_propagation_targets), ["propagate\_traceparent"](#propagate_traceparent), ["org\_id"](#org_id),
+    ["strict\_trace\_continuation"](#strict_trace_continuation),
     ["trust\_incoming\_sampling"](#trust_incoming_sampling), ["enable\_backpressure\_handling"](#enable_backpressure_handling)
 
 - Logs and metrics
@@ -995,8 +1034,9 @@ headers, which hold them all, are always filtered),
 forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. `X-Forwarded-User`,
 `X-Amzn-Oidc-Data`) and `REMOTE_ADDR`; the ids and tokens in the keys
-of cache and Redis spans and breadcrumbs (e.g. session ids), which are `*`
-without; and the queries of database spans and breadcrumbs as they are, in
+of cache and Redis spans and breadcrumbs (e.g. session ids) and the
+tokens in the paths of outgoing requests (e.g. of a password reset link),
+which are `*` without; and the queries of database spans and breadcrumbs as they are, in
 `db.query.text` (SQL with its literals, MongoDB commands and LDAP filters
 with their values), parameterized without. Span names never hold them,
 as server-side scrubbing does not read names. Disabled by default. Credentials (authorization headers, and
@@ -1108,7 +1148,7 @@ of these names describe: spans of database queries taking longer than
 `db_query_source_threshold_ms` (default 100) name the code of the
 application that ran them, the innermost frame of application code (see
 ["in\_app\_include, in\_app\_exclude"](#in_app_include-in_app_exclude)), as `code.file.path`,
-`code.line.number`, `code.function` and `code.namespace`. Sentry's
+`code.line.number` and `code.function.name` (fully qualified). Sentry's
 Queries insight shows it with the query. Enabled by default; set
 `enable_db_query_source` to 0 to disable it.
 
@@ -1127,7 +1167,7 @@ says: a string matches URLs containing it (case-sensitive), a regex
 matches URLs it matches. An empty list (`[]`) sends the headers
 nowhere.
 
-By default the headers are added to all requests, as in sentry-python:
+By default the headers are added to all requests:
 third-party services the application calls (payment providers, public
 APIs) get them, too. They hold the trace id, the span id and the sampling
 decision, and in `baggage` the release, environment, organization id,
@@ -1150,6 +1190,17 @@ This matches `https://example.com/` and `https://api.example.com:8443/x`,
 not `https://example.com.elsewhere.example/`,
 `https://example.com@elsewhere.example/` or
 `https://elsewhere.example/?example.com`.
+
+### propagate\_traceparent
+
+    Sentry::SDK->init({ propagate_traceparent => 1 });
+
+Also add the W3C Trace Context header `traceparent` to outgoing requests,
+where the `sentry-trace` header goes (see ["trace\_propagation\_targets"](#trace_propagation_targets)),
+so that services traced with OpenTelemetry continue the trace (see
+[propagateTraceparent](https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagate-traceparent)).
+Its flags are `01` for a sampled trace, `00` otherwise. Disabled by
+default, as the spec says.
 
 ### org\_id
 
@@ -1377,7 +1428,8 @@ event processors of scopes.
     });
 
 Called for each span once it has ended, before it is buffered for
-sending, like the option of that name of the other Sentry SDKs. Gets a
+sending
+([beforeSendSpan](https://develop.sentry.dev/sdk/telemetry/spans/#beforesendspan)). Gets a
 copy of the span as sent (`name`, `trace_id`, `span_id`,
 `parent_span_id`, `is_segment`, `status`, `start_timestamp`,
 `end_timestamp`, `links` and `attributes`, a hash of plain values,
@@ -1559,8 +1611,8 @@ trace) get the stack trace of the place they were captured at, as
 Sentry groups them by its frames and titles them by the function of the
 top frame of the application. The message stays the event's message; the
 synthetic exception is no error of the session, nor does
-["ignore\_errors"](#ignore_errors) apply to it. Disabled by default, as in the official
-SDKs: Sentry groups messages by their text then.
+["ignore\_errors"](#ignore_errors) apply to it. Disabled by default: Sentry groups messages
+by their text then.
 
 ### enable\_logs
 
@@ -1612,6 +1664,57 @@ script that idles sends it at exit.
 
 Attachments ([Sentry::Attachment](https://metacpan.org/pod/Sentry%3A%3AAttachment)) larger than this many bytes are not
 sent, default 20 MiB.
+
+### capture\_failed\_requests
+
+    Sentry::SDK->init({ capture_failed_requests => 0 });
+
+Capture responses of outgoing HTTP requests with a status of
+["failed\_request\_status\_codes"](#failed_request_status_codes) to a URL of ["failed\_request\_targets"](#failed_request_targets) as
+errors, as
+[HTTP client errors](https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors):
+with the exception `HTTPClientError` (`HTTP Client Error with status
+code: 503`, with the stack of the call), the request (method, URL as
+spans record it, query) and the `response` context (status code, body
+size).
+
+Enabled by default, unlike the spec, which keeps it off for privacy
+reasons until a major version: without ["send\_default\_pii"](#send_default_pii), the event
+carries no headers of request and response (so no cookies) and no values
+of the query, only its names (`token=[Filtered]&page=[Filtered]`); tokens
+in the path are `*`, as in spans. With ["send\_default\_pii"](#send_default_pii), it has the
+headers (without the trace headers; `Authorization`, cookies and other
+sensitive ones filtered) and the query (sensitive parameters filtered).
+Bodies are never sent. Requests to relative URLs, the application's own
+(e.g. those of [Test::Mojo](https://metacpan.org/pod/Test%3A%3AMojo)), are not captured: their errors are the
+application's own events.
+
+["before\_send"](#before_send) gets the client's request and response in the hint, as
+`request` and `response`: [HTTP::Request](https://metacpan.org/pod/HTTP%3A%3ARequest) and [HTTP::Response](https://metacpan.org/pod/HTTP%3A%3AResponse) of
+[LWP::UserAgent](https://metacpan.org/pod/LWP%3A%3AUserAgent), [Mojo::Message::Request](https://metacpan.org/pod/Mojo%3A%3AMessage%3A%3ARequest) and
+[Mojo::Message::Response](https://metacpan.org/pod/Mojo%3A%3AMessage%3A%3AResponse) of [Mojo::UserAgent](https://metacpan.org/pod/Mojo%3A%3AUserAgent); for [HTTP::Tiny](https://metacpan.org/pod/HTTP%3A%3ATiny) and
+[AnyEvent::HTTP](https://metacpan.org/pod/AnyEvent%3A%3AHTTP), which have no request objects, a hash of `method`,
+`url` and `headers`, and their response (HTTP::Tiny's hash, AnyEvent's
+`[$body, \%headers]`). A GraphQL request whose response has errors is
+captured whatever its status (see [Sentry::Integration::GraphQLClient](https://metacpan.org/pod/Sentry%3A%3AIntegration%3A%3AGraphQLClient)).
+
+### failed\_request\_status\_codes
+
+    Sentry::SDK->init({ failed_request_status_codes => [[500, 599], 429] });
+
+The statuses of responses ["capture\_failed\_requests"](#capture_failed_requests) captures: codes and
+`[min, max]` ranges of them. Default: `[[500, 599]]`.
+
+### failed\_request\_targets
+
+    Sentry::SDK->init({
+      failed_request_targets => ['api.example.com', qr{^https://internal\.}],
+    });
+
+The URLs whose failed requests ["capture\_failed\_requests"](#capture_failed_requests) captures,
+matched like ["trace\_propagation\_targets"](#trace_propagation_targets): a string matches URLs
+containing it, a regex those it matches. The URL is matched as the
+application requested it, before scrubbing. Default: all.
 
 ### include\_source\_context
 
@@ -2155,9 +2258,13 @@ See also ["ignore" in Sentry::Tracing::Span](https://metacpan.org/pod/Sentry%3A%
     ...;
     $span->end;
 
+    my $pdf = Sentry::SDK->start_span({ name => 'render invoice PDF' },
+      sub ($span) { render_pdf($invoice) });
+
 Starts a span, see
 [starting spans](https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans).
-Takes a hash reference:
+Takes a hash reference of options and, optionally, a block (see
+["With a block"](#with-a-block)):
 
 - name
 
@@ -2203,17 +2310,32 @@ A root span joins the trace the isolation scope continues (see
 ended is not sent.
 
 Always end a root span you start, also when the code dies (e.g. in a
-guard or `finally`): an active root span and the scopes it started in
-hold each other, so one never ended stays in memory with its scopes. Child
-spans hold their scope weakly; the root spans of requests are ended by the
-framework integrations.
+guard or `finally`, or with a block): an active root span and the scopes
+it started in hold each other, so one never ended stays in memory with its
+scopes. Child spans hold their scope weakly; the root spans of requests are
+ended by the framework integrations.
+
+### With a block
+
+Given a block, `start_span` calls `$code->($span)` with the new span,
+the active span while it runs (unless `active => 0`), and ends the span
+when the block is left: when it returns, dies, or loop control or `exit`
+leaves it. It returns what the block returns, in the context
+`start_span` is called in. If the block dies, the span gets status
+`error` unless the block set one, and the exception passes unchanged: it is
+not caught and rethrown, so `$SIG{__DIE__}` runs once per `die`, and `$@`
+is what it would be without the span. `$!` and `$?` are what the block
+left. Afterwards the span active before is active again (see
+[setting spans on scope](https://develop.sentry.dev/sdk/telemetry/spans/#span-on-scope)).
+The block runs also if the span is not recorded (it gets a
+[Sentry::Tracing::NoopSpan](https://metacpan.org/pod/Sentry%3A%3ATracing%3A%3ANoopSpan)), and while the SDK is not initialized.
 
 ## new\_trace
 
     Sentry::SDK->new_trace(sub ($scope) {
-      my $span = Sentry::SDK->start_span({ name => 'nightly cleanup' });
-      ...;
-      $span->end;
+      Sentry::SDK->start_span({ name => 'nightly cleanup' }, sub ($span) {
+        ...;
+      });
     });
 
 Runs the callback in a new isolation scope (see ["with\_isolation\_scope"](#with_isolation_scope))
@@ -2226,12 +2348,12 @@ callback's result and rethrows its exceptions.
     my $result = Sentry::SDK->continue_trace(
       { 'sentry-trace' => $message->{sentry_trace}, baggage => $message->{baggage} },
       sub ($scope) {
-        my $span = Sentry::SDK->start_span({
+        Sentry::SDK->start_span({
           name       => 'process message',
           attributes => { 'sentry.op' => 'queue.process' },
+        }, sub ($span) {
+          ...;
         });
-        ...;
-        $span->end;
       }
     );
 

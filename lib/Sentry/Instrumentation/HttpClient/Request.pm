@@ -41,8 +41,9 @@ sub server_port ($self) {
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-spans:
 # named METHOD scheme://host/path, followed by the operation of
-# with_request_details in parentheses, as the JavaScript SDK's GraphQL
-# client integration names spans. url.full is the whole URL, scrubbed
+# with_request_details in parentheses
+# (https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-performance--client).
+# url.full is the whole URL, scrubbed
 # (https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls).
 sub span_context ($self) {
   my $operation = $self->operation;
