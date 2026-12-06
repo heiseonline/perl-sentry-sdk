@@ -464,6 +464,8 @@ from, with frames of the templates, see L</"Stack traces">. Default: 1.
 Record the template files a template renders as child spans. Default: 1.
 With 0, only the templates rendered by C<< Template->process >> get spans:
 
+  use Sentry::Integration::TemplateToolkit;
+
   Sentry::SDK->init({
     integrations =>
       [Sentry::Integration::TemplateToolkit->new(included_templates => 0)],

@@ -28,6 +28,12 @@ my %Graceful_stop;
 # process loads this module, too, and POSIX anyway.
 my $Load_directory = POSIX::getcwd();
 
+# A CGI server starts the process for one request, described by its
+# environment from the start. Servers in Perl that put each request into
+# %ENV (e.g. HTTP::Server::Simple::CGI) serve many: the SDK is loaded
+# before. mod_perl only emulates CGI (GATEWAY_INTERFACE CGI-Perl/1.1).
+my $Started_as_cgi = __PACKAGE__->has_cgi_environment;
+
 # Called by the integrations once the process serves a request of $server,
 # one of the constants
 sub serves_requests ($class, $server) {
@@ -96,6 +102,22 @@ sub graceful_stop_signals ($class) {
   return @signals;
 }
 
+sub has_cgi_environment ($class) {
+  return
+       ($ENV{GATEWAY_INTERFACE} // '') =~ m{\ACGI/1\.\d+\z}
+    && defined $ENV{REQUEST_METHOD}
+    && !$ENV{MOD_PERL};
+}
+
+sub started_as_cgi ($class) {
+  return $Started_as_cgi;
+}
+
+sub is_mod_perl2 ($class) {
+  return ($ENV{MOD_PERL_API_VERSION} // 0) == 2
+    || ($ENV{MOD_PERL} // '') =~ m{\Amod_perl/2\b};
+}
+
 # undef if it was unknown (e.g. removed)
 sub load_directory ($class) {
   return $Load_directory;
@@ -152,6 +174,15 @@ from the first END block on (one compiled by the first call, so that it
 runs before those of the application loaded until then), and while it
 sends what is pending (see L<Sentry::SDK/"SENDING">). Programs that END
 blocks start inherit the ignored signals.
+
+=head2 has_cgi_environment, started_as_cgi
+
+Whether %ENV describes a CGI request now, and whether it did when the SDK
+was loaded: a process a CGI server started for one request.
+
+=head2 is_mod_perl2
+
+Whether the process is an interpreter of mod_perl 2.
 
 =head2 load_directory
 

@@ -5,6 +5,7 @@ use Sentry::JSON                           qw(false true);
 use Sentry::Client::Buffers                ();
 use Sentry::Client::EventPipeline          ();
 use Sentry::Client::EventPipeline::Capture ();
+use Sentry::Client::Integrations           ();
 use Sentry::Event::Feedback                ();
 use Sentry::Client::ReleaseHealth          ();
 use Sentry::Client::Sender                 ();
@@ -15,7 +16,6 @@ use Scalar::Util                           qw(blessed);
 use Sentry::DSN                            ();
 use Sentry::Exception                      ();
 use Sentry::Tracing::PropagationTargets    ();
-use Sentry::Integration                    ();
 use Sentry::Integration::Patcher           ();
 use Sentry::Logger                         qw(logger);
 use Sentry::Severity                       ();
@@ -40,10 +40,11 @@ has transport => sub ($self) {
 };
 has _closed => 0;
 
-# Read-only: the lookups by class and the integrations processing events
-# are derived from them once
-has _integrations =>
-  sub ($self) { Sentry::Integration->resolve($self->_options) };
+# Read-only: defaults are added once their module is loaded, see
+# Sentry::Client::Integrations
+has _integrations => sub ($self) {
+  Sentry::Client::Integrations->from_options($self->_options);
+};
 sub integrations ($self) { $self->_integrations }
 
 # Like sentry-python's client with its batchers and session flusher: what
@@ -78,16 +79,11 @@ has _telemetry => sub ($self) {
   );
 };
 has _spans => sub ($self) {
-  my $integrations = $self->integrations;
   Sentry::Client::Spans->new(
     options      => $self->_options,
     sender       => $self->_sender,
     buffers      => $self->buffers,
-    integrations =>
-      Sentry::Integration->overriding($integrations, 'process_span'),
-    integration_names => sub {
-      [map { ref $_ } Sentry::Integration->active($integrations)];
-    },
+    integrations => $self->integrations,
   );
 };
 has _release_health => sub ($self) {
@@ -188,12 +184,9 @@ sub dynamic_sampling_context ($self, %trace) {
 }
 
 sub setup_integrations ($self) {
-  Sentry::Integration->setup($self->integrations, $self);
+  $self->integrations->setup($self);
+  return;
 }
-
-has _integrations_by_class => sub ($self) {
-  +{ map { (ref $_ => $_) } $self->integrations->@* };
-};
 
 # Modules the application loaded past the integrations' @INC hook (e.g.
 # from a directory put in front of it after init) are patched now, so that
@@ -207,7 +200,7 @@ sub before_start_root_span ($self) {
 # The instance of the given integration class this client uses, if any.
 # Called on every instrumented call.
 sub get_integration ($self, $class) {
-  return $self->_integrations_by_class->{$class};
+  return $self->_integrations->get($class);
 }
 
 # Callers pass undef for the default level, too. $message is text or a
@@ -526,7 +519,8 @@ with defaults and the C<SENTRY_*> environment variables applied.
   my $integration = $client->get_integration('Sentry::Integration::DBI');
 
 The instance of the given integration class the client uses, C<undef> if it
-uses none.
+uses none. A default integration is used once the application loaded a
+module it instruments.
 
 =head2 flush
 
@@ -556,8 +550,8 @@ transport; dies if the transport cannot be created.
 
 =head2 transport, integrations, setup_integrations
 
-The transport and the integrations of the client, and installing the
-integrations.
+The transport and the integrations of the client (a
+L<Sentry::Client::Integrations>), and installing the integrations.
 
 =head2 current_stacktrace
 

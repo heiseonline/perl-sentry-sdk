@@ -669,7 +669,10 @@ your own), breadcrumbs are attached to the errors that follow. The full
 list is in L<Sentry::SDK/"INTEGRATIONS">; each integration's module
 describes the details.
 
-Turn one off, or configure it, in C<init>:
+Turn one off, or configure it, in C<init>. An integration's code is loaded
+only once its module is, so load the class you configure:
+
+  use Sentry::Integration::DBI;
 
   Sentry::SDK->init({
     disabled_integrations => ['Sentry::Integration::Subprocess'],
@@ -1039,7 +1042,9 @@ L<Sentry::SDK/"send_client_reports">).
 
 Single integrations are turned off with
 L<Sentry::SDK/"disabled_integrations">, or configured by passing an
-instance:
+instance of its class, loaded first:
+
+  use Sentry::Integration::DBI;
 
   Sentry::SDK->init({
     disabled_integrations => ['Sentry::Integration::Redis'],
