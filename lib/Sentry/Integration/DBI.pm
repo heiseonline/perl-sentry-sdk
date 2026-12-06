@@ -3,13 +3,14 @@ use Sentry::Base 'Sentry::Integration::Base';
 
 use Sentry::Instrumentation qw(guarded);
 
-use List::Util                   qw(sum0);
-use Sentry::Exception            ();
-use Sentry::Guard                ();
-use Sentry::Scope                ();
-use Sentry::Stacktrace::Registry ();
-use Scalar::Util                 qw(blessed);
-use Sentry::Util                 qw(trim);
+use List::Util                       qw(sum0);
+use Sentry::Exception                ();
+use Sentry::Guard                    ();
+use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
+use Sentry::Scope                    ();
+use Sentry::Stacktrace::Registry     ();
+use Scalar::Util                     qw(blessed);
+use Sentry::Util                     qw(trim);
 
 # Spans and breadcrumbs for SQL statements, following
 # https://develop.sentry.dev/sdk/telemetry/traces/span-operations/
@@ -264,11 +265,23 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
     ? $db->query_parameters($bind)->%*
     : ();
 
+  my %data = $self->handle_data($dbh);
+  my ($parameterized, $text);
+  if (defined $sql) {
+    $parameterized = parameterize_sql($sql, $data{'db.system.name'});
+    $text          = $db->query_text($parameterized, $sql);
+    my $operation = sql_operation($parameterized);
+    $data{'db.operation.name'} = $operation if defined $operation;
+    $data{'db.query.text'}     = $text;
+  }
+
   my $want = wantarray;
   return $db->in_span(
     _span_context(
-      $dbh, defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
-      $sql, { defined $sql ? ('db.query.text' => $sql) : (), %params },
+      $db,
+      defined $sql && $sql =~ $LOCKING ? 'db.lock' : 'db',
+      { %data, %params },
+      $parameterized,
     ),
     $code,
     sub ($span, $error, @result) {
@@ -276,7 +289,7 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
       $db->add_query_source($span);
       $on_result->($span, $want, @result)
         if $span && $on_result && !defined $error;
-      $self->_add_breadcrumb($sql, %params ? \%params : ());
+      $self->_add_breadcrumb($text, %params ? \%params : ());
     }
   );
 }
@@ -294,7 +307,9 @@ sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   my $want = wantarray;
   return $db->in_span(
     _span_context(
-      $dbh, 'db', $description, { 'db.operation.name' => $operation }
+      $db, 'db',
+      { $self->handle_data($dbh), 'db.operation.name' => $operation },
+      $description
     ),
     $code,
     sub ($span, $error, @result) {
@@ -395,15 +410,14 @@ sub _driver_name ($handle) {
   return $driver->FETCH('Name');
 }
 
-sub _span_context ($dbh, $op, $description, $data) {
+# Named after the parameterized statement, see Sentry::Instrumentation::Db
+sub _span_context ($db, $op, $data, $parameterized) {
   my $context = $Context // {};
+  my %data    = ($data->%*, ($context->{data} // {})->%*);
   return {
     op          => $op,
-    description => $description,
-    data        => {
-      __PACKAGE__->handle_data($dbh), $data->%*,
-      ($context->{data} // {})->%*,
-    },
+    description => $db->span_name(\%data, $parameterized),
+    data        => \%data,
     defined $context->{origin} ? (origin => $context->{origin}) : (),
   };
 }

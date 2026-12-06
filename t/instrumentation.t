@@ -311,7 +311,7 @@ describe 'Sentry::Instrumentation::Db->query_parameters()' => sub {
 
 # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization
 describe 'Sentry::Instrumentation::Db->span_name()' => sub {
-  my $db = Sentry::Instrumentation::Db->new;
+  my $db   = Sentry::Instrumentation::Db->new;
   my %data = (
     'db.query.summary'         => 'SELECT users',
     'db.operation.name'        => 'find',
@@ -333,19 +333,24 @@ describe 'Sentry::Instrumentation::Db->span_name()' => sub {
       $db->span_name(\%data),
       $db->span_name(without('db.query.summary'), ''),
       $db->span_name(without(qw(db.query.summary db.operation.name))),
-      $db->span_name(without(
-        qw(db.query.summary db.collection.name db.stored_procedure.name))),
-      $db->span_name(without(qw(db.query.summary db.collection.name
-        db.stored_procedure.name db.namespace))),
+      $db->span_name(
+        without(
+          qw(db.query.summary db.collection.name db.stored_procedure.name))
+      ),
+      $db->span_name(
+        without(qw(db.query.summary db.collection.name
+          db.stored_procedure.name db.namespace))
+      ),
       $db->span_name({
-        'db.operation.name' => 'find',
-        'db.system.name'    => 'mongodb',
-      }),
+        'db.operation.name' => 'find', 'db.system.name' => 'mongodb', }),
       ],
       [
-        'SELECT * FROM users WHERE id = ?', 'SELECT users',
-        'find users',                       'users',
-        'find shop',                        'find db.example.com',
+        'SELECT * FROM users WHERE id = ?',
+        'SELECT users',
+        'find users',
+        'users',
+        'find shop',
+        'find db.example.com',
         'mongodb',
       ];
   };
@@ -362,10 +367,7 @@ describe 'Sentry::Instrumentation::Db->query_text()' => sub {
       );
     };
     is_deeply [$text->(0), $text->(1)],
-      [
-        'SELECT * FROM users WHERE id = ?',
-        'SELECT * FROM users WHERE id = 17'
-      ];
+      ['SELECT * FROM users WHERE id = ?', 'SELECT * FROM users WHERE id = 17'];
   };
 };
 

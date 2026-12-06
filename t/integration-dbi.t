@@ -112,10 +112,11 @@ describe 'Sentry::Integration::DBI' => sub {
         [[
           'db', $INSERT,
           {
-            'db.system.name' => 'sqlite',
-            'db.driver.name' => 'DBD::SQLite',
-            'db.namespace'   => ':memory:',
-            'db.query.text'  => $INSERT,
+            'db.system.name'    => 'sqlite',
+            'db.driver.name'    => 'DBD::SQLite',
+            'db.namespace'      => ':memory:',
+            'db.operation.name' => 'INSERT',
+            'db.query.text'     => $INSERT,
           }
         ]]
       ];
@@ -143,11 +144,48 @@ describe 'Sentry::Integration::DBI' => sub {
           'db.system.name'       => 'sqlite',
           'db.driver.name'       => 'DBD::SQLite',
           'db.namespace'         => ':memory:',
+          'db.operation.name'    => 'INSERT',
           'db.query.text'        => $INSERT,
           'db.query.parameter.0' => 'jane',
           'db.query.parameter.1' => 'secret'
         },
       ];
+  };
+
+  # https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/
+  describe 'literals' => sub {
+    my $sql
+      = q{SELECT name FROM users WHERE name = 'jane' AND rowid IN (1, 2) -- admin};
+    my $parameterized
+      = 'SELECT name FROM users WHERE name = ? AND rowid IN (?, ?)';
+    my $span = sub ($text) {
+      return [
+        'db',
+        $parameterized,
+        {
+          'db.system.name'            => 'sqlite',
+          'db.driver.name'            => 'DBD::SQLite',
+          'db.namespace'              => ':memory:',
+          'db.operation.name'         => 'SELECT',
+          'db.query.text'             => $text,
+          'db.response.returned_rows' => 0,
+        }
+      ];
+    };
+
+    it 'are replaced by ? without send_default_pii' => sub {
+      my $rows = $dbh->selectall_arrayref($sql);
+
+      is_matching $recorded->(),
+        [[query_crumb($parameterized)], [$span->($parameterized)]];
+    };
+
+    it 'stay out of span names with send_default_pii' => sub {
+      init_client(send_default_pii => 1);
+      my $rows = $dbh->selectall_arrayref($sql);
+
+      is_matching $recorded->(), [[query_crumb($sql)], [$span->($sql)]];
+    };
   };
 
   it 'records the bind values of selectall_hashref after its attributes' =>
@@ -237,10 +275,15 @@ describe 'Sentry::Integration::DBI' => sub {
     my $operation = sub ($sql) {
       return ['db', $sql, { %sqlite, 'db.operation.name' => $sql }];
     };
-    my $statement = sub ($sql) {
-      return ['db', $sql, { %sqlite, 'db.query.text' => $sql }];
-    };
-    my $insert = q{INSERT INTO users VALUES ('jane', 'secret')};
+    my $insert   = q{INSERT INTO users VALUES ('jane', 'secret')};
+    my $inserted = [
+      'db', $INSERT,
+      {
+        %sqlite,
+        'db.query.text'     => $INSERT,
+        'db.operation.name' => 'INSERT'
+      }
+    ];
 
     # Of the spans: name, status and whether it ended
     my $outcome = sub {
@@ -269,16 +312,43 @@ describe 'Sentry::Integration::DBI' => sub {
       is_matching $recorded->(),
         [
           [
-            map { query_crumb($_) } 'BEGIN', $insert,
+            map { query_crumb($_) } 'BEGIN', $INSERT,
             'COMMIT',                        'BEGIN',
             'ROLLBACK'
           ],
           [
-            $operation->('BEGIN'),  $statement->($insert),
+            $operation->('BEGIN'),  $inserted,
             $operation->('COMMIT'), $operation->('BEGIN'),
             $operation->('ROLLBACK'),
           ]
         ];
+    };
+
+    # https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/
+    it 'names transaction statements the application runs' => sub {
+      $dbh->do('BEGIN');
+      $dbh->do('SAVEPOINT before_import');
+      $dbh->do('ROLLBACK TO SAVEPOINT before_import');
+      $dbh->do('RELEASE before_import');
+      $dbh->do('COMMIT;');
+
+      is_deeply $recorded->()->[1], [
+        map {
+          my ($sql, $name) = $_->@*;
+          [
+            'db', $sql,
+            {
+              %sqlite,
+              'db.query.text'     => $sql,
+              'db.operation.name' => $name
+            }
+          ]
+        } ['BEGIN', 'BEGIN'],
+        ['SAVEPOINT before_import',             'SAVEPOINT'],
+        ['ROLLBACK TO SAVEPOINT before_import', 'ROLLBACK TO SAVEPOINT'],
+        ['RELEASE before_import',               'RELEASE SAVEPOINT'],
+        ['COMMIT;',                             'COMMIT'],
+      ];
     };
 
     it 'records turning AutoCommit off and on as BEGIN and COMMIT' => sub {
@@ -293,7 +363,7 @@ describe 'Sentry::Integration::DBI' => sub {
 
       is_deeply $recorded->()->[1],
         [
-          $operation->('BEGIN'),    $statement->($insert),
+          $operation->('BEGIN'),    $inserted,
           $operation->('ROLLBACK'), $operation->('COMMIT'),
           $operation->('BEGIN'),    $operation->('COMMIT'),
         ];
@@ -688,53 +758,62 @@ describe 'Sentry::Integration::DBI' => sub {
 
     # Noted while perl unwinds: catching and rethrowing would run the
     # application's die handler once more
-    it 'leaves failing prepare and connect as without the SDK' => sub {
-      my %failing = (
-        prepare => sub ($handle_error) {
-          local $dbh->{HandleError} = $handle_error;
-          $dbh->prepare('SELEKT 1');
-        },
-        connect => sub ($handle_error) {
-          DBI->connect(
-            'dbi:SQLite:dbname=/nonexistent/dir/app.db',
-            '', '',
-            {
-              RaiseError  => 1,
-              PrintError  => 0,
-              HandleError => $handle_error
-            }
-          );
-        },
-      );
+    it 'leaves failing statements, prepare and connect as without the SDK' =>
+      sub {
+        my %failing = (
+          do => sub ($handle_error) {
+            local $dbh->{HandleError} = $handle_error;
+            $dbh->do('SELECT * FROM nope');
+          },
+          execute => sub ($handle_error) {
+            local $dbh->{HandleError} = $handle_error;
+            $dbh->prepare('SELECT ?')->execute(1, 2);
+          },
+          prepare => sub ($handle_error) {
+            local $dbh->{HandleError} = $handle_error;
+            $dbh->prepare('SELEKT 1');
+          },
+          connect => sub ($handle_error) {
+            DBI->connect(
+              'dbi:SQLite:dbname=/nonexistent/dir/app.db',
+              '', '',
+              {
+                RaiseError  => 1,
+                PrintError  => 0,
+                HandleError => $handle_error
+              }
+            );
+          },
+        );
 
-      # What the application sees after the failure
-      my $seen = sub ($name) {
-        my $dies = 0;
-        Sentry::Stacktrace::Registry->clear;
-        local $SIG{__DIE__} = sub (@) { $dies++ };
-        Sentry::Integration::DieHandler->new->setup_once;
-        my $error = $error_of->(sub {
-          $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
-        });
-        my $last = $DBI::lasth;
-        return {
-          dies        => $dies,
-          error       => $error,
-          errsv       => $@,
-          errno       => 0+ $!,
-          child_error => $?,
-          last        => [$DBI::err, $DBI::errstr, $DBI::state],
-          handle      => [map { $last->$_ } qw(err errstr state)],
-          last_handle => refaddr $last,
+        # What the application sees after the failure
+        my $seen = sub ($name) {
+          my $dies = 0;
+          Sentry::Stacktrace::Registry->clear;
+          local $SIG{__DIE__} = sub (@) { $dies++ };
+          Sentry::Integration::DieHandler->new->setup_once;
+          my $error = $error_of->(sub {
+            $failing{$name}->(sub (@) { ($!, $?) = (2, 512); return 0 });
+          });
+          my $last = $DBI::lasth;
+          return {
+            dies        => $dies,
+            error       => $error,
+            errsv       => $@,
+            errno       => 0+ $!,
+            child_error => $?,
+            last        => [$DBI::err, $DBI::errstr, $DBI::state],
+            handle      => [map { $last->$_ } qw(err errstr state)],
+            last_handle => refaddr $last,
+          };
         };
+
+        my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+        init_db_client(default_integrations => 0);
+        my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
+
+        is_deeply \%with_sdk, \%without_sdk;
       };
-
-      my %with_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
-      init_db_client(default_integrations => 0);
-      my %without_sdk = map { ($_ => $seen->($_)) } sort keys %failing;
-
-      is_deeply \%with_sdk, \%without_sdk;
-    };
 
     # Objects keep their class, which gets the code if they stand for the
     # error, like those of DBIx::Class

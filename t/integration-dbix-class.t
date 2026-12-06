@@ -460,7 +460,7 @@ describe 'Sentry::Integration::DBIxClass' => sub {
             ['BEGIN', 'ok'], [$UPDATE, 'ok'], ['ROLLBACK', 'ok'],
 
             # DBIx::Class checks whether the connection failed
-            ['SELECT * FROM sqlite_master LIMIT 1', 'ok'],
+            ['SELECT * FROM sqlite_master LIMIT ?', 'ok'],
             ['Local::Schema::fail',                 'error'],
           ]
         ];

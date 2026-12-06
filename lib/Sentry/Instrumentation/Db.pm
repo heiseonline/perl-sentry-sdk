@@ -45,9 +45,11 @@ sub span_name ($self, $data, $parameterized = undef) {
   return $parameterized if defined $parameterized && length $parameterized;
   return $data->{'db.query.summary'} if defined $data->{'db.query.summary'};
 
-  my ($target) = grep { defined && length } $data->@{
+  my ($target)
+    = grep { defined && length }
+    $data->@{
     qw(db.collection.name db.stored_procedure.name db.namespace server.address)
-  };
+    };
   my $operation = $data->{'db.operation.name'};
   return "$operation $target" if defined $operation && defined $target;
   return $target // $data->{'db.system.name'};

@@ -69,9 +69,13 @@ sub parameterize_sql ($sql, $system = undef) {
 # https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/: the
 # statement without its arguments; synonyms (END, ABORT, BEGIN WORK) by
 # the name of the statement they stand for
-my %TRANSACTION
-  = (BEGIN => 'BEGIN', COMMIT => 'COMMIT', END => 'COMMIT',
-  ROLLBACK => 'ROLLBACK', ABORT => 'ROLLBACK');
+my %TRANSACTION = (
+  BEGIN    => 'BEGIN',
+  COMMIT   => 'COMMIT',
+  END      => 'COMMIT',
+  ROLLBACK => 'ROLLBACK',
+  ABORT    => 'ROLLBACK',
+);
 
 # Verbs naming what a statement does; others (e.g. WITH) do not
 my %VERBS = map { ($_ => 1) } qw(
@@ -85,7 +89,8 @@ sub sql_operation ($sql) {
   return undef if $statement eq '' || index($statement, ';') >= 0;
 
   return 'ROLLBACK TO SAVEPOINT'
-    if $statement =~ /\A(?:ROLLBACK|ABORT)(?:\s++(?:WORK|TRANSACTION))?\s++TO\b/;
+    if $statement
+    =~ /\A(?:ROLLBACK|ABORT)(?:\s++(?:WORK|TRANSACTION))?\s++TO\b/;
   return 'RELEASE SAVEPOINT' if $statement =~ /\ARELEASE\b/;
   return 'SAVEPOINT'         if $statement =~ /\ASAVEPOINT\b/;
   return 'START TRANSACTION' if $statement =~ /\ASTART\s++TRANSACTION\b/;
