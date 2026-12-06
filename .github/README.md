@@ -539,16 +539,10 @@ The integrations trace databases, HTTP and templates, but not your own work, suc
 
 <!-- recipe: custom-span -->
 ```perl
-my $span = Sentry::SDK->start_span({
+my $pdf = Sentry::SDK->start_span({
   name       => 'render invoice PDF',
   attributes => { 'sentry.op' => 'function', 'invoice.pages' => $invoice->pages },
-});
-my $pdf;
-my $ok    = eval { $pdf = render_pdf($invoice); 1 };
-my $error = $@;
-$span->set_status('error') if !$ok;
-$span->end;
-die $error if !$ok;
+}, sub { render_pdf($invoice) });
 ```
 
 The span appears in the request's trace with its duration. In Sentry's trace explorer, you can compare the durations by `invoice.pages`.
@@ -641,15 +635,15 @@ In the worker:
 Sentry::SDK->continue_trace(
   { 'sentry-trace' => $job->{sentry_trace}, baggage => $job->{baggage} },
   sub ($scope) {
-    my $span = Sentry::SDK->start_span({
+    Sentry::SDK->start_span({
       name       => "job $job->{type}",
       attributes => { 'sentry.op' => 'queue.process' },
+    }, sub ($span) {
+      eval { run_job($job); 1 } or do {
+        $span->set_status('error');
+        Sentry::SDK->capture_exception($@);
+      };
     });
-    eval { run_job($job); 1 } or do {
-      $span->set_status('error');
-      Sentry::SDK->capture_exception($@);
-    };
-    $span->end;
   }
 );
 ```
@@ -670,15 +664,15 @@ In a daemon, everything set on the scopes stays for the next job: the user of on
 while (my $job = $queue->next) {
   Sentry::SDK->new_trace(sub ($scope) {
     Sentry::SDK->set_user({ id => $job->{user_id} });
-    my $span = Sentry::SDK->start_span({
+    Sentry::SDK->start_span({
       name       => "job $job->{type}",
       attributes => { 'sentry.op' => 'queue.process' },
+    }, sub ($span) {
+      eval { run_job($job); 1 } or do {
+        $span->set_status('error');
+        Sentry::SDK->capture_exception($@);
+      };
     });
-    eval { run_job($job); 1 } or do {
-      $span->set_status('error');
-      Sentry::SDK->capture_exception($@);
-    };
-    $span->end;
   });
 }
 ```

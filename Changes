@@ -33,6 +33,15 @@ Revision history for Sentry-SDK
 
   New features
 
+    - Sentry::SDK->start_span takes a block: start_span(\%options,
+      sub ($span) { ... }) runs it with the new span (active, unless
+      active => 0) and ends the
+      span when the block is left, also if it dies or loop control leaves
+      it. A block that dies gives the span status error; its exception
+      passes unchanged, without being caught and rethrown. Returns what
+      the block returns, in the caller's context. The block runs also
+      while the span is not recorded or the SDK is not initialized.
+
     - enable_logs defaults to the environment variable SENTRY_ENABLE_LOGS
       (true/false, yes/no, on/off, 1/0, like SENTRY_SEND_DEFAULT_PII), so
       a deployment turns logs on per host or environment without changing
