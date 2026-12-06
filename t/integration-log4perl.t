@@ -205,7 +205,7 @@ describe 'Sentry::Integration::Log4perl' => sub {
     };
   };
 
-  it 'sends no events by default, as sentry-python 3' => sub {
+  it 'sends no events by default' => sub {
     $transport = Sentry::Transport::Memory->new;
     Sentry::SDK->init({
       transport    => $transport,

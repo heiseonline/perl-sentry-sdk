@@ -7,13 +7,14 @@ use Sentry::Internal::Logger  qw(logger);
 use Sentry::Internal::Process ();
 use Sentry::Internal::Try     qw(try_catch);
 
-# Like sentry-python's Monitor (sentry_sdk/monitor.py), without a thread:
-# the transport's health is checked when the factor is asked for, i.e. when
-# a root span is sampled, at most once per interval. While unhealthy, the
-# factor grows by one per check, else it drops back to 0. Unlike
-# sentry-python, the first check is right away: short-lived workers (e.g.
-# with a request limit) would hardly get past it otherwise. A forked child
-# (a prefork worker) starts afresh: it judges a transport of its own.
+# The health check monitor of backpressure handling, without a thread: the
+# transport's health is checked when the factor is asked for, i.e. when a
+# root span is sampled, at most once per interval. While unhealthy, the
+# factor grows by one per check, else it drops back to 0. The first check
+# is right away: short-lived workers (e.g. with a request limit) would
+# hardly get past it otherwise. A forked child (a prefork worker) starts
+# afresh: it judges a transport of its own.
+# Spec: telemetry/traces/backpressure/#health-check-monitor
 
 use constant MAX_DOWNSAMPLE_FACTOR => 10;
 

@@ -24,8 +24,8 @@ sub get ($name) {
   return defined $value && length $value ? $value : undef;
 }
 
-# The words of sentry-python's env_to_bool, also for options: Perl's truth
-# would turn "false" and "off" on
+# The flag words, also for options: Perl's truth would turn "false" and
+# "off" on
 my %FLAGS = (
   (map { ($_ => !!1) } qw(true t yes y on 1)),
   (map { ($_ => !!0) } qw(false f no n off 0)),

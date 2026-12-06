@@ -371,7 +371,7 @@ sub _capture_unhandled ($error) {
 
 # An exception error_mode answers with a redirect or a client error (e.g.
 # 404 for a "not found" exception) is how the application answers, not a
-# failure: like sentry-python, only server errors count as failed requests.
+# failure: only server errors count as failed requests.
 # Error pages with status 200 or of unknown status are failures.
 sub _teardown ($c) {
   my $state = $c->{ +__PACKAGE__ } or return;

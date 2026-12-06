@@ -67,8 +67,7 @@ sub begin ($class, %args) {
   if (my $outer = $class->current) {
     $outer->set_name($args{name}, $args{source}) if defined $args{name};
 
-    # The framework handles the request, as sentry-python's Django
-    # integration names itself although the WSGI middleware started it
+    # The framework handles the request: its origin, not the server's
     $outer->span->set_attribute('sentry.origin' => $args{origin})
       if defined $args{origin} && $outer->span;
 
@@ -207,8 +206,8 @@ sub _start_attributes ($self, $options) {
   );
 }
 
-# Like sentry-python's track_session of its WSGI middleware. Without one,
-# the errors of the request would count for the session of the process.
+# A session per request (Spec: telemetry/sessions/#session-modes). Without
+# one, the errors of the request would count for the session of the process.
 sub _start_session ($isolation) {
   my $client = Sentry::Scope->get_client;
   $isolation->session(undef);
@@ -223,9 +222,9 @@ sub _start_session ($isolation) {
 }
 
 # For traces_sampler, which may sample by any header: the request as span
-# attributes, like sentry-python 3, over the scrubbed ones the span starts
-# with. Unscrubbed: it stays in the process. Only made for a sampler, as
-# reading the request costs.
+# attributes over the scrubbed ones the span starts with. Unscrubbed: it
+# stays in the process. Only made for a sampler, as reading the request
+# costs. Spec: telemetry/traces/#sampling-context
 sub _sampling_context ($data) {
   return undef
     if !$data || !Sentry::Scope->get_client->get_options->{traces_sampler};

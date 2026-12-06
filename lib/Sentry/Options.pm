@@ -73,7 +73,7 @@ my %VALIDATORS = (
   transport_queue_size        => \&_positive_integer,
   _metadata                   => \&_hash,
 
-  # Like sentry-python's
+  # Spec: telemetry/traces/#dbquerysourcethresholdms
   db_query_source_threshold_ms => \&_non_negative_number,
 );
 
@@ -122,7 +122,8 @@ my %DEFAULTS = (
   transport_queue_size        => \&_DEFAULT_TRANSPORT_QUEUE_SIZE,
   trust_incoming_sampling     => sub {1},
 
-  # Like sentry-python's
+  # Spec: telemetry/traces/#dbquerysourcethresholdms,
+  # telemetry/traces/backpressure/#configuration
   db_query_source_threshold_ms => \&_DEFAULT_DB_QUERY_SOURCE_MS,
   enable_backpressure_handling => sub {1},
 );
@@ -186,9 +187,8 @@ sub callback_names ($package) {
   return _CALLBACKS;
 }
 
-# Like sentry-python, which raises a TypeError, but a library loaded in
-# production must not die: a misspelled option is reported once per
-# process. While debugging, dying is what gets it fixed.
+# A library loaded in production must not die: a misspelled option is
+# reported once per process. While debugging, dying is what gets it fixed.
 {
   my %warned;
 
@@ -212,9 +212,9 @@ sub _validated ($name, $value) {
 }
 
 # Options the SDK reads from SENTRY_* environment variables if not given:
-# those of sentry-python (dsn, environment, release; debug is read by
-# Sentry::Internal::Logger) and of sentry-javascript (traces_sample_rate), and what a
+# those of the spec (debug is read by Sentry::Internal::Logger) and what a
 # deployment sets per host or build. Invalid values die in for_init.
+# Spec: foundations/client/configuration/#environment-variables
 use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
   max_breadcrumbs release sample_rate send_default_pii server_name
   traces_sample_rate);
@@ -257,14 +257,14 @@ sub for_init ($package, $given) {
   return $package->with_env($given);
 }
 
-# Unlike sentry-python, other words are no flag: whether personal data or
+# Words other than the flag words are no flag: whether personal data or
 # logs are sent must not hinge on a typo
 sub _env_flag ($value) {
   return Sentry::Env::flag($value)
     // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";
 }
 
-# Like sentry-python's has_tracing_enabled
+# Spec: telemetry/traces/#sdk-configuration
 sub is_tracing_enabled ($package, $options) {
   return defined $options->{traces_sample_rate}
     || defined $options->{traces_sampler};
@@ -439,8 +439,8 @@ sub _integrations ($value) {
 
 use constant _FUNCTION_KEYS => qw(qualified_name op description);
 
-# Like sentry-python: [{ qualified_name => 'Pkg::sub' }], here with an op
-# and description of the span, too
+# [{ qualified_name => 'Pkg::sub' }], with an op and description of the
+# span, too
 sub _functions ($value) {
   die "not a list of hashes\n"
     if ref $value ne 'ARRAY' || any { ref $_ ne 'HASH' } $value->@*;

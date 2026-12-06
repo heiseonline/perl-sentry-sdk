@@ -90,9 +90,9 @@ use constant _PII_HEADERS => lock_hashref_recurse({
     x-amzn-mtls-clientcert-issuer x-amzn-mtls-clientcert-serial-number
     x-forwarded-groups cf-access-authenticated-user-email)
 });
-# Always filtered, also with send_default_pii, as in sentry-python: they
-# hold all cookies at once, the request's cookies are sent apart, scrubbed
-# by name
+# Always filtered, also with send_default_pii: they hold all cookies at
+# once, the request's cookies are sent apart, scrubbed by name
+# Spec: foundations/client/data-collection/#cookies-and-url-query-params
 use constant _COOKIE_HEADERS =>
   lock_hashref_recurse({ map { $_ => 1 } qw(cookie set-cookie) });
 
@@ -179,8 +179,7 @@ sub is_sensitive_http ($self, $name) {
 }
 
 # Keys of personal data, filtered in the application's event data without
-# send_default_pii, besides the headers: those of sentry-python's
-# DEFAULT_PII_DENYLIST
+# send_default_pii, besides the headers
 use constant _PERSONAL_KEYS =>
   lock_hashref_recurse({ map { ($_ => 1) } qw(ipaddress remoteaddr) });
 
@@ -297,8 +296,8 @@ sub params ($self, $params) {
 
 # Returns undef if the body is empty or too big to be sent. A body too big
 # as the client sent it is dropped before it is scrubbed and encoded, as
-# json_body and sentry-python drop one by its raw size, even if scrubbing
-# would have shortened it below the limit.
+# json_body drops one by its raw size, even if scrubbing would have
+# shortened it below the limit.
 sub body ($self, $params) {
   return undef unless $params && $params->%*;
   return undef
@@ -329,7 +328,7 @@ sub _least_json_length ($data, $max) {
 }
 
 # A raw JSON request body. Returns undef if it is empty, too big or no valid
-# JSON: other SDKs never send raw bodies either, they may hold anything.
+# JSON: raw bodies may hold anything.
 sub json_body ($self, $json) {
   return undef unless defined $json && length $json;
   return undef unless $self->_fits(length $json);
@@ -351,8 +350,8 @@ sub _max_body_size ($self) {
 
 # Keys (of caches, objects in buckets) and file paths often hold ids and
 # tokens, e.g. session stores the session id: a credential like the session
-# cookie. Unlike sentry-python, the parts that look like one become "*"
-# without send_default_pii, as in request names made from URLs.
+# cookie. The parts that look like one become "*" without
+# send_default_pii, as in request names made from URLs.
 sub key ($self, $key) {
   return $self->send_default_pii ? $key : parameterize_key($key);
 }
@@ -537,7 +536,8 @@ sub _is_basic_credential ($base64) {
 }
 
 # The URL without query and fragment, and the filtered query (undef if
-# none) apart, as sentry-python records outgoing requests
+# none) apart
+# Spec: foundations/client/integrations/http-client/#breadcrumbs
 sub url_and_query ($self, $url) {
   my $parsed = Sentry::Internal::URL->parse($url);
   return (
@@ -834,8 +834,9 @@ C<X-Amzn-Mtls-Clientcert> and its C<-Leaf>, C<-Subject>, C<-Issuer> and
 C<-Serial-Number> variants) and C<REMOTE_ADDR> are
 left out or filtered as well. With it, the cookies are sent, those with
 sensitive names filtered. The C<Cookie> and C<Set-Cookie> headers, which
-hold all cookies at once, are always filtered, as in Sentry's Python SDK;
-so are keys named like them in event data (e.g. C<HTTP_COOKIE>).
+hold all cookies at once, are always filtered: raw cookie headers
+L<must not be sent|https://develop.sentry.dev/sdk/foundations/client/data-collection/#cookies-and-url-query-params>.
+So are keys named like them in event data (e.g. C<HTTP_COOKIE>).
 
 Headers holding URLs (C<Referer>, C<Origin>, C<X-Original-URL>,
 C<X-Rewrite-URL>, C<X-Original-URI>, C<X-Forwarded-Uri>, C<X-Forwarded-Url>)

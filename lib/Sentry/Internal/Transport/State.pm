@@ -59,8 +59,9 @@ sub for_dsn ($class, $dsn) {
 
 # Until when (monotonic) the process drops traces on its own: Sentry
 # rate-limits transactions or spans (or everything), or could not be
-# reached. Unlike sentry-python, a limit of another category (e.g. logs)
-# does not count: it would sample traces down that Sentry still takes.
+# reached. Unlike the spec's "any rate limit", a limit of another category
+# (e.g. logs) does not count: it would sample traces down that Sentry still
+# takes. Spec: telemetry/traces/backpressure/#conditions
 sub throttled_until ($self) {
   my $limits = $self->rate_limits;
   return max $limits->limited_until('transaction'),

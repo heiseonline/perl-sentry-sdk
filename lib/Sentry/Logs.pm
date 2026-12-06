@@ -6,8 +6,8 @@ use Sentry::Internal::Logger qw(logger);
 use Sentry::Scope            ();
 
 # https://develop.sentry.dev/sdk/telemetry/logs/#logger-module
-# Like sentry_sdk.logger: one method per level, fire and forget. The scope
-# and the client have only the generic capture_log.
+# One method per level, fire and forget. The scope and the client have
+# only the generic capture_log.
 
 sub trace ($self, @args) { _log(trace => @args) }
 sub debug ($self, @args) { _log(debug => @args) }

@@ -28,8 +28,9 @@ use Sentry::Internal::Transport::SenderProcess::Frame qw(
 );
 use Socket qw(AF_UNIX PF_UNSPEC SO_RCVBUF SO_SNDBUF SOCK_STREAM SOL_SOCKET);
 
-# Like the background thread of sentry-python: a process serving requests
-# hands its envelopes to a sender process of its own and returns at once.
+# Spec: foundations/transport/#background-sending. A process serving
+# requests hands its envelopes to a sender process of its own and returns
+# at once.
 # The sender posts them (Sentry::Internal::Transport::SenderProcess::Main), so
 # neither the response nor the worker waits for Sentry.
 #
@@ -184,7 +185,7 @@ sub is_running ($self) {
   return !!$self->_socket;
 }
 
-# Like the health of sentry-python's transport: whether the sender keeps
+# Spec: telemetry/traces/backpressure/#conditions. Whether the sender keeps
 # up with the envelopes it gets (its queue is not full, the socket takes
 # more) and sends them (no rate limit or backoff, as it told). One that is
 # not running leaves the sending to the caller.

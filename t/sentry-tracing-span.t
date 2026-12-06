@@ -19,6 +19,12 @@ use Sentry::Tracing::NoopSpan;
 
 use constant EPOCH => 1_767_225_600;
 
+# An id of another library, which stringifies to hex
+package My::HexId {
+  use overload '""' => sub ($self, @) {$$self}, fallback => 1;
+  sub new ($class, $hex) { return bless \$hex, $class }
+}
+
 my ($sentry, $clock, $ids);
 
 sub trace_id ($n) { Sentry::Test::Ids->trace_id($n) }
@@ -247,9 +253,10 @@ describe 'Spans' => sub {
       my $root = Sentry::SDK->start_span({ name => 'job' });
       my $log  = debug_log_of {
         $root->add_links([
-          { trace_id => 'A' x 32, span_id => 'B' x 16 },
-          { trace_id => 'a' x 31, span_id => 'b' x 16 },
-          { trace_id => 'a' x 32, span_id => '0' x 16 },
+          { trace_id => 'A' x 32,                 span_id => 'B' x 16 },
+          { trace_id => My::HexId->new('c' x 32), span_id => 'd' x 16 },
+          { trace_id => 'a' x 31,                 span_id => 'b' x 16 },
+          { trace_id => 'a' x 32,                 span_id => '0' x 16 },
           { trace_id => 'a' x 32 },
           'no link',
         ]);
@@ -259,7 +266,10 @@ describe 'Spans' => sub {
       my ($sent) = grep { $_->{name} eq 'job' } sent()->@*;
       is_deeply [$sent->{links}, [split /\n/, $log]],
         [
-          [{ trace_id => 'a' x 32, span_id => 'b' x 16 }],
+          [
+            { trace_id => 'a' x 32, span_id => 'b' x 16 },
+            { trace_id => 'c' x 32, span_id => 'd' x 16 },
+          ],
           [
             map {"[Sentry::Tracing::Span] Ignored a link without valid ids: $_"}
             "trace_id @{['a' x 31]}, span_id @{['b' x 16]}",
@@ -826,7 +836,7 @@ describe 'Spans' => sub {
 
   describe 'sampling' => sub {
     it 'traces_sampler decides with name, trace and the attributes, also'
-      . ' at the top as in sentry-python 3' => sub {
+      . ' at the top level of its context' => sub {
         my @contexts;
         $sentry
         = Sentry::Test->start({

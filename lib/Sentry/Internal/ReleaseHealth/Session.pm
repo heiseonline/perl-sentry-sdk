@@ -70,8 +70,9 @@ sub belongs_to_this_process ($self) {
   return Sentry::Internal::Process->owns($self->owner);
 }
 
-# Like sentry-python, also without send_default_pii: the user's id, else
-# the name, else the email address (sentry-python takes it before the name)
+# The distinct id, also without send_default_pii: the user's id, else the
+# name, else the email address
+# Spec: telemetry/sessions/#session-update-payload
 sub set_user ($self, $user) {
   return $self if $self->is_ended || ref $user ne 'HASH';
   my ($did)

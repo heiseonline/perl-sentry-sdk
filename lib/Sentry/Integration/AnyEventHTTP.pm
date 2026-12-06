@@ -203,8 +203,9 @@ Sentry::Integration::AnyEventHTTP - Spans and breadcrumbs for AnyEvent::HTTP
 Enabled by default. Records every request the application sends with
 L<AnyEvent::HTTP> (C<http_request>, C<http_get>, C<http_post>,
 C<http_head>) as span (op C<http.client>) and breadcrumb (category
-C<http>), like L<Sentry::Integration::HttpTiny>; sentry-python's aiohttp
-client integration does the same. The span starts with the call and ends
+C<http>), like L<Sentry::Integration::HttpTiny> and as the
+L<HTTP client spec|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/>
+describes. The span starts with the call and ends
 when the response arrives, before the application's callback runs; that
 callback runs in the scopes of the call (see L<Sentry::SDK/"SCOPES">), so
 requests made in it are children of the same span. Credentials in URLs are
@@ -224,8 +225,9 @@ L<Sentry::SDK/"trace_propagation_targets">) to each request of a redirect
 chain whose URL matches, keeping C<baggage> entries of other vendors. The
 headers are added to a copy: the application's hash keeps its headers.
 
-Failed requests are no events, as in sentry-python's HTTP client
-integrations.
+Failed requests are no events: the spec has
+L<capturing them|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors>
+off by default.
 
 =head1 ATTRIBUTES
 

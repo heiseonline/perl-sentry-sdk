@@ -13,8 +13,8 @@ use Sentry::Scope::Context              ();
 # reports the application's line, as without the SDK
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
-# Like sentry-python's gql integration: the operation goes to the span of
-# the HTTP request, a request that failed to the events of the unit of work
+# The operation goes to the span of the HTTP request, a request that failed
+# to the events of the unit of work
 sub install ($self) {
   $self->patch(
     'GraphQL::Client',
@@ -131,10 +131,9 @@ sub _record_future ($self, $client, $request, $future) {
 
 # The last GraphQL request of the unit of work (e.g. the request served)
 # that failed, by isolation scope: what the events of the unit of work
-# get, as sentry-python's gql integration adds it to the event of the
-# error it raises. GraphQL::Client leaves raising to the application, if
-# unpack is off. Gone with the isolation scope; a later request that
-# succeeds ends it, too.
+# get. GraphQL::Client leaves raising to the application, if unpack is
+# off. Gone with the isolation scope; a later request that succeeds ends
+# it, too.
 fieldhash my %Failed;
 
 # Unpacked, the result is the data, which may have a field named errors
@@ -158,8 +157,8 @@ sub _is_client_error ($error) {
 }
 
 # Error messages of GraphQL servers may name what the request was about,
-# e.g. "No user with email ...": only with send_default_pii, like the
-# errors sentry-python adds to events
+# e.g. "No user with email ...": only with send_default_pii
+# Spec: foundations/client/integrations/graphql/#graphql-client-error-capture
 sub _failed ($self, $client, $request, $response) {
   my $errors    = ref $response eq 'HASH' ? $response->{errors} : undef;
   my $scrubber  = $self->instrumentation->scrubber;
@@ -193,11 +192,10 @@ sub _failed ($self, $client, $request, $response) {
   return;
 }
 
-# Like sentry-python: the event's request becomes the GraphQL request,
-# keeping the parts it does not set (e.g. the headers of the request
-# served). The document and the variables only with send_default_pii, as
-# in sentry-python 2.x (3.x sends the document by default, see its option
-# data_collection).
+# The event's request becomes the GraphQL request, keeping the parts it
+# does not set (e.g. the headers of the request served). The document and
+# the variables only with send_default_pii.
+# Spec: foundations/client/integrations/graphql/#graphql-client-error-capture
 sub _graphql_request ($scrubber, $client, $request) {
   my $transport = $client->transport;
   my $full_url  = $request->{url}
@@ -251,9 +249,7 @@ Sentry::Integration::GraphQLClient - Operations and failed requests of GraphQL::
 
 =head1 DESCRIPTION
 
-Enabled by default. For requests of L<GraphQL::Client>'s C<execute>, like
-sentry-python's gql integration and the JavaScript SDK's GraphQL client
-integration:
+Enabled by default. For requests of L<GraphQL::Client>'s C<execute>:
 
 =over
 
@@ -277,9 +273,10 @@ requests sent with GET are filtered from C<http.query>.
 A request whose response has errors creates no event: GraphQL::Client
 returns the errors (or dies with them, with C<unpack>), the application
 decides what is an error. The events of the unit of work (e.g. the request
-the application serves) captured afterwards get the GraphQL request, as
-sentry-python's gql integration adds it to the event of the error it
-raises: C<api_target> C<graphql>, method, URL and query string, without
+the application serves) captured afterwards get the GraphQL request,
+shaped as in the spec's
+L<GraphQL client error capture|https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-client-error-capture>:
+C<api_target> C<graphql>, method, URL and query string, without
 credentials, in the event's C<request> (its other parts, e.g. the headers
 of the request served, stay). With L<Sentry::SDK/"send_default_pii">, its
 C<data> has the C<query>, the C<operationName> and the C<variables>

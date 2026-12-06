@@ -255,8 +255,8 @@ sub _failed (%outcome) {
 }
 
 # The trace of the span for the process, in the variables a process using
-# a Sentry SDK continues it from (as SENTRY_TRACE and SENTRY_BAGGAGE in
-# sentry-python and this SDK)
+# a Sentry SDK continues it from (SENTRY_TRACE and SENTRY_BAGGAGE)
+# Spec: foundations/trace-propagation/#environment-variables
 sub _trace_env ($self, $span) {
   return guarded(sub {
     my ($trace_parent, $sampling_context)

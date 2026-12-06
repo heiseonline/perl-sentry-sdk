@@ -260,8 +260,8 @@ sub _patch_driver_connect ($self) {
   return;
 }
 
-# Like sentry-python's Django integration: a span "connect", with the data
-# source of the statements' spans and the user, but never the password
+# A span "connect", with the data source of the statements' spans and the
+# user, but never the password
 sub _connect ($self, $drh, $source, $user, $code) {
   return $self->instrumentation->in_span(
     {
@@ -345,10 +345,10 @@ sub _record ($self, $dbh, $sql, $bind, $code, $on_result = undef) {
   );
 }
 
-# Like sentry-python's Django integration with db_transaction_spans: what
-# DBI and drivers do through methods rather than SQL of the application,
-# named after the SQL it stands for. Statements and attributes DBI runs and
-# stores meanwhile (e.g. begin_work turning AutoCommit off) are part of it.
+# What DBI and drivers do through methods rather than SQL of the
+# application, named after the SQL it stands for. Statements and attributes
+# DBI runs and stores meanwhile (e.g. begin_work turning AutoCommit off) are
+# part of it. Spec: telemetry/traces/sql-transactions/
 sub record_operation ($self, $dbh, $operation, $code, $description = undef) {
   return $code->() if $In_statement;
   local $In_statement = 1;    ## no critic (Variables::ProhibitLocalVars)
@@ -397,8 +397,7 @@ sub _unwound ($failed, $error, $handle) {
 # Under RaiseError, DBI dies with a string naming the handle's error: the
 # same type for every error, so deadlocks, duplicate keys and lost
 # connections of a statement would be one issue. The handle knows which
-# error it was. Like the exception classes per SQLSTATE of psycopg2
-# (sentry-python), the event gets the type DBI::Error[<SQLSTATE>], or
+# error it was. The event gets the type DBI::Error[<SQLSTATE>], or
 # DBI::Error[<driver>:<error code>] if the driver reports no specific
 # SQLSTATE. An object a HandleError callback throws for the error (e.g.
 # DBIx::Class::Exception) keeps its class: <class>[<code>]. The exception
@@ -495,8 +494,7 @@ sub handle_data ($class, $dbh) {
   );
 }
 
-# Like sentry-python's SQLAlchemy integration: the database and the
-# module talking to it
+# The database and the module talking to it
 sub _driver_data ($driver) {
   $driver //= '';
   return (

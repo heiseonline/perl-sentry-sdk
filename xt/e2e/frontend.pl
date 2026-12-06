@@ -74,7 +74,7 @@ get '/orders/:id' => sub ($c) {
     { Slice => {} }, $id);
   $c->dbh->do('UPDATE orders SET total = total WHERE id = ?', undef, $id);
   my $views   = $c->redis->incr("order:views:$id");
-  my $receipt = $c->cache->get_or_create("receipt:$id", 60, sub {
+  my $receipt = $c->cache->get_or_create("receipt:$id", 600, sub {
     $c->render_to_string(template => 'receipt', handler => 'tt', order => $order, lines => $lines) . '';
   });
 
@@ -102,7 +102,7 @@ get '/loyalty/:id' => sub ($c) {
 get '/recommendations/:id' => sub ($c) {
   my $id = $c->param('id');
   $c->redis->incr("recommendations:requests:$id");
-  my $skus = $c->cache->get_or_create("recommendations:$id", 60, sub {
+  my $skus = $c->cache->get_or_create("recommendations:$id", 600, sub {
     $c->dbh->selectcol_arrayref(
       'SELECT DISTINCT l.sku FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.customer_id <> ? ORDER BY l.sku',
       undef, $id);

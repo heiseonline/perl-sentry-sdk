@@ -180,8 +180,7 @@ describe 'Sentry::Scope' => sub {
         ];
     };
 
-    # Like sentry-python: the span of disabled tracing would claim a sampling
-    # decision
+    # The span of disabled tracing would claim a sampling decision
     it 'comes from the propagation context while tracing is disabled' => sub {
       my $context = $scope->propagation_context;
 
@@ -700,6 +699,20 @@ describe 'Sentry::Scope' => sub {
       $scope->add_breadcrumb({ message => 'keep' }, { extra => 'hinted' });
 
       is_deeply $scope->breadcrumbs, [{ message => 'keep hinted' }];
+    };
+
+    it 'adds to the breadcrumbs before_breadcrumb left the scope' => sub {
+      with_client_options(
+        before_breadcrumb => sub ($crumb, $) {
+          $scope->clear_breadcrumbs if $crumb->{message} eq 'reset';
+          return { message => $crumb->{message} };
+        }
+      );
+
+      $scope->add_breadcrumb({ message => 'old' });
+      $scope->add_breadcrumb({ message => 'reset' });
+
+      is_deeply $scope->breadcrumbs, [{ message => 'reset' }];
     };
 
     it 'drops the breadcrumb if before_breadcrumb dies' => sub {

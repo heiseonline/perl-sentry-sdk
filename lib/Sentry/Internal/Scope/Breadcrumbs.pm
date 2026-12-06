@@ -19,7 +19,7 @@ my $Added = 0;
 # same treatment as those of Sentry::SDK->add_breadcrumb: before_breadcrumb
 # may have to scrub personal data. None while the SDK is disabled, as the
 # spec says. The oldest go once there are more than max_breadcrumbs.
-sub add ($breadcrumbs, $breadcrumb, $hint, $client) {
+sub add ($scope, $breadcrumb, $hint, $client) {
   return if !$client->is_active;
   my $options = $client->get_options;
   $breadcrumb
@@ -37,6 +37,8 @@ sub add ($breadcrumbs, $breadcrumb, $hint, $client) {
     return if !$breadcrumb;
   }
 
+  # Fetched after the hook, which may have replaced them (clear_breadcrumbs)
+  my $breadcrumbs = $scope->breadcrumbs;
   push $breadcrumbs->@*, $breadcrumb;
   $Added{$breadcrumb} = ++$Added;
   _keep_last($breadcrumbs, $options->{max_breadcrumbs});
@@ -93,10 +95,10 @@ scopes in effect in the order they were added.
 
 =head2 add
 
-  Sentry::Internal::Scope::Breadcrumbs::add($scope->breadcrumbs,
-    $breadcrumb, $hint, $client);
+  Sentry::Internal::Scope::Breadcrumbs::add($scope, $breadcrumb, $hint,
+    $client);
 
-Adds a breadcrumb as the options of the client say: not at all while it is
+Adds a breadcrumb to the scope as the options of the client say: not at all while it is
 not active, after C<before_breadcrumb>, at most C<max_breadcrumbs>.
 
 =head2 hidden

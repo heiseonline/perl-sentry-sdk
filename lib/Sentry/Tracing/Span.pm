@@ -18,12 +18,14 @@ use Sentry::Internal::Transport::ClientReports ();
 
 Sentry::Internal::Base::unknown_arguments(__PACKAGE__, 'warn');
 
-# Like sentry-python: a span records the first flags evaluated in it
+# A span records the first flags evaluated in it
+# Spec: foundations/client/integrations/feature-flags/#tracking-feature-flag-evaluations
 use constant MAX_FLAGS => 10;
 
 use constant _STATUSES => { ok => 1, error => 1 };
 
-# 4xx and 5xx responses are errors, as sentry-python records them
+# 4xx and 5xx responses are errors
+# Spec: foundations/client/integrations/http-client/#performance-spans
 use constant _FIRST_ERROR_STATUS => 400;
 
 has name            => '';
@@ -34,9 +36,8 @@ has start_timestamp => undef;    # taken when made, see new
 has end_timestamp   => undef;
 
 # When the span started by the monotonic clock, if it took its start
-# itself: its end is the start plus the duration measured with it, as in
-# sentry-python, so setting the system's time meanwhile cannot end it
-# before it began
+# itself: its end is the start plus the duration measured with it, so
+# setting the system's time meanwhile cannot end it before it began
 has _started_at => undef;
 
 # ok or error; undef while not set, which is sent as ok
@@ -234,8 +235,8 @@ sub remove_attribute ($self, $key) {
   return $self;
 }
 
-# A flag evaluated again takes the new result, also in a full span, where
-# sentry-python drops it: the span would show a result no longer true
+# A flag evaluated again takes the new result, also in a full span: the
+# span would show a result no longer true otherwise
 sub set_flag ($self, $flag, $result) {
   $result = Sentry::FeatureFlags->checked($flag, $result) // return $self;
   my $key        = "flag.evaluation.$flag";
@@ -269,9 +270,12 @@ sub _link ($link) {
     sampled  => $link->sampled ? true : false,
     }
     if blessed $link && $link->can('span_id');
-  my %link     = ref $link eq 'HASH' ? $link->%* : ();
-  my $trace_id = Sentry::Internal::Id::Trace->parse($link{trace_id});
-  my $span_id  = Sentry::Internal::Id::Span->parse($link{span_id});
+  my %link = ref $link eq 'HASH' ? $link->%* : ();
+  # Objects that stringify to hex (ids of other libraries) count as hex
+  my ($trace_id, $span_id)
+    = map { defined $_ ? "$_" : undef } @link{qw(trace_id span_id)};
+  $trace_id = Sentry::Internal::Id::Trace->parse($trace_id);
+  $span_id  = Sentry::Internal::Id::Span->parse($span_id);
   if (!$trace_id || !$span_id) {
     my $given = ref $link eq 'HASH'
       ? join ', ', map {"$_ @{[ $link{$_} // 'undef' ]}"} qw(trace_id span_id)

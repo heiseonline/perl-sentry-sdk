@@ -5,10 +5,10 @@ use POSIX        ();
 use Scalar::Util qw(weaken);
 use Time::HiRes  ();
 
-# The clocks of the SDK, as in sentry-python: the wall clock for the
-# timestamps Sentry shows, a monotonic one for durations, intervals and
-# deadlines (see Sentry::Internal::Deadline), which NTP or an administrator setting
-# the time would otherwise stretch, shrink or reverse.
+# The clocks of the SDK: the wall clock for the timestamps Sentry shows, a
+# monotonic one for durations, intervals and deadlines (see
+# Sentry::Internal::Deadline), which NTP or an administrator setting the
+# time would otherwise stretch, shrink or reverse.
 #
 # Called fully qualified, never imported: Sentry::Test::Clock replaces both
 # for the whole process, also in code loaded before it.

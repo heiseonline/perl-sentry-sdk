@@ -12,7 +12,7 @@ use Sentry::Scope                    ();
 use Sentry::Internal::Text           qw(truncate);
 
 # Spans for the commands of the official driver, from its command
-# monitoring events, like sentry-python's PyMongo integration
+# monitoring events
 
 sub origin ($self) {'auto.db.mongodb'}
 

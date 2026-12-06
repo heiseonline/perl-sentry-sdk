@@ -614,19 +614,55 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       [1, []];
   };
 
-  # So that a worker sending at exit survives another QUIT (see
+  # So that its processes survive them while they exit (see
   # t/mojolicious-prefork.t)
-  it 'tells that QUIT stops the processes of preforking servers' => sub {
-    Sentry::Internal::Runtime->reset;
-    my $app        = MyApp->new;
-    my @signals_of = map {
-      $app->plugins->emit_hook(before_server_start => $_, $app);
-      [Sentry::Internal::Runtime->graceful_stop_signals]
-      } Mojo::Server::Daemon->new(app => $app),
-      Mojo::Server::Prefork->new(app => $app);
-    Sentry::Internal::Runtime->reset;
+  describe 'ignores the signals of preforking servers at exit' => sub {
+    my $app;
+    my $signals
+      = sub { [Sentry::Internal::Runtime->signals_ignored_after_server] };
+    before each =>
+      sub { Sentry::Internal::Runtime->reset; $app = MyApp->new };
 
-    is_deeply \@signals_of, [[], ['QUIT']];
+    # Taken over, the handlers outside of the server would ignore these
+    # signals in the rest of the test
+    after each => sub {
+      Sentry::Internal::Runtime->reset;
+      $SIG{$_} = 'DEFAULT' for qw(QUIT TTIN TTOU USR2);
+    };
+
+    it 'not those of other servers' => sub {
+      local @SIG{qw(QUIT TTIN TTOU)} = (sub { }) x 3;
+      $app->plugins->emit_hook(
+        before_server_start => Mojo::Server::Daemon->new(app => $app),
+        $app
+      );
+
+      is_deeply $signals->(), [];
+    };
+
+    # The prefork command: Prefork sets its handlers with local first
+    it 'once the server starts' => sub {
+      local @SIG{qw(QUIT TTIN TTOU)} = (sub { }) x 3;
+      $app->plugins->emit_hook(
+        before_server_start => Mojo::Server::Prefork->new(app => $app),
+        $app
+      );
+
+      is_deeply $signals->(), [qw(QUIT TTIN TTOU)];
+    };
+
+    # Hypnotoad starts the server before Prefork sets them
+    it 'once the manager waits' => sub {
+      my $server = Mojo::Server::Prefork->new(app => $app);
+      local $SIG{USR2} = sub { };
+      $app->plugins->emit_hook(before_server_start => $server, $app);
+      my $at_start = $signals->();
+      local @SIG{qw(QUIT TTIN TTOU)} = (sub { }) x 3;
+      $server->emit('wait');
+
+      is_deeply [$at_start, $signals->()],
+        [['USR2'], [qw(QUIT TTIN TTOU USR2)]];
+    };
   };
 
   # A worker waiting for requests sends its sessions, logs and spans once

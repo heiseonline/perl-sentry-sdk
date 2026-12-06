@@ -7,8 +7,8 @@ use Sentry::Internal::Runtime                ();
 use Sentry::Internal::ReleaseHealth::Session qw(APPLICATION CRASHED);
 
 # The release health sessions of a client, see
-# https://develop.sentry.dev/sdk/telemetry/sessions/. Like sentry-python's
-# SessionFlusher, ended sessions wait in the client's sessions buffer.
+# https://develop.sentry.dev/sdk/telemetry/sessions/. Ended sessions wait
+# in the client's sessions buffer.
 
 # The client's options (read-only) and Sentry::Internal::Client::Buffers
 has options => sub { die 'options is required' };

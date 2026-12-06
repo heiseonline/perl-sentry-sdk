@@ -235,8 +235,8 @@ sub to_envelope_item ($self) {
 
 use constant _MAX_TAG_VALUE_LENGTH => 200;
 
-# The event as sent: without fields lacking a value, as sentry-python
-# leaves out None. Breadcrumbs wrapped as the spec recommends
+# The event as sent: without fields lacking a value. Breadcrumbs wrapped
+# as the spec recommends
 # (https://develop.sentry.dev/sdk/foundations/state-management/scopes/breadcrumbs/#event-payload).
 # Tag values are strings of at most 200 characters (longer ones Sentry
 # drops): JSON encoders would send numbers as numbers and references to

@@ -47,9 +47,8 @@ has _integrations => sub ($self) {
 };
 sub integrations ($self) { $self->_integrations }
 
-# Like sentry-python's client with its batchers and session flusher: what
-# is sent in batches and how logs, metrics and sessions get there is kept
-# apart from the events. The parts get what they use, not the client. The
+# What is sent in batches and how logs, metrics and sessions get there is
+# kept apart from the events. The parts get what they use, not the client. The
 # sdk metadata, set by init, is the sender's for envelopes, events and logs
 # alike.
 has _sender => sub ($self) {
@@ -286,8 +285,7 @@ sub _stacktrace_of ($self, $exception, $is_captured) {
   );
 }
 
-# The frames are live: their variables are taken here, like sentry-python
-# does for the current stack
+# The frames are live: their variables are taken here
 sub current_stacktrace ($self) {
   my $stacktrace
     = Sentry::Internal::Stacktrace->from_caller($self->stacktrace_options);
@@ -322,8 +320,7 @@ has local_variables => sub ($self) {
     origin => $self->_origin);
 };
 
-# Rethrown, the exception may end the program: it is reported once, as
-# sentry-python's dedupe integration does
+# Rethrown, the exception may end the program: it is reported once
 sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
   Sentry::Internal::Stacktrace::Registry->mark_reported($exception);
   $hint = { original_exception => $exception, ($hint // {})->%* };
@@ -413,8 +410,8 @@ sub record_lost_event ($self, $reason, $category, $quantity = 1) {
 }
 
 # Sends what is pending within $timeout seconds (default: the option
-# shutdown_timeout, as in sentry-python). Returns whether all was sent. See
-# Sentry::SDK->flush.
+# shutdown_timeout). Returns whether all was sent. See Sentry::SDK->flush.
+# Spec: foundations/client/#shutdown
 sub flush ($self, $timeout = undef) {
   $self->buffers->send_all;
   return $self->transport->flush($timeout
@@ -511,6 +508,11 @@ C<Sentry::Internal::Client::EventPipeline>.
 
 Applications capture through L<Sentry::SDK>, which adds the data of the
 scopes in effect; there is no need to create a client.
+
+Methods that return objects of classes under C<Sentry::Internal::>
+(C<integrations>, C<current_stacktrace>, C<local_variables>,
+C<stacktrace_options>, C<buffers>) serve the SDK's own modules: those
+objects are opaque to applications and may change in any release.
 
 =head1 METHODS
 

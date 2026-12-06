@@ -225,7 +225,8 @@ sub throttled_until ($self) {
   return $self->_protocol->throttled_until;
 }
 
-# Like sentry-python's: unhealthy while envelopes are dropped on their way
+# Spec: telemetry/traces/backpressure/#conditions. Unhealthy while
+# envelopes are dropped on their way
 # (rate limits, backoff) or pile up (a full queue of the sender process or
 # of Mojo::IOLoop). Envelopes held back during a request do not count: how
 # many a request captures says nothing about Sentry.

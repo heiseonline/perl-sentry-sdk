@@ -4,7 +4,6 @@ use Sentry::Internal::Base;
 use Exporter                  qw(import);
 use Sentry::Internal::Logger  qw(logger);
 use Sentry::Internal::Process ();
-use Sentry::Internal::Runtime ();
 use Sentry::Internal::Steps   ();
 
 # What the SDK and its integrations do when the process exits normally, in
@@ -58,12 +57,7 @@ sub run ($class) {
   # local resets $? before the copy is taken
   local $?;    ## no critic (Variables::RequireInitializationForLocalVars)
 
-  # Before END blocks run, perl has undone the handlers a server set with
-  # local (Mojo::Server::Prefork): the signal that stops the process
-  # gracefully would kill it while it sends
-  my @signals = Sentry::Internal::Runtime->graceful_stop_signals;
-  local @SIG{@signals} = ('IGNORE') x @signals;
-  local $Exiting = 1;                             ## no critic (Variables::ProhibitLocalVars)
+  local $Exiting = 1;    ## no critic (Variables::ProhibitLocalVars)
 
   # Every process that exits runs the steps, also a forked child: each step
   # leaves what belongs to another process alone (see Sentry::Internal::Process)
@@ -97,9 +91,9 @@ Internal; for the SDK and its integrations, may change without notice. Runs
 the steps registered for the end of the process from the C<END> block of
 L<Sentry::SDK>, in a fixed order, instead of each module's C<END> block,
 whose order depends on when the modules were loaded. A step that dies is logged; the others run
-nevertheless, and the exit status stays as it was. While the steps run, the
-signals that stop the process gracefully (see
-L<Sentry::Internal::Runtime/"stops_gracefully_on">) are ignored.
+nevertheless, and the exit status stays as it was. Signals a server
+handled with C<local> do not cut them short where its integration said so
+(see L<Sentry::Internal::Runtime/"ignores_after_server">).
 
 A forked child that exits normally runs the steps, too, after the
 resets of L<Sentry::Internal::Process>: its own requests end, and what it captured
