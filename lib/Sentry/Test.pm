@@ -207,9 +207,8 @@ Sentry::Test - Captures what an application sends to Sentry, for its tests
 
 =head1 DESCRIPTION
 
-Like the test helpers of sentry-python and sentry-ruby: from
-L</start> on, every client sends to memory instead of Sentry, whenever and
-however the application initializes the SDK, before or after L</start>:
+From L</start> on, every client sends to memory instead of Sentry, whenever
+and however the application initializes the SDK, before or after L</start>:
 with L<Sentry::SDK::Auto>, its own L<Sentry::SDK/"init">, the options of
 L<Mojolicious::Plugin::SentrySDK>, L<Plack::Middleware::SentrySDK> or
 L<CGI::Application::Plugin::Sentry>, or in a hook running only when a

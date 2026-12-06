@@ -248,7 +248,7 @@ describe 'Sentry::Integration::MongoDB' => sub {
       ]];
   };
 
-  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization:
+  # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk:
   # the parameterized command is never scrubbed, the one with values is
   it 'leaves the parameterized command as it is' => sub {
     my $texts = sub ($pii) {

@@ -250,8 +250,9 @@ Sentry::Integration::Logging - Base class of the logging integrations
 =head1 DESCRIPTION
 
 The logging integrations (L<Sentry::Integration::MojoLog>,
-L<Sentry::Integration::Log4perl>) record what the application logs, like
-sentry-python's logging integration: messages from L</"level"> on as
+L<Sentry::Integration::Log4perl>) record what the application logs, as the
+L<logs spec|https://develop.sentry.dev/sdk/telemetry/logs/#sdk-integrations>
+asks: messages from L</"level"> on as
 breadcrumbs (type C<log>, category the logger's name), messages from
 L</"event_level"> on as events (C<logger> and C<logentry> set), and with
 L<Sentry::SDK/"enable_logs"> messages from L</"logs_level"> on as Sentry
@@ -264,9 +265,9 @@ taken into account. What the logger writes, C<$!> and C<$?> stay as they
 are.
 
 Sentry groups the events by their message, which is the text as logged:
-messages with variable parts (ids, names) open an issue each. Unlike
-Python's logging, which sentry-python sends template and arguments of,
-L<Mojo::Log> and L<Log::Log4perl> get the finished text only. Log stable
+messages with variable parts (ids, names) open an issue each.
+L<Mojo::Log> and L<Log::Log4perl> get the finished text only, no template
+and arguments. Log stable
 text, put the variable parts into an exception, tags or the scope, or
 capture the message with a template and parameters (see
 L<Sentry::SDK/"capture_message">).
@@ -295,9 +296,8 @@ which makes C<logdie> exit instead of die.
 Logging with a stack trace (Log4perl's C<logconfess>, C<logcroak>,
 C<logcluck>, C<logcarp>) records one message per call, the frames of the
 stack trace as C<stack>, a list of lines, in the breadcrumb's C<data> and
-the event's C<extra> (as sentry-python sends the extra data of log
-records), and as C<code.stacktrace> (the OpenTelemetry attribute, one
-text) in the attributes of the Sentry log.
+the event's C<extra>, and as C<code.stacktrace> (the OpenTelemetry
+attribute, one text) in the attributes of the Sentry log.
 
 =head1 ATTRIBUTES
 
@@ -310,8 +310,8 @@ on messages become breadcrumbs. Default: C<info>. undef records none.
 
 =head2 event_level
 
-The severity from which on messages become events. Default: undef, none,
-as in sentry-python 3: errors reach Sentry as the exceptions the die
+The severity from which on messages become events. Default: undef, none:
+errors reach Sentry as the exceptions the die
 handler and the framework integrations capture, log messages are the
 breadcrumbs leading to them. Set it to C<error> to send logged errors as
 well.
@@ -319,12 +319,11 @@ well.
 =head2 logs_level
 
 The severity from which on messages are sent as Sentry logs (see
-L<Sentry::SDK/LOGS>) with the option
-L<Sentry::SDK/"enable_logs">, default C<info>, like the C<level> of
-sentry-python's logging integration. undef sends none. The logs have the
-level of the message (C<warn> for C<warning>), the message as body and the
-attributes C<logger.name> (the category of the breadcrumbs) and
-C<sentry.origin> (the integration's L<Sentry::Integration::Base/"origin">).
+L<Sentry::SDK/LOGS>) with the option L<Sentry::SDK/"enable_logs">, default
+C<info>. undef sends none. The logs have the level of the message (C<warn>
+for C<warning>), the message as body and the attributes C<logger.name> (the
+category of the breadcrumbs) and C<sentry.origin> (the integration's
+L<Sentry::Integration::Base/"origin">).
 
 =head1 METHODS
 

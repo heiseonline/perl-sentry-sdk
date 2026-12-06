@@ -384,7 +384,7 @@ C<event_level> there to send logged errors as events, too.
 
 With L<PadWalker>, a dependency of the SDK, the
 frames of exceptions carry the values of the lexical variables in scope
-where the exception was thrown, as in sentry-python:
+where the exception was thrown:
 
   sub charge ($order, $amount) {
     my $provider = $order->provider;
@@ -584,9 +584,11 @@ integrations read them from incoming requests, and the L<HTTP::Tiny>,
 L<LWP::UserAgent>, L<Mojo::UserAgent> and L<AnyEvent::HTTP> integrations
 add them to outgoing requests.
 
-By default the headers go to every host the application calls, as in
-sentry-python, also to third-party APIs. They carry ids and sampling
-values, no user data; to keep them to your own services, list them:
+By default the headers go to every host the application calls, also to
+third-party APIs, the default the L<trace propagation
+spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#tracepropagationtargets>
+names for most SDKs. They carry ids and sampling values, no user data; to
+keep them to your own services, list them:
 
   Sentry::SDK->init({
     trace_propagation_targets => ['api.example.com', qr{^https://[^/]*\.example\.org/}],
@@ -735,11 +737,12 @@ its code dies, which stays the application's exception.
 
   my $users = $mongo->get_database('shop')->get_collection('users');
   $users->find({ email => $email })->all;
-  # span (op db): {"find":"users","filter":{"email":"%s"},...}
+  # span (op db): {"find":"users","filter":{"email":"?"},...}
 
-The official L<MongoDB> driver (L<Sentry::Integration::MongoDB>):
-commands as JSON, their values replaced by C<%s> without
-C<send_default_pii>, as in sentry-python.
+The official L<MongoDB> driver (L<Sentry::Integration::MongoDB>): commands
+as JSON, their values replaced by C<"?">, as the L<queries
+module|https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>
+asks.
 
   $es->search(index => 'articles', body => { query => {...} });
   # span (op db): "GET /articles/_search", never the query
@@ -802,8 +805,9 @@ L<Sentry::SDK/"send_default_pii">.
   # aws.s3.key "users/*/avatar.png" without send_default_pii
 
 L<Net::Amazon::S3> and L<Net::Amazon::S3::Client>
-(L<Sentry::Integration::NetAmazonS3>), named after the S3 operation like
-sentry-python's boto3 integration, with the ops of object storage.
+(L<Sentry::Integration::NetAmazonS3>), named after the S3 operation (e.g.
+C<S3 GetObject>), with the ops of
+object storage.
 
   $apns->prepare($device_token, { aps => { alert => 'Shipped' } }, sub {...})
     ->notify;
@@ -876,8 +880,8 @@ extracting and adding whole trees.
 L<Sentry::Integration::Subprocess> records backticks, C<qx//>,
 L<IPC::Open2>, L<IPC::Open3> and L<IPC::Cmd>'s C<run>, not C<system>,
 C<exec> or piped C<open>s. The started process gets the trace in
-C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>, so a Perl program using this SDK
-or a Python one using sentry-python continues it. Values of options and variables named like
+C<SENTRY_TRACE> and C<SENTRY_BAGGAGE>, so a program using this or
+another Sentry SDK continues it. Values of options and variables named like
 credentials (C<--password=...>, C<API_KEY=...>) are C<[Filtered]>; keep
 other secrets out of command lines.
 
@@ -1039,11 +1043,17 @@ See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
     },
   });
 
-Order for errors: L<Sentry::SDK/"sample_rate"> and
-L<Sentry::SDK/"ignore_errors">, then the event processors and the
-scrubbing, then C<before_send>; a C<before_send> that dies drops the event
-and logs the error. Spans: L<Sentry::SDK/"ignore_spans"> when they start,
-then C<before_send_span> when they end, which cannot drop them. Whatever is dropped is counted in Sentry's statistics (see
+Order for errors and messages, that of the L<event
+pipeline|https://develop.sentry.dev/sdk/foundations/client/#event-pipeline>:
+the event processors (those of the scopes, then the integrations, then the
+global ones), L<Sentry::SDK/"ignore_errors">, normalizing and scrubbing,
+C<before_send>, grouping (L<Sentry::SDK/"group_by_context_line">), the
+release health session, and last L<Sentry::SDK/"sample_rate">: an error
+sampling drops still counts for the session, one a filter drops does not. A
+processor or C<before_send> that dies drops the event and logs the error.
+Spans: L<Sentry::SDK/"ignore_spans"> when they start, then
+C<before_send_span> when they end, which cannot drop them. Whatever is
+dropped is counted in Sentry's statistics (see
 L<Sentry::SDK/"send_client_reports">).
 
 Single integrations are turned off with

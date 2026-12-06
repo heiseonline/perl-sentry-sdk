@@ -149,7 +149,7 @@ describe 'Sentry::Integration::NetLDAP' => sub {
       ];
   };
 
-  # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+  # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk
   it 'leaves the masked operation as it is' => sub {
     $ldap->search(
       base   => 'ou=Basic dXNlcjpwYXNz,dc=example,dc=com',

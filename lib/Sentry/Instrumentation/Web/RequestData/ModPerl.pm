@@ -83,7 +83,6 @@ Sentry::Instrumentation::Web::RequestData::ModPerl - Internal: request data of a
 
 Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads an
 L<Apache2::RequestRec>: method, URL, query string, headers and cookies.
-Like sentry-python's WSGI integration it never reads the body, which
-belongs to the application's handler.
+It never reads the body, which belongs to the application's handler.
 
 =cut

@@ -169,7 +169,7 @@ sub downsample_factor ($self) {
 # The dynamic sampling context of a trace this SDK is the head of: what
 # the client knows, and the given values of the trace. As strings, which
 # is what baggage and the envelope header carry.
-# https://develop.sentry.dev/sdk/telemetry/traces/dynamic-sampling-context/
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/
 sub dynamic_sampling_context ($self, %trace) {
   my $options = $self->_options;
   my %context = (
@@ -457,7 +457,7 @@ sub capture_session ($self, $session) {
 # not sent. Check-ins pass no hooks: before_send is for errors (see
 # https://develop.sentry.dev/sdk/telemetry/check-ins/). The dynamic
 # sampling context of its trace becomes the trace header, see
-# https://develop.sentry.dev/sdk/foundations/trace-propagation/#default-propagation
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#default-propagation-no-tracing-config
 sub capture_check_in ($self, $check_in, $dynamic_sampling_context = undef) {
   return undef if $self->_closed;
   my $options = $self->_options;

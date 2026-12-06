@@ -146,7 +146,7 @@ for my $client (@clients) {
         ];
     };
 
-   # https://develop.sentry.dev/sdk/foundations/data-scrubbing/#parameterization
+    # Spec: foundations/data-scrubbing/#parameterization-in-the-sdk
     it 'leaves the parameterized command as it is' => sub {
       $redis->get('Basic dXNlcjpwYXNz');
 
