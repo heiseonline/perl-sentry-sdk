@@ -94,6 +94,33 @@ sub from_incoming ($class, %args) {
   return $self;
 }
 
+# The context continuing the trace of incoming headers, or undef: like
+# from_incoming, with the headers of a request. Names are case-insensitive
+# and may be given as CGI variables (HTTP_BAGGAGE); other variables of a
+# CGI environment (e.g. SENTRY_TRACE) are no headers. A trace has one
+# parent, but baggage may be split into several headers.
+sub from_headers ($class, $headers, %args) {
+
+  # Names differing in case only (or CGI's and HTTP's) give one list, in
+  # the order of the names: never a choice by hash order
+  my %incoming;
+  for my $name (sort keys $headers->%*) {
+    my $normalized = lc $name;
+    $normalized =~ tr/_/-/ if $normalized =~ s/\Ahttp_//;
+    next if $normalized ne 'sentry-trace' && $normalized ne 'baggage';
+    my $value = $headers->{$name};
+    push $incoming{$normalized}->@*,
+      grep {defined} ref $value eq 'ARRAY' ? $value->@* : $value;
+  }
+  my $baggage = $incoming{baggage};
+
+  return $class->from_incoming(
+    %args,
+    sentry_trace => ($incoming{'sentry-trace'} // [])->[0],
+    baggage      => $baggage && $baggage->@* ? join(',', $baggage->@*) : undef,
+  );
+}
+
 # Traces of other organizations are not continued; with strict, neither
 # are those whose organization is unknown on one side
 sub _continues_org ($incoming, $own, $strict) {
@@ -265,6 +292,14 @@ C<trust_sampling> (C<trust_incoming_sampling>), only the trace id and the
 parent span are continued, none of the caller's sampling. Returns undef
 if there is no valid trace to continue; an invalid C<sentry-trace> header
 is logged for debugging.
+
+=head2 from_headers
+
+  my $context = Sentry::Internal::Tracing::PropagationContext->from_headers(
+    { 'Sentry-Trace' => $trace, HTTP_BAGGAGE => $baggage }, org_id => $org_id);
+
+L</from_incoming> with the headers of a request: names in any case, also
+as CGI variables; several C<baggage> headers are joined.
 
 =head2 fix_ids
 

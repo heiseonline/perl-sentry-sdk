@@ -3,25 +3,18 @@ use Sentry::Internal::Base -base;
 
 use List::Util                                    qw(first);
 use Sentry::Attachment                            ();
-use Sentry::Internal::Clock                       ();
-use Sentry::Internal::Process                     ();
-use Sentry::Internal::Scope::Attributes           ();
-use Sentry::Scope::Context                        ();
-use Scalar::Util                                  qw(refaddr);
 use Sentry::Client::NoOp                          ();
-use Sentry::FeatureFlags                          ();
 use Sentry::Internal::Logger                      qw(logger);
-use Sentry::Severity                              ();
-use Sentry::Options                               ();
-use Sentry::Internal::Tracing::IgnoreSpans        qw(is_ignored_span);
-use Sentry::Tracing::NoopSpan                     ();
+use Sentry::Internal::Process                     ();
+use Sentry::Internal::Scope::Breadcrumbs          ();
+use Sentry::Internal::Scope::Fields               ();
+use Sentry::Internal::Scope::ToEvent              ();
+use Sentry::Internal::Scope::Trace                ();
 use Sentry::Internal::Tracing::PropagationContext ();
-use Sentry::Internal::Tracing::Sampling           qw(decide_sampling);
-use Sentry::Tracing::Span                         ();
-use Hash::Util::FieldHash                         qw(fieldhash);
-use Sentry::Internal::Transport::ClientReports    ();
+use Sentry::Internal::Tracing::SpanStart          ();
 use Sentry::Internal::Try                         qw(try_catch);
-use sort 'stable';
+use Sentry::Scope::Context                        ();
+use Sentry::Severity                              ();
 
 # with_isolation_scope and use_scopes wrap calls of the application: croak
 # and carp report the application's frames, as without the SDK
@@ -29,157 +22,12 @@ Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # https://develop.sentry.dev/sdk/foundations/state-management/scopes/
 
-# The attributes, and how a clone, the scope events are captured with (see
-# _merged) and clear treat each of them. The official SDKs list them in
-# each of these places; one table keeps a new attribute from being
-# forgotten in one.
-#
-# clone: hash or list (a copy of the container, not of its content), clone
-#   (the value's clone method), share (the value itself), none (left out)
-# merge: combine (the hashes of all scopes, later ones win), concat (the
-#   lists of all scopes), last (the last defined value), none (left out),
-#   or a code ref. Each is called with the name and the merge context:
-#   the scopes (global, isolation, current; each once), the client and its
-#   options, and the isolation scope.
-# clear: whether clear removes it, or a method doing it
-my %ATTRIBUTES = (
-  attachments =>
-    { default => sub { [] }, clone => 'list', merge => 'concat', clear => 1, },
-
-  # Of logs, metrics and spans: a Sentry::Internal::Scope::Attributes
-  attributes => {
-    default => sub { Sentry::Internal::Scope::Attributes->new },
-    clone   => 'clone',
-    merge   => sub ($, $context) {
-      Sentry::Internal::Scope::Attributes->merged(map { $_->attributes }
-          $context->{scopes}->@*);
-    },
-    clear => 1,
-  },
-  breadcrumbs => {
-    default => sub { [] },
-    clone   => 'list',
-    merge   => \&_merged_breadcrumbs,
-    clear   => \&clear_breadcrumbs,
-  },
-  client => {
-    clone => 'share',
-    merge => sub ($, $context) { $context->{client} },
-    clear => 0,
-  },
-  contexts =>
-    { default => sub { {} }, clone => 'hash', merge => 'combine', clear => 1, },
-  error_event_processors => {
-    default => sub { [] },
-    clone   => 'list',
-    merge   => 'concat',
-    clear   => 0,            # set up by integrations, not by the application
-  },
-  event_processors =>
-    { default => sub { [] }, clone => 'list', merge => 'concat', clear => 0, },
-  extra =>
-    { default => sub { {} }, clone => 'hash', merge => 'combine', clear => 1, },
-  feature_flags => {
-    default => sub { Sentry::FeatureFlags->new },
-    clone   => 'clone',
-    merge   => sub ($, $context) {
-      Sentry::FeatureFlags->merged(map { $_->feature_flags }
-          $context->{scopes}->@*);
-    },
-    clear => 1,
-  },
-  fingerprint => {
-    default => sub { [] },
-    clone   => 'list',
-    merge   => sub ($, $context) {
-      (first { $_->@* }
-          reverse map { $_->fingerprint } $context->{scopes}->@*) // [];
-    },
-    clear => 1,
-  },
-  last_event_id => { clone => 'share', merge => 'none', clear => 0 },
-  level         => { clone => 'share', merge => 'last', clear => 1 },
-
-  # The trace of the unit of work: the isolation scope's, see
-  # propagation_context below
-  propagation_context => {
-    clone => 'share',
-    merge => sub ($, $context) {
-      $context->{isolation_scope}->propagation_context;
-    },
-    clear => 1,
-  },
-
-  # The request being served (see Sentry::Instrumentation::Web::Request),
-  # set on the isolation scope by the web integrations. Events get its
-  # request data.
-  request => { clone => 'share', merge => 'last', clear => 0 },
-
-  # Data of integrations and plugins for their unit of work, by package,
-  # e.g. the callbacks CGI::Application::Plugin::Sentry gets per request.
-  # Not part of events.
-  integration_data =>
-    { default => sub { {} }, clone => 'hash', merge => 'none', clear => 0, },
-
-# The release health session (Sentry::Internal::Session) the errors of this scope
-# count for, set on the isolation scope: of the program or the request
-  session => { clone => 'share', merge => 'last', clear => 0 },
-
-  span => { clone => 'share', merge => 'last', clear => 1 },
-  tags =>
-    { default => sub { {} }, clone => 'hash', merge => 'combine', clear => 1, },
-  transaction_name => { clone => 'share', merge => 'last', clear => 1 },
-
-  # How transaction_name was made (see set_transaction_name), also while
-  # the root span is not recorded
-  transaction_source => { clone => 'share', merge => 'last', clear => 1 },
-  user               => { clone => 'hash',  merge => 'last', clear => 1 },
-
-  # Breadcrumbs of the global and isolation scope that clear_breadcrumbs
-  # hid from the events of this scope, by address. Holding them keeps the
-  # address from being reused by a new breadcrumb.
-  _hidden_breadcrumbs => {
-    default => sub { {} },
-    clone   => 'hash',
-    merge   => 'none',
-    clear   => 0,            # by clear_breadcrumbs
-  },
-
-# Set on the isolation scope of the process (outside of units of work):
-# the process its trace belongs to (see Sentry::Internal::Process->id). Clones are
-# units of work of their own.
-  _trace_owner => { clone => 'none', merge => 'none', clear => 0 },
-);
-
-has $_ => $ATTRIBUTES{$_}{default} for sort keys %ATTRIBUTES;
-
-my %CLONE = (
-  hash  => sub ($value) { $value && { $value->%* } },
-  list  => sub ($value) { [$value->@*] },
-  clone => sub ($value) { $value->clone },
-  share => sub ($value) {$value},
-);
-
-my %MERGE = (
-  combine => sub ($name, $context) {
-    +{ map { $_->$name->%* } $context->{scopes}->@* };
-  },
-  concat => sub ($name, $context) {
-    [map { $_->$name->@* } $context->{scopes}->@*];
-  },
-  last => sub ($name, $context) {
-    first {defined} reverse map { $_->$name } $context->{scopes}->@*;
-  },
-);
-
-# A misspelt kind would leave the attribute out of clones, or fail only at
-# the first event
-for my $name (sort keys %ATTRIBUTES) {
-  my ($clone, $merge) = $ATTRIBUTES{$name}->@{qw(clone merge)};
-  die "Scope attribute $name: unknown clone $clone\n"
-    if $clone ne 'none' && !$CLONE{$clone};
-  die "Scope attribute $name: unknown merge $merge\n"
-    if !ref $merge && $merge ne 'none' && !$MERGE{$merge};
+# A facade: its data and how clones and events treat it is
+# Sentry::Internal::Scope::Fields, the rest is in the modules it calls.
+# New logic goes there, not here.
+{
+  my %declarations = Sentry::Internal::Scope::Fields::declarations();
+  has $_ => $declarations{$_} for sort keys %declarations;
 }
 
 my $Global_scope;
@@ -378,54 +226,16 @@ sub clear_attachments ($self) {
 # Keeps the event processors, like other Sentry SDKs: they are set up by
 # integrations, not by the application
 sub clear ($self) {
-  for my $name (sort keys %ATTRIBUTES) {
-    my $clear = $ATTRIBUTES{$name}{clear};
-    if (ref $clear) {
-      $self->$clear;
-    } elsif ($clear) {
-      delete $self->{$name};
-    }
-  }
+  Sentry::Internal::Scope::Fields::clear($self);
   return $self;
 }
 
-# When each breadcrumb was added, across the scopes: they are merged in
-# that order, never by timestamp, as the spec says. Keyed by the
-# breadcrumb, which copies of a scope share; gone with it.
-fieldhash my %Added;
-my $Breadcrumbs_added = 0;
-
 # Breadcrumbs added directly to a scope (e.g. in configure_scope) get the
-# same treatment as those of Sentry::SDK->add_breadcrumb: before_breadcrumb
-# may have to scrub personal data. None while the SDK is disabled, as the
-# spec says.
+# same treatment as those of Sentry::SDK->add_breadcrumb, see
+# Sentry::Internal::Scope::Breadcrumbs
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
-  my $client = $self->client // Sentry::Scope->get_client;
-  return $self if !$client->is_active;
-  my $options = $client->get_options;
-  $breadcrumb
-    = { timestamp => Sentry::Internal::Clock::now(), $breadcrumb->%* };
-
-  if (my $before_breadcrumb = $options->{before_breadcrumb}) {
-    $breadcrumb = try_catch(
-      sub { $before_breadcrumb->($breadcrumb, $hint // {}) },
-      sub ($error) {
-        logger->error(
-          "before_breadcrumb failed, dropping the breadcrumb: $error");
-        return undef;
-      }
-    );
-    return $self unless $breadcrumb;
-  }
-
-  my $breadcrumbs = $self->breadcrumbs;
-  push $breadcrumbs->@*, $breadcrumb;
-  $Added{$breadcrumb} = ++$Breadcrumbs_added;
-
-  my $max_breadcrumbs = $options->{max_breadcrumbs};
-  splice $breadcrumbs->@*, 0, $breadcrumbs->@* - $max_breadcrumbs
-    if $breadcrumbs->@* > $max_breadcrumbs;
-
+  Sentry::Internal::Scope::Breadcrumbs::add($self->breadcrumbs, $breadcrumb,
+    $hint, $self->client // Sentry::Scope->get_client);
   return $self;
 }
 
@@ -445,37 +255,16 @@ sub clear_feature_flags ($self) {
 # Breadcrumbs added later show up again.
 sub clear_breadcrumbs ($self) {
   $self->breadcrumbs([]);
-  $self->_hidden_breadcrumbs({
-    map { (refaddr $_ => $_) }
-      map { $_->breadcrumbs->@* } grep { $_ != $self } $Global_scope,
+  $self->_hidden_breadcrumbs(Sentry::Internal::Scope::Breadcrumbs::hidden(
+    map { $_->breadcrumbs->@* } grep { $_ != $self } $Global_scope,
     Sentry::Scope->get_isolation_scope
-  });
+  ));
   return $self;
 }
 
-# The trace of a unit of work (e.g. a request), see
-# Sentry::Internal::Tracing::PropagationContext. Read from the isolation scope;
-# integrations call continue_trace or set_new_propagation_context where a
-# new unit of work begins. A forked child (e.g. a prefork worker) is a unit
-# of work of its own: outside of requests, its events must not join the
-# trace of its parent and siblings. A trace the parent continued (e.g. from
-# SENTRY_TRACE) goes on in the child.
+# See Sentry::Internal::Scope::Trace
 sub propagation_context ($self, @value) {
-  if (@value) {
-    $self->{propagation_context} = $value[0];
-    $self->_trace_owner(Sentry::Internal::Process->id)
-      if defined $self->_trace_owner;
-    return $self;
-  }
-
-  my $context = $self->{propagation_context};
-  my $owner   = $self->_trace_owner;
-  if (defined $owner && !Sentry::Internal::Process->owns($owner)) {
-    $self->_trace_owner(Sentry::Internal::Process->id);
-    undef $context if $context && !$context->is_continued;
-  }
-  return $self->{propagation_context} = $context
-    // Sentry::Internal::Tracing::PropagationContext->new;
+  return Sentry::Internal::Scope::Trace::propagation_context($self, @value);
 }
 
 sub set_new_propagation_context ($self) {
@@ -484,94 +273,47 @@ sub set_new_propagation_context ($self) {
   return $self;
 }
 
-# Continues the trace of incoming sentry-trace and baggage headers, or
-# starts a new one if there is none (or none to continue). Header names
-# are case-insensitive and may be given as CGI variables (HTTP_BAGGAGE).
-# Other variables of a CGI environment (e.g. SENTRY_TRACE) are no headers.
 sub continue_trace ($self, $headers) {
-  # Names differing in case only (or CGI's and HTTP's) give one list, in
-  # the order of the names: never a choice by hash order
-  my %incoming;
-  for my $name (sort keys $headers->%*) {
-    my $normalized = lc $name;
-    $normalized =~ tr/_/-/ if $normalized =~ s/\Ahttp_//;
-    next if $normalized ne 'sentry-trace' && $normalized ne 'baggage';
-    my $value = $headers->{$name};
-    push $incoming{$normalized}->@*,
-      grep {defined} ref $value eq 'ARRAY' ? $value->@* : $value;
-  }
-
-  # A trace has one parent, but baggage may be split into several headers
-  my $client = Sentry::Scope->get_client;
-  $self->propagation_context(
-    Sentry::Internal::Tracing::PropagationContext->from_incoming(
-      sentry_trace   => ($incoming{'sentry-trace'} // [])->[0],
-      baggage        => _joined($incoming{baggage}),
-      org_id         => $client->org_id,
-      strict         => $client->get_options->{strict_trace_continuation},
-      trust_sampling => $client->get_options->{trust_incoming_sampling},
-    ) // Sentry::Internal::Tracing::PropagationContext->new
-  );
+  $self->propagation_context(Sentry::Internal::Scope::Trace::continued(
+    $headers, Sentry::Scope->get_client
+  ));
   return $self;
 }
 
-sub _joined ($values) {
-  return $values && $values->@* ? join(',', $values->@*) : undef;
-}
-
-# What events and outgoing requests carry of the trace: the span while
-# tracing is enabled, else the propagation context. As in sentry-python:
-# the spans of disabled tracing would pass on a sampling decision nobody
-# made.
-sub _trace ($client, $span, $propagation_context) {
-  return $span && $client->is_tracing_enabled ? $span : $propagation_context;
-}
-
-# The trace apply_to_event links events by, and the client
-sub _event_trace ($self) {
-  my $client = $self->client // Sentry::Scope->get_client;
-  return (_trace($client, $self->span, $self->propagation_context), $client);
-}
-
-# The dynamic sampling context of that trace if it is the one of
-# $trace_id, for the envelope header of an event linked by it. Compared
-# by the trace, not by the context: one frozen from incoming baggage may
-# lack the trace id.
 sub dynamic_sampling_context_of ($self, $trace_id) {
-  my ($trace, $client) = $self->_event_trace;
-  return undef
-    if !defined $trace_id || $trace->get_trace_context->{trace_id} ne $trace_id;
-  return $trace->dynamic_sampling_context($client);
+  return Sentry::Internal::Scope::Trace::dynamic_sampling_context_of($self,
+    $self->_client, $trace_id);
 }
 
 # The trace of the code running now, as trace_propagation tells it
 sub trace_id ($class) {
-  my $trace = _trace($class->get_client, $class->get_active_span,
-    Sentry::Scope->get_isolation_scope->propagation_context);
-  return $trace->get_trace_context->{trace_id};
+  return $class->_active_trace->get_trace_context->{trace_id};
 }
 
-# The ids logs and metrics are linked by: the trace, and the span if one
-# is active
 sub trace_ids ($self) {
-  my $client = $self->client // Sentry::Scope->get_client;
-  my $span   = $client->is_tracing_enabled ? $self->span : undef;
-  my $trace  = $span // $self->propagation_context;
-  return ("@{[ $trace->trace_id ]}",
-    $span && $span->is_recording ? "@{[ $span->span_id ]}" : undef);
+  return Sentry::Internal::Scope::Trace::ids($self, $self->_client);
 }
 
 # The sentry-trace header and the dynamic sampling context for an
 # outgoing request: of $span (e.g. the span of the request) or the active
 # span, or of the propagation context of the isolation scope
 sub trace_propagation ($class, $span = undef) {
-  my $client = $class->get_client;
-  my $trace  = _trace(
-    $client,
+  my $trace = $class->_active_trace($span);
+  return ($trace->to_trace_parent,
+    $trace->dynamic_sampling_context($class->get_client));
+}
+
+sub _active_trace ($class, $span = undef) {
+  return Sentry::Internal::Scope::Trace::of(
+    $class->get_client,
     $span // $class->get_active_span,
     Sentry::Scope->get_isolation_scope->propagation_context
   );
-  return ($trace->to_trace_parent, $trace->dynamic_sampling_context($client));
+}
+
+# The client of this scope, or the one in effect
+sub _client ($self) {
+  return $self->client // Sentry::Scope->get_client;
 }
 
 sub capture_message ($self, $message, $level = undef, $hint = undef) {
@@ -642,19 +384,11 @@ sub _remember_event_id ($self, $event_id) {
   return $event_id;
 }
 
-# Pairs of sort key and breadcrumb. Breadcrumbs that were not added (e.g.
-# given to new) stay behind their predecessor in the scope; without one,
-# they come before the breadcrumbs of all scopes.
-sub _ordered ($breadcrumbs) {
-  my $added = 0;
-  return map { [$added = $Added{$_} // $added, $_] } $breadcrumbs->@*;
-}
-
 # The data of the global, the isolation and this scope, in this order of
 # precedence: the scope events are captured with
 sub _merged ($self, $client) {
   return $self->_merged_attributes($client,
-    grep { $ATTRIBUTES{$_}{merge} ne 'none' } keys %ATTRIBUTES);
+    Sentry::Internal::Scope::Fields::merged_names());
 }
 
 # Logs may come by the thousand: only what they take of the scopes, the
@@ -681,248 +415,26 @@ sub session_cookie ($self) {
 
 sub _merged_attributes ($self, $client, @names) {
   my $isolation = Sentry::Scope->get_isolation_scope;
-  my %context   = (
-    scopes          => [_uniq_by_address($Global_scope, $isolation, $self)],
-    client          => $client,
-    options         => $client->get_options,
-    isolation_scope => $isolation,
-  );
-  return Sentry::Scope->new(map { ($_ => _merger($_)->($_, \%context)) }
-      @names);
+  return Sentry::Scope->new(Sentry::Internal::Scope::Fields::merged(
+    [$Global_scope, $isolation, $self],
+    $client, $isolation, @names
+  ));
 }
 
-sub _merger ($name) {
-  my $merge = $ATTRIBUTES{$name}{merge};
-  return ref $merge ? $merge : $MERGE{$merge};
-}
-
-# Combined in the order they were added
-sub _merged_breadcrumbs ($, $context) {
-  my $scopes = $context->{scopes};
-  my %hidden = map { $_->_hidden_breadcrumbs->%* } $scopes->@*;
-  my @breadcrumbs
-    = map { $_->[1] }
-    sort  { $a->[0] <=> $b->[0] }
-    grep  { !$hidden{ refaddr $_->[1] } }
-    map   { _ordered($_->breadcrumbs) } $scopes->@*;
-  my $max_breadcrumbs = $context->{options}{max_breadcrumbs};
-  splice @breadcrumbs, 0, @breadcrumbs - $max_breadcrumbs
-    if @breadcrumbs > $max_breadcrumbs;
-  return \@breadcrumbs;
-}
-
-sub _uniq_by_address (@scopes) {
-  my %seen;
-  return grep { !$seen{ refaddr $_ }++ } @scopes;
-}
-
-# https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans
-# A child of parent_span if given, of the active span if not, a root span
-# if there is none (or parent_span is undef). A root span joins the trace
-# its isolation scope continues (e.g. of an incoming request), or the one
-# given by an integration; others start a trace of their own: a process
-# starting one per job must not put all into one trace. Spans matching
-# ignore_spans and those of traces not sampled are not recorded.
+# See Sentry::Internal::Tracing::SpanStart
 sub start_span ($self, $options) {
-  my %options = $options->%*;
-  my $client  = Sentry::Scope->get_client;
-  my $parent
-    = exists $options{parent_span} ? delete $options{parent_span} : $self->span
-    // Sentry::Scope->get_active_span;
-  my $active     = delete $options{active} // !!1;
-  my $links      = delete $options{links}  // [];
-  my $name       = delete $options{name}   // '';
-  my $attributes = { (delete $options{attributes} // {})->%* };
-  my %internal = map { exists $options{$_} ? ($_ => delete $options{$_}) : () }
-    qw(propagation_context sampling_context);
-  logger->warn("start_span ignores unknown options: @{[ sort keys %options ]}")
-    if %options;
-
-  # A span ignored stands in for its parent
-  $parent = $parent->parent
-    while $parent && $parent->can('parent') && $parent->parent;
-
-  my $span
-    = $parent
-    ? _child_span($client, $parent, $name, $attributes)
-    : $self->_new_root_span($client, $name, $attributes, %internal);
-  $span->set_attributes($attributes)->add_links($links) if $span->is_recording;
-  return $span->_start_in(Sentry::Scope->get_isolation_scope, $self, $active);
+  return Sentry::Internal::Tracing::SpanStart::start($self, $options);
 }
 
-sub _child_span ($client, $parent, $name, $attributes) {
-  my $root = $parent->root_span;
-  return Sentry::Tracing::NoopSpan->new(_root => $root, reason => $root->reason)
-    if !$parent->is_recording;
-  return Sentry::Tracing::NoopSpan->new(
-    parent => $parent,
-    reason => Sentry::Internal::Transport::ClientReports::IGNORED
-  ) if $root->is_ignored || _is_ignored($client, $name, $attributes);
-  return Sentry::Tracing::Span->new(
-    trace_id       => $parent->trace_id,
-    parent_span_id => $parent->span_id,
-    _root          => $root,
-    name           => $name,
-  );
-}
-
-# %internal: propagation_context (the trace of an integration's unit of
-# work) and sampling_context (for traces_sampler)
-sub _new_root_span ($self, $client, $name, $attributes, %internal) {
-  $client->before_start_root_span;
-  my $propagation = $internal{propagation_context};
-  my $isolation   = Sentry::Scope->get_isolation_scope;
-  $propagation //= $isolation->propagation_context
-    if $isolation->propagation_context->is_continued;
-  $propagation //= Sentry::Internal::Tracing::PropagationContext->new;
-  $attributes->{'sentry.segment.name.source'} //= 'custom';
-
-  my $options = $client->get_options;
-  if (_is_ignored($client, $name, $attributes)) {
-    # Its trace is not recorded here: callees should not record it either
-    return Sentry::Tracing::NoopSpan->new(
-      propagation_context => $propagation,
-      name                => $name,
-      Sentry::Options->is_tracing_enabled($options)
-      ? (
-        reason => Sentry::Internal::Transport::ClientReports::IGNORED,
-        propagated_sampled => !!0
-        )
-      : (),
-    );
-  }
-
-  my %decision = decide_sampling(
-    $options,
-    name                => $name,
-    attributes          => $attributes,
-    propagation_context => $propagation,
-    sampling_context    => $internal{sampling_context},
-    downsample_factor   => $client->downsample_factor,
-  );
-
-  $propagation->adopt_sampling_decision(\%decision);
-
-  my %root = (
-    propagation_context => $propagation,
-    trace_id            => $propagation->trace_id,
-    parent_span_id      => $propagation->parent_span_id,
-    sample_rate         => $decision{sample_rate},
-    sampling_method     => $decision{sampling_method},
-  );
-  return Sentry::Tracing::Span->new(
-    %root,
-    name        => $name,
-    name_source => $attributes->{'sentry.segment.name.source'}
-  ) if $decision{sampled};
-  return Sentry::Tracing::NoopSpan->new(
-    %root,
-    name               => $name,
-    reason             => $decision{reason},
-    propagated_sampled => defined $decision{reason} ? !!0 : undef,
-  );
-}
-
-sub _is_ignored ($client, $name, $attributes) {
-  my $patterns = $client->get_options->{ignore_spans};
-  return
-       $patterns
-    && $patterns->@*
-    && is_ignored_span($patterns, $name, $attributes);
-}
-
-# Events get the name of the root span (unless named already), renamed by
-# set_transaction_name, or the one set without span, else the one a root
-# span not recorded started with. The name of the scope may be stale: set
-# on another scope than the one renaming the root span later.
-sub _apply_transaction_name ($self, $event) {
-  my $root = $self->span && $self->span->root_span;
-  if ($root && $root->is_recording && length $root->get_name) {
-    $event->{transaction} //= $root->get_name;
-  } elsif (defined $self->transaction_name) {
-    $event->{transaction} = $self->transaction_name;
-  } elsif ($root && length $root->name) {
-    $event->{transaction} //= $root->name;
-  }
-  return;
-}
-
-sub _root_request ($span) {
-  my $root = $span->root_span;
-  return $root && $root->request;
-}
-
-sub _apply_fingerprint ($self, $event) {
-  my $fingerprint = $event->{fingerprint} // [];
-  $fingerprint = [$fingerprint] if ref $fingerprint ne 'ARRAY';
-
-  my @merged = ($fingerprint->@*, $self->fingerprint->@*);
-
-  if (@merged) {
-    $event->{fingerprint} = \@merged;
-  } else {
-    delete $event->{fingerprint};
-  }
-}
-
-# Like sentry-python: the scope's values replace those of the event
-sub _apply_feature_flags ($self, $event) {
-  return if $self->feature_flags->is_empty;
-  $event->{contexts}{flags} = {
-    ($event->{contexts}{flags} // {})->%*,
-    $self->feature_flags->to_context->%*,
-  };
-  return;
-}
-
-# The data of the scope; its processors are steps of the client's
-# Sentry::Internal::Client::EventPipeline. In place: the client passes a copy.
+# See Sentry::Internal::Scope::ToEvent
 sub apply_to_event ($self, $event) {
-  for my $key (qw(extra tags user contexts)) {
-    my $values = $self->$key or next;
-    $event->{$key} = { ($event->{$key} // {})->%*, $values->%* };
-  }
-
-  $self->_apply_feature_flags($event);
-
-  $event->{level} = $self->level if $self->level;
-
-  $self->_apply_transaction_name($event);
-
-  # A request set on the root span by the application, else the one served
-  my $request = $self->span && _root_request($self->span);
-  $event->{request} //= $request if $request;
-  $event->{request} //= $self->request->data->full
-    if $self->request && $self->request->data;
-
-  # Errors are linked by the trace of the scope: of the active span, or the
-  # propagation context. A copy, which hooks may change.
-  my $contexts = $event->{contexts} // {};
-  my ($trace) = $self->_event_trace;
-  $event->{contexts}
-    = { trace => { $trace->get_trace_context->%* }, $contexts->%* }
-    if !$contexts->{trace};
-
-  $self->_apply_fingerprint($event);
-
-  # Copies, so that before_send can't change the breadcrumbs of the scope
-  $event->{breadcrumbs} = [
-    ($event->{breadcrumbs} // [])->@*,
-    map { +{ $_->%* } } $self->breadcrumbs->@*
-  ];
-
-  return $event;
+  return Sentry::Internal::Scope::ToEvent::apply($self, $event, $self->_client);
 }
 
 # Copies the containers, not their content. A deep copy would also copy the
 # span and the client, with its transport and user agent, on every clone.
 sub clone ($self) {
-  my %attributes;
-  for my $name (keys %ATTRIBUTES) {
-    my $copy = $CLONE{ $ATTRIBUTES{$name}{clone} } // next;
-    $attributes{$name} = $copy->($self->$name);
-  }
-  return Sentry::Scope->new(%attributes);
+  return Sentry::Scope->new(Sentry::Internal::Scope::Fields::cloned($self));
 }
 
 my %CAPTURE_CONTEXT_SETTERS = (
