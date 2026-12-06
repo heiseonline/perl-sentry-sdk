@@ -6,7 +6,10 @@ use Sentry::Options ();
 # The client before init and without DSN. Code asking for the client never
 # has to check for undef, and nothing is recorded or sent.
 
-sub integrations ($self) { [] }
+sub integrations ($self) {
+  require Sentry::Client::Integrations;
+  return Sentry::Client::Integrations->new;
+}
 
 sub is_active ($self) {0}
 

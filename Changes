@@ -265,6 +265,17 @@ Revision history for Sentry-SDK
 
   Performance
 
+    - The code of a default integration is loaded only once the
+      application loads a module it instruments, also after init (e.g. a
+      require during a request), instead of all of them with the SDK.
+      CGI scripts and workers start faster and smaller: init with a DSN
+      loads 177 instead of 228 modules (6 instead of 51 integration
+      files), takes 69 instead of 82 ms and 38.5 instead of 44.7 MB.
+      An integration configured by passing an instance in integrations
+      needs its class loaded first (`use Sentry::Integration::DBI`).
+      Client->integrations is a Sentry::Client::Integrations instead of a
+      list.
+
     - What a client derives from its options is built once instead of
       per event, log or outgoing request: the in-app rules of stack
       traces, the parsed trace_propagation_targets, the split of
