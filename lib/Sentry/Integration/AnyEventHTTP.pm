@@ -225,8 +225,7 @@ Sentry::Integration::AnyEventHTTP - Spans and breadcrumbs for AnyEvent::HTTP
 Enabled by default. Records every request the application sends with
 L<AnyEvent::HTTP> (C<http_request>, C<http_get>, C<http_post>,
 C<http_head>) as span (op C<http.client>) and breadcrumb (category
-C<http>), like L<Sentry::Integration::HttpTiny>; sentry-python's aiohttp
-client integration does the same. The span starts with the call and ends
+C<http>), like L<Sentry::Integration::HttpTiny>. The span starts with the call and ends
 when the response arrives, before the application's callback runs; that
 callback runs in the scopes of the call (see L<Sentry::SDK/"SCOPES">), so
 requests made in it are children of the same span. What it records, also

@@ -204,6 +204,23 @@ describe 'Sentry::Integration::NetApnsSimple' => sub {
       ];
   };
 
+  it 'captures a rejected notification with capture_failed_requests' => sub {
+    with_client(
+      capture_failed_requests     => 1,
+      failed_request_status_codes => [400]
+    );
+    $apns->prepare('good-token', { aps => { alert => 'Hi' } }, sub (@) { })
+      ->prepare('bad-token', { aps => { alert => 'Hi' } }, sub (@) { });
+    $apns->notify;
+
+    is_deeply [map { [$_->{request}, $_->{contexts}{response}] }
+        $transport->events->@*],
+      [[
+        { method => 'POST',     url         => $url },
+        { type   => 'response', status_code => 400 }
+      ]];
+  };
+
   it 'names the device token with send_default_pii only' => sub {
     with_client(send_default_pii => 1);
     Sentry::Scope->get_current_scope->set_span($span);

@@ -542,8 +542,7 @@ sub _is_basic_credential ($base64) {
 sub outgoing_url ($self, $url) {
   my $parsed = Sentry::URL->parse($url);
   my $path   = $parsed->path;
-  $path = join '/',
-    map { /\A[0-9]+\z/ ? $_ : parameterize_segment($_) } split m{/}, $path, -1
+  $path = join '/', map { _token_masked($_) } split m{/}, $path, -1
     if defined $path && !$self->send_default_pii;
   return $parsed->clone(
     userinfo => undef,
@@ -551,6 +550,12 @@ sub outgoing_url ($self, $url) {
     query    => $self->_query($parsed),
     fragment => $self->fragment($parsed->fragment),
   );
+}
+
+sub _token_masked ($segment) {
+  return $segment =~ /\A[0-9]+(?:\.[a-z][a-z0-9]{0,4})?\z/
+    ? $segment
+    : parameterize_segment($segment);
 }
 
 # https://develop.sentry.dev/sdk/foundations/client/data-collection/#urls:

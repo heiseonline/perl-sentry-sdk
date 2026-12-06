@@ -72,11 +72,16 @@ sub _request (
   my $pii       = Sentry::Scope->get_client->get_options->send_default_pii;
   my $operation = Sentry::GraphQL::Document->operation($query, $operation_name);
   my $label     = join ' ', grep {defined} $operation->@{qw(type name)};
-  my $request   = {
-    query     => $query,
-    variables => $variables,
-    operation => $operation,
-    label     => $label,
+
+  # What the HTTP client recorded: a reference of its own, as the request
+  # held by the callback would hold the callback, a cycle never freed
+  my $http_breadcrumb = \my $taken;
+  my $request         = {
+    http_breadcrumb => $http_breadcrumb,
+    query           => $query,
+    variables       => $variables,
+    operation       => $operation,
+    label           => $label,
 
     # The transport takes them out of the options
     url    => $options->{url},
@@ -100,9 +105,10 @@ sub _request (
 
 # https://develop.sentry.dev/sdk/foundations/client/integrations/graphql/#graphql-breadcrumbs:
 # one breadcrumb of the operation, with what the HTTP client recorded
-    take_breadcrumb => sub ($breadcrumb) {
-      $request->{http_breadcrumb} = $breadcrumb;
-    },
+    take_breadcrumb => sub ($breadcrumb) { $$http_breadcrumb = $breadcrumb },
+
+    # Its own event covers it, whatever the status
+    records_failure => 0,
   };
   return $request;
 }
@@ -179,7 +185,7 @@ sub _is_client_error ($error) {
 # request was about, e.g. "No user with email ...": only with
 # send_default_pii.
 sub _add_breadcrumb ($self, $request, $errors = undef) {
-  my $http      = $request->{http_breadcrumb} // {};
+  my $http      = ${ $request->{http_breadcrumb} } // {};
   my $operation = $request->{operation};
   my $level     = $errors ? 'error' : $http->{level};
   my $pii       = $self->instrumentation->scrubber->send_default_pii;
@@ -235,8 +241,8 @@ sub _capture ($self, $request, $failed, $response) {
       Sentry::Scope->get_client->get_options)
     ->captures_url(join '?', $url, defined $query_string ? $query_string : ());
 
-  my $status
-    = ($request->{http_breadcrumb} // {})->{data}{'http.response.status_code'};
+  my $status = (${ $request->{http_breadcrumb} } // {})
+    ->{data}{'http.response.status_code'};
   my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
   $stacktrace->snapshot(!!1);
   my $operation = $request->{operation};
@@ -254,7 +260,7 @@ sub _capture ($self, $request, $failed, $response) {
           stacktrace => $stacktrace,
         }]
       },
-      request  => $failed->{request},
+      request  => { $failed->{request}->%* },
       contexts => {
         response => {
           $failed->{response}->%*,
@@ -302,9 +308,19 @@ sub _graphql_request ($scrubber, $client, $request) {
   };
 }
 
-# Errors and messages, not feedback
+# The error of a failed HTTP request has the request of its own
+sub _is_http_client_error ($event) {
+  my $values = ref $event->{exception} eq 'HASH' && $event->{exception}{values};
+  return
+       ref $values eq 'ARRAY'
+    && @$values
+    && ref $values->[-1] eq 'HASH'
+    && ($values->[-1]{type} // '') eq 'HTTPClientError';
+}
+
+# Errors and messages, not feedback, nor errors of failed HTTP requests
 sub process_event ($self, $event, $hint, $client) {
-  return $event if defined $event->{type};
+  return $event if defined $event->{type} || _is_http_client_error($event);
   my $failed = $Failed{ Sentry::Scope->get_isolation_scope } or return $event;
 
   $event->{request} = { ($event->{request} // {})->%*, $failed->{request}->%* };
@@ -382,7 +398,11 @@ GraphQL request as above, the C<response> context with the HTTP status
 (and with L<Sentry::SDK/"send_default_pii"> the GraphQL response), and
 the fingerprint operation name, operation type and HTTP status, as far
 as known. L<Sentry::SDK/"before_send"> gets the GraphQL response in the
-hint as C<response>.
+hint as C<response>. The HTTP client integration captures no
+C<HTTPClientError> of its own for the request. Errors GraphQL::Client
+makes of a request without response (e.g. a refused connection) count,
+too, without status. With C<unpack>, the C<GraphQL::Client::Error> the
+application lets end its request is reported as well, as a second event.
 
 =back
 

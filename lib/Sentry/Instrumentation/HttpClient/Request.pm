@@ -6,6 +6,8 @@ has url        => sub { die 'url is required' };      # a Sentry::URL, scrubbed
 has operation  => undef;
 has attributes => sub { {} };
 has take_breadcrumb => undef;
+has requested_url   => sub { die 'requested_url is required' };
+has records_failure => !!1;
 
 # Ports of the schemes HTTP clients speak, where the URL names none
 use constant _DEFAULT_PORTS => { http => 80, https => 443 };
@@ -95,6 +97,18 @@ The HTTP method.
 
 The URL as recorded, a L<Sentry::URL>: see
 L<Sentry::DataScrubber/"outgoing_url">.
+
+=head2 requested_url
+
+The URL as the application requested it, not recorded: matched against
+L<Sentry::SDK/"failed_request_targets">, as trace headers go by the URL
+requested.
+
+=head2 records_failure
+
+Whether a failed response becomes an error event here (see
+L<Sentry::SDK/"capture_failed_requests">); not if the library sending the
+request records failures itself.
 
 =head2 operation
 

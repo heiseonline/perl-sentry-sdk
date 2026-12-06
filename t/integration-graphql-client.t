@@ -16,6 +16,7 @@ use Sentry::Client;
 use Sentry::Integration::GraphQLClient;
 use Sentry::Integration::HttpTiny;
 use Sentry::JSON qw(encode_json true);
+use Scalar::Util qw(weaken);
 use Sentry::Scope;
 use Sentry::Test::Clock;
 
@@ -405,6 +406,49 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           };
       };
 
+      # GraphQL::Client reports any other status as errors of the response
+      it 'captures one event of a request answered with a 5xx' => sub {
+        $init->(capture_failed_requests => 1);
+        my $failing
+          = server({ errors => ERRORS }, '500 Internal Server Error');
+        $unit->(sub {
+          GraphQL::Client->new(url => $failing->url('/graphql'))
+            ->execute(QUERY);
+        });
+
+        is_deeply [map { $_->{exception}{type} } $events->()->@*],
+          ['GraphQLClientError'];
+      };
+
+      it
+        'gives the failed HTTP request of its unit of work its own request' =>
+        sub {
+          $init->(capture_failed_requests => 1);
+          my $other = Local::HttpServer->start("HTTP/1.1 503 No\r\n"
+            . "Content-Length: 0\r\nConnection: close\r\n\r\n");
+          $unit->(sub {
+            GraphQL::Client->new(url => $url)->execute(QUERY);
+            HTTP::Tiny->new->get($other->url('/other'));
+          });
+          $other->requests;
+
+          is_deeply $events->()->[1],
+          {
+            exception => {
+              type      => 'HTTPClientError',
+              value     => 'HTTP Client Error with status code: 503',
+              mechanism => { type => 'auto.http.http_tiny', handled => true },
+            },
+            request  => { method => 'GET', url => $other->url('/other') },
+            response => {
+              type        => 'response',
+              status_code => 503,
+              body_size   => 0,
+              headers     => { 'content-length' => '0', connection => 'close' },
+            },
+          };
+        };
+
       it 'captures none to other URLs than failed_request_targets' => sub {
         $init->(
           capture_failed_requests => 1,
@@ -626,6 +670,18 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
           ['graphql', [$operation_breadcrumb], [$graphql_request->()]];
       };
     };
+  };
+
+  it 'keeps nothing of a request once it is recorded' => sub {
+    my $server    = server({ data => {} });
+    my $client    = GraphQL::Client->new(url => $server->url('/graphql'));
+    my $variables = { password => 'secret' };
+    weaken(my $weak = $variables);
+
+    $client->execute(QUERY, $variables);
+    undef $variables;
+
+    is $weak, undef;
   };
 
   it 'leaves wrong calls to GraphQL::Client' => sub {

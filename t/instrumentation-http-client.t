@@ -76,17 +76,20 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
 
       my $request = http()->request(GET => URL);
 
-      is_deeply [
-        $request->span_context->{description},
-        $request->span_context->{data}{'url.full'}
-        ],
-        [
-            'GET https://api.example.com:8443/v1/reset/'
-          . '3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c/items',
-          'https://api.example.com:8443/v1/reset/'
-          . '3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c/items'
-          . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1'
-        ];
+      my $path = '/v1/reset/3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c/items';
+      is_deeply $request->span_context,
+        {
+          op          => 'http.client',
+          description => "GET https://api.example.com:8443$path",
+          data        => {
+              'url.full' => "https://api.example.com:8443$path"
+            . '?token=[Filtered]&page=2#access_token=[Filtered]&state=1',
+            'http.query'          => '?token=[Filtered]&page=2',
+            'http.request.method' => 'GET',
+            'server.address'      => 'api.example.com',
+            'server.port'         => 8443,
+          },
+        };
     };
 
     it_each 'takes the port of %s from its scheme' => [
@@ -112,8 +115,13 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
         ->request(GET => 'https://example.com/#/callback' . '?token=abc&tab=2')
         ->span_context->{data};
 
-      is $data->{'url.full'},
-        'https://example.com/#/callback?token=[Filtered]&tab=2';
+      is_deeply $data,
+        {
+          'url.full' => 'https://example.com/#/callback?token=[Filtered]&tab=2',
+          'http.request.method' => 'GET',
+          'server.address'      => 'example.com',
+          'server.port'         => 443,
+        };
     };
   };
 
@@ -193,8 +201,12 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
 
       my ($root, $headers) = propagated();
 
-      is $headers->{traceparent},
-        join('-', '00', $root->trace_id, $root->span_id, '01');
+      is_deeply $headers,
+        {
+          'sentry-trace' => join('-', $root->trace_id, $root->span_id, 1),
+          baggage        => $headers->{baggage},
+          traceparent => join('-', '00', $root->trace_id, $root->span_id, '01'),
+        };
     };
 
     it 'marks a trace not sampled in the traceparent header' => sub {
@@ -202,8 +214,12 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
 
       my ($root, $headers) = propagated();
 
-      is $headers->{traceparent},
-        join('-', '00', $root->trace_id, $root->span_id, '00');
+      is_deeply $headers,
+        {
+          'sentry-trace' => join('-', $root->trace_id, $root->span_id, 0),
+          baggage        => $headers->{baggage},
+          traceparent => join('-', '00', $root->trace_id, $root->span_id, '00'),
+        };
     };
 
     it 'adds it only to requests to the trace_propagation_targets' => sub {
@@ -335,6 +351,19 @@ describe 'Sentry::Instrumentation::HttpClient' => sub {
 
       is_deeply [map { $_->{request}{url} } $sentry->events->@*],
         ['https://other.example.com/', 'https://api.example.com/v2/items'];
+    };
+
+    # As trace_propagation_targets: what the scrubbing hides still counts
+    it 'matches failed_request_targets against the URL requested' => sub {
+      $sentry = start({
+        capture_failed_requests => 1,
+        failed_request_targets  => [qr{/orders/[0-9a-f]{12}\b}],
+      });
+
+      respond(500, 'https://api.example.com/orders/0123456789ab');
+
+      is_deeply [map { $_->{request}{url} } $sentry->events->@*],
+        ['https://api.example.com/orders/*'];
     };
   };
 };

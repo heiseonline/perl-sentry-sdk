@@ -1134,7 +1134,7 @@ none; the client report counts it as C<no_parent_span>
 
 a breadcrumb (type and category C<http>) with C<url> (without query),
 C<http.query>, C<http.request.method>, C<http.response.status_code> and
-C<http.response.body.size>, at level C<info> for statuses up to 3xx,
+C<http.response.body.size>, at level C<info> for 2xx and 3xx,
 C<warning> for 4xx and C<error> for 5xx.
 
 =item *
@@ -1560,7 +1560,7 @@ their health with L<Sentry::Transport/"is_healthy">.
 
 Set to a true value to send personal data with request data: cookies
 (those with sensitive names filtered; the C<Cookie> and C<Set-Cookie>
-headers, which hold them all, are always filtered, as in sentry-python),
+headers, which hold them all, are always filtered),
 forwarding headers with client IPs, the headers with
 which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
 C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
@@ -1689,7 +1689,7 @@ says: a string matches URLs containing it (case-sensitive), a regex
 matches URLs it matches. An empty list (C<< [] >>) sends the headers
 nowhere.
 
-By default the headers are added to all requests, as in sentry-python:
+By default the headers are added to all requests:
 third-party services the application calls (payment providers, public
 APIs) get them, too. They hold the trace id, the span id and the sampling
 decision, and in C<baggage> the release, environment, organization id,
@@ -2173,8 +2173,8 @@ C<[min, max]> ranges of them. Default: C<[[500, 599]]>.
 
 The URLs whose failed requests L</capture_failed_requests> captures,
 matched like L</trace_propagation_targets>: a string matches URLs
-containing it, a regex those it matches. The URL is matched as recorded:
-credentials removed, sensitive query parameters filtered. Default: all.
+containing it, a regex those it matches. The URL is matched as the
+application requested it, before scrubbing. Default: all.
 
 =head3 include_source_context
 

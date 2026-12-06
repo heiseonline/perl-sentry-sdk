@@ -30,7 +30,11 @@ sub request ($self, $method, $url) {
     method => $method,
     url => $self->scrubber(($details->{sensitive_query_parameters} // [])->@*)
       ->outgoing_url($url),
-    attributes => $details->{attributes} // {},
+    requested_url => "$url",
+    attributes    => $details->{attributes} // {},
+    exists $details->{records_failure}
+    ? (records_failure => !!$details->{records_failure})
+    : (),
     defined $details->{operation} ? (operation => $details->{operation}) : (),
     $details->{take_breadcrumb}
     ? (take_breadcrumb => $details->{take_breadcrumb})
@@ -105,13 +109,18 @@ sub record_response ($self, $span, $request, %response) {
       ($response{data} // {})->%*,
     },
   };
-  my $take = $request->take_breadcrumb;
-  $take ? $take->($breadcrumb) : $self->add_breadcrumb($breadcrumb);
+  if (my $take = $request->take_breadcrumb) {
+    $take->($breadcrumb);
+  } else {
+    $self->add_breadcrumb($breadcrumb);
+  }
+
   $self->_capture_failed($request, $status, $body_size, $response{for_event})
     if $status
+    && $request->records_failure
     && Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
       Sentry::Scope->get_client->get_options)
-    ->captures($status, $request->url->to_string);
+    ->captures($status, $request->requested_url);
   return;
 }
 
@@ -245,8 +254,8 @@ the isolation scope (see L<Sentry::SDK/"get_traceparent, get_baggage">).
 Records the response: the span (if any) gets the HTTP status and
 C<http.response.body.size>, if the C<Content-Length> is a number of bytes;
 the breadcrumb gets the status as C<http.response.status_code>, the body
-size, the further C<data> and a level by the status (C<info> up to 3xx,
-C<warning> for 4xx, C<error> for 5xx). Without C<status> (the request
+size, the further C<data> and a level by the status (C<info> for 2xx and
+3xx, C<warning> for 4xx, C<error> for 5xx). Without C<status> (the request
 failed without response), the breadcrumb has neither status nor level and
 the span's status is left to the integration.
 
@@ -264,6 +273,7 @@ It is called only then.
       attributes                 => { 'graphql.operation.name' => 'GetUser' },
       sensitive_query_parameters => ['variables'],
       take_breadcrumb            => sub ($breadcrumb) { ... },
+      records_failure            => 0,
     },
     sub { $client->send_over_http(...) }
   );
@@ -275,7 +285,9 @@ requests it starts (see L</request>): the C<operation> to the names of
 their spans, the C<attributes> to the spans. The values of the
 C<sensitive_query_parameters> in their URLs are filtered. Instead of
 adding the breadcrumb of a request, they pass it to C<take_breadcrumb>,
-which may merge it into one of its own. The details apply to the requests
+which may merge it into one of its own; with a false C<records_failure>,
+a failed response becomes no error event (the library records failures
+itself). The details apply to the requests
 started while the code runs: also to those that callbacks of an event loop
 it runs (e.g. a blocking Mojo::UserAgent request) start, not to those
 started by callbacks after it returned.
