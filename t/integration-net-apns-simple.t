@@ -10,7 +10,7 @@ BEGIN {
 use IO::Select       ();
 use IO::Socket::INET ();
 use Local::Mock      qw(spy);
-use Local::Options   qw(set_options);
+use Local::Options   qw(with_options);
 use Local::Recorded  qw(attributes_of breadcrumbs start_root_span);
 use Local::Scopes    qw(fresh_scopes);
 use POSIX            qw(_exit);

@@ -24,8 +24,6 @@ sub local_variables ($self) {undef}
 
 sub setup_integrations ($self) {return}
 
-sub update_callbacks ($self, $options) {return}
-
 sub should_propagate_trace ($self, $url) {0}
 
 sub org_id ($self) {undef}

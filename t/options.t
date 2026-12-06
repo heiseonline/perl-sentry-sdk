@@ -95,39 +95,41 @@ describe 'Sentry::Options' => sub {
       ];
   };
 
-  it 'makes changed copies with the options validated again' => sub {
-    my $options = Sentry::Options->new({ release => '1' });
-    my $changed;
-    my $stderr = stderr_of {
-      $changed = $options->with({ release => '2', max_value_length => -1 })
-    };
+  # Shared by all code of the client, which derives objects from them once
+  it 'is immutable deep inside, as copies of what was given' => sub {
+    my %given = (
+      in_app_include => ['My::App'],
+      _metadata      => { sdk => { packages => [{ name => 'mine' }] } },
+    );
+    my $options = Sentry::Options->new(\%given);
+    push $given{in_app_include}->@*, 'Other';
+    my @errors = map {
+      my $code = $_;
+      eval { $code->(); 1 } ? undef : $@ =~ s/ at .*//sr;
+      } sub { push $options->{in_app_include}->@*, 'Other' },
+      sub { $options->{in_app_include}[0]                 = 'Other' },
+      sub { $options->{_metadata}{sdk}{packages}[0]{name} = 'other' },
+      sub { $options->{_metadata}{other}                  = 1 };
 
-    is_deeply [$options, $changed, $stderr],
+    is_deeply [$options->{in_app_include}, $options->sdk_metadata, @errors],
       [
-        { %DEFAULTS, release => '1' },
-        { %DEFAULTS, release => '2' },
-        "[Sentry] WARNING: Ignoring invalid option max_value_length: "
-        . "not a non-negative integer\n",
+        ['My::App'],
+        { packages => [{ name => 'mine' }] },
+        ('Modification of a read-only value attempted') x 3,
+        q{Attempt to access disallowed key 'other' in a restricted hash},
       ];
   };
 
-  # A callback of a request given wrongly must not reset what init set
-  it 'keeps the previous value when a changed one is invalid' => sub {
-    my $callback = sub { };
-    my $options  = Sentry::Options->new(
-      { dist => '1', normalize_depth => 3, before_send => $callback });
-    my $changed;
-    my $stderr = stderr_of {
-      $changed = $options->with(
-        { normalize_depth => 'deep', dist => [], before_send => undef })
-    };
+  it 'refuses metadata that contains itself' => sub {
+    my %metadata = (sdk => { name => 'x' });
+    $metadata{sdk}{again} = \%metadata;
 
-    is_deeply [$changed, $stderr],
+    is_deeply normalized_with_warnings({ _metadata => \%metadata }),
       [
-        { %DEFAULTS, dist => '1', normalize_depth => 3 },
-        "[Sentry] WARNING: Ignoring invalid option dist: not a string\n"
-        . "[Sentry] WARNING: Ignoring invalid option normalize_depth: "
-        . "not a non-negative integer\n",
+        \%DEFAULTS,
+        [
+          '[Sentry] WARNING: Ignoring invalid option _metadata: contains itself'
+        ]
       ];
   };
 
@@ -192,7 +194,13 @@ describe 'Sentry::Options' => sub {
         @functions
       ],
       [
-        [{ %DEFAULTS, functions_to_trace => [$functions[0]] }, []],
+        [
+          {
+            %DEFAULTS,
+            functions_to_trace => [{ $functions[0]->%*, description => undef }]
+          },
+          []
+        ],
         [
           \%DEFAULTS,
           [

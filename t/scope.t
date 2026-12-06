@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Options qw(set_options);
+use Local::Options qw(with_options);
 use Local::Capture qw(stderr_of);
 use Local::Mock    qw(stub);
 use Local::Scopes  qw(fresh_scopes);
@@ -361,6 +361,7 @@ describe 'Sentry::Scope' => sub {
         level                  => 'fatal',
         propagation_context    => Sentry::Tracing::PropagationContext->new,
         request                => bless({}, 'My::Request'),
+        integration_data       => { 'My::Plugin' => { a => 1 } },
         session                => bless({}, 'My::Session'),
         span                   => $span,
         tags                   => { tenant => 'acme' },
@@ -408,6 +409,7 @@ describe 'Sentry::Scope' => sub {
           extra                  => 'copy',
           feature_flags          => 'copy',
           fingerprint            => 'copy',
+          integration_data       => 'copy',
           last_event_id          => 'same',
           level                  => 'same',
           propagation_context    => 'same',
@@ -437,6 +439,7 @@ describe 'Sentry::Scope' => sub {
           extra                  => 'none',
           feature_flags          => 'none',
           fingerprint            => 'none',
+          integration_data       => 'same',
           last_event_id          => 'same',
           level                  => 'none',
           propagation_context    => 'none',
@@ -990,7 +993,7 @@ describe 'Sentry::Scope' => sub {
 
     for my $rate (1, 0) {
       it "releases its scopes when it ends (sample rate: $rate)" => sub {
-        set_options(Sentry::Scope->get_client, traces_sample_rate => $rate);
+        with_options(Sentry::Scope->get_client, traces_sample_rate => $rate);
         my ($root, @scopes);
         Sentry::Scope->with_isolation_scope(sub ($isolation) {
           @scopes = ($isolation, Sentry::Scope->get_current_scope);
@@ -1020,7 +1023,7 @@ describe 'Sentry::Scope' => sub {
     describe 'with traces_sampler' => sub {
       my @contexts;
       my $sample_with = sub ($rate) {
-        set_options(
+        with_options(
           Sentry::Scope->get_client,
           traces_sample_rate => undef,
           traces_sampler     => sub ($context) {
@@ -1082,7 +1085,7 @@ describe 'Sentry::Scope' => sub {
       };
 
       it 'samples nothing if it dies, counted as callback error' => sub {
-        set_options(Sentry::Scope->get_client,
+        with_options(Sentry::Scope->get_client,
           traces_sampler => sub { die "broken\n" });
         my $root;
         my $stderr = stderr_of { $root = start() };
@@ -1098,7 +1101,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'sends the sample rate of the trace with its events' => sub {
-      set_options(Sentry::Scope->get_client, traces_sample_rate => 0.75);
+      with_options(Sentry::Scope->get_client, traces_sample_rate => 0.75);
       srand 1;    # a sample_rand below 0.75
       Sentry::Scope->get_isolation_scope->set_new_propagation_context;
       my $root = start(active => !!1);

@@ -3,7 +3,6 @@ use Sentry::Base -base;
 
 use Carp                      qw(croak);
 use Sentry::Clock             ();
-use Sentry::Options           ();
 use Sentry::Scope             ();
 use Sentry::Scope::Context    ();
 use Sentry::SDK               ();
@@ -11,20 +10,43 @@ use Sentry::Transport::Memory ();
 
 has transport => sub { Sentry::Transport::Memory->new };
 
-# Forcing the transport reaches inits still to come, wherever the
-# application calls them; initializing again with what it gave last covers
-# one that already happened, and creates a client if none did.
+# The options of start win over those of every init, wherever the
+# application calls it; $Last_given are the options it gave last, to
+# initialize again with. The SDK knows nothing of tests: its init is
+# wrapped while this module is loaded, without a frame of its own, so
+# that init's croak still blames the application's call.
+# Package variables, wrapped once: compiling the module again must not
+# wrap the wrapper.
+## no critic (Variables::ProhibitPackageVars)
+our %Forced;
+our $Last_given = {};
+our $Wrapped_init;
+$Wrapped_init //= do {
+  my $init = Sentry::SDK->can('init');
+  no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+  *Sentry::SDK::init = sub {
+    my ($package, $given, @rest) = @_;
+    $Last_given = { ($given // {})->%* };
+    @_          = ($package, { $Last_given->%*, %Forced }, @rest);
+    goto &$init;
+  };
+};
+## use critic
+
+# Forcing the transport reaches inits still to come; initializing again
+# with what the application gave last covers one that already happened,
+# and creates a client if none did.
 sub start ($class, $options = {}) {
   my $self = $class->new;
-  Sentry::Options->force({ $options->%*, transport => $self->transport });
-  Sentry::SDK->init(Sentry::Options->last_given);
+  %Forced = ($options->%*, transport => $self->transport);
+  Sentry::SDK->init($Last_given);
   return $self;
 }
 
 # Back to the application's own configuration, as without Sentry::Test
 sub stop ($class) {
-  Sentry::Options->force({});
-  Sentry::SDK->init(Sentry::Options->last_given);
+  %Forced = ();
+  Sentry::SDK->init($Last_given);
   return;
 }
 
@@ -64,7 +86,7 @@ sub run ($class, $options, $cb) {
 # transport, before clear.
 sub reset ($self) {
   _fresh_scopes();
-  Sentry::SDK->init(Sentry::Options->last_given);
+  Sentry::SDK->init($Last_given);
   return $self->clear;
 }
 

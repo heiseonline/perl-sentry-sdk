@@ -2,7 +2,9 @@ package Local::Options;
 use Sentry::Base;
 
 use Exporter 'import';
-our @EXPORT_OK = qw(set_options unset_options);
+use Scalar::Util  qw(refaddr);
+use Sentry::Scope ();
+our @EXPORT_OK = qw(with_options unset_options);
 
 # Sentry::Options holds every option it knows, undef if unset. Listed here
 # rather than taken from Sentry::Options, so that the tests notice an option
@@ -22,10 +24,20 @@ sub unset_options () {
     transport_compression_level transport_queue_size trust_incoming_sampling);
 }
 
-# Options are immutable: tests change them by replacing them
-sub set_options ($client, %changes) {
-  $client->_options($client->get_options->with(\%changes));
-  return;
+# A client keeps its options: one with others is a new client, with the
+# transport and the integrations the test set up. It replaces the given
+# one as the global scope's client.
+sub with_options ($client, %changes) {
+  my $changed = ref($client)->new(
+    transport     => $client->transport,
+    _integrations => $client->integrations,
+    _options      => { $client->get_options->%*, %changes },
+  );
+  my $global  = Sentry::Scope->get_global_scope;
+  my $current = $global->client;
+  $global->set_client($changed)
+    if $current && refaddr($current) == refaddr($client);
+  return $changed;
 }
 
 1;

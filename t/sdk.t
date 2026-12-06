@@ -95,7 +95,7 @@ describe 'Sentry::SDK' => sub {
       });
     };
 
-    # Debug output, once enabled, stays for the process
+    # The examples' inits, debug => 0 aside, leave it to SENTRY_DEBUG
     after each => sub {
       logger->active_contexts([]);
     };
@@ -142,6 +142,24 @@ describe 'Sentry::SDK' => sub {
 
     it 'sets the logger context' => sub {
       is_deeply(logger->active_contexts, ['*']);
+    };
+
+    # Each init configures the debug output anew: an earlier init's debug
+    # must not outlive it
+    it 'leaves debug output to SENTRY_DEBUG unless debug is given' => sub {
+      my @contexts;
+      stderr_of {    # debug output of the inits without DSN
+        @contexts = map {
+          my ($variable, $options) = $_->@*;
+          local $ENV{SENTRY_DEBUG} = $variable;
+          Sentry::SDK->init({ debug => 1 });
+          Sentry::SDK->init($options);
+          logger->active_contexts;
+          } ['', {}], ['Tracing', {}], ['1', { debug => 0 }],
+          ['', { debug => 1 }];
+      };
+
+      is_deeply \@contexts, [[], ['Tracing'], [], ['*']];
     };
 
     it 'reads options from ENV' => sub {

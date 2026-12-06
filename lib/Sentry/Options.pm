@@ -5,7 +5,7 @@ use Carp           ();
 use Cwd            ();
 use Hash::Util     qw(lock_hashref);
 use List::Util     qw(any);
-use Scalar::Util   qw(blessed looks_like_number);
+use Scalar::Util   qw(blessed looks_like_number refaddr);
 use Sentry::Env    ();
 use Sentry::DSN    ();
 use Sentry::Logger qw(logger);
@@ -13,7 +13,7 @@ use Sys::Hostname  ();
 use Sentry::Try    qw(try_catch);
 use Sentry::Util   qw(is_finite_number);
 
-# Unknown options die (with debug) where init or update_callbacks was called
+# Unknown options die (with debug) where init was called
 our @CARP_NOT = qw(Sentry::SDK Sentry::Client);
 
 # Options are validated once at init: the code reading them runs inside
@@ -121,13 +121,15 @@ my %DEFAULTS = (
 );
 
 # The validated options with defaults, every known option present (undef
-# if unset). Locked: they are shared by all code of the client, and a
+# if unset). Read-only through and through: they are shared by all code of
+# the client, which builds what it derives from them once, and a
 # misspelled name in the SDK dies instead of reading undef.
 sub new ($class, $given = {}) {
   my %options;
   for my $name (sort keys %VALIDATORS) {
     my ($value) = _validated($name, $given->{$name});
-    $options{$name} = $value // _default($name);
+    $value //= _default($name);
+    $options{$name} = _frozen($value);
   }
   _report_unknown($given, $options{debug});
 
@@ -136,20 +138,22 @@ sub new ($class, $given = {}) {
   return $self;
 }
 
-# A copy with some options changed, e.g. the callbacks of a request; only
-# those are validated again, as this runs per request. An invalid value
-# keeps the previous one, undef restores the default.
-sub with ($self, $changes) {
-  _report_unknown($changes, $self->{debug});
-  my %options = $self->%*;
-  for my $name (sort grep { exists $VALIDATORS{$_} } keys $changes->%*) {
-    my ($value) = _validated($name, $changes->{$name}) or next;
-    $options{$name} = $value // _default($name);
+# A read-only copy of the lists and hashes in $value, so that the caller's
+# stay theirs. Objects, code and regexes are the application's: left as
+# they are. Internals::SvREADONLY is what constant.pm uses for lists, too.
+sub _frozen ($value) {
+  my $type = blessed $value ? '' : ref $value;
+  if ($type eq 'HASH') {
+    my %copy = map { ($_ => _frozen($value->{$_})) } keys $value->%*;
+    return lock_hashref(\%copy);
   }
-
-  my $changed = bless \%options, ref $self;
-  lock_hashref($changed);
-  return $changed;
+  if ($type eq 'ARRAY') {
+    my @copy = map { _frozen($_) } $value->@*;
+    Internals::SvREADONLY($_,    1) for @copy;
+    Internals::SvREADONLY(@copy, 1);
+    return \@copy;
+  }
+  return $value;
 }
 
 sub _default ($name) {
@@ -215,34 +219,10 @@ sub with_env ($package, $options) {
   return \%options;
 }
 
-# Sentry::Test captures what an application sends however and whenever it
-# initializes the SDK: these options win over those of every init, and it
-# initializes again with the options the application gave last.
-{
-  my %forced;
-  my $last_given = {};
-
-  sub force ($package, $options) {
-    %forced = $options->%*;
-    return;
-  }
-
-  sub last_given ($package) {
-    return $last_given;
-  }
-
-  sub with_forced ($package, $options) {
-    return { $options->%*, %forced };
-  }
-
-  # The options of an init: given, forced, and from the environment. A copy
-  # of those given: the caller may change its hash later.
-  sub for_init ($package, $given) {
-    $last_given = { $given->%* };
-    my $options = $package->with_forced($given);
-    $package->report_invalid_env($options);
-    return $package->with_env($options);
-  }
+# The options of an init: those given, and those from the environment
+sub for_init ($package, $given) {
+  $package->report_invalid_env($given);
+  return $package->with_env($given);
 }
 
 # Warns about the environment variables with_env ignores for $options
@@ -283,7 +263,8 @@ sub default ($package, $name) {
 
 # The sdk metadata of events and envelopes, set by Sentry::SDK->init
 sub sdk_metadata ($self) {
-  return ($self->{_metadata} // {})->{sdk};
+  my $metadata = $self->{_metadata};
+  return $metadata && exists $metadata->{sdk} ? $metadata->{sdk} : undef;
 }
 
 # hostname() dies if it finds no name, which must not break init
@@ -341,9 +322,20 @@ sub _string ($value) {
   return $value;
 }
 
+# Copied as a whole by new, which a cycle would never end
 sub _hash ($value) {
   die "not a hash reference\n" if ref $value ne 'HASH';
+  die "contains itself\n"      if _has_cycle($value, {});
   return $value;
+}
+
+sub _has_cycle ($value, $ancestors) {
+  my $type = blessed $value ? '' : ref $value;
+  return !!0 if $type ne 'HASH' && $type ne 'ARRAY';
+  return !!1 if $ancestors->{ refaddr $value };
+  my %path = ($ancestors->%*, refaddr $value => 1);
+  return !!any { _has_cycle($_, \%path) }
+    $type eq 'HASH' ? values $value->%* : $value->@*;
 }
 
 sub _org_id ($value) {
@@ -415,7 +407,7 @@ sub _functions ($value) {
     delete @spec{ _FUNCTION_KEYS() };
     die "unknown keys @{[ sort keys %spec ]} for $name\n" if %spec;
     push @functions,
-      { map { defined $function->{$_} ? ($_ => "$function->{$_}") : () }
+      { map { ($_ => defined $function->{$_} ? "$function->{$_}" : undef) }
         _FUNCTION_KEYS };
   }
   return \@functions;
@@ -505,9 +497,11 @@ with defaults filled in and C<SENTRY_*> environment variables applied. The
 options are documented in L<Sentry::SDK/"init">.
 
 The object is a hash reference holding every option, C<undef> if unset. It
-is immutable: changing a value dies, and so does reading an option that
-does not exist, so a misspelled name is noticed instead of reading as
-unset. Lists and hashes in it are shared, not copied: leave them alone.
+is immutable, the lists and hashes in it included (copies of those given):
+changing a value dies, and so does reading an option that does not exist,
+so a misspelled name is noticed instead of reading as unset. A client keeps
+its options for its lifetime; L<Sentry::SDK/"init"> creates a new client
+for others.
 
 =head1 INTERNAL METHODS
 
@@ -521,31 +515,12 @@ Validates the options: an invalid value is replaced by the default with a
 warning, an unknown option is dropped with a warning (once per process and
 name), or dies with the option C<debug>.
 
-=head2 with
-
-  my $changed = $options->with({ before_send => $callback });
-
-A copy with the given options changed; only those are validated. An
-invalid value keeps the previous one (with a warning), C<undef> restores
-the default.
-
 =head2 for_init
 
   my $options = Sentry::Options->for_init(\%given);
 
-The options given to L<Sentry::SDK/"init"> with the forced ones (see
-L</force>) and the C<SENTRY_*> environment variables applied; warns about
-invalid environment variables.
-
-=head2 force, with_forced, last_given
-
-  Sentry::Options->force({ transport => $transport });
-  my $options = Sentry::Options->with_forced(\%options);
-  Sentry::SDK->init(Sentry::Options->last_given);
-
-Options that win over those given to every later init or callback update,
-for L<Sentry::Test>; the given options with them applied; and the options
-given to the last init (before forcing).
+The options given to L<Sentry::SDK/"init"> with the C<SENTRY_*>
+environment variables applied; warns about invalid environment variables.
 
 =head2 sdk_metadata
 

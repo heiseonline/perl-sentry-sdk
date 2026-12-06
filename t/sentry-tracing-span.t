@@ -426,8 +426,6 @@ describe 'Spans' => sub {
 
     it 'are counted for nothing while tracing is disabled' => sub {
       $sentry = Sentry::Test->start({ traces_sample_rate => undef })->reset;
-      Sentry::Options->force({ transport => $sentry->transport });
-      Sentry::SDK->init({});
       Sentry::SDK->start_span({ name => 'job' })->end;
       is_deeply [sent(), discarded()], [[], []];
     };

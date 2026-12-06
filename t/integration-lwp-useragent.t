@@ -2,7 +2,7 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Local::Options    qw(set_options);
+use Local::Options    qw(with_options);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_OK);
 use Local::Recorded   qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes     qw(fresh_scopes);
@@ -84,7 +84,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
 
     it 'adds the header only for matching URLs' => sub {
-      set_options(
+      with_options(
         Sentry::Scope->get_client,
         trace_propagation_targets => [
           'api.example.com',     'https://example.com/api',
@@ -294,7 +294,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
     };
 
     it 'adds no headers for other URLs' => sub {
-      set_options(Sentry::Scope->get_client,
+      with_options(Sentry::Scope->get_client,
         trace_propagation_targets => ['api.example.com']);
 
       $http->get('http://example.com/', baggage => 'other=1');

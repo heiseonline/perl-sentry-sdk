@@ -6,7 +6,6 @@ use Local::NeedsMojolicious;
 use Local::Scopes qw(fresh_scopes);
 
 use Mojolicious;
-use Sentry::Options;
 use Sentry::Scope;
 use Sentry::SDK;
 use Sentry::Test;
@@ -43,14 +42,15 @@ sub summary ($sentry) {
 }
 
 describe 'Sentry::Test with Test::Mojo' => sub {
+  # Off, and nothing forced by an example before
   before each => sub {
-    Sentry::Options->force({});
     Sentry::SDK->init({ dsn => '' });
+    Sentry::Test->stop;
     fresh_scopes();
   };
 
   after all => sub {
-    Sentry::Options->force({});
+    Sentry::Test->stop;
   };
 
   it 'captures for an application initializing in a server hook' => sub {

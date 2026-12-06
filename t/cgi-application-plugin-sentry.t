@@ -442,22 +442,40 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
         [!!1, !!0, !!0];
     };
 
+    # In the scopes of the request: the options of the client stay as init
+    # made them
     it 'keeps the client but uses the code references of every request' =>
       sub {
         local @My::ApplicationWithClosure::SENT_BY;
 
         run_app('My::ApplicationWithClosure');
-        my $first = refaddr(Sentry::SDK->get_client);
+        my @first = map { refaddr $_ } Sentry::SDK->get_client,
+        Sentry::SDK->get_client->get_options;
         run_app('My::ApplicationWithClosure');
 
         is_deeply [
-          refaddr(Sentry::SDK->get_client),
+          (
+            map { refaddr $_ } Sentry::SDK->get_client,
+            Sentry::SDK->get_client->get_options
+          ),
           [
             map { $_ - $My::ApplicationWithClosure::SENT_BY[0] }
             @My::ApplicationWithClosure::SENT_BY
           ],
+          Sentry::SDK->get_isolation_scope->integration_data,
         ],
-        [$first, [0, 1]];
+        [@first, [0, 1], {}];
+      };
+
+    # As the client kept its options before: no request is the right one
+    it 'uses the code references of the latest request outside of requests' =>
+      sub {
+        local @My::ApplicationWithClosure::SENT_BY;
+        run_app('My::ApplicationWithClosure') for 1 .. 2;
+        Sentry::SDK->capture_message('outside');
+
+        is_deeply [map { $_ - $My::ApplicationWithClosure::SENT_BY[0] }
+          @My::ApplicationWithClosure::SENT_BY], [0, 1, 1];
       };
 
     it 'happens again when SENTRY_* variables change' => sub {
