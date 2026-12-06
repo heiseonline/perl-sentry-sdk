@@ -1529,24 +1529,25 @@ transports report their health with L<Sentry::Transport/"is_healthy">.
 
 =head3 send_default_pii
 
-Set to a true value to send personal data with request data: cookies (those
-with sensitive names filtered; the C<Cookie> and C<Set-Cookie> headers,
-which hold them all, are always filtered), forwarding headers with client
-IPs, the headers with which authenticating proxies pass on the user (e.g.
-C<X-Forwarded-User>, C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and
-tokens in the keys of cache and Redis spans and breadcrumbs (e.g. session
-ids), which are C<*> without; and the queries of database spans and
-breadcrumbs as they are, in C<db.query.text> (SQL with its literals,
-MongoDB commands and LDAP filters with their values), parameterized
-without. Span names never hold them, as server-side scrubbing does not read
-names. Disabled by default. Credentials (authorization headers, and
+Set to a true value to send personal data with request data: cookies
+(those with sensitive names filtered; the C<Cookie> and C<Set-Cookie>
+headers, which hold them all, are always filtered),
+forwarding headers with client IPs, the headers with
+which authenticating proxies pass on the user (e.g. C<X-Forwarded-User>,
+C<X-Amzn-Oidc-Data>) and C<REMOTE_ADDR>; the ids and tokens in the keys
+of cache and Redis spans and breadcrumbs (e.g. session ids), which are C<*>
+without; and the queries of database spans and breadcrumbs as they are, in
+C<db.query.text> (SQL with its literals, MongoDB commands and LDAP filters
+with their values), parameterized without. Span names never hold them,
+as server-side scrubbing does not read names. Disabled by default. Credentials (authorization headers, and
 parameters, headers or cookies whose names contain e.g. C<password>,
-C<secret>, C<token>, C<key> or C<session>, see L<Sentry::DataScrubber>) are
-always replaced by C<[Filtered]>. Of the process environment only
-C<SERVER_NAME> and C<SERVER_PORT> (and C<REMOTE_ADDR> with this option) are
-sent. Sessions name their user regardless of this option, by id, username
-or email address, as their distinct id (C<did> of the L<sessions
-spec|https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-payload>,
+C<secret>, C<token>, C<key> or C<session>, see L<Sentry::DataScrubber>)
+are always replaced by C<[Filtered]>. Of the
+process environment only C<SERVER_NAME> and C<SERVER_PORT> (and
+C<REMOTE_ADDR> with this option) are sent. Sessions name their user
+regardless of this option, by id, username or email address, as their
+distinct id (C<did> of the
+L<sessions spec|https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-payload>,
 see L</"RELEASE HEALTH">).
 
 Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
@@ -1585,11 +1586,11 @@ and fragment parameters, and bearer tokens, basic credentials, passwords of
 DBI data sources and private keys become C<[Filtered]>. Anything else is
 sent as it is: a password in a message, the value of an exception, the
 description of a span, tags and contexts, a token in free text, a credit
-card number under a harmless key. As L<the data scrubbing
-spec|https://develop.sentry.dev/sdk/foundations/data-scrubbing/#server-side-scrubbing>
-recommends, configure Sentry's server-side data scrubbing (the I<Security &
-Privacy> settings of the project, or rules of a Relay of your own) as the
-safety net for values.
+card number under a harmless key. The spec leaves such content rules to
+L<server-side scrubbing|https://develop.sentry.dev/sdk/foundations/data-scrubbing/#server-side-scrubbing>:
+configure Sentry's server-side data scrubbing (the I<Security & Privacy>
+settings of the project, or rules of a Relay of your own) as the safety net
+for values.
 
 =head3 pii_denylist
 
@@ -2211,7 +2212,7 @@ rules of the Sentry server for source code don't reach the fingerprint; the
 lines are those sent, hard-coded credentials masked (see
 L</include_source_context>). Turn this off if the source code must not be
 sent at all. Editing a line of a frame starts a new issue for its errors,
-as Sentry's grouping by code does for those platforms.
+as Sentry's grouping by code does for Python, JavaScript, PHP and Ruby.
 
 Set to 0 to leave grouping to Sentry, e.g. once your Sentry groups Perl by
 line of code itself.

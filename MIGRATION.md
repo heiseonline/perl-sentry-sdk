@@ -113,8 +113,8 @@ span of each request themselves.
   attribute `http.response.status_code`.
 - Requests of method `OPTIONS` (CORS preflights) are not traced unless
   `trace_options_requests` is set; their errors are reported.
-- Event processors get errors and messages only. A processor that changed
-  transactions becomes a `before_send_span` hook, or the method
+- Event processors no longer get transactions (they get errors, messages
+  and feedback). A processor that changed transactions becomes a `before_send_span` hook, or the method
   `process_span` of an integration
   ([spec](https://develop.sentry.dev/sdk/telemetry/spans/#replacing-event-processors)).
 - An active span forks the current scope: what is set on the current scope
@@ -354,7 +354,8 @@ POSIX::_exit(0);
   startup to have a misconfiguration stop the process.
 - `init` also reads `SENTRY_DIST`, `SENTRY_SERVER_NAME`,
   `SENTRY_SAMPLE_RATE`, `SENTRY_SEND_DEFAULT_PII` and `SENTRY_ENABLE_LOGS`
-  for options it is not given: check what the deployment sets.
+  for options it is not given, and continues the trace of
+  `SENTRY_TRACE` and `SENTRY_BAGGAGE`: check what the deployment sets.
 - An integration configured by passing an instance in `integrations` needs
   its class loaded first (`use Sentry::Integration::DBI;`): the SDK loads
   an integration only once the module it instruments is loaded.
@@ -469,10 +470,28 @@ Sentry::Test->stop;
   `trace_propagation_targets` matches URLs containing it, no longer a host
   or URL prefix.
 - `capture_feedback` takes `contact_email` instead of `email`;
-  `max_request_body_size` takes `none` instead of `never`;
-  `batch_flush_interval` is at most 30.
-- `Sentry::Severity` and `Sentry::Unit` are constants
+  `max_request_body_size` takes `none` instead of `never`.
+- `Sentry::Severity` has constants instead of class methods
   ([more](#hooks-and-capturing)); `add_feature_flag` takes booleans only.
+- `init` dies on invalid option values, also of `SENTRY_*` variables,
+  instead of falling back to the default; `CGI::Application::Plugin::Sentry`
+  then serves requests without Sentry ([more](#options-and-debugging)).
+  `init` also reads `SENTRY_DIST`, `SENTRY_SERVER_NAME`,
+  `SENTRY_SAMPLE_RATE` and `SENTRY_ENABLE_LOGS`. Constructors of SDK
+  classes die on unknown arguments. An integration passed as instance
+  needs its class loaded first.
+- Hooks and processors: `before_send` and event processors get stack
+  traces as hashes, not objects, and no
+  `contexts.trace.dynamic_sampling_context`; events carry breadcrumbs as
+  `{ values => [...] }` (also in `Sentry::Test`). Processors run in the
+  order of the spec's event pipeline (those of the scopes before the
+  integrations and global ones, `ignore_errors` after them); one that dies
+  drops the event. `Sentry::Scope->apply_to_event` applies only the data of
+  the scope, `Sentry::Client->apply_integrations` is gone. An active span
+  forks the current scope. Without an active client, `configure_scope`
+  does not call its callback.
+- Mojolicious string exceptions have the type `Error`, no longer
+  `Mojo::Exception`: adapt `ignore_errors` and hooks testing that type.
 - `Sentry::Scope->set_scopes` is gone: use
   [`Sentry::Scope::Context`](https://metacpan.org/pod/Sentry::Scope::Context)
   (`enter` and `restore`) or `use_scopes`.
@@ -494,9 +513,14 @@ Sentry::Test->stop;
 - What Sentry shows changes: database span names hold the parameterized
   query (literals as `?`), span attributes use Sentry's keys (e.g.
   `code.file.path`, `url.full`, `db.query.parameter.<position>`),
-  `OPTIONS` requests are not traced, errors carry the loaded modules, and
-  `capture_message` with `attach_stacktrace` sends a synthetic exception.
-  Adapt searches and alerts on the old names.
+  `OPTIONS` requests are not traced, errors carry the loaded modules,
+  `capture_message` with `attach_stacktrace` sends a synthetic exception,
+  CGI::Application requests are named after method, class and run mode
+  (`GET My::App#show`), and exceptions of the logging integrations have
+  the mechanism of their origin (e.g. `auto.log.log4perl`). Adapt searches
+  and alerts on the old names. Issues of DBI errors, template errors,
+  Mojolicious string exceptions and frames grouped by source line regroup
+  once.
 - What the application sets itself (`set_user`, `set_extra`, contexts,
   `add_breadcrumb`, span attributes, logs, metrics) is no longer scrubbed,
   as the

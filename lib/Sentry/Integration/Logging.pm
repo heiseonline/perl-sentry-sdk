@@ -250,14 +250,14 @@ Sentry::Integration::Logging - Base class of the logging integrations
 =head1 DESCRIPTION
 
 The logging integrations (L<Sentry::Integration::MojoLog>,
-L<Sentry::Integration::Log4perl>) record what the application logs, as the
-L<logs spec|https://develop.sentry.dev/sdk/telemetry/logs/#sdk-integrations>
-asks: messages from L</"level"> on as
-breadcrumbs (type C<log>, category the logger's name), messages from
-L</"event_level"> on as events (C<logger> and C<logentry> set), and with
-L<Sentry::SDK/"enable_logs"> messages from L</"logs_level"> on as Sentry
-logs. The event
-of a message comes before its breadcrumb, so it does not contain it.
+L<Sentry::Integration::Log4perl>) record what the application logs:
+messages from L</"level"> on as breadcrumbs (type C<log>, category the
+logger's name), messages from L</"event_level"> on as events (C<logger> and
+C<logentry> set), and with L<Sentry::SDK/"enable_logs"> messages from
+L</"logs_level"> on as Sentry logs (see L<SDK
+integrations|https://develop.sentry.dev/sdk/telemetry/logs/#sdk-integrations>).
+The event of a message comes before its breadcrumb, so it does not contain
+it.
 
 Only messages at a level the logger's configuration enables are recorded;
 thresholds and filters of single outputs (e.g. Log4perl appenders) are not
@@ -274,16 +274,17 @@ L<Sentry::SDK/"capture_message">).
 
 A message carrying an exception is reported as that exception (mechanism
 the integration's origin, e.g. C<auto.log.log4perl>, see
-L<errors|https://develop.sentry.dev/sdk/telemetry/errors/#exception-mechanism>), with the message as C<logentry>: an exception object passed
-to the logger, or text ending with the message of an exception thrown
-recently, e.g. C<< $log->error("Request failed: $@") >>. If that exception
-was captured already, e.g. by L<Mojolicious::Plugin::SentrySDK>, which
-Mojolicious logs as well, the message is no event of its own, only a
-breadcrumb; an exception reported by a log message is not reported again
-when it ends the program. Text carries an exception if it is or ends with
-the message of one, and that message names the place perl added (C<at FILE
-line N.>); messages ending with a newline count only as they are, so that
-C<"connect timeout\n"> is not taken for a C<"timeout\n"> thrown before.
+L<errors|https://develop.sentry.dev/sdk/telemetry/errors/#exception-mechanism>),
+with the message as C<logentry>: an exception object passed to the logger,
+or text ending with the message of an exception thrown recently, e.g. C<<
+$log->error("Request failed: $@") >>. If that exception was captured
+already, e.g. by L<Mojolicious::Plugin::SentrySDK>, which Mojolicious logs
+as well, the message is no event of its own, only a breadcrumb; an
+exception reported by a log message is not reported again when it ends the
+program. Text carries an exception if it is or ends with the message of
+one, and that message names the place perl added (C<at FILE line N.>);
+messages ending with a newline count only as they are, so that C<"connect
+timeout\n"> is not taken for a C<"timeout\n"> thrown before.
 
 Logging and dying in one (Log4perl's C<logdie>, C<logcroak>,
 C<logconfess>, C<error_die>) records the message as breadcrumb only, also

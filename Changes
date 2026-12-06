@@ -6,7 +6,8 @@ Revision history for Sentry-SDK
   Upgrading from 1.x: read the migration guide first, MIGRATION.md in the
   distribution or
   https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRATION.md
-  Upgrading from 2.0.0: the incompatible changes below say what to change.
+  Upgrading from 2.0.0: the incompatible changes below say what to change;
+  MIGRATION.md sums them up in "From 2.0.0".
 
   2.1.0 sends spans instead of transactions and follows Sentry's SDK
   specification (https://develop.sentry.dev/sdk/) more closely; a change
@@ -90,12 +91,9 @@ Revision history for Sentry-SDK
       contact_email instead of email, and replay_id.
     - max_request_body_size takes "none", the value of the configuration
       spec, instead of "never".
-    - batch_flush_interval is at most 30 seconds, the limit of the batch
-      processor spec; init dies on larger values.
-    - Sentry::Severity and Sentry::Unit are constants (FATAL, ..., DEBUG;
-      MILLISECOND, BYTE, ...), exportable, instead of class methods: a
-      misspelt level or unit dies when perl compiles the code, not when
-      the line runs. Sentry::Severity->Warning becomes
+    - Sentry::Severity has constants (FATAL, ..., DEBUG), exportable,
+      instead of class methods: a misspelt level dies when perl compiles
+      the code, not when the line runs. Sentry::Severity->Warning becomes
       Sentry::Severity::WARNING or, imported, WARNING.
     - add_feature_flag takes booleans only, as the feature flags spec
       demands: results of comparisons, JSON booleans, \1 and \0, and 1 and
@@ -116,6 +114,10 @@ Revision history for Sentry-SDK
 
     Hooks and event processors
 
+    - Mojolicious: string exceptions of actions, hooks and bridges are
+      reported as strings (type Error), no longer as Mojo::Exception (see
+      Fixes, Issue grouping): ignore_errors => ['Mojo::Exception'] and
+      hooks testing that type no longer match them.
     - The way of an event through the client is a pipeline of named steps
       (Sentry::Client::EventPipeline) in the order of the spec's event
       pipeline (https://develop.sentry.dev/sdk/foundations/client/#event-pipeline):
@@ -124,8 +126,8 @@ Revision history for Sentry-SDK
       ignore_errors, normalize, scrub, before_send, grouping, session,
       sample_rate and send. So the event processors of the scopes now run
       before the integrations and the global event processors, and
-      ignore_errors after them; feedback skips filtering, sampling, stack
-      traces, grouping and sessions and is validated after
+      ignore_errors after them; feedback skips ignore_errors, before_send,
+      sampling, stack traces, grouping and sessions and is validated after
       before_send_feedback. The debug log names the step that dropped an
       event, the error log the step or processor that failed.
       Sentry::Scope->apply_to_event only applies the data of the scope, the
@@ -175,6 +177,9 @@ Revision history for Sentry-SDK
 
     Own integrations
 
+    - The method record of Sentry::Integration::Logging takes its options
+      as key-value pairs (breadcrumb_only, stack) instead of a positional
+      flag, and dies on unknown ones.
     - Integrations add to or drop the events of the clients using them with
       the method process_event($event, $hint, $client) (see
       Sentry::Integration::Base). It runs after the error and event
@@ -304,8 +309,9 @@ Revision history for Sentry-SDK
 
     - The user set with set_user is sent with logs and metrics also
       without send_default_pii, as with events.
-    - At most 1000 logs wait in all, as the log spec demands: in envelopes
-      held back during a request or handed to the sender process (before:
+    - Fewer than 1000 logs wait in all, as the log spec demands: buffered,
+      in envelopes held back during a request or handed to the sender
+      process (before:
       up to 10,000, then queue_overflow), and pending in the background of
       Mojo::IOLoop (before: up to 3000). Further ones are dropped as
       buffer_overflow.
@@ -338,16 +344,6 @@ Revision history for Sentry-SDK
       requests in the background of Mojo::IOLoop, which before neither
       checked nor fed the suspension; timeouts there, which a handler
       blocking the loop causes as well, still do not count.
-    - The transport is split into the protocol and the ways requests
-      take: Sentry::Transport::Protocol applies rate limits, backoff,
-      client reports and retries, the same in a worker and in the sender
-      process; the deliveries (Sentry::Transport::Delivery::HttpTiny and
-      ::Mojo, formerly Sentry::Transport::Sender::*) only post its
-      requests, all with one contract. Internal modules; the option
-      transport, Sentry::Transport and Sentry::Transport::Memory are
-      unchanged. The log messages of the protocol come from
-      Sentry::Transport::Protocol instead of Sentry::Transport::Http
-      (SENTRY_DEBUG=Sentry::Transport::* still covers both).
 
   New features
 
@@ -550,7 +546,9 @@ Revision history for Sentry-SDK
     - The option batch_flush_interval sets the seconds after which a batch
       of logs or metrics is due, default 5 as before: shorter gets them to
       Sentry sooner, longer sends fewer envelopes. AnyEvent's check for due
-      batches while the loop waits runs at least that often.
+      batches while the loop waits runs at least that often. At most 30
+      seconds, the limit of the batch processor spec; init dies on larger
+      values.
     - Sentry::Options has a read accessor for each option, e.g.
       Sentry::SDK->get_client->get_options->traces_sample_rate for a
       traces_sampler that drops some requests and returns the rate of the
@@ -777,7 +775,7 @@ Revision history for Sentry-SDK
       enable_logs ...) take Perl's and JSON booleans and the words
       true/false, t/f, yes/no, y/n, on/off, 1/0 (any case), like
       SENTRY_SEND_DEFAULT_PII: send_default_pii => "false" sent personal
-      data. Other values are ignored with a warning.
+      data. init dies on other values.
     - Source lines of stack traces and the fingerprint built from them
       (group_by_context_line) sent hard-coded credentials, e.g.
       connect(password => 'S3cret'); Relay's scrubbing does not reach
@@ -807,7 +805,7 @@ Revision history for Sentry-SDK
     - The same applies to the message of events and breadcrumbs and to the
       body of logs, e.g. what Mojo::Log or Log::Log4perl logged:
       $log->info("fetching $url") sent the password in $url. Exception
-      values, span descriptions, tags and contexts.
+      values, span descriptions, tags and contexts are left alone.
     - Named arguments in lists, e.g. the local variable
       @login = (user => 'jane', password => '...'), sent the password: only
       the keys of hashes were checked. A list whose elements at even
@@ -1000,10 +998,7 @@ Revision history for Sentry-SDK
       breadcrumbs, and with event_level at warning a logcluck sent an event
       per line. The call is recorded before it dies or warns, so that the
       event of an exception no eval catches contains its breadcrumb (when
-      it exits, with :no_extra_logdie_message, as it ends). The method
-      record of Sentry::Integration::Logging takes its options as key-value
-      pairs (breadcrumb_only, stack) instead of a positional flag, and dies
-      on unknown ones.
+      it exits, with :no_extra_logdie_message, as it ends).
 
     Other
 
@@ -1164,6 +1159,17 @@ Revision history for Sentry-SDK
 
   For developers
 
+    - The transport is split into the protocol and the ways requests
+      take: Sentry::Transport::Protocol applies rate limits, backoff,
+      client reports and retries, the same in a worker and in the sender
+      process; the deliveries (Sentry::Transport::Delivery::HttpTiny and
+      ::Mojo, formerly Sentry::Transport::Sender::*) only post its
+      requests, all with one contract. Internal modules; the option
+      transport, Sentry::Transport and Sentry::Transport::Memory are
+      unchanged. The log messages of the protocol come from
+      Sentry::Transport::Protocol instead of Sentry::Transport::Http:
+      SENTRY_DEBUG=Sentry::Transport::Http no longer shows them,
+      SENTRY_DEBUG=Sentry::Transport::* covers both.
     - The spec runner of the tests (t/lib/Local/Spec.pm) fails an example
       on any warning it did not catch with warnings_of, so that warnings
       no longer pass unnoticed in the output of green tests. It runs

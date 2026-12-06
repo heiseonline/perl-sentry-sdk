@@ -1045,8 +1045,8 @@ See L<Sentry::SDK/"capture_check_in"> for the configuration keys.
 
 Order for errors and messages, that of the L<event
 pipeline|https://develop.sentry.dev/sdk/foundations/client/#event-pipeline>:
-the event processors (those of the scopes, then the integrations, then the
-global ones), L<Sentry::SDK/"ignore_errors">, normalizing and scrubbing,
+the event processors (the error and event processors of the scopes, then
+the integrations, then the global ones), L<Sentry::SDK/"ignore_errors">, normalizing and scrubbing,
 C<before_send>, grouping (L<Sentry::SDK/"group_by_context_line">), the
 release health session, and last L<Sentry::SDK/"sample_rate">: an error
 sampling drops still counts for the session, one a filter drops does not. A
