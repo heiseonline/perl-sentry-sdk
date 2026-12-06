@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::FakeServer;
 use Local::Match    qw(is_matching string_matching);
+use Local::Mock     qw(spy);
 use Local::Recorded qw(attributes_of breadcrumbs sent_spans start_root_span);
 use Local::Scopes   qw(fresh_scopes);
 use Sentry::Client;
@@ -252,6 +253,26 @@ describe 'Sentry::Integration::CacheMemcached' => sub {
 
     is_deeply attributes_of(sent_spans()->[0]),
       { 'cache.key' => ['a'], 'cache.hit' => false };
+  };
+
+  # Freezing again costs as much as the client's own freezing
+  it 'freezes references for their size only for recorded spans' => sub {
+    my $freezes = sub ($sample_rate) {
+      fresh_scopes(Sentry::Client->new(
+        _options => {
+          traces_sample_rate => $sample_rate,
+          transport          => Sentry::Transport::Memory->new
+        }
+      ));
+      start_root_span();
+      my $nfreeze = spy('Storable', 'nfreeze');
+      $memd->set('a', { a => 1 });
+      my $hit = $memd->get('a');
+      return scalar $nfreeze->calls->@*;
+    };
+
+    # The client freezes once, the integration once per recorded span
+    is_deeply [$freezes->(0), $freezes->(1)], [1, 3];
   };
 
   it 'records no spans without an active span' => sub {

@@ -64,8 +64,9 @@ sub _record ($self, $method, $memd, $args, $call) {
   my $result = $self->instrumentation->in_span(
     $context, $call,
     sub ($span, $error, @result) {
+      my $recorded = $span && $span->is_recording;
       my %outcome
-        = defined $error ? () : _outcome($method, $args, $result[0]);
+        = defined $error ? () : _outcome($method, $args, $result[0], $recorded);
       $self->instrumentation->set_attributes($span, \%outcome);
 
       $self->instrumentation->add_breadcrumb({
@@ -107,22 +108,23 @@ sub _span_context ($method, $memd, $args) {
   return $context;
 }
 
-# What the result tells about the operation
-sub _outcome ($method, $args, $result) {
+# What the result tells about the operation; the size and time to live
+# only for a recorded span, as references are frozen again for their size
+sub _outcome ($method, $args, $result, $recorded) {
   if ($OP{$method} eq 'cache.get') {
     my @values = grep {defined}
       $method eq 'get_multi' ? values(($result // {})->%*) : $result;
-    my $size = _stored_size(@values);
+    my $size = $recorded && @values ? _stored_size(@values) : undef;
     return (
       'cache.hit' => @values ? true : false,
-      @values && defined $size ? ('cache.item_size' => $size) : (),
+      defined $size ? ('cache.item_size' => $size) : (),
     );
   }
 
-  my $written = $COUNTER{$method}      ? defined $result      : $result;
-  my $value   = $STORES_VALUE{$method} ? $args->[1]           : undef;
-  my $size    = defined $value         ? _stored_size($value) : undef;
-  my $ttl     = $EXPIRES{$method}      ? _ttl($args->[2])     : undef;
+  my $written = $COUNTER{$method}                   ? defined $result : $result;
+  my $value   = $recorded && $STORES_VALUE{$method} ? $args->[1]      : undef;
+  my $size    = defined $value                 ? _stored_size($value) : undef;
+  my $ttl     = $recorded && $EXPIRES{$method} ? _ttl($args->[2])     : undef;
   return (
     'cache.write' => $written ? true : false,
     defined $size ? ('cache.item_size' => $size) : (),
