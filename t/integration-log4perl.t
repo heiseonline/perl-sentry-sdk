@@ -2,8 +2,9 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 use Local::IntegrationLogs qw(integration_logs);
-use Local::Match           qw(is_matching string_matching);
-use Local::Recorded        qw(breadcrumbs);
+use Local::Match    qw(anything hex_id is_matching string_matching timestamp);
+use Local::Match    qw(anything hex_id is_matching timestamp);
+use Local::Recorded qw(breadcrumbs);
 
 BEGIN {
   plan skip_all => 'Log::Log4perl is not installed'
@@ -39,15 +40,17 @@ sub init (%options) {
   return;
 }
 
-# The application's configuration: what it writes goes to a buffer
+# The application's configuration: what it writes goes to a buffer, in
+# the layout of the option pattern
 sub configure_log4perl ($root_level = 'INFO', %more) {
+  my $pattern = delete $more{pattern} // '%c %p %m%n';
   Log::Log4perl::Appender::TestBuffer->reset;
   Log::Log4perl->init(\(
     join "\n",
     "log4perl.rootLogger = $root_level, Buffer",
     'log4perl.appender.Buffer = Log::Log4perl::Appender::TestBuffer',
     'log4perl.appender.Buffer.layout = PatternLayout',
-    'log4perl.appender.Buffer.layout.ConversionPattern = %c %p %m%n',
+    "log4perl.appender.Buffer.layout.ConversionPattern = $pattern",
     map {"$_ = $more{$_}"} sort keys %more
   ));
   return;
@@ -63,7 +66,7 @@ sub events () {
     map {
       my $event   = decode_json(encode_json($_));
       my %summary = map { ($_ => $event->{$_}) }
-        grep { exists $event->{$_} } qw(level logger logentry);
+        grep { exists $event->{$_} } qw(level logger logentry extra);
       $summary{exception}
         = [map { +{ $_->%{qw(type value)}, mechanism => $_->{mechanism} } }
           $event->{exception}{values}->@*]
@@ -71,6 +74,57 @@ sub events () {
       \%summary;
     } $transport->events->@*
   ];
+}
+
+# The message and the stack trace a call like logconfess wrote, which
+# Log4perl writes a line at a time
+sub written_trace () {
+  my @lines = map {s/\A\S+ \w+ //r} split /\n/, written();
+  my @message;
+  push @message, shift @lines while @lines && $lines[0] !~ /\A\t/;
+  return (join("\n", @message), [map {s/\A\t//r} @lines]);
+}
+
+# Calls $method of the logger from a sub of its own: the stack trace has a
+# line for the caller
+sub call_tracing ($log, $method, $message = "by $method") {
+  local $SIG{__WARN__} = sub { };
+  eval { $log->$method($message); 1 };
+  return;
+}
+
+# A process of its own running $program, with a logger My.App ($log), the
+# SDK and its default integrations: the messages and data of the
+# breadcrumbs of the events it sent, and those still in the scope at its
+# end
+sub breadcrumbs_of_program ($program) {
+  my $preamble = <<'PERL';
+use Log::Log4perl;
+use Sentry::JSON qw(encode_json);
+use Sentry::SDK;
+use Sentry::Transport::Memory;
+Log::Log4perl->init(\<<'CONF');
+log4perl.rootLogger = INFO, Null
+log4perl.appender.Null = Log::Log4perl::Appender::TestBuffer
+log4perl.appender.Null.layout = SimpleLayout
+CONF
+my $transport = Sentry::Transport::Memory->new;
+Sentry::SDK->init({ transport => $transport });
+my $log = Log::Log4perl->get_logger('My::App');
+sub summary ($crumbs) { [map { [$_->@{qw(message data)}] } $crumbs->@*] }
+END {
+  print encode_json({
+    events => [map { summary($_->{breadcrumbs}) } $transport->events->@*],
+    scope  => summary(Sentry::Scope->get_isolation_scope->breadcrumbs),
+  });
+}
+#line 1
+PERL
+  my ($stdout) = capture {
+    system $^X, (map {"-I$_"} grep { !ref } @INC), '-Mfeature=signatures',
+      '-e', "$preamble$program";
+  };
+  return decode_json($stdout);
 }
 
 sub crumb ($level, $message, $category = 'My.App') {
@@ -142,21 +196,170 @@ describe 'Sentry::Integration::Log4perl' => sub {
       eval { $log->$method("by $method"); 1 } and fail "$method must die";
     }
 
-    # logcroak and logconfess add the stack, one line logged after the
-    # other, as deep as the test runner calls
-    my @written = map { [/\AMy\.App (\w+) (.*)\z/] } split /\n/, written();
-    is_matching [events(), breadcrumbs(),
-      [grep { !/\A\t/ } map { $_->[1] } @written]],
+    # logcroak and logconfess add where they were called, logconfess the
+    # stack as deep as the test runner calls
+    my @stack = map {s/\A\t//r} written() =~ /^My\.App FATAL (\t.*)$/mg;
+    is_matching [events(), breadcrumbs()],
       [
         [],
-        [map { crumb(lc $_->[0] => $_->[1]) } @written],
         [
-          'by logdie',
-          string_matching(qr/\Aby logcroak at \S+ line \d+\.\z/),
-          string_matching(qr/\Aby logconfess at \S+ line \d+\.\z/),
-          'by error_die'
+          crumb(fatal => 'by logdie'),
+          crumb(
+            fatal => string_matching(qr/\Aby logcroak at \S+ line \d+\.\z/)
+          ),
+          {
+            crumb(
+              fatal => string_matching(qr/\Aby logconfess at \S+ line \d+\.\z/)
+            )->%*,
+            data => { stack => \@stack }
+          },
+          crumb(error => 'by error_die'),
         ]
       ];
+  };
+
+  # Log4perl logs logcarp, logcluck, logcroak and logconfess a line of the
+  # stack trace at a time
+  describe 'with calls adding a stack trace' => sub {
+    it 'records each once, with the stack trace as data' => sub {
+      my $log = Log::Log4perl->get_logger('My::App');
+      my (@recorded, @expected);
+      for my $method (qw(logcarp logcluck logcroak logconfess)) {
+        init(event_level => 'warning');
+        configure_log4perl();
+        Sentry::Scope->get_isolation_scope->clear_breadcrumbs;
+        call_tracing($log, $method);
+
+        my ($message, $stack) = written_trace();
+        my $data = $stack->@* ? { stack => $stack } : undef;
+        my ($severity, $event)
+          = $method =~ /carp|cluck/
+          ? (warning => 1)
+          : (fatal => 0);    # it dies: the exception is the event
+        push @recorded, [$method, events(), breadcrumbs()];
+        push @expected,
+          [
+            $method,
+            [
+              $event
+              ? {
+                message_event($severity => $message)->%*,
+                $data ? (extra => $data) : ()
+              }
+              : ()
+            ],
+            [{ crumb($severity => $message)->%*, $data ? (data => $data) : () }]
+          ];
+      }
+
+      is_deeply \@recorded, \@expected;
+    };
+
+    it 'sends each as one Sentry log, with the stack trace' => sub {
+      init(sdk => { enable_logs => 1, environment => 'test' });
+      call_tracing(Log::Log4perl->get_logger('My::App'), 'logcluck');
+      my ($message, $stack) = written_trace();
+      Sentry::SDK->flush;
+
+      is_matching $transport->logs,
+        [{
+          timestamp       => timestamp(),
+          trace_id        => hex_id(32),
+          level           => 'warn',
+          severity_number => 13,
+          body            => $message,
+          attributes      => {
+            'code.stacktrace' =>
+            { type => 'string', value => join "\n", $stack->@* },
+            'logger.name'        => { type => 'string', value => 'My.App' },
+            'sentry.environment' => { type => 'string', value => 'test' },
+            'sentry.origin'      =>
+            { type => 'string', value => 'auto.log.log4perl' },
+            'sentry.sdk.name' => { type => 'string', value => 'sentry.perl' },
+            'sentry.sdk.version' => { type => 'string', value => anything() },
+            'server.address'     => { type => 'string', value => anything() },
+          },
+        }];
+    };
+
+    it 'keeps all lines of the message as message' => sub {
+      my $log = Log::Log4perl->get_logger('My::App');
+      call_tracing($log, 'logcluck', "first\nsecond");
+      my ($message, $stack) = written_trace();
+
+      is_deeply [$message =~ /\Afirst\nsecond at /, breadcrumbs()],
+        [1, [{ crumb(warning => $message)->%*, data => { stack => $stack } }]];
+    };
+
+    # Handlers of die and warn run after the call has logged its lines
+    it 'records what a warn handler logs as messages of their own' => sub {
+      my $log = Log::Log4perl->get_logger('My::App');
+      local $SIG{__WARN__}
+        = sub { $log->warn('handled'); $log->warn('twice') };
+      $log->logcarp('careful');
+
+      is_deeply [map { $_->{message} } breadcrumbs()->@*],
+        [(split /\n/, written())[0] =~ s/\AMy\.App WARN //r, 'handled',
+          'twice'];
+    };
+
+    it 'records easy mode as the methods' => sub {
+      Log::Log4perl->import(':easy');
+      eval { main::LOGCONFESS('gone') };
+      my ($message, $stack) = written_trace();
+
+      is_deeply breadcrumbs(),
+        [{ crumb(fatal => $message, 'main')->%*, data => { stack => $stack } }];
+    };
+
+    it 'leaves the stack trace and the place the application writes' => sub {
+      configure_log4perl('INFO', pattern => '%F{1}:%L %M | %m%n');
+      my $log  = Log::Log4perl->get_logger('My::App');
+      my $line = __LINE__ + 1;
+      my sub confessing () { $log->logconfess('gone') }
+      eval { confessing() };
+      my $called = __LINE__ - 1;
+      my $file   = __FILE__;
+
+      is_deeply [(split /\n/, written())[0, 1], (split /\n/, $@)[0, 1]],
+        [
+          "integration-log4perl.t:$line confessing | gone at $file line $line.",
+          "integration-log4perl.t:$line confessing | \tconfessing() called at $file line $called",
+          "gone at $file line $line.",
+          "\tconfessing() called at $file line $called",
+        ];
+    };
+
+    # The die handler captures the exception before perl unwinds the call
+    it 'records the call before it dies' => sub {
+      my $recorded = breadcrumbs_of_program(<<'PERL');
+sub confessing () { $log->logconfess('gone') }
+confessing();
+PERL
+      my $crumb = [
+        'gone at -e line 1.',
+        { stack => ['main::confessing() called at -e line 2'] }
+      ];
+
+      is_deeply $recorded, { events => [[$crumb]], scope => [$crumb] };
+    };
+
+    it 'records the call when it exits' => sub {
+      my $recorded = breadcrumbs_of_program(<<'PERL');
+$Log::Log4perl::LOGDIE_MESSAGE_ON_STDERR = 0;    # :no_extra_logdie_message
+sub confessing () { $log->logconfess('gone') }
+confessing();
+PERL
+
+      is_deeply $recorded,
+        {
+          events => [],
+          scope  => [[
+            'gone at -e line 2.',
+            { stack => ['main::confessing() called at -e line 3'] }
+          ]]
+        };
+    };
   };
 
   it 'leaves what the application writes as it is' => sub {
@@ -318,6 +521,17 @@ PERL
           [fatal => 'dying',   'My.App', 'auto.log.log4perl'],
         ]
       ];
+  };
+
+  # A misspelt option would silently do nothing
+  it 'dies on unknown options of record' => sub {
+    my $integration = Sentry::Integration::Log4perl->new;
+    eval {
+      $integration->record('My.App', 'info', ['started'], '',
+        breadcrumbs_only => 1);
+    };
+
+    like $@, qr/\AUnknown options of record: breadcrumbs_only at /;
   };
 
   it 'records nothing if not enabled' => sub {

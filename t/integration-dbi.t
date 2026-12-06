@@ -2,10 +2,10 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use B ();
 use DBI;
 use Local::LinearTime qw(linear_ok);
 use Local::Match      qw(is_matching timestamp);
+use Local::Mock       qw(spy);
 use Local::Client     qw(init_db_client);
 use Local::Mock       qw(spy);
 use Local::Recorded   qw(attributes_of sent_spans start_root_span);
@@ -190,16 +190,20 @@ describe 'Sentry::Integration::DBI' => sub {
     );
     my %seen;
     for my $method (sort keys %calls) {
-      # Where the driver defines it: a spy in DBD::SQLite::db over an
-      # inherited method crashes DBI (segfault)
-      my $class
-        = B::svref_2object(DBD::SQLite::db->can($method))->GV->STASH->NAME;
-      my $driver = spy($class, $method);
+
+      # Where the driver's method is defined: DBI caches which method of
+      # the driver's class it calls, a spy installed later in the subclass
+      # would see no calls
+      no strict 'refs';
+      my ($class)
+        = grep { defined &{"${_}::$method"} } qw(DBD::SQLite::db DBD::_::db);
+      $seen{$method} = spy($class, $method);
       $dbh->$method($calls{$method}->@*);
-      $seen{$method} = [map { [$_->@[1 .. $#$_]] } $driver->calls->@*];
     }
 
-    is_deeply \%seen, { map { ($_ => [$calls{$_}]) } keys %calls };
+    is_deeply {
+      map { ($_ => $seen{$_}->calls) } keys %seen
+    }, { map { ($_ => [[$dbh, $calls{$_}->@*]]) } keys %calls };
   };
 
   it 'leaves $@ of an earlier eval alone' => sub {

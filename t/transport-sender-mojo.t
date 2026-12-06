@@ -13,6 +13,7 @@ use Mojo::IOLoop;
 use Mojo::Server::Daemon;
 use Mojo::UserAgent ();
 use Local::Fork     qw(in_child);
+use Local::Mock     qw(hide stub);
 use Sentry::Clock;
 use Sentry::DSN;
 use Sentry::Envelope;
@@ -164,8 +165,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     it
       'warns once about missing API and leaves sending to the blocking sender'
       => sub {
-        no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
-        local *{'Mojo::Headers::header'};
+        hide('Mojo::Headers', 'header');
 
         my $stderr = stderr_of {
           in_loop(sub { send_event($transport) for 1 .. 2 });
@@ -178,8 +178,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     it
       'warns once if posting dies and leaves sending to the blocking sender' =>
       sub {
-        no warnings 'redefine';
-        local *Mock::Mojo::UserAgent::post = sub { die "broken\n" };
+        stub('Mock::Mojo::UserAgent', 'post', sub (@) { die "broken\n" });
 
         my $stderr = stderr_of {
           in_loop(sub { send_event($transport) for 1 .. 2 });
@@ -223,8 +222,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   };
 
   it 'leaves https to the blocking sender if Mojo cannot do TLS' => sub {
-    no warnings 'redefine';
-    local *Mojo::IOLoop::TLS::can_tls = sub {0};
+    stub('Mojo::IOLoop::TLS', 'can_tls', sub (@) {0});
     my $stderr = stderr_of {
       in_loop(sub { send_event($transport) for 1 .. 2 })
     };
@@ -234,8 +232,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
   };
 
   it 'counts a response it cannot read as failure and gives up' => sub {
-    no warnings 'redefine';
-    local *Mock::Mojo::Response::code = sub { die "drift\n" };
+    stub('Mock::Mojo::Response', 'code', sub (@) { die "drift\n" });
     my $stderr = stderr_of {
       in_loop(sub { send_event($transport) });
       $http->respond;
@@ -379,9 +376,7 @@ describe 'Sentry::Transport::Sender::Mojo' => sub {
     it 'forgets those that outlived their timeouts' => sub {
       in_loop(sub { send_event($transport) for 1 .. 30 });
       my $later = Sentry::Clock::system_monotonic() + 100;
-      no warnings qw(prototype redefine);
-      local *Sentry::Clock::system_monotonic
-        = sub : prototype() { return $later };
+      stub('Sentry::Clock', 'system_monotonic', sub () {$later});
       in_loop(sub { send_event($transport) });
 
       is_deeply $sent->(), [31, 0];

@@ -2,7 +2,7 @@ package Sentry::Integration::AnyEvent;
 use Sentry::Base 'Sentry::Integration::Base';
 
 use Hash::Util::FieldHash        qw(fieldhash);
-use List::Util                   qw(pairmap);
+use List::Util                   qw(min pairmap);
 use Scalar::Util                 ();
 use Sentry::Integration::Patcher ();
 use Sentry::Scope                ();
@@ -94,13 +94,23 @@ use constant _UNTIED_LOOPS =>
 # bound: it belongs to no request.
 sub _send_due_while_waiting ($self) {
   return if $AnyEvent::MODEL !~ _UNTIED_LOOPS;
-  my $interval = $self->_send_due_interval;
-  my $timer    = AE::timer(
-    $interval,
-    $interval,
+
+  # The backend's own, unbound even when the timer is armed again later
+  _check_due_after($self->_send_due_interval, \&AE::timer);
+  return;
+}
+
+# Armed again after each check, as the client and with it its
+# batch_flush_interval may change: shorter batches must not wait for $max
+sub _check_due_after ($max, $new_timer) {
+  my $batches = Sentry::Scope->get_client->get_options->{batch_flush_interval};
+  my $timer   = $new_timer->(
+    min($max, $batches // $max),
+    0,
     sub {
       Sentry::Integration::Base::guarded(
         sub { Sentry::Scope->get_client->send_due });
+      _check_due_after($max, $new_timer);
     }
   );
 
@@ -266,8 +276,9 @@ L<Sentry::Integration::AnyEventHTTP>). Callbacks given to other modules run
 in the scopes of the watcher or handle calling them, which are usually
 those of the call; others can be bound with L<Sentry::Scope/"bind_scopes">.
 
-While the loop waits, the integration checks every 5 seconds for buffered
-data that is due (see L<Sentry::Client/"send_due">): the ended sessions of
+While the loop waits, the integration checks every 5 seconds (or every
+L<Sentry::SDK/"batch_flush_interval"> if shorter) for buffered data that
+is due (see L<Sentry::Client/"send_due">): the ended sessions of
 requests, logs and metrics, which a process waiting for requests (Twiggy)
 would otherwise keep until its next request or its exit. Its timer keeps
 no loop running (C<EV::run> returns once the application's watchers are

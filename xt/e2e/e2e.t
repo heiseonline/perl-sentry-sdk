@@ -91,7 +91,8 @@ my $dsn        = api("projects/$org/$project/keys/")->[0]{dsn}{public}
   // BAIL_OUT("$org/$project has no client key");
 
 # Every event of this run carries the tag e2e_run
-my $run = sprintf 'e2e-%d-%d', time, $$;
+my $run_started = time;
+my $run = sprintf 'e2e-%d-%d', $run_started, $$;
 my $dir = abs_path(dirname(__FILE__));
 my @compose = (qw(docker compose -p sentry-sdk-e2e -f), "$dir/compose.yaml",
   EXTENDED ? qw(--profile extended) : ());
@@ -279,7 +280,6 @@ my $idle_since = time;
 
 # A job that fails, then every service stopped as its init system would:
 # gracefully, so that it sends the sessions it still holds
-my $jobs_started = time;
 isnt system(@compose, qw(exec -T -e), "E2E_RUN=$run", qw(account perl cron/stock-sync.pl)), 0,
   'failing job';
 my $tracking = do {
@@ -492,9 +492,10 @@ subtest 'cron monitors' => sub {
   for my $slug (sort keys %expected) {
     my $check_in;
     while (1) {
+      # No tag of the run on check-ins: every one since its start is its own
       ($check_in) = grep {
         ($_->{environment} // '') eq $ENV{SENTRY_ENVIRONMENT}
-          && iso_time($_->{dateCreated}) >= $jobs_started - 5
+          && iso_time($_->{dateCreated}) >= $run_started
       } (eval { api("organizations/$org/monitors/$slug/checkins/") } // [])->@*;
       last if ($check_in && $check_in->{status} ne 'in_progress') || time > $deadline;
       sleep POLL_SECONDS;

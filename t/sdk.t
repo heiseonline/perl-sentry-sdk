@@ -31,6 +31,7 @@ sub default_options () {
     default_integrations        => 1,
     attach_stacktrace           => 0,
     auto_session_tracking       => 1,
+    batch_flush_interval        => 5,
     enable_logs                 => 0,
     environment                 => 'production',
     http_timeout                => 2,

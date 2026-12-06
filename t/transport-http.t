@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::Fork    qw(in_child);
-use Local::Mock    qw(stub);
+use Local::Mock    qw(stub wrap);
 use Mock::Sentry::Sender;
 use POSIX ();
 use Sentry::DSN;
@@ -22,11 +22,11 @@ use Sentry::Util qw(rfc3339);
 
 use constant EPOCH => 1_767_225_600;    # 2026-01-01T00:00:00Z
 
-# The system's monotonic clock, which deadlines go by, at the time $now
-# refers to, until the end of the example
-sub stub_system_clock ($now) {
-  stub('Sentry::Clock', 'system_monotonic', sub () { return $$now });
-  return;
+# Runs $code with the system's monotonic clock, which deadlines go by, at
+# the time $now refers to, as is the rest of the example
+sub with_system_clock ($now, $code) {
+  stub('Sentry::Clock', 'system_monotonic', sub () {$$now});
+  return $code->();
 }
 
 sub sentry_url ($dsn) {
@@ -579,11 +579,15 @@ describe 'Sentry::Transport::Http' => sub {
       $http->clock(\$now);
       $transport->http_timeout(0.2);
       $http->delay(0.15);
-      stub_system_clock(\$now);
-      my $hold = Sentry::Transport::Queue->hold;
-      send_event($transport, {}) for 1 .. 3;
-      $hold->release;
-      my ($on_release, $flushed) = ($sent->(), $transport->flush(1));
+      my ($on_release, $flushed) = with_system_clock(
+        \$now,
+        sub {
+          my $hold = Sentry::Transport::Queue->hold;
+          send_event($transport, {}) for 1 .. 3;
+          $hold->release;
+          ($sent->(), $transport->flush(1));
+        }
+      );
 
       is_deeply [$on_release, $sent->(), $flushed], [2, 3, !!1];
     };
@@ -594,10 +598,14 @@ describe 'Sentry::Transport::Http' => sub {
       $http->clock(\$now);
       $transport->http_timeout(0.2);
       $http->delay(0.15);
-      stub_system_clock(\$now);
-      my $hold = Sentry::Transport::Queue->hold;
-      send_event($transport, {}) for 1 .. 3;
-      $hold->release(before_response => 1);
+      with_system_clock(
+        \$now,
+        sub {
+          my $hold = Sentry::Transport::Queue->hold;
+          send_event($transport, {}) for 1 .. 3;
+          $hold->release(before_response => 1);
+        }
+      );
 
       is_deeply [
         [map { $_->{seconds_left} } $http->requests->@*],
@@ -636,8 +644,7 @@ describe 'Sentry::Transport::Http' => sub {
       my $hold = Sentry::Transport::Queue->hold;
       send_event($transport, {});
       my $now = 1_000;
-      stub_system_clock(\$now);
-      $transport->flush(1);
+      with_system_clock(\$now, sub { $transport->flush(1) });
 
       is $http->requests->[0]{seconds_left}, 1;
     };
@@ -811,11 +818,10 @@ describe 'Sentry::Transport::Http' => sub {
         _sender      => $sender,
         _loop_sender => $loop_sender,
       );
-      my $send = \&Mock::Sentry::Sender::send;
-      stub(
+      wrap(
         'Mock::Sentry::Sender',
         'send',
-        sub ($self, @requests) {
+        sub ($send, $self, @requests) {
           die "boom\n" if $self == $loop_sender;
           return $self->$send(@requests);
         }

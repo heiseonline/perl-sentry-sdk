@@ -13,8 +13,9 @@ use Sentry::Process ();
 # for the next one. Subclasses hold the content: keep($item),
 # envelope_items and forget.
 
-has max_items            => undef;    # undef: no limit
-has interval             => 5;
+# undef: no limit
+has max_items            => undef;
+has interval             => sub { die 'interval is required' };
 has sends_at_request_end => !!1;
 
 has _count  => 0;

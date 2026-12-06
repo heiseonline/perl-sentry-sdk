@@ -5,7 +5,7 @@ use Local::NeedsMojolicious;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
-use Local::Mock   qw(spy stub);
+use Local::Mock   qw(hide spy stub);
 use Local::Scopes qw(fresh_scopes);
 use Mock::Sentry::Sender;
 use Mock::Sentry::Transport::HTTP;
@@ -643,9 +643,7 @@ PERL
           no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
           @{"${subclass}::ISA"} = ('Sentry::Integration::MojoIOLoop');
         }
-        no strict 'refs';      ## no critic (TestingAndDebugging::ProhibitNoStrict)
-        no warnings 'redefine';
-        local *{"${class}::$method"};
+        hide($class, $method);
 
         my $stderr = stderr_of {
           $subclass->new->setup_once

@@ -146,7 +146,8 @@ monotonic clock, do not. Returns the clock.
   my $sent = $clock->run_due;
 
 Lets the client send what is due, as servers do between requests (see
-L<Sentry::Client/"send_due">): logs and metrics 5 seconds after the first
+L<Sentry::Client/"send_due">): logs and metrics
+L<Sentry::SDK/"batch_flush_interval"> seconds (default 5) after the first
 of a batch, ended sessions after 60 seconds. Returns whether anything was
 due.
 

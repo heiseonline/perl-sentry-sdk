@@ -40,6 +40,7 @@ my %VALIDATORS = (
   ),
   (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
+  batch_flush_interval        => \&_positive_number,
   ca_certs                    => \&_readable_file,
   http_timeout                => \&_positive_number,
   denylist                    => \&_patterns,
@@ -74,6 +75,7 @@ my %VALIDATORS = (
 
 use constant _BODY_SIZES => qw(never small medium always);
 
+use constant _DEFAULT_BATCH_FLUSH_INTERVAL  => 5;
 use constant _DEFAULT_COMPRESSION_LEVEL     => 6;
 use constant _DEFAULT_DB_QUERY_SOURCE_MS    => 100;
 use constant _DEFAULT_MAX_ATTACHMENT_SIZE   => 20 * 1024 * 1024;
@@ -88,6 +90,7 @@ use constant _DEFAULT_TRANSPORT_QUEUE_SIZE  => 100;
 my %DEFAULTS = (
   attach_stacktrace           => sub {0},
   auto_session_tracking       => sub {1},
+  batch_flush_interval        => \&_DEFAULT_BATCH_FLUSH_INTERVAL,
   default_integrations        => sub {1},
   enable_db_query_source      => sub {1},
   environment                 => sub {'production'},

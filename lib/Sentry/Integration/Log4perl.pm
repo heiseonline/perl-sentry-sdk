@@ -1,9 +1,10 @@
 package Sentry::Integration::Log4perl;
 use Sentry::Base 'Sentry::Integration::Logging';
 
-use Sentry::Integration::Patcher ();
-use Sentry::Scope                ();
-use Sentry::Severity             ();
+use Sentry::Integration::Log4perl::TracingCall ();
+use Sentry::Integration::Patcher               ();
+use Sentry::Scope                              ();
+use Sentry::Severity                           ();
 
 # The origin of its Sentry logs
 sub origin ($self) {'auto.log.log4perl'}
@@ -26,6 +27,18 @@ use constant _SEVERITY => {
 # logdie, easy mode) passes there.
 use constant _NAME => 'Sentry';
 
+# These methods log the message with the stack trace Carp adds a line at a
+# time, at the level given, then warn or die with it by the function named.
+# The lines of a call are one message, recorded before that function runs:
+# the die handler captures an exception no eval catches right away.
+use constant _TRACING_CALLS => {
+  logcarp    => [WARN  => 'Carp::carp'],
+  logcluck   => [WARN  => 'Carp::cluck'],
+  logcroak   => [FATAL => 'Carp::croak'],
+  logconfess => [FATAL => 'Log::Log4perl::Logger::confess']
+  ,    # imported from Carp
+};
+
 sub setup_once ($self) {
   my $class    = ref $self;
   my $appender = bless { on_log => \&_on_log },
@@ -47,6 +60,11 @@ sub setup_once ($self) {
         $class
       );
 
+      for my $method (sort keys _TRACING_CALLS->%*) {
+        Sentry::Integration::Patcher::around('Log::Log4perl::Logger',
+          $method, _collecting_lines(_TRACING_CALLS->{$method}->@*), $class);
+      }
+
       # Loggers configured before
       Log::Log4perl::Logger::reset_all_output_methods();
       $self->activate;
@@ -55,15 +73,73 @@ sub setup_once ($self) {
   return;
 }
 
-# Internals of Log4perl's logger, stable since its first releases
+# Internals of Log4perl's logger, stable since its first releases. The
+# functions the tracing methods hand over to are not checked: without them,
+# their lines are recorded only when the call ends.
 sub incompatibility ($self, $module) {
-  return Sentry::Integration::Base::missing_api(
-    ['Log::Log4perl::Logger', qw(generate_coderef reset_all_output_methods)]);
+  return Sentry::Integration::Base::missing_api([
+    'Log::Log4perl::Logger',
+    qw(generate_coderef reset_all_output_methods),
+    keys _TRACING_CALLS->%*
+  ]);
+}
+
+# The tracing call running, if any
+our $Tracing_call;    ## no critic (Variables::ProhibitPackageVars)
+
+# Carp's stack trace leaves out the wrapper's frame
+Sentry::Base::hide_from_carp(__PACKAGE__);
+
+sub _collecting_lines ($level, $hand_over_name) {
+  my $glob = do {
+    no strict 'refs';    ## no critic (TestingAndDebugging::ProhibitNoStrict)
+    \*{$hand_over_name};
+  };
+  my $hand_over = *{$glob}{CODE};
+
+  # In place of the function during a call. Without a closure per call: a
+  # module imported meanwhile (`use Carp`) keeps it. By goto: Carp names
+  # the place as without the SDK.
+  my $closing = sub {
+    $Tracing_call->close
+      if $Tracing_call && caller eq 'Log::Log4perl::Logger';
+    goto &$hand_over;
+  };
+
+  return sub ($orig, $logger, @args) {
+
+    # Log4perl's layouts (%F, %L, %M) name the caller_depth-th frame above
+    # the method: the wrapper's frames count, too
+    my $frames = 1;
+    $frames++
+      while Sentry::Integration::Patcher::is_wrapper_file(
+        (caller($frames - 1))[1] // '');
+    ## no critic (Variables::ProhibitLocalVars)
+    local $Log::Log4perl::caller_depth
+      = $Log::Log4perl::caller_depth + $frames;
+
+    # Recorded at the latest when the call ends, e.g. by exit
+    local $Tracing_call
+      = Sentry::Integration::Log4perl::TracingCall->new(\&_record,
+        $logger->{category}, $level);
+
+    # Perl 5.34 warns of a redefined sub, though the glob is localized
+    no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
+    local *$glob = $closing;
+    return $orig->($logger, @args);
+  };
 }
 
 # What the SDK's appender gets: the category, the level and the evaluated
 # message parts
 sub _on_log ($category, $level, $parts) {
+  $parts = [$parts] if ref $parts ne 'ARRAY';
+  return if $Tracing_call && $Tracing_call->take($category, $level, $parts);
+  _record($category, $level, $parts);
+  return;
+}
+
+sub _record ($category, $level, $parts, $stack = undef) {
   my $integration = Sentry::Scope->get_client->get_integration(__PACKAGE__)
     or return;
   my $severity = _SEVERITY->{$level} // _custom_severity($level);
@@ -72,11 +148,10 @@ sub _on_log ($category, $level, $parts) {
     || $integration->is_disabled
     || !$integration->wants($severity);
 
-  $parts = [$parts] if ref $parts ne 'ARRAY';
   $integration->record(
-    $category, $severity, $parts,
-    $Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '',
-    _may_die($integration, $severity)
+    $category, $severity, $parts, $Log::Log4perl::JOIN_MSG_ARRAY_CHAR // '',
+    breadcrumb_only => _may_die($integration, $severity),
+    $stack ? (stack => $stack) : ()
   );
   return;
 }
@@ -146,6 +221,15 @@ category is the logger's (e.g. C<My.App.Orders>), the message is joined as
 Log4perl joins it. Levels map to Sentry's severities: C<TRACE> and
 C<DEBUG> to C<debug>, C<WARN> to C<warning>, the others to the same name;
 custom levels to the one of the standard level below them.
+
+C<logconfess>, C<logcroak>, C<logcluck> and C<logcarp> (and C<LOGCONFESS>
+and its kin of easy mode) log a line at a time: the lines of a call are
+recorded as one message, the lines Carp indents (the frames of the stack
+trace) as C<stack> (see L<Sentry::Integration::Logging/"DESCRIPTION">).
+It is recorded before the call dies or warns, so that the event of an
+exception no C<eval> catches contains its breadcrumb; when the call exits
+instead (C<:no_extra_logdie_message>), as it ends. What a die or warn
+handler logs meanwhile is a message of its own.
 
 =head1 ATTRIBUTES
 

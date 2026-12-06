@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Local::Capture qw(stderr_of);
 use Local::HttpServer;
+use Local::Mock          qw(stub);
 use Local::SenderProcess qw(:all);
 use POSIX                ();
 use Sentry::Envelope;
@@ -138,9 +139,8 @@ describe_sender_process sub {
       my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
       Sentry::SDK->init({ dsn => dsn($sentry), send_client_reports => 0 });
 
-      no warnings 'redefine';    ## no critic (TestingAndDebugging::ProhibitNoWarnings)
-      local *Sentry::Transport::SenderProcess::_perl
-        = sub () {'/nonexistent/perl'};
+      stub('Sentry::Transport::SenderProcess',
+        '_perl', sub () {'/nonexistent/perl'});
       my $stderr = stderr_of {
         Sentry::SDK->capture_message($_) for qw(first second);
         Sentry::SDK->flush(5);

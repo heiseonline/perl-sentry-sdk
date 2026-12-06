@@ -75,8 +75,9 @@ has buffers => sub ($self) {
   # The client holds the buffers: weakly back
   Scalar::Util::weaken(my $client = $self);
   return Sentry::Client::Buffers->new(
-    sender              => $self->_sender,
-    sampling_context_of => sub ($root) {
+    sender               => $self->_sender,
+    batch_flush_interval => $self->_options->{batch_flush_interval},
+    sampling_context_of  => sub ($root) {
       return $client ? $root->dynamic_sampling_context($client) : {};
     },
   );
@@ -1075,7 +1076,8 @@ C<trace_metric>, C<sessions>; dies on others. L</flush> sends everything.
   $client->disconnect if $client->send_due;
 
 Sends the buffers that are due: those full, or whose oldest item has
-waited long enough (5 seconds for logs and metrics, 60 for ended sessions).
+waited long enough (L<Sentry::SDK/"batch_flush_interval"> seconds, default
+5, for logs and metrics, 60 for ended sessions).
 Cheap enough to be called in every pass of a loop when nothing is due; what
 is due is sent right away, waiting for Sentry outside of a running
 L<Mojo::IOLoop> (at most C<http_timeout> per envelope). For processes serving no
