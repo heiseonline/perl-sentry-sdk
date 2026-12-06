@@ -19,9 +19,11 @@ has trace_id => sub { Sentry::Tracing::TraceId->generate };
 # parents it never gets.
 has span_id => sub { Sentry::Tracing::SpanId->generate };
 
-# Of the incoming trace: the caller's span and its sampling decision
-has parent_span_id => undef;
-has parent_sampled => undef;
+# Of the incoming trace: the caller's span, its sampling decision and the
+# rate it was sampled with (of its dynamic sampling context)
+has parent_span_id     => undef;
+has parent_sampled     => undef;
+has parent_sample_rate => undef;
 
 # Decides the sampling of all root spans of the trace (sample_rand <
 # sample_rate), so that services with the same rate keep or drop a trace
@@ -64,9 +66,12 @@ sub from_incoming ($class, %args) {
     if !($args{trust_sampling} // 1);
 
   my $self = $class->new(
-    trace_id       => $trace_id,
-    parent_span_id => $parent_span_id,
-    parent_sampled => defined $sampled ? 0+ $sampled : undef,
+    trace_id           => $trace_id,
+    parent_span_id     => $parent_span_id,
+    parent_sampled     => defined $sampled ? 0+ $sampled : undef,
+    parent_sample_rate => _is_fraction($baggage->{sample_rate})
+    ? 0+ $baggage->{sample_rate}
+    : undef,
   );
   my $incoming_rand = _valid_sample_rand($baggage->{sample_rand});
   $self->sample_rand($incoming_rand
@@ -229,7 +234,8 @@ frozen once it is used.
 =head1 ATTRIBUTES
 
 C<trace_id>, C<span_id>, C<parent_span_id>, C<parent_sampled> (the
-incoming sampling decision, if any) and C<sample_rand> (a random number in
+incoming sampling decision, if any), C<parent_sample_rate> (the rate of the
+incoming dynamic sampling context, if any) and C<sample_rand> (a random number in
 [0, 1) the sampling decisions of the trace are based on).
 
 =head1 METHODS

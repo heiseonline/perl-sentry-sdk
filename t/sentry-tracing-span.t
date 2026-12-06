@@ -648,7 +648,8 @@ describe 'Spans' => sub {
               },
               trace_id => trace_id(1),
             },
-            parent_sampled => undef,
+            parent_sampled     => undef,
+            parent_sample_rate => undef,
           }],
           [{ reason => 'sample_rate', category => 'span', quantity => 1 }]
         ];

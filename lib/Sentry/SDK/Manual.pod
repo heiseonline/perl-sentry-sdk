@@ -559,7 +559,8 @@ traces. L<Sentry::SDK/"traces_sampler"> decides per root span:
 
   Sentry::SDK->init({
     traces_sampler => sub ($context) {
-      return $context->{parent_sampled} if defined $context->{parent_sampled};
+      my $parent = $context->{parent_sample_rate} // $context->{parent_sampled};
+      return $parent if defined $parent;
 
       my $name = $context->{transaction_context}{name} // '';
       return 0 if $name =~ m{/health\z};
@@ -568,8 +569,11 @@ traces. L<Sentry::SDK/"traces_sampler"> decides per root span:
     },
   });
 
-Returning C<< $context->{parent_sampled} >> first keeps the decision of a
-calling service, so that traces stay complete. Errors are sampled
+Returning the rate of a calling service first keeps its decision, so that
+traces stay complete: the random number a trace is sampled by comes with
+it, so the same rate gives the same decision, and Sentry extrapolates with
+the right rate. C<parent_sampled> (1 or 0) covers callers whose SDK sends
+no rate. Errors are sampled
 separately with L<Sentry::SDK/"sample_rate">.
 
 =head2 Distributed tracing

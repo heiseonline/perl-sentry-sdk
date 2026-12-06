@@ -623,7 +623,7 @@ spans with L</ignore_current_request>.
       my $agent = $context->{'http.request.header.user-agent'} // [];
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return 0 if grep {/\bmonitoring\b/} @$agent;
-      return $context->{parent_sampled}
+      return $context->{parent_sample_rate} // $context->{parent_sampled}
         // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
@@ -1358,7 +1358,7 @@ L<Sentry::Integration::FunctionsToTrace>).
     traces_sample_rate => 0.1,
     traces_sampler     => sub ($context) {
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
-      return $context->{parent_sampled}
+      return $context->{parent_sample_rate} // $context->{parent_sampled}
         // Sentry::SDK->get_client->get_options->traces_sample_rate;
     },
   });
@@ -1369,18 +1369,34 @@ like sentry-python 3's: the attributes the root span starts with (e.g.
 C<sentry.op>), C<transaction_context> (C<name>, C<op>, C<source>,
 C<origin>, C<data> (those attributes), C<trace_id>, C<parent_span_id> of
 an incoming trace and C<parent_sampled>), C<parent_sampled> (the decision
-of an incoming trace, if any) and, for a request the framework
-integrations serve, the request, unscrubbed: C<url.full> (without query
-string), C<url.query>, C<http.request.method> and
-C<< http.request.header.<name> >> (lowercase names, lists of strings).
+of an incoming trace, 1 or 0, if any), C<parent_sample_rate> (the rate
+the incoming trace was sampled with, from its C<baggage>, if any) and, for
+a request the framework integrations serve, the request, unscrubbed:
+C<url.full> (without query string), C<url.query>, C<http.request.method>
+and C<< http.request.header.<name> >> (lowercase names, lists of strings).
 This is where requests are dropped by URL or header (see L</TRACING>).
-Returns a rate from 0 to 1 or a boolean; anything else, C<undef>
-included, samples nothing with a warning, as does an error of the
-callback (counted as C<sample_rate> or C<callback_error> in the client
-reports). Takes precedence over the decision of an incoming trace and
-L</traces_sample_rate>: a sampler that only drops some requests returns
-the rate itself for the others, e.g. that of the options, which have a
-read accessor for each option (see L<Sentry::Options>).
+
+Returns a rate from 0 to 1. Anything else samples nothing with a warning:
+C<undef>, strings, and booleans (JSON booleans and Perl's false C<''>;
+Perl's true is the number 1): the spec deprecates booleans for removal
+(L<traces|https://develop.sentry.dev/sdk/telemetry/traces/#tracessampler>)
+and requires a float
+(L<spans|https://develop.sentry.dev/sdk/telemetry/spans/#tracessampler>).
+An error of the callback samples nothing, too. These count as
+C<sample_rate>, an error as C<callback_error>, in the client reports. Takes precedence over the
+decision of an incoming trace and L</traces_sample_rate>: a sampler that
+only drops some requests returns the rate itself for the others, e.g.
+that of the options, which have a read accessor for each option (see
+L<Sentry::Options>). Its rate and decision go into the dynamic sampling
+context of the trace, also into an incoming one.
+
+To keep the decision of a calling service, so that its traces stay
+complete, return the rate it sampled with, as in the example above: the
+random number a trace is sampled by (C<sample_rand>) comes with the
+trace, so the same rate gives the same decision, and Sentry extrapolates
+with the right rate. C<parent_sampled> covers callers whose SDK sends no
+rate. Like any rate of the sampler, it is lowered under backpressure (see
+L</enable_backpressure_handling>).
 
 =head3 enable_backpressure_handling
 
@@ -1590,7 +1606,8 @@ near 0, which also passes a L</traces_sampler> that ignores
 C<parent_sampled>, as the spec suggests for this. Disabled, the service
 still continues the trace (its id and parent span), but samples like the
 head of the trace: with its own random number and L</traces_sample_rate>
-or L</traces_sampler>, which get no C<parent_sampled>, and passes on a
+or L</traces_sampler>, which get no C<parent_sampled> or
+C<parent_sample_rate>, and passes on a
 dynamic sampling context of its own. Unlike L</org_id> and
 L</strict_trace_continuation>, which decide whether a trace is continued
 at all, this decides only its sampling. The official SDKs have no such

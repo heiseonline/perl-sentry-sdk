@@ -84,12 +84,12 @@ describe 'Continuing a trace' => sub {
       my @parents;
       init(
         traces_sampler => sub ($context) {
-          push @parents, $context->{parent_sampled};
+          push @parents, $context->@{qw(parent_sampled parent_sample_rate)};
           return 1;
         },
         %untrusted
       );
-      $continued->(TRACE_ID . '-' . SPAN_ID . '-1');
+      $continued->(TRACE_ID . '-' . SPAN_ID . '-1', INCOMING_BAGGAGE);
 
       is_deeply [
         (
@@ -102,11 +102,51 @@ describe 'Continuing a trace' => sub {
         \@parents,
         ],
         [
-          [!!0, 'client_rate', TRACE_ID, SPAN_ID],
-          [!!1, 'client_rate', TRACE_ID, SPAN_ID],
-          [undef],
+          [!!0,   'client_rate', TRACE_ID, SPAN_ID],
+          [!!1,   'client_rate', TRACE_ID, SPAN_ID],
+          [undef, undef],
         ];
     };
+
+    it 'gives traces_sampler the decision and rate of the caller' => sub {
+      my @parents;
+      init(
+        traces_sampler => sub ($context) {
+          push @parents, $context->@{qw(parent_sampled parent_sample_rate)};
+          return 0;
+        }
+      );
+      $continued->(TRACE_ID . '-' . SPAN_ID . '-1', INCOMING_BAGGAGE);
+      $continued->(TRACE_ID . '-' . SPAN_ID . '-0');
+      $continued->(TRACE_ID . '-' . SPAN_ID, 'sentry-sample_rate=often');
+      Sentry::SDK->start_span({ name => 'head' })->end;
+
+      is_deeply \@parents, [1, 0.25, 0, undef, undef, undef, undef, undef];
+    };
+
+    # The recipe of the docs of traces_sampler
+    it 'inherits the decision with a traces_sampler returning the rate of'
+      . ' the caller' => sub {
+        init(
+          traces_sampler => sub ($context) {
+            return $context->{parent_sample_rate} // $context->{parent_sampled}
+            // 0.5;
+          }
+        );
+        my @spans = (
+          $continued->(TRACE_ID . '-' . SPAN_ID . '-1', INCOMING_BAGGAGE),
+          $continued->(
+            TRACE_ID . '-' . SPAN_ID . '-0',
+            INCOMING_BAGGAGE
+            =~ s/sentry-sample_rand=0.123456/sentry-sample_rand=0.3/r
+            =~ s/sentry-sampled=true/sentry-sampled=false/r
+          ),
+          $continued->(TRACE_ID . '-' . SPAN_ID . '-1'),
+          $continued->(TRACE_ID . '-' . SPAN_ID . '-0'),
+        );
+
+        is_deeply [map { $_->sampled } @spans], [!!1, !!0, !!1, !!0];
+      };
 
     it 'samples nothing while tracing is disabled' => sub {
       init();
