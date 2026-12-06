@@ -87,7 +87,7 @@ sub query_parameters ($self, $values) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Db - Internal: what database integrations record
+Sentry::Instrumentation::Db - What database integrations record
 
 =head1 SYNOPSIS
 
@@ -102,9 +102,12 @@ Sentry::Instrumentation::Db - Internal: what database integrations record
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. The
+The
 building block of the integrations of databases, a
 L<Sentry::Instrumentation>.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

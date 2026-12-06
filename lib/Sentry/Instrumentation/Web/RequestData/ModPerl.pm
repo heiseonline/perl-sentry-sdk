@@ -77,12 +77,15 @@ sub _r ($self) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData::ModPerl - Internal: request data of a mod_perl request
+Sentry::Instrumentation::Web::RequestData::ModPerl - Request data of a mod_perl request
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads an
+See L<Sentry::Instrumentation::Web::RequestData>. Reads an
 L<Apache2::RequestRec>: method, URL, query string, headers and cookies.
 It never reads the body, which belongs to the application's handler.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =cut

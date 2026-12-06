@@ -42,12 +42,15 @@ sub _common_data ($self) {
 
 =head1 NAME
 
-Sentry::Instrumentation::HttpClient::Request - Internal: an outgoing HTTP request as recorded
+Sentry::Instrumentation::HttpClient::Request - An outgoing HTTP request as recorded
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. Made by
+Made by
 L<Sentry::Instrumentation::HttpClient/"request">, already scrubbed.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 ATTRIBUTES
 

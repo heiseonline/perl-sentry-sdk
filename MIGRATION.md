@@ -413,7 +413,7 @@ a global event processor. SDK classes are no longer
 [`Mojo::Base`](https://metacpan.org/pod/Mojo::Base) objects; inherit with
 `use parent`. Constructors die on unknown arguments (declare own ones in a
 class method `arguments`); `name` is a method, `initialized` is gone, and
-so is `::CaptureWarn`. Spans and breadcrumbs go
+so is `Sentry::Integration::CaptureWarn`. Spans and breadcrumbs go
 through `$integration->instrumentation`, which scrubs what it records. See
 [`Sentry::Integration::Base`](https://metacpan.org/pod/Sentry::Integration::Base)
 and [`Sentry::Instrumentation`](https://metacpan.org/pod/Sentry::Instrumentation).
@@ -497,19 +497,18 @@ Sentry::Test->stop;
   (`enter` and `restore`) or `use_scopes`.
 - Own integrations override `process_event` instead of adding a global
   event processor in `setup_once`, which gets no arguments. Their
-  building blocks moved: `::Patcher` to
+  building blocks moved: `Sentry::Integration::Patcher` to
   [`Sentry::Instrumentation::Patcher`](https://metacpan.org/pod/Sentry::Instrumentation::Patcher),
   `Sentry::Web::*` to `Sentry::Instrumentation::Web::*`,
-  `::CacheSpan` to
+  `Sentry::Integration::CacheSpan` to
   [`Sentry::Instrumentation::Cache`](https://metacpan.org/pod/Sentry::Instrumentation::Cache);
   the span and breadcrumb helpers of `Sentry::Integration::Base` are
   methods of `$integration->instrumentation`. `record` of
   [`Sentry::Integration::Logging`](https://metacpan.org/pod/Sentry::Integration::Logging)
   takes key-value pairs.
 - `Sentry::Client->update_callbacks`, `Sentry::Options->with`, `force`,
-  `with_forced` and `last_given` are gone; `Client->integrations` is a
-  [`Sentry::Internal::Client::Integrations`](https://metacpan.org/pod/Sentry::Internal::Client::Integrations)
-  object.
+  `with_forced` and `last_given` are gone; `Client->integrations` is an
+  internal object (`Sentry::Internal::Client::Integrations`).
 - What Sentry shows changes: database span names hold the parameterized
   query (literals as `?`), span attributes use Sentry's keys (e.g.
   `code.file.path`, `url.full`, `db.query.parameter.<position>`),

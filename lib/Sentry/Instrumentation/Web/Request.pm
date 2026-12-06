@@ -446,7 +446,7 @@ sub _parameterize ($name, $source) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::Request - Internal: the request core of the web integrations
+Sentry::Instrumentation::Web::Request - The request core of the web integrations
 
 =head1 SYNOPSIS
 
@@ -467,7 +467,7 @@ Sentry::Instrumentation::Web::Request - Internal: the request core of the web in
 
 =head1 DESCRIPTION
 
-Internal. The server side of a request, for the adapters of web frameworks
+The server side of a request, for the adapters of web frameworks
 and servers: one request in one isolation scope, its request data (see
 L<Sentry::Instrumentation::Web::RequestData>) in the scope's C<request>
 slot, an C<http.server> root span (whose name events get, also if it is not
@@ -485,6 +485,9 @@ still alive for the integrations processing it. Without an HTTP status of
 its own, the span gets the one the outer adapter has seen
 so far (the CGI header printed under CGI or FastCGI). Ending the request
 (its session, sending) stays with the outer adapter.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

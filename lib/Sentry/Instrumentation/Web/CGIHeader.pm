@@ -53,14 +53,17 @@ sub _http_status ($header) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::CGIHeader - Internal: the HTTP status of a CGI header
+Sentry::Instrumentation::Web::CGIHeader - The HTTP status of a CGI header
 
 =head1 DESCRIPTION
 
-Internal. Reads the CGI header a CGI or FastCGI application prints for the
+Reads the CGI header a CGI or FastCGI application prints for the
 HTTP status of its response: its C<Status> header or non-parsed status
 line, 302 for a C<Location> of another site, else 200; none for a
 C<Location> of the same site, which depends on the server.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 ATTRIBUTES
 

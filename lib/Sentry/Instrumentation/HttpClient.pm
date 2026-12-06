@@ -84,7 +84,7 @@ sub record_response ($self, $span, $request, %response) {
 
 =head1 NAME
 
-Sentry::Instrumentation::HttpClient - Internal: what HTTP client integrations record
+Sentry::Instrumentation::HttpClient - What HTTP client integrations record
 
 =head1 SYNOPSIS
 
@@ -109,10 +109,13 @@ Sentry::Instrumentation::HttpClient - Internal: what HTTP client integrations re
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. The
+The
 building block of the integrations of HTTP clients, a
 L<Sentry::Instrumentation>: span (op C<http.client>), breadcrumb (type and
 category C<http>) and trace headers of an outgoing request.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

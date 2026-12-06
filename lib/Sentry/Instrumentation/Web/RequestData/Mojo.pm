@@ -67,11 +67,14 @@ sub body ($self, $scrubber) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData::Mojo - Internal: request data of a Mojolicious request
+Sentry::Instrumentation::Web::RequestData::Mojo - Request data of a Mojolicious request
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a
+See L<Sentry::Instrumentation::Web::RequestData>. Reads a
 L<Mojo::Message::Request>; the body only as form parameters.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =cut

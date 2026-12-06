@@ -2905,6 +2905,53 @@ unhandled error; one that crashed has ended already) and start a new one,
 ending the current one first. For long running programs whose work comes in
 phases, see L</"RELEASE HEALTH">; L</init> starts the first one.
 
+=head1 PUBLIC API
+
+What applications may use, and what changes incompatibly only with a new
+major version, is what the documentation of these modules describes:
+
+=over
+
+=item *
+
+this module, L<Sentry::SDK::Auto> and the plugins
+L<Mojolicious::Plugin::SentrySDK>, L<CGI::Application::Plugin::Sentry> and
+L<Plack::Middleware::SentrySDK>;
+
+=item *
+
+the classes applications get from the SDK or hand to it:
+L<Sentry::Scope>, L<Sentry::Scope::Context>, L<Sentry::Tracing::Span>,
+L<Sentry::Tracing::NoopSpan>, L<Sentry::Client>, L<Sentry::Client::NoOp>,
+L<Sentry::Options>, L<Sentry::DataScrubber>, L<Sentry::Attachment>,
+L<Sentry::LogEntry>, L<Sentry::FeatureFlags>, L<Sentry::Logs>,
+L<Sentry::Metrics>, L<Sentry::Severity>, L<Sentry::Unit>, L<Sentry::Env>,
+L<Sentry::DSN>, L<Sentry::Envelope>, L<Sentry::Envelope::Item> and the
+transports L<Sentry::Transport>, L<Sentry::Transport::Http> and
+L<Sentry::Transport::Memory>;
+
+=item *
+
+the integrations (C<Sentry::Integration::*>, see L</INTEGRATIONS>) and
+what custom integrations are built with: L<Sentry::Integration::Base>,
+L<Sentry::Integration::Logging>, L<Sentry::Instrumentation> and the
+modules under it (C<Sentry::Instrumentation::*>);
+
+=item *
+
+L<Sentry::Test>, L<Sentry::Test::Clock>, L<Sentry::Test::Ids> and
+L<Sentry::Test::Server>, for the tests of applications;
+
+=item *
+
+the options of L</init> and the environment variables they document.
+
+=back
+
+Everything under C<Sentry::Internal::> is internal: it may change in any
+release, and PAUSE does not index it. Methods and functions whose names
+start with an underscore are internal wherever they are.
+
 =head1 AUTHOR
 
 Philipp Busse E<lt>pmb@heise.deE<gt>

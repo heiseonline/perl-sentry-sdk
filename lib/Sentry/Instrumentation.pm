@@ -211,12 +211,12 @@ sub scrubber ($self, @sensitive_names) {
 
 =head1 NAME
 
-Sentry::Instrumentation - Internal: what integrations record, scrubbed
+Sentry::Instrumentation - What integrations record, scrubbed
 
 =head1 SYNOPSIS
 
-  package ::Foo;
-  use Sentry::Internal::Base 'Sentry::Integration::Base';
+  package Sentry::Integration::Foo;
+  use parent 'Sentry::Integration::Base';
 
   sub install ($self) {
     $self->patch(
@@ -237,7 +237,7 @@ Sentry::Instrumentation - Internal: what integrations record, scrubbed
 
 =head1 DESCRIPTION
 
-Internal; not part of the public API, may change without notice. The
+The
 building block every integration records its calls with: spans,
 breadcrumbs and attributes. What it records is scrubbed when it is
 recorded (see
@@ -251,6 +251,18 @@ L<Sentry::Instrumentation::Db> (queries) are built on this one;
 L<Sentry::Instrumentation::Cache> (functions for cache operations) and
 L<Sentry::Instrumentation::Web::Request> (requests served) stand apart. An integration gets its building block from
 L<Sentry::Integration::Base/"instrumentation">.
+
+=head1 STABILITY
+
+This module and those under it (L<Sentry::Instrumentation::HttpClient>,
+L<Sentry::Instrumentation::Db>, L<Sentry::Instrumentation::Db::Sql>,
+L<Sentry::Instrumentation::Cache>, L<Sentry::Instrumentation::Patcher> and
+C<Sentry::Instrumentation::Web::*>) are public API: the building blocks of
+the SDK's integrations, for integrations of other libraries alike. What
+their documentation describes changes incompatibly only with a new major
+version of the SDK; undocumented methods and those starting with an
+underscore are not part of it. Modules under C<Sentry::Internal::> never
+are (see L<Sentry::SDK/"PUBLIC API">).
 
 =head1 ATTRIBUTES
 

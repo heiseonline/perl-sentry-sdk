@@ -366,12 +366,14 @@ sub _module_file ($module) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Patcher - Internal: install method wrappers once modules are loaded
+Sentry::Instrumentation::Patcher - Install method wrappers once modules are loaded
 
 =head1 DESCRIPTION
 
-Internal API of L<Sentry::Integration::Base/"patch">. Not meant to be used
-directly.
+What L<Sentry::Integration::Base/"patch"> is built on.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 FUNCTIONS
 

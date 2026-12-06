@@ -63,12 +63,15 @@ sub host_and_port ($server) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Cache - Internal: span data of cache and key-value store clients
+Sentry::Instrumentation::Cache - Span data of cache and key-value store clients
 
 =head1 DESCRIPTION
 
-Internal helpers of L<Sentry::Integration::Redis> and
-L<Sentry::Integration::CacheMemcached>. Not meant to be used directly.
+Helpers of L<Sentry::Integration::Redis> and
+L<Sentry::Integration::CacheMemcached>, for integrations of other libraries alike.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 FUNCTIONS
 

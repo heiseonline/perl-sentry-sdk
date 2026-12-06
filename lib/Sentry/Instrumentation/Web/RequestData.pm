@@ -203,12 +203,12 @@ sub outlives_frameworks ($self) { return 0 }
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData - Internal: the request data of events
+Sentry::Instrumentation::Web::RequestData - The request data of events
 
 =head1 SYNOPSIS
 
   package Sentry::Instrumentation::Web::RequestData::Foo;
-  use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
+  use parent 'Sentry::Instrumentation::Web::RequestData';
 
   has 'req';
 
@@ -221,7 +221,7 @@ Sentry::Instrumentation::Web::RequestData - Internal: the request data of events
 
 =head1 DESCRIPTION
 
-Internal. Turns a request of a web framework or server into the C<request>
+Turns a request of a web framework or server into the C<request>
 of Sentry events, scrubbed by L<Sentry::DataScrubber>. Subclasses read the
 request (C<method>, C<url>, C<query_params>, C<headers>, C<cookies>, C<body>,
 C<env>); this class scrubs the data and collects it only when an event needs
@@ -230,6 +230,9 @@ it.
 Errors get all of it, root spans only method, URL, query string and a
 few headers (see L</"full, reduced">, L</span_attributes>). C<query_string> is the query string
 as sent, for L<Sentry::SDK/"traces_sampler">.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 

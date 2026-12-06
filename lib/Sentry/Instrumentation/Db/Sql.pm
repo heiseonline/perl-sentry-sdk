@@ -131,12 +131,15 @@ sub sql_operation ($sql) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Db::Sql - Internal: parameterized SQL and its operation
+Sentry::Instrumentation::Db::Sql - Parameterized SQL and its operation
 
 =head1 DESCRIPTION
 
-Internal helpers of L<Sentry::Integration::DBI>. Not meant to be used
-directly.
+Helpers of L<Sentry::Integration::DBI>, for
+integrations of other libraries alike.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 FUNCTIONS
 

@@ -119,12 +119,15 @@ sub _single_or_list ($values) {
 
 =head1 NAME
 
-Sentry::Instrumentation::Web::RequestData::CGI - Internal: request data of a CGI object
+Sentry::Instrumentation::Web::RequestData::CGI - Request data of a CGI object
 
 =head1 DESCRIPTION
 
-Internal, see L<Sentry::Instrumentation::Web::RequestData>. Reads a L<CGI> object: form
+See L<Sentry::Instrumentation::Web::RequestData>. Reads a L<CGI> object: form
 parameters (C<application/x-www-form-urlencoded>, C<multipart/form-data>
 without uploads) and JSON bodies; other bodies are never sent.
+
+Public API for custom instrumentation, see
+L<Sentry::Instrumentation/"STABILITY">.
 
 =cut
