@@ -6,11 +6,13 @@ use Sentry::Base -base;
 # not matter: verify_SSL is always passed.
 use HTTP::Tiny 0.076            ();
 use Sentry::Clock               ();
-use Sentry::Deadline            ();
+use Sentry::Logger              qw(logger);
 use Sentry::Process             ();
 use Sentry::Transport::Response ();
+use Sentry::Transport::Retry    ();
 use Sentry::Transport::Timeout  ();
 use Sentry::Util                qw(as_sdk_io);
+use Time::HiRes                 ();
 
 # Posts requests (Sentry::Transport::Request) right away and waits for the
 # response: works in every process, forked children and event loops included
@@ -83,33 +85,53 @@ sub close_idle ($self) {
   return;
 }
 
-# Returns the requests that were rejected: none, all are sent
+# Returns the requests that were rejected: none, all are sent. A request
+# failing without response may be sent again (Sentry::Transport::Retry),
+# all attempts within the time the first one alone may take.
 sub send ($self, @requests) {
   for my $request (@requests) {
-    $self->close_idle;
-    my $client = $self->_client;
-    $client->timeout(Sentry::Transport::Timeout->new(
-      deadline => Sentry::Deadline->earliest(
-        Sentry::Deadline->after($self->timeout),
-        $request->deadline
-      )
-    ));
-    my $response = as_sdk_io(sub {
-      $client->post(
-        $request->url,
-        {
-          headers => $request->headers,
-          content => $request->body,
-
-          # Only status and headers count. The body is dropped: kept, the
-          # endpoint could fill the memory until the deadline.
-          data_callback => sub { },
-        }
+    my $response = $self->_post($request);
+    while (defined(my $pause = $request->retry_pause($response))) {
+      logger->log(
+        sprintf(
+          'Sending %s failed: %s, retrying in %.1fs',
+          $request->description, $response->description, $pause
+        ),
+        __PACKAGE__
       );
-    });
-    $self->_used_at(Sentry::Clock::monotonic());
-    $request->respond(_response($response));
+      $self->_pause($pause);
+      $response = $self->_post($request);
+    }
+    $request->respond($response);
   }
+  return;
+}
+
+sub _post ($self, $request) {
+  $self->close_idle;
+  my $client = $self->_client;
+  $client->timeout(Sentry::Transport::Timeout->new(
+    deadline => $request->attempt_deadline($self->timeout)
+  ));
+  my $response = as_sdk_io(sub {
+    $client->post(
+      $request->url,
+      {
+        headers => $request->headers,
+        content => $request->body,
+
+        # Only status and headers count. The body is dropped: kept, the
+        # endpoint could fill the memory until the deadline.
+        data_callback => sub { },
+      }
+    );
+  });
+  $self->_used_at(Sentry::Clock::monotonic());
+  return _response($response);
+}
+
+sub _pause ($self, $seconds) {
+  Time::HiRes::sleep($seconds);
   return;
 }
 
@@ -120,10 +142,67 @@ use constant {
   _INTERNAL_ERROR_REASON => 'Internal Exception',
 };
 
+# The errors of HTTP::Tiny that may be gone a moment later: connecting (see
+# Sentry::Transport::Retry), the connection reset or closed without
+# response, the timeout. Not those the SDK causes itself (max_size, a
+# missing IO::Socket::SSL) nor TLS failures, which would happen again.
+use constant _TRANSIENT_ERROR => qr{
+  \A(?:
+    Socket\ closed\ by\ remote\ server|
+    Could\ not\ (?:read\ from|write\ to)\ (?:SSL\ )?socket|
+    Unexpected\ end\ of\ stream|
+    Timed\ out\ while\ waiting\ for\ socket
+  )
+}x;
+
+# The errors HTTP::Tiny reports for what the SDK or HTTP::Tiny itself got
+# wrong or lacks. Those of the configuration (URL, proxy, TLS modules,
+# certificates) fail every envelope alike; the others (headers, the body,
+# the limit of what it keeps, max_size) one envelope.
+use constant _MISCONFIGURED => qr{
+  \A(?:
+    Unsupported\ URL\ scheme|
+    Cannot\ parse\ URL|
+    \S+\ URL\ must\ be\ in\ format|
+    No\ https?_proxy\ defined|
+    Can't\ proxy\ https\ over\ https|
+    \S+\ [\d.]+\ must\ be\ installed\ for\ https\ support|
+    SSL_ca_file\ .*\ not\ found\ or\ not\ readable|
+    Couldn't\ find\ a\ CA\ bundle
+  )
+}x;
+use constant _ENVELOPE_ERROR => qr{
+  \A(?:
+    The\ 'Host'\ header\ must\ not\ be\ provided|
+    Invalid\ HTTP\ header\ field|
+    Wide\ character|
+    Size\ of\ response\ body\ exceeds
+  )
+}x;
+
+sub _is_transient ($error) {
+  my ($connecting) = $error =~ /\ACould not connect to '[^']*': (.*?)\n?\z/s;
+  return Sentry::Transport::Retry->is_socket_error($connecting)
+    if defined $connecting;
+  return !!($error =~ _TRANSIENT_ERROR);
+}
+
 sub _response ($response) {
-  return Sentry::Transport::Response->new(error => $response->{content})
-    if $response->{status} == _INTERNAL_ERROR_STATUS
-    && $response->{reason} eq _INTERNAL_ERROR_REASON;
+  if ( $response->{status} == _INTERNAL_ERROR_STATUS
+    && $response->{reason} eq _INTERNAL_ERROR_REASON) {
+    my $error = $response->{content};
+    return Sentry::Transport::Response->new(
+      error         => $error,
+      sdk_error     => !!1,
+      misconfigured => !!1
+    ) if $error =~ _MISCONFIGURED;
+    return Sentry::Transport::Response->new(error => $error, sdk_error => !!1)
+      if $error =~ _ENVELOPE_ERROR;
+    return Sentry::Transport::Response->new(
+      error     => $error,
+      transient => _is_transient($error),
+    );
+  }
 
   my $headers = $response->{headers};
   return Sentry::Transport::Response->new(
@@ -156,7 +235,9 @@ Sentry::Transport::Sender::HttpTiny - Internal: posts envelopes with HTTP::Tiny
 Internal sender of L<Sentry::Transport::Http>. Sends each request right
 away and waits for the response, at most C<timeout> seconds for the request
 as a whole (connect, TLS handshake, sending, response), through the proxy
-and with the certificates of its L<Sentry::Transport::Connection>.
-Certificates are always verified; redirects are not followed.
+and with the certificates of its L<Sentry::Transport::Connection>. A
+request failing without response for a transient reason is sent again,
+waiting for its L<Sentry::Transport::Retry> to pause, all attempts within
+the time the first one alone may take. Certificates are always verified; redirects are not followed.
 
 =cut

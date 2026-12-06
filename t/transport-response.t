@@ -18,4 +18,14 @@ subtest 'errors keep no credentials' => sub {
     . ' Invalid HTTP header field value (X-Sentry-Auth): Sentry sentry_key=key, sentry_secret=[Filtered]';
 };
 
+subtest 'only failures without response are transient' => sub {
+  is_deeply [
+    map { Sentry::Transport::Response->new(%$_)->is_transient }
+      { error => 'Connection refused', transient => !!1 },
+    { error  => 'Size of response body exceeds the maximum' },
+    { status => 503, error => 'Service Unavailable', transient => !!1 },
+    ],
+    [!!1, !!0, !!0];
+};
+
 done_testing;

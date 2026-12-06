@@ -41,6 +41,7 @@ use constant SENTRY_MODULES => [
     Transport/RateLimits
     Transport/Request
     Transport/Response
+    Transport/Retry
     Transport/Sender/HttpTiny
     Transport/Sender/Mojo
     Transport/SenderProcess/Frame

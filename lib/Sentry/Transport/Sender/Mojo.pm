@@ -6,6 +6,7 @@ use Sentry::Deadline            ();
 use Sentry::Logger              qw(logger);
 use Sentry::Process             ();
 use Sentry::Transport::Response ();
+use Sentry::Transport::Retry    ();
 
 # Posts requests (Sentry::Transport::Request) in the background of a running
 # Mojo::IOLoop, so that a worker serving many requests on one loop does not
@@ -239,22 +240,7 @@ sub send ($self, @requests) {
     my $pending = $Requests->get;
     my $id      = ++$Last_id;
     $pending->{$id} = Sentry::Deadline->after(_GIVE_UP_AFTER);
-    my $posted = eval {
-      $self->_http->post(
-        $request->url => $request->headers,
-        $request->body,
-        sub ($ua, $tx) {
-
-          # A request of the parent process or of a loop since reset
-          return unless $pending == $Requests->get;
-
-          delete $pending->{$id};
-          $request->respond(_response($tx));
-        }
-      );
-      1;
-    };
-    next if $posted;
+    next if eval { $self->_post($request, $pending, $id); 1 };
 
     my $error = $@;
     delete $pending->{$id};
@@ -264,20 +250,106 @@ sub send ($self, @requests) {
   return @rejected;
 }
 
-# A response it cannot read counts as failed request
+# A request failing without response may be posted again after a pause
+# (Sentry::Transport::Retry), on a timer: the loop goes on meanwhile. It
+# stays pending until it is done.
+sub _post ($self, $request, $pending, $id) {
+  $self->_http->post(
+    $request->url => $request->headers,
+    $request->body,
+    sub ($ua, $tx) {
+
+      # A request of the parent process or of a loop since reset
+      return unless $pending == $Requests->get;
+
+      my $response = _response($tx);
+      return if $self->_retry_later($request, $pending, $id, $response);
+
+      delete $pending->{$id};
+      $request->respond($response);
+    }
+  );
+  return;
+}
+
+# Whether the request is to be posted again. In a callback of the loop,
+# which a failure must not reach: the request then ends.
+sub _retry_later ($self, $request, $pending, $id, $response) {
+  my $scheduled = eval {
+    my $pause = $request->retry_pause($response) // return undef;
+    logger->log(
+      sprintf(
+        'Sending %s failed: %s, retrying in %.1fs',
+        $request->description, $response->description, $pause
+      ),
+      __PACKAGE__
+    );
+    $pending->{$id} = Sentry::Deadline->after($pause + _GIVE_UP_AFTER);
+    $self->_later($pause,
+      sub { $self->_retry($request, $pending, $id, $response) });
+    $pause;
+  };
+  logger->error("Retrying failed: $@", __PACKAGE__)
+    if !defined $scheduled && $@;
+  return defined $scheduled;
+}
+
+# On a timer, where dying would reach the loop: a failure ends the request
+# with the response that made it retry
+sub _retry ($self, $request, $pending, $id, $failed) {
+  return unless $pending == $Requests->get;
+  return if eval { $self->_post($request, $pending, $id); 1 };
+
+  __PACKAGE__->disable("Sending again failed: $@");
+  delete $pending->{$id};
+  $request->respond($failed);
+  return;
+}
+
+sub _later ($self, $seconds, $cb) {
+  Mojo::IOLoop->timer($seconds => $cb);
+  return;
+}
+
+# A response it cannot read counts as failure of the SDK: its API drifted
 sub _response ($tx) {
   my $response = eval { _read_response($tx) };
   return $response if $response;
 
   __PACKAGE__->disable("Reading the response failed: $@");
-  return Sentry::Transport::Response->new(error => 'unreadable response');
+  return Sentry::Transport::Response->new(
+    error     => 'unreadable response',
+    sdk_error => !!1
+  );
+}
+
+# The errors of Mojo::UserAgent that may be gone a moment later: connecting
+# (see Sentry::Transport::Retry) and its timeout, the connection closed
+# without response, the timeouts. Not failed name resolution, TLS failures
+# nor limits.
+use constant _TRANSIENT_ERROR => qr{
+  \A(?:
+    Connect\ timeout|
+    Premature\ connection\ close|
+    Inactivity\ timeout|
+    Request\ timeout
+  )\z
+}x;
+
+sub _is_transient ($error) {
+  return !!0 if !defined $error;
+  my ($socket_error) = $error =~ /\ACan't connect: (.*)\z/s;
+  return Sentry::Transport::Retry->is_socket_error($socket_error // $error)
+    || !!($error =~ _TRANSIENT_ERROR);
 }
 
 sub _read_response ($tx) {
-  my $res = $tx->res;
+  my $res   = $tx->res;
+  my $error = ($res->error // {})->{message};
   return Sentry::Transport::Response->new(
     status      => $res->code,
-    error       => ($res->error // {})->{message},
+    error       => $error,
+    transient   => _is_transient($error),
     rate_limits => $res->headers->header('X-Sentry-Rate-Limits'),
     retry_after => $res->headers->header('Retry-After'),
   );
@@ -314,7 +386,9 @@ Internal sender of L<Sentry::Transport::Http>. Inside a running
 L<Mojo::IOLoop>, envelopes are posted with L<Mojo::UserAgent> without
 waiting for the response, at most 30 at a time, through the proxy and with
 the certificates of its L<Sentry::Transport::Connection>. Redirects are not
-followed. If the API it relies on is missing or fails, it warns once and
+followed. A request failing without response for a transient reason is
+posted again once its L<Sentry::Transport::Retry> paused, on a timer of
+the loop, and counts as pending until then. If the API it relies on is missing or fails, it warns once and
 the blocking sender sends everything.
 
 Certificates are verified: C<insecure> is off whatever C<MOJO_INSECURE>
