@@ -377,7 +377,7 @@ span, which carries the request, tags and contexts), C<start_timestamp>,
 C<end_timestamp>, C<attributes> (plain values) and C<links>; change it in
 place, the return value is ignored. Called for every span that ended,
 after the attributes of the client and the scopes are set and before the
-attributes are scrubbed and passed to L<Sentry::SDK/"before_send_span">.
+span is passed to L<Sentry::SDK/"before_send_span">.
 A span cannot be dropped: an integration not wanting some spans does not
 start them. If it dies, the span is sent as the integration left it, with
 an error in the log naming the integration.

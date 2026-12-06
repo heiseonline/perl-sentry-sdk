@@ -782,8 +782,8 @@ Revision history for Sentry-SDK
       .AspNetCore.Identity.*, .AspNetCore.Cookies and .ASPXAUTH, CAS'
       CASTGC, and names ending in ticket or tkt (mod_auth_tkt's auth_tkt).
       The session cookie of Mojolicious::Plugin::SentrySDK is filtered in
-      all data of the events and logs of a request, not only in its
-      request data.
+      all the SDK collects of a request (breadcrumbs, span attributes),
+      not only in its request data.
     - Credentials were sent where they were no value of a sensitive name:
       a URL with user info (https://user:password@..., a connection string
       such as postgres://user:password@...) or a token in its query held
@@ -827,16 +827,11 @@ Revision history for Sentry-SDK
       pipelines other than $match were shown unmasked, e.g. the place of a
       $geoNear or the terms of a $search. All stages keep only their field
       names now, $limit and $skip their number.
-    - The attributes of logs and metrics are scrubbed like the extra data
-      of events (denylist, event_scrubber), before before_send_log and
-      before_send_metric: logger->info("...", { password => ... }) sent the
-      password.
     - A log or metric whose attributes held a cyclic structure (a tree
       whose nodes point back to their parent) hung the process: scrubbing
       recursed endlessly. Their references are normalized like event data
       now, cycles broken and objects (e.g. a URI) turned into their string
-      or TO_JSON data, before they are scrubbed; Sentry::DataScrubber breaks
-      cycles itself as well. Attributes that are no hash are left out.
+      or TO_JSON data; Sentry::DataScrubber breaks cycles itself as well. Attributes that are no hash are left out.
 
     Grouping
 

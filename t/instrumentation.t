@@ -8,14 +8,16 @@ use Local::Scopes               qw(fresh_scopes);
 use Sentry::Client              ();
 use Sentry::Instrumentation     ();
 use Sentry::Instrumentation::Db ();
-use Sentry::Instrumentation::Patcher ();
-use Sentry::Integration              ();
-use Sentry::Integration::Base        ();
-use Sentry::Scope                    ();
-use Sentry::SDK                      ();
-use Sentry::Test                     ();
-use Sentry::Tracing::Span            ();
-use Sentry::Transport::Memory        ();
+use Sentry::Instrumentation::Patcher               ();
+use Sentry::Instrumentation::Web::Request          ();
+use Sentry::Instrumentation::Web::RequestData::Env ();
+use Sentry::Integration                            ();
+use Sentry::Integration::Base                      ();
+use Sentry::Scope                                  ();
+use Sentry::SDK                                    ();
+use Sentry::Test                                   ();
+use Sentry::Tracing::Span                          ();
+use Sentry::Transport::Memory                      ();
 
 {
 
@@ -211,6 +213,22 @@ describe 'Data an integration collects' => sub {
         message  => "Fetched $scrubbed",
         data     => { password => '[Filtered]', url => $scrubbed },
       }];
+  };
+
+  # Its name may be any, only the framework knows it
+  it 'has the session cookie of the request being served filtered' => sub {
+    Sentry::Scope->get_isolation_scope->request(
+      Sentry::Instrumentation::Web::Request->new(
+        data => Sentry::Instrumentation::Web::RequestData::Env->new(
+          session_cookie => 'my_app'
+        )
+      )
+    );
+    Sentry::Instrumentation->new->add_breadcrumb(
+      { category => 'remote', data => { my_app => 'abc', lang => 'de' } });
+
+    is_deeply(Sentry::Scope->get_isolation_scope->breadcrumbs->[-1]{data},
+      { my_app => '[Filtered]', lang => 'de' });
   };
 
   it 'is scrubbed in the attributes of spans' => sub {

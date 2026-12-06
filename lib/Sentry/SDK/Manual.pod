@@ -1034,8 +1034,7 @@ Order for errors: L<Sentry::SDK/"sample_rate"> and
 L<Sentry::SDK/"ignore_errors">, then the event processors and the
 scrubbing, then C<before_send>; a C<before_send> that dies drops the event
 and logs the error. Spans: L<Sentry::SDK/"ignore_spans"> when they start,
-the scrubbing when they end, then C<before_send_span>, which cannot drop
-them. Whatever is dropped is counted in Sentry's statistics (see
+then C<before_send_span> when they end, which cannot drop them. Whatever is dropped is counted in Sentry's statistics (see
 L<Sentry::SDK/"send_client_reports">).
 
 Single integrations are turned off with
@@ -1055,8 +1054,8 @@ By default, events carry no personal data the SDK collects itself:
 request data leaves out cookies, client IP addresses and the headers of
 authenticating proxies; credentials (passwords, tokens, session ids,
 authorization headers...) are always replaced by C<[Filtered]> in what the
-SDK collects (request data, breadcrumbs, spans, variables in stack traces,
-the parameters of log templates); the ids and tokens in cache and Redis
+SDK collects (request data, breadcrumbs, spans, what the logging
+integrations log, variables in stack traces); the ids and tokens in cache and Redis
 keys become C<*>. What the application sets, e.g. with C<set_user>,
 C<set_extra>, C<set_context> or as attributes of logs and metrics, is sent
 as it is, as Sentry's specification demands; filter it in C<before_send>
@@ -1099,9 +1098,10 @@ without C<send_default_pii>.
 
   Sentry::SDK->init({ event_scrubber => 0 });
 
-Turns off the scrubbing of events, spans and log bodies, e.g. where
-breadcrumb data holds a key named like a credential that is none. Request
-data is scrubbed anyway. An own L<Sentry::DataScrubber> (or any object
+Turns off the scrubbing of the variables in stack traces, e.g. where one
+is named like a credential that is none. What the SDK collects otherwise
+(request data, breadcrumbs, spans, logged messages) is scrubbed anyway, by
+L</denylist> and its kin. An own L<Sentry::DataScrubber> (or any object
 with an C<event> method) replaces the scrubber.
 
 =item max_request_body_size

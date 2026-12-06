@@ -1533,8 +1533,7 @@ L</before_send_log> or L</before_send_metric> to filter them. Strings match
 names equal to them apart from case and
 separators, regexes are matched against the name. The session cookie of
 L<Mojolicious::Plugin::SentrySDK>, whatever its name, is filtered
-automatically in what the SDK collects of its requests, and in the
-parameters of their logs.
+automatically in what the SDK collects of its requests.
 
 Lists of named arguments (C<< (user => 'jane', password => '...') >>) are
 scrubbed like hashes. Values are inspected for a few forms of credentials
@@ -1918,8 +1917,9 @@ fields C<timestamp>, C<level> (C<trace>, C<debug>, C<info>, C<warn>,
 C<error>, C<fatal>), C<severity_number>, C<body>, C<trace_id>, C<span_id>
 (while a span is active) and C<attributes>, a hash of the values as
 they were set, also those of the scopes (a value with its unit as a hash
-of C<value> and C<unit>); only the body and the parameters of a template
-are scrubbed (see L</denylist>). The hint is empty.
+of C<value> and C<unit>). Logs of the application are not scrubbed, those
+of the logging integrations were when they were logged (see
+L</denylist>). The hint is empty.
 
 =head3 before_send_metric
 
@@ -2358,9 +2358,9 @@ with the template as C<message>, the parameters as C<params> and the text
 as C<formatted>, which L</before_send> can change, e.g. to remove a
 parameter; such an event has no C<message>. The parameters are data of
 the event like C<extra>, limited by L</max_value_length> and the other
-limits. Scrubbing by name (see L</denylist>) does not apply, they have
-none: like the text of the message, they are scrubbed by their form only
-(see L<Sentry::DataScrubber/"text">).
+limits. Like the text of the message, they are sent as given, as the
+spec demands for what the application sets
+(L<user-set data|https://develop.sentry.dev/sdk/foundations/client/data-collection/#user-set-data-scrubbing>).
 
 A list is always the parameters, the capture context is never one. A
 template that does not match its parameters is sent formatted as well as

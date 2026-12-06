@@ -347,7 +347,6 @@ sub _parameterize ($name, $source) {
   return join '/', map { parameterize_segment($_) } split m{/}, $name, -1;
 }
 
-# A failing SDK must not change what the application does
 1;
 
 =encoding utf8

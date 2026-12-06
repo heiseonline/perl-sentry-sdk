@@ -1234,8 +1234,8 @@ span (C<undef> without tracing or span).
   my @names = $scope->session_cookie;
 
 The name of the session cookie of the request being served, if its
-framework tells it (see L<Sentry::Instrumentation::Web::RequestData>), for the scrubbing
-of events and logs; an empty list otherwise.
+framework tells it (see L<Sentry::Instrumentation::Web::RequestData>), for the
+scrubbing of what the SDK collects; an empty list otherwise.
 
 =head2 start_span
 

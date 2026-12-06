@@ -241,18 +241,18 @@ flowchart LR
 
   subgraph spans["Spans"]
     direction LR
-    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>scrubbing<br/>before_send_span"] --> s3["buffer per trace"]
+    s1["span starts<br/>traces_sampler<br/>ignore_spans"] --> s2["span ends<br/>before_send_span"] --> s3["buffer per trace"]
     s4["ignore_current_request"] -. "drops the request's spans" .-> s3
   end
 
   subgraph telemetry["Logs and metrics"]
     direction LR
-    t1["scrubbing"] --> t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
+    t2["before_send_log<br/>before_send_metric"] --> t3["batch"]
   end
 
   scopes -.-> e1
   scopes -.-> s2
-  scopes -.-> t1
+  scopes -.-> t2
   e6 --> transport
   s3 --> transport
   t3 --> transport
