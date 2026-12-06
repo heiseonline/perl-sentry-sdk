@@ -27,7 +27,8 @@ changes in [Changes](Changes).
 9. Tests use `Sentry::Test` ([more](#tests)).
 10. Allow `/api/<project>/envelope/`; `ca_certs` replaces `MOJO_CA_FILE`;
     `flush` before `POSIX::_exit` or `exec` ([more](#sending)).
-11. `DEBUG` is no longer read, use `SENTRY_DEBUG`
+11. `init` dies on invalid option values, also of `SENTRY_*` variables;
+    `DEBUG` is no longer read, use `SENTRY_DEBUG`
     ([more](#options-and-debugging)).
 12. Sessions, local variables and more spans are sent by default
     ([more](#new-data-by-default)).
@@ -130,7 +131,8 @@ Sentry stays in `before_send` for their errors; their spans are dropped by:
 - `traces_sampler`, which decides per root span and gets the request:
   `url.full` (without query), `url.query`, `http.request.method` and
   `http.request.header.<name>` (lowercase name, list of values). It
-  returns a rate from 0 to 1.
+  returns a number from 0 to 1; booleans and `undef` sample nothing, with
+  a warning. `parent_sample_rate` is the rate of an incoming trace.
 - `ignore_spans`, by span name (`GET /health`) or attributes.
 - `Sentry::SDK->ignore_current_request`, for decisions taken later in the
   request, e.g. by run mode.
@@ -158,6 +160,19 @@ Sentry::SDK->ignore_current_request if $run_mode eq 'ping';
 
 `before_send_span` changes the name and attributes of spans, but cannot
 drop them.
+
+### Outgoing requests
+
+Outgoing HTTP requests carry `baggage` besides `sentry-trace` (as in 1.x),
+with release, environment and the name of the root span, now from
+`HTTP::Tiny` and other clients, too. `trace_propagation_targets` limits
+them: a string matches URLs containing it, a regex is stricter.
+
+```perl
+Sentry::SDK->init({
+  trace_propagation_targets => [qr{\Ahttps://api\.example\.com(?:[:/]|\z)}],
+});
+```
 
 ## Hooks and capturing
 
@@ -210,6 +225,9 @@ Both only filter what the SDK collects (request data, breadcrumb and span
 data, local variables). What the application sets itself (`set_user`,
 `set_extra`, `set_context`, tags) is sent as set; filter it in
 `before_send`.
+
+Form and JSON bodies are sent up to `max_request_body_size`: `medium`
+(default, 10 KB), `small`, `always` or `none`.
 
 ## Names in Sentry
 
@@ -299,10 +317,14 @@ POSIX::_exit(0);
 
 ## Options and debugging
 
-- Options are checked at `init`: invalid values fall back to the default
-  and unknown options are dropped, each with a warning; with `debug`,
-  unknown options make `init` die. `init` no longer changes the hash it
-  gets.
+- Options are checked at `init`: an invalid value, also of a `SENTRY_*`
+  variable such as `SENTRY_TRACES_SAMPLE_RATE`, makes it die with the
+  option, the value and what it takes. Unknown options are dropped with a
+  warning (with `debug`, `init` dies). `init` no longer changes the hash
+  it gets.
+- `CGI::Application::Plugin::Sentry` catches that in the request, logs it
+  and serves the request without Sentry. Call `Sentry::SDK->init` at
+  startup to have a misconfiguration stop the process.
 - `get_options` returns a read-only object with a method per option.
 
   ```perl
