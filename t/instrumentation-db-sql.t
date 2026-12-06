@@ -2,7 +2,8 @@ use FindBin ();
 use lib "$FindBin::RealBin/lib";
 use Local::Spec;
 
-use Sentry::Instrumentation::Db::Sql qw(parameterize_sql sql_operation);
+use Sentry::Instrumentation::Db::Sql
+  qw(parameterize_sql sql_operation sql_tables);
 
 describe 'Sentry::Instrumentation::Db::Sql' => sub {
   describe 'parameterize_sql' => sub {
@@ -188,6 +189,132 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         '',
         ),
         [undef, undef, undef, undef, undef, undef];
+    };
+  };
+  describe 'sql_tables' => sub {
+    # The tables of each statement, by statement
+    my $tables = sub ($system, @statements) {
+      return { map { ($_ => sql_tables($_, $system)) } @statements };
+    };
+
+    it 'finds the tables of reads and writes, sorted, once each' => sub {
+      is_deeply $tables->(
+        'postgresql',
+        'SELECT o.id, c.name FROM orders o JOIN customers AS c ON c.id = o.customer_id',
+        'SELECT * FROM orders WHERE id IN (SELECT order_id FROM order_lines)',
+        'INSERT INTO orders (id) SELECT id FROM drafts',
+        'UPDATE orders SET total = ? WHERE id = ?',
+        'DELETE FROM orders USING customers c, carts WHERE ?',
+        'SELECT * FROM a, b AS y, c z WHERE a.id = b.id',
+        'SELECT * FROM orders o LEFT JOIN orders p ON p.id = o.parent_id',
+        'DROP TABLE IF EXISTS imports, exports',
+        ),
+        {
+          'SELECT o.id, c.name FROM orders o JOIN customers AS c ON c.id = o.customer_id'
+          => [qw(customers orders)],
+          'SELECT * FROM orders WHERE id IN (SELECT order_id FROM order_lines)'
+          => [qw(order_lines orders)],
+          'INSERT INTO orders (id) SELECT id FROM drafts' =>
+          [qw(drafts orders)],
+          'UPDATE orders SET total = ? WHERE id = ?'            => ['orders'],
+          'DELETE FROM orders USING customers c, carts WHERE ?' =>
+          [qw(carts customers orders)],
+          'SELECT * FROM a, b AS y, c z WHERE a.id = b.id' => [qw(a b c)],
+          'SELECT * FROM orders o LEFT JOIN orders p ON p.id = o.parent_id' =>
+          ['orders'],
+          'DROP TABLE IF EXISTS imports, exports' => [qw(exports imports)],
+        };
+    };
+
+    it 'finds the tables of subqueries and joins in parentheses' => sub {
+      is_deeply $tables->(
+        'postgresql',
+        'SELECT * FROM a, (SELECT * FROM b) x, c',
+        'SELECT * FROM ((a JOIN b ON a.id = b.id)) JOIN c ON ?',
+        'SELECT * FROM a LEFT JOIN (b JOIN c ON b.id = c.id) ON ?',
+        'SELECT * FROM a, LATERAL (SELECT * FROM b) x',
+        'SELECT * FROM a JOIN b USING (id)',
+        ),
+        {
+          'SELECT * FROM a, (SELECT * FROM b) x, c' => [qw(a b c)],
+          'SELECT * FROM ((a JOIN b ON a.id = b.id)) JOIN c ON ?' =>
+          [qw(a b c)],
+          'SELECT * FROM a LEFT JOIN (b JOIN c ON b.id = c.id) ON ?' =>
+          [qw(a b c)],
+          'SELECT * FROM a, LATERAL (SELECT * FROM b) x' => [qw(a b)],
+          'SELECT * FROM a JOIN b USING (id)'            => [qw(a b)],
+        };
+    };
+
+    # As Relay names them: the last part, lower case
+    it 'takes the name of qualified and quoted tables, in lower case' => sub {
+      is_deeply $tables->(
+        'postgresql',
+        'SELECT * FROM shop.Orders',
+        'SELECT * FROM "Shop"."Order Lines"',
+        'SELECT * FROM "say ""hi"""',
+        'UPDATE ONLY prices SET a = ?',
+        'CREATE TABLE IF NOT EXISTS imports (a INT, b INT)',
+        'SELECT a.from FROM t1 a',
+        ),
+        {
+          'SELECT * FROM shop.Orders'          => ['orders'],
+          'SELECT * FROM "Shop"."Order Lines"' => ['order lines'],
+          'SELECT * FROM "say ""hi"""'         => ['say "hi"'],
+          'UPDATE ONLY prices SET a = ?'       => ['prices'],
+          'CREATE TABLE IF NOT EXISTS imports (a INT, b INT)' => ['imports'],
+          'SELECT a.from FROM t1 a'                           => ['t1'],
+        };
+    };
+
+    # Double quotes are strings in MySQL, names after FROM in SQLite
+    it 'reads the quotes of the database' => sub {
+      is_deeply [
+        sql_tables('SELECT "me"."id" FROM "users" "me"',             'sqlite'),
+        sql_tables('UPDATE LOW_PRIORITY `shop`.`stock` SET a = "x"', 'mysql'),
+        ],
+        [['users'], ['stock']];
+    };
+
+    it
+      'takes no FROM of functions and comparisons, no variable for a table' =>
+      sub {
+        is_deeply $tables->(
+          'postgresql',
+          'SELECT EXTRACT(YEAR FROM created_at) FROM orders',
+          'SELECT TRIM(BOTH ? FROM name), SUBSTRING(sku FROM ?) FROM stock',
+          'SELECT * FROM orders WHERE a IS DISTINCT FROM b',
+          'INSERT INTO t VALUES (?) ON DUPLICATE KEY UPDATE a = ?',
+          'SELECT * FROM t FOR NO KEY UPDATE',
+          'SELECT x INTO @v FROM t',
+        ),
+        {
+          'SELECT EXTRACT(YEAR FROM created_at) FROM orders' => ['orders'],
+          'SELECT TRIM(BOTH ? FROM name), SUBSTRING(sku FROM ?) FROM stock' =>
+          ['stock'],
+          'SELECT * FROM orders WHERE a IS DISTINCT FROM b' => ['orders'],
+          'INSERT INTO t VALUES (?) ON DUPLICATE KEY UPDATE a = ?' => ['t'],
+          'SELECT * FROM t FOR NO KEY UPDATE'                      => ['t'],
+          'SELECT x INTO @v FROM t'                                => ['t'],
+        };
+      };
+
+    it 'finds none in statements without tables' => sub {
+      is_deeply $tables->(
+        'postgresql', 'SELECT 1', 'BEGIN', 'SELECT * FROM (SELECT 1) x', ''
+        ),
+        {
+          'SELECT 1'                   => [],
+          'BEGIN'                      => [],
+          'SELECT * FROM (SELECT 1) x' => [],
+          ''                           => []
+        };
+    };
+
+    it 'reads the start of long statements only' => sub {
+      my $values = join ', ', ('(?)') x 2000;
+      is_deeply sql_tables(
+        "INSERT INTO t VALUES $values; SELECT * FROM late"), ['t'];
     };
   };
 };

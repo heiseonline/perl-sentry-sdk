@@ -16,9 +16,10 @@ sub install ($self) {
     'start',
     sub ($integration, $orig, $ua, $tx, $cb = undef) {
 
-      # Requests to the Sentry server itself
+      # Requests to Sentry: with its auth header, or to the client's DSN
       return $orig->($ua, $tx, $cb)
-        if $tx->req->headers->header('x-sentry-auth');
+        if $tx->req->headers->header('x-sentry-auth')
+        || $integration->instrumentation->is_to_sentry($tx->req->url->to_abs);
 
       my $on_response = guarded(sub { $integration->_start($tx) }) // sub { };
 
@@ -50,7 +51,7 @@ use constant _USED_API => (
   ['Mojo::Message::Request',  qw(method url headers)],
   ['Mojo::Message::Response', qw(code)],
   ['Mojo::URL',               qw(to_abs to_string)],
-  ['Mojo::Headers',           qw(header)],
+  ['Mojo::Headers',           qw(header to_hash)],
 );
 
 sub incompatibility ($self, $module) {
@@ -85,9 +86,17 @@ sub _start ($self, $tx) {
       @scopes,
       sub {
         $http->record_response(
-          $died ? undef : $span, $request,
+          $died ? undef : $span,
+          $request,
           status    => $status,
           body_size => $status && $tx->res->headers->content_length,
+          for_event => sub {
+            return (
+              request_headers  => $req->headers->to_hash,
+              response_headers => $tx->res->headers->to_hash,
+              hint             => { request => $req, response => $tx->res },
+            );
+          },
         );
       }
     );
@@ -109,13 +118,12 @@ Sentry::Integration::MojoUserAgent - Spans and breadcrumbs for Mojo::UserAgent
 
 Enabled by default. Records blocking and non-blocking requests of
 L<Mojo::UserAgent> as span (op C<http.client>) and breadcrumb (category
-C<http>), with the attributes C<url.full> (in the breadcrumb C<url>),
-C<http.request.method>, C<http.query>, C<http.response.status_code> and
-C<http.response.body.size>; responses from 400 on and requests
-that fail get status C<error>. Non-blocking requests are recorded when the response arrives,
-their breadcrumb goes to the isolation scope that was in effect when the
-request was started. Credentials in URLs are filtered. Adds the C<sentry-trace> and C<baggage>
-headers, see L<Sentry::SDK/"trace_propagation_targets">.
+C<http>), see L<Sentry::SDK/"Outgoing HTTP requests">. Non-blocking
+requests are recorded when the response arrives, their breadcrumb goes to
+the isolation scope that was in effect when the request was started. A
+request to the application's own server (a relative URL) has no
+C<server.address> and C<server.port>. Adds the C<sentry-trace> and
+C<baggage> headers, see L<Sentry::SDK/"trace_propagation_targets">.
 
 =head1 ATTRIBUTES
 

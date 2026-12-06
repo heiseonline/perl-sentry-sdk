@@ -1127,10 +1127,12 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     my $ping = crumb(
       type     => 'http',
       category => 'http',
+      level    => 'info',
       data     => {
         url                         => '/ping',
         'http.request.method'       => 'GET',
         'http.response.status_code' => HTTP_OK,
+        'http.response.body.size'   => 4,
       }
     );
     is_matching [

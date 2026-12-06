@@ -58,6 +58,7 @@ sub _span_context ($self, $soap, $method) {
   my $client   = $soap->proxy;
   my $endpoint = $soap->endpoint // (blessed $client
       && $client->can('endpoint') ? $client->endpoint : undef);
+  my $scrubber = $self->instrumentation->scrubber;
   return {
     op          => 'rpc',
     description => $name,
@@ -65,7 +66,7 @@ sub _span_context ($self, $soap, $method) {
       'rpc.system.name' => 'soap',
       defined $name ? ('rpc.method' => $name) : (),
       defined $endpoint
-      ? ('url.full' => $self->instrumentation->scrubber->url($endpoint))
+      ? ('url.full' => $scrubber->outgoing_url($endpoint)->to_string)
       : (),
     },
   };
@@ -95,7 +96,8 @@ Enabled by default. Records every call of a remote method with
 L<SOAP::Lite> (C<< $soap->call('getQuote', ...) >>, C<< $soap->getQuote(...) >>
 and autodispatched calls) as span with op C<rpc>, named after the method,
 with the attributes C<rpc.system.name> (C<soap>), C<rpc.method> and C<url.full>, the
-endpoint without credentials and with sensitive query parameters filtered.
+endpoint recorded like the URLs of HTTP clients (see
+L<Sentry::SDK/"Outgoing HTTP requests">).
 Neither parameters nor results are recorded.
 
 The HTTP request of the call is a child span (op C<http.client>, by

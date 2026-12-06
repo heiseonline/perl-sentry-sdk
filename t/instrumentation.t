@@ -289,6 +289,7 @@ describe 'Parameterized forms an integration collects' => sub {
       {
         'db.system.name' => 'SELECT "Basic [Filtered]" FROM t',
         'db.query.text'  => $text,
+        'sentry.domain'  => ',t,',
       };
   };
 

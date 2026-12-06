@@ -1,9 +1,11 @@
 package Sentry::Instrumentation::HttpClient;
 use Sentry::Internal::Base 'Sentry::Instrumentation';
 
-use Sentry::Instrumentation::HttpClient::Request ();
-use Sentry::Scope                                ();
-use Sentry::Internal::Tracing::Baggage           qw(with_sentry_entries);
+use Sentry::Instrumentation::HttpClient::FailedRequests ();
+use Sentry::Instrumentation::HttpClient::Request        ();
+use Sentry::Internal::JSON                              qw(true);
+use Sentry::Scope                                       ();
+use Sentry::Internal::Tracing::Baggage                  qw(with_sentry_entries);
 
 # Its frames sit between the application and the code it calls: carp and
 # croak report the application's frames, as without the SDK
@@ -19,19 +21,35 @@ sub with_request_details ($class, $details, $code) {
   return $code->();
 }
 
-# An outgoing request as recorded: its URL without credentials, the query
-# apart and scrubbed, with the details of with_request_details
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/:
+# "Every HTTP client integration MUST exclude HTTP requests that match the
+# configured DSN": recorded, a request failing there would be sent to the
+# same endpoint again
+sub is_to_sentry ($self, $url) {
+  return
+    defined $url
+    && !!Sentry::Instrumentation::guarded(
+      sub { Sentry::Scope->get_client->is_sentry_url("$url") });
+}
+
+# An outgoing request as recorded: its URL scrubbed (see
+# Sentry::DataScrubber->outgoing_url), with the details of
+# with_request_details
 sub request ($self, $method, $url) {
   my $details = $Request_details // {};
-  my ($bare_url, $query)
-    = $self->scrubber(($details->{sensitive_query_parameters} // [])->@*)
-    ->url_and_query($url);
   return Sentry::Instrumentation::HttpClient::Request->new(
     method => $method,
-    url    => $bare_url,
-    query  => $query,
-    data   => $details->{data} // {},
+    url => $self->scrubber(($details->{sensitive_query_parameters} // [])->@*)
+      ->outgoing_url($url),
+    requested_url => "$url",
+    attributes    => $details->{attributes} // {},
+    exists $details->{records_failure}
+    ? (records_failure => !!$details->{records_failure})
+    : (),
     defined $details->{operation} ? (operation => $details->{operation}) : (),
+    $details->{take_breadcrumb}
+    ? (take_breadcrumb => $details->{take_breadcrumb})
+    : (),
   );
 }
 
@@ -41,38 +59,150 @@ sub request ($self, $method, $url) {
 # request, if any.
 sub propagate_trace ($self, $span, $url, $header) {
   Sentry::Instrumentation::guarded(sub {
-    return if !Sentry::Scope->get_client->should_propagate_trace($url);
+    my $client = Sentry::Scope->get_client;
+    return if !$client->should_propagate_trace($url);
 
     my ($trace_parent, $sampling_context)
       = Sentry::Scope->trace_propagation($span);
     $header->('sentry-trace' => $trace_parent);
     $header->(baggage =>
         with_sentry_entries(scalar $header->('baggage'), $sampling_context));
+    $header->(traceparent => _w3c_traceparent($trace_parent))
+      if $client->get_options->propagate_traceparent;
   });
   return;
 }
 
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagate-traceparent:
+# version 00, flags 01 if sampled, 00 if not or not decided
+sub _w3c_traceparent ($sentry_trace) {
+  my ($trace_id, $span_id, $sampled) = split /-/, $sentry_trace;
+  return join '-', '00', $trace_id, $span_id,
+    ($sampled // '') eq '1' ? '01' : '00';
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-breadcrumbs
+use constant {
+  _FIRST_INFO_STATUS    => 200,
+  _FIRST_WARNING_STATUS => 400,
+  _FIRST_ERROR_STATUS   => 500,
+};
+
 # The response to $request (a Sentry::Instrumentation::HttpClient::Request):
-# the HTTP status and body size of its span, if any, and the breadcrumb.
+# the HTTP status and body size of its span, if any, the breadcrumb, and
+# the error of a failed request (see capture_failed_requests).
 # %response: status (none without response: the integration sets the span's
-# status), body_size (the Content-Length) and data (more for the breadcrumb)
+# status), body_size (the Content-Length), data (more for the breadcrumb)
+# and for_event, code returning what the error of a failed request gets:
+# request_headers, response_headers and the hint (the client's request and
+# response objects)
 sub record_response ($self, $span, $request, %response) {
   my ($status, $body_size) = @response{qw(status body_size)};
+  $body_size
+    = defined $body_size && $body_size =~ /\A[0-9]+\z/ ? 0+ $body_size : undef;
   if ($span && $status) {
     $span->set_http_status($status);
-    $span->set_attribute('http.response.body.size' => 0+ $body_size)
-      if defined $body_size && $body_size =~ /\A[0-9]+\z/;
+
+    # As the JavaScript SDK records it
+    $span->set_attribute('http.response.body.size' => $body_size)
+      if defined $body_size;
   }
 
-  $self->add_breadcrumb({
+  my $level      = $status && _level($status);
+  my $breadcrumb = {
     type     => 'http',
     category => 'http',
-    data     => {
+    $level ? (level => $level) : (),
+    data => {
       $request->breadcrumb_data->%*,
-      $status ? ('http.response.status_code' => 0+ $status) : (),
+      $status            ? ('http.response.status_code' => 0+ $status) : (),
+      defined $body_size ? ('http.response.body.size'   => $body_size) : (),
       ($response{data} // {})->%*,
     },
-  });
+  };
+  if (my $take = $request->take_breadcrumb) {
+    $take->($breadcrumb);
+  } else {
+    $self->add_breadcrumb($breadcrumb);
+  }
+
+  # A relative URL is the application's own (e.g. Test::Mojo's requests):
+  # its errors are its own events already
+  $self->_capture_failed($request, $status, $body_size, $response{for_event})
+    if $status
+    && $request->records_failure
+    && defined $request->server_address
+    && Sentry::Instrumentation::HttpClient::FailedRequests->of_options(
+      Sentry::Scope->get_client->get_options)
+    ->captures($status, $request->requested_url);
+  return;
+}
+
+sub _level ($status) {
+  return 'error'   if $status >= _FIRST_ERROR_STATUS;
+  return 'warning' if $status >= _FIRST_WARNING_STATUS;
+  return 'info'    if $status >= _FIRST_INFO_STATUS;
+  return undef;
+}
+
+# The trace headers are the SDK's, not the application's: some clients
+# hand over the headers as sent, others those the application gave
+use constant _TRACE_HEADERS =>
+  { map { ($_ => 1) } qw(sentry-trace baggage traceparent) };
+
+sub _without_trace_headers ($headers) {
+  return $headers if !$headers;
+  return { map { ($_ => $headers->{$_}) }
+    grep { !_TRACE_HEADERS->{ lc $_ } } keys $headers->%* };
+}
+
+# https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/#http-client-errors:
+# a synthetic exception with the stack of the call (a snapshot), the
+# request and the response context. Unlike the spec, on by default: the
+# headers and the values of the query come only with send_default_pii.
+sub _capture_failed ($self, $request, $status, $body_size, $for_event) {
+  my %details    = $for_event ? $for_event->() : ();
+  my $scrubber   = $self->scrubber;
+  my $stacktrace = Sentry::Scope->get_client->current_stacktrace;
+  $stacktrace->snapshot(!!1);
+  # Headers name the user (cookies, IPs, user headers of proxies): personal
+  # data, as in the request data of web frameworks
+  my ($request_headers, $response_headers)
+    = $scrubber->send_default_pii
+    ? map { $_ && $_->%* ? $scrubber->headers($_) : undef }
+    _without_trace_headers($details{request_headers}),
+    $details{response_headers}
+    : ();
+  my $query = $scrubber->event_query($request->url->query);
+
+  Sentry::Scope->get_current_scope->capture_event(
+    {
+      level     => 'error',
+      exception => {
+        values => [{
+          type       => 'HTTPClientError',
+          value      => "HTTP Client Error with status code: $status",
+          mechanism  => { type => $self->origin, handled => true },
+          stacktrace => $stacktrace,
+        }]
+      },
+      request => {
+        method => $request->method,
+        url    => $request->bare_url,
+        defined $query && length $query ? (query_string => $query)      : (),
+        $request_headers                ? (headers => $request_headers) : (),
+      },
+      contexts => {
+        response => {
+          type        => 'response',
+          status_code => 0+ $status,
+          defined $body_size ? (body_size => $body_size)        : (),
+          $response_headers  ? (headers   => $response_headers) : (),
+        }
+      },
+    },
+    $details{hint} // {}
+  );
   return;
 }
 
@@ -119,27 +249,37 @@ L<Sentry::Instrumentation/"STABILITY">.
 
 =head1 METHODS
 
+=head2 is_to_sentry
+
+  return $orig->(@args) if $http->is_to_sentry($url);
+
+Whether C<$url> is an endpoint of the DSN (see L<Sentry::DSN/"is_endpoint">).
+Integrations leave such requests alone, no span, breadcrumb, trace headers
+or error event, as the
+L<HTTP client spec|https://develop.sentry.dev/sdk/foundations/client/integrations/http-client/>
+asks.
+
 =head2 request
 
   my $request = $http->request($method, $url);
 
 The request as recorded, a L<Sentry::Instrumentation::HttpClient::Request>:
-its URL without user info, query and fragment, the query apart, its
-sensitive parameters filtered, and the details of
-L</with_request_details>.
+its URL scrubbed (see L<Sentry::DataScrubber/"outgoing_url">), with the
+details of L</with_request_details>.
 
 =head2 propagate_trace
 
   $http->propagate_trace($span, $url, sub { $request->header(@_) });
 
 Adds the C<sentry-trace> and C<baggage> headers to an outgoing request if
-C<$url> matches L<Sentry::SDK/"trace_propagation_targets">. The callback
-returns the value of the header named by its first argument, or sets it to
-the second argument, like the C<header> methods of L<HTTP::Headers> and
-L<Mojo::Headers>. Entries of other vendors in an existing C<baggage> header
-are kept. C<$span> is the span of the request, if any; without one, the
-headers continue the active span or the trace of the isolation scope (see
-L<Sentry::SDK/"get_traceparent, get_baggage">).
+C<$url> matches L<Sentry::SDK/"trace_propagation_targets">, and the W3C
+C<traceparent> header with L<Sentry::SDK/"propagate_traceparent">. The
+callback returns the value of the header named by its first argument, or
+sets it to the second argument, like the C<header> methods of
+L<HTTP::Headers> and L<Mojo::Headers>. Entries of other vendors in an
+existing C<baggage> header are kept. C<$span> is the span of the request,
+if any; without one, the headers continue the active span or the trace of
+the isolation scope (see L<Sentry::SDK/"get_traceparent, get_baggage">).
 
 =head2 record_response
 
@@ -148,21 +288,40 @@ L<Sentry::SDK/"get_traceparent, get_baggage">).
     status    => $status,
     body_size => $content_length,
     data      => \%more_breadcrumb_data,
+    for_event => sub {
+      return (
+        request_headers  => \%request_headers,
+        response_headers => \%response_headers,
+        hint             => { request => $req, response => $res },
+      );
+    },
   );
 
 Records the response: the span (if any) gets the HTTP status and
 C<http.response.body.size>, if the C<Content-Length> is a number of bytes;
-the breadcrumb gets the status as C<http.response.status_code>, and the
-further C<data>. Without C<status> (the request failed without response),
-the breadcrumb has none and the span's status is left to the integration.
+the breadcrumb gets the status as C<http.response.status_code>, the body
+size, the further C<data> and a level by the status (C<info> for 2xx and
+3xx, C<warning> for 4xx, C<error> for 5xx). Without C<status> (the request
+failed without response), the breadcrumb has neither status nor level and
+the span's status is left to the integration.
+
+A response L<Sentry::SDK/"capture_failed_requests"> asks for becomes an
+error event; C<for_event> returns what it gets beyond the request as
+recorded: the headers of request (without the trace headers
+C<sentry-trace>, C<baggage> and C<traceparent>) and response (repeated
+ones as lists, sensitive ones filtered), sent only with
+L<Sentry::SDK/"send_default_pii">, and the hint (see L<Sentry::SDK/"before_send">).
+It is called only then.
 
 =head2 with_request_details
 
   my $result = Sentry::Instrumentation::HttpClient->with_request_details(
     {
       operation                  => 'query GetUser',
-      data                       => { 'graphql.operation.name' => 'GetUser' },
+      attributes                 => { 'graphql.operation.name' => 'GetUser' },
       sensitive_query_parameters => ['variables'],
+      take_breadcrumb            => sub ($breadcrumb) { ... },
+      records_failure            => 0,
     },
     sub { $client->send_over_http(...) }
   );
@@ -170,11 +329,15 @@ the breadcrumb has none and the span's status is left to the integration.
 For integrations of libraries that send their requests through an HTTP
 client (e.g. L<Sentry::Integration::GraphQLClient>): calls the code in the
 caller's context, and the HTTP client integrations add the details to the
-spans and breadcrumbs of the requests it starts (see L</request>). The
-values of the C<sensitive_query_parameters> in their URLs are filtered.
-The details apply to the requests started while the code runs: also to
-those that callbacks of an event loop it runs (e.g. a blocking
-Mojo::UserAgent request) start, not to those started by callbacks after it
-returned.
+requests it starts (see L</request>): the C<operation> to the names of
+their spans, the C<attributes> to the spans. The values of the
+C<sensitive_query_parameters> in their URLs are filtered. Instead of
+adding the breadcrumb of a request, they pass it to C<take_breadcrumb>,
+which may merge it into one of its own; with a false C<records_failure>,
+a failed response becomes no error event (the library records failures
+itself). The details apply to the requests
+started while the code runs: also to those that callbacks of an event loop
+it runs (e.g. a blocking Mojo::UserAgent request) start, not to those
+started by callbacks after it returned.
 
 =cut

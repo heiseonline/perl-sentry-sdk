@@ -7,14 +7,17 @@ use Sentry::Internal::Hook       qw(call_hook);
 use Sentry::Internal::JSON       qw(false true);
 use Sentry::Internal::Logger     qw(logger);
 use Sentry::Internal::Normalizer ();
-use Sentry::Internal::Try        qw(try_catch);
+use Sentry::Internal::Tracing::LegacyInsightsAttributes
+  qw(legacy_insights_attributes);
+use Sentry::Internal::Try qw(try_catch);
 
 # https://develop.sentry.dev/sdk/telemetry/spans/#single-span-processing-pipeline
 # What a client does with a span that ended (captureSpan): the attributes
 # every span gets (of the client and the scopes), the data of the scopes
 # the root span gets (contexts, request, tags), the integrations'
-# process_span, before_send_span (which cannot drop a span),
-# and into the buffer. What is not to be sent was never recorded (see
+# process_span, before_send_span (which cannot drop a span), the
+# attributes Sentry's Insights pages need (see
+# Sentry::Internal::Tracing::LegacyInsightsAttributes), and into the buffer. What is not to be sent was never recorded (see
 # ignore_spans), unless its root span was ignored later.
 
 # The client's options (read-only), its Sentry::Internal::Client::Sender and
@@ -57,6 +60,8 @@ sub capture ($self, $span, $scope, $client) {
 
   $payload->{attributes} = _normalized($options, $payload->{attributes});
   $payload = _before_send_span($options, $payload);
+  _set_missing($payload->{attributes},
+    legacy_insights_attributes($payload->{attributes}));
   $self->buffers->add(
     span => {
       payload      => _serialized($payload),
