@@ -14,7 +14,6 @@ use Sentry::Exception                      ();
 use Sentry::Grouping                       ();
 use Sentry::Hook                           qw(returned_event);
 use Sentry::Id::Event                      ();
-use Sentry::Integration                    ();
 use Sentry::JSON                           qw(false true);
 use Sentry::Logger                         qw(logger);
 use Sentry::Normalizer                     ();
@@ -40,7 +39,7 @@ use Sentry::Util qw(truncate without_empty);
 has options        => sub { die 'options is required' };
 has sender         => sub { die 'sender is required' };
 has release_health => sub { die 'release_health is required' };
-has integrations   => sub { [] };
+has integrations   => sub { die 'integrations is required' };
 
 # Errors and messages, and feedback, which is neither filtered nor sampled
 # and gets no stack trace or grouping of errors
@@ -246,7 +245,7 @@ sub _step_integrations ($self, $event, $capture) {
   my $client = $capture->client;
   return _processed($event, $capture->hint,
     map { _integration_processor($_, $client) }
-      $self->_processing_integrations->@*);
+      $self->integrations->overriding('process_event')->@*);
 }
 
 sub _integration_processor ($integration, $client) {
@@ -270,11 +269,6 @@ sub _step_global_processors ($self, $event, $capture) {
     map { ['A global event processor', $_] }
       Sentry::Scope::get_global_event_processors()->@*);
 }
-
-# Those overriding process_event: the others would return each event as is
-has _processing_integrations => sub ($self) {
-  Sentry::Integration->overriding($self->integrations, 'process_event');
-};
 
 # Each of [$name, $processor]. Undef drops the event; a processor that dies
 # or returns no event fails the step, named in the log (see run).
@@ -534,7 +528,7 @@ sub _default_contexts () {
 # read-only options, and hooks may change it. Like the official SDKs, only
 # integrations that instrument something are listed.
 sub _apply_integrations_metadata ($self, $event) {
-  my @integrations = Sentry::Integration->active($self->integrations);
+  my @integrations = $self->integrations->active;
   my %sdk          = ($event->{sdk} // {})->%*;
   $sdk{packages} = [map { ref eq 'HASH' ? +{%$_} : $_ } $sdk{packages}->@*]
     if ref $sdk{packages} eq 'ARRAY';

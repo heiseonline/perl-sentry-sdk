@@ -10,4 +10,4 @@ name = "Sentry-SDK"
 # also the style tests of xt/author, which judge with the repository's
 # configuration and the pinned tool versions
 [FileGatherer]
-exclude_match = ['^examples/', '^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^sentry-spec-compliance\.json$', '^xt/cookbook/']
+exclude_match = ['^tidy-all$', '^perlimports\.toml$', '^xt/author/', '^xt/mod_perl/', '^xt/e2e/', '^sentry-spec-compliance\.json$', '^xt/cookbook/']

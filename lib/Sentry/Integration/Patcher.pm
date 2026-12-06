@@ -37,10 +37,12 @@ our @CARP_NOT;
 # Runs $cb once $module is loaded: right away if it already is, otherwise
 # after the application requires it. Integrations must neither load modules
 # the application does not use nor depend on the order of `use` and init.
+# A module the hook is loading is in %INC while it compiles, e.g. when an
+# integration is loaded with a module the other one uses.
 sub when_loaded ($module, $cb) {
   my $file = _module_file($module);
 
-  if ($INC{$file}) {
+  if ($INC{$file} && !$Loading{$file}) {
     _run($module, $cb);
     return;
   }
@@ -53,7 +55,7 @@ sub when_loaded ($module, $cb) {
 # Modules found through a directory put in front of the hook (`use lib`
 # after init) never pass the hook; catch up with them here
 sub run_pending () {
-  for my $file (grep { $INC{$_} } keys %Pending) {
+  for my $file (grep { $INC{$_} && !$Loading{$_} } keys %Pending) {
     _run_callbacks($file);
   }
   return;
@@ -331,8 +333,10 @@ sub _inc_hook ($hook, $file) {
 
   # Load the module through the rest of @INC, then patch it. Errors of the
   # module itself propagate to the application's require.
-  local $Loading{$file} = 1;    ## no critic (Variables::ProhibitLocalVars)
-  require $file;
+  {
+    local $Loading{$file} = 1;    ## no critic (Variables::ProhibitLocalVars)
+    require $file;
+  }
   _run_callbacks($file);
 
   my $source = '1;';

@@ -1344,10 +1344,6 @@ describe 'Sentry::Client' => sub {
     };
   };
 
-  # Like the official SDKs: not those whose module the application never
-  # loaded
-  # Lookups by class and the integrations processing events are derived
-  # from them once
   it 'keeps its integrations: they cannot be replaced' => sub {
     my $integration = My::Integration::Idle->new;
     my $client      = Sentry::Client->new(
@@ -1359,12 +1355,15 @@ describe 'Sentry::Client' => sub {
       = eval { $client->integrations([My::Integration::Active->new]); 1 };
 
     is_deeply [
-      $replaced, $client->integrations,
+      $replaced,
+      [$client->integrations->all],
       $client->get_integration('My::Integration::Active')
       ],
       [undef, [$integration], undef];
   };
 
+  # Like the official SDKs: not those whose module the application never
+  # loaded
   it 'lists the active integrations in a copy of the sdk metadata' => sub {
     my $client = Sentry::Client->new(
       transport => $transport,
