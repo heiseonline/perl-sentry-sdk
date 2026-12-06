@@ -38,6 +38,29 @@ sub add_query_source ($self, $span) {
   return;
 }
 
+# https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization:
+# the name of a span holds no query whose literals were not replaced, as
+# server-side scrubbing leaves names alone
+sub span_name ($self, $data, $parameterized = undef) {
+  return $parameterized if defined $parameterized && length $parameterized;
+  return $data->{'db.query.summary'} if defined $data->{'db.query.summary'};
+
+  my ($target) = grep { defined && length } $data->@{
+    qw(db.collection.name db.stored_procedure.name db.namespace server.address)
+  };
+  my $operation = $data->{'db.operation.name'};
+  return "$operation $target" if defined $operation && defined $target;
+  return $target // $data->{'db.system.name'};
+}
+
+# The query as it is may hold any value of the application; the same
+# section allows it in db.query.text, which server-side scrubbing reads
+sub query_text ($self, $parameterized, $query) {
+  return Sentry::Scope->get_client->get_options->{send_default_pii}
+    ? $query
+    : $parameterized;
+}
+
 # https://conventions.sentry.dev/attributes/db/#db-query-parameter-key:
 # bind values by their 0-based position, as strings. References (arrays of
 # PostgreSQL, objects) are left to the normalizer of the attributes, whose
@@ -90,6 +113,25 @@ L<Sentry::SDK/"in_app_include, in_app_exclude">) to the span, as
 C<code.file.path>, C<code.line.number>, C<code.function> and
 C<code.namespace>. Call it from the code ending the span, while the
 application's call is still on the stack. Does nothing without span.
+
+=head2 span_name
+
+  my $name = $db->span_name(\%data, $parameterized_query);
+
+The name of a query's span, following
+L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>:
+the parameterized query if there is one, else the first of
+C<db.query.summary>, C<< <db.operation.name> <target> >>, the target
+(C<db.collection.name>, C<db.stored_procedure.name>, C<db.namespace> or
+C<server.address>) and C<db.system.name> in C<%data>. Never the query as
+the application ran it.
+
+=head2 query_text
+
+  my $text = $db->query_text($parameterized_query, $query);
+
+The C<db.query.text> of a span: the query as it is with
+L<Sentry::SDK/"send_default_pii">, else the parameterized one.
 
 =head2 query_parameters
 

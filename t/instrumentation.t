@@ -309,6 +309,66 @@ describe 'Sentry::Instrumentation::Db->query_parameters()' => sub {
   };
 };
 
+# https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization
+describe 'Sentry::Instrumentation::Db->span_name()' => sub {
+  my $db = Sentry::Instrumentation::Db->new;
+  my %data = (
+    'db.query.summary'         => 'SELECT users',
+    'db.operation.name'        => 'find',
+    'db.collection.name'       => 'users',
+    'db.stored_procedure.name' => 'import',
+    'db.namespace'             => 'shop',
+    'server.address'           => 'db.example.com',
+    'db.system.name'           => 'mongodb',
+  );
+  my sub without (@keys) {
+    my %rest = %data;
+    delete @rest{@keys};
+    return \%rest;
+  }
+
+  it 'is the parameterized query, else the first the spec lists' => sub {
+    is_deeply [
+      $db->span_name(\%data, 'SELECT * FROM users WHERE id = ?'),
+      $db->span_name(\%data),
+      $db->span_name(without('db.query.summary'), ''),
+      $db->span_name(without(qw(db.query.summary db.operation.name))),
+      $db->span_name(without(
+        qw(db.query.summary db.collection.name db.stored_procedure.name))),
+      $db->span_name(without(qw(db.query.summary db.collection.name
+        db.stored_procedure.name db.namespace))),
+      $db->span_name({
+        'db.operation.name' => 'find',
+        'db.system.name'    => 'mongodb',
+      }),
+      ],
+      [
+        'SELECT * FROM users WHERE id = ?', 'SELECT users',
+        'find users',                       'users',
+        'find shop',                        'find db.example.com',
+        'mongodb',
+      ];
+  };
+};
+
+describe 'Sentry::Instrumentation::Db->query_text()' => sub {
+  it 'is the query as it is only with send_default_pii' => sub {
+    my $text = sub ($pii) {
+      fresh_scopes(
+        Sentry::Client->new(_options => { send_default_pii => $pii }));
+      return Sentry::Instrumentation::Db->new->query_text(
+        'SELECT * FROM users WHERE id = ?',
+        'SELECT * FROM users WHERE id = 17'
+      );
+    };
+    is_deeply [$text->(0), $text->(1)],
+      [
+        'SELECT * FROM users WHERE id = ?',
+        'SELECT * FROM users WHERE id = 17'
+      ];
+  };
+};
+
 describe 'A call in a span of an integration' => sub {
   before each => sub {
     Sentry::Instrumentation::Patcher::restore_all();
