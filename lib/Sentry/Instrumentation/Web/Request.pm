@@ -11,6 +11,7 @@ use Sentry::Runtime                  ();
 use Sentry::Attributes               qw(header_attributes);
 use Sentry::Scope                    ();
 use Sentry::Session                  qw(REQUEST);
+use Sentry::Tracing::IgnoreSpans     qw(is_ignored_span);
 use Sentry::Tracing::NoopSpan        ();
 use Sentry::Transport::ClientReports qw(EVENT_PROCESSOR);
 use Sentry::Transport::Queue         ();
@@ -323,9 +324,22 @@ sub set_name ($self, $name, $source) {
   return $self if _rank($isolation->transaction_source) > _rank($source);
   $isolation->transaction_name(_parameterize($name, $source))
     ->transaction_source($source);
-  my $span = $self->span;
-  $span->set_name($isolation->transaction_name, $source) if $span;
+  my $span = $self->span or return $self;
+  $span->set_name($isolation->transaction_name, $source);
+  _ignore_route($span) if $source eq 'route';
   return $self;
+}
+
+# ignore_spans decides when a span starts, but a server integration starts
+# the request's before the framework knows its route: matched once it does,
+# the span is dropped with its children (counted as ignored)
+sub _ignore_route ($span) {
+  return if !$span->is_recording;
+  my $patterns = Sentry::Scope->get_client->get_options->{ignore_spans};
+  $span->ignore
+    if $patterns->@*
+    && is_ignored_span($patterns, $span->get_name, $span->get_attributes);
+  return;
 }
 
 use constant _RANK_OF_SOURCE =>

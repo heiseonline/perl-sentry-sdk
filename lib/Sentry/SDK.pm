@@ -1997,6 +1997,13 @@ decision, so that the services it calls do not record the trace either;
 an ignored child makes its children children of its parent. Each is counted as C<ignored> in the
 client reports.
 
+A request's root span renamed to its route once a framework knows it
+(e.g. a Mojolicious route, or the route resolver of
+L<Sentry::Integration::CGIApplication> under a server integration) is
+matched again with its new name: if a pattern matches, it is dropped with
+the spans it has so far, also counted as C<ignored>. Spans already sent
+and the decision passed on to the services called are beyond recall.
+
 =head3 trace_ignore_status_codes
 
   Sentry::SDK->init({ trace_ignore_status_codes => [404, [301, 303]] });

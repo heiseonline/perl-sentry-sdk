@@ -307,6 +307,12 @@ Revision history for Sentry-SDK
       integration (FastCGI, mod_perl, CGI, Plack) the server's root span
       has started with the URL, and the route renames it. It wins over the
       rule of CGI::Application::Dispatch.
+    - A request's root span renamed to its route (a Mojolicious route, the
+      CGI::Application route resolver under a server integration) is
+      matched against ignore_spans again: a pattern matching the route
+      drops it with its spans, counted as ignored. ignore_spans decides
+      when a span starts, but server integrations start the request's
+      before the framework knows the route.
     - context_tags names keys of the Log4perl MDC whose values become
       tags of errors and messages, over tags of the scopes
       (https://develop.sentry.dev/sdk/foundations/client/configuration/#log-context).

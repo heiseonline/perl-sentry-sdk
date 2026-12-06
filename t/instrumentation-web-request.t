@@ -292,6 +292,44 @@ describe 'Sentry::Instrumentation::Web::Request' => sub {
     };
   };
 
+  # Spec: telemetry/spans/#ignorespans decides at the start; a route known
+  # only once a framework adopts the request is matched when it renames
+  describe 'renamed to its route' => sub {
+    my $serve = sub ($route) {
+      $transport = Sentry::Transport::Memory->new;
+      Sentry::SDK->init({
+        transport          => $transport,
+        traces_sample_rate => 1,
+        ignore_spans       => ['/internal/', { name => qr/:token\z/ }],
+      });
+      Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {
+        my $request = begin();
+        Sentry::SDK->start_span({ name => 'before' })->end;
+        $request->set_name("POST $route", 'route');
+        Sentry::SDK->start_span({ name => 'after' })->end;
+        $request->finish(200);
+      });
+      Sentry::SDK->flush;
+      return [
+        [map { $_->{name} } $transport->spans->@*],
+        $transport->discarded_events
+      ];
+    };
+
+    it 'is dropped with its spans by the names of ignore_spans' => sub {
+      is_deeply [map { $serve->($_) } '/internal/:page', '/reset/:token'],
+        [
+          [[], [{ reason => 'ignored', category => 'span', quantity => 3 }]],
+          [[], [{ reason => 'ignored', category => 'span', quantity => 3 }]],
+        ];
+    };
+
+    it 'is sent by other names' => sub {
+      is_deeply $serve->('/users/:id'),
+        [['before', 'after', 'POST /users/:id'], []];
+    };
+  };
+
   it 'sends the logs of the request when it ends, not later' => sub {
     my $sent_before_finish;
     Sentry::Instrumentation::Web::Request->in_scopes(sub ($) {

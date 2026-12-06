@@ -20,6 +20,7 @@ use POSIX        ();
 use Scalar::Util qw(weaken);
 use Sentry::JSON qw(decode_json encode_json);
 use Sentry::DSN;
+use Sentry::Integration::CGIApplication;
 use Sentry::SDK;
 use Sentry::Transport::Http;
 use Time::HiRes qw(time);
@@ -732,6 +733,29 @@ describe 'Sentry::Integration::FCGI' => sub {
         ['root_span', 'GET My::App#hello', 'component', 'ok', { id => 'jane' }],
       ];
   };
+  it 'drops a request whose route ignore_spans names, not its errors' => sub {
+    my ($pid, $port) = start_worker(
+      1,
+      \&serve_cgi_fast,
+      init_in_request => sub ($options) {
+        Sentry::SDK->init({
+          $options->%*,
+          ignore_spans => ['/internal/'],
+          integrations => [
+            Sentry::Integration::CGIApplication->new(
+              route => sub ($app) {'/internal/:page'}
+            )
+          ],
+        });
+      },
+    );
+    fastcgi_request($port, %request);
+    waitpid $pid, 0;
+
+    is_deeply [map { [$_->@{qw(type name)}] } summaries->@*],
+      [['event', 'GET /internal/:page']];
+  };
+
   it 'keeps the name a CGI::Application in a CGI::Fast loop gave' => sub {
     my ($pid, $port) = start_worker(1, \&serve_cgi_fast);
     fastcgi_request($port, %request, QUERY_STRING => 'rm=renamed');

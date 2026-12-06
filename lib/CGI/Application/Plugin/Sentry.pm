@@ -294,8 +294,10 @@ it. Where the application starts the request, as a CGI script without the
 CGI integration or a PSGI application without middleware,
 L<Sentry::SDK/traces_sampler> and L<Sentry::SDK/ignore_spans> see the
 route. Under a server integration (FastCGI, mod_perl, CGI, Plack), the
-server has started the root span before the application exists: they see
-the URL, and the route renames the span. A resolver returning
+server has started the root span before the application exists:
+C<traces_sampler> sees the URL, and the route renames the span, which is
+then matched against the names of C<ignore_spans> and, if one matches,
+dropped with its spans (counted as C<ignored>). A resolver returning
 C<undef> leaves the name to the dispatch table of
 L<CGI::Application::Dispatch> or the run mode; one that dies is logged.
 

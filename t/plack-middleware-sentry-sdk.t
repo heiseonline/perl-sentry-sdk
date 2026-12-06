@@ -11,6 +11,7 @@ use CGI ();
 use Mock::Sentry::Delivery;
 use Sentry::DSN;
 use Sentry::JSON qw(decode_json encode_json);
+use Sentry::Integration::CGIApplication;
 use Sentry::SDK;
 use Sentry::Test::Clock;
 use Sentry::Transport::Http;
@@ -88,6 +89,19 @@ sub summaries () {
   }
 
   sub dies ($self) { die "run mode died\n" }
+
+  package My::Routed;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('show');
+    $self->run_modes([qw(show)]);
+  }
+
+  sub show ($self) {
+    Sentry::SDK->capture_message('shown');
+    return 'shown';
+  }
 }
 
 our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
@@ -97,6 +111,10 @@ our $app = Plack::Middleware::SentrySDK->wrap(sub ($env) {
     $scope->set_transaction_name('GET My::Page');
   }) if $path =~ m{\A/renamed};
   die "app died\n" if $path eq '/dies' || $path eq '/renamed-dies';
+  if ($path eq '/routed') {
+    local $ENV{CGI_APP_RETURN_ONLY} = 1;
+    My::Routed->new(QUERY => CGI->new({}))->run;
+  }
   if ($path eq '/cgiapp' || $path eq '/renamed-cgiapp') {
     local $ENV{CGI_APP_RETURN_ONLY} = 1;
     My::App->new(QUERY => CGI->new({}))->run;
@@ -389,6 +407,29 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       [
         ['event', 'auto.http.cgi_application', undef,   undef],
         ['root',  undef,                       'error', 500],
+      ];
+  };
+
+  it 'drops a request whose route ignore_spans names, not its errors' => sub {
+    Sentry::SDK->init({
+      transport          => $transport,
+      traces_sample_rate => 1,
+      ignore_spans       => ['/internal/'],
+      integrations       => [
+        Sentry::Integration::CGIApplication->new(
+          route => sub ($app) {'/internal/:page'}
+        )
+      ],
+    });
+    serve(uri => '/routed');
+
+    is_deeply [
+      [map { [$_->@{qw(type name)}] } summaries->@*],
+      $transport->discarded_events
+      ],
+      [
+        [['event', 'GET /internal/:page']],
+        [{ reason => 'ignored', category => 'span', quantity => 1 }]
       ];
   };
 
