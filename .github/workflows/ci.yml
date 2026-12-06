@@ -111,7 +111,8 @@ jobs:
   # Debian 12's Perl 5.36 with the distribution's packages, as servers
   # install them. The official MongoDB driver no longer builds from CPAN
   # (BSON::XS), Debian still packages it: t/integration-mongodb.t runs
-  # against it here and nowhere else, so a skip fails the job.
+  # against it here and nowhere else, so a skip fails the job. procps: some
+  # tests read the names of processes with ps and pgrep.
   debian:
     name: Debian 12 packages, MongoDB driver
     runs-on: ubuntu-latest
@@ -135,7 +136,7 @@ jobs:
             libnet-ldap-perl libsoap-lite-perl libhtml-template-perl \
             libxml-libxslt-perl libmime-lite-perl \
             libpadwalker-perl libanyevent-perl libanyevent-http-perl \
-            libnet-amazon-s3-perl libarchive-zip-perl
+            libnet-amazon-s3-perl libarchive-zip-perl procps
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
