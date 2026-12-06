@@ -256,6 +256,8 @@ $app->hook(before_dispatch => sub ($c) {
 
 In Sentry, each issue shows how many users it affected, and you can search and filter by `tenant`. The next request starts without them.
 
+More: [Scopes](https://metacpan.org/pod/Sentry::SDK::Manual#SCOPES) · [Event data in Sentry](https://docs.sentry.io/concepts/key-terms/enrich-data/)
+
 </details>
 
 <details>
@@ -270,6 +272,8 @@ export SENTRY_RELEASE="shop@$(git rev-parse --short=12 HEAD)"
 ```
 
 Sentry shows in which release an issue first appeared, marks regressions, and gives the crash-free rate per release. Setting it at deploy time works where the deployed files have no `.git`.
+
+More: [`release`](https://metacpan.org/pod/Sentry::SDK#release) · [Releases in Sentry](https://docs.sentry.io/product/releases/)
 
 </details>
 
@@ -296,6 +300,8 @@ Sentry::SDK->init({
 
 These requests no longer appear in Sentry's traces; errors in them are still reported.
 
+More: [`traces_sampler`](https://metacpan.org/pod/Sentry::SDK#traces_sampler) · [Sample rates in Sentry](https://docs.sentry.io/concepts/key-terms/sample-rates/)
+
 </details>
 
 <details>
@@ -311,6 +317,8 @@ sub cgiapp_prerun ($self, $run_mode) {
 ```
 
 Sentry shows no trace for these requests. Spans sent before the decision cannot be recalled: the buffer is sent after `batch_flush_interval` (5 seconds by default), 1000 spans or 5 MB.
+
+More: [`ignore_current_request`](https://metacpan.org/pod/Sentry::SDK#ignore_current_request)
 
 </details>
 
@@ -333,6 +341,8 @@ Sentry::SDK->logger->info('Rejected: %s', [$error->message])
 ```
 
 The issues list only shows what needs fixing. The expected errors are in Sentry's logs, searchable and linked to their request's trace.
+
+More: [`ignore_errors`](https://metacpan.org/pod/Sentry::SDK#ignore_errors) · [Filtering](https://metacpan.org/pod/Sentry::SDK::Manual#FILTERING)
 
 </details>
 
@@ -365,6 +375,8 @@ Sentry::SDK->init({
 
 Sentry shows one issue per service for the timeouts, with all the places they occurred in its events, and splits the database errors by statement.
 
+More: [`before_send`](https://metacpan.org/pod/Sentry::SDK#before_send) · [Issue grouping in Sentry](https://docs.sentry.io/concepts/data-management/event-grouping/)
+
 </details>
 
 <details>
@@ -387,6 +399,8 @@ Sentry::SDK->init({
 ```
 
 The request's `customer_no` parameter and the customer numbers in error messages arrive as `[Filtered]`. What your application sets itself, e.g. with `set_user`, is sent as it is set.
+
+More: [Privacy](https://metacpan.org/pod/Sentry::SDK::Manual#PRIVACY) · [Data scrubbing in Sentry](https://docs.sentry.io/security-legal-pii/scrubbing/)
 
 </details>
 
@@ -427,6 +441,8 @@ $app->routes->post('/feedback' => sub ($c) {
 
 Support can search for the id in Sentry. The feedback appears under User Feedback and with the error's issue.
 
+More: [`capture_feedback`](https://metacpan.org/pod/Sentry::SDK#capture_feedback) · [User Feedback in Sentry](https://docs.sentry.io/product/user-feedback/)
+
 </details>
 
 <details>
@@ -449,6 +465,8 @@ Sentry::SDK->init({
 ```
 
 Every checkout shows up in Sentry's traces, the frequent searches only now and then.
+
+More: [Sampling](https://metacpan.org/pod/Sentry::SDK::Manual#Sampling) · [Sample rates in Sentry](https://docs.sentry.io/concepts/key-terms/sample-rates/)
 
 </details>
 
@@ -473,6 +491,8 @@ die $error if !$ok;
 
 The span appears in the request's trace with its duration. In Sentry's trace explorer, you can compare the durations by `invoice.pages`.
 
+More: [Spans of your own](https://metacpan.org/pod/Sentry::SDK::Manual#Spans-of-your-own) · [Traces and spans in Sentry](https://docs.sentry.io/product/trace-explorer/)
+
 </details>
 
 <details>
@@ -490,6 +510,8 @@ Sentry::SDK->metrics->gauge('cache.hit_ratio', $hits / ($hits + $misses),
 ```
 
 Sentry charts the metrics over time, can split them by attribute, and leads from a value to the traces behind it.
+
+More: [Metrics](https://metacpan.org/pod/Sentry::SDK::Manual#METRICS) · [Application metrics in Sentry](https://docs.sentry.io/product/metrics/)
 
 </details>
 
@@ -510,6 +532,8 @@ Sentry::SDK->init({
 
 Sentry's logs show each warning with its logger, linked to the trace of the request that logged it. Messages below `warning` still become breadcrumbs of errors.
 
+More: [Logs](https://metacpan.org/pod/Sentry::SDK::Manual#LOGS) · [Logs in Sentry](https://docs.sentry.io/product/logs/)
+
 </details>
 
 <details>
@@ -527,6 +551,8 @@ Sentry::SDK->monitor('nightly-import', sub {
 ```
 
 Sentry's Crons page shows every run with its duration and alerts when a run fails or does not start in time. The metric and the log belong to the run's trace.
+
+More: [`monitor`](https://metacpan.org/pod/Sentry::SDK#monitor) · [Cron monitoring in Sentry](https://docs.sentry.io/product/monitors-and-alerts/monitors/crons/)
 
 </details>
 
@@ -568,6 +594,8 @@ Sentry::SDK->continue_trace(
 
 Sentry shows the job in the trace of the request that enqueued it, and its errors link to that trace.
 
+More: [Distributed tracing](https://metacpan.org/pod/Sentry::SDK::Manual#Distributed-tracing) · [Distributed tracing in Sentry](https://docs.sentry.io/concepts/key-terms/tracing/distributed-tracing/)
+
 </details>
 
 <details>
@@ -595,6 +623,8 @@ while (my $job = $queue->next) {
 
 Each job is a trace of its own in Sentry, and each error carries only the user of its job.
 
+More: [`new_trace`](https://metacpan.org/pod/Sentry::SDK#new_trace) · [Scopes](https://metacpan.org/pod/Sentry::SDK::Manual#SCOPES)
+
 </details>
 
 <details>
@@ -609,6 +639,8 @@ Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
 ```
 
 Errors of the request show the flags in their Feature Flags section, and Sentry can tell which flags the errors of an issue have in common.
+
+More: [Feature flags](https://metacpan.org/pod/Sentry::SDK::Manual#FEATURE-FLAGS) · [Feature flags in Sentry](https://docs.sentry.io/product/issues/issue-details/feature-flags/)
 
 </details>
 
