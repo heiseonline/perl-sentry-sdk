@@ -1279,7 +1279,8 @@ Options not given are read from C<SENTRY_*> environment variables where
 noted (C<SENTRY_DSN>, C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>,
 C<SENTRY_DIST>, C<SENTRY_SERVER_NAME>, C<SENTRY_SAMPLE_RATE>,
 C<SENTRY_TRACES_SAMPLE_RATE>, C<SENTRY_MAX_BREADCRUMBS>,
-C<SENTRY_SEND_DEFAULT_PII>; C<SENTRY_DEBUG> see L</debug>), and validated
+C<SENTRY_SEND_DEFAULT_PII>, C<SENTRY_ENABLE_LOGS>; C<SENTRY_DEBUG> see
+L</debug>), and validated
 like options; empty ones count as unset. Variables missing from C<%ENV>,
 e.g. in a FastCGI request, whose parameters replace C<%ENV>, are taken from
 the environment of the process as it was when the SDK was loaded: deleting
@@ -1530,8 +1531,8 @@ L</"RELEASE HEALTH">), as the official SDKs do.
 
 Defaults to the C<SENTRY_SEND_DEFAULT_PII> environment variable, which takes
 the words of sentry-python: C<true>, C<t>, C<yes>, C<y>, C<on> or C<1> and
-C<false>, C<f>, C<no>, C<n>, C<off> or C<0> (any case); C<init> ignores
-other values with a warning. So one application of a
+C<false>, C<f>, C<no>, C<n>, C<off> or C<0> (any case); other values make
+C<init> die, unless the option is given. So one application of a
 host can send personal data without changing its code.
 
 =head3 denylist
@@ -2050,6 +2051,11 @@ the logging integration on (default C<info>, see
 L<Sentry::Integration::Logging/"logs_level">). Off by default: logs count
 against a quota of their own, and an application may log a lot. Logs sent
 with L</logger> do not need it.
+
+Defaults to the C<SENTRY_ENABLE_LOGS> environment variable, which takes the
+same words as C<SENTRY_SEND_DEFAULT_PII> (see L</send_default_pii>). So a
+deployment can turn logs on per host or environment without changing the
+application's code; the option given to C<init> takes precedence.
 
 =head3 batch_flush_interval
 

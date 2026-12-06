@@ -191,7 +191,8 @@ L<Sentry::SDK/"init">) at the first request. Persistent processes (FastCGI,
 mod_perl) initialize it again only when the options change, including the
 C<SENTRY_*> environment variables the SDK reads (C<SENTRY_DSN>,
 C<SENTRY_RELEASE>, C<SENTRY_ENVIRONMENT>, C<SENTRY_TRACES_SAMPLE_RATE>,
-C<SENTRY_MAX_BREADCRUMBS>, C<SENTRY_SEND_DEFAULT_PII>). Under FastCGI they
+C<SENTRY_MAX_BREADCRUMBS>, C<SENTRY_SEND_DEFAULT_PII>,
+C<SENTRY_ENABLE_LOGS>). Under FastCGI they
 are read from the environment of the process, as it was when the SDK was
 loaded; variables the web server passes with a request (e.g. nginx's
 C<fastcgi_param>, mod_fcgid's C<SetEnv>) take precedence. Load the SDK before the first request, e.g. with C<use>.

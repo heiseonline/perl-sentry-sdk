@@ -210,10 +210,11 @@ sub _validated ($name, $value) {
 # those of sentry-python (dsn, environment, release; debug is read by
 # Sentry::Logger) and of sentry-javascript (traces_sample_rate), and what a
 # deployment sets per host or build. Invalid values die in for_init.
-use constant _ENV_OPTIONS => qw(dist dsn environment max_breadcrumbs release
-  sample_rate send_default_pii server_name traces_sample_rate);
+use constant _ENV_OPTIONS => qw(dist dsn enable_logs environment
+  max_breadcrumbs release sample_rate send_default_pii server_name
+  traces_sample_rate);
 
-my %ENV_PARSERS = (send_default_pii => \&_env_flag);
+my %ENV_PARSERS = map { ($_ => \&_env_flag) } qw(enable_logs send_default_pii);
 
 # A copy of the options with values from the environment for missing ones.
 # Invalid values are left out quietly: this also runs where nothing is
@@ -251,8 +252,8 @@ sub for_init ($package, $given) {
   return $package->with_env($given);
 }
 
-# Unlike sentry-python, other words are no flag: whether personal data is
-# sent must not hinge on a typo
+# Unlike sentry-python, other words are no flag: whether personal data or
+# logs are sent must not hinge on a typo
 sub _env_flag ($value) {
   return Sentry::Env::flag($value)
     // die "not a flag (${\ Sentry::Env::FLAG_WORDS })\n";

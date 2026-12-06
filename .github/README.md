@@ -161,7 +161,7 @@ SENTRY_DSN=... perl -MSentry::SDK::Auto import.pl
 - **Spans for 25 libraries** inside it, from [`DBI`](https://metacpan.org/pod/DBI) and [`Redis`](https://metacpan.org/pod/Redis) to [`HTTP::Tiny`](https://metacpan.org/pod/HTTP::Tiny) and [`Template`](https://metacpan.org/pod/Template), plus external commands (see [Integrations](#integrations)).
 - **Distributed traces:** requests continue the trace of incoming `sentry-trace` and `baggage` headers, and the HTTP clients pass them on to the next service.
 - **Release health:** with a release set (`SENTRY_RELEASE`), every request and program run is a session, and Sentry shows the crash-free rate per release.
-- **Logs** from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) become Sentry logs, linked to their trace, with `enable_logs => 1`.
+- **Logs** from [`Mojo::Log`](https://metacpan.org/pod/Mojo::Log) and [`Log::Log4perl`](https://metacpan.org/pod/Log::Log4perl) become Sentry logs, linked to their trace, with `enable_logs => 1` (or `SENTRY_ENABLE_LOGS=1`).
 
 A few lines more tell Sentry what only your application knows, such as who was affected or which business events happened. The [recipes](#recipes) show how. For example:
 
@@ -750,7 +750,7 @@ The most used options; all of them are in the [reference](https://metacpan.org/p
 | `ignore_errors`, `ignore_spans` | | drop errors by class or message, spans by name or attributes |
 | `trace_propagation_targets` | all URLs | where outgoing requests carry the trace headers |
 | `in_app_include` | | modules that are your application's code |
-| `enable_logs` | off | send what the application logs as Sentry logs |
+| `enable_logs` | `SENTRY_ENABLE_LOGS`, else off | send what the application logs as Sentry logs |
 | `debug` | `SENTRY_DEBUG` | diagnostic output on STDERR |
 
 ## Testing your application
