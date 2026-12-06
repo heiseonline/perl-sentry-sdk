@@ -356,6 +356,12 @@ Revision history for Sentry-SDK
       on as if configured, e.g. sending bodies an invalid
       max_request_body_size meant to keep back. Unknown options still
       only warn (and die with debug).
+    - CGI::Application::Plugin::Sentry, which initializes the SDK at the
+      first request, serves the request without Sentry if init dies on
+      its options: it logs the error once per process and error, also
+      without debug, turns the SDK off and tries again only with changed
+      options. A misconfiguration is no reason to fail the request, nor
+      to retry at every request.
 
     - The options of a client never change after it is created, the
       lists and hashes in them included: get_options returns copies of

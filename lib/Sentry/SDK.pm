@@ -1246,8 +1246,11 @@ variable, its value and what it takes, e.g. C<Invalid option
 max_request_body_size, 'never': not one of none, small, medium, always>: a
 misconfigured SDK would run on as if configured. Unknown options are
 ignored with a warning (once per process); with L</debug>, C<init> dies on
-them, so that a misspelled one is noticed while developing. The client keeps the
-options it uses, see L<Sentry::Client/"get_options">.
+them, so that a misspelled one is noticed while developing. The
+L<CGI::Application::Plugin::Sentry>, which initializes the SDK at the
+first request, logs the error instead and serves the request without
+Sentry. The client keeps the options it uses, see
+L<Sentry::Client/"get_options">.
 
 Options that turn something on or off take Perl's booleans (C<1>, C<0>,
 C<''>, C<undef>, C<!!1>, C<!!0>), JSON booleans (L<JSON::PP::Boolean>, as
@@ -1503,7 +1506,8 @@ already (see L<Sentry::DataScrubber>).
 What the application sets is sent as it is set, whatever
 L</send_default_pii> says: the user of L</set_user> (e.g. its
 C<username>, C<email> or C<ip_address>, also in the attributes of logs and
-metrics), L</set_extra>, L</set_context>, tags and attributes.
+metrics), L<set_extra|/"set_extra, set_extras">, L</set_context>, tags
+and attributes.
 
 =head3 event_scrubber
 
