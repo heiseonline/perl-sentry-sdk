@@ -2,6 +2,7 @@ package Sentry::Integration;
 use Sentry::Base;
 
 use Sentry::Logger                        qw(logger);
+use Sentry::Integration::Base             ();
 use Sentry::Integration::CacheMemcached   ();
 use Sentry::Integration::CGI              ();
 use Sentry::Integration::CGIApplication   ();
@@ -147,6 +148,24 @@ sub setup ($package, $integrations, $client = undef) {
   return;
 }
 
+# Those of $integrations overriding $method of Sentry::Integration::Base:
+# the others would do nothing. The option integrations does not require
+# Sentry::Integration::Base.
+sub overriding ($package, $integrations, $method) {
+  my $as_is = Sentry::Integration::Base->can($method);
+  return [
+    grep {
+      my $own = $_->can($method);
+      $own && $own != $as_is
+    } $integrations->@*
+  ];
+}
+
+# Those instrumenting something now, as the sdk metadata lists them
+sub active ($package, $integrations) {
+  return grep { !$_->can('is_active') || $_->is_active } $integrations->@*;
+}
+
 # Why the SDK got no DSN, if an integration of the options knows, e.g. that
 # the server hides the environment
 sub missing_dsn_hint ($package, $options) {
@@ -179,6 +198,8 @@ integration class once per process and sets the integrations up for each
 client. The options are
 documented in L<Sentry::SDK/"integrations">, L<Sentry::SDK/"default_integrations"> and
 L<Sentry::SDK/"disabled_integrations">; integrations are written with
-L<Sentry::Integration::Base>.
+L<Sentry::Integration::Base>. C<overriding> and C<active> select those
+overriding a method of L<Sentry::Integration::Base> (e.g. C<process_event>)
+and those instrumenting something.
 
 =cut

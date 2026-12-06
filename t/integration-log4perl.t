@@ -114,7 +114,7 @@ my $log = Log::Log4perl->get_logger('My::App');
 sub summary ($crumbs) { [map { [$_->@{qw(message data)}] } $crumbs->@*] }
 END {
   print encode_json({
-    events => [map { summary($_->{breadcrumbs}) } $transport->events->@*],
+    events => [map { summary(($_->{breadcrumbs} // { values => [] })->{values}) } $transport->events->@*],
     scope  => summary(Sentry::Scope->get_isolation_scope->breadcrumbs),
   });
 }

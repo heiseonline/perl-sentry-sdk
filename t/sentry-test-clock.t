@@ -39,7 +39,7 @@ describe 'Sentry::Test::Clock' => sub {
 
     is_deeply [
       $event->{timestamp},
-      [map { $_->{timestamp} } $event->{breadcrumbs}->@*],
+      [map { $_->{timestamp} } $event->{breadcrumbs}{values}->@*],
       [
         map { [$_->@{qw(name start_timestamp end_timestamp)}] }
           $sentry->spans->@*

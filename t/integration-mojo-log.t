@@ -307,7 +307,10 @@ describe 'Sentry::Integration::MojoLog' => sub {
       ],
       [
         message_event(error => 'failed with Bearer [Filtered]'),
-        [crumb(info => 'fetching https://example.com/?token=[Filtered]')],
+        {
+          values =>
+          [crumb(info => 'fetching https://example.com/?token=[Filtered]')]
+        },
         [
           [
             info => 'fetching https://example.com/?token=[Filtered]',

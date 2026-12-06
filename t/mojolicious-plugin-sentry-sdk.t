@@ -395,7 +395,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my %event = $http->requests->[0]{body}->%*;
 
-    is_matching [@event{qw(message level breadcrumbs)}],
+    is_matching [@event{qw(message level)}, $event{breadcrumbs}{values}],
       [
         'hello', 'info',
         [
@@ -452,7 +452,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
   it 'keeps breadcrumbs of bridges in the request scope' => sub {
     $t->get_ok('/bridged')->status_is(HTTP_OK);
 
-    is_matching $http->requests->[0]{body}{breadcrumbs},
+    is_matching $http->requests->[0]{body}{breadcrumbs}{values},
       [
         crumb(category => 'hook',   message => '/bridged'),
         crumb(category => 'bridge', message => 'x'),
@@ -478,8 +478,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     my @leftovers = grep { $_->{category} =~ /\A(?:hook|foo)\z/ }
       Sentry::SDK->get_isolation_scope->breadcrumbs->@*;
-    is_matching [$http->requests->[0]{body}{breadcrumbs}, \@leftovers],
-      [$adds_breadcrumb, []];
+    is_matching [$http->requests->[0]{body}{breadcrumbs}{values},
+      \@leftovers], [$adds_breadcrumb, []];
   };
 
   it 'does not leak breadcrumbs of the root scope into requests' => sub {
@@ -487,7 +487,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
 
     $t->get_ok('/adds-breadcrumb')->status_is(HTTP_OK);
 
-    is_matching $http->requests->[0]{body}{breadcrumbs}, $adds_breadcrumb;
+    is_matching $http->requests->[0]{body}{breadcrumbs}{values},
+      $adds_breadcrumb;
   };
 
   it 'captures exceptions thrown in hooks' => sub {
@@ -878,7 +879,8 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       Mojo::IOLoop->start;
 
       my ($root, $event) = map { $_->{body} } sent_items($http->requests)->@*;
-      is_matching [$root->{status}, $event->{message}, $event->{breadcrumbs}],
+      is_matching [$root->{status}, $event->{message},
+        $event->{breadcrumbs}{values}],
       [
         'ok',
         'too late',
@@ -1010,7 +1012,7 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
       grep { ref $_ && $_->{message} } map { $_->{body} } $http->requests->@*;
     my $summary = sub ($event) {
       return {
-        breadcrumbs => $event->{breadcrumbs},
+        breadcrumbs => $event->{breadcrumbs}{values},
         contexts    => $event->{contexts}{request},
         tags        => $event->{tags},
         user        => $event->{user},

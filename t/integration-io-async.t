@@ -367,7 +367,8 @@ describe 'Sentry::Integration::IOAsync with ' . ref $loop => sub {
         message_event(
           message     => "$_ done",
           tags        => { unit => $_ },
-          breadcrumbs => [{ message => "$_ ran", timestamp => timestamp() }],
+          breadcrumbs =>
+            { values => [{ message => "$_ ran", timestamp => timestamp() }] },
         )
       } qw(a b)
     ];

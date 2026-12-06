@@ -674,8 +674,9 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
               runmode        => 'remembers',
               'cgiapp.class' => 'My::Application',
             },
-            breadcrumbs =>
-            [{ message => 'remembered', timestamp => timestamp() }],
+            breadcrumbs => {
+              values => [{ message => 'remembered', timestamp => timestamp() }]
+            },
           },
           {
             message => 'hello',

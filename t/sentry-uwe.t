@@ -25,7 +25,8 @@ sub crumbs_of ($epoch, %options) {
       }
     );
   };
-  return [map { $_->{message} } ($sentry->last_event->{breadcrumbs} // [])->@*];
+  return [map { $_->{message} }
+      ($sentry->last_event->{breadcrumbs} // { values => [] })->{values}->@*];
 }
 
 describe 'Sentry::Uwe' => sub {
