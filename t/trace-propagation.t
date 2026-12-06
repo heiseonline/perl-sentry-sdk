@@ -124,13 +124,31 @@ describe 'Continuing a trace' => sub {
       is_deeply \@parents, [1, 0.25, 0, undef, undef, undef, undef, undef];
     };
 
+    # What the SDK would take without traces_sampler
+    it 'gives traces_sampler the default rate' => sub {
+      my @defaults;
+      my $sampler = sub ($context) {
+        push @defaults, $context->{default_sample_rate};
+        return 0;
+      };
+      for my $rate (0.1, undef) {
+        init(traces_sampler => $sampler, traces_sample_rate => $rate);
+        $continued->(TRACE_ID . '-' . SPAN_ID . '-1', INCOMING_BAGGAGE);
+        $continued->(TRACE_ID . '-' . SPAN_ID . '-1');
+        $continued->(TRACE_ID . '-' . SPAN_ID . '-0');
+        $continued->(TRACE_ID . '-' . SPAN_ID, INCOMING_BAGGAGE);
+        Sentry::SDK->start_span({ name => 'head' })->end;
+      }
+
+      is_deeply \@defaults, [0.25, 1, 0, 0.1, 0.1, 0.25, 1, 0, 0, 0];
+    };
+
     # The recipe of the docs of traces_sampler
-    it 'inherits the decision with a traces_sampler returning the rate of'
-      . ' the caller' => sub {
+    it 'inherits the decision with a traces_sampler returning the default'
+      . ' rate' => sub {
         init(
           traces_sampler => sub ($context) {
-            return $context->{parent_sample_rate} // $context->{parent_sampled}
-            // 0.5;
+            return $context->{default_sample_rate};
           }
         );
         my @spans = (

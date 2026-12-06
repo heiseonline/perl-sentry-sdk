@@ -638,8 +638,7 @@ spans with L</ignore_current_request>.
       my $agent = $context->{'http.request.header.user-agent'} // [];
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return 0 if grep {/\bmonitoring\b/} @$agent;
-      return $context->{parent_sample_rate} // $context->{parent_sampled}
-        // Sentry::SDK->get_client->get_options->traces_sample_rate;
+      return $context->{default_sample_rate};
     },
   });
 
@@ -1410,8 +1409,7 @@ L<Sentry::Integration::FunctionsToTrace>).
     traces_sample_rate => 0.1,
     traces_sampler     => sub ($context) {
       return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
-      return $context->{parent_sample_rate} // $context->{parent_sampled}
-        // Sentry::SDK->get_client->get_options->traces_sample_rate;
+      return $context->{default_sample_rate};
     },
   });
 
@@ -1422,7 +1420,9 @@ C<sentry.op>), C<transaction_context> (C<name>, C<op>, C<source>,
 C<origin>, C<data> (those attributes), C<trace_id>, C<parent_span_id> of
 an incoming trace and C<parent_sampled>), C<parent_sampled> (the decision
 of an incoming trace, 1 or 0, if any), C<parent_sample_rate> (the rate
-the incoming trace was sampled with, from its C<baggage>, if any) and, for
+the incoming trace was sampled with, from its C<baggage>, if any),
+C<default_sample_rate> (the rate the SDK would take without sampler, see
+below) and, for
 a request the framework integrations serve, the request, unscrubbed:
 C<url.full> (without query string), C<url.query>, C<http.request.method>
 and C<< http.request.header.<name> >> (lowercase names, lists of strings).
@@ -1437,9 +1437,8 @@ and requires a float
 An error of the callback samples nothing, too. These count as
 C<sample_rate>, an error as C<callback_error>, in the client reports. Takes precedence over the
 decision of an incoming trace and L</traces_sample_rate>: a sampler that
-only drops some requests returns the rate itself for the others, e.g.
-that of the options, which have a read accessor for each option (see
-L<Sentry::Options>). Its rate and decision go into the dynamic sampling
+only drops some requests returns C<default_sample_rate> for the others.
+Its rate and decision go into the dynamic sampling
 context of the trace, also into an incoming one. That deviates on purpose
 from
 L<freezing|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#freezing>,
@@ -1448,13 +1447,16 @@ contradict C<sample_rand> and the rate, which
 L<footnote 4|https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification>
 forbids (C<< sample_rand < sample_rate >> if and only if sampled).
 
-To keep the decision of a calling service, so that its traces stay
-complete, return the rate it sampled with, as in the example above: the
-random number a trace is sampled by (C<sample_rand>) comes with the
-trace, so the same rate gives the same decision, and Sentry extrapolates
-with the right rate. C<parent_sampled> covers callers whose SDK sends no
-rate. Like any rate of the sampler, it is lowered under backpressure (see
-L</enable_backpressure_handling>).
+C<default_sample_rate> is what the SDK takes without sampler: with a
+decision of an incoming trace, the rate the caller sampled with (else 1
+for sampled, 0 for not), otherwise L</traces_sample_rate>, otherwise 0.
+Returned unchanged, the SDK decides as without sampler: it inherits the
+caller's decision fully, so that traces across services stay complete,
+also under backpressure, and leaves the incoming dynamic sampling context
+as it is (see
+L<sampling|https://develop.sentry.dev/sdk/telemetry/traces/#sampling>:
+the sampler may keep the parent's decision). Any other rate is lowered
+under backpressure (see L</enable_backpressure_handling>).
 
 =head3 enable_backpressure_handling
 
@@ -1473,7 +1475,8 @@ pending as it takes. Each check that finds one of these halves the sample
 rate once more, down to 1/1024 of it; the first check that finds none
 restores it. The rate of L</traces_sample_rate> and of L</traces_sampler>
 is lowered alike; the dynamic sampling context carries the lowered rate,
-also an incoming one. An incoming trace's decision is followed as it is,
+also an incoming one. An incoming trace's decision is followed as it is
+(also by a L</traces_sampler> returning C<default_sample_rate>),
 as L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value>
 demands: incoming decisions are fully inherited. Root spans
 dropped that way, which the
@@ -1676,7 +1679,8 @@ C<parent_sampled>, as the spec suggests for this. Disabled, the service
 still continues the trace (its id and parent span), but samples like the
 head of the trace: with its own random number and L</traces_sample_rate>
 or L</traces_sampler>, which get no C<parent_sampled> or
-C<parent_sample_rate>, and passes on a
+C<parent_sample_rate> (and a C<default_sample_rate> of
+L</traces_sample_rate>), and passes on a
 dynamic sampling context of its own. Unlike L</org_id> and
 L</strict_trace_continuation>, which decide whether a trace is continued
 at all, this decides only its sampling. The official SDKs have no such
@@ -2034,7 +2038,8 @@ longer sends fewer envelopes. A positive number; 0 is ignored with a
 warning, as it could mean sending each one right away or only full
 batches. A due batch is sent with the next log or metric value, at the end
 of a request, or when an integration checks while the loop waits (see
-L<Sentry::Integration::AnyEvent>); a script that idles sends it at exit.
+L<Sentry::Integration::AnyEvent>, L<Mojolicious::Plugin::SentrySDK>); a
+script that idles sends it at exit.
 
 =head3 max_attachment_size
 

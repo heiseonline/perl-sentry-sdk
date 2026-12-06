@@ -154,6 +154,7 @@ describe 'Sentry::Web::Request' => sub {
         'http.request.header.authorization' => ['Basic abc'],
         parent_sampled                      => undef,
         parent_sample_rate                  => undef,
+        default_sample_rate                 => 0,
         transaction_context                 => {
           name     => 'POST /users/*',
           op       => 'http.server',

@@ -191,6 +191,19 @@ describe 'Backpressure handling' => sub {
         [[!!1, 1], [!!0, 0], [!!1, 1]];
     };
 
+    # Returning default_sample_rate decides as without traces_sampler
+    it 'leaves an inherited decision of traces_sampler alone' => sub {
+      my $transport = init(
+        traces_sample_rate => 0.5,
+        traces_sampler     => sub ($context) { $context->{default_sample_rate} }
+      );
+      check_always();
+      $transport->healthy(0);
+
+      is_deeply [map { sampling(0.9, parent_sampled => $_) } 1, 0, 1],
+        [[!!1, 1], [!!0, 0], [!!1, 1]];
+    };
+
     it 'propagates an inherited decision unchanged, with or without its'
       . ' dynamic sampling context' => sub {
         my $transport = init();

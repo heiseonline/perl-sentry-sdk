@@ -276,7 +276,7 @@ Sentry shows in which release an issue first appeared, marks regressions, and gi
 <details>
 <summary><b>Don't trace health checks, bots and static files</b></summary>
 
-Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0. A request that continues a trace keeps its caller's rate; all others get the configured rate:
+Monitoring probes and crawlers fill the performance views and use up the span quota. `traces_sampler` sees the request before its root span starts and can return 0. For all others it returns `default_sample_rate`, the decision the SDK would take without a sampler: a request that continues a trace keeps its caller's decision, all others get the configured rate:
 
 <!-- recipe: skip-health-checks -->
 ```perl
@@ -288,8 +288,7 @@ Sentry::SDK->init({
     return 0 if $url =~ m{/health\z};
     return 0 if $url =~ m{\.(?:css|js|png|svg|ico)\z};
     return 0 if grep {/bot|crawler|spider/i} @$agents;
-    return $context->{parent_sample_rate} // $context->{parent_sampled}
-      // Sentry::SDK->get_client->get_options->traces_sample_rate;
+    return $context->{default_sample_rate};
   },
 });
 ```
@@ -438,7 +437,7 @@ With one rate for everything, a rare but important request, such as the checkout
 ```perl
 Sentry::SDK->init({
   traces_sampler => sub ($context) {
-    return $context->{parent_sample_rate} // $context->{parent_sampled}
+    return $context->{default_sample_rate}
       if defined $context->{parent_sampled};
     my $url = $context->{'url.full'} // '';
     return 1    if $url =~ m{/checkout\b};
