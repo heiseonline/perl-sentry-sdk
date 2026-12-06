@@ -51,9 +51,9 @@ sub capture ($self, $span, $scope, $client) {
     try_catch(
       sub { $integration->process_span($payload, $client) },
       sub ($error) {
-        logger->log(
+        logger->error(
           ref($integration)
-            . " failed to process the span, keeping it as it was: $error");
+            . " failed to process the span, sending it as it is: $error");
       }
     );
   }

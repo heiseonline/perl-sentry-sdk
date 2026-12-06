@@ -776,6 +776,20 @@ describe 'Sentry::Client' => sub {
           $transport->events_sent->@*], ['My::Error'];
     };
 
+    # As the spec orders it: after the event processors
+    it 'tests the event as the event processors left it' => sub {
+      my $scope = Sentry::Scope->new;
+      $scope->add_event_processor(
+        sub ($event, $) {
+          $event->{exception}{values}[-1]{value} =~ s/keep/ignore/;
+          return $event;
+        }
+      );
+      $client->capture_exception("keep me\n", undef, $scope);
+
+      is_deeply $transport->events_sent, [];
+    };
+
     it 'does not take objects for their reference type' => sub {
       $client->capture_exception(My::Chained->new(message => 'hash based'));
 
@@ -839,7 +853,7 @@ describe 'Sentry::Client' => sub {
       splice Sentry::Scope::get_global_event_processors()->@*, 0;
     };
 
-    it 'runs after the error processors, before the global and scope ones' =>
+    it 'runs after the processors of the scope, before the global ones' =>
       sub {
         my $scope = Sentry::Scope->new;
         my $mark  = sub ($name) {
@@ -855,7 +869,7 @@ describe 'Sentry::Client' => sub {
         $client_with->($processing->(qw(first second)))
         ->capture_exception("failed\n", undef, $scope);
 
-        is_deeply $processed_by->(), [[qw(error first second global scope)]];
+        is_deeply $processed_by->(), [[qw(error scope first second global)]];
       };
 
     it 'runs without the error processors for events without exception' =>
@@ -924,41 +938,20 @@ describe 'Sentry::Client' => sub {
 
   };
 
-  # Like sentry-python's capture_internal_exceptions: a broken processor
-  # costs its changes, not the event. Nothing is dropped, so nothing counts
-  # in client reports.
-  describe 'a processor that dies' => sub {
-    my $event = {
-      event_id  => 'a' x 32,
-      timestamp => 1,
-      message   => 'hello',
-      level     => 'error',
-      contexts  => { trace => { trace_id => 'b' x 32, span_id => 'c' x 16 } },
-    };
-
-    # The event sent and the debug log, with $setup (given the scope) in
-    # effect
-    my $sent_with = sub ($client, $setup = sub ($) { }) {
-      my $scope  = Sentry::Scope->new;
-      my $logger = Sentry::Logger::logger;
-      my $active = $logger->active_contexts;
-      my $before = $transport->events_sent->@*;
+# https://develop.sentry.dev/sdk/foundations/client/hooks/#callback-error-isolation:
+# an error-level log naming the processor, the event dropped as a
+# callback error
+  describe 'a processor that fails' => sub {
+    # What is sent, the log and the client reports, with $setup (given the
+    # scope) in effect
+    my $outcome_with = sub ($client, $setup = sub ($) { }) {
+      my $scope = Sentry::Scope->new;
       $setup->($scope);
-      $logger->set_debug(1);
       my $stderr = stderr_of {
-        $client->capture_event({ $event->%* }, undef, $scope);
+        $client->capture_message('hello', undef, undef, $scope);
       };
-      $logger->active_contexts($active);
       splice Sentry::Scope::get_global_event_processors()->@*, 0;
-      return [
-        [
-          $transport->events_sent->@[
-            $before .. $#{ $transport->events_sent }
-          ]
-        ],
-        [grep {/failed/} split /\n/, $stderr],
-        $transport->discarded_events
-      ];
+      return [$transport->events_sent, $stderr, $transport->discarded_events];
     };
     my $plain = sub () {
       return Sentry::Client->new(
@@ -966,8 +959,15 @@ describe 'Sentry::Client' => sub {
         _options  => { default_integrations => 0 }
       );
     };
+    my $dropped = sub ($log) {
+      return [
+        [],
+        "[Sentry] ERROR: $log\n",
+        [{ reason => 'callback_error', category => 'error', quantity => 1 }]
+      ];
+    };
 
-    it 'is an integration: the event goes on as it was' => sub {
+    it 'is an integration' => sub {
       my $failing = Sentry::Client->new(
         transport => $transport,
         _options  => {
@@ -976,75 +976,43 @@ describe 'Sentry::Client' => sub {
             [My::Integration::Dropping->new(failure => "broken\n")]
         }
       );
-      my ($expected) = $sent_with->($plain->())->@*;
 
-      is_deeply $sent_with->($failing),
-        [
-          $expected,
-          [
-              '[Sentry] My::Integration::Dropping failed, keeping the event as'
-            . ' it was: broken'
-          ],
-          []
-        ];
+      is_deeply $outcome_with->($failing),
+        $dropped->(
+          'My::Integration::Dropping failed, dropping the event: broken');
     };
 
-    it 'is a global event processor: the event goes on as it was' => sub {
-      my ($expected) = $sent_with->($plain->())->@*;
-
-      is_deeply $sent_with->(
+    it 'is a global event processor' => sub {
+      is_deeply $outcome_with->(
         $plain->(),
         sub ($) {
           Sentry::Scope::add_global_event_processor(sub { die "broken\n" });
         }
         ),
-        [
-          $expected,
-          [
-              '[Sentry] An event processor failed, keeping the event as it was:'
-            . ' broken'
-          ],
-          []
-        ];
+        $dropped->(
+          'A global event processor failed, dropping the event: broken');
     };
 
-    it 'is an event processor of a scope: the event goes on as it was' =>
-      sub {
-        my ($expected) = $sent_with->($plain->())->@*;
-
-        is_deeply $sent_with->(
-          $plain->(),
-          sub ($scope) {
-            $scope->add_event_processor(sub { die "broken\n" });
-          }
+    it 'is an event processor of a scope' => sub {
+      is_deeply $outcome_with->(
+        $plain->(),
+        sub ($scope) {
+          $scope->add_event_processor(sub { die "broken\n" });
+        }
         ),
-        [
-          $expected,
-          [
-              '[Sentry] An event processor failed, keeping the event as it was:'
-            . ' broken'
-          ],
-          []
-        ];
-      };
+        $dropped->('An event processor failed, dropping the event: broken');
+    };
 
-    it 'returns no event: the event goes on as it was' => sub {
-      my ($expected) = $sent_with->($plain->())->@*;
-
-      is_deeply $sent_with->(
+    it 'returns no event' => sub {
+      is_deeply $outcome_with->(
         $plain->(),
         sub ($scope) {
           $scope->add_event_processor(sub {'not an event'});
         }
         ),
-        [
-          $expected,
-          [
-              '[Sentry] An event processor failed, keeping the event as it was:'
-            . ' it returned no event'
-          ],
-          []
-        ];
+        $dropped->(
+          'An event processor failed, dropping the event: it returned no event'
+        );
     };
   };
 
@@ -1189,14 +1157,14 @@ describe 'Sentry::Client' => sub {
       my $object = My::Error->new;
       my %extra  = (object => $object, deep => { a => { b => 1 } });
       $extra{node}{self} = $extra{node} = {};
-      my $scope = Sentry::Scope->new(extra => \%extra);
+      my $scope = Sentry::Scope->new(client => $client, extra => \%extra);
       $scope->add_breadcrumb({
         message => 'crumb', data => { object => $object } });
 
       $client->capture_message('foo', undef, undef, $scope);
 
       my $event = $transport->events_sent->[0];
-      is_deeply [$event->{extra}, $event->{breadcrumbs}[0]{data}],
+      is_deeply [$event->{extra}, $event->{breadcrumbs}{values}[0]{data}],
         [
           {
             object => "$object",
@@ -1239,7 +1207,7 @@ describe 'Sentry::Client' => sub {
 
     it 'cuts strings of breadcrumbs and request data' => sub {
       $client = with_options($client, max_value_length => 5);
-      my $scope = Sentry::Scope->new;
+      my $scope = Sentry::Scope->new(client => $client);
       $scope->add_breadcrumb({
         message => 'SELECT 1', data => { x => 'yyyyyy' } });
 
@@ -1248,8 +1216,9 @@ describe 'Sentry::Client' => sub {
         undef, $scope);
 
       my $event = $transport->events_sent->[0];
-      is_deeply [$event->{request},
-        $event->{breadcrumbs}[0]->@{qw(message data)},
+      is_deeply [
+        $event->{request},
+        $event->{breadcrumbs}{values}[0]->@{qw(message data)},
         ],
         [{ headers => { Referer => 'ht...' } }, 'SE...', { x => 'yy...' },];
     };

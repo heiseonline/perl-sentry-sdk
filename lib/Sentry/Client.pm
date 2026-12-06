@@ -336,8 +336,8 @@ sub capture_exception ($self, $exception, $hint = undef, $scope = undef) {
 
 # Returns the event id, or undef if the feedback was not sent
 sub capture_feedback ($self, $feedback, $hint = undef, $scope = undef) {
-  my $event = Sentry::Client::Feedback->event($feedback) // return undef;
-  return $self->_capture_event($event, $hint, $scope);
+  return $self->_capture_event(Sentry::Client::Feedback->event($feedback),
+    $hint, $scope);
 }
 
 # Logs and metrics, see Sentry::Client::Telemetry

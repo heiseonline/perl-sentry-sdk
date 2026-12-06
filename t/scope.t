@@ -615,7 +615,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'limits breadcrumb items' => sub {
-      local $ENV{SENTRY_MAX_BREADCRUMBS} = 2;
+      with_client_options(max_breadcrumbs => 2);
 
       $scope->add_breadcrumb({ message => 'foo' });
       $scope->add_breadcrumb({ message => 'bar' });
@@ -625,8 +625,7 @@ describe 'Sentry::Scope' => sub {
         [qw(bar baz)];
     };
 
-    it 'limits breadcrumb items with the max_breadcrumbs option' => sub {
-      local $ENV{SENTRY_MAX_BREADCRUMBS} = 2;
+    it 'keeps none with max_breadcrumbs 0' => sub {
       with_client_options(max_breadcrumbs => 0);
 
       $scope->add_breadcrumb({ message => 'foo' });
@@ -635,6 +634,7 @@ describe 'Sentry::Scope' => sub {
     };
 
     it 'adds a timestamp without changing the given breadcrumb' => sub {
+      with_client_options();
       my %breadcrumb = (message => 'foo');
       $scope->add_breadcrumb(\%breadcrumb);
 
@@ -672,6 +672,7 @@ describe 'Sentry::Scope' => sub {
 
   describe 'breadcrumbs of events' => sub {
     before each => sub {
+      $scope->client(Sentry::Client->new);
       $scope->add_breadcrumb({ message => 'crumb', timestamp => 1 });
     };
 
@@ -710,6 +711,11 @@ describe 'Sentry::Scope' => sub {
       return { message => $message, timestamp => $timestamp };
     }
 
+    # As events carry them: wrapped, as the spec recommends
+    sub crumbs (@breadcrumbs) {
+      return { values => \@breadcrumbs };
+    }
+
     it 'are merged into events: global < isolation < current < capture' =>
       sub {
         my $global    = Sentry::Scope->get_global_scope;
@@ -744,8 +750,11 @@ describe 'Sentry::Scope' => sub {
         is_deeply [sent_event($transport), \@processed],
         [
           {
-            breadcrumbs =>
-            [crumb('isolation', 1), crumb('global', 2), crumb('current', 3)],
+            breadcrumbs => crumbs(
+              crumb('global',    2),
+              crumb('isolation', 1),
+              crumb('current',   3)
+            ),
             extra       => { winner => 'current' },
             fingerprint => ['isolation'],
             level       => 'fatal',
@@ -758,6 +767,8 @@ describe 'Sentry::Scope' => sub {
         ];
       };
 
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/breadcrumbs/:
+# never sorted by timestamp
     it 'keep the newest max_breadcrumbs breadcrumbs of all scopes' => sub {
       Sentry::Scope->get_isolation_scope->add_breadcrumb(crumb($_, $_))
         for 1, 3, 5;
@@ -767,23 +778,25 @@ describe 'Sentry::Scope' => sub {
       Sentry::Scope->get_current_scope->capture_message('limited');
 
       is_deeply sent_event($transport)->{breadcrumbs},
-        [map { crumb($_, $_) } 3 .. 5];
+        crumbs(map { crumb($_, $_) } 5, 2, 4);
     };
 
-    it 'keep breadcrumbs with timestamps as text after their predecessor' =>
-      sub {
-        my @warnings;
-        local $SIG{__WARN__} = sub { push @warnings, @_ };
-        my $text = '2024-01-01T00:00:00Z';
-        Sentry::Scope->get_isolation_scope->add_breadcrumb($_)
+    it 'keep breadcrumbs with timestamps as text in their place' => sub {
+      my @warnings;
+      local $SIG{__WARN__} = sub { push @warnings, @_ };
+      my $text = '2024-01-01T00:00:00Z';
+      Sentry::Scope->get_isolation_scope->add_breadcrumb($_)
         for crumb('first', 1), crumb('text', $text);
-        Sentry::Scope->get_current_scope->add_breadcrumb(crumb('second', 2));
+      Sentry::Scope->get_current_scope->add_breadcrumb(crumb('second', 2));
 
-        Sentry::Scope->get_current_scope->capture_message('mixed');
+      Sentry::Scope->get_current_scope->capture_message('mixed');
 
-        is_deeply [sent_event($transport)->{breadcrumbs}, \@warnings],
-        [[crumb('first', 1), crumb('text', $text), crumb('second', 2),], []];
-      };
+      is_deeply [sent_event($transport)->{breadcrumbs}, \@warnings],
+        [
+          crumbs(crumb('first', 1), crumb('text', $text), crumb('second', 2)),
+          []
+        ];
+    };
 
     it 'link errors by the propagation context of the isolation scope' =>
       sub {
@@ -822,7 +835,7 @@ describe 'Sentry::Scope' => sub {
         });
 
         is_deeply sent_event($transport)->{breadcrumbs},
-          [crumb('isolation later', 4), crumb('current later', 5)];
+          crumbs(crumb('isolation later', 4), crumb('current later', 5));
       };
 
       it 'leaves the events outside of the block alone' => sub {
@@ -832,7 +845,7 @@ describe 'Sentry::Scope' => sub {
         Sentry::Scope->get_current_scope->capture_message('outside');
 
         is_deeply sent_event($transport)->{breadcrumbs},
-          [crumb('global', 1), crumb('isolation', 2)];
+          crumbs(crumb('global', 1), crumb('isolation', 2));
       };
 
       it 'applies to nested blocks' => sub {
@@ -855,7 +868,8 @@ describe 'Sentry::Scope' => sub {
         Sentry::Scope->get_current_scope->capture_message('request');
       });
 
-      is_deeply sent_event($transport)->{breadcrumbs}, [crumb('request', 2)];
+      is_deeply sent_event($transport)->{breadcrumbs},
+        crumbs(crumb('request', 2));
     };
 
     it 'remember the last event id in the isolation scope' => sub {

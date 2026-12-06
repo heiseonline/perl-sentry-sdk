@@ -210,9 +210,11 @@ sub last_event_id ($package) {
 }
 
 # The isolation scope: what applications configure belongs to the whole
-# request (or job), not only to the innermost with_scope block
+# request (or job), not only to the innermost with_scope block. Not while
+# the SDK is disabled, as the spec says.
 sub configure_scope ($package, $cb) {
-  $cb->(Sentry::Scope->get_isolation_scope);
+  $cb->(Sentry::Scope->get_isolation_scope)
+    if Sentry::Scope->get_client->is_active;
   return;
 }
 
@@ -487,7 +489,10 @@ L<MIGRATION.md|https://github.com/heiseonline/perl-sentry-sdk/blob/master/MIGRAT
 Before L</init>, after an C<init> without DSN and after L</close>, every
 function of this module, of L<Sentry::Scope>, L</logger> and L</metrics>
 works without dying or warning and sends nothing. Scope data (tags, user,
-breadcrumbs ...) is kept as usual. Functions returning objects or names
+...) is kept as usual, but breadcrumbs are not recorded and the callback of
+L</configure_scope> is not called, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/> says for a
+disabled SDK. Functions returning objects or names
 (the scopes, L</logger>, L</metrics>, L</http_transaction_name>) return
 them as with a client; the others return:
 
@@ -1702,7 +1707,11 @@ name a container after its service instead of its random host name).
 A number between 0 and 1: the share of error and message events that is
 sent. Defaults to the C<SENTRY_SAMPLE_RATE> environment variable, else 1
 (all). Spans are sampled with
-L</traces_sample_rate>.
+L</traces_sample_rate>. As the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/#event-pipeline>
+orders it, sampling comes last, after the event processors,
+L</ignore_errors> and L</before_send>: an error they drop never counts for
+the session (see L</RELEASE HEALTH>), one sampling drops does.
 
 =head3 in_app_include, in_app_exclude
 
@@ -1821,7 +1830,8 @@ class and its subclasses, or the full type the event reports (e.g.
 C<HASH>, C<Error>, C<DBI::Error[40001]> or
 C<DBIx::Class::Exception[40001]>); a regex is matched against the exception's
 value (see L</capture_exception>) and its message as thrown, with the place
-perl appends.
+perl appends. Applied to the event as the event processors left it,
+before L</before_send>.
 
 =head3 ignore_spans
 
@@ -2262,16 +2272,21 @@ Captures a manually created event and sends it to Sentry.
 
 Sends L<feedback|https://develop.sentry.dev/sdk/telemetry/feedbacks/> of a
 user, e.g. from a feedback form, which Sentry shows under User Feedback and
-with the event of C<associated_event_id>. Only C<message> is required; it
-is cut at 4096 characters. Feedback gets the data of the scopes, their
-attachments, and those of the optional hint:
+with the event of C<associated_event_id>. Only C<message> is required.
+Feedback gets the data of the scopes, their attachments, and those of the
+optional hint:
 
   Sentry::SDK->capture_feedback({ message => $text },
     { attachments => [{ bytes => $screenshot, filename => 'screen.png' }] });
 
 It is neither sampled nor passed to L</before_send>, but to
-L</before_send_feedback>. Returns the event id, C<undef> if nothing was
-sent; L</last_event_id> stays as it is.
+L</before_send_feedback>. Then it is validated as it would be sent, as
+L<the spec|https://develop.sentry.dev/sdk/telemetry/feedbacks/#input-validation>
+says: feedback without message, with a message of more than 4096
+characters (which Sentry rejects) or with an C<associated_event_id> that
+is no event id is dropped with a warning (client report reason
+C<invalid>). Returns the event id, C<undef> if nothing was sent;
+L</last_event_id> stays as it is.
 
 =head2 logger
 

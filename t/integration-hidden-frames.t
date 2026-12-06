@@ -5,6 +5,7 @@ use Local::Spec;
 use Carp qw(carp croak);
 use CGI;
 use Devel::StackTrace;
+use Sentry::Client;
 use Sentry::Integration::HiddenFrames;
 use Sentry::JSON qw(decode_json encode_json);
 use Sentry::SDK;
@@ -213,10 +214,20 @@ sub sent_exceptions ($request) {
   ];
 }
 
-# As without the SDK: before it is initialized, in this process
+# As without the SDK: before it is initialized, in this process. The API
+# calls back only with an active client: one without integrations.
+sub with_plain_client ($code) {
+  my $global = Sentry::Scope->get_global_scope;
+  $global->set_client(
+    Sentry::Client->new(_options => { default_integrations => 0 }));
+  my @result = $code->();
+  $global->set_client(undef);
+  return @result;
+}
+
 my %Without_sdk = (
   cgiapp     => cgiapp_request(),
-  cgiapp_api => cgiapp_request('api'),
+  cgiapp_api => with_plain_client(sub { cgiapp_request('api') }),
   $Has_plack ? (plack       => psgi_request($psgi_app))   : (),
   $Has_mojo  ? (mojolicious => mojo_request(mojo_app(0))) : (),
 );

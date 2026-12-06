@@ -502,14 +502,18 @@ are then responsible for checking whether they are enabled.
 
 Override to add to or drop the events of the clients using the integration,
 like sentry-javascript's C<processEvent>. Returns the event, changed or
-not, or C<undef> to drop it. If the integration dies, the event goes on as
-it was given to it (changes it made in place stay), with the error in the
-debug log, like event processors (see L<Sentry::Scope/"add_event_processor">).
+not, or C<undef> to drop it. If the integration dies or returns no event,
+the event is dropped with an error in the log naming the integration
+(client report reason C<callback_error>), like event processors (see
+L<Sentry::Scope/"add_event_processor">).
 Called for every event (errors, messages, feedback) of a client whose L<integrations|Sentry::SDK/"integrations">
 include this one, with the client capturing it. Clients without the
 integration, e.g. one created for tests, never call it.
 
-The events pass, in this order:
+The events pass, in this order (the processors of the scopes first, then
+the global ones, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/#event-pipeline>
+says):
 
 =over
 
@@ -520,24 +524,25 @@ only events with an exception),
 
 =item 2.
 
+the event processors of the global, isolation and current scope
+(L<Sentry::Scope/"add_event_processor">), in that order,
+
+=item 3.
+
 C<process_event> of the client's integrations, in the order of the
 integrations: the default ones (one of the option
 L<Sentry::SDK/"integrations"> of the same class takes its place), the other
 ones of that option as given, then the one of
 L<Sentry::SDK/"functions_to_trace">,
 
-=item 3.
+=item 4.
 
 the global event processors (L<Sentry::Scope/"add_global_event_processor">),
 
-=item 4.
-
-the event processors of the global, isolation and current scope
-(L<Sentry::Scope/"add_event_processor">), in that order,
-
 =back
 
-then L<Sentry::SDK/"before_send"> and its siblings. Events captured without
+then L<Sentry::SDK/"ignore_errors">, L<Sentry::SDK/"before_send"> and its
+siblings (see L<Sentry::Client::EventPipeline> for all steps). Events captured without
 a scope (calling the client's methods directly) only pass C<process_event>.
 
 Spans are no events: they pass L</process_span> instead.
@@ -560,7 +565,8 @@ place, the return value is ignored. Called for every span that ended,
 after the attributes of the client and the scopes are set and before the
 attributes are scrubbed and passed to L<Sentry::SDK/"before_send_span">.
 A span cannot be dropped: an integration not wanting some spans does not
-start them. If it dies, the error goes to the debug log.
+start them. If it dies, the span is sent as the integration left it, with
+an error in the log naming the integration.
 
 =head2 new
 

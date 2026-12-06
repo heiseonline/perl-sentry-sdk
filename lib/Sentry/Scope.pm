@@ -6,7 +6,7 @@ use Sentry::Attachment                  ();
 use Sentry::Clock                       ();
 use Sentry::Process                     ();
 use Sentry::Scope::Context              ();
-use Scalar::Util                        qw(looks_like_number refaddr);
+use Scalar::Util                        qw(refaddr);
 use Sentry::Client::NoOp                ();
 use Sentry::FeatureFlags                ();
 use Sentry::Logger                      qw(logger);
@@ -18,6 +18,7 @@ use Sentry::Tracing::PropagationContext ();
 use Sentry::Tracing::Sampling           qw(decide_sampling);
 use Sentry::Tracing::SamplingMethod     ();
 use Sentry::Tracing::Span               ();
+use Hash::Util::FieldHash               qw(fieldhash);
 use Sentry::Transport::ClientReports    ();
 use Sentry::Util                        qw(merge);
 use Sentry::Try                         qw(try_catch);
@@ -360,11 +361,20 @@ sub clear ($self) {
   return $self;
 }
 
+# When each breadcrumb was added, across the scopes: they are merged in
+# that order, never by timestamp, as the spec says. Keyed by the
+# breadcrumb, which copies of a scope share; gone with it.
+fieldhash my %Added;
+my $Breadcrumbs_added = 0;
+
 # Breadcrumbs added directly to a scope (e.g. in configure_scope) get the
 # same treatment as those of Sentry::SDK->add_breadcrumb: before_breadcrumb
-# may have to scrub personal data
+# may have to scrub personal data. None while the SDK is disabled, as the
+# spec says.
 sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
-  my $options = Sentry::Scope->get_client->get_options;
+  my $client = $self->client // Sentry::Scope->get_client;
+  return $self if !$client->is_active;
+  my $options = $client->get_options;
   $breadcrumb = { timestamp => Sentry::Clock::now(), $breadcrumb->%* };
 
   if (my $before_breadcrumb = $options->{before_breadcrumb}) {
@@ -381,6 +391,7 @@ sub add_breadcrumb ($self, $breadcrumb, $hint = undef) {
 
   my $breadcrumbs = $self->breadcrumbs;
   push $breadcrumbs->@*, $breadcrumb;
+  $Added{$breadcrumb} = ++$Breadcrumbs_added;
 
   my $max_breadcrumbs = $options->{max_breadcrumbs};
   splice $breadcrumbs->@*, 0, $breadcrumbs->@* - $max_breadcrumbs
@@ -587,17 +598,11 @@ sub _remember_event_id ($self, $event_id) {
   return $event_id;
 }
 
-# Pairs of sort key and breadcrumb. Sentry also accepts RFC 3339 strings as
-# timestamp; such breadcrumbs stay behind their predecessor in the scope.
-sub _timed ($breadcrumbs) {
-  my $time = 0;
-  my @timed;
-  for my $breadcrumb ($breadcrumbs->@*) {
-    $time = $breadcrumb->{timestamp}
-      if looks_like_number($breadcrumb->{timestamp});
-    push @timed, [$time, $breadcrumb];
-  }
-  return @timed;
+# Pairs of sort key and breadcrumb. Breadcrumbs that were not added (e.g.
+# given to new) stay behind their predecessor in the scope.
+sub _ordered ($breadcrumbs) {
+  my $added = 0;
+  return map { [$added = $Added{$_} // $added, $_] } $breadcrumbs->@*;
 }
 
 # The data of the global, the isolation and this scope, in this order of
@@ -653,7 +658,7 @@ sub _merged_breadcrumbs ($, $context) {
     = map { $_->[1] }
     sort  { $a->[0] <=> $b->[0] }
     grep  { !$hidden{ refaddr $_->[1] } }
-    map   { _timed($_->breadcrumbs) } $scopes->@*;
+    map   { _ordered($_->breadcrumbs) } $scopes->@*;
   my $max_breadcrumbs = $context->{options}{max_breadcrumbs};
   splice @breadcrumbs, 0, @breadcrumbs - $max_breadcrumbs
     if @breadcrumbs > $max_breadcrumbs;
@@ -1091,11 +1096,11 @@ event processors.
 
 Event processors get every event captured in the scope and return it,
 changed or not, or C<undef> to drop it. Error processors only get events
-with an exception and run first. A processor that dies costs its changes,
-not the event: the event goes on as it was given to it (changes made in
-place before dying stay), and the error is logged with
-L<Sentry::SDK/"debug">, like sentry-python's handling of internal
-exceptions. This holds for global event processors and
+with an exception and run first. A processor that dies or returns no
+event drops the event, with an error in the log (client report reason
+C<callback_error>), as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/hooks/#callback-error-isolation>
+says. This holds for global event processors and
 L<Sentry::Integration::Base/"process_event"> as well.
 
 =head2 propagation_context

@@ -1,30 +1,34 @@
 package Sentry::Client::EventPipeline;
 use Sentry::Base -base;
 
-use List::Util                       qw(any);
-use POSIX                            ();
-use Scalar::Util                     qw(blessed reftype);
-use Sentry::Attachment               ();
-use Sentry::Clock                    ();
-use Sentry::DataScrubber             ();
-use Sentry::Envelope::Item           ();
-use Sentry::Exception                ();
-use Sentry::Grouping                 ();
-use Sentry::Hook                     qw(returned_event);
-use Sentry::Integration              ();
-use Sentry::JSON                     qw(false true);
-use Sentry::Logger                   qw(logger);
-use Sentry::Normalizer               ();
-use Sentry::Scope                    ();
-use Sentry::Transport::ClientReports qw(BEFORE_SEND CALLBACK_ERROR
-  EVENT_PROCESSOR INTERNAL_SDK_ERROR SAMPLE_RATE);
+use List::Util                             qw(any);
+use POSIX                                  ();
+use Scalar::Util                           qw(blessed reftype);
+use Sentry::Attachment                     ();
+use Sentry::Client::EventPipeline::Failure ();
+use Sentry::Client::Feedback               ();
+use Sentry::Clock                          ();
+use Sentry::DataScrubber                   ();
+use Sentry::Envelope::Item                 ();
+use Sentry::Exception                      ();
+use Sentry::Grouping                       ();
+use Sentry::Hook                           qw(returned_event);
+use Sentry::Integration                    ();
+use Sentry::JSON                           qw(false true);
+use Sentry::Logger                         qw(logger);
+use Sentry::Normalizer                     ();
+use Sentry::Scope                          ();
+use Sentry::Transport::ClientReports       qw(BEFORE_SEND CALLBACK_ERROR
+  EVENT_PROCESSOR INTERNAL_SDK_ERROR INVALID SAMPLE_RATE);
 use Sentry::Try  qw(try_catch);
 use Sentry::Util qw(random truncate uuid4 without_empty);
 
 # What a client does with an event, from the capture to the envelope, as
-# named steps: like sentry-javascript's _processEvent and prepareEvent,
-# the cheap decisions first (ignore_errors, sampling), then the data of the
-# client and the scope, the processors, before_send, and the envelope.
+# named steps, in the order of the spec's event pipeline
+# (https://develop.sentry.dev/sdk/foundations/client/#event-pipeline): the
+# data of the client and the scope, the processors, ignore_errors,
+# before_send, the session, sampling, and the envelope. The developer's
+# filters come before the session, which counts what sampling drops.
 # Each step returns the event, changed or not, or undef to drop it. A step
 # that dies drops it as well: the step's name is in the log and the
 # reason it gives goes into the client reports.
@@ -38,26 +42,29 @@ has integrations => sub { [] };
 # Errors and messages, and feedback, which is neither filtered nor sampled
 # and gets no stack trace or grouping of errors
 my %STEPS_OF = (
-  error => [qw(ignore_errors sample_rate defaults attach_stacktrace
-    serialize_stacktraces capture_context attachments scope
-    error_processors integrations event_processors normalize scrub
-    before_send tags grouping session send)],
-  feedback => [qw(defaults capture_context attachments scope integrations
-    event_processors normalize scrub before_send_feedback tags send)],
+  error => [qw(defaults attach_stacktrace serialize_stacktraces
+    capture_context attachments scope error_processors event_processors
+    integrations global_processors ignore_errors normalize scrub before_send
+    tags grouping session sample_rate send)],
+  feedback => [qw(defaults capture_context attachments scope
+    event_processors integrations global_processors normalize scrub
+    before_send_feedback validate tags send)],
 );
 
 # The client report reasons of the events a step drops (returns undef for)
 # and of those it fails for (dies). Steps not listed here drop nothing:
-# their failures are the SDK's. Like sentry-python, ignored errors count as
-# dropped by an event processor.
+# their failures are the SDK's. Ignored errors count as dropped by an event
+# processor, as the spec of client reports allows.
 my %REASONS = (
   ignore_errors        => { drops => EVENT_PROCESSOR },
   sample_rate          => { drops => SAMPLE_RATE },
-  error_processors     => { drops => EVENT_PROCESSOR },
-  integrations         => { drops => EVENT_PROCESSOR },
-  event_processors     => { drops => EVENT_PROCESSOR },
-  before_send          => { drops => BEFORE_SEND, fails => CALLBACK_ERROR },
-  before_send_feedback => { drops => BEFORE_SEND, fails => CALLBACK_ERROR },
+  error_processors     => { drops => EVENT_PROCESSOR, fails => CALLBACK_ERROR },
+  event_processors     => { drops => EVENT_PROCESSOR, fails => CALLBACK_ERROR },
+  integrations         => { drops => EVENT_PROCESSOR, fails => CALLBACK_ERROR },
+  global_processors    => { drops => EVENT_PROCESSOR, fails => CALLBACK_ERROR },
+  before_send          => { drops => BEFORE_SEND,     fails => CALLBACK_ERROR },
+  before_send_feedback => { drops => BEFORE_SEND,     fails => CALLBACK_ERROR },
+  validate             => { drops => INVALID },
 );
 
 # Resolved when the module is loaded: a step without its method fails
@@ -94,7 +101,9 @@ sub run ($self, $event, $capture) {
     $event = try_catch(
       sub { returned_event($self->$method($event, $capture)) },
       sub ($error) {
-        logger->error("$name failed, dropping the event: $error");
+        my ($culprit, $reason)
+          = Sentry::Client::EventPipeline::Failure->of($error, $name);
+        logger->error("$culprit failed, dropping the event: $reason");
         $failed = !!1;
         return undef;
       }
@@ -131,13 +140,10 @@ sub _step_ignore_errors ($self, $event, $capture) {
   return $self->_is_ignored_error($event, $capture->hint) ? undef : $event;
 }
 
-# Errors dropped by sampling count for release health (see the step
-# session), those dropped by ignore_errors, processors and before_send
-# don't
+# After the session: errors dropped to save quota count for release health
 sub _step_sample_rate ($self, $event, $capture) {
-  return $event if random() < $self->options->{sample_rate};
-  _count_for_session($event, $capture);
-  return undef;
+  my $rate = $self->options->{sample_rate};
+  return $rate >= 1 || random() < $rate ? $event : undef;
 }
 
 # A copy, which the following steps may change in place: the event may be
@@ -152,6 +158,11 @@ sub _step_defaults ($self, $event, $capture) {
   );
   $self->_apply_options(\%prepared);
   $self->_apply_integrations_metadata(\%prepared);
+
+  # Breadcrumbs are a list until they are sent, also those given wrapped
+  my $breadcrumbs = $prepared{breadcrumbs};
+  $prepared{breadcrumbs} = $breadcrumbs->{values}
+    if ref $breadcrumbs eq 'HASH' && ref $breadcrumbs->{values} eq 'ARRAY';
   return \%prepared;
 }
 
@@ -212,10 +223,11 @@ sub _step_scope ($self, $event, $capture) {
   return $scope->apply_to_event($event);
 }
 
-# The processors in the order of sentry-python: the error processors, the
-# integrations (which it registers as the first global processors), the
-# global ones and those of the scopes. Events captured without scope pass
-# the integrations only.
+# The processors as the spec orders them, those of the scope first, then
+# the global ones: the error processors and event processors of the
+# scope, the integrations (which sentry-python registers as the first
+# global processors), the global event processors. Events captured
+# without scope pass the integrations only.
 sub _step_error_processors ($self, $event, $capture) {
   my $scope = $capture->scope;
   return $event if !$scope || ref $event->{exception} ne 'HASH';
@@ -241,13 +253,15 @@ sub _integration_processor ($integration, $client) {
 
 sub _step_event_processors ($self, $event, $capture) {
   my $scope = $capture->scope or return $event;
-  return _processed(
-    $event,
-    $capture->hint,
-    map { ['An event processor', $_] }
-      Sentry::Scope::get_global_event_processors()->@*,
-    $scope->event_processors->@*
-  );
+  return _processed($event, $capture->hint,
+    map { ['An event processor', $_] } $scope->event_processors->@*);
+}
+
+sub _step_global_processors ($self, $event, $capture) {
+  return $event if !$capture->scope;
+  return _processed($event, $capture->hint,
+    map { ['A global event processor', $_] }
+      Sentry::Scope::get_global_event_processors()->@*);
 }
 
 # Those overriding process_event: the others would return each event as is
@@ -256,17 +270,17 @@ has _processing_integrations => sub ($self) {
 };
 
 # Each of [$name, $processor]. Undef drops the event; a processor that dies
-# or returns no event costs its changes, not the event, like sentry-python's
-# capture_internal_exceptions.
+# or returns no event fails the step, named in the log (see run).
 sub _processed ($event, $hint, @processors) {
   for my $processor (@processors) {
     my ($name, $process) = $processor->@*;
-    my $given = $event;
     $event = try_catch(
       sub { returned_event($process->($event, $hint)) },
       sub ($error) {
-        logger->log("$name failed, keeping the event as it was: $error");
-        return $given;
+        die Sentry::Client::EventPipeline::Failure->new(
+          culprit => $name,
+          error   => $error
+        );
       }
     ) // return undef;
   }
@@ -317,6 +331,13 @@ sub _step_before_send_feedback ($self, $event, $capture) {
   return $self->_hook(before_send_feedback => $event, $capture);
 }
 
+# Feedback as it is sent, after the hooks
+sub _step_validate ($self, $event, $capture) {
+  my ($valid, $problem) = Sentry::Client::Feedback->validated($event);
+  logger->warn("Dropping feedback: $problem") if !$valid;
+  return $valid;
+}
+
 sub _hook ($self, $name, $event, $capture) {
   my $hook = $self->options->{$name} or return $event;
   return scalar $hook->($event, $capture->hint);
@@ -362,25 +383,22 @@ sub _step_grouping ($self, $event, $capture) {
   return { $event->%*, fingerprint => ['{{ default }}', @lines] };
 }
 
-# Spec of release health: errors dropped by sampling or rate limits count,
-# those dropped by ignore_errors, event processors and before_send don't
+# https://develop.sentry.dev/sdk/telemetry/sessions/#session-update-filtering:
+# errors dropped by sampling or rate limits count, those dropped by
+# processors, ignore_errors and before_send don't
 sub _step_session ($self, $event, $capture) {
-  _count_for_session($event, $capture);
-  return $event;
-}
-
-sub _count_for_session ($event, $capture) {
   my $scope   = $capture->scope;
-  my $session = $scope && $scope->session or return;
+  my $session = $scope && $scope->session or return $event;
   $session->record_event($event, message => $capture->is_message);
-  return;
+  return $event;
 }
 
 # The envelope, with the attachments in the hint (before_send may have
 # added some as hashes, too) and the dynamic sampling context of the
 # event's trace as header
 sub _step_send ($self, $event, $capture) {
-  my ($sent, $sampling_context) = _extract_sampling_context($event);
+  my ($sent, $sampling_context)
+    = _extract_sampling_context(_with_wrapped_breadcrumbs($event));
   my $max_size = $self->options->{max_attachment_size};
   my @items
     = grep {defined}
@@ -391,6 +409,17 @@ sub _step_send ($self, $event, $capture) {
 }
 
 ## use critic
+
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/breadcrumbs/#event-payload:
+# the wrapped form the spec recommends
+sub _with_wrapped_breadcrumbs ($event) {
+  my $breadcrumbs = $event->{breadcrumbs};
+  return $event if ref $breadcrumbs ne 'ARRAY';
+  my %wrapped = $event->%*;
+  delete $wrapped{breadcrumbs};
+  $wrapped{breadcrumbs} = { values => $breadcrumbs } if $breadcrumbs->@*;
+  return \%wrapped;
+}
 
 sub _attachment_item ($given, $max_size) {
   my $attachment = _attachment($given) // return undef;
@@ -567,19 +596,10 @@ Internal; not part of the public API, may change without notice. Backs
 the capture methods of L<Sentry::Client>: passes an event through named
 steps and returns it as sent, or C<undef> if a step dropped it.
 
-Errors and messages pass, in this order:
+Errors and messages pass, in the order of
+L<the spec|https://develop.sentry.dev/sdk/foundations/client/#event-pipeline>:
 
 =over
-
-=item C<ignore_errors>
-
-drops what L<Sentry::SDK/"ignore_errors"> names (client report reason
-C<event_processor>)
-
-=item C<sample_rate>
-
-drops by L<Sentry::SDK/"sample_rate"> (C<sample_rate>); the event still
-counts for the session
 
 =item C<defaults>
 
@@ -607,13 +627,17 @@ the attachments of the hint and the scope, into the hint
 
 the data of the scope (L<Sentry::Scope/"apply_to_event">)
 
-=item C<error_processors>, C<integrations>, C<event_processors>
+=item C<error_processors>, C<event_processors>, C<integrations>, C<global_processors>
 
-the error processors of the scope (events with an exception),
-L<Sentry::Integration::Base/"process_event"> of the client's integrations,
-the global event processors and those of the scope (C<event_processor>
-when one returns C<undef>; one that dies or returns no event costs its
-changes only)
+the error processors (events with an exception) and event processors of
+the scope, L<Sentry::Integration::Base/"process_event"> of the client's
+integrations, the global event processors (client report reason
+C<event_processor> when one returns C<undef>, C<callback_error> when one
+dies or returns no event, with an error in the log naming it)
+
+=item C<ignore_errors>
+
+drops what L<Sentry::SDK/"ignore_errors"> names (C<event_processor>)
 
 =item C<normalize>, C<scrub>
 
@@ -630,21 +654,27 @@ tag values as strings, and L<Sentry::SDK/"group_by_context_line">
 
 =item C<session>
 
-counts the event for the session of the scope
+counts the event for the session of the scope: what the developer's
+filters above dropped never counts, what sampling drops does
+
+=item C<sample_rate>
+
+drops by L<Sentry::SDK/"sample_rate"> (C<sample_rate>)
 
 =item C<send>
 
-the envelope, with the attachments and the dynamic sampling context, to
-the transport
+the envelope, with the breadcrumbs wrapped (C<< { values => [...] } >>),
+the attachments and the dynamic sampling context, to the transport
 
 =back
 
 Feedback passes C<defaults>, C<capture_context>, C<attachments>, C<scope>,
-C<integrations>, C<event_processors>, C<normalize>, C<scrub>,
-C<before_send_feedback>, C<tags> and C<send>. A step that dies drops the
-event with an error in the log naming it (client report reason
-C<internal_sdk_error>, unless listed otherwise above); drops are logged
-with debug, naming the step. C<< Sentry::Client::EventPipeline->steps($type) >>
-returns the names of the steps of C<error> or C<feedback>.
+C<event_processors>, C<integrations>, C<global_processors>, C<normalize>,
+C<scrub>, C<before_send_feedback>, C<validate> (drops feedback that
+L<Sentry::Client::Feedback> finds invalid, C<invalid>), C<tags> and
+C<send>. A step of the SDK that dies drops the event with an error in the
+log naming it (C<internal_sdk_error>); drops are logged with debug, naming
+the step. C<< Sentry::Client::EventPipeline->steps($type) >> returns the
+names of the steps of C<error> or C<feedback>.
 
 =cut

@@ -75,18 +75,20 @@ Revision history for Sentry-SDK
     - Integrations add to or drop the events of the clients using them with
       the method process_event($event, $hint, $client) (see
       Sentry::Integration::Base), like sentry-javascript's processEvent.
-      It runs after the error processors and before the global and scope
-      event processors, in the order of the client's integrations; the
-      order is documented there. The SDK's integrations no longer add
+      It runs after the error and event processors of the scopes and
+      before the global event processors, in the order of the client's
+      integrations; the order is documented there. The SDK's integrations no longer add
       global event processors, which ran for every client. setup_once is
       called without arguments: own integrations declaring the processor
       callback in its signature drop it and override process_event instead
       (see MIGRATION.md).
     - An event processor (of a scope, global, or process_event of an
-      integration) that dies no longer drops the event: the event goes on
-      as it was given to the processor, and the error is logged with debug
-      only, like sentry-python's capture_internal_exceptions. Returning
-      undef still drops it.
+      integration) that dies or returns something other than the event or
+      undef drops the event with an error in the log naming it, counted as
+      callback_error in the client reports, as the spec's callback error
+      isolation says; before it dropped the event as an internal SDK error.
+      Returning undef drops it as before (event_processor). before_send
+      returning no event is a callback error as well.
     - The option pii_denylist names personal data (parameters, keys,
       headers), matched like denylist, which is filtered only without
       send_default_pii, like sentry-python's EventScrubber does with its
@@ -326,22 +328,37 @@ Revision history for Sentry-SDK
       gave last itself: Sentry::Options->force, with_forced and
       last_given are gone.
     - The way of an event through the client is a pipeline of named steps
-      (Sentry::Client::EventPipeline): ignore_errors, sample_rate,
-      defaults, attach_stacktrace, serialize_stacktraces, capture_context,
-      attachments, scope, error_processors, integrations,
-      event_processors, normalize, scrub, before_send, tags, grouping,
-      session and send; feedback skips filtering, sampling, stack traces,
-      grouping and sessions. The debug log names the step that dropped an
-      event, the error log the step that failed. Sentry::Scope->apply_to_event
-      only applies the data of the scope, the processors are steps of the
-      client; Sentry::Client->apply_integrations is gone.
+      (Sentry::Client::EventPipeline) in the order of the spec's event
+      pipeline: defaults, attach_stacktrace, serialize_stacktraces,
+      capture_context, attachments, scope, error_processors,
+      event_processors, integrations, global_processors, ignore_errors,
+      normalize, scrub, before_send, tags, grouping, session, sample_rate
+      and send; feedback skips filtering, sampling, stack traces, grouping
+      and sessions and is validated after before_send_feedback. The debug
+      log names the step that dropped an event, the error log the step or
+      processor that failed. Sentry::Scope->apply_to_event only applies the
+      data of the scope, the processors are steps of the client;
+      Sentry::Client->apply_integrations is gone.
+    - Event processors of the scopes run before the integrations and the
+      global event processors, ignore_errors after them, as the spec says.
+    - Without active client (before init, without DSN, after close)
+      breadcrumbs are not recorded and the callback of configure_scope is
+      not called, as the spec says for a disabled SDK.
+    - Breadcrumbs of the scopes are merged in the order they were added,
+      no longer sorted by timestamp, and events carry them wrapped as the
+      spec recommends: $event->{breadcrumbs}{values} in what is sent (also
+      in Sentry::Test). Processors and hooks still get the list.
+    - Feedback is validated after before_send_feedback, as it is sent: a
+      message of more than 4096 characters is no longer cut but drops the
+      feedback, as do a missing message and an associated_event_id that is
+      no event id, with a warning, counted as invalid in the client
+      reports.
 
   Fixes
 
-    - An event processor or process_event returning something other than
-      the event or undef no longer drops the event as an internal SDK
-      error: it costs its changes only, as when it dies. before_send
-      doing so drops the event as a callback error, as when it dies.
+    - Errors are sampled after before_send, as the spec orders it: an
+      error that sampling dropped counted for the session even if an event
+      processor or before_send would have dropped it.
     - A request that failed in the SDK or its HTTP client rather than on
       the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
       URL, proxy or CA bundle, a response body beyond what the SDK keeps,

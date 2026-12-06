@@ -34,19 +34,21 @@ describe 'Sentry::Client::EventPipeline' => sub {
     ];
   };
 
+  # https://develop.sentry.dev/sdk/foundations/client/#event-pipeline
   it 'has the steps of errors and messages in their order' => sub {
     is_deeply [Sentry::Client::EventPipeline->steps('error')],
-      [qw(ignore_errors sample_rate defaults attach_stacktrace
-        serialize_stacktraces capture_context attachments scope
-        error_processors integrations event_processors normalize scrub
-        before_send tags grouping session send)];
+      [qw(defaults attach_stacktrace serialize_stacktraces capture_context
+        attachments scope error_processors event_processors integrations
+        global_processors ignore_errors normalize scrub before_send tags
+        grouping session sample_rate send)];
   };
 
   it 'has the steps of feedback, which is neither filtered nor sampled' =>
     sub {
       is_deeply [Sentry::Client::EventPipeline->steps('feedback')],
-      [qw(defaults capture_context attachments scope integrations
-        event_processors normalize scrub before_send_feedback tags send)];
+      [qw(defaults capture_context attachments scope event_processors
+        integrations global_processors normalize scrub before_send_feedback
+        validate tags send)];
     };
 
   it 'names the step dropping an event in the debug log' => sub {
