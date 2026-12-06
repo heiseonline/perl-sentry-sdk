@@ -92,6 +92,8 @@ on 'test' => sub {
 on 'develop' => sub {
   requires 'App::perlimports',    '== 0.000067';
   requires 'CPAN::Uploader',      '0';
+  # Validates sentry-spec-compliance.json (xt/author/spec-compliance.t)
+  requires 'JSON::Schema::Modern', '0';
   # Generates META.json, Build.PL and README.md, and drives the release
   requires 'Minilla',             '== v3.3.2';
   # Reads these pins for the style tests of xt/author
