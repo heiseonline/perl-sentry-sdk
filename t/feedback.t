@@ -157,6 +157,13 @@ describe 'Sentry::SDK->capture_feedback' => sub {
         { message => " \n" },
         { message => 'x' x 4097, mood => 'bad', email => 'jane@example.com' },
         { message => 'linked', associated_event_id => 'not-an-id' },
+
+        # The nil UUID names no event; dashes only where UUIDs have them
+        { message => 'linked', associated_event_id => '0' x 32 },
+        {
+          message             => 'linked',
+          associated_event_id => '9ec7-9c33ec9942ab8353589fcb2e04dc'
+        },
         { message => 'x' x 4096 },
         {
           message             => 'linked',
@@ -174,7 +181,7 @@ describe 'Sentry::SDK->capture_feedback' => sub {
       $transport->discarded_events
       ],
       [
-        [!!0, !!0, !!0, !!0, !!1, !!1],
+        [!!0, !!0, !!0, !!0, !!0, !!0, !!1, !!1],
         [[4096, undef], [6, '9ec79c33ec9942ab8353589fcb2e04dc']],
         [
           '[Sentry] WARNING: Dropping feedback: it has no message',
@@ -183,8 +190,15 @@ describe 'Sentry::SDK->capture_feedback' => sub {
           . ' 4096 characters, which Sentry rejects',
           q{[Sentry] WARNING: Dropping feedback: its associated_event_id }
           . q{'not-an-id' is no event id},
+          (
+            map {
+                q{[Sentry] WARNING: Dropping feedback: its associated_event_id }
+              . qq{'$_' is no event id}
+            } '0' x 32,
+            '9ec7-9c33ec9942ab8353589fcb2e04dc'
+          ),
         ],
-        [{ reason => 'invalid', category => 'feedback', quantity => 4 }]
+        [{ reason => 'invalid', category => 'feedback', quantity => 6 }]
       ];
   };
 
