@@ -4,6 +4,7 @@ use Local::Spec;
 
 use Sentry::Internal::JSON        qw(encode_json);
 use Sentry::Internal::StatusCodes ();
+use Scalar::Util                  qw(weaken);
 
 # The rejected values are in t/options.t, by the options taking them
 describe 'Sentry::Internal::StatusCodes' => sub {
@@ -29,6 +30,15 @@ describe 'Sentry::Internal::StatusCodes' => sub {
   it 'dies with the reason if a value is no list of codes' => sub {
     is dies { Sentry::Internal::StatusCodes->parse([[599, 500]]) },
       "not a list of HTTP status codes and ranges [from, to]\n";
+  };
+
+  it 'forgets the set of a list no longer used' => sub {
+    my $list = [404];
+    Sentry::Internal::StatusCodes->of($list);
+    my $weak = $list;
+    weaken $weak;
+    undef $list;
+    ok !defined $weak;
   };
 
   it 'is the same set for the same list' => sub {

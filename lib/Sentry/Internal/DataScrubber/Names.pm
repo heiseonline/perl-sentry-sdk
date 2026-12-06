@@ -30,7 +30,7 @@ use constant _SENSITIVE_SUBSTRINGS => qr/
 /x;
 
 # Matched against the words of a name, joined and enclosed by "_" (see
-# _words), so that e.g. "author" or "session_count" are not mistaken for
+# words), so that e.g. "author" or "session_count" are not mistaken for
 # credentials
 use constant _SENSITIVE_WORDS => qr/
     _(?:auth|authentication|authorization|dsn|jwt|otp|totp|hotp|pass|pin|pw

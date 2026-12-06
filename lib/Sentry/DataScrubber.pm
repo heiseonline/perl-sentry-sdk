@@ -112,7 +112,7 @@ sub _event_value ($self, $name, $value) {
   return $pii ? () : FILTERED;
 }
 
-# Like is_sensitive's answers, inlined there: they are asked for every key
+# Remembered like is_sensitive's answers: asked for every key
 sub _key_kind ($self, $name) {
   my $known = $self->{_key_kinds} //= {};
   %$known = () if keys %$known >= _MAX_REMEMBERED_NAMES;

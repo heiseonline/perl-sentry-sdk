@@ -393,7 +393,8 @@ sub _strings ($value) {
   return [$strings->@*];
 }
 
-# Kept as plain list, as given: the options are the application's to read
+# Kept as the normalized plain list: the options are the application's to
+# read
 sub _status_codes ($value) {
   return Sentry::Internal::StatusCodes->parse($value)->codes;
 }

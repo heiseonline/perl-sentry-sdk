@@ -29,11 +29,12 @@ sub _parsed_code ($code) {
 }
 
 # Asked for per response: one per list, as validated in the options, which
-# never change
+# never change. A copy: holding the list itself would keep it, and with it
+# its entry, alive forever.
 fieldhash my %Of_codes;
 
 sub of ($class, $codes) {
-  return $Of_codes{$codes} //= $class->new(codes => $codes);
+  return $Of_codes{$codes} //= $class->new(codes => [$codes->@*]);
 }
 
 sub contains ($self, $status) {
