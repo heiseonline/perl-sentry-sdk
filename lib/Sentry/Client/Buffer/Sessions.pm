@@ -5,7 +5,8 @@ use Sentry::Envelope::Item ();
 use Sentry::Session        qw(REQUEST);
 
 # Like sentry-python's SessionFlusher: ended sessions wait here until they
-# are sent, those of requests as counts per minute and release, at most a
+# are sent, those of requests as counts per release, minute and user (the
+# protocol's bucket, which the crash-free rate of users needs), at most a
 # minute. Sent at the end of a request only when due: counting requests is
 # what the waiting is for.
 
@@ -13,7 +14,7 @@ has interval             => 60;
 has sends_at_request_end => !!0;
 
 has _sessions   => sub { [] };    # payloads of application sessions
-has _aggregates => sub { {} };    # attributes key => {attrs, minutes}
+has _aggregates => sub { {} };    # attributes key => {attrs, buckets}
 
 sub keep ($self, $session) {
   if ($session->mode eq REQUEST) {
@@ -28,7 +29,12 @@ sub _count_request ($self, $session) {
   my $attributes = $session->attributes;
   my $key   = join "\0", map {"$_=$attributes->{$_}"} sort keys $attributes->%*;
   my $group = $self->_aggregates->{$key} //= { attrs => $attributes };
-  $group->{minutes}{ $session->started_minute }{ $session->outcome }++;
+
+  # A user's id is never empty, see Sentry::Session->set_user
+  my ($started, $did) = ($session->started_minute, $session->did);
+  my $bucket = $group->{buckets}{ join "\0", $started, $did // '' }
+    //= { started => $started, defined $did ? (did => $did) : () };
+  $bucket->{ $session->outcome }++;
   return;
 }
 
@@ -41,16 +47,13 @@ sub envelope_items ($self) {
 
   my $aggregates = $self->_aggregates;
   for my $key (sort keys $aggregates->%*) {
-    my ($attributes, $minutes) = $aggregates->{$key}->@{qw(attrs minutes)};
+    my ($attributes, $buckets) = $aggregates->{$key}->@{qw(attrs buckets)};
     push @items,
       Sentry::Envelope::Item->new(
         type    => 'sessions',
         payload => {
           attrs      => $attributes,
-          aggregates => [
-          map { +{ started => $_, $minutes->{$_}->%* } }
-          sort keys $minutes->%*
-          ],
+          aggregates => [map { $buckets->{$_} } sort keys $buckets->%*],
         }
       );
   }
@@ -76,7 +79,7 @@ Sentry::Client::Buffer::Sessions - Internal: ended sessions waiting to be sent
 Internal; not part of the public API, may change without notice. A
 L<Sentry::Client::Buffer> keeping the ended sessions of a client:
 application sessions as C<session> items, request sessions counted per
-minute, release and environment as C<sessions> items (see
+release, environment, minute and user as C<sessions> items (see
 L<session aggregates|https://develop.sentry.dev/sdk/telemetry/sessions/#session-aggregates-payload>).
 
 =cut
