@@ -7,7 +7,6 @@ use version 0.77                             ();
 use Sentry::Internal::AtExit                 ();
 use Sentry::Internal::CheckIn                ();
 use Sentry::Internal::CheckIn::MonitorConfig ();
-use Sentry::Client                           ();
 use Sentry::Internal::Client::Integrations   ();
 use Sentry::Internal::Clock                  ();
 use Sentry::Env                              ();
@@ -100,6 +99,8 @@ sub init ($package, $given_options = {}) {
   my %warned;
 
   sub _new_client ($options) {
+    # Outside: a broken installation dies, as loading the SDK did
+    require Sentry::Client;
     return Sentry::Internal::Try::try_catch(
       sub { Sentry::Client->new(_options => $options) },
       sub ($error) {

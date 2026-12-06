@@ -14,6 +14,11 @@ use Sentry::Instrumentation                        qw(guarded);
 use Sentry::Instrumentation::Web::Request          qw(http_transaction_name);
 use Sentry::Instrumentation::Web::RequestData::Env ();
 
+# What init loads, before preforking servers fork their workers: an
+# application initializing the SDK in each worker would load it once per
+# worker
+require Sentry::Client;
+
 Sentry::Internal::Base::hide_from_carp(__PACKAGE__);
 
 # call is called through the closure of Plack::Component->to_app: a

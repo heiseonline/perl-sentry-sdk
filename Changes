@@ -1160,6 +1160,17 @@ Revision history for Sentry-SDK
       the client reports. A DBI query at rate 0 costs 38 instead of
       51 us, an HTTP::Tiny request 74 instead of 78 us (its trace headers
       and breadcrumb are most of it).
+    - Sentry::Client, with the event pipeline, the transport, HTTP::Tiny
+      and PadWalker, is loaded by init when it creates a client, not with
+      Sentry::SDK: a process without DSN (tests, commands, development)
+      starts in 49 instead of 64 ms and with 23 instead of 30 MB (139
+      instead of 183 modules). The adapters of persistent servers
+      (Plack::Middleware::SentrySDK, Mojolicious::Plugin::SentrySDK,
+      CGI::Application::Plugin::Sentry) still load it, so that preforking
+      servers, which load the application in their manager, share it with
+      their workers also where the SDK is initialized only in the worker.
+      An application initializing the SDK in each worker without these
+      adapters should load Sentry::Client before the fork.
     - The sender process loads only what sending needs: no longer the
       worker's half of the transport, IO::Compress::Gzip (envelopes are
       compressed with Compress::Raw::Zlib, loaded with the first large

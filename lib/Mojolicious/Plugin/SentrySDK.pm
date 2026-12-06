@@ -17,6 +17,11 @@ use Sentry::Instrumentation::Web::RequestData::Mojo ();
 use Sentry::Internal::Stacktrace                    ();
 use Sub::Util                                       qw(set_subname subname);
 
+# What init loads, before preforking servers fork their workers: an
+# application initializing the SDK in each worker would load it once per
+# worker
+require Sentry::Client;
+
 # Its hooks around the request run in a chain of closures Mojolicious
 # makes for each hook: a layer, see Sentry::Integration::HiddenFrames
 Sentry::Internal::Stacktrace->register_frame_filter(
