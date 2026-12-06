@@ -170,19 +170,59 @@ describe 'Backpressure handling' => sub {
         ];
     };
 
-    it 'lowers the rate of a sampled incoming trace and of traces_sampler' =>
-      sub {
-        my @sampling;
-        for my $options ({ traces_sample_rate => 0 },
-          { traces_sampler => sub {0.6} }) {
-          my $transport = init($options->%*);
-          check_always();
-          $transport->healthy(0);
-          push @sampling, map { sampling(0.1, parent_sampled => 1) } 1 .. 2;
+    it 'lowers the rate traces_sampler returns' => sub {
+      my $transport = init(traces_sampler => sub {0.6});
+      check_always();
+      $transport->healthy(0);
+
+      is_deeply [map { sampling(0.1, parent_sampled => 1) } 1 .. 2],
+        [[!!1, 0.3], [!!1, 0.15]];
+    };
+
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value:
+# incoming decisions are fully inherited; backpressure halves the rate
+# of the random sampling only
+    it 'leaves an inherited decision alone' => sub {
+      my $transport = init(traces_sample_rate => 0.5);
+      check_always();
+      $transport->healthy(0);
+
+      is_deeply [map { sampling(0.9, parent_sampled => $_) } 1, 0, 1],
+        [[!!1, 1], [!!0, 0], [!!1, 1]];
+    };
+
+    it 'propagates an inherited decision unchanged, with or without its'
+      . ' dynamic sampling context' => sub {
+        my $transport = init();
+        check_always();
+        $transport->healthy(0);
+        my $trace = ('a' x 32) . '-' . ('b' x 16) . '-1';
+        my @propagated;
+        for my $baggage (
+            'sentry-trace_id='
+          . ('a' x 32)
+          . ',sentry-sample_rate=0.5,sentry-sampled=true,sentry-sample_rand=0.4',
+          undef
+        ) {
+          my $span = start(
+            propagation_context =>
+            Sentry::Tracing::PropagationContext->from_incoming(
+              sentry_trace => $trace,
+              baggage      => $baggage,
+            ),
+            active => !!1,
+          );
+          my $context
+          = $span->dynamic_sampling_context(Sentry::SDK->get_client);
+          push @propagated,
+          [
+            Sentry::SDK->get_traceparent =~ /-([01])\z/,
+            $context->@{qw(sampled sample_rate)}
+          ];
+          $span->end;
         }
 
-        is_deeply \@sampling,
-        [[!!1, 0.5], [!!1, 0.25], [!!1, 0.3], [!!1, 0.15]];
+        is_deeply \@propagated, [[1, 'true', '0.5'], [1, 'true', '1']];
       };
 
     # As sentry-python: the incoming rate stays where the incoming decision

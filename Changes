@@ -20,7 +20,7 @@ Revision history for Sentry-SDK
   dropped by URL or header are dropped by traces_sampler, which gets the
   request (url.full, url.query, http.request.method and
   http.request.header.<name>, as in sentry-python 3), and decisions taken
-  later, e.g. by run mode, by the new Sentry::SDK->ignore_current_root_span,
+  later, e.g. by run mode, by the new Sentry::SDK->ignore_current_request,
   which drops the request's spans not sent yet. See "TRACING" in
   Sentry::SDK.
 
@@ -316,6 +316,27 @@ Revision history for Sentry-SDK
 
   Changes
 
+    - trace_propagation_targets: a string matches URLs containing it, as
+      the spec says
+      (https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets),
+      no longer a host or URL prefix. A strict match takes a regex; the
+      docs of the option give one anchored at scheme and host.
+    - traces_sampler returns a rate: booleans (JSON booleans, Perl's
+      false) sample nothing with a warning, as any other non-number,
+      since the spec deprecates them for removal and requires a float
+      (https://develop.sentry.dev/sdk/telemetry/traces/#tracessampler,
+      https://develop.sentry.dev/sdk/telemetry/spans/#tracessampler).
+      Its sampling context gains parent_sample_rate, the rate of the
+      incoming trace; the docs give the recipe the spec asks for to
+      inherit the caller's decision with it.
+    - Starting an active span forks the current scope, as the spec
+      requires
+      (https://develop.sentry.dev/sdk/foundations/state-management/scopes/#current-scope):
+      what is set on the current scope while the span runs belongs to
+      the span and its events and ends with it, instead of staying on
+      the scope for everything after. Sentry::Scope->start_span leaves
+      the scope it is called on as it is.
+
     - The options of a client never change after it is created, the
       lists and hashes in them included: get_options returns copies of
       what init was given, read-only throughout. The callbacks
@@ -372,6 +393,24 @@ Revision history for Sentry-SDK
     - Errors are sampled after before_send, as the spec orders it: an
       error that sampling dropped counted for the session even if an event
       processor or before_send would have dropped it.
+    - Backpressure halved the rate of an incoming trace's decision as
+      well: a sampled caller's trace lost this service's spans, the
+      outgoing sentry-trace said -0 while the baggage said sampled=true,
+      and a trace without baggage got sample_rate 0.5. Incoming decisions
+      are fully inherited now, as the spec demands
+      (https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value);
+      backpressure lowers traces_sample_rate and traces_sampler only.
+    - A traces_sampler overruling the caller's decision changed the
+      sample_rate of the incoming dynamic sampling context but left its
+      sampled, which then contradicted sample_rand and sample_rate. Both
+      follow the decision taken now
+      (https://develop.sentry.dev/sdk/foundations/trace-propagation/dynamic-sampling-context/#dsc-specification,
+      footnote 4).
+    - ignore_spans compares list values strictly, element by element, as
+      the spec says
+      (https://develop.sentry.dev/sdk/telemetry/spans/#filtering):
+      ['GET'] no longer matches ['GET /'].
+
     - A request that failed in the SDK or its HTTP client rather than on
       the way to Sentry (HTTP::Tiny without IO::Socket::SSL, an unusable
       URL, proxy or CA bundle, a response body beyond what the SDK keeps,
