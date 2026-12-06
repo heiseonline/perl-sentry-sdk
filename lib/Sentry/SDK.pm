@@ -9,6 +9,7 @@ use Sentry::CheckIn          ();
 use Sentry::Client           ();
 use Sentry::Clock            ();
 use Sentry::Env              ();
+use Sentry::FeatureFlags     ();
 use Sentry::Integration      ();
 use Sentry::LogEntry         ();
 use Sentry::Logger           ();
@@ -226,6 +227,7 @@ sub add_breadcrumb ($package, $crumb, $hint = undef) {
 # Like sentry-python: errors of the whole request get the flags, the active
 # span those evaluated in it
 sub add_feature_flag ($package, $flag, $result) {
+  $result = Sentry::FeatureFlags->checked($flag, $result) // return;
   Sentry::Scope->get_isolation_scope->add_feature_flag($flag, $result);
   my $span = Sentry::Scope->get_active_span;
   $span->set_flag($flag, $result) if $span;
@@ -2228,9 +2230,7 @@ You can manually add breadcrumbs whenever something interesting happens. For exa
   my $enabled = $flags->is_enabled('new-checkout');
   Sentry::SDK->add_feature_flag('new-checkout' => $enabled);
 
-Records the result of a feature flag evaluation, like
-C<sentry_sdk.feature_flags.add_feature_flag> of sentry-python: call it
-wherever the application evaluates a flag. Sentry shows the flags of an
+Records the result of a feature flag evaluation: call it wherever the application evaluates a flag. Sentry shows the flags of an
 error in its Feature Flags section and can tell which flags errors come
 with.
 
@@ -2240,11 +2240,16 @@ captured in the request or job carry them as C<flags> context. The active
 span, if any, gets the attribute C<flag.evaluation.new-checkout>, for the first 10 flags evaluated
 in it (see L<Sentry::Tracing::Span/"set_flag">).
 
-Sentry knows boolean flags only: the result is taken by Perl's truth,
-C<0>, C<''> and C<undef> are false, everything else (also the string
-C<'off'>) is true. Record flags of other types (variants, numbers) as
-tags (L</"set_tag, set_tags">), or a boolean of your own, e.g.
-C<< $variant eq 'b' >>.
+The result must be a boolean, as the
+L<spec|https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#add-feature-flag>
+demands: the result of a comparison (C<!!1>, C<< $variant eq 'b' >>), a
+JSON boolean, C<\1> or C<\0>, or C<1> or C<0>. Other values, e.g.
+C<'off'>, C<''> or C<undef>, are ignored with a warning, as Perl's truth
+would make most of them true. Record flags of other types (variants,
+numbers) as tags (L</"set_tag, set_tags">).
+
+To forget the flags evaluated so far, e.g. of a job reusing its scope,
+see L<Sentry::Scope/"clear_feature_flags">.
 
 =head2 capture_exception
 
