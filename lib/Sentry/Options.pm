@@ -42,7 +42,7 @@ my %VALIDATORS = (
   ),
   (map { ($_ => \&_strings) } qw(in_app_include in_app_exclude)),
   (map { ($_ => \&_string) } qw(http_proxy https_proxy)),
-  batch_flush_interval        => \&_positive_number,
+  batch_flush_interval        => \&_batch_flush_interval,
   ca_certs                    => \&_readable_file,
   http_timeout                => \&_positive_number,
   denylist                    => \&_patterns,
@@ -309,6 +309,19 @@ sub _rate ($value) {
 
 sub _positive_number ($value) {
   die "not a positive number\n" if !(is_finite_number($value) && $value > 0);
+  return 0+ $value;
+}
+
+# https://develop.sentry.dev/sdk/foundations/processing/batch-processor/:
+# longer than 30 seconds troubles the backend's span buffer
+use constant _MAX_BATCH_FLUSH_INTERVAL => 30;
+
+sub _batch_flush_interval ($value) {
+  die 'not a number of seconds above 0, at most '
+    . _MAX_BATCH_FLUSH_INTERVAL . "\n"
+    if !(is_finite_number($value)
+      && $value > 0
+      && $value <= _MAX_BATCH_FLUSH_INTERVAL);
   return 0+ $value;
 }
 

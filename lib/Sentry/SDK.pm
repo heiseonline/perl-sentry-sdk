@@ -2029,9 +2029,9 @@ with L</logger> do not need it.
 The seconds after which a batch of logs or metrics is due (see L</LOGS>),
 and the spans waiting for the end of their root span (see L</TRACING>),
 default 5 as in the official SDKs: shorter gets them to Sentry sooner,
-longer sends fewer envelopes. A positive number; 0 is ignored with a
-warning, as it could mean sending each one right away or only full
-batches. A due batch is sent with the next log or metric value, at the end
+longer sends fewer envelopes. A number of seconds above 0, at most 30:
+longer would trouble Sentry in grouping the spans of a trace
+(L<spec|https://develop.sentry.dev/sdk/foundations/processing/batch-processor/>). A due batch is sent with the next log or metric value, at the end
 of a request, or when an integration checks while the loop waits (see
 L<Sentry::Integration::AnyEvent>); a script that idles sends it at exit.
 
