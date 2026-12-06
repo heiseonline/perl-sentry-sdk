@@ -754,7 +754,9 @@ meanwhile. Exits that skip C<END> blocks (C<POSIX::_exit>, C<exec>,
 C<kill -9>) lose what was not handed over yet.
 A forked child never sends events of its parent.
 
-Failed requests are not retried. While Sentry rate-limits the project
+Failed requests are not retried, as in sentry-python and the default
+transport of sentry-javascript: an envelope lost to a network error
+(e.g. the spans of a trace) is counted as C<network_error>. While Sentry rate-limits the project
 (C<X-Sentry-Rate-Limits>, or C<Retry-After> on status 429), events of the
 limited categories are dropped, for at most an hour per response: a
 longer limit (e.g. of an exhausted quota) costs a rejected request per
