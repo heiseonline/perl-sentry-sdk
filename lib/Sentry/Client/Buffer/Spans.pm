@@ -8,9 +8,9 @@ use Sentry::Envelope::Item ();
 # Spans waiting to be sent, by trace: an envelope carries the spans of one
 # trace, as its header is the trace's dynamic sampling context. A trace is
 # sent once its root span has ended (as a request ends), once it holds
-# 1000 spans or about 5 MB; all are sent once the oldest span has waited 5
-# seconds (checked when spans come and by send_due: Perl has no flusher
-# thread), by flush and at exit. At the end of a request nothing more: the
+# 1000 spans or about 5 MB; all are sent once the oldest span has waited
+# the interval (the option batch_flush_interval; checked when spans come
+# and by send_due: Perl has no flusher thread), by flush and at exit. At the end of a request nothing more: the
 # request's trace went with its root span.
 
 use constant {

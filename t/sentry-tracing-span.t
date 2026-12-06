@@ -762,6 +762,18 @@ describe 'Spans' => sub {
           };
         };
 
+      it 'of spans whose root has not ended wait batch_flush_interval' =>
+        sub {
+          $sentry = Sentry::Test->start(
+            { traces_sample_rate => 1, batch_flush_interval => 2 })->reset;
+          my $root = Sentry::SDK->start_span({ name => 'job' });
+          Sentry::SDK->start_span({ name => 'step' })->end;
+          $clock->advance(1.9);
+          my $early = $clock->run_due;
+          $clock->advance(0.1);
+          is_deeply [$early, $clock->run_due], [!!0, !!1];
+        };
+
       it 'of spans whose root has not ended go once the oldest waited 5 s' =>
         sub {
           my $root = Sentry::SDK->start_span({ name => 'job' });

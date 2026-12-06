@@ -590,8 +590,9 @@ Children of an ignored span become children of its parent.
 A span is sent once it has ended, after L</before_send_span>. Ended spans
 wait in a buffer per trace, which is sent once the root span of the trace
 has ended (e.g. as a request ends), once it holds 1000 spans or about
-5 MB, and all of it once its oldest span has waited 5 seconds. Perl has no
-flusher thread: the interval is checked whenever a span ends and where
+5 MB, and all of it once its oldest span has waited
+L</batch_flush_interval> (5 seconds by default). Perl has no flusher
+thread: the interval is checked whenever a span ends and where
 integrations wait for work (see L<Sentry::Client/"send_due">), and
 L</flush> and L</close> (also at exit) send what is left. An envelope carries spans of one trace only, with
 its dynamic sampling context frozen when they are sent.
@@ -1096,8 +1097,9 @@ application logs only with L</enable_logs>. L</before_send_log> filters and
 changes them.
 
 Logs are not sent one by one but in batches of up to 100, as the official
-SDKs do. A batch is sent when it is full, when the next log comes 5 seconds
-or more after the first of the batch, when a request ends (the framework
+SDKs do. A batch is sent when it is full, when the next log comes
+L</batch_flush_interval> seconds (default 5) or more after the first of the
+batch, when a request ends (the framework
 and server integrations; after the response, like events), at L</flush>
 and L</close>, and when the process exits. Without a thread there is no
 timer: a script that idles keeps what it collected until one of these. A
@@ -1186,7 +1188,8 @@ L</trust_incoming_sampling>, L</enable_backpressure_handling>
 
 =item Logs and metrics
 
-L</enable_logs>, L</before_send_log>, L</before_send_metric>
+L</enable_logs>, L</before_send_log>, L</before_send_metric>,
+L</batch_flush_interval>
 
 =item User feedback
 
@@ -1826,6 +1829,19 @@ the logging integration on (default C<info>, see
 L<Sentry::Integration::Logging/"logs_level">). Off by default: logs count
 against a quota of their own, and an application may log a lot. Logs sent
 with L</logger> do not need it.
+
+=head3 batch_flush_interval
+
+  Sentry::SDK->init({ batch_flush_interval => 1 });
+
+The seconds after which a batch of logs or metrics is due (see L</LOGS>),
+and the spans waiting for the end of their root span (see L</TRACING>),
+default 5 as in the official SDKs: shorter gets them to Sentry sooner,
+longer sends fewer envelopes. A positive number; 0 is ignored with a
+warning, as it could mean sending each one right away or only full
+batches. A due batch is sent with the next log or metric value, at the end
+of a request, or when an integration checks while the loop waits (see
+L<Sentry::Integration::AnyEvent>); a script that idles sends it at exit.
 
 =head3 max_attachment_size
 
