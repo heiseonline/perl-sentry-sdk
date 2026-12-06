@@ -17,13 +17,14 @@ sub refused () {
   );
 }
 
-sub in_background ($seconds = 10) {
-  return Sentry::Transport::Retry->in_background(
-    Sentry::Deadline->after($seconds));
+sub retry ($seconds = 10) {
+  return Sentry::Transport::Retry->new(
+    deadline => Sentry::Deadline->after($seconds));
 }
 
-sub pauses ($retry, $count = 3) {
-  return [map { $retry->pause_after(refused()) } 1 .. $count];
+# Of a request the application does not wait for, unless $waited
+sub pauses ($retry, $count = 3, $waited = !!0) {
+  return [map { $retry->pause_after(refused(), $waited) } 1 .. $count];
 }
 
 describe 'Sentry::Transport::Retry' => sub {
@@ -34,56 +35,59 @@ describe 'Sentry::Transport::Retry' => sub {
   };
 
   it 'pauses 0.2, then 1 second in the background, then gives up' => sub {
-    is_deeply pauses(in_background()), [0.2, 1, undef];
+    is_deeply pauses(retry()), [0.2, 1, undef];
   };
 
   # A CGI process pays it with every event while Sentry is down
   it 'pauses only 0.2 seconds where the application waits' => sub {
-    is_deeply pauses(
-      Sentry::Transport::Retry->waited(Sentry::Deadline->after(10))),
-      [0.2, undef, undef];
+    is_deeply pauses(retry(), 3, !!1), [0.2, undef, undef];
   };
 
   it 'varies the pauses by up to a quarter' => sub {
     my @randoms = (0, 0.999999);
     stub('Sentry::Util', 'random', sub () { shift @randoms });
 
-    is_deeply [map { 0+ sprintf '%.3f', $_ } pauses(in_background(), 2)->@*],
+    is_deeply [map { 0+ sprintf '%.3f', $_ } pauses(retry(), 2)->@*],
       [0.15, 1.25];
   };
 
-  it 'does not retry what Sentry answered, whatever the sender says' => sub {
-    my $retry = in_background();
+  it 'does not retry what Sentry answered, whatever the delivery says' =>
+    sub {
+      my $retry = retry();
 
-    is_deeply [
-      map {
-        $retry->pause_after(Sentry::Transport::Response->new(
-          status => $_, transient => !!1))
-      } 200,
-      413, 429, 500,
-      503
+      is_deeply [
+        map {
+          $retry->pause_after(
+            Sentry::Transport::Response->new(status => $_, transient => !!1),
+            !!0)
+        } 200,
+        413, 429, 500,
+        503
       ],
       [undef, undef, undef, undef, undef];
-  };
+    };
 
   it 'does not retry failures that would fail again' => sub {
-    is in_background()->pause_after(Sentry::Transport::Response->new(
-      error => 'Size of response body exceeds the maximum allowed of 65536'
-      )),
+    is retry()->pause_after(
+      Sentry::Transport::Response->new(
+        error => 'Size of response body exceeds the maximum allowed of 65536'
+      ),
+      !!0
+      ),
       undef;
   };
 
   # One with less would only time out, hiding why it retried
   it 'leaves a quarter of a second for the attempt after the pause' => sub {
-    is_deeply [pauses(in_background(0.4), 1), pauses(in_background(0.5), 2)],
+    is_deeply [pauses(retry(0.4), 1), pauses(retry(0.5), 2)],
       [[undef], [0.2, undef]];
   };
 
   it 'counts only retries it allowed' => sub {
-    my $retry = in_background();
-    $retry->pause_after(Sentry::Transport::Response->new(status => 503));
+    my $retry = retry();
+    $retry->pause_after(Sentry::Transport::Response->new(status => 503), !!0);
 
-    is $retry->pause_after(refused()), 0.2;
+    is $retry->pause_after(refused(), !!0), 0.2;
   };
 };
 
@@ -92,7 +96,7 @@ describe 'Sentry::Transport::Retry' => sub {
 it 'varies the pauses in each forked child' => sub {
   Sentry::Util::random();
   my @pauses = map {
-    in_child(sub { in_background()->pause_after(refused()) })
+    in_child(sub { retry()->pause_after(refused(), !!0) })
   } 1 .. 2;
 
   is_deeply [scalar(grep {defined} @pauses), $pauses[0] != $pauses[1]],

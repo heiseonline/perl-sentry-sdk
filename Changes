@@ -393,6 +393,28 @@ Revision history for Sentry-SDK
     - Sentry::Test keeps the options it forces and those the application
       gave last itself: Sentry::Options->force, with_forced and
       last_given are gone.
+    - The transport is split into the protocol and the ways requests
+      take: Sentry::Transport::Protocol applies rate limits, backoff,
+      client reports and retries, the same in a worker and in the sender
+      process; the deliveries (Sentry::Transport::Delivery::HttpTiny and
+      ::Mojo, formerly Sentry::Transport::Sender::*) only post its
+      requests, all with one contract. Internal modules; the option
+      transport, Sentry::Transport and Sentry::Transport::Memory are
+      unchanged. The log messages of the protocol come from
+      Sentry::Transport::Protocol instead of Sentry::Transport::Http
+      (SENTRY_DEBUG=Sentry::Transport::* still covers both).
+    - Repeated network errors suspend sending on every way, also for
+      requests in the background of Mojo::IOLoop, which before neither
+      checked nor fed the suspension; timeouts there, which a handler
+      blocking the loop causes as well, still do not count.
+    - Client reports and rate limits are kept per DSN instead of per
+      Sentry project URL, so two DSNs of one project no longer share
+      them. With send_client_reports off, discards are no longer counted
+      at all.
+    - At most 1000 logs wait in envelopes held back during a request or
+      handed to the sender process, as the log spec demands; further ones
+      are dropped as buffer_overflow (before: up to 10,000, then
+      queue_overflow).
     - The way of an event through the client is a pipeline of named steps
       (Sentry::Client::EventPipeline) in the order of the spec's event
       pipeline: defaults, attach_stacktrace, serialize_stacktraces,
@@ -433,6 +455,11 @@ Revision history for Sentry-SDK
 
   Fixes
 
+    - Rate limits with fractions of a second (X-Sentry-Rate-Limits,
+      Retry-After) were ignored as malformed; the protocol allows them.
+    - Client report items stay within the protocol's 4 KiB; what does not
+      fit follows with the next report.
+    - A 413 from Sentry is logged as exceeding its size limit.
     - The sessions of requests are counted per user, too: Sentry showed
       no crash-free rate of users for web applications.
     - Errors are sampled after before_send, as the spec orders it: an

@@ -1,18 +1,19 @@
 package Sentry::Transport::SenderProcess;
 use Sentry::Base -base;
 
-use Config                           qw(%Config);
-use File::Basename                   qw(basename);
-use File::Spec                       ();
-use IO::Select                       ();
-use List::Util                       qw(any first min);
-use POSIX                            ();
-use Sentry::Clock                    ();
-use Sentry::JSON                     qw(encode_json);
-use Sentry::Logger                   qw(logger);
-use Sentry::Process                  ();
-use Sentry::Runtime                  ();
-use Sentry::Transport::ClientReports qw(INTERNAL_SDK_ERROR QUEUE_OVERFLOW);
+use Config                                  qw(%Config);
+use File::Basename                          qw(basename);
+use File::Spec                              ();
+use IO::Select                              ();
+use List::Util                              qw(any first min sum0);
+use POSIX                                   ();
+use Sentry::Clock                           ();
+use Sentry::JSON                            qw(encode_json);
+use Sentry::Logger                          qw(logger);
+use Sentry::Process                         ();
+use Sentry::Runtime                         ();
+use Sentry::Transport::ClientReports        qw(INTERNAL_SDK_ERROR);
+use Sentry::Transport::Protocol             ();
 use Sentry::Transport::SenderProcess::Frame qw(
   CONFIG
   DONE
@@ -69,11 +70,12 @@ has _child      => undef;         # its pid, once ready
 has _in         => '';
 has _out        => sub { [] };    # messages not (completely) written yet
 has _offset     => 0;             # of the first of them written
-has _inflight   => sub { [] };    # [number, envelope] handed over, oldest first
-has _handed     => 0;             # envelopes handed to this sender
-has _flushes    => 0;
-has _flushed    => 0;
-has _lost       => sub { [] };    # [reason, envelope]
+has _inflight =>
+  sub { [] };    # [number, envelope, logs] handed over, oldest first
+has _handed  => 0;             # envelopes handed to this sender
+has _flushes => 0;
+has _flushed => 0;
+has _lost    => sub { [] };    # [reason, envelope]
 
 # Until when (monotonic) the sender drops envelopes on its own, as it told.
 # A new sender starts unthrottled and tells once it is not.
@@ -82,8 +84,8 @@ has _throttled_until => 0;
 # Why the sender cannot work in this process
 has failed => undef;
 
-# Envelopes no sender got, left to the caller: all of a sender that could
-# not start, else those not yet written when it ended
+# Envelopes it took that no sender got, left to the caller: those not yet
+# written when it ended
 has _unsent => sub { [] };
 
 # Per process (configuration => sender): a forked child starts senders of
@@ -125,34 +127,36 @@ sub reset_all ($class) {
   return;
 }
 
-# Returns undef if the envelope was handed over (or left to the caller,
-# see failed), else the reason for dropping it
+# Like a delivery (see Sentry::Transport::Delivery), for envelopes: returns
+# true if it took the envelope. False if not: if still usable, its queue
+# is full, else the caller sends the envelope itself.
 sub send ($self, $envelope) {
   $self->_poll;
-  if ($self->failed) {
-    push $self->_unsent->@*, $envelope;
-    return undef;
-  }
-
-  if (!$self->_socket) {
-    if (!$self->_may_start || !$self->_start) {
-      push $self->_unsent->@*, $envelope;
-      return undef;
-    }
-  }
-  return QUEUE_OVERFLOW if $self->_inflight->@* >= $self->queue_size;
+  return !!0 if !$self->is_usable;
+  return !!0 if !$self->_socket && !$self->_start;
+  return !!0 if $self->_inflight->@* >= $self->queue_size;
 
   my $number = $self->_handed + 1;
   $self->_handed($number);
-  push $self->_inflight->@*, [$number, $envelope];
-  push $self->_out->@*,      frame(ENVELOPE, $envelope->serialize);
+  push $self->_inflight->@*,
+    [$number, $envelope, Sentry::Transport::Protocol->logs_in($envelope)];
+  push $self->_out->@*, frame(ENVELOPE, $envelope->serialize);
   $self->_write;
-  return undef;
+  return !!1;
 }
 
-# A sender that ended unexpectedly is started again at most every
-# _RESTART_INTERVAL seconds; until then, the caller sends
-sub _may_start ($self) {
+# The logs in the envelopes handed over and not yet done
+sub logs ($self) {
+  $self->_poll;
+  return sum0 map { $_->[2] } $self->_inflight->@*;
+}
+
+# Whether it takes envelopes now. One that ended unexpectedly is started
+# again at most every _RESTART_INTERVAL seconds; until then, the caller
+# sends.
+sub is_usable ($self) {
+  return !!0 if $self->failed;
+  return !!1 if $self->_socket;
   return !defined $self->_started_at
     || Sentry::Clock::system_monotonic()
     >= $self->_started_at + _RESTART_INTERVAL;

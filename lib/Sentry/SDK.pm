@@ -758,7 +758,8 @@ would miss. Under taint mode it runs with C<PATH> set to F</usr/bin:/bin>
 and without C<IFS>, C<CDPATH>, C<ENV> and C<BASH_ENV>.
 
 The sender sends one envelope after the other, keeping the connection to
-Sentry open, and applies the rate limits and client reports itself. At
+Sentry open, and applies the rate limits, the suspension after network
+errors and the client reports itself, as the worker does without it. At
 most L</transport_queue_size> envelopes wait for it; further ones are
 dropped (C<queue_overflow>). If it ends unexpectedly, the envelopes it got
 are lost (C<internal_sdk_error>), those it did not get yet are sent by the
@@ -836,10 +837,12 @@ While Sentry rate-limits the project
 limited categories are dropped, for at most an hour per response: a
 longer limit (e.g. of an exhausted quota) costs a rejected request per
 hour, while a broken proxy's header cannot silence the SDK for good. The
-official SDKs take any duration. After repeated network errors of requests
-the application waited for, events are dropped for a while (2 seconds,
-doubling up to 5 minutes). Requests in the background, and those cut
-short by the timeout of L</flush>, never suspend sending. A forked child
+official SDKs take any duration. After repeated network errors, events
+are dropped for a while (2 seconds, doubling up to 5 minutes), whichever
+way they are sent: by the application, by a sender process or in the
+background of L<Mojo::IOLoop>. Timeouts in the background of the loop,
+which a handler blocking it causes as well, and requests cut short by the
+timeout of L</flush> never suspend sending. A forked child
 keeps the suspensions of its parent. Whatever is dropped is counted and reported to Sentry (see
 L</send_client_reports>).
 
@@ -1741,7 +1744,10 @@ and others; see
 L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
 so that Sentry's statistics show them. The counts travel with the next
 envelope at most every 30 seconds, and on their own on L</flush> and
-L</close>. Enabled by default; set to 0 to send none.
+L</close>, at most 4 KiB per report as the spec of their envelope item
+says; what does not fit follows with the next one. They are counted per
+DSN, shared by the clients of a process that use the same DSN. Enabled by default; set to 0 to send none, which
+also stops counting.
 
 =head3 shutdown_timeout
 
@@ -1756,6 +1762,9 @@ does not wait; what is pending then is lost, with a warning.
 The number of events waiting for the sender process, or held back during a
 request without one (see L</SENDING>), as in sentry-python:
 default 100. Further events are dropped and counted as C<queue_overflow>.
+Logs travel 100 to an envelope; of them, at most 1000 wait in all, as
+L<the log spec|https://develop.sentry.dev/sdk/telemetry/logs/#buffering>
+demands, further ones are dropped as C<buffer_overflow>.
 
 =head3 background_sender
 

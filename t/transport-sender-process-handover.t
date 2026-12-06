@@ -8,6 +8,7 @@ use Local::Mock          qw(stub);
 use Local::SenderProcess qw(:all);
 use POSIX                ();
 use Sentry::Envelope;
+use Sentry::Envelope::Item;
 use Sentry::Runtime qw(FASTCGI MOD_PERL MOJO PSGI);
 use Sentry::SDK;
 use Sentry::Transport::SenderProcess;
@@ -109,6 +110,43 @@ describe_sender_process sub {
       waitpid $pid, 0;
 
       is_deeply [$childs ne $parents, sent($sentry)], [1, [qw(parent child)]];
+    };
+
+    # logs.mdx, buffering: "a hard limit of 1000 queued log events"
+    it 'hands over 1000 logs at most' => sub {
+      my $sentry = Local::HttpServer->start((Local::HttpServer->ok) x 2);
+      my ($transport, $sender) = stopped_sender($sentry);
+      my $logs = sub ($count) {
+        return Sentry::Envelope->new->add_item(
+          Sentry::Envelope::Item->for_batch(
+            log => [map { { body => "log $_" } } 1 .. $count]
+          )
+        );
+      };
+
+      my $stderr
+        = stderr_of { $transport->send_envelope($logs->(400)) for 1 .. 3 };
+      my $discarded = discarded();
+      kill 'CONT', $sender->_child;
+      Sentry::SDK->flush(5);
+
+      is_deeply [
+        [map { $_->{category} } $discarded->@*],
+        [
+          map  { $_->{quantity} }
+          grep { $_->{category} eq 'log_item' } $discarded->@*
+        ],
+        [map { $_->{reason} } $discarded->@*],
+        sent($sentry),
+        [$stderr =~ /(Too many logs handed over)/g]
+        ],
+        [
+          ['log_byte', 'log_item'],
+          [400],
+          ['buffer_overflow', 'buffer_overflow'],
+          ['log',             'log'],
+          ['Too many logs handed over']
+        ];
     };
 
     it 'drops envelopes beyond transport_queue_size' => sub {

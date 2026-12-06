@@ -6,7 +6,7 @@ use CGI;
 use Local::Capture qw(capture);
 use Local::Match   qw(is_matching timestamp);
 use Local::Mock    qw(spy stub stub_env);
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use Mock::Sentry::Transport::HTTP;
 use File::Temp   ();
 use POSIX        ();
@@ -1065,24 +1065,24 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     my $sender;
 
     before each => sub {
-      $sender    = Mock::Sentry::Sender->new;
+      $sender    = Mock::Sentry::Delivery->new;
       $transport = Sentry::Transport::Http->new(
-        dsn          => Sentry::DSN->parse('https://key@example.com/1'),
-        _sender      => $sender,
-        _loop_sender => $sender,
+        dsn            => Sentry::DSN->parse('https://key@example.com/1'),
+        _delivery      => $sender,
+        _loop_delivery => $sender->loop,
       );
     };
 
     it 'happens once the printed response is flushed' => sub {
       my $out = File::Temp->new;
       my @printed_when_sending;
-      my $send = \&Mock::Sentry::Sender::send;
+      my $send = \&Mock::Sentry::Delivery::send;
       stub(
-        'Mock::Sentry::Sender',
+        'Mock::Sentry::Delivery',
         'send',
-        sub ($self, @requests) {
+        sub ($self, $request) {
           push @printed_when_sending, -s $out->filename;
-          return $self->$send(@requests);
+          return $self->$send($request);
         }
       );
 
@@ -1105,13 +1105,13 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     it 'happens after run() has produced the response' => sub {
       my ($torn_down, @torn_down_when_sending);
       local $My::Application::On_teardown = sub { $torn_down = 1 };
-      my $send = \&Mock::Sentry::Sender::send;
+      my $send = \&Mock::Sentry::Delivery::send;
       stub(
-        'Mock::Sentry::Sender',
+        'Mock::Sentry::Delivery',
         'send',
-        sub ($self, @requests) {
+        sub ($self, $request) {
           push @torn_down_when_sending, $torn_down;
-          return $self->$send(@requests);
+          return $self->$send($request);
         }
       );
 
@@ -1133,11 +1133,11 @@ describe 'CGI::Application::Plugin::Sentry' => sub {
     my $sender;
 
     before each => sub {
-      $sender    = Mock::Sentry::Sender->new;
+      $sender    = Mock::Sentry::Delivery->new;
       $transport = Sentry::Transport::Http->new(
-        dsn          => Sentry::DSN->parse('https://key@example.com/1'),
-        _sender      => $sender,
-        _loop_sender => $sender,
+        dsn            => Sentry::DSN->parse('https://key@example.com/1'),
+        _delivery      => $sender,
+        _loop_delivery => $sender->loop,
       );
     };
 

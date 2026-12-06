@@ -6,7 +6,7 @@ use Sentry::Base;
 use Local::Capture   qw(capture);
 use IO::Socket::INET ();
 use Local::HttpServer;
-use Mock::Sentry::Sender;
+use Mock::Sentry::Delivery;
 use POSIX        ();
 use Sentry::JSON qw(decode_json false);
 use Test::More;
@@ -58,7 +58,7 @@ sub sent_at_exit ($code) {
       my ($body) = /\r\n\r\n(.*)\z/s;
       grep { $_->{exception} }
         map { $_->{payload} }
-        Mock::Sentry::Sender::parse_envelope($body)->{items}->@*;
+        Mock::Sentry::Delivery::parse_envelope($body)->{items}->@*;
     } $server->requests->@*
   ];
 }

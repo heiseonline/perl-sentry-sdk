@@ -16,6 +16,9 @@ use constant _DEFAULT_RETRY_AFTER => 60;
 # Without a cap, a broken proxy's header would silence the SDK for good.
 use constant _MAX_RETRY_AFTER => 3600;
 
+# Sentry may send fractions of a second
+use constant _SECONDS => qr/\A\d+(?:\.\d+)?\z/;
+
 use constant _MONTH_INDEX => do {
   my @months = qw(jan feb mar apr may jun jul aug sep oct nov dec);
   +{ map { ($months[$_] => $_) } 0 .. $#months };
@@ -50,7 +53,7 @@ sub update ($self, $response) {
 # whether it could be read.
 sub _apply_limit ($self, $now, $limit) {
   my ($retry_after, $categories) = split /:/, trim($limit);
-  return !!0 unless defined $retry_after && $retry_after =~ /^\d+$/;
+  return !!0 unless defined $retry_after && $retry_after =~ _SECONDS;
 
   my @categories = grep {length} split /;/, $categories // '';
   $self->_limit($_, $now, $retry_after)
@@ -68,7 +71,7 @@ sub _limit ($self, $category, $now, $seconds) {
 # Seconds or an HTTP-date, which only the wall clock can tell the time to
 sub _retry_after ($value) {
   return _DEFAULT_RETRY_AFTER unless defined $value;
-  return $value if $value =~ /^\d+$/;
+  return $value if $value =~ _SECONDS;
 
   my $epoch = _http_date($value);
   return _DEFAULT_RETRY_AFTER unless defined $epoch;

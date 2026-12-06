@@ -8,9 +8,10 @@ use Sentry::Transport::Backoff       ();
 use Sentry::Transport::ClientReports ();
 use Sentry::Transport::RateLimits    ();
 
-# What the process knows about a Sentry server, shared by all transports
-# sending there: clients created per request (CGI) must not forget rate
-# limits or discards. A forked child keeps the rate limits and backoff of
+# What the process knows about a Sentry project, per DSN: rate limits and
+# discards are the DSN's (rate-limiting.mdx, client-reports.mdx). Shared by
+# all protocols sending with it: clients created per request must not
+# forget them. A forked child keeps the rate limits and backoff of
 # its parent, but collects discards of its own: the parent reports its own.
 
 has backoff        => sub { Sentry::Transport::Backoff->new };
@@ -32,13 +33,24 @@ sub new ($class, @args) {
   return $self;
 }
 
-my %States;    # sentry URL => state of the process
+my %States;    # DSN => state of the process
 
-sub for_url ($class, $url) {
-  my $state = $States{$url};
-  return $state if $state && $state->is_current;
-  return $States{$url} = $class->new(
-    $state ? (map { ($_ => $state->$_) } qw(backoff rate_limits)) : ());
+Sentry::Process->register_reset(
+  Sentry::Process::RESET_TELEMETRY,
+  __PACKAGE__,
+  sub {
+    for my $dsn (keys %States) {
+      my $parent = $States{$dsn};
+      $States{$dsn}
+        = __PACKAGE__->new(map { ($_ => $parent->$_) } qw(backoff rate_limits));
+    }
+  }
+);
+
+# $dsn: a Sentry::DSN
+sub for_dsn ($class, $dsn) {
+  Sentry::Process->detect_fork;
+  return $States{ $dsn->to_string } //= $class->new;
 }
 
 # Until when (monotonic) the process drops traces on its own: Sentry
@@ -78,7 +90,7 @@ Sentry::Transport::State - Internal: what the process knows about a Sentry serve
 =head1 DESCRIPTION
 
 Internal; not part of the public API, may change without notice. Rate
-limits, backoff and client reports per Sentry URL, shared by all transports
+limits, backoff and client reports per DSN, shared by all transports
 sending there, so that clients created per request do not forget them. A
 forked child keeps the rate limits and backoff of its parent, but counts
 its own discards.
