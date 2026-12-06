@@ -54,7 +54,9 @@ sub init ($package, $given_options = {}) {
   $global->set_client($client);
 
   # E.g. by CGI::Application::Plugin::Sentry in a request a server
-  # integration began without client
+  # integration began without client. Before SENTRY_TRACE, as when the
+  # request began with a client: SENTRY_TRACE then replaces the trace of
+  # its scope, not of its span.
   Sentry::Instrumentation::Web::Request->_client_initialized if $client;    ## no critic (Subroutines::ProtectPrivateSubs)
 
   # A process started by a traced one, e.g. a job runner, continues its
@@ -552,8 +554,9 @@ them as with a client; the others return:
 =item *
 
 C<undef>: the C<capture_*> functions, L</capture_check_in>,
-L</last_event_id>, L</get_current_span>, L</get_traceparent>,
-L</get_baggage>
+L</last_event_id>, L</get_traceparent>, L</get_baggage>, and
+L</get_current_span> outside of a span (in a request served by a web
+integration: the request's L<Sentry::Tracing::NoopSpan>)
 
 =item *
 

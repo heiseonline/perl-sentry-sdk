@@ -684,6 +684,29 @@ More: [`new_trace`](https://metacpan.org/pod/Sentry::SDK#new_trace) · [Scopes](
 </details>
 
 <details>
+<summary><b>Share the SDK with the workers of a preforking server</b></summary>
+
+Workers forked from a parent share the memory of what the parent loaded. `init` loads the client code (some 7 MB) only when it creates a client, so a server whose workers each call `init` would load it once per worker. Load it in the parent, before the fork:
+
+<!-- recipe: preforking-workers -->
+```perl
+require Sentry::Client;    # or Sentry::SDK->init in the parent
+
+for (1 .. $workers) {
+  next if fork;
+  Sentry::SDK->init({ dsn => $dsn });
+  serve_requests();
+  exit;
+}
+```
+
+The adapters for [`Plack`](https://metacpan.org/pod/Plack::Middleware::SentrySDK), [`Mojolicious`](https://metacpan.org/pod/Mojolicious::Plugin::SentrySDK) and [`CGI::Application`](https://metacpan.org/pod/CGI::Application::Plugin::Sentry) load it for you.
+
+More: [`init`](https://metacpan.org/pod/Sentry::SDK#init)
+
+</details>
+
+<details>
 <summary><a id="recipe-feature-flags"></a><b>See which feature flags were on</b></summary>
 
 An error that only occurs with a new feature is found faster if the error tells which flags were evaluated. Record each evaluation where the application makes it:
