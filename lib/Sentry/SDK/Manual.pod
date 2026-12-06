@@ -334,6 +334,7 @@ Options not passed to C<init> are read from these environment variables:
   SENTRY_TRACES_SAMPLE_RATE  traces_sample_rate
   SENTRY_MAX_BREADCRUMBS     max_breadcrumbs
   SENTRY_SEND_DEFAULT_PII    send_default_pii (true/false, yes/no, on/off, 1/0)
+  SENTRY_ENABLE_LOGS         enable_logs (true/false, yes/no, on/off, 1/0)
   SENTRY_DEBUG               debug output (1 or a list of contexts,
                              see TROUBLESHOOTING)
   SENTRY_TRACE, SENTRY_BAGGAGE  continue a trace (see Distributed tracing)

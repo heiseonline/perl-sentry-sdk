@@ -33,6 +33,10 @@ Revision history for Sentry-SDK
 
   New features
 
+    - enable_logs defaults to the environment variable SENTRY_ENABLE_LOGS
+      (true/false, yes/no, on/off, 1/0, like SENTRY_SEND_DEFAULT_PII), so
+      a deployment turns logs on per host or environment without changing
+      the application. The option given to init takes precedence.
     - A periodic session flusher for workers waiting for requests, as
       pre-aggregation in the sessions spec asks: where a sender process
       sends (PSGI servers, FastCGI loops), the worker hands over the count

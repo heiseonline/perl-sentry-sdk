@@ -175,6 +175,7 @@ describe 'Sentry::SDK' => sub {
       local $ENV{SENTRY_SAMPLE_RATE}        = '0.25';
       local $ENV{SENTRY_SERVER_NAME}        = 'web7';
       local $ENV{SENTRY_DIST}               = '42';
+      local $ENV{SENTRY_ENABLE_LOGS}        = 'on';
 
       Sentry::SDK->init();
 
@@ -183,6 +184,7 @@ describe 'Sentry::SDK' => sub {
           default_options(),
           dist               => '42',
           dsn                => 'https://env@example.com/1',
+          enable_logs        => !!1,
           environment        => 'environment from env',
           max_breadcrumbs    => 5,
           release            => 'release from env',

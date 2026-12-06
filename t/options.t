@@ -328,6 +328,14 @@ describe 'Sentry::Options' => sub {
     is_deeply [\@flags, $stderr], [[(!!1) x 6, (!!0) x 6, undef], ''];
   };
 
+  # An application turns logs on or off in its code, whatever the host says
+  it 'reads enable_logs from the environment unless it is given' => sub {
+    local $ENV{SENTRY_ENABLE_LOGS} = 'yes';
+
+    is_deeply [map { Sentry::Options->for_init($_) } {},
+      { enable_logs => 0 }], [{ enable_logs => !!1 }, { enable_logs => 0 }];
+  };
+
   # Perl's truth would turn "false" and "off" on
   they 'take native and JSON booleans and the words of sentry-python' => sub {
     my @given = (
@@ -356,18 +364,22 @@ describe 'Sentry::Options' => sub {
   # The spec says nothing of invalid values of environment variables:
   # they are refused like options, unless an option takes precedence
   it 'dies on invalid environment variables it would take' => sub {
+    local $ENV{SENTRY_ENABLE_LOGS}        = 'sometimes';
     local $ENV{SENTRY_SEND_DEFAULT_PII}   = 'maybe';
     local $ENV{SENTRY_TRACES_SAMPLE_RATE} = 'often';
     my @errors = map {
       my $given = $_;
       my $error = dies { Sentry::Options->for_init($given) };
       defined $error ? $error =~ s/ at \S+ line \d+\.\n\z//r : undef;
-    } {}, { send_default_pii => 0, traces_sample_rate => 0.5 };
+      } {},
+      { enable_logs => 1, send_default_pii => 0, traces_sample_rate => 0.5 };
 
     is_deeply \@errors,
       [
         join("\n",
-            q{Invalid SENTRY_SEND_DEFAULT_PII 'maybe': }
+            q{Invalid SENTRY_ENABLE_LOGS 'sometimes': }
+          . 'not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)',
+          q{Invalid SENTRY_SEND_DEFAULT_PII 'maybe': }
           . 'not a flag (true/false, t/f, yes/no, y/n, on/off, 1/0)',
           q{Invalid SENTRY_TRACES_SAMPLE_RATE 'often': }
           . 'not a number between 0 and 1'),
