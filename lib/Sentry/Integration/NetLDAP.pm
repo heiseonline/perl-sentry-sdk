@@ -205,7 +205,7 @@ stay) and the values of RDNs naming an entry become C<*>
 (C<uid=*,ou=people,dc=example,dc=com>); those of C<dc>, C<ou>, C<o>,
 C<c>, C<l> and C<st> stay, as they name the place in the tree. Span names
 are not scrubbed on the server (see
-L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#unscrubbable-fields>).
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#fields-without-server-side-scrubbing>).
 The attribute C<db.query.text> and the breadcrumb are the same text, with
 L<Sentry::SDK/"send_default_pii"> with the values.
 

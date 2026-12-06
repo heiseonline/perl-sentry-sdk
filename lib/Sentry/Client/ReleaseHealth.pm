@@ -118,7 +118,7 @@ sub _may_send ($self, $session) {
   return !!0 if $self->_closed || !$session->belongs_to_this_process;
 
   # A program serving requests has no session of its own, see
-  # https://develop.sentry.dev/sdk/telemetry/sessions/#server-mode
+  # https://develop.sentry.dev/sdk/telemetry/sessions/#server-model
   if ($session->mode eq APPLICATION && Sentry::Runtime->is_web_application) {
     logger->log('Not sending the session of a web application');
     return !!0;

@@ -130,7 +130,7 @@ describe 'Cron monitoring' => sub {
         }];
     };
 
-# https://develop.sentry.dev/sdk/foundations/trace-propagation/#default-propagation
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#default-propagation-no-tracing-config
     it 'carries the dynamic sampling context of its trace' => sub {
       Sentry::SDK->init({
         transport             => $transport,
@@ -248,7 +248,7 @@ describe 'Cron monitoring' => sub {
     };
   };
 
-  # https://develop.sentry.dev/sdk/telemetry/check-ins/#monitor-config-payload:
+  # Spec: telemetry/check-ins/#monitor-configuration-payload:
   # numbers, which Sentry takes as whole minutes or check-ins. A mistake in
   # the configuration must not cost the check-in, which Sentry would report
   # as missed.

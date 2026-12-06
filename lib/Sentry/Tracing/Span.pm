@@ -531,8 +531,7 @@ objects that stringify to them (see L<Sentry::Id>).
 Epoch seconds with fractions; C<end_timestamp> is C<undef> until the span
 has ended. The start is taken when the span starts; the end is the start
 plus the duration by the monotonic clock, so that setting the system's
-time meanwhile does not stretch, shrink or reverse the span (as in
-sentry-python).
+time meanwhile does not stretch, shrink or reverse the span.
 
 =head2 name_source
 
@@ -540,7 +539,7 @@ sentry-python).
   say $root->name_source;    # custom
 
 Of a span started without parent: how its name was made, see
-L<sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#transaction-annotations>:
+L<sources|https://develop.sentry.dev/sdk/foundations/envelopes/event-payloads/transaction/#transaction-annotations>:
 C<custom> (the default), C<url>, C<route>, C<view>, C<component> or
 C<task>. Names from URLs (C<url>) may be grouped by Sentry and are kept out
 of the dynamic sampling context. See L<Sentry::SDK/"set_transaction_name">.

@@ -205,7 +205,7 @@ describe 'Sentry::SDK->metrics' => sub {
       ];
     };
 
-  # Spec: foundations/client/data-collection/#user-set-data-scrubbing
+  # Spec: foundations/client/data-collection/#user-set-data-and-scrubbing
   it 'sends the given attributes as they are' => sub {
     Sentry::SDK->metrics->count('logins', 1,
       { attributes => { api_key => 'k-123', method => 'form' } });

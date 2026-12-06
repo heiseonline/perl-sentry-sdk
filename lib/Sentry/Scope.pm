@@ -28,7 +28,7 @@ use sort 'stable';
 # and carp report the application's frames, as without the SDK
 Sentry::Base::hide_from_carp(__PACKAGE__);
 
-# https://develop.sentry.dev/sdk/telemetry/scopes/
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/
 
 # The attributes, and how a clone, the scope events are captured with (see
 # _merged) and clear treat each of them. The official SDKs list them in

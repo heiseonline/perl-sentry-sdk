@@ -4,7 +4,7 @@ use Local::Spec;
 
 use Sentry::Tracing::PropagationTargets;
 
-# https://develop.sentry.dev/sdk/foundations/trace-propagation/#trace-propagation-targets
+# https://develop.sentry.dev/sdk/foundations/trace-propagation/#tracepropagationtargets
 describe 'Sentry::Tracing::PropagationTargets' => sub {
   my sub matches ($targets, @urls) {
     my $matcher

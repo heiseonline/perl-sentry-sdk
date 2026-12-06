@@ -25,7 +25,7 @@ sub set ($self, $flag, $result) {
   return $self;
 }
 
-# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#add-feature-flag:
+# https://develop.sentry.dev/sdk/foundations/client/integrations/feature-flags/#the-add_feature_flag-api:
 # non-booleans MUST be rejected. Perl has no strict booleans, so the
 # results of comparisons (native booleans), JSON booleans, \0 and \1
 # (booleans elsewhere in the SDK) and 0 and 1 count; other text would be
