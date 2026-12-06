@@ -64,12 +64,14 @@ sub attributes_of ($span) {
 # The attributes of the span of an outgoing HTTP request whose breadcrumb
 # has $data: url.full is its url with the query (a fragment comes in
 # %more), server.address and server.port those of the url, unless relative
+# (its status code also a string, see Sentry::Tracing::LegacyInsightsAttributes)
 use constant _DEFAULT_PORTS => { http => 80, https => 443 };
 
 sub http_attributes ($data, %more) {
   my %attributes = $data->%*;
   my $url        = delete $attributes{url};
   my ($scheme, $host, $port) = $url =~ m{\A(\w+)://([^/:]+)(?::(\d+))?};
+  my $status_code = $attributes{'http.response.status_code'};
   return {
     'url.full' => $url . ($attributes{'http.query'} // ''),
     defined $host
@@ -78,6 +80,7 @@ sub http_attributes ($data, %more) {
       'server.port'    => 0+ ($port // _DEFAULT_PORTS->{$scheme})
       )
     : (),
+    defined $status_code ? ('sentry.status_code' => "$status_code") : (),
     %attributes,
     %more,
   };

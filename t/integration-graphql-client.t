@@ -156,6 +156,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
             'server.port'               => $server->port,
             'http.request.method'       => 'POST',
             'http.response.status_code' => 200,
+            'sentry.status_code'        => '200',
             'http.response.body.size'   => $size,
             'graphql.operation.name'    => 'GetUser',
             'graphql.operation.type'    => 'query',
@@ -183,6 +184,7 @@ describe 'Sentry::Integration::GraphQLClient' => sub {
       'server.port'               => 0+ $port,
       'http.request.method'       => 'POST',
       'http.response.status_code' => 200,
+      'sentry.status_code'        => '200',
       'http.response.body.size'   => length encode_json({ data => {} }),
       %data,
     };

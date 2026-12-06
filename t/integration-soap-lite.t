@@ -109,6 +109,7 @@ describe 'Sentry::Integration::SoapLite' => sub {
               'http.query'                => '?token=[Filtered]',
               'http.request.method'       => 'POST',
               'http.response.status_code' => 200,
+              'sentry.status_code'        => '200',
               'http.response.body.size'   => length(RESULT =~ s/.*\r\n\r\n//sr),
             },
             'ok',

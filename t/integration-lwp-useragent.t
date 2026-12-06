@@ -185,6 +185,7 @@ describe 'Sentry::Integration::LwpUserAgent' => sub {
           'server.port'               => 80,
           'http.request.method'       => 'GET',
           'http.response.status_code' => HTTP_CREATED,
+          'sentry.status_code'        => '201',
         },
         'ok'
       ];
