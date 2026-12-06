@@ -28,7 +28,7 @@ use Cwd            qw(abs_path);
 use File::Basename qw(dirname);
 use HTTP::Tiny;
 use JSON::PP;
-use List::Util qw(first sum0);
+use List::Util qw(any first sum0);
 use POSIX ();
 use Test::More;
 use Time::HiRes qw(time sleep);
@@ -401,6 +401,7 @@ my @expected_extended = (
 );
 push @expected, @expected_extended if EXTENDED;
 my %count;    # events per "service type path" and per "service type"
+my %session_errors;    # ids of the events that count as errors of their session
 my %event = wait_for_events();
 for my $expected (@expected) {
   my ($service, $type, $path) = $expected->@*;
@@ -458,20 +459,16 @@ subtest 'integrations beyond the common stack' => sub {
 };
 
 # A session per request, none of the processes that serve them, and one per
-# run of a job; those with an error event errored or crashed. Sentry counts
-# unhandled sessions among the errored ones too (errored: all with errors
-# but crashed and abnormal), so they are a part of them, not a status of
-# their own in the sum.
+# run of a job; those with an error (see is_session_error) errored or
+# crashed. Sentry counts unhandled sessions among the errored ones too
+# (errored: all with errors but crashed and abnormal), so they are a part
+# of them, not a status of their own in the sum.
 subtest 'release health' => sub {
-  # The jobs that send no root span: the failing ones and the stock alert.
-  # Its message is an event of type error by its synthetic exception, yet
-  # leaves its session healthy: messages never count as errors
-  # (https://develop.sentry.dev/sdk/telemetry/sessions/, since 1.7.0).
-  my %expected = (total => 3);
+  # The jobs that send no root span: the failing ones and the stock alert
+  my %expected = (total => 3, unhealthy => scalar keys %session_errors);
   for my $key (keys %count) {
     my ($type) = $key =~ /\A\S+ (\S+)\z/ or next;
-    $expected{total}     += $count{$key} if $type eq 'transaction';
-    $expected{unhealthy} += $count{$key} if $type eq 'error' && $key ne 'account error stock-alert';
+    $expected{total} += $count{$key} if $type eq 'transaction';
   }
   my %status;
   my $deadline = time + WAIT_SENTRY;
@@ -1408,13 +1405,22 @@ subtest 'streamed spans of the order page' => sub {
 
 done_testing;
 
+# An error of its session: an event of type error at level error or fatal.
+# Messages never count (https://develop.sentry.dev/sdk/telemetry/sessions/,
+# since 1.7.0), but one with attach_stacktrace is of type error by its
+# synthetic exception, e.g. the warning of the stock alert. Its level tells
+# it apart; Sentry's search has no field for synthetic exceptions.
+sub is_session_error ($row) {
+  return $row->{'event.type'} eq 'error' && any { ($row->{level} // '') eq $_ } qw(error fatal);
+}
+
 # The events (errors, messages, feedback) and root spans of @expected found
 # until WAIT_SENTRY, by "service type path": root spans as "transaction"
 sub wait_for_events () {
   my $deadline = time + WAIT_SENTRY;
   my $events   = join '&', "project=$project_id", 'statsPeriod=1h',
     'per_page=100', "query=e2e_run:$run",
-    map {"field=$_"} qw(id event.type transaction url server_name product_kind);
+    map {"field=$_"} qw(id event.type transaction url server_name product_kind level);
   my $roots = $http->www_form_urlencode({
     project => $project_id, statsPeriod => '1h', per_page => 100, dataset => 'spans',
     query   => "e2e_run:$run is_transaction:true",
@@ -1434,6 +1440,7 @@ sub wait_for_events () {
     );
     for my $row (@rows) {
       $ids{"$row->{server_name} $row->{'event.type'}"}{ $row->{id} } = 1;
+      $session_errors{ $row->{id} } = 1 if is_session_error($row);
       for my $expected (@expected) {
         my ($service, $type, $path) = $expected->@*;
         next if $row->{'event.type'} ne $type
