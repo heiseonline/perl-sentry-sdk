@@ -1396,6 +1396,7 @@ L</traces_sample_rate>, L</traces_sampler>, L</before_send_span>,
 L</ignore_spans>, L</trace_ignore_status_codes>,
 L</trace_options_requests>, L</functions_to_trace>,
 L</"enable_db_query_source, db_query_source_threshold_ms">,
+L</"enable_http_request_source, http_request_source_threshold_ms">,
 L</trace_propagation_targets>, L</propagate_traceparent>, L</org_id>,
 L</strict_trace_continuation>,
 L</trust_incoming_sampling>, L</enable_backpressure_handling>
@@ -1707,6 +1708,22 @@ L</"in_app_include, in_app_exclude">), as C<code.file.path>,
 C<code.line.number> and C<code.function.name> (fully qualified). Sentry's
 Queries insight shows it with the query. Enabled by default; set
 C<enable_db_query_source> to 0 to disable it.
+
+=head3 enable_http_request_source, http_request_source_threshold_ms
+
+  Sentry::SDK->init({ http_request_source_threshold_ms => 500 });
+
+As the L<tracing
+options|https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource>
+of these names describe: spans of outgoing HTTP requests whose response
+took longer than C<http_request_source_threshold_ms> (default 100) name the
+code of the application that sent them, like
+L</"enable_db_query_source, db_query_source_threshold_ms">: the innermost
+frame of application code where the request started, also for clients
+whose response arrives in an event loop (L<Mojo::UserAgent>,
+L<AnyEvent::HTTP>), as C<code.file.path>, C<code.line.number> and
+C<code.function.name> (fully qualified). Enabled by default; set
+C<enable_http_request_source> to 0 to disable it.
 
 =head3 trace_propagation_targets
 

@@ -108,6 +108,31 @@ describe 'Sentry::Integration::HttpTiny' => sub {
       ];
   };
 
+  # https://develop.sentry.dev/sdk/telemetry/traces/#enablehttprequestsource
+  it 'names the code that sent a slow request' => sub {
+    $clock->unfreeze;    # the request takes real time, above a threshold of 0
+    with_options(Sentry::Scope->get_client,
+      http_request_source_threshold_ms => 0);
+    my $server = Local::HttpServer->start(OK);
+    my $line   = __LINE__ + 1;
+    HTTP::Tiny->new->get($server->url('/a'));
+    $server->requests;
+    $span->end;
+
+    my ($request)
+      = grep { ($_->{parent_span_id} // '') eq $span->span_id }
+      sent_spans()->@*;
+    my %attributes = $request->{attributes}->%*;
+    is_deeply {
+      map { ($_ => $attributes{$_}) } grep {/^code\./} keys %attributes
+    },
+      {
+        'code.file.path'     => 't/integration-http-tiny.t',
+        'code.line.number'   => $line,
+        'code.function.name' => 'main::__ANON__',
+      };
+  };
+
   it 'records a request that got no response as internal error' => sub {
     my $server = Local::HttpServer->start(OK);
     my $url    = $server->url('/');
