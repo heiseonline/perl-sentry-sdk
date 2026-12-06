@@ -1465,8 +1465,9 @@ Empty by default: what sentry-python's C<DEFAULT_PII_DENYLIST> holds
 (C<x_forwarded_for>, C<x_real_ip>, C<ip_address>, C<remote_addr>) is
 built in already, together with the other client IP and proxy user
 headers (see L<Sentry::DataScrubber>). The user the application sets
-(L</set_user>, e.g. its C<username> or C<email>) is sent as it is set, as
-in sentry-python.
+(L</set_user>) is scrubbed like C<extra>: its
+C<username> or C<email> is sent as it is set unless the list names it,
+and then C<[Filtered]> without L</send_default_pii>.
 
 =head3 event_scrubber
 
