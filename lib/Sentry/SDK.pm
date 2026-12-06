@@ -53,6 +53,10 @@ sub init ($package, $given_options = {}) {
   my $previous = $global->client;
   $global->set_client($client);
 
+  # E.g. by CGI::Application::Plugin::Sentry in a request a server
+  # integration began without client
+  Sentry::Instrumentation::Web::Request->_client_initialized if $client;    ## no critic (Subroutines::ProtectPrivateSubs)
+
   # A process started by a traced one, e.g. a job runner, continues its
   # trace (https://develop.sentry.dev/sdk/foundations/trace-propagation/).
   # Before the integrations: one may enter the scopes of a request.

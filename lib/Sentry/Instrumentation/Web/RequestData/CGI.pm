@@ -2,6 +2,7 @@ package Sentry::Instrumentation::Web::RequestData::CGI;
 use Sentry::Internal::Base 'Sentry::Instrumentation::Web::RequestData';
 
 use Sentry::Internal::Try qw(try_catch);
+use Sentry::Scope         ();
 
 use constant _FORM_CONTENT_TYPE =>
   qr{\A(?:application/x-www-form-urlencoded|multipart/form-data)\b}i;
@@ -12,15 +13,27 @@ has cgi => undef;
 
 # CGI reads the request from %ENV whenever it is asked, and FastCGI loops
 # may reset %ENV once a request is served, before its root span is sent:
-# what describes the request is read when it begins. CGI has parsed the
-# body into the object; collecting and scrubbing it stay on demand.
+# what describes the request is read when it begins. Without a client
+# nothing is sent after the request, and nothing may ever need it: it is
+# read when asked, during the request. CGI has parsed the body into the
+# object; collecting and scrubbing it stay on demand.
 sub new ($class, %args) {
   my $self = $class->SUPER::new(%args);
-  try_catch(
-    sub { $self->{_request} = _read_request($self->cgi) },
-    sub ($error) { $self->{_read_error} = $error }
-  );
+  $self->_read if Sentry::Scope->get_client->is_active;
   return $self;
+}
+
+# Once: a failure is kept for those asking
+sub _read ($self) {
+  return $self->{_request} if $self->{_request} || $self->{_read_failed};
+  return $self->{_request} = try_catch(
+    sub { _read_request($self->cgi) },
+    sub ($error) {
+      $self->{_read_failed} = !!1;
+      $self->{_read_error}  = $error;
+      return undef;
+    }
+  );
 }
 
 sub _read_request ($q) {
@@ -50,11 +63,14 @@ sub _read_request ($q) {
 
 # Collecting the request data fails as reading it did
 sub _request ($self) {
-  return $self->{_request} // die $self->{_read_error};
+  return $self->_read // die $self->{_read_error};
 }
 
+# Of every request: integrations name requests by it
 sub method ($self) {
-  return $self->_request->{method};
+  return $self->_request->{method}
+    if $self->{_request} || $self->{_read_failed};
+  return scalar $self->cgi->request_method;
 }
 
 sub url ($self) {

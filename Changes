@@ -1137,6 +1137,16 @@ Revision history for Sentry-SDK
       its scopes, and its root span forks the current scope once more.
       A request of the Plack middleware costs some 40 us less, with or
       without client.
+    - A request served without client (no DSN, or before init) no longer
+      reads the request for its trace and id, starts no root span through
+      sampling and draws no ids; CGI::Application reads the request from
+      the CGI object only when asked. Until a client comes, the request
+      shares the trace of the process. If init gives the SDK a client
+      during the request (as CGI::Application::Plugin::Sentry does at the
+      first one), the request continues the incoming trace and gets its
+      request_id tag then, as before; its root span records nothing, as
+      before. Overhead per request without client: Plack middleware 112
+      -> 73 us, CGI::Application 236 -> 96 us, Mojolicious 130 -> 86 us.
     - The sender process loads only what sending needs: no longer the
       worker's half of the transport, IO::Compress::Gzip (envelopes are
       compressed with Compress::Raw::Zlib, loaded with the first large
