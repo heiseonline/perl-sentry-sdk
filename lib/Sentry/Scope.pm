@@ -1184,7 +1184,10 @@ of events and logs; an empty list otherwise.
 
   my $span = $scope->start_span({ name => 'resize images' });
 
-Starts a span as this scope's span, see L<Sentry::SDK/"start_span">.
+Starts a span, a child of this scope's span if it has one, see
+L<Sentry::SDK/"start_span">. An active span is the span of a fork of this
+scope, which is in effect in its place if this scope is the current scope
+in effect; this scope stays as it is.
 
 =head2 apply_to_event
 

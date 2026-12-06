@@ -553,7 +553,13 @@ that errors outside of spans are linked by.
 
 =item current scope
 
-One per block of code (L</with_scope>). It holds the active span.
+One per block of code (L</with_scope>) and per active span: starting a
+span forks it (see
+L<current scope|https://develop.sentry.dev/sdk/foundations/state-management/scopes/#current-scope>),
+the fork holds the span and is in effect until the span ends. What is set
+on the current scope meanwhile (L<get_current_scope|/"get_global_scope, get_isolation_scope, get_current_scope">)
+belongs to the
+span and its events and ends with it.
 
 =back
 
@@ -1417,8 +1423,7 @@ restores it. The rate of L</traces_sample_rate> and of L</traces_sampler>
 is lowered alike; the dynamic sampling context carries the lowered rate,
 also an incoming one. An incoming trace's decision is followed as it is,
 as L<the spec|https://develop.sentry.dev/sdk/foundations/trace-propagation/#propagated-random-value>
-demands (sentry-python lowers it too): dropping a trace the caller
-records would leave it without this service's part. Root spans
+demands: incoming decisions are fully inherited. Root spans
 dropped that way, which the
 rate alone would have kept, are counted as C<backpressure> in the client
 reports (see L</send_client_reports>). Each process, also each worker a
@@ -2417,6 +2422,11 @@ Top-level functions such as L</"set_tag, set_tags"> write to the isolation scope
 their data outlives the block; change the scope given to the callback
 instead.
 
+An active span started in the block forks the current scope (see
+L</start_span>): until it ends, C<$scope> is no longer the current scope,
+and data set on C<$scope> meanwhile does not reach the span's events. Set
+it before starting the span, or on C<< Sentry::SDK->get_current_scope >>.
+
 C<< $scope->clear_breadcrumbs >> on the given scope also hides the
 breadcrumbs the global and isolation scope hold at that moment from events
 captured in the block: the event gets no breadcrumb added before, but
@@ -2514,9 +2524,17 @@ while a span is active.
 
 =item active
 
-Whether the span becomes the active span of the current scope until it
-ends, so that spans started meanwhile are its children. Default true.
-Ending it makes the span that was active before active again.
+Whether the span becomes the active span until it ends, so that spans
+started meanwhile are its children. Default true. An active span forks
+the current scope: the fork holds the span and is in effect in its place
+until the span ends, so that data set on the current scope meanwhile
+belongs to the span (see L</SCOPES>). Ending it puts the scope before in
+effect again, with the span that was active before, unless another span
+or a block (e.g. of L</with_scope>) is in effect by then; callbacks bound
+meanwhile (see L<Sentry::Scope/"bind_scopes">) keep the fork and get the
+span active before it. A span ending inside a block (e.g. of
+L</with_scope>) cannot put the scope before back: when the block ends, the
+fork is in effect again, without span, until the block around it ends.
 
 =item links
 
@@ -2533,8 +2551,8 @@ C<< $span->end >>; it is sent then (see L</TRACING>). A span that is never
 ended is not sent.
 
 Always end a root span you start, also when the code dies (e.g. in a
-guard or C<finally>): an active root span and the scope it is active in
-hold each other, so one never ended stays in memory with its scope. Child
+guard or C<finally>): an active root span and the scopes it started in
+hold each other, so one never ended stays in memory with its scopes. Child
 spans hold their scope weakly; the root spans of requests are ended by the
 framework integrations.
 

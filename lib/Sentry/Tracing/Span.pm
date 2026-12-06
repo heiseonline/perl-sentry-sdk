@@ -52,14 +52,15 @@ has _root => undef;
 # send it: a forked child holds copies of its parent's spans
 has _owner => undef;
 
-# The scope it is active in and the span it replaced there, restored when
-# it ends; the scopes it started in, whose data it is sent with even if it
-# ends in a callback running in others. Released when it ends. The scope
-# it is active in holds it, so a child holds that scope weakly: a child
-# never ended must not keep the scopes of a request alive. A root span
-# keeps them, as a request may end after its handler returned; its
-# integration ends it.
-has [qw(_active_in _previous_span _isolation_scope _current_scope)];
+# The fork of the current scope it is active in (see _start_in), the span
+# active before and the scopes in effect before, restored when it ends; the
+# scopes it started in, whose data it is sent with even if it ends in a
+# callback running in others. Released when it ends. Its fork holds it, so
+# a child holds the fork weakly: a child never ended must not keep the
+# scopes of a request alive. A root span keeps them, as a request may end
+# after its handler returned; its integration ends it.
+has [qw(_active_in _previous_span _previous_context _isolation_scope
+  _current_scope)];
 
 # Of the root span only: how its name was made (see set_name), its trace
 # (whose dynamic sampling context it freezes), its sampling decision and
@@ -264,10 +265,13 @@ sub _link ($link) {
 sub end ($self, $end_timestamp = undef) {
   return if defined $self->end_timestamp;
   $self->end_timestamp($end_timestamp // $self->_now);
-  $self->_deactivate;
 
-  my ($isolation, $current) = ($self->_isolation_scope, $self->_current_scope);
+  # Held here: the fork of a child may go once it is no longer in effect
+  my $isolation = $self->_isolation_scope;
+  my $current = $self->is_root_span ? $self->_current_scope : $self->_active_in
+    // $self->_current_scope;
   $self->_isolation_scope(undef)->_current_scope(undef);
+  $self->_deactivate;
   return if !$self->is_own;
 
   require Sentry::Scope;
@@ -278,30 +282,76 @@ sub end ($self, $end_timestamp = undef) {
   return;
 }
 
-# Puts the span on $scope (spans started then are its children) until it
-# ends, see Sentry::Scope->start_span. Remembers the scopes it is sent with.
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/#current-scope:
+# an active span forks the current scope in effect and is the span of the
+# fork, which is in effect in its place until the span ends: spans started
+# then are its children, and what is set on the current scope meanwhile is
+# the span's. Callbacks bound meanwhile keep the fork. A scope not in
+# effect is not forked: nothing would put the fork in effect. Remembers the
+# scopes it is sent with.
 sub _start_in ($self, $isolation, $current, $active) {    ## no critic (Subroutines::ProhibitUnusedPrivateSubroutines)
   $self->_isolation_scope($isolation)->_current_scope($current);
   return $self if !$active;
-  $self->_previous_span($current->span)->_active_in($current);
+
+  require Sentry::Scope::Context;
+  my $previous = Sentry::Scope::Context->active;
+  return $self if $previous->current != $current;
+
+  my $fork = $current->clone->set_span($self);
+  $self->_previous_span($current->span)
+    ->_previous_context($previous)
+    ->_active_in($fork);
+  Sentry::Scope::Context->replace(Sentry::Scope::Context->new(
+    isolation => $previous->isolation,
+    current   => $fork
+  ));
   weaken $self->{_active_in};
-  weaken $self->{_current_scope} if !$self->is_root_span;
-  $current->set_span($self);
+
+  # A child never ended must not keep the scopes of a request: its fork
+  # holds it, and it holds the fork and the scope it forked weakly. Data
+  # set in a fork no longer in effect at its end (e.g. of a callback that
+  # returned) is lost, the scope it forked is sent with then.
+  if ($self->is_root_span) {
+    $self->_current_scope($fork);
+  } else {
+    weaken $self->{_current_scope};
+  }
   return $self;
 }
 
-# Unless another span replaced it meanwhile: that one restores the span
-# before this one then, or the one before if this one has ended (spans
-# ending out of order)
+# The scopes in effect before it started are again, unless another span or
+# a block put others in effect meanwhile; those of spans before it that
+# have ended are skipped (spans ending out of order). Callbacks still
+# running in its fork get the span active before. The scopes before are
+# kept only while a span started in its fork may still restore them: a
+# span kept after its end must not keep them.
 sub _deactivate ($self) {
-  my $scope = $self->_active_in or return;
+  my $fork = $self->_active_in or return;
   $self->_active_in(undef);
-  return if ($scope->span // 0) != $self;
-  my $previous = $self->_previous_span;
-  $previous = $previous->_previous_span while $previous && $previous->has_ended;
-  $scope->set_span($previous);
-  $self->_previous_span(undef);
+  my ($previous, $context) = ($self->_previous_span, $self->_previous_context);
+  while ($previous && $previous->has_ended) {
+    $context  = $previous->_previous_context // $context;
+    $previous = $previous->_previous_span;
+  }
+  $fork->set_span($previous) if ($fork->span // 0) == $self;
+
+  my $active = Sentry::Scope::Context->active;
+  if ($context && $active->current == $fork) {
+    Sentry::Scope::Context->replace($context);
+  } elsif (_waits_for($active->current->span, $self)) {
+    return;
+  }
+  $self->_previous_span(undef)->_previous_context(undef);
   return;
+}
+
+# Whether $span is a span started after $self in its fork, which restores
+# what $self would have
+sub _waits_for ($span, $self) {
+  while ($span && $span != $self) {
+    $span = $span->_previous_span;
+  }
+  return !!$span;
 }
 
 # The trace context of events. Ids as plain strings: events are data for

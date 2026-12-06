@@ -182,6 +182,30 @@ describe 'Sentry::Integration::Future with '
         is_deeply [@seen, $result->get, unit],
         [qw(job process job job process)];
       };
+
+      my $async_span = eval <<~'PERL';    ## no critic (BuiltinFunctions::ProhibitStringyEval)
+      use Future::AsyncAwait;
+      async sub ($future) {
+        my $span = Sentry::SDK->start_span({ name => 'job' });
+        Sentry::Scope->get_current_scope->set_tag(step => 'job');
+        await $future;
+        my @seen = (Sentry::SDK->get_current_span == $span,
+          Sentry::Scope->get_current_scope->tags);
+        $span->end;
+        return \@seen;
+      };
+      PERL
+
+      # A span forks the current scope where it starts: in the async sub
+      it 'keeps a span started in an async sub active in it across awaits' =>
+      sub {
+        plan skip_all => 'Future::AsyncAwait not installed' if !$async_span;
+        my $future = Future->new;
+        my $result = $async_span->($future);
+        $future->done;
+
+        is_deeply $result->get, [!!1, { step => 'job' }];
+      };
     };
   };
 

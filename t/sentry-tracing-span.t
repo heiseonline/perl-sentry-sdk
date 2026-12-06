@@ -160,14 +160,19 @@ describe 'Spans' => sub {
         ['Sentry::Tracing::Span', !!1];
     };
 
-    it 'starts a child of the span of the scope it is called on' => sub {
-      my $root  = Sentry::SDK->start_span({ name => 'job', active => !!0 });
-      my $scope = Sentry::Scope->new;
-      $scope->set_span($root);
-      my $child = $scope->start_span({ name => 'step' });
-      is_deeply [$child->parent_span_id, $scope->span == $child],
-        [$root->span_id, !!1];
-    };
+    # The span is the one of a fork of that scope, which is not in effect
+    it 'starts a child of the span of the scope it is called on, leaving'
+      . ' that scope as it is' => sub {
+        my $root  = Sentry::SDK->start_span({ name => 'job', active => !!0 });
+        my $scope = Sentry::Scope->new;
+        $scope->set_span($root);
+        my $child = $scope->start_span({ name => 'step' });
+        is_deeply [
+          $child->parent_span_id, $scope->span == $root,
+          Sentry::SDK->get_current_span
+        ],
+        [$root->span_id, !!1, undef];
+      };
 
     it 'takes the parent given over the active span' => sub {
       my $root  = Sentry::SDK->start_span({ name => 'job' });
@@ -390,6 +395,174 @@ describe 'Spans' => sub {
       });
 
       is_deeply [$span, $scope], [undef, undef];
+    };
+  };
+
+# https://develop.sentry.dev/sdk/foundations/state-management/scopes/#current-scope:
+# starting a span forks the current scope
+  describe 'the current scope of an active span' => sub {
+    my sub tags_of_events () {
+      return [map { $_->{tags} // {} } $sentry->events->@*];
+    }
+
+    my sub current () { Sentry::SDK->get_current_scope }
+
+    it 'is a fork: data set in the span ends with it' => sub {
+      current->set_tag(before => 1);
+      my $span = Sentry::SDK->start_span({ name => 'job' });
+      current->set_tag(in => 1);
+      Sentry::SDK->capture_message('in the span');
+      $span->end;
+      Sentry::SDK->capture_message('after the span');
+
+      is_deeply tags_of_events(), [{ before => 1, in => 1 }, { before => 1 }];
+    };
+
+    it 'does not see what is set on the scope it forked meanwhile' => sub {
+      my $parent = current;
+      my $span   = Sentry::SDK->start_span({ name => 'job' });
+      $parent->set_tag(late => 1);
+      Sentry::SDK->capture_message('in the span');
+      $span->end;
+      Sentry::SDK->capture_message('after the span');
+
+      is_deeply tags_of_events(), [{}, { late => 1 }];
+    };
+
+    it 'is forked again by a child, and in effect again once it ends' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      current->set_tag(root => 1);
+      my $child = Sentry::SDK->start_span({ name => 'step' });
+      current->set_tag(child => 1);
+      Sentry::SDK->capture_message('in the child');
+      $child->end;
+      Sentry::SDK->capture_message('in the root');
+      my $active = Sentry::SDK->get_current_span;
+      $root->end;
+
+      is_deeply [
+        tags_of_events(),
+        $active == $root,
+        Sentry::SDK->get_current_span
+        ],
+        [[{ root => 1, child => 1 }, { root => 1 }], !!1, undef];
+    };
+
+    it 'is not made for an inactive span' => sub {
+      my $before = current;
+      my $span   = Sentry::SDK->start_span({ name => 'job', active => !!0 });
+
+      is_deeply [current == $before, current->span], [!!1, undef];
+    };
+
+    it 'is left as it is where another span or block is in effect' => sub {
+      my $outer = Sentry::SDK->start_span({ name => 'outer' });
+      my $inner = Sentry::SDK->start_span({ name => 'inner' });
+      current->set_tag(inner => 1);
+      $outer->end;
+      my ($in_inner, $inner_tags)
+        = (Sentry::SDK->get_current_span, current->tags);
+      $inner->end;
+
+      is_deeply [
+        $in_inner == $inner,           $inner_tags,
+        Sentry::SDK->get_current_span, current->tags
+        ],
+        [!!1, { inner => 1 }, undef, {}];
+    };
+
+    it 'is replaced by the scope before once spans ending out of order'
+      . ' have all ended' => sub {
+        my $before = current;
+        my $root   = Sentry::SDK->start_span({ name => 'job' });
+        my $first  = Sentry::SDK->start_span({ name => 'first' });
+        current->set_tag(first => 1);
+        my $second = Sentry::SDK->start_span({ name => 'second' });
+        $_->end for $first, $second;
+        my $after_second = Sentry::SDK->get_current_span;
+        $root->end;
+        my $next = Sentry::SDK->start_span({ name => 'next job' });
+
+        is_deeply [
+          $after_second == $root, current == $before,
+          $before->tags,          $next->is_root_span
+        ],
+        [!!1, !!0, {}, !!1];
+      };
+
+    # Its fork is gone with the callback's scopes: what was set there is
+    # lost, the scope it forked is not
+    it 'sends a child that started in a callback with the scope it forked'
+      . ' once the callback returned' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        my $child;
+        Sentry::Scope->bind_scopes(sub {
+          current->set_user({ id => 'job' });
+          $child = Sentry::SDK->start_span({ name => 'step' });
+          current->set_user({ id => 'step' });
+        })->();
+        $clock->advance(1);
+        $_->end for $child, $root;
+
+        is_deeply sent(),
+        [
+          span(
+            span_id        => span_id(2),
+            parent_span_id => span_id(1),
+            name           => 'step',
+            attributes     => { 'user.id' => 'job' }
+          ),
+          root(attributes => { 'user.id' => 'job' }),
+        ];
+      };
+
+    it 'ends in a block when the block ends, not before the span' => sub {
+      my ($span, $in_block);
+      Sentry::SDK->with_scope(sub ($scope) {
+        $span = Sentry::SDK->start_span({ name => 'job' });
+        current->set_tag(in => 1);
+      });
+      my $after_block = [Sentry::SDK->get_current_span, current->tags];
+      $span->end;
+
+      is_deeply $after_block, [undef, {}];
+    };
+
+    it 'no longer makes a span active that ended in a block' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      my $step = Sentry::SDK->start_span({ name => 'step' });
+      Sentry::SDK->with_scope(sub ($) { $step->end });
+
+      ok + (Sentry::SDK->get_current_span // 0) == $root;
+    };
+
+    it 'is the one of callbacks bound in the span, its span as long as it'
+      . ' is active' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        my $step = Sentry::SDK->start_span({ name => 'step' });
+        current->set_tag(step => 1);
+        my $bound = Sentry::Scope->bind_scopes(sub {
+          return [Sentry::SDK->get_current_span, current->tags];
+        });
+        my $while_active = $bound->();
+        $step->end;
+        my $after = $bound->();
+        $root->end;
+
+        is_deeply [
+          $while_active->[0] == $step, $while_active->[1],
+          $after->[0] == $root,        $after->[1]
+        ],
+        [!!1, { step => 1 }, !!1, { step => 1 }];
+      };
+
+    it 'sends the root span with the data of its fork' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      current->set_tag(in => 'root');
+      $clock->advance(1);
+      $root->end;
+
+      is_deeply sent(), [root(attributes => { in => 'root' })];
     };
   };
 
