@@ -64,6 +64,27 @@ sub keep ($self, $item) {
   return;
 }
 
+# Of a root span ignored late (see Sentry::Tracing::Span/ignore): its
+# spans waiting here. Returns how many were dropped.
+sub drop_spans_of ($self, $root) {
+  $self->_forget_parent;
+  my $traces   = $self->_traces;
+  my $trace_id = "@{[ $root->trace_id ]}";
+  my $trace    = $traces->{$trace_id} or return 0;
+  my @kept     = grep { $_->{root} != $root } $trace->{spans}->@*;
+  my $dropped  = $trace->{spans}->@* - @kept;
+  if (@kept) {
+    $trace->{spans} = \@kept;
+    $trace->{bytes} = 0;
+    $trace->{bytes} += _estimated_bytes($_->{payload}) for @kept;
+  } else {
+    delete $traces->{$trace_id};
+  }
+  $self->_count($self->_count - $dropped);
+  $self->_oldest(undef) if !$self->_count;
+  return $dropped;
+}
+
 sub forget ($self) {
   $self->_traces({})->_due([]);
   return;

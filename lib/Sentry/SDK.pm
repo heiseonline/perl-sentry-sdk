@@ -275,6 +275,12 @@ sub get_current_span ($package) {
   return Sentry::Scope->get_active_span;
 }
 
+sub ignore_current_root_span ($package) {
+  my $span = Sentry::Scope->get_active_span or return;
+  $span->root_span->ignore;
+  return;
+}
+
 # https://develop.sentry.dev/sdk/telemetry/spans/#starting-spans: name,
 # attributes, parent_span (undef for a root span), active, links
 sub start_span ($package, $options) {
@@ -596,6 +602,29 @@ thread: the interval is checked whenever a span ends and where
 integrations wait for work (see L<Sentry::Client/"send_due">), and
 L</flush> and L</close> (also at exit) send what is left. An envelope carries spans of one trace only, with
 its dynamic sampling context frozen when they are sent.
+
+Without transactions, L</before_send> no longer sees the traces of
+requests; what it dropped by URL, header or tag is decided elsewhere.
+What is known when a root span starts (method, URL, query string and
+headers of a request) goes to L</traces_sampler>, which can return 0;
+L</ignore_spans> drops spans by name and the attributes they start with,
+which do not include the request's. A decision taken
+later, e.g. once the run mode of a request is known, ignores the root span
+with L</ignore_current_root_span>.
+
+  Sentry::SDK->init({
+    traces_sample_rate => 0.2,
+    traces_sampler     => sub ($context) {
+      my $agent = $context->{'http.request.header.user-agent'} // [];
+      return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
+      return 0 if grep {/\bmonitoring\b/} @$agent;
+      return $context->{parent_sampled} // 0.2;
+    },
+  });
+
+  sub cgiapp_prerun ($self, $run_mode) {
+    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+  }
 
 A span is sent only by the process that started it: spans a forked child
 starts under a span of its parent are sent by the child, as children of
@@ -1292,18 +1321,22 @@ L<Sentry::Integration::FunctionsToTrace>).
 
   Sentry::SDK->init({
     traces_sampler => sub ($context) {
-      return 0 if ($context->{request}{url} // '') =~ m{/health\z};
+      return 0 if ($context->{'url.full'} // '') =~ m{/health\z};
       return $context->{parent_sampled} // 0.1;
     },
   });
 
 Decides per root span with which rate it is sampled, like sentry-python's
-option of that name, and enables tracing. Called with the sampling context:
-C<transaction_context> (C<name>, C<op>, C<source>, C<origin>, C<data> (the
-attributes given to L</start_span>), C<trace_id>, C<parent_span_id> of an
-incoming trace and C<parent_sampled>), C<parent_sampled> (the decision of
-an incoming trace, if any) and C<request> (C<method>, C<url> and
-C<headers> of a request the framework integrations serve, unscrubbed).
+option of that name, and enables tracing. Called with the sampling context,
+like sentry-python 3's: the attributes the root span starts with (e.g.
+C<sentry.op>), C<transaction_context> (C<name>, C<op>, C<source>,
+C<origin>, C<data> (those attributes), C<trace_id>, C<parent_span_id> of
+an incoming trace and C<parent_sampled>), C<parent_sampled> (the decision
+of an incoming trace, if any) and, for a request the framework
+integrations serve, the request, unscrubbed: C<url.full> (without query
+string), C<url.query>, C<http.request.method> and
+C<< http.request.header.<name> >> (lowercase names, lists of strings).
+This is where requests are dropped by URL or header (see L</TRACING>).
 Returns a rate from 0 to 1 or a boolean; anything else, C<undef>
 included, samples nothing with a warning, as does an error of the
 callback (counted as C<sample_rate> or C<callback_error> in the client
@@ -2348,6 +2381,26 @@ scope, if any: a L<Sentry::Tracing::Span>, or a
 L<Sentry::Tracing::NoopSpan> while the trace is not sampled. Its
 C<root_span> is the unit of work (e.g. the request) with its name and the
 source of the name (see L<Sentry::Tracing::Span/"name_source">).
+
+=head2 ignore_current_root_span
+
+  sub cgiapp_prerun ($self, $run_mode) {
+    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+  }
+
+Ignores the root span of the active span (e.g. the request) with all its
+children, for decisions taken after it started, which L</traces_sampler>
+and L</ignore_spans> cannot know. Its spans wait in a buffer until it ends
+(see L</TRACING>): those not sent yet are dropped, and so are the spans
+ending later; children started later are not recorded. Each is counted as
+C<ignored> in the client reports. Children sent already, after
+L</batch_flush_interval> (5 seconds) or with 1000 spans or 5 MB waiting,
+cannot be recalled: Sentry shows them without their root span. The trace
+keeps its sampling decision, which the services it called may have
+followed. In a forked child, only the child's spans are dropped (see
+L</TRACING>). Does nothing without a recorded root span, or once it has
+ended.
+See also L<Sentry::Tracing::Span/"ignore">.
 
 =head2 start_span
 

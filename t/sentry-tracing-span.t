@@ -7,6 +7,7 @@ use Local::Fork    qw(in_child);
 use Scalar::Util   qw(weaken);
 use Sentry::JSON   qw(false true);
 use Sentry::SDK;
+use Sentry::Client::NoOp;
 use Sentry::Scope;
 use Sentry::Test;
 use Sentry::Test::Clock;
@@ -481,19 +482,163 @@ describe 'Spans' => sub {
     };
   };
 
+  # For decisions on what is known only later than the start, e.g. the run
+  # mode of a request: its spans wait in the buffer until it ends
+  describe 'ignoring the root span later' => sub {
+    it 'drops it with the children not sent yet, each counted, and keeps'
+      . ' the decision for the trace' => sub {
+        my $root = Sentry::SDK->start_span({ name => 'job' });
+        Sentry::SDK->start_span({ name => 'before' })->end;
+        my $open = Sentry::SDK->start_span({ name => 'open' });
+        Sentry::SDK->ignore_current_root_span;
+        my $after      = Sentry::SDK->start_span({ name => 'after' });
+        my $propagated = Sentry::SDK->get_traceparent;
+        my $sampled
+        = $root->dynamic_sampling_context(Sentry::SDK->get_client)->{sampled};
+        $_->end for $after, $open, $root;
+
+        is_deeply [sent(), discarded(), $propagated, $sampled],
+        [
+          [],
+          [{ reason => 'ignored', category => 'span', quantity => 4 }],
+          join('-', trace_id(1), span_id(3), 1), 'true'
+        ];
+      };
+
+    it 'cannot recall children sent already: drops the rest' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      $clock->advance(1);
+      Sentry::SDK->start_span({ name => 'sent' })->end;
+      $clock->advance(5);
+      $clock->run_due;
+      Sentry::SDK->start_span({ name => 'buffered' })->end;
+      $root->ignore;
+      $root->end;
+
+      is_deeply [sent(), discarded()],
+        [
+          [
+            span(
+              span_id         => span_id(2),
+              parent_span_id  => span_id(1),
+              name            => 'sent',
+              start_timestamp => EPOCH + 1,
+              end_timestamp   => EPOCH + 1,
+            )
+          ],
+          [{ reason => 'ignored', category => 'span', quantity => 2 }]
+        ];
+    };
+
+    it 'leaves the spans of other root spans of the trace' => sub {
+      Sentry::SDK->continue_trace(
+        { 'sentry-trace' => trace_id(7) . '-' . span_id(7) . '-1' },
+        sub ($) {
+          my $first
+            = Sentry::SDK->start_span({ name => 'job', active => !!0 });
+          my $second
+            = Sentry::SDK->start_span({ name => 'other', active => !!0 });
+          Sentry::SDK->start_span({ name => 'step', parent_span => $second })
+            ->end;
+          $clock->advance(1);
+          $second->ignore;
+          $_->end for $second, $first;
+        }
+      );
+
+      is_deeply [sent(), discarded()],
+        [
+          [root(trace_id => trace_id(7), parent_span_id => span_id(7))],
+          [{ reason => 'ignored', category => 'span', quantity => 2 }]
+        ];
+    };
+
+    it 'is for root spans only' => sub {
+      my $root   = Sentry::SDK->start_span({ name => 'job' });
+      my $child  = Sentry::SDK->start_span({ name => 'step' });
+      my $stderr = stderr_of { $child->ignore };
+      $clock->advance(1);
+      $_->end for $child, $root;
+
+      is_deeply [sent(), $stderr],
+        [
+          [
+            span(
+              span_id        => span_id(2),
+              parent_span_id => span_id(1),
+              name           => 'step'
+            ),
+            root(),
+          ],
+          "[Sentry] WARNING: Only root spans can be ignored once started\n"
+        ];
+    };
+
+    it 'drops in a forked child the spans the child buffered' => sub {
+      my $root     = Sentry::SDK->start_span({ name => 'job' });
+      my $in_child = in_child(sub {
+        Sentry::SDK->start_span({ name => 'in the child' })->end;
+        $root->ignore;
+        Sentry::SDK->flush;
+        return [sent(), discarded()];
+      });
+
+      is_deeply $in_child,
+        [[], [{ reason => 'ignored', category => 'span', quantity => 1 }]];
+    };
+
+    it 'changes nothing once the root span has ended' => sub {
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      $clock->advance(1);
+      $root->end;
+      $root->ignore;
+
+      is_deeply [sent(), discarded()], [[root()], []];
+    };
+
+    it 'leaves the spans to the client it ends with, if another one is'
+      . ' current' => sub {
+        my $root   = Sentry::SDK->start_span({ name => 'job' });
+        my $stderr = stderr_of {
+          Sentry::Scope->with_scope(sub ($scope) {
+            $scope->set_client(Sentry::Client::NoOp->new);
+            $root->ignore;
+          });
+        };
+        $root->end;
+
+        is_deeply [sent(), discarded(), $stderr],
+        [[], [{ reason => 'ignored', category => 'span', quantity => 1 }], ''];
+      };
+
+    it 'changes nothing of spans not recorded or without root span' => sub {
+      $sentry = Sentry::Test->start({ traces_sample_rate => 0 })->reset;
+      Sentry::SDK->ignore_current_root_span;
+      my $root = Sentry::SDK->start_span({ name => 'job' });
+      Sentry::SDK->ignore_current_root_span;
+      $root->end;
+
+      is_deeply [sent(), discarded()],
+        [[], [{ reason => 'sample_rate', category => 'span', quantity => 1 }]];
+    };
+  };
+
   describe 'sampling' => sub {
-    it 'traces_sampler decides with name, attributes and trace' => sub {
-      my @contexts;
-      $sentry
+    it 'traces_sampler decides with name, trace and the attributes, also'
+      . ' at the top as in sentry-python 3' => sub {
+        my @contexts;
+        $sentry
         = Sentry::Test->start({
           traces_sampler => sub ($context) { push @contexts, $context; 0 }, })
         ->reset;
-      Sentry::SDK->start_span(
-        { name => 'job', attributes => { 'sentry.op' => 'task' } })->end;
-      is_deeply [\@contexts, discarded()],
+        Sentry::SDK->start_span(
+          { name => 'job', attributes => { 'sentry.op' => 'task' } })->end;
+        is_deeply [\@contexts, discarded()],
         [
           [{
-            transaction_context => {
+            'sentry.op'                  => 'task',
+            'sentry.segment.name.source' => 'custom',
+            transaction_context          => {
               name   => 'job',
               op     => 'task',
               source => 'custom',
@@ -507,7 +652,7 @@ describe 'Spans' => sub {
           }],
           [{ reason => 'sample_rate', category => 'span', quantity => 1 }]
         ];
-    };
+      };
   };
 
   describe 'what is sent' => sub {

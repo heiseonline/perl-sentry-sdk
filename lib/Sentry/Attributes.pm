@@ -9,7 +9,7 @@ use Scalar::Util qw(blessed);
 use Sentry::JSON qw(encode_json false true);
 use Sentry::Try  qw(try_catch);
 
-our @EXPORT_OK = qw(typed_attribute typed_attributes);
+our @EXPORT_OK = qw(header_attributes typed_attribute typed_attributes);
 
 # https://develop.sentry.dev/sdk/telemetry/attributes/
 # Perl does not tell 42 from "42" by type, but by how the value was made:
@@ -22,6 +22,19 @@ our @EXPORT_OK = qw(typed_attribute typed_attributes);
 sub typed_attributes ($attributes) {
   return { map { ($_ => typed_attribute($attributes->{$_})) }
     grep { defined $attributes->{$_} } keys $attributes->%* };
+}
+
+# https://develop.sentry.dev/sdk/telemetry/spans/#http-headers: lowercase
+# names, lists of strings. Returns the pairs; headers without value are
+# left out.
+sub header_attributes ($headers) {
+  return
+    map { ("http.request.header.\L$_" => _strings($headers->{$_})) }
+    grep { defined $headers->{$_} } keys $headers->%*;
+}
+
+sub _strings ($value) {
+  return [map {"$_"} ref $value eq 'ARRAY' ? $value->@* : $value];
 }
 
 sub typed_attribute ($value) {
@@ -100,6 +113,7 @@ L<typed attributes|https://develop.sentry.dev/sdk/telemetry/attributes/>
 of logs and metrics: strings, integers, doubles, booleans (JSON booleans
 and references to scalars, as in events) and lists of one of them. A value
 is typed by how it was made (a string or a number), not by what it looks
-like; other data is sent as text.
+like; other data is sent as text. C<header_attributes> names HTTP
+headers as span attributes.
 
 =cut

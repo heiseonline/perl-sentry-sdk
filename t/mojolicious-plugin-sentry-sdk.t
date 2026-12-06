@@ -6,7 +6,7 @@ use Local::Options qw(with_options);
 use Local::NeedsMojolicious;
 
 use Local::Capture    qw(stderr_of);
-use Local::Match      qw(is_matching timestamp);
+use Local::Match      qw(anything is_matching timestamp);
 use Local::Mock       qw(spy stub);
 use Local::HttpStatus qw(HTTP_CREATED HTTP_INTERNAL_SERVER_ERROR HTTP_OK);
 use IO::Select;
@@ -616,6 +616,49 @@ describe 'Mojolicious::Plugin::SentrySDK' => sub {
     Sentry::Runtime->reset;
 
     is_deeply \@signals_of, [[], ['QUIT']];
+  };
+
+  it 'gives traces_sampler the request' => sub {
+    my @requests;
+    $t->app->hook(
+      before_server_start => sub {
+        with_options(
+          Sentry::SDK->get_client,
+          traces_sample_rate => undef,
+          traces_sampler     => sub ($context) {
+            push @requests,
+              { map { ($_ => $context->{$_}) }
+                grep {/\A(?:url|http\.request)\./} keys $context->%* };
+            return 0;
+          }
+        );
+      }
+    );
+    # Headers of their own and a body: user agents of Mojolicious versions
+    # differ
+    $t->get_ok(
+      '/?page=2' => {
+        'X-Probe'         => 'health',
+        'User-Agent'      => 'test',
+        'Accept-Encoding' => 'identity',
+      } => 'x'
+    )->status_is(HTTP_OK);
+    my $url = $t->ua->server->url->path('/')->query('');
+
+    # The test's user agent passes on its trace
+    is_matching \@requests,
+      [{
+        'http.request.header.sentry-trace'    => [anything],
+        'http.request.header.baggage'         => [anything],
+        'url.full'                            => "$url",
+        'url.query'                           => 'page=2',
+        'http.request.method'                 => 'GET',
+        'http.request.header.host'            => [$url->host_port],
+        'http.request.header.x-probe'         => ['health'],
+        'http.request.header.user-agent'      => ['test'],
+        'http.request.header.accept-encoding' => ['identity'],
+        'http.request.header.content-length'  => ['1'],
+      }];
   };
 
   # Also where the application puts it, like the names of the denylist

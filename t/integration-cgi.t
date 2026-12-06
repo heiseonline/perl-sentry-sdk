@@ -106,6 +106,32 @@ PERL
       ['_OTHER /cgi-bin/hello.pl/users/*'];
   };
 
+  it 'gives traces_sampler the request' => sub {
+    my $run = run_cgi(<<'PERL', env => { HTTP_X_PROBE => 'health' });
+Sentry::SDK->init({
+  transport      => Sentry::Transport::Memory->new,
+  traces_sampler => sub {
+    my ($context) = @_;
+    print STDERR Sentry::JSON::encode_json({
+      map  { ($_ => $context->{$_}) }
+      grep { /\A(?:url|http\.request)\./ } keys %$context
+    });
+    return 0;
+  },
+});
+print "Content-Type: text/plain\r\n\r\nok";
+PERL
+
+    is_deeply decode_json($run->{stderr}),
+      {
+        'url.full'  => 'http://example.com/cgi-bin/hello.pl/users/12345',
+        'url.query' => 'page=2',
+        'http.request.method'         => 'GET',
+        'http.request.header.host'    => ['example.com'],
+        'http.request.header.x-probe' => ['health'],
+      };
+  };
+
   it 'gives the request a root span, and its events the request' => sub {
     my $run = run_cgi(<<'PERL');
 init_sentry();

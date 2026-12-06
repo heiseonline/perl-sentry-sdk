@@ -1051,9 +1051,11 @@ describe 'Sentry::Scope' => sub {
           [
             [!!1, 1, 'client_sampler'],
             [{
-              parent_sampled      => 0,
-              queue               => 'jobs',
-              transaction_context => {
+              'sentry.op'                  => 'http.server',
+              'sentry.segment.name.source' => 'custom',
+              parent_sampled               => 0,
+              queue                        => 'jobs',
+              transaction_context          => {
                 name   => 'GET /',
                 op     => 'http.server',
                 source => 'custom',

@@ -74,6 +74,7 @@ has propagation_context => sub ($self) {
 has sample_rate     => undef;
 has sampling_method => undef;
 has request         => undef;
+has _ignored        => !!0;
 
 sub new ($class, @args) {
   my $self = $class->SUPER::new(@args);
@@ -130,6 +131,29 @@ sub is_own ($self) {
 }
 
 sub is_root_span ($self) { return !$self->_root }
+
+# The spec ignores spans only when they start (ignore_spans), but the spans
+# of a root span wait in the buffer until it ends: a decision taken later,
+# e.g. after the dispatch of a request, can still drop them. The trace
+# keeps its sampling decision, which callees may have followed already.
+sub ignore ($self) {
+  if (!$self->is_root_span) {
+    logger->warn('Only root spans can be ignored once started');
+    return $self;
+  }
+  return $self if $self->_ignored || $self->has_ended;
+  $self->_ignored(!!1);
+
+  # A forked child drops what it buffered: the spans it started in it
+  Sentry::Scope->get_client->drop_buffered_spans_of($self);
+  return $self;
+}
+
+# Whether its root span was ignored once started
+sub is_ignored ($self) {
+  my $root = $self->root_span;
+  return $root == $self ? $self->_ignored : $root->is_ignored;
+}
 
 sub get_name ($self) { return $self->name }
 
@@ -461,6 +485,18 @@ L<sources|https://develop.sentry.dev/sdk/data-model/event-payloads/transaction/#
 C<custom> (the default), C<url>, C<route>, C<view>, C<component> or
 C<task>. Names from URLs (C<url>) may be grouped by Sentry and are kept out
 of the dynamic sampling context. See L<Sentry::SDK/"set_transaction_name">.
+
+=head2 ignore, is_ignored
+
+  my $root = Sentry::SDK->start_span({ name => 'import' });
+  ...;
+  $root->ignore if !$changes;
+  $root->end;
+
+Of a root span: ignores it with all its children after it started, as
+L<Sentry::SDK/"ignore_current_root_span"> does for the active one; on
+other spans it warns and does nothing. C<is_ignored> tells whether the
+span's root span was ignored that way.
 
 =head2 sampled, is_recording, is_root_span, has_ended
 

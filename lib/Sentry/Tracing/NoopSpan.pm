@@ -24,7 +24,13 @@ has propagated_sampled => undef;
 
 has _ended => !!0;
 
-sub has_ended    ($self) { return $self->_ended }
+sub has_ended ($self) { return $self->_ended }
+sub ignore    ($self) {$self}
+
+sub is_ignored ($self) {
+  my $parent = $self->parent;
+  return $parent ? $parent->is_ignored : !!0;
+}
 sub sampled      ($self) { !!0 }
 sub is_recording ($self) { !!0 }
 

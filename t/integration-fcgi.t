@@ -469,6 +469,47 @@ describe 'Sentry::Integration::FCGI' => sub {
       [['root_span', 'GET /app.fcgi']];
   };
 
+  it 'gives traces_sampler the request' => sub {
+    my $sampler = sub ($context) {
+      open my $fh, '>>', "$dir/sampled" or die $!;
+      print {$fh} encode_json({
+        map  { ($_ => $context->{$_}) }
+        grep {/\A(?:url|http\.request)\./} keys $context->%*
+        }),
+        "\n";
+      return 0;
+    };
+    my ($pid, $port) = start_worker(
+      1,
+      sub ($socket, $count) {
+        my $fcgi
+          = FCGI::Request(\*STDIN, \*STDOUT, \*STDERR, \my %env, $socket);
+        $fcgi->Accept;
+        print "Content-Type: text/plain\r\n\r\nok";
+        $fcgi->Finish;
+      },
+      init_in_request => sub ($options) {
+        Sentry::SDK->init({
+          $options->%*,
+          traces_sample_rate => undef,
+          traces_sampler     => $sampler
+        });
+      },
+    );
+    fastcgi_request($port, %request, HTTP_X_PROBE => 'health');
+    waitpid $pid, 0;
+    open my $fh, '<', "$dir/sampled" or die $!;
+
+    is_deeply [map { decode_json($_) } <$fh>],
+      [{
+        'url.full'                    => 'http://example.com/app.fcgi',
+        'url.query'                   => 'user=jane',
+        'http.request.method'         => 'GET',
+        'http.request.header.host'    => ['example.com'],
+        'http.request.header.x-probe' => ['health'],
+      }];
+  };
+
   it 'names requests of methods it does not know _OTHER' => sub {
     my ($pid, $port) = start_worker(
       1,

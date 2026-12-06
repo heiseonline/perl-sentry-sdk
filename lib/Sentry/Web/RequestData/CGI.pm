@@ -27,6 +27,9 @@ sub _read_request ($q) {
   return {
     method       => scalar $q->request_method,
     url          => scalar $q->url(-path_info => 1),
+    query_string => length($ENV{QUERY_STRING} // '')
+    ? $ENV{QUERY_STRING}
+    : undef,
     query_params => {
       map  { ($_ => _single_or_list([$q->url_param($_)])) }
       grep {defined} $q->url_param
@@ -56,6 +59,10 @@ sub method ($self) {
 
 sub url ($self) {
   return $self->_request->{url};
+}
+
+sub query_string ($self) {
+  return $self->_request->{query_string};
 }
 
 sub query_params ($self) {

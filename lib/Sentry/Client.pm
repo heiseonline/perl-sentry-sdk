@@ -411,6 +411,12 @@ sub capture_span ($self, $span, $scope = Sentry::Scope->new) {
   return;
 }
 
+# See Sentry::Tracing::Span/ignore
+sub drop_buffered_spans_of ($self, $root) {
+  $self->_spans->drop_buffered($root);
+  return;
+}
+
 # Sends what must not wait for the next request, e.g. when a request has
 # ended: the logs and metrics collected. Only the named buffers if any.
 sub send_buffered ($self, @names) {
@@ -1056,6 +1062,15 @@ of C<$scope>, see L<Sentry::Client::Spans>: the attributes every span
 gets, the scopes' data for the root span, the integrations'
 L<Sentry::Integration::Base/"process_span">, scrubbing,
 L<Sentry::SDK/"before_send_span">, and into the buffer of its trace.
+Spans of a root span ignored once started (see
+L<Sentry::Tracing::Span/"ignore">) are counted instead.
+
+=head2 drop_buffered_spans_of
+
+  $client->drop_buffered_spans_of($root);
+
+Drops the spans of an ignored root span that wait in the buffer, counted
+as C<ignored>.
 
 =head2 capture_log, capture_metric
 

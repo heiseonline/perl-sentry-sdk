@@ -164,6 +164,9 @@ sub _add ($hash, $name, $value) {
 sub method ($self) { die ref($self) . ' must implement method' }
 sub url    ($self) { die ref($self) . ' must implement url' }
 
+# The query string as sent, undef without one
+sub query_string ($self) { return undef }
+
 # Hashes of name => value, or => [values] for repeated names; header names
 # in any case
 sub query_params ($self) { return {} }
@@ -213,7 +216,8 @@ C<env>); this class scrubs the data and collects it only when an event needs
 it.
 
 Errors get all of it, root spans only method, URL, query string and a
-few headers (see L</"full, reduced">).
+few headers (see L</"full, reduced">). C<query_string> is the query string
+as sent, for L<Sentry::SDK/"traces_sampler">.
 
 =head1 METHODS
 

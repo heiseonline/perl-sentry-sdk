@@ -33,7 +33,7 @@ sub decide_sampling ($options, %root) {
     ($sample_rate, my $failed) = _sampler_rate(
       $sampler,
       {
-        ($root{sampling_context} // {})->%*,
+        ($root{attributes} // {})->%*, ($root{sampling_context} // {})->%*,
         parent_sampled      => $parent_sampled,
         transaction_context => _transaction_context(\%root, $parent_sampled),
       }

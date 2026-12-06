@@ -17,6 +17,7 @@ sub new ($class, %args) {
 # framework's view is gone
 sub method       ($self) { $self->server->method }
 sub url          ($self) { $self->server->url }
+sub query_string ($self) { $self->server->query_string }
 sub query_params ($self) { $self->server->query_params }
 sub headers      ($self) { $self->server->headers }
 sub cookies      ($self) { $self->server->cookies }

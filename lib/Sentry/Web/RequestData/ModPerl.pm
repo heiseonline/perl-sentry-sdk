@@ -16,8 +16,13 @@ sub url ($self) {
   return $r->construct_url($path);
 }
 
+sub query_string ($self) {
+  my $query = $self->_r->args;
+  return defined $query && length $query ? $query : undef;
+}
+
 sub query_params ($self) {
-  return $self->parse_query($self->_r->args);
+  return $self->parse_query($self->query_string);
 }
 
 sub headers ($self) {

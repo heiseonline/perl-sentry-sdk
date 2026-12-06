@@ -16,7 +16,13 @@ Revision history for Sentry-SDK
   integration hook process_span. set_transaction_name names the root span
   and the errors of the request, as before. Sentry::Test shows spans,
   root_spans and last_root_span instead of transactions and
-  last_transaction. See "TRACING" in Sentry::SDK.
+  last_transaction. before_send no longer sees traces: requests it
+  dropped by URL or header are dropped by traces_sampler, which gets the
+  request (url.full, url.query, http.request.method and
+  http.request.header.<name>, as in sentry-python 3), and decisions taken
+  later, e.g. by run mode, by the new Sentry::SDK->ignore_current_root_span,
+  which drops the request's spans not sent yet. See "TRACING" in
+  Sentry::SDK.
 
   Dependencies
 

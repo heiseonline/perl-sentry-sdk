@@ -218,6 +218,29 @@ describe 'Plack::Middleware::SentrySDK' => sub {
       ]];
   };
 
+  it 'gives traces_sampler the request' => sub {
+    my @requests;
+    Sentry::SDK->init({
+      transport      => $transport,
+      traces_sampler => sub ($context) {
+        push @requests,
+          { map { ($_ => $context->{$_}) }
+            grep {/\A(?:url|http\.request)\./} keys $context->%* };
+        return 0;
+      },
+    });
+    serve(uri => '/missing?page=2', env => { HTTP_X_PROBE => 'health' });
+
+    is_deeply \@requests,
+      [{
+        'url.full'                    => 'http://example.com/missing',
+        'url.query'                   => 'page=2',
+        'http.request.method'         => 'GET',
+        'http.request.header.host'    => ['example.com'],
+        'http.request.header.x-probe' => ['health'],
+      }];
+  };
+
   it 'gives every request a root span and its scopes' => sub {
     serve(uri => '/capture?user=jane');
     serve(uri => '/missing');

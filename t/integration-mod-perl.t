@@ -194,6 +194,35 @@ describe 'Sentry::Integration::ModPerl' => sub {
       ];
   };
 
+  it 'gives traces_sampler the request' => sub {
+    my @requests;
+    Sentry::SDK->init({
+      transport      => $transport,
+      traces_sampler => sub ($context) {
+        push @requests,
+          { map { ($_ => $context->{$_}) }
+            grep {/\A(?:url|http\.request)\./} keys $context->%* };
+        return 0;
+      },
+    });
+    serve(
+      request(
+        unparsed_uri => '/users?page=2',
+        headers      => [[Host => 'example.com'], ['X-Probe' => 'health']],
+      ),
+      sub ($r) { }
+    );
+
+    is_deeply \@requests,
+      [{
+        'url.full'                    => 'http://example.com/users',
+        'url.query'                   => 'page=2',
+        'http.request.method'         => 'GET',
+        'http.request.header.host'    => ['example.com'],
+        'http.request.header.x-probe' => ['health'],
+      }];
+  };
+
   it 'names headers alike, whatever case the client sent' => sub {
     serve(
       request(

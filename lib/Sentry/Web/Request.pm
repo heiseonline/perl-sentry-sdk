@@ -5,11 +5,12 @@ use Exporter                          qw(import);
 use Scalar::Util                      qw(weaken);
 use Sentry::Logger                    qw(logger);
 use Sentry::Runtime                   ();
+use Sentry::Attributes                qw(header_attributes);
 use Sentry::Scope                     ();
 use Sentry::Session                   qw(REQUEST);
 use Sentry::Transport::Queue          ();
 use Sentry::Try                       qw(try_catch);
-use Sentry::Util                      qw(parameterize_segment);
+use Sentry::Util                      qw(parameterize_segment without_empty);
 use Sentry::Web::Request::Handle      ();
 use Sentry::Web::RequestData::Adopted ();
 
@@ -129,21 +130,29 @@ sub _start_session ($isolation) {
   );
 }
 
-# For traces_sampler, which may sample by URL or header, like the WSGI
-# environ sentry-python passes. Unscrubbed: it stays in the process. Only
-# made for a sampler, as reading the request costs.
+# For traces_sampler, which may sample by URL or header: the request as
+# span attributes, like sentry-python 3. Unscrubbed: it stays in the
+# process. Only made for a sampler, as reading the request costs.
 sub _sampling_context ($data) {
   return undef
     if !$data || !Sentry::Scope->get_client->get_options->{traces_sampler};
-  return guarded(sub {
-    return {
-      request => {
-        method  => $data->method,
-        url     => $data->url,
-        headers => _headers($data),
-      }
-    };
-  });
+  return try_catch(
+    sub {
+      my $url     = $data->url;
+      my $headers = _headers($data);
+      return without_empty({
+        'url.full'            => defined $url ? "$url" : undef,
+        'url.query'           => $data->query_string,
+        'http.request.method' => $data->method,
+        header_attributes($headers),
+      });
+    },
+    sub ($error) {
+      logger->error(
+        "Sentry::SDK failed to read the request for traces_sampler: $error");
+      return undef;
+    }
+  );
 }
 
 sub _headers ($data) {

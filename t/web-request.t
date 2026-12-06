@@ -16,6 +16,7 @@ use Sentry::Web::Request qw(http_transaction_name);
   sub method       ($self) {'POST'}
   sub url          ($self) {'https://example.com/users/1'}
   sub query_params ($self) { { page => 2, token => 'secret' } }
+  sub query_string ($self) {'page=2&token=secret'}
 
   sub headers ($self) {
     return {
@@ -114,6 +115,43 @@ describe 'Sentry::Web::Request' => sub {
         source => 'route',
         status => 'ok',
         op     => 'http.server',
+      }];
+  };
+
+  # As sentry-python 3: the attributes of the request, unscrubbed, so that
+  # it can drop requests by URL or header
+  it 'gives traces_sampler the request' => sub {
+    my @contexts;
+    Sentry::SDK->init({
+      transport      => $transport,
+      traces_sampler => sub ($context) { push @contexts, $context; 0 },
+    });
+    Sentry::Web::Request->in_scopes(sub ($) { begin()->finish(200) });
+    my %attributes = (
+      'sentry.op'                  => 'http.server',
+      'sentry.origin'              => 'auto.http',
+      'sentry.segment.name.source' => 'url',
+    );
+
+    is_deeply \@contexts,
+      [{
+        %attributes,
+        'url.full'                          => 'https://example.com/users/1',
+        'url.query'                         => 'page=2&token=secret',
+        'http.request.method'               => 'POST',
+        'http.request.header.host'          => ['example.com'],
+        'http.request.header.user-agent'    => ['test'],
+        'http.request.header.x-custom'      => ['custom'],
+        'http.request.header.authorization' => ['Basic abc'],
+        parent_sampled                      => undef,
+        transaction_context                 => {
+          name     => 'POST /users/*',
+          op       => 'http.server',
+          source   => 'url',
+          origin   => 'auto.http',
+          data     => \%attributes,
+          trace_id => $contexts[0]{transaction_context}{trace_id},
+        },
       }];
   };
 

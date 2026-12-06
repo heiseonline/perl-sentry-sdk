@@ -706,7 +706,7 @@ sub _child_span ($client, $parent, $name, $attributes) {
   return Sentry::Tracing::NoopSpan->new(
     parent => $parent,
     reason => Sentry::Transport::ClientReports::IGNORED
-  ) if _is_ignored($client, $name, $attributes);
+  ) if $root->is_ignored || _is_ignored($client, $name, $attributes);
   return Sentry::Tracing::Span->new(
     trace_id       => $parent->trace_id,
     parent_span_id => $parent->span_id,

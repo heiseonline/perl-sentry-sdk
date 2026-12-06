@@ -18,6 +18,26 @@ my $Has_cgi_psgi = eval { require CGI::PSGI; 1 };
 
 {
 
+  # Decides on the trace of a request once its run mode is known
+  package My::Quiet;
+  use Sentry::Base 'CGI::Application';
+
+  sub setup ($self) {
+    $self->start_mode('show');
+    $self->run_modes([qw(show ping)]);
+  }
+
+  sub cgiapp_prerun ($self, $run_mode) {
+    Sentry::SDK->ignore_current_root_span if $run_mode eq 'ping';
+  }
+
+  sub show ($self) {'show'}
+
+  sub ping ($self) {
+    Sentry::SDK->start_span({ name => 'list' })->end;
+    return 'urls';
+  }
+
   package My::Plain;
   use Sentry::Base 'CGI::Application';
 
@@ -391,6 +411,51 @@ describe 'Sentry::Integration::CGIApplication' => sub {
         },
       ];
   };
+
+  it 'gives traces_sampler the request' => sub {
+    my @requests;
+    Sentry::SDK->init({
+      transport      => $transport,
+      traces_sampler => sub ($context) {
+        push @requests,
+          { map { ($_ => $context->{$_}) }
+            grep {/\A(?:url|http\.request)\./} keys $context->%* };
+        return 0;
+      },
+    });
+    run_app(
+      'My::Plain',
+      SCRIPT_NAME  => '/app.cgi',
+      QUERY_STRING => 'rm=hello',
+      HTTP_X_PROBE => 'health'
+    );
+
+    is_deeply \@requests,
+      [{
+        'url.full'                    => 'http://example.com/app.cgi',
+        'url.query'                   => 'rm=hello',
+        'http.request.method'         => 'GET',
+        'http.request.header.host'    => ['example.com'],
+        'http.request.header.x-probe' => ['health'],
+      }];
+  };
+
+  it 'drops requests the application ignores once their run mode is known' =>
+    sub {
+      run_app('My::Quiet', QUERY_STRING => "rm=$_") for qw(ping show);
+
+      is_deeply [summaries(), $transport->discarded_events],
+      [
+        [{
+          type      => 'root',
+          name      => 'GET My::Quiet#show',
+          message   => undef,
+          mechanism => undef,
+          status    => 'ok',
+        }],
+        [{ reason => 'ignored', category => 'span', quantity => 2 }]
+      ];
+    };
 
   describe 'names requests after the run mode that runs' => sub {
     it 'the one prerun chose, keeping the one asked for' => sub {

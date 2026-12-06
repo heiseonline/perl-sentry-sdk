@@ -52,6 +52,8 @@ sub capture_metric ($self, @) {return}
 
 sub capture_span ($self, @) {return}
 
+sub drop_buffered_spans_of ($self, @) {return}
+
 sub send_buffered ($self, @) {return}
 
 sub send_due ($self, @) { !!0 }
