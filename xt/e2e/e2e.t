@@ -792,7 +792,7 @@ subtest 'images with Graphics::Magick and Image::Magick' => sub {
     { op => 'image.process', description => 'Resize',                                      status => 'ok' },
     { op => 'image.write',   description => 'ImageToBlob',                                 status => 'ok' },
   ], 'Graphics::Magick: a span per method of the subclass, a failed Read an error';
-  # Sentry breaks the lines of the statement
+  # The statement as the application wrote it, over several lines
   ok((grep { $_->{description} =~ /\ASELECT name\s+FROM customers\s/ } spans($avatar, op => 'db')), 'with the query');
   is_deeply [map { $_->{description} } spans($avatar, origin => 'auto.http.net_amazon_s3')],
     ['S3 CreateBucket', 'S3 PutObject'], 'with the storage';
@@ -838,17 +838,17 @@ subtest 'locks, fetches and the source of slow statements' => sub {
 };
 
 # A span per BEGIN, COMMIT and ROLLBACK, and one over each txn_do with the
-# statements of the transaction below it
+# statements of the transaction below it, as DBIx::Class wrote them
 subtest 'database transactions' => sub {
   is_deeply span_tree($event{'backend transaction /transfers/1'}), [
     'db.sql.transaction My::Shop::Warehouse::_transfer', [
       'db BEGIN',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-      'db UPDATE stock SET quantity = quantity - ? WHERE (sku = ?)',
-      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-      'db UPDATE stock SET quantity = quantity + ? WHERE (sku = ?)',
-      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+      'db UPDATE stock SET quantity = quantity - ? WHERE ( sku = ? )',
+      'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+      'db UPDATE stock SET quantity = quantity + ? WHERE ( sku = ? )',
+      'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
       'db COMMIT',
     ],
   ], 'txn_do: the transaction';
@@ -857,19 +857,19 @@ subtest 'database transactions' => sub {
   is_deeply span_tree($event{'backend transaction /transfers/2'}), [
     'db.sql.transaction My::Shop::Warehouse::_transfer [error]', [
       'db BEGIN',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-      'db UPDATE stock SET quantity = quantity - ? WHERE (sku = ?)',
-      'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
-      'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+      'db UPDATE stock SET quantity = quantity - ? WHERE ( sku = ? )',
+      'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
+      'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
       'db ROLLBACK',
     ],
   ], 'txn_do: the failing transaction';
   ok !(grep {/\Abackend error \/transfers\//} keys %count), 'txn_do: no event of the caught error';
   is_deeply span_tree($event{'backend transaction /deliveries/3'}), [
     'db BEGIN',
-    'db INSERT INTO stock_moves (note, quantity, sku) VALUES (?, ?, ?)',
-    'db SELECT me.sku, me.quantity FROM stock me WHERE (me.sku = ?)',
-    'db UPDATE stock SET quantity = quantity + ? WHERE (sku = ?)',
+    'db INSERT INTO stock_moves ( note, quantity, sku) VALUES ( ?, ?, ? )',
+    'db SELECT me.sku, me.quantity FROM stock me WHERE ( me.sku = ? )',
+    'db UPDATE stock SET quantity = quantity + ? WHERE ( sku = ? )',
     'db COMMIT',
   ], 'txn_begin, committed in another method';
   # AutoCommit back on commits the empty transaction after the rollback
@@ -1048,7 +1048,7 @@ subtest 'frontend request' => sub {
   is $trace->{status}, 'ok', 'status';
 
   my @queries = queries($order);
-  # Sentry's API returns SQL reformatted over several lines
+  # Statements as written, some over several lines
   is_deeply [map { $_->{description} =~ s/\s+/ /gr } @queries], [
     'SELECT o.id, o.total, c.id AS customer_id, c.name AS customer FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?',
     'SELECT sku, quantity FROM order_lines WHERE order_id = ? ORDER BY sku',
@@ -1459,9 +1459,9 @@ sub segment ($root) {
       parent_span_id  => $_->{parent_span},
       is_segment      => $_->{is_transaction},
       op              => $data->{'span.op'},
-      # Sentry's normalized description (e.g. of SQL), for some ops only;
-      # else the name sent
-      description     => $data->{'span.description'} // $data->{'span.name'},
+      # The name sent: Sentry derives span.description from it for some
+      # ops (e.g. the URL of an HTTP call)
+      description     => $data->{'span.name'},
       status          => $data->{'span.status'},
       origin          => $data->{origin},
       start_timestamp => $_->{'precise.start_ts'},
