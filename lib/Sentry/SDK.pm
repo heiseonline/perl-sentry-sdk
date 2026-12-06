@@ -1660,7 +1660,10 @@ and others; see
 L<client reports|https://develop.sentry.dev/sdk/telemetry/client-reports/>),
 so that Sentry's statistics show them. The counts travel with the next
 envelope at most every 30 seconds, and on their own on L</flush> and
-L</close>. Enabled by default; set to 0 to send none.
+L</close>, at most 4 KiB per report; what does not fit follows with the
+next one. They are counted per DSN, shared by the clients of a process
+that use the same DSN. Enabled by default; set to 0 to send none, which
+also stops counting.
 
 =head3 shutdown_timeout
 

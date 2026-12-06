@@ -114,15 +114,18 @@ describe_sender_process sub {
     it 'drops envelopes beyond transport_queue_size' => sub {
       my $sentry = Local::HttpServer->start(Local::HttpServer->ok);
       my (undef, $sender)
-        = stopped_sender($sentry, transport_queue_size => 1);
+        = stopped_sender($sentry,
+        transport_queue_size => 1,
+        send_client_reports  => 1);
 
       my $stderr = stderr_of {
         Sentry::SDK->capture_message($_) for qw(sent dropped dropped);
       };
+      my $discarded = discarded();
       kill 'CONT', $sender->_child;
       Sentry::SDK->flush(5);
 
-      is_deeply [discarded(), sent($sentry), $stderr =~ /busy, dropping/],
+      is_deeply [$discarded, sent($sentry), $stderr =~ /busy, dropping/],
         [
           [{ reason => 'queue_overflow', category => 'error', quantity => 2 }],
           ['sent'], 1

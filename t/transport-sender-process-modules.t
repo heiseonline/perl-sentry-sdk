@@ -34,6 +34,7 @@ use constant SENTRY_MODULES => [
     Steps
     Transport/Backoff
     Transport/ClientReports
+    Transport/ClientReports/NoOp
     Transport/Connection
     Transport/Delivery
     Transport/Delivery/HttpTiny

@@ -14,7 +14,8 @@ use Sentry::Transport::ClientReports qw(
   RATELIMIT_BACKOFF
   SEND_ERROR
 );
-use Sentry::Transport::Request ();
+use Sentry::Transport::ClientReports::NoOp ();
+use Sentry::Transport::Request             ();
 use Sentry::Transport::Retry   ();
 use Sentry::Transport::State   ();
 
@@ -77,12 +78,15 @@ has _headers => sub ($self) {
 
 # Looked up for every use: a forked child gets a state of its own
 sub state ($self) {
-  return Sentry::Transport::State->for_url($self->url);
+  return Sentry::Transport::State->for_dsn($self->dsn);
 }
 
-# The discards of all protocols of the process sending to this Sentry
+# The discards of all protocols of the process sending with this DSN; none
+# without client reports
 sub client_reports ($self) {
-  return $self->state->client_reports;
+  return $self->send_client_reports
+    ? $self->state->client_reports
+    : Sentry::Transport::ClientReports::NoOp->new;
 }
 
 # Until when (monotonic) this process drops traces for this Sentry on its
@@ -144,7 +148,7 @@ sub add_client_report ($self, $envelope, $now_or_never = !!0) {
   return
     if !$now_or_never && $state->reported_at > $now - _CLIENT_REPORT_INTERVAL;
 
-  my $item = $state->client_reports->take_item or return;
+  my $item = $self->client_reports->take_item or return;
   $state->reported_at($now);
   $envelope->add_item($item);
   return;
@@ -181,7 +185,7 @@ sub _request_for ($self, $envelope, $deadline) {
     logger->log(
       sprintf('Rate limited, dropping %s of %s', $item->type, $description),
       __PACKAGE__);
-    $state->client_reports->record_item(RATELIMIT_BACKOFF, $item);
+    $self->client_reports->record_item(RATELIMIT_BACKOFF, $item);
   }
   return undef unless $envelope->items->@*;
 
@@ -400,8 +404,10 @@ client report in it for the next one.
 
 =head2 state, client_reports, throttled_until
 
-What the process knows about this Sentry (L<Sentry::Transport::State>),
-its client reports, and until when it drops traces on its own.
+What the process knows about the Sentry project of the DSN
+(L<Sentry::Transport::State>), its client reports (which record nothing
+with C<send_client_reports> off), and until when it drops traces on its
+own.
 
 =head2 url, url_for
 

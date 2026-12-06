@@ -5,6 +5,7 @@ use Exporter qw(import);
 use IO::Select;
 use Local::Spec ();
 use Local::Wait qw(wait_until);
+use Mock::Sentry::Delivery ();
 use Sentry::Envelope;
 use Sentry::Runtime;
 use Sentry::SDK;
@@ -18,6 +19,7 @@ our @EXPORT_OK = qw(
   dsn
   event
   kill_sender
+  received
   running_sender
   sender
   sender_options
@@ -73,6 +75,24 @@ sub dsn ($sentry) {
 sub sent ($sentry) {
   return [map { /"message":"([^"]+)"/ ? $1 : /"type":"(\w+)"/ ? $1 : '?' }
       $sentry->requests->@*];
+}
+
+# What Sentry got, once it answered all of it: the messages (else the item
+# types) of what it got but client reports, and the discards those reported
+sub received ($sentry) {
+  my (@sent, @reported);
+  for my $request ($sentry->requests->@*) {
+    my ($body) = $request =~ /\r\n\r\n(.*)\z/s;
+    for my $item (Mock::Sentry::Delivery::parse_envelope($body)->{items}->@*) {
+      my ($type, $payload) = ($item->{header}{type}, $item->{payload});
+      if ($type eq 'client_report') {
+        push @reported, $payload->{discarded_events}->@*;
+        next;
+      }
+      push @sent, $payload->{message} // $type;
+    }
+  }
+  return (\@sent, \@reported);
 }
 
 # How long $cb took, and what it returned

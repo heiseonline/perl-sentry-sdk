@@ -377,8 +377,8 @@ C<$deadline>, a L<Sentry::Deadline>, at the latest, if given.
 
 =head2 client_reports
 
-The client reports of all transports of the process sending to the same
-Sentry.
+The client reports of all transports of the process sending with the same
+DSN; with C<send_client_reports> off, they record nothing.
 
 =head2 is_healthy
 

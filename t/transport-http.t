@@ -501,6 +501,31 @@ describe 'Sentry::Transport::Http' => sub {
 
       is scalar $other_http->requests->@*, 0;
     };
+
+    # rate-limiting.mdx: "Rate limits must be tracked per each DSN"
+    it 'keeps rate limits and discards of another key apart' => sub {
+      $http->next_response(response(status => 429));
+      send_event($transport, {});
+      $transport->record_lost_event(sample_rate => 'error');
+
+      my $other_http = Mock::Sentry::Delivery->new;
+      my $other      = Sentry::Transport::Http->new(
+        dsn            => Sentry::DSN->parse('https://other@sentry.example.com/1'),
+        _delivery      => $other_http,
+        _loop_delivery => $other_http->loop,
+      );
+      send_event($other, {});
+
+      is_deeply [
+        scalar $other_http->requests->@*,
+        $other->client_reports->discarded_events,
+        $transport->client_reports->discarded_events
+        ],
+        [
+          1, [],
+          [{ reason => 'sample_rate', category => 'error', quantity => 1 }]
+        ];
+    };
   };
 
   describe 'retrying' => sub {
@@ -699,6 +724,16 @@ describe 'Sentry::Transport::Http' => sub {
           [['client_report']],
           [{ reason => 'sample_rate', category => 'error', quantity => 2 }]
         ];
+    };
+
+    # client-reports.mdx, aggregation: a no-op without client reports
+    it 'are not even recorded with send_client_reports off' => sub {
+      my $transport = transport_with($http, send_client_reports => 0);
+      $transport->record_lost_event(before_send => 'error');
+      $transport->_protocol->record_lost(network_error =>
+          Sentry::Envelope->for_event({}, $transport->dsn));
+
+      is_deeply $transport->client_reports->discarded_events, [];
     };
 
     it 'are not sent with send_client_reports off' => sub {
