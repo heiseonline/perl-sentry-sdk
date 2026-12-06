@@ -22,7 +22,7 @@
 ## Why Sentry::SDK
 
 - **Errors with context.** Chained exceptions, stack traces with source context, breadcrumbs from SQL, HTTP and logging, and the request that failed. Exceptions nobody catches are reported, too.
-- **Tracing.** Spans for requests, database queries, caches, HTTP calls and templates, streamed in batches per trace as they end, like sentry-python 3 does. Requests continue the trace of incoming `sentry-trace` and `baggage` headers, outgoing requests carry them on.
+- **Tracing.** Spans for requests, database queries, caches, HTTP calls and templates, streamed in batches per trace as they end. Requests continue the trace of incoming `sentry-trace` and `baggage` headers, outgoing requests carry them on.
 - **Correct under concurrency.** Every request gets its own scope, also across [`Mojo::Promise`](https://metacpan.org/pod/Mojo::Promise), timers and non-blocking HTTP callbacks.
 - **Private by default.** Request data leaves out cookies, client IPs and the process environment unless you enable `send_default_pii` (or set `SENTRY_SEND_DEFAULT_PII=1`, e.g. for one application of a host). Credentials and session cookies are always filtered.
 - **Never in the way.** Workers of PSGI and FastCGI servers hand their events to a sender process, Mojolicious sends in the background of its event loop, CGI::Application and mod_perl after the response, scripts with a 2-second limit. An integration that doesn't fit your versions switches itself off instead of breaking your app.
