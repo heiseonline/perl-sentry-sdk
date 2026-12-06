@@ -579,8 +579,9 @@ left out and whitespace is collapsed:
   $dbh->do(q{UPDATE users SET plan = 'pro' WHERE id IN (17, 23) -- admin});
   # span "UPDATE users SET plan = ? WHERE id IN (?, ?)"
 
-MySQL, MariaDB and SQLite take double quotes for strings, other databases
-for names. Whether a backslash escapes a quote depends on the database and
+MySQL and MariaDB take double quotes for strings, other databases (also
+SQLite) for names, as the SQL standard: the names DBIx::Class quotes with
+C<quote_names> stay. Whether a backslash escapes a quote depends on the database and
 its settings: a string with a backslash before a quote hides the rest of
 the statement, whichever reading is right. The name never holds the values, as server-side scrubbing does not
 read span names. C<db.query.text> and the breadcrumb are the same text,

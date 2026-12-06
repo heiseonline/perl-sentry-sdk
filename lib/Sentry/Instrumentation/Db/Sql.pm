@@ -43,19 +43,17 @@ my $NUMBER = qr{
 my $BACKQUOTED  = qr{`(?:[^`]++|``)*+`};
 my $QUOTED_NAME = qr{"(?:[^"]++|"")*+"|$BACKQUOTED};
 
-# MySQL and MariaDB take double quotes for strings (unless ANSI_QUOTES)
-# and # for comments as well. SQLite takes a double-quoted word for a
-# string if no column has its name.
-my %DIALECT = (mysql => 'mysql', mariadb => 'mysql', sqlite => 'sqlite');
+# Double quotes quote names, as in the SQL standard, but in MySQL and
+# MariaDB: there they quote strings (unless ANSI_QUOTES), and # begins a
+# comment as well. SQLite takes a double-quoted word for a string only if
+# no name matches, a misfeature its documentation warns of
+# (https://www.sqlite.org/quirks.html#dblquote).
+my %DIALECT = (mysql => 'mysql', mariadb => 'mysql');
 
 my %TOKENS = (
   standard => qr{
     (?<dropped>$COMMENT) | (?<literal>$SINGLE_QUOTED|$DOLLAR_QUOTED|$NUMBER)
     | (?<kept>$QUOTED_NAME)
-  }x,
-  sqlite => qr{
-    (?<dropped>$COMMENT) | (?<literal>$SINGLE_QUOTED|$DOUBLE_QUOTED|$NUMBER)
-    | (?<kept>$BACKQUOTED)
   }x,
   mysql => qr{
     (?<dropped>$COMMENT|\#[^\n]*+)
@@ -70,8 +68,10 @@ my %TOKENS = (
 use constant { _MAX_CACHED => 1000, _MAX_CACHED_LENGTH => 2048 };
 my %Parameterized;
 
+sub _tokens ($system) { $TOKENS{ $DIALECT{ $system // '' } // 'standard' } }
+
 sub parameterize_sql ($sql, $system = undef) {
-  my $tokens = $TOKENS{ $DIALECT{ $system // '' } // 'standard' };
+  my $tokens = _tokens($system);
   return _parameterize($sql, $tokens) if length $sql > _MAX_CACHED_LENGTH;
 
   my $key = ($system // '') . "\0$sql";
@@ -135,12 +135,10 @@ sub sql_operation ($sql) {
 # (bulk inserts) is read: tables come first.
 use constant _MAX_TABLES_LENGTH => 4096;
 
+# Names in brackets: SQL Server
 my $TABLE_TOKEN = qr{
-  ("(?:[^"]++|"")*+"|`(?:[^`]++|``)*+`|[\w\$]++|[^\s\w"`\$])
+  ("(?:[^"]++|"")*+"|`(?:[^`]++|``)*+`|\[[^\]]*+\]|[\w\$]++|[^\s\w"`\$])
 }x;
-
-# Double quotes after FROM, JOIN, ... quote names in SQLite as well
-my %TABLE_DIALECT = (mysql => 'mysql', mariadb => 'mysql');
 
 my %TABLE_BEFORE
   = map { ($_ => 1) } qw(FROM JOIN STRAIGHT_JOIN INTO UPDATE TABLE USING);
@@ -166,8 +164,8 @@ my %NOT_NAME = map { ($_ => 1) } qw(
 );
 
 sub sql_tables ($sql, $system = undef) {
-  my $dialect = $TOKENS{ $TABLE_DIALECT{ $system // '' } // 'standard' };
-  my @tokens  = _parameterize(substr($sql, 0, _MAX_TABLES_LENGTH), $dialect)
+  my @tokens
+    = _parameterize(substr($sql, 0, _MAX_TABLES_LENGTH), _tokens($system))
     =~ /$TABLE_TOKEN/g;
 
   # levels: of each level of parentheses, whether it holds the arguments of
@@ -205,8 +203,8 @@ sub _table_token ($state, $token, $tokens) {
   return if $state->{expected} && $TABLE_MODIFIERS{$keyword};
   if ($state->{expected} && _is_name($token)) {
     my $table = _unquoted($token);
-    while (($tokens->[0] // '') eq '.' && ($tokens->[1] // '') =~ /\A["`\w\$]/)
-    {
+    while (($tokens->[0] // '') eq '.'
+      && ($tokens->[1] // '') =~ /\A["`\[\w\$]/) {
       shift $tokens->@*;
       $table = _unquoted(shift $tokens->@*);
     }
@@ -232,11 +230,13 @@ sub _table_token ($state, $token, $tokens) {
 }
 
 sub _is_name ($token) {
-  return $token =~ /\A["`]/
+  return $token =~ /\A["`\[]/
     || ($token =~ /\A[\w\$]/ && !$NOT_NAME{ uc $token });
 }
 
 sub _unquoted ($name) {
+  my ($bracketed) = $name =~ /\A\[(.*)\]\z/s;
+  return $bracketed if defined $bracketed;
   my ($quote, $quoted) = $name =~ /\A(["`])(.*)\1\z/s or return $name;
   return $quoted =~ s/$quote$quote/$quote/gr;
 }
@@ -264,8 +264,8 @@ The statement with each literal (string, number) replaced by C<?>,
 comments left out and whitespace collapsed, as
 L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>
 asks for. Placeholders stay. The second argument is the
-C<db.system.name>: MySQL, MariaDB and SQLite take double quotes for
-strings, other databases for names.
+C<db.system.name>: MySQL and MariaDB take double quotes for strings,
+other databases (also SQLite) for names, as the SQL standard.
 
 =head2 sql_operation
 

@@ -966,6 +966,16 @@ Revision history for Sentry-SDK
 
     Integrations
 
+    - DBI: names in double quotes of SQLite statements became "?" in span
+      names and db.query.text, e.g. those DBIx::Class writes with
+      quote_names: SELECT ?.? FROM ? ?. Double quotes quote names in
+      SQLite, as in the SQL standard and in PostgreSQL and Oracle; only
+      MySQL and MariaDB take them for strings. SQLite also takes a
+      double-quoted word for a string if no name matches, a misfeature
+      its documentation warns of (https://www.sqlite.org/quirks.html):
+      such strings now show as they are. The tables of the Queries
+      insight (sentry.domain) read the quotes of each database the same
+      way, also the brackets of SQL Server.
     - GraphQL::Client: whether an event gets the GraphQL request that
       failed is decided by the client capturing it, not by the client in
       effect: a client without the GraphQLClient integration (e.g. one

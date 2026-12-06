@@ -101,15 +101,67 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         ];
     };
 
-    # SQLite takes a double-quoted word for a string if no column has its name
-    it
-      'takes double quotes for strings of MySQL and SQLite, names elsewhere' =>
-      sub {
-        my $sql = 'SELECT "name" FROM t WHERE a = "jane"';
-        is_deeply [map { parameterize_sql($sql, $_) }
-          qw(mysql mariadb sqlite postgresql)],
-        [('SELECT ? FROM t WHERE a = ?') x 3, $sql];
+    # MySQL and MariaDB unless ANSI_QUOTES. SQLite takes a double-quoted
+    # word for a string only if no name matches, a misfeature its
+    # documentation warns of.
+    it 'takes double quotes for strings of MySQL, names elsewhere' => sub {
+      my $sql = 'SELECT "name" FROM t WHERE a = "jane"';
+      is_deeply {
+        map { ($_ => parameterize_sql($sql, $_)) }
+          qw(mysql mariadb sqlite postgresql oracle)
+      },
+        {
+          mysql      => 'SELECT ? FROM t WHERE a = ?',
+          mariadb    => 'SELECT ? FROM t WHERE a = ?',
+          sqlite     => $sql,
+          postgresql => $sql,
+          oracle     => $sql,
+        };
+    };
+
+    # As DBIx::Class writes them with quote_names, by the quotes of each
+    # driver
+    it 'keeps the quoted names of DBIx::Class with quote_names' => sub {
+      my %quoted = (
+        sqlite                 => ['"', '"'],
+        postgresql             => ['"', '"'],
+        oracle                 => ['"', '"'],
+        mysql                  => ['`', '`'],
+        mariadb                => ['`', '`'],
+        'microsoft.sql_server' => ['[', ']'],
+      );
+      my $statement = sub ($system, $literal) {
+        my ($open, $close) = $quoted{$system}->@*;
+        my $q = sub ($name) {
+          join '.', map {"$open$_$close"} split /\./, $name;
+        };
+        return
+            'SELECT '
+          . $q->('me.id') . ', '
+          . $q->('me.name')
+          . ' FROM '
+          . $q->('users') . ' '
+          . $q->('me')
+          . ' LEFT JOIN '
+          . $q->('posts') . ' '
+          . $q->('posts') . ' ON '
+          . $q->('posts.user_id') . ' = '
+          . $q->('me.id')
+          . ' WHERE ( '
+          . $q->('me.name')
+          . " = ? AND "
+          . $q->('me.age')
+          . " > $literal )";
       };
+      is_deeply {
+        map {
+          my $sql = $statement->($_, 30);
+          ($_ => [parameterize_sql($sql, $_), sql_tables($sql, $_)])
+        } keys %quoted
+      },
+        { map { ($_ => [$statement->($_, '?'), [qw(posts users)]]) }
+          keys %quoted };
+    };
 
     it 'keeps quoted names of other kinds' => sub {
       my $sql = 'SELECT `order`, [group] FROM `t1`';
@@ -284,13 +336,16 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         };
     };
 
-    # Double quotes are strings in MySQL, names after FROM in SQLite
+    # Double quotes are strings in MySQL, names elsewhere
     it 'reads the quotes of the database' => sub {
       is_deeply [
         sql_tables('SELECT "me"."id" FROM "users" "me"',             'sqlite'),
         sql_tables('UPDATE LOW_PRIORITY `shop`.`stock` SET a = "x"', 'mysql'),
+        sql_tables(
+          'SELECT * FROM [dbo].[Orders] [o]', 'microsoft.sql_server'
+        ),
         ],
-        [['users'], ['stock']];
+        [['users'], ['stock'], ['orders']];
     };
 
     it
