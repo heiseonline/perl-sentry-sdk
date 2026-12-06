@@ -43,23 +43,44 @@ my $NUMBER = qr{
 my $BACKQUOTED  = qr{`(?:[^`]++|``)*+`};
 my $QUOTED_NAME = qr{"(?:[^"]++|"")*+"|$BACKQUOTED};
 
-# Double quotes quote names, as in the SQL standard, but in MySQL and
+# Double quotes quote names, as in the SQL standard, except in MySQL and
 # MariaDB: there they quote strings (unless ANSI_QUOTES), and # begins a
-# comment as well. SQLite takes a double-quoted word for a string only if
-# no name matches, a misfeature its documentation warns of
-# (https://www.sqlite.org/quirks.html#dblquote).
-my %DIALECT = (mysql => 'mysql', mariadb => 'mysql');
+# comment as well. Brackets quote names in SQL Server, Sybase and SQLite.
+my $BRACKETED = qr{\[(?:[^\]]++|\]\])*+\]};
+my %DIALECT   = (
+  mysql                  => 'mysql',
+  mariadb                => 'mysql',
+  sqlite                 => 'sqlite',
+  'microsoft.sql_server' => 'bracketed',
+  sybase                 => 'bracketed',
+);
 
 my %TOKENS = (
   standard => qr{
     (?<dropped>$COMMENT) | (?<literal>$SINGLE_QUOTED|$DOLLAR_QUOTED|$NUMBER)
     | (?<kept>$QUOTED_NAME)
   }x,
+  bracketed => qr{
+    (?<dropped>$COMMENT) | (?<literal>$SINGLE_QUOTED|$NUMBER)
+    | (?<kept>$QUOTED_NAME|$BRACKETED)
+  }x,
   mysql => qr{
     (?<dropped>$COMMENT|\#[^\n]*+)
     | (?<literal>$SINGLE_QUOTED|$DOUBLE_QUOTED|$NUMBER)
     | (?<kept>$BACKQUOTED)
   }x,
+
+  # SQLite takes a double-quoted word for a string where an expression may
+  # stand and no name matches (https://www.sqlite.org/quirks.html#dblquote):
+  # read either way there, it is hidden. Where only a name may stand (see
+  # _sqlite_name), it stays, e.g. in the statements of DBIx::Class with
+  # quote_names. All tokens, for the context of the double-quoted ones.
+  sqlite => qr{
+    (?<dropped>$COMMENT) | (?<literal>$SINGLE_QUOTED|$NUMBER)
+    | (?<kept>$BACKQUOTED|$BRACKETED)
+    | (?<quoted>$DOUBLE_QUOTED)(?=\s*+(?:(?<dot>\.)|(?<assigned>=)))?
+    | (?<word>[\w\$]++) | (?<space>\s++) | (?<other>.)
+  }xs,
 );
 
 # The statements an application runs are few: those parameterized last are
@@ -82,11 +103,72 @@ sub parameterize_sql ($sql, $system = undef) {
 }
 
 sub _parameterize ($sql, $tokens) {
-  my $parameterized = $sql =~ s{$tokens|\s++}{
-    defined $+{literal} ? '?' : $+{kept} // ' '
-  }gre;
+  my $parameterized
+    = $tokens == $TOKENS{sqlite}
+    ? _parameterize_sqlite($sql)
+    : $sql =~ s{$tokens|\s++}{
+      defined $+{literal} ? '?' : $+{kept} // ' '
+    }gre;
   $parameterized =~ tr/ //s;
   return $parameterized =~ s/\A | \z//gr;
+}
+
+# Words after which only a table, column or alias may stand
+my %NAME_AFTER = map { ($_ => 1) } qw(FROM JOIN INTO UPDATE TABLE AS);
+
+# The context of a double-quoted token of SQLite: the token before
+# (uppercase words, NAME for a name, VALUE for a value), whether it is in
+# the column list of INSERT or in the SET of UPDATE, whether it follows the
+# table of INSERT INTO
+sub _parameterize_sqlite ($sql) {
+  my %context = (before => '', columns => !!0, set => !!0, into => !!0);
+  return $sql =~ s{$TOKENS{sqlite}}{
+    _sqlite_token(\%context, {%+})
+  }gre;
+}
+
+sub _sqlite_token ($context, $token) {
+  return ' ' if defined $token->{dropped} || defined $token->{space};
+  my ($output, $before);
+  if (defined $token->{literal}) {
+    ($output, $before) = ('?', 'VALUE');
+  } elsif (defined(my $quoted = $token->{quoted})) {
+    my $name = _sqlite_name($context, $quoted, $token);
+    ($output, $before) = $name ? ($quoted, 'NAME') : ('?', 'VALUE');
+  } else {
+    $output = $token->{kept} // $token->{word} // $token->{other};
+    $before = defined $token->{kept} ? 'NAME' : uc $output;
+  }
+
+  my $previous = $context->{before};
+  $context->{set}     = !!1              if $before eq 'SET';
+  $context->{set}     = !!0              if $before eq 'WHERE';
+  $context->{columns} = $context->{into} if $before eq '(';
+  $context->{columns} = !!0              if $before eq ')';
+
+  # INTO, the table (qualified or not)
+  $context->{into} = $previous eq 'INTO'
+    || ($context->{into} && ($before eq '.' || $previous eq '.'));
+  $context->{before} = $before;
+  return $output;
+}
+
+# Whether $quoted stands where SQLite takes no string: qualified, after
+# FROM, JOIN, INTO, UPDATE, TABLE or AS, as alias after a name, in the
+# column list of INSERT or as the column a SET assigns. Unterminated, it
+# hides the rest.
+sub _sqlite_name ($context, $quoted, $token) {
+  return !!0 if $quoted !~ /\A"(?:[^"\\]++|"")*+"\z/;
+  my $before = $context->{before};
+  return
+       defined $token->{dot}
+    || $before eq '.'
+    || $NAME_AFTER{$before}
+    || $before eq 'NAME'
+    || ($context->{columns} && ($before eq '(' || $before eq ','))
+    || ( $context->{set}
+      && defined $token->{assigned}
+      && ($before eq 'SET' || $before eq ','));
 }
 
 # https://develop.sentry.dev/sdk/telemetry/traces/sql-transactions/: the
@@ -135,9 +217,8 @@ sub sql_operation ($sql) {
 # (bulk inserts) is read: tables come first.
 use constant _MAX_TABLES_LENGTH => 4096;
 
-# Names in brackets: SQL Server
 my $TABLE_TOKEN = qr{
-  ("(?:[^"]++|"")*+"|`(?:[^`]++|``)*+`|\[[^\]]*+\]|[\w\$]++|[^\s\w"`\$])
+  ("(?:[^"]++|"")*+"|$BACKQUOTED|$BRACKETED|[\w\$]++|[^\s\w"`\$\[])
 }x;
 
 my %TABLE_BEFORE
@@ -236,7 +317,7 @@ sub _is_name ($token) {
 
 sub _unquoted ($name) {
   my ($bracketed) = $name =~ /\A\[(.*)\]\z/s;
-  return $bracketed if defined $bracketed;
+  return $bracketed =~ s/\]\]/]/gr if defined $bracketed;
   my ($quote, $quoted) = $name =~ /\A(["`])(.*)\1\z/s or return $name;
   return $quoted =~ s/$quote$quote/$quote/gr;
 }
@@ -265,7 +346,9 @@ comments left out and whitespace collapsed, as
 L<https://develop.sentry.dev/sdk/telemetry/traces/modules/queries/#query-parameterization>
 asks for. Placeholders stay. The second argument is the
 C<db.system.name>: MySQL and MariaDB take double quotes for strings,
-other databases (also SQLite) for names, as the SQL standard.
+other databases for names, as the SQL standard; SQLite where only a name
+may stand, as it takes them for strings elsewhere. SQL Server, Sybase and
+SQLite take brackets for names.
 
 =head2 sql_operation
 

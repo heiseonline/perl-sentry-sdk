@@ -158,7 +158,8 @@ describe 'Sentry::Integration::DBIxClass' => sub {
     ];
   };
 
-  # SQLite reads double quotes as names, as the standard
+  # Where SQLite may read a double-quoted word as string, it is hidden: the
+  # unqualified column of the condition
   it 'keeps the names DBIx::Class quotes with quote_names' => sub {
     my $quoted = Local::Schema->connect('dbi:SQLite::memory:', '', '',
       { quote_names => 1 });
@@ -167,12 +168,12 @@ describe 'Sentry::Integration::DBIxClass' => sub {
         $dbh->do('CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)');
       }
     );
-    my @found = $quoted->resultset('User')->search({ name => 'jane' })->all;
+    $quoted->resultset('User')->search({ name => 'jane' })->all;
 
     my ($select)
       = grep { $_->{name} =~ /\ASELECT/ } children_of($span->span_id)->@*;
-    my $sql = 'SELECT "me"."id", "me"."name" FROM "users" "me"'
-      . ' WHERE ( "name" = ? )';
+    my $sql
+      = 'SELECT "me"."id", "me"."name" FROM "users" "me"' . ' WHERE ( ? = ? )';
     is_deeply [$select->{name}, attributes_of($select)],
       [
         $sql,

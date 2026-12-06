@@ -101,21 +101,55 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         ];
     };
 
-    # MySQL and MariaDB unless ANSI_QUOTES. SQLite takes a double-quoted
-    # word for a string only if no name matches, a misfeature its
-    # documentation warns of.
+    # MySQL and MariaDB unless ANSI_QUOTES
     it 'takes double quotes for strings of MySQL, names elsewhere' => sub {
-      my $sql = 'SELECT "name" FROM t WHERE a = "jane"';
+      my $sql = 'SELECT "name" FROM "t" WHERE a = "jane"';
       is_deeply {
         map { ($_ => parameterize_sql($sql, $_)) }
-          qw(mysql mariadb sqlite postgresql oracle)
+          qw(mysql mariadb postgresql oracle)
       },
         {
-          mysql      => 'SELECT ? FROM t WHERE a = ?',
-          mariadb    => 'SELECT ? FROM t WHERE a = ?',
-          sqlite     => $sql,
+          mysql      => 'SELECT ? FROM ? WHERE a = ?',
+          mariadb    => 'SELECT ? FROM ? WHERE a = ?',
           postgresql => $sql,
           oracle     => $sql,
+        };
+    };
+
+    # SQLite takes a double-quoted word for a string where an expression
+    # may stand and no name matches
+    it 'keeps double-quoted names of SQLite only where no string may stand' =>
+      sub {
+        my @statements = (
+          'SELECT "name", "me"."id" FROM "users" "me" WHERE a = "jane"',
+          'UPDATE "main"."users" SET "name" = ?, "plan" = "pro" WHERE ( "id" = ? )',
+          'INSERT INTO "users" ( "name", "plan") VALUES ( ?, "pro" )',
+          'SELECT * FROM t WHERE b IN ("x", "y") AND c = "it""s"',
+          'SELECT * FROM "users WHERE password = ?',
+        );
+        is_deeply {
+          map { ($_ => parameterize_sql($_, 'sqlite')) } @statements
+        },
+        {
+          $statements[0] => 'SELECT ?, "me"."id" FROM "users" "me" WHERE a = ?',
+          $statements[1] =>
+          'UPDATE "main"."users" SET "name" = ?, "plan" = ? WHERE ( ? = ? )',
+          $statements[2] =>
+          'INSERT INTO "users" ( "name", "plan") VALUES ( ?, ? )',
+          $statements[3] => 'SELECT * FROM t WHERE b IN (?, ?) AND c = ?',
+          $statements[4] => 'SELECT * FROM ?',
+        };
+      };
+
+    it 'keeps bracketed names of SQL Server, Sybase and SQLite' => sub {
+      my $sql = q{SELECT [it's], [a]]b] FROM [Sales 2024] WHERE x = 'y'};
+      is_deeply {
+        map { ($_ => parameterize_sql($sql, $_)) }
+          qw(microsoft.sql_server sybase sqlite)
+      },
+        {
+          map { ($_ => q{SELECT [it's], [a]]b] FROM [Sales 2024] WHERE x = ?}) }
+          qw(microsoft.sql_server sybase sqlite)
         };
     };
 
@@ -194,6 +228,20 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
           return sub { parameterize_sql($sql . $run++, 'mysql') };
         },
         2_000
+      );
+    };
+
+    it 'takes linear time for SQLite' => sub {
+      linear_ok(
+        sub ($size) {
+          my $sql
+            = 'UPDATE "t" SET '
+            . join(', ', map {qq{"c$_" = "v$_", "t"."d" = 'x'}} 1 .. $size)
+            . ' WHERE "id" = "unterminated';
+          my $run = 0;
+          return sub { parameterize_sql($sql . $run++, 'sqlite') };
+        },
+        500
       );
     };
   };
@@ -344,8 +392,17 @@ describe 'Sentry::Instrumentation::Db::Sql' => sub {
         sql_tables(
           'SELECT * FROM [dbo].[Orders] [o]', 'microsoft.sql_server'
         ),
+        sql_tables(
+          'SELECT * FROM [Sales 2024] JOIN [a]]b] ON ?',
+          'microsoft.sql_server'
+        ),
+        sql_tables('SELECT * FROM [unterminated', 'microsoft.sql_server'),
         ],
-        [['users'], ['stock'], ['orders']];
+        [
+          ['users'],  ['stock'],
+          ['orders'], ['a]b', 'sales 2024'],
+          ['unterminated']
+        ];
     };
 
     it
