@@ -74,13 +74,17 @@ sub _without_ids (@path) {
 }
 
 # The method and path of the request, the endpoint. The body (the query)
-# is left out: it holds the values searched for. Without send_default_pii,
-# document ids and path segments that look like ids become "*".
+# is left out: it holds the values searched for. In the name, document ids
+# and path segments that look like ids become "*", as server-side
+# scrubbing does not read names; with send_default_pii, url.path keeps
+# them.
 sub _describe ($self, $cxn, $params) {
   my $method = uc($params->{method} // 'GET');
-  my @path   = grep {length} split m{/}, $params->{path} // '';
-  @path = _without_ids(@path)
-    if !Sentry::Scope->get_client->get_options->{send_default_pii};
+  my $path   = $params->{path} // '';
+  my @path   = grep {length} split m{/}, $path;
+  my @masked = _without_ids(@path);
+  my $pii    = Sentry::Scope->get_client->get_options->{send_default_pii};
+  @path = @masked if !$pii;
 
   my ($operation) = map {s/\A_//r} grep {/\A_\w/} @path;
   my $index = @path && $path[0] !~ /\A_/ ? $path[0] : undef;
@@ -88,10 +92,11 @@ sub _describe ($self, $cxn, $params) {
 
   return {
     op          => 'db',
-    description => "$method /" . join('/', @path),
+    description => "$method /" . join('/', @masked),
     data        => {
       'db.system.name'      => 'elasticsearch',
       'http.request.method' => $method,
+      $pii               ? ('url.path'           => $path)              : (),
       defined $operation ? ('db.operation.name'  => $operation)         : (),
       defined $index     ? ('db.collection.name' => $index)             : (),
       defined $host      ? ('server.address'     => $host)              : (),
@@ -114,9 +119,12 @@ Enabled by default. Records every request of L<Search::Elasticsearch> to a
 node as span (op C<db>) and breadcrumb (category C<elasticsearch>),
 named after the method and path, e.g. C<GET /articles/_search>; a retry on
 another node is a span of its own. The body, the query, is never recorded,
-as it holds the values searched for; without
-L<Sentry::SDK/"send_default_pii">, document ids and path segments that
-look like ids are replaced by C<*>. Spans carry the attributes C<db.system.name>
+as it holds the values searched for. In the name, document ids and path
+segments that look like ids are replaced by C<*>, as span names are not
+scrubbed on the server (see
+L<https://develop.sentry.dev/sdk/foundations/data-scrubbing/#unscrubbable-fields>);
+with L<Sentry::SDK/"send_default_pii">, the attribute C<url.path> keeps
+the path as it is. Spans carry the attributes C<db.system.name>
 (C<elasticsearch>), C<db.operation.name> (the API of the path, e.g. C<search>,
 C<doc>, C<bulk>), C<db.collection.name> (the index), C<server.address>,
 C<server.port>, C<http.request.method> and C<http.response.status_code>.
