@@ -17,7 +17,6 @@ use Sentry::Tracing::IgnoreSpans        qw(is_ignored_span);
 use Sentry::Tracing::NoopSpan           ();
 use Sentry::Tracing::PropagationContext ();
 use Sentry::Tracing::Sampling           qw(decide_sampling);
-use Sentry::Tracing::SamplingMethod     ();
 use Sentry::Tracing::Span               ();
 use Hash::Util::FieldHash               qw(fieldhash);
 use Sentry::Transport::ClientReports    ();
@@ -785,11 +784,7 @@ sub _new_root_span ($self, $client, $name, $attributes, %internal) {
     downsample_factor   => $client->downsample_factor,
   );
 
-  # Unless it followed the incoming decision: then the incoming rate holds
-  $propagation->update_sample_rate($decision{sample_rate})
-    if defined $decision{sample_rate}
-    && $decision{sampling_method} ne
-    Sentry::Tracing::SamplingMethod->Inheritance;
+  $propagation->adopt_sampling_decision(\%decision);
 
   my %root = (
     propagation_context => $propagation,
@@ -1245,7 +1240,10 @@ of events and logs; an empty list otherwise.
 
   my $span = $scope->start_span({ name => 'resize images' });
 
-Starts a span as this scope's span, see L<Sentry::SDK/"start_span">.
+Starts a span, a child of this scope's span if it has one, see
+L<Sentry::SDK/"start_span">. An active span is the span of a fork of this
+scope, which is in effect in its place if this scope is the current scope
+in effect; this scope stays as it is.
 
 =head2 apply_to_event
 

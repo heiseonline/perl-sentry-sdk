@@ -2,7 +2,7 @@ package Sentry::Tracing::Sampling;
 use Sentry::Base;
 
 use Exporter                        qw(import);
-use Scalar::Util                    qw(blessed looks_like_number);
+use Scalar::Util                    qw(looks_like_number);
 use Sentry::Logger                  qw(logger);
 use Sentry::Options                 ();
 use Sentry::Tracing::SamplingMethod ();
@@ -35,14 +35,14 @@ sub decide_sampling ($options, %root) {
       {
         ($root{attributes} // {})->%*, ($root{sampling_context} // {})->%*,
         parent_sampled      => $parent_sampled,
+        parent_sample_rate  => $propagation->parent_sample_rate,
         transaction_context => _transaction_context(\%root, $parent_sampled),
       }
     );
     $method = Sentry::Tracing::SamplingMethod->Sampler;
     $reason = CALLBACK_ERROR if $failed;
   } elsif (defined $parent_sampled) {
-    $sample_rate = $parent_sampled ? 1 : 0;
-    $method      = Sentry::Tracing::SamplingMethod->Inheritance;
+    return _inherited($root{name}, $parent_sampled);
   } else {
     $sample_rate = $options->{traces_sample_rate};
     $method      = Sentry::Tracing::SamplingMethod->Rate;
@@ -51,7 +51,7 @@ sub decide_sampling ($options, %root) {
   my %decision = (sample_rate => $sample_rate, sampling_method => $method);
   if (!$sample_rate) {
     logger->log(
-      "Not sampling '$root{name}': a negative decision was inherited, traces_sampler returned 0 or traces_sample_rate is 0",
+      "Not sampling '$root{name}': traces_sampler returned 0 or traces_sample_rate is 0",
       'Tracing'
     );
     return (%decision, sampled => !!0, reason => $reason // SAMPLE_RATE);
@@ -81,6 +81,20 @@ sub decide_sampling ($options, %root) {
   return (%decision, sampled => !!0, reason => SAMPLE_RATE);
 }
 
+# Fully, as the spec of trace propagation demands: neither sample_rand nor
+# backpressure may break the trace
+sub _inherited ($name, $sampled) {
+  my %decision = (
+    sampled         => !!$sampled,
+    sample_rate     => $sampled ? 1 : 0,
+    sampling_method => Sentry::Tracing::SamplingMethod->Inheritance,
+  );
+  return %decision if $sampled;
+  logger->log("Not sampling '$name': the incoming trace is not sampled",
+    'Tracing');
+  return (%decision, reason => SAMPLE_RATE);
+}
+
 # What traces_sampler gets of the root span, as sentry-python's
 # transaction_context: name, op, source, origin, ids and the attributes
 # known at its start (data)
@@ -101,10 +115,10 @@ sub _transaction_context ($root, $parent_sampled) {
   });
 }
 
-# The rate traces_sampler returns: a number from 0 to 1 or a boolean. Like
-# sentry-python, anything else (undef included) samples nothing, with a
-# warning. Errors of the application's sampler sample nothing either.
-# Returns the rate and whether the sampler failed.
+# The rate traces_sampler returns: a number from 0 to 1. Anything else
+# (undef, booleans, which the spec deprecates for removal, Perl's false
+# included) samples nothing, with a warning, as do errors of the
+# application's sampler. Returns the rate and whether the sampler failed.
 sub _sampler_rate ($sampler, $sampling_context) {
   my $failed;
   my $rate = try_catch(
@@ -115,8 +129,6 @@ sub _sampler_rate ($sampler, $sampling_context) {
       return 0;
     }
   );
-  $rate = $$rate ? 1 : 0 if blessed $rate && $rate->isa('JSON::PP::Boolean');
-  $rate = 0 if defined $rate && !ref $rate && $rate eq '';    # Perl's false
   return (0+ $rate, $failed)
     if defined $rate
     && !ref $rate
@@ -124,9 +136,8 @@ sub _sampler_rate ($sampler, $sampling_context) {
     && $rate >= 0
     && $rate <= 1;
 
-  logger->warn('traces_sampler returned no number from 0 to 1 or boolean,'
-      . ' not sampling: '
-      . ($rate // 'undef'));
+  logger->warn('traces_sampler returned no number from 0 to 1, not sampling: '
+      . (!defined $rate ? 'undef' : ref $rate ? ref $rate : "'$rate'"));
   return (0, $failed);
 }
 

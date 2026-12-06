@@ -110,9 +110,9 @@ my %API = (
     set_transaction_name  => [sub { $sdk->set_transaction_name('work') }, []],
     http_transaction_name =>
       [sub { $sdk->http_transaction_name(GET => '/a') }, ['GET /a']],
-    get_current_span         => [sub { $sdk->get_current_span }, [undef]],
-    ignore_current_root_span => [sub { $sdk->ignore_current_root_span }, []],
-    start_span               => [
+    get_current_span       => [sub { $sdk->get_current_span },       [undef]],
+    ignore_current_request => [sub { $sdk->ignore_current_request }, []],
+    start_span             => [
       sub {
         $span_of->(sub ($options) {
           $sdk->start_span($options);

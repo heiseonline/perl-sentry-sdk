@@ -132,8 +132,6 @@ sub _send_due ($server) {
 # Each request is a trace of its own. Breadcrumbs and spans recorded
 # outside of requests (e.g. by timers) belong to no request.
 sub _start_request ($c, $isolation) {
-  $c->stash->{'sentry.scopes'} = [$isolation, Sentry::Scope->get_current_scope];
-
   # Sent in the background, nothing to hold back
   my $req    = $c->req;
   my $server = _server($req);
@@ -152,6 +150,9 @@ sub _start_request ($c, $isolation) {
     hold   => 0,
   );
   $c->stash->{'sentry.request'} = $request;
+
+  # Taken once the request's span runs: it forked the current scope
+  $c->stash->{'sentry.scopes'} = [$isolation, Sentry::Scope->get_current_scope];
   $isolation->add_event_processor(\&_add_modules);
   $request->span->set_attribute(
     'sentry.module.Mojolicious' => "$Mojolicious::VERSION");

@@ -1085,6 +1085,7 @@ describe 'Sentry::Scope' => sub {
               'sentry.op'                  => 'http.server',
               'sentry.segment.name.source' => 'custom',
               parent_sampled               => 0,
+              parent_sample_rate           => undef,
               queue                        => 'jobs',
               transaction_context          => {
                 name   => 'GET /',
@@ -1102,20 +1103,30 @@ describe 'Sentry::Scope' => sub {
           ];
       };
 
-      it 'takes booleans and samples nothing for other values' => sub {
-        my @results;
-        my $stderr = stderr_of {
-          for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
-            'often', 2) {
-            $sample_with->($rate);
-            push @results, start()->sampled;
-          }
-        };
+      # https://develop.sentry.dev/sdk/telemetry/traces/#tracessampler:
+      # booleans are deprecated for removal. Perl's true is the number 1.
+      it
+        'samples nothing for booleans and other non-numbers, with a warning' =>
+        sub {
+          my @results;
+          my $stderr = stderr_of {
+            for my $rate (JSON::PP::true, JSON::PP::false, !!1, !!0, 0, undef,
+              'often', 2) {
+              $sample_with->($rate);
+              push @results, start()->sampled;
+            }
+          };
 
-        is_deeply [\@results,
-          [$stderr =~ /returned no number[^\n]*: (\S+)/g]],
-          [[!!1, !!0, !!1, !!0, !!0, !!0, !!0, !!0], ['undef', 'often', 2]];
-      };
+          is_deeply [
+            \@results,
+            [$stderr =~ /returned no number from 0 to 1[^\n]*: ([^\n]+)/g]
+          ],
+          [
+            [!!0, !!0, !!1, !!0, !!0, !!0, !!0, !!0],
+            # Repeated warnings are printed once a minute
+            ['JSON::PP::Boolean', q(''), 'undef', q('often'), q('2')]
+          ];
+        };
 
       it 'samples nothing if it dies, counted as callback error' => sub {
         with_options(Sentry::Scope->get_client,

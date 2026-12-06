@@ -246,13 +246,16 @@ describe 'Sentry::Options' => sub {
   it 'refuses filters of ignore_spans it cannot apply' => sub {
     is_deeply [
       map { error_of({ ignore_spans => [$_] }) } { nmae => 'typo' },
-      {}, { attributes => ['db.system'] },
+      {},
+      { attributes => ['db.system'] },
+      { attributes => { 'http.request.method' => [qr/GET/] } },
       ],
       [
         map {"Invalid option ignore_spans, an ARRAY reference: $_"}
         'unknown keys nmae in a filter of ignore_spans',
         'a filter of ignore_spans needs a name or attributes',
         'the attributes of a filter of ignore_spans are no hash',
+        'lists in a filter of ignore_spans match equal lists, without regexes',
       ];
   };
 
