@@ -53,8 +53,7 @@
     "sdk/foundations/client/integrations/http-client": {
       "version": "0.0.0",
       "sections": {
-        "http-breadcrumbs": "1.0.0",
-        "http-client-errors": "1.0.0"
+        "http-breadcrumbs": "1.0.0"
       }
     },
     "sdk/foundations/state-management/scopes": {
